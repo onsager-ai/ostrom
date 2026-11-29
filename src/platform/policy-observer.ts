@@ -21,6 +21,17 @@ export function pendingDecisions(store: PlatformStore): Decision[] {
     urgencyOrder[a.urgency] - urgencyOrder[b.urgency] || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
+export function ownerQuestionCardsByDay(store: PlatformStore, now: Date | string, days: number) {
+  const generatedAt = new Date(now).toISOString();
+  const today = Date.parse(`${generatedAt.slice(0, 10)}T00:00:00Z`);
+  const since = new Date(today - (days - 1) * 86_400_000).toISOString();
+  const counts = new Map(store.countOwnerQuestionCardsByDay(since).map(({ day, count }) => [day, count]));
+  return Array.from({ length: days }, (_, index) => {
+    const day = new Date(Date.parse(since) + index * 86_400_000).toISOString().slice(0, 10);
+    return { day, count: counts.get(day) ?? 0 };
+  });
+}
+
 interface HealthOptions {
   now: Date | string;
   stallIdleMinutes?: number;
@@ -52,6 +63,7 @@ export function readPlatformHealth(store: PlatformStore, {
   });
   return {
     hosts, agents, activeRuns, stalledRuns, tokenExpiryWarnings,
+    ownerQuestionCardsByDay: ownerQuestionCardsByDay(store, now, 7),
     githubPrs: store.listGitHubPrChecks(),
     policyAlerts: store.listOpenPolicyEvents(),
     ...readBudgetsAndSpend(store, now),
