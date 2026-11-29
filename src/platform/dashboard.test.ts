@@ -833,6 +833,32 @@ test("preview overview summarizes UTC activity, prioritizes goals, and renders S
   `, { assert });
 });
 
+test("preview does not page the owner for Chief PM triage goal_stale alerts", async () => {
+  const script = await dashboardScript("./dashboard-v2.html");
+  runInNewContext(String.raw`${previewDom}
+    ${script}
+    const lanes = [{ id: "stale", slug: "stale", name: "Stale lane", status: "active", priorityRank: 1 }];
+    const goals = [{ laneId: "stale", weekStart: "2026-11-23", metricCurrent: 1, metricTarget: 4, metricName: "Items" }];
+    const triage = { ruleCode: "goal_stale", laneId: "stale", summary: "Stale lane: no recorded goal update for 24h",
+      detail: { routeTo: "chief_pm", ownerPage: false } };
+    const health = { pendingOwnerDecisions: [], policyAlerts: [triage], budgets: [], agents: [], activeRuns: [], stalledRuns: [] };
+    const build = (policyAlerts) => context({ digest: { generatedAt: "2026-11-28T12:59:30Z", sections: { lanes } },
+      health: { ...health, policyAlerts }, goals, linkedPrs: [], spend: {}, friction: [] }, testingNow);
+
+    ctx = build([triage]);
+    const quiet = summaryTiles(ctx);
+    assert.match(quiet.textContent, /At risk0 alerts/);
+    assert.equal(quiet.children[1].title, "All clear");
+    const quietLanes = goalsCard(ctx, true).textContent;
+    assert.match(quietLanes, /Stale lane Active/);
+    assert.doesNotMatch(quietLanes, /At risk/);
+
+    ctx = build([triage, { ruleCode: "two_failure_stop", laneId: "stale", summary: "Two failures", detail: {} }]);
+    assert.match(summaryTiles(ctx).textContent, /At risk1 alert/);
+    assert.match(goalsCard(ctx, true).textContent, /Stale lane At risk/);
+  `, { assert });
+});
+
 test("preview decisions filter by real due dates and blockers and render read-only GitHub PR links", async () => {
   const script = await dashboardScript("./dashboard-v2.html");
   runInNewContext(String.raw`${previewDom}

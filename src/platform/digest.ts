@@ -1,4 +1,4 @@
-import { pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
+import { isChiefPmTriageAlert, pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
 import type { PlatformStore } from "./store.ts";
 import type { JsonValue } from "./types.ts";
 
@@ -43,6 +43,8 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
   const health = readPlatformHealth(store, { now });
   const prs = store.listT3ThreadPrs().filter((pr) => pr.lastWakeAt !== null);
   const { policyAlerts, githubPrs, budgets, spend } = health;
+  const ownerAlerts = policyAlerts.filter((event) => !isChiefPmTriageAlert(event));
+  const triageAlerts = policyAlerts.filter(isChiefPmTriageAlert);
   const friction = store.listFriction({ status: "open" });
   const days = window === "weekly" ? 7 : 2;
   const today = Date.parse(`${generatedAt.slice(0, 10)}T00:00:00Z`);
@@ -62,7 +64,7 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
     count(health.pendingOwnerDecisions.length, "pending owner decision"),
     count(health.stalledRuns.length, "stalled run"),
     count(health.waits.length, "open wait"),
-    count(policyAlerts.length, "policy alert"),
+    count(ownerAlerts.length, "policy alert"),
   ].join(" · ");
   const stalledIds = new Set(health.stalledRuns.map(({ id }) => id));
   const agentLabels = new Map(health.agents.map(({ id, label }) => [id, label]));
@@ -92,7 +94,9 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
     bullets(githubPrs.map((pr) => `${markdownText(pr.repository)} #${pr.number} · ${pr.rollupState} · `
       + `${pr.failedChecks}/${pr.totalChecks} failed · ${pr.consecutiveFailures} consecutive failing heads · ${pr.lastCheckedAt}`)),
     "## Policy Alerts & Friction",
-    bullets(policyAlerts.map((event) => `${event.ruleCode} · ${markdownText(event.summary)}`)),
+    bullets(ownerAlerts.map((event) => `${event.ruleCode} · ${markdownText(event.summary)}`)),
+    "### Chief PM triage (not owner page)",
+    bullets(triageAlerts.map((event) => `${event.ruleCode} · ${markdownText(event.summary)}`)),
     `Open friction items: ${friction.length}. Top open item: ${markdownText(friction[0]?.summary ?? "None")}.`,
     `Owner interventions by day: ${interventionsByDay.map(({ day, count }) => `${day} (${count})`).join(", ")}.`,
     "## Budgets & Spend",

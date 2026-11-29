@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { evaluatePolicyAndHealth } from "./policy-observer.ts";
+import { evaluatePolicyAndHealth, isChiefPmTriageAlert } from "./policy-observer.ts";
 import { PlatformStore } from "./store.ts";
 import type { RunStatus } from "./types.ts";
 
@@ -85,8 +85,17 @@ test("alerts once for stale open goals and resolves when progress or lane status
   assert.deepEqual(exactlyStale.events.map(({ laneId, ruleCode }) => [laneId, ruleCode]).sort(), [
     [active.id, "goal_stale"], [pauseMe.id, "goal_stale"],
   ].sort());
-  assert.equal(exactlyStale.events.find(({ laneId }) => laneId === active.id)?.summary,
-    "stale lane goal stale (no progress for 24h+)");
+  const staleEvent = exactlyStale.events.find(({ laneId }) => laneId === active.id);
+  assert.equal(staleEvent?.summary, "stale lane: no recorded goal update for 24h");
+  assert.deepEqual(staleEvent?.detail, {
+    laneSlug: "stale", goalId: "stale-goal", updatedAt: "2026-11-26T12:00:00.000Z", staleHours: 24,
+    routeTo: "chief_pm", ownerPage: false,
+  });
+  assert.equal(isChiefPmTriageAlert(staleEvent!), true);
+  assert.equal(isChiefPmTriageAlert({ ruleCode: "two_failure_stop", detail: null }), false);
+  assert.equal(isChiefPmTriageAlert({ ruleCode: "two_failure_stop", detail: {} }), false);
+  assert.equal(isChiefPmTriageAlert({ ruleCode: "other", detail: { routeTo: "chief_pm" } }), true);
+  assert.equal(isChiefPmTriageAlert({ ruleCode: "other", detail: { ownerPage: false } }), true);
   assert.deepEqual(evaluatePolicyAndHealth(store, { now: clock }).events, []);
   assert.equal(store.listOpenPolicyEvents().filter(({ ruleCode }) => ruleCode === "goal_stale").length, 2);
 

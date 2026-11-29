@@ -1,4 +1,5 @@
 import { readSpendSummary } from "./budget-observer.ts";
+import { isChiefPmTriageAlert } from "./policy-observer.ts";
 import type { PlatformStore } from "./store.ts";
 import type { Agent, Lane, T3ThreadPr } from "./types.ts";
 
@@ -90,7 +91,9 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date) {
   const prs = linkedPullRequests(store, lane, laneAgents);
   const decisions = store.listDecisions({ laneId: lane.id }).filter((decision) => decision.status === "pending"
     || recent(decision.createdAt, 7) || recent(decision.decidedAt, 7));
-  const alerts = store.listOpenPolicyEvents().filter(({ laneId }) => laneId === lane.id);
+  // Chief PM triage alerts stay out of the owner-facing alerts; the timeline below still shows them.
+  const openAlerts = store.listOpenPolicyEvents().filter(({ laneId }) => laneId === lane.id);
+  const alerts = openAlerts.filter((alert) => !isChiefPmTriageAlert(alert));
   const friction = store.listFriction({ status: "open" }).filter(({ laneId }) => laneId === lane.id);
   const spend = readSpendSummary(store, { scopeKind: "lane", scopeId: lane.id, period: "weekly", source: "semon" }, now, { rollupOnly: true });
 
@@ -106,8 +109,8 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date) {
     add("decision_created", decision.createdAt, `Decision requested · ${decision.title}`);
     add("decision_answered", decision.decidedAt, `Decision answered · ${decision.title}`);
   }
-  for (const alert of alerts) add("policy_alert", alert.createdAt, alert.summary);
-  const openIds = new Set(alerts.map(({ id }) => id));
+  for (const alert of openAlerts) add("policy_alert", alert.createdAt, alert.summary);
+  const openIds = new Set(openAlerts.map(({ id }) => id));
   for (const alert of store.listPolicyEvents({ laneId: lane.id })) {
     if (!openIds.has(alert.id) && recent(alert.createdAt, 7)) add("policy_alert", alert.createdAt, alert.summary);
   }

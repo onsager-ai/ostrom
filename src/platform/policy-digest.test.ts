@@ -88,3 +88,18 @@ test("observes failures and authority mismatches once, reports health, and gener
     store.close();
   }
 });
+
+test("routes goal_stale to Chief PM triage without counting it as an owner policy alert", () => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  try {
+    store.recordPolicyEvent({ ruleCode: "goal_stale", summary: "Delivery: no recorded goal update for 24h",
+      detail: { routeTo: "chief_pm", ownerPage: false } });
+    const digest = generateOwnerDigest(store, { window: "01:00Z", now });
+    assert.equal(digest.summary, "0 pending owner decisions · 0 stalled runs · 0 open waits · 0 policy alerts");
+    assert.equal(digest.sections.policyAlerts.length, 1);
+    assert(digest.markdown.includes("### Chief PM triage (not owner page)\n\n- goal_stale · Delivery: no recorded goal update for 24h"),
+      digest.markdown);
+  } finally {
+    store.close();
+  }
+});
