@@ -395,6 +395,12 @@ test("lane detail returns scoped live records, joined PR checks and a bounded ti
   assert.deepEqual(detail.timeline.slice(-3).map(({ at: timestamp }) => timestamp), [at(3), at(4), at(5)]);
   assert.doesNotMatch(JSON.stringify(detail), /externalRef|externalRunRef|private-|callerThread|owner-thread|fixture\.example|Unrelated|Another lane goal/);
 
+  const triage = store.recordPolicyEvent({ ruleCode: "goal_stale", summary: "lane: no recorded goal update for 24h",
+    laneId: lane.id, detail: { routeTo: "chief_pm", ownerPage: false } });
+  const withTriage = await client.request<Detail>("GET", path);
+  assert.deepEqual(withTriage.alerts, [alert]);
+  assert(withTriage.timeline.some(({ kind, summary }) => kind === "policy_alert" && summary === triage.summary));
+
   for (let i = 0; i < 26; i++) {
     store.recordPolicyEvent({ ruleCode: "pr_green_ci", summary: `Recent alert ${i}`, laneId: lane.id });
   }
