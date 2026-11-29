@@ -777,7 +777,7 @@ test("preview overview summarizes UTC activity, prioritizes goals, and renders S
 
     assert.equal(ctx.lanes.map(({ lane }) => lane.id).join(","), "waiting,risk,ongoing,old");
     const laneText = goalsCard(ctx, true).textContent;
-    assert.match(laneText, /Waiting laneWaiting on owner.*Risk laneAt risk.*OngoingActive3\/811-29.*Prior weekNo goal/);
+    assert.match(laneText, /Waiting lane Waiting on owner.*Risk lane At risk.*Ongoing Active3\/811-29.*Prior week No goal/);
     assert.doesNotMatch(laneText, /99\/99/);
     assert.equal(overview({ ...ctx, decisions: [] }).flatMap(descendants).filter((node) => node.href === "#lane/ongoing").length, 2);
 
@@ -956,7 +956,7 @@ test("preview lane detail renders the six sections and uses only safe GitHub PR 
     assert(navItems.filter(({ key }) => key === "lanes").every(({ link }) => link.attrs["aria-current"] === "page"));
     assert.equal(descendants(view).filter((node) => node.tag === "h2").map((node) => node.textContent).join("|"),
       "Current Goal & Next Step|Recent PRs & Merges|Running Workers|Lane Spend|Decisions & Blockers|Activity Timeline");
-    assert.match(view.textContent, /At riskProduct.* Publish an updateDone 1\/2Due 11-30Next: Review the draft/);
+    assert.match(view.textContent, /At riskProduct.*Publish an updateDone 1\/2Due 11-30Next: Review the draft/);
     assert.match(view.textContent, /Goal History · 1Cut the previous releaseWeek of 2026-11-16 · Releases 1\/1Completed/);
     assert.match(view.textContent, /Recent PRs & Merges#7 Update 7org\/product · 1\/25 checks failed · 2 consecutive headsFailing›#5 Update 5org\/product · re-runningPending›/);
     assert.match(view.textContent, /#4 Update 4org\/product · Checks passedPassing›/);
@@ -1218,7 +1218,7 @@ test("preview executive report displays platform records, rollup coverage and th
     assert.equal(score[1].href, "#lane/lane-9");
     assert.match(score[1].textContent, /Lane 9 At risk Ship two updates2\/411-30/);
     assert(descendants(score[1]).some((node) => node.attrs["aria-label"] === "Releases: 2/4"));
-    assert.match(score.at(-1).textContent, /Lane 11Paused/);
+    assert.match(score.at(-1).textContent, /Lane 11 Paused/);
     assert.match(view.textContent, /Weekly ScorecardWeek of Nov 23LaneDoneDue/);
 
     assert.match(panel("card report-spend").textContent, /Spend & Harness FrictionPartialToday\$17\.50This week\$51\.00Month est\.\$173\.21/);
