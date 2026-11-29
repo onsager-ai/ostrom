@@ -564,7 +564,8 @@ test("owner question card counts use user_input waits by UTC day and validate si
     { day: "2026-11-27", count: 1 }, { day: "2026-11-28", count: 1 },
   ]);
   assert.deepEqual(store.countOwnerQuestionCardsByDay("2026-11-28T00:00:00Z"), [{ day: "2026-11-28", count: 1 }]);
-  assert.throws(() => store.countOwnerQuestionCardsByDay("invalid"), { name: "PlatformValidationError", message: "invalid sinceIso" });
+  assert.throws(() => store.countOwnerQuestionCardsByDay("invalid"),
+    (error: unknown) => error instanceof PlatformValidationError && error.message === "invalid sinceIso");
 });
 
 test("resolving policy events keeps friction open while any alert shares its rule and summary", (t) => {

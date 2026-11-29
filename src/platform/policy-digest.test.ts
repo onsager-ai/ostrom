@@ -76,6 +76,10 @@ test("observes failures and authority mismatches once, reports health, and gener
     assert.equal(digest.sections.ownerQuestionCardsByDay.length, 7);
     assert.deepEqual(digest.sections.ownerQuestionCardsByDay.at(-1), { day: "2026-11-27", count: 1 });
     assert.deepEqual(digest.sections.ownerQuestionCardsByDay.at(-2), { day: "2026-11-26", count: 0 });
+    const dailyDigest = generateOwnerDigest(store, { window: "01:00Z", now });
+    assert.deepEqual(dailyDigest.sections.ownerQuestionCardsByDay, [
+      { day: "2026-11-26", count: 0 }, { day: "2026-11-27", count: 1 },
+    ]);
     assert.equal(digest.sections.spend.status, "unavailable");
     assert.equal(digest.sections.spend.coverage, "unknown");
     for (const entry of ["owner-now", "Ship updates weekly", "unapproved", "stalled", "authority_routing", "two_failure_stop",

@@ -1,4 +1,4 @@
-import { isChiefPmTriageAlert, pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
+import { isChiefPmTriageAlert, ownerQuestionCardsByDay as questionCardsByDay, pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
 import type { PlatformStore } from "./store.ts";
 import type { JsonValue } from "./types.ts";
 
@@ -54,11 +54,7 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
     const day = new Date(Date.parse(since) + index * 86_400_000).toISOString().slice(0, 10);
     return { day, count: counts.get(day) ?? 0 };
   });
-  const questionCardCounts = new Map(store.countOwnerQuestionCardsByDay(since).map(({ day, count }) => [day, count]));
-  const ownerQuestionCardsByDay = Array.from({ length: days }, (_, index) => {
-    const day = new Date(Date.parse(since) + index * 86_400_000).toISOString().slice(0, 10);
-    return { day, count: questionCardCounts.get(day) ?? 0 };
-  });
+  const ownerQuestionCardsByDay = questionCardsByDay(store, now, days);
 
   const sections = {
     decisions, lanes, agents: health.agents, activeRuns: health.activeRuns, stalledRuns: health.stalledRuns,
