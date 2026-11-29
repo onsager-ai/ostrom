@@ -439,8 +439,8 @@ test(
       assert.match(ok.err.at(-1)!, /all 8 passes ran/);
 
       // Intake and Semon both fail; every other pass still runs, and the tick names the failures.
-      github.failWhen = (args) => {
-        const intakePath = args[2] ?? "";
+      github.failWhen = ([command, flag, method, intakePath]) => {
+        if (command !== "api" || flag !== "--method" || method !== "GET" || intakePath === undefined) return;
         return [
           `repos/${github.repo}/issues/comments?`,
           `repos/${github.repo}/pulls/comments?`,

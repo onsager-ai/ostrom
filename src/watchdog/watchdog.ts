@@ -135,7 +135,7 @@ export async function watchdog(options: WatchdogOptions): Promise<WatchdogPass> 
     if (ticket.state !== "open" || budget !== null) {
       if (ticket.state === "open" && budget !== null) {
         store.pauseTicketForBudget(ticket.id, budget);
-        if (!options.disableSemonStalls) checked.clearedStallId = store.clearStall(assignment.id);
+        checked.clearedStallId = store.clearStall(assignment.id);
         queueStatusCard(store, ticket.id, now());
         options.onBudgetPause?.(assignment.id);
       }
