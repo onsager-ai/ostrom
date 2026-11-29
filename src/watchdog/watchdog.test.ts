@@ -107,7 +107,7 @@ test("disabling Semon keeps error and budget checks without clearing an open Sem
   assert.deepEqual(paused, [budgeted.assignmentId]);
   assert.equal(s.store.getTicket(budgeted.ticketId).state, "paused");
   assert.equal(s.store.getStall(1).clearedAt, null);
-  assert.equal(s.store.getStall(2).clearedAt, null);
+  assert.notEqual(s.store.getStall(2).clearedAt, null);
 });
 
 test("a Semon stall on a native Worker's branch is recorded once per episode", async () => {

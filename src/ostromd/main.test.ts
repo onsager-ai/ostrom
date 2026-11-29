@@ -439,7 +439,14 @@ test(
       assert.match(ok.err.at(-1)!, /all 8 passes ran/);
 
       // Intake and Semon both fail; every other pass still runs, and the tick names the failures.
-      github.failWhen = () => new Error("HTTP 500");
+      github.failWhen = (args) => {
+        const intakePath = args[2] ?? "";
+        return [
+          `repos/${github.repo}/issues/comments?`,
+          `repos/${github.repo}/pulls/comments?`,
+          `repos/${github.repo}/issues?`,
+        ].some((path) => intakePath.startsWith(path)) ? new Error("HTTP 500") : undefined;
+      };
       const failed = deps(tickEnv(dbPath), github.gh, async () => ({ code: 127, stdout: "", stderr: "semon: not found" }));
       assert.equal(await main(["dev", "tick"], { ...failed.deps, store, workers }), 1);
       assert.deepEqual(
