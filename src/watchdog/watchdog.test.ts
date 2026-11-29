@@ -71,6 +71,45 @@ test("Semon's output is read strictly", () => {
   assert.throws(() => parseSemonStalls(JSON.stringify(value), 2), /stall_reason: expected a string/);
 });
 
+test("an idle Watchdog pass does not call Semon", async () => {
+  const s = setup();
+  let calls = 0;
+  s.breakSemon(async () => { calls += 1; throw new Error("semon unavailable"); });
+  assert.deepEqual(await watchdog(s.options()), { checked: [], failed: [] });
+  assert.equal(calls, 0);
+});
+
+test("disabling Semon keeps error and budget checks without clearing an open Semon episode", async () => {
+  const s = setup();
+  const open = s.startWorker(1);
+  const errored = s.startWorker(2);
+  const budgeted = s.startWorker(3);
+  s.setSemon([semonStall(open.branch), semonStall(budgeted.branch)]);
+  await watchdog(s.options());
+
+  s.store.recordTurnError(errored.assignmentId, "boom");
+  s.store.recordTurnError(errored.assignmentId, "boom");
+  s.store.setTicketBudget(budgeted.ticketId, { timeMinutes: 1, idleMinutes: 1_000, turns: 100, tokens: 1_000_000, escalations: 0 });
+  s.store.beginTurn(budgeted.assignmentId);
+  s.store.startWorkerTurn(budgeted.assignmentId, "dispatch");
+  s.advance(60 * 60_000);
+  s.store.finishWorkerTurn(budgeted.assignmentId, "completed", null);
+  s.store.endTurn(budgeted.assignmentId, null);
+
+  let calls = 0;
+  s.breakSemon(async () => { calls += 1; throw new Error("must not run"); });
+  const paused: number[] = [];
+  const pass = await watchdog({ ...s.options(), disableSemonStalls: true, onBudgetPause: (id) => paused.push(id) });
+  assert.equal(calls, 0);
+  assert.deepEqual(pass.failed, []);
+  assert.equal(pass.checked.find((item) => item.assignmentId === errored.assignmentId)?.stallId, 3);
+  assert.equal(s.store.getStall(3).cause, "same turn error twice");
+  assert.deepEqual(paused, [budgeted.assignmentId]);
+  assert.equal(s.store.getTicket(budgeted.ticketId).state, "paused");
+  assert.equal(s.store.getStall(1).clearedAt, null);
+  assert.notEqual(s.store.getStall(2).clearedAt, null);
+});
+
 test("a Semon stall on a native Worker's branch is recorded once per episode", async () => {
   const s = setup();
   const a = s.startWorker(1);

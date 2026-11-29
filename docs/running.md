@@ -3,7 +3,7 @@
 `ostromd` is a user service. Install the two commands from a checkout with `npm link`
 (they run their TypeScript directly on Node 24). Put the runtime configuration in
 `~/.config/ostrom/env` (including `OSTROM_REPO`, `OSTROM_ALLOWLIST`, `OSTROM_DB`,
-worker, router, Watchdog, and optional `OSTROM_SEMON_URL` variables). Set `OSTROM_SEMON_URL` to the Semon viewer base URL to add links to Worker sessions in the GitHub status card and `ostrom show`; a new session can return 404 for a few seconds while Semon indexes it. It must also set `PATH`: systemd starts user services
+worker, router, Watchdog, and optional `OSTROM_DISABLE_SEMON_STALLS` and `OSTROM_SEMON_URL` variables). Set `OSTROM_DISABLE_SEMON_STALLS=true` to skip Watchdog Semon reads while retaining budget and repeated-error checks. Set `OSTROM_SEMON_URL` to the Semon viewer base URL to add links to Worker sessions in the GitHub status card and `ostrom show`; a new session can return 404 for a few seconds while Semon indexes it. It must also set `PATH`: systemd starts user services
 with a minimal one, and the daemon and its Workers need `node`, `ostromd`, `git`, `gh`, `semon`,
 `codex` and `claude`. Copy your shell's value, for example with
 `echo "PATH=$PATH" >> ~/.config/ostrom/env`. Then install the checked-in unit:
@@ -15,7 +15,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now ostromd
 ```
 
-The daemon runs `ostromd run --interval 60`, restarts after failures, and writes
+The daemon runs `ostromd run --interval 120`, restarts after failures, and writes
 logs to the user journal. Inspect it with `journalctl --user -u ostromd`. Each ticket Worker gets a
 worktree in the configured repository clone. Ostrom fetches `origin/<OSTROM_WORKER_BASE>` before
 creating the ticket branch from that fetched ref; if the fetch fails, dispatch fails instead of using

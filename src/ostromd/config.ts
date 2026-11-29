@@ -112,9 +112,11 @@ export function loadRouterConfig(env: Record<string, string | undefined>): Route
 // as stalled. It is Semon's `--idle-minutes` threshold.
 //
 //   OSTROM_STALL_MINUTES  a positive whole number of minutes, e.g. 20
+//   OSTROM_DISABLE_SEMON_STALLS  true/1 to skip Semon reads; defaults to false
 
 export interface WatchdogConfig {
   idleMinutes: number;
+  disableSemonStalls: boolean;
 }
 
 export function loadWatchdogConfig(env: Record<string, string | undefined>): WatchdogConfig {
@@ -122,5 +124,14 @@ export function loadWatchdogConfig(env: Record<string, string | undefined>): Wat
   if (!/^[1-9]\d*$/.test(value)) {
     throw new Error(`OSTROM_STALL_MINUTES must be a positive whole number of minutes, got ${JSON.stringify(value)}`);
   }
-  return { idleMinutes: Number(value) };
+  const disableValue = env["OSTROM_DISABLE_SEMON_STALLS"]?.trim().toLowerCase() ?? "";
+  let disableSemonStalls: boolean;
+  if (disableValue === "" || disableValue === "0" || disableValue === "false") disableSemonStalls = false;
+  else if (disableValue === "1" || disableValue === "true") disableSemonStalls = true;
+  else {
+    throw new Error(
+      `OSTROM_DISABLE_SEMON_STALLS must be unset, empty, 0, false, 1, or true, got ${JSON.stringify(env["OSTROM_DISABLE_SEMON_STALLS"])}`,
+    );
+  }
+  return { idleMinutes: Number(value), disableSemonStalls };
 }
