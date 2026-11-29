@@ -1232,7 +1232,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return panel;
   }
 
-  function reportSpend({ spend, health, friction, questionCardsObservedAt, ownerQuestionCardsByDay }) {
+  function reportSpend({ spend, health, friction, now, questionCardsObservedAt, ownerQuestionCardsByDay }) {
     const budgets = health.budgets.filter(({ enabled, scopeKind }) => enabled && scopeKind === "team");
     const budgetRows = budgets.map((budget) => {
       const measured = budget.spend?.status === "available" && Number.isFinite(budget.spend.preferredUsd)
