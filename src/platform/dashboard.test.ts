@@ -11,6 +11,7 @@ import { runInNewContext } from "node:vm";
 
 import { startPlatformApiServer } from "./api.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
+import { generateOwnerDigest } from "./digest.ts";
 import { PlatformStore } from "./store.ts";
 
 function read(base: URL, path: string, headers: OutgoingHttpHeaders = {}, method = "GET") {
@@ -268,11 +269,11 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
     },
   });
   await assert.rejects(authorizationError, { message: "Dashboard authorization failed." });
-  assert.deepEqual(calls, ["/v1/digest?window=13%3A00Z", "/v1/health/summary", "/v1/friction?status=open", "/v1/prs", "/v1/hosts"]);
+  assert.deepEqual(calls, ["/v1/digest?window=13%3A00Z", "/v1/digest?window=weekly", "/v1/health/summary", "/v1/friction?status=open", "/v1/prs", "/v1/hosts"]);
   assert(windowSelect.onchange);
   windowSelect.value = "weekly";
   windowSelect.onchange();
-  assert.deepEqual(calls.slice(5), ["/v1/digest?window=weekly", "/v1/health/summary", "/v1/friction?status=open", "/v1/prs"]);
+  assert.deepEqual(calls.slice(6), ["/v1/digest?window=weekly", "/v1/health/summary", "/v1/friction?status=open", "/v1/prs"]);
 });
 
 test("public dashboard verifies Access JWTs and refreshes its key cache at a bounded rate", async (t) => {
@@ -833,6 +834,33 @@ test("preview overview summarizes UTC activity, prioritizes goals, and renders S
   `, { assert });
 });
 
+test("preview shows zero-filled owner question cards for today and seven days, excluding approvals", async (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => "2026-11-28T13:00:00Z" });
+  t.after(() => store.close());
+  store.upsertT3HostState({ hostId: "east", label: "East", mcpUrl: "https://t3.example/mcp",
+    originNamespace: null, connectionState: "connected" });
+  store.recordT3Wait({ hostId: "east", threadId: "thread", requestId: "question-1", kind: "user_input",
+    questions: [{ question: "Continue?" }], occurredAt: "2026-11-28T09:00:00Z" });
+  store.recordT3Wait({ hostId: "east", threadId: "thread", requestId: "question-2", kind: "user_input",
+    questions: [{ question: "Retry?" }], occurredAt: "2026-11-27T09:00:00Z" });
+  store.recordT3Wait({ hostId: "east", threadId: "thread", requestId: "approval", kind: "approval",
+    questions: null, occurredAt: "2026-11-28T10:00:00Z" });
+  const questionDigest = generateOwnerDigest(store, { window: "weekly", now: "2026-11-28T13:00:00Z" });
+  const script = await dashboardScript("./dashboard-v2.html");
+  runInNewContext(String.raw`${previewDom}
+    ${script}
+    const health = { policyAlerts: [], pendingOwnerDecisions: [], budgets: [] };
+    const blank = context({ digest: { generatedAt: "2026-11-28T13:00:00Z", sections: { lanes: [] } },
+      health, friction: [], linkedPrs: [], goals: [], spend: { daily: {}, weekly: {}, monthly: {} } }, testingNow);
+    assert.match(throughputCard(blank).textContent, /Owner question cards · today 0 · 7d 0/);
+    const populated = context({ digest: questionDigest, questionDigest, health, friction: [], linkedPrs: [], goals: [],
+      spend: { daily: {}, weekly: {}, monthly: {} } }, testingNow);
+    assert.match(throughputCard(populated).textContent, /Owner question cards · today 1 · 7d 2 · 11-22: 0.*11-27: 1 · 11-28: 1/);
+    assert.match(reportSpend(populated).textContent, /Owner question cards · today 1 · 7d 2/);
+    assert.doesNotMatch(throughputCard(populated).textContent, /approval|True-S5|avoidable/i);
+  `, { assert });
+});
+
 test("preview does not page the owner for Chief PM triage goal_stale alerts", async () => {
   const script = await dashboardScript("./dashboard-v2.html");
   runInNewContext(String.raw`${previewDom}
@@ -1047,6 +1075,7 @@ test("preview fetches lane detail immediately on navigation and refreshes the ac
   const readFixture = (path: string) => {
     calls.push(path);
     if (path === "/v1/digest?window=13:00Z") return dailyDigest;
+    if (path === "/v1/digest?window=weekly") return { ...dailyDigest, sections: { ...sections, ownerQuestionCardsByDay: [] } };
     if (path === "/v1/health/summary") return health;
     if (path === "/v1/lanes/product/detail") return detail;
     if (path.startsWith("/v1/spend/summary")) return { status: "unavailable" };
@@ -1066,7 +1095,7 @@ test("preview fetches lane detail immediately on navigation and refreshes the ac
   const flushed = () => new Promise<void>((resolve) => { setImmediate(resolve); });
   await flushed();
   assert(poll);
-  assert.equal(calls.length, 8);
+  assert.equal(calls.length, 9);
   browser.navigate("#lane/product");
   assert.equal(calls.at(-1), "/v1/lanes/product/detail");
   await flushed();
@@ -1122,7 +1151,7 @@ test("preview report fetches the selected digest immediately and ignores a super
   }) as { choose(label: string): void; labels: string; selected: string; text: string };
   const flushed = () => new Promise<void>((resolve) => { setImmediate(resolve); });
   await flushed();
-  assert.equal(calls.filter((path) => path.includes("/v1/digest")).length, 1);
+  assert.equal(calls.filter((path) => path.includes("/v1/digest")).length, 2);
   assert.equal(calls[0], "/v1/digest?window=13:00Z");
   assert.equal(browser.labels, "Daily · 01:00Z|Daily · 13:00Z|Weekly");
   assert.equal(browser.selected, "Daily · 13:00Z");

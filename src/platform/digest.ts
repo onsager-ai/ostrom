@@ -54,10 +54,15 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
     const day = new Date(Date.parse(since) + index * 86_400_000).toISOString().slice(0, 10);
     return { day, count: counts.get(day) ?? 0 };
   });
+  const questionCardCounts = new Map(store.countOwnerQuestionCardsByDay(since).map(({ day, count }) => [day, count]));
+  const ownerQuestionCardsByDay = Array.from({ length: days }, (_, index) => {
+    const day = new Date(Date.parse(since) + index * 86_400_000).toISOString().slice(0, 10);
+    return { day, count: questionCardCounts.get(day) ?? 0 };
+  });
 
   const sections = {
     decisions, lanes, agents: health.agents, activeRuns: health.activeRuns, stalledRuns: health.stalledRuns,
-    waits: health.waits, prs, policyAlerts, interventionsByDay, openFrictionCount: friction.length,
+    waits: health.waits, prs, policyAlerts, interventionsByDay, ownerQuestionCardsByDay, openFrictionCount: friction.length,
     topOpenFriction: friction[0] ?? null, budgets, spend, githubPrs,
   };
   const summary = [
@@ -99,6 +104,7 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
     bullets(triageAlerts.map((event) => `${event.ruleCode} · ${markdownText(event.summary)}`)),
     `Open friction items: ${friction.length}. Top open item: ${markdownText(friction[0]?.summary ?? "None")}.`,
     `Owner interventions by day: ${interventionsByDay.map(({ day, count }) => `${day} (${count})`).join(", ")}.`,
+    `Owner question cards by day: ${ownerQuestionCardsByDay.map(({ day, count }) => `${day} (${count})`).join(", ")}.`,
     "## Budgets & Spend",
     bullets(sections.budgets.map((budget) => `${budget.scopeKind} ${markdownText(budget.scopeId ?? "")} · `
       + `${budget.period} cap USD ${budget.capUsd}${budget.enabled ? "" : " · disabled"} · `

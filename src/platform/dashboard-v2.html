@@ -513,7 +513,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return ruleCode === "goal_stale" || detail?.routeTo === "chief_pm" || detail?.ownerPage === false;
   }
 
-  function context({ digest, health, friction, linkedPrs, goals, spend }, now) {
+  function context({ digest, questionDigest, health, friction, linkedPrs, goals, spend }, now) {
     const lanes = digest.sections.lanes;
     const decisions = health.pendingOwnerDecisions;
     const alerts = health.policyAlerts.filter((alert) => !isChiefPmTriageAlert(alert));
@@ -525,7 +525,15 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       lanes: laneRows(lanes, goals, decisions, alerts, week),
       laneNames: new Map(lanes.map(({ id, name }) => [id, name])),
       activity: activityByDay(linkedPrs, goals, observedAt),
+      ownerQuestionCardsByDay: questionDigest?.sections?.ownerQuestionCardsByDay ?? [],
     };
+  }
+
+  function ownerQuestionCardsLine(rows, now) {
+    const total = rows.reduce((sum, { count }) => sum + count, 0);
+    const today = rows.find(({ day }) => day === utcDay(now))?.count ?? 0;
+    const daily = rows.map(({ day, count }) => `${shortDay(Date.parse(`${day}T00:00:00Z`))}: ${count}`).join(" · ");
+    return `Owner question cards · today ${today} · 7d ${total}${daily ? ` · ${daily}` : ""}`;
   }
 
   function alertLabel(alert, laneNames) {
@@ -751,10 +759,11 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return group("div", "stack", legend, group("div", "", chart, dates));
   }
 
-  function throughputCard({ activity, friction }) {
+  function throughputCard({ activity, friction, ownerQuestionCardsByDay, now }) {
     const panel = card("Daily throughput", "chart", body(throughput(activity)),
       group("div", "card-foot", el("strong", `${friction.length} open friction`),
-        ...(friction.length ? [el("p", friction[0].summary)] : [])));
+        ...(friction.length ? [el("p", friction[0].summary)] : []),
+        el("p", ownerQuestionCardsLine(ownerQuestionCardsByDay, now))));
     panel.firstChild.append(tag("7 days · UTC"));
     return panel;
   }
@@ -1222,7 +1231,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return panel;
   }
 
-  function reportSpend({ spend, health, friction, now }) {
+  function reportSpend({ spend, health, friction, now, ownerQuestionCardsByDay }) {
     const budgets = health.budgets.filter(({ enabled, scopeKind }) => enabled && scopeKind === "team");
     const budgetRows = budgets.map((budget) => {
       const measured = budget.spend?.status === "available" && Number.isFinite(budget.spend.preferredUsd)
@@ -1245,6 +1254,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     list.id = "report-friction";
     const panel = card("Spend & Harness Friction", "wallet",
       body(spendTotals(spend), note("Semon · USD · month to date"),
+        note(ownerQuestionCardsLine(ownerQuestionCardsByDay, now)),
         ...(budgetRows.length ? budgetRows : [note("No team budget configured")]),
         note("By-model & by-lane breakdown: No data yet (awaiting Semon rollup)")),
       group("div", "card-foot stack", el("h3", "Open Friction"), rows.length ? list : note("No open friction items"),
@@ -1432,8 +1442,9 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     try {
       const defaultDigest = read(digestEndpoint(defaultReportWindow));
       void refreshRoute(defaultDigest);
-      const [digest, health, friction, linkedPrs, goals, daily, weekly, monthly] = await Promise.all([
+      const [digest, questionDigest, health, friction, linkedPrs, goals, daily, weekly, monthly] = await Promise.all([
         defaultDigest,
+        read(digestEndpoint("weekly")),
         read("/v1/health/summary"),
         read("/v1/friction?status=open"),
         read("/v1/prs"),
@@ -1441,7 +1452,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
         ...spendPeriods.map(([period]) => read(`/v1/spend/summary?period=${period}&source=semon&rollupOnly=true`)),
       ]);
       const now = Date.now();
-      ctx = context({ digest, health, friction, linkedPrs, goals, spend: { daily, weekly, monthly } }, now);
+      ctx = context({ digest, questionDigest, health, friction, linkedPrs, goals, spend: { daily, weekly, monthly } }, now);
       render();
       lastSuccess = now;
       refreshFailed = false;

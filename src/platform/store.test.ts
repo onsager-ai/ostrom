@@ -548,6 +548,25 @@ test("seeded policy rules observe, and the friction count uses UTC days and owne
   assert.equal(store.listFriction({ status: "open" }).at(-1)?.id, entry.id);
 });
 
+test("owner question card counts use user_input waits by UTC day and validate sinceIso", (t) => {
+  const store = memory(t, () => "2026-11-28T13:00:00Z");
+  store.upsertT3HostState({ hostId: "east", label: "East", mcpUrl: "https://t3.example/mcp",
+    originNamespace: null, connectionState: "connected" });
+  const wait = (requestId: string, kind: "user_input" | "approval", occurredAt: string) => store.recordT3Wait({
+    hostId: "east", threadId: "thread", requestId, kind,
+    questions: kind === "user_input" ? [{ question: "Continue?" }] : null, occurredAt,
+  });
+  wait("question-yesterday", "user_input", "2026-11-27T23:30:00Z");
+  wait("question-today", "user_input", "2026-11-28T00:30:00Z");
+  wait("approval-today", "approval", "2026-11-28T02:00:00Z");
+
+  assert.deepEqual(store.countOwnerQuestionCardsByDay(), [
+    { day: "2026-11-27", count: 1 }, { day: "2026-11-28", count: 1 },
+  ]);
+  assert.deepEqual(store.countOwnerQuestionCardsByDay("2026-11-28T00:00:00Z"), [{ day: "2026-11-28", count: 1 }]);
+  assert.throws(() => store.countOwnerQuestionCardsByDay("invalid"), { name: "PlatformValidationError", message: "invalid sinceIso" });
+});
+
 test("resolving policy events keeps friction open while any alert shares its rule and summary", (t) => {
   const now = "2026-11-28T13:00:00.000Z";
   const store = memory(t, () => now);

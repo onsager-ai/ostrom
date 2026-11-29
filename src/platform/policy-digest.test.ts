@@ -73,10 +73,14 @@ test("observes failures and authority mismatches once, reports health, and gener
     assert.equal(digest.sections.openFrictionCount, 3);
     assert.equal(digest.sections.interventionsByDay.length, 7);
     assert.deepEqual(digest.sections.interventionsByDay.at(-1), { day: "2026-11-27", count: 1 });
+    assert.equal(digest.sections.ownerQuestionCardsByDay.length, 7);
+    assert.deepEqual(digest.sections.ownerQuestionCardsByDay.at(-1), { day: "2026-11-27", count: 1 });
+    assert.deepEqual(digest.sections.ownerQuestionCardsByDay.at(-2), { day: "2026-11-26", count: 0 });
     assert.equal(digest.sections.spend.status, "unavailable");
     assert.equal(digest.sections.spend.coverage, "unknown");
     for (const entry of ["owner-now", "Ship updates weekly", "unapproved", "stalled", "authority_routing", "two_failure_stop",
       "Open friction items: 3", "Spend: unavailable", "Continue?", "CI passed"]) assert(digest.markdown.includes(entry), entry);
+    assert(digest.markdown.includes("Owner question cards by day: 2026-11-21 (0), 2026-11-22 (0), 2026-11-23 (0), 2026-11-24 (0), 2026-11-25 (0), 2026-11-26 (0), 2026-11-27 (1)."));
 
     store.expireDecision(mismatch.id, { actor: "Manager" });
     store.upsertRun({ ...run, id: "success", externalRunRef: "success", status: "completed",
