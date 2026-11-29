@@ -43,7 +43,8 @@ test("all four MCP results project only the allowed status fields", async () => 
   const privateLane = { ...lane, id: "lane_private", slug: "ops", name: "Operations" };
   const privateGoal = { ...goal, statement: `Contact ${lane.ownerAgentId} about ${decision.evidence.account}` };
   const alerts = [
-    { ruleCode: "pr_green_ci", summary: "Private alert body", detail: decision.evidence },
+    { ruleCode: "pr_green_ci", summary: "Private alert body", detail: { ...decision.evidence, routeTo: "lane_manager", ownerPage: false } },
+    { ruleCode: "two_failure_stop", summary: "Repeated CI failure", detail: {} },
     { ruleCode: "goal_stale", summary: "releases: no recorded goal update for 24h",
       detail: { laneSlug: "releases", staleHours: 24, routeTo: "chief_pm", ownerPage: false } },
     { ruleCode: "private-custom-rule", summary: "More private alert text" },
@@ -155,7 +156,8 @@ test("all four MCP results project only the allowed status fields", async () => 
     assert.equal(latest.window, "weekly");
     assert.match(latest.markdown, /Approve the release/);
     assert.match(latest.markdown, /Ship three releases/);
-    assert.ok(latest.markdown.includes("pr\\_green\\_ci · 1"));
+    assert.ok(latest.markdown.includes("two\\_failure\\_stop · 1"));
+    assert.ok(!latest.markdown.includes("pr\\_green\\_ci"));
     assert.ok(!latest.markdown.includes("goal\\_stale"), "Chief PM triage must not appear as an owner policy alert");
     assert.equal((await call("read_latest_digest")).window, "01:00Z");
     assert.deepEqual(new Set(calls), new Set([...routes.keys()].map((path) => `GET ${path}`)));

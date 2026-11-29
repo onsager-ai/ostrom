@@ -13,7 +13,19 @@ const urgencyOrder = { incident: 0, blocking_today: 1, digest: 2 };
 export function isChiefPmTriageAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
   const { detail } = event;
   const fields = detail !== null && typeof detail === "object" && !Array.isArray(detail) ? detail : {};
-  return event.ruleCode === "goal_stale" || fields.routeTo === "chief_pm" || fields.ownerPage === false;
+  return event.ruleCode === "goal_stale" || fields.routeTo === "chief_pm";
+}
+
+export function isLaneManagerAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
+  const { detail } = event;
+  const fields = detail !== null && typeof detail === "object" && !Array.isArray(detail) ? detail : {};
+  return event.ruleCode === "pr_green_ci" || fields.routeTo === "lane_manager";
+}
+
+export function isOwnerPageAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
+  const { detail } = event;
+  const fields = detail !== null && typeof detail === "object" && !Array.isArray(detail) ? detail : {};
+  return !isChiefPmTriageAlert(event) && !isLaneManagerAlert(event) && fields.ownerPage !== false;
 }
 
 export function pendingDecisions(store: PlatformStore): Decision[] {
@@ -197,12 +209,13 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
     }
     if (!twoFailureStop && enabled.has(ciRule) && (
       pr.rollupState === "failure" || pr.rollupState === "error"
-      || (pr.rollupState === "pending" && store.hasOpenPolicyEvent(ciRule, key))
+      || (pr.rollupState === "pending" && pr.consecutiveFailures > 0 && store.hasOpenPolicyEvent(ciRule, key))
     )) {
       ciKeys.push(key);
       if (pr.rollupState !== "pending") {
         const event = store.recordDedupedPolicyEvent({
-          ruleCode: ciRule, laneId: lane?.id ?? null, summary: `${prefix}${name}: ${cause}`, detail,
+          ruleCode: ciRule, laneId: lane?.id ?? null, summary: `${prefix}${name}: ${cause}`,
+          detail: { ...detail, routeTo: "lane_manager", ownerPage: false },
         }, key, now);
         if (event !== null) events.push(event);
       }

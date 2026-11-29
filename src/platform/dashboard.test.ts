@@ -863,7 +863,7 @@ test("preview shows zero-filled owner question cards for today and seven days, e
   `, { assert, questionDigest, populatedHealth });
 });
 
-test("preview does not page the owner for Chief PM triage goal_stale alerts", async () => {
+test("preview excludes Chief PM and Lane Manager alerts from owner risk surfaces", async () => {
   const script = await dashboardScript("./dashboard-v2.html");
   runInNewContext(String.raw`${previewDom}
     ${script}
@@ -871,21 +871,32 @@ test("preview does not page the owner for Chief PM triage goal_stale alerts", as
     const goals = [{ laneId: "stale", weekStart: "2026-11-23", metricCurrent: 1, metricTarget: 4, metricName: "Items" }];
     const triage = { ruleCode: "goal_stale", laneId: "stale", summary: "Stale lane: no recorded goal update for 24h",
       detail: { routeTo: "chief_pm", ownerPage: false } };
+    const laneManager = { ruleCode: "pr_green_ci", laneId: "stale", summary: "Stale lane: CI checks failed",
+      detail: { routeTo: "lane_manager", ownerPage: false } };
+    const repeatedFailure = { ruleCode: "two_failure_stop", laneId: "stale", summary: "Two failures", detail: {} };
     const health = { pendingOwnerDecisions: [], policyAlerts: [triage], budgets: [], agents: [], activeRuns: [], stalledRuns: [] };
     const build = (policyAlerts) => context({ digest: { generatedAt: "2026-11-28T12:59:30Z", sections: { lanes } },
       health: { ...health, policyAlerts }, goals, linkedPrs: [], spend: {}, friction: [] }, testingNow);
 
-    ctx = build([triage]);
+    ctx = build([triage, laneManager]);
     const quiet = summaryTiles(ctx);
     assert.match(quiet.textContent, /At risk0 alerts/);
     assert.equal(quiet.children[1].title, "All clear");
     const quietLanes = goalsCard(ctx, true).textContent;
     assert.match(quietLanes, /Stale lane Active/);
     assert.doesNotMatch(quietLanes, /At risk/);
+    const directory = lanesDirectory(ctx)[2].textContent;
+    assert.match(directory, /Stale lane/);
+    assert.doesNotMatch(directory, /At risk/);
+    const scorecard = reportScorecard(lanes, ctx, ctx.week).textContent;
+    assert.match(scorecard, /Stale lane/);
+    assert.doesNotMatch(scorecard, /At risk/);
 
-    ctx = build([triage, { ruleCode: "two_failure_stop", laneId: "stale", summary: "Two failures", detail: {} }]);
+    ctx = build([triage, laneManager, repeatedFailure]);
     assert.match(summaryTiles(ctx).textContent, /At risk1 alert/);
     assert.match(goalsCard(ctx, true).textContent, /Stale lane At risk/);
+    assert.match(lanesDirectory(ctx)[2].textContent, /Stale lane.*At risk/);
+    assert.match(reportScorecard(lanes, ctx, ctx.week).textContent, /Stale lane At risk/);
   `, { assert });
 });
 

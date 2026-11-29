@@ -1,5 +1,5 @@
 import { readSpendSummary } from "./budget-observer.ts";
-import { isChiefPmTriageAlert } from "./policy-observer.ts";
+import { isOwnerPageAlert } from "./policy-observer.ts";
 import type { PlatformStore } from "./store.ts";
 import type { Agent, Lane, T3ThreadPr } from "./types.ts";
 
@@ -91,9 +91,9 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date) {
   const prs = linkedPullRequests(store, lane, laneAgents);
   const decisions = store.listDecisions({ laneId: lane.id }).filter((decision) => decision.status === "pending"
     || recent(decision.createdAt, 7) || recent(decision.decidedAt, 7));
-  // Chief PM triage alerts stay out of the owner-facing alerts; the timeline below still shows them.
+  // Non-owner alerts stay out of owner-facing alerts; the timeline below retains them.
   const openAlerts = store.listOpenPolicyEvents().filter(({ laneId }) => laneId === lane.id);
-  const alerts = openAlerts.filter((alert) => !isChiefPmTriageAlert(alert));
+  const alerts = openAlerts.filter(isOwnerPageAlert);
   const friction = store.listFriction({ status: "open" }).filter(({ laneId }) => laneId === lane.id);
   const spend = readSpendSummary(store, { scopeKind: "lane", scopeId: lane.id, period: "weekly", source: "semon" }, now, { rollupOnly: true });
 
