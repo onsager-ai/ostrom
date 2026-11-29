@@ -777,7 +777,7 @@ test("preview overview summarizes UTC activity, prioritizes goals, and renders S
 
     assert.equal(ctx.lanes.map(({ lane }) => lane.id).join(","), "waiting,risk,ongoing,old");
     const laneText = goalsCard(ctx, true).textContent;
-    assert.match(laneText, /Waiting laneWaiting on owner.*Risk laneAt risk.*OngoingActive3\/811-29.*Prior weekNo goal/);
+    assert.match(laneText, /Waiting lane Waiting on owner.*Risk lane At risk.*Ongoing Active3\/811-29.*Prior week No goal/);
     assert.doesNotMatch(laneText, /99\/99/);
     assert.equal(overview({ ...ctx, decisions: [] }).flatMap(descendants).filter((node) => node.href === "#lane/ongoing").length, 2);
 
@@ -903,7 +903,7 @@ test("preview lane directory filters stored goals and links to the in-Ostrom lan
     const visibleLanes = () => descendants(view).filter((node) => node.className === "lane-row");
     const button = (label) => descendants(view).find((node) => node.tag === "button" && node.textContent === label);
     assert.equal(visibleLanes().map((row) => row.href).join(","), "#lane/prod,#lane/ops,#lane/docs,#lane/paused,#lane/archive");
-    assert.match(visibleLanes()[0].textContent, /ProductActiveShip the releaseDone 2\/3Due 11-30›/);
+    assert.match(visibleLanes()[0].textContent, /Product Active Ship the releaseDone 2\/3Due 11-30›/);
     assert(descendants(visibleLanes()[0]).some((node) => node.attrs["aria-label"] === "PRs: 2/3"));
     for (const [name, slug] of [["At risk", "ops"], ["Waiting", "docs"], ["Active", "prod"], ["Paused", "paused"]]) {
       button(name).onclick();
@@ -1214,11 +1214,11 @@ test("preview executive report displays platform records, rollup coverage and th
     const score = descendants(view).filter((node) => node.className === "matrix-row report-score");
     assert.equal(score.length, 12);
     assert.equal(score[0].href, "#lane/lane-8");
-    assert.match(score[0].textContent, /Lane 8WaitingPlan lane-8—12-01/);
+    assert.match(score[0].textContent, /Lane 8 Waiting Plan lane-8—12-01/);
     assert.equal(score[1].href, "#lane/lane-9");
-    assert.match(score[1].textContent, /Lane 9At riskShip two updates2\/411-30/);
+    assert.match(score[1].textContent, /Lane 9 At risk Ship two updates2\/411-30/);
     assert(descendants(score[1]).some((node) => node.attrs["aria-label"] === "Releases: 2/4"));
-    assert.match(score.at(-1).textContent, /Lane 11Paused/);
+    assert.match(score.at(-1).textContent, /Lane 11 Paused/);
     assert.match(view.textContent, /Weekly ScorecardWeek of Nov 23LaneDoneDue/);
 
     assert.match(panel("card report-spend").textContent, /Spend & Harness FrictionPartialToday\$17\.50This week\$51\.00Month est\.\$173\.21/);

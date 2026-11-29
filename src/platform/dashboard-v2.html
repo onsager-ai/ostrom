@@ -140,6 +140,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .tile-label { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 13px; font-weight: 500; color: var(--muted); white-space: nowrap }
+.tile-label > span { overflow: hidden; text-overflow: ellipsis }
 .tile-label .icon { width: 14px; height: 14px }
 .tile.callout { background: var(--tint) }
 .tile.callout strong { color: var(--accent-text) }
@@ -152,7 +153,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 .card-foot { border-top: 1px solid var(--line); padding: 8px var(--pad); color: var(--muted) }
 .card-foot strong { color: var(--ink) }
 .matrix-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) 52px 40px 42px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 52px minmax(40px, auto) 42px;
   align-items: center; gap: 10px; min-height: 44px; padding: 4px var(--pad); border-bottom: 1px solid var(--line);
 }
 .matrix-row:last-child { border-bottom: 0 }
@@ -191,8 +192,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 .rows li.run-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding-block: 4px }
 .rows li.run-row:last-child { padding-bottom: 0 }
 .run-who { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0 }
-.run-who strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500 }
-.run-who strong { flex: 0 1 auto }
+.run-who strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; flex: 0 1 auto }
 .run-who .model { flex: 0 100 auto; min-width: 18px }
 .run-state { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 500; white-space: nowrap }
 .run-end { display: flex; align-items: center; gap: 8px; flex: none }
@@ -346,7 +346,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   .app-header { padding-inline: 8px }
   .brand { gap: 6px }
   .summary .tile { padding-inline: 7px }
-  .matrix-row { grid-template-columns: minmax(0, 1fr) 36px 40px 42px; gap: 6px; padding-inline: 10px }
+  .matrix-row { grid-template-columns: minmax(0, 1fr) 36px minmax(40px, auto) 42px; gap: 6px; padding-inline: 10px }
 }
 </style>
 </head>
@@ -584,7 +584,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       const progress = goal ? `${goal.metricCurrent ?? "—"}/${goal.metricTarget}` : "—";
       const plan = planFor(goal);
       const due = dueDate(plan?.due) ?? dueDate(plan?.targetDate);
-      const laneCell = group("div", "lineup", icon(...statusMarks[status]), el("span", lane.name, "lane-name"), srOnly(status));
+      const laneCell = group("div", "lineup", icon(...statusMarks[status]), el("span", lane.name, "lane-name"), srOnly(` ${status}`));
       const progressLabel = goal ? `${goal.metricName}: ${progress}` : "No current-week goal";
       return laneLink(lane, "matrix-row", laneCell, meter(goal?.metricCurrent, goal?.metricTarget, progressLabel, tone),
         el("span", progress, "mono"), el("span", due ? shortDay(due.time) : "—", "mono muted"));
@@ -891,7 +891,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
         if (query && ![lane.name, lane.slug, goal?.statement].some((value) => value?.toLowerCase().includes(query))) return [];
         const [label, tone, mark] = laneStates[state];
         return [laneLink(lane, "lane-row", rowMark(mark, tone), group("div", "row-copy",
-          el("strong", lane.name), srOnly(label), srOnly(goal?.statement ?? "No goal recorded")),
+          el("strong", lane.name), srOnly(` ${label}`), srOnly(` ${goal?.statement ?? "No goal recorded"}`)),
           ...(goal ? [goalMeta(goal, tone)] : []), el("span", "›", "accent"))];
       });
       list.replaceChildren(...(rows.length ? rows : [body(note(ctx.lanes.length ? "No lanes match these filters." : "No lanes registered."))]));
@@ -1207,8 +1207,8 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       const due = dueDate(plan?.due) ?? dueDate(plan?.targetDate);
       const done = Number.isFinite(goal?.metricCurrent) ? progress(goal) : "—";
       return laneLink(lane, "matrix-row report-score",
-        group("span", "lineup", icon(mark, tone), el("strong", lane.name, "lane-name"), srOnly(label),
-          ...(goal ? [srOnly(goal.statement)] : [])),
+        group("span", "lineup", icon(mark, tone), el("strong", lane.name, "lane-name"), srOnly(` ${label}`),
+          ...(goal ? [srOnly(` ${goal.statement}`)] : [])),
         ...(done === "—" ? [el("span")] : [meter(goal.metricCurrent, goal.metricTarget, `${goal.metricName}: ${done}`, tone)]),
         el("span", done, "mono"), el("span", due ? shortDay(due.time) : "—", "mono muted"));
     }));
