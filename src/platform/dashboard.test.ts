@@ -903,7 +903,7 @@ test("preview lane directory filters stored goals and links to the in-Ostrom lan
     const visibleLanes = () => descendants(view).filter((node) => node.className === "lane-row");
     const button = (label) => descendants(view).find((node) => node.tag === "button" && node.textContent === label);
     assert.equal(visibleLanes().map((row) => row.href).join(","), "#lane/prod,#lane/ops,#lane/docs,#lane/paused,#lane/archive");
-    assert.match(visibleLanes()[0].textContent, /ProductActiveShip the releaseDone 2\/3Due 11-30›/);
+    assert.match(visibleLanes()[0].textContent, /Product Active Ship the releaseDone 2\/3Due 11-30›/);
     assert(descendants(visibleLanes()[0]).some((node) => node.attrs["aria-label"] === "PRs: 2/3"));
     for (const [name, slug] of [["At risk", "ops"], ["Waiting", "docs"], ["Active", "prod"], ["Paused", "paused"]]) {
       button(name).onclick();
@@ -956,7 +956,7 @@ test("preview lane detail renders the six sections and uses only safe GitHub PR 
     assert(navItems.filter(({ key }) => key === "lanes").every(({ link }) => link.attrs["aria-current"] === "page"));
     assert.equal(descendants(view).filter((node) => node.tag === "h2").map((node) => node.textContent).join("|"),
       "Current Goal & Next Step|Recent PRs & Merges|Running Workers|Lane Spend|Decisions & Blockers|Activity Timeline");
-    assert.match(view.textContent, /At riskProduct.*Publish an updateDone 1\/2Due 11-30Next: Review the draft/);
+    assert.match(view.textContent, /At riskProduct.* Publish an updateDone 1\/2Due 11-30Next: Review the draft/);
     assert.match(view.textContent, /Goal History · 1Cut the previous releaseWeek of 2026-11-16 · Releases 1\/1Completed/);
     assert.match(view.textContent, /Recent PRs & Merges#7 Update 7org\/product · 1\/25 checks failed · 2 consecutive headsFailing›#5 Update 5org\/product · re-runningPending›/);
     assert.match(view.textContent, /#4 Update 4org\/product · Checks passedPassing›/);
@@ -1214,9 +1214,9 @@ test("preview executive report displays platform records, rollup coverage and th
     const score = descendants(view).filter((node) => node.className === "matrix-row report-score");
     assert.equal(score.length, 12);
     assert.equal(score[0].href, "#lane/lane-8");
-    assert.match(score[0].textContent, /Lane 8WaitingPlan lane-8—12-01/);
+    assert.match(score[0].textContent, /Lane 8 Waiting Plan lane-8—12-01/);
     assert.equal(score[1].href, "#lane/lane-9");
-    assert.match(score[1].textContent, /Lane 9At riskShip two updates2\/411-30/);
+    assert.match(score[1].textContent, /Lane 9 At risk Ship two updates2\/411-30/);
     assert(descendants(score[1]).some((node) => node.attrs["aria-label"] === "Releases: 2/4"));
     assert.match(score.at(-1).textContent, /Lane 11Paused/);
     assert.match(view.textContent, /Weekly ScorecardWeek of Nov 23LaneDoneDue/);
