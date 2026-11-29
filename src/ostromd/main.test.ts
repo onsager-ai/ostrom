@@ -51,20 +51,26 @@ function withDb(body: (dbPath: string) => Promise<void>) {
 test(
   "a tick records Watchdog health: failure with its error, then success",
   withDb(async (dbPath) => {
-    const github = new FakeGitHub(() => new Date());
-    const health = { lastAttemptAt: null as string | null, lastSuccess: null as boolean | null, lastSuccessAt: null as string | null, error: null as string | null };
-    const failed = deps(tickEnv(dbPath), github.gh, async () => ({ code: 1, stdout: "", stderr: "semon unavailable" }));
-    assert.equal(await main(["dev", "tick"], { ...failed.deps, watchdogHealth: health }), 1);
-    assert.equal(health.lastSuccess, false);
-    assert.notEqual(health.lastAttemptAt, null);
-    assert.equal(health.lastSuccessAt, null);
-    assert.match(health.error ?? "", /semon unavailable/);
+    const store = seedRunningAssignment(dbPath);
+    try {
+      const github = new FakeGitHub(() => new Date());
+      const health = { lastAttemptAt: null as string | null, lastSuccess: null as boolean | null, lastSuccessAt: null as string | null, error: null as string | null };
+      const failed = deps(tickEnv(dbPath), github.gh, async () => ({ code: 1, stdout: "", stderr: "semon unavailable" }));
+      const workers = new Workers({ store, config: loadWorkerConfig(failed.deps.env), runners: failed.deps.runners!, addWorktree: failed.deps.addWorktree! });
+      assert.equal(await main(["dev", "tick"], { ...failed.deps, store, workers, watchdogHealth: health }), 1);
+      assert.equal(health.lastSuccess, false);
+      assert.notEqual(health.lastAttemptAt, null);
+      assert.equal(health.lastSuccessAt, null);
+      assert.match(health.error ?? "", /semon unavailable/);
 
-    const ok = deps(tickEnv(dbPath), github.gh, semonAnswer(20, []));
-    assert.equal(await main(["dev", "tick"], { ...ok.deps, watchdogHealth: health }), 0);
-    assert.equal(health.lastSuccess, true);
-    assert.equal(health.error, null);
-    assert.equal(health.lastSuccessAt, health.lastAttemptAt);
+      const ok = deps(tickEnv(dbPath), github.gh, semonAnswer(20, []));
+      assert.equal(await main(["dev", "tick"], { ...ok.deps, store, workers, watchdogHealth: health }), 0);
+      assert.equal(health.lastSuccess, true);
+      assert.equal(health.error, null);
+      assert.equal(health.lastSuccessAt, health.lastAttemptAt);
+    } finally {
+      store.close();
+    }
   }),
 );
 
@@ -312,7 +318,14 @@ test(
 );
 
 test("Watchdog config needs a positive whole number of minutes", () => {
-  assert.deepEqual(loadWatchdogConfig({ OSTROM_STALL_MINUTES: " 20 " }), { idleMinutes: 20 });
+  assert.deepEqual(loadWatchdogConfig({ OSTROM_STALL_MINUTES: " 20 " }), { idleMinutes: 20, disableSemonStalls: false });
+  for (const value of [undefined, "", "0", " FALSE "]) {
+    assert.equal(loadWatchdogConfig({ OSTROM_STALL_MINUTES: "20", OSTROM_DISABLE_SEMON_STALLS: value }).disableSemonStalls, false);
+  }
+  for (const value of ["1", " TRUE "]) {
+    assert.equal(loadWatchdogConfig({ OSTROM_STALL_MINUTES: "20", OSTROM_DISABLE_SEMON_STALLS: value }).disableSemonStalls, true);
+  }
+  assert.throws(() => loadWatchdogConfig({ OSTROM_STALL_MINUTES: "20", OSTROM_DISABLE_SEMON_STALLS: "yes" }), /unset, empty, 0, false, 1, or true/);
   for (const value of [undefined, "", "0", "1.5", "-3", "soon"]) {
     assert.throws(() => loadWatchdogConfig({ OSTROM_STALL_MINUTES: value }), /OSTROM_STALL_MINUTES/);
   }
@@ -392,6 +405,20 @@ const tickEnv = (dbPath: string) => ({
   OSTROM_REPO: "onsager-ai/ostrom", OSTROM_ALLOWLIST: "alice", OSTROM_DB: dbPath, ...workerEnv, ...routerEnv,
   OSTROM_STALL_MINUTES: "20",
 });
+
+function seedRunningAssignment(dbPath: string): Store {
+  const store = Store.open(dbPath);
+  const source = store.ensureSource("github", "onsager-ai/ostrom");
+  const thread = store.ensureThread({ sourceId: source.id, kind: "issue", number: 97, url: "https://github.com/onsager-ai/ostrom/issues/97" });
+  const trigger = store.insertTrigger({ sourceId: source.id, sourceEventId: "IC_seed", threadId: thread, kind: "issue_comment",
+    actor: "alice", url: "https://github.com/onsager-ai/ostrom/issues/97#issuecomment-seed", occurredAt: new Date() }).id;
+  const { ticketId } = store.recordDecision({ threadId: thread, triggerIds: [trigger], verdict: "accept", reason: "test" });
+  const assignmentId = store.createAssignment(ticketId!);
+  store.configureNativeAssignment(assignmentId, { harness: "codex", model: "gpt-6-luna", worktree: "/wt/seed",
+    branch: "ostrom/ticket-seed", machine: "host" });
+  store.startNativeAssignment(assignmentId, "session-seed");
+  return store;
+}
 /** The pass each summary line on stderr came from, in order. */
 const passes = (err: string[]) => err.map((line) => /^ostromd ([\w-]+):/.exec(line)?.[1]);
 
@@ -402,21 +429,27 @@ test("tick runs every pass once, in order", () => {
 test(
   "tick runs the passes in order, reports a failed one, runs the rest and exits non-zero",
   withDb(async (dbPath) => {
-    const github = new FakeGitHub(() => new Date());
-    const ok = deps(tickEnv(dbPath), github.gh, semonAnswer(20, []));
-    assert.equal(await main(["dev", "tick"], ok.deps), 0);
-    assert.deepEqual(passes(ok.err), [...TICK, "tick"]);
-    assert.match(ok.err.at(-1)!, /all 8 passes ran/);
+    const store = seedRunningAssignment(dbPath);
+    try {
+      const github = new FakeGitHub(() => new Date());
+      const ok = deps(tickEnv(dbPath), github.gh, semonAnswer(20, []));
+      const workers = new Workers({ store, config: loadWorkerConfig(ok.deps.env), runners: ok.deps.runners!, addWorktree: ok.deps.addWorktree! });
+      assert.equal(await main(["dev", "tick"], { ...ok.deps, store, workers }), 0);
+      assert.deepEqual(passes(ok.err), [...TICK, "tick"]);
+      assert.match(ok.err.at(-1)!, /all 8 passes ran/);
 
-    // Intake and Semon both fail; every other pass still runs, and the tick names the failures.
-    github.failWhen = () => new Error("HTTP 500");
-    const failed = deps(tickEnv(dbPath), github.gh, async () => ({ code: 127, stdout: "", stderr: "semon: not found" }));
-    assert.equal(await main(["dev", "tick"], failed.deps), 1);
-    assert.deepEqual(
-      passes(failed.err).filter((name, i, all) => name !== all[i - 1]),
-      [...TICK, "tick"],
-    );
-    assert.match(failed.err.at(-1)!, /failed: poll \(exit 1\), watchdog \(exit 1\)$/);
+      // Intake and Semon both fail; every other pass still runs, and the tick names the failures.
+      github.failWhen = () => new Error("HTTP 500");
+      const failed = deps(tickEnv(dbPath), github.gh, async () => ({ code: 127, stdout: "", stderr: "semon: not found" }));
+      assert.equal(await main(["dev", "tick"], { ...failed.deps, store, workers }), 1);
+      assert.deepEqual(
+        passes(failed.err).filter((name, i, all) => name !== all[i - 1]),
+        [...TICK, "tick"],
+      );
+      assert.match(failed.err.at(-1)!, /failed: poll \(exit 1\), watchdog \(exit 1\)$/);
+    } finally {
+      store.close();
+    }
   }),
 );
 

@@ -82,6 +82,7 @@ export interface WatchdogOptions {
   store: Store;
   semon: ProcessRunner;
   idleMinutes: number;
+  disableSemonStalls?: boolean;
   /** Clock used for budget evaluation; injectable for deterministic checks. */
   now?: () => Date;
   onBudgetPause?: (assignmentId: number) => void;
@@ -108,14 +109,17 @@ export interface WatchdogPass {
 export async function watchdog(options: WatchdogOptions): Promise<WatchdogPass> {
   const { store, idleMinutes, now = () => new Date() } = options;
   const pass: WatchdogPass = { checked: [], failed: [] };
-  let semon: SemonStall[] | null;
-  try {
-    semon = await readSemonStalls(options.semon, idleMinutes);
-  } catch (error) {
-    semon = null;
-    pass.failed.push({ what: "semon stalls", error: message(error) });
+  const running = store.runningAssignments();
+  if (running.length === 0) return pass;
+  let semon: SemonStall[] | null = null;
+  if (!options.disableSemonStalls) {
+    try {
+      semon = await readSemonStalls(options.semon, idleMinutes);
+    } catch (error) {
+      pass.failed.push({ what: "semon stalls", error: message(error) });
+    }
   }
-  for (const assignment of store.runningAssignments()) {
+  for (const assignment of running) {
     const found = assignment.branch === null ? undefined : semon?.find((stall) => stall.branch === assignment.branch);
     const matched = found !== undefined && semonCounts(found, assignment.turnStartedAt, idleMinutes, now()) ? found : undefined;
     const semonReason = matched?.stallReason ?? null;
@@ -131,7 +135,7 @@ export async function watchdog(options: WatchdogOptions): Promise<WatchdogPass> 
     if (ticket.state !== "open" || budget !== null) {
       if (ticket.state === "open" && budget !== null) {
         store.pauseTicketForBudget(ticket.id, budget);
-        checked.clearedStallId = store.clearStall(assignment.id);
+        if (!options.disableSemonStalls) checked.clearedStallId = store.clearStall(assignment.id);
         queueStatusCard(store, ticket.id, now());
         options.onBudgetPause?.(assignment.id);
       }

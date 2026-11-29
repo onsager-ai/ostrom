@@ -4,13 +4,15 @@ Milestone 1 step 6 (`docs/direction.md`). `ostromd watchdog` checks every runnin
 
 ## Signal
 
-The Watchdog makes one deterministic Semon read:
+The Watchdog makes one deterministic Semon read when at least one native Worker is running:
 
 ```sh
 semon query stalls --idle-minutes <OSTROM_STALL_MINUTES> --since 1d --json
 ```
 
 Semon reports native sessions waiting on a question, whose process has gone, or which produce no output. A Worker is matched by its worktree branch, `ostrom/ticket-<ticket>-<assignment>`. A failed Semon read makes the pass fail and does not clear an existing episode.
+
+Set `OSTROM_DISABLE_SEMON_STALLS=true` to skip Semon reads. The Watchdog still checks ticket budgets and repeated turn errors, and leaves open Semon stall episodes untouched. The option also accepts `1`, `0`, or `false` (case-insensitive); it defaults to false.
 
 Workers are driven turn by turn, so Semon's verdicts are read against the turn. Between turns no process runs and a Worker that waits for review produces no output, so only an unanswered question counts. During a turn, a verdict counts only once the turn itself has run for `OSTROM_STALL_MINUTES`, because Semon's idle clock starts at the session's last write, which may predate the turn.
 

@@ -361,9 +361,9 @@ export async function main(argv: readonly string[], deps: MainDeps = defaults): 
       return pass.failed.length === 0 ? 0 : 1;
     }
     if (command === "watchdog") {
-      const { idleMinutes } = loadWatchdogConfig(deps.env);
+      const { idleMinutes, disableSemonStalls } = loadWatchdogConfig(deps.env);
       const pass = await watchdog({
-        store, semon: deps.semon, idleMinutes,
+        store, semon: deps.semon, idleMinutes, disableSemonStalls,
         onBudgetPause: (assignmentId) => {
           workers().deliver(assignmentId, `budget-pause-${assignmentId}-${Date.now()}`,
             "The ticket budget has been reached. Push your work in progress, then stop and wait for Ostrom to resume you.", () => {});

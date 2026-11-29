@@ -3,10 +3,13 @@ Description=Ostrom background daemon
 
 [Service]
 Type=simple
+Nice=19
+CPUQuota=20%
+IOSchedulingClass=idle
 EnvironmentFile=%h/.config/ostrom/env
 # systemd's own PATH has neither Node nor the agent CLIs; the env file sets PATH, and env finds
 # ostromd on it.
-ExecStart=/usr/bin/env ostromd run --interval 60
+ExecStart=/usr/bin/env ostromd run --interval 120
 Restart=on-failure
 RestartSec=5
 StandardOutput=journal
