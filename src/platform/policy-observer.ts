@@ -1,13 +1,20 @@
 import { evaluateBudgets, readBudgetsAndSpend } from "./budget-observer.ts";
 import { goalStaleKey } from "./store.ts";
 import type { PlatformStore } from "./store.ts";
-import type { Decision, Run } from "./types.ts";
+import type { Decision, PolicyEvent, Run } from "./types.ts";
 
 const liveStatuses = new Set(["running", "waiting_input", "waiting_approval", "stalled"]);
 const ownerCategories = new Set<Decision["category"]>([
   "spending", "credentials", "infra_network", "release", "direction", "policy_exception", "weekly_plan", "owner_action",
 ]);
 const urgencyOrder = { incident: 0, blocking_today: 1, digest: 2 };
+
+// Chief PM triage alerts measure a counter lag, not stopped work, so they never page the owner.
+export function isChiefPmTriageAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
+  const { detail } = event;
+  const fields = detail !== null && typeof detail === "object" && !Array.isArray(detail) ? detail : {};
+  return event.ruleCode === "goal_stale" || fields.routeTo === "chief_pm" || fields.ownerPage === false;
+}
 
 export function pendingDecisions(store: PlatformStore): Decision[] {
   return store.listDecisions({ status: "pending" }).sort((a, b) =>
@@ -206,8 +213,11 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
       goalKeys.push(key);
       const event = store.recordDedupedPolicyEvent({
         ruleCode: "goal_stale", laneId: lane.id,
-        summary: `${lane.name} goal stale (no progress for ${staleHours}h+)`,
-        detail: { laneSlug: lane.slug, goalId: goal.id, updatedAt: goal.updatedAt, staleHours },
+        summary: `${lane.name}: no recorded goal update for ${staleHours}h`,
+        detail: {
+          laneSlug: lane.slug, goalId: goal.id, updatedAt: goal.updatedAt, staleHours,
+          routeTo: "chief_pm", ownerPage: false,
+        },
       }, key, now);
       if (event !== null) events.push(event);
     }

@@ -508,10 +508,15 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     }).sort((a, b) => a.rank - b.rank || a.lane.priorityRank - b.lane.priorityRank || a.lane.name.localeCompare(b.lane.name));
   }
 
+  // Mirrors isChiefPmTriageAlert in policy-observer.ts. Chief PM triage alerts are not owner pages.
+  function isChiefPmTriageAlert({ ruleCode, detail }) {
+    return ruleCode === "goal_stale" || detail?.routeTo === "chief_pm" || detail?.ownerPage === false;
+  }
+
   function context({ digest, health, friction, linkedPrs, goals, spend }, now) {
     const lanes = digest.sections.lanes;
     const decisions = health.pendingOwnerDecisions;
-    const alerts = health.policyAlerts;
+    const alerts = health.policyAlerts.filter((alert) => !isChiefPmTriageAlert(alert));
     const generatedAt = Date.parse(digest.generatedAt);
     const observedAt = Number.isFinite(generatedAt) ? generatedAt : now;
     const week = monday(observedAt);
