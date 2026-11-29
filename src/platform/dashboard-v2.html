@@ -527,7 +527,16 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       lanes: laneRows(lanes, goals, decisions, alerts, week),
       laneNames: new Map(lanes.map(({ id, name }) => [id, name])),
       activity: activityByDay(linkedPrs, goals, observedAt),
+      ownerQuestionCardsByDay: health.ownerQuestionCardsByDay ?? digest.sections?.ownerQuestionCardsByDay ?? [],
+      questionCardsObservedAt: observedAt,
     };
+  }
+
+  function ownerQuestionCardsLine(rows, observedAt) {
+    const total = rows.reduce((sum, { count }) => sum + count, 0);
+    const today = rows.find(({ day }) => day === utcDay(observedAt))?.count ?? 0;
+    const daily = rows.map(({ day, count }) => `${shortDay(Date.parse(`${day}T00:00:00Z`))}: ${count}`).join(" · ");
+    return `Owner question cards · today ${today} · 7d ${total}${daily ? ` · ${daily}` : ""}`;
   }
 
   function alertLabel(alert, laneNames) {
@@ -753,10 +762,11 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return group("div", "stack", legend, group("div", "", chart, dates));
   }
 
-  function throughputCard({ activity, friction }) {
+  function throughputCard({ activity, friction, ownerQuestionCardsByDay, questionCardsObservedAt }) {
     const panel = card("Daily throughput", "chart", body(throughput(activity)),
       group("div", "card-foot", el("strong", `${friction.length} open friction`),
-        ...(friction.length ? [el("p", friction[0].summary)] : [])));
+        ...(friction.length ? [el("p", friction[0].summary)] : []),
+        el("p", ownerQuestionCardsLine(ownerQuestionCardsByDay, questionCardsObservedAt))));
     panel.firstChild.append(tag("7 days · UTC"));
     return panel;
   }
@@ -1224,7 +1234,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return panel;
   }
 
-  function reportSpend({ spend, health, friction, now }) {
+  function reportSpend({ spend, health, friction, now, questionCardsObservedAt, ownerQuestionCardsByDay }) {
     const budgets = health.budgets.filter(({ enabled, scopeKind }) => enabled && scopeKind === "team");
     const budgetRows = budgets.map((budget) => {
       const measured = budget.spend?.status === "available" && Number.isFinite(budget.spend.preferredUsd)
@@ -1247,6 +1257,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     list.id = "report-friction";
     const panel = card("Spend & Harness Friction", "wallet",
       body(spendTotals(spend), note("Semon · USD · month to date"),
+        note(ownerQuestionCardsLine(ownerQuestionCardsByDay, questionCardsObservedAt)),
         ...(budgetRows.length ? budgetRows : [note("No team budget configured")]),
         note("By-model & by-lane breakdown: No data yet (awaiting Semon rollup)")),
       group("div", "card-foot stack", el("h3", "Open Friction"), rows.length ? list : note("No open friction items"),

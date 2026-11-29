@@ -677,6 +677,14 @@ export class PlatformStore {
       GROUP BY day ORDER BY day`, since?.toISOString() ?? null, since?.toISOString() ?? null);
   }
 
+  countOwnerQuestionCardsByDay(sinceIso?: string): { day: string; count: number }[] {
+    const since = sinceIso === undefined ? null : new Date(sinceIso);
+    if (since !== null && !Number.isFinite(since.getTime())) throw new PlatformValidationError("invalid sinceIso");
+    return this.all<{ day: string; count: number }>(`SELECT substr(occurred_at, 1, 10) AS day, count(*) AS count
+      FROM t3_pending_wait WHERE kind = 'user_input' AND (? IS NULL OR occurred_at >= ?)
+      GROUP BY day ORDER BY day`, since?.toISOString() ?? null, since?.toISOString() ?? null);
+  }
+
   upsertBudget(input: UpsertBudgetInput): Budget {
     const id = input.id === undefined ? newId("budget") : input.id;
     nonEmpty(id, "id");

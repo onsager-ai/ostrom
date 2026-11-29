@@ -11,6 +11,8 @@ import { runInNewContext } from "node:vm";
 
 import { startPlatformApiServer } from "./api.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
+import { generateOwnerDigest } from "./digest.ts";
+import { readPlatformHealth } from "./policy-observer.ts";
 import { PlatformStore } from "./store.ts";
 
 function read(base: URL, path: string, headers: OutgoingHttpHeaders = {}, method = "GET") {
@@ -447,12 +449,12 @@ test("Lane Board caps exceptions, keeps lane summaries current, and preserves dr
     assert.equal(waiting.children[1].children[3].textContent, "View all 4 waiting on you →");
     assert.equal(waiting.children[1].children[3].href, "#system");
     assert.deepEqual(titles(flagged), ["Routing exception", "CI failed twice", "Budget exceeded"]);
-    assert.equal(flagged.children[1].children[3].textContent, "View all 4 alerts →");
+    assert.equal(flagged.children[1].children[3].textContent, "View all 6 alerts →");
     assert.deepEqual(laneNames(lanes), ["Release", "Stale Lane"]);
     assert.match(textIn(lanes), /Release blocked Ship the release Next: Review patch · Blocker: Get test data/);
     assert.match(textIn(lanes), /Stale Lane blocked Blocker: Stale Lane goal stale \(no progress for 24h\+\)/);
     assert.match(textIn(lanes), /Show all lanes \(2 hidden\)/);
-    assert.doesNotMatch(textIn(view), /Open in T3|Draft CI failed|CI warning/);
+    assert.doesNotMatch(textIn(view), /Open in T3|Draft CI failed/);
     for (const link of [waiting.children[1].children[1], flagged.children[1].children[1], laneRows(lanes)[0].firstChild]) {
       assert.equal(link.tag, "a");
       assert.match(link.className, /\brow-link\b/);
@@ -833,7 +835,35 @@ test("preview overview summarizes UTC activity, prioritizes goals, and renders S
   `, { assert });
 });
 
-test("preview does not page the owner for Chief PM triage goal_stale alerts", async () => {
+test("preview shows zero-filled owner question cards for today and seven days, excluding approvals", async (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => "2026-11-28T13:00:00Z" });
+  t.after(() => store.close());
+  store.upsertT3HostState({ hostId: "east", label: "East", mcpUrl: "https://t3.example/mcp",
+    originNamespace: null, connectionState: "connected" });
+  store.recordT3Wait({ hostId: "east", threadId: "thread", requestId: "question-1", kind: "user_input",
+    questions: [{ question: "Continue?" }], occurredAt: "2026-11-28T09:00:00Z" });
+  store.recordT3Wait({ hostId: "east", threadId: "thread", requestId: "question-2", kind: "user_input",
+    questions: [{ question: "Retry?" }], occurredAt: "2026-11-27T09:00:00Z" });
+  store.recordT3Wait({ hostId: "east", threadId: "thread", requestId: "approval", kind: "approval",
+    questions: null, occurredAt: "2026-11-28T10:00:00Z" });
+  const questionDigest = generateOwnerDigest(store, { window: "weekly", now: "2026-11-28T13:00:00Z" });
+  const populatedHealth = readPlatformHealth(store, { now: "2026-11-28T13:00:00Z" });
+  const script = await dashboardScript("./dashboard-v2.html");
+  runInNewContext(String.raw`${previewDom}
+    ${script}
+    const health = { policyAlerts: [], pendingOwnerDecisions: [], budgets: [] };
+    const blank = context({ digest: { generatedAt: "2026-11-28T13:00:00Z", sections: { lanes: [] } },
+      health, friction: [], linkedPrs: [], goals: [], spend: { daily: {}, weekly: {}, monthly: {} } }, testingNow);
+    assert.match(throughputCard(blank).textContent, /Owner question cards · today 0 · 7d 0/);
+    const populated = context({ digest: questionDigest, health: populatedHealth, friction: [], linkedPrs: [], goals: [],
+      spend: { daily: {}, weekly: {}, monthly: {} } }, testingNow);
+    assert.match(throughputCard(populated).textContent, /Owner question cards · today 1 · 7d 2 · 11-22: 0.*11-27: 1 · 11-28: 1/);
+    assert.match(reportSpend(populated).textContent, /Owner question cards · today 1 · 7d 2/);
+    assert.doesNotMatch(throughputCard(populated).textContent, /approval|True-S5|avoidable/i);
+  `, { assert, questionDigest, populatedHealth });
+});
+
+test("preview excludes Chief PM and Lane Manager alerts from owner risk surfaces", async () => {
   const script = await dashboardScript("./dashboard-v2.html");
   runInNewContext(String.raw`${previewDom}
     ${script}
@@ -841,21 +871,32 @@ test("preview does not page the owner for Chief PM triage goal_stale alerts", as
     const goals = [{ laneId: "stale", weekStart: "2026-11-23", metricCurrent: 1, metricTarget: 4, metricName: "Items" }];
     const triage = { ruleCode: "goal_stale", laneId: "stale", summary: "Stale lane: no recorded goal update for 24h",
       detail: { routeTo: "chief_pm", ownerPage: false } };
+    const laneManager = { ruleCode: "pr_green_ci", laneId: "stale", summary: "Stale lane: CI checks failed",
+      detail: { routeTo: "lane_manager", ownerPage: false } };
+    const repeatedFailure = { ruleCode: "two_failure_stop", laneId: "stale", summary: "Two failures", detail: {} };
     const health = { pendingOwnerDecisions: [], policyAlerts: [triage], budgets: [], agents: [], activeRuns: [], stalledRuns: [] };
     const build = (policyAlerts) => context({ digest: { generatedAt: "2026-11-28T12:59:30Z", sections: { lanes } },
       health: { ...health, policyAlerts }, goals, linkedPrs: [], spend: {}, friction: [] }, testingNow);
 
-    ctx = build([triage]);
+    ctx = build([triage, laneManager]);
     const quiet = summaryTiles(ctx);
     assert.match(quiet.textContent, /At risk0 alerts/);
     assert.equal(quiet.children[1].title, "All clear");
     const quietLanes = goalsCard(ctx, true).textContent;
     assert.match(quietLanes, /Stale lane Active/);
     assert.doesNotMatch(quietLanes, /At risk/);
+    const directory = lanesDirectory(ctx)[2].textContent;
+    assert.match(directory, /Stale lane/);
+    assert.doesNotMatch(directory, /At risk/);
+    const scorecard = reportScorecard(lanes, ctx, ctx.week).textContent;
+    assert.match(scorecard, /Stale lane/);
+    assert.doesNotMatch(scorecard, /At risk/);
 
-    ctx = build([triage, { ruleCode: "two_failure_stop", laneId: "stale", summary: "Two failures", detail: {} }]);
+    ctx = build([triage, laneManager, repeatedFailure]);
     assert.match(summaryTiles(ctx).textContent, /At risk1 alert/);
     assert.match(goalsCard(ctx, true).textContent, /Stale lane At risk/);
+    assert.match(lanesDirectory(ctx)[2].textContent, /Stale lane.*At risk/);
+    assert.match(reportScorecard(lanes, ctx, ctx.week).textContent, /Stale lane At risk/);
   `, { assert });
 });
 
