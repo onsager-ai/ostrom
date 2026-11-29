@@ -1,6 +1,6 @@
 import { PlatformApiClient } from "./api.ts";
 import type { generateOwnerDigest, DigestWindow } from "./digest.ts";
-import { isChiefPmTriageAlert, type readPlatformHealth } from "./policy-observer.ts";
+import { isOwnerPageAlert, type readPlatformHealth } from "./policy-observer.ts";
 import { decisionAuthorities, decisionCategories, decisionUrgencies, laneStatuses } from "./types.ts";
 import type { Decision, Goal, JsonValue, Lane } from "./types.ts";
 
@@ -9,7 +9,7 @@ type Digest = ReturnType<typeof generateOwnerDigest>;
 type ReadPath = "/v1/health/summary" | "/v1/spend/summary" | "/v1/lanes" |
   "/v1/decisions?status=pending" | `/v1/digest?window=${DigestWindow}`;
 
-const policyCodes = ["authority_routing", "budget_cap", "pr_green_ci", "two_failure_stop"] as const;
+const policyCodes = ["authority_routing", "budget_cap", "two_failure_stop"] as const;
 const finite = (value: number | null) => Number.isFinite(value) ? value : null;
 const oneOf = (value: string, allowed: readonly string[]) => allowed.includes(value) ? value : null;
 const timestamp = (value: string) =>
@@ -86,7 +86,7 @@ export function createStatusReader(socketPath: string) {
       activeRuns: snapshot.activeRuns.length,
       stalledRuns: snapshot.stalledRuns.length,
       openWaits: snapshot.waits.length,
-      openPolicyAlerts: snapshot.policyAlerts.filter((event) => !isChiefPmTriageAlert(event)).length,
+      openPolicyAlerts: snapshot.policyAlerts.filter(isOwnerPageAlert).length,
       trackedAgents: snapshot.agents.length,
       connectedHosts: snapshot.hosts.filter(({ connectionState }) => connectionState === "connected").length,
       totalHosts: snapshot.hosts.length,
@@ -138,7 +138,7 @@ export function createStatusReader(socketPath: string) {
     async readLatestDigest(window: DigestWindow) {
       const [{ snapshot, lanes, decisions }, spendSnapshot] = await Promise.all([readDetails(window), spend()]);
       const status = summary(snapshot, spendSnapshot, new Date().toISOString());
-      const ownerAlerts = snapshot.policyAlerts.filter((event) => !isChiefPmTriageAlert(event));
+      const ownerAlerts = snapshot.policyAlerts.filter(isOwnerPageAlert);
       const alerts = policyCodes.map((code) => ({
         code, count: ownerAlerts.filter(({ ruleCode }) => code === ruleCode).length,
       })).filter(({ count }) => count > 0);

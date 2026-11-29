@@ -383,7 +383,8 @@ test("lane detail returns scoped live records, joined PR checks and a bounded ti
     { id: "worker", label: "Lane Worker", role: "worker", status: "idle", lastSeenAt: at(2) },
   ]);
   assert.deepEqual(new Set(detail.decisions.map(({ id }) => id)), new Set([pending.id, answered.id]));
-  assert.deepEqual(detail.alerts, [alert]);
+  assert.deepEqual(detail.alerts, []);
+  assert(detail.timeline.some(({ kind, summary }) => kind === "policy_alert" && summary === alert.summary));
   assert.deepEqual(detail.friction, [friction]);
   assert.equal(detail.spend.status, "unavailable");
   assert.equal(detail.spend.preferredUsd, null);
@@ -398,7 +399,7 @@ test("lane detail returns scoped live records, joined PR checks and a bounded ti
   const triage = store.recordPolicyEvent({ ruleCode: "goal_stale", summary: "lane: no recorded goal update for 24h",
     laneId: lane.id, detail: { routeTo: "chief_pm", ownerPage: false } });
   const withTriage = await client.request<Detail>("GET", path);
-  assert.deepEqual(withTriage.alerts, [alert]);
+  assert.deepEqual(withTriage.alerts, []);
   assert(withTriage.timeline.some(({ kind, summary }) => kind === "policy_alert" && summary === triage.summary));
 
   for (let i = 0; i < 26; i++) {

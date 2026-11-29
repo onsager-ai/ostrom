@@ -447,12 +447,12 @@ test("Lane Board caps exceptions, keeps lane summaries current, and preserves dr
     assert.equal(waiting.children[1].children[3].textContent, "View all 4 waiting on you →");
     assert.equal(waiting.children[1].children[3].href, "#system");
     assert.deepEqual(titles(flagged), ["Routing exception", "CI failed twice", "Budget exceeded"]);
-    assert.equal(flagged.children[1].children[3].textContent, "View all 6 alerts →");
+    assert.equal(flagged.children[1].children[3].textContent, "View all 4 alerts →");
     assert.deepEqual(laneNames(lanes), ["Release", "Stale Lane"]);
     assert.match(textIn(lanes), /Release blocked Ship the release Next: Review patch · Blocker: Get test data/);
     assert.match(textIn(lanes), /Stale Lane blocked Blocker: Stale Lane goal stale \(no progress for 24h\+\)/);
     assert.match(textIn(lanes), /Show all lanes \(2 hidden\)/);
-    assert.doesNotMatch(textIn(view), /Open in T3|Draft CI failed/);
+    assert.doesNotMatch(textIn(view), /Open in T3|Draft CI failed|CI warning/);
     for (const link of [waiting.children[1].children[1], flagged.children[1].children[1], laneRows(lanes)[0].firstChild]) {
       assert.equal(link.tag, "a");
       assert.match(link.className, /\brow-link\b/);

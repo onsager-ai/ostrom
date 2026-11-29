@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { evaluatePolicyAndHealth, isChiefPmTriageAlert } from "./policy-observer.ts";
+import { evaluatePolicyAndHealth, isChiefPmTriageAlert, isLaneManagerAlert, isOwnerPageAlert } from "./policy-observer.ts";
 import { PlatformStore } from "./store.ts";
 import type { RunStatus } from "./types.ts";
 
@@ -95,7 +95,11 @@ test("alerts once for stale open goals and resolves when progress or lane status
   assert.equal(isChiefPmTriageAlert({ ruleCode: "two_failure_stop", detail: null }), false);
   assert.equal(isChiefPmTriageAlert({ ruleCode: "two_failure_stop", detail: {} }), false);
   assert.equal(isChiefPmTriageAlert({ ruleCode: "other", detail: { routeTo: "chief_pm" } }), true);
-  assert.equal(isChiefPmTriageAlert({ ruleCode: "other", detail: { ownerPage: false } }), true);
+  assert.equal(isChiefPmTriageAlert({ ruleCode: "other", detail: { ownerPage: false } }), false);
+  assert.equal(isLaneManagerAlert({ ruleCode: "pr_green_ci", detail: null }), true);
+  assert.equal(isOwnerPageAlert({ ruleCode: "pr_green_ci", detail: null }), false);
+  assert.equal(isOwnerPageAlert({ ruleCode: "two_failure_stop", detail: {} }), true);
+  assert.equal(isOwnerPageAlert({ ruleCode: "other", detail: { ownerPage: false } }), false);
   assert.deepEqual(evaluatePolicyAndHealth(store, { now: clock }).events, []);
   assert.equal(store.listOpenPolicyEvents().filter(({ ruleCode }) => ruleCode === "goal_stale").length, 2);
 
@@ -260,6 +264,47 @@ test("refreshes open CI alert attribution without adding friction", (t) => {
   assert.equal(store.listOpenPolicyEvents().length, 1);
   assert.equal((alert?.detail as { laneSlug?: string }).laneSlug, "crawlab");
   assert.equal(store.listFriction({ status: "open" }).length, 0);
+});
+
+test("resolves a recovered fetch error but holds a real CI failure through its rerun", (t) => {
+  let clock = now;
+  const store = PlatformStore.open(":memory:", { now: () => clock });
+  t.after(() => store.close());
+  const repository = "org/repo";
+  store.reconcileT3Host({ hostId: "east", label: "East", mcpUrl: "https://t3.example/mcp", originNamespace: null,
+    connectionState: "connected" }, [{
+    threadId: "thread", runs: [], agent: { id: "manager", label: "Manager", role: "manager", connectorKind: "t3",
+      hostId: "east", externalRef: "environment/thread", status: "idle" },
+    prs: [{ hostId: "east", threadId: "thread", prHost: "github.com", repository, number: 8,
+      url: "https://github.com/org/repo/pull/8", source: "manual", state: "open", watching: true,
+      title: null, headBranch: null, baseBranch: null, isDraft: false }],
+  }], { observedAt: now });
+  const record = (rollupState: "error" | "pending" | "failure" | "success", failedChecks: number, totalChecks: number) =>
+    store.recordGitHubPrCheck(repository, 8, { isDraft: false, headSha: "a".repeat(40), rollupState, totalChecks, failedChecks });
+  const evaluate = () => evaluatePolicyAndHealth(store, { now: clock });
+
+  record("error", 0, 0);
+  assert.deepEqual(evaluate().events.map(({ ruleCode }) => ruleCode), ["pr_green_ci"]);
+  const fetchAlert = store.listOpenPolicyEvents()[0]!;
+  assert.equal((fetchAlert.detail as { lastError?: string }).lastError, "GitHub PR checks unavailable");
+  record("pending", 0, 0);
+  assert.equal(store.listGitHubPrChecks()[0]?.lastError, null);
+  assert.equal(store.listGitHubPrChecks()[0]?.consecutiveFailures, 0);
+  assert.deepEqual(evaluate().policyAlerts, []);
+  assert.equal(store.listOpenPolicyEvents().length, 0);
+
+  clock = "2026-11-27T13:01:00.000Z";
+  record("failure", 1, 1);
+  assert.deepEqual(evaluate().events.map(({ ruleCode }) => ruleCode), ["pr_green_ci"]);
+  const ciAlert = store.listOpenPolicyEvents()[0]!;
+  assert.equal((ciAlert.detail as { ownerPage?: boolean; routeTo?: string }).ownerPage, false);
+  assert.equal((ciAlert.detail as { ownerPage?: boolean; routeTo?: string }).routeTo, "lane_manager");
+  record("pending", 0, 1);
+  assert.equal(store.listGitHubPrChecks()[0]?.consecutiveFailures, 1);
+  assert.deepEqual(evaluate().policyAlerts.map(({ ruleCode }) => ruleCode), ["pr_green_ci"]);
+  record("success", 0, 1);
+  assert.deepEqual(evaluate().policyAlerts, []);
+  assert.equal(store.listOpenPolicyEvents().length, 0);
 });
 
 test("attributes PR alerts through the linked thread's lane owner", (t) => {

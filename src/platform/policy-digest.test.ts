@@ -103,3 +103,22 @@ test("routes goal_stale to Chief PM triage without counting it as an owner polic
     store.close();
   }
 });
+
+test("routes PR CI to the lane Manager and keeps repeated failures on the owner page", () => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  try {
+    store.recordPolicyEvent({ ruleCode: "pr_green_ci", summary: "Delivery: checks failed",
+      detail: { routeTo: "lane_manager", ownerPage: false } });
+    const singleFailure = generateOwnerDigest(store, { window: "01:00Z", now });
+    assert.equal(singleFailure.summary, "0 pending owner decisions · 0 stalled runs · 0 open waits · 0 policy alerts");
+    assert.equal(singleFailure.sections.policyAlerts.length, 1);
+    assert(singleFailure.markdown.includes("### Lane Manager alerts (not owner page)\n\n- pr_green_ci · Delivery: checks failed"));
+
+    store.recordPolicyEvent({ ruleCode: "two_failure_stop", summary: "Delivery: still red after two heads" });
+    const repeatedFailure = generateOwnerDigest(store, { window: "01:00Z", now });
+    assert.match(repeatedFailure.summary, /1 policy alert$/);
+    assert(repeatedFailure.markdown.includes("two_failure_stop · Delivery: still red after two heads"));
+  } finally {
+    store.close();
+  }
+});
