@@ -70,6 +70,13 @@ test("observes failures and authority mismatches once, reports health, and gener
 
     const digest = generateOwnerDigest(store, { window: "weekly", now });
     assert.deepEqual(digest, generateOwnerDigest(store, { window: "weekly", now }));
+    assert.deepEqual(digest.sections.factory, store.readFactoryMetrics(now));
+    assert.match(digest.markdown, /### Factory\n\n- Shipped \/ 10 prompts · 0\.0 · 0 PRs \+ 0 goals/);
+    assert.match(digest.markdown, /Weekly goals hit · 0\/1 · 0%/);
+    assert.match(digest.markdown, /Goal cycle time · — · n=0 completed \(14d\)/);
+    assert.match(digest.markdown, /CI failure rate · — · 0\/0 PRs · 0 2-fail stops/);
+    assert.match(digest.markdown, /Escalations \/ unit · — · 1 prompt \+ 2 decisions \+ 3 owner alerts/);
+    assert.match(digest.markdown, /CI-verified merges · — · 0\/0 merged · CI pass only/);
     assert.deepEqual(digest.sections.decisions.slice(0, 2).map((item) => item.id), ["owner-now", "bad-routing"]);
     assert.equal(digest.sections.openFrictionCount, 3);
     assert.equal(digest.sections.interventionsByDay.length, 7);

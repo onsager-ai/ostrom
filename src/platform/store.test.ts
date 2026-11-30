@@ -9,7 +9,7 @@ import type { TestContext } from "node:test";
 import { adoptionSnapshot, blueskyPost, blueskyProfile, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
 import { DecisionStateError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
-import type { CreateDecisionInput } from "./store.ts";
+import type { CreateDecisionInput, T3HostUpdate, T3PrInput } from "./store.ts";
 import type { SpendRollup } from "./types.ts";
 
 const request = {
@@ -47,7 +47,8 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
-  db.exec("DROP TABLE adoption_page_view");
+  db.exec("ALTER TABLE t3_thread_pr DROP COLUMN merged_at");
+  if (fromVersion <= 14) db.exec("DROP TABLE adoption_page_view");
   if (fromVersion <= 13) db.exec("DROP TABLE adoption_social_profile; DROP TABLE adoption_post_snapshot");
   if (fromVersion <= 12) db.exec("ALTER TABLE adoption_snapshot DROP COLUMN archived");
   db.prepare("DELETE FROM platform_schema_version WHERE version >= ?").run(fromVersion);
@@ -698,6 +699,126 @@ test("owner question card counts use user_input waits by UTC day and validate si
   assert.deepEqual(store.countOwnerQuestionCardsByDay("2026-11-28T00:00:00Z"), [{ day: "2026-11-28", count: 1 }]);
   assert.throws(() => store.countOwnerQuestionCardsByDay("invalid"),
     (error: unknown) => error instanceof PlatformValidationError && error.message === "invalid sinceIso");
+});
+
+function reconcileFactoryPr(store: PlatformStore, hostId: string, threadId: string, number: number, observedAt: string,
+  fields: Partial<Pick<T3PrInput, "prHost" | "state">> = {}) {
+  const host: T3HostUpdate = { hostId, label: hostId, mcpUrl: "https://t3.example/mcp", originNamespace: null, connectionState: "connected" };
+  const pr: T3PrInput = {
+    hostId, threadId, prHost: "github.com", repository: "example/project", number, url: "", source: "watch",
+    state: "merged", watching: false, title: null, headBranch: null, baseBranch: null, isDraft: false, ...fields,
+  };
+  store.reconcileT3Host(host, [{ threadId, agent: { id: `${hostId}-${threadId}`, role: "worker",
+    connectorKind: "t3", hostId, externalRef: threadId, label: "Worker", status: "active" }, runs: [], prs: [pr] }], { observedAt });
+}
+
+test("the merge timestamp migration retains legacy PR wakes as a fallback after reconciliation", (t) => {
+  const { store, db, path } = disk(t);
+  const wake = "2026-11-21T08:00:00.000Z";
+  const sync = "2026-11-27T08:00:00.000Z";
+  reconcileFactoryPr(store, "east", "one", 7, wake);
+  store.recordT3PrWake({ hostId: "east", threadId: "one", prHost: "github.com", repository: "example/project", number: 7,
+    outcome: "merged", summary: "Merged", occurredAt: wake, watchEnded: true });
+  rewindMigrations(db, 15);
+  const upgraded = PlatformStore.open(path);
+  t.after(() => upgraded.close());
+  assert.equal(upgraded.listT3ThreadPrs()[0]?.mergedAt, null);
+  assert.equal(upgraded.readFactoryMetrics(sync).dailySeries14d.find(({ day }) => day === wake.slice(0, 10))?.mergedPrs, 1);
+  reconcileFactoryPr(upgraded, "east", "one", 7, sync);
+  assert.equal(upgraded.listT3ThreadPrs()[0]?.mergedAt, wake);
+  assert.equal(upgraded.readFactoryMetrics(sync).shippedPer10Prompts.mergedPrs7d, 0);
+});
+
+test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks and owner escalations", (t) => {
+  let now = "2026-11-17T12:00:00.000Z";
+  const store = memory(t, () => now);
+  const asOf = "2026-11-30T00:00:00+08:00";
+  const empty = store.readFactoryMetrics(asOf);
+  assert.deepEqual(empty.shippedPer10Prompts, { mergedPrs7d: 0, completedGoals7d: 0, shippedUnits7d: 0, ownerPrompts7d: 0,
+    ownerPromptsPerDay7d: 0, s5BaselinePerDay: 53, value: null, prevValue: null, wowDelta: null });
+  assert.deepEqual(empty.weeklyGoalsHit, { completed: 0, total: 0, rate: null, weekStart: "2026-11-23" });
+  assert.deepEqual(empty.goalCycleTime, { medianHours: null, sampleSize: 0, windowDays: 14 });
+  assert.deepEqual(empty.ciFailureRate, { totalPrs: 0, failedPrs: 0, twoFailureStops: 0, rate: null });
+  assert.equal(empty.ownerEscalationsPerOutput.value, null);
+  assert.deepEqual(empty.ciVerifiedMergeRate, { verifiedMergedPrs: 0, totalMergedPrs: 0, rate: null, windowDays: 7 });
+
+  reconcileFactoryPr(store, "east", "one", 9, now);
+  const firstMerge = "2026-11-23T00:00:00.000Z";
+  reconcileFactoryPr(store, "east", "one", 7, "2026-11-22T23:00:00.000Z", { state: "open" });
+  assert.equal(store.listT3ThreadPrs().find(({ number }) => number === 7)?.mergedAt, null);
+  reconcileFactoryPr(store, "east", "one", 7, firstMerge);
+  reconcileFactoryPr(store, "east", "one", 7, "2026-11-25T08:00:00.000Z", { state: null });
+  reconcileFactoryPr(store, "east", "one", 7, "2026-11-26T08:00:00.000Z");
+  assert.equal(store.listT3ThreadPrs("east").find(({ number }) => number === 7)?.mergedAt, firstMerge);
+  reconcileFactoryPr(store, "west", "two", 7, "2026-11-24T08:00:00.000Z");
+  reconcileFactoryPr(store, "west", "two", 9, "2026-11-24T08:00:00.000Z");
+  reconcileFactoryPr(store, "west", "two", 8, "2026-11-24T08:00:00.000Z");
+  reconcileFactoryPr(store, "west", "two", 7, "2026-11-24T08:00:00.000Z", { prHost: "forge.example" });
+
+  const wait = (requestId: string, occurredAt: string, kind: "user_input" | "approval" = "user_input") =>
+    store.recordT3Wait({ hostId: "east", threadId: "one", requestId, kind, occurredAt, questions: null });
+  wait("older", "2026-11-15T23:59:59.999Z");
+  wait("previous", "2026-11-16T00:00:00.000Z");
+  wait("current-1", firstMerge);
+  wait("current-2", "2026-11-24T08:00:00.000Z");
+  wait("current-3", "2026-11-29T08:00:00.000Z");
+  wait("current-4", "2026-11-29T09:00:00.000Z");
+  wait("approval", "2026-11-29T09:00:00.000Z", "approval");
+  wait("tomorrow", "2026-11-30T00:00:00.000Z");
+
+  const lane = laneWithOwner(store, "build", "environment/thread-owner");
+  const paused = store.createLane({ slug: "paused", name: "Paused", status: "paused" });
+  now = "2026-11-23T08:00:00.000Z";
+  store.setGoalAsOwner(lane.slug, "thread-owner", ownerGoalInput);
+  store.setGoal({ ...ownerGoalInput, laneId: paused.id });
+  now = "2026-11-23T10:00:00.000Z";
+  store.setGoalAsOwner(lane.slug, "thread-owner", ownerGoalInput);
+  now = "2026-11-23T20:00:00.000Z";
+  store.completeGoalAsOwner(lane.slug, "thread-owner");
+  now = "2026-11-24T08:00:00.000Z";
+  store.setGoalAsOwner(lane.slug, "thread-owner", ownerGoalInput);
+  now = "2026-11-25T20:00:00.000Z";
+  store.completeGoalAsOwner(lane.slug, "thread-owner");
+  store.completeGoal(paused.id);
+  store.setGoal({ ...ownerGoalInput, laneId: lane.id });
+
+  const repo = "example/project";
+  const success = { headSha: "a", isDraft: false, rollupState: "success", totalChecks: 2, failedChecks: 0 } as const;
+  const failure = { ...success, rollupState: "failure", failedChecks: 1 } as const;
+  now = "2026-11-22T23:59:59.999Z";
+  store.recordGitHubPrCheck(repo, 12, failure);
+  store.createDecision(decisionInput("older-owner"));
+  now = firstMerge;
+  store.recordGitHubPrCheck(repo, 7, success);
+  store.recordGitHubPrCheck(repo, 8, { ...success, totalChecks: 0 });
+  store.recordGitHubPrCheck(repo, 10, failure);
+  store.recordGitHubPrCheck(repo, 10, { ...failure, headSha: "b" });
+  store.recordGitHubPrCheck(repo, 11, failure);
+  store.recordGitHubPrCheck(repo, 11, success);
+  store.createDecision(decisionInput("current-owner"));
+  store.createDecision({ ...decisionInput("current-chief-pm"), authority: "chief_pm", category: "routine" });
+  for (const ruleCode of ["goal_stale", "pr_green_ci", "host_limits", "two_failure_stop"]) {
+    store.recordPolicyEvent({ ruleCode, summary: ruleCode });
+  }
+
+  const metrics = store.readFactoryMetrics(asOf);
+  assert.deepEqual(metrics.shippedPer10Prompts, { mergedPrs7d: 3, completedGoals7d: 3, shippedUnits7d: 6,
+    ownerPrompts7d: 4, ownerPromptsPerDay7d: 0.6, s5BaselinePerDay: 53, value: 15, prevValue: 10, wowDelta: 5 });
+  assert.deepEqual(metrics.weeklyGoalsHit, { completed: 2, total: 3, rate: 2 / 3, weekStart: "2026-11-23" });
+  assert.deepEqual(metrics.goalCycleTime, { medianHours: 24, sampleSize: 2, windowDays: 14 });
+  assert.deepEqual(metrics.ciFailureRate, { totalPrs: 4, failedPrs: 2, twoFailureStops: 1, rate: 1 / 2 });
+  assert.deepEqual(metrics.ownerEscalationsPerOutput, { ownerPrompts7d: 4, ownerDecisions7d: 1, ownerPageAlerts7d: 2,
+    totalEscalations7d: 7, value: 1.2 });
+  assert.deepEqual(metrics.ciVerifiedMergeRate, { verifiedMergedPrs: 1, totalMergedPrs: 3, rate: 1 / 3, windowDays: 7 });
+  const daily: Record<string, [number, number, number]> = {
+    "2026-11-16": [0, 0, 1], "2026-11-17": [1, 0, 0], "2026-11-23": [1, 1, 1],
+    "2026-11-24": [2, 0, 1], "2026-11-25": [0, 2, 0], "2026-11-29": [0, 0, 2],
+  };
+  assert.deepEqual(metrics.dailySeries14d, Array.from({ length: 14 }, (_, index) => {
+    const day = `2026-11-${16 + index}`;
+    const [mergedPrs, completedGoals, ownerPrompts] = daily[day] ?? [0, 0, 0];
+    return { day, mergedPrs, completedGoals, shippedUnits: mergedPrs + completedGoals, ownerPrompts };
+  }));
 });
 
 test("resolving policy events keeps friction open while any alert shares its rule and summary", (t) => {
