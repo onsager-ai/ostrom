@@ -22,10 +22,16 @@ export function isLaneManagerAlert(event: Pick<PolicyEvent, "ruleCode" | "detail
   return event.ruleCode === "pr_green_ci" || fields.routeTo === "lane_manager";
 }
 
+export function isDigestReminderAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
+  const { detail } = event;
+  const fields = detail !== null && typeof detail === "object" && !Array.isArray(detail) ? detail : {};
+  return event.ruleCode === "digest_reminder" || fields.routeTo === "digest_reminder";
+}
+
 export function isOwnerPageAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
   const { detail } = event;
   const fields = detail !== null && typeof detail === "object" && !Array.isArray(detail) ? detail : {};
-  return !isChiefPmTriageAlert(event) && !isLaneManagerAlert(event) && fields.ownerPage !== false;
+  return !isChiefPmTriageAlert(event) && !isLaneManagerAlert(event) && !isDigestReminderAlert(event) && fields.ownerPage !== false;
 }
 
 export function pendingDecisions(store: PlatformStore): Decision[] {

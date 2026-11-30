@@ -500,6 +500,11 @@ const migrations = [
   `
   ALTER TABLE github_pr_check ADD COLUMN merged_checked_at TEXT;
   `,
+  `
+  INSERT INTO policy_rule (id, code, source_ref, mode, params_json, enabled, updated_at)
+  VALUES ('digest_reminder', 'digest_reminder', 'team-policy.md §4', 'observe', '{}', 1,
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

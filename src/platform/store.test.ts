@@ -10,7 +10,7 @@ import { adoptionSnapshot, blueskyPost, blueskyProfile, blueskyUri, vercelPageVi
 import { unavailableSpendSource } from "./spend.ts";
 import { DecisionStateError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
 import type { CreateDecisionInput, T3HostUpdate, T3PrInput } from "./store.ts";
-import type { SpendRollup } from "./types.ts";
+import type { SpendRollup, SyncDigestRemindersInput } from "./types.ts";
 
 const request = {
   title: "Approve the weekly plan",
@@ -47,13 +47,29 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
-  db.exec("ALTER TABLE github_pr_check DROP COLUMN merged_checked_at");
+  db.exec("DELETE FROM policy_rule WHERE code = 'digest_reminder'");
+  if (fromVersion <= 16) db.exec("ALTER TABLE github_pr_check DROP COLUMN merged_checked_at");
   if (fromVersion <= 15) db.exec("ALTER TABLE t3_thread_pr DROP COLUMN merged_at");
   if (fromVersion <= 14) db.exec("DROP TABLE adoption_page_view");
   if (fromVersion <= 13) db.exec("DROP TABLE adoption_social_profile; DROP TABLE adoption_post_snapshot");
   if (fromVersion <= 12) db.exec("ALTER TABLE adoption_snapshot DROP COLUMN archived");
   db.prepare("DELETE FROM platform_schema_version WHERE version >= ?").run(fromVersion);
 }
+
+test("migration 17 seeds the digest reminder rule on an existing database", (t) => {
+  const { db, path } = disk(t);
+  rewindMigrations(db, 17);
+  const upgraded = PlatformStore.open(path);
+  t.after(() => upgraded.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 17);
+  const rule = upgraded.listPolicyRules().find(({ code }) => code === "digest_reminder");
+  assert.ok(rule);
+  const { updatedAt, ...fields } = rule;
+  assert.ok(Number.isFinite(Date.parse(updatedAt)));
+  assert.deepEqual(fields, {
+    id: "digest_reminder", code: "digest_reminder", sourceRef: "team-policy.md §4", mode: "observe", params: {}, enabled: true,
+  });
+});
 
 test("the archived migration preserves existing snapshots and defaults them to unarchived", (t) => {
   const { store, db, path } = disk(t);
@@ -529,7 +545,7 @@ test("raw SQLite rejects mutation of decided fields and replacement or mutation 
   const reopened = PlatformStore.open(path);
   t.after(() => reopened.close());
   assert.equal(reopened.getDecision(original.id)?.status, "superseded");
-  assert.equal(reopened.listPolicyRules().length, 7);
+  assert.equal(reopened.listPolicyRules().length, 8);
 });
 
 test("a failed event insert rolls back decision creation and answer", (t) => {
@@ -664,7 +680,8 @@ test("seeded policy rules observe, and the friction count uses UTC days and owne
   const store = memory(t, () => now);
   const rules = store.listPolicyRules();
   assert.deepEqual(rules.map(({ code }) => code), [
-    "authority_routing", "budget_cap", "goal_stale", "host_limits", "pr_green_ci", "registered_automation_only", "two_failure_stop",
+    "authority_routing", "budget_cap", "digest_reminder", "goal_stale", "host_limits", "pr_green_ci", "registered_automation_only",
+    "two_failure_stop",
   ]);
   assert.deepEqual(rules.find(({ code }) => code === "goal_stale")?.params, { staleHours: 24 });
   assert.ok(rules.every((rule) => rule.mode === "observe" && rule.enabled && (rule.sourceRef.startsWith("team-policy.md") || rule.code === "budget_cap")));
@@ -808,10 +825,11 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   store.recordGitHubPrCheck(repo, 15, { ...failure, rollupState: "error" });
   store.createDecision(decisionInput("current-owner"));
   store.createDecision({ ...decisionInput("current-chief-pm"), authority: "chief_pm", category: "routine" });
-  for (const ruleCode of ["goal_stale", "pr_green_ci", "host_limits", "two_failure_stop"]) {
+  for (const ruleCode of ["goal_stale", "pr_green_ci", "digest_reminder", "host_limits", "two_failure_stop"]) {
     store.recordPolicyEvent({ ruleCode, summary: ruleCode });
   }
   store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Chief PM routed", detail: { routeTo: "chief_pm" } });
+  store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Digest routed", detail: { routeTo: "digest_reminder" } });
   store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Not owner paged", detail: { ownerPage: false } });
 
   const metrics = store.readFactoryMetrics(asOf);
@@ -837,6 +855,78 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   store.recordGitHubPrCheck(repo, 8, { ...closed, rollupState: "pending", mergedChecked: true });
   assert.deepEqual(store.readFactoryMetrics(asOf).ciVerifiedMergeRate, { verifiedMergedPrs: 1, observedMergedPrs: 2, totalMergedPrs: 3,
     coverage: 2 / 3, rate: 1 / 2, windowDays: 7 });
+});
+
+test("syncing digest reminders updates open rows and resolves only omitted items from that source", (t) => {
+  let now = "2026-11-27T04:00:00.000Z";
+  const store = memory(t, () => now);
+  const source = "check_in";
+  const lane = store.createLane({ slug: "delivery", name: "Delivery" });
+  const other = { key: "review:notes", summary: "Another producer's reminder", laneSlug: "" };
+  for (const otherSource of ["checkXin", "check_in.followup"]) {
+    store.syncDigestReminders({ source: otherSource, reminders: [other] });
+  }
+  const reminder = {
+    key: "review:notes", summary: "Review the notes", laneSlug: lane.slug,
+    detail: { source: "wrong", key: "wrong", routeTo: "owner", ownerPage: true, count: 2 },
+  };
+  const initial = store.syncDigestReminders({ source, reminders: [reminder, { key: "draft", summary: "Draft the agenda" }] });
+  assert.equal(initial.source, source);
+  assert.equal(initial.resolvedCount, 0);
+  assert.equal(initial.reminders.length, 2);
+  const original = initial.reminders.find(({ summary }) => summary === reminder.summary);
+  assert.ok(original);
+  assert.equal(original.laneId, lane.id);
+  assert.deepEqual(original.detail, { source, key: reminder.key, routeTo: "digest_reminder", ownerPage: false, count: 2 });
+
+  now = "2026-11-27T13:00:00.000Z";
+  const result = store.syncDigestReminders({
+    source, reminders: [{ ...reminder, laneSlug: null, summary: "Review the revised notes", detail: null }],
+  });
+  assert.equal(result.resolvedCount, 1);
+  assert.deepEqual(result.reminders, [{
+    ...original, laneId: null, summary: "Review the revised notes",
+    detail: { source, key: reminder.key, routeTo: "digest_reminder", ownerPage: false },
+  }]);
+  assert.deepEqual(store.listDigestReminders(source), result.reminders);
+  assert.equal(store.listDigestReminders().length, 3);
+  assert.deepEqual(store.syncDigestReminders({ source, reminders: [] }), { source, reminders: [], resolvedCount: 1 });
+  assert.deepEqual(store.syncDigestReminders({ source, reminders: [] }), { source, reminders: [], resolvedCount: 0 });
+  assert.equal(store.listDigestReminders().length, 2);
+  for (const otherSource of ["checkXin", "check_in.followup"]) {
+    assert.equal(store.listDigestReminders(otherSource)[0]?.summary, other.summary);
+    assert.equal(store.listDigestReminders(otherSource)[0]?.laneId, null);
+  }
+  assert.equal(store.listPolicyEvents({ ruleCode: "digest_reminder" }).length, 4);
+  assert.deepEqual(store.listFriction(), []);
+});
+
+test("invalid digest reminder batches leave open items and history intact", (t) => {
+  const store = memory(t);
+  const source = "check-in";
+  const item = { key: "review", summary: "Review the notes" };
+  const { reminders } = store.syncDigestReminders({ source, reminders: [item] });
+  const update = { ...item, summary: "Review the revised notes" };
+  for (const input of [
+    ...["", "bad:source", "bad source", "bad\t", " leading", "trailing\n", "-leading", "x".repeat(65), 7]
+      .map((invalid) => ({ source: invalid, reminders: [] })),
+    { source, reminders: {} },
+    { source, reminders: Array.from({ length: 201 }, (_, i) => ({ ...item, key: String(i) })) },
+    ...[null, { ...item, key: "" }, { ...item, key: "key\0more" }, { ...item, key: " review" }, update,
+      { ...item, key: "blank", summary: "  " },
+      { ...item, key: "array", detail: [] }, { ...item, key: "primitive", detail: 7 },
+      { ...item, key: "class", detail: new Date() }, { ...item, key: "bad-json", detail: { count: Infinity } },
+      { ...item, key: "bad-lane", laneSlug: 7 },
+    ].map((invalid) => ({ source, reminders: [update, { ...item, key: "new" }, invalid] })),
+  ]) {
+    assert.throws(() => store.syncDigestReminders(input as SyncDigestRemindersInput), PlatformValidationError);
+    assert.deepEqual(store.listDigestReminders(source), reminders);
+  }
+  assert.throws(() => store.syncDigestReminders({
+    source, reminders: [update, { ...item, key: "missing-lane", laneSlug: "missing" }],
+  }), PlatformNotFoundError);
+  assert.deepEqual(store.listDigestReminders(source), reminders);
+  assert.deepEqual(store.listPolicyEvents({ ruleCode: "digest_reminder" }), reminders);
 });
 
 test("resolving policy events keeps friction open while any alert shares its rule and summary", (t) => {

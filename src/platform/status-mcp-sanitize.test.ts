@@ -48,6 +48,8 @@ test("all four MCP results project only the allowed status fields", async () => 
     { ruleCode: "two_failure_stop", summary: "Repeated CI failure", detail: {} },
     { ruleCode: "goal_stale", summary: "releases: no recorded goal update for 24h",
       detail: { laneSlug: "releases", staleHours: 24, routeTo: "chief_pm", ownerPage: false } },
+    { ruleCode: "digest_reminder", summary: "Private digest reminder", detail: {} },
+    { ruleCode: "host_limits", summary: "Digest-routed alert", detail: { routeTo: "digest_reminder" } },
     { ruleCode: "private-custom-rule", summary: "More private alert text" },
   ];
   const health = {
@@ -122,6 +124,7 @@ test("all four MCP results project only the allowed status fields", async () => 
       decision.requestedBy, decision.decidedBy, decision.evidence.path, decision.evidence.bearer, decision.evidence.account,
       "private meeting phrase", lane.ownerAgentId,
       goal.weeklyPlan.path, goal.approvedDecisionId, "Raw digest", "Private alert body", "private-custom-rule",
+      "Private digest reminder", "Digest-routed alert",
       "Private adoption product", "hidden-adoption", "unlisted-org", "private-referrer.example",
       "private-social.example", "Unsanitized post excerpt", "publishedPosts",
       "Private analytics project", "hidden-analytics", "/blog/internal-analytics", "pageViews",
@@ -176,6 +179,8 @@ test("all four MCP results project only the allowed status fields", async () => 
     assert.ok(latest.markdown.includes("two\\_failure\\_stop · 1"));
     assert.ok(!latest.markdown.includes("pr\\_green\\_ci"));
     assert.ok(!latest.markdown.includes("goal\\_stale"), "Chief PM triage must not appear as an owner policy alert");
+    assert.ok(!latest.markdown.includes("digest\\_reminder"));
+    assert.ok(!latest.markdown.includes("host\\_limits"));
     assert.equal((await call("read_latest_digest")).window, "01:00Z");
     assert.deepEqual(new Set(calls), new Set([...routes.keys()].map((path) => `GET ${path}`)));
   } finally {

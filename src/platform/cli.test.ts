@@ -185,6 +185,22 @@ for (const transport of ["db", "socket"]) {
     assert.equal(stdinSet.goal.statement, "Test the next release");
     assert.deepEqual(await call<GoalAuditEvent[]>("goal", "audit", "--lane", "platform"),
       [stdinSet.audit, selfCompleted.audit, set.audit]);
+
+    const reminderStdin = (input: string) => cli([...global, "reminder", "sync", "--stdin-json", "--json"], input);
+    assert.equal((await run("reminder", "sync")).code, 2);
+    assert.equal((await reminderStdin("{broken")).code, 2);
+    const reminderResult = await reminderStdin(JSON.stringify({
+      source: "check-in", reminders: [{ key: "review", summary: "Review the notes", laneSlug: "platform" }],
+    }));
+    assert.equal(reminderResult.code, 0, reminderResult.stderr);
+    const synced = JSON.parse(reminderResult.stdout) as ReturnType<PlatformStore["syncDigestReminders"]>;
+    assert.equal(synced.source, "check-in");
+    assert.equal(synced.resolvedCount, 0);
+    assert.equal(synced.reminders[0]?.laneId, lane.id);
+    assert.equal(synced.reminders[0]?.summary, "Review the notes");
+    assert.deepEqual(await call("reminder", "list"), synced.reminders);
+    assert.deepEqual(await call("reminder", "list", "--source", "check-in"), synced.reminders);
+    assert.deepEqual(await call("reminder", "list", "--source", "other"), []);
   });
 }
 

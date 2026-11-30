@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { adoptionSnapshot, blueskyPost, blueskyProfile, vercelPageView } from "./adoption.fixture.ts";
 import { generateOwnerDigest } from "./digest.ts";
-import { evaluatePolicyAndHealth } from "./policy-observer.ts";
+import { evaluatePolicyAndHealth, isOwnerPageAlert } from "./policy-observer.ts";
 import { PlatformStore } from "./store.ts";
 
 const now = "2026-11-27T13:00:00.000Z";
@@ -153,6 +153,34 @@ test("routes PR CI to the lane Manager and keeps repeated failures on the owner 
   } finally {
     store.close();
   }
+});
+
+test("digest reminders stay open through policy evaluation and appear only in the reminder section", (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  const source = "check-in";
+  const summary = "Review *draft* notes";
+  const { reminders } = store.syncDigestReminders({ source, reminders: [{ key: "review", summary }] });
+  const observed = evaluatePolicyAndHealth(store, { now });
+  assert.deepEqual(observed.events, []);
+  assert.deepEqual(observed.policyAlerts, reminders);
+  assert.deepEqual(store.listDigestReminders(source), reminders);
+  assert.deepEqual(observed.policyAlerts.filter(isOwnerPageAlert), []);
+  assert.deepEqual(observed.pendingOwnerDecisions, []);
+  assert.deepEqual(store.listFriction(), []);
+
+  const options = { window: "01:00Z", now } as const;
+  const digest = generateOwnerDigest(store, options);
+  assert.equal(digest.summary, "0 pending owner decisions · 0 stalled runs · 0 open waits · 0 policy alerts");
+  assert.deepEqual(digest.sections.decisions, []);
+  assert.equal(digest.sections.factory.ownerEscalationsPerOutput.ownerPageAlerts7d, 0);
+  assert.ok(digest.markdown.includes("### Reminders (not owner page)\n\n- digest_reminder · Review \\*draft\\* notes"));
+
+  store.syncDigestReminders({ source, reminders: [] });
+  const cleared = generateOwnerDigest(store, options);
+  assert.deepEqual(cleared.sections.policyAlerts, []);
+  assert.ok(cleared.markdown.includes("### Reminders (not owner page)\n\nNone."));
+  assert.ok(!cleared.markdown.includes("digest_reminder · Review"));
 });
 
 test("digest includes an adoption table with latest counts and week-over-week deltas", (t) => {

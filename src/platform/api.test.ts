@@ -44,6 +44,26 @@ test("the platform health summary includes Factory metrics", async (t) => {
   assert.equal(factory.dailySeries14d.length, 14);
 });
 
+test("the reminder API syncs active items and lists open reminders by source", async (t) => {
+  const { client, store } = await fixture(t);
+  const source = "check-in";
+  const reminders = [{ key: "review", summary: "Review the notes", detail: { ownerPage: true, routeTo: "owner" } }];
+  const post = "/v1/reminders/sync";
+  assert.deepEqual(await client.request("GET", "/v1/reminders"), []);
+  const result = await client.request<ReturnType<PlatformStore["syncDigestReminders"]>>("POST", post, { source, reminders });
+  assert.equal(result.source, source);
+  assert.equal(result.resolvedCount, 0);
+  assert.equal(result.reminders.length, 1);
+  assert.deepEqual(result.reminders[0]?.detail, { source, key: "review", ownerPage: false, routeTo: "digest_reminder" });
+  assert.deepEqual(await client.request("GET", "/v1/reminders"), store.listDigestReminders());
+  assert.deepEqual(await client.request("GET", "/v1/reminders?source=check-in"), result.reminders);
+  assert.deepEqual(await client.request("GET", "/v1/reminders?source=other"), []);
+  await assert.rejects(client.request("POST", post, { source, reminders: [...reminders, ...reminders] }), { status: 400 });
+  await assert.rejects(client.request("POST", post, { source, reminders: [{ ...reminders[0], laneSlug: "missing" }] }), { status: 404 });
+  assert.deepEqual(await client.request("POST", post, { source, reminders: [] }), { source, reminders: [], resolvedCount: 1 });
+  assert.deepEqual(await client.request("GET", "/v1/reminders"), []);
+});
+
 function rawPost(socketPath: string, path: string, body?: string, length?: number):
   Promise<{ status: number | undefined; contentType: string | undefined; data: unknown }> {
   return new Promise((resolve, reject) => {

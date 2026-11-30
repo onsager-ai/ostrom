@@ -549,7 +549,8 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   function isOwnerPageAlert({ ruleCode, detail }) {
     const chiefPmTriage = ruleCode === "goal_stale" || detail?.routeTo === "chief_pm";
     const laneManager = ruleCode === "pr_green_ci" || detail?.routeTo === "lane_manager";
-    return !chiefPmTriage && !laneManager && detail?.ownerPage !== false;
+    const digestReminder = ruleCode === "digest_reminder" || detail?.routeTo === "digest_reminder";
+    return !chiefPmTriage && !laneManager && !digestReminder && detail?.ownerPage !== false;
   }
 
   function context({ digest, health, friction, linkedPrs, goals, spend, adoption }, now) {

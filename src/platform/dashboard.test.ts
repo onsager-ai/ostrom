@@ -953,7 +953,7 @@ test("preview caps the blog overview at ten paths and links to the full table", 
   `, { assert, blogPages });
 });
 
-test("preview excludes Chief PM and Lane Manager alerts from owner risk surfaces", async () => {
+test("preview excludes Chief PM alerts, Lane Manager alerts, and digest reminders from owner risk surfaces", async () => {
   const script = await dashboardScript("./dashboard-v2.html");
   runInNewContext(String.raw`${previewDom}
     ${script}
@@ -963,12 +963,15 @@ test("preview excludes Chief PM and Lane Manager alerts from owner risk surfaces
       detail: { routeTo: "chief_pm", ownerPage: false } };
     const laneManager = { ruleCode: "pr_green_ci", laneId: "stale", summary: "Stale lane: CI checks failed",
       detail: { routeTo: "lane_manager", ownerPage: false } };
+    const reminder = { ruleCode: "digest_reminder", laneId: "stale", summary: "Review the notes", detail: {} };
+    const routedReminder = { ruleCode: "host_limits", laneId: "stale", summary: "Review usage",
+      detail: { routeTo: "digest_reminder" } };
     const repeatedFailure = { ruleCode: "two_failure_stop", laneId: "stale", summary: "Two failures", detail: {} };
     const health = { pendingOwnerDecisions: [], policyAlerts: [triage], budgets: [], agents: [], activeRuns: [], stalledRuns: [] };
     const build = (policyAlerts) => context({ digest: { generatedAt: "2026-11-28T12:59:30Z", sections: { lanes } },
       health: { ...health, policyAlerts }, goals, linkedPrs: [], spend: {}, friction: [] }, testingNow);
 
-    ctx = build([triage, laneManager]);
+    ctx = build([triage, laneManager, reminder, routedReminder]);
     const quiet = summaryTiles(ctx);
     assert.match(quiet.textContent, /At risk0 alerts/);
     assert.equal(quiet.children[1].title, "All clear");
@@ -982,7 +985,7 @@ test("preview excludes Chief PM and Lane Manager alerts from owner risk surfaces
     assert.match(scorecard, /Stale lane/);
     assert.doesNotMatch(scorecard, /At risk/);
 
-    ctx = build([triage, laneManager, repeatedFailure]);
+    ctx = build([triage, laneManager, reminder, routedReminder, repeatedFailure]);
     assert.match(summaryTiles(ctx).textContent, /At risk1 alert/);
     assert.match(goalsCard(ctx, true).textContent, /Stale lane At risk/);
     assert.match(lanesDirectory(ctx)[2].textContent, /Stale lane.*At risk/);
