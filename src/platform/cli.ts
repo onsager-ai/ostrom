@@ -53,6 +53,8 @@ const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <
   goal-self complete <slug> --thread <threadId> [--week YYYY-MM-DD] [--current N]
   goal-self --stdin-json
   policy list
+  reminder sync --stdin-json
+  reminder list [--source SOURCE]
   budget set --scope team|lane|agent [--scope-id ID] --period daily|weekly|monthly
              --cap-usd N --warn-pct N [--source semon|magpie] [--enabled true|false]
   budget list
@@ -103,7 +105,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
     } else if (arg.startsWith("--") && !(arg === "--stdin-json" && args[0] === "goal-self")) {
       const equals = arg.indexOf("=");
       const name = equals < 0 ? arg : arg.slice(0, equals);
-      const switchFlag = name === "--browser" || name === "--posts-only" || name === "--pages-only";
+      const switchFlag = name === "--browser" || name === "--posts-only" || name === "--pages-only" || name === "--stdin-json";
       const value = equals < 0 ? (switchFlag ? "" : argv[++index]) : arg.slice(equals + 1);
       if (switchFlag && equals >= 0) throw new UsageError(`${name} takes no value`);
       if (value === undefined || (equals < 0 && value.startsWith("--"))) {
@@ -144,6 +146,8 @@ const commands = new Map<string, { operands: number; flags: string }>([
   ["spend query-semon", { operands: 0, flags: "semon-bin" }],
   ["spend record-rollup", { operands: 0, flags: "rollup" }],
   ["policy list", { operands: 0, flags: "" }],
+  ["reminder sync", { operands: 0, flags: "stdin-json" }],
+  ["reminder list", { operands: 0, flags: "source" }],
   ["friction add", { operands: 0, flags: "kind summary lane rule" }],
   ["friction list", { operands: 0, flags: "status" }],
   ["auth t3", { operands: 1, flags: "pairing-code browser hosts-config tokens-dir" }],
@@ -479,6 +483,11 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       return { data: await call("POST", "/v1/spend/rollups", parseJson(required("rollup"), "rollup")) };
     case "policy list":
       return { data: await call("GET", "/v1/policy/rules") };
+    case "reminder sync":
+      if (!flags.has("--stdin-json")) throw new UsageError("reminder sync requires --stdin-json");
+      return { data: await call("POST", "/v1/reminders/sync", parseJson(await text(stdin), "stdin-json")) };
+    case "reminder list":
+      return { data: await call("GET", withQuery("/v1/reminders", { source: optional("source") })) };
     case "friction add":
       return { data: await call("POST", "/v1/friction", {
         kind: required("kind"), summary: required("summary"), ruleCode: optional("rule"), laneId: await laneId(),

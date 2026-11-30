@@ -123,6 +123,18 @@ export interface PolicyEvent {
   createdAt: string;
 }
 
+export interface DigestReminderItemInput {
+  key: string;
+  summary: string;
+  laneSlug?: string | null;
+  detail?: Record<string, JsonValue> | null;
+}
+
+export interface SyncDigestRemindersInput {
+  source: string;
+  reminders: DigestReminderItemInput[];
+}
+
 export interface FrictionEntry {
   id: string;
   kind: FrictionKind;

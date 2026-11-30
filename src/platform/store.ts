@@ -17,6 +17,7 @@ import type {
   FactoryDay, FactoryMetrics, FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendRollup, SpendSnapshot,
   GitHubPrCheck, GitHubPrObservation, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
   AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionSocialProfileSnapshot,
+  SyncDigestRemindersInput,
 } from "./types.ts";
 
 export class PlatformValidationError extends Error {}
@@ -344,6 +345,13 @@ function pathIdentifier(value: unknown, field: string): void {
   if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value)) {
     throw new PlatformValidationError(`invalid ${field}: expected 1–128 letters, numbers, dots, underscores or hyphens, starting with a letter or number`);
   }
+}
+
+function digestReminderPrefix(source: unknown): string {
+  if (typeof source !== "string" || source !== source.trim() || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(source)) {
+    throw new PlatformValidationError("invalid reminder source");
+  }
+  return `${source}:`;
 }
 
 function optionalText(value: unknown, field: string): void {
@@ -1133,8 +1141,8 @@ export class PlatformStore {
       FROM candidates LEFT JOIN github_pr_check AS ci USING (repository, number)`, start7d, tomorrow, start7d, tomorrow, start7d)!;
     const { ownerDecisions7d, ownerPageAlerts7d } = this.get<{ ownerDecisions7d: number; ownerPageAlerts7d: number }>(`
       SELECT (SELECT count(*) FROM decision WHERE authority = 'owner' AND created_at >= ? AND created_at < ?) AS ownerDecisions7d,
-        (SELECT count(*) FROM policy_event WHERE rule_code NOT IN ('goal_stale', 'pr_green_ci')
-          AND coalesce(json_extract(detail_json, '$.routeTo'), '') NOT IN ('chief_pm', 'lane_manager')
+        (SELECT count(*) FROM policy_event WHERE rule_code NOT IN ('goal_stale', 'pr_green_ci', 'digest_reminder')
+          AND coalesce(json_extract(detail_json, '$.routeTo'), '') NOT IN ('chief_pm', 'lane_manager', 'digest_reminder')
           AND coalesce(json_extract(detail_json, '$.ownerPage'), 1) != 0
           AND created_at >= ? AND created_at < ?) AS ownerPageAlerts7d`, start7d, tomorrow, start7d, tomorrow)!;
     const totalEscalations7d = ownerPrompts7d + ownerDecisions7d + ownerPageAlerts7d;
@@ -1713,6 +1721,63 @@ export class PlatformStore {
         newId("fric"), row.summary, row.laneId, row.ruleCode, at);
       return { ...row, detail: decode(row.detail) };
     });
+  }
+
+  syncDigestReminders({ source, reminders }: SyncDigestRemindersInput): {
+    source: string; reminders: PolicyEvent[]; resolvedCount: number;
+  } {
+    const prefix = digestReminderPrefix(source);
+    if (!Array.isArray(reminders) || reminders.length > 200) {
+      throw new PlatformValidationError("reminders must be an array of at most 200 items");
+    }
+
+    return this.transaction(() => {
+      const activeKeys = new Set<string>();
+      const now = this.now();
+      for (const item of reminders) {
+        if (item === null || typeof item !== "object" || Array.isArray(item)) {
+          throw new PlatformValidationError("reminder must be an object");
+        }
+        const { key, summary, laneSlug, detail } = item;
+        nonEmpty(key, "reminder key");
+        if (key !== key.trim() || key.includes("\0")) {
+          throw new PlatformValidationError("reminder key must be trimmed and contain no NUL characters");
+        }
+        const dedupeKey = prefix + key;
+        if (activeKeys.has(dedupeKey)) throw new PlatformValidationError(`duplicate reminder key: ${key}`);
+        activeKeys.add(dedupeKey);
+        nonEmpty(summary, "reminder summary");
+        if (detail != null && (typeof detail !== "object" || Array.isArray(detail)
+          || ![Object.prototype, null].includes(Object.getPrototypeOf(detail)))) {
+          throw new PlatformValidationError("reminder detail must be a plain JSON object");
+        }
+
+        let laneId: string | null = null;
+        if (laneSlug != null && laneSlug !== "") {
+          const lane = this.getLaneBySlug(laneSlug);
+          if (lane === null) throw new PlatformNotFoundError(`lane ${laneSlug} not found`);
+          laneId = lane.id;
+        }
+        this.recordDedupedPolicyEvent({
+          ruleCode: "digest_reminder", laneId, summary,
+          detail: { ...detail, source, key, routeTo: "digest_reminder", ownerPage: false },
+        }, dedupeKey, now);
+      }
+      const { changes } = this.db.prepare(`UPDATE policy_event SET resolved_at = ?
+        WHERE rule_code = 'digest_reminder' AND resolved_at IS NULL AND substr(dedupe_key, 1, length(?)) = ?
+          AND dedupe_key NOT IN (SELECT value FROM json_each(?))`)
+        .run(now, prefix, prefix, JSON.stringify([...activeKeys]));
+      return { source, reminders: this.listDigestReminders(source), resolvedCount: Number(changes) };
+    });
+  }
+
+  listDigestReminders(source?: string): PolicyEvent[] {
+    const prefix = source === undefined ? null : digestReminderPrefix(source);
+    return this.all<PolicyEventRow>(`SELECT ${policyEventColumns} FROM policy_event
+      WHERE rule_code = 'digest_reminder' AND resolved_at IS NULL
+        AND (? IS NULL OR substr(dedupe_key, 1, length(?)) = ?)
+      ORDER BY created_at DESC, rowid DESC`, prefix, prefix, prefix)
+      .map((row) => ({ ...row, detail: decode(row.detail) }));
   }
 
   resolveInactivePolicyEvents(ruleCode: string, activeKeys: readonly string[], at: string): void {

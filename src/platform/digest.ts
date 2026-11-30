@@ -1,5 +1,5 @@
 import { adoptionValue, pageViewTableRows, publishedPostLines } from "./adoption.ts";
-import { isChiefPmTriageAlert, isLaneManagerAlert, isOwnerPageAlert,
+import { isChiefPmTriageAlert, isDigestReminderAlert, isLaneManagerAlert, isOwnerPageAlert,
   ownerQuestionCardsByDay as questionCardsByDay, pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
 import type { PlatformStore } from "./store.ts";
 import type { FactoryMetrics, JsonValue } from "./types.ts";
@@ -68,6 +68,7 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
   const ownerAlerts = policyAlerts.filter(isOwnerPageAlert);
   const triageAlerts = policyAlerts.filter(isChiefPmTriageAlert);
   const laneManagerAlerts = policyAlerts.filter(isLaneManagerAlert);
+  const reminders = policyAlerts.filter(isDigestReminderAlert);
   const friction = store.listFriction({ status: "open" });
   const days = window === "weekly" ? 7 : 2;
   const today = Date.parse(`${generatedAt.slice(0, 10)}T00:00:00Z`);
@@ -127,6 +128,8 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
     bullets(triageAlerts.map((event) => `${event.ruleCode} · ${markdownText(event.summary)}`)),
     "### Lane Manager alerts (not owner page)",
     bullets(laneManagerAlerts.map((event) => `${event.ruleCode} · ${markdownText(event.summary)}`)),
+    "### Reminders (not owner page)",
+    bullets(reminders.map((event) => `${event.ruleCode} · ${markdownText(event.summary)}`)),
     `Open friction items: ${friction.length}. Top open item: ${markdownText(friction[0]?.summary ?? "None")}.`,
     `Owner interventions by day: ${interventionsByDay.map(({ day, count }) => `${day} (${count})`).join(", ")}.`,
     `Owner question cards by day: ${ownerQuestionCardsByDay.map(({ day, count }) => `${day} (${count})`).join(", ")}.`,

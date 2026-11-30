@@ -13,7 +13,10 @@ import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
   RecordFrictionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
 } from "./store.ts";
-import type { AdoptionCapture, AdoptionPageViewSnapshot, AdoptionPublishedPostCapture, FrictionStatus, SpendRollup, SpendSummaryFilter } from "./types.ts";
+import type {
+  AdoptionCapture, AdoptionPageViewSnapshot, AdoptionPublishedPostCapture, FrictionStatus, SpendRollup, SpendSummaryFilter,
+  SyncDigestRemindersInput,
+} from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
 type Method = "GET" | "POST" | "PUT";
@@ -169,6 +172,8 @@ export async function dispatchPlatformRequest(
   }
   if (get && route === "/v1/policy/rules") return ok(store.listPolicyRules());
   if (get && route === "/v1/policy/events") return ok(store.listPolicyEvents(Object.fromEntries(query)));
+  if (post && route === "/v1/reminders/sync") return ok(store.syncDigestReminders(await body<SyncDigestRemindersInput>()));
+  if (get && route === "/v1/reminders") return ok(store.listDigestReminders(query.get("source") ?? undefined));
   if (route === "/v1/friction") {
     if (get) return ok(store.listFriction(Object.fromEntries(query) as { status?: FrictionStatus }));
     if (post) return created(store.recordFriction(await body<RecordFrictionInput>()));
