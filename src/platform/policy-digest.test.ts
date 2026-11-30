@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { adoptionSnapshot } from "./adoption.fixture.ts";
+import { adoptionSnapshot, blueskyPost, blueskyProfile } from "./adoption.fixture.ts";
 import { generateOwnerDigest } from "./digest.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
 import { PlatformStore } from "./store.ts";
@@ -147,4 +147,18 @@ test("digest includes an adoption table with latest counts and week-over-week de
   assert.match(digest.markdown, /Non-1P I\/PR 7d \(after exclusions; affiliation may be unknown\)\./);
   assert.match(digest.markdown, /Adoption signals: stars, unique visitors, and non-1P issues\/PRs/);
   assert.ok(digest.markdown.includes("| Example \\| SDK (archived) | 42 (+4) | 8 (0) | 19 (0) | 6 (0) | 87 (-4) | 3 (0) / 2 (0) |"));
+});
+
+test("digest includes published post counts, preserves missing counts, and escapes post text", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const args = { window: "13:00Z", now: "2026-11-30T13:00:00Z" } as const;
+  assert.doesNotMatch(generateOwnerDigest(store, args).markdown, /Published posts/);
+  store.recordPublishedPostSnapshots([blueskyProfile("2026-11-23", { followersCount: 119 })],
+    [blueskyPost("2026-11-23", { likeCount: 9 })]);
+  store.recordPublishedPostSnapshots([blueskyProfile()], [blueskyPost(undefined, { postText: "Launch | <example>" })]);
+  const digest = generateOwnerDigest(store, args);
+  assert.match(digest.markdown, /### Published posts\n\n- Bluesky · Example team · 2026-11-30 · 123 \(\+4\) followers/);
+  assert.ok(digest.markdown.includes("Launch \\| \\<example\\> · 2026-11-20 · 12 (+3) likes · — reposts · 0 (0) replies · — quotes"));
+  assert.equal(digest.sections.adoption.publishedPosts.posts[0]?.latest.viewsCount, null);
 });

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import { adoptionSnapshot, adoptionTraffic } from "./adoption.fixture.ts";
+import { adoptionSnapshot, adoptionTraffic, blueskyPost, blueskyProfile } from "./adoption.fixture.ts";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
 import { PlatformStore } from "./store.ts";
@@ -507,8 +507,33 @@ test("adoption snapshots are validated on the private socket and available by GE
   assert.equal(legacySummary.products[0]?.latest.archived, false);
   await client.request("POST", path, { snapshot: { ...snapshot, archived, stars: 45 }, dailyTraffic });
   const summary = await client.request<AdoptionSummary>("GET", "/v1/adoption");
+  assert.deepEqual(summary.publishedPosts, { profiles: [], posts: [] });
   assert.deepEqual(summary.products, [{
     latest: { ...snapshot, stars: 45, historyDays: 1 }, wow: null,
     views7d: null, views7dDelta: null, clones7d: null, clones7dDelta: null,
   }]);
+});
+
+test("the published posts route rejects invalid rows and returns nullable counts by GET", async (t) => {
+  const { client, socketPath } = await fixture(t);
+  const path = "/v1/adoption/published-posts";
+  const profile = blueskyProfile(undefined, { followersCount: null });
+  const post = blueskyPost(undefined, { likeCount: null, replyCount: null });
+  const profiles = [profile];
+  const posts = [post];
+  for (const invalid of [
+    null, [], {}, { profiles: null, posts }, { profiles, posts: null }, { profiles, posts: [null] },
+    { profiles: [{ ...profile, actor: "" }], posts }, { profiles: [{ ...profile, followersCount: false }], posts },
+    { profiles, posts: [{ ...post, likeCount: -1 }] }, { profiles, posts: [{ ...post, quoteCount: "0" }] },
+    { profiles, posts: [{ ...post, viewsCount: undefined }] },
+  ]) {
+    assert.equal((await rawPost(socketPath, path, JSON.stringify(invalid))).status, 400);
+  }
+  assert.deepEqual((await client.request<AdoptionSummary>("GET", "/v1/adoption")).publishedPosts, { profiles: [], posts: [] });
+  const good = await rawPost(socketPath, path, JSON.stringify({ profiles, posts }));
+  assert.equal(good.status, 201);
+  assert.deepEqual(good.data, { profiles: 1, posts: 1 });
+  const summary = await client.request<AdoptionSummary>("GET", "/v1/adoption");
+  assert.deepEqual(summary.products, []);
+  assert.deepEqual(summary.publishedPosts, { profiles: [{ latest: profile, wow: null }], posts: [{ latest: post, wow: null }] });
 });

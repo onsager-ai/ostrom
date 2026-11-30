@@ -1,6 +1,6 @@
 import { open, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import type { T3TargetConfig } from "../connectors/t3/index.ts";
 import type { AdoptionProduct } from "./types.ts";
@@ -106,6 +106,94 @@ function parseConfigJson(encoded: string, field: string): unknown {
 
 function configJson(encoded: string, field: string): Record<string, unknown> {
   return configRecord(parseConfigJson(encoded, field), field);
+}
+
+export function isBlueskyPostUri(value: unknown): value is string {
+  return typeof value === "string" && /^at:\/\/[^/\s]+\/app\.bsky\.feed\.post\/[^/\s]+$/.test(value);
+}
+
+export function isBlueskyDid(value: unknown): value is string {
+  return typeof value === "string" && /^did:[a-z0-9]+:(?:[A-Za-z0-9._-]|%[\da-fA-F]{2}|:)*(?:[A-Za-z0-9._-]|%[\da-fA-F]{2})$/.test(value);
+}
+
+export function isBlueskyHandle(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 253
+    && /^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(value);
+}
+
+export function isBlueskyActor(value: unknown): value is string {
+  return isBlueskyDid(value) || isBlueskyHandle(value);
+}
+
+export interface BlueskyPostReference {
+  uri: string;
+  label?: string;
+  productSlug?: string;
+}
+
+export interface AdoptionBlueskyConfig {
+  actors: Array<{ actor: string; label?: string; discoverAuthorFeed?: boolean }>;
+  uris: BlueskyPostReference[];
+  kirznerCampaignFiles: string[];
+  kirznerPublishStatusUrls: string[];
+}
+
+function configArray(value: unknown, field: string): unknown[] {
+  if (!Array.isArray(value)) throw new Error(`invalid ${field}: expected an array`);
+  return value;
+}
+
+function optionalBlueskyLabel(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.trim() === "") throw new Error("invalid Bluesky label: expected non-empty text");
+  return value.trim();
+}
+
+export async function loadAdoptionBlueskyConfig(
+  path?: string, env: NodeJS.ProcessEnv = process.env,
+): Promise<AdoptionBlueskyConfig | null> {
+  const file = path ?? configPath("adoption-bluesky.json", env);
+  let encoded: string;
+  try {
+    encoded = await readFile(file, "utf8");
+  } catch (error) {
+    if (path === undefined && (error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error(`cannot read adoption Bluesky config: ${file}`, { cause: error });
+  }
+  const { actors: rawActors, uris: rawUris, kirznerCampaignFiles: files = [], kirznerPublishStatusUrls: urls = [] } =
+    configJson(encoded, "adoption Bluesky config");
+  const actors = configArray(rawActors, "Bluesky actors").map((entry) => {
+    const { actor, label, discoverAuthorFeed } = configRecord(entry, "Bluesky actor");
+    if (!isBlueskyActor(actor)) throw new Error("invalid Bluesky actor: expected a DID or handle");
+    if (discoverAuthorFeed !== undefined && typeof discoverAuthorFeed !== "boolean") {
+      throw new Error("invalid discoverAuthorFeed: expected a boolean");
+    }
+    const name = optionalBlueskyLabel(label);
+    return { actor, ...(name === undefined ? {} : { label: name }),
+      ...(discoverAuthorFeed === undefined ? {} : { discoverAuthorFeed }) };
+  });
+  const uris = configArray(rawUris, "Bluesky uris").map((entry) => {
+    const { uri, label, productSlug } = configRecord(entry, "Bluesky post");
+    if (!isBlueskyPostUri(uri)) throw new Error("invalid Bluesky post AT-URI");
+    if (productSlug !== undefined && !isAdoptionSlug(productSlug)) throw new Error("invalid Bluesky post productSlug");
+    const name = optionalBlueskyLabel(label);
+    return { uri, ...(name === undefined ? {} : { label: name }),
+      ...(productSlug === undefined ? {} : { productSlug }) };
+  });
+  const kirznerCampaignFiles = configArray(files, "kirznerCampaignFiles").map((entry) => {
+    if (typeof entry !== "string" || entry.trim() === "") throw new Error("invalid Kirzner campaign filename");
+    return resolve(dirname(file), entry);
+  });
+  const kirznerPublishStatusUrls = configArray(urls, "kirznerPublishStatusUrls").map((entry) => {
+    const url = typeof entry === "string" && /^https?:\/\//.test(entry) ? URL.parse(entry) : null;
+    const loopback = url && (url.hostname === "localhost" || url.hostname === "[::1]" || /^127\./.test(url.hostname) && /^\d+(?:\.\d+){3}$/.test(url.hostname));
+    if (url === null || (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))
+      || url.username || url.password || url.hash || url.pathname !== "/api/publish/status") {
+      throw new Error("invalid Kirzner publish status URL: expected HTTPS or loopback HTTP to /api/publish/status");
+    }
+    return url.href;
+  });
+  return { actors, uris, kirznerCampaignFiles, kirznerPublishStatusUrls };
 }
 
 function firstPartyLogins(value: unknown): string[] {

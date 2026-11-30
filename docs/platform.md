@@ -159,3 +159,35 @@ seven complete UTC days. SQLite keeps daily GitHub traffic beyond the provider's
 Rolling views and clone totals and deltas appear once the last 14 complete UTC days each have a
 saved bucket. Week-over-week snapshot deltas need a baseline 7–10 days before the latest snapshot.
 Traffic snapshot deltas also require complete weeks in both snapshots.
+
+### Published Bluesky posts
+
+The daily adoption service also reads `~/.config/ostrom/adoption-bluesky.json` when it exists
+(under `$XDG_CONFIG_HOME/ostrom` if configured). To run only this collection, use
+`ostrom-platform adoption collect --posts-only`. Select a different file with
+`--bluesky-config <path>`. A missing explicit file or an invalid config fails the command.
+
+```json
+{
+  "actors": [
+    { "actor": "did:plc:exampleactor1234567890ab", "label": "Team Bluesky" }
+  ],
+  "uris": [
+    { "uri": "at://did:plc:exampleactor1234567890ab/app.bsky.feed.post/abc123", "label": "Launch post", "productSlug": "kirzner" }
+  ],
+  "kirznerCampaignFiles": [],
+  "kirznerPublishStatusUrls": []
+}
+```
+
+Actors can be DIDs or handles. Set `discoverAuthorFeed` to `true` to include posts from an actor's
+recent public feed. Both Kirzner lists are optional. Relative campaign status JSON paths are
+resolved against the config directory. Publish status URLs must use HTTPS or loopback HTTP and
+point to `/api/publish/status`.
+
+The collector sends no tokens. It gets daily profile counts and batches of up to 25 posts from
+the public Bluesky XRPC API. Unfetched counts and views are stored as `null` in `platform.sqlite`
+and shown as `—`. If a successful batch omits a post, its counts are still recorded as unknown.
+Failed requests are reported with a non-zero exit code. Successful profiles and batches are
+saved so the same command can be rerun. The preview, digest and CLI show the latest counts and
+week-over-week changes when comparable counts exist.

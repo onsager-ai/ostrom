@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { adoptionSnapshot } from "./adoption.fixture.ts";
+import { adoptionSnapshot, blueskyPost, blueskyProfile } from "./adoption.fixture.ts";
 import { createStatusOAuth, mintStatusApproval } from "./status-mcp-oauth.ts";
 import { startStatusMcp } from "./status-mcp.ts";
 
@@ -57,9 +57,13 @@ test("all four MCP results project only the allowed status fields", async () => 
   const adoption = {
     products: [{ latest: adoptionSnapshot(undefined, { name: "Private adoption product", slug: "hidden-adoption",
       repository: "unlisted-org/product", topReferrers: [{ referrer: "private-referrer.example", count: 1, uniques: 1 }] }) }],
+    publishedPosts: {
+      profiles: [{ latest: blueskyProfile(undefined, { handle: "private-social.example" }), wow: null }],
+      posts: [{ latest: blueskyPost(undefined, { postText: "Unsanitized post excerpt" }), wow: null }],
+    },
   };
   const digest = {
-    markdown: "Raw digest including " + JSON.stringify({ host, wait, pr, agent, decision }),
+    markdown: "Raw digest including " + JSON.stringify({ host, wait, pr, agent, decision, adoption }),
     sections: { adoption, prs: [pr], decisions: [decision], lanes: [{ ...lane, goal }, { ...privateLane, goal: privateGoal }] },
   };
   const routes = new Map<string, unknown>([
@@ -117,6 +121,7 @@ test("all four MCP results project only the allowed status fields", async () => 
       "private meeting phrase", lane.ownerAgentId,
       goal.weeklyPlan.path, goal.approvedDecisionId, "Raw digest", "Private alert body", "private-custom-rule",
       "Private adoption product", "hidden-adoption", "unlisted-org", "private-referrer.example",
+      "private-social.example", "Unsanitized post excerpt", "publishedPosts",
       "alpha-private-token", "/var/lib/private", "/tmp/local.log", bearer,
       "hostId", "mcpUrl", "webUrl", "originNamespace", "environmentId", "requestedBy", "decidedBy", "weeklyPlan", "evidence",
     ];

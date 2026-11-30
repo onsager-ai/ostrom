@@ -6,11 +6,11 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import { adoptionSnapshot, adoptionTraffic } from "./adoption.fixture.ts";
-import { collectAdoptionProduct, offsetDay } from "./adoption.ts";
+import { adoptionSnapshot, adoptionTraffic, blueskyDid, blueskyHandle, blueskyUri } from "./adoption.fixture.ts";
+import { collectAdoptionProduct, collectPublishedPosts, offsetDay } from "./adoption.ts";
 import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
-import { loadAdoptionProducts, loadAdoptionTokens } from "./config.ts";
+import { loadAdoptionBlueskyConfig, loadAdoptionProducts, loadAdoptionTokens } from "./config.ts";
 import { PlatformStore, PlatformValidationError } from "./store.ts";
 import type { AdoptionSummary } from "./types.ts";
 
@@ -295,10 +295,10 @@ test("keeps history, rejects invalid captures atomically, and uses the closest b
   t.after(() => stored.close());
   assert.equal(stored.prepare("SELECT views FROM adoption_traffic_daily WHERE day = '2026-11-15'").get()?.["views"], 10);
   assert.deepEqual(stored.prepare("SELECT strict FROM pragma_table_list WHERE name LIKE 'adoption_%'").all()
-    .map(({ strict }) => strict), [1, 1]);
+    .map(({ strict }) => strict), [1, 1, 1, 1]);
 });
 
-test("CLI refuses private or unverified repositories and records only the healthy product", async (t) => {
+test("CLI refuses private or unverified repositories and also collects configured Bluesky posts", async (t) => {
   const root = await directory(t);
   const config = join(root, "products.json");
   const firstPartyFile = join(root, "first-party.json");
@@ -314,6 +314,11 @@ test("CLI refuses private or unverified repositories and records only the health
     product,
   ] }));
   await writeFile(firstPartyFile, JSON.stringify(["Host-Author"]));
+  await mkdir(join(root, "ostrom"));
+  const uri = blueskyUri("launch");
+  await writeFile(join(root, "ostrom", "adoption-bluesky.json"), JSON.stringify({
+    actors: [], uris: [{ uri, label: "Launch post" }],
+  }));
   const { fetcher } = githubFixtures({
     issuePage: () => ["shared-author", "HOST-AUTHOR", "configured-author", "outside-author"].map((login) => issue(login)),
   });
@@ -324,10 +329,16 @@ test("CLI refuses private or unverified repositories and records only the health
   const status = await runPlatformCli(cmd, {
     stdout: { write: (line) => output.push(line) },
     stderr: { write: (line) => output.push(line) },
-    env: { OSTROM_ADOPTION_TOKENS_JSON: encTokens, GH_TOKEN: fineGrained },
+    env: { XDG_CONFIG_HOME: root, OSTROM_ADOPTION_TOKENS_JSON: encTokens, GH_TOKEN: fineGrained },
     fetcher: async (...args) => {
-      const { pathname } = new URL(String(args[0]));
+      const { pathname, origin, searchParams } = new URL(String(args[0]));
       calls.push(pathname);
+      if (origin === "https://public.api.bsky.app") {
+        assert.equal(pathname, "/xrpc/app.bsky.feed.getPosts");
+        assert.deepEqual(searchParams.getAll("uris"), [uri]);
+        assert.equal(args[1]?.headers, undefined);
+        return Response.json({ posts: [] });
+      }
       if (pathname.endsWith("/denied")) return new Response(fineGrained, { status: 403 });
       const counts = { archived: false, stargazers_count: 42, forks_count: 8 };
       if (pathname.endsWith("/private")) return Response.json({ ...counts, private: true });
@@ -339,6 +350,7 @@ test("CLI refuses private or unverified repositories and records only the health
   assert.match(output.join(""), /Recorded 1 of 5.*\ndenied: GitHub repository returned HTTP 403\nmissing: missing adoption token/);
   assert.match(output.join(""), /private: refusing non-public repository example-org\/private/);
   assert.match(output.join(""), /unverified: refusing non-public repository example-org\/unverified/);
+  assert.match(output.join(""), /Recorded 0 Bluesky profiles and 1 published posts/);
   assert.doesNotMatch(output.join(""), /pat_fixture/);
   assert.deepEqual(calls.filter((path) => /^\/repos\/example-org\//.test(path)),
     ["/repos/example-org/denied", "/repos/example-org/private", "/repos/example-org/unverified"]);
@@ -346,11 +358,214 @@ test("CLI refuses private or unverified repositories and records only the health
   const summary = await new PlatformApiClient(socketPath).request<AdoptionSummary>("GET", "/v1/adoption");
   assert.deepEqual(summary.products.map(({ latest }) => latest.slug), ["example"]);
   assert.equal(summary.products[0]?.latest.outsideIssues7d, 1);
+  assert.equal(summary.publishedPosts.posts[0]?.latest.uri, uri);
+  assert.equal(summary.publishedPosts.posts[0]?.latest.likeCount, null);
   for (const json of [false, true]) {
     const lines: string[] = [];
     assert.equal(await runPlatformCli(["adoption", "summary", "--socket", socketPath, ...(json ? ["--json"] : [])],
       { stdout: { write: (line) => lines.push(line) } }), 0);
-    if (json) assert.deepEqual(JSON.parse(lines.join("")).products, summary.products);
-    else assert.match(lines.join(""), /Product\tRepository.*\nExample SDK\tExample-Org\/sdk\t2026-11-30\t42/);
+    if (json) {
+      assert.deepEqual(JSON.parse(lines.join("")).products, summary.products);
+      assert.deepEqual(JSON.parse(lines.join("")).publishedPosts, summary.publishedPosts);
+    } else {
+      assert.match(lines.join(""), /Product\tRepository.*\nExample SDK\tExample-Org\/sdk\t2026-11-30\t42/);
+      assert.match(lines.join(""), /Published posts\nLaunch post · — · — likes/);
+    }
   }
+});
+
+test("Bluesky config is optional by default and validates explicit sources", async (t) => {
+  const root = await directory(t);
+  const env = { XDG_CONFIG_HOME: root };
+  const configDir = join(root, "ostrom");
+  const file = join(configDir, "adoption-bluesky.json");
+  await mkdir(configDir);
+  assert.equal(await loadAdoptionBlueskyConfig(undefined, env), null);
+  await assert.rejects(loadAdoptionBlueskyConfig(file, env), /cannot read adoption Bluesky config/);
+  const good = {
+    actors: [{ actor: blueskyHandle, discoverAuthorFeed: true }, { actor: blueskyDid, label: " Example team " }],
+    uris: [{ uri: blueskyUri("launch"), productSlug: "kirzner" }],
+  };
+  for (const bad of [
+    "{", "null", JSON.stringify({ ...good, actors: [{ actor: "not a handle" }] }),
+    JSON.stringify({ ...good, actors: [{ actor: blueskyHandle, discoverAuthorFeed: 1 }] }),
+    JSON.stringify({ ...good, uris: [{ uri: "at://example.bsky.social/app.bsky.feed.post/a/b" }] }),
+    JSON.stringify({ ...good, uris: [{ uri: blueskyUri("launch"), label: true }] }),
+    JSON.stringify({ ...good, uris: [{ uri: blueskyUri("launch"), productSlug: "/" }] }),
+    JSON.stringify({ ...good, kirznerCampaignFiles: null }),
+    ...["http://publisher.example/api/publish/status", "https://publisher.example/other",
+      "https://user@publisher.example/api/publish/status"].map((url) => JSON.stringify({ ...good, kirznerPublishStatusUrls: [url] })),
+  ]) {
+    await writeFile(file, bad);
+    await assert.rejects(loadAdoptionBlueskyConfig(file, env), /invalid/);
+  }
+  const status = "http://localhost/api/publish/status?platform=bluesky";
+  await writeFile(file, JSON.stringify({ ...good, kirznerCampaignFiles: ["campaign.json"], kirznerPublishStatusUrls: [status] }));
+  assert.deepEqual(await loadAdoptionBlueskyConfig(undefined, env), {
+    ...good, actors: [{ actor: blueskyHandle, discoverAuthorFeed: true }, { actor: blueskyDid, label: "Example team" }],
+    kirznerCampaignFiles: [join(configDir, "campaign.json")], kirznerPublishStatusUrls: [status],
+  });
+});
+
+test("collects token-free Bluesky profiles and batches deduplicated post references from every source", async (t) => {
+  const campaign = join(await directory(t), "campaign.json");
+  const status = "https://publisher.example/api/publish/status";
+  const explicit = Array.from({ length: 20 }, (_, index) => ({ uri: blueskyUri(`post-${index}`) }));
+  const launch = explicit[0]!.uri;
+  const deleted = explicit[1]!.uri;
+  const author = { did: blueskyDid, handle: blueskyHandle };
+  const otherDid = "did:plc:otherexampleactor123456";
+  await writeFile(campaign, JSON.stringify({
+    campaign: "example", items: [], records: [
+      { uri: launch, label: "Duplicate" }, { uri: blueskyUri("file-uri") },
+      { post_uri: blueskyUri("file-post-uri") }, { reference: blueskyUri("file-reference") },
+      { url: blueskyUri("file-url") }, { native_id: blueskyUri("file-native-id"), item: "Campaign item" },
+      { uri: "at://example.bsky.social/app.bsky.feed.like/not-a-post" },
+    ],
+  }));
+  const routes: string[] = [];
+  const batches: string[][] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    routes.push(url.pathname);
+    assert.ok(init);
+    assert.equal(init.method, "GET");
+    assert.equal(init.redirect, "error");
+    assert.ok(init.signal instanceof AbortSignal);
+    assert.equal(init.headers, undefined);
+    if (url.href === status) return Response.json({ items: [
+      { platform: "bluesky", state: "confirmed_public", public_url: blueskyUri("status-uri") },
+      { platform: "bluesky", state: "confirmed_public", public_url: `https://bsky.app/profile/${blueskyHandle}/post/status-handle` },
+      { platform: "bluesky", state: "confirmed_public", public_url: `https://bsky.app/profile/${blueskyDid}/post/status-did` },
+      { platform: "bluesky", state: "verified_draft", public_url: blueskyUri("draft") },
+      { platform: "other", state: "confirmed_public", public_url: blueskyUri("wrong-platform") },
+      { platform: "bluesky", state: "confirmed_public", public_url: "https://other.example/profile/example.bsky.social/post/wrong-host" },
+    ] });
+    assert.equal(url.origin, "https://public.api.bsky.app");
+    if (url.pathname.endsWith(".getProfile")) {
+      assert.equal(url.searchParams.get("actor"), blueskyDid);
+      return Response.json({ ...author, followersCount: 123, postsCount: "invalid" });
+    }
+    if (url.pathname.endsWith(".getAuthorFeed")) {
+      assert.deepEqual(Object.fromEntries(url.searchParams), { actor: blueskyDid, filter: "posts_no_replies", limit: "50" });
+      return Response.json({ feed: [
+        { post: { author, uri: launch } },
+        { post: { author, uri: blueskyUri("feed-post") } },
+        { post: { author: { did: otherDid }, uri: `at://${otherDid}/app.bsky.feed.post/repost` } },
+      ] });
+    }
+    assert.ok(url.pathname.endsWith(".getPosts"));
+    const uris = url.searchParams.getAll("uris");
+    batches.push(uris);
+    return Response.json({ posts: uris.filter((uri) => uri !== deleted).map((uri) => uri === launch
+      ? { uri, author, likeCount: 0, repostCount: false, quoteCount: -1, viewsCount: 999,
+        record: { text: `  Example\n launch   ${"x".repeat(150)}`, createdAt: "2026-11-20T10:00:00Z" } }
+      : { uri, indexedAt: "2026-11-22T10:00:00Z" }) });
+  };
+  const result = await collectPublishedPosts({
+    actors: [{ actor: blueskyDid, label: "Example team", discoverAuthorFeed: true }],
+    uris: [{ uri: launch, label: "Explicit launch", productSlug: "kirzner" }, ...explicit],
+    kirznerCampaignFiles: [campaign], kirznerPublishStatusUrls: [status],
+  }, capturedAt, fetcher);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(routes, ["/xrpc/app.bsky.actor.getProfile", "/api/publish/status",
+    "/xrpc/app.bsky.feed.getAuthorFeed", "/xrpc/app.bsky.feed.getPosts", "/xrpc/app.bsky.feed.getPosts"]);
+  assert.deepEqual(result.profiles, [{
+    platform: "bluesky", actor: blueskyDid, handle: blueskyHandle, label: "Example team", snapshotDate: "2026-11-30",
+    capturedAt, followersCount: 123, postsCount: null,
+  }]);
+  assert.deepEqual(batches.map((batch) => batch.length), [25, 4]);
+  assert.deepEqual(batches.flat(), [...explicit.map(({ uri }) => uri),
+    ...["file-uri", "file-post-uri", "file-reference", "file-url", "file-native-id",
+      "status-uri", "status-handle", "status-did", "feed-post"].map(blueskyUri)]);
+  assert.equal(result.posts.length, 29);
+  assert.deepEqual(result.posts[0], {
+    platform: "bluesky", uri: launch, actor: blueskyDid, handle: blueskyHandle, label: "Explicit launch", productSlug: "kirzner",
+    snapshotDate: "2026-11-30", capturedAt, postText: `Example launch ${"x".repeat(105)}`, publishedAt: "2026-11-20T10:00:00.000Z",
+    likeCount: 0, repostCount: null, replyCount: null, quoteCount: null, viewsCount: null,
+  });
+  assert.deepEqual(result.posts[1], {
+    platform: "bluesky", uri: deleted, actor: blueskyDid, handle: null, label: null, productSlug: null,
+    snapshotDate: "2026-11-30", capturedAt, postText: null, publishedAt: null,
+    likeCount: null, repostCount: null, replyCount: null, quoteCount: null, viewsCount: null,
+  });
+  assert.equal(result.posts.find(({ uri }) => uri === blueskyUri("file-native-id"))?.label, "Campaign item");
+  assert.equal(result.posts.at(-1)?.publishedAt, null);
+});
+
+test("normalizes handle AT-URIs to DIDs and matches unprofiled handle references", async () => {
+  const handleUri = `at://${blueskyHandle}/app.bsky.feed.post/post1`;
+  const didUri = blueskyUri("post1");
+  const calls: string[][] = [];
+  const fetcher: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith(".getProfile")) return Response.json({ did: blueskyDid, handle: blueskyHandle });
+    assert.ok(url.pathname.endsWith(".getPosts"));
+    const uris = url.searchParams.getAll("uris");
+    calls.push(uris);
+    return Response.json({ posts: uris.map((uri) => ({ uri, author: { did: blueskyDid, handle: blueskyHandle },
+      likeCount: 7, repostCount: 3, record: { createdAt: "2026-11-20T10:00:00Z" } })) });
+  };
+  const profiled = await collectPublishedPosts({ actors: [{ actor: blueskyDid }],
+    uris: [{ uri: handleUri }, { uri: didUri }], kirznerCampaignFiles: [], kirznerPublishStatusUrls: [] }, capturedAt, fetcher);
+  assert.deepEqual(calls, [[didUri]]);
+  assert.equal(profiled.posts.length, 1);
+  assert.equal(profiled.posts[0]?.uri, didUri);
+  assert.equal(profiled.posts[0]?.likeCount, 7);
+  assert.equal(profiled.posts[0]?.repostCount, 3);
+
+  const unprofiledHandle = "unlisted.bsky.social";
+  const unprofiledUri = `at://${unprofiledHandle}/app.bsky.feed.post/post2`;
+  const unprofiledDidUri = blueskyUri("post2");
+  const unprofiled = await collectPublishedPosts({ actors: [], uris: [
+    { uri: unprofiledUri, label: "Unprofiled reference" },
+    { uri: unprofiledDidUri, productSlug: "kirzner" },
+  ],
+    kirznerCampaignFiles: [], kirznerPublishStatusUrls: [] }, capturedAt, async (input) => {
+    const url = new URL(String(input));
+    assert.ok(url.pathname.endsWith(".getPosts"));
+    return Response.json({ posts: [{ uri: unprofiledDidUri, author: { did: blueskyDid, handle: unprofiledHandle },
+      likeCount: 11, repostCount: 4, record: {} }] });
+  });
+  assert.equal(unprofiled.posts.length, 1);
+  assert.equal(unprofiled.posts[0]?.uri, unprofiledDidUri);
+  assert.equal(unprofiled.posts[0]?.likeCount, 11);
+  assert.equal(unprofiled.posts[0]?.repostCount, 4);
+  assert.equal(unprofiled.posts[0]?.label, "Unprofiled reference");
+  assert.equal(unprofiled.posts[0]?.productSlug, "kirzner");
+  assert.equal(unprofiled.posts[0]?.publishedAt, null);
+});
+
+test("posts-only collection needs no GitHub configuration and persists healthy rows on partial failure", async (t) => {
+  const root = await directory(t);
+  const file = join(root, "bluesky.json");
+  const db = join(root, "platform.sqlite");
+  const env = { XDG_CONFIG_HOME: root };
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const io = { env, stdout: { write: (line: string) => stdout.push(line) }, stderr: { write: (line: string) => stderr.push(line) } };
+  const collect = ["adoption", "collect", "--posts-only", "--db", db, "--now", capturedAt];
+  assert.equal(await runPlatformCli(collect, io), 1);
+  assert.match(stdout.pop() ?? "", /unconfigured/);
+  assert.equal(await runPlatformCli([...collect, "--bluesky-config", file], io), 1);
+  assert.match(stderr.pop() ?? "", /cannot read adoption Bluesky config/);
+  const denied = "denied.bsky.social";
+  const uris = Array.from({ length: 26 }, (_, index) => ({ uri: blueskyUri(`post-${index}`), label: `Post ${index}` }));
+  await writeFile(file, JSON.stringify({ actors: [{ actor: denied }, { actor: blueskyDid }], uris }));
+  const fetcher: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, "https://public.api.bsky.app");
+    if (url.pathname.endsWith(".getProfile")) return url.searchParams.get("actor") === denied
+      ? new Response(null, { status: 503 }) : Response.json({ handle: blueskyHandle });
+    assert.ok(url.pathname.endsWith(".getPosts"));
+    return url.searchParams.getAll("uris").length === 25 ? new Response(null, { status: 503 }) : Response.json({ posts: [] });
+  };
+  assert.equal(await runPlatformCli([...collect, "--bluesky-config", file, "--json"], { ...io, fetcher }), 1);
+  assert.deepEqual(JSON.parse(stdout.pop() ?? ""), {
+    capturedAt, recorded: [], failed: [], publishedPosts: {
+      profiles: 1, posts: 1, errors: [`${denied}: Bluesky getProfile returned HTTP 503`, "Bluesky getPosts batch 1 returned HTTP 503"],
+    },
+  });
+  assert.equal(await runPlatformCli(["adoption", "summary", "--db", db], io), 0);
+  assert.match(stdout.pop() ?? "", /Published posts\nBluesky .* — followers\nPost 25 · — · — likes · — reposts · — replies · — quotes/);
 });

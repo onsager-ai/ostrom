@@ -1,4 +1,4 @@
-import { adoptionValue } from "./adoption.ts";
+import { adoptionValue, publishedPostLines } from "./adoption.ts";
 import { isChiefPmTriageAlert, isLaneManagerAlert, isOwnerPageAlert,
   ownerQuestionCardsByDay as questionCardsByDay, pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
 import type { PlatformStore } from "./store.ts";
@@ -60,6 +60,7 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
   const ownerQuestionCardsByDay = questionCardsByDay(store, now, days);
 
   const adoption = store.readAdoptionSummary(generatedAt);
+  const social = publishedPostLines(adoption.publishedPosts, markdownText);
   const sections = {
     decisions, lanes, agents: health.agents, activeRuns: health.activeRuns, stalledRuns: health.stalledRuns,
     waits: health.waits, prs, policyAlerts, interventionsByDay, ownerQuestionCardsByDay, openFrictionCount: friction.length,
@@ -120,6 +121,7 @@ ${adoption.products.map(({ latest, wow }) => [
     adoptionValue(latest.npmDownloads7d, wow?.npmDownloads7d),
     `${adoptionValue(latest.outsideIssues7d, wow?.outsideIssues7d)} / ${adoptionValue(latest.outsidePrs7d, wow?.outsidePrs7d)}`,
   ].join(" | ")).map((row) => `| ${row} |`).join("\n")}`] : []),
+    ...(social.length ? ["### Published posts", bullets(social)] : []),
     "## Budgets & Spend",
     bullets(sections.budgets.map((budget) => `${budget.scopeKind} ${markdownText(budget.scopeId ?? "")} · `
       + `${budget.period} cap USD ${budget.capUsd}${budget.enabled ? "" : " · disabled"} · `
