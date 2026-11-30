@@ -1,5 +1,12 @@
-import { isAdoptionRepository, validateAdoptionToken } from "./config.ts";
-import type { AdoptionCapture, AdoptionDailyTraffic, AdoptionProduct, AdoptionReferrer } from "./types.ts";
+import { readFile } from "node:fs/promises";
+
+import {
+  isAdoptionRepository, isAdoptionSlug, isBlueskyActor, isBlueskyDid, isBlueskyHandle, isBlueskyPostUri, validateAdoptionToken,
+} from "./config.ts";
+import type { AdoptionBlueskyConfig, BlueskyPostReference } from "./config.ts";
+import type {
+  AdoptionCapture, AdoptionDailyTraffic, AdoptionPostSnapshot, AdoptionProduct, AdoptionPublishedPostCapture, AdoptionReferrer, AdoptionSummary,
+} from "./types.ts";
 
 const timeoutMs = 15_000;
 const dayMs = 86_400_000;
@@ -24,6 +31,10 @@ export function adoptionCaptureTime(value: string): string {
 
 export function isAdoptionCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function nullableCount(value: unknown): number | null {
+  return isAdoptionCount(value) ? value : null;
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -206,4 +217,165 @@ export async function collectAdoptionProduct(
 
 export function adoptionValue(value: number | null, delta: number | null | undefined): string {
   return value === null ? "—" : `${value}${delta == null ? "" : ` (${delta > 0 ? "+" : ""}${delta})`}`;
+}
+
+function plainText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  return value.replace(/\s+/g, " ").replace(/\p{Cc}/gu, "").trim() || undefined;
+}
+
+function publicTimestamp(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    return adoptionCaptureTime(value);
+  } catch {
+    return null;
+  }
+}
+
+function webPostUri(value: unknown, didByHandle: ReadonlyMap<string, string>): string | undefined {
+  if (isBlueskyPostUri(value)) return value;
+  const url = typeof value === "string" ? URL.parse(value) : null;
+  if (url?.origin !== "https://bsky.app" || url.username || url.password) return undefined;
+  const match = /^\/profile\/([^/]+)\/post\/([^/]+)$/.exec(url.pathname);
+  if (match === null) return undefined;
+  try {
+    const actor = decodeURIComponent(match[1]!);
+    const rkey = decodeURIComponent(match[2]!);
+    const uri = `at://${didByHandle.get(actor.toLowerCase()) ?? actor}/app.bsky.feed.post/${rkey}`;
+    if (isBlueskyActor(actor) && isBlueskyPostUri(uri)) return uri;
+  } catch {
+    // Invalid URL encoding cannot produce a post URI.
+  }
+  return undefined;
+}
+
+function reference(uri: string, row: Record<string, unknown>): BlueskyPostReference {
+  const label = plainText(row["label"]) ?? plainText(row["item"]) ?? plainText(row["item_id"]) ?? plainText(row["itemId"]);
+  const productSlug = row["productSlug"] ?? row["product_slug"];
+  return { uri, ...(label === undefined ? {} : { label }), ...(isAdoptionSlug(productSlug) ? { productSlug } : {}) };
+}
+
+export async function collectPublishedPosts(
+  config: AdoptionBlueskyConfig, capturedAt: string, fetcher: typeof fetch = fetch,
+): Promise<AdoptionPublishedPostCapture & { errors: string[] }> {
+  capturedAt = adoptionCaptureTime(capturedAt);
+  const snapshot = { platform: "bluesky" as const, snapshotDate: capturedAt.slice(0, 10), capturedAt };
+  const errors: string[] = [];
+  const profiles: AdoptionPublishedPostCapture["profiles"] = [];
+  const posts: AdoptionPostSnapshot[] = [];
+  const references = new Map<string, BlueskyPostReference>();
+  const didByActor = new Map<string, string>();
+  const didByHandle = new Map<string, string>();
+  const add = (post: BlueskyPostReference) => {
+    if (!references.has(post.uri)) references.set(post.uri, post);
+  };
+  const bluesky = <T>(method: string, params: URLSearchParams, label: string, parse: (value: unknown) => T) =>
+    read(fetcher, `https://public.api.bsky.app/xrpc/${method}?${params}`, label, parse);
+
+  for (const post of config.uris) add(post);
+  for (const { actor, label } of config.actors) {
+    try {
+      const profile = await bluesky("app.bsky.actor.getProfile", new URLSearchParams({ actor }), "Bluesky getProfile", object);
+      const handle = isBlueskyHandle(profile["handle"]) ? profile["handle"] : null;
+      const did = isBlueskyDid(profile["did"]) ? profile["did"] : isBlueskyDid(actor) ? actor : null;
+      if (did !== null) {
+        didByActor.set(actor, did);
+        if (handle !== null) didByHandle.set(handle.toLowerCase(), did);
+        if (isBlueskyHandle(actor)) didByHandle.set(actor.toLowerCase(), did);
+      }
+      profiles.push({ ...snapshot, actor, handle, label: label ?? null,
+        followersCount: nullableCount(profile["followersCount"]), postsCount: nullableCount(profile["postsCount"]) });
+    } catch (error) {
+      errors.push(`${actor}: ${(error as Error).message}`);
+    }
+  }
+  for (const [index, file] of config.kirznerCampaignFiles.entries()) {
+    try {
+      const records = array(object(JSON.parse(await readFile(file, "utf8")))["records"]).map(object);
+      for (const row of records) {
+        const uri = [row["uri"], row["post_uri"], row["reference"], row["url"], row["native_id"]].find(isBlueskyPostUri);
+        if (uri !== undefined) add(reference(uri, row));
+      }
+    } catch {
+      errors.push(`Kirzner campaign file ${index + 1} could not be read as campaign status JSON`);
+    }
+  }
+  for (const [index, url] of config.kirznerPublishStatusUrls.entries()) {
+    try {
+      const items = await read(fetcher, url, `Kirzner publish status URL ${index + 1}`, (value) => array(object(value)["items"]).map(object));
+      for (const row of items) {
+        if (row["state"] !== "confirmed_public" || row["platform"] !== "bluesky") continue;
+        const uri = webPostUri(row["public_url"], didByHandle);
+        if (uri !== undefined) add(reference(uri, row));
+      }
+    } catch (error) {
+      errors.push((error as Error).message);
+    }
+  }
+  for (const { actor, discoverAuthorFeed } of config.actors) {
+    if (!discoverAuthorFeed) continue;
+    try {
+      const params = new URLSearchParams({ actor, filter: "posts_no_replies", limit: "50" });
+      const feed = await bluesky("app.bsky.feed.getAuthorFeed", params, "Bluesky getAuthorFeed",
+        (value) => array(object(value)["feed"]).map((entry) => object(object(entry)["post"])));
+      const did = didByActor.get(actor) ?? (isBlueskyDid(actor) ? actor : null);
+      for (const post of feed) {
+        const uri = post["uri"];
+        if (!isBlueskyPostUri(uri)) continue;
+        const authority = uri.split("/")[2]!;
+        const author = post["author"] == null ? {} : object(post["author"]);
+        const handle = author["handle"] ?? authority;
+        if (did !== null ? (author["did"] ?? authority) === did
+          : typeof handle === "string" && handle.toLowerCase() === actor.toLowerCase()) add({ uri });
+      }
+    } catch (error) {
+      errors.push(`${actor}: ${(error as Error).message}`);
+    }
+  }
+
+  const requested = [...references.values()];
+  for (let start = 0; start < requested.length; start += 25) {
+    const batch = requested.slice(start, start + 25);
+    try {
+      const params = new URLSearchParams();
+      for (const { uri } of batch) params.append("uris", uri);
+      const returned = await bluesky("app.bsky.feed.getPosts", params, `Bluesky getPosts batch ${start / 25 + 1}`,
+        (value) => array(object(value)["posts"]).map(object));
+      const byUri = new Map(returned.map((post) => [post["uri"], post] as const));
+      const rows = batch.map(({ uri, label, productSlug }) => {
+        const post = byUri.get(uri);
+        const record = post?.["record"] == null ? {} : object(post["record"]);
+        const author = post?.["author"] == null ? {} : object(post["author"]);
+        const authority = uri.split("/")[2];
+        const actor = isBlueskyDid(author["did"]) ? author["did"] : isBlueskyActor(authority) ? authority : null;
+        const handle = isBlueskyHandle(author["handle"]) ? author["handle"] : null;
+        const excerpt = plainText(record["text"]);
+        return {
+          ...snapshot, uri, actor, handle, label: label ?? null, productSlug: productSlug ?? null,
+          postText: excerpt === undefined ? null : Array.from(excerpt).slice(0, 120).join("").trimEnd(),
+          publishedAt: publicTimestamp(record["createdAt"]) ?? publicTimestamp(post?.["indexedAt"]),
+          likeCount: nullableCount(post?.["likeCount"]), repostCount: nullableCount(post?.["repostCount"]),
+          replyCount: nullableCount(post?.["replyCount"]), quoteCount: nullableCount(post?.["quoteCount"]), viewsCount: null,
+        };
+      });
+      posts.push(...rows);
+    } catch (error) {
+      errors.push((error as Error).message);
+    }
+  }
+  return { profiles, posts, errors };
+}
+
+export function publishedPostLines(
+  { profiles, posts }: AdoptionSummary["publishedPosts"], text: (value: string) => string = (value) => value,
+): string[] {
+  const display = (value: string) => text(plainText(value) ?? "—");
+  return [
+    ...profiles.map(({ latest, wow }) => `Bluesky · ${display(latest.label ?? latest.handle ?? latest.actor)} · ${latest.snapshotDate} · `
+      + `${adoptionValue(latest.followersCount, wow?.followersCount)} followers`),
+    ...posts.map(({ latest, wow }) => `${display(latest.label ?? latest.postText ?? latest.uri)} · ${latest.publishedAt?.slice(0, 10) ?? "—"} · `
+      + `${adoptionValue(latest.likeCount, wow?.likeCount)} likes · ${adoptionValue(latest.repostCount, wow?.repostCount)} reposts · `
+      + `${adoptionValue(latest.replyCount, wow?.replyCount)} replies · ${adoptionValue(latest.quoteCount, wow?.quoteCount)} quotes`),
+  ];
 }

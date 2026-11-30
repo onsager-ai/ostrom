@@ -1,5 +1,5 @@
 import { offsetDay } from "./adoption.ts";
-import type { AdoptionDailyTraffic, AdoptionSnapshot } from "./types.ts";
+import type { AdoptionDailyTraffic, AdoptionPostSnapshot, AdoptionSnapshot, AdoptionSocialProfileSnapshot } from "./types.ts";
 
 export function adoptionSnapshot(day = "2026-11-30", overrides: Partial<AdoptionSnapshot> = {}): AdoptionSnapshot {
   const date = new Date(day);
@@ -18,4 +18,24 @@ export function adoptionSnapshot(day = "2026-11-30", overrides: Partial<Adoption
 
 export function adoptionTraffic(day: string, views = 10, clones = 3): AdoptionDailyTraffic {
   return { day, views, uniqueVisitors: 4, clones, uniqueCloners: 1 };
+}
+
+export const blueskyDid = "did:plc:exampleactor1234567890ab";
+export const blueskyHandle = "example.bsky.social";
+export const blueskyUri = (rkey: string) => `at://${blueskyDid}/app.bsky.feed.post/${rkey}`;
+
+export function blueskyProfile(day = "2026-11-30", overrides: Partial<AdoptionSocialProfileSnapshot> = {}): AdoptionSocialProfileSnapshot {
+  return {
+    platform: "bluesky", actor: blueskyDid, handle: blueskyHandle, label: "Example team",
+    snapshotDate: day, capturedAt: `${day}T04:10:00.000Z`, followersCount: 123, postsCount: null, ...overrides,
+  };
+}
+
+export function blueskyPost(day = "2026-11-30", overrides: Partial<AdoptionPostSnapshot> = {}): AdoptionPostSnapshot {
+  return {
+    platform: "bluesky", uri: blueskyUri("launch"), actor: blueskyDid, handle: blueskyHandle,
+    label: null, productSlug: "kirzner", postText: "Example launch", publishedAt: "2026-11-20T10:00:00.000Z",
+    snapshotDate: day, capturedAt: `${day}T04:10:00.000Z`, likeCount: 12, repostCount: null,
+    replyCount: 0, quoteCount: null, viewsCount: null, ...overrides,
+  };
 }

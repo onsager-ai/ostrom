@@ -357,6 +357,50 @@ export const adoptionDeltaFields = [
   "npmDownloadsDay", "npmDownloads7d", "outsideIssues7d", "outsidePrs7d",
 ] as const;
 
+interface AdoptionSocialSnapshot {
+  platform: "bluesky";
+  handle: string | null;
+  label: string | null;
+  snapshotDate: string;
+  capturedAt: string;
+}
+
+export interface AdoptionSocialProfileSnapshot extends AdoptionSocialSnapshot {
+  actor: string;
+  followersCount: number | null;
+  postsCount: number | null;
+}
+
+export interface AdoptionPostSnapshot extends AdoptionSocialSnapshot {
+  uri: string;
+  actor: string | null;
+  productSlug: string | null;
+  postText: string | null;
+  publishedAt: string | null;
+  likeCount: number | null;
+  repostCount: number | null;
+  replyCount: number | null;
+  quoteCount: number | null;
+  viewsCount: number | null;
+}
+
+export const adoptionPostDeltaFields = ["likeCount", "repostCount", "replyCount", "quoteCount"] as const;
+
+export interface AdoptionPublishedPostCapture {
+  profiles: AdoptionSocialProfileSnapshot[];
+  posts: AdoptionPostSnapshot[];
+}
+
+export interface AdoptionSocialProfileSummary {
+  latest: AdoptionSocialProfileSnapshot;
+  wow: { baselineDate: string; followersCount: number | null } | null;
+}
+
+export interface AdoptionPostSummary {
+  latest: AdoptionPostSnapshot;
+  wow: (Record<typeof adoptionPostDeltaFields[number], number | null> & { baselineDate: string }) | null;
+}
+
 export interface AdoptionSummary {
   observedAt: string;
   products: Array<{
@@ -367,4 +411,5 @@ export interface AdoptionSummary {
     clones7d: number | null;
     clones7dDelta: number | null;
   }>;
+  publishedPosts: { profiles: AdoptionSocialProfileSummary[]; posts: AdoptionPostSummary[] };
 }

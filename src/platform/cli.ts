@@ -14,8 +14,8 @@ import {
   defaultPlatformDbPath, defaultPlatformSocketPath, dispatchPlatformRequest,
   PlatformApiClient, startPlatformApiServer,
 } from "./api.ts";
-import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct } from "./adoption.ts";
-import { defaultHostsConfigPath, loadAdoptionProducts, loadAdoptionTokens, loadPlatformHosts } from "./config.ts";
+import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, collectPublishedPosts, publishedPostLines } from "./adoption.ts";
+import { defaultHostsConfigPath, loadAdoptionBlueskyConfig, loadAdoptionProducts, loadAdoptionTokens, loadPlatformHosts } from "./config.ts";
 import type { PlatformT3Host } from "./config.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
 import { pollGitHubPrs } from "./github-observer.ts";
@@ -61,7 +61,8 @@ const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <
   friction add --kind KIND --summary TEXT [--lane SLUG] [--rule CODE]
   friction list [--status STATUS]
   auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]
-  adoption collect [--products-config <path>] [--tokens-file <path>] [--first-party-file <path>] [--now <iso>]
+  adoption collect [--products-config <path>] [--tokens-file <path>] [--first-party-file <path>]
+                   [--bluesky-config <path>] [--posts-only] [--now <iso>]
   adoption summary
   status
   digest [--window 01:00Z|13:00Z|weekly]
@@ -99,8 +100,9 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
     } else if (arg.startsWith("--") && !(arg === "--stdin-json" && args[0] === "goal-self")) {
       const equals = arg.indexOf("=");
       const name = equals < 0 ? arg : arg.slice(0, equals);
-      const value = equals < 0 ? (name === "--browser" ? "" : argv[++index]) : arg.slice(equals + 1);
-      if (name === "--browser" && equals >= 0) throw new UsageError("--browser takes no value");
+      const switchFlag = name === "--browser" || name === "--posts-only";
+      const value = equals < 0 ? (switchFlag ? "" : argv[++index]) : arg.slice(equals + 1);
+      if (switchFlag && equals >= 0) throw new UsageError(`${name} takes no value`);
       if (value === undefined || (equals < 0 && value.startsWith("--"))) {
         throw new UsageError(`${name} requires a value`);
       }
@@ -142,7 +144,7 @@ const commands = new Map<string, { operands: number; flags: string }>([
   ["friction add", { operands: 0, flags: "kind summary lane rule" }],
   ["friction list", { operands: 0, flags: "status" }],
   ["auth t3", { operands: 1, flags: "pairing-code browser hosts-config tokens-dir" }],
-  ["adoption collect", { operands: 0, flags: "products-config tokens-file first-party-file now" }],
+  ["adoption collect", { operands: 0, flags: "products-config tokens-file first-party-file bluesky-config posts-only now" }],
   ["adoption summary", { operands: 0, flags: "" }],
   ["status", { operands: 0, flags: "" }],
   ["digest", { operands: 0, flags: "window" }],
@@ -261,26 +263,59 @@ function callGoalSelf(call: Call, { slug, ...body }: GoalSelfRequest): Promise<u
 async function collectAdoption(call: Call, flags: Map<string, string>, env: NodeJS.ProcessEnv, fetcher: typeof fetch): Promise<Result> {
   const { optional } = flagReaders(flags);
   const capturedAt = adoptionCaptureTime(optional("now") ?? new Date().toISOString());
-  const [products, tokens] = await Promise.all([
-    loadAdoptionProducts(optional("products-config"), env, optional("first-party-file")),
-    loadAdoptionTokens(optional("tokens-file"), env),
-  ]);
+  const config = await loadAdoptionBlueskyConfig(optional("bluesky-config"), env);
+  const postsOnly = flags.has("--posts-only");
   const recorded: string[] = [];
   const failed: Array<{ slug: string; reason: string }> = [];
-  for (const product of products) {
+  const lines: string[] = [];
+  if (!postsOnly) {
     try {
-      const capture = await collectAdoptionProduct(product, tokens, capturedAt, fetcher);
-      await call("POST", "/v1/adoption/snapshots", capture);
-      recorded.push(product.slug);
+      const [products, tokens] = await Promise.all([
+        loadAdoptionProducts(optional("products-config"), env, optional("first-party-file")),
+        loadAdoptionTokens(optional("tokens-file"), env),
+      ]);
+      for (const product of products) {
+        try {
+          const capture = await collectAdoptionProduct(product, tokens, capturedAt, fetcher);
+          await call("POST", "/v1/adoption/snapshots", capture);
+          recorded.push(product.slug);
+        } catch (error) {
+          failed.push({ slug: product.slug, reason: error instanceof Error ? error.message : "collection failed" });
+        }
+      }
+      lines.push(`Recorded ${recorded.length} of ${products.length} products for ${capturedAt.slice(0, 10)}.`,
+        ...failed.map(({ slug, reason }) => `${slug}: ${reason}`));
     } catch (error) {
-      failed.push({ slug: product.slug, reason: error instanceof Error ? error.message : "collection failed" });
+      if (config === null) throw error;
+      const reason = (error as Error).message;
+      failed.push({ slug: "github", reason });
+      lines.push(`GitHub adoption: ${reason}`);
     }
   }
+  let publishedPosts;
+  if (config !== null) {
+    const { profiles, posts, errors } = await collectPublishedPosts(config, capturedAt, fetcher);
+    let recordedProfiles = 0;
+    let recordedPosts = 0;
+    if (profiles.length || posts.length) {
+      try {
+        await call("POST", "/v1/adoption/published-posts", { profiles, posts });
+        recordedProfiles = profiles.length;
+        recordedPosts = posts.length;
+      } catch (error) {
+        errors.push(`could not record snapshots: ${(error as Error).message}`);
+      }
+    }
+    publishedPosts = { profiles: recordedProfiles, posts: recordedPosts, errors };
+    lines.push(`Recorded ${recordedProfiles} Bluesky profiles and ${recordedPosts} published posts for ${capturedAt.slice(0, 10)}.`,
+      ...errors.map((error) => `Bluesky: ${error}`));
+  } else if (postsOnly) {
+    lines.push("Bluesky collection is unconfigured.");
+  }
   return {
-    data: { capturedAt, recorded, failed },
-    exitCode: failed.length ? 1 : 0,
-    text: [`Recorded ${recorded.length} of ${products.length} products for ${capturedAt.slice(0, 10)}.`,
-      ...failed.map(({ slug, reason }) => `${slug}: ${reason}`)].join("\n"),
+    data: { capturedAt, recorded, failed, ...(publishedPosts === undefined ? {} : { publishedPosts }) },
+    exitCode: failed.length || publishedPosts?.errors.length ? 1 : 0,
+    text: lines.join("\n"),
   };
 }
 
@@ -319,11 +354,13 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         adoptionValue(latest.npmDownloads7d, wow?.npmDownloads7d),
         `${adoptionValue(latest.outsideIssues7d, wow?.outsideIssues7d)} / ${adoptionValue(latest.outsidePrs7d, wow?.outsidePrs7d)}`,
       ].join("\t"));
-      return {
-        data,
-        text: lines.length === 0 ? "No adoption snapshots yet." :
-          ["Product\tRepository\tSnapshot (UTC)\tStars\tForks\tVisitors 7d\tCloners 7d\tNpm 7d\tNon-1P I/PR 7d (after exclusions; affiliation may be unknown)", ...lines].join("\n"),
-      };
+      const sections: string[] = [];
+      if (lines.length) {
+        sections.push(["Product\tRepository\tSnapshot (UTC)\tStars\tForks\tVisitors 7d\tCloners 7d\tNpm 7d\tNon-1P I/PR 7d (after exclusions; affiliation may be unknown)", ...lines].join("\n"));
+      }
+      const social = data.publishedPosts ? publishedPostLines(data.publishedPosts) : [];
+      if (social.length) sections.push(["Published posts", ...social].join("\n"));
+      return { data, text: sections.join("\n\n") || "No adoption snapshots yet." };
     }
     case "status":
       return { data: await call("GET", "/v1/health/summary") };

@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import { adoptionSnapshot } from "./adoption.fixture.ts";
+import { adoptionSnapshot, blueskyPost, blueskyProfile, blueskyUri } from "./adoption.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
 import { DecisionStateError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
 import type { CreateDecisionInput } from "./store.ts";
@@ -47,8 +47,8 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
-  // Replaying the archived migration requires the pre-migration table shape.
-  db.exec("ALTER TABLE adoption_snapshot DROP COLUMN archived");
+  db.exec("DROP TABLE adoption_social_profile; DROP TABLE adoption_post_snapshot");
+  if (fromVersion <= 12) db.exec("ALTER TABLE adoption_snapshot DROP COLUMN archived");
   db.prepare("DELETE FROM platform_schema_version WHERE version >= ?").run(fromVersion);
 }
 
@@ -62,6 +62,64 @@ test("the archived migration preserves existing snapshots and defaults them to u
   t.after(() => upgraded.close());
   assert.deepEqual(upgraded.readAdoptionSummary().products[0]?.latest, { ...snapshot, archived: false, historyDays: 0 });
   assert.throws(() => db.exec("UPDATE adoption_snapshot SET archived = 2"), /CHECK constraint failed/);
+});
+
+test("published snapshot migration preserves adoption and rolls back both new tables on a write failure", (t) => {
+  const { store, db, path } = disk(t);
+  const product = adoptionSnapshot();
+  store.recordAdoptionSnapshot(product, []);
+  rewindMigrations(db, 13);
+  const upgraded = PlatformStore.open(path);
+  t.after(() => upgraded.close());
+  const profile = blueskyProfile();
+  const post = blueskyPost();
+  assert.deepEqual(upgraded.readAdoptionSummary().products[0]?.latest, { ...product, historyDays: 0 });
+  db.exec(`CREATE TRIGGER reject_post BEFORE INSERT ON adoption_post_snapshot WHEN new.label = 'Reject'
+    BEGIN SELECT RAISE(ABORT, 'fixture post write failure'); END`);
+  assert.throws(() => upgraded.recordPublishedPostSnapshots([profile], [post, { ...post, label: "Reject" }]),
+    /fixture post write failure/);
+  assert.deepEqual(upgraded.readAdoptionSummary().publishedPosts, { profiles: [], posts: [] });
+  for (const invalid of [null, [], new Date(), { ...post, likeCount: true }, { ...post, repostCount: "0" },
+    { ...post, replyCount: Number.MAX_SAFE_INTEGER + 1 }, { ...post, quoteCount: -1 }, { ...post, viewsCount: undefined },
+    { ...post, publishedAt: "2026-11-31T12:00:00Z" }, { ...post, uri: "https://example.test" }]) {
+    assert.throws(() => upgraded.recordPublishedPostSnapshots([profile], [invalid]), PlatformValidationError);
+  }
+  assert.deepEqual(upgraded.readAdoptionSummary().publishedPosts, { profiles: [], posts: [] });
+});
+
+test("published snapshots keep the newest capture per day and compare the closest eligible baseline", (t) => {
+  const store = memory(t);
+  const profile = blueskyProfile();
+  const post = blueskyPost();
+  const later = blueskyPost(undefined, { uri: blueskyUri("newest"), publishedAt: "2026-11-29T12:00:00.000Z" });
+  const unknown = blueskyPost(undefined, { uri: blueskyUri("unknown"), publishedAt: null, likeCount: null });
+  const first = blueskyProfile(undefined, { actor: "aaa.example", followersCount: null });
+  for (const day of ["2026-11-19", "2026-11-21", "2026-11-24"]) {
+    store.recordPublishedPostSnapshots([blueskyProfile(day, { followersCount: 100 })], [blueskyPost(day, { likeCount: 2 })]);
+  }
+  store.recordPublishedPostSnapshots([
+    blueskyProfile("2026-11-23", { followersCount: 119 }), blueskyProfile("2026-11-23", { actor: first.actor }),
+  ], [
+    blueskyPost("2026-11-23", { likeCount: 9, repostCount: 2, replyCount: 3 }),
+    blueskyPost("2026-11-23", { uri: unknown.uri, likeCount: 5 }),
+  ]);
+  store.recordPublishedPostSnapshots([profile, first], [unknown, post, later]);
+  store.recordPublishedPostSnapshots(
+    [{ ...profile, followersCount: 999, capturedAt: "2026-11-30T00:00:00Z" }],
+    [{ ...post, likeCount: 999, capturedAt: "2026-11-30T00:00:00Z" }],
+  );
+  const updated = { ...post, capturedAt: "2026-11-30T05:00:00.000Z", quoteCount: 2 };
+  store.recordPublishedPostSnapshots([], [updated]);
+  const { profiles, posts } = store.readAdoptionSummary().publishedPosts;
+  assert.deepEqual(profiles, [
+    { latest: first, wow: { baselineDate: "2026-11-23", followersCount: null } },
+    { latest: profile, wow: { baselineDate: "2026-11-23", followersCount: 4 } },
+  ]);
+  assert.deepEqual(posts, [
+    { latest: later, wow: null },
+    { latest: updated, wow: { baselineDate: "2026-11-23", likeCount: 3, repostCount: null, replyCount: -3, quoteCount: null } },
+    { latest: unknown, wow: { baselineDate: "2026-11-23", likeCount: null, repostCount: null, replyCount: 0, quoteCount: null } },
+  ]);
 });
 
 test("adoption weekly traffic deltas require two complete weeks", (t) => {

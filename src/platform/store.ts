@@ -5,10 +5,10 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 
 import { isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
-import { isAdoptionPackage, isAdoptionRepository, isAdoptionSlug } from "./config.ts";
+import { isAdoptionPackage, isAdoptionRepository, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri } from "./config.ts";
 import { migrate } from "./migrations.ts";
 import {
-  adoptionDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
+  adoptionDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
   decisionCategories, decisionStatuses, decisionUrgencies, frictionKinds, frictionStatuses,
   isSemonKey, laneStatuses, runStatuses, spendSources, spendWindow,
 } from "./types.ts";
@@ -16,6 +16,7 @@ import type {
   AdoptionDailyTraffic, AdoptionSnapshot, AdoptionSummary, Agent, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
   FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendRollup, SpendSnapshot,
   GitHubPrCheck, GitHubPrObservation, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
+  AdoptionPostSnapshot, AdoptionSocialProfileSnapshot,
 } from "./types.ts";
 
 export class PlatformValidationError extends Error {}
@@ -166,6 +167,64 @@ function validateAdoptionSnapshot(snapshot: AdoptionSnapshot): string {
     throw new PlatformValidationError("invalid adoption referrers");
   }
   return capturedAt;
+}
+
+const socialProfileColumns = `platform, actor, handle, label, snapshot_date AS snapshotDate, captured_at AS capturedAt,
+  followers_count AS followersCount, posts_count AS postsCount`;
+const postSnapshotColumns = `platform, uri, actor, handle, product_slug AS productSlug, label,
+  post_text AS postText, published_at AS publishedAt, snapshot_date AS snapshotDate, captured_at AS capturedAt,
+  like_count AS likeCount, repost_count AS repostCount, reply_count AS replyCount, quote_count AS quoteCount, views_count AS viewsCount`;
+
+function validateSocialSnapshot(value: unknown) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)
+    || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
+    throw new PlatformValidationError("expected a plain social snapshot object");
+  }
+  const row = value as Record<string, unknown>;
+  const { platform, handle, label, snapshotDate, capturedAt } = row;
+  if (platform !== "bluesky" || (handle !== null && !isBlueskyHandle(handle))
+    || (label !== null && typeof label !== "string") || !isAdoptionDay(snapshotDate)
+    || typeof capturedAt !== "string") {
+    throw new PlatformValidationError("invalid social snapshot");
+  }
+  const time = isoTimestamp(capturedAt, "capturedAt");
+  if (snapshotDate !== time.slice(0, 10)) throw new PlatformValidationError("invalid social snapshot date");
+  return { row, platform, handle, label, snapshotDate, capturedAt: time } as const;
+}
+
+function socialCount(value: unknown, field: string): number | null {
+  if (value === null || isAdoptionCount(value)) return value;
+  throw new PlatformValidationError(`invalid social ${field}: expected null or a non-negative integer`);
+}
+
+function validateSocialProfile(value: unknown): AdoptionSocialProfileSnapshot {
+  const { row, ...snapshot } = validateSocialSnapshot(value);
+  if (!isBlueskyActor(row["actor"])) throw new PlatformValidationError("invalid social profile actor");
+  return {
+    ...snapshot, actor: row["actor"], followersCount: socialCount(row["followersCount"], "followersCount"),
+    postsCount: socialCount(row["postsCount"], "postsCount"),
+  };
+}
+
+function validatePostSnapshot(value: unknown): AdoptionPostSnapshot {
+  const { row, ...snapshot } = validateSocialSnapshot(value);
+  const { uri, actor, productSlug, postText, publishedAt } = row;
+  if (!isBlueskyPostUri(uri) || (actor !== null && !isBlueskyActor(actor))
+    || (productSlug !== null && !isAdoptionSlug(productSlug)) || (postText !== null && typeof postText !== "string")
+    || (publishedAt !== null && typeof publishedAt !== "string")) {
+    throw new PlatformValidationError("invalid published post snapshot");
+  }
+  return {
+    ...snapshot, uri, actor, productSlug, postText,
+    publishedAt: publishedAt === null ? null : isoTimestamp(publishedAt, "publishedAt"),
+    likeCount: socialCount(row["likeCount"], "likeCount"), repostCount: socialCount(row["repostCount"], "repostCount"),
+    replyCount: socialCount(row["replyCount"], "replyCount"), quoteCount: socialCount(row["quoteCount"], "quoteCount"),
+    viewsCount: socialCount(row["viewsCount"], "viewsCount"),
+  };
+}
+
+function countDelta(after: number | null, before: number | null): number | null {
+  return after === null || before === null ? null : after - before;
 }
 
 const t3HostColumns = `host_id AS hostId, label, mcp_url AS mcpUrl, web_url AS webUrl, origin_namespace AS originNamespace,
@@ -438,6 +497,69 @@ export class PlatformStore {
     });
   }
 
+  recordPublishedPostSnapshots(profiles: unknown, posts: unknown): void {
+    if (!Array.isArray(profiles) || !Array.isArray(posts)) {
+      throw new PlatformValidationError("expected profiles and posts arrays");
+    }
+    const profileRows = Array.from(profiles, validateSocialProfile);
+    const postRows = Array.from(posts, validatePostSnapshot);
+    this.transaction(() => {
+      const upsertProfile = this.db.prepare(`INSERT INTO adoption_social_profile
+        (platform, actor, handle, label, snapshot_date, captured_at, followers_count, posts_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (platform, actor, snapshot_date) DO UPDATE SET
+          handle = excluded.handle, label = excluded.label, captured_at = excluded.captured_at,
+          followers_count = excluded.followers_count, posts_count = excluded.posts_count
+        WHERE excluded.captured_at >= adoption_social_profile.captured_at`);
+      for (const row of profileRows) {
+        upsertProfile.run(row.platform, row.actor, row.handle, row.label, row.snapshotDate,
+          row.capturedAt, row.followersCount, row.postsCount);
+      }
+      const upsertPost = this.db.prepare(`INSERT INTO adoption_post_snapshot
+        (platform, uri, actor, handle, product_slug, label, post_text, published_at, snapshot_date, captured_at,
+          like_count, repost_count, reply_count, quote_count, views_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (platform, uri, snapshot_date) DO UPDATE SET actor = excluded.actor, handle = excluded.handle,
+          product_slug = excluded.product_slug, label = excluded.label, post_text = excluded.post_text,
+          published_at = excluded.published_at, captured_at = excluded.captured_at, like_count = excluded.like_count,
+          repost_count = excluded.repost_count, reply_count = excluded.reply_count, quote_count = excluded.quote_count,
+          views_count = excluded.views_count
+        WHERE excluded.captured_at >= adoption_post_snapshot.captured_at`);
+      for (const row of postRows) {
+        upsertPost.run(row.platform, row.uri, row.actor, row.handle, row.productSlug, row.label, row.postText,
+          row.publishedAt, row.snapshotDate, row.capturedAt, row.likeCount, row.repostCount, row.replyCount, row.quoteCount, row.viewsCount);
+      }
+    });
+  }
+
+  private readPublishedPosts(): AdoptionSummary["publishedPosts"] {
+    const profiles = this.all<AdoptionSocialProfileSnapshot>(`SELECT ${socialProfileColumns} FROM adoption_social_profile
+      JOIN (SELECT platform, actor, max(snapshot_date) AS snapshot_date FROM adoption_social_profile GROUP BY platform, actor)
+        USING (platform, actor, snapshot_date)
+      ORDER BY actor`).map((latest) => {
+      const { platform, actor, snapshotDate } = latest;
+      const baseline = this.get<AdoptionSocialProfileSnapshot>(`SELECT ${socialProfileColumns} FROM adoption_social_profile
+        WHERE platform = ? AND actor = ? AND snapshot_date BETWEEN ? AND ? ORDER BY snapshot_date DESC LIMIT 1`,
+      platform, actor, offsetDay(snapshotDate, -10), offsetDay(snapshotDate, -7));
+      return { latest, wow: baseline === null ? null : {
+        baselineDate: baseline.snapshotDate, followersCount: countDelta(latest.followersCount, baseline.followersCount),
+      } };
+    });
+    const posts = this.all<AdoptionPostSnapshot>(`SELECT ${postSnapshotColumns} FROM adoption_post_snapshot
+      JOIN (SELECT platform, uri, max(snapshot_date) AS snapshot_date FROM adoption_post_snapshot GROUP BY platform, uri)
+        USING (platform, uri, snapshot_date)
+      ORDER BY published_at DESC, uri`).map((latest) => {
+      const { platform, uri, snapshotDate } = latest;
+      const baseline = this.get<AdoptionPostSnapshot>(`SELECT ${postSnapshotColumns} FROM adoption_post_snapshot
+        WHERE platform = ? AND uri = ? AND snapshot_date BETWEEN ? AND ? ORDER BY snapshot_date DESC LIMIT 1`,
+      platform, uri, offsetDay(snapshotDate, -10), offsetDay(snapshotDate, -7));
+      const deltas = {} as Record<typeof adoptionPostDeltaFields[number], number | null>;
+      if (baseline !== null) {
+        for (const field of adoptionPostDeltaFields) deltas[field] = countDelta(latest[field], baseline[field]);
+      }
+      return { latest, wow: baseline === null ? null : { baselineDate: baseline.snapshotDate, ...deltas } };
+    });
+    return { profiles, posts };
+  }
+
   readAdoptionSummary(nowIso = this.now()): AdoptionSummary {
     const observedAt = isoTimestamp(nowIso, "observedAt");
     return this.transaction(() => {
@@ -485,7 +607,7 @@ export class PlatformStore {
           clones7dDelta: clones7d === null ? null : clones7d - sum(daily.slice(0, 7), "clones"),
         };
       });
-      return { observedAt, products };
+      return { observedAt, products, publishedPosts: this.readPublishedPosts() };
     }, "read");
   }
 

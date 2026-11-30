@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 
-import { adoptionSnapshot } from "./adoption.fixture.ts";
+import { adoptionSnapshot, blueskyPost, blueskyProfile } from "./adoption.fixture.ts";
 import { startPlatformApiServer } from "./api.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
 import { generateOwnerDigest } from "./digest.ts";
@@ -92,6 +92,7 @@ test("serves the loopback page and proxies authenticated GETs only", async () =>
       assert.equal((await read(url, "/v1/decisions", headers, "POST")).status, 405);
       assert.equal((await read(url, "/v1/spend/rollups", headers, "POST")).status, 405);
       assert.equal((await read(url, "/v1/adoption/snapshots", headers, "POST")).status, 405);
+      assert.equal((await read(url, "/v1/adoption/published-posts", headers, "POST")).status, 405);
       const snapshot = adoptionSnapshot();
       store.recordAdoptionSnapshot(snapshot, []);
       const adoption = await read(url, "/v1/adoption", headers);
@@ -1346,7 +1347,7 @@ test("preview executive report displays platform records, rollup coverage and th
   `, { assert, URL });
 });
 
-test("preview reads adoption and renders the overview table with partial weeks and an empty fallback", async () => {
+test("preview reads both overview cards from adoption and renders nullable counts and empty states", async () => {
   const script = await dashboardScript("./dashboard-v2.html");
   const store = PlatformStore.open(":memory:");
   let summary: ReturnType<PlatformStore["readAdoptionSummary"]>;
@@ -1360,6 +1361,11 @@ test("preview reads adoption and renders the overview table with partial weeks a
       trafficWeekStart: "2026-11-30", trafficWeekComplete: false,
       npmPackage: null, npmDayDate: null, npmDownloadsDay: null, npmDownloads7d: null, topReferrers: [],
     }), []);
+    store.recordPublishedPostSnapshots([blueskyProfile("2026-11-23", { followersCount: 119 })],
+      [blueskyPost("2026-11-23", { likeCount: 9 })]);
+    store.recordPublishedPostSnapshots([
+      blueskyProfile(), blueskyProfile(undefined, { actor: "second.example", label: "Second profile", followersCount: null }),
+    ], [blueskyPost(undefined, { postText: "<img> Example launch" })]);
     summary = store.readAdoptionSummary();
   } finally {
     store.close();
@@ -1376,6 +1382,11 @@ test("preview reads adoption and renders the overview table with partial weeks a
         return byId("view").children.find((node) => descendants(node).some((child) =>
           child.tag === "h2" && child.textContent === "Open-source adoption"));
       },
+      get postsPanel() {
+        return byId("view").children.find((node) => descendants(node).some((child) =>
+          child.tag === "h2" && child.textContent === "Published posts"));
+      },
+      get cards() { return byId("view").children; },
       get non1pTitle() {
         return descendants(byId("view")).find((node) => node.tag === "th" && node.textContent === "Non-1P I/PR 7d")?.attrs.title;
       },
@@ -1387,14 +1398,18 @@ test("preview reads adoption and renders the overview table with partial weeks a
       if (path === "/v1/adoption") {
         requests++;
         if (mode === "failure") return { ok: false, status: 503 };
-        return { ok: true, json: async () => mode === "full" ? summary : { products: [] } };
+        return { ok: true, json: async () => mode === "full" ? summary : mode === "empty"
+          ? { products: [], publishedPosts: { profiles: [], posts: [] } } : { products: [] } };
       }
       const result = path.startsWith("/v1/digest") ? { sections: { lanes: [] } }
         : path === "/v1/health/summary" ? { hosts: [], pendingOwnerDecisions: [], policyAlerts: [], budgets: [], agents: [], activeRuns: [] }
           : path.startsWith("/v1/spend/summary") ? { status: "unavailable" } : [];
       return { ok: true, json: async () => result };
     },
-  }) as { refresh(): Promise<void>; rows: number; panel: { textContent: string }; non1pTitle: string | undefined };
+  }) as {
+    refresh(): Promise<void>; rows: number; panel: { textContent: string }; postsPanel: { textContent: string };
+    cards: Array<{ textContent: string }>; non1pTitle: string | undefined;
+  };
   await new Promise<void>((resolve) => { setImmediate(resolve); });
   assert.equal(requests, 1);
   assert.equal(browser.rows, 2);
@@ -1407,11 +1422,20 @@ test("preview reads adoption and renders the overview table with partial weeks a
   assert.match(browser.panel.textContent, /Non-1P I\/PR 7d3 \(0\) \/ 2 \(\+2\).*Example search7 unique/);
   assert.equal(browser.non1pTitle,
     "Non-1P I/PR 7d (after exclusions; affiliation may be unknown)");
+  assert.equal(browser.cards[browser.cards.indexOf(browser.panel) + 1], browser.postsPanel);
+  assert.match(browser.postsPanel.textContent, /Bluesky · Example team · 123 followers \(\+4\)/);
+  assert.match(browser.postsPanel.textContent, /Bluesky · Second profile · —/);
+  assert.match(browser.postsPanel.textContent, /<img> Example launch2026-11-20Likes12 \(\+3\)Reposts—Replies0 \(0\)Quotes—/);
   mode = "empty";
   await browser.refresh();
   assert.match(browser.panel.textContent, /No snapshots yet/);
+  assert.match(browser.postsPanel.textContent, /No published posts tracked yet\./);
+  mode = "omitted";
+  await browser.refresh();
+  assert.match(browser.postsPanel.textContent, /No published posts tracked yet\./);
   mode = "failure";
   await browser.refresh();
   assert.match(browser.panel.textContent, /Adoption data unavailable/);
-  assert.equal(requests, 3);
+  assert.match(browser.postsPanel.textContent, /No published posts tracked yet\./);
+  assert.equal(requests, 4);
 });

@@ -320,9 +320,11 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 .adoption-table td { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px }
 .adoption-table .adoption-detail { display: block; font-weight: 400 }
 .adoption-table .adoption-referrer { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.published-posts-profile { overflow-wrap: anywhere }
 @media (min-width: 680px) {
   .adoption-table thead { display: block; position: static; width: auto; height: auto; clip-path: none }
   .adoption-table tr { grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(0, .8fr)) repeat(4, minmax(0, 1fr)) minmax(0, 1.1fr); gap: 8px }
+  .published-posts-table tr { grid-template-columns: minmax(0, 2.5fr) repeat(4, minmax(0, 1fr)) }
   .adoption-table td { display: block }
   .adoption-table tbody th { padding: 0 }
   .adoption-label { display: none }
@@ -1127,6 +1129,39 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return card(title, "activity", body(note(`${adoptionNote} ${trafficNote}`), table));
   }
 
+  function publishedPostsCard(publishedPosts) {
+    const title = "Published posts";
+    const { profiles = [], posts = [] } = publishedPosts ?? {};
+    if (!profiles.length && !posts.length) return card(title, "activity", body(note("No published posts tracked yet.")));
+    const counts = new Intl.NumberFormat("en-US");
+    const value = (count, delta, unit = "") => count == null ? "—"
+      : counts.format(count) + unit + (delta == null ? "" : ` (${delta > 0 ? "+" : ""}${counts.format(delta)})`);
+    const profileLines = profiles.map(({ latest, wow }) => el("p",
+      ["Bluesky", latest.label ?? latest.handle ?? latest.actor, value(latest.followersCount, wow?.followersCount, " followers")].join(" · "),
+      "published-posts-profile"));
+    if (!posts.length) return card(title, "activity", body(...profileLines));
+
+    const metrics = [["Likes", "likeCount"], ["Reposts", "repostCount"], ["Replies", "replyCount"], ["Quotes", "quoteCount"]];
+    const role = (node, name) => { node.setAttribute("role", name); return node; };
+    const header = role(group("tr", "", ...["Post", ...metrics.map(([label]) => label)].map((label) =>
+      role(el("th", label), "columnheader"))), "row");
+    const rows = posts.map(({ latest, wow }) => {
+      const post = role(group("th", "", el("strong", latest.label ?? latest.postText ?? latest.uri),
+        el("span", latest.publishedAt?.slice(0, 10) ?? "—", "adoption-detail muted")), "rowheader");
+      post.scope = "row";
+      const details = metrics.map(([label, key]) => {
+        const name = el("span", label, "adoption-label muted");
+        name.setAttribute("aria-hidden", "true");
+        return role(group("td", "", name, el("span", value(latest[key], wow?.[key]))), "cell");
+      });
+      return role(group("tr", "", post, ...details), "row");
+    });
+    const table = role(group("table", "adoption-table published-posts-table", role(group("thead", "", header), "rowgroup"),
+      role(group("tbody", "", ...rows), "rowgroup")), "table");
+    table.setAttribute("aria-label", title);
+    return card(title, "activity", body(...profileLines, table));
+  }
+
   function overview(ctx) {
     const top = group("div", "hero", el("h1", "Overview"), group("div", "hero-meta",
       el("span", dateFormat.format(ctx.now), "muted"), tag(`Week of ${dayFormat.format(Date.parse(ctx.week))}`)));
@@ -1142,7 +1177,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       card("Active alerts & priority lanes", "alert", body(alerts,
         ...(priorities.length ? [group("ul", "rows", ...priorities.map(({ lane, status }) =>
           group("li", "", laneLink(lane, "priority-row", el("span", `${lane.name} · ${status}`), el("span", "›", "accent")))))] : []))));
-    return [top, summaryTiles(ctx), adoptionCard(ctx.adoption), visuals, extras];
+    return [top, summaryTiles(ctx), adoptionCard(ctx.adoption), publishedPostsCard(ctx.adoption?.publishedPosts), visuals, extras];
   }
 
   const reportWindows = {

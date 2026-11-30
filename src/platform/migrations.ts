@@ -444,6 +444,38 @@ const migrations = [
   `
   ALTER TABLE adoption_snapshot ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));
   `,
+  `
+  CREATE TABLE adoption_social_profile (
+    platform TEXT NOT NULL CHECK (platform IN ('bluesky')),
+    actor TEXT NOT NULL,
+    handle TEXT,
+    label TEXT,
+    snapshot_date TEXT NOT NULL,
+    captured_at TEXT NOT NULL,
+    followers_count INTEGER CHECK (followers_count IS NULL OR followers_count >= 0),
+    posts_count INTEGER CHECK (posts_count IS NULL OR posts_count >= 0),
+    PRIMARY KEY (platform, actor, snapshot_date)
+  ) STRICT;
+
+  CREATE TABLE adoption_post_snapshot (
+    platform TEXT NOT NULL CHECK (platform IN ('bluesky')),
+    uri TEXT NOT NULL,
+    actor TEXT,
+    handle TEXT,
+    product_slug TEXT,
+    label TEXT,
+    post_text TEXT,
+    published_at TEXT,
+    snapshot_date TEXT NOT NULL,
+    captured_at TEXT NOT NULL,
+    like_count INTEGER CHECK (like_count IS NULL OR like_count >= 0),
+    repost_count INTEGER CHECK (repost_count IS NULL OR repost_count >= 0),
+    reply_count INTEGER CHECK (reply_count IS NULL OR reply_count >= 0),
+    quote_count INTEGER CHECK (quote_count IS NULL OR quote_count >= 0),
+    views_count INTEGER CHECK (views_count IS NULL OR views_count >= 0),
+    PRIMARY KEY (platform, uri, snapshot_date)
+  ) STRICT;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
