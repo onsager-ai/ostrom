@@ -191,3 +191,41 @@ and shown as `—`. If a successful batch omits a post, its counts are still rec
 Failed requests are reported with a non-zero exit code. Successful profiles and batches are
 saved so the same command can be rerun. The preview, digest and CLI show the latest counts and
 week-over-week changes when comparable counts exist.
+
+### Blog page views from Vercel
+
+The daily adoption service reads `~/.config/ostrom/adoption-vercel.json` when present. Use
+`ostrom-platform adoption collect --pages-only` to collect only page views. Both Vercel files
+live under `$XDG_CONFIG_HOME/ostrom` when set. The `--vercel-config` and `--vercel-token-file`
+flags select different files. A missing explicit file or invalid config fails the command.
+
+```json
+{
+  "projects": [
+    {
+      "slug": "blog",
+      "name": "Blog",
+      "projectId": "prj_example123",
+      "teamId": "team_example123",
+      "pathPrefixes": ["/blog/"],
+      "trackedPaths": ["/blog/"]
+    }
+  ]
+}
+```
+
+`teamId`, `pathPrefixes` and `trackedPaths` are optional. Prefixes filter returned paths.
+Tracked paths always get a snapshot, even if they are outside the prefixes or the API omits them.
+
+Keep the token in `~/.config/ostrom/adoption-vercel-token.json` (mode `600`). Use a 90-day
+token with `Web Analytics: Read Only` and `Projects: Read Only`. The scheduled expiry is
+`2027-02-28`, with renewal due by `2027-02-21`. The file accepts `{ "token": "<token>" }`
+or a map keyed by project slug or team ID with an optional `default` token. Project tokens
+take precedence over team tokens and the default.
+
+Vercel counts cover the previous complete UTC day and seven complete UTC days. When the
+default token file is absent or no token matches the project, the collector stores `null`
+counts in `platform.sqlite` for each tracked path, or for the first prefix (or `/`) when no
+paths are tracked. Unreturned counts are also `null`. The preview, digest and CLI show these
+counts as `—`. An HTTP failure leaves that project's snapshots untouched, saves successful
+projects, and exits non-zero.

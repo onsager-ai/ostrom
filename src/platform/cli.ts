@@ -14,8 +14,10 @@ import {
   defaultPlatformDbPath, defaultPlatformSocketPath, dispatchPlatformRequest,
   PlatformApiClient, startPlatformApiServer,
 } from "./api.ts";
-import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, collectPublishedPosts, publishedPostLines } from "./adoption.ts";
-import { defaultHostsConfigPath, loadAdoptionBlueskyConfig, loadAdoptionProducts, loadAdoptionTokens, loadPlatformHosts } from "./config.ts";
+import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, collectPublishedPosts, collectVercelPageViews,
+  pageViewTableRows, publishedPostLines } from "./adoption.ts";
+import { defaultHostsConfigPath, loadAdoptionBlueskyConfig, loadAdoptionProducts, loadAdoptionTokens, loadAdoptionVercelConfig,
+  loadAdoptionVercelTokens, loadPlatformHosts } from "./config.ts";
 import type { PlatformT3Host } from "./config.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
 import { pollGitHubPrs } from "./github-observer.ts";
@@ -62,7 +64,8 @@ const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <
   friction list [--status STATUS]
   auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]
   adoption collect [--products-config <path>] [--tokens-file <path>] [--first-party-file <path>]
-                   [--bluesky-config <path>] [--posts-only] [--now <iso>]
+                   [--bluesky-config <path>] [--vercel-config <path>] [--vercel-token-file <path>]
+                   [--posts-only | --pages-only] [--now <iso>]
   adoption summary
   status
   digest [--window 01:00Z|13:00Z|weekly]
@@ -100,7 +103,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
     } else if (arg.startsWith("--") && !(arg === "--stdin-json" && args[0] === "goal-self")) {
       const equals = arg.indexOf("=");
       const name = equals < 0 ? arg : arg.slice(0, equals);
-      const switchFlag = name === "--browser" || name === "--posts-only";
+      const switchFlag = name === "--browser" || name === "--posts-only" || name === "--pages-only";
       const value = equals < 0 ? (switchFlag ? "" : argv[++index]) : arg.slice(equals + 1);
       if (switchFlag && equals >= 0) throw new UsageError(`${name} takes no value`);
       if (value === undefined || (equals < 0 && value.startsWith("--"))) {
@@ -144,7 +147,7 @@ const commands = new Map<string, { operands: number; flags: string }>([
   ["friction add", { operands: 0, flags: "kind summary lane rule" }],
   ["friction list", { operands: 0, flags: "status" }],
   ["auth t3", { operands: 1, flags: "pairing-code browser hosts-config tokens-dir" }],
-  ["adoption collect", { operands: 0, flags: "products-config tokens-file first-party-file bluesky-config posts-only now" }],
+  ["adoption collect", { operands: 0, flags: "products-config tokens-file first-party-file bluesky-config vercel-config vercel-token-file posts-only pages-only now" }],
   ["adoption summary", { operands: 0, flags: "" }],
   ["status", { operands: 0, flags: "" }],
   ["digest", { operands: 0, flags: "window" }],
@@ -263,12 +266,19 @@ function callGoalSelf(call: Call, { slug, ...body }: GoalSelfRequest): Promise<u
 async function collectAdoption(call: Call, flags: Map<string, string>, env: NodeJS.ProcessEnv, fetcher: typeof fetch): Promise<Result> {
   const { optional } = flagReaders(flags);
   const capturedAt = adoptionCaptureTime(optional("now") ?? new Date().toISOString());
-  const config = await loadAdoptionBlueskyConfig(optional("bluesky-config"), env);
   const postsOnly = flags.has("--posts-only");
+  const pagesOnly = flags.has("--pages-only");
+  if (postsOnly && pagesOnly) throw new UsageError("--posts-only and --pages-only are mutually exclusive");
+  const config = pagesOnly ? null : await loadAdoptionBlueskyConfig(optional("bluesky-config"), env);
+  const projects = postsOnly && optional("vercel-config") === undefined ? null
+    : await loadAdoptionVercelConfig(optional("vercel-config"), env);
+  const vercelTokenFile = optional("vercel-token-file");
+  const vercelTokens = projects?.length || vercelTokenFile !== undefined
+    ? await loadAdoptionVercelTokens(vercelTokenFile, env) : new Map<string, string>();
   const recorded: string[] = [];
   const failed: Array<{ slug: string; reason: string }> = [];
   const lines: string[] = [];
-  if (!postsOnly) {
+  if (!postsOnly && !pagesOnly) {
     try {
       const [products, tokens] = await Promise.all([
         loadAdoptionProducts(optional("products-config"), env, optional("first-party-file")),
@@ -286,7 +296,7 @@ async function collectAdoption(call: Call, flags: Map<string, string>, env: Node
       lines.push(`Recorded ${recorded.length} of ${products.length} products for ${capturedAt.slice(0, 10)}.`,
         ...failed.map(({ slug, reason }) => `${slug}: ${reason}`));
     } catch (error) {
-      if (config === null) throw error;
+      if (config === null && !projects?.length) throw error;
       const reason = (error as Error).message;
       failed.push({ slug: "github", reason });
       lines.push(`GitHub adoption: ${reason}`);
@@ -312,9 +322,31 @@ async function collectAdoption(call: Call, flags: Map<string, string>, env: Node
   } else if (postsOnly) {
     lines.push("Bluesky collection is unconfigured.");
   }
+  let pageViews;
+  if (!postsOnly && projects?.length) {
+    let snapshots = 0;
+    const recorded: string[] = [];
+    for (const project of projects) {
+      try {
+        const pageViews = await collectVercelPageViews(project, vercelTokens, capturedAt, fetcher);
+        if (pageViews.length) await call("POST", "/v1/adoption/page-views", { pageViews });
+        snapshots += pageViews.length;
+        recorded.push(project.slug);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : "collection failed";
+        failed.push({ slug: project.slug, reason });
+        lines.push(`Vercel ${project.slug}: ${reason}`);
+      }
+    }
+    pageViews = { snapshots, recorded };
+    lines.push(`Recorded ${snapshots} page view snapshots across ${recorded.length} of ${projects.length} Vercel projects for ${capturedAt.slice(0, 10)}.`);
+  } else if (pagesOnly) {
+    lines.push("Vercel collection is unconfigured.");
+  }
   return {
-    data: { capturedAt, recorded, failed, ...(publishedPosts === undefined ? {} : { publishedPosts }) },
-    exitCode: failed.length || publishedPosts?.errors.length || (postsOnly && config === null) ? 1 : 0,
+    data: { capturedAt, recorded, failed, ...(publishedPosts === undefined ? {} : { publishedPosts }),
+      ...(pageViews === undefined ? {} : { pageViews }) },
+    exitCode: failed.length || publishedPosts?.errors.length || (postsOnly && config === null) || (pagesOnly && !projects?.length) ? 1 : 0,
     text: lines.join("\n"),
   };
 }
@@ -360,6 +392,10 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       }
       const social = data.publishedPosts ? publishedPostLines(data.publishedPosts) : [];
       if (social.length) sections.push(["Published posts", ...social].join("\n"));
+      if (data.pageViews?.length) {
+        sections.push(["Blog page views", "Path\tViews 7d\tVisitors 7d\tViews (day)",
+          ...pageViewTableRows(data.pageViews).map((row) => row.join("\t"))].join("\n"));
+      }
       return { data, text: sections.join("\n\n") || "No adoption snapshots yet." };
     }
     case "status":

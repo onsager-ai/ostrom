@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 
 import {
-  isAdoptionRepository, isAdoptionSlug, isBlueskyActor, isBlueskyDid, isBlueskyHandle, isBlueskyPostUri, validateAdoptionToken,
+  isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyDid, isBlueskyHandle, isBlueskyPostUri, validateAdoptionToken,
 } from "./config.ts";
-import type { AdoptionBlueskyConfig, BlueskyPostReference } from "./config.ts";
+import type { AdoptionBlueskyConfig, AdoptionVercelProject, BlueskyPostReference } from "./config.ts";
 import type {
-  AdoptionCapture, AdoptionDailyTraffic, AdoptionPostSnapshot, AdoptionProduct, AdoptionPublishedPostCapture, AdoptionReferrer, AdoptionSummary,
+  AdoptionCapture, AdoptionDailyTraffic, AdoptionPageViewSnapshot, AdoptionPostSnapshot, AdoptionProduct, AdoptionPublishedPostCapture,
+  AdoptionReferrer, AdoptionSummary,
 } from "./types.ts";
 
 const timeoutMs = 15_000;
@@ -217,6 +218,60 @@ export async function collectAdoptionProduct(
 
 export function adoptionValue(value: number | null, delta: number | null | undefined): string {
   return value === null ? "—" : `${value}${delta == null ? "" : ` (${delta > 0 ? "+" : ""}${delta})`}`;
+}
+
+function vercelPathCounts(value: unknown) {
+  const counts = new Map<string, { pageviews: number | null; visitors: number | null }>();
+  for (const entry of array(object(value)["data"])) {
+    const { requestPath, pageviews, visitors } = object(entry);
+    if (typeof requestPath !== "string") throw new Error("expected a Vercel request path");
+    if (isAdoptionRequestPath(requestPath)) {
+      counts.set(requestPath, { pageviews: nullableCount(pageviews), visitors: nullableCount(visitors) });
+    }
+  }
+  return counts;
+}
+
+export async function collectVercelPageViews(
+  project: AdoptionVercelProject, tokens: ReadonlyMap<string, string>, capturedAt: string, fetcher: typeof fetch = fetch,
+): Promise<AdoptionPageViewSnapshot[]> {
+  capturedAt = adoptionCaptureTime(capturedAt);
+  const snapshotDate = capturedAt.slice(0, 10);
+  const windowDay = offsetDay(snapshotDate, -1);
+  const window7dStart = offsetDay(snapshotDate, -7);
+  const snapshot = { platform: "vercel" as const, projectSlug: project.slug, projectName: project.name,
+    snapshotDate, capturedAt, windowDay, window7dStart, window7dEnd: windowDay };
+  const token = tokens.get(project.slug) ?? (project.teamId === null ? undefined : tokens.get(project.teamId))
+    ?? tokens.get("default") ?? tokens.get("token");
+  if (token === undefined) {
+    const paths = project.trackedPaths.length ? project.trackedPaths : [project.pathPrefixes[0] ?? "/"];
+    return paths.map((requestPath) => ({ ...snapshot, requestPath,
+      pageviewsDay: null, visitorsDay: null, pageviews7d: null, visitors7d: null }));
+  }
+
+  const query = (start: string, window: string) => {
+    const params = new URLSearchParams({ projectId: project.projectId, since: `${start}T00:00:00.000Z`,
+      until: `${snapshotDate}T00:00:00.000Z`, by: "requestPath", limit: "100" });
+    if (project.teamId !== null) params.set("teamId", project.teamId);
+    return read(fetcher, `https://api.vercel.com/v1/query/web-analytics/visits/aggregate?${params}`,
+      `Vercel Web Analytics ${window}`, vercelPathCounts, { Authorization: `Bearer ${token}`, Accept: "application/json" });
+  };
+  const [daily, weekly] = await Promise.all([query(windowDay, "1d"), query(window7dStart, "7d")]);
+  const paths = new Set(project.trackedPaths);
+  for (const path of [...daily.keys(), ...weekly.keys()]) {
+    if (!project.pathPrefixes.length || project.pathPrefixes.some((prefix) => path.startsWith(prefix))) paths.add(path);
+  }
+  return [...paths].map((requestPath) => ({ ...snapshot, requestPath,
+    pageviewsDay: daily.get(requestPath)?.pageviews ?? null, visitorsDay: daily.get(requestPath)?.visitors ?? null,
+    pageviews7d: weekly.get(requestPath)?.pageviews ?? null, visitors7d: weekly.get(requestPath)?.visitors ?? null }));
+}
+
+export function pageViewTableRows(pageViews: AdoptionSummary["pageViews"], escape = (value: string) => value): string[][] {
+  return pageViews.map(({ latest, wow }) => [
+    `${escape(latest.projectName)} · ${escape(latest.requestPath)}`,
+    adoptionValue(latest.pageviews7d, wow?.pageviews7d), adoptionValue(latest.visitors7d, wow?.visitors7d),
+    adoptionValue(latest.pageviewsDay, wow?.pageviewsDay),
+  ]);
 }
 
 function plainText(value: unknown): string | undefined {

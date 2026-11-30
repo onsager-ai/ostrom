@@ -6,11 +6,11 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import { adoptionSnapshot, adoptionTraffic, blueskyDid, blueskyHandle, blueskyUri } from "./adoption.fixture.ts";
-import { collectAdoptionProduct, collectPublishedPosts, offsetDay } from "./adoption.ts";
+import { adoptionSnapshot, adoptionTraffic, blueskyDid, blueskyHandle, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
+import { collectAdoptionProduct, collectPublishedPosts, collectVercelPageViews, offsetDay } from "./adoption.ts";
 import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
-import { loadAdoptionBlueskyConfig, loadAdoptionProducts, loadAdoptionTokens } from "./config.ts";
+import { loadAdoptionBlueskyConfig, loadAdoptionProducts, loadAdoptionTokens, loadAdoptionVercelConfig } from "./config.ts";
 import { PlatformStore, PlatformValidationError } from "./store.ts";
 import type { AdoptionSummary } from "./types.ts";
 
@@ -295,7 +295,7 @@ test("keeps history, rejects invalid captures atomically, and uses the closest b
   t.after(() => stored.close());
   assert.equal(stored.prepare("SELECT views FROM adoption_traffic_daily WHERE day = '2026-11-15'").get()?.["views"], 10);
   assert.deepEqual(stored.prepare("SELECT strict FROM pragma_table_list WHERE name LIKE 'adoption_%'").all()
-    .map(({ strict }) => strict), [1, 1, 1, 1]);
+    .map(({ strict }) => strict), [1, 1, 1, 1, 1]);
 });
 
 test("CLI refuses private or unverified repositories and also collects configured Bluesky posts", async (t) => {
@@ -568,4 +568,119 @@ test("posts-only collection needs no GitHub configuration and persists healthy r
   });
   assert.equal(await runPlatformCli(["adoption", "summary", "--db", db], io), 0);
   assert.match(stdout.pop() ?? "", /Published posts\nBluesky .* — followers\nPost 25 · — · — likes · — reposts · — replies · — quotes/);
+});
+
+const vercelProject = {
+  projectId: "prj_example123", teamId: "team_example123", slug: "blog", name: "Example blog",
+  pathPrefixes: ["/blog/"], trackedPaths: ["/about", "/unreturned"],
+};
+const vercelToken = "fixture-analytics-token";
+
+test("Vercel queries both complete UTC windows and preserves unreturned counts", async () => {
+  const seen: string[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const since = url.searchParams.get("since")!;
+    seen.push(since);
+    assert.equal(url.origin + url.pathname, "https://api.vercel.com/v1/query/web-analytics/visits/aggregate");
+    assert.deepEqual(Object.fromEntries(url.searchParams), { projectId: "prj_example123", teamId: "team_example123",
+      since, until: "2026-11-30T00:00:00.000Z", by: "requestPath", limit: "100" });
+    assert.equal(init?.method, "GET");
+    assert.equal(init?.redirect, "error");
+    assert.ok(init?.signal instanceof AbortSignal);
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), `Bearer ${vercelToken}`);
+    assert.equal(headers.get("accept"), "application/json");
+    return Response.json({ data: since.startsWith("2026-11-29") ? [
+      { requestPath: "/blog/day", pageviews: 0, visitors: 0 }, { requestPath: "Others", pageviews: 90, visitors: 80 },
+      { requestPath: "/excluded", pageviews: 9, visitors: 8 }, { requestPath: "/about", pageviews: "1", visitors: 1 },
+    ] : [
+      { requestPath: "/blog/week", pageviews: 19, visitors: 9 }, { requestPath: "referrer", pageviews: 1, visitors: 1 },
+      { requestPath: "/about", pageviews: 7 },
+    ] });
+  };
+  const rows = await collectVercelPageViews(vercelProject, new Map([["team_example123", vercelToken]]), capturedAt, fetcher);
+  assert.deepEqual(seen, ["2026-11-29T00:00:00.000Z", "2026-11-23T00:00:00.000Z"]);
+  assert.deepEqual(rows, [
+    vercelPageView(undefined, { requestPath: "/about", visitorsDay: 1, pageviews7d: 7 }),
+    vercelPageView(undefined, { requestPath: "/unreturned" }),
+    vercelPageView(undefined, { requestPath: "/blog/day", pageviewsDay: 0, visitorsDay: 0 }),
+    vercelPageView(undefined, { requestPath: "/blog/week", pageviews7d: 19, visitors7d: 9 }),
+  ]);
+});
+
+test("pages-only collection records nulls for missing credentials and refuses unsafe token files", async (t) => {
+  const root = await directory(t);
+  const configDir = join(root, "ostrom");
+  const config = join(configDir, "adoption-vercel.json");
+  const tokenFile = join(configDir, "adoption-vercel-token.json");
+  const db = join(root, "platform.sqlite");
+  const env = { XDG_CONFIG_HOME: root, VERCEL_TOKEN: vercelToken };
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const io = { env, stdout: { write: (line: string) => stdout.push(line) }, stderr: { write: (line: string) => stderr.push(line) },
+    fetcher: (async () => assert.fail("missing token must skip fetch")) satisfies typeof fetch };
+  const command = ["adoption", "collect", "--pages-only", "--db", db, "--now", capturedAt];
+  assert.equal(await runPlatformCli(command, io), 1);
+  assert.match(stdout.pop() ?? "", /unconfigured/);
+  assert.equal(await runPlatformCli([...command, "--vercel-config", config], io), 1);
+  assert.match(stderr.pop() ?? "", /cannot read adoption Vercel config/);
+  await mkdir(configDir);
+  for (const projects of [[vercelProject, vercelProject], [{ ...vercelProject, trackedPaths: ["invalid"] }]]) {
+    await writeFile(config, JSON.stringify({ projects }));
+    await assert.rejects(loadAdoptionVercelConfig(undefined, env), /unique|expected paths/);
+  }
+  await writeFile(config, JSON.stringify({ projects: [
+    { ...vercelProject, trackedPaths: ["/blog/", "/blog/", "/blog/article"] },
+    { ...vercelProject, slug: "prefix", pathPrefixes: ["/articles/"], trackedPaths: [] },
+    { slug: "root", name: "Example blog", projectId: "prj_example456" },
+  ] }));
+  assert.equal(await runPlatformCli(command, io), 0);
+  assert.equal(await runPlatformCli([...command, "--vercel-token-file", tokenFile], io), 1);
+  assert.match(stderr.pop() ?? "", /cannot open adoption Vercel token file/);
+  await writeFile(tokenFile, JSON.stringify({ other: vercelToken }), { mode: 0o600 });
+  assert.equal(await runPlatformCli(command, io), 0);
+  if (process.platform !== "win32") {
+    await chmod(tokenFile, 0o644);
+    assert.equal(await runPlatformCli(command, io), 1);
+    assert.match(stderr.pop() ?? "", /mode 0600/);
+    await chmod(tokenFile, 0o600);
+  }
+  await writeFile(tokenFile, `{"token":"${vercelToken}"`);
+  assert.equal(await runPlatformCli(command, io), 1);
+  assert.match(stderr.pop() ?? "", /invalid JSON/);
+  const store = PlatformStore.open(db);
+  t.after(() => store.close());
+  assert.deepEqual(store.readAdoptionSummary().pageViews.map(({ latest }) => latest), [
+    vercelPageView(), vercelPageView(undefined, { requestPath: "/blog/article" }),
+    vercelPageView(undefined, { projectSlug: "prefix", requestPath: "/articles/" }),
+    vercelPageView(undefined, { projectSlug: "root", requestPath: "/" }),
+  ]);
+  assert.equal(await runPlatformCli(["adoption", "summary", "--db", db], io), 0);
+  assert.match(stdout.pop() ?? "", /Blog page views\nPath\tViews 7d\tVisitors 7d\tViews \(day\)\nExample blog · \/blog\/\t—\t—\t—/);
+  assert.doesNotMatch([...stdout, ...stderr].join(""), /fixture-analytics-token/);
+});
+
+test("Vercel HTTP failures exit non-zero and preserve healthy projects", async (t) => {
+  const root = await directory(t);
+  const config = join(root, "vercel.json");
+  const tokenFile = join(root, "token.json");
+  const db = join(root, "platform.sqlite");
+  await writeFile(config, JSON.stringify({ projects: [
+    vercelProject, { ...vercelProject, slug: "denied", projectId: "prj_denied456" },
+  ] }));
+  await writeFile(tokenFile, JSON.stringify({ token: vercelToken }), { mode: 0o600 });
+  const stdout: string[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${vercelToken}`);
+    const denied = new URL(String(input)).searchParams.get("projectId") === "prj_denied456";
+    return denied ? new Response(vercelToken, { status: 403 }) : Response.json({ data: [] });
+  };
+  assert.equal(await runPlatformCli(["adoption", "collect", "--pages-only", "--db", db, "--now", capturedAt,
+    "--vercel-config", config, "--vercel-token-file", tokenFile], { stdout: { write: (line) => stdout.push(line) }, fetcher }), 1);
+  assert.match(stdout.join(""), /Vercel denied: Vercel Web Analytics 1d returned HTTP 403/);
+  assert.doesNotMatch(stdout.join(""), /fixture-analytics-token/);
+  const store = PlatformStore.open(db);
+  t.after(() => store.close());
+  assert.deepEqual(store.readAdoptionSummary().pageViews.map(({ latest }) => latest.projectSlug), ["blog", "blog"]);
 });

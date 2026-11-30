@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 
-import { adoptionSnapshot, blueskyPost, blueskyProfile } from "./adoption.fixture.ts";
+import { adoptionSnapshot, blueskyPost, blueskyProfile, vercelPageView } from "./adoption.fixture.ts";
 import { startPlatformApiServer } from "./api.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
 import { generateOwnerDigest } from "./digest.ts";
@@ -93,6 +93,7 @@ test("serves the loopback page and proxies authenticated GETs only", async () =>
       assert.equal((await read(url, "/v1/spend/rollups", headers, "POST")).status, 405);
       assert.equal((await read(url, "/v1/adoption/snapshots", headers, "POST")).status, 405);
       assert.equal((await read(url, "/v1/adoption/published-posts", headers, "POST")).status, 405);
+      assert.equal((await read(url, "/v1/adoption/page-views", headers, "POST")).status, 405);
       const snapshot = adoptionSnapshot();
       store.recordAdoptionSnapshot(snapshot, []);
       const adoption = await read(url, "/v1/adoption", headers);
@@ -1347,7 +1348,7 @@ test("preview executive report displays platform records, rollup coverage and th
   `, { assert, URL });
 });
 
-test("preview reads both overview cards from adoption and renders nullable counts and empty states", async () => {
+test("preview reads the overview cards from adoption and renders nullable counts and empty states", async () => {
   const script = await dashboardScript("./dashboard-v2.html");
   const store = PlatformStore.open(":memory:");
   let summary: ReturnType<PlatformStore["readAdoptionSummary"]>;
@@ -1366,6 +1367,11 @@ test("preview reads both overview cards from adoption and renders nullable count
     store.recordPublishedPostSnapshots([
       blueskyProfile(), blueskyProfile(undefined, { actor: "second.example", label: "Second profile", followersCount: null }),
     ], [blueskyPost(undefined, { postText: "<img> Example launch" })]);
+    store.recordPageViewSnapshots([
+      vercelPageView("2026-11-23", { requestPath: "/blog/<img>", pageviews7d: 11, pageviewsDay: 2 }),
+      vercelPageView(undefined, { requestPath: "/blog/<img>", pageviews7d: 17, pageviewsDay: 4 }),
+      vercelPageView(),
+    ]);
     summary = store.readAdoptionSummary();
   } finally {
     store.close();
@@ -1386,6 +1392,10 @@ test("preview reads both overview cards from adoption and renders nullable count
         return byId("view").children.find((node) => descendants(node).some((child) =>
           child.tag === "h2" && child.textContent === "Published posts"));
       },
+      get pagesPanel() {
+        return byId("view").children.find((node) => descendants(node).some((child) =>
+          child.tag === "h2" && child.textContent === "Blog page views"));
+      },
       get cards() { return byId("view").children; },
       get non1pTitle() {
         return descendants(byId("view")).find((node) => node.tag === "th" && node.textContent === "Non-1P I/PR 7d")?.attrs.title;
@@ -1398,8 +1408,9 @@ test("preview reads both overview cards from adoption and renders nullable count
       if (path === "/v1/adoption") {
         requests++;
         if (mode === "failure") return { ok: false, status: 503 };
-        return { ok: true, json: async () => mode === "full" ? summary : mode === "empty"
-          ? { products: [], publishedPosts: { profiles: [], posts: [] } } : { products: [] } };
+        return { ok: true, json: async () => mode === "full" ? summary : mode === "unavailable"
+          ? { ...summary, pageViews: [{ latest: vercelPageView(), wow: null }] } : mode === "empty"
+            ? { products: [], publishedPosts: { profiles: [], posts: [] }, pageViews: [] } : { products: [] } };
       }
       const result = path.startsWith("/v1/digest") ? { sections: { lanes: [] } }
         : path === "/v1/health/summary" ? { hosts: [], pendingOwnerDecisions: [], policyAlerts: [], budgets: [], agents: [], activeRuns: [] }
@@ -1408,7 +1419,7 @@ test("preview reads both overview cards from adoption and renders nullable count
     },
   }) as {
     refresh(): Promise<void>; rows: number; panel: { textContent: string }; postsPanel: { textContent: string };
-    cards: Array<{ textContent: string }>; non1pTitle: string | undefined;
+    pagesPanel: { textContent: string }; cards: Array<{ textContent: string }>; non1pTitle: string | undefined;
   };
   await new Promise<void>((resolve) => { setImmediate(resolve); });
   assert.equal(requests, 1);
@@ -1426,16 +1437,26 @@ test("preview reads both overview cards from adoption and renders nullable count
   assert.match(browser.postsPanel.textContent, /Bluesky · Example team · 123 followers \(\+4\)/);
   assert.match(browser.postsPanel.textContent, /Bluesky · Second profile · —/);
   assert.match(browser.postsPanel.textContent, /<img> Example launch2026-11-20Likes12 \(\+3\)Reposts—Replies0 \(0\)Quotes—/);
+  assert.equal(browser.cards[browser.cards.indexOf(browser.postsPanel) + 1], browser.pagesPanel);
+  assert.match(browser.pagesPanel.textContent, /Example blog\/blog\/<img>Views 7d17 \(\+6\)Visitors 7d—Views \(day\)4 \(\+2\)/);
+  assert.doesNotMatch(browser.pagesPanel.textContent, /Counts unavailable/);
+  mode = "unavailable";
+  await browser.refresh();
+  assert.match(browser.pagesPanel.textContent, /Counts unavailable \(awaiting read-only Vercel token\)\./);
+  assert.match(browser.pagesPanel.textContent, /Views 7d—Visitors 7d—Views \(day\)—/);
+  assert.doesNotMatch(browser.pagesPanel.textContent, /0/);
   mode = "empty";
   await browser.refresh();
   assert.match(browser.panel.textContent, /No snapshots yet/);
   assert.match(browser.postsPanel.textContent, /No published posts tracked yet\./);
+  assert.match(browser.pagesPanel.textContent, /No blog page views tracked yet\./);
   mode = "omitted";
   await browser.refresh();
   assert.match(browser.postsPanel.textContent, /No published posts tracked yet\./);
+  assert.match(browser.pagesPanel.textContent, /No blog page views tracked yet\./);
   mode = "failure";
   await browser.refresh();
   assert.match(browser.panel.textContent, /Adoption data unavailable/);
   assert.match(browser.postsPanel.textContent, /No published posts tracked yet\./);
-  assert.equal(requests, 4);
+  assert.equal(requests, 5);
 });

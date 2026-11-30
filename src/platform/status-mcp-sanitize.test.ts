@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { adoptionSnapshot, blueskyPost, blueskyProfile } from "./adoption.fixture.ts";
+import { adoptionSnapshot, blueskyPost, blueskyProfile, vercelPageView } from "./adoption.fixture.ts";
 import { createStatusOAuth, mintStatusApproval } from "./status-mcp-oauth.ts";
 import { startStatusMcp } from "./status-mcp.ts";
 
@@ -61,6 +61,8 @@ test("all four MCP results project only the allowed status fields", async () => 
       profiles: [{ latest: blueskyProfile(undefined, { handle: "private-social.example" }), wow: null }],
       posts: [{ latest: blueskyPost(undefined, { postText: "Unsanitized post excerpt" }), wow: null }],
     },
+    pageViews: [{ latest: vercelPageView(undefined, { projectName: "Private analytics project", projectSlug: "hidden-analytics",
+      requestPath: "/blog/internal-analytics", pageviews7d: 12 }), wow: null }],
   };
   const digest = {
     markdown: "Raw digest including " + JSON.stringify({ host, wait, pr, agent, decision, adoption }),
@@ -122,6 +124,7 @@ test("all four MCP results project only the allowed status fields", async () => 
       goal.weeklyPlan.path, goal.approvedDecisionId, "Raw digest", "Private alert body", "private-custom-rule",
       "Private adoption product", "hidden-adoption", "unlisted-org", "private-referrer.example",
       "private-social.example", "Unsanitized post excerpt", "publishedPosts",
+      "Private analytics project", "hidden-analytics", "/blog/internal-analytics", "pageViews",
       "alpha-private-token", "/var/lib/private", "/tmp/local.log", bearer,
       "hostId", "mcpUrl", "webUrl", "originNamespace", "environmentId", "requestedBy", "decidedBy", "weeklyPlan", "evidence",
     ];

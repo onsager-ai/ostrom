@@ -476,6 +476,24 @@ const migrations = [
     PRIMARY KEY (platform, uri, snapshot_date)
   ) STRICT;
   `,
+  `
+  CREATE TABLE adoption_page_view (
+    platform TEXT NOT NULL CHECK (platform IN ('vercel')),
+    project_slug TEXT NOT NULL,
+    project_name TEXT NOT NULL,
+    request_path TEXT NOT NULL,
+    snapshot_date TEXT NOT NULL,
+    captured_at TEXT NOT NULL,
+    window_day TEXT NOT NULL,
+    window_7d_start TEXT NOT NULL,
+    window_7d_end TEXT NOT NULL,
+    pageviews_day INTEGER CHECK (pageviews_day IS NULL OR pageviews_day >= 0),
+    visitors_day INTEGER CHECK (visitors_day IS NULL OR visitors_day >= 0),
+    pageviews_7d INTEGER CHECK (pageviews_7d IS NULL OR pageviews_7d >= 0),
+    visitors_7d INTEGER CHECK (visitors_7d IS NULL OR visitors_7d >= 0),
+    PRIMARY KEY (platform, project_slug, request_path, snapshot_date)
+  ) STRICT;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

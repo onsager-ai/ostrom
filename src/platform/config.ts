@@ -143,6 +143,79 @@ function configArray(value: unknown, field: string): unknown[] {
   return value;
 }
 
+export interface AdoptionVercelProject {
+  slug: string;
+  name: string;
+  projectId: string;
+  teamId: string | null;
+  pathPrefixes: string[];
+  trackedPaths: string[];
+}
+
+export function isAdoptionRequestPath(value: unknown): value is string {
+  return typeof value === "string" && value.startsWith("/") && !/\p{Cc}/u.test(value);
+}
+
+function vercelPaths(value: unknown, field: string): string[] {
+  const paths = configArray(value, field);
+  if (!paths.every(isAdoptionRequestPath)) throw new Error(`invalid ${field}: expected paths beginning with /`);
+  return [...new Set(paths)];
+}
+
+export async function loadAdoptionVercelConfig(
+  path?: string, env: NodeJS.ProcessEnv = process.env,
+): Promise<AdoptionVercelProject[] | null> {
+  const file = path ?? configPath("adoption-vercel.json", env);
+  let encoded: string;
+  try {
+    encoded = await readFile(file, "utf8");
+  } catch (error) {
+    if (path === undefined && (error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error(`cannot read adoption Vercel config: ${file}`, { cause: error });
+  }
+  const seen = new Set<string>();
+  return configArray(configJson(encoded, "adoption Vercel config")["projects"], "Vercel projects").map((entry) => {
+    const { slug, name, projectId, teamId = null, pathPrefixes = [], trackedPaths = [] } = configRecord(entry, "Vercel project");
+    if (!isAdoptionSlug(slug) || seen.has(slug)) throw new Error("Vercel project slugs must be valid and unique");
+    if (typeof name !== "string" || name.trim() === "") throw new Error("invalid Vercel project name");
+    if (typeof projectId !== "string" || projectId.trim() === "") throw new Error("invalid Vercel projectId");
+    if (teamId !== null && typeof teamId !== "string") throw new Error("invalid Vercel teamId");
+    seen.add(slug);
+    return { slug, name: name.trim(), projectId, teamId, pathPrefixes: vercelPaths(pathPrefixes, "Vercel pathPrefixes"),
+      trackedPaths: vercelPaths(trackedPaths, "Vercel trackedPaths") };
+  });
+}
+
+export async function loadAdoptionVercelTokens(
+  path?: string, env: NodeJS.ProcessEnv = process.env,
+): Promise<ReadonlyMap<string, string>> {
+  let file;
+  try {
+    file = await open(path ?? configPath("adoption-vercel-token.json", env), "r");
+  } catch (error) {
+    if (path === undefined && (error as NodeJS.ErrnoException).code === "ENOENT") return new Map();
+    throw new Error("cannot open adoption Vercel token file");
+  }
+  let encoded: string;
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || (stat.mode & 0o077) !== 0) {
+      throw new Error("adoption Vercel token file must be a private regular file (mode 0600)");
+    }
+    encoded = await file.readFile("utf8");
+  } finally {
+    await file.close();
+  }
+  const tokens = new Map<string, string>();
+  for (const [key, token] of Object.entries(configJson(encoded, "adoption Vercel token file"))) {
+    if (typeof token !== "string" || !/^[\x21-\x7e]+$/.test(token)) {
+      throw new Error("expected a non-empty Vercel token without whitespace");
+    }
+    tokens.set(key, token);
+  }
+  return tokens;
+}
+
 function optionalBlueskyLabel(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || value.trim() === "") throw new Error("invalid Bluesky label: expected non-empty text");

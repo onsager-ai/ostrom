@@ -1,4 +1,4 @@
-import { adoptionValue, publishedPostLines } from "./adoption.ts";
+import { adoptionValue, pageViewTableRows, publishedPostLines } from "./adoption.ts";
 import { isChiefPmTriageAlert, isLaneManagerAlert, isOwnerPageAlert,
   ownerQuestionCardsByDay as questionCardsByDay, pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
 import type { PlatformStore } from "./store.ts";
@@ -122,6 +122,11 @@ ${adoption.products.map(({ latest, wow }) => [
     `${adoptionValue(latest.outsideIssues7d, wow?.outsideIssues7d)} / ${adoptionValue(latest.outsidePrs7d, wow?.outsidePrs7d)}`,
   ].join(" | ")).map((row) => `| ${row} |`).join("\n")}`] : []),
     ...(social.length ? ["### Published posts", bullets(social)] : []),
+    ...(adoption.pageViews.length ? [`### Blog page views
+
+| Path | Views 7d | Visitors 7d | Views (day) |
+| --- | ---: | ---: | ---: |
+${pageViewTableRows(adoption.pageViews, markdownText).map((row) => `| ${row.join(" | ")} |`).join("\n")}`] : []),
     "## Budgets & Spend",
     bullets(sections.budgets.map((budget) => `${budget.scopeKind} ${markdownText(budget.scopeId ?? "")} · `
       + `${budget.period} cap USD ${budget.capUsd}${budget.enabled ? "" : " · disabled"} · `

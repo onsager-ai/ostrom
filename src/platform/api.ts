@@ -13,7 +13,7 @@ import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
   RecordFrictionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
 } from "./store.ts";
-import type { AdoptionCapture, AdoptionPublishedPostCapture, FrictionStatus, SpendRollup, SpendSummaryFilter } from "./types.ts";
+import type { AdoptionCapture, AdoptionPageViewSnapshot, AdoptionPublishedPostCapture, FrictionStatus, SpendRollup, SpendSummaryFilter } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
 type Method = "GET" | "POST" | "PUT";
@@ -79,6 +79,11 @@ export async function dispatchPlatformRequest(
     const { profiles, posts } = await body<AdoptionPublishedPostCapture>();
     store.recordPublishedPostSnapshots(profiles, posts);
     return created({ profiles: profiles.length, posts: posts.length });
+  }
+  if (post && route === "/v1/adoption/page-views") {
+    const { pageViews } = await body<{ pageViews: AdoptionPageViewSnapshot[] }>();
+    store.recordPageViewSnapshots(pageViews);
+    return created({ pageViews: pageViews.length });
   }
   if (post && route === "/v1/spend/rollups") {
     const payload = await readBody();

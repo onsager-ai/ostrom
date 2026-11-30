@@ -401,6 +401,27 @@ export interface AdoptionPostSummary {
   wow: (Record<typeof adoptionPostDeltaFields[number], number | null> & { baselineDate: string }) | null;
 }
 
+export const adoptionPageViewDeltaFields = ["pageviewsDay", "visitorsDay", "pageviews7d", "visitors7d"] as const;
+
+type AdoptionPageViewCounts = Record<typeof adoptionPageViewDeltaFields[number], number | null>;
+
+export interface AdoptionPageViewSnapshot extends AdoptionPageViewCounts {
+  platform: "vercel";
+  projectSlug: string;
+  projectName: string;
+  requestPath: string;
+  snapshotDate: string;
+  capturedAt: string;
+  windowDay: string;
+  window7dStart: string;
+  window7dEnd: string;
+}
+
+export interface AdoptionPageViewSummary {
+  latest: AdoptionPageViewSnapshot;
+  wow: (AdoptionPageViewCounts & { baselineDate: string }) | null;
+}
+
 export interface AdoptionSummary {
   observedAt: string;
   products: Array<{
@@ -412,4 +433,5 @@ export interface AdoptionSummary {
     clones7dDelta: number | null;
   }>;
   publishedPosts: { profiles: AdoptionSocialProfileSummary[]; posts: AdoptionPostSummary[] };
+  pageViews: AdoptionPageViewSummary[];
 }
