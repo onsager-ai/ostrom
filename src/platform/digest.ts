@@ -2,7 +2,7 @@ import { adoptionValue, pageViewTableRows, publishedPostLines } from "./adoption
 import { isChiefPmTriageAlert, isLaneManagerAlert, isOwnerPageAlert,
   ownerQuestionCardsByDay as questionCardsByDay, pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
 import type { PlatformStore } from "./store.ts";
-import type { JsonValue } from "./types.ts";
+import type { FactoryMetrics, JsonValue } from "./types.ts";
 
 export const digestWindows = ["01:00Z", "13:00Z", "weekly"] as const;
 export type DigestWindow = typeof digestWindows[number];
@@ -38,13 +38,29 @@ function count(n: number, singular: string, plural = `${singular}s`): string {
   return `${n} ${n === 1 ? singular : plural}`;
 }
 
+function factoryLines({ shippedPer10Prompts: shipped, weeklyGoalsHit: goals, goalCycleTime: cycle, ciFailureRate: ci,
+  ownerEscalationsPerOutput: escalations, ciVerifiedMergeRate: verified }: FactoryMetrics): string[] {
+  const decimal = (value: number | null, suffix = "") => value === null ? "—" : `${value.toFixed(1)}${suffix}`;
+  const percent = (rate: number | null) => rate === null ? "—" : `${Math.round(rate * 100)}%`;
+  return [
+    `Shipped / 10 prompts · ${decimal(shipped.value)} · ${shipped.mergedPrs7d} PRs + ${shipped.completedGoals7d} goals`
+      + ` · ${shipped.ownerPromptsPerDay7d} prompts/d vs ${shipped.s5BaselinePerDay}/d baseline`,
+    `Weekly goals hit · ${goals.completed}/${goals.total} · ${percent(goals.rate)}`,
+    `Goal cycle time · ${decimal(cycle.medianHours, "h median")} · n=${cycle.sampleSize} completed (${cycle.windowDays}d)`,
+    `CI failure rate · ${percent(ci.rate)} · ${ci.failedPrs}/${ci.totalPrs} PRs · ${ci.twoFailureStops} 2-fail stops`,
+    `Escalations / unit · ${decimal(escalations.value)} · ${count(escalations.ownerPrompts7d, "prompt")} + `
+      + `${count(escalations.ownerDecisions7d, "decision")} + ${count(escalations.ownerPageAlerts7d, "owner alert")}`,
+    `CI-verified merges · ${percent(verified.rate)} · ${verified.verifiedMergedPrs}/${verified.totalMergedPrs} merged · CI pass only`,
+  ];
+}
+
 export function generateOwnerDigest(store: PlatformStore, { window, now }: { window: DigestWindow; now: Date | string }) {
   const generatedAt = new Date(now).toISOString();
   const decisions = pendingDecisions(store);
   const lanes = store.listLanes().map((lane) => ({ ...lane, goal: store.getLatestGoal(lane.id) }));
   const health = readPlatformHealth(store, { now });
   const prs = store.listT3ThreadPrs().filter((pr) => pr.lastWakeAt !== null);
-  const { policyAlerts, githubPrs, budgets, spend } = health;
+  const { policyAlerts, githubPrs, budgets, spend, factory } = health;
   const ownerAlerts = policyAlerts.filter(isOwnerPageAlert);
   const triageAlerts = policyAlerts.filter(isChiefPmTriageAlert);
   const laneManagerAlerts = policyAlerts.filter(isLaneManagerAlert);
@@ -64,7 +80,7 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
   const sections = {
     decisions, lanes, agents: health.agents, activeRuns: health.activeRuns, stalledRuns: health.stalledRuns,
     waits: health.waits, prs, policyAlerts, interventionsByDay, ownerQuestionCardsByDay, openFrictionCount: friction.length,
-    topOpenFriction: friction[0] ?? null, budgets, spend, githubPrs, adoption,
+    topOpenFriction: friction[0] ?? null, budgets, spend, githubPrs, adoption, factory,
   };
   const summary = [
     count(health.pendingOwnerDecisions.length, "pending owner decision"),
@@ -85,6 +101,8 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
       : `${markdownText(name)} · ${markdownText(goal.statement)} · ${markdownText(goal.metricName)} `
         + `${goal.metricCurrent ?? "unknown"}/${goal.metricTarget} ${markdownText(goal.metricUnit ?? "")}\n`
         + `  Week of ${goal.weekStart} · ${markdownText(goal.approvedDecisionId ?? "unapproved")} · Plan ${data(goal.weeklyPlan)}`)),
+    "### Factory",
+    bullets(factoryLines(factory)),
     "## Cross-Host Agents, Runs & Waits",
     bullets(health.agents.map((agent) => `${markdownText(agent.hostId)} · ${markdownText(agent.label)} · ${agent.status}`)),
     "### Active and stalled runs",

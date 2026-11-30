@@ -152,6 +152,19 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 .card-body { padding: var(--pad) }
 .card-foot { border-top: 1px solid var(--line); padding: 8px var(--pad); color: var(--muted) }
 .card-foot strong { color: var(--ink) }
+.factory { font-size: 15px; max-width: 100%; overflow: hidden }
+.factory-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 8px }
+.factory-metric { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--raised) }
+.factory-metric strong { display: block; font-size: 20px; line-height: 1.3 }
+.factory-chart { display: grid; gap: 6px; padding-top: 8px }
+.factory-plot { display: block; width: 100%; max-width: 100%; height: 120px; border-bottom: 1px solid var(--line-strong) }
+.factory-legend { display: flex; flex-wrap: wrap; gap: 4px 14px }
+.factory-legend-item { display: inline-flex; align-items: center; gap: 6px }
+.factory-swatch { width: 16px; flex: none }
+.factory-swatch.shipped { height: 9px; background: var(--accent); border-radius: 2px }
+.factory-swatch.prompts { border-top: 2px solid var(--amber) }
+.factory-swatch.baseline { border-top: 2px dashed var(--muted) }
+.factory-dates { display: flex; justify-content: space-between }
 .matrix-row {
   display: grid; grid-template-columns: minmax(0, 1fr) 52px minmax(40px, auto) 42px;
   align-items: center; gap: 10px; min-height: 44px; padding: 4px var(--pad); border-bottom: 1px solid var(--line);
@@ -590,6 +603,52 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       if (href) tile.href = href;
       return tile;
     }));
+  }
+
+  function factoryChart(series, baseline) {
+    const width = 350, height = 120, bottom = height - 3;
+    const step = width / series.length;
+    const max = Math.max(baseline, ...series.map(({ shippedUnits, ownerPrompts }) => Math.max(shippedUnits, ownerPrompts)));
+    const y = (count) => bottom - count / max * (bottom - 8);
+    const baselineY = y(baseline);
+    const plot = svg("svg", { class: "factory-plot", viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none",
+      role: "img", "aria-label": series.map(({ day, shippedUnits, ownerPrompts }) =>
+        `${day}: ${shippedUnits} shipped units, ${ownerPrompts} owner prompts`).join("; ") });
+    plot.append(svg("line", { x1: 0, x2: width, y1: baselineY, y2: baselineY, stroke: "var(--muted)",
+      "stroke-dasharray": "4 4", "vector-effect": "non-scaling-stroke" }));
+    series.forEach(({ shippedUnits }, index) => {
+      plot.append(svg("rect", { x: (index + 0.21) * step, y: y(shippedUnits), width: step * 0.58,
+        height: bottom - y(shippedUnits), rx: 2, fill: "var(--accent)" }));
+    });
+    plot.append(svg("polyline", { points: series.map(({ ownerPrompts }, index) => `${(index + 0.5) * step},${y(ownerPrompts)}`).join(" "),
+      fill: "none", stroke: "var(--amber)", "stroke-width": 2, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+
+    const legend = [["shipped", "Shipped units"], ["prompts", "Owner prompts"], ["baseline", `${baseline}/d S5 baseline`]];
+    return group("div", "factory-chart", el("h3", "14-day output vs. owner prompts"),
+      group("div", "factory-legend", ...legend.map(([style, label]) =>
+        group("span", "factory-legend-item", el("span", "", `factory-swatch ${style}`), el("span", label)))),
+      plot, group("div", "factory-dates muted", el("span", series[0].day.slice(5)), el("span", series.at(-1).day.slice(5))));
+  }
+
+  function factoryCard(factory) {
+    const { shippedPer10Prompts: shipped, weeklyGoalsHit: goals, goalCycleTime: cycle, ciFailureRate: ci,
+      ownerEscalationsPerOutput: escalations, ciVerifiedMergeRate: verified, dailySeries14d } = factory;
+    const decimal = (value, suffix = "") => value === null ? "—" : `${value.toFixed(1)}${suffix}`;
+    const percent = (rate) => rate === null ? "—" : `${Math.round(rate * 100)}%`;
+    const tiles = [
+      ["Shipped / 10 prompts", decimal(shipped.value),
+        `${shipped.mergedPrs7d} PRs + ${shipped.completedGoals7d} goals · ${shipped.ownerPromptsPerDay7d} prompts/d vs ${shipped.s5BaselinePerDay}/d baseline`],
+      ["Weekly goals hit", goals.rate === null ? "—" : `${goals.completed}/${goals.total} · ${percent(goals.rate)}`],
+      ["Goal cycle time", decimal(cycle.medianHours, "h median"), `n=${cycle.sampleSize} completed (${cycle.windowDays}d)`],
+      ["CI failure rate", percent(ci.rate), `${ci.failedPrs}/${ci.totalPrs} PRs · ${ci.twoFailureStops} 2-fail stops`],
+      ["Escalations / unit", decimal(escalations.value), "prompts + decisions + owner alerts"],
+      ["CI-verified merges", percent(verified.rate), `${verified.verifiedMergedPrs}/${verified.totalMergedPrs} merged · CI pass only`],
+    ];
+    const grid = group("div", "factory-grid", ...tiles.map(([label, value, detail]) =>
+      group("div", "factory-metric", el("h3", label), el("strong", value), ...(detail ? [note(detail)] : []))));
+    const section = card("Factory", "chart", body(grid, factoryChart(dailySeries14d, shipped.s5BaselinePerDay)));
+    section.className += " factory";
+    return section;
   }
 
   function meter(current, target, label, tone = "") {
@@ -1207,7 +1266,8 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       card("Active alerts & priority lanes", "alert", body(alerts,
         ...(priorities.length ? [group("ul", "rows", ...priorities.map(({ lane, status }) =>
           group("li", "", laneLink(lane, "priority-row", el("span", `${lane.name} · ${status}`), el("span", "›", "accent")))))] : []))));
-    return [top, summaryTiles(ctx), adoptionCard(ctx.adoption), publishedPostsCard(ctx.adoption?.publishedPosts),
+    return [top, summaryTiles(ctx), ...(ctx.health.factory ? [factoryCard(ctx.health.factory)] : []),
+      adoptionCard(ctx.adoption), publishedPostsCard(ctx.adoption?.publishedPosts),
       pageViewsCard(ctx.adoption?.pageViews), visuals, extras];
   }
 

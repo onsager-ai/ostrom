@@ -75,6 +75,7 @@ export function readPlatformHealth(store: PlatformStore, {
   });
   return {
     hosts, agents, activeRuns, stalledRuns, tokenExpiryWarnings,
+    factory: store.readFactoryMetrics(new Date(now).toISOString()),
     ownerQuestionCardsByDay: ownerQuestionCardsByDay(store, now, 7),
     githubPrs: store.listGitHubPrChecks(),
     policyAlerts: store.listOpenPolicyEvents(),

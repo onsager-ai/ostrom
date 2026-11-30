@@ -248,6 +248,41 @@ export interface T3ThreadPr {
   lastWakeOutcome: string | null;
   lastWakeSummary: string | null;
   lastWakeAt: string | null;
+  mergedAt: string | null;
+}
+
+export interface FactoryMetrics {
+  shippedPer10Prompts: {
+    mergedPrs7d: number;
+    completedGoals7d: number;
+    shippedUnits7d: number;
+    ownerPrompts7d: number;
+    ownerPromptsPerDay7d: number;
+    s5BaselinePerDay: number;
+    value: number | null;
+    prevValue: number | null;
+    wowDelta: number | null;
+  };
+  weeklyGoalsHit: { completed: number; total: number; rate: number | null; weekStart: string };
+  goalCycleTime: { medianHours: number | null; sampleSize: number; windowDays: 14 };
+  ciFailureRate: { totalPrs: number; failedPrs: number; twoFailureStops: number; rate: number | null };
+  ownerEscalationsPerOutput: {
+    ownerPrompts7d: number;
+    ownerDecisions7d: number;
+    ownerPageAlerts7d: number;
+    totalEscalations7d: number;
+    value: number | null;
+  };
+  ciVerifiedMergeRate: { verifiedMergedPrs: number; totalMergedPrs: number; rate: number | null; windowDays: 7 };
+  dailySeries14d: FactoryDay[];
+}
+
+export interface FactoryDay {
+  day: string;
+  mergedPrs: number;
+  completedGoals: number;
+  shippedUnits: number;
+  ownerPrompts: number;
 }
 
 export interface GitHubPrObservation {

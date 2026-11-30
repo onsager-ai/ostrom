@@ -494,6 +494,9 @@ const migrations = [
     PRIMARY KEY (platform, project_slug, request_path, snapshot_date)
   ) STRICT;
   `,
+  `
+  ALTER TABLE t3_thread_pr ADD COLUMN merged_at TEXT;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

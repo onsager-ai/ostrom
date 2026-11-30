@@ -12,7 +12,7 @@ import type { readLaneDetail } from "./lane-detail.ts";
 import { PlatformStore } from "./store.ts";
 import type { T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { spendWindow } from "./types.ts";
-import type { AdoptionSummary, Decision, DecisionVerification, Goal, GoalAuditEvent, Lane, SpendRollup } from "./types.ts";
+import type { AdoptionSummary, Decision, DecisionVerification, FactoryMetrics, Goal, GoalAuditEvent, Lane, SpendRollup } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -35,6 +35,14 @@ async function fixture(t: TestContext) {
   });
   return { store, socketPath, client: new PlatformApiClient(socketPath) };
 }
+
+test("the platform health summary includes Factory metrics", async (t) => {
+  const { client } = await fixture(t);
+  const { factory } = await client.request<{ factory: FactoryMetrics }>("GET", "/v1/health/summary");
+  assert.equal(factory.shippedPer10Prompts.value, null);
+  assert.equal(factory.shippedPer10Prompts.s5BaselinePerDay, 53);
+  assert.equal(factory.dailySeries14d.length, 14);
+});
 
 function rawPost(socketPath: string, path: string, body?: string, length?: number):
   Promise<{ status: number | undefined; contentType: string | undefined; data: unknown }> {

@@ -872,6 +872,36 @@ test("preview shows zero-filled owner question cards for today and seven days, e
   `, { assert, questionDigest, populatedHealth });
 });
 
+test("preview shows the Factory directly below the summary when health provides metrics", async (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => "2026-11-28T13:00:00Z" });
+  t.after(() => store.close());
+  const factory = store.readFactoryMetrics();
+  const script = await dashboardScript("./dashboard-v2.html");
+  runInNewContext(String.raw`${previewDom}
+    ${script}
+    const health = { policyAlerts: [], pendingOwnerDecisions: [], budgets: [], agents: [], activeRuns: [] };
+    const blank = context({ digest: { sections: { lanes: [] } }, health, friction: [], linkedPrs: [], goals: [],
+      spend: { daily: {}, weekly: {}, monthly: {} } }, testingNow);
+    assert(!overview(blank).some((node) => node.className.includes("factory")));
+    const cards = overview({ ...blank, health: { ...health, factory } });
+    assert.equal(cards[1].className, "summary");
+    {
+      const renderedFactory = cards[2];
+      assert.equal(renderedFactory.querySelector("h2").textContent, "Factory");
+      assert.equal(descendants(renderedFactory).filter((node) => node.className === "factory-metric").length, 6);
+      assert.match(renderedFactory.textContent, /Shipped \/ 10 prompts—0 PRs \+ 0 goals · 0 prompts\/d vs 53\/d baseline/);
+      assert.match(renderedFactory.textContent, /CI failure rate—0\/0 PRs · 0 2-fail stops/);
+      assert.match(renderedFactory.textContent, /CI-verified merges—0\/0 merged · CI pass only/);
+      assert.match(renderedFactory.textContent, /14-day output vs\. owner prompts.*53\/d S5 baseline11-1511-28/);
+      const plot = descendants(renderedFactory).find((node) => node.tag === "svg" && node.attrs.class === "factory-plot");
+      assert.equal(plot.children.filter((node) => node.tag === "rect").length, 14);
+      assert(plot.querySelector("polyline"));
+      assert(plot.querySelector("line").attrs["stroke-dasharray"]);
+      assert(!plot.querySelector("text"));
+    }
+  `, { assert, factory });
+});
+
 test("preview excludes Chief PM and Lane Manager alerts from owner risk surfaces", async () => {
   const script = await dashboardScript("./dashboard-v2.html");
   runInNewContext(String.raw`${previewDom}
