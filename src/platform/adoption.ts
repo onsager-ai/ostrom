@@ -143,9 +143,9 @@ export async function collectAdoptionProduct(
   const outsideWindowStart = `${weekStart}T00:00:00.000Z`;
   const outsideWindowEnd = `${snapshotDate}T00:00:00.000Z`;
 
-  const { stars, forks } = await github("", "GitHub repository", (value) => {
+  const { stars, forks, archived } = await github("", "GitHub repository", (value) => {
     const data = object(value);
-    return { stars: count(data["stargazers_count"]), forks: count(data["forks_count"]) };
+    return { stars: count(data["stargazers_count"]), forks: count(data["forks_count"]), archived: data["archived"] === true };
   });
   const views = await github("/traffic/views?per=day", "GitHub daily views", (value) => traffic(value, "views"));
   const weeklyViews = await github("/traffic/views?per=week", "GitHub weekly views",
@@ -189,7 +189,7 @@ export async function collectAdoptionProduct(
 
   return {
     snapshot: {
-      ...metadata, stars, forks, snapshotDate, capturedAt,
+      ...metadata, archived, stars, forks, snapshotDate, capturedAt,
       views14d: views.total, uniqueVisitors14d: views.uniques,
       viewsWeek: weeklyViews.total, uniqueVisitorsWeek: weeklyViews.uniques,
       trafficWeekStart: weeklyViews.start, trafficWeekComplete: weeklyViews.complete,

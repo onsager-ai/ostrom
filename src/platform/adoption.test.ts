@@ -110,7 +110,7 @@ function githubFixtures({ partial = false, issuePage }: {
     const route = url.pathname.slice(prefix.length);
     switch (route) {
       case "":
-        return Response.json({ stargazers_count: 42, forks_count: 8 });
+        return Response.json({ stargazers_count: 42, forks_count: 8, archived: true });
       case "/traffic/views":
       case "/traffic/clones": {
         const views = route.endsWith("views");
@@ -163,7 +163,7 @@ test("collects typed counts, complete GitHub weeks, UTC npm ranges, and outside 
   assert.equal(calls.filter(({ hostname }) => hostname === "api.npmjs.org").length, 2);
   assert.deepEqual(capture.snapshot, adoptionSnapshot("2026-11-30", {
     repository: product.repository, laneSlug: product.laneSlug,
-    outsideIssues7d: 2, outsidePrs7d: 1,
+    outsideIssues7d: 2, outsidePrs7d: 1, archived: true,
     topReferrers: Array.from({ length: 10 }, (_, i) => ({ referrer: `Example referrer ${i + 1}`, count: 12 - i, uniques: 11 - i })),
   }));
   assert.deepEqual(capture.dailyTraffic, [

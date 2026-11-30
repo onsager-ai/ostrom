@@ -89,6 +89,7 @@ const adoptionColumns = {
   laneSlug: "lane_slug",
   repository: "repository",
   npmPackage: "npm_package",
+  archived: "archived",
   snapshotDate: "snapshot_date",
   capturedAt: "captured_at",
   stars: "stars",
@@ -122,9 +123,10 @@ const adoptionUpsert = `INSERT INTO adoption_snapshot (${Object.values(adoptionC
       .map(([, column]) => `${column} = excluded.${column}`).join(", ")}
   WHERE excluded.captured_at >= adoption_snapshot.captured_at`;
 
-type AdoptionRow = Omit<AdoptionSnapshot, "trafficWeekComplete" | "topReferrers"> & {
+type AdoptionRow = Omit<AdoptionSnapshot, "trafficWeekComplete" | "topReferrers" | "archived"> & {
   trafficWeekComplete: number;
   topReferrers: string;
+  archived: number;
 };
 
 function validateAdoptionSnapshot(snapshot: AdoptionSnapshot): string {
@@ -135,6 +137,7 @@ function validateAdoptionSnapshot(snapshot: AdoptionSnapshot): string {
   }
   nonEmpty(snapshot.name, "name");
   const capturedAt = isoTimestamp(snapshot.capturedAt, "capturedAt");
+  if (typeof snapshot.archived !== "boolean") throw new PlatformValidationError("invalid adoption archived status");
   const day = snapshot.snapshotDate;
   if (!isAdoptionDay(day) || day !== capturedAt.slice(0, 10)
     || isoTimestamp(snapshot.outsideWindowStart, "outsideWindowStart") !== `${offsetDay(day, -7)}T00:00:00.000Z`
@@ -398,6 +401,7 @@ export class PlatformStore {
   }
 
   recordAdoptionSnapshot(snapshot: AdoptionSnapshot, dailyTraffic: AdoptionDailyTraffic[]): void {
+    snapshot = { ...snapshot, archived: snapshot.archived ?? false };
     const capturedAt = validateAdoptionSnapshot(snapshot);
     if (!Array.isArray(dailyTraffic)) throw new PlatformValidationError("expected dailyTraffic array");
     const days = new Set<string>();
@@ -467,6 +471,7 @@ export class PlatformStore {
           latest: {
             ...row, historyDays, trafficWeekComplete: row.trafficWeekComplete === 1,
             topReferrers: JSON.parse(row.topReferrers) as AdoptionSnapshot["topReferrers"],
+            archived: row.archived === 1,
           },
           wow, views7d, clones7d,
           views7dDelta: views7d === null ? null : views7d - sum(daily.slice(0, 7), "views"),

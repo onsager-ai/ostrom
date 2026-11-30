@@ -1095,6 +1095,7 @@ test("preview fetches lane detail immediately on navigation and refreshes the ac
   const readFixture = (path: string) => {
     calls.push(path);
     if (path === "/v1/digest?window=13:00Z") return dailyDigest;
+    if (path === "/v1/adoption") return { observedAt: generatedAt, products: [] };
     if (path === "/v1/health/summary") return health;
     if (path === "/v1/lanes/product/detail") return detail;
     if (path.startsWith("/v1/spend/summary")) return { status: "unavailable" };
@@ -1114,7 +1115,7 @@ test("preview fetches lane detail immediately on navigation and refreshes the ac
   const flushed = () => new Promise<void>((resolve) => { setImmediate(resolve); });
   await flushed();
   assert(poll);
-  assert.equal(calls.length, 8);
+  assert.equal(calls.length, 9);
   browser.navigate("#lane/product");
   assert.equal(calls.at(-1), "/v1/lanes/product/detail");
   await flushed();
@@ -1351,7 +1352,7 @@ test("preview reads adoption and renders the overview table with partial weeks a
   let summary: ReturnType<PlatformStore["readAdoptionSummary"]>;
   try {
     store.recordAdoptionSnapshot(adoptionSnapshot("2026-11-23", { stars: 39, forks: 9, outsidePrs7d: 0 }), []);
-    store.recordAdoptionSnapshot(adoptionSnapshot(), []);
+    store.recordAdoptionSnapshot(adoptionSnapshot("2026-11-30", { archived: true }), []);
     store.recordAdoptionSnapshot(adoptionSnapshot("2026-11-30", {
       slug: "docs", name: "Documentation", repository: "example-org/docs",
       trafficWeekStart: "2026-11-30", trafficWeekComplete: false,
@@ -1394,6 +1395,8 @@ test("preview reads adoption and renders the overview table with partial weeks a
   assert.equal(browser.rows, 2);
   assert.match(browser.panel.textContent, /Documentationexample-org\/docs.*Visitors 7d19Partial week.*npm 7d—/);
   assert.match(browser.panel.textContent, /Example SDKexample-org\/sdkStars42 \(\+3\)Forks8 \(-1\)/);
+  assert.match(browser.panel.textContent, /Archived/);
+  assert.match(browser.panel.textContent, /npm 7d87\(\+5\)@example\/sdk/);
   assert.match(browser.panel.textContent, /Outside I\/PR 7d3 \(0\) \/ 2 \(\+2\).*Example search7 unique/);
   mode = "empty";
   await browser.refresh();

@@ -404,6 +404,7 @@ const migrations = [
     lane_slug TEXT,
     repository TEXT NOT NULL,
     npm_package TEXT,
+    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
     snapshot_date TEXT NOT NULL,
     captured_at TEXT NOT NULL,
     stars INTEGER NOT NULL,
