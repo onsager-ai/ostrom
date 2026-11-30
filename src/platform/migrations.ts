@@ -505,6 +505,40 @@ const migrations = [
   VALUES ('digest_reminder', 'digest_reminder', 'team-policy.md §4', 'observe', '{}', 1,
     strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
   `,
+  `
+  -- Earlier versions populated this column with T3 observation time.
+  UPDATE t3_thread_pr SET merged_at = NULL WHERE merged_at IS NOT NULL;
+
+  CREATE TABLE github_merged_pr (
+    pr_host TEXT NOT NULL DEFAULT 'github.com',
+    repository TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    merged_at TEXT NOT NULL,
+    head_sha TEXT,
+    base_ref TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (pr_host, repository, number)
+  ) STRICT;
+  CREATE INDEX github_merged_pr_by_merged_at ON github_merged_pr(merged_at);
+
+  CREATE TABLE owner_interaction_rollup (
+    host_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    typed_messages INTEGER NOT NULL DEFAULT 0 CHECK (typed_messages >= 0),
+    card_answers INTEGER NOT NULL DEFAULT 0 CHECK (card_answers >= 0),
+    secret_prompts INTEGER NOT NULL DEFAULT 0 CHECK (secret_prompts >= 0),
+    secret_saved INTEGER NOT NULL DEFAULT 0 CHECK (secret_saved >= 0),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (host_id, day)
+  ) STRICT;
+
+  CREATE TABLE owner_interaction_source (
+    host_id TEXT PRIMARY KEY,
+    coverage_start_at TEXT,
+    latest_interaction_at TEXT,
+    last_synced_at TEXT NOT NULL
+  ) STRICT;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

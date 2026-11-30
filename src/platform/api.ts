@@ -15,7 +15,7 @@ import type {
 } from "./store.ts";
 import type {
   AdoptionCapture, AdoptionPageViewSnapshot, AdoptionPublishedPostCapture, FrictionStatus, SpendRollup, SpendSummaryFilter,
-  SyncDigestRemindersInput,
+  GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput,
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
@@ -72,6 +72,14 @@ export async function dispatchPlatformRequest(
   if (get && route === "/v1/waits") return ok(store.listOpenT3Waits());
   if (get && route === "/v1/prs") return ok(store.listT3ThreadPrs());
   if (get && route === "/v1/github/prs") return ok(store.listGitHubPrChecks());
+  if (post && route === "/v1/github/merged-prs") {
+    const { prs } = await body<{ prs: GitHubMergedPrInput[] }>();
+    return ok({ mergedUpserted: store.upsertGitHubMergedPrs(prs) });
+  }
+  if (get && route === "/v1/owner-interactions") return ok(store.readOwnerInteractionSummary());
+  if (post && route === "/v1/owner-interactions/rollups") {
+    return ok(store.upsertOwnerInteractionRollup(await body<OwnerInteractionRollupInput>()));
+  }
   if (get && route === "/v1/adoption") return ok(store.readAdoptionSummary());
   if (post && route === "/v1/adoption/snapshots") {
     const { snapshot, dailyTraffic } = await body<AdoptionCapture>();

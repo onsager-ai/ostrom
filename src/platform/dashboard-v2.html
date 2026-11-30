@@ -156,6 +156,8 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 .factory-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 8px }
 .factory-metric { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--raised) }
 .factory-metric strong { display: block; font-size: 20px; line-height: 1.3 }
+.factory-interaction-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px }
+.factory-metric .tag { font-size: 15px }
 .factory-metric.low-coverage { background: var(--surface); color: var(--muted) }
 .factory-chart { display: grid; gap: 6px; padding-top: 8px }
 .factory-plot { display: block; width: 100%; max-width: 100%; height: 120px; border-bottom: 1px solid var(--line-strong) }
@@ -163,7 +165,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 .factory-legend-item { display: inline-flex; align-items: center; gap: 6px }
 .factory-swatch { width: 16px; flex: none }
 .factory-swatch.shipped { height: 9px; background: var(--accent); border-radius: 2px }
-.factory-swatch.prompts { border-top: 2px solid var(--amber) }
+.factory-swatch.interactions { border-top: 2px solid var(--amber) }
 .factory-swatch.baseline { border-top: 2px dashed var(--muted) }
 .factory-dates { display: flex; justify-content: space-between }
 .matrix-row {
@@ -608,39 +610,51 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     }));
   }
 
-  function factoryChart(series, baseline) {
+  function factoryChart(series, { s5BaselinePerDay: baseline, coverageStartAt, hostCount }) {
     const width = 350, height = 120, bottom = height - 3;
     const step = width / series.length;
-    const max = Math.max(baseline, ...series.map(({ shippedUnits, ownerPrompts }) => Math.max(shippedUnits, ownerPrompts)));
+    const max = Math.max(baseline, ...series.map(({ shippedUnits, ownerInteractions }) => Math.max(shippedUnits, ownerInteractions)));
     const y = (count) => bottom - count / max * (bottom - 8);
     const baselineY = y(baseline);
     const plot = svg("svg", { class: "factory-plot", viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none",
-      role: "img", "aria-label": series.map(({ day, shippedUnits, ownerPrompts }) =>
-        `${day}: ${shippedUnits} shipped units, ${ownerPrompts} owner prompts`).join("; ") });
+      role: "img", "aria-label": series.map(({ day, shippedUnits, ownerInteractions }) =>
+        `${day}: ${shippedUnits} shipped units, ${ownerInteractions} owner interactions`).join("; ") });
     plot.append(svg("line", { x1: 0, x2: width, y1: baselineY, y2: baselineY, stroke: "var(--muted)",
       "stroke-dasharray": "4 4", "vector-effect": "non-scaling-stroke" }));
     series.forEach(({ shippedUnits }, index) => {
       plot.append(svg("rect", { x: (index + 0.21) * step, y: y(shippedUnits), width: step * 0.58,
         height: bottom - y(shippedUnits), rx: 2, fill: "var(--accent)" }));
     });
-    plot.append(svg("polyline", { points: series.map(({ ownerPrompts }, index) => `${(index + 0.5) * step},${y(ownerPrompts)}`).join(" "),
+    plot.append(svg("polyline", { points: series.map(({ ownerInteractions }, index) => `${(index + 0.5) * step},${y(ownerInteractions)}`).join(" "),
       fill: "none", stroke: "var(--amber)", "stroke-width": 2, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
 
-    const legend = [["shipped", "Shipped units"], ["prompts", "Owner prompts"], ["baseline", `${baseline}/d S5 baseline`]];
-    return group("div", "factory-chart", el("h3", "14-day output vs. owner prompts"),
+    const legend = [["shipped", "Shipped units"], ["interactions", "Owner interactions"], ["baseline", `S5 ${baseline}/day`]];
+    const coverage = coverageStartAt ? `Coverage since ${coverageStartAt.slice(0, 10)}` : "Coverage start unavailable";
+    return group("div", "factory-chart", el("h3", "14-day output vs. owner interactions"),
       group("div", "factory-legend", ...legend.map(([style, label]) =>
         group("span", "factory-legend-item", el("span", "", `factory-swatch ${style}`), el("span", label)))),
-      plot, group("div", "factory-dates muted", el("span", series[0].day.slice(5)), el("span", series.at(-1).day.slice(5))));
+      plot, group("div", "factory-dates muted", el("span", series[0].day.slice(5)), el("span", series.at(-1).day.slice(5))),
+      note(`${coverage} · ${hostCount} ${hostCount === 1 ? "host" : "hosts"}`));
   }
 
   function factoryCard(factory) {
-    const { shippedPer10Prompts: shipped, weeklyGoalsHit: goals, goalCycleTime: cycle, ciFailureRate: ci,
+    const { ownerInteractionsPerUnit: interactions, weeklyGoalsHit: goals, goalCycleTime: cycle, ciFailureRate: ci,
       ownerEscalationsPerOutput: escalations, ciVerifiedMergeRate: verified, dailySeries14d } = factory;
     const decimal = (value, suffix = "") => value === null ? "—" : `${value.toFixed(1)}${suffix}`;
     const percent = (rate) => rate === null ? "—" : `${Math.round(rate * 100)}%`;
+    const { value, wowDelta, interactionsPerDay7d, observedDays7d, coverageStartAt, s5BaselinePerDay, source, hostCount,
+      typedMessages7d, cardAnswers7d, secretPrompts7d, mergedPrs7d, completedGoals7d } = interactions;
+    const since = coverageStartAt ? ` · since ${coverageStartAt.slice(0, 10)}` : "";
+    const interactionTile = group("div", "factory-metric", el("h3", "Owner interactions / unit"),
+      group("div", "factory-interaction-value", el("strong", value?.toFixed(2) ?? "—"),
+        ...(wowDelta === null ? [] : [el("span", `${wowDelta > 0 ? "+" : ""}${wowDelta.toFixed(2)} WoW`,
+          wowDelta < 0 ? "good" : wowDelta > 0 ? "warn" : "muted")])),
+      note(`${decimal(interactionsPerDay7d)}/day (${observedDays7d}d observed${since}) · S5 ${s5BaselinePerDay}/day`),
+      note(`${typedMessages7d} typed + ${cardAnswers7d} cards + ${secretPrompts7d} secrets · `
+        + `${mergedPrs7d} ${mergedPrs7d === 1 ? "PR" : "PRs"} + ${completedGoals7d} ${completedGoals7d === 1 ? "goal" : "goals"}`
+        + (source === "native_t3" ? ` (${hostCount} ${hostCount === 1 ? "host" : "hosts"})` : "")),
+      ...(source === "pending_wait_fallback" ? [el("span", "Fallback", "tag")] : []));
     const tiles = [
-      ["Shipped / 10 prompts", decimal(shipped.value),
-        `${shipped.mergedPrs7d} PRs + ${shipped.completedGoals7d} goals · ${shipped.ownerPromptsPerDay7d} prompts/d vs ${shipped.s5BaselinePerDay}/d baseline`],
       ["Weekly goals hit", goals.rate === null ? "—" : `${goals.completed}/${goals.total} · ${percent(goals.rate)}`],
       ["Goal cycle time", decimal(cycle.medianHours, "h median"), `n=${cycle.sampleSize} completed (${cycle.windowDays}d)`],
       ["CI failure rate", percent(ci.rate),
@@ -651,10 +665,10 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
         `${verified.verifiedMergedPrs}/${verified.observedMergedPrs} CI pass · ${verified.observedMergedPrs}/${verified.totalMergedPrs} observed`,
         verified.totalMergedPrs > 0 && (verified.coverage ?? 0) < 0.8],
     ];
-    const grid = group("div", "factory-grid", ...tiles.map(([label, value, detail, lowCoverage]) =>
+    const grid = group("div", "factory-grid", interactionTile, ...tiles.map(([label, metricValue, detail, lowCoverage]) =>
       group("div", lowCoverage ? "factory-metric low-coverage" : "factory-metric",
-        el("h3", label), el("strong", value), ...(detail ? [note(detail)] : []))));
-    const section = card("Factory", "chart", body(grid, factoryChart(dailySeries14d, shipped.s5BaselinePerDay)));
+        el("h3", label), el("strong", metricValue), ...(detail ? [note(detail)] : []))));
+    const section = card("Factory", "chart", body(grid, factoryChart(dailySeries14d, interactions)));
     section.className += " factory";
     return section;
   }

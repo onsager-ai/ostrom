@@ -263,15 +263,55 @@ export interface T3ThreadPr {
   mergedAt: string | null;
 }
 
+export interface OwnerInteractionCounts {
+  typedMessages: number;
+  cardAnswers: number;
+  secretPrompts: number;
+  secretSaved: number;
+}
+
+export interface OwnerInteractionDay extends OwnerInteractionCounts {
+  day: string;
+}
+
+export interface OwnerInteractionRollupInput {
+  hostId: string;
+  coverageStartAt?: string | null;
+  latestInteractionAt?: string | null;
+  days: OwnerInteractionDay[];
+}
+
+export interface OwnerInteractionSource {
+  hostId: string;
+  coverageStartAt: string | null;
+  latestInteractionAt: string | null;
+  lastSyncedAt: string;
+}
+
+export interface OwnerInteractionSummary {
+  sources: OwnerInteractionSource[];
+  days: (OwnerInteractionDay & { hostId: string; updatedAt: string })[];
+}
+
 export interface FactoryMetrics {
-  shippedPer10Prompts: {
+  ownerInteractionsPerUnit: {
     mergedPrs7d: number;
     completedGoals7d: number;
     shippedUnits7d: number;
-    ownerPrompts7d: number;
-    ownerPromptsPerDay7d: number;
+    ownerInteractions7d: number;
+    ownerResponses7d: number;
+    typedMessages7d: number;
+    cardAnswers7d: number;
+    secretPrompts7d: number;
+    secretSaved7d: number;
+    interactionsPerDay7d: number | null;
+    observedDays7d: number;
+    coverageStartAt: string | null;
+    hostCount: number;
+    source: "native_t3" | "pending_wait_fallback";
     s5BaselinePerDay: number;
     value: number | null;
+    responsesPerUnit: number | null;
     prevValue: number | null;
     wowDelta: number | null;
   };
@@ -291,12 +331,20 @@ export interface FactoryMetrics {
   dailySeries14d: FactoryDay[];
 }
 
-export interface FactoryDay {
-  day: string;
+export interface FactoryDay extends OwnerInteractionDay {
   mergedPrs: number;
   completedGoals: number;
   shippedUnits: number;
-  ownerPrompts: number;
+  ownerInteractions: number;
+}
+
+export interface GitHubMergedPrInput {
+  prHost?: string;
+  repository: string;
+  number: number;
+  mergedAt: string;
+  headSha?: string | null;
+  baseRef?: string | null;
 }
 
 export interface GitHubPrObservation {

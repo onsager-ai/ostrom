@@ -71,7 +71,7 @@ test("observes failures and authority mismatches once, reports health, and gener
     const digest = generateOwnerDigest(store, { window: "weekly", now });
     assert.deepEqual(digest, generateOwnerDigest(store, { window: "weekly", now }));
     assert.deepEqual(digest.sections.factory, store.readFactoryMetrics(now));
-    assert.match(digest.markdown, /### Factory\n\n- Shipped \/ 10 prompts · 0\.0 · 0 PRs \+ 0 goals/);
+    assert.match(digest.markdown, /### Factory\n\n- Owner interactions \/ shipped unit: — · 0 typed \+ 1 cards \+ 0 secrets · 25\.0\/day \(0\.04d observed since 2026-11-27\) · 0 merged PRs \+ 0 goals = 0 shipped units/);
     assert.match(digest.markdown, /Weekly goals hit · 0\/1 · 0%/);
     assert.match(digest.markdown, /Goal cycle time · — · n=0 completed \(14d\)/);
     assert.match(digest.markdown, /CI failure rate · — · 0\/0 failed · 0\/0 observed · 0 2-fail stops/);
@@ -116,6 +116,7 @@ test("the Factory digest flags low coverage on both CI metrics", (t) => {
     prs: [{ hostId, threadId, prHost: "github.com", repository: "org/repo", number: 1, url: "", source: "watch",
       state: "merged", watching: false, title: null, headBranch: null, baseBranch: null, isDraft: false }],
   }], { observedAt: earlier });
+  store.setThreadPrMergedAt("github.com", "org/repo", 1, earlier);
   const { markdown } = generateOwnerDigest(store, { window: "13:00Z", now });
   assert.match(markdown, /CI failure rate · — · 0\/0 failed · 0\/1 observed, low coverage <80% · 0 2-fail stops/);
   assert.match(markdown, /CI-verified merges · — · 0\/0 CI pass · 0\/1 observed, low coverage <80%/);

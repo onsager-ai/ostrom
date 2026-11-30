@@ -38,15 +38,19 @@ function count(n: number, singular: string, plural = `${singular}s`): string {
   return `${n} ${n === 1 ? singular : plural}`;
 }
 
-function factoryLines({ shippedPer10Prompts: shipped, weeklyGoalsHit: goals, goalCycleTime: cycle, ciFailureRate: ci,
+function factoryLines({ ownerInteractionsPerUnit: interactions, weeklyGoalsHit: goals, goalCycleTime: cycle, ciFailureRate: ci,
   ownerEscalationsPerOutput: escalations, ciVerifiedMergeRate: verified }: FactoryMetrics): string[] {
   const decimal = (value: number | null, suffix = "") => value === null ? "—" : `${value.toFixed(1)}${suffix}`;
   const percent = (rate: number | null) => rate === null ? "—" : `${Math.round(rate * 100)}%`;
   const coverage = (observed: number, total: number, fraction: number | null) =>
     `${observed}/${total} observed${fraction !== null && fraction < 0.8 ? ", low coverage <80%" : ""}`;
+  const since = interactions.coverageStartAt === null ? "" : ` since ${interactions.coverageStartAt.slice(0, 10)}`;
+  const fallback = interactions.source === "pending_wait_fallback" ? " · pending-wait fallback" : "";
   return [
-    `Shipped / 10 prompts · ${decimal(shipped.value)} · ${shipped.mergedPrs7d} PRs + ${shipped.completedGoals7d} goals`
-      + ` · ${shipped.ownerPromptsPerDay7d} prompts/d vs ${shipped.s5BaselinePerDay}/d baseline`,
+    `Owner interactions / shipped unit: ${interactions.value?.toFixed(2) ?? "—"} · ${interactions.typedMessages7d} typed + `
+      + `${interactions.cardAnswers7d} cards + ${interactions.secretPrompts7d} secrets · ${decimal(interactions.interactionsPerDay7d)}/day `
+      + `(${interactions.observedDays7d}d observed${since}) · ${count(interactions.mergedPrs7d, "merged PR")} + `
+      + `${count(interactions.completedGoals7d, "goal")} = ${count(interactions.shippedUnits7d, "shipped unit")}${fallback}`,
     `Weekly goals hit · ${goals.completed}/${goals.total} · ${percent(goals.rate)}`,
     `Goal cycle time · ${decimal(cycle.medianHours, "h median")} · n=${cycle.sampleSize} completed (${cycle.windowDays}d)`,
     `CI failure rate · ${percent(ci.rate)} · ${ci.failedPrs}/${ci.observedPrs} failed · `

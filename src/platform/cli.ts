@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { existsSync } from "node:fs";
+import { hostname } from "node:os";
 import type { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { inspect } from "node:util";
@@ -17,10 +19,11 @@ import {
 import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, collectPublishedPosts, collectVercelPageViews,
   pageViewTableRows, publishedPostLines } from "./adoption.ts";
 import { defaultHostsConfigPath, loadAdoptionBlueskyConfig, loadAdoptionProducts, loadAdoptionTokens, loadAdoptionVercelConfig,
-  loadAdoptionVercelTokens, loadPlatformHosts } from "./config.ts";
+  loadAdoptionVercelTokens, loadPlatformHosts, loadTrackedRepos } from "./config.ts";
 import type { PlatformT3Host } from "./config.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
-import { pollGitHubPrs } from "./github-observer.ts";
+import { pollGitHubPrs, syncTrackedRepoMerges } from "./github-observer.ts";
+import { defaultNativeT3DbPath, readNativeT3OwnerInteractions } from "./owner-interactions.ts";
 import { SemonCliSpendSource, querySemonTeamRollups, refreshSpendSnapshots } from "./spend.ts";
 import { isDigestWindow } from "./digest.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
@@ -62,6 +65,9 @@ const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <
   spend summary [--scope team|lane|agent] [--scope-id ID] [--period daily|weekly|monthly] [--source semon|magpie]
   spend query-semon [--semon-bin <path>]
   spend record-rollup --rollup JSON
+  factory sync-merges [--tracked-repos-file <path>] [--days N]
+  owner-interactions collect --host HOST_ID [--t3-db <path>]
+  owner-interactions record-rollup --stdin-json
   friction add --kind KIND --summary TEXT [--lane SLUG] [--rule CODE]
   friction list [--status STATUS]
   auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]
@@ -78,6 +84,8 @@ const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <
              [--cf-access-team-domain <https://...> --cf-access-aud <audience>]]
   serve [--socket <path>] [--db <path>] [--hosts-config <path>] [--tokens-dir <path>]
         [--github-poll-ms N] [--semon-bin <path>]
+        [--tracked-repos-file <path>] [--t3-state-db <path>] [--local-host-id ID]
+        [--repo-merge-poll-ms N] [--owner-interaction-poll-ms N]
 
 Decision categories: ${decisionCategories.join(", ")}`;
 
@@ -145,6 +153,9 @@ const commands = new Map<string, { operands: number; flags: string }>([
   ["spend summary", { operands: 0, flags: "scope scope-id period source" }],
   ["spend query-semon", { operands: 0, flags: "semon-bin" }],
   ["spend record-rollup", { operands: 0, flags: "rollup" }],
+  ["factory sync-merges", { operands: 0, flags: "tracked-repos-file days" }],
+  ["owner-interactions collect", { operands: 0, flags: "host t3-db" }],
+  ["owner-interactions record-rollup", { operands: 0, flags: "stdin-json" }],
   ["policy list", { operands: 0, flags: "" }],
   ["reminder sync", { operands: 0, flags: "stdin-json" }],
   ["reminder list", { operands: 0, flags: "source" }],
@@ -158,7 +169,7 @@ const commands = new Map<string, { operands: number; flags: string }>([
   ["status-mcp", { operands: 0, flags: "public-url port state-dir" }],
   ["status-mcp-approve", { operands: 0, flags: "state-dir ttl-sec" }],
   ["dashboard", { operands: 0, flags: "port public-url token-file cf-access-team-domain cf-access-aud" }],
-  ["serve", { operands: 0, flags: "hosts-config tokens-dir github-poll-ms semon-bin" }],
+  ["serve", { operands: 0, flags: "hosts-config tokens-dir github-poll-ms semon-bin tracked-repos-file t3-state-db local-host-id repo-merge-poll-ms owner-interaction-poll-ms" }],
 ]);
 
 function validateCommand(args: string[], flags: Map<string, string>): string {
@@ -198,6 +209,18 @@ function parseNumber(value: string | undefined, name: string): number | undefine
   const numeric = Number(value);
   if (value.trim() === "" || !Number.isFinite(numeric)) throw new UsageError(`--${name} requires a number`);
   return numeric;
+}
+
+function pollInterval(value: string | undefined, name: string): number | undefined {
+  const ms = parseNumber(value, name);
+  if (ms !== undefined && (!Number.isSafeInteger(ms) || ms < 30_000)) {
+    throw new UsageError(`--${name} must be an integer of at least 30000`);
+  }
+  return ms;
+}
+
+function lookbackIso(days: number): string {
+  return new Date(Date.now() - days * 86_400_000).toISOString();
 }
 
 function withQuery(path: string, values: Record<string, string | undefined>): string {
@@ -481,6 +504,17 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       })) };
     case "spend record-rollup":
       return { data: await call("POST", "/v1/spend/rollups", parseJson(required("rollup"), "rollup")) };
+    case "factory sync-merges": {
+      const days = parseNumber(optional("days"), "days") ?? 21;
+      if (!Number.isSafeInteger(days) || days < 1) throw new UsageError("--days must be a positive integer");
+      const repos = loadTrackedRepos(optional("tracked-repos-file"), env);
+      const data = await syncTrackedRepoMerges(async (prs) => { await call("POST", "/v1/github/merged-prs", { prs }); },
+        repos, lookbackIso(days));
+      return { data, exitCode: data.errors.length === 0 ? 0 : 1 };
+    }
+    case "owner-interactions record-rollup":
+      if (!flags.has("--stdin-json")) throw new UsageError("owner-interactions record-rollup requires --stdin-json");
+      return { data: await call("POST", "/v1/owner-interactions/rollups", parseJson(await text(stdin), "stdin-json")) };
     case "policy list":
       return { data: await call("GET", "/v1/policy/rules") };
     case "reminder sync":
@@ -527,8 +561,27 @@ async function waitForShutdown(start: () => void, tick?: (signal: AbortSignal) =
   }
 }
 
+interface FactoryPolling {
+  trackedRepos: string[];
+  repoMergePollIntervalMs: number;
+  t3StateDb: string;
+  localHostId: string;
+  ownerInteractionPollIntervalMs: number;
+  log: (message: string) => void;
+}
+
+function collectLocalOwnerInteractions(store: PlatformStore, { t3StateDb, localHostId, log }: FactoryPolling): void {
+  if (!existsSync(t3StateDb)) return;
+  try {
+    store.upsertOwnerInteractionRollup(readNativeT3OwnerInteractions(t3StateDb, localHostId));
+  } catch {
+    log("Native T3 owner interaction collection failed");
+  }
+}
+
 async function serve(dbPath: string, socketPath: string, hosts: readonly PlatformT3Host[] | undefined,
-  tokensDir: string, started: () => void, githubPollMs: number | undefined, semonBin: string | undefined): Promise<void> {
+  tokensDir: string, started: () => void, githubPollMs: number | undefined, semonBin: string | undefined,
+  factory: FactoryPolling): Promise<void> {
   const store = PlatformStore.open(dbPath);
   try {
     const server = await startPlatformApiServer({ store, socketPath });
@@ -537,18 +590,38 @@ async function serve(dbPath: string, socketPath: string, hosts: readonly Platfor
       if (hosts !== undefined) supervisor = new T3HostSupervisor(store, hosts, { tokensDir });
       const spend = semonBin === undefined ? undefined : new SemonCliSpendSource(semonBin);
       let nextGitHubPoll = 0;
+      let nextRepoMergePoll = 0;
+      let initialRepoMergeBackfillDone = false;
+      let nextOwnerInteractionPoll = 0;
       await waitForShutdown(started, async (signal) => {
         const observe = () => evaluatePolicyAndHealth(store, { now: new Date() });
         observe();
-        const updates: Promise<void>[] = [];
-        if (githubPollMs !== undefined && Date.now() >= nextGitHubPoll) {
-          nextGitHubPoll = Date.now() + githubPollMs;
-          updates.push(pollGitHubPrs(store, undefined, signal));
+        const now = Date.now();
+        const ownerDue = now >= nextOwnerInteractionPoll;
+        if (ownerDue) {
+          nextOwnerInteractionPoll = now + factory.ownerInteractionPollIntervalMs;
+          collectLocalOwnerInteractions(store, factory);
         }
+        const mergeDue = factory.trackedRepos.length > 0 && now >= nextRepoMergePoll;
+        const checksDue = githubPollMs !== undefined && now >= nextGitHubPoll;
+        const updateGitHub = async () => {
+          if (mergeDue) {
+            const since = lookbackIso(initialRepoMergeBackfillDone ? 14 : 21);
+            nextRepoMergePoll = now + factory.repoMergePollIntervalMs;
+            const { errors } = await syncTrackedRepoMerges((prs) => { store.upsertGitHubMergedPrs(prs); }, factory.trackedRepos, since,
+              { signal, log: factory.log });
+            initialRepoMergeBackfillDone ||= errors.length === 0;
+          }
+          if (checksDue && !signal.aborted) {
+            nextGitHubPoll = now + githubPollMs;
+            await pollGitHubPrs(store, undefined, signal);
+          }
+        };
+        const updates = mergeDue || checksDue ? [updateGitHub()] : [];
         if (spend !== undefined) updates.push(refreshSpendSnapshots(store, spend, signal));
         const results = await Promise.allSettled(updates);
         for (const result of results) if (result.status === "rejected") throw result.reason;
-        if (updates.length && !signal.aborted) observe();
+        if ((ownerDue || updates.length > 0) && !signal.aborted) observe();
       });
     } finally {
       try {
@@ -621,15 +694,22 @@ export async function runPlatformCli(argv: readonly string[], io: CliIO = {}): P
     if (command === "serve") {
       const path = socket ?? defaultPlatformSocketPath(env);
       const hosts = hostsConfig === undefined ? undefined : await loadPlatformHosts(hostsConfig);
-      const githubPollMs = parseNumber(flags.get("--github-poll-ms"), "github-poll-ms");
-      if (githubPollMs !== undefined && (!Number.isSafeInteger(githubPollMs) || githubPollMs < 30_000)) {
-        throw new UsageError("--github-poll-ms must be an integer of at least 30000");
-      }
+      const { optional } = flagReaders(flags);
+      const trackedRepos = loadTrackedRepos(optional("tracked-repos-file"), env);
+      const githubPollMs = pollInterval(optional("github-poll-ms"), "github-poll-ms") ?? (trackedRepos.length > 0 ? 60_000 : undefined);
+      const factory: FactoryPolling = {
+        trackedRepos,
+        repoMergePollIntervalMs: pollInterval(optional("repo-merge-poll-ms"), "repo-merge-poll-ms") ?? 600_000,
+        t3StateDb: optional("t3-state-db") ?? defaultNativeT3DbPath(env),
+        localHostId: optional("local-host-id") ?? (env["OSTROM_LOCAL_HOST_ID"]?.trim() || hostname()),
+        ownerInteractionPollIntervalMs: pollInterval(optional("owner-interaction-poll-ms"), "owner-interaction-poll-ms") ?? 300_000,
+        log: (message) => { stderr.write(`ostrom-platform: ${message}\n`); },
+      };
       const semonBin = flags.get("--semon-bin");
       if (semonBin?.trim() === "") throw new UsageError("--semon-bin requires a non-empty path");
       await serve(db ?? defaultPlatformDbPath(env), path, hosts, explicitTokensDir ?? defaultT3TokenDirectory(), () => {
         stdout.write(json ? `${JSON.stringify({ socketPath: path })}\n` : `Listening on ${path}\n`);
-      }, githubPollMs, semonBin);
+      }, githubPollMs, semonBin, factory);
       return 0;
     }
 
@@ -717,6 +797,13 @@ export async function runPlatformCli(argv: readonly string[], io: CliIO = {}): P
     }
 
     if (db !== undefined && socket !== undefined) throw new UsageError("choose --db or --socket");
+    if (command === "owner-interactions collect") {
+      if (db !== undefined || socket !== undefined) throw new UsageError("owner-interactions collect does not use --db or --socket");
+      const { optional, required } = flagReaders(flags);
+      const rollup = readNativeT3OwnerInteractions(optional("t3-db") ?? defaultNativeT3DbPath(env), required("host"));
+      stdout.write(`${JSON.stringify(rollup)}\n`);
+      return 0;
+    }
     if (command === "spend query-semon") {
       const bin = flags.get("--semon-bin") ?? "semon";
       if (bin.trim() === "") throw new UsageError("--semon-bin requires a non-empty path");

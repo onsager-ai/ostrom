@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -17,6 +18,33 @@ function configPath(file: string, env: NodeJS.ProcessEnv): string {
 
 export function defaultHostsConfigPath(env: NodeJS.ProcessEnv = process.env): string {
   return configPath("platform-hosts.json", env);
+}
+
+export function defaultTrackedReposPath(env: NodeJS.ProcessEnv = process.env): string {
+  return env["OSTROM_TRACKED_REPOS_FILE"] || configPath("tracked-repos.json", env);
+}
+
+export function isTrackedRepository(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value);
+}
+
+export function loadTrackedRepos(path?: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const file = path ?? defaultTrackedReposPath(env);
+  let encoded: string;
+  try {
+    encoded = readFileSync(file, "utf8");
+  } catch (error) {
+    if (path === undefined && (error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error(`cannot read tracked repos file: ${file}`, { cause: error });
+  }
+  const value = parseConfigJson(encoded, "tracked repos file");
+  const repos = Array.isArray(value) ? value : configRecord(value, "tracked repos file")["repos"];
+  if (!Array.isArray(repos) || !repos.every(isTrackedRepository)) {
+    throw new Error("tracked repos file requires an array of owner/repo names");
+  }
+  const unique = new Map<string, string>();
+  for (const repo of repos) if (!unique.has(repo.toLowerCase())) unique.set(repo.toLowerCase(), repo);
+  return [...unique.values()];
 }
 
 function record(value: unknown): Record<string, unknown> {

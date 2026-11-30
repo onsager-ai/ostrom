@@ -47,7 +47,8 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
-  db.exec("DELETE FROM policy_rule WHERE code = 'digest_reminder'");
+  db.exec("DROP TABLE github_merged_pr; DROP TABLE owner_interaction_rollup; DROP TABLE owner_interaction_source");
+  if (fromVersion <= 17) db.exec("DELETE FROM policy_rule WHERE code = 'digest_reminder'");
   if (fromVersion <= 16) db.exec("ALTER TABLE github_pr_check DROP COLUMN merged_checked_at");
   if (fromVersion <= 15) db.exec("ALTER TABLE t3_thread_pr DROP COLUMN merged_at");
   if (fromVersion <= 14) db.exec("DROP TABLE adoption_page_view");
@@ -61,7 +62,7 @@ test("migration 17 seeds the digest reminder rule on an existing database", (t) 
   rewindMigrations(db, 17);
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 17);
+  assert.equal(db.prepare("SELECT version FROM platform_schema_version WHERE version = 17").get()?.["version"], 17);
   const rule = upgraded.listPolicyRules().find(({ code }) => code === "digest_reminder");
   assert.ok(rule);
   const { updatedAt, ...fields } = rule;
@@ -730,22 +731,30 @@ function reconcileFactoryPr(store: PlatformStore, hostId: string, threadId: stri
     connectorKind: "t3", hostId, externalRef: threadId, label: "Worker", status: "active" }, runs: [], prs: [pr] }], { observedAt });
 }
 
-test("the merge timestamp migration retains legacy PR wakes as a fallback after reconciliation", (t) => {
+test("migration 18 clears T3 observation times and never counts a legacy PR wake as a merge", (t) => {
   const { store, db, path } = disk(t);
   const wake = "2026-11-21T08:00:00.000Z";
-  // The 7-day UTC window [day-6..day] is inclusive: 11-21 is outside 11-22..11-28 but inside 14 days.
   const sync = "2026-11-28T08:00:00.000Z";
   reconcileFactoryPr(store, "east", "one", 7, wake);
   store.recordT3PrWake({ hostId: "east", threadId: "one", prHost: "github.com", repository: "example/project", number: 7,
     outcome: "merged", summary: "Merged", occurredAt: wake, watchEnded: true });
-  rewindMigrations(db, 15);
+  db.prepare("UPDATE t3_thread_pr SET merged_at = ?").run(wake);
+  rewindMigrations(db, 18);
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 18);
+  for (const table of ["github_merged_pr", "owner_interaction_rollup", "owner_interaction_source"]) {
+    assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
+  }
   assert.equal(upgraded.listT3ThreadPrs()[0]?.mergedAt, null);
-  assert.equal(upgraded.readFactoryMetrics(sync).dailySeries14d.find(({ day }) => day === wake.slice(0, 10))?.mergedPrs, 1);
+  assert.equal(upgraded.listT3ThreadPrs()[0]?.lastWakeAt, wake);
+  assert.equal(upgraded.readFactoryMetrics(sync).dailySeries14d.find(({ day }) => day === wake.slice(0, 10))?.mergedPrs, 0);
+  upgraded.setThreadPrMergedAt("github.com", "example/project", 7, "2019-11-21T08:00:00Z");
   reconcileFactoryPr(upgraded, "east", "one", 7, sync);
-  assert.equal(upgraded.listT3ThreadPrs()[0]?.mergedAt, null);
-  assert.equal(upgraded.readFactoryMetrics(sync).shippedPer10Prompts.mergedPrs7d, 0);
+  assert.equal(upgraded.listT3ThreadPrs()[0]?.mergedAt, "2019-11-21T08:00:00.000Z");
+  const metrics = upgraded.readFactoryMetrics(sync);
+  assert.equal(metrics.ownerInteractionsPerUnit.mergedPrs7d, 0);
+  assert(metrics.dailySeries14d.every(({ mergedPrs }) => mergedPrs === 0));
 });
 
 test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks and owner escalations", (t) => {
@@ -753,8 +762,10 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   const store = memory(t, () => now);
   const asOf = "2026-11-30T00:00:00+08:00";
   const empty = store.readFactoryMetrics(asOf);
-  assert.deepEqual(empty.shippedPer10Prompts, { mergedPrs7d: 0, completedGoals7d: 0, shippedUnits7d: 0, ownerPrompts7d: 0,
-    ownerPromptsPerDay7d: 0, s5BaselinePerDay: 53, value: null, prevValue: null, wowDelta: null });
+  assert.deepEqual(empty.ownerInteractionsPerUnit, { mergedPrs7d: 0, completedGoals7d: 0, shippedUnits7d: 0,
+    ownerInteractions7d: 0, ownerResponses7d: 0, typedMessages7d: 0, cardAnswers7d: 0, secretPrompts7d: 0, secretSaved7d: 0,
+    observedDays7d: 6.67, coverageStartAt: null, hostCount: 0, source: "pending_wait_fallback", interactionsPerDay7d: 0,
+    s5BaselinePerDay: 75, value: null, responsesPerUnit: null, prevValue: null, wowDelta: null });
   assert.deepEqual(empty.weeklyGoalsHit, { completed: 0, total: 0, rate: null, weekStart: "2026-11-23" });
   assert.deepEqual(empty.goalCycleTime, { medianHours: null, sampleSize: 0, windowDays: 14 });
   assert.deepEqual(empty.ciFailureRate, { totalPrs: 0, observedPrs: 0, failedPrs: 0, twoFailureStops: 0, coverage: null, rate: null });
@@ -763,10 +774,13 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
     coverage: null, rate: null, windowDays: 7 });
 
   reconcileFactoryPr(store, "east", "one", 9, now);
+  store.setThreadPrMergedAt("github.com", "example/project", 9, now);
   const firstMerge = "2026-11-23T00:00:00.000Z";
   reconcileFactoryPr(store, "east", "one", 7, "2026-11-22T23:00:00.000Z", { state: "open" });
   assert.equal(store.listT3ThreadPrs().find(({ number }) => number === 7)?.mergedAt, null);
   reconcileFactoryPr(store, "east", "one", 7, firstMerge);
+  assert.equal(store.listT3ThreadPrs().find(({ number }) => number === 7)?.mergedAt, null);
+  store.setThreadPrMergedAt("github.com", "example/project", 7, firstMerge);
   reconcileFactoryPr(store, "east", "one", 7, "2026-11-25T08:00:00.000Z", { state: null });
   reconcileFactoryPr(store, "east", "one", 7, "2026-11-26T08:00:00.000Z");
   assert.equal(store.listT3ThreadPrs("east").find(({ number }) => number === 7)?.mergedAt, firstMerge);
@@ -775,6 +789,10 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   reconcileFactoryPr(store, "west", "two", 8, "2026-11-24T08:00:00.000Z");
   reconcileFactoryPr(store, "west", "two", 7, "2026-11-24T08:00:00.000Z", { prHost: "forge.example" });
   reconcileFactoryPr(store, "west", "two", 14, "2026-11-24T08:00:00.000Z", { state: "open" });
+  store.setThreadPrMergedAt("github.com", "example/project", 7, firstMerge);
+  store.setThreadPrMergedAt("github.com", "example/project", 9, now);
+  store.setThreadPrMergedAt("github.com", "example/project", 8, "2026-11-24T08:00:00.000Z");
+  store.setThreadPrMergedAt("forge.example", "example/project", 7, "2026-11-24T08:00:00.000Z");
 
   const wait = (requestId: string, occurredAt: string, kind: "user_input" | "approval" = "user_input") =>
     store.recordT3Wait({ hostId: "east", threadId: "one", requestId, kind, occurredAt, questions: null });
@@ -833,8 +851,10 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Not owner paged", detail: { ownerPage: false } });
 
   const metrics = store.readFactoryMetrics(asOf);
-  assert.deepEqual(metrics.shippedPer10Prompts, { mergedPrs7d: 3, completedGoals7d: 3, shippedUnits7d: 6,
-    ownerPrompts7d: 4, ownerPromptsPerDay7d: 0.6, s5BaselinePerDay: 53, value: 15, prevValue: 10, wowDelta: 5 });
+  assert.deepEqual(metrics.ownerInteractionsPerUnit, { mergedPrs7d: 3, completedGoals7d: 3, shippedUnits7d: 6,
+    ownerInteractions7d: 4, ownerResponses7d: 4, typedMessages7d: 0, cardAnswers7d: 4, secretPrompts7d: 0, secretSaved7d: 0,
+    observedDays7d: 6.67, coverageStartAt: "2026-11-15T23:59:59.999Z", hostCount: 1, source: "pending_wait_fallback",
+    interactionsPerDay7d: 0.6, s5BaselinePerDay: 75, value: 0.67, responsesPerUnit: 0.67, prevValue: 1, wowDelta: -0.33 });
   assert.deepEqual(metrics.weeklyGoalsHit, { completed: 2, total: 3, rate: 2 / 3, weekStart: "2026-11-23" });
   assert.deepEqual(metrics.goalCycleTime, { medianHours: 24, sampleSize: 2, windowDays: 14 });
   assert.deepEqual(metrics.ciFailureRate, { totalPrs: 6, observedPrs: 3, failedPrs: 2, twoFailureStops: 1, coverage: 1 / 2, rate: 2 / 3 });
@@ -848,13 +868,68 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   };
   assert.deepEqual(metrics.dailySeries14d, Array.from({ length: 14 }, (_, index) => {
     const day = `2026-11-${16 + index}`;
-    const [mergedPrs, completedGoals, ownerPrompts] = daily[day] ?? [0, 0, 0];
-    return { day, mergedPrs, completedGoals, shippedUnits: mergedPrs + completedGoals, ownerPrompts };
+    const [mergedPrs, completedGoals, cardAnswers] = daily[day] ?? [0, 0, 0];
+    return { day, mergedPrs, completedGoals, shippedUnits: mergedPrs + completedGoals,
+      typedMessages: 0, cardAnswers, secretPrompts: 0, secretSaved: 0, ownerInteractions: cardAnswers };
   }));
 
   store.recordGitHubPrCheck(repo, 8, { ...closed, rollupState: "pending", mergedChecked: true });
   assert.deepEqual(store.readFactoryMetrics(asOf).ciVerifiedMergeRate, { verifiedMergedPrs: 1, observedMergedPrs: 2, totalMergedPrs: 3,
     coverage: 2 / 3, rate: 1 / 2, windowDays: 7 });
+});
+
+test("Factory excludes untracked T3 merges once the tracked repository table is populated", (t) => {
+  const now = "2026-11-28T13:00:00Z";
+  const store = memory(t, () => now);
+  const repository = "example-org/example-untracked";
+  reconcileFactoryPr(store, "east", "one", 7, now, { repository });
+  store.setThreadPrMergedAt("github.com", repository, 7, "2026-11-27T10:00:00Z");
+  assert.equal(store.readFactoryMetrics().dailySeries14d.find(({ day }) => day === "2026-11-27")?.mergedPrs, 1);
+
+  store.upsertGitHubMergedPrs([{ repository: "example-org/example-app", number: 8, mergedAt: now }]);
+  const metrics = store.readFactoryMetrics();
+  assert.equal(metrics.ownerInteractionsPerUnit.mergedPrs7d, 1);
+  assert.equal(metrics.ciVerifiedMergeRate.totalMergedPrs, 1);
+  assert.equal(metrics.dailySeries14d.find(({ day }) => day === "2026-11-27")?.mergedPrs, 0);
+  assert.equal(metrics.dailySeries14d.find(({ day }) => day === "2026-11-28")?.mergedPrs, 1);
+});
+
+test("Factory owner interactions use native counts across hosts and time since coverage began", (t) => {
+  const now = "2026-11-30T16:48:00.000Z";
+  const store = memory(t, () => now);
+  const repository = "example-org/example-app";
+  store.upsertGitHubMergedPrs([20, 25, 28].map((day) => ({ repository, number: day, mergedAt: `2026-11-${day}T12:00:00Z` })));
+  store.upsertT3HostState({ hostId: "east", label: "East", mcpUrl: "https://t3.example/mcp", originNamespace: null, connectionState: "connected" });
+  store.recordT3Wait({ hostId: "east", threadId: "thread", requestId: "card", kind: "user_input", occurredAt: now, questions: null });
+  const coverageStartAt = "2026-11-27T12:00:00.000Z";
+  const day = { day: "2026-11-27", typedMessages: 3, cardAnswers: 2, secretPrompts: 4, secretSaved: 1 };
+  const east = { hostId: "east", coverageStartAt, latestInteractionAt: now, days: [day] };
+  store.upsertOwnerInteractionRollup({ ...east, days: [day, { ...day, day: "2026-11-30" }] });
+  store.upsertOwnerInteractionRollup(east);
+  store.upsertOwnerInteractionRollup(east);
+  store.upsertOwnerInteractionRollup({ hostId: "west", coverageStartAt: "2026-11-29T12:00:00Z", days: [
+    { day: "2026-11-29", typedMessages: 2, cardAnswers: 1, secretPrompts: 0, secretSaved: 0 },
+  ] });
+  assert.throws(() => store.upsertOwnerInteractionRollup({ ...east, days: [{ ...day, typedMessages: -1 }] }), PlatformValidationError);
+  assert.equal(store.readOwnerInteractionSummary().days.length, 2);
+
+  const metrics = store.readFactoryMetrics();
+  assert.deepEqual(metrics.ownerInteractionsPerUnit, {
+    mergedPrs7d: 2, completedGoals7d: 0, shippedUnits7d: 2, ownerInteractions7d: 12, ownerResponses7d: 9,
+    typedMessages7d: 5, cardAnswers7d: 3, secretPrompts7d: 4, secretSaved7d: 1, observedDays7d: 3.2,
+    coverageStartAt, hostCount: 2, source: "native_t3", interactionsPerDay7d: 3.8, s5BaselinePerDay: 75,
+    value: 6, responsesPerUnit: 4.5, prevValue: null, wowDelta: null,
+  });
+  assert.equal(metrics.ownerEscalationsPerOutput.value, 3.5);
+  assert.deepEqual(metrics.dailySeries14d.find((item) => item.day === day.day), {
+    ...day, mergedPrs: 0, completedGoals: 0, shippedUnits: 0, ownerInteractions: 9,
+  });
+  store.upsertOwnerInteractionRollup({ ...east, coverageStartAt: now, days: [] });
+  store.upsertOwnerInteractionRollup({ hostId: "west", days: [] });
+  const empty = store.readFactoryMetrics().ownerInteractionsPerUnit;
+  assert.equal(empty.observedDays7d, 0);
+  assert.equal(empty.interactionsPerDay7d, null);
+  assert.equal(empty.value, 0);
 });
 
 test("syncing digest reminders updates open rows and resolves only omitted items from that source", (t) => {
