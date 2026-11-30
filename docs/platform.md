@@ -90,3 +90,72 @@ All typechecks (`npm run typecheck`) and tests (`npm test`) run in GitHub Action
 - **M2 (2026-11-29 — First Live Demo on `t3-sg`):** T3 connector supervisor (3 hosts + restart/gap reconciliation), Policy Observer (`two_failure_stop`, authority routing, friction log), Health/Stall checks (absorbing Sentinel), 01:00Z/13:00Z Digest generator, loopback + SSH-tunnel static UI, and `ostrom-platform.service`.
 - **M3 (2026-11-30 – 12-01):** GitHub CLI connector (PR/CI failure counts), Semon Spend adapter (once scoped aggregate handoff is approved), budget caps/alerts, soak ahead of 12-02 review.
 - **M4 (post-12-02, gated on Chief PM approval):** Write paths (webhook alerts, controlled sends, `gate` policy mode) plus Magpie, Kiro, Antigravity, and Codex connectors.
+
+## Open-source adoption collector
+
+Run the collector as the same user as the platform service so it can write through the private Unix
+socket. It reads GitHub repository, traffic, and issues endpoints and the public npm downloads
+endpoint. The socket accepts snapshots, while the dashboard and Status MCP expose read-only data.
+The preview and local digest show individual products. Status MCP exposes aggregate counts.
+
+Create `~/.config/ostrom/adoption-products.json` (under `$XDG_CONFIG_HOME/ostrom` if configured).
+
+```json
+{
+  "firstPartyLogins": [],
+  "products": [
+    {
+      "slug": "duhem",
+      "name": "Duhem",
+      "laneSlug": "duhem",
+      "repository": "onsager-ai/duhem",
+      "npmPackage": "duhem"
+    }
+  ]
+}
+```
+
+`laneSlug` and `npmPackage` are optional. Use `@scope/package` for scoped npm packages. Add GitHub
+logins to `firstPartyLogins` at the top level or for a single product. The collector compares them
+case-insensitively and stores only outside issue and PR totals, with bots and repository insiders
+excluded. The GitHub issues endpoint is read up to five pages per product.
+
+Create one fine-grained PAT per repository owner, limited to the configured repositories, with
+**Administration: Read-only**, **Metadata: Read-only**, **Issues: Read-only**, and
+**Pull requests: Read-only**. Grant zero write scopes and set expiry to at most 90 days. Store
+the JSON map from owner to PAT in `~/.config/ostrom/adoption-tokens.json` (or under
+`$XDG_CONFIG_HOME/ostrom`) with mode `0600`. Create the file with `umask 077` before writing the
+secrets. Never add the file to Git. If no explicit `--tokens-file` is provided, the collector
+accepts `OSTROM_ADOPTION_TOKENS_JSON` as an alternative to the default file. The collector rejects
+classic OAuth and classic PATs and uses only the adoption credentials.
+
+Set a **90-day PAT renewal reminder** for each token. Rotate at least seven days before expiry,
+every 90 days or sooner. For a token issued 2026-11-30 that expires 2027-02-28, renew by 2027-02-21.
+Replace the token in the private file and verify a successful collection before revoking the old one.
+
+First verify a manual run, then install the user timer. The example uses the default paths.
+The service expects Node and `ostrom-platform` on its PATH. Set PATH in a user service drop-in
+if they are installed elsewhere.
+
+```sh
+ostrom-platform adoption collect --socket "$XDG_RUNTIME_DIR/ostrom/platform.sock"
+ostrom-platform adoption summary
+install -d ~/.config/systemd/user
+install -m 0644 contrib/systemd/ostrom-adoption-collect.service \
+  contrib/systemd/ostrom-adoption-collect.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now ostrom-adoption-collect.timer
+systemctl --user list-timers ostrom-adoption-collect.timer
+journalctl --user -u ostrom-adoption-collect.service
+```
+
+The timer runs daily at 04:10 UTC with up to two minutes of jitter. A partial run still records the
+successful products and exits non-zero with the failed slugs. Fix the reported problem and rerun
+the same command. A same-day rerun updates the snapshot and overlapping daily buckets. Check
+`adoption summary --json` for the capture dates and history after a rerun.
+
+GitHub traffic shows the latest complete Monday-aligned bucket available at collection time, or a
+partial bucket if there is no complete one yet. npm and outside contributions cover the previous
+seven complete UTC days. SQLite keeps daily GitHub traffic beyond the provider's retention window.
+Rolling views and clone totals and deltas appear once the last 14 complete UTC days each have a
+saved bucket. Week-over-week snapshot deltas need a baseline 7–10 days before the latest snapshot.

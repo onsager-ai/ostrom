@@ -308,6 +308,22 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 .report-row .row-meta, .report-friction-row .row-meta { justify-content: space-between }
 .report-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
 .report-markdown pre { margin: 0; max-height: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 15px/1.5 var(--mono) }
+.adoption-table { display: block; width: 100%; font-size: 15px; font-variant-numeric: tabular-nums }
+.adoption-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.adoption-table tbody { display: block }
+.adoption-table tr { display: grid; padding: 9px 0; border-bottom: 1px solid var(--line) }
+.adoption-table tbody tr:last-child { border-bottom: 0 }
+.adoption-table th, .adoption-table td { min-width: 0; text-align: start; overflow-wrap: anywhere }
+.adoption-table tbody th { padding-bottom: 4px }
+.adoption-table td { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px }
+.adoption-table .adoption-detail { display: block; font-weight: 400 }
+@media (min-width: 680px) {
+  .adoption-table thead { display: block; position: static; width: auto; height: auto; clip-path: none }
+  .adoption-table tr { grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(0, .8fr)) repeat(4, minmax(0, 1fr)) minmax(0, 1.1fr); gap: 8px }
+  .adoption-table td { display: block }
+  .adoption-table tbody th { padding: 0 }
+  .adoption-label { display: none }
+}
 @media (hover: none) {
   .lane-row:hover, a.detail-row:hover, a.matrix-row:hover, a.priority-row:hover, .inline-button:hover, .disclosure-label:hover { background: transparent }
 }
@@ -515,7 +531,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return !chiefPmTriage && !laneManager && detail?.ownerPage !== false;
   }
 
-  function context({ digest, health, friction, linkedPrs, goals, spend }, now) {
+  function context({ digest, health, friction, linkedPrs, goals, spend, adoption }, now) {
     const lanes = digest.sections.lanes;
     const decisions = health.pendingOwnerDecisions;
     const alerts = health.policyAlerts.filter(isOwnerPageAlert);
@@ -523,7 +539,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const observedAt = Number.isFinite(generatedAt) ? generatedAt : now;
     const week = monday(observedAt);
     return {
-      now, observedAt, health, friction, linkedPrs, goals, spend, week, decisions, alerts,
+      now, observedAt, health, friction, linkedPrs, goals, spend, adoption, week, decisions, alerts,
       lanes: laneRows(lanes, goals, decisions, alerts, week),
       laneNames: new Map(lanes.map(({ id, name }) => [id, name])),
       activity: activityByDay(linkedPrs, goals, observedAt),
@@ -1063,6 +1079,43 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
         laneRunsCard(lane, activeRuns, now), laneSpendCard(spend), laneBlockersCard(detail, pending, now), laneTimeline(timeline))];
   }
 
+  function adoptionCard(adoption) {
+    const title = "Open-source adoption";
+    const products = adoption?.products;
+    if (!products?.length) return card(title, "activity", body(note(adoption ? "No snapshots yet." : "Adoption data unavailable.")));
+    const labels = ["Product", "Stars", "Forks", "Visitors 7d", "Cloners 7d", "npm 7d", "Outside I/PR 7d", "Top referrer"];
+    const counts = new Intl.NumberFormat("en-US");
+    const value = (count, delta) => count == null ? "—"
+      : counts.format(count) + (delta == null ? "" : ` (${delta > 0 ? "+" : ""}${counts.format(delta)})`);
+    const role = (node, name) => { node.setAttribute("role", name); return node; };
+    const header = role(group("tr", "", ...labels.map((label) => role(el("th", label), "columnheader"))), "row");
+    const rows = products.map(({ latest, wow }) => {
+      const referrer = latest.topReferrers[0];
+      const cells = [
+        [value(latest.stars, wow?.stars)],
+        [value(latest.forks, wow?.forks)],
+        [value(latest.uniqueVisitorsWeek, wow?.uniqueVisitorsWeek), latest.trafficWeekComplete ? "" : "Partial week"],
+        [value(latest.uniqueClonersWeek)],
+        [value(latest.npmDownloads7d, wow?.npmDownloads7d)],
+        [`${value(latest.outsideIssues7d, wow?.outsideIssues7d)} / ${value(latest.outsidePrs7d, wow?.outsidePrs7d)}`],
+        [referrer?.referrer ?? "—", referrer ? `${counts.format(referrer.uniques)} unique` : ""],
+      ];
+      const product = role(group("th", "", el("strong", latest.name), el("span", latest.repository, "adoption-detail muted")), "rowheader");
+      product.scope = "row";
+      const details = cells.map(([count, detail], index) => {
+        const label = el("span", labels[index + 1], "adoption-label muted");
+        label.setAttribute("aria-hidden", "true");
+        const metric = group("span", "", el("span", count), ...(detail ? [el("span", detail, "adoption-detail muted")] : []));
+        return role(group("td", "", label, metric), "cell");
+      });
+      return role(group("tr", "", product, ...details), "row");
+    });
+    const table = role(group("table", "adoption-table", role(group("thead", "", header), "rowgroup"),
+      role(group("tbody", "", ...rows), "rowgroup")), "table");
+    table.setAttribute("aria-label", title);
+    return card(title, "activity", body(table));
+  }
+
   function overview(ctx) {
     const top = group("div", "hero", el("h1", "Overview"), group("div", "hero-meta",
       el("span", dateFormat.format(ctx.now), "muted"), tag(`Week of ${dayFormat.format(Date.parse(ctx.week))}`)));
@@ -1078,7 +1131,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       card("Active alerts & priority lanes", "alert", body(alerts,
         ...(priorities.length ? [group("ul", "rows", ...priorities.map(({ lane, status }) =>
           group("li", "", laneLink(lane, "priority-row", el("span", `${lane.name} · ${status}`), el("span", "›", "accent")))))] : []))));
-    return [top, summaryTiles(ctx), visuals, extras];
+    return [top, summaryTiles(ctx), adoptionCard(ctx.adoption), visuals, extras];
   }
 
   const reportWindows = {
@@ -1445,16 +1498,17 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     try {
       const defaultDigest = read(digestEndpoint(defaultReportWindow));
       void refreshRoute(defaultDigest);
-      const [digest, health, friction, linkedPrs, goals, daily, weekly, monthly] = await Promise.all([
+      const [digest, health, friction, linkedPrs, goals, adoption, daily, weekly, monthly] = await Promise.all([
         defaultDigest,
         read("/v1/health/summary"),
         read("/v1/friction?status=open"),
         read("/v1/prs"),
         read("/v1/goals"),
+        read("/v1/adoption").catch(() => null),
         ...spendPeriods.map(([period]) => read(`/v1/spend/summary?period=${period}&source=semon&rollupOnly=true`)),
       ]);
       const now = Date.now();
-      ctx = context({ digest, health, friction, linkedPrs, goals, spend: { daily, weekly, monthly } }, now);
+      ctx = context({ digest, health, friction, linkedPrs, goals, adoption, spend: { daily, weekly, monthly } }, now);
       render();
       lastSuccess = now;
       refreshFailed = false;

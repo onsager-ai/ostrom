@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { adoptionSnapshot } from "./adoption.fixture.ts";
 import { createStatusOAuth, mintStatusApproval } from "./status-mcp-oauth.ts";
 import { startStatusMcp } from "./status-mcp.ts";
 
@@ -53,12 +54,16 @@ test("all four MCP results project only the allowed status fields", async () => 
     hosts: [host], agents: [agent], activeRuns: [{ externalRunRef: wait.threadId }], stalledRuns: [],
     pendingOwnerDecisions: [decision], waits: [wait], policyAlerts: alerts, githubPrs: [pr],
   };
+  const adoption = {
+    products: [{ latest: adoptionSnapshot(undefined, { name: "Private adoption product", slug: "hidden-adoption",
+      repository: "unlisted-org/product", topReferrers: [{ referrer: "private-referrer.example", count: 1, uniques: 1 }] }) }],
+  };
   const digest = {
     markdown: "Raw digest including " + JSON.stringify({ host, wait, pr, agent, decision }),
-    sections: { prs: [pr], decisions: [decision], lanes: [{ ...lane, goal }, { ...privateLane, goal: privateGoal }] },
+    sections: { adoption, prs: [pr], decisions: [decision], lanes: [{ ...lane, goal }, { ...privateLane, goal: privateGoal }] },
   };
   const routes = new Map<string, unknown>([
-    ["/v1/health/summary", health], ["/v1/spend/summary", { status: "available", debug: decision.evidence }],
+    ["/v1/adoption", adoption], ["/v1/health/summary", health], ["/v1/spend/summary", { status: "available", debug: decision.evidence }],
     ["/v1/lanes", [lane, privateLane]], ["/v1/decisions?status=pending", [
       decision, { ...decision, title: "Investigate node-east-1 and /var/lib/private",
         recommendation: "Review https://t3-east.example",
@@ -111,6 +116,7 @@ test("all four MCP results project only the allowed status fields", async () => 
       decision.requestedBy, decision.decidedBy, decision.evidence.path, decision.evidence.bearer, decision.evidence.account,
       "private meeting phrase", lane.ownerAgentId,
       goal.weeklyPlan.path, goal.approvedDecisionId, "Raw digest", "Private alert body", "private-custom-rule",
+      "Private adoption product", "hidden-adoption", "unlisted-org", "private-referrer.example",
       "alpha-private-token", "/var/lib/private", "/tmp/local.log", bearer,
       "hostId", "mcpUrl", "webUrl", "originNamespace", "environmentId", "requestedBy", "decidedBy", "weeklyPlan", "evidence",
     ];
@@ -131,6 +137,7 @@ test("all four MCP results project only the allowed status fields", async () => 
     const summary = await call("status_summary");
     assert.deepEqual(summary, {
       pendingOwnerDecisions: 1, activeRuns: 1, stalledRuns: 0, openWaits: 1, openPolicyAlerts: 2,
+      adoption: { products: 1, stars: 42, forks: 8, uniqueVisitorsWeek: 19, uniqueClonersWeek: 6, npmDownloads7d: 87, outsideIssues7d: 3, outsidePrs7d: 2 },
       trackedAgents: 1, connectedHosts: 1, totalHosts: 1, spendStatus: "available", generatedAt: summary.generatedAt,
     });
     assert.ok(Date.parse(summary.generatedAt) <= Date.now());
@@ -154,6 +161,8 @@ test("all four MCP results project only the allowed status fields", async () => 
     assert.deepEqual(decisions[2].options, ["[redacted]", "[redacted]", "[redacted]"]);
     const latest = await call("read_latest_digest", { window: "weekly" });
     assert.equal(latest.window, "weekly");
+    assert.deepEqual(latest.summary.adoption, summary.adoption);
+    assert.match(latest.markdown, /Open-source adoption\n1 tracked products · 42 stars · 8 forks/);
     assert.match(latest.markdown, /Approve the release/);
     assert.match(latest.markdown, /Ship three releases/);
     assert.ok(latest.markdown.includes("two\\_failure\\_stop · 1"));

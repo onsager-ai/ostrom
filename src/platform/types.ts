@@ -298,3 +298,72 @@ export function spendWindow(period: BudgetPeriod, now: Date | string): { since: 
   if (period === "monthly") start.setUTCDate(1);
   return { since: start.toISOString(), until };
 }
+
+export interface AdoptionProduct {
+  slug: string;
+  name: string;
+  laneSlug: string | null;
+  repository: string;
+  npmPackage: string | null;
+}
+
+export interface AdoptionReferrer {
+  referrer: string;
+  count: number;
+  uniques: number;
+}
+
+export interface AdoptionSnapshot extends AdoptionProduct {
+  snapshotDate: string;
+  capturedAt: string;
+  stars: number;
+  forks: number;
+  views14d: number;
+  uniqueVisitors14d: number;
+  viewsWeek: number;
+  uniqueVisitorsWeek: number;
+  trafficWeekStart: string | null;
+  trafficWeekComplete: boolean;
+  clones14d: number;
+  uniqueCloners14d: number;
+  clonesWeek: number;
+  uniqueClonersWeek: number;
+  topReferrers: AdoptionReferrer[];
+  npmDayDate: string | null;
+  npmDownloadsDay: number | null;
+  npmDownloads7d: number | null;
+  outsideWindowStart: string;
+  outsideWindowEnd: string;
+  outsideIssues7d: number;
+  outsidePrs7d: number;
+}
+
+export interface AdoptionDailyTraffic {
+  day: string;
+  views: number;
+  uniqueVisitors: number;
+  clones: number;
+  uniqueCloners: number;
+}
+
+export interface AdoptionCapture {
+  snapshot: AdoptionSnapshot;
+  dailyTraffic: AdoptionDailyTraffic[];
+}
+
+export const adoptionDeltaFields = [
+  "stars", "forks", "uniqueVisitorsWeek", "viewsWeek", "uniqueClonersWeek",
+  "npmDownloadsDay", "npmDownloads7d", "outsideIssues7d", "outsidePrs7d",
+] as const;
+
+export interface AdoptionSummary {
+  observedAt: string;
+  products: Array<{
+    latest: AdoptionSnapshot & { historyDays: number };
+    wow: (Record<typeof adoptionDeltaFields[number], number | null> & { baselineDate: string }) | null;
+    views7d: number | null;
+    views7dDelta: number | null;
+    clones7d: number | null;
+    clones7dDelta: number | null;
+  }>;
+}

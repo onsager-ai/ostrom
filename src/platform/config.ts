@@ -1,17 +1,22 @@
-import { readFile } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 import type { T3TargetConfig } from "../connectors/t3/index.ts";
+import type { AdoptionProduct } from "./types.ts";
 
 export interface PlatformT3Host extends T3TargetConfig {
   laneSlug?: string;
   webUrl?: string;
 }
 
-export function defaultHostsConfigPath(env: NodeJS.ProcessEnv = process.env): string {
+function configPath(file: string, env: NodeJS.ProcessEnv): string {
   const config = env["XDG_CONFIG_HOME"] ?? "";
-  return join(isAbsolute(config) ? config : join(homedir(), ".config"), "ostrom", "platform-hosts.json");
+  return join(isAbsolute(config) ? config : join(homedir(), ".config"), "ostrom", file);
+}
+
+export function defaultHostsConfigPath(env: NodeJS.ProcessEnv = process.env): string {
+  return configPath("platform-hosts.json", env);
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -58,4 +63,111 @@ export async function loadPlatformHosts(path = defaultHostsConfigPath()): Promis
       ...(laneSlug === undefined ? {} : { laneSlug }),
     };
   });
+}
+
+const ownerPattern = /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i;
+const loginPattern = /^[a-z0-9][a-z0-9_-]{0,38}(?:\[bot\])?$/i;
+const npmName = /^[a-z\d._-]+$/;
+
+export const isAdoptionSlug = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(value);
+
+export const isAdoptionRepository = (value: unknown): value is string => {
+  if (typeof value !== "string") return false;
+  const [owner, repo, extra] = value.split("/");
+  return owner !== undefined && ownerPattern.test(owner)
+    && repo !== undefined && /^[a-z\d._-]{1,100}$/i.test(repo) && repo !== "." && repo !== ".." && extra === undefined;
+};
+
+export const isAdoptionPackage = (value: unknown): value is string => {
+  if (typeof value !== "string" || value.length > 214) return false;
+  const [first, second, extra] = value.split("/");
+  if (first === undefined || extra !== undefined) return false;
+  return second === undefined
+    ? npmName.test(first) && !/^[._]/.test(first)
+    : first.startsWith("@") && npmName.test(first.slice(1)) && npmName.test(second)
+      && !/^[._]/.test(first.slice(1)) && !/^[._]/.test(second);
+};
+
+type ConfiguredAdoptionProduct = AdoptionProduct & { firstPartyLogins: string[] };
+
+function configRecord(value: unknown, field: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`invalid ${field}: expected an object`);
+  return value as Record<string, unknown>;
+}
+
+function configJson(encoded: string, field: string): Record<string, unknown> {
+  let value: unknown;
+  try {
+    value = JSON.parse(encoded);
+  } catch {
+    throw new Error(`invalid JSON in ${field}`);
+  }
+  return configRecord(value, field);
+}
+
+function firstPartyLogins(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || !value.every((login): login is string => typeof login === "string" && loginPattern.test(login.trim()))) {
+    throw new Error("invalid firstPartyLogins: expected an array of GitHub logins");
+  }
+  return value.map((login) => login.trim().toLowerCase());
+}
+
+export async function loadAdoptionProducts(
+  path?: string, env: NodeJS.ProcessEnv = process.env,
+): Promise<ConfiguredAdoptionProduct[]> {
+  const config = configJson(await readFile(path ?? configPath("adoption-products.json", env), "utf8"), "adoption products config");
+  const products = config["products"];
+  if (!Array.isArray(products) || products.length === 0) throw new Error("adoption products config requires a non-empty products array");
+  const sharedLogins = firstPartyLogins(config["firstPartyLogins"]);
+  const seen = new Set<string>();
+  return products.map((entry: unknown) => {
+    const { slug, name, laneSlug, repository, npmPackage, firstPartyLogins: logins } = configRecord(entry, "adoption product");
+    if (!isAdoptionSlug(slug) || seen.has(slug)) throw new Error("adoption product slugs must be valid and unique");
+    seen.add(slug);
+    if (typeof name !== "string" || name.trim() === "") throw new Error(`missing adoption product name for ${slug}`);
+    if (!isAdoptionRepository(repository)) throw new Error(`invalid repository for ${slug}: expected owner/repo`);
+    if (laneSlug != null && !isAdoptionSlug(laneSlug)) throw new Error(`invalid laneSlug for ${slug}`);
+    if (npmPackage != null && !isAdoptionPackage(npmPackage)) throw new Error(`invalid npmPackage for ${slug}`);
+    return {
+      slug, name: name.trim(), repository, laneSlug: laneSlug ?? null, npmPackage: npmPackage ?? null,
+      firstPartyLogins: [...sharedLogins, ...firstPartyLogins(logins)],
+    };
+  });
+}
+
+export function validateAdoptionToken(token: unknown): asserts token is string {
+  if (typeof token === "string" && /^gho_/i.test(token.trim())) {
+    throw new Error("refusing broad OAuth token; require a read-only fine-grained PAT");
+  }
+  if (typeof token !== "string" || !/^github_pat_[A-Za-z0-9_]+$/.test(token)) {
+    throw new Error("adoption tokens must be non-empty read-only fine-grained PATs");
+  }
+}
+
+export async function loadAdoptionTokens(
+  path?: string, env: NodeJS.ProcessEnv = process.env,
+): Promise<ReadonlyMap<string, string>> {
+  let encoded = path === undefined ? env["OSTROM_ADOPTION_TOKENS_JSON"] : undefined;
+  if (encoded === undefined) {
+    const file = await open(path ?? configPath("adoption-tokens.json", env), "r");
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
+        throw new Error("adoption tokens file must be a private regular file (mode 0600)");
+      }
+      encoded = await file.readFile("utf8");
+    } finally {
+      await file.close();
+    }
+  }
+  const tokens = new Map<string, string>();
+  for (const [owner, token] of Object.entries(configJson(encoded, "adoption tokens"))) {
+    validateAdoptionToken(token);
+    const key = owner.toLowerCase();
+    if (!ownerPattern.test(owner) || tokens.has(key)) throw new Error("adoption tokens must have valid, unique owners");
+    tokens.set(key, token);
+  }
+  return tokens;
 }

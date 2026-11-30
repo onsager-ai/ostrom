@@ -14,7 +14,8 @@ import {
   defaultPlatformDbPath, defaultPlatformSocketPath, dispatchPlatformRequest,
   PlatformApiClient, startPlatformApiServer,
 } from "./api.ts";
-import { defaultHostsConfigPath, loadPlatformHosts } from "./config.ts";
+import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct } from "./adoption.ts";
+import { defaultHostsConfigPath, loadAdoptionProducts, loadAdoptionTokens, loadPlatformHosts } from "./config.ts";
 import type { PlatformT3Host } from "./config.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
 import { pollGitHubPrs } from "./github-observer.ts";
@@ -26,7 +27,7 @@ import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from ".
 import { PlatformStore } from "./store.ts";
 import { T3HostSupervisor } from "./t3-supervisor.ts";
 import { decisionCategories } from "./types.ts";
-import type { DecisionVerification, Lane } from "./types.ts";
+import type { AdoptionSummary, DecisionVerification, Lane } from "./types.ts";
 
 const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <command>
 
@@ -60,6 +61,8 @@ const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <
   friction add --kind KIND --summary TEXT [--lane SLUG] [--rule CODE]
   friction list [--status STATUS]
   auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]
+  adoption collect [--products-config <path>] [--tokens-file <path>] [--now <iso>]
+  adoption summary
   status
   digest [--window 01:00Z|13:00Z|weekly]
   status-mcp --public-url <https://...> [--socket <path>] [--port 0] [--state-dir <path>]
@@ -77,6 +80,7 @@ type Result = { data: unknown; exitCode?: number; text?: string };
 
 interface CliIO {
   stdin?: Readable;
+  fetcher?: typeof fetch;
   stdout?: { write(text: string): unknown };
   stderr?: { write(text: string): unknown };
   env?: NodeJS.ProcessEnv;
@@ -138,6 +142,8 @@ const commands = new Map<string, { operands: number; flags: string }>([
   ["friction add", { operands: 0, flags: "kind summary lane rule" }],
   ["friction list", { operands: 0, flags: "status" }],
   ["auth t3", { operands: 1, flags: "pairing-code browser hosts-config tokens-dir" }],
+  ["adoption collect", { operands: 0, flags: "products-config tokens-file now" }],
+  ["adoption summary", { operands: 0, flags: "" }],
   ["status", { operands: 0, flags: "" }],
   ["digest", { operands: 0, flags: "window" }],
   ["status-mcp", { operands: 0, flags: "public-url port state-dir" }],
@@ -252,7 +258,32 @@ function callGoalSelf(call: Call, { slug, ...body }: GoalSelfRequest): Promise<u
   return call("POST", `/v1/lanes/${encodeURIComponent(slug)}/goal/self`, body);
 }
 
-async function execute(call: Call, command: string, operand: string, flags: Map<string, string>, stdin: Readable): Promise<Result> {
+async function collectAdoption(call: Call, flags: Map<string, string>, env: NodeJS.ProcessEnv, fetcher: typeof fetch): Promise<Result> {
+  const { optional } = flagReaders(flags);
+  const capturedAt = adoptionCaptureTime(optional("now") ?? new Date().toISOString());
+  const [products, tokens] = await Promise.all([
+    loadAdoptionProducts(optional("products-config"), env), loadAdoptionTokens(optional("tokens-file"), env),
+  ]);
+  const recorded: string[] = [];
+  const failed: Array<{ slug: string; reason: string }> = [];
+  for (const product of products) {
+    try {
+      const capture = await collectAdoptionProduct(product, tokens, capturedAt, fetcher);
+      await call("POST", "/v1/adoption/snapshots", capture);
+      recorded.push(product.slug);
+    } catch (error) {
+      failed.push({ slug: product.slug, reason: error instanceof Error ? error.message : "collection failed" });
+    }
+  }
+  return {
+    data: { capturedAt, recorded, failed },
+    exitCode: failed.length ? 1 : 0,
+    text: [`Recorded ${recorded.length} of ${products.length} products for ${capturedAt.slice(0, 10)}.`,
+      ...failed.map(({ slug, reason }) => `${slug}: ${reason}`)].join("\n"),
+  };
+}
+
+async function execute(call: Call, command: string, operand: string, flags: Map<string, string>, stdin: Readable, env: NodeJS.ProcessEnv, fetcher: typeof fetch): Promise<Result> {
   const { optional, required } = flagReaders(flags);
   const laneId = async () => {
     const slug = optional("lane");
@@ -275,6 +306,24 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
   };
   const id = encodeURIComponent(operand);
   switch (command) {
+    case "adoption collect":
+      return collectAdoption(call, flags, env, fetcher);
+    case "adoption summary": {
+      const data = await call("GET", "/v1/adoption") as AdoptionSummary;
+      const lines = data.products.map(({ latest, wow }) => [
+        latest.name, latest.repository, latest.snapshotDate,
+        adoptionValue(latest.stars, wow?.stars), adoptionValue(latest.forks, wow?.forks),
+        adoptionValue(latest.uniqueVisitorsWeek, wow?.uniqueVisitorsWeek) + (latest.trafficWeekComplete ? "" : " (partial)"),
+        adoptionValue(latest.uniqueClonersWeek, wow?.uniqueClonersWeek),
+        adoptionValue(latest.npmDownloads7d, wow?.npmDownloads7d),
+        adoptionValue(latest.outsideIssues7d, wow?.outsideIssues7d), adoptionValue(latest.outsidePrs7d, wow?.outsidePrs7d),
+      ].join("\t"));
+      return {
+        data,
+        text: lines.length === 0 ? "No adoption snapshots yet." :
+          ["Product\tRepository\tSnapshot (UTC)\tStars\tForks\tVisitors 7d\tCloners 7d\tNpm 7d\tOutside issues\tOutside PRs", ...lines].join("\n"),
+      };
+    }
     case "status":
       return { data: await call("GET", "/v1/health/summary") };
     case "digest": {
@@ -465,7 +514,7 @@ async function authorizeT3(host: PlatformT3Host, pairingCode: string, tokensDir:
 }
 
 export async function runPlatformCli(argv: readonly string[], io: CliIO = {}): Promise<number> {
-  const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = io;
+  const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env, fetcher = fetch } = io;
   if (argv.length === 1 && argv[0] === "--help") {
     stdout.write(`${usage}\n`);
     return 0;
@@ -597,7 +646,7 @@ export async function runPlatformCli(argv: readonly string[], io: CliIO = {}): P
       const call: Call = store === undefined
         ? (method, path, data) => client.request(method, path, data)
         : async (method, path, data) => (await dispatchPlatformRequest(store, method, path, async () => data)).body;
-      const result = await execute(call, command, args[2] ?? "", flags, stdin);
+      const result = await execute(call, command, args[2] ?? "", flags, stdin, env, fetcher);
       stdout.write(`${json ? JSON.stringify(result.data) : result.text ?? inspect(result.data, { depth: null, colors: false })}\n`);
       return result.exitCode ?? 0;
     } finally {
