@@ -144,6 +144,7 @@ test("digest includes an adoption table with latest counts and week-over-week de
   assert.deepEqual(digest.sections.adoption.products[0]?.latest, { ...latest, historyDays: 0 });
   assert.match(digest.markdown, /### Open-source adoption/);
   assert.match(digest.markdown, /includes our own hosts\/CI, not adoption/);
+  assert.match(digest.markdown, /Non-1P I\/PR 7d \(after exclusions; affiliation may be unknown\)\./);
   assert.match(digest.markdown, /Adoption signals: stars, unique visitors, and non-1P issues\/PRs/);
-  assert.ok(digest.markdown.includes("| Example \\| SDK (archived) | 42 (+4) | 8 (0) | 19 (0) | 6 (0) | 87 (-4) | 3 (0) | 2 (0) |"));
+  assert.ok(digest.markdown.includes("| Example \\| SDK (archived) | 42 (+4) | 8 (0) | 19 (0) | 6 (0) | 87 (-4) | 3 (0) / 2 (0) |"));
 });

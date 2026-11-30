@@ -317,12 +317,12 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         adoptionValue(latest.uniqueVisitorsWeek, wow?.uniqueVisitorsWeek) + (latest.trafficWeekComplete ? "" : " (partial)"),
         adoptionValue(latest.uniqueClonersWeek, wow?.uniqueClonersWeek),
         adoptionValue(latest.npmDownloads7d, wow?.npmDownloads7d),
-        adoptionValue(latest.outsideIssues7d, wow?.outsideIssues7d), adoptionValue(latest.outsidePrs7d, wow?.outsidePrs7d),
+        `${adoptionValue(latest.outsideIssues7d, wow?.outsideIssues7d)} / ${adoptionValue(latest.outsidePrs7d, wow?.outsidePrs7d)}`,
       ].join("\t"));
       return {
         data,
         text: lines.length === 0 ? "No adoption snapshots yet." :
-          ["Product\tRepository\tSnapshot (UTC)\tStars\tForks\tVisitors 7d\tCloners 7d\tNpm 7d\tOutside issues\tOutside PRs", ...lines].join("\n"),
+          ["Product\tRepository\tSnapshot (UTC)\tStars\tForks\tVisitors 7d\tCloners 7d\tNpm 7d\tNon-1P I/PR 7d (after exclusions; affiliation may be unknown)", ...lines].join("\n"),
       };
     }
     case "status":
