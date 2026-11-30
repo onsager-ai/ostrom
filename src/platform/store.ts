@@ -1628,7 +1628,8 @@ export class PlatformStore {
         SELECT merged.repository, merged.number, merged.watching, merged.is_draft, merged.merged_at
         FROM merged LEFT JOIN github_pr_check AS ci USING (repository, number)
         WHERE merged.pr_host = 'github.com'
-          AND ((merged.merged_at IS NULL AND ci.rollup_state IS NOT 'closed')
+          AND ((merged.merged_at IS NULL AND ci.rollup_state IS NOT 'closed'
+            AND (ci.last_checked_at IS NULL OR ci.last_checked_at < ?))
             OR (merged.merged_at >= ? AND merged.merged_at <= ?))
           AND ci.merged_checked_at IS NULL
           AND (ci.last_error IS NULL OR ci.last_checked_at < ?)
@@ -1640,7 +1641,7 @@ export class PlatformStore {
       )
       SELECT targets.repository, targets.number, targets.watching, targets.is_draft AS isDraft
       FROM targets ORDER BY targets.backfill, targets.merged_at DESC, targets.repository, targets.number`,
-    start14d, timestamp, oneHourAgo, maxMergedBackfill)
+    oneHourAgo, start14d, timestamp, oneHourAgo, maxMergedBackfill)
       .map((row) => ({ ...row, watching: row.watching === 1, isDraft: row.isDraft === 1 }));
   }
 

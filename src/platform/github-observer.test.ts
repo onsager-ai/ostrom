@@ -33,7 +33,8 @@ test("PR CI reads the exact head, counts the latest checks and statuses, and wai
 });
 
 test("observes the final merged head once and suppresses CI alerts for merged PRs", async (t) => {
-  const store = PlatformStore.open(":memory:", { now: () => now });
+  let clock = "2026-11-26T07:00:00.000Z";
+  const store = PlatformStore.open(":memory:", { now: () => clock });
   t.after(() => store.close());
   const repository = "org/repo";
   const hostId = "east";
@@ -49,6 +50,7 @@ test("observes the final merged head once and suppresses CI alerts for merged PR
     outcome: "check", summary: "Checking", occurredAt: now, watchEnded: false });
   const failure = { headSha: sha, isDraft: false, rollupState: "failure", totalChecks: 1, failedChecks: 1 } as const;
   store.recordGitHubPrCheck(repository, number, failure);
+  clock = now;
   assert.deepEqual(evaluatePolicyAndHealth(store, { now }).events, []);
 
   const finalSha = "b".repeat(40);
@@ -111,7 +113,7 @@ test("backfills the newest unchecked merges within 14 UTC days and backs off err
   assert.deepEqual(targets(), [6, 4, 3, 2]);
 });
 
-test("undated T3 merges stop polling when checked or closed and back off on GitHub errors", async (t) => {
+test("undated T3 merges stop polling when checked or closed and back off on open PRs and errors", async (t) => {
   let clock = now;
   const store = PlatformStore.open(":memory:", { now: () => clock });
   t.after(() => store.close());
@@ -119,7 +121,7 @@ test("undated T3 merges stop polling when checked or closed and back off on GitH
   const reconcile = () => store.reconcileT3Host({ hostId, label: "East", mcpUrl: "https://t3.example/mcp",
     originNamespace: null, connectionState: "connected" }, [{ threadId, runs: [],
     agent: { id: "worker", label: "Worker", role: "worker", connectorKind: "t3", hostId, externalRef: threadId, status: "idle" },
-    prs: [1, 2, 3].map((number) => ({ hostId, threadId, prHost: "github.com", repository, number, url: "", source: "watch",
+    prs: [1, 2, 3, 4].map((number) => ({ hostId, threadId, prHost: "github.com", repository, number, url: "", source: "watch",
       state: "merged" as const, watching: false, title: null, headBranch: null, baseBranch: null, isDraft: false })),
   }], { observedAt: clock });
   reconcile();
@@ -127,8 +129,11 @@ test("undated T3 merges stop polling when checked or closed and back off on GitH
     totalChecks: 1, failedChecks: 0, mergedChecked: true });
   const fetched: string[] = [];
   const tick = () => pollGitHubPrs(store, async (path) => {
+    if (path.includes("/check-runs")) return { check_runs: [] };
+    if (path.includes("/commits/")) return { statuses: [] };
     fetched.push(path);
     if (path.endsWith("/pulls/1")) return { state: "closed", merged_at: null, head: { sha } };
+    if (path.endsWith("/pulls/4")) return { state: "open", merged_at: null, head: { sha } };
     throw new Error("GitHub unavailable");
   });
   await tick();
@@ -137,11 +142,11 @@ test("undated T3 merges stop polling when checked or closed and back off on GitH
   reconcile(); // A stale T3 snapshot can still report the closed PR as merged.
   clock = "2026-11-27T13:05:00.000Z";
   await tick();
-  assert.deepEqual(fetched, [`repos/${repository}/pulls/1`, `repos/${repository}/pulls/2`]);
+  assert.deepEqual(fetched, [1, 2, 4].map((number) => `repos/${repository}/pulls/${number}`));
   clock = "2026-11-27T14:00:00.001Z";
-  assert.deepEqual(store.listGitHubPrTargets().map(({ number }) => number), [2]);
+  assert.deepEqual(store.listGitHubPrTargets().map(({ number }) => number), [2, 4]);
   store.upsertGitHubMergedPrs([{ repository, number: 1, mergedAt: clock }]);
-  assert.deepEqual(store.listGitHubPrTargets().map(({ number }) => number), [1, 2]);
+  assert.deepEqual(store.listGitHubPrTargets().map(({ number }) => number), [1, 2, 4]);
 });
 
 test("warns when tracked merge sync reaches its page cap inside the lookback", async () => {
