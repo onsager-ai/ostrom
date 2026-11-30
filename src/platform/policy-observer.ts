@@ -158,7 +158,8 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
   }
 
   const ciRule = "pr_green_ci";
-  const targets = new Map(store.listGitHubPrTargets().map((pr) => [`${pr.repository}#${pr.number}`, pr]));
+  // Merged PR backfills contribute to Factory metrics only.
+  const targets = new Map(store.listGitHubPrTargets(now, 0).map((pr) => [`${pr.repository}#${pr.number}`, pr]));
   const lanes = store.listLanes();
   const laneBySlug = new Map(lanes.map((lane) => [lane.slug.toLocaleLowerCase(), lane]));
   const laneAliases = new Map<string, string>([

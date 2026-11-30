@@ -890,16 +890,67 @@ test("preview shows the Factory directly below the summary when health provides 
       assert.equal(renderedFactory.querySelector("h2").textContent, "Factory");
       assert.equal(descendants(renderedFactory).filter((node) => node.className === "factory-metric").length, 6);
       assert.match(renderedFactory.textContent, /Shipped \/ 10 prompts—0 PRs \+ 0 goals · 0 prompts\/d vs 53\/d baseline/);
-      assert.match(renderedFactory.textContent, /CI failure rate—0\/0 PRs · 0 2-fail stops/);
-      assert.match(renderedFactory.textContent, /CI-verified merges—0\/0 merged · CI pass only/);
+      assert.match(renderedFactory.textContent, /CI failure rate—0\/0 failed · 0\/0 observed · 0 2-fail stops/);
+      assert.match(renderedFactory.textContent, /CI-verified merges—0\/0 CI pass · 0\/0 observed/);
       assert.match(renderedFactory.textContent, /14-day output vs\. owner prompts.*53\/d S5 baseline11-1511-28/);
       const plot = descendants(renderedFactory).find((node) => node.tag === "svg" && node.attrs.class === "factory-plot");
       assert.equal(plot.children.filter((node) => node.tag === "rect").length, 14);
       assert(plot.querySelector("polyline"));
       assert(plot.querySelector("line").attrs["stroke-dasharray"]);
       assert(!plot.querySelector("text"));
+
+      for (const observed of [3, 4]) {
+        const coveredFactory = factoryCard({ ...factory,
+          ciFailureRate: { totalPrs: 5, observedPrs: observed, failedPrs: 1, twoFailureStops: 0,
+            coverage: observed / 5, rate: 1 / observed },
+          ciVerifiedMergeRate: { totalMergedPrs: 5, observedMergedPrs: observed, verifiedMergedPrs: 2,
+            coverage: observed / 5, rate: 2 / observed, windowDays: 7 },
+        });
+        for (const title of ["CI failure rate", "CI-verified merges"]) {
+          const coverageTile = descendants(coveredFactory).find((node) =>
+            node.className?.startsWith("factory-metric") && node.querySelector("h3")?.textContent === title);
+          assert(coverageTile.textContent.includes(observed + "/5 observed"));
+          assert.equal(coverageTile.className.includes("low-coverage"), observed === 3);
+        }
+      }
     }
   `, { assert, factory });
+});
+
+test("preview caps the blog overview at ten paths and links to the full table", async () => {
+  const script = await dashboardScript("./dashboard-v2.html");
+  const blogPages = Array.from({ length: 12 }, (_, index) => ({
+    latest: vercelPageView(undefined, { requestPath: `/blog/path-${index + 1}`, pageviews7d: 12 - index }), wow: null,
+  }));
+  runInNewContext(String.raw`${previewDom}
+    ${script}
+    {
+      const blogView = byId("view");
+      const blogRows = () => descendants(blogView).find((node) => node.attrs["aria-label"] === "Blog page views")
+        .querySelector("tbody").children;
+      const blogAction = () => descendants(blogView).find((node) => node.href === "#blog-views");
+      ctx = context({ digest: { sections: { lanes: [] } },
+        health: { policyAlerts: [], pendingOwnerDecisions: [], budgets: [], agents: [], activeRuns: [] },
+        friction: [], linkedPrs: [], goals: [], spend: {}, adoption: { products: [], pageViews: blogPages } }, testingNow);
+      render();
+      assert.equal(blogRows().length, 10);
+      assert(blogRows()[0].textContent.includes("/blog/path-1"));
+      assert(blogRows()[9].textContent.includes("/blog/path-10"));
+      assert.equal(blogAction().textContent, "Show all 12 paths");
+      assert.equal(blogAction().className, "inline-button");
+
+      location.hash = blogAction().href;
+      window.hashchange();
+      assert.equal(blogRows().length, 12);
+      assert(blogRows()[11].textContent.includes("/blog/path-12"));
+      assert.equal(blogAction(), undefined);
+      const blogBackLink = descendants(blogView).find((node) => node.href === "#overview");
+      assert.equal(blogBackLink.textContent, "Overview");
+      location.hash = blogBackLink.href;
+      window.hashchange();
+      assert.equal(blogRows().length, 10);
+    }
+  `, { assert, blogPages });
 });
 
 test("preview excludes Chief PM and Lane Manager alerts from owner risk surfaces", async () => {

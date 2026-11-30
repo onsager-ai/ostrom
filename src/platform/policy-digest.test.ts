@@ -74,9 +74,9 @@ test("observes failures and authority mismatches once, reports health, and gener
     assert.match(digest.markdown, /### Factory\n\n- Shipped \/ 10 prompts · 0\.0 · 0 PRs \+ 0 goals/);
     assert.match(digest.markdown, /Weekly goals hit · 0\/1 · 0%/);
     assert.match(digest.markdown, /Goal cycle time · — · n=0 completed \(14d\)/);
-    assert.match(digest.markdown, /CI failure rate · — · 0\/0 PRs · 0 2-fail stops/);
+    assert.match(digest.markdown, /CI failure rate · — · 0\/0 failed · 0\/0 observed · 0 2-fail stops/);
     assert.match(digest.markdown, /Escalations \/ unit · — · 1 prompt \+ 2 decisions \+ 3 owner alerts/);
-    assert.match(digest.markdown, /CI-verified merges · — · 0\/0 merged · CI pass only/);
+    assert.match(digest.markdown, /CI-verified merges · — · 0\/0 CI pass · 0\/0 observed\n/);
     assert.deepEqual(digest.sections.decisions.slice(0, 2).map((item) => item.id), ["owner-now", "bad-routing"]);
     assert.equal(digest.sections.openFrictionCount, 3);
     assert.equal(digest.sections.interventionsByDay.length, 7);
@@ -103,6 +103,22 @@ test("observes failures and authority mismatches once, reports health, and gener
   } finally {
     store.close();
   }
+});
+
+test("the Factory digest flags low coverage on both CI metrics", (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  const hostId = "east";
+  const threadId = "thread";
+  store.reconcileT3Host({ hostId, label: "East", mcpUrl: "https://t3.example/mcp", originNamespace: null,
+    connectionState: "connected" }, [{ threadId, runs: [],
+    agent: { id: "worker", label: "Worker", role: "worker", connectorKind: "t3", hostId, externalRef: threadId, status: "idle" },
+    prs: [{ hostId, threadId, prHost: "github.com", repository: "org/repo", number: 1, url: "", source: "watch",
+      state: "merged", watching: false, title: null, headBranch: null, baseBranch: null, isDraft: false }],
+  }], { observedAt: earlier });
+  const { markdown } = generateOwnerDigest(store, { window: "13:00Z", now });
+  assert.match(markdown, /CI failure rate · — · 0\/0 failed · 0\/1 observed, low coverage <80% · 0 2-fail stops/);
+  assert.match(markdown, /CI-verified merges · — · 0\/0 CI pass · 0\/1 observed, low coverage <80%/);
 });
 
 test("routes goal_stale to Chief PM triage without counting it as an owner policy alert", () => {

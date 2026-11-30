@@ -265,7 +265,8 @@ export interface FactoryMetrics {
   };
   weeklyGoalsHit: { completed: number; total: number; rate: number | null; weekStart: string };
   goalCycleTime: { medianHours: number | null; sampleSize: number; windowDays: 14 };
-  ciFailureRate: { totalPrs: number; failedPrs: number; twoFailureStops: number; rate: number | null };
+  ciFailureRate: { totalPrs: number; observedPrs: number; failedPrs: number; twoFailureStops: number;
+    coverage: number | null; rate: number | null };
   ownerEscalationsPerOutput: {
     ownerPrompts7d: number;
     ownerDecisions7d: number;
@@ -273,7 +274,8 @@ export interface FactoryMetrics {
     totalEscalations7d: number;
     value: number | null;
   };
-  ciVerifiedMergeRate: { verifiedMergedPrs: number; totalMergedPrs: number; rate: number | null; windowDays: 7 };
+  ciVerifiedMergeRate: { verifiedMergedPrs: number; observedMergedPrs: number; totalMergedPrs: number;
+    coverage: number | null; rate: number | null; windowDays: 7 };
   dailySeries14d: FactoryDay[];
 }
 
@@ -291,14 +293,16 @@ export interface GitHubPrObservation {
   rollupState: "pending" | "success" | "failure" | "error" | "closed";
   totalChecks: number;
   failedChecks: number;
+  mergedChecked?: boolean;
 }
 
-export interface GitHubPrCheck extends GitHubPrObservation {
+export interface GitHubPrCheck extends Omit<GitHubPrObservation, "mergedChecked"> {
   repository: string;
   number: number;
   consecutiveFailures: number;
   failureStreak: number;
   lastCheckedAt: string;
+  mergedCheckedAt: string | null;
   lastError: string | null;
   updatedAt: string;
 }
