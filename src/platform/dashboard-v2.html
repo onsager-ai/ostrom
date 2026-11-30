@@ -159,14 +159,15 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 .factory-interaction-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px }
 .factory-metric .tag { font-size: 15px }
 .factory-metric.low-coverage { background: var(--surface); color: var(--muted) }
-.factory-chart { display: grid; gap: 6px; padding-top: 8px }
+.factory-chart { --prompt-line: var(--green); display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-top: 8px }
 .factory-plot { display: block; width: 100%; max-width: 100%; height: 120px; border-bottom: 1px solid var(--line-strong) }
 .factory-legend { display: flex; flex-wrap: wrap; gap: 4px 14px }
 .factory-legend-item { display: inline-flex; align-items: center; gap: 6px }
 .factory-swatch { width: 16px; flex: none }
 .factory-swatch.shipped { height: 9px; background: var(--accent); border-radius: 2px }
-.factory-swatch.interactions { border-top: 2px solid var(--amber) }
-.factory-swatch.baseline { border-top: 2px dashed var(--muted) }
+.factory-swatch.interactions { border-top: 4px solid var(--amber) }
+.factory-swatch.prompts { border-top: 2px solid var(--prompt-line) }
+.factory-swatch.baseline { border-top: 2px dashed var(--prompt-line) }
 .factory-dates { display: flex; justify-content: space-between }
 .matrix-row {
   display: grid; grid-template-columns: minmax(0, 1fr) 52px minmax(40px, auto) 42px;
@@ -613,25 +614,35 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   function factoryChart(series, { s5BaselinePerDay: baseline, s5BaselineSource, coverageStartAt, hostCount }) {
     const width = 350, height = 120, bottom = height - 3;
     const step = width / series.length;
-    const max = Math.max(baseline, ...series.map(({ shippedUnits, ownerInteractions }) => Math.max(shippedUnits, ownerInteractions)));
+    const max = Math.max(1, baseline, ...series.map(({ shippedUnits, ownerInteractions, decisionPrompts }) =>
+      Math.max(shippedUnits, ownerInteractions, decisionPrompts)));
     const y = (count) => bottom - count / max * (bottom - 8);
     const baselineY = y(baseline);
+    const baselineLabel = `S5 prompt baseline (${baseline}/day)`;
     const plot = svg("svg", { class: "factory-plot", viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none",
-      role: "img", "aria-label": series.map(({ day, shippedUnits, ownerInteractions }) =>
-        `${day}: ${shippedUnits} shipped units, ${ownerInteractions} owner interactions`).join("; ") });
+      role: "img", "aria-label": [baselineLabel, ...series.map(({ day, shippedUnits, ownerInteractions, decisionPrompts }) =>
+        `${day}: ${shippedUnits} shipped units, ${ownerInteractions} total interactions, ${decisionPrompts} decision prompts`)].join("; ") });
+    const baselineLine = svg("line", { x1: 0, x2: width, y1: baselineY, y2: baselineY, stroke: "var(--prompt-line)",
+      "stroke-dasharray": "4 4", "vector-effect": "non-scaling-stroke" });
     const title = svg("title", {});
     title.textContent = s5BaselineSource;
-    plot.append(title);
-    plot.append(svg("line", { x1: 0, x2: width, y1: baselineY, y2: baselineY, stroke: "var(--muted)",
-      "stroke-dasharray": "4 4", "vector-effect": "non-scaling-stroke" }));
+    baselineLine.append(title);
+    plot.append(baselineLine);
     series.forEach(({ shippedUnits }, index) => {
       plot.append(svg("rect", { x: (index + 0.21) * step, y: y(shippedUnits), width: step * 0.58,
         height: bottom - y(shippedUnits), rx: 2, fill: "var(--accent)" }));
     });
-    plot.append(svg("polyline", { points: series.map(({ ownerInteractions }, index) => `${(index + 0.5) * step},${y(ownerInteractions)}`).join(" "),
-      fill: "none", stroke: "var(--amber)", "stroke-width": 2, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+    const lines = [
+      { key: "ownerInteractions", style: "interactions", label: "Total interactions", color: "var(--amber)", strokeWidth: 4 },
+      { key: "decisionPrompts", style: "prompts", label: "Decision prompts", color: "var(--prompt-line)", strokeWidth: 2 },
+    ];
+    // Both colors stay visible when a day has only prompts.
+    for (const { key, color, strokeWidth } of lines) {
+      plot.append(svg("polyline", { points: series.map((day, index) => `${(index + 0.5) * step},${y(day[key])}`).join(" "),
+        fill: "none", stroke: color, "stroke-width": strokeWidth, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+    }
 
-    const legend = [["shipped", "Shipped units"], ["interactions", "Owner interactions"], ["baseline", `S5 ${baseline}/day`]];
+    const legend = [["shipped", "Shipped units"], ...lines.map(({ style, label }) => [style, label]), ["baseline", baselineLabel]];
     const coverage = coverageStartAt ? `Coverage since ${coverageStartAt.slice(0, 10)}` : "Coverage start unavailable";
     return group("div", "factory-chart", el("h3", "14-day output vs. owner interactions"),
       group("div", "factory-legend", ...legend.map(([style, label]) =>
@@ -645,16 +656,17 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       ownerEscalationsPerOutput: escalations, ciVerifiedMergeRate: verified, dailySeries14d } = factory;
     const decimal = (value, suffix = "") => value === null ? "—" : `${value.toFixed(1)}${suffix}`;
     const percent = (rate) => rate === null ? "—" : `${Math.round(rate * 100)}%`;
-    const { value, wowDelta, interactionsPerDay7d, observedDays7d, coverageStartAt, s5BaselinePerDay, s5BaselineSource, source, hostCount,
-      typedMessages7d, cardAnswers7d, secretPrompts7d, mergedPrs7d, completedGoals7d } = interactions;
+    const { value, wowDelta, interactionsPerDay7d, decisionPromptsPerDay7d, observedDays7d, coverageStartAt,
+      s5BaselinePerDay, s5BaselineSource, source, hostCount, typedMessages7d, cardAnswers7d, secretPrompts7d,
+      mergedPrs7d, completedGoals7d } = interactions;
     const since = coverageStartAt ? ` · since ${coverageStartAt.slice(0, 10)}` : "";
-    const baselineNote = note(`${decimal(interactionsPerDay7d)}/day (${observedDays7d}d observed${since}) · S5 ${s5BaselinePerDay}/day`);
+    const baselineNote = note(`${decimal(decisionPromptsPerDay7d, "/day")} decision prompts vs S5 ${s5BaselinePerDay}/day`);
     baselineNote.setAttribute("title", s5BaselineSource);
     const interactionTile = group("div", "factory-metric", el("h3", "Owner interactions / unit"),
       group("div", "factory-interaction-value", el("strong", value?.toFixed(2) ?? "—"),
         ...(wowDelta === null ? [] : [el("span", `${wowDelta > 0 ? "+" : ""}${wowDelta.toFixed(2)} WoW`,
           wowDelta < 0 ? "good" : wowDelta > 0 ? "warn" : "muted")])),
-      baselineNote,
+      note(`${decimal(interactionsPerDay7d, "/day")} total (${observedDays7d}d observed${since})`), baselineNote,
       note(`${typedMessages7d} typed + ${cardAnswers7d} cards + ${secretPrompts7d} secrets · `
         + `${mergedPrs7d} ${mergedPrs7d === 1 ? "PR" : "PRs"} + ${completedGoals7d} ${completedGoals7d === 1 ? "goal" : "goals"}`
         + (source === "native_t3" ? ` (${hostCount} ${hostCount === 1 ? "host" : "hosts"})` : "")),

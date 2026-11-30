@@ -47,9 +47,10 @@ function factoryLines({ ownerInteractionsPerUnit: interactions, weeklyGoalsHit: 
   const since = interactions.coverageStartAt === null ? "" : ` since ${interactions.coverageStartAt.slice(0, 10)}`;
   const fallback = interactions.source === "pending_wait_fallback" ? " · pending-wait fallback" : "";
   return [
-    `Owner interactions / shipped unit: ${interactions.value?.toFixed(2) ?? "—"} · ${interactions.typedMessages7d} typed + `
-      + `${interactions.cardAnswers7d} cards + ${interactions.secretPrompts7d} secrets · ${decimal(interactions.interactionsPerDay7d)}/day `
-      + `(${interactions.observedDays7d}d observed${since}) vs S5 ${interactions.s5BaselinePerDay}/day (Brief #17) · `
+    `Owner interactions / shipped unit: ${interactions.value?.toFixed(2) ?? "—"} · ${decimal(interactions.interactionsPerDay7d, "/day")} total `
+      + `(${interactions.typedMessages7d} typed + ${interactions.cardAnswers7d} cards + ${interactions.secretPrompts7d} secrets; `
+      + `${interactions.observedDays7d}d observed${since}) · `
+      + `${decimal(interactions.decisionPromptsPerDay7d, "/day")} decision prompts vs S5 ${interactions.s5BaselinePerDay}/day (Brief #17) · `
       + `${count(interactions.mergedPrs7d, "merged PR")} + `
       + `${count(interactions.completedGoals7d, "goal")} = ${count(interactions.shippedUnits7d, "shipped unit")}${fallback}`,
     `Weekly goals hit · ${goals.completed}/${goals.total} · ${percent(goals.rate)}`,

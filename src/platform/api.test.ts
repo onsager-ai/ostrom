@@ -50,7 +50,8 @@ test("Factory ingestion accepts verified merges and aggregate owner interactions
   const now = new Date().toISOString();
   const day = now.slice(0, 10);
   const repository = "example-org/example-app";
-  const rollup = { hostId: "local", coverageStartAt: now, latestInteractionAt: now,
+  const coverageStartAt = new Date(Date.parse(now) - 86_400_000).toISOString();
+  const rollup = { hostId: "local", coverageStartAt, latestInteractionAt: now,
     days: [{ day, typedMessages: 2, cardAnswers: 1, secretPrompts: 1, secretSaved: 0 }] };
   const rollupPath = "/v1/owner-interactions/rollups";
   const mergePath = "/v1/github/merged-prs";
@@ -64,6 +65,10 @@ test("Factory ingestion accepts verified merges and aggregate owner interactions
   assert.deepEqual(await client.request("POST", mergePath, { prs: [merged, { ...merged, repository: repository.toUpperCase() }] }), { mergedUpserted: 1 });
   const { factory } = await client.request<{ factory: FactoryMetrics }>("GET", "/v1/health/summary");
   assert.equal(factory.ownerInteractionsPerUnit.value, 4);
+  assert.equal(factory.ownerInteractionsPerUnit.interactionsPerDay7d, 4);
+  assert.equal(factory.ownerInteractionsPerUnit.decisionPrompts7d, 2);
+  assert.equal(factory.ownerInteractionsPerUnit.decisionPromptsPerDay7d, 2);
+  assert.equal(factory.dailySeries14d.find((item) => item.day === day)?.decisionPrompts, 2);
 });
 
 test("the reminder API syncs active items and lists open reminders by source", async (t) => {

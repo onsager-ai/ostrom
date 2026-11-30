@@ -71,7 +71,9 @@ test("observes failures and authority mismatches once, reports health, and gener
     const digest = generateOwnerDigest(store, { window: "weekly", now });
     assert.deepEqual(digest, generateOwnerDigest(store, { window: "weekly", now }));
     assert.deepEqual(digest.sections.factory, store.readFactoryMetrics(now));
-    assert.match(digest.markdown, /### Factory\n\n- Owner interactions \/ shipped unit: — · 0 typed \+ 1 cards \+ 0 secrets · 25\.0\/day \(0\.04d observed since 2026-11-27\) vs S5 53\/day \(Brief #17\) · 0 merged PRs \+ 0 goals = 0 shipped units/);
+    assert(digest.markdown.includes("### Factory\n\n- Owner interactions / shipped unit: — · 25.0/day total "
+      + "(0 typed + 1 cards + 0 secrets; 0.04d observed since 2026-11-27) · 25.0/day decision prompts vs S5 53/day (Brief #17) "
+      + "· 0 merged PRs + 0 goals = 0 shipped units · pending-wait fallback"));
     assert.match(digest.markdown, /Weekly goals hit · 0\/1 · 0%/);
     assert.match(digest.markdown, /Goal cycle time · — · n=0 completed \(14d\)/);
     assert.match(digest.markdown, /CI failure rate · — · 0\/0 failed · 0\/0 observed · 0 2-fail stops/);
@@ -105,7 +107,7 @@ test("observes failures and authority mismatches once, reports health, and gener
   }
 });
 
-test("the Factory digest flags low coverage on both CI metrics", (t) => {
+test("the Factory digest reports separate interaction rates and flags low coverage on both CI metrics", (t) => {
   const store = PlatformStore.open(":memory:", { now: () => now });
   t.after(() => store.close());
   const hostId = "east";
@@ -117,7 +119,13 @@ test("the Factory digest flags low coverage on both CI metrics", (t) => {
       state: "merged", watching: false, title: null, headBranch: null, baseBranch: null, isDraft: false }],
   }], { observedAt: earlier });
   store.setThreadPrMergedAt("github.com", "org/repo", 1, earlier);
+  store.upsertOwnerInteractionRollup({ hostId, coverageStartAt: "2026-11-26T13:00:00Z", days: [
+    { day: "2026-11-27", typedMessages: 5, cardAnswers: 3, secretPrompts: 4, secretSaved: 1 },
+  ] });
   const { markdown } = generateOwnerDigest(store, { window: "13:00Z", now });
+  assert(markdown.includes("Owner interactions / shipped unit: 12.00 · 12.0/day total "
+    + "(5 typed + 3 cards + 4 secrets; 1d observed since 2026-11-26) · 7.0/day decision prompts vs S5 53/day (Brief #17) "
+    + "· 1 merged PR + 0 goals = 1 shipped unit"));
   assert.match(markdown, /CI failure rate · — · 0\/0 failed · 0\/1 observed, low coverage <80% · 0 2-fail stops/);
   assert.match(markdown, /CI-verified merges · — · 0\/0 CI pass · 0\/1 observed, low coverage <80%/);
 });
