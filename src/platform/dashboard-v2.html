@@ -646,7 +646,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   const hasRollup = (summary) => summary?.status === "available" && Boolean(summary.observedAt);
   const amount = (summary) => hasRollup(summary) && Number.isFinite(summary.preferredUsd) ? summary.preferredUsd : null;
   const money = (value) => value === null ? "Unavailable" : usd.format(value);
-  const spendPeriods = [["daily", "Today"], ["weekly", "This week"], ["monthly", "Month est."]];
+  const spendPeriods = [["daily", "Today"], ["weekly", "This week"], ["monthly", "Month to date"]];
   const spendTotals = (spend) => group("dl", "metrics", ...spendPeriods.map(([period, label]) =>
     group("div", "", el("dt", label), el("dd", money(amount(spend[period]))))));
 
@@ -1086,8 +1086,9 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const title = "Open-source adoption";
     const products = adoption?.products;
     if (!products?.length) return card(title, "activity", body(note(adoption ? "No snapshots yet." : "Adoption data unavailable.")));
-    const labels = ["Product", "Stars", "Forks", "Visitors 7d", "Cloners 7d*", "npm 7d*", "Outside I/PR 7d", "Top referrer"];
+    const labels = ["Product", "Stars", "Forks", "Visitors 7d", "Cloners 7d*", "npm 7d*", "Non-1P I/PR 7d", "Top referrer"];
     const trafficNote = "* Cloners 7d and npm 7d: includes our own hosts/CI, not adoption. Adoption signals: stars, unique visitors, and non-1P issues/PRs.";
+    const adoptionNote = "Non-1P I/PR 7d (after exclusions; affiliation may be unknown).";
     const counts = new Intl.NumberFormat("en-US");
     const value = (count, delta) => count == null ? "—"
       : counts.format(count) + (delta == null ? "" : ` (${delta > 0 ? "+" : ""}${counts.format(delta)})`);
@@ -1095,6 +1096,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const header = role(group("tr", "", ...labels.map((label, index) => {
       const cell = role(el("th", label), "columnheader");
       if (index === 4 || index === 5) cell.setAttribute("title", trafficNote);
+      if (index === 6) cell.setAttribute("title", adoptionNote.slice(0, -1));
       return cell;
     })), "row");
     const rows = products.map(({ latest, wow }) => {
@@ -1122,7 +1124,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const table = role(group("table", "adoption-table", role(group("thead", "", header), "rowgroup"),
       role(group("tbody", "", ...rows), "rowgroup")), "table");
     table.setAttribute("aria-label", title);
-    return card(title, "activity", body(note(trafficNote), table));
+    return card(title, "activity", body(note(`${adoptionNote} ${trafficNote}`), table));
   }
 
   function overview(ctx) {

@@ -108,17 +108,17 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
     `Owner interventions by day: ${interventionsByDay.map(({ day, count }) => `${day} (${count})`).join(", ")}.`,
     `Owner question cards by day: ${ownerQuestionCardsByDay.map(({ day, count }) => `${day} (${count})`).join(", ")}.`,
     ...(adoption.products.length ? [`### Open-source adoption
-Adoption signals: stars, unique visitors, and non-1P issues/PRs. Cloners 7d and npm 7d: includes our own hosts/CI, not adoption.
+Non-1P I/PR 7d (after exclusions; affiliation may be unknown). Adoption signals: stars, unique visitors, and non-1P issues/PRs. Cloners 7d and npm 7d: includes our own hosts/CI, not adoption.
 
-| Product | Stars | Forks | Visitors 7d | Cloners 7d | npm 7d | Outside issues 7d | Outside PRs 7d |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Product | Stars | Forks | Visitors 7d | Cloners 7d | npm 7d | Non-1P I/PR 7d |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
 ${adoption.products.map(({ latest, wow }) => [
     markdownText(latest.name) + (latest.archived ? " (archived)" : ""),
     adoptionValue(latest.stars, wow?.stars), adoptionValue(latest.forks, wow?.forks),
     adoptionValue(latest.uniqueVisitorsWeek, wow?.uniqueVisitorsWeek) + (latest.trafficWeekComplete ? "" : " (partial)"),
     adoptionValue(latest.uniqueClonersWeek, wow?.uniqueClonersWeek),
     adoptionValue(latest.npmDownloads7d, wow?.npmDownloads7d),
-    adoptionValue(latest.outsideIssues7d, wow?.outsideIssues7d), adoptionValue(latest.outsidePrs7d, wow?.outsidePrs7d),
+    `${adoptionValue(latest.outsideIssues7d, wow?.outsideIssues7d)} / ${adoptionValue(latest.outsidePrs7d, wow?.outsidePrs7d)}`,
   ].join(" | ")).map((row) => `| ${row} |`).join("\n")}`] : []),
     "## Budgets & Spend",
     bullets(sections.budgets.map((budget) => `${budget.scopeKind} ${markdownText(budget.scopeId ?? "")} · `

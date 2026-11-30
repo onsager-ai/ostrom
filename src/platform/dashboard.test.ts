@@ -791,7 +791,7 @@ test("preview overview summarizes UTC activity, prioritizes goals, and renders S
     assert.equal(overview({ ...ctx, decisions: [] }).flatMap(descendants).filter((node) => node.href === "#lane/ongoing").length, 2);
 
     const cost = spendCard(ctx);
-    assert.match(cost.textContent, /PartialToday\$17\.50This week\$51\.00Month est\.\$173\.21/);
+    assert.match(cost.textContent, /PartialToday\$17\.50This week\$51\.00Month to date\$173\.21/);
     assert.match(cost.textContent, /No team budget configured/);
     assert.match(cost.textContent, /By-model & by-lane breakdown: No data yet/);
     assert(!descendants(cost).some((node) => node.className?.includes("meter")));
@@ -801,7 +801,7 @@ test("preview overview summarizes UTC activity, prioritizes goals, and renders S
       daily: { status: "available", preferredUsd: 30, coverage: "complete" },
       weekly: rollup(null), monthly: { status: "unavailable", preferredUsd: 17 },
     } });
-    assert.match(missingCost.textContent, /UnknownTodayUnavailableThis weekUnavailableMonth est\.Unavailable/);
+    assert.match(missingCost.textContent, /UnknownTodayUnavailableThis weekUnavailableMonth to dateUnavailable/);
 
     const fleet = fleetCard(ctx);
     assert.match(fleet.textContent, /1 active1 waiting1 idle1 offline/);
@@ -1296,7 +1296,7 @@ test("preview executive report displays platform records, rollup coverage and th
     assert.match(score.at(-1).textContent, /Lane 11 Paused/);
     assert.match(view.textContent, /Weekly ScorecardWeek of Nov 23LaneDoneDue/);
 
-    assert.match(panel("card report-spend").textContent, /Spend & Harness FrictionPartialToday\$17\.50This week\$51\.00Month est\.\$173\.21/);
+    assert.match(panel("card report-spend").textContent, /Spend & Harness FrictionPartialToday\$17\.50This week\$51\.00Month to date\$173\.21/);
     assert.match(view.textContent, /\$51\.00 \/ \$50\.00 · weekly capCap reached/);
     assert.match(view.textContent, /By-model & by-lane breakdown: No data yet \(awaiting Semon rollup\)/);
     assert.match(view.textContent, /Stall: unavailable \(Semon #788\)/);
@@ -1396,11 +1396,14 @@ test("preview reads adoption and renders the overview table with partial weeks a
   assert.equal(requests, 1);
   assert.equal(browser.rows, 2);
   assert.match(browser.panel.textContent, /includes our own hosts\/CI, not adoption/);
+  assert.match(browser.panel.textContent, /Non-1P I\/PR 7d \(after exclusions; affiliation may be unknown\)\./);
   assert.match(browser.panel.textContent, /Adoption signals: stars, unique visitors, and non-1P issues\/PRs/);
   assert.match(browser.panel.textContent, /Documentationexample-org\/docs.*Visitors 7d19Partial week.*npm 7d\*—/);
   assert.match(browser.panel.textContent, /Example SDKArchivedexample-org\/sdkStars42 \(\+3\)Forks8 \(-1\)/);
   assert.match(browser.panel.textContent, /Cloners 7d\*6 \(\+2\)npm 7d\*87 \(0\)@example\/sdk/);
-  assert.match(browser.panel.textContent, /Outside I\/PR 7d3 \(0\) \/ 2 \(\+2\).*Example search7 unique/);
+  assert.match(browser.panel.textContent, /Non-1P I\/PR 7d3 \(0\) \/ 2 \(\+2\).*Example search7 unique/);
+  assert.equal(descendants(browser.panel).find((node) => node.tag === "th" && node.textContent === "Non-1P I/PR 7d")?.title,
+    "Non-1P I/PR 7d (after exclusions; affiliation may be unknown)");
   mode = "empty";
   await browser.refresh();
   assert.match(browser.panel.textContent, /No snapshots yet/);
