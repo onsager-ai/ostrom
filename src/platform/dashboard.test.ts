@@ -1351,8 +1351,10 @@ test("preview reads adoption and renders the overview table with partial weeks a
   const store = PlatformStore.open(":memory:");
   let summary: ReturnType<PlatformStore["readAdoptionSummary"]>;
   try {
-    store.recordAdoptionSnapshot(adoptionSnapshot("2026-11-23", { stars: 39, forks: 9, outsidePrs7d: 0 }), []);
-    store.recordAdoptionSnapshot(adoptionSnapshot(), []);
+    store.recordAdoptionSnapshot(adoptionSnapshot("2026-11-23", {
+      stars: 39, forks: 9, uniqueClonersWeek: 4, outsidePrs7d: 0,
+    }), []);
+    store.recordAdoptionSnapshot(adoptionSnapshot(undefined, { archived: true }), []);
     store.recordAdoptionSnapshot(adoptionSnapshot("2026-11-30", {
       slug: "docs", name: "Documentation", repository: "example-org/docs",
       trafficWeekStart: "2026-11-30", trafficWeekComplete: false,
@@ -1394,7 +1396,8 @@ test("preview reads adoption and renders the overview table with partial weeks a
   assert.equal(requests, 1);
   assert.equal(browser.rows, 2);
   assert.match(browser.panel.textContent, /Documentationexample-org\/docs.*Visitors 7d19Partial week.*npm 7d—/);
-  assert.match(browser.panel.textContent, /Example SDKexample-org\/sdkStars42 \(\+3\)Forks8 \(-1\)/);
+  assert.match(browser.panel.textContent, /Example SDKArchivedexample-org\/sdkStars42 \(\+3\)Forks8 \(-1\)/);
+  assert.match(browser.panel.textContent, /Cloners 7d6 \(\+2\)npm 7d87 \(0\)@example\/sdk/);
   assert.match(browser.panel.textContent, /Outside I\/PR 7d3 \(0\) \/ 2 \(\+2\).*Example search7 unique/);
   mode = "empty";
   await browser.refresh();

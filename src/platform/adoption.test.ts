@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -31,11 +31,13 @@ async function directory(t: TestContext): Promise<string> {
 }
 
 test("validates product metadata and normalizes first-party logins", async (t) => {
-  const config = join(await directory(t), "products.json");
+  const root = await directory(t);
+  const config = join(root, "products.json");
   const write = (products: unknown[]) => writeFile(config, JSON.stringify({ firstPartyLogins: ["Team-Maintainer"], products }));
   const noPackage = { slug: "website", name: "Website", repository: "example-org/website" };
   await write([product, noPackage]);
-  assert.deepEqual(await loadAdoptionProducts(config), [
+  const env = { XDG_CONFIG_HOME: root };
+  assert.deepEqual(await loadAdoptionProducts(config, env), [
     { ...product, firstPartyLogins: ["team-maintainer", "configured-author", "product-member"] },
     { ...noPackage, npmPackage: null, laneSlug: null, firstPartyLogins: ["team-maintainer"] },
   ]);
@@ -45,7 +47,43 @@ test("validates product metadata and normalizes first-party logins", async (t) =
     [{ ...product, firstPartyLogins: [42] }],
   ]) {
     await write(invalid);
-    await assert.rejects(loadAdoptionProducts(config));
+    await assert.rejects(loadAdoptionProducts(config, env));
+  }
+});
+
+test("the committed config contains exactly the six confirmed public products", async (t) => {
+  const products = await loadAdoptionProducts(
+    join(import.meta.dirname, "../../contrib/adoption/products.json"), { XDG_CONFIG_HOME: await directory(t) },
+  );
+  assert.deepEqual(products.map(({ slug, name, laneSlug, repository, npmPackage, firstPartyLogins }) =>
+    [slug, name, laneSlug, repository, npmPackage, firstPartyLogins]), [
+    ["duhem", "Duhem", "duhem", "onsager-ai/duhem", "duhem", []],
+    ["tolmap", "Tolmap", "tolmap", "onsager-ai/tolmap", "tolmap", []],
+    ["agent-workbench", "Agent Workbench", "agent-workbench", "onsager-ai/agent-workbench", "@onsager/awb", []],
+    ["kirzner", "Kirzner", "kirzner", "onsager-ai/kirzner", null, []],
+    ["semon", "Semon", "semon", "onsager-ai/semon", null, []],
+    ["crawlab", "Crawlab", "crawlab", "crawlab-team/crawlab", "crawlab-sdk", []],
+  ]);
+});
+
+test("loads optional host-local first-party logins and rejects invalid files", async (t) => {
+  const root = await directory(t);
+  const config = join(root, "products.json");
+  const env = { XDG_CONFIG_HOME: root };
+  const explicit = join(root, "first-party.json");
+  const hostConfig = join(root, "ostrom");
+  await mkdir(hostConfig);
+  await writeFile(config, JSON.stringify({ products: [product], firstPartyLogins: ["Shared-Author"] }));
+  await assert.rejects(loadAdoptionProducts(config, env, explicit), /cannot read adoption first-party file/);
+  await writeFile(join(hostConfig, "adoption-first-party.json"), JSON.stringify({ firstPartyLogins: [" Host-Author "] }));
+  assert.deepEqual((await loadAdoptionProducts(config, env))[0]?.firstPartyLogins,
+    ["shared-author", "host-author", "configured-author", "product-member"]);
+  await writeFile(explicit, JSON.stringify([" An-Override "]));
+  assert.deepEqual((await loadAdoptionProducts(config, env, explicit))[0]?.firstPartyLogins,
+    ["shared-author", "an-override", "configured-author", "product-member"]);
+  for (const invalid of ["{", "{}", '{"firstPartyLogins":null}', "[42]"]) {
+    await writeFile(explicit, invalid);
+    await assert.rejects(loadAdoptionProducts(config, env, explicit), /first-party file|firstPartyLogins/);
   }
 });
 
@@ -82,8 +120,8 @@ const issue = (login: string, options: Record<string, unknown> = {}) => ({
   created_at: "2026-11-23T00:00:00Z", user: { login, type: "User" }, author_association: "NONE", ...options,
 });
 
-function githubFixtures({ partial = false, issuePage }: {
-  partial?: boolean; issuePage?: (page: number) => unknown[];
+function githubFixtures({ partial = false, archived = false, issuePage }: {
+  partial?: boolean; archived?: boolean; issuePage?: (page: number) => unknown[];
 } = {}) {
   const calls: URL[] = [];
   const fetcher: typeof fetch = async (input, init) => {
@@ -110,7 +148,7 @@ function githubFixtures({ partial = false, issuePage }: {
     const route = url.pathname.slice(prefix.length);
     switch (route) {
       case "":
-        return Response.json({ stargazers_count: 42, forks_count: 8 });
+        return Response.json({ private: false, archived, stargazers_count: 42, forks_count: 8 });
       case "/traffic/views":
       case "/traffic/clones": {
         const views = route.endsWith("views");
@@ -151,6 +189,7 @@ test("collects typed counts, complete GitHub weeks, UTC npm ranges, and outside 
     issue("product-member"),
   ];
   const { calls, fetcher } = githubFixtures({
+    archived: true,
     issuePage: (page) => page === 1 ? [
       issue("fixture-contributor-one"), ...excluded, ...Array.from({ length: 90 }, () => excluded[0]),
     ] : [
@@ -162,7 +201,7 @@ test("collects typed counts, complete GitHub weeks, UTC npm ranges, and outside 
   assert.equal(calls.filter(({ pathname }) => pathname.endsWith("/issues")).length, 2);
   assert.equal(calls.filter(({ hostname }) => hostname === "api.npmjs.org").length, 2);
   assert.deepEqual(capture.snapshot, adoptionSnapshot("2026-11-30", {
-    repository: product.repository, laneSlug: product.laneSlug,
+    archived: true, repository: product.repository, laneSlug: product.laneSlug,
     outsideIssues7d: 2, outsidePrs7d: 1,
     topReferrers: Array.from({ length: 10 }, (_, i) => ({ referrer: `Example referrer ${i + 1}`, count: 12 - i, uniques: 11 - i })),
   }));
@@ -182,9 +221,9 @@ test("collects typed counts, complete GitHub weeks, UTC npm ranges, and outside 
   assert.doesNotMatch(payload, /fixture-contributor|excluded-|configured-author|product-member|firstPartyLogins|private metadata/);
 });
 
-test("handles partial weeks and skips npm for an unregistered package, with a five-page limit", async () => {
+test("handles partial weeks and skips npm for an unregistered package", async () => {
   const { calls, fetcher } = githubFixtures({
-    partial: true, issuePage: () => Array.from({ length: 100 }, () => issue("anyone", { author_association: "MEMBER" })),
+    partial: true,
   });
   const { snapshot } = await collectAdoptionProduct({ ...product, npmPackage: null }, tokens, capturedAt, fetcher);
   assert.equal(snapshot.trafficWeekComplete, false);
@@ -196,6 +235,14 @@ test("handles partial weeks and skips npm for an unregistered package, with a fi
   assert.equal(snapshot.npmDownloadsDay, null);
   assert.equal(snapshot.npmDownloads7d, null);
   assert.equal(calls.filter(({ hostname }) => hostname === "api.npmjs.org").length, 0);
+});
+
+test("refuses to record an outside count when all five issue pages are full", async () => {
+  const { calls, fetcher } = githubFixtures({
+    issuePage: () => Array.from({ length: 100 }, () => issue("anyone", { updated_at: "2026-11-29T00:00:00Z" })),
+  });
+  await assert.rejects(collectAdoptionProduct(product, tokens, capturedAt, fetcher),
+    /outside issues\/PRs exceeded 5-page cap for Example-Org\/sdk/);
   assert.deepEqual(calls.filter(({ pathname }) => pathname.endsWith("/issues")).map(({ searchParams }) => searchParams.get("page")),
     ["1", "2", "3", "4", "5"]);
 });
@@ -251,32 +298,54 @@ test("keeps history, rejects invalid captures atomically, and uses the closest b
     .map(({ strict }) => strict), [1, 1]);
 });
 
-test("CLI exits non-zero for failed products and still records the healthy one over the socket", async (t) => {
+test("CLI refuses private or unverified repositories and records only the healthy product", async (t) => {
   const root = await directory(t);
   const config = join(root, "products.json");
+  const firstPartyFile = join(root, "first-party.json");
   const socketPath = join(root, "platform.sock");
   const store = PlatformStore.open(":memory:");
   const server = await startPlatformApiServer({ store, socketPath });
   t.after(async () => { await server.close(); store.close(); });
-  await writeFile(config, JSON.stringify({ products: [
+  await writeFile(config, JSON.stringify({ firstPartyLogins: ["Shared-Author"], products: [
     { ...product, slug: "denied", repository: "example-org/denied", npmPackage: null },
     { ...product, slug: "missing", repository: "another-org/sdk", npmPackage: null },
+    { ...product, slug: "private", repository: "example-org/private" },
+    { ...product, slug: "unverified", repository: "example-org/unverified" },
     product,
   ] }));
-  const { fetcher } = githubFixtures();
+  await writeFile(firstPartyFile, JSON.stringify(["Host-Author"]));
+  const { fetcher } = githubFixtures({
+    issuePage: () => ["shared-author", "HOST-AUTHOR", "configured-author", "outside-author"].map((login) => issue(login)),
+  });
+  const calls: string[] = [];
   const output: string[] = [];
-  const cmd = ["adoption", "collect", "--socket", socketPath, "--products-config", config, "--now", capturedAt];
+  const cmd = ["adoption", "collect", "--socket", socketPath, "--products-config", config,
+    "--first-party-file", firstPartyFile, "--now", capturedAt];
   const status = await runPlatformCli(cmd, {
     stdout: { write: (line) => output.push(line) },
     stderr: { write: (line) => output.push(line) },
     env: { OSTROM_ADOPTION_TOKENS_JSON: encTokens, GH_TOKEN: fineGrained },
-    fetcher: async (...args) => String(args[0]).endsWith("/denied") ? new Response(fineGrained, { status: 403 }) : fetcher(...args),
+    fetcher: async (...args) => {
+      const { pathname } = new URL(String(args[0]));
+      calls.push(pathname);
+      if (pathname.endsWith("/denied")) return new Response(fineGrained, { status: 403 });
+      const counts = { archived: false, stargazers_count: 42, forks_count: 8 };
+      if (pathname.endsWith("/private")) return Response.json({ ...counts, private: true });
+      if (pathname.endsWith("/unverified")) return Response.json(counts);
+      return fetcher(...args);
+    },
   });
   assert.equal(status, 1);
-  assert.match(output.join(""), /Recorded 1 of 3.*\ndenied: GitHub repository returned HTTP 403\nmissing: missing adoption token/);
+  assert.match(output.join(""), /Recorded 1 of 5.*\ndenied: GitHub repository returned HTTP 403\nmissing: missing adoption token/);
+  assert.match(output.join(""), /private: refusing non-public repository example-org\/private/);
+  assert.match(output.join(""), /unverified: refusing non-public repository example-org\/unverified/);
   assert.doesNotMatch(output.join(""), /pat_fixture/);
+  assert.deepEqual(calls.filter((path) => /^\/repos\/example-org\//.test(path)),
+    ["/repos/example-org/denied", "/repos/example-org/private", "/repos/example-org/unverified"]);
+  assert.equal(calls.filter((path) => path.startsWith("/downloads/")).length, 2);
   const summary = await new PlatformApiClient(socketPath).request<AdoptionSummary>("GET", "/v1/adoption");
   assert.deepEqual(summary.products.map(({ latest }) => latest.slug), ["example"]);
+  assert.equal(summary.products[0]?.latest.outsideIssues7d, 1);
   for (const json of [false, true]) {
     const lines: string[] = [];
     assert.equal(await runPlatformCli(["adoption", "summary", "--socket", socketPath, ...(json ? ["--json"] : [])],

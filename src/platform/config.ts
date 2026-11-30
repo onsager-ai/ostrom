@@ -96,14 +96,16 @@ function configRecord(value: unknown, field: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function configJson(encoded: string, field: string): Record<string, unknown> {
-  let value: unknown;
+function parseConfigJson(encoded: string, field: string): unknown {
   try {
-    value = JSON.parse(encoded);
+    return JSON.parse(encoded);
   } catch {
     throw new Error(`invalid JSON in ${field}`);
   }
-  return configRecord(value, field);
+}
+
+function configJson(encoded: string, field: string): Record<string, unknown> {
+  return configRecord(parseConfigJson(encoded, field), field);
 }
 
 function firstPartyLogins(value: unknown): string[] {
@@ -114,13 +116,28 @@ function firstPartyLogins(value: unknown): string[] {
   return value.map((login) => login.trim().toLowerCase());
 }
 
+async function loadAdoptionFirstParty(path: string | undefined, env: NodeJS.ProcessEnv): Promise<string[]> {
+  const file = path ?? configPath("adoption-first-party.json", env);
+  let encoded: string;
+  try {
+    encoded = await readFile(file, "utf8");
+  } catch (error) {
+    if (path === undefined && (error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error(`cannot read adoption first-party file: ${file}`, { cause: error });
+  }
+  const value = parseConfigJson(encoded, "adoption first-party file");
+  const logins = Array.isArray(value) ? value : configRecord(value, "adoption first-party file")["firstPartyLogins"];
+  if (logins === undefined) throw new Error("adoption first-party file requires a firstPartyLogins array");
+  return firstPartyLogins(logins);
+}
+
 export async function loadAdoptionProducts(
-  path?: string, env: NodeJS.ProcessEnv = process.env,
+  path?: string, env: NodeJS.ProcessEnv = process.env, firstPartyFile?: string,
 ): Promise<ConfiguredAdoptionProduct[]> {
   const config = configJson(await readFile(path ?? configPath("adoption-products.json", env), "utf8"), "adoption products config");
   const products = config["products"];
   if (!Array.isArray(products) || products.length === 0) throw new Error("adoption products config requires a non-empty products array");
-  const sharedLogins = firstPartyLogins(config["firstPartyLogins"]);
+  const sharedLogins = [...firstPartyLogins(config["firstPartyLogins"]), ...await loadAdoptionFirstParty(firstPartyFile, env)];
   const seen = new Set<string>();
   return products.map((entry: unknown) => {
     const { slug, name, laneSlug, repository, npmPackage, firstPartyLogins: logins } = configRecord(entry, "adoption product");

@@ -314,6 +314,7 @@ export interface AdoptionReferrer {
 }
 
 export interface AdoptionSnapshot extends AdoptionProduct {
+  archived: boolean;
   snapshotDate: string;
   capturedAt: string;
   stars: number;

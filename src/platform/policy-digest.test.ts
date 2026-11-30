@@ -138,10 +138,10 @@ test("digest includes an adoption table with latest counts and week-over-week de
   const args = { window: "weekly", now: "2026-11-30T13:00:00Z" } as const;
   assert.doesNotMatch(generateOwnerDigest(store, args).markdown, /Open-source adoption/);
   store.recordAdoptionSnapshot(adoptionSnapshot("2026-11-23", { stars: 38, npmDownloads7d: 91 }), []);
-  const latest = adoptionSnapshot("2026-11-30", { name: "Example | SDK" });
+  const latest = adoptionSnapshot("2026-11-30", { name: "Example | SDK", archived: true });
   store.recordAdoptionSnapshot(latest, []);
   const digest = generateOwnerDigest(store, args);
   assert.deepEqual(digest.sections.adoption.products[0]?.latest, { ...latest, historyDays: 0 });
   assert.match(digest.markdown, /### Open-source adoption/);
-  assert.ok(digest.markdown.includes("| Example \\| SDK | 42 (+4) | 8 (0) | 19 (0) | 6 (0) | 87 (-4) | 3 (0) | 2 (0) |"));
+  assert.ok(digest.markdown.includes("| Example \\| SDK (archived) | 42 (+4) | 8 (0) | 19 (0) | 6 (0) | 87 (-4) | 3 (0) | 2 (0) |"));
 });

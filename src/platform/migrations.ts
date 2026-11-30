@@ -441,6 +441,9 @@ const migrations = [
     PRIMARY KEY (product_slug, day)
   ) STRICT;
   `,
+  `
+  ALTER TABLE adoption_snapshot ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

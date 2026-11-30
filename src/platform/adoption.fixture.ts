@@ -6,7 +6,7 @@ export function adoptionSnapshot(day = "2026-11-30", overrides: Partial<Adoption
   const lastMonday = offsetDay(day, -7 - (date.getUTCDay() + 6) % 7);
   return {
     slug: "example", name: "Example SDK", laneSlug: null, repository: "example-org/sdk", npmPackage: "@example/sdk",
-    snapshotDate: day, capturedAt: `${day}T04:10:00.000Z`,
+    archived: false, snapshotDate: day, capturedAt: `${day}T04:10:00.000Z`,
     stars: 42, forks: 8, views14d: 60, uniqueVisitors14d: 32, viewsWeek: 31, uniqueVisitorsWeek: 19,
     trafficWeekStart: lastMonday, trafficWeekComplete: true, clones14d: 17, uniqueCloners14d: 12,
     clonesWeek: 9, uniqueClonersWeek: 6, topReferrers: [{ referrer: "Example search", count: 10, uniques: 7 }],
