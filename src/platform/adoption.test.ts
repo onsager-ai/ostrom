@@ -212,7 +212,7 @@ test("keeps history, rejects invalid captures atomically, and uses the closest b
     npmDownloadsDay: 14, npmDownloads7d: 80, outsideIssues7d: 4, outsidePrs7d: 1 });
   const traffic = Array.from({ length: 14 }, (_, index) => adoptionTraffic(offsetDay(latest.snapshotDate, index - 14),
     index < 7 ? 5 : 10, index < 7 ? 1 : 3));
-  store.recordAdoptionSnapshot(tooOld, [adoptionTraffic("2026-11-18")]);
+  store.recordAdoptionSnapshot(tooOld, [adoptionTraffic("2026-11-15")]);
   store.recordAdoptionSnapshot(sixDays, []);
   store.recordAdoptionSnapshot(latest, traffic.slice(0, 13));
   assert.equal(store.readAdoptionSummary().products[0]?.wow, null);
@@ -246,7 +246,7 @@ test("keeps history, rejects invalid captures atomically, and uses the closest b
   }]);
   const stored = new DatabaseSync(path, { readOnly: true });
   t.after(() => stored.close());
-  assert.equal(stored.prepare("SELECT views FROM adoption_traffic_daily WHERE day = '2026-11-18'").get()?.["views"], 10);
+  assert.equal(stored.prepare("SELECT views FROM adoption_traffic_daily WHERE day = '2026-11-15'").get()?.["views"], 10);
   assert.deepEqual(stored.prepare("SELECT strict FROM pragma_table_list WHERE name LIKE 'adoption_%'").all()
     .map(({ strict }) => strict), [1, 1]);
 });

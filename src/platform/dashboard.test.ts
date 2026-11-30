@@ -1368,6 +1368,7 @@ test("preview reads adoption and renders the overview table with partial weeks a
     ${script}
     ({
       refresh,
+      get rows() { return descendants(byId("view")).find((node) => node.tag === "tbody")?.children.length ?? 0; },
       get panel() {
         return byId("view").children.find((node) => descendants(node).some((child) =>
           child.tag === "h2" && child.textContent === "Open-source adoption"));
@@ -1387,9 +1388,10 @@ test("preview reads adoption and renders the overview table with partial weeks a
           : path.startsWith("/v1/spend/summary") ? { status: "unavailable" } : [];
       return { ok: true, json: async () => result };
     },
-  }) as { refresh(): Promise<void>; panel: { textContent: string; children: Array<{ children: Array<{ children: unknown[] }> }> } };
+  }) as { refresh(): Promise<void>; rows: number; panel: { textContent: string } };
   await new Promise<void>((resolve) => { setImmediate(resolve); });
   assert.equal(requests, 1);
+  assert.equal(browser.rows, 2);
   assert.match(browser.panel.textContent, /Documentationexample-org\/docs.*Visitors 7d19Partial week.*npm 7d—/);
   assert.match(browser.panel.textContent, /Example SDKexample-org\/sdkStars42 \(\+3\)Forks8 \(-1\)/);
   assert.match(browser.panel.textContent, /Outside I\/PR 7d3 \(0\) \/ 2 \(\+2\).*Example search7 unique/);
