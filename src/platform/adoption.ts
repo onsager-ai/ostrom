@@ -143,10 +143,11 @@ export async function collectAdoptionProduct(
   const outsideWindowStart = `${weekStart}T00:00:00.000Z`;
   const outsideWindowEnd = `${snapshotDate}T00:00:00.000Z`;
 
-  const { stars, forks } = await github("", "GitHub repository", (value) => {
-    const data = object(value);
-    return { stars: count(data["stargazers_count"]), forks: count(data["forks_count"]) };
-  });
+  const data = await github("", "GitHub repository", object);
+  if (data["private"] !== false) throw new Error(`refusing non-public repository ${product.repository}`);
+  const archived = data["archived"] === true;
+  const stars = count(data["stargazers_count"]);
+  const forks = count(data["forks_count"]);
   const views = await github("/traffic/views?per=day", "GitHub daily views", (value) => traffic(value, "views"));
   const weeklyViews = await github("/traffic/views?per=week", "GitHub weekly views",
     (value) => weekly(traffic(value, "views").buckets, snapshotDate));
@@ -185,11 +186,12 @@ export async function collectAdoptionProduct(
     outsideIssues7d += issues;
     outsidePrs7d += prs;
     if (pageSize < 100) break;
+    if (page === 5) throw new Error(`outside issues/PRs exceeded 5-page cap for ${product.repository}`);
   }
 
   return {
     snapshot: {
-      ...metadata, stars, forks, snapshotDate, capturedAt,
+      ...metadata, archived, stars, forks, snapshotDate, capturedAt,
       views14d: views.total, uniqueVisitors14d: views.uniques,
       viewsWeek: weeklyViews.total, uniqueVisitorsWeek: weeklyViews.uniques,
       trafficWeekStart: weeklyViews.start, trafficWeekComplete: weeklyViews.complete,

@@ -89,6 +89,7 @@ const adoptionColumns = {
   laneSlug: "lane_slug",
   repository: "repository",
   npmPackage: "npm_package",
+  archived: "archived",
   snapshotDate: "snapshot_date",
   capturedAt: "captured_at",
   stars: "stars",
@@ -122,13 +123,14 @@ const adoptionUpsert = `INSERT INTO adoption_snapshot (${Object.values(adoptionC
       .map(([, column]) => `${column} = excluded.${column}`).join(", ")}
   WHERE excluded.captured_at >= adoption_snapshot.captured_at`;
 
-type AdoptionRow = Omit<AdoptionSnapshot, "trafficWeekComplete" | "topReferrers"> & {
+type AdoptionRow = Omit<AdoptionSnapshot, "archived" | "trafficWeekComplete" | "topReferrers"> & {
+  archived: number;
   trafficWeekComplete: number;
   topReferrers: string;
 };
 
 function validateAdoptionSnapshot(snapshot: AdoptionSnapshot): string {
-  if (typeof snapshot !== "object" || snapshot === null || !isAdoptionSlug(snapshot.slug)
+  if (!isAdoptionSlug(snapshot.slug)
     || !isAdoptionRepository(snapshot.repository) || (snapshot.laneSlug !== null && !isAdoptionSlug(snapshot.laneSlug))
     || (snapshot.npmPackage !== null && !isAdoptionPackage(snapshot.npmPackage))) {
     throw new PlatformValidationError("invalid adoption product");
@@ -398,6 +400,13 @@ export class PlatformStore {
   }
 
   recordAdoptionSnapshot(snapshot: AdoptionSnapshot, dailyTraffic: AdoptionDailyTraffic[]): void {
+    if (snapshot === null || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+      throw new PlatformValidationError("expected snapshot object");
+    }
+    if (snapshot.archived !== undefined && typeof snapshot.archived !== "boolean") {
+      throw new PlatformValidationError("invalid adoption archived: expected a boolean");
+    }
+    const archived = snapshot.archived ?? false;
     const capturedAt = validateAdoptionSnapshot(snapshot);
     if (!Array.isArray(dailyTraffic)) throw new PlatformValidationError("expected dailyTraffic array");
     const days = new Set<string>();
@@ -409,7 +418,7 @@ export class PlatformStore {
       days.add(row.day);
     }
     const stored = {
-      ...snapshot, capturedAt, trafficWeekComplete: Number(snapshot.trafficWeekComplete),
+      ...snapshot, capturedAt, archived: Number(archived), trafficWeekComplete: Number(snapshot.trafficWeekComplete),
       outsideWindowStart: isoTimestamp(snapshot.outsideWindowStart, "outsideWindowStart"),
       outsideWindowEnd: isoTimestamp(snapshot.outsideWindowEnd, "outsideWindowEnd"),
       topReferrers: JSON.stringify(snapshot.topReferrers.map(({ referrer, count, uniques }) => ({ referrer, count, uniques }))),
@@ -444,11 +453,14 @@ export class PlatformStore {
           ORDER BY snapshot_date DESC LIMIT 1`, slug, repository, offsetDay(snapshotDate, -10), priorWeek);
         const deltas = {} as Record<typeof adoptionDeltaFields[number], number | null>;
         if (baseline !== null) {
+          const completeTrafficWeeks = row.trafficWeekComplete === 1 && baseline.trafficWeekComplete === 1;
           for (const key of adoptionDeltaFields) {
             const before = baseline[key];
             const after = row[key];
             const samePackage = !key.startsWith("npm") || row.npmPackage === baseline.npmPackage;
-            deltas[key] = before === null || after === null || !samePackage ? null : after - before;
+            const trafficMetric = key === "viewsWeek" || key === "uniqueVisitorsWeek" || key === "uniqueClonersWeek";
+            const comparableTraffic = !trafficMetric || completeTrafficWeeks;
+            deltas[key] = before === null || after === null || !samePackage || !comparableTraffic ? null : after - before;
           }
         }
         const wow = baseline === null ? null : { baselineDate: baseline.snapshotDate, ...deltas };
@@ -465,7 +477,7 @@ export class PlatformStore {
         const clones7d = daily.length === 14 ? sum(daily.slice(7), "clones") : null;
         return {
           latest: {
-            ...row, historyDays, trafficWeekComplete: row.trafficWeekComplete === 1,
+            ...row, archived: Boolean(row["archived"]), historyDays, trafficWeekComplete: row.trafficWeekComplete === 1,
             topReferrers: JSON.parse(row.topReferrers) as AdoptionSnapshot["topReferrers"],
           },
           wow, views7d, clones7d,

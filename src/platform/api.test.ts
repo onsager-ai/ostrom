@@ -480,11 +480,13 @@ test("the Unix API upserts individual rollups and applies a batch atomically", a
 test("adoption snapshots are validated on the private socket and available by GET", async (t) => {
   const { client, socketPath } = await fixture(t);
   const path = "/v1/adoption/snapshots";
-  const snapshot = adoptionSnapshot();
+  const snapshot = adoptionSnapshot(undefined, { archived: true });
   const dailyTraffic = [adoptionTraffic("2026-11-29")];
   assert.deepEqual((await client.request<AdoptionSummary>("GET", "/v1/adoption")).products, []);
   for (const invalid of [
-    {}, { snapshot: null, dailyTraffic }, { snapshot, dailyTraffic: null },
+    {}, { snapshot: null }, { snapshot: [], dailyTraffic }, { snapshot, dailyTraffic: null },
+    { snapshot: { ...snapshot, archived: 1 }, dailyTraffic },
+    { snapshot: { ...snapshot, archived: null }, dailyTraffic },
     { snapshot: { ...snapshot, snapshotDate: "2026-11-31" }, dailyTraffic },
     { snapshot: { ...snapshot, trafficWeekComplete: 1 }, dailyTraffic },
     { snapshot: { ...snapshot, outsideIssues7d: "3" }, dailyTraffic },
@@ -497,10 +499,13 @@ test("adoption snapshots are validated on the private socket and available by GE
     assert.equal(response.status, 400);
   }
   assert.deepEqual((await client.request<AdoptionSummary>("GET", "/v1/adoption")).products, []);
-  const good = await rawPost(socketPath, path, JSON.stringify({ snapshot, dailyTraffic }));
+  const { archived, ...legacySnapshot } = snapshot;
+  const good = await rawPost(socketPath, path, JSON.stringify({ snapshot: legacySnapshot, dailyTraffic }));
   assert.equal(good.status, 201);
   assert.deepEqual(good.data, { slug: snapshot.slug, snapshotDate: snapshot.snapshotDate });
-  await client.request("POST", path, { snapshot: { ...snapshot, stars: 45 }, dailyTraffic });
+  const legacySummary = await client.request<AdoptionSummary>("GET", "/v1/adoption");
+  assert.equal(legacySummary.products[0]?.latest.archived, false);
+  await client.request("POST", path, { snapshot: { ...snapshot, archived, stars: 45 }, dailyTraffic });
   const summary = await client.request<AdoptionSummary>("GET", "/v1/adoption");
   assert.deepEqual(summary.products, [{
     latest: { ...snapshot, stars: 45, historyDays: 1 }, wow: null,

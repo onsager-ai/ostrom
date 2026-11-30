@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import { adoptionSnapshot } from "./adoption.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
 import { DecisionStateError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
 import type { CreateDecisionInput } from "./store.ts";
@@ -46,8 +47,41 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
+  // Replaying the archived migration requires the pre-migration table shape.
+  db.exec("ALTER TABLE adoption_snapshot DROP COLUMN archived");
   db.prepare("DELETE FROM platform_schema_version WHERE version >= ?").run(fromVersion);
 }
+
+test("the archived migration preserves existing snapshots and defaults them to unarchived", (t) => {
+  const { store, db, path } = disk(t);
+  const snapshot = adoptionSnapshot(undefined, { archived: true });
+  store.recordAdoptionSnapshot(snapshot, []);
+  assert.equal(db.prepare("SELECT archived FROM adoption_snapshot").get()?.["archived"], 1);
+  rewindMigrations(db, 12);
+  const upgraded = PlatformStore.open(path);
+  t.after(() => upgraded.close());
+  assert.deepEqual(upgraded.readAdoptionSummary().products[0]?.latest, { ...snapshot, archived: false, historyDays: 0 });
+  assert.throws(() => db.exec("UPDATE adoption_snapshot SET archived = 2"), /CHECK constraint failed/);
+});
+
+test("adoption weekly traffic deltas require two complete weeks", (t) => {
+  for (const incompleteDay of ["2026-11-23", "2026-11-30"]) {
+    const store = memory(t);
+    const baseline = adoptionSnapshot("2026-11-23", { stars: 40 });
+    const latest = adoptionSnapshot();
+    for (const snapshot of [baseline, latest]) {
+      store.recordAdoptionSnapshot(snapshot.snapshotDate === incompleteDay
+        ? { ...snapshot, trafficWeekComplete: false, trafficWeekStart: incompleteDay }
+        : snapshot, []);
+    }
+    const wow = store.readAdoptionSummary().products[0]?.wow;
+    assert.ok(wow);
+    assert.equal(wow.viewsWeek, null);
+    assert.equal(wow.uniqueVisitorsWeek, null);
+    assert.equal(wow.uniqueClonersWeek, null);
+    assert.equal(wow.stars, 2);
+  }
+});
 
 test("the host URL migration preserves existing rows and later URL updates", (t) => {
   const { store, db, path } = disk(t);

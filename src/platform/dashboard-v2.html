@@ -315,6 +315,8 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 .adoption-table tbody tr:last-child { border-bottom: 0 }
 .adoption-table th, .adoption-table td { min-width: 0; text-align: start; overflow-wrap: anywhere }
 .adoption-table tbody th { padding-bottom: 4px }
+.adoption-table .lineup { flex-wrap: wrap }
+.adoption-table .tag { font-size: inherit }
 .adoption-table td { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px }
 .adoption-table .adoption-detail { display: block; font-weight: 400 }
 @media (min-width: 680px) {
@@ -1095,12 +1097,13 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
         [value(latest.stars, wow?.stars)],
         [value(latest.forks, wow?.forks)],
         [value(latest.uniqueVisitorsWeek, wow?.uniqueVisitorsWeek), latest.trafficWeekComplete ? "" : "Partial week"],
-        [value(latest.uniqueClonersWeek)],
-        [value(latest.npmDownloads7d, wow?.npmDownloads7d)],
+        [value(latest.uniqueClonersWeek, wow?.uniqueClonersWeek)],
+        [value(latest.npmDownloads7d, wow?.npmDownloads7d), latest.npmPackage],
         [`${value(latest.outsideIssues7d, wow?.outsideIssues7d)} / ${value(latest.outsidePrs7d, wow?.outsidePrs7d)}`],
         [referrer?.referrer ?? "—", referrer ? `${counts.format(referrer.uniques)} unique` : ""],
       ];
-      const product = role(group("th", "", el("strong", latest.name), el("span", latest.repository, "adoption-detail muted")), "rowheader");
+      const name = group("div", "lineup", el("strong", latest.name), ...(latest.archived === true ? [tag("Archived")] : []));
+      const product = role(group("th", "", name, el("span", latest.repository, "adoption-detail muted")), "rowheader");
       product.scope = "row";
       const details = cells.map(([count, detail], index) => {
         const label = el("span", labels[index + 1], "adoption-label muted");

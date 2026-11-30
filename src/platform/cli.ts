@@ -61,7 +61,7 @@ const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <
   friction add --kind KIND --summary TEXT [--lane SLUG] [--rule CODE]
   friction list [--status STATUS]
   auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]
-  adoption collect [--products-config <path>] [--tokens-file <path>] [--now <iso>]
+  adoption collect [--products-config <path>] [--tokens-file <path>] [--first-party-file <path>] [--now <iso>]
   adoption summary
   status
   digest [--window 01:00Z|13:00Z|weekly]
@@ -142,7 +142,7 @@ const commands = new Map<string, { operands: number; flags: string }>([
   ["friction add", { operands: 0, flags: "kind summary lane rule" }],
   ["friction list", { operands: 0, flags: "status" }],
   ["auth t3", { operands: 1, flags: "pairing-code browser hosts-config tokens-dir" }],
-  ["adoption collect", { operands: 0, flags: "products-config tokens-file now" }],
+  ["adoption collect", { operands: 0, flags: "products-config tokens-file first-party-file now" }],
   ["adoption summary", { operands: 0, flags: "" }],
   ["status", { operands: 0, flags: "" }],
   ["digest", { operands: 0, flags: "window" }],
@@ -262,7 +262,8 @@ async function collectAdoption(call: Call, flags: Map<string, string>, env: Node
   const { optional } = flagReaders(flags);
   const capturedAt = adoptionCaptureTime(optional("now") ?? new Date().toISOString());
   const [products, tokens] = await Promise.all([
-    loadAdoptionProducts(optional("products-config"), env), loadAdoptionTokens(optional("tokens-file"), env),
+    loadAdoptionProducts(optional("products-config"), env, optional("first-party-file")),
+    loadAdoptionTokens(optional("tokens-file"), env),
   ]);
   const recorded: string[] = [];
   const failed: Array<{ slug: string; reason: string }> = [];

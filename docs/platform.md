@@ -98,29 +98,23 @@ socket. It reads GitHub repository, traffic, and issues endpoints and the public
 endpoint. The socket accepts snapshots, while the dashboard and Status MCP expose read-only data.
 The preview and local digest show individual products. Status MCP exposes aggregate counts.
 
-Create `~/.config/ostrom/adoption-products.json` (under `$XDG_CONFIG_HOME/ostrom` if configured).
+The read-only fine-grained PATs cover all repositories in `onsager-ai` and `crawlab-team`.
+The [committed product list](../contrib/adoption/products.json) and a repository metadata check
+requiring `private === false` define the collection boundary. The collector requests each listed
+repository directly and refuses to collect its metrics if the check fails. Add each new product
+through a PR to the config. `laneSlug` and `npmPackage` are optional. Use `@scope/package` for
+scoped npm packages.
 
-```json
-{
-  "firstPartyLogins": [],
-  "products": [
-    {
-      "slug": "duhem",
-      "name": "Duhem",
-      "laneSlug": "duhem",
-      "repository": "onsager-ai/duhem",
-      "npmPackage": "duhem"
-    }
-  ]
-}
-```
+Keep personal GitHub logins in the optional host-local `~/.config/ostrom/adoption-first-party.json`
+(under `$XDG_CONFIG_HOME/ostrom` if configured). It accepts an array of logins or an object with a
+`firstPartyLogins` array. Use `--first-party-file <path>` to select a different file. The collector
+uses an empty list when the default file is absent and reports an error for a missing explicit
+file or invalid contents. It merges these logins with any shared and per-product `firstPartyLogins`
+in the products config and compares them case-insensitively. It stores only outside issue and PR
+totals, with bots and repository insiders excluded. A full fifth page from the GitHub issues
+endpoint fails collection for that product because additional results may exist.
 
-`laneSlug` and `npmPackage` are optional. Use `@scope/package` for scoped npm packages. Add GitHub
-logins to `firstPartyLogins` at the top level or for a single product. The collector compares them
-case-insensitively and stores only outside issue and PR totals, with bots and repository insiders
-excluded. The GitHub issues endpoint is read up to five pages per product.
-
-Create one fine-grained PAT per repository owner, limited to the configured repositories, with
+Use one fine-grained PAT per repository owner with
 **Administration: Read-only**, **Metadata: Read-only**, **Issues: Read-only**, and
 **Pull requests: Read-only**. Grant zero write scopes and set expiry to at most 90 days. Store
 the JSON map from owner to PAT in `~/.config/ostrom/adoption-tokens.json` (or under
@@ -133,13 +127,17 @@ Set a **90-day PAT renewal reminder** for each token. Rotate at least seven days
 every 90 days or sooner. For a token issued 2026-11-30 that expires 2027-02-28, renew by 2027-02-21.
 Replace the token in the private file and verify a successful collection before revoking the old one.
 
-First verify a manual run, then install the user timer. The example uses the default paths.
+First verify a manual run, then install the user timer and the committed product list.
+Reinstall the list after a config change.
 The service expects Node and `ostrom-platform` on its PATH. Set PATH in a user service drop-in
 if they are installed elsewhere.
 
 ```sh
-ostrom-platform adoption collect --socket "$XDG_RUNTIME_DIR/ostrom/platform.sock"
+ostrom-platform adoption collect --socket "$XDG_RUNTIME_DIR/ostrom/platform.sock" \
+  --products-config contrib/adoption/products.json
 ostrom-platform adoption summary
+install -D -m 0644 contrib/adoption/products.json \
+  "${XDG_CONFIG_HOME:-$HOME/.config}/ostrom/contrib/adoption/products.json"
 install -d ~/.config/systemd/user
 install -m 0644 contrib/systemd/ostrom-adoption-collect.service \
   contrib/systemd/ostrom-adoption-collect.timer ~/.config/systemd/user/
@@ -159,3 +157,4 @@ partial bucket if there is no complete one yet. npm and outside contributions co
 seven complete UTC days. SQLite keeps daily GitHub traffic beyond the provider's retention window.
 Rolling views and clone totals and deltas appear once the last 14 complete UTC days each have a
 saved bucket. Week-over-week snapshot deltas need a baseline 7–10 days before the latest snapshot.
+Traffic snapshot deltas also require complete weeks in both snapshots.

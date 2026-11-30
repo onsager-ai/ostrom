@@ -1,0 +1,10 @@
+{
+  "products": [
+    { "slug": "duhem", "name": "Duhem", "laneSlug": "duhem", "repository": "onsager-ai/duhem", "npmPackage": "duhem" },
+    { "slug": "tolmap", "name": "Tolmap", "laneSlug": "tolmap", "repository": "onsager-ai/tolmap", "npmPackage": "tolmap" },
+    { "slug": "agent-workbench", "name": "Agent Workbench", "laneSlug": "agent-workbench", "repository": "onsager-ai/agent-workbench", "npmPackage": "@onsager/awb" },
+    { "slug": "kirzner", "name": "Kirzner", "laneSlug": "kirzner", "repository": "onsager-ai/kirzner", "npmPackage": null },
+    { "slug": "semon", "name": "Semon", "laneSlug": "semon", "repository": "onsager-ai/semon", "npmPackage": null },
+    { "slug": "crawlab", "name": "Crawlab", "laneSlug": "crawlab", "repository": "crawlab-team/crawlab", "npmPackage": "crawlab-sdk" }
+  ]
+}

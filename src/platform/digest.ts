@@ -111,7 +111,8 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
 | Product | Stars | Forks | Visitors 7d | Cloners 7d | npm 7d | Outside issues 7d | Outside PRs 7d |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 ${adoption.products.map(({ latest, wow }) => [
-    markdownText(latest.name), adoptionValue(latest.stars, wow?.stars), adoptionValue(latest.forks, wow?.forks),
+    markdownText(latest.name) + (latest.archived ? " (archived)" : ""),
+    adoptionValue(latest.stars, wow?.stars), adoptionValue(latest.forks, wow?.forks),
     adoptionValue(latest.uniqueVisitorsWeek, wow?.uniqueVisitorsWeek) + (latest.trafficWeekComplete ? "" : " (partial)"),
     adoptionValue(latest.uniqueClonersWeek, wow?.uniqueClonersWeek),
     adoptionValue(latest.npmDownloads7d, wow?.npmDownloads7d),
