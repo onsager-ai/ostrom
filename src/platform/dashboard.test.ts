@@ -1096,6 +1096,7 @@ test("preview fetches lane detail immediately on navigation and refreshes the ac
     calls.push(path);
     if (path === "/v1/digest?window=13:00Z") return dailyDigest;
     if (path === "/v1/health/summary") return health;
+    if (path === "/v1/adoption") return { observedAt: generatedAt, products: [] };
     if (path === "/v1/lanes/product/detail") return detail;
     if (path.startsWith("/v1/spend/summary")) return { status: "unavailable" };
     if (path === "/v1/friction?status=open" || path === "/v1/prs" || path === "/v1/goals") return [];
@@ -1114,7 +1115,7 @@ test("preview fetches lane detail immediately on navigation and refreshes the ac
   const flushed = () => new Promise<void>((resolve) => { setImmediate(resolve); });
   await flushed();
   assert(poll);
-  assert.equal(calls.length, 8);
+  assert.equal(calls.length, 9);
   browser.navigate("#lane/product");
   assert.equal(calls.at(-1), "/v1/lanes/product/detail");
   await flushed();
