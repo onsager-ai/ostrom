@@ -90,6 +90,7 @@ All typechecks (`npm run typecheck`) and tests (`npm test`) run in GitHub Action
 - **M2 (2026-11-29 — First Live Demo on `t3-sg`):** T3 connector supervisor (3 hosts + restart/gap reconciliation), Policy Observer (`two_failure_stop`, authority routing, friction log), Health/Stall checks (absorbing Sentinel), 01:00Z/13:00Z Digest generator, loopback + SSH-tunnel static UI, and `ostrom-platform.service`.
 - **M3 (2026-11-30 – 12-01):** GitHub CLI connector (PR/CI failure counts), Semon Spend adapter (once scoped aggregate handoff is approved), budget caps/alerts, soak ahead of 12-02 review.
 - **M4 (post-12-02, gated on Chief PM approval):** Write paths (webhook alerts, controlled sends, `gate` policy mode) plus Magpie, Kiro, Antigravity, and Codex connectors.
+  - **M4a:** [Two-way Telegram bot proposal](telegram-hub-proposal.md), opt-in after the 2026-12-02 soak review.
 
 ## Open-source adoption collector
 
