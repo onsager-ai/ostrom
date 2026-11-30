@@ -23,6 +23,8 @@ export class PlatformValidationError extends Error {}
 export class PlatformNotFoundError extends Error {}
 export class PlatformForbiddenError extends Error {}
 
+export const s5OwnerPromptBaselinePerDay = 53; // Owner-approved S5 prompt baseline (2026-11-30)
+
 export class DecisionStateError extends Error {
   constructor(id: string, status: DecisionStatus, action: string) {
     super(`cannot ${action} decision ${id} with status ${status}`);
@@ -1107,19 +1109,21 @@ export class PlatformStore {
     const medianHours = cycles.length === 0 ? null : (cycles[middle]! + cycles[Math.floor((cycles.length - 1) / 2)]!) / 2;
 
     const ci = this.get<{ totalPrs: number; failedPrs: number; twoFailureStops: number }>(`SELECT count(*) AS totalPrs,
-      count(*) FILTER (WHERE json_array_length(failing_heads_json) >= 1 OR failure_streak >= 1) AS failedPrs,
+      count(*) FILTER (WHERE json_array_length(failing_heads_json) >= 1) AS failedPrs,
       count(*) FILTER (WHERE json_array_length(failing_heads_json) >= 2) AS twoFailureStops
       FROM github_pr_check WHERE updated_at >= ? AND updated_at < ?`, start7d, tomorrow)!;
     const { ownerDecisions7d, ownerPageAlerts7d } = this.get<{ ownerDecisions7d: number; ownerPageAlerts7d: number }>(`
       SELECT (SELECT count(*) FROM decision WHERE authority = 'owner' AND created_at >= ? AND created_at < ?) AS ownerDecisions7d,
         (SELECT count(*) FROM policy_event WHERE rule_code NOT IN ('goal_stale', 'pr_green_ci')
+          AND coalesce(json_extract(detail_json, '$.routeTo'), '') NOT IN ('chief_pm', 'lane_manager')
+          AND coalesce(json_extract(detail_json, '$.ownerPage'), 1) != 0
           AND created_at >= ? AND created_at < ?) AS ownerPageAlerts7d`, start7d, tomorrow, start7d, tomorrow)!;
     const totalEscalations7d = ownerPrompts7d + ownerDecisions7d + ownerPageAlerts7d;
     const verifiedMergedPrs = merges.filter(({ day }) => day >= start7d).reduce((total, { verified }) => total + verified, 0);
 
     return {
       shippedPer10Prompts: { mergedPrs7d, completedGoals7d, shippedUnits7d, ownerPrompts7d,
-        ownerPromptsPerDay7d: round1(ownerPrompts7d / 7), s5BaselinePerDay: 53, value, prevValue,
+        ownerPromptsPerDay7d: round1(ownerPrompts7d / 7), s5BaselinePerDay: s5OwnerPromptBaselinePerDay, value, prevValue,
         wowDelta: value === null || prevValue === null ? null : round1(value - prevValue) },
       weeklyGoalsHit: { ...weekly, rate: ratio(weekly.completed, weekly.total), weekStart },
       goalCycleTime: { medianHours, sampleSize: cycles.length, windowDays: 14 },
@@ -1511,9 +1515,12 @@ export class PlatformStore {
       ON CONFLICT (host_id, thread_id, pr_host, repository, number) DO UPDATE SET url = excluded.url,
         source = excluded.source, state = excluded.state, watching = excluded.watching, title = excluded.title,
         head_branch = excluded.head_branch, base_branch = excluded.base_branch, is_draft = excluded.is_draft,
-        merged_at = CASE WHEN excluded.state = 'merged' THEN coalesce(t3_thread_pr.merged_at,
-          CASE WHEN t3_thread_pr.state = 'merged' THEN t3_thread_pr.last_wake_at END, excluded.merged_at)
-          ELSE t3_thread_pr.merged_at END`)
+        merged_at = CASE
+          WHEN t3_thread_pr.merged_at IS NOT NULL THEN t3_thread_pr.merged_at
+          WHEN t3_thread_pr.state = 'merged' THEN NULL
+          WHEN excluded.state = 'merged' THEN excluded.merged_at
+          ELSE NULL
+        END`)
       .run(pr.hostId, pr.threadId, pr.prHost, pr.repository, pr.number, pr.url, pr.source, pr.state,
         Number(pr.watching), pr.title, pr.headBranch, pr.baseBranch, pr.isDraft === null ? null : Number(pr.isDraft),
         pr.state === "merged" ? observedAt : null);

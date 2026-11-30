@@ -725,7 +725,7 @@ test("the merge timestamp migration retains legacy PR wakes as a fallback after 
   assert.equal(upgraded.listT3ThreadPrs()[0]?.mergedAt, null);
   assert.equal(upgraded.readFactoryMetrics(sync).dailySeries14d.find(({ day }) => day === wake.slice(0, 10))?.mergedPrs, 1);
   reconcileFactoryPr(upgraded, "east", "one", 7, sync);
-  assert.equal(upgraded.listT3ThreadPrs()[0]?.mergedAt, wake);
+  assert.equal(upgraded.listT3ThreadPrs()[0]?.mergedAt, null);
   assert.equal(upgraded.readFactoryMetrics(sync).shippedPer10Prompts.mergedPrs7d, 0);
 });
 
@@ -800,13 +800,15 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   for (const ruleCode of ["goal_stale", "pr_green_ci", "host_limits", "two_failure_stop"]) {
     store.recordPolicyEvent({ ruleCode, summary: ruleCode });
   }
+  store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Chief PM routed", detail: { routeTo: "chief_pm" } });
+  store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Not owner paged", detail: { ownerPage: false } });
 
   const metrics = store.readFactoryMetrics(asOf);
   assert.deepEqual(metrics.shippedPer10Prompts, { mergedPrs7d: 3, completedGoals7d: 3, shippedUnits7d: 6,
     ownerPrompts7d: 4, ownerPromptsPerDay7d: 0.6, s5BaselinePerDay: 53, value: 15, prevValue: 10, wowDelta: 5 });
   assert.deepEqual(metrics.weeklyGoalsHit, { completed: 2, total: 3, rate: 2 / 3, weekStart: "2026-11-23" });
   assert.deepEqual(metrics.goalCycleTime, { medianHours: 24, sampleSize: 2, windowDays: 14 });
-  assert.deepEqual(metrics.ciFailureRate, { totalPrs: 4, failedPrs: 2, twoFailureStops: 1, rate: 1 / 2 });
+  assert.deepEqual(metrics.ciFailureRate, { totalPrs: 4, failedPrs: 1, twoFailureStops: 1, rate: 1 / 4 });
   assert.deepEqual(metrics.ownerEscalationsPerOutput, { ownerPrompts7d: 4, ownerDecisions7d: 1, ownerPageAlerts7d: 2,
     totalEscalations7d: 7, value: 1.2 });
   assert.deepEqual(metrics.ciVerifiedMergeRate, { verifiedMergedPrs: 1, totalMergedPrs: 3, rate: 1 / 3, windowDays: 7 });
