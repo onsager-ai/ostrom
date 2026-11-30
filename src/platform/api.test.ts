@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import { adoptionSnapshot, adoptionTraffic, blueskyPost, blueskyProfile } from "./adoption.fixture.ts";
+import { adoptionSnapshot, adoptionTraffic, blueskyPost, blueskyProfile, vercelPageView } from "./adoption.fixture.ts";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
 import { PlatformStore } from "./store.ts";
@@ -508,6 +508,7 @@ test("adoption snapshots are validated on the private socket and available by GE
   await client.request("POST", path, { snapshot: { ...snapshot, archived, stars: 45 }, dailyTraffic });
   const summary = await client.request<AdoptionSummary>("GET", "/v1/adoption");
   assert.deepEqual(summary.publishedPosts, { profiles: [], posts: [] });
+  assert.deepEqual(summary.pageViews, []);
   assert.deepEqual(summary.products, [{
     latest: { ...snapshot, stars: 45, historyDays: 1 }, wow: null,
     views7d: null, views7dDelta: null, clones7d: null, clones7dDelta: null,
@@ -536,4 +537,22 @@ test("the published posts route rejects invalid rows and returns nullable counts
   const summary = await client.request<AdoptionSummary>("GET", "/v1/adoption");
   assert.deepEqual(summary.products, []);
   assert.deepEqual(summary.publishedPosts, { profiles: [{ latest: profile, wow: null }], posts: [{ latest: post, wow: null }] });
+});
+
+test("the private page views route validates the full batch before writing", async (t) => {
+  const { client, socketPath } = await fixture(t);
+  const path = "/v1/adoption/page-views";
+  const row = vercelPageView(undefined, { pageviews7d: 0 });
+  const invalidRows = [null, [], { ...row, requestPath: "blog" }, { ...row, projectSlug: "Invalid!" },
+    { ...row, snapshotDate: "2026-11-31" }, { ...row, window7dEnd: row.snapshotDate }, { ...row, pageviewsDay: -1 },
+    { ...row, visitorsDay: "0" }, { ...row, visitors7d: Number.MAX_SAFE_INTEGER + 1 }, { ...row, visitors7d: undefined }];
+  for (const invalid of [null, [], {}, { pageViews: null }, ...invalidRows.map((entry) => ({ pageViews: [row, entry] }))]) {
+    assert.equal((await rawPost(socketPath, path, JSON.stringify(invalid))).status, 400);
+  }
+  const empty = await client.request<AdoptionSummary>("GET", "/v1/adoption");
+  assert.deepEqual(empty, { observedAt: empty.observedAt, products: [], publishedPosts: { profiles: [], posts: [] }, pageViews: [] });
+  const good = await rawPost(socketPath, path, JSON.stringify({ pageViews: [row] }));
+  assert.equal(good.status, 201);
+  assert.deepEqual(good.data, { pageViews: 1 });
+  assert.deepEqual((await client.request<AdoptionSummary>("GET", "/v1/adoption")).pageViews, [{ latest: row, wow: null }]);
 });

@@ -5,10 +5,10 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 
 import { isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
-import { isAdoptionPackage, isAdoptionRepository, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri } from "./config.ts";
+import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri } from "./config.ts";
 import { migrate } from "./migrations.ts";
 import {
-  adoptionDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
+  adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
   decisionCategories, decisionStatuses, decisionUrgencies, frictionKinds, frictionStatuses,
   isSemonKey, laneStatuses, runStatuses, spendSources, spendWindow,
 } from "./types.ts";
@@ -16,7 +16,7 @@ import type {
   AdoptionDailyTraffic, AdoptionSnapshot, AdoptionSummary, Agent, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
   FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendRollup, SpendSnapshot,
   GitHubPrCheck, GitHubPrObservation, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
-  AdoptionPostSnapshot, AdoptionSocialProfileSnapshot,
+  AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionSocialProfileSnapshot,
 } from "./types.ts";
 
 export class PlatformValidationError extends Error {}
@@ -174,6 +174,10 @@ const socialProfileColumns = `platform, actor, handle, label, snapshot_date AS s
 const postSnapshotColumns = `platform, uri, actor, handle, product_slug AS productSlug, label,
   post_text AS postText, published_at AS publishedAt, snapshot_date AS snapshotDate, captured_at AS capturedAt,
   like_count AS likeCount, repost_count AS repostCount, reply_count AS replyCount, quote_count AS quoteCount, views_count AS viewsCount`;
+const pageViewColumns = `platform, project_slug AS projectSlug, project_name AS projectName, request_path AS requestPath,
+  snapshot_date AS snapshotDate, captured_at AS capturedAt, window_day AS windowDay,
+  window_7d_start AS window7dStart, window_7d_end AS window7dEnd, pageviews_day AS pageviewsDay,
+  visitors_day AS visitorsDay, pageviews_7d AS pageviews7d, visitors_7d AS visitors7d`;
 
 function validateSocialSnapshot(value: unknown) {
   if (value === null || typeof value !== "object" || Array.isArray(value)
@@ -225,6 +229,31 @@ function validatePostSnapshot(value: unknown): AdoptionPostSnapshot {
 
 function countDelta(after: number | null, before: number | null): number | null {
   return after === null || before === null ? null : after - before;
+}
+
+function validatePageViewSnapshot(value: unknown): AdoptionPageViewSnapshot {
+  if (value === null || typeof value !== "object" || Array.isArray(value)
+    || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
+    throw new PlatformValidationError("expected a plain page view snapshot object");
+  }
+  const row = value as Record<string, unknown>;
+  const { platform, projectSlug, projectName, requestPath, snapshotDate, capturedAt, windowDay, window7dStart, window7dEnd } = row;
+  if (platform !== "vercel" || !isAdoptionSlug(projectSlug) || typeof projectName !== "string" || projectName.trim() === ""
+    || !isAdoptionRequestPath(requestPath) || !isAdoptionDay(snapshotDate) || typeof capturedAt !== "string") {
+    throw new PlatformValidationError("invalid page view snapshot");
+  }
+  const time = isoTimestamp(capturedAt, "capturedAt");
+  if (snapshotDate !== time.slice(0, 10) || !isAdoptionDay(windowDay) || windowDay !== offsetDay(snapshotDate, -1)
+    || !isAdoptionDay(window7dStart) || window7dStart !== offsetDay(snapshotDate, -7) || window7dEnd !== windowDay) {
+    throw new PlatformValidationError("invalid page view snapshot date or window");
+  }
+  const counts = {} as Pick<AdoptionPageViewSnapshot, typeof adoptionPageViewDeltaFields[number]>;
+  for (const field of adoptionPageViewDeltaFields) {
+    const count = row[field];
+    if (count !== null && !isAdoptionCount(count)) throw new PlatformValidationError(`invalid page view ${field}: expected null or a non-negative integer`);
+    counts[field] = count;
+  }
+  return { platform, projectSlug, projectName, requestPath, snapshotDate, capturedAt: time, windowDay, window7dStart, window7dEnd, ...counts };
 }
 
 const t3HostColumns = `host_id AS hostId, label, mcp_url AS mcpUrl, web_url AS webUrl, origin_namespace AS originNamespace,
@@ -530,6 +559,41 @@ export class PlatformStore {
     });
   }
 
+  recordPageViewSnapshots(rows: unknown): void {
+    if (!Array.isArray(rows)) throw new PlatformValidationError("expected a pageViews array");
+    const snapshots = Array.from(rows, validatePageViewSnapshot);
+    this.transaction(() => {
+      const upsert = this.db.prepare(`INSERT INTO adoption_page_view
+        (platform, project_slug, project_name, request_path, snapshot_date, captured_at, window_day, window_7d_start,
+          window_7d_end, pageviews_day, visitors_day, pageviews_7d, visitors_7d) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (platform, project_slug, request_path, snapshot_date) DO UPDATE SET
+          project_name = excluded.project_name, captured_at = excluded.captured_at, window_day = excluded.window_day,
+          window_7d_start = excluded.window_7d_start, window_7d_end = excluded.window_7d_end, pageviews_day = excluded.pageviews_day,
+          visitors_day = excluded.visitors_day, pageviews_7d = excluded.pageviews_7d, visitors_7d = excluded.visitors_7d
+        WHERE excluded.captured_at >= adoption_page_view.captured_at`);
+      for (const row of snapshots) {
+        upsert.run(row.platform, row.projectSlug, row.projectName, row.requestPath, row.snapshotDate, row.capturedAt,
+          row.windowDay, row.window7dStart, row.window7dEnd, row.pageviewsDay, row.visitorsDay, row.pageviews7d, row.visitors7d);
+      }
+    });
+  }
+
+  private readPageViews(): AdoptionPageViewSummary[] {
+    return this.all<AdoptionPageViewSnapshot>(`SELECT ${pageViewColumns} FROM adoption_page_view
+      JOIN (SELECT platform, project_slug, request_path, max(snapshot_date) AS snapshot_date FROM adoption_page_view
+        GROUP BY platform, project_slug, request_path) USING (platform, project_slug, request_path, snapshot_date)
+      ORDER BY pageviews_7d DESC NULLS LAST, project_slug, request_path`).map((latest) => {
+      const { platform, projectSlug, requestPath, snapshotDate } = latest;
+      const baseline = this.get<AdoptionPageViewSnapshot>(`SELECT ${pageViewColumns} FROM adoption_page_view
+        WHERE platform = ? AND project_slug = ? AND request_path = ? AND snapshot_date BETWEEN ? AND ? ORDER BY snapshot_date DESC LIMIT 1`,
+      platform, projectSlug, requestPath, offsetDay(snapshotDate, -10), offsetDay(snapshotDate, -7));
+      if (baseline === null) return { latest, wow: null };
+      const deltas = {} as Pick<AdoptionPageViewSnapshot, typeof adoptionPageViewDeltaFields[number]>;
+      for (const field of adoptionPageViewDeltaFields) deltas[field] = countDelta(latest[field], baseline[field]);
+      return { latest, wow: { baselineDate: baseline.snapshotDate, ...deltas } };
+    });
+  }
+
   private readPublishedPosts(): AdoptionSummary["publishedPosts"] {
     const profiles = this.all<AdoptionSocialProfileSnapshot>(`SELECT ${socialProfileColumns} FROM adoption_social_profile
       JOIN (SELECT platform, actor, max(snapshot_date) AS snapshot_date FROM adoption_social_profile GROUP BY platform, actor)
@@ -607,7 +671,7 @@ export class PlatformStore {
           clones7dDelta: clones7d === null ? null : clones7d - sum(daily.slice(0, 7), "clones"),
         };
       });
-      return { observedAt, products, publishedPosts: this.readPublishedPosts() };
+      return { observedAt, products, publishedPosts: this.readPublishedPosts(), pageViews: this.readPageViews() };
     }, "read");
   }
 

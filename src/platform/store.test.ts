@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import { adoptionSnapshot, blueskyPost, blueskyProfile, blueskyUri } from "./adoption.fixture.ts";
+import { adoptionSnapshot, blueskyPost, blueskyProfile, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
 import { DecisionStateError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
 import type { CreateDecisionInput } from "./store.ts";
@@ -47,7 +47,8 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
-  db.exec("DROP TABLE adoption_social_profile; DROP TABLE adoption_post_snapshot");
+  db.exec("DROP TABLE adoption_page_view");
+  if (fromVersion <= 13) db.exec("DROP TABLE adoption_social_profile; DROP TABLE adoption_post_snapshot");
   if (fromVersion <= 12) db.exec("ALTER TABLE adoption_snapshot DROP COLUMN archived");
   db.prepare("DELETE FROM platform_schema_version WHERE version >= ?").run(fromVersion);
 }
@@ -62,6 +63,45 @@ test("the archived migration preserves existing snapshots and defaults them to u
   t.after(() => upgraded.close());
   assert.deepEqual(upgraded.readAdoptionSummary().products[0]?.latest, { ...snapshot, archived: false, historyDays: 0 });
   assert.throws(() => db.exec("UPDATE adoption_snapshot SET archived = 2"), /CHECK constraint failed/);
+});
+
+test("migration 14 adds strict page view snapshots and keeps existing adoption data", (t) => {
+  const { store, db, path } = disk(t);
+  const snapshot = adoptionSnapshot();
+  store.recordAdoptionSnapshot(snapshot, []);
+  store.recordPublishedPostSnapshots([blueskyProfile()], [blueskyPost()]);
+  rewindMigrations(db, 14);
+  const upgraded = PlatformStore.open(path);
+  t.after(() => upgraded.close());
+  const summary = upgraded.readAdoptionSummary();
+  assert.deepEqual(summary.products[0]?.latest, { ...snapshot, historyDays: 0 });
+  assert.deepEqual(summary.publishedPosts.posts[0]?.latest, blueskyPost());
+  assert.deepEqual(summary.pageViews, []);
+  assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'adoption_page_view'").get()?.["strict"], 1);
+  db.exec(`CREATE TRIGGER reject_page BEFORE INSERT ON adoption_page_view WHEN new.request_path = '/reject'
+    BEGIN SELECT RAISE(ABORT, 'fixture page view write failure'); END`);
+  const row = vercelPageView();
+  assert.throws(() => upgraded.recordPageViewSnapshots([row, { ...row, requestPath: "/reject" }]), /fixture page view write failure/);
+  assert.throws(() => upgraded.recordPageViewSnapshots([row, new Date()]), PlatformValidationError);
+  assert.deepEqual(upgraded.readAdoptionSummary().pageViews, []);
+});
+
+test("page view summaries order current snapshots and keep unknown week-over-week counts null", (t) => {
+  const store = memory(t);
+  const latest = vercelPageView(undefined, { pageviewsDay: 4, visitorsDay: 3, pageviews7d: 18 });
+  const empty = vercelPageView(undefined, { requestPath: "/blog/empty" });
+  const zero = vercelPageView(undefined, { requestPath: "/zero", projectSlug: "alpha", pageviews7d: 0 });
+  store.recordPageViewSnapshots([
+    vercelPageView("2026-11-19", { pageviews7d: 1 }),
+    vercelPageView("2026-11-21", { pageviewsDay: 1, pageviews7d: 5 }),
+    vercelPageView("2026-11-22", { pageviewsDay: 2, visitorsDay: 0, pageviews7d: 11, visitors7d: 6 }),
+    vercelPageView("2026-11-24", { pageviewsDay: 3, visitorsDay: 2, pageviews7d: 17 }),
+    empty, zero, latest, { ...latest, pageviews7d: 10, capturedAt: "2026-11-30T04:00:00Z" },
+  ]);
+  assert.deepEqual(store.readAdoptionSummary().pageViews, [
+    { latest, wow: { baselineDate: "2026-11-22", pageviewsDay: 2, visitorsDay: 3, pageviews7d: 7, visitors7d: null } },
+    { latest: zero, wow: null }, { latest: empty, wow: null },
+  ]);
 });
 
 test("published snapshot migration preserves adoption and rolls back both new tables on a write failure", (t) => {

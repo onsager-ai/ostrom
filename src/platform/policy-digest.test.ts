@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { adoptionSnapshot, blueskyPost, blueskyProfile } from "./adoption.fixture.ts";
+import { adoptionSnapshot, blueskyPost, blueskyProfile, vercelPageView } from "./adoption.fixture.ts";
 import { generateOwnerDigest } from "./digest.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
 import { PlatformStore } from "./store.ts";
@@ -161,4 +161,19 @@ test("digest includes published post counts, preserves missing counts, and escap
   assert.match(digest.markdown, /### Published posts\n\n- Bluesky · Example team · 2026-11-30 · 123 \(\+4\) followers/);
   assert.ok(digest.markdown.includes("Launch \\| \\<example\\> · 2026-11-20 · 12 (+3) likes · — reposts · 0 (0) replies · — quotes"));
   assert.equal(digest.sections.adoption.publishedPosts.posts[0]?.latest.viewsCount, null);
+});
+
+test("digest shows blog page views with escaped paths and unknown counts", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const args = { window: "13:00Z", now: "2026-11-30T13:00:00Z" } as const;
+  assert.doesNotMatch(generateOwnerDigest(store, args).markdown, /Blog page views/);
+  const requestPath = "/blog/<example>|page";
+  store.recordPageViewSnapshots([
+    vercelPageView("2026-11-23", { requestPath, pageviews7d: 9 }),
+    vercelPageView(undefined, { requestPath, pageviews7d: 12, visitors7d: 0 }),
+  ]);
+  const { markdown } = generateOwnerDigest(store, args);
+  assert.match(markdown, /### Blog page views\n\n\| Path \| Views 7d \| Visitors 7d \| Views \(day\) \|/);
+  assert.ok(markdown.includes("| Example blog · /blog/\\<example\\>\\|page | 12 (+3) | 0 | — |"));
 });
