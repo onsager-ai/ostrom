@@ -610,7 +610,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     }));
   }
 
-  function factoryChart(series, { s5BaselinePerDay: baseline, coverageStartAt, hostCount }) {
+  function factoryChart(series, { s5BaselinePerDay: baseline, s5BaselineSource, coverageStartAt, hostCount }) {
     const width = 350, height = 120, bottom = height - 3;
     const step = width / series.length;
     const max = Math.max(baseline, ...series.map(({ shippedUnits, ownerInteractions }) => Math.max(shippedUnits, ownerInteractions)));
@@ -619,6 +619,9 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const plot = svg("svg", { class: "factory-plot", viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none",
       role: "img", "aria-label": series.map(({ day, shippedUnits, ownerInteractions }) =>
         `${day}: ${shippedUnits} shipped units, ${ownerInteractions} owner interactions`).join("; ") });
+    const title = svg("title", {});
+    title.textContent = s5BaselineSource;
+    plot.append(title);
     plot.append(svg("line", { x1: 0, x2: width, y1: baselineY, y2: baselineY, stroke: "var(--muted)",
       "stroke-dasharray": "4 4", "vector-effect": "non-scaling-stroke" }));
     series.forEach(({ shippedUnits }, index) => {
@@ -642,14 +645,16 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       ownerEscalationsPerOutput: escalations, ciVerifiedMergeRate: verified, dailySeries14d } = factory;
     const decimal = (value, suffix = "") => value === null ? "—" : `${value.toFixed(1)}${suffix}`;
     const percent = (rate) => rate === null ? "—" : `${Math.round(rate * 100)}%`;
-    const { value, wowDelta, interactionsPerDay7d, observedDays7d, coverageStartAt, s5BaselinePerDay, source, hostCount,
+    const { value, wowDelta, interactionsPerDay7d, observedDays7d, coverageStartAt, s5BaselinePerDay, s5BaselineSource, source, hostCount,
       typedMessages7d, cardAnswers7d, secretPrompts7d, mergedPrs7d, completedGoals7d } = interactions;
     const since = coverageStartAt ? ` · since ${coverageStartAt.slice(0, 10)}` : "";
+    const baselineNote = note(`${decimal(interactionsPerDay7d)}/day (${observedDays7d}d observed${since}) · S5 ${s5BaselinePerDay}/day`);
+    baselineNote.setAttribute("title", s5BaselineSource);
     const interactionTile = group("div", "factory-metric", el("h3", "Owner interactions / unit"),
       group("div", "factory-interaction-value", el("strong", value?.toFixed(2) ?? "—"),
         ...(wowDelta === null ? [] : [el("span", `${wowDelta > 0 ? "+" : ""}${wowDelta.toFixed(2)} WoW`,
           wowDelta < 0 ? "good" : wowDelta > 0 ? "warn" : "muted")])),
-      note(`${decimal(interactionsPerDay7d)}/day (${observedDays7d}d observed${since}) · S5 ${s5BaselinePerDay}/day`),
+      baselineNote,
       note(`${typedMessages7d} typed + ${cardAnswers7d} cards + ${secretPrompts7d} secrets · `
         + `${mergedPrs7d} ${mergedPrs7d === 1 ? "PR" : "PRs"} + ${completedGoals7d} ${completedGoals7d === 1 ? "goal" : "goals"}`
         + (source === "native_t3" ? ` (${hostCount} ${hostCount === 1 ? "host" : "hosts"})` : "")),

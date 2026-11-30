@@ -40,7 +40,8 @@ test("the platform health summary includes Factory metrics", async (t) => {
   const { client } = await fixture(t);
   const { factory } = await client.request<{ factory: FactoryMetrics }>("GET", "/v1/health/summary");
   assert.equal(factory.ownerInteractionsPerUnit.value, null);
-  assert.equal(factory.ownerInteractionsPerUnit.s5BaselinePerDay, 75);
+  assert.equal(factory.ownerInteractionsPerUnit.s5BaselinePerDay, 53);
+  assert.match(factory.ownerInteractionsPerUnit.s5BaselineSource, /Brief #17/);
   assert.equal(factory.dailySeries14d.length, 14);
 });
 

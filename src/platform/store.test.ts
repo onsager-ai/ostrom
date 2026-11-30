@@ -757,6 +757,9 @@ test("migration 18 clears T3 observation times and never counts a legacy PR wake
   assert(metrics.dailySeries14d.every(({ mergedPrs }) => mergedPrs === 0));
 });
 
+const s5BaselineSource =
+  "Brief #17 (vsm-agent-system-audit.md, Nov 26-29 UTC: 160 S5 prompts / 72h = 53.3/day; fact-check floor >=57.3/day)";
+
 test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks and owner escalations", (t) => {
   let now = "2026-11-17T12:00:00.000Z";
   const store = memory(t, () => now);
@@ -765,7 +768,7 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   assert.deepEqual(empty.ownerInteractionsPerUnit, { mergedPrs7d: 0, completedGoals7d: 0, shippedUnits7d: 0,
     ownerInteractions7d: 0, ownerResponses7d: 0, typedMessages7d: 0, cardAnswers7d: 0, secretPrompts7d: 0, secretSaved7d: 0,
     observedDays7d: 6.67, coverageStartAt: null, hostCount: 0, source: "pending_wait_fallback", interactionsPerDay7d: 0,
-    s5BaselinePerDay: 75, value: null, responsesPerUnit: null, prevValue: null, wowDelta: null });
+    s5BaselinePerDay: 53, s5BaselineSource, value: null, responsesPerUnit: null, prevValue: null, wowDelta: null });
   assert.deepEqual(empty.weeklyGoalsHit, { completed: 0, total: 0, rate: null, weekStart: "2026-11-23" });
   assert.deepEqual(empty.goalCycleTime, { medianHours: null, sampleSize: 0, windowDays: 14 });
   assert.deepEqual(empty.ciFailureRate, { totalPrs: 0, observedPrs: 0, failedPrs: 0, twoFailureStops: 0, coverage: null, rate: null });
@@ -854,7 +857,8 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   assert.deepEqual(metrics.ownerInteractionsPerUnit, { mergedPrs7d: 3, completedGoals7d: 3, shippedUnits7d: 6,
     ownerInteractions7d: 4, ownerResponses7d: 4, typedMessages7d: 0, cardAnswers7d: 4, secretPrompts7d: 0, secretSaved7d: 0,
     observedDays7d: 6.67, coverageStartAt: "2026-11-15T23:59:59.999Z", hostCount: 1, source: "pending_wait_fallback",
-    interactionsPerDay7d: 0.6, s5BaselinePerDay: 75, value: 0.67, responsesPerUnit: 0.67, prevValue: 1, wowDelta: -0.33 });
+    interactionsPerDay7d: 0.6, s5BaselinePerDay: 53, s5BaselineSource,
+    value: 0.67, responsesPerUnit: 0.67, prevValue: 1, wowDelta: -0.33 });
   assert.deepEqual(metrics.weeklyGoalsHit, { completed: 2, total: 3, rate: 2 / 3, weekStart: "2026-11-23" });
   assert.deepEqual(metrics.goalCycleTime, { medianHours: 24, sampleSize: 2, windowDays: 14 });
   assert.deepEqual(metrics.ciFailureRate, { totalPrs: 6, observedPrs: 3, failedPrs: 2, twoFailureStops: 1, coverage: 1 / 2, rate: 2 / 3 });
@@ -917,7 +921,7 @@ test("Factory owner interactions use native counts across hosts and time since c
   assert.deepEqual(metrics.ownerInteractionsPerUnit, {
     mergedPrs7d: 2, completedGoals7d: 0, shippedUnits7d: 2, ownerInteractions7d: 12, ownerResponses7d: 9,
     typedMessages7d: 5, cardAnswers7d: 3, secretPrompts7d: 4, secretSaved7d: 1, observedDays7d: 3.2,
-    coverageStartAt, hostCount: 2, source: "native_t3", interactionsPerDay7d: 3.8, s5BaselinePerDay: 75,
+    coverageStartAt, hostCount: 2, source: "native_t3", interactionsPerDay7d: 3.8, s5BaselinePerDay: 53, s5BaselineSource,
     value: 6, responsesPerUnit: 4.5, prevValue: null, wowDelta: null,
   });
   assert.equal(metrics.ownerEscalationsPerOutput.value, 3.5);

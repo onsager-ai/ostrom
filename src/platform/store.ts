@@ -25,7 +25,9 @@ export class PlatformValidationError extends Error {}
 export class PlatformNotFoundError extends Error {}
 export class PlatformForbiddenError extends Error {}
 
-const s5OwnerInteractionBaselinePerDay = 75;
+const s5OwnerInteractionBaselinePerDay = 53;
+const s5OwnerInteractionBaselineSource =
+  "Brief #17 (vsm-agent-system-audit.md, Nov 26-29 UTC: 160 S5 prompts / 72h = 53.3/day; fact-check floor >=57.3/day)";
 
 export class DecisionStateError extends Error {
   constructor(id: string, status: DecisionStatus, action: string) {
@@ -1236,7 +1238,7 @@ export class PlatformStore {
       ownerInteractionsPerUnit: { mergedPrs7d, completedGoals7d, shippedUnits7d, ownerInteractions7d, ownerResponses7d,
         typedMessages7d, cardAnswers7d, secretPrompts7d, secretSaved7d, observedDays7d, coverageStartAt, hostCount, source,
         interactionsPerDay7d: observedDays7d > 0 ? round1(ownerInteractions7d / observedDays7d) : null,
-        s5BaselinePerDay: s5OwnerInteractionBaselinePerDay, value, prevValue,
+        s5BaselinePerDay: s5OwnerInteractionBaselinePerDay, s5BaselineSource: s5OwnerInteractionBaselineSource, value, prevValue,
         responsesPerUnit: shippedUnits7d > 0 ? round2(ownerResponses7d / shippedUnits7d) : null,
         wowDelta: value === null || prevValue === null ? null : round2(value - prevValue) },
       weeklyGoalsHit: { ...weekly, rate: ratio(weekly.completed, weekly.total), weekStart },
