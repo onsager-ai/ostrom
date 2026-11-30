@@ -310,6 +310,7 @@ export interface FactoryMetrics {
     hostCount: number;
     source: "native_t3" | "pending_wait_fallback";
     s5BaselinePerDay: number;
+    s5BaselineSource: string;
     value: number | null;
     responsesPerUnit: number | null;
     prevValue: number | null;

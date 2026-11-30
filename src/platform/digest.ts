@@ -49,7 +49,8 @@ function factoryLines({ ownerInteractionsPerUnit: interactions, weeklyGoalsHit: 
   return [
     `Owner interactions / shipped unit: ${interactions.value?.toFixed(2) ?? "—"} · ${interactions.typedMessages7d} typed + `
       + `${interactions.cardAnswers7d} cards + ${interactions.secretPrompts7d} secrets · ${decimal(interactions.interactionsPerDay7d)}/day `
-      + `(${interactions.observedDays7d}d observed${since}) · ${count(interactions.mergedPrs7d, "merged PR")} + `
+      + `(${interactions.observedDays7d}d observed${since}) vs S5 ${interactions.s5BaselinePerDay}/day (Brief #17) · `
+      + `${count(interactions.mergedPrs7d, "merged PR")} + `
       + `${count(interactions.completedGoals7d, "goal")} = ${count(interactions.shippedUnits7d, "shipped unit")}${fallback}`,
     `Weekly goals hit · ${goals.completed}/${goals.total} · ${percent(goals.rate)}`,
     `Goal cycle time · ${decimal(cycle.medianHours, "h median")} · n=${cycle.sampleSize} completed (${cycle.windowDays}d)`,
