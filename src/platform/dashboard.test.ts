@@ -1376,6 +1376,9 @@ test("preview reads adoption and renders the overview table with partial weeks a
         return byId("view").children.find((node) => descendants(node).some((child) =>
           child.tag === "h2" && child.textContent === "Open-source adoption"));
       },
+      get non1pTitle() {
+        return descendants(byId("view")).find((node) => node.tag === "th" && node.textContent === "Non-1P I/PR 7d")?.attrs.title;
+      },
     })
   `, {
     AbortSignal, URL, setTimeout() {}, setInterval() {},
@@ -1391,7 +1394,7 @@ test("preview reads adoption and renders the overview table with partial weeks a
           : path.startsWith("/v1/spend/summary") ? { status: "unavailable" } : [];
       return { ok: true, json: async () => result };
     },
-  }) as { refresh(): Promise<void>; rows: number; panel: { textContent: string } };
+  }) as { refresh(): Promise<void>; rows: number; panel: { textContent: string }; non1pTitle: string | undefined };
   await new Promise<void>((resolve) => { setImmediate(resolve); });
   assert.equal(requests, 1);
   assert.equal(browser.rows, 2);
@@ -1402,7 +1405,7 @@ test("preview reads adoption and renders the overview table with partial weeks a
   assert.match(browser.panel.textContent, /Example SDKArchivedexample-org\/sdkStars42 \(\+3\)Forks8 \(-1\)/);
   assert.match(browser.panel.textContent, /Cloners 7d\*6 \(\+2\)npm 7d\*87 \(0\)@example\/sdk/);
   assert.match(browser.panel.textContent, /Non-1P I\/PR 7d3 \(0\) \/ 2 \(\+2\).*Example search7 unique/);
-  assert.equal(descendants(browser.panel).find((node) => node.tag === "th" && node.textContent === "Non-1P I/PR 7d")?.title,
+  assert.equal(browser.non1pTitle,
     "Non-1P I/PR 7d (after exclusions; affiliation may be unknown)");
   mode = "empty";
   await browser.refresh();
