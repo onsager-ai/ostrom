@@ -9,6 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 
+import { adoptionSnapshot } from "./adoption.fixture.ts";
 import { startPlatformApiServer } from "./api.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
 import { generateOwnerDigest } from "./digest.ts";
@@ -90,6 +91,12 @@ test("serves the loopback page and proxies authenticated GETs only", async () =>
       assert.equal((await read(url, "/v1/hosts", { ...headers, origin: "https://foreign.example" })).status, 403);
       assert.equal((await read(url, "/v1/decisions", headers, "POST")).status, 405);
       assert.equal((await read(url, "/v1/spend/rollups", headers, "POST")).status, 405);
+      assert.equal((await read(url, "/v1/adoption/snapshots", headers, "POST")).status, 405);
+      const snapshot = adoptionSnapshot();
+      store.recordAdoptionSnapshot(snapshot, []);
+      const adoption = await read(url, "/v1/adoption", headers);
+      assert.equal(adoption.status, 200);
+      assert.deepEqual(JSON.parse(adoption.body).products[0].latest, { ...snapshot, historyDays: 0 });
       assert.equal((await read(url, "/v1/lanes/platform/goal/self", headers, "POST")).status, 405);
       const detail = await read(url, "/v1/lanes/platform/detail", headers);
       assert.equal(detail.status, 200);
@@ -1336,4 +1343,61 @@ test("preview executive report displays platform records, rollup coverage and th
       assert.match(panel("card report-verdict").textContent, /Spend\$51\.00This weekPartial/);
     })()
   `, { assert, URL });
+});
+
+test("preview reads adoption and renders the overview table with partial weeks and an empty fallback", async () => {
+  const script = await dashboardScript("./dashboard-v2.html");
+  const store = PlatformStore.open(":memory:");
+  let summary: ReturnType<PlatformStore["readAdoptionSummary"]>;
+  try {
+    store.recordAdoptionSnapshot(adoptionSnapshot("2026-11-23", { stars: 39, forks: 9, outsidePrs7d: 0 }), []);
+    store.recordAdoptionSnapshot(adoptionSnapshot(), []);
+    store.recordAdoptionSnapshot(adoptionSnapshot("2026-11-30", {
+      slug: "docs", name: "Documentation", repository: "example-org/docs",
+      trafficWeekStart: "2026-11-30", trafficWeekComplete: false,
+      npmPackage: null, npmDayDate: null, npmDownloadsDay: null, npmDownloads7d: null, topReferrers: [],
+    }), []);
+    summary = store.readAdoptionSummary();
+  } finally {
+    store.close();
+  }
+  let mode = "full";
+  let requests = 0;
+  const browser = runInNewContext(String.raw`${previewDom}
+    document.documentElement.dataset.auth = "proxy";
+    ${script}
+    ({
+      refresh,
+      get panel() {
+        return byId("view").children.find((node) => descendants(node).some((child) =>
+          child.tag === "h2" && child.textContent === "Open-source adoption"));
+      },
+    })
+  `, {
+    AbortSignal, URL, setTimeout() {}, setInterval() {},
+    async fetch(path: string, options: RequestInit) {
+      assert.equal(options.method ?? "GET", "GET");
+      if (path === "/v1/adoption") {
+        requests++;
+        if (mode === "failure") return { ok: false, status: 503 };
+        return { ok: true, json: async () => mode === "full" ? summary : { products: [] } };
+      }
+      const result = path.startsWith("/v1/digest") ? { sections: { lanes: [] } }
+        : path === "/v1/health/summary" ? { hosts: [], pendingOwnerDecisions: [], policyAlerts: [], budgets: [], agents: [], activeRuns: [] }
+          : path.startsWith("/v1/spend/summary") ? { status: "unavailable" } : [];
+      return { ok: true, json: async () => result };
+    },
+  }) as { refresh(): Promise<void>; panel: { textContent: string; children: Array<{ children: Array<{ children: unknown[] }> }> } };
+  await new Promise<void>((resolve) => { setImmediate(resolve); });
+  assert.equal(requests, 1);
+  assert.match(browser.panel.textContent, /Documentationexample-org\/docs.*Visitors 7d19Partial week.*npm 7d—/);
+  assert.match(browser.panel.textContent, /Example SDKexample-org\/sdkStars42 \(\+3\)Forks8 \(-1\)/);
+  assert.match(browser.panel.textContent, /Outside I\/PR 7d3 \(0\) \/ 2 \(\+2\).*Example search7 unique/);
+  mode = "empty";
+  await browser.refresh();
+  assert.match(browser.panel.textContent, /No snapshots yet/);
+  mode = "failure";
+  await browser.refresh();
+  assert.match(browser.panel.textContent, /Adoption data unavailable/);
+  assert.equal(requests, 3);
 });

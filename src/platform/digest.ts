@@ -1,3 +1,4 @@
+import { adoptionValue } from "./adoption.ts";
 import { isChiefPmTriageAlert, isLaneManagerAlert, isOwnerPageAlert,
   ownerQuestionCardsByDay as questionCardsByDay, pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
 import type { PlatformStore } from "./store.ts";
@@ -58,10 +59,11 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
   });
   const ownerQuestionCardsByDay = questionCardsByDay(store, now, days);
 
+  const adoption = store.readAdoptionSummary(generatedAt);
   const sections = {
     decisions, lanes, agents: health.agents, activeRuns: health.activeRuns, stalledRuns: health.stalledRuns,
     waits: health.waits, prs, policyAlerts, interventionsByDay, ownerQuestionCardsByDay, openFrictionCount: friction.length,
-    topOpenFriction: friction[0] ?? null, budgets, spend, githubPrs,
+    topOpenFriction: friction[0] ?? null, budgets, spend, githubPrs, adoption,
   };
   const summary = [
     count(health.pendingOwnerDecisions.length, "pending owner decision"),
@@ -105,6 +107,16 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
     `Open friction items: ${friction.length}. Top open item: ${markdownText(friction[0]?.summary ?? "None")}.`,
     `Owner interventions by day: ${interventionsByDay.map(({ day, count }) => `${day} (${count})`).join(", ")}.`,
     `Owner question cards by day: ${ownerQuestionCardsByDay.map(({ day, count }) => `${day} (${count})`).join(", ")}.`,
+    ...(adoption.products.length ? [`### Open-source adoption
+| Product | Stars | Forks | Visitors 7d | Cloners 7d | npm 7d | Outside issues 7d | Outside PRs 7d |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+${adoption.products.map(({ latest, wow }) => [
+    markdownText(latest.name), adoptionValue(latest.stars, wow?.stars), adoptionValue(latest.forks, wow?.forks),
+    adoptionValue(latest.uniqueVisitorsWeek, wow?.uniqueVisitorsWeek) + (latest.trafficWeekComplete ? "" : " (partial)"),
+    adoptionValue(latest.uniqueClonersWeek, wow?.uniqueClonersWeek),
+    adoptionValue(latest.npmDownloads7d, wow?.npmDownloads7d),
+    adoptionValue(latest.outsideIssues7d, wow?.outsideIssues7d), adoptionValue(latest.outsidePrs7d, wow?.outsidePrs7d),
+  ].join(" | ")).map((row) => `| ${row} |`).join("\n")}`] : []),
     "## Budgets & Spend",
     bullets(sections.budgets.map((budget) => `${budget.scopeKind} ${markdownText(budget.scopeId ?? "")} · `
       + `${budget.period} cap USD ${budget.capUsd}${budget.enabled ? "" : " · disabled"} · `

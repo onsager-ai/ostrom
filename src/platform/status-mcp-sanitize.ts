@@ -2,11 +2,11 @@ import { PlatformApiClient } from "./api.ts";
 import type { generateOwnerDigest, DigestWindow } from "./digest.ts";
 import { isOwnerPageAlert, type readPlatformHealth } from "./policy-observer.ts";
 import { decisionAuthorities, decisionCategories, decisionUrgencies, laneStatuses } from "./types.ts";
-import type { Decision, Goal, JsonValue, Lane } from "./types.ts";
+import type { AdoptionSummary, Decision, Goal, JsonValue, Lane } from "./types.ts";
 
 type Health = ReturnType<typeof readPlatformHealth>;
 type Digest = ReturnType<typeof generateOwnerDigest>;
-type ReadPath = "/v1/health/summary" | "/v1/spend/summary" | "/v1/lanes" |
+type ReadPath = "/v1/adoption" | "/v1/health/summary" | "/v1/spend/summary" | "/v1/lanes" |
   "/v1/decisions?status=pending" | `/v1/digest?window=${DigestWindow}`;
 
 const policyCodes = ["authority_routing", "budget_cap", "two_failure_stop"] as const;
@@ -73,6 +73,21 @@ function withGoal(goal: Goal | null, clean: (value: string) => string) {
   };
 }
 
+// Expose fixed numeric fields only. Product names, repositories and referrers are private here.
+function adoptionCounts({ products }: AdoptionSummary) {
+  return {
+    products: products.length,
+    stars: products.reduce((sum, { latest }) => sum + (finite(latest.stars) ?? 0), 0),
+    forks: products.reduce((sum, { latest }) => sum + (finite(latest.forks) ?? 0), 0),
+    uniqueVisitorsWeek: products.reduce((sum, { latest }) => sum + (finite(latest.uniqueVisitorsWeek) ?? 0), 0),
+    uniqueClonersWeek: products.reduce((sum, { latest }) => sum + (finite(latest.uniqueClonersWeek) ?? 0), 0),
+    npmDownloads7d: products.some(({ latest }) => finite(latest.npmDownloads7d) !== null)
+      ? products.reduce((sum, { latest }) => sum + (finite(latest.npmDownloads7d) ?? 0), 0) : null,
+    outsideIssues7d: products.reduce((sum, { latest }) => sum + (finite(latest.outsideIssues7d) ?? 0), 0),
+    outsidePrs7d: products.reduce((sum, { latest }) => sum + (finite(latest.outsidePrs7d) ?? 0), 0),
+  };
+}
+
 export function createStatusReader(socketPath: string) {
   const client = new PlatformApiClient(socketPath);
   const get = <T>(path: ReadPath) => client.request<T>("GET", path);
@@ -80,7 +95,7 @@ export function createStatusReader(socketPath: string) {
   const spend = () => get<Health["spend"]>("/v1/spend/summary");
   const digest = (window: DigestWindow) => get<Digest>(`/v1/digest?window=${window}`);
 
-  function summary(snapshot: Health, spendSnapshot: Health["spend"], generatedAt: string) {
+  function summary(snapshot: Health, spendSnapshot: Health["spend"], adoption: AdoptionSummary, generatedAt: string) {
     return {
       pendingOwnerDecisions: snapshot.pendingOwnerDecisions.length,
       activeRuns: snapshot.activeRuns.length,
@@ -91,6 +106,7 @@ export function createStatusReader(socketPath: string) {
       connectedHosts: snapshot.hosts.filter(({ connectionState }) => connectionState === "connected").length,
       totalHosts: snapshot.hosts.length,
       spendStatus: spendSnapshot.status === "available" ? "available" : "unavailable",
+      adoption: adoptionCounts(adoption),
       generatedAt,
     };
   }
@@ -105,6 +121,7 @@ export function createStatusReader(socketPath: string) {
     const slugs = new Map(lanes.map(({ id, slug }) => [id, clean(slug)]));
     return {
       snapshot,
+      adoption: rawDigest.sections.adoption,
       lanes: lanes.map(({ id, slug, name, status, priorityRank }) => ({
         slug: clean(slug), name: clean(name), status: oneOf(status, laneStatuses),
         priorityRank: finite(priorityRank), goal: withGoal(goals.get(id) ?? null, clean),
@@ -126,8 +143,8 @@ export function createStatusReader(socketPath: string) {
 
   return {
     async statusSummary() {
-      const [snapshot, spendSnapshot] = await Promise.all([health(), spend()]);
-      return summary(snapshot, spendSnapshot, new Date().toISOString());
+      const [snapshot, spendSnapshot, adoption] = await Promise.all([health(), spend(), get<AdoptionSummary>("/v1/adoption")]);
+      return summary(snapshot, spendSnapshot, adoption, new Date().toISOString());
     },
     async listLanes() {
       return (await readDetails("01:00Z")).lanes;
@@ -136,17 +153,22 @@ export function createStatusReader(socketPath: string) {
       return (await readDetails("01:00Z")).decisions;
     },
     async readLatestDigest(window: DigestWindow) {
-      const [{ snapshot, lanes, decisions }, spendSnapshot] = await Promise.all([readDetails(window), spend()]);
-      const status = summary(snapshot, spendSnapshot, new Date().toISOString());
+      const [{ snapshot, adoption, lanes, decisions }, spendSnapshot] = await Promise.all([readDetails(window), spend()]);
+      const status = summary(snapshot, spendSnapshot, adoption, new Date().toISOString());
       const ownerAlerts = snapshot.policyAlerts.filter(isOwnerPageAlert);
       const alerts = policyCodes.map((code) => ({
         code, count: ownerAlerts.filter(({ ruleCode }) => code === ruleCode).length,
       })).filter(({ count }) => count > 0);
+      const counts = status.adoption;
       const markdown = [
         `# Ostrom digest · ${window}`,
         `Generated ${status.generatedAt}`,
         `${status.pendingOwnerDecisions} pending owner decisions · ${status.activeRuns} active runs · ${status.stalledRuns} stalled runs · ${status.openWaits} open waits · ${status.openPolicyAlerts} policy alerts`,
         `Spend data: ${status.spendStatus}`,
+        ...(counts.products ? ["### Open-source adoption",
+          `${counts.products} tracked products · ${counts.stars} stars · ${counts.forks} forks · `
+          + `${counts.uniqueVisitorsWeek} visitors · ${counts.uniqueClonersWeek} cloners · `
+          + `${counts.npmDownloads7d ?? "—"} npm downloads · ${counts.outsideIssues7d} outside issues · ${counts.outsidePrs7d} outside PRs (7d)`] : []),
         "## Open decisions",
         ...decisions.map(({ title, recommendation, options }) =>
           `- ${markdownText(title)} · ${markdownText(recommendation)}${options.map((option) => ` · ${markdownText(option)}`).join("")}`),

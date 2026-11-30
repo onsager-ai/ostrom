@@ -224,3 +224,6 @@ Each command starts with a fresh token, but a single Git/gh transfer that lasts 
 token lifetime can fail and must be retried explicitly. Minting on demand also costs API calls and
 requires the key file and the Ostrom checkout to remain available throughout the turn. Live proof
 of an App-authored sandbox PR, operator approval and App merge remains to be run by the operator.
+
+For the separate platform's daily GitHub and npm collector, see the
+[open-source adoption runbook](platform.md#open-source-adoption-collector).

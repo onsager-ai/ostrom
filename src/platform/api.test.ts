@@ -6,12 +6,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import { adoptionSnapshot, adoptionTraffic } from "./adoption.fixture.ts";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
 import { PlatformStore } from "./store.ts";
 import type { T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { spendWindow } from "./types.ts";
-import type { Decision, DecisionVerification, Goal, GoalAuditEvent, Lane, SpendRollup } from "./types.ts";
+import type { AdoptionSummary, Decision, DecisionVerification, Goal, GoalAuditEvent, Lane, SpendRollup } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -474,4 +475,35 @@ test("the Unix API upserts individual rollups and applies a batch atomically", a
   assert.deepEqual(await client.request("POST", route, [updated, weekly]), [updated, weekly]);
   assert.deepEqual(store.getSpendRollup(weekly, weekly.since), weekly);
   await assert.rejects(client.request("POST", route, null), { status: 400 });
+});
+
+test("adoption snapshots are validated on the private socket and available by GET", async (t) => {
+  const { client, socketPath } = await fixture(t);
+  const path = "/v1/adoption/snapshots";
+  const snapshot = adoptionSnapshot();
+  const dailyTraffic = [adoptionTraffic("2026-11-29")];
+  assert.deepEqual((await client.request<AdoptionSummary>("GET", "/v1/adoption")).products, []);
+  for (const invalid of [
+    {}, { snapshot: null, dailyTraffic }, { snapshot, dailyTraffic: null },
+    { snapshot: { ...snapshot, snapshotDate: "2026-11-31" }, dailyTraffic },
+    { snapshot: { ...snapshot, trafficWeekComplete: 1 }, dailyTraffic },
+    { snapshot: { ...snapshot, outsideIssues7d: "3" }, dailyTraffic },
+    { snapshot: { ...snapshot, npmDownloadsDay: null }, dailyTraffic },
+    { snapshot: { ...snapshot, outsideWindowEnd: snapshot.capturedAt }, dailyTraffic },
+    { snapshot: { ...snapshot, topReferrers: [{ referrer: "search", count: -1, uniques: 1 }] }, dailyTraffic },
+    { snapshot, dailyTraffic: [{ ...dailyTraffic[0], day: "2026-12-01" }] },
+  ]) {
+    const response = await rawPost(socketPath, path, JSON.stringify(invalid));
+    assert.equal(response.status, 400);
+  }
+  assert.deepEqual((await client.request<AdoptionSummary>("GET", "/v1/adoption")).products, []);
+  const good = await rawPost(socketPath, path, JSON.stringify({ snapshot, dailyTraffic }));
+  assert.equal(good.status, 201);
+  assert.deepEqual(good.data, { slug: snapshot.slug, snapshotDate: snapshot.snapshotDate });
+  await client.request("POST", path, { snapshot: { ...snapshot, stars: 45 }, dailyTraffic });
+  const summary = await client.request<AdoptionSummary>("GET", "/v1/adoption");
+  assert.deepEqual(summary.products, [{
+    latest: { ...snapshot, stars: 45, historyDays: 1 }, wow: null,
+    views7d: null, views7dDelta: null, clones7d: null, clones7dDelta: null,
+  }]);
 });

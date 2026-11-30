@@ -397,6 +397,50 @@ const migrations = [
     SELECT RAISE(ABORT, 'goal audit events are append-only');
   END;
   `,
+  `
+  CREATE TABLE IF NOT EXISTS adoption_snapshot (
+    product_slug TEXT NOT NULL,
+    name TEXT NOT NULL,
+    lane_slug TEXT,
+    repository TEXT NOT NULL,
+    npm_package TEXT,
+    snapshot_date TEXT NOT NULL,
+    captured_at TEXT NOT NULL,
+    stars INTEGER NOT NULL,
+    forks INTEGER NOT NULL,
+    views_14d INTEGER NOT NULL,
+    unique_visitors_14d INTEGER NOT NULL,
+    views_week INTEGER NOT NULL,
+    unique_visitors_week INTEGER NOT NULL,
+    traffic_week_start TEXT,
+    traffic_week_complete INTEGER NOT NULL CHECK (traffic_week_complete IN (0, 1)),
+    clones_14d INTEGER NOT NULL,
+    unique_cloners_14d INTEGER NOT NULL,
+    clones_week INTEGER NOT NULL,
+    unique_cloners_week INTEGER NOT NULL,
+    top_referrers_json TEXT NOT NULL CHECK (json_valid(top_referrers_json)),
+    npm_day_date TEXT,
+    npm_downloads_day INTEGER,
+    npm_downloads_7d INTEGER,
+    outside_window_start TEXT NOT NULL,
+    outside_window_end TEXT NOT NULL,
+    outside_issues_7d INTEGER NOT NULL,
+    outside_prs_7d INTEGER NOT NULL,
+    PRIMARY KEY (product_slug, snapshot_date)
+  ) STRICT;
+
+  CREATE TABLE IF NOT EXISTS adoption_traffic_daily (
+    product_slug TEXT NOT NULL,
+    repository TEXT NOT NULL,
+    day TEXT NOT NULL,
+    views INTEGER NOT NULL,
+    unique_visitors INTEGER NOT NULL,
+    clones INTEGER NOT NULL,
+    unique_cloners INTEGER NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (product_slug, day)
+  ) STRICT;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

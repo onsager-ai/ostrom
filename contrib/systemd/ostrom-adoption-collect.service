@@ -1,0 +1,12 @@
+[Unit]
+Description=Collect Ostrom open-source adoption snapshots
+Requires=ostrom-platform.service
+After=ostrom-platform.service
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=128M
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env ostrom-platform adoption collect --socket %t/ostrom/platform.sock --products-config %E/ostrom/adoption-products.json --tokens-file %E/ostrom/adoption-tokens.json

@@ -4,14 +4,16 @@ import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 
+import { isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
+import { isAdoptionPackage, isAdoptionRepository, isAdoptionSlug } from "./config.ts";
 import { migrate } from "./migrations.ts";
 import {
-  agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
+  adoptionDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
   decisionCategories, decisionStatuses, decisionUrgencies, frictionKinds, frictionStatuses,
   isSemonKey, laneStatuses, runStatuses, spendSources, spendWindow,
 } from "./types.ts";
 import type {
-  Agent, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
+  AdoptionDailyTraffic, AdoptionSnapshot, AdoptionSummary, Agent, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
   FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendRollup, SpendSnapshot,
   GitHubPrCheck, GitHubPrObservation, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
 } from "./types.ts";
@@ -79,6 +81,89 @@ export interface T3ThreadSnapshot {
   runs: Omit<UpsertRunInput, "semonSessionUid">[];
   waits?: T3WaitInput[];
   prs?: T3PrInput[];
+}
+
+const adoptionColumns = {
+  slug: "product_slug",
+  name: "name",
+  laneSlug: "lane_slug",
+  repository: "repository",
+  npmPackage: "npm_package",
+  snapshotDate: "snapshot_date",
+  capturedAt: "captured_at",
+  stars: "stars",
+  forks: "forks",
+  views14d: "views_14d",
+  uniqueVisitors14d: "unique_visitors_14d",
+  viewsWeek: "views_week",
+  uniqueVisitorsWeek: "unique_visitors_week",
+  trafficWeekStart: "traffic_week_start",
+  trafficWeekComplete: "traffic_week_complete",
+  clones14d: "clones_14d",
+  uniqueCloners14d: "unique_cloners_14d",
+  clonesWeek: "clones_week",
+  uniqueClonersWeek: "unique_cloners_week",
+  topReferrers: "top_referrers_json",
+  npmDayDate: "npm_day_date",
+  npmDownloadsDay: "npm_downloads_day",
+  npmDownloads7d: "npm_downloads_7d",
+  outsideWindowStart: "outside_window_start",
+  outsideWindowEnd: "outside_window_end",
+  outsideIssues7d: "outside_issues_7d",
+  outsidePrs7d: "outside_prs_7d",
+} satisfies Record<keyof AdoptionSnapshot, string>;
+
+const adoptionFields = Object.entries(adoptionColumns) as Array<[keyof AdoptionSnapshot, string]>;
+const adoptionSelect = adoptionFields.map(([field, column]) => `s.${column} AS ${field}`).join(", ");
+const adoptionUpsert = `INSERT INTO adoption_snapshot (${Object.values(adoptionColumns).join(", ")})
+  VALUES (${adoptionFields.map(() => "?").join(", ")})
+  ON CONFLICT (product_slug, snapshot_date) DO UPDATE SET
+    ${adoptionFields.filter(([field]) => field !== "slug" && field !== "snapshotDate")
+      .map(([, column]) => `${column} = excluded.${column}`).join(", ")}
+  WHERE excluded.captured_at >= adoption_snapshot.captured_at`;
+
+type AdoptionRow = Omit<AdoptionSnapshot, "trafficWeekComplete" | "topReferrers"> & {
+  trafficWeekComplete: number;
+  topReferrers: string;
+};
+
+function validateAdoptionSnapshot(snapshot: AdoptionSnapshot): string {
+  if (typeof snapshot !== "object" || snapshot === null || !isAdoptionSlug(snapshot.slug)
+    || !isAdoptionRepository(snapshot.repository) || (snapshot.laneSlug !== null && !isAdoptionSlug(snapshot.laneSlug))
+    || (snapshot.npmPackage !== null && !isAdoptionPackage(snapshot.npmPackage))) {
+    throw new PlatformValidationError("invalid adoption product");
+  }
+  nonEmpty(snapshot.name, "name");
+  const capturedAt = isoTimestamp(snapshot.capturedAt, "capturedAt");
+  const day = snapshot.snapshotDate;
+  if (!isAdoptionDay(day) || day !== capturedAt.slice(0, 10)
+    || isoTimestamp(snapshot.outsideWindowStart, "outsideWindowStart") !== `${offsetDay(day, -7)}T00:00:00.000Z`
+    || isoTimestamp(snapshot.outsideWindowEnd, "outsideWindowEnd") !== `${day}T00:00:00.000Z`) {
+    throw new PlatformValidationError("invalid adoption snapshot date or outside window");
+  }
+  const weekStart = snapshot.trafficWeekStart;
+  if (typeof snapshot.trafficWeekComplete !== "boolean"
+    || (weekStart !== null && (!isAdoptionDay(weekStart) || weekStart > day))
+    || snapshot.trafficWeekComplete !== (weekStart !== null && offsetDay(weekStart, 7) <= day)) {
+    throw new PlatformValidationError("invalid adoption traffic week");
+  }
+  if (snapshot.npmPackage === null
+    ? snapshot.npmDayDate !== null || snapshot.npmDownloadsDay !== null || snapshot.npmDownloads7d !== null
+    : snapshot.npmDayDate !== offsetDay(day, -1) || !isAdoptionCount(snapshot.npmDownloadsDay)
+      || !isAdoptionCount(snapshot.npmDownloads7d)) {
+    throw new PlatformValidationError("invalid adoption npm downloads");
+  }
+  for (const field of ["stars", "forks", "views14d", "uniqueVisitors14d", "viewsWeek", "uniqueVisitorsWeek",
+    "clones14d", "uniqueCloners14d", "clonesWeek", "uniqueClonersWeek", "outsideIssues7d", "outsidePrs7d"] as const) {
+    if (!isAdoptionCount(snapshot[field])) throw new PlatformValidationError(`invalid adoption ${field}`);
+  }
+  if (!Array.isArray(snapshot.topReferrers) || snapshot.topReferrers.length > 10
+    || !snapshot.topReferrers.every((entry) => entry !== null && typeof entry === "object"
+      && typeof entry.referrer === "string" && entry.referrer.trim() !== "" && entry.referrer.length <= 1024
+      && isAdoptionCount(entry.count) && isAdoptionCount(entry.uniques))) {
+    throw new PlatformValidationError("invalid adoption referrers");
+  }
+  return capturedAt;
 }
 
 const t3HostColumns = `host_id AS hostId, label, mcp_url AS mcpUrl, web_url AS webUrl, origin_namespace AS originNamespace,
@@ -298,10 +383,10 @@ export class PlatformStore {
     return row;
   }
 
-  private transaction<T>(operation: () => T): T {
+  private transaction<T>(operation: () => T, mode: "read" | "write" = "write"): T {
     // Nested store operations share the outer transaction and its rollback.
     if (this.db.isTransaction) return operation();
-    this.db.exec("BEGIN IMMEDIATE");
+    this.db.exec(mode === "read" ? "BEGIN" : "BEGIN IMMEDIATE");
     try {
       const result = operation();
       this.db.exec("COMMIT");
@@ -310,6 +395,86 @@ export class PlatformStore {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  recordAdoptionSnapshot(snapshot: AdoptionSnapshot, dailyTraffic: AdoptionDailyTraffic[]): void {
+    const capturedAt = validateAdoptionSnapshot(snapshot);
+    if (!Array.isArray(dailyTraffic)) throw new PlatformValidationError("expected dailyTraffic array");
+    const days = new Set<string>();
+    for (const row of dailyTraffic) {
+      if (row === null || typeof row !== "object" || !isAdoptionDay(row.day) || row.day > snapshot.snapshotDate
+        || days.has(row.day) || ![row.views, row.uniqueVisitors, row.clones, row.uniqueCloners].every(isAdoptionCount)) {
+        throw new PlatformValidationError("invalid or duplicate adoption daily traffic");
+      }
+      days.add(row.day);
+    }
+    const stored = {
+      ...snapshot, capturedAt, trafficWeekComplete: Number(snapshot.trafficWeekComplete),
+      outsideWindowStart: isoTimestamp(snapshot.outsideWindowStart, "outsideWindowStart"),
+      outsideWindowEnd: isoTimestamp(snapshot.outsideWindowEnd, "outsideWindowEnd"),
+      topReferrers: JSON.stringify(snapshot.topReferrers.map(({ referrer, count, uniques }) => ({ referrer, count, uniques }))),
+    };
+    this.transaction(() => {
+      this.db.prepare(adoptionUpsert).run(...adoptionFields.map(([field]) => stored[field]));
+      const upsertDay = this.db.prepare(`INSERT INTO adoption_traffic_daily
+        (product_slug, repository, day, views, unique_visitors, clones, unique_cloners, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (product_slug, day) DO UPDATE SET repository = excluded.repository,
+          views = excluded.views, unique_visitors = excluded.unique_visitors,
+          clones = excluded.clones, unique_cloners = excluded.unique_cloners, updated_at = excluded.updated_at
+        WHERE excluded.updated_at >= adoption_traffic_daily.updated_at`);
+      for (const { day, views, uniqueVisitors, clones, uniqueCloners } of dailyTraffic) {
+        upsertDay.run(snapshot.slug, snapshot.repository, day, views, uniqueVisitors, clones, uniqueCloners, capturedAt);
+      }
+    });
+  }
+
+  readAdoptionSummary(nowIso = this.now()): AdoptionSummary {
+    const observedAt = isoTimestamp(nowIso, "observedAt");
+    return this.transaction(() => {
+      const snapshots = this.all<AdoptionRow>(`SELECT ${adoptionSelect} FROM adoption_snapshot s
+        JOIN (SELECT product_slug, max(snapshot_date) AS snapshot_date FROM adoption_snapshot GROUP BY product_slug) latest
+          USING (product_slug, snapshot_date)
+        ORDER BY s.product_slug`);
+      const products = snapshots.map((row) => {
+        const { slug, repository, snapshotDate } = row;
+        const priorWeek = offsetDay(snapshotDate, -7);
+        const baseline = this.get<AdoptionRow>(`SELECT ${adoptionSelect} FROM adoption_snapshot s
+          WHERE product_slug = ? AND repository = ? COLLATE NOCASE AND snapshot_date BETWEEN ? AND ?
+          ORDER BY snapshot_date DESC LIMIT 1`, slug, repository, offsetDay(snapshotDate, -10), priorWeek);
+        const deltas = {} as Record<typeof adoptionDeltaFields[number], number | null>;
+        if (baseline !== null) {
+          for (const key of adoptionDeltaFields) {
+            const before = baseline[key];
+            const after = row[key];
+            const samePackage = !key.startsWith("npm") || row.npmPackage === baseline.npmPackage;
+            deltas[key] = before === null || after === null || !samePackage ? null : after - before;
+          }
+        }
+        const wow = baseline === null ? null : { baselineDate: baseline.snapshotDate, ...deltas };
+
+        const { historyDays = 0 } = this.get<{ historyDays: number }>(`SELECT count(*) AS historyDays
+          FROM adoption_traffic_daily WHERE product_slug = ? AND repository = ? COLLATE NOCASE AND day <= ?`,
+        slug, repository, snapshotDate) ?? {};
+        const daily = this.all<Pick<AdoptionDailyTraffic, "day" | "views" | "clones">>(`SELECT day, views, clones
+          FROM adoption_traffic_daily WHERE product_slug = ? AND repository = ? COLLATE NOCASE AND day >= ? AND day < ?
+          ORDER BY day`, slug, repository, offsetDay(snapshotDate, -14), snapshotDate);
+        const sum = (rows: typeof daily, field: "views" | "clones") => rows.reduce((total, day) => total + day[field], 0);
+        // The range contains 14 complete UTC days, so 14 unique rows guarantee no gaps.
+        const views7d = daily.length === 14 ? sum(daily.slice(7), "views") : null;
+        const clones7d = daily.length === 14 ? sum(daily.slice(7), "clones") : null;
+        return {
+          latest: {
+            ...row, historyDays, trafficWeekComplete: row.trafficWeekComplete === 1,
+            topReferrers: JSON.parse(row.topReferrers) as AdoptionSnapshot["topReferrers"],
+          },
+          wow, views7d, clones7d,
+          views7dDelta: views7d === null ? null : views7d - sum(daily.slice(0, 7), "views"),
+          clones7dDelta: clones7d === null ? null : clones7d - sum(daily.slice(0, 7), "clones"),
+        };
+      });
+      return { observedAt, products };
+    }, "read");
   }
 
   private validateLane(id: string | null | undefined): void {

@@ -12,7 +12,7 @@ const resourceMetadataPath = "/.well-known/oauth-protected-resource/mcp";
 const defaultVersion = "2025-06-18";
 const versions = [defaultVersion, "2026-07-28"];
 const tools = [
-  { name: "status_summary", description: "Read aggregate platform health and spend availability." },
+  { name: "status_summary", description: "Read aggregate platform health, adoption counts, and spend availability." },
   { name: "list_lanes", description: "List lanes and their current goals." },
   { name: "list_open_decisions", description: "List pending decisions and their options." },
   { name: "read_latest_digest", description: "Read a sanitized digest for the requested window." },
