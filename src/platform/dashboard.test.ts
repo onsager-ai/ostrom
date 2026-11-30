@@ -885,18 +885,20 @@ test("preview shows the Factory directly below the summary when health provides 
     assert(!overview(blank).some((node) => node.className.includes("factory")));
     const cards = overview({ ...blank, health: { ...health, factory } });
     assert.equal(cards[1].className, "summary");
-    const card = cards[2];
-    assert.equal(card.querySelector("h2").textContent, "Factory");
-    assert.equal(descendants(card).filter((node) => node.className === "factory-metric").length, 6);
-    assert.match(card.textContent, /Shipped \/ 10 prompts—0 PRs \+ 0 goals · 0 prompts\/d vs 53\/d baseline/);
-    assert.match(card.textContent, /CI failure rate—0\/0 PRs · 0 2-fail stops/);
-    assert.match(card.textContent, /CI-verified merges—0\/0 merged · CI pass only/);
-    assert.match(card.textContent, /14-day output vs\. owner prompts.*53\/d S5 baseline11-1511-28/);
-    const plot = descendants(card).find((node) => node.tag === "svg" && node.attrs.class === "factory-plot");
-    assert.equal(plot.children.filter((node) => node.tag === "rect").length, 14);
-    assert(plot.querySelector("polyline"));
-    assert(plot.querySelector("line").attrs["stroke-dasharray"]);
-    assert(!plot.querySelector("text"));
+    {
+      const renderedFactory = cards[2];
+      assert.equal(renderedFactory.querySelector("h2").textContent, "Factory");
+      assert.equal(descendants(renderedFactory).filter((node) => node.className === "factory-metric").length, 6);
+      assert.match(renderedFactory.textContent, /Shipped \/ 10 prompts—0 PRs \+ 0 goals · 0 prompts\/d vs 53\/d baseline/);
+      assert.match(renderedFactory.textContent, /CI failure rate—0\/0 PRs · 0 2-fail stops/);
+      assert.match(renderedFactory.textContent, /CI-verified merges—0\/0 merged · CI pass only/);
+      assert.match(renderedFactory.textContent, /14-day output vs\. owner prompts.*53\/d S5 baseline11-1511-28/);
+      const plot = descendants(renderedFactory).find((node) => node.tag === "svg" && node.attrs.class === "factory-plot");
+      assert.equal(plot.children.filter((node) => node.tag === "rect").length, 14);
+      assert(plot.querySelector("polyline"));
+      assert(plot.querySelector("line").attrs["stroke-dasharray"]);
+      assert(!plot.querySelector("text"));
+    }
   `, { assert, factory });
 });
 

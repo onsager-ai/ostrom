@@ -715,7 +715,8 @@ function reconcileFactoryPr(store: PlatformStore, hostId: string, threadId: stri
 test("the merge timestamp migration retains legacy PR wakes as a fallback after reconciliation", (t) => {
   const { store, db, path } = disk(t);
   const wake = "2026-11-21T08:00:00.000Z";
-  const sync = "2026-11-27T08:00:00.000Z";
+  // The 7-day UTC window [day-6..day] is inclusive: 11-21 is outside 11-22..11-28 but inside 14 days.
+  const sync = "2026-11-28T08:00:00.000Z";
   reconcileFactoryPr(store, "east", "one", 7, wake);
   store.recordT3PrWake({ hostId: "east", threadId: "one", prHost: "github.com", repository: "example/project", number: 7,
     outcome: "merged", summary: "Merged", occurredAt: wake, watchEnded: true });
