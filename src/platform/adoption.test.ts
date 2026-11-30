@@ -490,7 +490,45 @@ test("collects token-free Bluesky profiles and batches deduplicated post referen
     likeCount: null, repostCount: null, replyCount: null, quoteCount: null, viewsCount: null,
   });
   assert.equal(result.posts.find(({ uri }) => uri === blueskyUri("file-native-id"))?.label, "Campaign item");
-  assert.equal(result.posts.at(-1)?.publishedAt, "2026-11-22T10:00:00.000Z");
+  assert.equal(result.posts.at(-1)?.publishedAt, null);
+});
+
+test("normalizes handle AT-URIs to DIDs and matches unprofiled handle references", async () => {
+  const handleUri = `at://${blueskyHandle}/app.bsky.feed.post/post1`;
+  const didUri = blueskyUri("post1");
+  const calls: string[][] = [];
+  const fetcher: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith(".getProfile")) return Response.json({ did: blueskyDid, handle: blueskyHandle });
+    assert.ok(url.pathname.endsWith(".getPosts"));
+    const uris = url.searchParams.getAll("uris");
+    calls.push(uris);
+    return Response.json({ posts: uris.map((uri) => ({ uri, author: { did: blueskyDid, handle: blueskyHandle },
+      likeCount: 7, repostCount: 3, record: { createdAt: "2026-11-20T10:00:00Z" } })) });
+  };
+  const profiled = await collectPublishedPosts({ actors: [{ actor: blueskyDid }],
+    uris: [{ uri: handleUri }, { uri: didUri }], kirznerCampaignFiles: [], kirznerPublishStatusUrls: [] }, capturedAt, fetcher);
+  assert.deepEqual(calls, [[didUri]]);
+  assert.equal(profiled.posts.length, 1);
+  assert.equal(profiled.posts[0]?.uri, didUri);
+  assert.equal(profiled.posts[0]?.likeCount, 7);
+  assert.equal(profiled.posts[0]?.repostCount, 3);
+
+  const unprofiledHandle = "unlisted.bsky.social";
+  const unprofiledUri = `at://${unprofiledHandle}/app.bsky.feed.post/post2`;
+  const unprofiledDidUri = blueskyUri("post2");
+  const unprofiled = await collectPublishedPosts({ actors: [], uris: [{ uri: unprofiledUri }],
+    kirznerCampaignFiles: [], kirznerPublishStatusUrls: [] }, capturedAt, async (input) => {
+    const url = new URL(String(input));
+    assert.ok(url.pathname.endsWith(".getPosts"));
+    return Response.json({ posts: [{ uri: unprofiledDidUri, author: { did: blueskyDid, handle: unprofiledHandle },
+      likeCount: 11, repostCount: 4, record: {} }] });
+  });
+  assert.equal(unprofiled.posts.length, 1);
+  assert.equal(unprofiled.posts[0]?.uri, unprofiledDidUri);
+  assert.equal(unprofiled.posts[0]?.likeCount, 11);
+  assert.equal(unprofiled.posts[0]?.repostCount, 4);
+  assert.equal(unprofiled.posts[0]?.publishedAt, null);
 });
 
 test("posts-only collection needs no GitHub configuration and persists healthy rows on partial failure", async (t) => {
@@ -502,7 +540,7 @@ test("posts-only collection needs no GitHub configuration and persists healthy r
   const stderr: string[] = [];
   const io = { env, stdout: { write: (line: string) => stdout.push(line) }, stderr: { write: (line: string) => stderr.push(line) } };
   const collect = ["adoption", "collect", "--posts-only", "--db", db, "--now", capturedAt];
-  assert.equal(await runPlatformCli(collect, io), 0);
+  assert.equal(await runPlatformCli(collect, io), 1);
   assert.match(stdout.pop() ?? "", /unconfigured/);
   assert.equal(await runPlatformCli([...collect, "--bluesky-config", file], io), 1);
   assert.match(stderr.pop() ?? "", /cannot read adoption Bluesky config/);

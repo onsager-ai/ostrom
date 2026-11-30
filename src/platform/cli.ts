@@ -314,7 +314,7 @@ async function collectAdoption(call: Call, flags: Map<string, string>, env: Node
   }
   return {
     data: { capturedAt, recorded, failed, ...(publishedPosts === undefined ? {} : { publishedPosts }) },
-    exitCode: failed.length || publishedPosts?.errors.length ? 1 : 0,
+    exitCode: failed.length || publishedPosts?.errors.length || (postsOnly && config === null) ? 1 : 0,
     text: lines.join("\n"),
   };
 }

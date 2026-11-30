@@ -267,6 +267,12 @@ export async function collectPublishedPosts(
   const references = new Map<string, BlueskyPostReference>();
   const didByActor = new Map<string, string>();
   const didByHandle = new Map<string, string>();
+  const canonicalUri = (uri: string) => {
+    const match = /^at:\/\/([^/]+)(\/app\.bsky\.feed\.post\/[^/]+)$/.exec(uri);
+    const did = match && didByHandle.get(match[1]!.toLowerCase());
+    return did ? `at://${did}${match[2]}` : uri;
+  };
+  const uriKey = (uri: string) => uri.replace(/^at:\/\/([^/]+)/, (_match, authority: string) => `at://${authority.toLowerCase()}`);
   const add = (post: BlueskyPostReference) => {
     if (!references.has(post.uri)) references.set(post.uri, post);
   };
@@ -334,7 +340,12 @@ export async function collectPublishedPosts(
     }
   }
 
-  const requested = [...references.values()];
+  const canonicalReferences = new Map<string, BlueskyPostReference>();
+  for (const post of references.values()) {
+    const uri = canonicalUri(post.uri);
+    if (!canonicalReferences.has(uri)) canonicalReferences.set(uri, { ...post, uri });
+  }
+  const requested = [...canonicalReferences.values()];
   for (let start = 0; start < requested.length; start += 25) {
     const batch = requested.slice(start, start + 25);
     try {
@@ -342,9 +353,21 @@ export async function collectPublishedPosts(
       for (const { uri } of batch) params.append("uris", uri);
       const returned = await bluesky("app.bsky.feed.getPosts", params, `Bluesky getPosts batch ${start / 25 + 1}`,
         (value) => array(object(value)["posts"]).map(object));
-      const byUri = new Map(returned.map((post) => [post["uri"], post] as const));
+      const byUri = new Map<string, Record<string, unknown>>();
+      for (const post of returned) {
+        const postUri = post["uri"];
+        if (typeof postUri !== "string") continue;
+        byUri.set(uriKey(postUri), post);
+        const author = post["author"] == null ? {} : object(post["author"]);
+        const authorHandle = author["handle"];
+        const rkey = postUri.split("/").at(-1);
+        if (isBlueskyHandle(authorHandle) && rkey) {
+          byUri.set(uriKey(`at://${authorHandle}/app.bsky.feed.post/${rkey}`), post);
+        }
+      }
       const rows = batch.map(({ uri, label, productSlug }) => {
-        const post = byUri.get(uri);
+        const post = byUri.get(uriKey(uri));
+        const responseUri = typeof post?.["uri"] === "string" ? canonicalUri(post["uri"]) : uri;
         const record = post?.["record"] == null ? {} : object(post["record"]);
         const author = post?.["author"] == null ? {} : object(post["author"]);
         const authority = uri.split("/")[2];
@@ -352,9 +375,9 @@ export async function collectPublishedPosts(
         const handle = isBlueskyHandle(author["handle"]) ? author["handle"] : null;
         const excerpt = plainText(record["text"]);
         return {
-          ...snapshot, uri, actor, handle, label: label ?? null, productSlug: productSlug ?? null,
+          ...snapshot, uri: responseUri, actor, handle, label: label ?? null, productSlug: productSlug ?? null,
           postText: excerpt === undefined ? null : Array.from(excerpt).slice(0, 120).join("").trimEnd(),
-          publishedAt: publicTimestamp(record["createdAt"]) ?? publicTimestamp(post?.["indexedAt"]),
+          publishedAt: publicTimestamp(record["createdAt"]),
           likeCount: nullableCount(post?.["likeCount"]), repostCount: nullableCount(post?.["repostCount"]),
           replyCount: nullableCount(post?.["replyCount"]), quoteCount: nullableCount(post?.["quoteCount"]), viewsCount: null,
         };
