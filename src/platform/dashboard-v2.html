@@ -319,6 +319,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 .adoption-table .tag { font-size: inherit }
 .adoption-table td { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px }
 .adoption-table .adoption-detail { display: block; font-weight: 400 }
+.adoption-table .adoption-referrer { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 @media (min-width: 680px) {
   .adoption-table thead { display: block; position: static; width: auto; height: auto; clip-path: none }
   .adoption-table tr { grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(0, .8fr)) repeat(4, minmax(0, 1fr)) minmax(0, 1.1fr); gap: 8px }
@@ -1085,12 +1086,17 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const title = "Open-source adoption";
     const products = adoption?.products;
     if (!products?.length) return card(title, "activity", body(note(adoption ? "No snapshots yet." : "Adoption data unavailable.")));
-    const labels = ["Product", "Stars", "Forks", "Visitors 7d", "Cloners 7d", "npm 7d", "Outside I/PR 7d", "Top referrer"];
+    const labels = ["Product", "Stars", "Forks", "Visitors 7d", "Cloners 7d*", "npm 7d*", "Outside I/PR 7d", "Top referrer"];
+    const trafficNote = "* Cloners 7d and npm 7d: includes our own hosts/CI, not adoption. Adoption signals: stars, unique visitors, and non-1P issues/PRs.";
     const counts = new Intl.NumberFormat("en-US");
     const value = (count, delta) => count == null ? "—"
       : counts.format(count) + (delta == null ? "" : ` (${delta > 0 ? "+" : ""}${counts.format(delta)})`);
     const role = (node, name) => { node.setAttribute("role", name); return node; };
-    const header = role(group("tr", "", ...labels.map((label) => role(el("th", label), "columnheader"))), "row");
+    const header = role(group("tr", "", ...labels.map((label, index) => {
+      const cell = role(el("th", label), "columnheader");
+      if (index === 4 || index === 5) cell.setAttribute("title", trafficNote);
+      return cell;
+    })), "row");
     const rows = products.map(({ latest, wow }) => {
       const referrer = latest.topReferrers[0];
       const cells = [
@@ -1100,15 +1106,15 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
         [value(latest.uniqueClonersWeek, wow?.uniqueClonersWeek)],
         [value(latest.npmDownloads7d, wow?.npmDownloads7d), latest.npmPackage],
         [`${value(latest.outsideIssues7d, wow?.outsideIssues7d)} / ${value(latest.outsidePrs7d, wow?.outsidePrs7d)}`],
-        [referrer?.referrer ?? "—", referrer ? `${counts.format(referrer.uniques)} unique` : ""],
+        [referrer?.referrer ?? "—", referrer ? `${counts.format(referrer.uniques)} unique` : "", "referrer"],
       ];
       const name = group("div", "lineup", el("strong", latest.name), ...(latest.archived === true ? [tag("Archived")] : []));
       const product = role(group("th", "", name, el("span", latest.repository, "adoption-detail muted")), "rowheader");
       product.scope = "row";
-      const details = cells.map(([count, detail], index) => {
+      const details = cells.map(([count, detail, kind], index) => {
         const label = el("span", labels[index + 1], "adoption-label muted");
         label.setAttribute("aria-hidden", "true");
-        const metric = group("span", "", el("span", count), ...(detail ? [el("span", detail, "adoption-detail muted")] : []));
+        const metric = group("span", "", el("span", count, kind === "referrer" ? "adoption-referrer" : ""), ...(detail ? [el("span", detail, "adoption-detail muted")] : []));
         return role(group("td", "", label, metric), "cell");
       });
       return role(group("tr", "", product, ...details), "row");
@@ -1116,7 +1122,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const table = role(group("table", "adoption-table", role(group("thead", "", header), "rowgroup"),
       role(group("tbody", "", ...rows), "rowgroup")), "table");
     table.setAttribute("aria-label", title);
-    return card(title, "activity", body(table));
+    return card(title, "activity", body(note(trafficNote), table));
   }
 
   function overview(ctx) {

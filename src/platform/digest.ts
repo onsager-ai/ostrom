@@ -108,6 +108,8 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
     `Owner interventions by day: ${interventionsByDay.map(({ day, count }) => `${day} (${count})`).join(", ")}.`,
     `Owner question cards by day: ${ownerQuestionCardsByDay.map(({ day, count }) => `${day} (${count})`).join(", ")}.`,
     ...(adoption.products.length ? [`### Open-source adoption
+Adoption signals: stars, unique visitors, and non-1P issues/PRs. Cloners 7d and npm 7d: includes our own hosts/CI, not adoption.
+
 | Product | Stars | Forks | Visitors 7d | Cloners 7d | npm 7d | Outside issues 7d | Outside PRs 7d |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 ${adoption.products.map(({ latest, wow }) => [

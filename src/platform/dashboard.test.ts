@@ -1395,9 +1395,11 @@ test("preview reads adoption and renders the overview table with partial weeks a
   await new Promise<void>((resolve) => { setImmediate(resolve); });
   assert.equal(requests, 1);
   assert.equal(browser.rows, 2);
-  assert.match(browser.panel.textContent, /Documentationexample-org\/docs.*Visitors 7d19Partial week.*npm 7d—/);
+  assert.match(browser.panel.textContent, /includes our own hosts\/CI, not adoption/);
+  assert.match(browser.panel.textContent, /Adoption signals: stars, unique visitors, and non-1P issues\/PRs/);
+  assert.match(browser.panel.textContent, /Documentationexample-org\/docs.*Visitors 7d19Partial week.*npm 7d\*—/);
   assert.match(browser.panel.textContent, /Example SDKArchivedexample-org\/sdkStars42 \(\+3\)Forks8 \(-1\)/);
-  assert.match(browser.panel.textContent, /Cloners 7d6 \(\+2\)npm 7d87 \(0\)@example\/sdk/);
+  assert.match(browser.panel.textContent, /Cloners 7d\*6 \(\+2\)npm 7d\*87 \(0\)@example\/sdk/);
   assert.match(browser.panel.textContent, /Outside I\/PR 7d3 \(0\) \/ 2 \(\+2\).*Example search7 unique/);
   mode = "empty";
   await browser.refresh();
