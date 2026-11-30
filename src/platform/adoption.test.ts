@@ -517,7 +517,10 @@ test("normalizes handle AT-URIs to DIDs and matches unprofiled handle references
   const unprofiledHandle = "unlisted.bsky.social";
   const unprofiledUri = `at://${unprofiledHandle}/app.bsky.feed.post/post2`;
   const unprofiledDidUri = blueskyUri("post2");
-  const unprofiled = await collectPublishedPosts({ actors: [], uris: [{ uri: unprofiledUri }],
+  const unprofiled = await collectPublishedPosts({ actors: [], uris: [
+    { uri: unprofiledUri, label: "Unprofiled reference" },
+    { uri: unprofiledDidUri, productSlug: "kirzner" },
+  ],
     kirznerCampaignFiles: [], kirznerPublishStatusUrls: [] }, capturedAt, async (input) => {
     const url = new URL(String(input));
     assert.ok(url.pathname.endsWith(".getPosts"));
@@ -528,6 +531,8 @@ test("normalizes handle AT-URIs to DIDs and matches unprofiled handle references
   assert.equal(unprofiled.posts[0]?.uri, unprofiledDidUri);
   assert.equal(unprofiled.posts[0]?.likeCount, 11);
   assert.equal(unprofiled.posts[0]?.repostCount, 4);
+  assert.equal(unprofiled.posts[0]?.label, "Unprofiled reference");
+  assert.equal(unprofiled.posts[0]?.productSlug, "kirzner");
   assert.equal(unprofiled.posts[0]?.publishedAt, null);
 });
 

@@ -382,7 +382,15 @@ export async function collectPublishedPosts(
           replyCount: nullableCount(post?.["replyCount"]), quoteCount: nullableCount(post?.["quoteCount"]), viewsCount: null,
         };
       });
-      posts.push(...rows);
+      for (const row of rows) {
+        const existing = posts.find((post) => post.uri === row.uri);
+        if (existing) {
+          existing.label ??= row.label;
+          existing.productSlug ??= row.productSlug;
+        } else {
+          posts.push(row);
+        }
+      }
     } catch (error) {
       errors.push((error as Error).message);
     }
