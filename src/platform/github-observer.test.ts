@@ -111,6 +111,50 @@ test("backfills the newest unchecked merges within 14 UTC days and backs off err
   assert.deepEqual(targets(), [6, 4, 3, 2]);
 });
 
+test("undated T3 merges stop polling when checked or closed and back off on GitHub errors", async (t) => {
+  let clock = now;
+  const store = PlatformStore.open(":memory:", { now: () => clock });
+  t.after(() => store.close());
+  const hostId = "east", threadId = "thread", repository = "example-org/example-app";
+  const reconcile = () => store.reconcileT3Host({ hostId, label: "East", mcpUrl: "https://t3.example/mcp",
+    originNamespace: null, connectionState: "connected" }, [{ threadId, runs: [],
+    agent: { id: "worker", label: "Worker", role: "worker", connectorKind: "t3", hostId, externalRef: threadId, status: "idle" },
+    prs: [1, 2, 3].map((number) => ({ hostId, threadId, prHost: "github.com", repository, number, url: "", source: "watch",
+      state: "merged" as const, watching: false, title: null, headBranch: null, baseBranch: null, isDraft: false })),
+  }], { observedAt: clock });
+  reconcile();
+  store.recordGitHubPrCheck(repository, 3, { headSha: sha, isDraft: false, rollupState: "success",
+    totalChecks: 1, failedChecks: 0, mergedChecked: true });
+  const fetched: string[] = [];
+  const tick = () => pollGitHubPrs(store, async (path) => {
+    fetched.push(path);
+    if (path.endsWith("/pulls/1")) return { state: "closed", merged_at: null, head: { sha } };
+    throw new Error("GitHub unavailable");
+  });
+  await tick();
+  assert.equal(store.listT3ThreadPrs().find(({ number }) => number === 1)?.state, "closed");
+  assert.equal(store.listGitHubPrChecks().find(({ number }) => number === 1)?.mergedCheckedAt, null);
+  reconcile(); // A stale T3 snapshot can still report the closed PR as merged.
+  clock = "2026-11-27T13:05:00.000Z";
+  await tick();
+  assert.deepEqual(fetched, [`repos/${repository}/pulls/1`, `repos/${repository}/pulls/2`]);
+  clock = "2026-11-27T14:00:00.001Z";
+  assert.deepEqual(store.listGitHubPrTargets().map(({ number }) => number), [2]);
+  store.upsertGitHubMergedPrs([{ repository, number: 1, mergedAt: clock }]);
+  assert.deepEqual(store.listGitHubPrTargets().map(({ number }) => number), [1, 2]);
+});
+
+test("warns when tracked merge sync reaches its page cap inside the lookback", async () => {
+  const repository = "example-org/example-app";
+  const warnings: string[] = [];
+  const result = await syncTrackedRepoMerges(() => assert.fail("no merged PRs"), [repository], "2026-11-26T00:00:00.000Z", {
+    maxPages: 1, read: async () => Array.from({ length: 100 }, () => ({ merged_at: null, updated_at: now })),
+    log: (message) => warnings.push(message),
+  });
+  assert.deepEqual(result, { reposScanned: 1, mergedUpserted: 0, errors: [] });
+  assert.deepEqual(warnings, [`GitHub merge sync reached the 1-page limit for ${repository}. The lookback may be incomplete.`]);
+});
+
 test("tracked merge sync pages by update time and counts canonical merges with or without T3 links", async (t) => {
   const store = PlatformStore.open(":memory:", { now: () => now });
   t.after(() => store.close());

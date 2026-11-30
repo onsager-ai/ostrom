@@ -1151,6 +1151,7 @@ export class PlatformStore {
     const start14d = offsetDay(today, -13);
     const tomorrow = offsetDay(today, 1);
 
+    // Once populated, the tracked repository table is the sole Factory merge source, excluding untracked T3 links.
     const mergedPrsSql = this.get("SELECT 1 FROM github_merged_pr LIMIT 1") === null
       ? `SELECT * FROM (${linkedMergesSql}) WHERE merged_at IS NOT NULL` : trackedMergesSql;
     const merges = this.all<{ day: string; count: number; observed: number; verified: number }>(`WITH merged AS (${mergedPrsSql})
@@ -1627,7 +1628,9 @@ export class PlatformStore {
         SELECT merged.repository, merged.number, merged.watching, merged.is_draft, merged.merged_at
         FROM merged LEFT JOIN github_pr_check AS ci USING (repository, number)
         WHERE merged.pr_host = 'github.com'
-          AND (merged.merged_at IS NULL OR (merged.merged_at >= ? AND merged.merged_at <= ? AND ci.merged_checked_at IS NULL))
+          AND ((merged.merged_at IS NULL AND ci.rollup_state IS NOT 'closed')
+            OR (merged.merged_at >= ? AND merged.merged_at <= ?))
+          AND ci.merged_checked_at IS NULL
           AND (ci.last_error IS NULL OR ci.last_checked_at < ?)
         ORDER BY merged.merged_at DESC, merged.repository, merged.number LIMIT ?
       ), targets AS (
@@ -1679,6 +1682,11 @@ export class PlatformStore {
         .run(repository, number, check.headSha, Number(check.isDraft), check.rollupState, check.totalChecks, check.failedChecks,
           heads.size, streak, JSON.stringify([...heads]), now, check.rollupState === "error" ? "GitHub PR checks unavailable" : null,
           now, mergedCheckedAt);
+      if (check.rollupState === "closed") {
+        this.db.prepare(`UPDATE t3_thread_pr SET state = 'closed'
+          WHERE lower(pr_host) = 'github.com' AND lower(repository) = ? AND number = ?
+            AND state = 'merged' AND merged_at IS NULL`).run(repository, number);
+      }
     });
   }
 

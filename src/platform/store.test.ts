@@ -878,6 +878,22 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
     coverage: 2 / 3, rate: 1 / 2, windowDays: 7 });
 });
 
+test("Factory excludes untracked T3 merges once the tracked repository table is populated", (t) => {
+  const now = "2026-11-28T13:00:00Z";
+  const store = memory(t, () => now);
+  const repository = "example-org/example-untracked";
+  reconcileFactoryPr(store, "east", "one", 7, now, { repository });
+  store.setThreadPrMergedAt("github.com", repository, 7, "2026-11-27T10:00:00Z");
+  assert.equal(store.readFactoryMetrics().dailySeries14d.find(({ day }) => day === "2026-11-27")?.mergedPrs, 1);
+
+  store.upsertGitHubMergedPrs([{ repository: "example-org/example-app", number: 8, mergedAt: now }]);
+  const metrics = store.readFactoryMetrics();
+  assert.equal(metrics.ownerInteractionsPerUnit.mergedPrs7d, 1);
+  assert.equal(metrics.ciVerifiedMergeRate.totalMergedPrs, 1);
+  assert.equal(metrics.dailySeries14d.find(({ day }) => day === "2026-11-27")?.mergedPrs, 0);
+  assert.equal(metrics.dailySeries14d.find(({ day }) => day === "2026-11-28")?.mergedPrs, 1);
+});
+
 test("Factory owner interactions use native counts across hosts and time since coverage began", (t) => {
   const now = "2026-11-30T16:48:00.000Z";
   const store = memory(t, () => now);

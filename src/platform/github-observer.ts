@@ -142,6 +142,7 @@ export async function syncTrackedRepoMerges(write: WriteMerges, trackedRepos: re
           merges.set(key, { repository, number, mergedAt, headSha: nonEmptyString(head?.["sha"]), baseRef: nonEmptyString(base?.["ref"]) });
         }
         if (batch.length < 100 || batch.every((pr) => typeof pr["updated_at"] === "string" && Date.parse(pr["updated_at"]) < since)) break;
+        if (page === maxPages) log(`GitHub merge sync reached the ${maxPages}-page limit for ${repo}. The lookback may be incomplete.`);
       }
       if (signal?.aborted) break;
       if (merges.size > 0) {

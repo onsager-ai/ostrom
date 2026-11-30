@@ -591,6 +591,7 @@ async function serve(dbPath: string, socketPath: string, hosts: readonly Platfor
       const spend = semonBin === undefined ? undefined : new SemonCliSpendSource(semonBin);
       let nextGitHubPoll = 0;
       let nextRepoMergePoll = 0;
+      let initialRepoMergeBackfillDone = false;
       let nextOwnerInteractionPoll = 0;
       await waitForShutdown(started, async (signal) => {
         const observe = () => evaluatePolicyAndHealth(store, { now: new Date() });
@@ -605,10 +606,11 @@ async function serve(dbPath: string, socketPath: string, hosts: readonly Platfor
         const checksDue = githubPollMs !== undefined && now >= nextGitHubPoll;
         const updateGitHub = async () => {
           if (mergeDue) {
-            const since = lookbackIso(nextRepoMergePoll === 0 ? 21 : 14);
+            const since = lookbackIso(initialRepoMergeBackfillDone ? 14 : 21);
             nextRepoMergePoll = now + factory.repoMergePollIntervalMs;
-            await syncTrackedRepoMerges((prs) => { store.upsertGitHubMergedPrs(prs); }, factory.trackedRepos, since,
+            const { errors } = await syncTrackedRepoMerges((prs) => { store.upsertGitHubMergedPrs(prs); }, factory.trackedRepos, since,
               { signal, log: factory.log });
+            initialRepoMergeBackfillDone ||= errors.length === 0;
           }
           if (checksDue && !signal.aborted) {
             nextGitHubPoll = now + githubPollMs;
