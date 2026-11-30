@@ -497,6 +497,9 @@ const migrations = [
   `
   ALTER TABLE t3_thread_pr ADD COLUMN merged_at TEXT;
   `,
+  `
+  ALTER TABLE github_pr_check ADD COLUMN merged_checked_at TEXT;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

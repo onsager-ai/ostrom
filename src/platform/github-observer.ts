@@ -48,12 +48,13 @@ async function readPrHead(repository: string, number: number, read: ReadGitHub) 
   const isDraft = pr["draft"] === true;
   const state = pr["state"];
   if (state !== "open" && state !== "closed") throw new Error("invalid GitHub PR state");
-  return { headSha, isDraft, state };
+  const merged = pr["merged"] === true || typeof pr["merged_at"] === "string";
+  return { headSha, isDraft, state, merged };
 }
 
-async function readPrChecks(repository: string, { headSha, isDraft, state }: Awaited<ReturnType<typeof readPrHead>>,
+async function readPrChecks(repository: string, { headSha, isDraft, state, merged }: Awaited<ReturnType<typeof readPrHead>>,
   read: ReadGitHub): Promise<GitHubPrObservation> {
-  if (state === "closed") return { headSha, isDraft, rollupState: "closed", totalChecks: 0, failedChecks: 0 };
+  if (state === "closed" && !merged) return { headSha, isDraft, rollupState: "closed", totalChecks: 0, failedChecks: 0 };
   const commit = `repos/${repository}/commits/${headSha}`;
   const checks = await pages(read, `${commit}/check-runs?filter=latest`, "check_runs");
   const statuses = await pages(read, `${commit}/status`, "statuses");
@@ -69,7 +70,7 @@ async function readPrChecks(repository: string, { headSha, isDraft, state }: Awa
   // Report a pending rollup until every known check has settled.
   const pending = results.some((state) => typeof state !== "string" || (!passing.has(state) && !failing.has(state)));
   const rollupState = pending || results.length === 0 ? "pending" : failedChecks > 0 ? "failure" : "success";
-  return { headSha, isDraft, rollupState, totalChecks: results.length, failedChecks };
+  return { headSha, isDraft, rollupState, totalChecks: results.length, failedChecks, ...(merged ? { mergedChecked: true } : {}) };
 }
 
 export async function readGitHubPr(repository: string, number: number, read: ReadGitHub = readGitHub): Promise<GitHubPrObservation> {

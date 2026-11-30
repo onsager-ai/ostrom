@@ -156,6 +156,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 .factory-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 8px }
 .factory-metric { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--raised) }
 .factory-metric strong { display: block; font-size: 20px; line-height: 1.3 }
+.factory-metric.low-coverage { background: var(--surface); color: var(--muted) }
 .factory-chart { display: grid; gap: 6px; padding-top: 8px }
 .factory-plot { display: block; width: 100%; max-width: 100%; height: 120px; border-bottom: 1px solid var(--line-strong) }
 .factory-legend { display: flex; flex-wrap: wrap; gap: 4px 14px }
@@ -185,6 +186,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 .inline-button { width: 100%; border: 0; padding: 6px var(--pad); text-align: left; background: transparent; color: var(--accent-text); font-weight: 600 }
 .inline-button:hover { background: var(--raised) }
 .card-foot .inline-button, .card-body > .inline-button { margin: -6px calc(-1 * var(--pad)); width: calc(100% + 2 * var(--pad)) }
+.card-foot a.inline-button { display: flex; align-items: center; font-size: 15px }
 .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px }
 .metrics div + div { border-left: 1px solid var(--line); padding-left: 10px }
 .metrics dt { font-size: 13px; color: var(--muted) }
@@ -640,12 +642,17 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
         `${shipped.mergedPrs7d} PRs + ${shipped.completedGoals7d} goals · ${shipped.ownerPromptsPerDay7d} prompts/d vs ${shipped.s5BaselinePerDay}/d baseline`],
       ["Weekly goals hit", goals.rate === null ? "—" : `${goals.completed}/${goals.total} · ${percent(goals.rate)}`],
       ["Goal cycle time", decimal(cycle.medianHours, "h median"), `n=${cycle.sampleSize} completed (${cycle.windowDays}d)`],
-      ["CI failure rate", percent(ci.rate), `${ci.failedPrs}/${ci.totalPrs} PRs · ${ci.twoFailureStops} 2-fail stops`],
+      ["CI failure rate", percent(ci.rate),
+        `${ci.failedPrs}/${ci.observedPrs} failed · ${ci.observedPrs}/${ci.totalPrs} observed · ${ci.twoFailureStops} 2-fail stops`,
+        ci.totalPrs > 0 && (ci.coverage ?? 0) < 0.8],
       ["Escalations / unit", decimal(escalations.value), "prompts + decisions + owner alerts"],
-      ["CI-verified merges", percent(verified.rate), `${verified.verifiedMergedPrs}/${verified.totalMergedPrs} merged · CI pass only`],
+      ["CI-verified merges", percent(verified.rate),
+        `${verified.verifiedMergedPrs}/${verified.observedMergedPrs} CI pass · ${verified.observedMergedPrs}/${verified.totalMergedPrs} observed`,
+        verified.totalMergedPrs > 0 && (verified.coverage ?? 0) < 0.8],
     ];
-    const grid = group("div", "factory-grid", ...tiles.map(([label, value, detail]) =>
-      group("div", "factory-metric", el("h3", label), el("strong", value), ...(detail ? [note(detail)] : []))));
+    const grid = group("div", "factory-grid", ...tiles.map(([label, value, detail, lowCoverage]) =>
+      group("div", lowCoverage ? "factory-metric low-coverage" : "factory-metric",
+        el("h3", label), el("strong", value), ...(detail ? [note(detail)] : []))));
     const section = card("Factory", "chart", body(grid, factoryChart(dailySeries14d, shipped.s5BaselinePerDay)));
     section.className += " factory";
     return section;
@@ -1222,7 +1229,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return card(title, "activity", body(...profileLines, table));
   }
 
-  function pageViewsCard(pageViews) {
+  function pageViewsCard(pageViews, limit = pageViews?.length) {
     const title = "Blog page views";
     if (!pageViews?.length) return card(title, "activity", body(note("No blog page views tracked yet.")));
     const metrics = [["Views 7d", "pageviews7d"], ["Visitors 7d", "visitors7d"], ["Views (day)", "pageviewsDay"]];
@@ -1232,7 +1239,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const role = (node, name) => { node.setAttribute("role", name); return node; };
     const header = role(group("tr", "", ...["Path", ...metrics.map(([label]) => label)].map((label) =>
       role(el("th", label), "columnheader"))), "row");
-    const rows = pageViews.map(({ latest, wow }) => {
+    const rows = pageViews.slice(0, limit).map(({ latest, wow }) => {
       const path = role(group("th", "", el("strong", latest.projectName),
         el("span", latest.requestPath, "adoption-detail muted")), "rowheader");
       path.scope = "row";
@@ -1248,7 +1255,20 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     table.setAttribute("aria-label", title);
     const unavailable = pageViews.every(({ latest }) =>
       [latest.pageviews7d, latest.visitors7d, latest.pageviewsDay, latest.visitorsDay].every((count) => count == null));
-    return card(title, "activity", body(...(unavailable ? [note("Counts unavailable (awaiting read-only Vercel token).")] : []), table));
+    const panel = card(title, "activity", body(...(unavailable ? [note("Counts unavailable (awaiting read-only Vercel token).")] : []), table));
+    if (pageViews.length > limit) {
+      const showAll = el("a", `Show all ${pageViews.length} paths`, "inline-button");
+      showAll.href = "#blog-views";
+      panel.append(group("div", "card-foot", showAll));
+    }
+    return panel;
+  }
+
+  function blogViewsDetail(ctx) {
+    const back = group("a", "lineup lane-back", icon("back"), el("span", "Overview"));
+    back.href = "#overview";
+    back.dataset.focus = "blog-views-back";
+    return [group("div", "lane-top", back), el("h1", "Blog"), ...(ctx ? [pageViewsCard(ctx.adoption?.pageViews)] : [])];
   }
 
   function overview(ctx) {
@@ -1268,7 +1288,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
           group("li", "", laneLink(lane, "priority-row", el("span", `${lane.name} · ${status}`), el("span", "›", "accent")))))] : []))));
     return [top, summaryTiles(ctx), ...(ctx.health.factory ? [factoryCard(ctx.health.factory)] : []),
       adoptionCard(ctx.adoption), publishedPostsCard(ctx.adoption?.publishedPosts),
-      pageViewsCard(ctx.adoption?.pageViews), visuals, extras];
+      pageViewsCard(ctx.adoption?.pageViews, 10), visuals, extras];
   }
 
   const reportWindows = {
@@ -1510,6 +1530,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   function route() {
     const hash = location.hash.slice(1);
     if (hash.startsWith("lane/")) return "lane";
+    if (hash === "blog-views") return hash;
     return Object.hasOwn(routes, hash) ? hash : "overview";
   }
   function laneSlug() {
@@ -1541,8 +1562,9 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 
   function render() {
     const selected = route();
+    const navKey = selected === "lane" ? "lanes" : selected === "blog-views" ? "overview" : selected;
     for (const { key, badge, link, mobile } of navItems) {
-      if (key === (selected === "lane" ? "lanes" : selected)) link.setAttribute("aria-current", "page");
+      if (key === navKey) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
       const count = key === "decisions" ? ctx?.decisions.length : key === "lanes" && !mobile ? ctx?.lanes.length : undefined;
       badge.hidden = count === undefined || (mobile && count === 0);
@@ -1554,9 +1576,10 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const result = routeResult?.endpoint === routeEndpoint() ? routeResult : undefined;
     const nodes = selected === "lane" ? laneDetailView(result, laneSlug(), Date.now())
       : selected === "report" ? reportView(result)
-        : !ctx ? [el("h1", routes[selected][0])]
-          : selected === "decisions" ? decisionsView(ctx)
-            : selected === "lanes" ? lanesDirectory(ctx) : overview(ctx);
+        : selected === "blog-views" ? blogViewsDetail(ctx)
+          : !ctx ? [el("h1", routes[selected][0])]
+            : selected === "decisions" ? decisionsView(ctx)
+              : selected === "lanes" ? lanesDirectory(ctx) : overview(ctx);
     view.replaceChildren(...nodes);
     const heading = view.querySelector("h1");
     if (heading) {

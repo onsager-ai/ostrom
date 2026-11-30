@@ -47,7 +47,8 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
-  db.exec("ALTER TABLE t3_thread_pr DROP COLUMN merged_at");
+  db.exec("ALTER TABLE github_pr_check DROP COLUMN merged_checked_at");
+  if (fromVersion <= 15) db.exec("ALTER TABLE t3_thread_pr DROP COLUMN merged_at");
   if (fromVersion <= 14) db.exec("DROP TABLE adoption_page_view");
   if (fromVersion <= 13) db.exec("DROP TABLE adoption_social_profile; DROP TABLE adoption_post_snapshot");
   if (fromVersion <= 12) db.exec("ALTER TABLE adoption_snapshot DROP COLUMN archived");
@@ -702,7 +703,7 @@ test("owner question card counts use user_input waits by UTC day and validate si
 });
 
 function reconcileFactoryPr(store: PlatformStore, hostId: string, threadId: string, number: number, observedAt: string,
-  fields: Partial<Pick<T3PrInput, "prHost" | "state">> = {}) {
+  fields: Partial<Pick<T3PrInput, "prHost" | "repository" | "state">> = {}) {
   const host: T3HostUpdate = { hostId, label: hostId, mcpUrl: "https://t3.example/mcp", originNamespace: null, connectionState: "connected" };
   const pr: T3PrInput = {
     hostId, threadId, prHost: "github.com", repository: "example/project", number, url: "", source: "watch",
@@ -739,9 +740,10 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
     ownerPromptsPerDay7d: 0, s5BaselinePerDay: 53, value: null, prevValue: null, wowDelta: null });
   assert.deepEqual(empty.weeklyGoalsHit, { completed: 0, total: 0, rate: null, weekStart: "2026-11-23" });
   assert.deepEqual(empty.goalCycleTime, { medianHours: null, sampleSize: 0, windowDays: 14 });
-  assert.deepEqual(empty.ciFailureRate, { totalPrs: 0, failedPrs: 0, twoFailureStops: 0, rate: null });
+  assert.deepEqual(empty.ciFailureRate, { totalPrs: 0, observedPrs: 0, failedPrs: 0, twoFailureStops: 0, coverage: null, rate: null });
   assert.equal(empty.ownerEscalationsPerOutput.value, null);
-  assert.deepEqual(empty.ciVerifiedMergeRate, { verifiedMergedPrs: 0, totalMergedPrs: 0, rate: null, windowDays: 7 });
+  assert.deepEqual(empty.ciVerifiedMergeRate, { verifiedMergedPrs: 0, observedMergedPrs: 0, totalMergedPrs: 0,
+    coverage: null, rate: null, windowDays: 7 });
 
   reconcileFactoryPr(store, "east", "one", 9, now);
   const firstMerge = "2026-11-23T00:00:00.000Z";
@@ -751,10 +753,11 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   reconcileFactoryPr(store, "east", "one", 7, "2026-11-25T08:00:00.000Z", { state: null });
   reconcileFactoryPr(store, "east", "one", 7, "2026-11-26T08:00:00.000Z");
   assert.equal(store.listT3ThreadPrs("east").find(({ number }) => number === 7)?.mergedAt, firstMerge);
-  reconcileFactoryPr(store, "west", "two", 7, "2026-11-24T08:00:00.000Z");
+  reconcileFactoryPr(store, "west", "two", 7, "2026-11-24T08:00:00.000Z", { prHost: "GitHub.com", repository: "Example/Project" });
   reconcileFactoryPr(store, "west", "two", 9, "2026-11-24T08:00:00.000Z");
   reconcileFactoryPr(store, "west", "two", 8, "2026-11-24T08:00:00.000Z");
   reconcileFactoryPr(store, "west", "two", 7, "2026-11-24T08:00:00.000Z", { prHost: "forge.example" });
+  reconcileFactoryPr(store, "west", "two", 14, "2026-11-24T08:00:00.000Z", { state: "open" });
 
   const wait = (requestId: string, occurredAt: string, kind: "user_input" | "approval" = "user_input") =>
     store.recordT3Wait({ hostId: "east", threadId: "one", requestId, kind, occurredAt, questions: null });
@@ -786,16 +789,23 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   const repo = "example/project";
   const success = { headSha: "a", isDraft: false, rollupState: "success", totalChecks: 2, failedChecks: 0 } as const;
   const failure = { ...success, rollupState: "failure", failedChecks: 1 } as const;
+  const closed = { ...success, rollupState: "closed", totalChecks: 0 } as const;
   now = "2026-11-22T23:59:59.999Z";
   store.recordGitHubPrCheck(repo, 12, failure);
   store.createDecision(decisionInput("older-owner"));
   now = firstMerge;
-  store.recordGitHubPrCheck(repo, 7, success);
-  store.recordGitHubPrCheck(repo, 8, { ...success, totalChecks: 0 });
+  store.recordGitHubPrCheck(repo, 7, failure);
+  store.recordGitHubPrCheck(repo, 7, { ...success, headSha: "b", mergedChecked: true });
+  assert.equal(store.listGitHubPrChecks().find(({ number }) => number === 7)?.consecutiveFailures, 1);
+  store.recordGitHubPrCheck(repo, 8, closed);
+  store.recordGitHubPrCheck(repo, 9, { ...failure, mergedChecked: true });
   store.recordGitHubPrCheck(repo, 10, failure);
   store.recordGitHubPrCheck(repo, 10, { ...failure, headSha: "b" });
   store.recordGitHubPrCheck(repo, 11, failure);
   store.recordGitHubPrCheck(repo, 11, success);
+  store.recordGitHubPrCheck(repo, 13, closed);
+  store.recordGitHubPrCheck(repo, 15, failure);
+  store.recordGitHubPrCheck(repo, 15, { ...failure, rollupState: "error" });
   store.createDecision(decisionInput("current-owner"));
   store.createDecision({ ...decisionInput("current-chief-pm"), authority: "chief_pm", category: "routine" });
   for (const ruleCode of ["goal_stale", "pr_green_ci", "host_limits", "two_failure_stop"]) {
@@ -809,10 +819,11 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
     ownerPrompts7d: 4, ownerPromptsPerDay7d: 0.6, s5BaselinePerDay: 53, value: 15, prevValue: 10, wowDelta: 5 });
   assert.deepEqual(metrics.weeklyGoalsHit, { completed: 2, total: 3, rate: 2 / 3, weekStart: "2026-11-23" });
   assert.deepEqual(metrics.goalCycleTime, { medianHours: 24, sampleSize: 2, windowDays: 14 });
-  assert.deepEqual(metrics.ciFailureRate, { totalPrs: 4, failedPrs: 1, twoFailureStops: 1, rate: 1 / 4 });
+  assert.deepEqual(metrics.ciFailureRate, { totalPrs: 6, observedPrs: 3, failedPrs: 2, twoFailureStops: 1, coverage: 1 / 2, rate: 2 / 3 });
   assert.deepEqual(metrics.ownerEscalationsPerOutput, { ownerPrompts7d: 4, ownerDecisions7d: 1, ownerPageAlerts7d: 2,
     totalEscalations7d: 7, value: 1.2 });
-  assert.deepEqual(metrics.ciVerifiedMergeRate, { verifiedMergedPrs: 1, totalMergedPrs: 3, rate: 1 / 3, windowDays: 7 });
+  assert.deepEqual(metrics.ciVerifiedMergeRate, { verifiedMergedPrs: 1, observedMergedPrs: 1, totalMergedPrs: 3,
+    coverage: 1 / 3, rate: 1, windowDays: 7 });
   const daily: Record<string, [number, number, number]> = {
     "2026-11-16": [0, 0, 1], "2026-11-17": [1, 0, 0], "2026-11-23": [1, 1, 1],
     "2026-11-24": [2, 0, 1], "2026-11-25": [0, 2, 0], "2026-11-29": [0, 0, 2],
@@ -822,6 +833,10 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
     const [mergedPrs, completedGoals, ownerPrompts] = daily[day] ?? [0, 0, 0];
     return { day, mergedPrs, completedGoals, shippedUnits: mergedPrs + completedGoals, ownerPrompts };
   }));
+
+  store.recordGitHubPrCheck(repo, 8, { ...closed, rollupState: "pending", mergedChecked: true });
+  assert.deepEqual(store.readFactoryMetrics(asOf).ciVerifiedMergeRate, { verifiedMergedPrs: 1, observedMergedPrs: 2, totalMergedPrs: 3,
+    coverage: 2 / 3, rate: 1 / 2, windowDays: 7 });
 });
 
 test("resolving policy events keeps friction open while any alert shares its rule and summary", (t) => {

@@ -271,6 +271,19 @@ const t3PrColumns = `host_id AS hostId, thread_id AS threadId, pr_host AS prHost
   url, source, state, watching, title, head_branch AS headBranch, base_branch AS baseBranch, is_draft AS isDraft,
   last_wake_outcome AS lastWakeOutcome, last_wake_summary AS lastWakeSummary, last_wake_at AS lastWakeAt,
   merged_at AS mergedAt`;
+// Use the first merge observation across all links before applying any date window.
+const mergedPrsSql = `SELECT lower(pr_host) AS pr_host, lower(repository) AS repository, number,
+  min(coalesce(merged_at, last_wake_at)) AS merged_at, max(watching) AS watching, max(is_draft) AS is_draft
+  FROM t3_thread_pr WHERE state = 'merged' GROUP BY lower(pr_host), lower(repository), number`;
+const openGitHubPrsSql = `SELECT lower(pr.repository) AS repository, pr.number,
+  max(pr.watching) AS watching, max(pr.is_draft) AS is_draft
+  FROM t3_thread_pr AS pr LEFT JOIN merged ON merged.pr_host = 'github.com'
+    AND merged.repository = lower(pr.repository) AND merged.number = pr.number
+  WHERE lower(pr.pr_host) = 'github.com' AND merged.number IS NULL
+    AND (pr.state = 'open' OR (pr.state IS NULL AND pr.watching = 1))
+  GROUP BY lower(pr.repository), pr.number`;
+const observedCheckSql = `ci.rollup_state != 'error' AND (ci.merged_checked_at IS NOT NULL
+  OR ci.rollup_state IN ('success', 'failure') OR ci.total_checks > 0)`;
 
 const laneColumns = `id, slug, name, status, owner_agent_id AS ownerAgentId,
   priority_rank AS priorityRank, created_at AS createdAt, updated_at AS updatedAt`;
@@ -1070,17 +1083,13 @@ export class PlatformStore {
     const start14d = offsetDay(today, -13);
     const tomorrow = offsetDay(today, 1);
 
-    // Find the first observation across all links before applying the date window.
-    const merges = this.all<{ day: string; count: number; verified: number }>(`WITH merged AS (
-        SELECT pr_host, repository, number, min(coalesce(merged_at, last_wake_at)) AS observed_at
-        FROM t3_thread_pr WHERE state = 'merged' GROUP BY pr_host, repository, number
-      )
-      SELECT substr(observed_at, 1, 10) AS day, count(*) AS count, count(*) FILTER (
-        WHERE lower(pr_host) = 'github.com' AND EXISTS (
-          SELECT 1 FROM github_pr_check AS ci WHERE ci.repository = lower(merged.repository)
-          AND ci.number = merged.number AND ci.rollup_state = 'success' AND ci.total_checks > 0
-        )
-      ) AS verified FROM merged WHERE observed_at >= ? AND observed_at < ? GROUP BY day`, start14d, tomorrow);
+    const merges = this.all<{ day: string; count: number; observed: number; verified: number }>(`WITH merged AS (${mergedPrsSql})
+      SELECT substr(merged.merged_at, 1, 10) AS day, count(*) AS count,
+        count(*) FILTER (WHERE ${observedCheckSql}) AS observed,
+        count(*) FILTER (WHERE ci.rollup_state = 'success' AND ci.total_checks > 0) AS verified
+      FROM merged LEFT JOIN github_pr_check AS ci ON merged.pr_host = 'github.com'
+        AND ci.repository = merged.repository AND ci.number = merged.number
+      WHERE merged.merged_at >= ? AND merged.merged_at < ? GROUP BY day`, start14d, tomorrow);
     const completedByDay = this.all<{ day: string; count: number }>(`SELECT substr(completed_at, 1, 10) AS day, count(*) AS count
       FROM goal WHERE completed_at >= ? AND completed_at < ? GROUP BY day`, start14d, tomorrow);
     const mergesByDay = new Map(merges.map(({ day, count }) => [day, count]));
@@ -1108,10 +1117,20 @@ export class PlatformStore {
     const middle = Math.floor(cycles.length / 2);
     const medianHours = cycles.length === 0 ? null : (cycles[middle]! + cycles[Math.floor((cycles.length - 1) / 2)]!) / 2;
 
-    const ci = this.get<{ totalPrs: number; failedPrs: number; twoFailureStops: number }>(`SELECT count(*) AS totalPrs,
-      count(*) FILTER (WHERE json_array_length(failing_heads_json) >= 1) AS failedPrs,
-      count(*) FILTER (WHERE json_array_length(failing_heads_json) >= 2) AS twoFailureStops
-      FROM github_pr_check WHERE updated_at >= ? AND updated_at < ?`, start7d, tomorrow)!;
+    const ci = this.get<{ totalPrs: number; observedPrs: number; failedPrs: number; twoFailureStops: number }>(`
+      WITH merged AS (${mergedPrsSql}), open_github AS (${openGitHubPrsSql}), candidates AS (
+        SELECT repository, number FROM merged WHERE pr_host = 'github.com' AND merged_at >= ? AND merged_at < ?
+        UNION SELECT repository, number FROM open_github
+        UNION SELECT ci.repository, ci.number FROM github_pr_check AS ci
+          LEFT JOIN merged ON merged.pr_host = 'github.com' AND merged.repository = ci.repository AND merged.number = ci.number
+          WHERE ci.updated_at >= ? AND ci.updated_at < ? AND (merged.merged_at IS NULL OR merged.merged_at >= ?)
+            AND NOT (ci.rollup_state = 'closed' AND ci.total_checks = 0 AND ci.merged_checked_at IS NULL)
+      )
+      SELECT count(*) AS totalPrs, count(*) FILTER (WHERE ${observedCheckSql}) AS observedPrs,
+        count(*) FILTER (WHERE ${observedCheckSql} AND
+          (json_array_length(ci.failing_heads_json) >= 1 OR ci.rollup_state = 'failure')) AS failedPrs,
+        count(*) FILTER (WHERE ${observedCheckSql} AND json_array_length(ci.failing_heads_json) >= 2) AS twoFailureStops
+      FROM candidates LEFT JOIN github_pr_check AS ci USING (repository, number)`, start7d, tomorrow, start7d, tomorrow, start7d)!;
     const { ownerDecisions7d, ownerPageAlerts7d } = this.get<{ ownerDecisions7d: number; ownerPageAlerts7d: number }>(`
       SELECT (SELECT count(*) FROM decision WHERE authority = 'owner' AND created_at >= ? AND created_at < ?) AS ownerDecisions7d,
         (SELECT count(*) FROM policy_event WHERE rule_code NOT IN ('goal_stale', 'pr_green_ci')
@@ -1119,7 +1138,9 @@ export class PlatformStore {
           AND coalesce(json_extract(detail_json, '$.ownerPage'), 1) != 0
           AND created_at >= ? AND created_at < ?) AS ownerPageAlerts7d`, start7d, tomorrow, start7d, tomorrow)!;
     const totalEscalations7d = ownerPrompts7d + ownerDecisions7d + ownerPageAlerts7d;
-    const verifiedMergedPrs = merges.filter(({ day }) => day >= start7d).reduce((total, { verified }) => total + verified, 0);
+    const recentMerges = merges.filter(({ day }) => day >= start7d);
+    const observedMergedPrs = recentMerges.reduce((total, { observed }) => total + observed, 0);
+    const verifiedMergedPrs = recentMerges.reduce((total, { verified }) => total + verified, 0);
 
     return {
       shippedPer10Prompts: { mergedPrs7d, completedGoals7d, shippedUnits7d, ownerPrompts7d,
@@ -1127,11 +1148,11 @@ export class PlatformStore {
         wowDelta: value === null || prevValue === null ? null : round1(value - prevValue) },
       weeklyGoalsHit: { ...weekly, rate: ratio(weekly.completed, weekly.total), weekStart },
       goalCycleTime: { medianHours, sampleSize: cycles.length, windowDays: 14 },
-      ciFailureRate: { ...ci, rate: ratio(ci.failedPrs, ci.totalPrs) },
+      ciFailureRate: { ...ci, coverage: ratio(ci.observedPrs, ci.totalPrs), rate: ratio(ci.failedPrs, ci.observedPrs) },
       ownerEscalationsPerOutput: { ownerPrompts7d, ownerDecisions7d, ownerPageAlerts7d, totalEscalations7d,
         value: shippedUnits7d === 0 ? null : round1(totalEscalations7d / shippedUnits7d) },
-      ciVerifiedMergeRate: { verifiedMergedPrs, totalMergedPrs: mergedPrs7d,
-        rate: ratio(verifiedMergedPrs, mergedPrs7d), windowDays: 7 },
+      ciVerifiedMergeRate: { verifiedMergedPrs, observedMergedPrs, totalMergedPrs: mergedPrs7d,
+        coverage: ratio(observedMergedPrs, mergedPrs7d), rate: ratio(verifiedMergedPrs, observedMergedPrs), windowDays: 7 },
       dailySeries14d,
     };
   }
@@ -1464,11 +1485,26 @@ export class PlatformStore {
       .map((row) => ({ ...row, questions: decode(row.questions) }));
   }
 
-  listGitHubPrTargets(): { repository: string; number: number; watching: boolean; isDraft: boolean }[] {
-    return this.all<{ repository: string; number: number; watching: number; isDraft: number | null }>(`SELECT lower(repository) AS repository,
-      number, max(watching) AS watching, max(is_draft) AS isDraft FROM t3_thread_pr WHERE lower(pr_host) = 'github.com'
-      AND (state = 'open' OR (state IS NULL AND watching = 1))
-      GROUP BY lower(repository), number ORDER BY lower(repository), number`)
+  listGitHubPrTargets(now = this.now(), maxMergedBackfill = 25): { repository: string; number: number; watching: boolean; isDraft: boolean }[] {
+    const timestamp = isoTimestamp(now, "now");
+    const start14d = offsetDay(timestamp.slice(0, 10), -13);
+    const oneHourAgo = new Date(Date.parse(timestamp) - 3_600_000).toISOString();
+    return this.all<{ repository: string; number: number; watching: number; isDraft: number | null }>(`
+      WITH merged AS (${mergedPrsSql}), open_github AS (${openGitHubPrsSql}), backfill AS (
+        SELECT merged.repository, merged.number, merged.watching, merged.is_draft, merged.merged_at
+        FROM merged LEFT JOIN github_pr_check AS ci USING (repository, number)
+        WHERE merged.pr_host = 'github.com' AND merged.merged_at >= ? AND merged.merged_at <= ?
+          AND ci.merged_checked_at IS NULL AND (ci.last_error IS NULL OR ci.last_checked_at < ?)
+        ORDER BY merged.merged_at DESC, merged.repository, merged.number LIMIT ?
+      ), targets AS (
+        SELECT repository, number, watching, is_draft, NULL AS merged_at FROM open_github
+        UNION ALL SELECT repository, number, watching, is_draft, merged_at FROM backfill
+      )
+      SELECT targets.repository, targets.number, targets.watching, targets.is_draft AS isDraft
+      FROM targets LEFT JOIN github_pr_check AS ci USING (repository, number)
+      WHERE ci.merged_checked_at IS NULL
+      ORDER BY targets.merged_at IS NOT NULL, targets.merged_at DESC, targets.repository, targets.number`,
+    start14d, timestamp, oneHourAgo, maxMergedBackfill)
       .map((row) => ({ ...row, watching: row.watching === 1, isDraft: row.isDraft === 1 }));
   }
 
@@ -1477,35 +1513,39 @@ export class PlatformStore {
       head_sha AS headSha, is_draft AS isDraft, rollup_state AS rollupState,
       total_checks AS totalChecks, failed_checks AS failedChecks, consecutive_failures AS consecutiveFailures,
       failure_streak AS failureStreak,
-      last_checked_at AS lastCheckedAt, last_error AS lastError, updated_at AS updatedAt
+      last_checked_at AS lastCheckedAt, merged_checked_at AS mergedCheckedAt, last_error AS lastError, updated_at AS updatedAt
       FROM github_pr_check ORDER BY repository, number`).map((row) => ({ ...row, isDraft: row.isDraft === 1 }));
   }
 
   recordGitHubPrCheck(repository: string, number: number, check: GitHubPrObservation): void {
+    repository = repository.toLowerCase();
     this.transaction(() => {
       const prior = this.get<{ failingHeads: string; failureStreak: number }>(`SELECT failing_heads_json AS failingHeads,
         failure_streak AS failureStreak
         FROM github_pr_check WHERE repository = ? AND number = ?`, repository, number);
-      const heads = check.rollupState === "success" || check.rollupState === "closed" || prior === null
-        ? new Set<string>() : new Set(JSON.parse(prior.failingHeads) as string[]);
+      const reset = !check.mergedChecked && (check.rollupState === "success" || check.rollupState === "closed");
+      const heads = prior === null || reset ? new Set<string>() : new Set(JSON.parse(prior.failingHeads) as string[]);
       let streak = prior?.failureStreak ?? 0;
       if (check.rollupState === "failure" && check.headSha !== null) {
         if (heads.size === 0) streak++;
         heads.add(check.headSha);
       }
       const now = this.now();
+      const mergedCheckedAt = check.mergedChecked && check.rollupState !== "error" ? now : null;
       this.db.prepare(`INSERT INTO github_pr_check (repository, number, head_sha, is_draft, rollup_state, total_checks,
-        failed_checks, consecutive_failures, failure_streak, failing_heads_json, last_checked_at, last_error, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repository, number) DO UPDATE SET
+        failed_checks, consecutive_failures, failure_streak, failing_heads_json, last_checked_at, last_error, updated_at, merged_checked_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repository, number) DO UPDATE SET
         head_sha = coalesce(excluded.head_sha, github_pr_check.head_sha), rollup_state = excluded.rollup_state,
         is_draft = CASE WHEN excluded.head_sha IS NULL AND github_pr_check.head_sha IS NOT NULL
           THEN github_pr_check.is_draft ELSE excluded.is_draft END,
         total_checks = excluded.total_checks, failed_checks = excluded.failed_checks,
         consecutive_failures = excluded.consecutive_failures, failure_streak = excluded.failure_streak,
         failing_heads_json = excluded.failing_heads_json,
-        last_checked_at = excluded.last_checked_at, last_error = excluded.last_error, updated_at = excluded.updated_at`)
+        last_checked_at = excluded.last_checked_at, last_error = excluded.last_error, updated_at = excluded.updated_at,
+        merged_checked_at = excluded.merged_checked_at WHERE github_pr_check.merged_checked_at IS NULL`)
         .run(repository, number, check.headSha, Number(check.isDraft), check.rollupState, check.totalChecks, check.failedChecks,
-          heads.size, streak, JSON.stringify([...heads]), now, check.rollupState === "error" ? "GitHub PR checks unavailable" : null, now);
+          heads.size, streak, JSON.stringify([...heads]), now, check.rollupState === "error" ? "GitHub PR checks unavailable" : null,
+          now, mergedCheckedAt);
     });
   }
 

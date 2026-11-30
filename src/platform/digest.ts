@@ -42,15 +42,19 @@ function factoryLines({ shippedPer10Prompts: shipped, weeklyGoalsHit: goals, goa
   ownerEscalationsPerOutput: escalations, ciVerifiedMergeRate: verified }: FactoryMetrics): string[] {
   const decimal = (value: number | null, suffix = "") => value === null ? "—" : `${value.toFixed(1)}${suffix}`;
   const percent = (rate: number | null) => rate === null ? "—" : `${Math.round(rate * 100)}%`;
+  const coverage = (observed: number, total: number, fraction: number | null) =>
+    `${observed}/${total} observed${fraction !== null && fraction < 0.8 ? ", low coverage <80%" : ""}`;
   return [
     `Shipped / 10 prompts · ${decimal(shipped.value)} · ${shipped.mergedPrs7d} PRs + ${shipped.completedGoals7d} goals`
       + ` · ${shipped.ownerPromptsPerDay7d} prompts/d vs ${shipped.s5BaselinePerDay}/d baseline`,
     `Weekly goals hit · ${goals.completed}/${goals.total} · ${percent(goals.rate)}`,
     `Goal cycle time · ${decimal(cycle.medianHours, "h median")} · n=${cycle.sampleSize} completed (${cycle.windowDays}d)`,
-    `CI failure rate · ${percent(ci.rate)} · ${ci.failedPrs}/${ci.totalPrs} PRs · ${ci.twoFailureStops} 2-fail stops`,
+    `CI failure rate · ${percent(ci.rate)} · ${ci.failedPrs}/${ci.observedPrs} failed · `
+      + `${coverage(ci.observedPrs, ci.totalPrs, ci.coverage)} · ${ci.twoFailureStops} 2-fail stops`,
     `Escalations / unit · ${decimal(escalations.value)} · ${count(escalations.ownerPrompts7d, "prompt")} + `
       + `${count(escalations.ownerDecisions7d, "decision")} + ${count(escalations.ownerPageAlerts7d, "owner alert")}`,
-    `CI-verified merges · ${percent(verified.rate)} · ${verified.verifiedMergedPrs}/${verified.totalMergedPrs} merged · CI pass only`,
+    `CI-verified merges · ${percent(verified.rate)} · ${verified.verifiedMergedPrs}/${verified.observedMergedPrs} CI pass · `
+      + coverage(verified.observedMergedPrs, verified.totalMergedPrs, verified.coverage),
   ];
 }
 

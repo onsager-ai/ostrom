@@ -25,9 +25,86 @@ test("PR CI reads the exact head, counts the latest checks and statuses, and wai
     `repos/org/repo/commits/${sha}/check-runs?filter=latest&per_page=100&page=1`,
     `repos/org/repo/commits/${sha}/status?per_page=100&page=1`,
   ]);
-  assert.deepEqual(await readGitHubPr("org/repo", 42, async () => ({ state: "closed", head: { sha } })),
-    { headSha: sha, isDraft: false, rollupState: "closed", totalChecks: 0, failedChecks: 0 });
+  assert.deepEqual(await readGitHubPr("org/repo", 42, async (path) => {
+    assert.equal(path, "repos/org/repo/pulls/42");
+    return { state: "closed", merged: false, merged_at: null, head: { sha } };
+  }), { headSha: sha, isDraft: false, rollupState: "closed", totalChecks: 0, failedChecks: 0 });
   await assert.rejects(readGitHubPr("org/..", 42, async () => assert.fail("unsafe route")), /invalid GitHub PR/);
+});
+
+test("observes the final merged head once and suppresses CI alerts for merged PRs", async (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  const repository = "org/repo";
+  const hostId = "east";
+  const threadId = "thread";
+  const number = 42;
+  store.reconcileT3Host({ hostId, label: "East", mcpUrl: "https://t3.example/mcp", originNamespace: null,
+    connectionState: "connected" }, [{ threadId, runs: [],
+    agent: { id: "worker", label: "Worker", role: "worker", connectorKind: "t3", hostId, externalRef: threadId, status: "idle" },
+    prs: [{ hostId, threadId, prHost: "github.com", repository, number, url: "", source: "watch",
+      state: "merged", watching: true, title: null, headBranch: null, baseBranch: null, isDraft: false }],
+  }], { observedAt: now });
+  store.recordT3PrWake({ hostId, threadId: "stale-watch", prHost: "github.com", repository, number,
+    outcome: "check", summary: "Checking", occurredAt: now, watchEnded: false });
+  const failure = { headSha: sha, isDraft: false, rollupState: "failure", totalChecks: 1, failedChecks: 1 } as const;
+  store.recordGitHubPrCheck(repository, number, failure);
+  assert.deepEqual(evaluatePolicyAndHealth(store, { now }).events, []);
+
+  const finalSha = "b".repeat(40);
+  const paths: string[] = [];
+  await pollGitHubPrs(store, async (path) => {
+    paths.push(path);
+    if (path.endsWith("/pulls/42")) return { state: "closed", merged_at: now, head: { sha: finalSha } };
+    if (path.includes("/check-runs")) return { check_runs: [] };
+    return { statuses: [{ state: "failure" }] };
+  });
+  assert.deepEqual(paths, [
+    "repos/org/repo/pulls/42",
+    `repos/org/repo/commits/${finalSha}/check-runs?filter=latest&per_page=100&page=1`,
+    `repos/org/repo/commits/${finalSha}/status?per_page=100&page=1`,
+  ]);
+  const final = store.listGitHubPrChecks()[0]!;
+  assert.equal(final.mergedCheckedAt, now);
+  assert.equal(final.rollupState, "failure");
+  assert.equal(final.consecutiveFailures, 2);
+  assert.deepEqual(evaluatePolicyAndHealth(store, { now }).events, []);
+  assert.deepEqual(store.listOpenPolicyEvents(), []);
+  await pollGitHubPrs(store, async (path) => { paths.push(path); throw new Error("Unexpected fetch"); });
+  assert.equal(paths.length, 3);
+  assert.deepEqual(store.listGitHubPrChecks(), [final]);
+});
+
+test("backfills the newest unchecked merges within 14 UTC days and backs off errors for an hour", (t) => {
+  let clock = "2026-11-27T12:00:00.000Z";
+  const store = PlatformStore.open(":memory:", { now: () => clock });
+  t.after(() => store.close());
+  const hostId = "east";
+  const threadId = "thread";
+  const repository = "org/repo";
+  const host = { hostId, label: "East", mcpUrl: "https://t3.example/mcp", originNamespace: null, connectionState: "connected" } as const;
+  const link = (number: number, observedAt: string, state: "open" | "merged" = "merged") =>
+    store.reconcileT3Host(host, [{ threadId, runs: [],
+      agent: { id: "worker", label: "Worker", role: "worker", connectorKind: "t3", hostId, externalRef: threadId, status: "idle" },
+      prs: [{ hostId, threadId, prHost: "github.com", repository, number, url: "", source: "manual", state,
+        watching: false, title: null, headBranch: null, baseBranch: null, isDraft: false }],
+    }], { observedAt });
+  link(1, "2026-11-13T23:59:59.999Z");
+  link(2, "2026-11-14T00:00:00.000Z");
+  link(3, "2026-11-25T11:00:00.000Z");
+  link(4, "2026-11-26T11:00:00.000Z");
+  link(5, "2026-11-27T11:00:00.000Z");
+  link(6, now, "open");
+  store.recordGitHubPrCheck(repository, 5, { headSha: sha, isDraft: false, rollupState: "pending",
+    totalChecks: 0, failedChecks: 0, mergedChecked: true });
+  store.recordGitHubPrCheck(repository, 4, { headSha: null, isDraft: false, rollupState: "error", totalChecks: 0, failedChecks: 0 });
+  clock = now;
+  const targets = (limit?: number) => store.listGitHubPrTargets(clock, limit).map(({ number }) => number);
+  assert.deepEqual(targets(0), [6]);
+  assert.deepEqual(targets(1), [6, 3]);
+  assert.deepEqual(targets(), [6, 3, 2]);
+  clock = "2026-11-27T13:00:00.001Z";
+  assert.deepEqual(targets(), [6, 4, 3, 2]);
 });
 
 test("poll retains GitHub draft state across check and metadata errors", async (t) => {
