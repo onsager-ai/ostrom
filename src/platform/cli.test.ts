@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
+import { defaultTrackedReposPath, loadTrackedRepos } from "./config.ts";
 import { PlatformStore } from "./store.ts";
 import type { Decision, DecisionVerification, FrictionEntry, Goal, GoalAuditEvent, Lane, PolicyRule, SpendRollup } from "./types.ts";
 
@@ -235,6 +238,14 @@ test("the CLI entry point serves the requested database and shuts down on SIGTER
   const directory = mkdtempSync(join(tmpdir(), "ostrom-serve-"));
   const dbPath = join(directory, "platform.sqlite");
   const socketPath = join(directory, "api.sock");
+  const nativePath = join(directory, "statev2.sqlite");
+  const trackedPath = join(directory, "tracked-repos.json");
+  writeFileSync(trackedPath, "[]");
+  const native = new DatabaseSync(nativePath);
+  native.exec(`CREATE TABLE orchestration_v2_projection_messages (role TEXT, created_at TEXT, payload_json TEXT);
+    INSERT INTO orchestration_v2_projection_messages VALUES ('user', '2026-11-27T12:00:00.000Z',
+      '{"createdBy":"user","creationSource":"web"}')`);
+  native.close();
   const store = PlatformStore.open(dbPath);
   store.upsertT3HostState({ hostId: "east", label: "East", mcpUrl: "https://t3.example/mcp",
     originNamespace: null, connectionState: "connected" });
@@ -242,7 +253,8 @@ test("the CLI entry point serves the requested database and shuts down on SIGTER
     outcome: "watch", summary: "Watching", watchEnded: false, occurredAt: "2026-11-27T13:00:00Z" });
   store.close();
   const script = fileURLToPath(new URL("./cli.ts", import.meta.url));
-  const child = spawn(process.execPath, [script, "serve", "--db", dbPath, "--socket", socketPath, "--json"],
+  const child = spawn(process.execPath, [script, "serve", "--db", dbPath, "--socket", socketPath, "--json",
+    "--tracked-repos-file", trackedPath, "--t3-state-db", nativePath, "--local-host-id", "local"],
     { stdio: ["ignore", "pipe", "pipe"] });
   const exited = once(child, "exit");
   t.after(async () => {
@@ -265,6 +277,9 @@ test("the CLI entry point serves the requested database and shuts down on SIGTER
   const client = new PlatformApiClient(socketPath);
   const lane = await client.request<Lane>("POST", "/v1/lanes", { slug: "platform", name: "Platform" });
   assert.deepEqual(await client.request("GET", "/v1/github/prs"), []);
+  const summary = await client.request<ReturnType<PlatformStore["readOwnerInteractionSummary"]>>("GET", "/v1/owner-interactions");
+  assert.equal(summary.sources[0]?.hostId, "local");
+  assert.equal(summary.days[0]?.typedMessages, 1);
   assert.equal((await client.request<{ status: string }>("GET", "/v1/spend/summary")).status, "unavailable");
   child.kill("SIGTERM");
   assert.deepEqual(await exited, [0, null]);
@@ -272,6 +287,64 @@ test("the CLI entry point serves the requested database and shuts down on SIGTER
   const persisted = await cli(["--db", dbPath, "lane", "list", "--json"]);
   assert.equal(persisted.code, 0, persisted.stderr);
   assert.deepEqual(JSON.parse(persisted.stdout), [lane]);
+});
+
+test("owner-interactions collects from a local T3 database and records aggregate JSON through the socket", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-owner-interactions-"));
+  const path = join(dir, "statev2.sqlite");
+  const socket = join(dir, "platform.sock");
+  const db = new DatabaseSync(path);
+  db.exec(`CREATE TABLE orchestration_v2_projection_runtime_requests (kind TEXT, status TEXT, resolved_at TEXT, payload_json TEXT);
+    INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('user_input', 'resolved', '2026-11-27T12:00:00.000Z', '{"answers":{}}')`);
+  db.close();
+  const store = PlatformStore.open(":memory:");
+  const server = await startPlatformApiServer({ store, socketPath: socket });
+  t.after(async () => { await server.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const collect = await cli(["owner-interactions", "collect", "--host", "local", "--t3-db", path]);
+  assert.equal(collect.code, 0, collect.stderr);
+  assert.deepEqual(JSON.parse(collect.stdout), { hostId: "local", coverageStartAt: "2026-11-27T12:00:00.000Z",
+    latestInteractionAt: "2026-11-27T12:00:00.000Z", days: [
+      { day: "2026-11-27", typedMessages: 0, cardAnswers: 1, secretPrompts: 0, secretSaved: 0 },
+    ] });
+  const record = await cli(["--socket", socket, "owner-interactions", "record-rollup", "--stdin-json", "--json"], collect.stdout);
+  assert.equal(record.code, 0, record.stderr);
+  assert.deepEqual(JSON.parse(record.stdout), JSON.parse(collect.stdout));
+  assert.equal(store.readOwnerInteractionSummary().days[0]?.cardAnswers, 1);
+});
+
+test("tracked repo config resolves defaults and factory sync-merges writes to both transports", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-factory-merges-"));
+  const dbPath = join(dir, "platform.sqlite");
+  const socketPath = join(dir, "platform.sock");
+  const path = join(dir, "tracked-repos.json");
+  const store = PlatformStore.open(dbPath);
+  const server = await startPlatformApiServer({ store, socketPath });
+  t.after(async () => { await server.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  assert.equal(defaultTrackedReposPath({ XDG_CONFIG_HOME: dir }), join(dir, "ostrom", "tracked-repos.json"));
+  assert.deepEqual(loadTrackedRepos(undefined, { XDG_CONFIG_HOME: dir }), []);
+  assert.throws(() => loadTrackedRepos(path), /cannot read/);
+  writeFileSync(path, '{"repos":["example-org/example-app","Example-Org/Example-App"]}');
+  assert.equal(defaultTrackedReposPath({ OSTROM_TRACKED_REPOS_FILE: path }), path);
+  assert.deepEqual(loadTrackedRepos(path), ["example-org/example-app"]);
+  const now = new Date().toISOString();
+  const response = [{ number: 2, merged_at: now, updated_at: now }];
+  writeFileSync(join(dir, "gh"), `#!/bin/sh
+case "$*" in
+  *'repos/example-org/example-app/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1')
+    printf '%s\\n' '${JSON.stringify(response)}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  const script = fileURLToPath(new URL("./cli.ts", import.meta.url));
+  for (const [flag, target] of [["--db", dbPath], ["--socket", socketPath]] as const) {
+    const { stdout } = await promisify(execFile)(process.execPath,
+      [script, flag, target, "factory", "sync-merges", "--days", "14", "--json"],
+      { env: { ...process.env, PATH: `${dir}${delimiter}${process.env["PATH"] ?? ""}`, OSTROM_TRACKED_REPOS_FILE: path } });
+    assert.deepEqual(JSON.parse(stdout), { reposScanned: 1, mergedUpserted: 1, errors: [] });
+    assert.equal(store.readFactoryMetrics().ownerInteractionsPerUnit.mergedPrs7d, 1);
+  }
+  writeFileSync(path, '["example-org/example-app?invalid"]');
+  assert.throws(() => loadTrackedRepos(path), /owner\/repo/);
 });
 
 test("dashboard CLI requires the public and Access options in pairs", async () => {

@@ -39,9 +39,30 @@ async function fixture(t: TestContext) {
 test("the platform health summary includes Factory metrics", async (t) => {
   const { client } = await fixture(t);
   const { factory } = await client.request<{ factory: FactoryMetrics }>("GET", "/v1/health/summary");
-  assert.equal(factory.shippedPer10Prompts.value, null);
-  assert.equal(factory.shippedPer10Prompts.s5BaselinePerDay, 53);
+  assert.equal(factory.ownerInteractionsPerUnit.value, null);
+  assert.equal(factory.ownerInteractionsPerUnit.s5BaselinePerDay, 75);
   assert.equal(factory.dailySeries14d.length, 14);
+});
+
+test("Factory ingestion accepts verified merges and aggregate owner interactions over the socket", async (t) => {
+  const { client, store } = await fixture(t);
+  const now = new Date().toISOString();
+  const day = now.slice(0, 10);
+  const repository = "example-org/example-app";
+  const rollup = { hostId: "local", coverageStartAt: now, latestInteractionAt: now,
+    days: [{ day, typedMessages: 2, cardAnswers: 1, secretPrompts: 1, secretSaved: 0 }] };
+  const rollupPath = "/v1/owner-interactions/rollups";
+  const mergePath = "/v1/github/merged-prs";
+  assert.deepEqual(await client.request("GET", "/v1/owner-interactions"), { sources: [], days: [] });
+  assert.deepEqual(await client.request("POST", rollupPath, rollup), rollup);
+  await assert.rejects(client.request("POST", rollupPath, { ...rollup, days: [{ ...rollup.days[0], day: "2026-02-30" }] }), { status: 400 });
+  assert.deepEqual(await client.request("GET", "/v1/owner-interactions"), store.readOwnerInteractionSummary());
+  const merged = { repository, number: 1, mergedAt: now };
+  await assert.rejects(client.request("POST", mergePath, { prs: [merged, { ...merged, number: 0 }] }), { status: 400 });
+  assert.equal(store.readFactoryMetrics().ownerInteractionsPerUnit.mergedPrs7d, 0);
+  assert.deepEqual(await client.request("POST", mergePath, { prs: [merged, { ...merged, repository: repository.toUpperCase() }] }), { mergedUpserted: 1 });
+  const { factory } = await client.request<{ factory: FactoryMetrics }>("GET", "/v1/health/summary");
+  assert.equal(factory.ownerInteractionsPerUnit.value, 4);
 });
 
 test("the reminder API syncs active items and lists open reminders by source", async (t) => {

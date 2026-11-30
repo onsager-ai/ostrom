@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { pollGitHubPrs, readGitHubPr } from "./github-observer.ts";
+import { pollGitHubPrs, readGitHubPr, syncTrackedRepoMerges } from "./github-observer.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
 import { PlatformStore } from "./store.ts";
 
@@ -52,10 +52,11 @@ test("observes the final merged head once and suppresses CI alerts for merged PR
   assert.deepEqual(evaluatePolicyAndHealth(store, { now }).events, []);
 
   const finalSha = "b".repeat(40);
+  const mergedAt = "2026-11-26T08:00:00.000Z";
   const paths: string[] = [];
   await pollGitHubPrs(store, async (path) => {
     paths.push(path);
-    if (path.endsWith("/pulls/42")) return { state: "closed", merged_at: now, head: { sha: finalSha } };
+    if (path.endsWith("/pulls/42")) return { state: "closed", merged_at: mergedAt, head: { sha: finalSha } };
     if (path.includes("/check-runs")) return { check_runs: [] };
     return { statuses: [{ state: "failure" }] };
   });
@@ -65,6 +66,7 @@ test("observes the final merged head once and suppresses CI alerts for merged PR
     `repos/org/repo/commits/${finalSha}/status?per_page=100&page=1`,
   ]);
   const final = store.listGitHubPrChecks()[0]!;
+  assert(store.listT3ThreadPrs().every((pr) => pr.mergedAt === mergedAt));
   assert.equal(final.mergedCheckedAt, now);
   assert.equal(final.rollupState, "failure");
   assert.equal(final.consecutiveFailures, 2);
@@ -83,12 +85,14 @@ test("backfills the newest unchecked merges within 14 UTC days and backs off err
   const threadId = "thread";
   const repository = "org/repo";
   const host = { hostId, label: "East", mcpUrl: "https://t3.example/mcp", originNamespace: null, connectionState: "connected" } as const;
-  const link = (number: number, observedAt: string, state: "open" | "merged" = "merged") =>
+  const link = (number: number, observedAt: string, state: "open" | "merged" = "merged") => {
     store.reconcileT3Host(host, [{ threadId, runs: [],
       agent: { id: "worker", label: "Worker", role: "worker", connectorKind: "t3", hostId, externalRef: threadId, status: "idle" },
       prs: [{ hostId, threadId, prHost: "github.com", repository, number, url: "", source: "manual", state,
         watching: false, title: null, headBranch: null, baseBranch: null, isDraft: false }],
     }], { observedAt });
+    if (state === "merged") store.setThreadPrMergedAt("github.com", repository, number, observedAt);
+  };
   link(1, "2026-11-13T23:59:59.999Z");
   link(2, "2026-11-14T00:00:00.000Z");
   link(3, "2026-11-25T11:00:00.000Z");
@@ -105,6 +109,63 @@ test("backfills the newest unchecked merges within 14 UTC days and backs off err
   assert.deepEqual(targets(), [6, 3, 2]);
   clock = "2026-11-27T13:00:00.001Z";
   assert.deepEqual(targets(), [6, 4, 3, 2]);
+});
+
+test("tracked merge sync pages by update time and counts canonical merges with or without T3 links", async (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  const repository = "example-org/example-app";
+  const alias = "example-org/example-old-app";
+  const other = "example-org/example-library";
+  const missing = "example-org/example-missing";
+  const hostId = "east", threadId = "thread";
+  const mergedAt = "2026-11-26T10:00:00.000Z";
+  const old = "2019-11-25T10:00:00.000Z";
+  const status = { rollupState: "success", totalChecks: 1, failedChecks: 0, headSha: sha, isDraft: false } as const;
+  store.reconcileT3Host({ hostId, label: "East", mcpUrl: "https://t3.example/mcp", originNamespace: null,
+    connectionState: "connected" }, [{ threadId, runs: [],
+    agent: { id: "worker", label: "Worker", role: "worker", connectorKind: "t3", hostId, externalRef: threadId, status: "idle" },
+    prs: [42, 43, 99].map((number) => ({ hostId, threadId, prHost: "github.com", repository: repository.toUpperCase(), number, url: "",
+      source: "watch", state: "merged" as const, watching: false, title: null, headBranch: null, baseBranch: null, isDraft: false })),
+  }], { observedAt: now });
+  store.setThreadPrMergedAt("github.com", repository, 99, mergedAt);
+  store.recordGitHubPrCheck(repository, 43, { ...status, mergedChecked: true });
+  store.recordGitHubPrCheck(other, 5, status);
+  const paths: string[] = [];
+  const logged: string[] = [];
+  const merged = { number: 42, merged_at: mergedAt, updated_at: now, head: { sha },
+    base: { ref: "main", repo: { full_name: repository.toUpperCase() } } };
+  const closed = { merged_at: null, updated_at: old };
+  const page = (repo: string, n: number) => `repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${n}`;
+  const result = await syncTrackedRepoMerges((prs) => { store.upsertGitHubMergedPrs(prs); },
+    [alias, missing, repository, other], "2026-11-12T13:00:00.000Z", { log: (message) => logged.push(message), read: async (path) => {
+      paths.push(path);
+      switch (path) {
+        case page(alias, 1): return [merged, ...Array(99).fill(closed)];
+        case page(alias, 2): return Array(100).fill(closed);
+        case page(missing, 1): throw new Error("unavailable");
+        case page(repository, 1): return [merged, { ...merged, number: 43, merged_at: old }, { ...closed, merged_at: "" }];
+        case page(other, 1): return [{ number: 5, merged_at: mergedAt }];
+        default: return assert.fail(`unexpected request ${path}`);
+      }
+    } });
+  assert.deepEqual(paths, [page(alias, 1), page(alias, 2), page(missing, 1), page(repository, 1), page(other, 1)]);
+  assert.deepEqual(result, { reposScanned: 4, mergedUpserted: 3, errors: [`GitHub merge sync failed for ${missing}`] });
+  assert.deepEqual(logged, result.errors);
+  assert.equal(store.listT3ThreadPrs().find(({ number }) => number === 42)?.mergedAt, mergedAt);
+  assert.equal(store.listT3ThreadPrs().find(({ number }) => number === 43)?.mergedAt, old);
+  assert.equal(store.readFactoryMetrics().ownerInteractionsPerUnit.mergedPrs7d, 2);
+  assert.equal(store.readFactoryMetrics().ciVerifiedMergeRate.observedMergedPrs, 0);
+  assert.equal(store.readFactoryMetrics().ciFailureRate.totalPrs, 2);
+  assert(store.listGitHubPrTargets().some((target) => target.repository === other && target.number === 5));
+  await pollGitHubPrs(store, async (path) => {
+    if (path.includes("/pulls/")) return { state: "closed", merged_at: mergedAt, head: { sha } };
+    if (path.includes("/check-runs")) return { check_runs: [] };
+    return { statuses: [{ state: "success" }] };
+  });
+  assert.deepEqual(store.readFactoryMetrics().ciVerifiedMergeRate, {
+    verifiedMergedPrs: 2, observedMergedPrs: 2, totalMergedPrs: 2, coverage: 1, rate: 1, windowDays: 7,
+  });
 });
 
 test("poll retains GitHub draft state across check and metadata errors", async (t) => {

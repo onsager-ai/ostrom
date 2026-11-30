@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 
 import { isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
-import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri } from "./config.ts";
+import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
 import { migrate } from "./migrations.ts";
 import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
@@ -17,14 +17,15 @@ import type {
   FactoryDay, FactoryMetrics, FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendRollup, SpendSnapshot,
   GitHubPrCheck, GitHubPrObservation, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
   AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionSocialProfileSnapshot,
-  SyncDigestRemindersInput,
+  GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
+  OwnerInteractionSummary, SyncDigestRemindersInput,
 } from "./types.ts";
 
 export class PlatformValidationError extends Error {}
 export class PlatformNotFoundError extends Error {}
 export class PlatformForbiddenError extends Error {}
 
-export const s5OwnerPromptBaselinePerDay = 53; // Owner-approved S5 prompt baseline (2026-11-30)
+const s5OwnerInteractionBaselinePerDay = 75;
 
 export class DecisionStateError extends Error {
   constructor(id: string, status: DecisionStatus, action: string) {
@@ -272,10 +273,15 @@ const t3PrColumns = `host_id AS hostId, thread_id AS threadId, pr_host AS prHost
   url, source, state, watching, title, head_branch AS headBranch, base_branch AS baseBranch, is_draft AS isDraft,
   last_wake_outcome AS lastWakeOutcome, last_wake_summary AS lastWakeSummary, last_wake_at AS lastWakeAt,
   merged_at AS mergedAt`;
-// Use the first merge observation across all links before applying any date window.
-const mergedPrsSql = `SELECT lower(pr_host) AS pr_host, lower(repository) AS repository, number,
-  min(coalesce(merged_at, last_wake_at)) AS merged_at, max(watching) AS watching, max(is_draft) AS is_draft
+const linkedMergesSql = `SELECT lower(pr_host) AS pr_host, lower(repository) AS repository, number,
+  min(merged_at) AS merged_at, max(watching) AS watching, max(is_draft) AS is_draft
   FROM t3_thread_pr WHERE state = 'merged' GROUP BY lower(pr_host), lower(repository), number`;
+const trackedMergesSql = `SELECT lower(pr_host) AS pr_host, lower(repository) AS repository, number,
+  min(merged_at) AS merged_at FROM github_merged_pr GROUP BY lower(pr_host), lower(repository), number`;
+const ownerInteractionCountColumns = `typed_messages AS typedMessages, card_answers AS cardAnswers,
+  secret_prompts AS secretPrompts, secret_saved AS secretSaved`;
+const ownerInteractionSourceColumns = `host_id AS hostId, coverage_start_at AS coverageStartAt,
+  latest_interaction_at AS latestInteractionAt, last_synced_at AS lastSyncedAt`;
 const openGitHubPrsSql = `SELECT lower(pr.repository) AS repository, pr.number,
   max(pr.watching) AS watching, max(pr.is_draft) AS is_draft
   FROM t3_thread_pr AS pr LEFT JOIN merged ON merged.pr_host = 'github.com'
@@ -452,15 +458,27 @@ function weekOf(iso: string): string {
 }
 
 const round1 = (value: number): number => Math.round(value * 10) / 10;
+const round2 = (value: number): number => Math.round(value * 100) / 100;
 const ratio = (numerator: number, denominator: number): number | null => denominator === 0 ? null : numerator / denominator;
+const emptyOwnerCounts: OwnerInteractionCounts = { typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+
+function observedDays(startDay: string, endMs: number, coverageStartAt: string | null): number {
+  const windowStart = Date.parse(startDay);
+  const start = coverageStartAt === null ? windowStart : Math.max(windowStart, Date.parse(coverageStartAt));
+  return round2(Math.max(0, Math.min(7, (endMs - start) / 86_400_000)));
+}
 
 function sumFactoryDays(days: FactoryDay[]) {
   return days.reduce((total, day) => ({
     mergedPrs: total.mergedPrs + day.mergedPrs,
     completedGoals: total.completedGoals + day.completedGoals,
-    ownerPrompts: total.ownerPrompts + day.ownerPrompts,
     shippedUnits: total.shippedUnits + day.shippedUnits,
-  }), { mergedPrs: 0, completedGoals: 0, ownerPrompts: 0, shippedUnits: 0 });
+    ownerInteractions: total.ownerInteractions + day.ownerInteractions,
+    typedMessages: total.typedMessages + day.typedMessages,
+    cardAnswers: total.cardAnswers + day.cardAnswers,
+    secretPrompts: total.secretPrompts + day.secretPrompts,
+    secretSaved: total.secretSaved + day.secretSaved,
+  }), { mergedPrs: 0, completedGoals: 0, shippedUnits: 0, ownerInteractions: 0, ...emptyOwnerCounts });
 }
 
 export class PlatformStore {
@@ -1084,17 +1102,61 @@ export class PlatformStore {
       GROUP BY day ORDER BY day`, since?.toISOString() ?? null, since?.toISOString() ?? null);
   }
 
+  upsertOwnerInteractionRollup({ hostId, coverageStartAt, latestInteractionAt, days }: OwnerInteractionRollupInput): OwnerInteractionRollupInput {
+    nonEmpty(hostId, "hostId");
+    const coverageStart = coverageStartAt == null ? null : isoTimestamp(coverageStartAt, "coverageStartAt");
+    const latestInteraction = latestInteractionAt == null ? null : isoTimestamp(latestInteractionAt, "latestInteractionAt");
+    if (!Array.isArray(days)) throw new PlatformValidationError("days must be an array");
+    const seen = new Set<string>();
+    const daily = days.map((input) => {
+      if (input == null || !isAdoptionDay(input.day) || seen.has(input.day)) {
+        throw new PlatformValidationError("days must contain unique UTC dates (YYYY-MM-DD)");
+      }
+      const { day, typedMessages, cardAnswers, secretPrompts, secretSaved } = input;
+      if (![typedMessages, cardAnswers, secretPrompts, secretSaved].every(isAdoptionCount)) {
+        throw new PlatformValidationError("owner interaction counts must be non-negative integers");
+      }
+      seen.add(day);
+      return { day, typedMessages, cardAnswers, secretPrompts, secretSaved };
+    });
+    const now = this.now();
+    this.transaction(() => {
+      this.db.prepare(`INSERT INTO owner_interaction_source (host_id, coverage_start_at, latest_interaction_at, last_synced_at)
+        VALUES (?, ?, ?, ?) ON CONFLICT (host_id) DO UPDATE SET coverage_start_at = excluded.coverage_start_at,
+          latest_interaction_at = excluded.latest_interaction_at, last_synced_at = excluded.last_synced_at`)
+        .run(hostId, coverageStart, latestInteraction, now);
+      this.db.prepare("DELETE FROM owner_interaction_rollup WHERE host_id = ?").run(hostId);
+      const insert = this.db.prepare(`INSERT INTO owner_interaction_rollup
+        (host_id, day, typed_messages, card_answers, secret_prompts, secret_saved, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`);
+      for (const { day, typedMessages, cardAnswers, secretPrompts, secretSaved } of daily) {
+        insert.run(hostId, day, typedMessages, cardAnswers, secretPrompts, secretSaved, now);
+      }
+    });
+    return { hostId, coverageStartAt: coverageStart, latestInteractionAt: latestInteraction, days: daily };
+  }
+
+  readOwnerInteractionSummary(): OwnerInteractionSummary {
+    return {
+      sources: this.all<OwnerInteractionSource>(`SELECT ${ownerInteractionSourceColumns} FROM owner_interaction_source ORDER BY host_id`),
+      days: this.all<OwnerInteractionSummary["days"][number]>(`SELECT host_id AS hostId, day, ${ownerInteractionCountColumns},
+        updated_at AS updatedAt FROM owner_interaction_rollup ORDER BY day, host_id`),
+    };
+  }
+
   readFactoryMetrics(nowIso = this.now()): FactoryMetrics {
-    const today = isoTimestamp(nowIso, "nowIso").slice(0, 10);
+    const timestamp = isoTimestamp(nowIso, "nowIso");
+    const today = timestamp.slice(0, 10);
     const weekStart = weekOf(today);
     const start7d = offsetDay(today, -6);
     const start14d = offsetDay(today, -13);
     const tomorrow = offsetDay(today, 1);
 
+    const mergedPrsSql = this.get("SELECT 1 FROM github_merged_pr LIMIT 1") === null
+      ? `SELECT * FROM (${linkedMergesSql}) WHERE merged_at IS NOT NULL` : trackedMergesSql;
     const merges = this.all<{ day: string; count: number; observed: number; verified: number }>(`WITH merged AS (${mergedPrsSql})
       SELECT substr(merged.merged_at, 1, 10) AS day, count(*) AS count,
-        count(*) FILTER (WHERE ${observedCheckSql}) AS observed,
-        count(*) FILTER (WHERE ci.rollup_state = 'success' AND ci.total_checks > 0) AS verified
+        count(*) FILTER (WHERE ci.merged_checked_at IS NOT NULL) AS observed,
+        count(*) FILTER (WHERE ci.merged_checked_at IS NOT NULL AND ci.rollup_state = 'success' AND ci.total_checks > 0) AS verified
       FROM merged LEFT JOIN github_pr_check AS ci ON merged.pr_host = 'github.com'
         AND ci.repository = merged.repository AND ci.number = merged.number
       WHERE merged.merged_at >= ? AND merged.merged_at < ? GROUP BY day`, start14d, tomorrow);
@@ -1102,18 +1164,37 @@ export class PlatformStore {
       FROM goal WHERE completed_at >= ? AND completed_at < ? GROUP BY day`, start14d, tomorrow);
     const mergesByDay = new Map(merges.map(({ day, count }) => [day, count]));
     const goalsByDay = new Map(completedByDay.map(({ day, count }) => [day, count]));
-    const promptsByDay = new Map(this.countOwnerQuestionCardsByDay(start14d).map(({ day, count }) => [day, count]));
+    type Coverage = { coverageStartAt: string | null; hostCount: number };
+    const native = this.get<Coverage>(`SELECT min(coverage_start_at) AS coverageStartAt, count(*) AS hostCount
+      FROM owner_interaction_source`)!;
+    const source = native.hostCount > 0 ? "native_t3" : "pending_wait_fallback";
+    const { coverageStartAt, hostCount } = source === "native_t3" ? native : this.get<Coverage>(`
+      SELECT min(occurred_at) AS coverageStartAt, count(DISTINCT host_id) AS hostCount
+      FROM t3_pending_wait WHERE kind = 'user_input'`)!;
+    const interactions = source === "native_t3" ? this.all<OwnerInteractionDay>(`SELECT day,
+      sum(typed_messages) AS typedMessages, sum(card_answers) AS cardAnswers,
+      sum(secret_prompts) AS secretPrompts, sum(secret_saved) AS secretSaved
+      FROM owner_interaction_rollup WHERE day >= ? AND day < ? GROUP BY day`, start14d, tomorrow)
+      : this.countOwnerQuestionCardsByDay(start14d).map(({ day, count }) => ({ day, ...emptyOwnerCounts, cardAnswers: count }));
+    const interactionsByDay = new Map(interactions.map(({ day, ...counts }) => [day, counts]));
     const dailySeries14d = Array.from({ length: 14 }, (_, index) => {
       const day = offsetDay(start14d, index);
       const mergedPrs = mergesByDay.get(day) ?? 0;
       const completedGoals = goalsByDay.get(day) ?? 0;
-      return { day, mergedPrs, completedGoals, shippedUnits: mergedPrs + completedGoals, ownerPrompts: promptsByDay.get(day) ?? 0 };
+      const counts = interactionsByDay.get(day) ?? emptyOwnerCounts;
+      return { day, mergedPrs, completedGoals, shippedUnits: mergedPrs + completedGoals, ...counts,
+        ownerInteractions: counts.typedMessages + counts.cardAnswers + counts.secretPrompts };
     });
     const { mergedPrs: mergedPrs7d, completedGoals: completedGoals7d, shippedUnits: shippedUnits7d,
-      ownerPrompts: ownerPrompts7d } = sumFactoryDays(dailySeries14d.slice(7));
+      ownerInteractions: ownerInteractions7d, typedMessages: typedMessages7d, cardAnswers: cardAnswers7d,
+      secretPrompts: secretPrompts7d, secretSaved: secretSaved7d } = sumFactoryDays(dailySeries14d.slice(7));
+    const ownerPrompts7d = cardAnswers7d + secretPrompts7d;
+    const ownerResponses7d = typedMessages7d + cardAnswers7d + secretSaved7d;
+    const observedDays7d = observedDays(start7d, Date.parse(timestamp), coverageStartAt);
     const previous = sumFactoryDays(dailySeries14d.slice(0, 7));
-    const value = ownerPrompts7d === 0 ? null : round1((shippedUnits7d / ownerPrompts7d) * 10);
-    const prevValue = previous.ownerPrompts === 0 ? null : round1((previous.shippedUnits / previous.ownerPrompts) * 10);
+    const prevObservedDays = observedDays(start14d, Date.parse(start7d), coverageStartAt);
+    const value = shippedUnits7d > 0 ? round2(ownerInteractions7d / shippedUnits7d) : null;
+    const prevValue = previous.shippedUnits > 0 && prevObservedDays > 0 ? round2(previous.ownerInteractions / previous.shippedUnits) : null;
 
     const weekly = this.get<{ completed: number; total: number }>(`SELECT count(completed_at) AS completed, count(*) AS total
       FROM goal JOIN lane ON lane.id = goal.lane_id WHERE lane.status = 'active' AND goal.week_start = ?`, weekStart)!;
@@ -1131,14 +1212,14 @@ export class PlatformStore {
         UNION SELECT repository, number FROM open_github
         UNION SELECT ci.repository, ci.number FROM github_pr_check AS ci
           LEFT JOIN merged ON merged.pr_host = 'github.com' AND merged.repository = ci.repository AND merged.number = ci.number
-          WHERE ci.updated_at >= ? AND ci.updated_at < ? AND (merged.merged_at IS NULL OR merged.merged_at >= ?)
+          WHERE ci.updated_at >= ? AND ci.updated_at < ? AND merged.number IS NULL
             AND NOT (ci.rollup_state = 'closed' AND ci.total_checks = 0 AND ci.merged_checked_at IS NULL)
       )
       SELECT count(*) AS totalPrs, count(*) FILTER (WHERE ${observedCheckSql}) AS observedPrs,
         count(*) FILTER (WHERE ${observedCheckSql} AND
           (json_array_length(ci.failing_heads_json) >= 1 OR ci.rollup_state = 'failure')) AS failedPrs,
         count(*) FILTER (WHERE ${observedCheckSql} AND json_array_length(ci.failing_heads_json) >= 2) AS twoFailureStops
-      FROM candidates LEFT JOIN github_pr_check AS ci USING (repository, number)`, start7d, tomorrow, start7d, tomorrow, start7d)!;
+      FROM candidates LEFT JOIN github_pr_check AS ci USING (repository, number)`, start7d, tomorrow, start7d, tomorrow)!;
     const { ownerDecisions7d, ownerPageAlerts7d } = this.get<{ ownerDecisions7d: number; ownerPageAlerts7d: number }>(`
       SELECT (SELECT count(*) FROM decision WHERE authority = 'owner' AND created_at >= ? AND created_at < ?) AS ownerDecisions7d,
         (SELECT count(*) FROM policy_event WHERE rule_code NOT IN ('goal_stale', 'pr_green_ci', 'digest_reminder')
@@ -1151,9 +1232,12 @@ export class PlatformStore {
     const verifiedMergedPrs = recentMerges.reduce((total, { verified }) => total + verified, 0);
 
     return {
-      shippedPer10Prompts: { mergedPrs7d, completedGoals7d, shippedUnits7d, ownerPrompts7d,
-        ownerPromptsPerDay7d: round1(ownerPrompts7d / 7), s5BaselinePerDay: s5OwnerPromptBaselinePerDay, value, prevValue,
-        wowDelta: value === null || prevValue === null ? null : round1(value - prevValue) },
+      ownerInteractionsPerUnit: { mergedPrs7d, completedGoals7d, shippedUnits7d, ownerInteractions7d, ownerResponses7d,
+        typedMessages7d, cardAnswers7d, secretPrompts7d, secretSaved7d, observedDays7d, coverageStartAt, hostCount, source,
+        interactionsPerDay7d: observedDays7d > 0 ? round1(ownerInteractions7d / observedDays7d) : null,
+        s5BaselinePerDay: s5OwnerInteractionBaselinePerDay, value, prevValue,
+        responsesPerUnit: shippedUnits7d > 0 ? round2(ownerResponses7d / shippedUnits7d) : null,
+        wowDelta: value === null || prevValue === null ? null : round2(value - prevValue) },
       weeklyGoalsHit: { ...weekly, rate: ratio(weekly.completed, weekly.total), weekStart },
       goalCycleTime: { medianHours, sampleSize: cycles.length, windowDays: 14 },
       ciFailureRate: { ...ci, coverage: ratio(ci.observedPrs, ci.totalPrs), rate: ratio(ci.failedPrs, ci.observedPrs) },
@@ -1493,25 +1577,66 @@ export class PlatformStore {
       .map((row) => ({ ...row, questions: decode(row.questions) }));
   }
 
+  setThreadPrMergedAt(prHost: string, repository: string, number: number, mergedAt: string): void {
+    this.db.prepare(`UPDATE t3_thread_pr SET merged_at = ?
+      WHERE lower(pr_host) = ? AND lower(repository) = ? AND number = ?`)
+      .run(isoTimestamp(mergedAt, "mergedAt"), prHost.toLowerCase(), repository.toLowerCase(), number);
+  }
+
+  upsertGitHubMergedPrs(prs: readonly GitHubMergedPrInput[]): number {
+    if (!Array.isArray(prs)) throw new PlatformValidationError("prs must be an array");
+    const now = this.now();
+    return this.transaction(() => {
+      const upsert = this.db.prepare(`INSERT INTO github_merged_pr
+        (pr_host, repository, number, merged_at, head_sha, base_ref, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (pr_host, repository, number) DO UPDATE SET merged_at = excluded.merged_at,
+          head_sha = coalesce(excluded.head_sha, github_merged_pr.head_sha),
+          base_ref = coalesce(excluded.base_ref, github_merged_pr.base_ref), updated_at = excluded.updated_at`);
+      const backfill = this.db.prepare(`UPDATE t3_thread_pr SET merged_at = ?
+        WHERE lower(pr_host) = ? AND lower(repository) = ? AND number = ? AND state = 'merged'`);
+      const keys = new Set<string>();
+      for (const input of prs) {
+        if (input == null || !isTrackedRepository(input.repository) || !Number.isSafeInteger(input.number) || input.number < 1) {
+          throw new PlatformValidationError("invalid merged PR: expected owner/repo and a positive PR number");
+        }
+        const { prHost = "github.com", number, headSha = null, baseRef = null } = input;
+        nonEmpty(prHost, "prHost");
+        if (headSha !== null) nonEmpty(headSha, "headSha");
+        if (baseRef !== null) nonEmpty(baseRef, "baseRef");
+        const host = prHost.toLowerCase();
+        const repository = input.repository.toLowerCase();
+        const mergedAt = isoTimestamp(input.mergedAt, "mergedAt");
+        upsert.run(host, repository, number, mergedAt, headSha, baseRef, now);
+        backfill.run(mergedAt, host, repository, number);
+        keys.add(JSON.stringify([host, repository, number]));
+      }
+      return keys.size;
+    });
+  }
+
   listGitHubPrTargets(now = this.now(), maxMergedBackfill = 25): { repository: string; number: number; watching: boolean; isDraft: boolean }[] {
     const timestamp = isoTimestamp(now, "now");
     const start14d = offsetDay(timestamp.slice(0, 10), -13);
     const oneHourAgo = new Date(Date.parse(timestamp) - 3_600_000).toISOString();
     return this.all<{ repository: string; number: number; watching: number; isDraft: number | null }>(`
-      WITH merged AS (${mergedPrsSql}), open_github AS (${openGitHubPrsSql}), backfill AS (
+      WITH linked AS (${linkedMergesSql}), merged AS (
+        SELECT pr_host, repository, number, min(merged_at) AS merged_at, max(watching) AS watching, max(is_draft) AS is_draft
+        FROM (SELECT * FROM linked UNION ALL SELECT pr_host, repository, number, merged_at, 0, NULL FROM (${trackedMergesSql}))
+        GROUP BY pr_host, repository, number
+      ), open_github AS (${openGitHubPrsSql}), backfill AS (
         SELECT merged.repository, merged.number, merged.watching, merged.is_draft, merged.merged_at
         FROM merged LEFT JOIN github_pr_check AS ci USING (repository, number)
-        WHERE merged.pr_host = 'github.com' AND merged.merged_at >= ? AND merged.merged_at <= ?
-          AND ci.merged_checked_at IS NULL AND (ci.last_error IS NULL OR ci.last_checked_at < ?)
+        WHERE merged.pr_host = 'github.com'
+          AND (merged.merged_at IS NULL OR (merged.merged_at >= ? AND merged.merged_at <= ? AND ci.merged_checked_at IS NULL))
+          AND (ci.last_error IS NULL OR ci.last_checked_at < ?)
         ORDER BY merged.merged_at DESC, merged.repository, merged.number LIMIT ?
       ), targets AS (
-        SELECT repository, number, watching, is_draft, NULL AS merged_at FROM open_github
-        UNION ALL SELECT repository, number, watching, is_draft, merged_at FROM backfill
+        SELECT pr.repository, pr.number, pr.watching, pr.is_draft, NULL AS merged_at, 0 AS backfill
+        FROM open_github AS pr LEFT JOIN github_pr_check AS ci USING (repository, number) WHERE ci.merged_checked_at IS NULL
+        UNION ALL SELECT repository, number, watching, is_draft, merged_at, 1 FROM backfill
       )
       SELECT targets.repository, targets.number, targets.watching, targets.is_draft AS isDraft
-      FROM targets LEFT JOIN github_pr_check AS ci USING (repository, number)
-      WHERE ci.merged_checked_at IS NULL
-      ORDER BY targets.merged_at IS NOT NULL, targets.merged_at DESC, targets.repository, targets.number`,
+      FROM targets ORDER BY targets.backfill, targets.merged_at DESC, targets.repository, targets.number`,
     start14d, timestamp, oneHourAgo, maxMergedBackfill)
       .map((row) => ({ ...row, watching: row.watching === 1, isDraft: row.isDraft === 1 }));
   }
@@ -1557,21 +1682,14 @@ export class PlatformStore {
     });
   }
 
-  private upsertT3Pr(pr: T3PrInput, observedAt: string): void {
+  private upsertT3Pr(pr: T3PrInput): void {
     this.db.prepare(`INSERT INTO t3_thread_pr (host_id, thread_id, pr_host, repository, number, url, source,
-      state, watching, title, head_branch, base_branch, is_draft, merged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      state, watching, title, head_branch, base_branch, is_draft) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (host_id, thread_id, pr_host, repository, number) DO UPDATE SET url = excluded.url,
         source = excluded.source, state = excluded.state, watching = excluded.watching, title = excluded.title,
-        head_branch = excluded.head_branch, base_branch = excluded.base_branch, is_draft = excluded.is_draft,
-        merged_at = CASE
-          WHEN t3_thread_pr.merged_at IS NOT NULL THEN t3_thread_pr.merged_at
-          WHEN t3_thread_pr.state = 'merged' THEN NULL
-          WHEN excluded.state = 'merged' THEN excluded.merged_at
-          ELSE NULL
-        END`)
+        head_branch = excluded.head_branch, base_branch = excluded.base_branch, is_draft = excluded.is_draft`)
       .run(pr.hostId, pr.threadId, pr.prHost, pr.repository, pr.number, pr.url, pr.source, pr.state,
-        Number(pr.watching), pr.title, pr.headBranch, pr.baseBranch, pr.isDraft === null ? null : Number(pr.isDraft),
-        pr.state === "merged" ? observedAt : null);
+        Number(pr.watching), pr.title, pr.headBranch, pr.baseBranch, pr.isDraft === null ? null : Number(pr.isDraft));
   }
 
   recordT3PrWake(wake: T3PrWake): void {
@@ -1613,7 +1731,7 @@ export class PlatformStore {
     if (prs !== undefined) {
       this.db.prepare("UPDATE t3_thread_pr SET watching = 0 WHERE host_id = ? AND thread_id = ?")
         .run(agent.hostId, threadId);
-      for (const pr of prs) this.upsertT3Pr(pr, observedAt);
+      for (const pr of prs) this.upsertT3Pr(pr);
     }
   }
 

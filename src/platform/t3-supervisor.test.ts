@@ -47,6 +47,7 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
   let unboundedList = false;
   let nextEnvironment: Promise<void> | undefined;
   let runStatus = "waiting";
+  let prState = "open";
   let watching = true;
   const pending = new Map<string, "user_input" | "approval">(options.idleThreads === undefined ? [["initial", "user_input"]] : []);
   const streams = new Map<string, ServerResponse>();
@@ -139,7 +140,7 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
               : { requestId: args.requestId, questions: [{ question: "Continue?" }] };
             break;
           case "list_thread_pull_requests":
-            data = { pullRequests: options.idleThreads === undefined ? [{ ...prKey, url: "https://forge.example/org/repo/pull/17", source: "manual", state: "open",
+            data = { pullRequests: options.idleThreads === undefined ? [{ ...prKey, url: "https://forge.example/org/repo/pull/17", source: "manual", state: prState,
               watching, title: "Fix", headBranch: "fix", baseBranch: "main", isDraft: false }] : [], nextCursor: null };
             break;
           default:
@@ -174,6 +175,7 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
     streamOpens,
     pending,
     setStatus: (status: string) => { runStatus = status; },
+    setPrState: (state: string) => { prState = state; },
     setSettledRuns: (runs: FixtureRun[]) => {
       settledRuns = runs;
       pending.clear();
@@ -225,6 +227,7 @@ test("reconciles separate hosts, projects live milestones, and rebuilds after bo
   try {
     for (const mock of [east, west]) await saveToken(mock.host.id, { accessToken: "fixture", expiresAt: Date.now() + 60_000 }, directory);
     west.pending.set("approval-startup", "approval");
+    west.setPrState("merged");
     supervisor = new T3HostSupervisor(store, [{ ...east.host, webUrl: "https://t3-east.example" }, west.host],
       { tokensDir: directory, retryMs: 10 });
     await eventually(() => east.streamCount === 4 && west.streamCount === 4
@@ -234,6 +237,8 @@ test("reconciles separate hosts, projects live milestones, and rebuilds after bo
     assert.deepEqual(store.listRuns().map((run) => run.status), ["waiting_input", "waiting_approval"]);
     assert.equal(store.listOpenT3Waits().length, 3);
     assert.equal(store.listT3ThreadPrs().length, 2);
+    assert.equal(store.listT3ThreadPrs("west")[0]?.state, "merged");
+    assert.equal(store.listT3ThreadPrs("west")[0]?.mergedAt, null);
     assert.equal(east.listPages, 2);
     for (const item of [store.listT3HostStates()[0], store.listOpenT3Waits()[0], store.listT3ThreadPrs()[0]]) {
       assert(item);
