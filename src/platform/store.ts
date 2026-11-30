@@ -419,7 +419,7 @@ export class PlatformStore {
       topReferrers: JSON.stringify(snapshot.topReferrers.map(({ referrer, count, uniques }) => ({ referrer, count, uniques }))),
     };
     this.transaction(() => {
-      this.db.prepare(adoptionUpsert).run(...adoptionFields.map(([field]) => stored[field]));
+      this.db.prepare(adoptionUpsert).run(...adoptionFields.map(([field]) => field === "archived" ? (snapshot.archived ? 1 : 0) : stored[field]));
       const upsertDay = this.db.prepare(`INSERT INTO adoption_traffic_daily
         (product_slug, repository, day, views, unique_visitors, clones, unique_cloners, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
