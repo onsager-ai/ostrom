@@ -889,10 +889,10 @@ test("preview shows the Factory directly below the summary when health provides 
       const renderedFactory = cards[2];
       assert.equal(renderedFactory.querySelector("h2").textContent, "Factory");
       assert.equal(descendants(renderedFactory).filter((node) => node.className === "factory-metric").length, 6);
-      assert.match(renderedFactory.textContent, /Owner interactions \/ unit—0\.0\/day \(6\.54d observed\) · S5 53\/day/);
       const interactionTile = descendants(renderedFactory).find((node) => node.className === "factory-metric");
+      assert.match(interactionTile.textContent, /Owner interactions \/ unit—0\.0\/day total \(6\.54d observed\)/);
       const baselineNote = descendants(interactionTile).find((node) => node.attrs.title);
-      assert.match(baselineNote.textContent, /S5 53\/day/);
+      assert.equal(baselineNote.textContent, "0.0/day decision prompts vs S5 53/day");
       assert.match(baselineNote.attrs.title, /Brief #17/);
       assert.equal(baselineNote.attrs.title, factory.ownerInteractionsPerUnit.s5BaselineSource);
       assert.match(renderedFactory.textContent, /0 typed \+ 0 cards \+ 0 secrets · 0 PRs \+ 0 goalsFallback/);
@@ -901,23 +901,41 @@ test("preview shows the Factory directly below the summary when health provides 
       const chart = descendants(renderedFactory).find((node) => node.className === "factory-chart");
       assert.equal(chart.querySelector("h3").textContent, "14-day output vs. owner interactions");
       const legend = descendants(chart).find((node) => node.className === "factory-legend");
-      assert.equal(legend.children.at(-1).textContent, "S5 53/day");
+      assert.deepEqual(legend.children.map((node) => node.textContent),
+        ["Shipped units", "Total interactions", "Decision prompts", "S5 prompt baseline (53/day)"]);
       assert.equal(descendants(chart).find((node) => node.className === "factory-dates muted").textContent, "11-1511-28");
       const plot = descendants(renderedFactory).find((node) => node.tag === "svg" && node.attrs.class === "factory-plot");
-      assert.equal(plot.querySelector("title").textContent, factory.ownerInteractionsPerUnit.s5BaselineSource);
       assert.equal(plot.children.filter((node) => node.tag === "rect").length, 14);
-      assert(plot.querySelector("polyline"));
-      assert(plot.querySelector("line").attrs["stroke-dasharray"]);
+      const plotLines = plot.children.filter((node) => node.tag === "polyline");
+      assert.equal(plotLines.length, 2);
+      const [totalLine, promptLine] = plotLines;
+      const baseline = plot.querySelector("line");
+      assert.equal(baseline.querySelector("title").textContent, factory.ownerInteractionsPerUnit.s5BaselineSource);
+      assert(baseline.attrs["stroke-dasharray"]);
+      assert.equal(promptLine.attrs.stroke, baseline.attrs.stroke);
+      assert.notEqual(totalLine.attrs.stroke, baseline.attrs.stroke);
+      assert(!totalLine.attrs["stroke-dasharray"]);
+      assert(!promptLine.attrs["stroke-dasharray"]);
       assert(!plot.querySelector("text"));
 
       const native = { ...factory.ownerInteractionsPerUnit, value: 1.5, wowDelta: -0.25, source: "native_t3",
-        interactionsPerDay7d: 3.8, observedDays7d: 3.2, coverageStartAt: "2026-11-25T08:12:00Z", hostCount: 2,
+        interactionsPerDay7d: 3.8, decisionPrompts7d: 7, decisionPromptsPerDay7d: 2.2, observedDays7d: 3.2,
+        coverageStartAt: "2026-11-25T08:12:00Z", hostCount: 2,
         typedMessages7d: 5, cardAnswers7d: 3, secretPrompts7d: 4, mergedPrs7d: 7, completedGoals7d: 1 };
       const nativeTile = factoryCard({ ...factory, ownerInteractionsPerUnit: native });
-      assert.match(nativeTile.textContent, /1\.50-0\.25 WoW3\.8\/day \(3\.2d observed · since 2026-11-25\)/);
+      assert.match(nativeTile.textContent, /1\.50-0\.25 WoW3\.8\/day total \(3\.2d observed · since 2026-11-25\)2\.2\/day decision prompts vs S5 53\/day/);
       assert.match(nativeTile.textContent, /5 typed \+ 3 cards \+ 4 secrets · 7 PRs \+ 1 goal \(2 hosts\)/);
       assert.match(nativeTile.textContent, /Coverage since 2026-11-25 · 2 hosts/);
       assert.equal(descendants(nativeTile).find((node) => node.className === "good").textContent, "-0.25 WoW");
+      const chartWithCounts = factoryChart([
+        ...factory.dailySeries14d.slice(0, -1), { ...factory.dailySeries14d.at(-1), ownerInteractions: 100, decisionPrompts: 60 },
+      ], native);
+      const countedPlot = chartWithCounts.querySelector("svg");
+      const [countedTotal, countedPrompts] = countedPlot.children.filter((node) => node.tag === "polyline");
+      const lastY = (line) => Number(line.attrs.points.split(" ").at(-1).split(",")[1]);
+      assert.match(countedPlot.attrs["aria-label"], /100 total interactions, 60 decision prompts$/);
+      assert(lastY(countedTotal) >= 0 && lastY(countedTotal) < lastY(countedPrompts));
+      assert(lastY(countedPrompts) < Number(countedPlot.querySelector("line").attrs.y1));
       const worse = factoryCard({ ...factory, ownerInteractionsPerUnit: { ...native, wowDelta: 0.25 } });
       assert.equal(descendants(worse).find((node) => node.className === "warn").textContent, "+0.25 WoW");
 

@@ -305,6 +305,8 @@ export interface FactoryMetrics {
     secretPrompts7d: number;
     secretSaved7d: number;
     interactionsPerDay7d: number | null;
+    decisionPrompts7d: number;
+    decisionPromptsPerDay7d: number | null;
     observedDays7d: number;
     coverageStartAt: string | null;
     hostCount: number;
@@ -337,6 +339,7 @@ export interface FactoryDay extends OwnerInteractionDay {
   completedGoals: number;
   shippedUnits: number;
   ownerInteractions: number;
+  decisionPrompts: number;
 }
 
 export interface GitHubMergedPrInput {

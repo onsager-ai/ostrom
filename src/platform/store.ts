@@ -25,8 +25,8 @@ export class PlatformValidationError extends Error {}
 export class PlatformNotFoundError extends Error {}
 export class PlatformForbiddenError extends Error {}
 
-const s5OwnerInteractionBaselinePerDay = 53;
-const s5OwnerInteractionBaselineSource =
+const s5PromptBaselinePerDay = 53;
+const s5PromptBaselineSource =
   "Brief #17 (vsm-agent-system-audit.md, Nov 26-29 UTC: 160 S5 prompts / 72h = 53.3/day; fact-check floor >=57.3/day)";
 
 export class DecisionStateError extends Error {
@@ -1185,13 +1185,14 @@ export class PlatformStore {
       const mergedPrs = mergesByDay.get(day) ?? 0;
       const completedGoals = goalsByDay.get(day) ?? 0;
       const counts = interactionsByDay.get(day) ?? emptyOwnerCounts;
+      const decisionPrompts = counts.cardAnswers + counts.secretPrompts;
       return { day, mergedPrs, completedGoals, shippedUnits: mergedPrs + completedGoals, ...counts,
-        ownerInteractions: counts.typedMessages + counts.cardAnswers + counts.secretPrompts };
+        decisionPrompts, ownerInteractions: counts.typedMessages + decisionPrompts };
     });
     const { mergedPrs: mergedPrs7d, completedGoals: completedGoals7d, shippedUnits: shippedUnits7d,
       ownerInteractions: ownerInteractions7d, typedMessages: typedMessages7d, cardAnswers: cardAnswers7d,
       secretPrompts: secretPrompts7d, secretSaved: secretSaved7d } = sumFactoryDays(dailySeries14d.slice(7));
-    const ownerPrompts7d = cardAnswers7d + secretPrompts7d;
+    const decisionPrompts7d = cardAnswers7d + secretPrompts7d;
     const ownerResponses7d = typedMessages7d + cardAnswers7d + secretSaved7d;
     const observedDays7d = observedDays(start7d, Date.parse(timestamp), coverageStartAt);
     const previous = sumFactoryDays(dailySeries14d.slice(0, 7));
@@ -1229,7 +1230,7 @@ export class PlatformStore {
           AND coalesce(json_extract(detail_json, '$.routeTo'), '') NOT IN ('chief_pm', 'lane_manager', 'digest_reminder')
           AND coalesce(json_extract(detail_json, '$.ownerPage'), 1) != 0
           AND created_at >= ? AND created_at < ?) AS ownerPageAlerts7d`, start7d, tomorrow, start7d, tomorrow)!;
-    const totalEscalations7d = ownerPrompts7d + ownerDecisions7d + ownerPageAlerts7d;
+    const totalEscalations7d = decisionPrompts7d + ownerDecisions7d + ownerPageAlerts7d;
     const recentMerges = merges.filter(({ day }) => day >= start7d);
     const observedMergedPrs = recentMerges.reduce((total, { observed }) => total + observed, 0);
     const verifiedMergedPrs = recentMerges.reduce((total, { verified }) => total + verified, 0);
@@ -1238,13 +1239,14 @@ export class PlatformStore {
       ownerInteractionsPerUnit: { mergedPrs7d, completedGoals7d, shippedUnits7d, ownerInteractions7d, ownerResponses7d,
         typedMessages7d, cardAnswers7d, secretPrompts7d, secretSaved7d, observedDays7d, coverageStartAt, hostCount, source,
         interactionsPerDay7d: observedDays7d > 0 ? round1(ownerInteractions7d / observedDays7d) : null,
-        s5BaselinePerDay: s5OwnerInteractionBaselinePerDay, s5BaselineSource: s5OwnerInteractionBaselineSource, value, prevValue,
+        decisionPrompts7d, decisionPromptsPerDay7d: observedDays7d > 0 ? round1(decisionPrompts7d / observedDays7d) : null,
+        s5BaselinePerDay: s5PromptBaselinePerDay, s5BaselineSource: s5PromptBaselineSource, value, prevValue,
         responsesPerUnit: shippedUnits7d > 0 ? round2(ownerResponses7d / shippedUnits7d) : null,
         wowDelta: value === null || prevValue === null ? null : round2(value - prevValue) },
       weeklyGoalsHit: { ...weekly, rate: ratio(weekly.completed, weekly.total), weekStart },
       goalCycleTime: { medianHours, sampleSize: cycles.length, windowDays: 14 },
       ciFailureRate: { ...ci, coverage: ratio(ci.observedPrs, ci.totalPrs), rate: ratio(ci.failedPrs, ci.observedPrs) },
-      ownerEscalationsPerOutput: { ownerPrompts7d, ownerDecisions7d, ownerPageAlerts7d, totalEscalations7d,
+      ownerEscalationsPerOutput: { ownerPrompts7d: decisionPrompts7d, ownerDecisions7d, ownerPageAlerts7d, totalEscalations7d,
         value: shippedUnits7d === 0 ? null : round1(totalEscalations7d / shippedUnits7d) },
       ciVerifiedMergeRate: { verifiedMergedPrs, observedMergedPrs, totalMergedPrs: mergedPrs7d,
         coverage: ratio(observedMergedPrs, mergedPrs7d), rate: ratio(verifiedMergedPrs, observedMergedPrs), windowDays: 7 },
