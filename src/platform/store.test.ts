@@ -830,6 +830,12 @@ test("migration 21 persists pilot evidence and promotes a provisional attempt ac
   assert.deepEqual(store.recordPilotAttempts(unjoined), { hostId: pilotHost, upsertedAttempts: 0, upsertedUnjoined: 3 });
   assert.deepEqual(store.listPilotAttempts().unjoined.map(({ reason }) => reason).sort(),
     ["malformed", "missing_handback", "wrong_origin"]);
+  assert.deepEqual(store.recordPilotAttempts(pilotReport({ unjoined: [missing] })),
+    { hostId: pilotHost, upsertedAttempts: 0, upsertedUnjoined: 0 });
+  const corrected = { ...missing, reason: "malformed" } as const;
+  assert.deepEqual(store.recordPilotAttempts(pilotReport({ unjoined: [corrected] })),
+    { hostId: pilotHost, upsertedAttempts: 0, upsertedUnjoined: 1 });
+  assert.equal(store.listPilotAttempts().unjoined.find(({ source }) => source.messageId === missing.source.messageId)?.reason, "malformed");
   const provisional = { ...attempt, fields: { ...attempt.fields, outcome: "early_stop", failureReason: "early_stop" },
     handback: { ...attempt.handback, messageId: "early-stop" } } as const;
   assert.deepEqual(store.recordPilotAttempts(pilotReport({ provisional: [provisional] })),

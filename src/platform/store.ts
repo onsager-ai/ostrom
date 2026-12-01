@@ -1481,14 +1481,14 @@ export class PlatformStore {
         )
         ON CONFLICT (host_id, message_id) DO UPDATE SET kind = excluded.kind, reason = excluded.reason,
           source_json = excluded.source_json, fields_json = excluded.fields_json, updated_at = excluded.updated_at
-        WHERE excluded.observed_at >= pilot_attempt_unjoined.observed_at
+        WHERE $observed >= pilot_attempt_unjoined.observed_at
           AND (excluded.kind, excluded.reason, excluded.source_json, excluded.fields_json) IS NOT
             (pilot_attempt_unjoined.kind, pilot_attempt_unjoined.reason, pilot_attempt_unjoined.source_json, pilot_attempt_unjoined.fields_json)`);
       for (const entry of unjoined) {
         const { source, fields, kind, reason } = pilotUnjoined(entry);
         result.upsertedUnjoined += Number(upsertUnjoined.run({
           $host: hostId, $message: source.messageId, $kind: kind, $reason: reason, $source: JSON.stringify(source),
-          $fields: fields === undefined ? null : JSON.stringify(fields), $now: now,
+          $fields: fields === undefined ? null : JSON.stringify(fields), $now: now, $observed: source.at,
         }).changes);
       }
       return result;
