@@ -11,10 +11,12 @@ import { offsetDay } from "./adoption.ts";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import type { generateOwnerDigest } from "./digest.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
+import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-policy.ts";
+import type { OrchestratorHost } from "./orchestrator-adapter.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore, weekOf } from "./store.ts";
-import type { T3PrInput, T3ThreadSnapshot } from "./store.ts";
+import type { OperatorAuditEntry, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { spendWindow } from "./types.ts";
 import type { AdoptionDetail, AdoptionSummary, Decision, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, Goal, GoalAuditEvent, Lane, SpendRollup } from "./types.ts";
 
@@ -47,6 +49,46 @@ test("the platform health summary includes Factory metrics", async (t) => {
   assert.equal(factory.ownerInteractionsPerUnit.s5BaselinePerDay, 53);
   assert.match(factory.ownerInteractionsPerUnit.s5BaselineSource, /Brief #17/);
   assert.equal(factory.dailySeries14d.length, 14);
+});
+
+test("the socket serves pairing metadata and filtered operator audit without credentials", async (t) => {
+  const { store, client } = await fixture(t);
+  const hostsPath = "/v1/m4/hosts";
+  const auditPath = "/v1/m4/audit";
+  const listHosts = () => client.request<{ generatedAt: string; hosts: OrchestratorHost[] }>("GET", hostsPath);
+  const listAudit = (query = "") =>
+    client.request<{ generatedAt: string; entries: OperatorAuditEntry[] }>("GET", auditPath + query);
+  assert.deepEqual((await listHosts()).hosts, []);
+  assert.deepEqual((await listAudit()).entries, []);
+  const { ownerEmails } = createServerWritePolicyConfig({ ownerEmails: ["owner@example.com"] });
+  const actor = verifyOwnerActor("owner@example.com", ownerEmails);
+  const host = store.createPendingHostPairing({
+    connectorKind: "orca", hostLabel: "Fixture host", endpointUrl: "https://host.example/api", createdBy: actor,
+  });
+  const expires = new Date(Date.now() + 4.5 * 86_400_000).toISOString();
+  store.approveHostPairing({ hostId: host.id, actor, ownerConfirmed: true,
+    tokenSecretRef: "secret-ref-fixture", tokenExpiresAt: expires });
+  const hosts = await listHosts();
+  assert.ok(Number.isFinite(Date.parse(hosts.generatedAt)));
+  assert.equal(hosts.hosts[0]?.status, "reachable");
+  assert.equal(hosts.hosts[0]?.expiryWarning, "expiring_soon");
+  assert.equal(hosts.hosts[0]?.daysRemaining, 5);
+  const detail = { forcedQueue: true, token: "raw-token-fixture" };
+  store.recordOperatorAudit({ actor: actor.email, connectorKind: "orca", hostId: host.id, action: "send",
+    outcome: "succeeded", deliveryMode: "queue", detail });
+  const audit = await listAudit(`?limit=1&action=send&hostId=${host.id}`);
+  assert.ok(Number.isFinite(Date.parse(audit.generatedAt)));
+  assert.deepEqual(audit.entries.map(({ action, deliveryMode, detail }) => ({ action, deliveryMode, detail })),
+    [{ action: "send", deliveryMode: "queue", detail: { forcedQueue: true } }]);
+  assert.deepEqual((await listAudit("?action=send&hostId=missing-fixture")).entries, []);
+  assert.deepEqual((await listAudit("?limit=1")).entries, audit.entries);
+  assert.equal((await listAudit("?limit=200")).entries.length, 3);
+  for (const query of ["?limit=0", "?limit=201", "?limit=", "?limit=1.5", "?limit=1e2"]) {
+    await assert.rejects(listAudit(query), { status: 400 });
+  }
+  assert.doesNotMatch(JSON.stringify({ hosts, audit }), /raw-token-fixture|secret-ref-fixture|tokenSecretRef/);
+  await assert.rejects(client.request("POST", hostsPath, {}), { status: 404 });
+  await assert.rejects(client.request("POST", auditPath, {}), { status: 404 });
 });
 
 test("the socket validates pilot ingestion atomically and serves filtered reads", async (t) => {

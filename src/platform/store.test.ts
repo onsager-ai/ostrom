@@ -7,6 +7,8 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import { adoptionSnapshot, blueskyPost, blueskyProfile, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
+import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-policy.ts";
+import type { OperatorAction, PolicyErrorCode, VerifiedOwnerActor } from "./m4-write-policy.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport, pilotSha } from "./pilot-attempts.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
@@ -49,7 +51,8 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
-  db.exec("DROP TABLE pilot_attempt; DROP TABLE pilot_attempt_unjoined");
+  db.exec("DROP TABLE operator_audit_log; DROP TABLE orchestrator_host_pairing");
+  if (fromVersion <= 21) db.exec("DROP TABLE pilot_attempt; DROP TABLE pilot_attempt_unjoined");
   if (fromVersion <= 20) db.exec("DROP TABLE semon_pricing_pilot");
   if (fromVersion <= 19) db.exec("DROP TABLE owner_interaction_hourly");
   if (fromVersion <= 18) db.exec("DROP TABLE github_merged_pr; DROP TABLE owner_interaction_rollup; DROP TABLE owner_interaction_source");
@@ -814,7 +817,7 @@ test("migration 21 persists pilot evidence and promotes a provisional attempt ac
   let now = "2026-11-27T02:00:00.000Z";
   const store = PlatformStore.open(path, { now: () => now });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
+  assert.equal(db.prepare("SELECT version FROM platform_schema_version WHERE version = 21").get()?.["version"], 21);
   for (const table of ["pilot_attempt", "pilot_attempt_unjoined"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -864,6 +867,225 @@ test("migration 21 persists pilot evidence and promotes a provisional attempt ac
     provider: "codex", source_thread_id: "manager-1", child_thread_id: "child-1", dispatch_message_id: "dispatch-1",
     handback_message_id: "handback-1", early_stop_message_id: "early-stop",
   });
+});
+
+const ownerEmail = "fixture-owner@example.com";
+const m4Policy = createServerWritePolicyConfig({ chiefPmSessionId: "chief-fixture", ownerEmails: [ownerEmail] });
+const m4Owner = verifyOwnerActor(ownerEmail, m4Policy.ownerEmails);
+
+function assertM4Denial(store: PlatformStore, action: OperatorAction, code: PolicyErrorCode, operation: () => unknown) {
+  const previousId = store.listOperatorAudit({ limit: 1 })[0]?.id ?? 0;
+  assert.throws(operation, { name: "M4WritePolicyError", code });
+  const row = store.listOperatorAudit({ limit: 1 })[0]!;
+  assert.equal(row.id, previousId + 1);
+  assert.equal(row.outcome, "denied");
+  assert.equal(row.action, action);
+  assert.equal(row.reason, code);
+  assert.deepEqual(row.detail, { policyDenial: code });
+  return row;
+}
+
+test("migration 22 upgrades schema 21 and enforces pairing and audit constraints", (t) => {
+  const { db, path } = disk(t);
+  rewindMigrations(db, 22);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
+  const store = PlatformStore.open(path);
+  t.after(() => store.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 22);
+  for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
+    assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
+  }
+  const host = store.createPendingHostPairing({
+    connectorKind: "paseo", hostLabel: "Fixture host", endpointUrl: "https://host.example/api", createdBy: m4Owner,
+  });
+  for (const assignment of [
+    "access_ceiling = 'full-access', full_access_approved_by = 'fixture-owner@example.com'",
+    "access_ceiling = 'full-access', full_access_opt_in = 1",
+    "full_access_opt_in = 2", "status = 'invalid'", "connector_kind = 'invalid'", "access_ceiling = 'invalid'",
+  ]) {
+    assert.throws(() => db.prepare(`UPDATE orchestrator_host_pairing SET ${assignment} WHERE id = ?`).run(host.id),
+      /CHECK constraint failed/);
+  }
+  const enableFullAccess = db.prepare(`UPDATE orchestrator_host_pairing SET access_ceiling = 'full-access',
+    full_access_opt_in = 1, full_access_approved_by = ? WHERE id = ?`);
+  for (const actor of ["", "  ", " Agent ", "SYSTEM", " anonymous ", "bot", "claude"]) {
+    assert.throws(() => enableFullAccess.run(actor, host.id), /CHECK constraint failed/);
+  }
+  const insertAudit = db.prepare(`INSERT INTO operator_audit_log (occurred_at, actor, connector_kind, action, outcome, detail_json)
+    VALUES ('2026-12-01T00:00:00Z', 'fixture-owner', 'paseo', ?, ?, ?)`);
+  for (const [action, outcome, detail] of [
+    ["invalid", "succeeded", "{}"], ["pair_start", "invalid", "{}"], ["pair_start", "succeeded", "invalid"],
+  ] as const) {
+    assert.throws(() => insertAudit.run(action, outcome, detail), /CHECK constraint failed/);
+  }
+  const audit = store.listOperatorAudit();
+  for (const sql of ["UPDATE operator_audit_log SET detail_json = '{}'", "DELETE FROM operator_audit_log",
+    "INSERT OR REPLACE INTO operator_audit_log SELECT * FROM operator_audit_log"]) {
+    assert.throws(() => db.exec(sql), /operator_audit_log is append-only/);
+  }
+  assert.deepEqual(store.listOperatorAudit(), audit);
+});
+
+test("host pairing requires HTTPS for non-loopback endpoints", (t) => {
+  const store = memory(t);
+  const input = { connectorKind: "t3", hostLabel: "Fixture host", createdBy: m4Owner } as const;
+  for (const hostname of ["host.example", "127.0.0.2", "localhost.example"]) {
+    assert.throws(() => store.createPendingHostPairing({ ...input, endpointUrl: `http://${hostname}/api` }),
+      /HTTPS for non-loopback hosts/);
+  }
+  for (const hostname of ["localhost", "127.0.0.1", "[::1]"]) {
+    const endpointUrl = `http://${hostname}:8080/api`;
+    assert.equal(store.createPendingHostPairing({ ...input, endpointUrl }).endpointUrl, endpointUrl);
+  }
+});
+
+test("the store records write policy denials before throwing the typed error", (t) => {
+  const { store, db } = disk(t);
+  const { id: hostId } = store.createPendingHostPairing({
+    connectorKind: "t3", hostLabel: "Fixture host", endpointUrl: "https://host.example", createdBy: m4Owner,
+  });
+  const actor = m4Owner;
+  store.approveHostPairing({ hostId, actor, ownerConfirmed: true, tokenSecretRef: "fixture-secret-ref",
+    tokenExpiresAt: new Date(Date.now() + 86_400_000).toISOString() });
+  const request = { hostId, actor, action: "send", targetRuntimeCeiling: "approval-required", confirmed: true,
+    clientRequestId: "fixture-request",
+    session: { sessionId: "ordinary-fixture", driver: " Antigravity ", hasPendingQuestion: true },
+    requestedMode: "steer" } as const;
+  const policy = m4Policy;
+  assert.throws(() => store.enforceWritePolicy({ ...request, session: { ...request.session, sessionId: "Chief-Fixture" } }, policy),
+    { name: "M4WritePolicyError", code: "chief_pm_protected" });
+  assert.deepEqual({ ...db.prepare(`SELECT actor, action, host_id, target_session_id, client_request_id, outcome, reason, detail_json
+    FROM operator_audit_log WHERE outcome = 'denied'`).get() }, {
+    actor: actor.email, action: "send", host_id: hostId, target_session_id: "Chief-Fixture", client_request_id: "fixture-request",
+    outcome: "denied", reason: "chief_pm_protected", detail_json: JSON.stringify({ policyDenial: "chief_pm_protected" }),
+  });
+  assert.throws(() => store.enforceWritePolicy({ ...request, session: { ...request.session, sessionId: "" } }, policy),
+    { code: "session_id_required" });
+  assert.throws(() => store.enforceWritePolicy({ ...request, confirmed: false }, policy),
+    { code: "confirmation_required" });
+  assert.throws(() => store.enforceWritePolicy({ ...request, targetRuntimeCeiling: "full-access" }, policy),
+    { code: "full_access_opt_in_required" });
+  assert.deepEqual(store.enforceWritePolicy(request, policy),
+    { effectiveMode: "queue", forcedQueue: true, guardReason: "antigravity_pending_question" });
+  assert.deepEqual(store.listOperatorAudit({ action: "send", hostId }).map(({ outcome, reason, detail }) => [outcome, reason, detail]), [
+    ["denied", "full_access_opt_in_required", { policyDenial: "full_access_opt_in_required" }],
+    ["denied", "confirmation_required", { policyDenial: "confirmation_required" }],
+    ["denied", "session_id_required", { policyDenial: "session_id_required" }],
+    ["denied", "chief_pm_protected", { policyDenial: "chief_pm_protected" }],
+  ]);
+  const unconfigured = createServerWritePolicyConfig({ ownerEmails: [ownerEmail] });
+  assertM4Denial(store, "send", "policy_unconfigured", () => store.enforceWritePolicy(request, unconfigured));
+});
+
+test("pairing writes require owner clicks and commit the host and audit together", (t) => {
+  const { store, db } = disk(t);
+  const now = Date.now();
+  const dayMs = 86_400_000;
+  const input = { id: "fixture-host", connectorKind: "t3", hostLabel: "Fixture host",
+    endpointUrl: "https://host.example/api", createdBy: m4Owner } as const;
+  for (const endpointUrl of ["https://user:fixture-credential@host.example/api", "https://host.example/api?token=fixture-credential",
+    "https://host.example/api#fixture-credential"]) {
+    assert.throws(() => store.createPendingHostPairing({ ...input, endpointUrl }), /without credentials/);
+  }
+  const host = store.createPendingHostPairing(input);
+  assert.equal(host.status, "pending");
+  assert.equal(host.accessCeiling, "approval-required");
+  assert.equal(host.fullAccessOptIn, false);
+  assert.equal(host.expiryWarning, "none");
+  assert.equal(host.daysRemaining, null);
+  const target = { hostId: host.id, actor: m4Owner };
+  const pairing = { ...target, tokenSecretRef: "secret-ref-fixture",
+    tokenExpiresAt: new Date(now + 30 * dayMs).toISOString() };
+  assertM4Denial(store, "pair_approve", "owner_confirmation_required", () => store.approveHostPairing(pairing));
+  for (const tokenExpiresAt of ["invalid", new Date(now - 1).toISOString(), new Date(now + 32 * dayMs).toISOString()]) {
+    assertM4Denial(store, "pair_approve", "invalid_token_expiry",
+      () => store.approveHostPairing({ ...pairing, tokenExpiresAt, ownerConfirmed: true }));
+  }
+  assertM4Denial(store, "pair_approve", "invalid_pairing_secret_ref",
+    () => store.approveHostPairing({ ...pairing, tokenSecretRef: "", ownerConfirmed: true }));
+  assertM4Denial(store, "full_access_enable", "host_not_reachable",
+    () => store.setHostFullAccessOptIn({ ...target, enabled: true, ownerConfirmed: true }));
+  assertM4Denial(store, "full_access_revoke", "host_not_reachable",
+    () => store.setHostFullAccessOptIn({ ...target, enabled: false }));
+  assertM4Denial(store, "full_access_revoke", "invalid_full_access_opt_in",
+    // @ts-expect-error malformed input at the runtime boundary
+    () => store.setHostFullAccessOptIn({ ...target, enabled: "yes" }));
+  db.exec(`CREATE TRIGGER reject_pair_approve BEFORE INSERT ON operator_audit_log WHEN new.action = 'pair_approve'
+    BEGIN SELECT RAISE(ABORT, 'reject fixture audit'); END`);
+  assert.throws(() => store.approveHostPairing({ ...pairing, ownerConfirmed: true }), /reject fixture audit/);
+  assert.equal(store.listOrchestratorHosts(now)[0]?.status, "pending");
+  assert.equal(db.prepare("SELECT token_secret_ref FROM orchestrator_host_pairing").get()?.["token_secret_ref"], null);
+  db.exec("DROP TRIGGER reject_pair_approve");
+  const approved = store.approveHostPairing({ ...pairing, ownerConfirmed: true });
+  assert.equal(approved.status, "reachable");
+  assert.equal(approved.tokenExpiresAt, pairing.tokenExpiresAt);
+  assert.equal(db.prepare("SELECT token_secret_ref FROM orchestrator_host_pairing").get()?.["token_secret_ref"], pairing.tokenSecretRef);
+  assert.equal(store.listOrchestratorHosts(now + 23 * dayMs)[0]?.expiryWarning, "expiring_soon");
+  assert.equal(store.listOrchestratorHosts(now + 30 * dayMs)[0]?.expiryWarning, "expired");
+  assertM4Denial(store, "pair_approve", "host_not_pending",
+    () => store.approveHostPairing({ ...pairing, ownerConfirmed: true }));
+  assertM4Denial(store, "full_access_enable", "owner_confirmation_required",
+    () => store.setHostFullAccessOptIn({ ...target, enabled: true }));
+  const enabled = store.setHostFullAccessOptIn({ ...target, enabled: true, ownerConfirmed: true });
+  assert.equal(enabled.accessCeiling, "full-access");
+  assert.equal(enabled.fullAccessOptIn, true);
+  assert.equal(enabled.fullAccessApprovedBy, target.actor.email);
+  assert.equal(enabled.fullAccessApprovedAt, enabled.updatedAt);
+  const revoked = store.setHostFullAccessOptIn({ ...target, enabled: false });
+  assert.equal(revoked.accessCeiling, "approval-required");
+  assert.equal(revoked.fullAccessOptIn, false);
+  assert.equal(revoked.fullAccessApprovedBy, null);
+  assert.equal(revoked.fullAccessApprovedAt, null);
+  store.setHostFullAccessOptIn({ ...target, enabled: true, ownerConfirmed: true });
+  assertM4Denial(store, "unlink", "confirmation_required",
+    () => store.unlinkHostPairing({ ...target, confirmed: true, reason: "Rotate pairing" }));
+  assertM4Denial(store, "unlink", "reason_required",
+    () => store.unlinkHostPairing({ ...target, confirmed: true, secondConfirmed: true }));
+  const unlinked = store.unlinkHostPairing({ ...target, confirmed: true, secondConfirmed: true, reason: " Rotate pairing " });
+  assert.equal(unlinked.status, "unlinked");
+  assert.equal(unlinked.accessCeiling, "approval-required");
+  assert.equal(unlinked.fullAccessOptIn, false);
+  assert.equal(unlinked.tokenExpiresAt, null);
+  assertM4Denial(store, "full_access_revoke", "host_unlinked",
+    () => store.setHostFullAccessOptIn({ ...target, enabled: false }));
+  assert.equal(db.prepare("SELECT token_secret_ref FROM orchestrator_host_pairing").get()?.["token_secret_ref"], null);
+  const audit = store.listOperatorAudit({ hostId: host.id }).filter(({ outcome }) => outcome === "succeeded");
+  assert.deepEqual(audit.map(({ action }) => action),
+    ["unlink", "full_access_enable", "full_access_revoke", "full_access_enable", "pair_approve", "pair_start"]);
+  assert.equal(audit[0]?.reason, "Rotate pairing");
+  assert.doesNotMatch(JSON.stringify({ approved, audit }), /secret-ref-fixture|tokenSecretRef/);
+});
+
+test("all host write gates audit unknown hosts and reject forged actor values", (t) => {
+  const store = memory(t);
+  const start = { connectorKind: "t3", hostLabel: "Fixture host", endpointUrl: "https://host.example" } as const;
+  const { id: hostId } = store.createPendingHostPairing({ ...start, createdBy: m4Owner });
+  const actions: Array<[OperatorAction, (hostId: string, actor: VerifiedOwnerActor) => unknown]> = [
+    ["pair_approve", (hostId, actor) => store.approveHostPairing({ hostId, actor, ownerConfirmed: true,
+      tokenSecretRef: "fixture-secret-ref", tokenExpiresAt: "2026-12-01T00:00:00Z" })],
+    ["full_access_enable", (hostId, actor) =>
+      store.setHostFullAccessOptIn({ hostId, actor, enabled: true, ownerConfirmed: true })],
+    ["full_access_revoke", (hostId, actor) => store.setHostFullAccessOptIn({ hostId, actor, enabled: false })],
+    ["unlink", (hostId, actor) =>
+      store.unlinkHostPairing({ hostId, actor, confirmed: true, secondConfirmed: true, reason: "Rotate pairing" })],
+    ["start", (hostId, actor) => store.enforceWritePolicy({ hostId, actor, action: "start",
+      targetRuntimeCeiling: "approval-required", confirmed: true }, m4Policy)],
+  ];
+  // Deliberately bypass the type system to exercise checks at the runtime boundary.
+  const forged = "" as unknown as VerifiedOwnerActor;
+  const startDenial = assertM4Denial(store, "pair_start", "owner_identity_required",
+    () => store.createPendingHostPairing({ ...start, createdBy: forged }));
+  assert.equal(startDenial.actor, "unverified");
+  for (const [action, run] of actions) {
+    const unknown = assertM4Denial(store, action, "host_not_found", () => run("missing-host", m4Owner));
+    assert.equal(unknown.hostId, "missing-host");
+    assert.equal(unknown.connectorKind, null);
+    assert.equal(unknown.actor, ownerEmail);
+    const denial = assertM4Denial(store, action, "owner_identity_required", () => run(hostId, forged));
+    assert.equal(denial.actor, "unverified");
+    assert.equal(denial.connectorKind, "t3");
+  }
+  assert.deepEqual(store.listOrchestratorHosts().map(({ id, status }) => [id, status]), [[hostId, "pending"]]);
 });
 
 test("pilot reports filter attempts and unjoined records and attribute only exact verified merges", (t) => {

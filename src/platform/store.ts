@@ -7,7 +7,15 @@ import { isDeepStrictEqual } from "node:util";
 import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
+import {
+  M4WritePolicyError, assertHostAccessForAction, assertVerifiedOwnerActor, assertWriteTargetAllowed, evaluateTokenExpiry,
+  isVerifiedOwnerActor, operatorActions, pendingQuestionGuard, policyErrorCodes, resolveSendDeliveryMode,
+  validateConfirmation, validatePairingTokenExpiry,
+} from "./m4-write-policy.ts";
+import type { OperatorAction, OperatorConfirmation, PolicyErrorCode, ServerWritePolicyConfig, SessionWriteAction, VerifiedOwnerActor } from "./m4-write-policy.ts";
 import { migrate } from "./migrations.ts";
+import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
+import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, SendDeliveryMode } from "./orchestrator-adapter.ts";
 import { parseSemonPricingPilotReport } from "./spend.ts";
 import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
@@ -61,6 +69,79 @@ export class DecisionStateError extends Error {
 }
 
 type OptionalFields<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
+
+export type CreatePendingHostPairingInput = Pick<OrchestratorHost, "connectorKind" | "hostLabel" | "endpointUrl">
+  & Partial<Pick<OrchestratorHost, "id" | "externalEnvironmentId">>
+  & { createdBy: VerifiedOwnerActor; clientRequestId?: string };
+interface HostOperatorInput extends OperatorConfirmation {
+  hostId: string;
+  actor: VerifiedOwnerActor;
+  clientRequestId?: string;
+}
+export interface ApproveHostPairingInput extends HostOperatorInput {
+  tokenSecretRef: string;
+  tokenExpiresAt: string;
+}
+export interface SetHostFullAccessOptInInput extends HostOperatorInput {
+  enabled: boolean;
+}
+export type UnlinkHostPairingInput = HostOperatorInput;
+
+type EnforceWritePolicyInput = HostOperatorInput & {
+  targetRuntimeCeiling: HostAccessCeiling;
+} & (
+  | { action: "send"; session: Pick<OrchestratorSession, "sessionId" | "driver" | "hasPendingQuestion">; requestedMode: SendDeliveryMode }
+  | { action: Exclude<SessionWriteAction, "send">; sessionId?: string | null }
+);
+
+interface OperatorAuditDetail {
+  forcedQueue?: boolean;
+  guardReason?: typeof pendingQuestionGuard;
+  policyDenial?: PolicyErrorCode;
+}
+const operatorAuditOutcomes = ["succeeded", "blocked", "failed", "denied"] as const;
+export interface OperatorAuditEntry {
+  id: number;
+  occurredAt: string;
+  actor: string;
+  connectorKind: OrchestratorKind | null;
+  hostId: string | null;
+  targetSessionId: string | null;
+  action: OperatorAction;
+  deliveryMode: SendDeliveryMode | null;
+  reason: string | null;
+  clientRequestId: string | null;
+  outcome: typeof operatorAuditOutcomes[number];
+  detail: OperatorAuditDetail;
+}
+export type RecordOperatorAuditInput = OptionalFields<Omit<OperatorAuditEntry, "id" | "occurredAt">,
+  "hostId" | "targetSessionId" | "deliveryMode" | "reason" | "clientRequestId" | "detail">;
+export interface OperatorAuditFilter {
+  limit?: number | undefined;
+  action?: string | undefined;
+  hostId?: string | undefined;
+}
+
+const orchestratorHostColumns = `id, connector_kind AS connectorKind, host_label AS hostLabel, endpoint_url AS endpointUrl,
+  external_environment_id AS externalEnvironmentId, status, access_ceiling AS accessCeiling,
+  full_access_opt_in AS fullAccessOptIn, full_access_approved_by AS fullAccessApprovedBy,
+  full_access_approved_at AS fullAccessApprovedAt, token_expires_at AS tokenExpiresAt,
+  created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt`;
+type OrchestratorHostRow = Omit<OrchestratorHost, "fullAccessOptIn" | "expiryWarning" | "daysRemaining"> & { fullAccessOptIn: number };
+
+function orchestratorHostFromRow(row: OrchestratorHostRow, nowMs: number): OrchestratorHost {
+  const { warning, daysRemaining } = evaluateTokenExpiry(row.tokenExpiresAt, nowMs);
+  return { ...row, fullAccessOptIn: row.fullAccessOptIn === 1, expiryWarning: warning, daysRemaining };
+}
+
+const operatorAuditColumns = `id, occurred_at AS occurredAt, actor, connector_kind AS connectorKind, host_id AS hostId,
+  target_session_id AS targetSessionId, action, delivery_mode AS deliveryMode, reason, client_request_id AS clientRequestId,
+  outcome, detail_json AS detail`;
+type OperatorAuditRow = Omit<OperatorAuditEntry, "detail"> & { detail: string };
+
+function operatorAuditFromRow(row: OperatorAuditRow): OperatorAuditEntry {
+  return { ...row, detail: JSON.parse(row.detail) as OperatorAuditDetail };
+}
 
 export type CreateLaneInput = OptionalFields<Omit<Lane, "createdAt" | "updatedAt">, "id" | "status" | "ownerAgentId" | "priorityRank">;
 export type UpdateLaneInput = Partial<Pick<Lane, "name" | "status" | "ownerAgentId" | "priorityRank">>;
@@ -728,6 +809,200 @@ export class PlatformStore {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  createPendingHostPairing(input: CreatePendingHostPairingInput): OrchestratorHost {
+    const id = input.id ?? newId("host");
+    nonEmpty(id, "id");
+    choice(input.connectorKind, orchestratorKinds, "connectorKind");
+    nonEmpty(input.hostLabel, "hostLabel");
+    nonEmpty(input.endpointUrl, "endpointUrl");
+    if (!isVerifiedOwnerActor(input.createdBy)) {
+      const error = new M4WritePolicyError("owner_identity_required", "a verified owner email is required");
+      this.recordOperatorDenial(error, "pair_start", input.createdBy, input.connectorKind, id, input.clientRequestId);
+      throw error;
+    }
+    optionalText(input.externalEnvironmentId, "externalEnvironmentId");
+    const endpoint = URL.parse(input.endpointUrl);
+    if (endpoint === null || !["https:", "http:"].includes(endpoint.protocol) || endpoint.username || endpoint.password
+      || endpoint.href.includes("?") || endpoint.href.includes("#")) {
+      throw new PlatformValidationError("endpointUrl must be an HTTP(S) URL without credentials, query or fragment");
+    }
+    if (endpoint.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname)) {
+      throw new PlatformValidationError("endpointUrl must use HTTPS for non-loopback hosts");
+    }
+    return this.transaction(() => {
+      const now = this.now();
+      const actor = input.createdBy.email;
+      const row = this.write<OrchestratorHostRow>(`INSERT INTO orchestrator_host_pairing
+        (id, connector_kind, host_label, endpoint_url, external_environment_id, status, created_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?) RETURNING ${orchestratorHostColumns}`,
+      id, input.connectorKind, input.hostLabel.trim(), endpoint.href, input.externalEnvironmentId ?? null, actor, now, now);
+      this.recordOperatorAudit({ actor, connectorKind: row.connectorKind, hostId: id,
+        action: "pair_start", clientRequestId: input.clientRequestId ?? null, outcome: "succeeded" });
+      return orchestratorHostFromRow(row, Date.parse(now));
+    });
+  }
+
+  private recordOperatorDenial(
+    error: M4WritePolicyError, action: OperatorAction, actor: unknown, connectorKind: OrchestratorKind | null,
+    hostId: unknown, clientRequestId: unknown, targetSessionId?: unknown,
+  ): void {
+    this.recordOperatorAudit({
+      actor: isVerifiedOwnerActor(actor) ? actor.email : "unverified", connectorKind,
+      hostId: typeof hostId === "string" ? hostId : null,
+      targetSessionId: typeof targetSessionId === "string" ? targetSessionId.trim() || null : null,
+      clientRequestId: typeof clientRequestId === "string" ? clientRequestId : null,
+      action, reason: error.code, outcome: "denied", detail: { policyDenial: error.code },
+    });
+  }
+
+  private withHostWritePolicy<T>(
+    input: HostOperatorInput, action: OperatorAction, operation: (host: OrchestratorHost, now: string, nowMs: number) => T,
+    targetSessionId?: string | null, mode: "read" | "write" = "write",
+  ): T {
+    let connectorKind: OrchestratorKind | null = null;
+    try {
+      return this.transaction(() => {
+        const row = typeof input.hostId === "string"
+          ? this.get<OrchestratorHostRow>(`SELECT ${orchestratorHostColumns} FROM orchestrator_host_pairing WHERE id = ?`, input.hostId)
+          : null;
+        connectorKind = row?.connectorKind ?? null;
+        assertVerifiedOwnerActor(input.actor);
+        if (row === null) throw new M4WritePolicyError("host_not_found", "orchestrator host not found");
+        const now = this.now();
+        const nowMs = Date.parse(now);
+        return operation(orchestratorHostFromRow(row, nowMs), now, nowMs);
+      }, mode);
+    } catch (error) {
+      // Record denials after rollback so rejected operations leave an audit row.
+      if (error instanceof M4WritePolicyError) {
+        this.recordOperatorDenial(error, action, input.actor, connectorKind, input.hostId, input.clientRequestId, targetSessionId);
+      }
+      throw error;
+    }
+  }
+
+  enforceWritePolicy(
+    input: EnforceWritePolicyInput, policyConfig: ServerWritePolicyConfig,
+  ): ReturnType<typeof resolveSendDeliveryMode> | null {
+    const sessionId = input.action === "send" ? input.session.sessionId : input.sessionId;
+    return this.withHostWritePolicy(input, input.action, (host, _now, nowMs) => {
+      assertWriteTargetAllowed(input.action, { sessionId }, policyConfig);
+      assertHostAccessForAction(host, input.targetRuntimeCeiling, input.action, nowMs);
+      validateConfirmation(input.action, input);
+      return input.action === "send" ? resolveSendDeliveryMode(input.session, input.requestedMode) : null;
+    }, sessionId, "read");
+  }
+
+  approveHostPairing(input: ApproveHostPairingInput): OrchestratorHost {
+    return this.withHostWritePolicy(input, "pair_approve", (host, now, nowMs) => {
+      validateConfirmation("pair_approve", input);
+      if (typeof input.tokenSecretRef !== "string" || !input.tokenSecretRef.trim()) {
+        throw new M4WritePolicyError("invalid_pairing_secret_ref", "tokenSecretRef must be non-empty text");
+      }
+      const expiresAt = validatePairingTokenExpiry(input.tokenExpiresAt, nowMs);
+      if (host.status !== "pending") {
+        throw new M4WritePolicyError("host_not_pending", "only pending host pairings can be approved");
+      }
+      const row = this.write<OrchestratorHostRow>(`UPDATE orchestrator_host_pairing
+        SET status = 'reachable', token_secret_ref = ?, token_expires_at = ?, updated_at = ? WHERE id = ?
+        RETURNING ${orchestratorHostColumns}`, input.tokenSecretRef, expiresAt, now, host.id);
+      this.recordOperatorAudit({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
+        action: "pair_approve", clientRequestId: input.clientRequestId ?? null, outcome: "succeeded" });
+      return orchestratorHostFromRow(row, nowMs);
+    });
+  }
+
+  setHostFullAccessOptIn(input: SetHostFullAccessOptInInput): OrchestratorHost {
+    const action = input.enabled === true ? "full_access_enable" : "full_access_revoke";
+    return this.withHostWritePolicy(input, action, (host, now, nowMs) => {
+      if (typeof input.enabled !== "boolean") {
+        throw new M4WritePolicyError("invalid_full_access_opt_in", "enabled must be boolean");
+      }
+      if (input.enabled) {
+        validateConfirmation("full_access_enable", input);
+        assertHostAccessForAction(host, "approval-required", action, nowMs);
+      } else {
+        if (host.status === "pending") throw new M4WritePolicyError("host_not_reachable", "pairing approval is required");
+        if (host.status === "unlinked") throw new M4WritePolicyError("host_unlinked", "cannot revoke opt-in on an unlinked host");
+      }
+      // Preserve a stricter ceiling when revoking an opt-in that is already off.
+      const ceiling = input.enabled ? "full-access" : host.accessCeiling === "read-only" ? "read-only" : "approval-required";
+      const row = this.write<OrchestratorHostRow>(`UPDATE orchestrator_host_pairing SET access_ceiling = ?,
+        full_access_opt_in = ?, full_access_approved_by = ?, full_access_approved_at = ?, updated_at = ? WHERE id = ?
+        RETURNING ${orchestratorHostColumns}`,
+      ceiling, input.enabled ? 1 : 0, input.enabled ? input.actor.email : null, input.enabled ? now : null, now, host.id);
+      this.recordOperatorAudit({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
+        action, clientRequestId: input.clientRequestId ?? null, outcome: "succeeded" });
+      return orchestratorHostFromRow(row, nowMs);
+    });
+  }
+
+  unlinkHostPairing(input: UnlinkHostPairingInput): OrchestratorHost {
+    return this.withHostWritePolicy(input, "unlink", (host, now, nowMs) => {
+      validateConfirmation("unlink", input);
+      if (host.status === "unlinked") return host;
+      const row = this.write<OrchestratorHostRow>(`UPDATE orchestrator_host_pairing SET status = 'unlinked',
+        token_secret_ref = NULL, token_expires_at = NULL,
+        access_ceiling = CASE WHEN access_ceiling = 'full-access' THEN 'approval-required' ELSE access_ceiling END,
+        full_access_opt_in = 0, full_access_approved_by = NULL, full_access_approved_at = NULL, updated_at = ?
+        WHERE id = ? RETURNING ${orchestratorHostColumns}`, now, host.id);
+      this.recordOperatorAudit({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
+        action: "unlink", reason: input.reason ?? null, clientRequestId: input.clientRequestId ?? null, outcome: "succeeded" });
+      return orchestratorHostFromRow(row, nowMs);
+    });
+  }
+
+  listOrchestratorHosts(nowMs = Date.parse(this.now())): OrchestratorHost[] {
+    return this.all<OrchestratorHostRow>(`SELECT ${orchestratorHostColumns} FROM orchestrator_host_pairing
+      ORDER BY host_label, id`).map((row) => orchestratorHostFromRow(row, nowMs));
+  }
+
+  recordOperatorAudit(input: RecordOperatorAuditInput): OperatorAuditEntry {
+    nonEmpty(input.actor, "actor");
+    if (input.connectorKind !== null) choice(input.connectorKind, orchestratorKinds, "connectorKind");
+    choice(input.action, operatorActions, "action");
+    choice(input.outcome, operatorAuditOutcomes, "outcome");
+    if (input.deliveryMode != null) choice(input.deliveryMode, sendDeliveryModes, "deliveryMode");
+    optionalText(input.hostId, "hostId");
+    optionalText(input.targetSessionId, "targetSessionId");
+    optionalText(input.clientRequestId, "clientRequestId");
+    optionalText(input.reason, "reason");
+    const reason = input.reason?.trim() || null;
+    if (reason !== null && reason.length > 500) throw new PlatformValidationError("reason must be at most 500 characters");
+    // Persist only known audit metadata. Connector responses and credentials are never audit detail.
+    const detail: OperatorAuditDetail = {};
+    if (typeof input.detail?.forcedQueue === "boolean") detail.forcedQueue = input.detail.forcedQueue;
+    if (input.detail?.guardReason === pendingQuestionGuard) detail.guardReason = pendingQuestionGuard;
+    if (input.detail?.policyDenial && policyErrorCodes.includes(input.detail.policyDenial)) {
+      detail.policyDenial = input.detail.policyDenial;
+    }
+    const row = this.write<OperatorAuditRow>(`INSERT INTO operator_audit_log
+      (occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode, reason, client_request_id,
+      outcome, detail_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${operatorAuditColumns}`,
+    this.now(), input.actor.trim(), input.connectorKind, input.hostId ?? null, input.targetSessionId ?? null,
+    input.action, input.deliveryMode ?? null, reason, input.clientRequestId ?? null, input.outcome, JSON.stringify(detail));
+    return operatorAuditFromRow(row);
+  }
+
+  listOperatorAudit({ limit = 50, action, hostId }: OperatorAuditFilter = {}): OperatorAuditEntry[] {
+    number(limit, "limit", { integer: true, min: 1, max: 200 });
+    if (action !== undefined) nonEmpty(action, "action");
+    if (hostId !== undefined) nonEmpty(hostId, "hostId");
+    const filters: string[] = [];
+    const values: SQLInputValue[] = [];
+    if (action !== undefined) {
+      filters.push("action = ?");
+      values.push(action);
+    }
+    if (hostId !== undefined) {
+      filters.push("host_id = ?");
+      values.push(hostId);
+    }
+    const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
+    return this.all<OperatorAuditRow>(`SELECT ${operatorAuditColumns} FROM operator_audit_log
+      ${where} ORDER BY occurred_at DESC, id DESC LIMIT ?`, ...values, limit).map(operatorAuditFromRow);
   }
 
   recordAdoptionSnapshot(snapshot: AdoptionSnapshot, dailyTraffic: AdoptionDailyTraffic[]): void {

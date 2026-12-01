@@ -94,6 +94,11 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
       assert.equal((await read(url, "/v1/hosts", { ...headers, origin: "https://foreign.example" })).status, 403);
       assert.equal((await read(url, "/v1/decisions", headers, "POST")).status, 405);
       assert.equal((await read(url, "/v1/spend/rollups", headers, "POST")).status, 405);
+      for (const path of ["/v1/m4/hosts", "/v1/m4/audit"]) {
+        assert.equal((await read(url, path)).status, 401);
+        assert.equal((await read(url, path, headers)).status, 200);
+        assert.equal((await read(url, path, headers, "POST")).status, 405);
+      }
       const pilotPath = "/v1/pilot-attempts";
       assert.equal((await read(url, pilotPath, headers, "POST")).status, 405);
       assert.equal((await read(url, pilotPath)).status, 401);
@@ -221,7 +226,8 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   assert.match(dashboard.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   const url = new URL(dashboard.url);
   const headers = { host: "dashboard.example", "cf-access-jwt-assertion": assertion };
-  for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/legacy", "/legacy/", "/dashboard.html", "/v1/hosts"]) {
+  for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/legacy", "/legacy/", "/dashboard.html",
+    "/v1/hosts", "/v1/m4/hosts", "/v1/m4/audit"]) {
     assert.equal((await read(url, path, { host: headers.host })).status, 403);
     assert.equal((await read(url, path, { ...headers, "cf-access-jwt-assertion": "invalid" })).status, 403);
   }

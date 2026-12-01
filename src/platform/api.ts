@@ -69,6 +69,22 @@ export async function dispatchPlatformRequest(
   const body = async <T extends object>() => objectBody<T>(await readBody());
 
   if (get && route === "/v1/health") return ok({ ok: true });
+  if (get && route === "/v1/m4/hosts") {
+    const now = new Date();
+    return ok({ generatedAt: now.toISOString(), hosts: store.listOrchestratorHosts(now.getTime()) });
+  }
+  if (get && route === "/v1/m4/audit") {
+    const limit = query.get("limit");
+    if (limit !== null && !/^[0-9]+$/.test(limit)) throw new PlatformValidationError("invalid limit");
+    return ok({
+      generatedAt: new Date().toISOString(),
+      entries: store.listOperatorAudit({
+        limit: limit === null ? undefined : Number(limit),
+        action: query.get("action") ?? undefined,
+        hostId: query.get("hostId") ?? undefined,
+      }),
+    });
+  }
   if (get && route === "/v1/hosts") return ok(store.listT3HostStates());
   if (get && route === "/v1/waits") return ok(store.listOpenT3Waits());
   if (get && route === "/v1/prs") return ok(store.listT3ThreadPrs());
