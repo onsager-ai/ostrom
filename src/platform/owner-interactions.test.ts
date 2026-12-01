@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
 import { readNativeT3OwnerInteractions } from "./owner-interactions.ts";
 
@@ -65,4 +65,206 @@ test("native T3 owner interaction collection returns daily history and the lates
     { hourUtc: "2026-11-29T00", typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 1 },
   ]);
   assert.doesNotMatch(JSON.stringify({ rollup, hours }), /message fixture|choice|placeholder/);
+});
+
+const reviewSha = "0123456789abcdef0123456789abcdef01234567";
+const otherSha = "f".repeat(40);
+const attemptId = (n: number) => `123e4567-e89b-42d3-a456-${n.toString().padStart(12, "0")}`;
+const dispatch = (n: number, route = "review") =>
+  `Pilot-Dispatch: schema=awb-dispatch/v1 · attempt_id=${attemptId(n)} · job_kind=${route} · tier=sol · attempt_n=1`;
+const handback = (n: number, {
+  outcome = "accepted", reason = "null", verdict = "fail", sha = reviewSha, route = "review",
+} = {}) =>
+  `Pilot-Handback: schema=awb-handback/v1 · attempt_id=${attemptId(n)} · job_kind=${route} · tier=sol · attempt_n=1` +
+  ` · attempt_outcome=${outcome} · failure_reason=${reason} · verdict=${verdict} · head_sha=${sha}`;
+const review = (sha = reviewSha) => `Review-Verdict: verdict=fail · head_sha=${sha}\nOutcome: completed`;
+
+function pilotFixture(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-pilot-"));
+  const path = join(dir, "statev2.sqlite");
+  const db = new DatabaseSync(path);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const table = "orchestration_v2_projection_";
+  db.exec(`
+    CREATE TABLE ${table}threads (thread_id TEXT PRIMARY KEY, payload_json TEXT);
+    CREATE TABLE ${table}runs (
+      run_id TEXT PRIMARY KEY, thread_id TEXT, ordinal INTEGER, provider TEXT, provider_thread_id TEXT,
+      status TEXT, completed_at TEXT, payload_json TEXT
+    );
+    CREATE TABLE ${table}provider_threads (provider_thread_id TEXT PRIMARY KEY, driver TEXT);
+    CREATE TABLE ${table}subagents (subagent_id TEXT PRIMARY KEY, thread_id TEXT, child_thread_id TEXT, origin TEXT);
+    CREATE TABLE ${table}messages (
+      message_id TEXT PRIMARY KEY, thread_id TEXT, run_id TEXT, node_id TEXT, role TEXT, streaming INTEGER,
+      created_at TEXT, updated_at TEXT, payload_json TEXT
+    );
+  `);
+  let counter = 0;
+  function thread(id: string, parent?: string) {
+    db.prepare(`INSERT INTO ${table}threads VALUES (?, ?)`).run(id, JSON.stringify(parent === undefined ? {} : {
+      lineage: { parentThreadId: parent, relationshipToParent: "subagent" },
+      forkedFrom: { type: "node", nodeId: `task-${id}` },
+    }));
+    if (parent !== undefined) db.prepare(`INSERT INTO ${table}subagents VALUES (?, ?, ?, 'app_owned')`).run(`task-${id}`, parent, id);
+  }
+  function message(id: string, threadId: string, provider: string, text: string, {
+    parent, role = parent === undefined ? "assistant" : "user", streaming = 0, status = "completed", ordinal = 1, payload = {},
+  }: { parent?: string; role?: "user" | "assistant"; streaming?: number; status?: string; ordinal?: number; payload?: object } = {}) {
+    const at = new Date(Date.UTC(2026, 10, 29) + ++counter * 1000).toISOString();
+    const runId = `run-${id}`;
+    const providerThreadId = `native-${id}`;
+    db.prepare(`INSERT OR REPLACE INTO ${table}provider_threads VALUES (?, ?)`).run(
+      providerThreadId, provider === "claude" ? "claudeAgent" : provider,
+    );
+    db.prepare(`INSERT OR REPLACE INTO ${table}runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      runId, threadId, ordinal, `${provider}-fixture-instance`, providerThreadId, status, status === "completed" ? at : null,
+      JSON.stringify({ startedAt: status === "queued" ? null : at, userMessageId: role === "user" ? id : "input", rootNodeId: `root-${id}` }),
+    );
+    db.prepare(`INSERT OR REPLACE INTO ${table}messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, threadId, runId, `root-${id}`, role, streaming, at, at, JSON.stringify({
+        createdBy: "agent", creationSource: role === "user" ? "mcp" : "provider",
+        ...(parent === undefined ? {} : { senderThreadId: parent }), text, ...payload,
+      }),
+    );
+  }
+  const read = () => readNativeT3OwnerInteractions(path, "fixture-host", undefined, "pilot");
+  return { path, thread, message, read };
+}
+
+test("native T3 pilot attempt evidence joins across each provider with a clean export", (t) => {
+  const { path, thread, message, read } = pilotFixture(t);
+  const now = new Date("2026-11-29T00:10:00Z");
+  thread("owner-thread");
+  for (const creationSource of ["web", "mobile"]) {
+    message(`typed-${creationSource}`, "owner-thread", "codex", "private owner message", {
+      role: "user", payload: { createdBy: "user", creationSource },
+    });
+  }
+  const before = readNativeT3OwnerInteractions(path, "fixture-host", now);
+  const counts = { typedMessages: 2, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+  assert.deepEqual(before.days, [{ day: "2026-11-29", ...counts }]);
+  assert.deepEqual(before.hours, [{ hourUtc: "2026-11-29T00", ...counts }]);
+  for (const [index, provider] of ["antigravity", "claude", "codex"].entries()) {
+    const n = index + 1;
+    const manager = `manager-${n}`;
+    const worker = `worker-${n}`;
+    thread(manager);
+    thread(worker, manager);
+    message(`brief-${n}`, worker, provider, `private brief\n\n${dispatch(n)}`, { parent: manager });
+    message(`review-${n}`, worker, provider, `private review\n\n${review()}`);
+    message(`handback-${n}`, manager, provider, `private handback\n\n${handback(n)}\nOutcome: completed`);
+  }
+  const report = read();
+  assert.equal(report.available, true);
+  assert.equal(report.confirmed.length, 3);
+  assert.deepEqual(report.confirmed.map((attempt) => [attempt.dispatch.provider, attempt.handback.provider, attempt.review?.provider]),
+    ["antigravity", "claude", "codex"].map((provider) => [provider, provider, provider]));
+  assert.deepEqual(report.confirmed[0]?.fields, {
+    attemptId: attemptId(1), attemptN: 1, jobKind: "review", tier: "sol",
+    outcome: "accepted", failureReason: null, verdict: "fail", headSha: reviewSha,
+  });
+  assert.deepEqual(report.provisional, []);
+  assert.deepEqual(report.unjoined, []);
+  assert.doesNotMatch(JSON.stringify(report), /private|Outcome:|Pilot-Dispatch:|Review-Verdict:/);
+  assert.deepEqual(readNativeT3OwnerInteractions(path, "fixture-host", now), before);
+});
+
+test("native T3 pilot collection ignores code, quotes, relays, and unfinalized rows", (t) => {
+  const { thread, message, read } = pilotFixture(t);
+  thread("manager");
+  thread("child", "manager");
+  const line = handback(1);
+  for (const [id, text] of [
+    ["quoted", `> ${line}`], ["lazy-quote", `> private quote\n${line}`],
+    ["fenced", "````text\n```\n" + line + "\n````"], ["tildes", "~~~\n" + line + "\n~~~"],
+    ["inline", "`" + line + "`"], ["spanning-inline", "Sample ``code\n" + line + "\nend``"],
+    ["indented", "    " + line],
+  ] as const) message(id, "manager", "claude", text);
+  message("stream", "manager", "claude", line, { streaming: 1 });
+  message("not-final", "manager", "claude", line, { status: "running" });
+  message("notification", "manager", "claude", line, { payload: { notification: {} } });
+  message("relay", "manager", "claude", line, { payload: { senderThreadId: "elsewhere" } });
+  message("delegated-notice", "manager", "claude", line, { payload: { delegatedCompletion: {} } });
+  message("linked-relay", "manager", "claude", line, { payload: { linkedSender: {} } });
+  message("launch-queued", "child", "codex", dispatch(1), { parent: "manager", status: "queued" });
+  message("relay-brief", "child", "codex", dispatch(1), { parent: "manager", payload: { notification: {} } });
+  assert.deepEqual(read(), { hostId: "fixture-host", available: true, confirmed: [], provisional: [], unjoined: [] });
+});
+
+test("finalized wire lines with the wrong T3 role or lineage are visible as unjoined", (t) => {
+  const { thread, message, read } = pilotFixture(t);
+  thread("manager");
+  thread("child", "manager");
+  thread("orphan", "missing-manager");
+  message("manager-dispatch", "manager", "claude", dispatch(1));
+  message("user-dispatch", "manager", "claude", dispatch(1), {
+    role: "user", payload: { createdBy: "user", creationSource: "web" },
+  });
+  message("orphan-dispatch", "orphan", "codex", dispatch(1), { parent: "missing-manager" });
+  message("fake-brief", "child", "codex", dispatch(1), { parent: "third-party" });
+  message("late-brief", "child", "codex", dispatch(1), { parent: "manager", ordinal: 2 });
+  message("child-handback", "child", "codex", handback(1, { outcome: "blocked" }));
+  message("user-handback", "manager", "claude", handback(1), { role: "user" });
+  message("manager-verdict", "manager", "claude", review());
+  message("user-verdict", "child", "codex", review(), { parent: "manager" });
+  const report = read();
+  assert.deepEqual(report.confirmed, []);
+  assert.deepEqual(report.provisional, []);
+  assert.deepEqual(report.unjoined.map(({ source, reason }) => [source.messageId, reason]), [
+    "manager-dispatch", "user-dispatch", "orphan-dispatch", "fake-brief", "late-brief",
+    "child-handback", "user-handback", "manager-verdict", "user-verdict",
+  ].map((id) => [id, "wrong_origin"]));
+});
+
+test("early stop stays provisional, and source updates and terminal replays count once", (t) => {
+  const { thread, message, read } = pilotFixture(t);
+  thread("manager");
+  thread("child", "manager");
+  message("dispatch", "child", "codex", dispatch(1), { parent: "manager" });
+  const early = handback(1, { outcome: "early_stop", reason: "early_stop", verdict: "null", sha: "null" });
+  message("early", "manager", "antigravity", early);
+  assert.equal(read().confirmed.length, 0);
+  assert.equal(read().provisional[0]?.fields.outcome, "early_stop");
+  message("early-replay", "manager", "antigravity", early);
+  message("review", "child", "codex", review(), { ordinal: 2 });
+  message("completion", "manager", "antigravity", handback(1));
+  message("completion-replay-1", "manager", "antigravity", handback(1));
+  message("completion-replay-2", "manager", "antigravity", handback(1));
+  message("completion-replay-2", "manager", "antigravity", handback(1)); // projection update to the same source message
+  message("late-early-replay", "manager", "antigravity", early);
+  const report = read();
+  assert.deepEqual(report.provisional, []);
+  assert.deepEqual(report.unjoined, []);
+  assert.equal(report.confirmed.length, 1);
+  assert.equal(report.confirmed[0]?.earlyStop?.messageId, "early");
+  assert.equal(report.confirmed[0]?.handback.messageId, "completion");
+});
+
+test("unmatched and malformed rows remain visible outside confirmed attempts", (t) => {
+  const { thread, message, read } = pilotFixture(t);
+  thread("manager");
+  thread("unrelated-manager");
+  thread("child", "manager");
+  message("dispatch", "child", "claude", dispatch(1), { parent: "manager" });
+  message("review", "child", "claude", review(otherSha));
+  message("wrong-head", "manager", "codex", handback(1));
+  message("wrong-origin", "unrelated-manager", "codex", handback(1));
+  message("wrong-tier", "manager", "codex", handback(1).replace("tier=sol", "tier=luna"));
+  message("wrong-number", "manager", "codex", handback(1).replace("attempt_n=1", "attempt_n=2"));
+  message("blocked", "manager", "codex", handback(2, { outcome: "blocked", reason: "quota_or_route", verdict: "null", sha: "null" }));
+  message("malformed", "manager", "codex", handback(3).replace("tier=sol", "tier=private text"));
+  message("invalid-attempt-number", "manager", "codex", handback(3).replace("attempt_n=1", "attempt_n=9007199254740992"));
+  message("wrong-separator", "manager", "codex", handback(3).replaceAll(" · ", " | "));
+  message("bad-outcome-trailer", "manager", "codex", handback(3) + "\nOutcome: completed\nother text");
+  message("unsupported", "manager", "codex", handback(3).replace("awb-handback/v1", "awb-handback/v2"));
+  const report = read();
+  const reasons = Object.fromEntries(report.unjoined.map(({ source, reason }) => [source.messageId, reason]));
+  assert.deepEqual(report.confirmed, []);
+  assert.deepEqual(report.provisional, []);
+  assert.deepEqual(reasons, {
+    dispatch: "missing_handback", review: "missing_handback", "wrong-head": "review_mismatch",
+    "wrong-origin": "missing_dispatch", "wrong-tier": "dispatch_mismatch", "wrong-number": "missing_dispatch",
+    blocked: "pre_launch_blocked", malformed: "malformed", "invalid-attempt-number": "malformed",
+    "wrong-separator": "malformed", "bad-outcome-trailer": "malformed", unsupported: "unsupported_schema",
+  });
+  assert.doesNotMatch(JSON.stringify(report), /private text|other text/);
 });

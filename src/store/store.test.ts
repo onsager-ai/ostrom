@@ -146,7 +146,8 @@ test("queued-turn migration preserves every prior state and supports honest canc
   create("finished", "2026-11-10T00:01:00Z", "2026-11-10T00:02:00Z");
   const before = db.prepare("SELECT * FROM queued_turn ORDER BY delivery_key").all();
   assert.equal(migrate(db), migrations.length);
-  assert.deepEqual(db.prepare("SELECT * FROM queued_turn ORDER BY delivery_key").all(), before);
+  assert.deepEqual(db.prepare("SELECT * FROM queued_turn ORDER BY delivery_key").all().map((row) => ({ ...row })),
+    before.map((row) => ({ ...row, review_head_sha: null, review_pr_number: null, continue_run_id: null })));
   db.prepare("UPDATE queued_turn SET state = 'cancelled', finished_at = ? WHERE delivery_key = 'queued'").run("2026-11-10T00:03:00Z");
   assert.equal(db.prepare("SELECT started_at FROM queued_turn WHERE state = 'cancelled'").get()!["started_at"], null);
   assert.throws(() => db.exec("UPDATE queued_turn SET state = 'finished' WHERE state = 'cancelled'"), /CHECK constraint/);
@@ -174,8 +175,9 @@ test(`${kind} migration preserves version-${version} queued turns and widens onl
   const index = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'queued_turn_unfinished'").get();
   assert.throws(() => insert.run(kind, kind, "queued", null, null, null), /CHECK constraint/);
   assert.equal(migrate(db), migrations.length);
-  assert.deepEqual(db.prepare("SELECT * FROM queued_turn ORDER BY delivery_key").all(), before);
-  assert.deepEqual(db.prepare("PRAGMA table_info(queued_turn)").all(), columns);
+  assert.deepEqual(db.prepare("SELECT * FROM queued_turn ORDER BY delivery_key").all().map((row) => ({ ...row })),
+    before.map((row) => ({ ...row, review_head_sha: null, review_pr_number: null, continue_run_id: null })));
+  assert.deepEqual(db.prepare("PRAGMA table_info(queued_turn)").all().slice(0, columns.length), columns);
   assert.deepEqual(db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'queued_turn_unfinished'").get(), index);
   const table = db.prepare("PRAGMA table_list('queued_turn')").get()!;
   assert.equal(table["strict"], 1);

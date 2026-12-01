@@ -68,7 +68,7 @@ const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <
   spend record-pricing-pilot --stdin-json
   spend pricing-pilot
   factory sync-merges [--tracked-repos-file <path>] [--days N]
-  owner-interactions collect --host HOST_ID [--t3-db <path>]
+  owner-interactions collect --host HOST_ID [--t3-db <path>] [--pilot-attempts]
   owner-interactions record-rollup --stdin-json
   friction add --kind KIND --summary TEXT [--lane SLUG] [--rule CODE]
   friction list [--status STATUS]
@@ -115,7 +115,8 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
     } else if (arg.startsWith("--") && !(arg === "--stdin-json" && args[0] === "goal-self")) {
       const equals = arg.indexOf("=");
       const name = equals < 0 ? arg : arg.slice(0, equals);
-      const switchFlag = name === "--browser" || name === "--posts-only" || name === "--pages-only" || name === "--stdin-json";
+      const switchFlag = name === "--browser" || name === "--posts-only" || name === "--pages-only" ||
+        name === "--stdin-json" || name === "--pilot-attempts";
       const value = equals < 0 ? (switchFlag ? "" : argv[++index]) : arg.slice(equals + 1);
       if (switchFlag && equals >= 0) throw new UsageError(`${name} takes no value`);
       if (value === undefined || (equals < 0 && value.startsWith("--"))) {
@@ -158,7 +159,7 @@ const commands = new Map<string, { operands: number; flags: string }>([
   ["spend record-pricing-pilot", { operands: 0, flags: "stdin-json" }],
   ["spend pricing-pilot", { operands: 0, flags: "" }],
   ["factory sync-merges", { operands: 0, flags: "tracked-repos-file days" }],
-  ["owner-interactions collect", { operands: 0, flags: "host t3-db" }],
+  ["owner-interactions collect", { operands: 0, flags: "host t3-db pilot-attempts" }],
   ["owner-interactions record-rollup", { operands: 0, flags: "stdin-json" }],
   ["policy list", { operands: 0, flags: "" }],
   ["reminder sync", { operands: 0, flags: "stdin-json" }],
@@ -809,8 +810,11 @@ export async function runPlatformCli(argv: readonly string[], io: CliIO = {}): P
     if (command === "owner-interactions collect") {
       if (db !== undefined || socket !== undefined) throw new UsageError("owner-interactions collect does not use --db or --socket");
       const { optional, required } = flagReaders(flags);
-      const rollup = readNativeT3OwnerInteractions(optional("t3-db") ?? defaultNativeT3DbPath(env), required("host"));
-      stdout.write(`${JSON.stringify(rollup)}\n`);
+      const path = optional("t3-db") ?? defaultNativeT3DbPath(env);
+      const host = required("host");
+      const data = flags.has("--pilot-attempts") ? readNativeT3OwnerInteractions(path, host, undefined, "pilot")
+        : readNativeT3OwnerInteractions(path, host);
+      stdout.write(`${JSON.stringify(data)}\n`);
       return 0;
     }
     if (command === "spend query-semon") {

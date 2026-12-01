@@ -354,6 +354,135 @@ test("a late success after the Router ends an assignment preserves its failure a
   assert.equal(completed, false);
 });
 
+test("a late success after a true retry cannot settle the work or supply new PR head evidence", async () => {
+  const github = new FakeGitHub(() => new Date());
+  const { store, runner, ticketId, workers, make } = fixture({ gh: github.gh, repo: REPO });
+  const first = await workers.dispatch(ticketId);
+  await workers.drain();
+  github.pulls.push({ branch: first.branch, number: 8, state: "open" });
+  github.mergePulls.set(8, { pull: { head: { sha: "initial-head" } }, evidence: {} });
+  const original = runner.sessions[0]!;
+  original.auto = false;
+  let callback = false;
+  workers.deliver(first.assignmentId, "follow-up", "Continue", () => {}, () => { callback = true; });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(original.running, 1);
+  const old = store.activeWorkerRun(first.assignmentId)!;
+
+  const retry = make();
+  const replacement = await retry.dispatch(ticketId);
+  await retry.drain();
+  const active = store.activeWorkerRun(replacement.assignmentId)!;
+  assert.equal(active.attemptN, old.attemptN + 1);
+  assert.notEqual(active.attemptId, old.attemptId);
+  assert.notEqual(active.runId, old.runId);
+
+  github.mergePulls.set(8, { pull: { head: { sha: "superseded-head" } }, evidence: {} });
+  original.release();
+  await workers.drain();
+  assert.equal(callback, false);
+  assert.equal(store.workerTurnPushedHead(first.assignmentId, 8, "superseded-head"), false);
+  const late = store.ticketTurns(ticketId).find((turn) => turn.assignmentId === first.assignmentId && turn.kind === "follow_up")!;
+  assert.deepEqual([late.status, late.inputTokens, late.cachedInputTokens, late.outputTokens], ["interrupted", 10, 5, 2]);
+  assert.equal(store.getAssignment(first.assignmentId).inputTokens, 20);
+  assert.equal(store.getAssignment(replacement.assignmentId).inputTokens, 10);
+  assert.deepEqual(store.activeWorkerRun(replacement.assignmentId), active);
+});
+
+test("dispatch and recovery persist the brief's exact pair while ordinary follow-ups retain it", async () => {
+  const initialId = "123E4567-E89B-42D3-A456-426614174000";
+  const recoveryId = "123e4567-e89b-42d3-a456-426614174001";
+  const line = (id: string, n: number) =>
+    `Pilot-Dispatch: schema=awb-dispatch/v1 · attempt_id=${id} · job_kind=implementation · tier=sol · attempt_n=${n}`;
+  const { store, ticketId, workers } = fixture({ config: { ...config, rules: line(initialId, 4) } });
+  const { assignmentId } = await workers.dispatch(ticketId);
+  await workers.drain();
+  const before = store.activeWorkerRun(assignmentId)!;
+  assert.deepEqual([before.attemptId, before.attemptN], [initialId, 4]);
+
+  workers.deliver(assignmentId, "follow-up", `Continue\n\n${line(recoveryId, 5)}`, () => {});
+  await workers.drain();
+  const followUp = store.activeWorkerRun(assignmentId)!;
+  assert.deepEqual([followUp.attemptId, followUp.attemptN], [initialId, 4]);
+  assert.notEqual(followUp.runId, before.runId);
+
+  workers.deliver(assignmentId, "recovery-1", `Recover\n\n${line(recoveryId, 5)}`, () => {});
+  await workers.drain();
+  const recovery = store.activeWorkerRun(assignmentId)!;
+  assert.deepEqual([recovery.attemptId, recovery.attemptN], [recoveryId, 5]);
+  assert.notEqual(recovery.runId, followUp.runId);
+});
+
+test("an early-stop continuation fences the previous native invocation of the same pair", async () => {
+  const { store, runner, ticketId, workers, make } = fixture();
+  const { assignmentId } = await workers.dispatch(ticketId);
+  await workers.drain();
+  const original = runner.sessions[0]!;
+  original.auto = false;
+  const callbacks: string[] = [];
+  workers.deliver(assignmentId, "initial", "First pass", () => {}, () => { callbacks.push("obsolete"); });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const before = store.activeWorkerRun(assignmentId)!;
+  assert.equal(original.running, 1);
+
+  runner.hold = true;
+  const continuing = make();
+  continuing.deliver(assignmentId, "continue", "Finish the first pass", () => {}, () => { callbacks.push("current"); },
+    "follow_up", undefined, { continueRunId: before.runId });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const resumed = runner.sessions.at(-1)!;
+  const active = store.activeWorkerRun(assignmentId)!;
+  assert.equal(resumed.id, original.id);
+  assert.equal(resumed.running, 1);
+  assert.equal(active.attemptN, before.attemptN);
+  assert.equal(active.attemptId, before.attemptId);
+  assert.notEqual(active.runId, before.runId);
+
+  original.release();
+  await workers.drain();
+  assert.deepEqual(callbacks, []);
+  assert.equal(store.ticketTurns(ticketId).at(-1)?.status, "running");
+  assert.equal(store.ticketTurns(ticketId).at(-2)?.inputTokens, 10);
+  assert.equal(store.getAssignment(assignmentId).inputTokens, 20);
+  assert.notEqual(store.getAssignment(assignmentId).turnStartedAt, null);
+  resumed.release();
+  await continuing.drain();
+  assert.deepEqual(callbacks, ["current"]);
+  assert.deepEqual(store.ticketTurns(ticketId).map((turn) => turn.status), ["completed", "interrupted", "completed"]);
+  assert.equal(store.getAssignment(assignmentId).inputTokens, 30);
+});
+
+for (const issue of ["verdict SHA mismatch", "PR head changed", "match", "standalone verdict"] as const) {
+  test(`review acceptance requires the exact brief and live PR SHA (${issue})`, async () => {
+    const github = new FakeGitHub(() => new Date());
+    const { store, runner, ticketId, workers, make } = fixture({ gh: github.gh, repo: REPO });
+    const { assignmentId, branch } = await workers.dispatch(ticketId);
+    await workers.drain();
+    const sha = "a".repeat(40);
+    const different = "b".repeat(40);
+    github.pulls.push({ branch, number: 8, state: "open" });
+    github.mergePulls.set(8, { pull: { head: { sha } }, evidence: {} });
+    const restarted = make();
+    restarted.recover();
+    const session = runner.sessions.at(-1)!;
+    session.reply = () => {
+      if (issue === "PR head changed") github.mergePulls.set(8, { pull: { head: { sha: different } }, evidence: {} });
+      const verdict = `Review-Verdict: verdict=fail · head_sha=${issue === "verdict SHA mismatch" ? different : sha}`;
+      return issue === "standalone verdict" ? verdict : `${verdict}\nOutcome: completed`;
+    };
+    let accepted = false;
+    restarted.deliver(assignmentId, "head-review", "Review the requested commit", () => {}, () => { accepted = true; },
+      "review", undefined, { review: { headSha: sha, prNumber: 8 } });
+    assert.deepEqual(store.queuedTurn(assignmentId, "head-review")?.contract, { review: { headSha: sha, prNumber: 8 } });
+    await restarted.drain();
+    assert.ok(session.prompts[0]?.includes(sha));
+    const valid = issue === "match" || issue === "standalone verdict";
+    assert.equal(accepted, valid);
+    assert.equal(store.ticketTurns(ticketId).at(-1)?.status, valid ? "completed" : "failed");
+    assert.equal(store.workerTurnPushedHead(assignmentId, 8, different), false);
+  });
+}
+
 test("a first turn that fails after the session started is a failed outcome, not an abandon", async () => {
   const { store, runner, ticketId, workers } = fixture();
   runner.failAfterId = new Error("crashed");

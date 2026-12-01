@@ -1,3 +1,5 @@
+import type { DispatchFields, HandbackFields, ReviewFields } from "../pilot/wire.ts";
+
 export const decisionAuthorities = ["owner", "chief_pm"] as const;
 export const decisionCategories = ["spending", "credentials", "infra_network", "release", "direction", "policy_exception", "weekly_plan", "owner_action", "routine"] as const;
 export const decisionUrgencies = ["incident", "blocking_today", "digest"] as const;
@@ -285,6 +287,38 @@ export interface OwnerInteractionRollupInput {
   latestInteractionAt?: string | null;
   days: OwnerInteractionDay[];
   hours?: OwnerInteractionHourRow[];
+}
+
+export interface PilotMessage {
+  provider: "antigravity" | "claude" | "codex";
+  threadId: string;
+  runId: string;
+  messageId: string;
+  at: string;
+}
+
+export interface PilotUnjoined {
+  source: PilotMessage;
+  kind: "dispatch" | "handback" | "review" | "multiple";
+  reason: "malformed" | "unsupported_schema" | "wrong_origin" | "duplicate_dispatch" | "missing_dispatch"
+    | "pre_launch_blocked" | "dispatch_mismatch" | "conflicting_terminal" | "review_mismatch" | "missing_handback";
+  fields?: DispatchFields | HandbackFields | ReviewFields;
+}
+
+interface PilotAttempt {
+  fields: HandbackFields;
+  dispatch: PilotMessage;
+  handback: PilotMessage;
+  earlyStop: PilotMessage | null;
+  review: PilotMessage | null;
+}
+
+export interface PilotAttemptReport {
+  hostId: string;
+  available: boolean;
+  confirmed: PilotAttempt[];
+  provisional: PilotAttempt[];
+  unjoined: PilotUnjoined[];
 }
 
 export interface OwnerInteractionSource {

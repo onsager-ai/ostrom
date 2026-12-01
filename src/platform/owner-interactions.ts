@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionHourRow, OwnerInteractionRollupInput } from "./types.ts";
+import { readPilotAttempts } from "./pilot-attempts.ts";
+import type { PilotAttemptReport } from "./types.ts";
 
 export function defaultNativeT3DbPath(env: NodeJS.ProcessEnv = process.env): string {
   return env["OSTROM_T3_STATE_DB"] || join(env["T3_HOME"] || join(homedir(), ".t3"), "userdata", "statev2.sqlite");
@@ -26,7 +28,10 @@ const aggregates = [
 const hourMs = 3_600_000;
 const emptyCounts: OwnerInteractionCounts = { typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
 
-export function readNativeT3OwnerInteractions(dbPath: string, hostId: string, now = new Date()): OwnerInteractionRollupInput {
+export function readNativeT3OwnerInteractions(dbPath: string, hostId: string, now?: Date): OwnerInteractionRollupInput;
+export function readNativeT3OwnerInteractions(dbPath: string, hostId: string, now: Date | undefined, report: "pilot"): PilotAttemptReport;
+export function readNativeT3OwnerInteractions(dbPath: string, hostId: string, now = new Date(), report?: "pilot"):
+  OwnerInteractionRollupInput | PilotAttemptReport {
   if (hostId.trim() === "") throw new Error("host ID must be non-empty");
   const currentHour = Math.floor(now.getTime() / hourMs) * hourMs;
   const cutoff = currentHour - (35 * 24 - 1) * hourMs;
@@ -40,6 +45,11 @@ export function readNativeT3OwnerInteractions(dbPath: string, hostId: string, no
   try {
     db.exec("PRAGMA query_only = ON; PRAGMA busy_timeout = 3000; BEGIN");
     const tables = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map((row) => row["name"]));
+    if (report === "pilot") {
+      const pilot = readPilotAttempts(db, tables, hostId);
+      db.exec("COMMIT");
+      return pilot;
+    }
     for (const [metric, table, time, filter] of aggregates) {
       if (!tables.has(table)) continue;
       hasSource = true;

@@ -311,6 +311,9 @@ test("owner-interactions collects from a local T3 database and records aggregate
   t.after(async () => { await server.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
   const collect = await cli(["owner-interactions", "collect", "--host", "local", "--t3-db", path]);
   assert.equal(collect.code, 0, collect.stderr);
+  const pilot = await cli(["owner-interactions", "collect", "--pilot-attempts", "--host", "local", "--t3-db", path]);
+  assert.equal(pilot.code, 0, pilot.stderr);
+  assert.deepEqual(JSON.parse(pilot.stdout), { hostId: "local", available: false, confirmed: [], provisional: [], unjoined: [] });
   assert.deepEqual(JSON.parse(collect.stdout), { hostId: "local", coverageStartAt: "2026-11-27T12:00:00.000Z",
     latestInteractionAt: "2026-11-27T12:00:00.000Z", days: [
       { day: "2026-11-27", typedMessages: 0, cardAnswers: 1, secretPrompts: 0, secretSaved: 0 },
