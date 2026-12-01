@@ -12,7 +12,7 @@ import { runInNewContext } from "node:vm";
 import { adoptionSnapshot } from "./adoption.fixture.ts";
 import { startPlatformApiServer } from "./api.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
-import { fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
+import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { PlatformStore } from "./store.ts";
 
 function read(base: URL, path: string, headers: OutgoingHttpHeaders = {}, method = "GET", payload?: string) {
@@ -1273,19 +1273,13 @@ test("M4 dashboard writes trust only same-origin Access-authenticated owners", a
   const other = "fixture-viewer@example.test";
   const chief = "fixture-chief";
   const t3 = await mockT3(t);
-  const keyPair = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const jwk = { ...keyPair.publicKey.export({ format: "jwk" }), kid: "m4-dashboard" };
-  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const access = (email: string) => {
-    const claims = { iss: teamDomain, aud, email, exp: Date.now() / 1000 + 3600 };
-    const input = `${encode({ alg: "RS256", kid: jwk.kid })}.${encode(claims)}`;
-    const jwt = `${input}.${sign("RSA-SHA256", Buffer.from(input), keyPair.privateKey).toString("base64url")}`;
-    return { "cf-access-authenticated-user-email": email, "cf-access-jwt-assertion": jwt };
-  };
+  const accessFixture = fixtureAccess();
+  const access = (email: string) => ({ "cf-access-jwt-assertion": accessFixture.assertion(email) });
   const options = await publicOptions(t);
   const store = PlatformStore.open(":memory:");
   const api = await startPlatformApiServer({
-    store, socketPath: options.socketPath, env: {
+    store, socketPath: options.socketPath, fetchAccessJwks: accessFixture.options.fetchJwks, env: {
+      ...accessFixture.env,
       XDG_STATE_HOME: dirname(options.socketPath),
       OSTROM_M4_CHIEF_PM_SESSION_ID: chief,
       OSTROM_M4_OWNER_EMAILS: owner,
@@ -1294,7 +1288,7 @@ test("M4 dashboard writes trust only same-origin Access-authenticated owners", a
   });
   const dashboard = await startPlatformDashboard({
     socketPath: options.socketPath, publicUrl: options.publicUrl,
-    cfAccess: { teamDomain, aud, async fetchJwks() { return { keys: [jwk] }; } },
+    cfAccess: accessFixture.options,
   });
   t.after(async () => {
     await dashboard.close();
@@ -1320,7 +1314,7 @@ test("M4 dashboard writes trust only same-origin Access-authenticated owners", a
   assert.equal((await post(start + "/", pairing)).status, 405);
   assert.deepEqual(store.listOperatorAudit(), []);
 
-  const denied = await post(start, pairing, access(other));
+  const denied = await post(start, pairing, { ...access(other), "cf-access-authenticated-user-email": owner });
   assert.equal(denied.status, 403);
   assert.equal(JSON.parse(denied.body).code, "owner_identity_required");
   assert.equal(store.listOperatorAudit({ action: "pair_start" })[0]?.outcome, "denied");
@@ -1328,6 +1322,9 @@ test("M4 dashboard writes trust only same-origin Access-authenticated owners", a
   assert.equal(started.status, 200);
   const { host, challenge } = JSON.parse(started.body);
   assert.equal(host.createdBy, owner);
+  const [startedAudit] = store.listOperatorAudit({ hostId: host.id, action: "pair_start" });
+  assert.equal(startedAudit?.actor, owner);
+  assert.equal(startedAudit?.outcome, "succeeded");
   const paired = await post(`/v1/m4/hosts/${host.id}/pair/complete`, {
     actor: other, ownerConfirmed: true, challengeId: challenge.id, code: fixturePairCode,
   });
@@ -1353,9 +1350,10 @@ test("M4 dashboard writes trust only same-origin Access-authenticated owners", a
 test("a local dashboard bearer without an authenticated owner email cannot write M4", async (t) => {
   const options = await publicOptions(t);
   const store = PlatformStore.open(":memory:");
+  const access = fixtureAccess();
   const api = await startPlatformApiServer({
-    store, socketPath: options.socketPath,
-    env: { OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_OWNER_EMAILS: "fixture-owner@example.test" },
+    store, socketPath: options.socketPath, fetchAccessJwks: access.options.fetchJwks,
+    env: { ...access.env, OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_OWNER_EMAILS: "fixture-owner@example.test" },
   });
   const dashboard = await startPlatformDashboard({ socketPath: options.socketPath });
   t.after(async () => {
@@ -1374,5 +1372,7 @@ test("a local dashboard bearer without an authenticated owner email cannot write
   const response = await read(url, path, { ...headers, authorization: "Bearer " + token }, "POST", body);
   assert.equal(response.status, 403);
   assert.equal(JSON.parse(response.body).code, "owner_identity_required");
-  assert.equal(store.listOperatorAudit({ action: "pair_start" })[0]?.outcome, "denied");
+  const [denial] = store.listOperatorAudit({ action: "pair_start" });
+  assert.equal(denial?.outcome, "denied");
+  assert.equal(denial?.actor, "unverified");
 });

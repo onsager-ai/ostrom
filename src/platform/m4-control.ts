@@ -3,10 +3,10 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   M4WritePolicyError, assertWritePolicyConfigured, sanitizeClientRequestId, verifyOwnerActor,
 } from "./m4-write-policy.ts";
-import type { OperatorAction, OperatorConfirmation, ServerWritePolicyConfig, VerifiedOwnerActor } from "./m4-write-policy.ts";
+import type { OperatorAction, OperatorAuditAction, OperatorConfirmation, ServerWritePolicyConfig, VerifiedOwnerActor } from "./m4-write-policy.ts";
 import { sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { LifecycleActionRequest, PairingProof } from "./orchestrator-adapter.ts";
-import { PlatformNotFoundError, PlatformValidationError, validateHostEndpoint } from "./store.ts";
+import { M4AuditWriteError, PlatformNotFoundError, PlatformValidationError, validateHostEndpoint } from "./store.ts";
 import type { PlatformStore, RecordOperatorAuditInput } from "./store.ts";
 import type { T3OrchestratorAdapter } from "./t3-orchestrator-adapter.ts";
 
@@ -75,18 +75,12 @@ export class M4Control {
     }
   }
 
-  async write(route: string, body: Record<string, unknown>) {
+  async write(route: string, body: Record<string, unknown>, identity: string | M4WritePolicyError) {
     const hostRoute = hostRoutes.exec(route);
     const sessionRoute = sessionRoutes.exec(route)?.[1];
     const newPairing = route === pairingStart;
     const fullAccess = hostRoute?.[2] === "full-access";
     const enabled = body.enabled === undefined ? true : body.enabled;
-    const action: OperatorAction = newPairing ? "pair_start"
-      : fullAccess ? (enabled === false ? "full_access_revoke" : "full_access_enable")
-      : hostRoute?.[2] === "pair/complete" ? "pair_approve"
-      : hostRoute?.[2] === "unlink" ? "unlink"
-      : sessionRoute === "lifecycle" ? lifecycleAction(body.action)
-      : oneOf(sessionRoute, ["start", "send", "interrupt", "stop"] as const, "session action");
     const hostId = hostRoute?.[1] ?? (newPairing ? `host_${randomUUID()}`
       : typeof body.hostId === "string" ? body.hostId.trim() : "");
     const sessionId = typeof body.sessionId === "string" && !newPairing && sessionRoute !== "start" && !hostRoute
@@ -95,16 +89,27 @@ export class M4Control {
     const connectorKind = newPairing ? "t3" : host?.connectorKind ?? null;
     const clientRequestId = sanitizeClientRequestId(body.clientRequestId);
     let actor: VerifiedOwnerActor | undefined;
+    let auditAction: OperatorAuditAction = "lifecycle";
+    let action: OperatorAction;
     try {
+      auditAction = newPairing ? "pair_start"
+        : fullAccess ? (enabled === false ? "full_access_revoke" : "full_access_enable")
+        : hostRoute?.[2] === "pair/complete" ? "pair_approve"
+        : hostRoute?.[2] === "unlink" ? "unlink"
+        : sessionRoute === "lifecycle" ? lifecycleActions.find((choice) => choice === body.action) ?? "lifecycle"
+        : oneOf(sessionRoute, ["start", "send", "interrupt", "stop"] as const, "session action");
+      if (identity instanceof M4WritePolicyError) throw identity;
       assertWritePolicyConfigured(this.config);
-      // The dashboard replaces actor with the verified CF Access email at the Unix socket boundary.
-      actor = verifyOwnerActor(typeof body.actor === "string" ? body.actor : null, this.config.ownerEmails);
+      actor = verifyOwnerActor(identity, this.config.ownerEmails);
+      if (auditAction === "lifecycle") throw new PlatformValidationError("invalid lifecycle action");
+      action = auditAction;
       if (host !== null && host.connectorKind !== "t3") {
         throw new M4WritePolicyError("connector_unsupported", "the M4 write routes support T3 hosts");
       }
     } catch (error) {
-      if (error instanceof M4WritePolicyError) {
-        this.store.recordOperatorDenial(error, action, actor, connectorKind, hostId || null, clientRequestId, sessionId);
+      if (error instanceof M4WritePolicyError || error instanceof PlatformValidationError) {
+        const denial = error instanceof M4WritePolicyError ? error : new M4WritePolicyError("invalid_input", error.message);
+        this.store.recordOperatorDenial(denial, auditAction, actor, connectorKind, hostId || null, clientRequestId, sessionId);
       }
       throw error;
     }
@@ -160,7 +165,7 @@ export class M4Control {
         const access = enabled ? "full-access" : "approval-required";
         if (body.challengeId === undefined) {
           const challenge = await this.adapter.startPairing({ hostId, endpointUrl: host.endpointUrl, method: pairingMethod(body.method) }, access);
-          this.store.recordOperatorAudit({ ...audit, outcome: "succeeded" });
+          this.store.recordOperatorSuccess(audit);
           return { host, challenge };
         }
         const previous = this.store.getOrchestratorHostBinding(hostId);
@@ -200,7 +205,7 @@ export class M4Control {
           hostId, projectId, driver, prompt: text(body.prompt, "prompt", 120_000), runtimeCeiling,
           ...(body.title === undefined ? {} : { title: text(body.title, "title") }), ...selected, ...wireId,
         });
-        this.store.recordOperatorAudit({ ...audit, targetSessionId: session.sessionId, outcome: "succeeded" });
+        this.store.recordOperatorSuccess({ ...audit, targetSessionId: session.sessionId });
         return { session };
       }
 
@@ -216,7 +221,7 @@ export class M4Control {
         audit.deliveryMode = effectiveMode;
         audit.detail = { forcedQueue, ...(guardReason === null ? {} : { guardReason }) };
         await this.adapter.sendMessage({ hostId, sessionId, message: text(body.message, "message", 120_000), mode: effectiveMode, ...wireId });
-        this.store.recordOperatorAudit({ ...audit, outcome: "succeeded" });
+        this.store.recordOperatorSuccess(audit);
         return { ok: true, mode: effectiveMode, forcedQueue };
       }
 
@@ -226,10 +231,16 @@ export class M4Control {
       if (action === "interrupt") await this.adapter.interruptSession({ ...target, reason: audit.reason ?? "" });
       else if (action === "stop") await this.adapter.stopSession({ ...target, reason: audit.reason ?? "" });
       else await this.adapter.setSessionLifecycle({ ...target, action: lifecycleAction(action) });
-      this.store.recordOperatorAudit({ ...audit, outcome: "succeeded" });
+      this.store.recordOperatorSuccess(audit);
       return { ok: true };
     } catch (error) {
-      if (!(error instanceof M4WritePolicyError)) this.store.recordOperatorAudit({ ...audit, outcome: "failed" });
+      if (error instanceof PlatformValidationError) {
+        this.store.recordOperatorDenial(
+          new M4WritePolicyError("invalid_input", error.message), action, actor, connectorKind, hostId || null, clientRequestId, sessionId,
+        );
+      } else if (!(error instanceof M4WritePolicyError || error instanceof M4AuditWriteError)) {
+        this.store.recordOperatorAudit({ ...audit, outcome: "failed" });
+      }
       throw error;
     } finally {
       this.busyHosts.delete(hostId);

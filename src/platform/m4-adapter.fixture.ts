@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { TestContext } from "node:test";
@@ -14,6 +14,23 @@ export const fixtureThread = {
 };
 export const fixturePairCode = "23456789ABCD";
 export const fixtureEnvironment = "fixture-environment";
+
+export function fixtureAccess() {
+  const teamDomain = "https://fixture-team.cloudflareaccess.com";
+  const aud = "fixture-audience";
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: "jwk" }), kid: "fixture-access" };
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return {
+    env: { OSTROM_CF_ACCESS_TEAM_DOMAIN: teamDomain, OSTROM_CF_ACCESS_AUD: aud },
+    options: { teamDomain, aud, async fetchJwks() { return { keys: [jwk] }; } },
+    assertion(email: string, overrides: Record<string, unknown> = {}) {
+      const claims = { iss: teamDomain, aud, email, exp: Date.now() / 1000 + 3600, ...overrides };
+      const input = `${encode({ alg: "RS256", kid: jwk.kid })}.${encode(claims)}`;
+      return `${input}.${sign("RSA-SHA256", Buffer.from(input), privateKey).toString("base64url")}`;
+    },
+  };
+}
 
 export async function mockT3(t: TestContext) {
   const loopback = "127.0.0.1";
@@ -117,7 +134,8 @@ export async function mockT3(t: TestContext) {
           return;
         case "t3_thread_interrupt": return rpc({ threadId: fixtureThread.threadId, status: "interrupt_requested" });
         case "t3_thread_organize": return rpc({ sequence: 1 });
-        case "t3_environment_unlink": return rpc({ environmentId: fixtureEnvironment, removed: true, endedThere: true });
+        // endedThere means T3 terminated the MCP session on the linked peer.
+        case "t3_environment_unlink": return rpc({ environmentId: params.arguments.environmentId, removed: true, endedThere: true });
         default: assert.fail("unexpected mock T3 method");
       }
     } catch (error) {

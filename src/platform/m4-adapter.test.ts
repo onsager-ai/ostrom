@@ -147,8 +147,8 @@ test("failed full-access re-grant keeps the previous credential and discards onl
   }));
 
   await assert.rejects(control.write(`/v1/m4/hosts/${hostId}/full-access`, {
-    actor: "owner@example.test", ownerConfirmed: true, challengeId: regrant.id, code: fixturePairCode,
-  }), { name: "M4WritePolicyError", code: "invalid_token_expiry" });
+    ownerConfirmed: true, challengeId: regrant.id, code: fixturePairCode,
+  }, "owner@example.test"), { name: "M4WritePolicyError", code: "invalid_token_expiry" });
   assert(replacementRef);
   const previousToken = await loadToken(previousRef, secretDirectory);
   assert(previousToken);

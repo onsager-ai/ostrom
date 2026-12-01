@@ -287,6 +287,7 @@ export class T3OrchestratorAdapter implements OrchestratorAdapter {
     if (binding !== null) {
       if (binding.externalEnvironmentId !== null && this.options.binding(hostId) !== null) {
         const { client } = await this.connection(hostId);
+        // T3 reports endedThere when the remote peer's linked MCP session ended.
         await client.call("t3_environment_unlink", { environmentId: binding.externalEnvironmentId });
       }
       await this.discardCredential(binding.endpointUrl, binding.tokenSecretRef);

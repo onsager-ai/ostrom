@@ -23,11 +23,13 @@ export const operatorActions = [
   "pair_start", "pair_approve", "full_access_enable", "full_access_revoke",
 ] as const;
 export type OperatorAction = typeof operatorActions[number];
+export const operatorAuditActions = [...operatorActions, "lifecycle"] as const;
+export type OperatorAuditAction = typeof operatorAuditActions[number];
 export const policyErrorCodes = [
   "policy_unconfigured", "chief_pm_protected", "session_id_required", "confirmation_required", "reason_required",
   "owner_confirmation_required", "owner_identity_required", "host_not_found", "host_not_pending",
   "host_not_reachable", "host_expired", "host_unlinked", "host_read_only", "full_access_opt_in_required",
-  "invalid_token_expiry", "invalid_pairing_secret_ref", "invalid_full_access_opt_in", "connector_unsupported",
+  "invalid_token_expiry", "invalid_pairing_secret_ref", "invalid_full_access_opt_in", "connector_unsupported", "invalid_input",
 ] as const;
 export type PolicyErrorCode = typeof policyErrorCodes[number];
 
@@ -38,6 +40,7 @@ type ServerOwnerAllowlist = readonly string[] & { readonly [serverOwnerAllowlist
 export interface ServerWritePolicyConfig {
   readonly [serverWritePolicyConfigBrand]: true;
   readonly chiefPmSessionId: string | null;
+  readonly chiefPmEnvironmentId: string | null;
   readonly protectedSessionIds: readonly string[];
   readonly ownerEmails: ServerOwnerAllowlist;
 }
@@ -45,12 +48,14 @@ export interface ServerWritePolicyConfig {
 // Construct at the server configuration boundary, using deployment settings only.
 export function createServerWritePolicyConfig(settings: {
   chiefPmSessionId?: string | null | undefined;
+  chiefPmEnvironmentId?: string | null | undefined;
   protectedSessionIds?: readonly string[];
   ownerEmails: readonly string[];
 }): ServerWritePolicyConfig {
   return Object.freeze({
     [serverWritePolicyConfigBrand]: true as const,
     chiefPmSessionId: settings.chiefPmSessionId?.trim().toLowerCase() || null,
+    chiefPmEnvironmentId: settings.chiefPmEnvironmentId?.trim().toLowerCase() || null,
     protectedSessionIds: Object.freeze((settings.protectedSessionIds ?? []).map((id) => id.trim().toLowerCase())),
     ownerEmails: Object.freeze(Object.assign(settings.ownerEmails.map(normalizeEmail), {
       [serverOwnerAllowlistBrand]: true as const,

@@ -5,13 +5,15 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
 import { readSpendSummary } from "./budget-observer.ts";
+import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
+import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, isM4WriteRoute } from "./m4-control.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig } from "./m4-write-policy.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
-import { DecisionStateError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
+import { DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
   RecordFrictionInput, ResolveDecisionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
@@ -61,7 +63,7 @@ function objectBody<T extends object>(body: unknown): T {
 
 export async function dispatchPlatformRequest(
   store: PlatformStore, method: string | undefined, path: string, readBody: (allowEmpty?: boolean) => Promise<unknown>,
-  m4?: M4Control,
+  m4?: { control: M4Control; authenticate: () => Promise<string | M4WritePolicyError> },
 ): Promise<{ status: number; body: unknown }> {
   // Split the query before decoding identifiers so dot segments reach store validation.
   const separator = path.indexOf("?");
@@ -76,9 +78,13 @@ export async function dispatchPlatformRequest(
 
   if (get && route === "/v1/health") return ok({ ok: true });
   if (m4 !== undefined) {
-    if (post && isM4WriteRoute(route)) return ok(await m4.write(route, await body<Record<string, unknown>>()));
+    if (post && isM4WriteRoute(route)) {
+      const identity = await m4.authenticate();
+      const data = identity instanceof M4WritePolicyError ? {} : await body<Record<string, unknown>>();
+      return ok(await m4.control.write(route, data, identity));
+    }
     const hostRead = get ? /^\/v1\/m4\/hosts\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(projects|models|sessions)$/.exec(route) : null;
-    if (hostRead?.[1] !== undefined && hostRead[2] !== undefined) return ok(await m4.read(hostRead[1], hostRead[2]));
+    if (hostRead?.[1] !== undefined && hostRead[2] !== undefined) return ok(await m4.control.read(hostRead[1], hostRead[2]));
   }
   if (get && route === "/v1/m4/hosts") {
     const now = new Date();
@@ -299,6 +305,7 @@ function sqliteStatus(error: Error): number | undefined {
 function apiError(error: unknown): PlatformApiError {
   if (error instanceof PlatformApiError) return error;
   if (error instanceof M4WritePolicyError) return new PlatformApiError(403, error.message, error.code);
+  if (error instanceof M4AuditWriteError) return new PlatformApiError(500, error.message, "audit_write_failed");
   if (error instanceof M4BusyError) return new PlatformApiError(409, error.message);
   if (error instanceof T3PairingError) return new PlatformApiError(400, error.message);
   if (error instanceof T3AdapterError) return new PlatformApiError(502, error.message);
@@ -320,10 +327,11 @@ export interface PlatformApiServer {
   close(): Promise<void>;
 }
 
-export async function startPlatformApiServer({ store, socketPath, env = process.env }: {
+export async function startPlatformApiServer({ store, socketPath, env = process.env, fetchAccessJwks }: {
   store: PlatformStore;
   socketPath: string;
   env?: NodeJS.ProcessEnv;
+  fetchAccessJwks?: CloudflareAccessOptions["fetchJwks"];
 }): Promise<PlatformApiServer> {
   const parent = dirname(socketPath);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -333,17 +341,36 @@ export async function startPlatformApiServer({ store, socketPath, env = process.
     || (uid !== undefined && stat.uid !== uid)) {
     throw new PlatformValidationError("socket parent must be a private directory owned by the current user");
   }
-  const m4 = new M4Control(store, new T3OrchestratorAdapter({
+  const teamDomain = env["OSTROM_CF_ACCESS_TEAM_DOMAIN"];
+  const aud = env["OSTROM_CF_ACCESS_AUD"];
+  const verifyAccess = !teamDomain?.trim() || !aud?.trim() ? undefined
+    : cloudflareAccessVerifier({ teamDomain, aud, ...(fetchAccessJwks === undefined ? {} : { fetchJwks: fetchAccessJwks }) });
+  async function authenticate(assertions: string[] | undefined): Promise<string | M4WritePolicyError> {
+    if (verifyAccess === undefined) {
+      return new M4WritePolicyError("policy_unconfigured", "configure the Cloudflare Access team domain and audience before writing");
+    }
+    const claims = await verifyAccess(assertions);
+    if (!claims || !claims.email?.trim()) {
+      return new M4WritePolicyError("owner_identity_required", "a verified Cloudflare Access email is required");
+    }
+    return claims.email;
+  }
+  const control = new M4Control(store, new T3OrchestratorAdapter({
     secretDirectory: join(stateDirectory(env), "t3-host-secrets"),
     redirectUri: env["OSTROM_M4_OAUTH_REDIRECT_URI"],
     binding: (id, includeInactive) => store.getOrchestratorHostBinding(id, includeInactive),
   }), createServerWritePolicyConfig({
     chiefPmSessionId: env["OSTROM_M4_CHIEF_PM_SESSION_ID"],
+    chiefPmEnvironmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"],
     ownerEmails: (env["OSTROM_M4_OWNER_EMAILS"] ?? "").split(",").filter((email) => email.trim() !== ""),
   }));
   const server = createServer(async (request, response) => {
     try {
-      const result = await dispatchPlatformRequest(store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty), m4);
+      const result = await dispatchPlatformRequest(
+        store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty), {
+          control, authenticate: () => authenticate(request.headersDistinct["cf-access-jwt-assertion"]),
+        },
+      );
       reply(response, result.status, result.body);
     } catch (error) {
       const failure = apiError(error);

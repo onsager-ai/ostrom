@@ -9,10 +9,10 @@ import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, offsetDay } from "
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
 import {
   M4WritePolicyError, assertHostAccessForAction, assertVerifiedOwnerActor, assertWritePolicyConfigured, assertWriteTargetAllowed, evaluateTokenExpiry,
-  isVerifiedOwnerActor, operatorActions, pendingQuestionGuard, policyErrorCodes, resolveSendDeliveryMode,
+  isVerifiedOwnerActor, operatorAuditActions, pendingQuestionGuard, policyErrorCodes, resolveSendDeliveryMode,
   sanitizeClientRequestId, validateConfirmation, validatePairingTokenExpiry,
 } from "./m4-write-policy.ts";
-import type { OperatorAction, OperatorConfirmation, PolicyErrorCode, ServerWritePolicyConfig, VerifiedOwnerActor } from "./m4-write-policy.ts";
+import type { OperatorAction, OperatorAuditAction, OperatorConfirmation, PolicyErrorCode, ServerWritePolicyConfig, VerifiedOwnerActor } from "./m4-write-policy.ts";
 import { migrate } from "./migrations.ts";
 import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, PairingCredential, SendDeliveryMode } from "./orchestrator-adapter.ts";
@@ -34,6 +34,12 @@ import type {
 export class PlatformValidationError extends Error {}
 export class PlatformNotFoundError extends Error {}
 export class PlatformForbiddenError extends Error {}
+export class M4AuditWriteError extends Error {
+  constructor(cause: unknown) {
+    super("The T3 action succeeded, but the success audit could not be written", { cause });
+    this.name = "M4AuditWriteError";
+  }
+}
 
 const pilotBuckets = ["confirmed", "provisional"] as const;
 type PilotBucket = typeof pilotBuckets[number];
@@ -108,7 +114,7 @@ export interface OperatorAuditEntry {
   connectorKind: OrchestratorKind | null;
   hostId: string | null;
   targetSessionId: string | null;
-  action: OperatorAction;
+  action: OperatorAuditAction;
   deliveryMode: SendDeliveryMode | null;
   reason: string | null;
   clientRequestId: string | null;
@@ -844,14 +850,14 @@ export class PlatformStore {
         (id, connector_kind, host_label, endpoint_url, external_environment_id, status, created_by, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?) RETURNING ${orchestratorHostColumns}`,
       id, input.connectorKind, input.hostLabel.trim(), endpointUrl, input.externalEnvironmentId ?? null, actor, now, now);
-      this.recordOperatorAudit({ actor, connectorKind: row.connectorKind, hostId: id,
-        action: "pair_start", clientRequestId: input.clientRequestId ?? null, outcome: "succeeded" });
+      this.recordOperatorSuccess({ actor, connectorKind: row.connectorKind, hostId: id,
+        action: "pair_start", clientRequestId: input.clientRequestId ?? null });
       return orchestratorHostFromRow(row, Date.parse(now));
     });
   }
 
   recordOperatorDenial(
-    error: M4WritePolicyError, action: OperatorAction, actor: unknown, connectorKind: OrchestratorKind | null,
+    error: M4WritePolicyError, action: OperatorAuditAction, actor: unknown, connectorKind: OrchestratorKind | null,
     hostId: unknown, clientRequestId: unknown, targetSessionId?: unknown,
   ): void {
     this.recordOperatorAudit({
@@ -919,9 +925,19 @@ export class PlatformStore {
           validateConfirmation(action, input);
           assertHostAccessForAction(host, "approval-required", action, nowMs);
           return null;
-        case "unlink":
+        case "unlink": {
+          // A remote unlink can end the linked environment's MCP session (endedThere).
+          const chiefEnvironment = policyConfig.chiefPmEnvironmentId;
+          if (chiefEnvironment !== null && (host.id.toLowerCase() === chiefEnvironment
+            || host.externalEnvironmentId?.trim().toLowerCase() === chiefEnvironment)) {
+            throw new M4WritePolicyError("chief_pm_protected", "the Chief PM environment cannot be unlinked");
+          }
+          if (chiefEnvironment === null && host.externalEnvironmentId !== null) {
+            throw new M4WritePolicyError("policy_unconfigured", "configure the Chief PM environment before unlinking a linked environment");
+          }
           validateConfirmation(action, input);
           return null;
+        }
         default:
           assertWriteTargetAllowed(action, { sessionId }, policyConfig);
           assertHostAccessForAction(host, input.targetRuntimeCeiling, action, nowMs);
@@ -944,8 +960,8 @@ export class PlatformStore {
       const row = this.write<OrchestratorHostRow>(`UPDATE orchestrator_host_pairing
         SET status = 'reachable', token_secret_ref = ?, token_expires_at = ?, updated_at = ? WHERE id = ?
         RETURNING ${orchestratorHostColumns}`, input.tokenSecretRef, expiresAt, now, host.id);
-      this.recordOperatorAudit({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
-        action: "pair_approve", clientRequestId: input.clientRequestId ?? null, outcome: "succeeded" });
+      this.recordOperatorSuccess({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
+        action: "pair_approve", clientRequestId: input.clientRequestId ?? null });
       return orchestratorHostFromRow(row, nowMs);
     });
   }
@@ -971,8 +987,8 @@ export class PlatformStore {
         token_secret_ref = coalesce(?, token_secret_ref), token_expires_at = coalesce(?, token_expires_at), updated_at = ? WHERE id = ?
         RETURNING ${orchestratorHostColumns}`,
       ceiling, input.enabled ? 1 : 0, input.enabled ? input.actor.email : null, input.enabled ? now : null, input.credential?.tokenSecretRef ?? null, expiresAt, now, host.id);
-      this.recordOperatorAudit({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
-        action, clientRequestId: input.clientRequestId ?? null, outcome: "succeeded" });
+      this.recordOperatorSuccess({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
+        action, clientRequestId: input.clientRequestId ?? null });
       return orchestratorHostFromRow(row, nowMs);
     });
   }
@@ -986,8 +1002,8 @@ export class PlatformStore {
         access_ceiling = CASE WHEN access_ceiling = 'full-access' THEN 'approval-required' ELSE access_ceiling END,
         full_access_opt_in = 0, full_access_approved_by = NULL, full_access_approved_at = NULL, updated_at = ?
         WHERE id = ? RETURNING ${orchestratorHostColumns}`, now, host.id);
-      this.recordOperatorAudit({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
-        action: "unlink", reason: input.reason ?? null, clientRequestId: input.clientRequestId ?? null, outcome: "succeeded" });
+      this.recordOperatorSuccess({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
+        action: "unlink", reason: input.reason ?? null, clientRequestId: input.clientRequestId ?? null });
       return orchestratorHostFromRow(row, nowMs);
     });
   }
@@ -1010,10 +1026,18 @@ export class PlatformStore {
       ORDER BY host_label, id`).map((row) => orchestratorHostFromRow(row, nowMs));
   }
 
+  recordOperatorSuccess(input: Omit<RecordOperatorAuditInput, "outcome">): void {
+    try {
+      this.recordOperatorAudit({ ...input, outcome: "succeeded" });
+    } catch (error) {
+      throw new M4AuditWriteError(error);
+    }
+  }
+
   recordOperatorAudit(input: RecordOperatorAuditInput): OperatorAuditEntry {
     nonEmpty(input.actor, "actor");
     if (input.connectorKind !== null) choice(input.connectorKind, orchestratorKinds, "connectorKind");
-    choice(input.action, operatorActions, "action");
+    choice(input.action, operatorAuditActions, "action");
     choice(input.outcome, operatorAuditOutcomes, "outcome");
     if (input.deliveryMode != null) choice(input.deliveryMode, sendDeliveryModes, "deliveryMode");
     optionalText(input.hostId, "hostId");
