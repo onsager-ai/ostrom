@@ -13,11 +13,12 @@ import { parseStuckReply, renderStuckReply } from "../watchdog/stuck.ts";
 import { chooseEffort, sessionModel } from "../router/selection.ts";
 import type { ThreadContext } from "../router/thread-context.ts";
 import type { RouterConfig, WorkerConfig } from "../ostromd/config.ts";
+import { parsePilotRecord } from "../pilot/wire.ts";
 import { appendSessionAnnotationIfChanged } from "../session/annotations.ts";
 import { rolloutContext } from "../session/rollout.ts";
 import type { Effort, Runner, Session, TurnResult } from "../session/runner.ts";
 import { createWorktree } from "../session/worktree.ts";
-import type { Assignment, NewReply, PushedHead, QueuedTurnKind, Store } from "../store/store.ts";
+import type { Assignment, NewReply, PushedHead, QueuedTurnKind, Store, WorkerReviewTarget, WorkerRun, WorkerTurnContract } from "../store/store.ts";
 import { pullRequestsForBranch, workerBrief } from "./dispatch.ts";
 
 export interface Dispatched {
@@ -78,7 +79,7 @@ function queuedTurnKind(key: string): QueuedTurnKind {
   return "follow_up";
 }
 
-interface TurnCompletion { result: TurnResult; blocked: boolean; pushedHead: PushedHead | null; }
+interface TurnCompletion { result: TurnResult; blocked: boolean; pushedHead: PushedHead | null; reviewProblem?: string; }
 
 export class Workers {
   readonly #deps: WorkersDeps;
@@ -90,7 +91,7 @@ export class Workers {
     onComplete: ((result: TurnResult) => void | Promise<void>) | undefined;
   }>();
   readonly #budgetPauses = new Set<number>();
-  readonly #inFlight = new Map<number, AbortController>();
+  readonly #inFlight = new Map<number, { controller: AbortController; run: WorkerRun }>();
   #stopping = false;
 
   constructor(deps: WorkersDeps) {
@@ -108,6 +109,8 @@ export class Workers {
     const selected = sessionModel(store, ticketId, config);
     const id = store.createAssignment(ticketId);
     try {
+      const run = store.claimWorkerRun(id);
+      if (run === null) throw new Error("Worker dispatch was superseded");
       const suffix = randomUUID();
       const path = join(config.worktrees, `ticket-${ticketId}-${id}-${suffix}`);
       const branch = await (this.#deps.addWorktree ?? createWorktree)(config.repo, path, config.base, ticketId, id, suffix);
@@ -121,18 +124,21 @@ export class Workers {
         onActivity: () => { if (!this.#stopping) store.recordWorkerActivity(id); },
         onSessionId: (sessionId) => {
           if (this.#stopping) return;
-          store.startNativeAssignment(id, sessionId);
-          this.#annotate(id, sessionId, null, null);
-          store.beginTurn(id);
-          queueStatusCard(store, ticketId);
-          this.#sessions.set(id, session);
-          resolve(sessionId);
+          store.withCurrentWorkerRun(run, () => {
+            store.startNativeAssignment(id, sessionId);
+            this.#annotate(id, sessionId, null, null);
+            store.beginTurn(id);
+            queueStatusCard(store, ticketId);
+            this.#sessions.set(id, session);
+            resolve(sessionId);
+          });
         },
       });
-      const turn = this.#enqueue(id, () => this.#firstTurn(id, session, workerBrief(context, branch, config.base, config.rules)));
+      const turn = this.#enqueue(id, () => this.#firstTurn(run, session, workerBrief(context, branch, config.base, config.rules)));
       await Promise.race([started, turn]);
       const assignment = store.getAssignment(id);
       if (assignment.state === "ended") throw new Error(assignment.endReason ?? "the session did not start");
+      if (assignment.sessionId === null) throw new Error("Worker dispatch was superseded before the session started");
       return { assignmentId: id, sessionId: assignment.sessionId!, branch };
     } catch (error) {
       if (store.getAssignment(id).state === "pending") {
@@ -145,6 +151,8 @@ export class Workers {
   /**
    * Persists a follow-up before scheduling it. Delivery acknowledgements remain at turn start, so
    * a crash between receipt and delivery leaves an unfinished row rather than falsely looking idle.
+   * A review target identifies a commit review. The existing review follow-ups address GitHub feedback.
+   * A caller that has established an early stop can continue the active invocation once.
    */
   deliver(
     assignmentId: number,
@@ -154,9 +162,11 @@ export class Workers {
     onComplete?: (result: TurnResult) => void | Promise<void>,
     kind: QueuedTurnKind = queuedTurnKind(key),
     sourcePointer?: string,
+    contract?: WorkerTurnContract,
   ): boolean {
     const added = this.#deps.store.enqueueTurn({
       assignmentId, deliveryKey: key, kind, prompt: workerTurnPrompt(prompt), ...(sourcePointer === undefined ? {} : { sourcePointer }),
+      ...(contract === undefined ? {} : { contract }),
     });
     if (added.duplicate) return false;
     this.#callbacksByKey.set(this.#callbackKey(assignmentId, key), { onStart, onComplete });
@@ -184,7 +194,7 @@ export class Workers {
 
   /** Cancels the turn currently running for an assignment, if any. */
   cancel(assignmentId: number): boolean {
-    const controller = this.#inFlight.get(assignmentId);
+    const controller = this.#inFlight.get(assignmentId)?.controller;
     if (controller === undefined || controller.signal.aborted) return false;
     controller.abort();
     return true;
@@ -193,8 +203,9 @@ export class Workers {
   /** Stops SDK turns and records their stop time; the assignment marker requests recovery next start. */
   stop(): void {
     this.#stopping = true;
-    for (const [id, controller] of this.#inFlight) {
-      this.#deps.store.finishWorkerTurn(id, "interrupted", null, undefined, "ostromd stopped during the turn");
+    for (const [id, { controller, run }] of this.#inFlight) {
+      this.#deps.store.withCurrentWorkerRun(run, () =>
+        this.#deps.store.finishWorkerTurn(id, "interrupted", null, undefined, "ostromd stopped during the turn"));
       controller.abort();
     }
   }
@@ -231,7 +242,9 @@ export class Workers {
         const turnId = `${assignment.sessionId}:${assignment.turns}`;
         const reviews = store.reviewDeliveries(assignment.id, turnId);
         const interrupted = store.unfinishedTurns(assignment.id).filter((turn) => turn.state === "running");
+        const review = store.activeWorkerRun(assignment.id)?.review;
         const prompt = [INTERRUPTED_PROMPT, ...interrupted.map((turn) => turn.prompt)].join("\n\n");
+        store.invalidateWorkerRun(assignment.id);
         store.interruptRecoveredTurn(assignment.id, "ostromd stopped during the turn");
         store.recordInterruption(assignment.id);
         store.finishRunningTurns(assignment.id);
@@ -248,7 +261,7 @@ export class Workers {
               blocking: true,
             });
           }
-        }, "recovery", turnId);
+        }, "recovery", turnId, review === undefined ? undefined : { review });
       }
       this.#scheduleQueued(assignment.id);
     }
@@ -396,35 +409,39 @@ export class Workers {
     return next;
   }
 
-  async #firstTurn(id: number, session: Session, prompt: string): Promise<void> {
+  async #firstTurn(run: WorkerRun, session: Session, prompt: string): Promise<void> {
     if (this.#stopping) return;
+    const id = run.assignmentId;
     const { store } = this.#deps;
     const controller = new AbortController();
-    this.#inFlight.set(id, controller);
+    this.#inFlight.set(id, { controller, run });
     let completed: TurnCompletion;
     try {
       const choice = await this.#effort(id, "dispatch", prompt, controller.signal);
       if (controller.signal.aborted) throw new Error("Turn cancelled before Worker start");
-      store.startWorkerTurn(id, "dispatch", choice.effort, this.#selectionReason(id, choice.reason));
-      completed = await this.#send(id, session, "dispatch", prompt, controller.signal, choice.effort);
+      if (store.withCurrentWorkerRun(run, () => store.startWorkerTurn(id, "dispatch", choice.effort, this.#selectionReason(id, choice.reason))) === undefined) return;
+      completed = await this.#send(run, session, "dispatch", prompt, controller.signal, choice.effort);
     } catch (error) {
       if (this.#stopping) return;
-      if (controller.signal.aborted) {
-        store.finishWorkerTurn(id, "cancelled", null);
-        store.endTurn(id, null);
-        store.clearTurnError(id);
-      } else if (store.getAssignment(id).state === "pending") {
-        store.finishWorkerTurn(id, "failed", null, undefined, error instanceof Error ? error.message : String(error));
-        store.abandonAssignment(id, error instanceof Error ? error.message : String(error));
-      } else {
-        this.#failed(id, error);
-      }
+      store.withCurrentWorkerRun(run, () => {
+        if (controller.signal.aborted) {
+          store.finishWorkerTurn(id, "cancelled", null);
+          store.endTurn(id, null);
+          store.clearTurnError(id);
+        } else if (store.getAssignment(id).state === "pending") {
+          const reason = error instanceof Error ? error.message : String(error);
+          store.finishWorkerTurn(id, "failed", null, undefined, reason);
+          store.abandonAssignment(id, reason);
+        } else {
+          this.#failed(id, error);
+        }
+      });
       return;
     } finally {
-      if (this.#inFlight.get(id) === controller) this.#inFlight.delete(id);
+      if (this.#inFlight.get(id)?.controller === controller) this.#inFlight.delete(id);
     }
     if (this.#stopping) return;
-    this.#finished(id, completed);
+    store.withCurrentWorkerRun(run, () => this.#finished(id, completed));
   }
 
   async #turn(
@@ -448,10 +465,16 @@ export class Workers {
     const nextTurn = assignment.turns + 1;
     const turnId = `${assignment.sessionId}:${nextTurn}`;
     if (store.beginQueuedTurn(id, key, turnId) === null) return;
+    const run = store.claimWorkerRun(id, queued.contract);
+    if (run === null) {
+      store.finishQueuedTurn(id, key);
+      this.#callbacksByKey.delete(this.#callbackKey(id, key));
+      return;
+    }
     // Recovery leads queued feedback so stale work and newer reviews reach one native turn.
     // Controls retain their own boundaries and side effects.
     const folded = queued.kind === "recovery" && queued.sourcePointer !== null
-      ? store.unfinishedTurns(id).filter((turn) => turn.state === "queued" &&
+      ? store.unfinishedTurns(id).filter((turn) => turn.state === "queued" && turn.contract === undefined &&
         ["follow_up", "review", "conflict", "ci_fix"].includes(turn.kind))
       : [];
     const deliveries = folded.map((turn) => ({
@@ -463,7 +486,12 @@ export class Workers {
         throw new Error(`assignment ${id}: recovery delivery could not be claimed`);
       }
     }
-    const prompt = [queued.prompt, ...folded.map((turn) => turn.prompt)].join("\n\n");
+    const messages = [queued.prompt, ...folded.map((turn) => turn.prompt)];
+    if (run.review !== undefined) messages.push(
+      `Review exactly commit ${run.review.headSha}. In your final answer, write one unquoted line in the following format immediately above the final Outcome: line.`,
+      `Review-Verdict: verdict=<pass|fail|blocked> · head_sha=${run.review.headSha}`,
+    );
+    const prompt = messages.join("\n\n");
     const finish = () => {
       store.finishQueuedTurn(id, key);
       for (const delivery of deliveries) store.finishQueuedTurn(id, delivery.turn.deliveryKey);
@@ -475,37 +503,46 @@ export class Workers {
     onStart?.(turnId);
     for (const delivery of deliveries) delivery.callbacks.onStart?.(turnId);
     const controller = new AbortController();
-    this.#inFlight.set(id, controller);
+    this.#inFlight.set(id, { controller, run });
     let completed: TurnCompletion;
     try {
       const choice = await this.#effort(id, kind, prompt, controller.signal);
       if (controller.signal.aborted) throw new Error("Turn cancelled before Worker start");
-      store.startWorkerTurn(id, kind, choice.effort, this.#selectionReason(id, choice.reason));
+      if (store.withCurrentWorkerRun(run, () => store.startWorkerTurn(id, kind, choice.effort, this.#selectionReason(id, choice.reason))) === undefined) {
+        finish();
+        return;
+      }
       queueStatusCard(store, assignment.ticketId, new Date(), this.#deps.semonUrl);
       const pauseTurn = kind === "budget_pause" || key.startsWith("pause-") || key.startsWith("operator-pause-");
-      completed = await this.#send(id, session, kind, workerTurnPrompt(prompt), controller.signal, choice.effort, pauseTurn);
+      completed = await this.#send(run, session, kind, workerTurnPrompt(prompt), controller.signal, choice.effort, pauseTurn);
     } catch (error) {
       if (this.#stopping) return;
       finish();
-      if (controller.signal.aborted) {
-        store.finishWorkerTurn(id, "cancelled", null);
-        store.endTurn(id, null);
-        store.clearTurnError(id);
-      } else {
-        this.#failed(id, error);
-      }
+      store.withCurrentWorkerRun(run, () => {
+        if (controller.signal.aborted) {
+          store.finishWorkerTurn(id, "cancelled", null);
+          store.endTurn(id, null);
+          store.clearTurnError(id);
+        } else {
+          this.#failed(id, error);
+        }
+      });
       return;
     } finally {
-      if (this.#inFlight.get(id) === controller) this.#inFlight.delete(id);
+      if (this.#inFlight.get(id)?.controller === controller) this.#inFlight.delete(id);
     }
     if (this.#stopping) return;
     finish();
-    const { result } = completed;
-    this.#finished(id, completed);
-    const current = store.getAssignment(id);
-    if (result.status === "completed" && current.state === "running" && current.outcome !== "failed") {
-      await onComplete?.(result);
-      for (const delivery of deliveries) await delivery.callbacks.onComplete?.(result);
+    if (store.withCurrentWorkerRun(run, () => this.#finished(id, completed))) {
+      for (const callback of [onComplete, ...deliveries.map((delivery) => delivery.callbacks.onComplete)]) {
+        if (!callback) continue;
+        const invoked = store.withCurrentWorkerRun(run, () => {
+          const current = store.getAssignment(id);
+          if (current.state !== "running" || current.outcome === "failed") return undefined;
+          return { result: callback(completed.result) };
+        });
+        await invoked?.result;
+      }
     }
     this.#callbacksByKey.delete(this.#callbackKey(id, key));
     for (const delivery of deliveries) this.#callbacksByKey.delete(this.#callbackKey(id, delivery.turn.deliveryKey));
@@ -549,9 +586,10 @@ export class Workers {
     queueStatusCard(this.#deps.store, this.#deps.store.getAssignment(id).ticketId, new Date(), this.#deps.semonUrl);
   }
 
-  async #send(id: number, session: Session, kind: string, prompt: string, signal: AbortSignal, effort: Effort | null,
+  async #send(run: WorkerRun, session: Session, kind: string, prompt: string, signal: AbortSignal, effort: Effort | null,
     pauseTurn = false): Promise<TurnCompletion> {
     const { store, gh, repo } = this.#deps;
+    const id = run.assignmentId;
     const { branch, ticketId } = store.getAssignment(id);
     const ticketAllowsRecording = () => {
       const ticket = store.getTicket(ticketId);
@@ -566,8 +604,11 @@ export class Workers {
     const readPulls = hasRemote ? () => this.#deliveryEvidence(id, () => pullRequestsForBranch(gh, repo, branch)) : undefined;
     const beforePulls = !pauseTurn && ticketAllowsRecording() ? await readPulls?.() : undefined;
     if (signal.aborted) throw new Error("Turn cancelled before Worker start");
+    if (store.activeWorkerRun(id)?.runId !== run.runId) throw new Error("Worker invocation was superseded before start");
     const result = await session.send(prompt, signal, effort);
-    if (result.status !== "completed" || signal.aborted) return { result, blocked: false, pushedHead: null };
+    const cancelled = (): TurnCompletion => ({ result: { ...result, status: "cancelled" }, blocked: false, pushedHead: null });
+    if (signal.aborted) return cancelled();
+    if (result.status !== "completed") return { result, blocked: false, pushedHead: null };
     const afterPulls = beforePulls !== undefined || (verifyDelivery && before !== undefined) ? await readPulls?.() : undefined;
     const blocked = !verifyDelivery || before === undefined || afterPulls?.length !== 0 ? false :
       await this.#deliveryEvidence(id, async () => {
@@ -578,12 +619,29 @@ export class Workers {
     const endPrs = afterPulls?.filter((pr) => pr.state === "open");
     const startPr = startPrs?.[0];
     const endPr = endPrs?.[0];
+    if (signal.aborted) return cancelled();
     // A re-request needs two heads for the same PR. Opening a PR alone is not a head change.
     const pushedHead = !signal.aborted && ticketAllowsRecording() && store.ticketPauseCount(ticketId) === pauseCount &&
       startPrs?.length === 1 && endPrs?.length === 1 && startPr?.headSha !== undefined && endPr?.headSha !== undefined &&
       startPr.number === endPr.number && startPr.headSha !== endPr.headSha
       ? { prNumber: endPr.number, sha: endPr.headSha } : null;
-    return { result, blocked: blocked === true && !signal.aborted, pushedHead };
+    const reviewProblem = run.review === undefined ? undefined : await this.#checkReview(id, run.review, result.text);
+    if (signal.aborted) return cancelled();
+    return { result, blocked: blocked === true, pushedHead, ...(reviewProblem === undefined ? {} : { reviewProblem }) };
+  }
+
+  async #checkReview(id: number, target: WorkerReviewTarget, text: string): Promise<string | undefined> {
+    const evidence = parsePilotRecord(text);
+    if (evidence?.kind !== "review" || !("fields" in evidence) || evidence.fields.headSha !== target.headSha) {
+      return "Worker review verdict did not identify the requested commit";
+    }
+    if (target.prNumber === undefined) return undefined;
+    const { gh, repo } = this.#deps;
+    const actual = gh === undefined || repo === undefined ? undefined : await this.#deliveryEvidence(id, async () => {
+      const pull = await ghGet(gh, `repos/${repo}/pulls/${target.prNumber}`) as { head?: { sha?: unknown } } | null;
+      return pull?.head?.sha;
+    });
+    return actual === target.headSha ? undefined : "Could not verify the reviewed commit as the current PR head";
   }
 
   async #deliveryEvidence<T>(id: number, read: () => Promise<T>): Promise<T | undefined> {
@@ -595,7 +653,7 @@ export class Workers {
     }
   }
 
-  #finished(id: number, { result, blocked, pushedHead }: TurnCompletion): void {
+  #finished(id: number, { result, blocked, pushedHead, reviewProblem }: TurnCompletion): boolean {
     const { store } = this.#deps;
     const assignment = store.getAssignment(id);
     let observed = { model: result.model, effort: null as string | null };
@@ -613,9 +671,18 @@ export class Workers {
     let blockedReply: NewReply | undefined;
     let refreshCard = false;
     try {
-      // A late result still counts its usage, but cannot clear a failure or act for an ended assignment.
+      // A result for the last invocation of an ended assignment still counts its usage.
       store.endTurn(id, result.usage);
-      if (assignment.state !== "running" || assignment.outcome === "failed") return;
+      if (assignment.state !== "running" || assignment.outcome === "failed" || store.getTicket(assignment.ticketId).state === "ended") {
+        failure = "Worker invocation no longer owns a running assignment";
+        return false;
+      }
+      if (result.status === "completed" && (reviewProblem !== undefined || result.sessionId !== assignment.sessionId)) {
+        failure = reviewProblem ?? "Worker result came from a different native session";
+        this.#deps.log?.(`assignment ${id}: ${failure}`);
+        refreshCard = true;
+        return false;
+      }
       store.clearTurnError(id);
       if (blocked && modelProblem === null && store.getTicket(assignment.ticketId).state === "open") {
         blockedReply = {
@@ -638,26 +705,27 @@ export class Workers {
           () => {},
         );
         refreshCard = true;
-        return;
+        return result.status === "completed";
       }
       if (store.getTicket(assignment.ticketId).state === "open") this.#budgetPauses.delete(id);
       if (result.status === "cancelled") {
         refreshCard = true;
-        return;
+        return false;
       }
       if (modelProblem !== null) {
         failure = modelProblem;
         this.#deps.log?.(`assignment ${id}: ended: ${modelProblem}`);
         store.endAssignment(id, modelProblem);
-        return;
+        return false;
       }
       if (blockedReply === undefined) store.recordOutcome(id, null);
       refreshCard = true;
+      return true;
     } finally {
       const ticket = store.getTicket(assignment.ticketId);
       store.finishWorkerTurn(id, failure === null ? result.status : "failed", result.usage, observed,
         failure ?? (result.status === "completed" ? result.text : null), blockedReply,
-        ticket.state === "open" && ticket.stopRequestedAt === null ? pushedHead : null);
+        failure === null && ticket.state === "open" && ticket.stopRequestedAt === null ? pushedHead : null);
       if (refreshCard) queueStatusCard(store, assignment.ticketId, new Date(), this.#deps.semonUrl);
     }
   }

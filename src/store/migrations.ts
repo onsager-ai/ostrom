@@ -755,6 +755,22 @@ export const migrations: readonly string[] = [
   `,
   // 40: Review requests require evidence for the same PR as well as the same head.
   `ALTER TABLE turn ADD COLUMN pushed_pr_number INTEGER CHECK (pushed_pr_number > 0);`,
+  // 41: Fence native Worker results by ticket, attempt and invocation.
+  `
+  CREATE TABLE active_worker_run (
+    ticket_id INTEGER PRIMARY KEY REFERENCES ticket (id),
+    assignment_id INTEGER NOT NULL REFERENCES assignment (id),
+    attempt_id TEXT NOT NULL,
+    attempt_n INTEGER NOT NULL CHECK (attempt_n > 0),
+    run_id TEXT NOT NULL,
+    continued INTEGER NOT NULL CHECK (continued IN (0, 1)),
+    review_head_sha TEXT,
+    review_pr_number INTEGER
+  ) STRICT;
+  ALTER TABLE queued_turn ADD COLUMN review_head_sha TEXT;
+  ALTER TABLE queued_turn ADD COLUMN review_pr_number INTEGER;
+  ALTER TABLE queued_turn ADD COLUMN continue_run_id TEXT;
+  `,
 ];
 
 /** Applies every migration newer than the database's version. Returns the resulting version. */

@@ -1,6 +1,7 @@
 // Ostrom's one SQLite store: typed access to its own domain records, and nothing else.
 // See docs/direction.md, "Data model". Only the operations milestone 1 needs live here.
 
+import { randomUUID } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { budgetReached, budgetUsage, budgetWarning } from "../budget/budgets.ts";
 import type { BudgetDefaults } from "../budget/budgets.ts";
@@ -120,6 +121,16 @@ export interface Ticket {
 export type QueuedTurnKind = "follow_up" | "review" | "control" | "budget_pause" | "stuck" | "recovery" | "conflict" | "ci_fix" | "dispatched_run";
 export type QueuedTurnState = "queued" | "running" | "finished" | "cancelled";
 
+export interface WorkerReviewTarget { headSha: string; prNumber?: number; }
+export interface WorkerTurnContract { review?: WorkerReviewTarget; continueRunId?: string; }
+export interface WorkerRun {
+  assignmentId: number;
+  attemptId: string;
+  attemptN: number;
+  runId: string;
+  review: WorkerReviewTarget | undefined;
+}
+
 /** A durable Worker prompt. Source pointers identify domain data, not a transcript. */
 export interface QueuedTurn {
   assignmentId: number;
@@ -132,6 +143,7 @@ export interface QueuedTurn {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  contract?: WorkerTurnContract;
 }
 
 /** Limits and accumulated usage for one ticket. Token usage includes input, cached input and output. */
@@ -961,6 +973,57 @@ export class Store {
     return this.#all("SELECT * FROM assignment WHERE state = 'pending' ORDER BY id").map(toAssignment);
   }
 
+  activeWorkerRun(assignmentId: number): WorkerRun | null {
+    const row = this.#get("SELECT * FROM active_worker_run WHERE assignment_id = ?", assignmentId);
+    return row === undefined ? null : {
+      assignmentId, attemptId: row["attempt_id"] as string, attemptN: row["attempt_n"] as number,
+      runId: row["run_id"] as string, review: toWorkerReview(row),
+    };
+  }
+
+  /** Invalidates callbacks from an invocation interrupted by recovery before another one starts. */
+  invalidateWorkerRun(assignmentId: number): void {
+    this.#run("UPDATE active_worker_run SET run_id = ? WHERE assignment_id = ?", randomUUID(), assignmentId);
+  }
+
+  /** A true retry rotates the pair. An authorized early-stop continuation rotates only the invocation. */
+  claimWorkerRun(assignmentId: number, { review, continueRunId }: WorkerTurnContract = {}): WorkerRun | null {
+    return this.#transaction(() => {
+      const assignment = this.getAssignment(assignmentId);
+      if (assignment.state === "ended" || this.getTicket(assignment.ticketId).state === "ended") return null;
+      const prior = this.#get("SELECT * FROM active_worker_run WHERE ticket_id = ?", assignment.ticketId);
+      if (prior !== undefined && (prior["assignment_id"] as number) > assignmentId) return null;
+      if (continueRunId !== undefined && (prior === undefined || prior["assignment_id"] !== assignmentId ||
+          prior["run_id"] !== continueRunId || prior["continued"] !== 0)) return null;
+      const continuing = continueRunId !== undefined;
+      const target = continuing ? toWorkerReview(prior!) : review;
+      if (continuing && review !== undefined && (target?.headSha !== review.headSha || target?.prNumber !== review.prNumber)) return null;
+      const run = {
+        assignmentId, attemptId: continuing ? prior!["attempt_id"] as string : randomUUID(),
+        attemptN: Number(prior?.["attempt_n"] ?? 0) + (continuing ? 0 : 1), runId: randomUUID(),
+        review: target,
+      };
+      if (prior !== undefined) this.interruptRecoveredTurn(prior["assignment_id"] as number, "superseded Worker invocation");
+      this.#run(`INSERT INTO active_worker_run (ticket_id, assignment_id, attempt_id, attempt_n, run_id, continued, review_head_sha, review_pr_number)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ticket_id) DO UPDATE SET assignment_id = excluded.assignment_id,
+        attempt_id = excluded.attempt_id, attempt_n = excluded.attempt_n, run_id = excluded.run_id, continued = excluded.continued,
+        review_head_sha = excluded.review_head_sha, review_pr_number = excluded.review_pr_number`,
+      assignment.ticketId, assignmentId, run.attemptId, run.attemptN, run.runId, continuing ? 1 : 0,
+      target?.headSha ?? null, target?.prNumber ?? null);
+      return run;
+    });
+  }
+
+  /** The completion and its database effects share a writer transaction with the active-run check. */
+  withCurrentWorkerRun<T>(run: WorkerRun, change: () => T): T | undefined {
+    return this.#transaction(() => {
+      const active = this.activeWorkerRun(run.assignmentId);
+      if (active === null || active.attemptId !== run.attemptId || active.attemptN !== run.attemptN ||
+          active.runId !== run.runId) return undefined;
+      return change();
+    });
+  }
+
   /** Records a native invocation, including a first turn that fails before returning a session ID. */
   startWorkerTurn(assignmentId: number, kind: string, effort: string | null = null, reason: string | null = null): number {
     const assignment = this.getAssignment(assignmentId);
@@ -1234,12 +1297,20 @@ export class Store {
   // --- durable Worker turns -------------------------------------------------------------------
 
   /** Records a queued prompt before the Worker scheduler may observe it. */
-  enqueueTurn(turn: { assignmentId: number; deliveryKey: string; kind: QueuedTurnKind; sourcePointer?: string; prompt: string }): { duplicate: boolean } {
+  enqueueTurn(turn: { assignmentId: number; deliveryKey: string; kind: QueuedTurnKind; sourcePointer?: string; prompt: string;
+    contract?: WorkerTurnContract }): { duplicate: boolean } {
     if (turn.deliveryKey === "" || turn.prompt === "") throw new Error("queued turn needs a key and prompt");
+    const review = turn.contract?.review;
+    if (review !== undefined && (!/^[0-9a-f]{40}$/.test(review.headSha) ||
+        review.prNumber !== undefined && (!Number.isSafeInteger(review.prNumber) || review.prNumber < 1))) {
+      throw new Error("review needs a full lowercase commit SHA and a valid PR number when supplied");
+    }
     const { changes } = this.#run(
-      `INSERT INTO queued_turn (assignment_id, delivery_key, kind, source_pointer, prompt, state, created_at)
-       VALUES (?, ?, ?, ?, ?, 'queued', ?) ON CONFLICT DO NOTHING`,
+      `INSERT INTO queued_turn (assignment_id, delivery_key, kind, source_pointer, prompt, state, created_at,
+        review_head_sha, review_pr_number, continue_run_id)
+       VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
       turn.assignmentId, turn.deliveryKey, turn.kind, turn.sourcePointer ?? null, turn.prompt, this.#stamp(),
+      review?.headSha ?? null, review?.prNumber ?? null, turn.contract?.continueRunId ?? null,
     );
     return { duplicate: Number(changes) === 0 };
   }
@@ -1988,6 +2059,8 @@ function toMergeAttempt(row: Row): MergeAttempt {
 }
 
 function toQueuedTurn(row: Row): QueuedTurn {
+  const review = toWorkerReview(row);
+  const continueRunId = row["continue_run_id"] as string | null;
   return {
     assignmentId: row["assignment_id"] as number,
     deliveryKey: row["delivery_key"] as string,
@@ -1999,7 +2072,16 @@ function toQueuedTurn(row: Row): QueuedTurn {
     createdAt: row["created_at"] as string,
     startedAt: row["started_at"] as string | null,
     finishedAt: row["finished_at"] as string | null,
+    ...(review === undefined && continueRunId === null ? {} : {
+      contract: { ...(review === undefined ? {} : { review }), ...(continueRunId === null ? {} : { continueRunId }) },
+    }),
   };
+}
+
+function toWorkerReview(row: Row): WorkerReviewTarget | undefined {
+  const headSha = row["review_head_sha"] as string | null;
+  const prNumber = row["review_pr_number"] as number | null;
+  return headSha === null ? undefined : { headSha, ...(prNumber === null ? {} : { prNumber }) };
 }
 
 function toAssignment(row: Row): Assignment {

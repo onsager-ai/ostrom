@@ -1,0 +1,114 @@
+// AWB v1 uses literal separators and a fixed field order.
+const dispatchFields = "attempt_id=([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})" +
+  " · job_kind=([a-z][a-z0-9_-]{0,63}) · tier=([a-z][a-z0-9_-]{0,63}) · attempt_n=([1-9][0-9]*)";
+const reviews = "verdict=(pass|fail|blocked) · head_sha=([0-9a-f]{40})";
+const dispatchLine = new RegExp(`^Pilot-Dispatch: schema=awb-dispatch/v1 · ${dispatchFields}$`);
+const handbackLine = new RegExp(`^Pilot-Handback: schema=awb-handback/v1 · ${dispatchFields}` +
+  " · attempt_outcome=(accepted|failed|early_stop|blocked)" +
+  " · failure_reason=(review_finding|ci_fail|missed_requirement|early_stop|quota_or_route|null)" +
+  " · verdict=(pass|fail|blocked|null) · head_sha=([0-9a-f]{40}|null)$");
+const reviewLine = new RegExp(`^Review-Verdict: ${reviews}$`);
+
+export type ReviewVerdict = "pass" | "fail" | "blocked";
+export type AttemptOutcome = "accepted" | "failed" | "early_stop" | "blocked";
+export type FailureReason = "review_finding" | "ci_fail" | "missed_requirement" | "early_stop" | "quota_or_route";
+export interface DispatchFields { attemptId: string; jobKind: string; tier: string; attemptN: number; }
+export interface ReviewFields { verdict: ReviewVerdict; headSha: string; }
+export interface HandbackFields extends DispatchFields {
+  outcome: AttemptOutcome;
+  failureReason: FailureReason | null;
+  verdict: ReviewVerdict | null;
+  headSha: string | null;
+}
+
+type Kind = "dispatch" | "handback" | "review";
+export type PilotRecord = { kind: "dispatch"; fields: DispatchFields } |
+  { kind: "handback"; fields: HandbackFields } |
+  { kind: "review"; fields: ReviewFields } |
+  { kind: Kind | "multiple"; invalid: "malformed" | "unsupported_schema" };
+
+const prefixes = [["Pilot-Dispatch:", "dispatch"], ["Pilot-Handback:", "handback"], ["Review-Verdict:", "review"]] as const;
+const prefixKind = (line: string) => prefixes.find(([prefix]) => line.startsWith(prefix))?.[1];
+
+function plainLines(text: string): (string | null)[] {
+  const lines = text.split(/\r?\n/);
+  let fence: string | undefined;
+  let quote = false;
+  let inlineUntil = -1;
+  return lines.map((line, index) => {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const delimiterRun = marker?.[1];
+    if (fence !== undefined) {
+      if (delimiterRun !== undefined && delimiterRun[0] === fence[0] &&
+          delimiterRun.length >= fence.length && marker?.[2]?.trim() === "") fence = undefined;
+      return null;
+    }
+    if (!line.trim()) {
+      quote = false;
+      return line;
+    }
+    if (/^ {0,3}>/.test(line)) {
+      quote = true;
+      return null;
+    }
+    if (delimiterRun !== undefined && (delimiterRun[0] === "~" || !marker?.[2]?.includes("`"))) {
+      fence = delimiterRun;
+      quote = false;
+      return null;
+    }
+    if (quote || /^ {4}|^\t/.test(line) || index <= inlineUntil) return null;
+    // A backtick span can cross a line break inside the same paragraph.
+    if (line.includes("`")) {
+      for (const opening of line.matchAll(/(?<![\\`])`+/g)) {
+        const delimiter = opening[0];
+        const closes = (candidate: string) => [...candidate.matchAll(/`+/g)].some((match) => match[0] === delimiter);
+        if (closes(line.slice(opening.index + delimiter.length))) break;
+        for (let next = index + 1; next < lines.length; next++) {
+          const following = lines[next]!;
+          if (!following.trim() || /^ {0,3}(?:>|~{3,}|`{3,}\S)/.test(following)) break;
+          if (closes(following)) {
+            inlineUntil = next;
+            break;
+          }
+        }
+        if (inlineUntil > index) break;
+      }
+    }
+    return line;
+  });
+}
+
+export function parsePilotRecord(text: string): PilotRecord | null {
+  const lines = plainLines(text.replace(/(?:\r?\n[ \t]*)+$/, ""));
+  const records = lines.flatMap((line, index) => {
+    const kind = line === null ? undefined : prefixKind(line);
+    return line !== null && kind !== undefined ? [{ line, index, kind }] : [];
+  });
+  if (records.length === 0) return null;
+  if (records.length > 1) return { kind: "multiple", invalid: "malformed" };
+  const { line, index, kind } = records[0]!;
+  const invalid = { kind, invalid: "malformed" } as const;
+  const outcomeIndex = lines.findLastIndex((line) => line?.startsWith("Outcome:") === true);
+  const aboveOutcome = outcomeIndex === lines.length - 1 && index === outcomeIndex - 1;
+  if (kind === "review") {
+    const match = reviewLine.exec(line);
+    return match !== null && aboveOutcome
+      ? { kind, fields: { verdict: match[1] as ReviewVerdict, headSha: match[2]! } }
+      : invalid;
+  }
+  const match = (kind === "dispatch" ? dispatchLine : handbackLine).exec(line);
+  if (match === null) {
+    const schema = /: schema=(\S+)/.exec(line)?.[1];
+    const expected = kind === "dispatch" ? "awb-dispatch/v1" : "awb-handback/v1";
+    return schema !== undefined && schema !== expected ? { kind, invalid: "unsupported_schema" } : invalid;
+  }
+  const attemptN = Number(match[4]);
+  if (!Number.isSafeInteger(attemptN)) return invalid;
+  const fields = { attemptId: match[1]!.toLowerCase(), jobKind: match[2]!, tier: match[3]!, attemptN };
+  if (kind === "dispatch") return { kind, fields };
+  if (outcomeIndex !== -1 && !aboveOutcome || (match[7] === "null") !== (match[8] === "null")) return invalid;
+  return { kind, fields: {
+    ...fields, outcome: match[5] as AttemptOutcome, failureReason: match[6] === "null" ? null : match[6] as FailureReason,
+    verdict: match[7] === "null" ? null : match[7] as ReviewVerdict, headSha: match[8] === "null" ? null : match[8]!,
+  } };
+}
