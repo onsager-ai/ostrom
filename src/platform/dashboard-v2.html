@@ -11,323 +11,250 @@
   color-scheme: light dark;
   --canvas: light-dark(#fbfbfa, #09090b);
   --surface: light-dark(#ffffff, #131417);
-  --raised: light-dark(#f4f4f5, #1c1d21);
-  --track: light-dark(#eaeaeb, #26272c);
-  --line: light-dark(rgba(9, 9, 11, .08), rgba(255, 255, 255, .07));
-  --line-strong: light-dark(rgba(9, 9, 11, .14), rgba(255, 255, 255, .13));
+  --raised: light-dark(#f0f0f1, #1c1d21);
+  --border: light-dark(#dedee1, #292a30);
+  --line: color-mix(in srgb, var(--border) 50%, transparent);
   --ink: light-dark(#111113, #f3f4f6);
   --muted: light-dark(#52525b, #9ca3af);
-  --accent: light-dark(#2f7355, #4a9d7e);
-  --green: var(--accent);
-  --amber: light-dark(#a16207, #e5a93c);
-  --blue: light-dark(#2563eb, #60a5fa);
-  --red: light-dark(#dc2626, #e56b6f);
-  --tint: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  --accent-line: color-mix(in srgb, var(--accent) 34%, var(--surface));
-  --accent-text: light-dark(var(--accent), #7ac9a9);
-  --pad-x: 16px;
-  --pad-y: 16px;
-  --gap: 14px;
-  --card-radius: 8px;
-  --control-radius: 6px;
-  font: 13px/1.5 system-ui, sans-serif;
+  --emerald: #4a9d7e;
+  --accent: light-dark(#2f7355, #7ac9a9);
+  --wash: color-mix(in srgb, var(--emerald) 12%, transparent);
+  --hover: color-mix(in srgb, var(--raised) 65%, transparent);
+  --amber: light-dark(#895609, #e5a93c);
+  --amber-wash: color-mix(in srgb, #e5a93c 12%, transparent);
+  --risk: light-dark(#a32f35, #efa09f);
+  --blue: #60a5fa;
+  --radius: 6px;
+  font: 15px/1.5 Inter, system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
-*, *::before, *::after { box-sizing: border-box }
+:root[data-theme="light"] { color-scheme: light }
+:root[data-theme="dark"] { color-scheme: dark }
+* { box-sizing: border-box }
 [hidden] { display: none !important }
 body { margin: 0; background: var(--canvas); color: var(--ink); -webkit-font-smoothing: antialiased }
 h1, h2, h3, p, dl, dd { margin: 0 }
-h1, h2, h3, strong { font-weight: 600 }
-h1 { justify-self: start; font-size: 20px; line-height: 1.25; letter-spacing: -.02em }
-h2, h3 { font-size: 14px; line-height: 1.35 }
-button, input { font: inherit; color: inherit }
-button { cursor: pointer }
+h1 { font-size: 21px; line-height: 1.25; letter-spacing: -.02em }
+h2, h3 { font-size: 15px; letter-spacing: -.01em }
+button, input, textarea { font: inherit; color: inherit }
+button { padding: 0; background: none; border: 0; cursor: pointer }
+button:disabled { cursor: wait; opacity: .55 }
 a { color: inherit; text-decoration: none }
-a, button { -webkit-tap-highlight-color: transparent }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0 }
-.muted, .micro, .card-foot { color: var(--muted) }
-.micro, .card-foot, .model { font-size: 12px }
-.accent, .good { color: var(--accent-text) }
-.warn { color: var(--amber) }
-.bad { color: var(--red) }
-.icon { width: 16px; height: 16px; flex: none; vertical-align: middle }
-.dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: currentColor }
-.lineup, .brand, .card-head, .hero, .row-meta, .badges, .lane-top { display: flex; align-items: center; gap: 8px; min-width: 0 }
-.tag, .nav-count {
-  display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border: 1px solid var(--line);
-  border-radius: var(--control-radius); background: var(--raised); font-size: 12px; font-weight: 500; white-space: nowrap;
+.muted { color: var(--muted) }
+.prewrap { white-space: pre-wrap }
+.icon { width: 17px; height: 17px; flex: none; vertical-align: middle }
+.app { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 100dvh }
+.app.collapsed { grid-template-columns: 50px minmax(0, 1fr) }
+.sidebar {
+  position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 18px;
+  border-right: 1px solid var(--border); padding: 13px 10px; overflow: auto;
 }
-.tag.accent, .tag.good { background: var(--tint); border-color: var(--accent-line) }
-.tag.warn, .tag.bad { background: color-mix(in srgb, currentColor 10%, var(--surface)); border-color: color-mix(in srgb, currentColor 28%, var(--surface)) }
-.tag .icon { width: 13px; height: 13px }
-.eyebrow, .matrix-head, .adoption-table thead {
-  color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+.brand, .nav-btn, .copy-btn { display: flex; align-items: center; gap: 9px; padding: 6px 8px }
+.brand { font-weight: 650; letter-spacing: -.015em }
+.brand-mark { width: 22px; height: 22px; flex: none }
+.nav-group { display: grid; gap: 2px }
+.nav-btn, .copy-btn { border-radius: var(--radius); color: var(--muted); text-align: left; min-width: 0 }
+.nav-btn:hover, .copy-btn:hover, .crumbs a:hover, .icon-btn:hover { background: var(--hover); color: var(--ink) }
+.nav-btn[aria-current="page"] { background: var(--wash); color: var(--ink) }
+.nav-btn[aria-current="page"] .icon { color: var(--accent) }
+.nav-badge { margin-left: auto; color: var(--accent) }
+.sidebar-foot { margin-top: auto }
+.app.collapsed .rail-label, .app.collapsed .nav-badge { display: none }
+.app.collapsed .sidebar { padding-inline: 5px }
+.app.collapsed .brand, .app.collapsed .nav-btn, .app.collapsed .copy-btn { justify-content: center; padding-inline: 0; width: 100% }
+.topbar {
+  position: sticky; top: 0; z-index: 5; background: var(--canvas); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 22px; min-height: 47px;
 }
-.brand { font-size: 16px; font-weight: 650; letter-spacing: -.02em; min-height: 42px }
-.brand-mark { width: 26px; height: 26px; flex: none }
-.brand .tag { margin-left: 2px; font-weight: 500; letter-spacing: 0 }
-.app-header {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 56px;
-  position: sticky; top: 0; z-index: 2; padding: 4px 14px;
-  background: var(--surface); border-bottom: 1px solid var(--line);
+.lineup, .topbar-left, .topbar-right, .crumbs { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.lineup { flex-wrap: wrap }
+.topbar-right { flex: none }
+.crumbs { gap: 4px; color: var(--muted) }
+.crumbs > * { white-space: nowrap }
+.crumbs > :last-child { overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600 }
+.crumbs a { padding: 1px 3px; border-radius: 4px }
+.icon-btn { width: 30px; height: 30px; flex: none; border-radius: var(--radius); color: var(--muted) }
+.cmd-trigger, .btn-ghost, .btn-primary { padding: 5px 9px; border-radius: var(--radius); background: var(--raised) }
+.cmd-trigger { color: var(--muted); white-space: nowrap }
+kbd { font: inherit; color: var(--muted) }
+.pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 4px;
+  color: var(--muted); background: var(--raised);
 }
-.header-meta { min-width: 0; max-width: 55% }
-.header-meta > span:last-child { overflow: hidden; text-overflow: ellipsis }
-.rail { display: none }
-.tabbar {
-  position: fixed; inset: auto 0 0; z-index: 2; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
-  padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
-  border-top: 1px solid var(--line); background: var(--surface);
+.pill.good { color: var(--accent); background: var(--wash) }
+.pill.warn { color: var(--amber); background: var(--amber-wash) }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none }
+.mobile-bar { display: none }
+.view { display: grid; gap: 26px; padding: 22px 26px 28px; min-width: 0; overflow-wrap: anywhere }
+.view.flush { padding: 0; gap: 0 }
+.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap }
+.stack { display: grid; gap: 10px; min-width: 0 }
+.band { padding-top: 22px; border-top: 1px solid var(--line) }
+.kpi-grid, .stat-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 28px }
+.stat-row { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+.kpi-cell { display: grid; align-content: start; gap: 5px; min-width: 0; padding: 8px 10px; margin: -8px -10px; border-radius: 8px }
+a.kpi-cell:hover { background: var(--hover) }
+.kpi-val { font-size: 27px; letter-spacing: -.025em; line-height: 1.15 }
+.kpi-lbl, .kpi-foot { color: var(--muted) }
+.info-btn { width: 24px; height: 24px; border-radius: 50%; background: var(--raised); color: var(--muted); font-weight: 600 }
+.info-btn[aria-expanded="true"] { background: var(--wash); color: var(--accent) }
+.formula-pop, .rec-strip { padding: 10px 14px; border-left: 2px solid var(--emerald); background: var(--wash); border-radius: 0 6px 6px 0 }
+.rec-strip h3 { color: var(--accent) }
+.seg, .subtabs { display: flex; align-items: center; flex-wrap: wrap; gap: 3px }
+.seg button, .subtabs a, .subtabs button { padding: 4px 8px; color: var(--muted) }
+.seg button { border-radius: 5px }
+.seg button[aria-pressed="true"], .seg button:hover { color: var(--ink); background: var(--raised) }
+.subtabs a, .subtabs button { padding: 7px 8px 9px; border-bottom: 2px solid transparent }
+.subtabs [aria-current], .subtabs button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--emerald); background: none }
+.inbox-head { padding: 16px 24px 12px; border-bottom: 1px solid var(--line) }
+.inbox { display: grid; grid-template-columns: minmax(205px, 28%) minmax(0, 1fr); min-height: 460px }
+.inbox-list { border-right: 1px solid var(--line); padding: 8px; display: grid; align-content: start; gap: 3px }
+.inbox-item { padding: 9px 10px; border-radius: var(--radius); text-align: left; display: grid; gap: 3px }
+.inbox-item:hover, .lane-row:hover, a.data-row:hover { background: var(--hover) }
+.inbox-item[aria-current="true"] { background: var(--wash) }
+.inbox-pane { padding: 18px 24px; display: grid; align-content: start; gap: 16px; min-width: 0 }
+.inbox-back { display: none }
+.metadata { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 4px 12px }
+.metadata dt { color: var(--muted) }
+.action-area { padding-top: 16px; border-top: 1px solid var(--line) }
+.btn-primary { background: var(--emerald); color: #09090b; font-weight: 650 }
+.reply-input, .search, .custom-bar input {
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 6px 9px; min-width: 0;
 }
-.tabbar a {
-  display: grid; place-content: center; justify-items: center; gap: 3px; min-height: 46px;
-  border-radius: var(--control-radius); color: var(--muted); font-size: 12px; font-weight: 500;
+.reply-input { width: 100%; min-height: 64px; resize: vertical }
+.search { width: min(100%, 250px) }
+.lane-head, .lane-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 88px 110px 65px 64px; align-items: center;
+  gap: 10px; padding: 9px 8px; border-radius: var(--radius);
 }
-.tab-icon { display: flex; justify-content: center; width: 36px; position: relative }
-.tabbar .nav-count { position: absolute; left: 25px; top: -4px; padding: 0 3px; font-size: 10px; line-height: 13px; color: var(--accent-text); background: var(--tint); border-color: var(--accent-line) }
-.tabbar a[aria-current="page"], .rail a[aria-current="page"] { color: var(--accent-text); background: var(--tint); font-weight: 600 }
-.tabbar a:focus-visible { outline-offset: -2px }
-main { width: min(100%, 1320px); min-width: 0; margin-inline: auto; padding: 20px 14px calc(74px + env(safe-area-inset-bottom)); overflow-wrap: anywhere }
-.view, .stack { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0 }
-.view { gap: 20px }
-.stack { gap: 10px }
-.hero { justify-content: space-between; flex-wrap: wrap }
-.banner { padding: 10px 12px; margin-bottom: 16px; border: 1px solid color-mix(in srgb, var(--amber) 34%, var(--surface)); border-radius: var(--control-radius); background: var(--surface); color: var(--amber) }
-.card {
-  min-width: 0; padding: var(--pad-y) var(--pad-x); border: 1px solid var(--line); border-radius: var(--card-radius);
-  background: var(--surface);
+.lane-head, .data-head { color: var(--muted); font-weight: 600 }
+.lane-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600 }
+.st-ico { width: 24px; height: 24px; border-radius: 5px; display: grid; place-items: center; flex: none }
+.st-ico.active { background: var(--wash); color: var(--accent) }
+.st-ico.waiting { background: var(--amber-wash); color: var(--amber) }
+.st-ico.risk { background: var(--amber-wash); color: var(--risk) }
+.st-ico.paused, .st-ico.archived { background: var(--raised); color: var(--muted) }
+.bar-wrap { position: relative; padding-block: 8px; min-width: 0 }
+.bar-track { height: 5px; border-radius: 9px; background: var(--raised); overflow: hidden }
+.bar-fill { height: 100%; border-radius: inherit; background: var(--emerald) }
+.waiting .bar-fill, .risk .bar-fill { background: var(--amber) }
+.paused .bar-fill { background: var(--muted) }
+.lane-tip, .chart-tt {
+  position: absolute; z-index: 3; background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 8px 10px; box-shadow: 0 8px 24px #0003;
 }
-.card-head { flex-wrap: wrap; justify-content: space-between; margin-bottom: 14px }
-.card-title { font-size: 14px; color: var(--ink) }
-.card-head > .lineup .icon { color: var(--muted) }
-.card-foot { margin-top: 12px }
-.grid, .summary, .factory-grid { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr) }
-.summary, .factory-grid { align-items: stretch }
-.kpi { display: grid; align-content: start; gap: 8px }
-a.kpi:hover { border-color: var(--accent-line) }
-.kpi-value { font-size: 24px; line-height: 1.1; letter-spacing: -.025em }
-.kpi .row-meta { min-height: 27px }
-.kpi .tag { font-size: 11px }
-.kpi p { min-width: 0; line-height: 1.4 }
-.metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px }
-.metrics > div + div { border-left: 1px solid var(--line); padding-left: 10px }
-.metrics dt { color: var(--muted); font-size: 12px }
-.metrics dd { margin-top: 3px; font-size: 16px; font-weight: 600; letter-spacing: -.015em }
-.metrics dd > span, .metrics dd a > span { display: block; font-size: 12px; font-weight: 400; letter-spacing: 0 }
-.metrics dd .tag { display: inline-flex; margin-top: 4px }
-.metrics dd a:hover strong { text-decoration: underline; text-underline-offset: 3px }
-.inline-button, .filterbar button, .factory-legend-item, .lane-search {
-  min-height: 34px; border: 1px solid var(--line-strong); padding: 5px 10px; border-radius: var(--control-radius);
-  background: var(--surface); color: var(--muted); font-weight: 500;
+.lane-tip { display: none; top: 100%; right: 0; width: 215px; pointer-events: none }
+.bar-wrap:hover .lane-tip, .lane-row:focus-visible .lane-tip { display: block }
+.num { text-align: right }
+.custom-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 11px; border-radius: var(--radius); background: var(--wash) }
+.legend { display: flex; flex-wrap: wrap; gap: 5px 15px; margin: 8px 0 }
+.legend-btn { display: inline-flex; align-items: center; gap: 6px; color: var(--muted) }
+.legend-btn[aria-pressed="false"] { text-decoration: line-through; opacity: .65 }
+.sw { width: 9px; height: 9px; border-radius: 2px; background: var(--series-color) }
+.chart { position: relative; min-width: 0 }
+.chart-plot { position: relative; height: 182px; margin-left: 39px }
+.chart-plot svg, .chart-hit { position: absolute; inset: 0; width: 100%; height: 100% }
+.chart-hit { display: flex }
+.chart-hit button { flex: 1; min-width: 0 }
+.chart-hit button[data-active] { background: var(--hover); box-shadow: inset 0 -2px var(--accent) }
+.chart-tt { top: 5px; max-width: 100%; width: max-content; pointer-events: none }
+.chart-tt.right { right: 0 }
+.chart-tt.left { left: 0 }
+.chart-scale { position: absolute; inset: -9px auto -9px -39px; display: flex; flex-direction: column; justify-content: space-between; color: var(--muted) }
+.chart-labels { display: flex; justify-content: space-between; gap: 5px; padding-left: 39px; color: var(--muted) }
+.chart-empty { min-height: 40px }
+.data-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; padding: 7px 8px; border-radius: var(--radius) }
+.data-row .num { justify-self: end }
+.adoption-list { max-height: 58svh; overflow: auto; padding: 2px }
+.adoption-list .data-head { position: sticky; top: 0; background: var(--canvas) }
+dialog {
+  width: min(440px, calc(100% - 28px)); margin: 7vh auto 0; padding: 0; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 20px 48px #0006;
 }
-.inline-button { display: inline-flex; align-items: center; color: var(--accent-text) }
-.inline-button:hover, .filterbar button:hover, .factory-legend-item:hover { background: var(--raised); color: var(--ink) }
-.filterbar { display: flex; flex-wrap: wrap; gap: 3px; width: fit-content; max-width: 100%; padding: 3px; border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--raised) }
-.filterbar button { min-height: 32px; background: transparent; border-color: transparent }
-.filterbar button[aria-pressed="true"] { color: var(--accent-text); background: var(--tint); border-color: var(--accent-line) }
-.card-head .filterbar button { min-height: 28px; padding: 2px 9px }
-.meter, .fleet-bar { display: flex; height: 5px; overflow: hidden; border-radius: 999px; background: var(--track) }
-.meter > span { background: var(--accent); width: var(--fill); border-radius: inherit }
-.meter.warn > span { background: var(--amber) }
-.meter.bad > span { background: var(--red) }
-.budget .meter { margin-top: 6px }
-.target-meter { position: relative; padding: 3px 0 16px }
-.target-tick { position: absolute; top: 0; font-size: 10px; color: var(--muted); transform: translateX(-50%); white-space: nowrap }
-.target-tick::before { content: ""; display: block; width: 1px; height: 11px; margin-inline: auto; background: var(--muted) }
-.proportions { display: flex; gap: 2px; border-radius: var(--control-radius); background: var(--track); min-height: 12px }
-.proportions button { flex: var(--weight); min-width: 8px; min-height: 12px; padding: 0; border: 0; border-radius: 3px; background: var(--segment) }
-.proportions button:hover, .proportions button:focus-visible { filter: brightness(1.2) }
-.factory-legend { display: flex; flex-wrap: wrap; gap: 5px }
-.factory-legend-item { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; min-height: 29px; padding-block: 3px }
-.factory-legend-item[aria-pressed="true"] { background: var(--raised); color: var(--ink) }
-.factory-legend-item[aria-pressed="false"] .factory-swatch { opacity: .45 }
-.factory-swatch { width: 14px; flex: none }
-.factory-swatch.shipped { height: 8px; background: var(--blue); border-radius: 2px; opacity: .8 }
-.factory-swatch.interactions { border-top: 2px solid var(--amber) }
-.factory-swatch.prompts { border-top: 2px solid var(--green) }
-.factory-swatch.baseline { border-top: 2px dashed var(--green) }
-.factory-chart { position: relative; min-width: 0 }
-.factory-plot { display: block; width: 100%; height: 220px; overflow: hidden; touch-action: pan-y }
-.factory-plot text { fill: var(--muted); font-family: inherit; font-size: 11px }
-.factory-plot .baseline-label { fill: var(--accent-text) }
-.chart-tooltip {
-  position: absolute; top: 13px; left: var(--tooltip-left); z-index: 1; pointer-events: none;
-  width: min(200px, 100%); padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: var(--control-radius);
-  background: var(--surface); box-shadow: 0 4px 12px #0002; font-size: 12px;
-}
-.chart-tooltip dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; margin-top: 5px }
-.chart-tooltip dt { color: var(--muted) }
-.chart-tooltip dd { text-align: right }
-.section-heading { margin-bottom: 10px }
-.attention-grid { align-items: stretch }
-.attention-grid .card { display: flex; flex-direction: column }
-.attention-grid .card-foot { margin-top: auto; padding-top: 12px }
-.rows, .timeline { list-style: none; padding: 0; margin: 0 }
-.rows li { border-top: 1px solid var(--line); padding: 8px 0 }
-.rows li:last-child { padding-bottom: 0 }
-.row-meta, .badges { flex-wrap: wrap }
-.row-meta .meter { flex: 1 0 55px }
-.matrix-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(44px, .65fr) 60px 43px;
-  gap: 8px; align-items: center; min-width: 0; min-height: 44px; border-bottom: 1px solid var(--line);
-}
-.matrix-row:last-child { border-bottom: 0 }
-.matrix-head { min-height: 30px }
-.matrix-status, .matrix-chevron { display: none }
-.matrix-number { text-align: right }
-.matrix-row:hover:not(.matrix-head), a.detail-row:hover { background: var(--raised) }
-.matrix-row > .lineup { gap: 7px }
-.lane-name { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600 }
-.lane-directory { display: flex; gap: 10px; align-items: center; flex-wrap: wrap }
-.lane-search { width: min(100%, 240px); color: var(--ink); min-height: 39px }
-.lane-search::placeholder { color: var(--muted); opacity: 1 }
-.detail-row { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 8px 0; border-top: 1px solid var(--line) }
-.row-copy { flex: 1; min-width: 0; display: grid; gap: 2px }
-.row-mark { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: var(--control-radius); border: 1px solid var(--line); background: var(--raised) }
-.row-mark .icon { width: 14px; height: 14px }
-.row-end { display: flex; align-items: center; gap: 5px }
-.lane-top { justify-content: space-between }
-.lane-back { min-height: 34px; color: var(--accent-text); font-weight: 500 }
-.lane-back:hover { text-decoration: underline; text-underline-offset: 3px }
-.lane-goal { font-size: 16px; font-weight: 600; letter-spacing: -.015em }
-.disclosure-label { padding-block: 5px; cursor: pointer; color: var(--accent-text); font-weight: 600 }
-.goal-history, .settled-prs { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 5px }
-.card-head + .settled-prs { border-top: 0; margin-top: 0; padding-top: 0 }
-.decision-list { display: grid; gap: var(--gap); max-width: 900px }
-.recommendation { border: 1px solid var(--accent-line); border-radius: var(--control-radius); background: var(--tint); padding: 9px 12px }
-.recommendation h3 { color: var(--accent-text); margin-bottom: 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em }
-.options { margin: 4px 0 0; padding-left: 18px }
-.chip { padding: 4px 8px; white-space: normal }
-.chip:hover { border-color: var(--accent-line); color: var(--accent-text) }
-.fleet-bar { height: 6px; gap: 2px }
-.fleet-bar > span { flex: var(--count); background: currentColor; border-radius: 2px }
-.fleet-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px }
-.run-row, .run-who, .run-end, .run-state { display: flex; align-items: center; gap: 8px; min-width: 0 }
-.run-who { flex: 1; flex-wrap: wrap }
-.run-end { justify-content: end; flex-wrap: wrap }
-.run-state { font-size: 12px }
-.model { display: inline-flex; align-items: center; gap: 5px; color: var(--muted) }
-.model .icon { width: 14px; height: 14px }
-.timeline li { position: relative; min-height: 42px; padding: 2px 0 10px 34px }
-.timeline li::before { content: ""; position: absolute; top: 27px; bottom: 2px; left: 12px; border-left: 1px solid var(--line-strong) }
-.timeline li:last-child::before { display: none }
-.timeline li .row-mark { position: absolute; top: 0; left: 0; border-radius: 50% }
-.timeline time { color: var(--muted); font-size: 12px }
-.spend-columns { display: grid; gap: 18px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line) }
-.report-verdict { border-color: var(--accent-line) }
-.report-markdown[open] > summary { margin-bottom: 10px }
-.report-markdown .inline-button { justify-self: start }
-.report-markdown pre { margin: 0; padding: 12px; border-radius: var(--control-radius); background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px }
-.adoption-table { width: 100%; table-layout: fixed; border-collapse: collapse }
-.adoption-table th, .adoption-table td { padding: 8px 5px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: right }
-.adoption-table th:first-child, .adoption-table td:first-child { width: 22%; padding-left: 0; text-align: left }
-.adoption-table :is(th, td):last-child { padding-right: 0 }
-.adoption-table th { font-weight: 600 }
-.adoption-table tr:last-child :is(th, td) { border-bottom: 0 }
-.adoption-table thead tr:last-child th { border-bottom: 1px solid var(--line-strong) }
-.adoption-detail { display: block; font-size: 12px; font-weight: 400 }
-.adoption-label { display: none }
-.published-posts-table th:first-child, .page-views-table th:first-child { width: 40% }
-@media (max-width: 779px) {
-  .adoption-table, .adoption-table tbody { display: block }
-  .adoption-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-  .adoption-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--line) }
-  .adoption-table tbody th:first-child { grid-column: 1 / -1; width: auto }
-  .adoption-table tbody td, .adoption-table tbody th { padding: 0; text-align: left; border: 0 }
-  .adoption-label { display: block; font-size: 11px }
-}
-@media (min-width: 640px) {
-  :root { --pad-x: 22px; --pad-y: 20px; --gap: 16px }
-  main { padding-inline: 22px }
-  .grid, .summary, .factory-grid, .spend-columns { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .matrix-row { grid-template-columns: minmax(140px, 1fr) 84px 116px 68px 64px 16px; gap: 10px }
-  .matrix-status, .matrix-chevron { display: block }
-  .matrix-chevron { text-align: right; color: var(--muted) }
-}
-@media (min-width: 960px) {
-  .shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100dvh }
-  .app-header, .tabbar { display: none }
-  .rail {
-    position: sticky; top: 0; height: 100dvh; overflow-y: auto; display: flex; flex-direction: column; gap: 22px;
-    padding: 18px 14px; border-right: 1px solid var(--line); background: var(--surface);
+dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
+.cmd-input-row { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line) }
+.cmd-input { flex: 1; min-width: 0; background: none; border: 0 }
+.cmd-results { max-height: 55vh; overflow-y: auto; display: grid; gap: 2px; padding: 6px }
+.cmd-item { padding: 7px 9px; border-radius: var(--radius); text-align: left; overflow-wrap: anywhere }
+.cmd-item:hover, .cmd-item[aria-selected="true"] { background: var(--wash) }
+.toast { position: fixed; z-index: 9; right: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius) }
+@media (width < 960px) {
+  .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); padding-bottom: calc(62px + env(safe-area-inset-bottom)) }
+  .sidebar, .rail-toggle, .cmd-label { display: none }
+  .mobile-bar {
+    display: grid; position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(5, minmax(0, 1fr));
+    background: var(--canvas); padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line);
   }
-  .rail > .brand { padding-inline: 7px }
-  .rail nav { display: grid; gap: 20px }
-  .rail-group { display: grid; gap: 3px }
-  .rail-group > .eyebrow { padding: 0 8px 4px }
-  .rail nav a { min-height: 36px; padding: 5px 8px; border-radius: var(--control-radius); color: var(--muted) }
-  .rail nav a:hover { background: var(--raised); color: var(--ink) }
-  .nav-count { margin-left: auto; padding: 0 6px }
-  .rail-foot { display: grid; gap: 8px; margin-top: auto; padding: 12px 8px 0; border-top: 1px solid var(--line) }
-  main { padding: 27px 26px 42px }
-  .factory-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
-  .factory-plot { height: 248px }
+  .mobile-bar .nav-btn { display: grid; justify-items: center; gap: 2px; padding: 4px 0 }
+  .mobile-bar .nav-badge { display: none }
+  .topbar { padding-inline: 12px }
+  .view { padding: 18px 14px 24px }
+  .inbox { grid-template-columns: minmax(0, 1fr); min-height: 0 }
+  .inbox-head, .inbox-pane { padding-inline: 14px }
+  .inbox-list { border: 0 }
+  .inbox:not(.reading) .inbox-pane, .inbox.reading .inbox-list { display: none }
+  .inbox-back { display: flex; justify-self: start }
+  .toast { bottom: calc(68px + env(safe-area-inset-bottom)) }
 }
-@media (min-width: 1200px) {
-  main { padding-inline: 30px }
-  .summary { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+@media (width <= 540px) {
+  .kpi-grid { grid-template-columns: minmax(0, 1fr); gap: 18px }
+  .stat-row { gap: 10px }
+  .stat-row .kpi-val { font-size: 21px }
+  .stat-row .kpi-cell { margin: 0; padding: 0 }
+  .lane-head, .lane-row { grid-template-columns: minmax(0, 1fr) 60px 52px 49px; gap: 6px; padding-inline: 3px }
+  .hide-sm { display: none }
+  .topbar-right { gap: 4px }
+  .crumbs .adoption-root { display: none }
+  .chart-labels .middle { display: none }
 }
 </style>
 </head>
 <body>
-<div class="shell">
-  <header class="app-header">
-    <a class="brand" href="#overview"><svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
-      <rect x="11" y="2" width="10" height="4"/>
-      <rect x="26" y="11" width="4" height="10"/>
-      <rect x="11" y="26" width="10" height="4"/>
-      <rect x="2" y="11" width="4" height="10"/>
-      <rect x="11" y="11" width="10" height="10"/>
-    </svg>Ostrom <span class="tag muted">Preview</span></a>
-    <div class="tag header-meta muted"><span id="live-dot" class="dot" aria-hidden="true"></span><span id="live">Connecting…</span></div>
-  </header>
-  <aside class="rail">
-    <a class="brand" href="#overview"><svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
-      <rect x="11" y="2" width="10" height="4"/>
-      <rect x="26" y="11" width="4" height="10"/>
-      <rect x="11" y="26" width="10" height="4"/>
-      <rect x="2" y="11" width="4" height="10"/>
-      <rect x="11" y="11" width="10" height="10"/>
-    </svg>Ostrom <span class="tag muted">Preview</span></a>
-    <nav id="rail-nav" aria-label="Dashboard"></nav>
-    <div class="rail-foot muted micro">
-      <p class="lineup"><span class="dot" id="rail-dot" aria-hidden="true"></span><span id="rail-hosts">Waiting for hosts</span></p>
-      <p class="lineup"><span data-icon="wallet"></span><span id="rail-spend">Weekly spend unavailable</span></p>
-    </div>
+<div id="app" class="app">
+  <aside id="sidebar" class="sidebar">
+    <a href="#overview" class="brand" aria-label="Ostrom overview">
+      <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+        <rect x="11" y="2" width="10" height="4"/>
+        <rect x="26" y="11" width="4" height="10"/>
+        <rect x="11" y="26" width="10" height="4"/>
+        <rect x="2" y="11" width="4" height="10"/>
+        <rect x="11" y="11" width="10" height="10"/>
+      </svg><span class="rail-label">Ostrom</span>
+    </a>
+    <nav id="rail-nav" class="nav-group" aria-label="Dashboard"></nav>
+    <div class="sidebar-foot"><button id="copy-digest" class="copy-btn" type="button" title="Copy Digest MD" aria-label="Copy Digest MD"><span class="rail-label">Copy Digest MD</span></button></div>
   </aside>
-  <main id="main">
-    <p id="banner" class="banner" role="status" hidden></p>
-    <div id="view" class="view"><h1>Overview</h1><p class="muted">Loading dashboard…</p></div>
-  </main>
-  <nav id="tabbar" class="tabbar" aria-label="Dashboard"></nav>
+  <div>
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="rail-toggle" class="icon-btn rail-toggle" type="button" title="Toggle sidebar" aria-label="Toggle sidebar" aria-controls="sidebar"></button>
+        <nav id="crumbs" class="crumbs" aria-label="Breadcrumb"></nav>
+      </div>
+      <div class="topbar-right">
+        <button id="cmd-open" class="cmd-trigger" type="button" aria-label="Command palette" aria-haspopup="dialog"><span class="cmd-label">Jump to… </span><kbd id="shortcut">Ctrl+K</kbd></button>
+        <button id="theme-toggle" class="icon-btn" type="button"></button>
+        <span id="hosts" class="pill" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">—</span></span>
+      </div>
+    </header>
+    <main id="view" class="view"><h1>Overview</h1></main>
+  </div>
+  <nav id="mobile-nav" class="mobile-bar" aria-label="Dashboard"></nav>
 </div>
+<dialog id="palette" aria-label="Command palette">
+  <div class="cmd-input-row">
+    <input id="cmd-input" class="cmd-input" placeholder="Jump to page, lane, or action…" aria-label="Search commands" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmd-results" autocomplete="off" autofocus>
+    <kbd>Esc</kbd>
+  </div>
+  <div id="cmd-results" class="cmd-results" role="listbox" aria-label="Commands"></div>
+</dialog>
+<p id="toast" class="toast" role="status" hidden></p>
 <script type="module">
   const proxyAuth = document.documentElement.dataset.auth === "proxy";
   const tokenFragment = location.hash.startsWith("#token=");
   const token = !proxyAuth && tokenFragment ? new URLSearchParams(location.hash.slice(1)).get("token") : null;
   if (tokenFragment) history.replaceState(null, "", location.pathname + location.search);
 
-  const icons = {
-    home: "M3 10l9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 21v-7h6v7",
-    decision: "M21 15a2 2 0 0 1-2 2H9l-5 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z M8 9h9m-9 4h5",
-    layers: "m12 3 9 5-9 5-9-5z M3 12l9 5 9-5M3 16l9 5 9-5",
-    report: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm0 0v6h6M8 12h8m-8 4h8",
-    check: "m5 12 4 4L19 6",
-    alert: "M10.3 4.9 2.8 18a1.5 1.5 0 0 0 1.3 2.2h15.8a1.5 1.5 0 0 0 1.3-2.2L13.7 4.9a2 2 0 0 0-3.4 0zM12 9v4m0 3h.01",
-    clock: "M12 7v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
-    target: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0m-4 0a6 6 0 1 1-12 0 6 6 0 0 1 12 0m-4 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
-    wallet: "M20 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-2m-5-8h7v8h-7a4 4 0 0 1 0-8zm1 4h.01",
-    activity: "M2 12h4l3-8 5 16 3-8h5",
-    chart: "M3 3v18h18M8 16v-3m5 3V8m5 8V5",
-    pause: "M9 5v14m6-14v14",
-    branch: "M6 6v12m12-9a6 6 0 0 1-6 6H6m0-9a2 2 0 1 0 0-4 2 2 0 0 0 0 4m0 16a2 2 0 1 0 0-4 2 2 0 0 0 0 4M18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4",
-    codex: "M4 5h16v14H4z M7 9l3 3-3 3m6 0h4",
-    gemini: "M12 2c1 6 4 9 10 10-6 1-9 4-10 10-1-6-4-9-10-10 6-1 9-4 10-10Z",
-    claude: "M12 2v20M2 12h20M5 5l14 14M5 19 19 5",
-    back: "M20 12H5m6-6-6 6 6 6",
-    arrow: "M4 12h15m-6-6 6 6-6 6",
-  };
   const byId = (id) => document.getElementById(id);
   function el(tag, text = "", className = "") {
     const node = document.createElement(tag);
@@ -345,1372 +272,1008 @@ a.kpi:hover { border-color: var(--accent-line) }
     for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
     return node;
   }
-  function icon(name, tone = "") {
-    const node = svg("svg", { class: `icon ${tone}`, viewBox: "0 0 24 24", fill: "none",
-      stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+  const icons = {
+    overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    decisions: "M3 5h18v14H3z M3 7l9 6 9-6",
+    lanes: "M3 6h18M3 12h18M3 18h18",
+    factory: "M4 20v-7m5 7V6m6 14v-9m5 9V3",
+    adoption: "m3 18 6-7 4 3 8-10m-5 0h5v5",
+    rail: "M3 4h18v16H3z M9 4v16",
+    copy: "M8 8h12v13H8z M16 3H4v13",
+    system: "M2 4h20v13H2z M8 21h8M12 17v4",
+    light: "M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8m0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19",
+    dark: "M20 15A8 8 0 0 1 9 4a8.5 8.5 0 1 0 11 11z",
+    active: "m5 12 4 4 10-9",
+    waiting: "M12 7v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
+    risk: "M12 3 2 21h20z M12 9v5m0 3h.01",
+    paused: "M9 5v14m6-14v14",
+    archived: "M3 4h18v5H3z M5 9v11h14V9m-9 4h4",
+    back: "M20 12H5m6-6-6 6 6 6",
+  };
+  function icon(name) {
+    const node = svg("svg", { class: "icon", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+      "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
     node.append(svg("path", { d: icons[name] }));
     return node;
   }
-  const tag = (text, tone = "muted") => el("span", text, `tag ${tone}`);
-  const srOnly = (text) => el("span", text, "sr-only");
-  const note = (text) => el("p", text, "muted");
-  function card(title, mark, ...children) {
-    const header = group("header", "card-head", group("div", "lineup", icon(mark), el("h2", title, "card-title")));
-    return group("section", "card", header, ...children);
-  }
-  const body = (...children) => group("div", "card-body stack", ...children);
-  const dayMs = 86_400_000;
-  const clockGraceMs = 60_000;
-  const stallSignal = "Stall: unavailable (Semon #788)";
-  const utcDay = (time) => new Date(time).toISOString().slice(0, 10);
-  const monday = (now) => utcDay(now - ((new Date(now).getUTCDay() + 6) % 7) * dayMs);
-  const dayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-  const dateFormat = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
-  const shortDay = (time) => utcDay(time).slice(5);
-  const dueFormat = new Intl.DateTimeFormat("en-GB", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
-  const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-  const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-  const text = (...values) => values.find((value) => typeof value === "string" && value.trim())?.trim();
-  const planFor = (goal) => Array.isArray(goal?.weeklyPlan) ? goal.weeklyPlan[0] : goal?.weeklyPlan;
-  const hasDetails = (value) => Array.isArray(value) ? value.length > 0 : Boolean(value);
-
-  function dueDate(value) {
-    const raw = text(value);
-    if (!raw) return null;
-    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(raw);
-    const time = Date.parse(dateOnly ? `${raw}T23:59:59.999Z` : raw);
-    if (!Number.isFinite(time) || (dateOnly && utcDay(time) !== raw)) return null;
-    return { time, label: dateOnly ? dayFormat.format(time) : `${dueFormat.format(time)}Z` };
-  }
-
-  function mergedPullRequests(linkedPrs, since, until) {
-    const merged = new Map();
-    for (const pr of linkedPrs) {
-      const time = Date.parse(pr.mergedAt ?? (pr.state === "merged" ? pr.lastWakeAt : null));
-      if (!(time >= since && time <= until)) continue;
-      const key = `${pr.prHost}/${pr.repository}/${pr.number}`.toLowerCase();
-      if (!merged.has(key) || time > merged.get(key).time) merged.set(key, { pr, time });
-    }
-    return [...merged.values()];
-  }
-
-  function goalsForWeek(goals, week) {
-    const current = new Map();
-    for (const goal of goals) {
-      if (goal.weekStart !== week) continue;
-      const previous = current.get(goal.laneId);
-      if (!previous || (previous.completedAt && !goal.completedAt)) current.set(goal.laneId, goal);
-    }
-    return current;
-  }
-
-  function laneRows(lanes, goals, ctx) {
-    const current = goalsForWeek(goals, ctx.week);
-    const { pending, atRisk, waiting } = laneAttention(ctx);
-    const priority = { risk: 0, waiting: 1, active: 2, paused: 3, archived: 4 };
-    return lanes.map((lane) => {
-      const goal = current.get(lane.id) ?? lane.goal;
-      const state = laneState(lane, goal, atRisk.has(lane.id), pending.has(lane.id) || waiting.has(lane.ownerAgentId));
-      return { lane, goal, state };
-    }).sort((a, b) => priority[a.state] - priority[b.state] || a.lane.priorityRank - b.lane.priorityRank
-      || a.lane.name.localeCompare(b.lane.name));
-  }
-
-  function isDigestReminderAlert({ ruleCode, detail }) {
-    return ruleCode === "digest_reminder" || detail?.routeTo === "digest_reminder";
-  }
-
-  // Mirrors isOwnerPageAlert in policy-observer.ts.
-  function isOwnerPageAlert({ ruleCode, detail }) {
-    const chiefPmTriage = ruleCode === "goal_stale" || detail?.routeTo === "chief_pm";
-    const laneManager = ruleCode === "pr_green_ci" || detail?.routeTo === "lane_manager";
-    return !chiefPmTriage && !laneManager && !isDigestReminderAlert({ ruleCode, detail }) && detail?.ownerPage !== false;
-  }
-
-  function context({ digest, health, friction, linkedPrs, goals, spend, adoption }, now) {
-    const lanes = digest.sections.lanes;
-    const decisions = health.pendingOwnerDecisions;
-    const alerts = health.policyAlerts.filter(isOwnerPageAlert);
-    const generatedAt = Date.parse(digest.generatedAt);
-    const observedAt = Number.isFinite(generatedAt) ? generatedAt : now;
-    const week = monday(observedAt);
-    const reminders = (digest.sections.policyAlerts ?? health.policyAlerts).filter(isDigestReminderAlert);
-    const inputs = { health, decisions, alerts, week };
-    return {
-      ...inputs, now, observedAt, friction, linkedPrs, goals, spend, adoption, reminders,
-      lanes: laneRows(lanes, goals, inputs),
-      laneNames: new Map(lanes.map(({ id, name }) => [id, name])),
-      ownerQuestionCardsByDay: health.ownerQuestionCardsByDay ?? digest.sections?.ownerQuestionCardsByDay ?? [],
-      questionCardsObservedAt: observedAt,
-    };
-  }
-
-  function ownerQuestionCardsLine(rows, observedAt) {
-    const total = rows.reduce((sum, { count }) => sum + count, 0);
-    const today = rows.find(({ day }) => day === utcDay(observedAt))?.count ?? 0;
-    const daily = rows.map(({ day, count }) => `${shortDay(Date.parse(`${day}T00:00:00Z`))}: ${count}`).join(" · ");
-    return `Owner question cards · today ${today} · 7d ${total}${daily ? ` · ${daily}` : ""}`;
-  }
-
-  function alertLabel(alert, laneNames) {
-    const { repository, number } = alert.detail ?? {};
-    if (typeof repository === "string" && Number.isInteger(number)) {
-      return `${laneNames.get(alert.laneId) ?? repository} #${number}`;
-    }
-    return alert.summary;
-  }
-
-  const decimal = (value, digits = 1, suffix = "") => Number.isFinite(value) ? `${value.toFixed(digits)}${suffix}` : "—";
-  const percent = (value) => Number.isFinite(value) ? `${Math.round(value * 100)}%` : "—";
-  const perDay = (value) => decimal(value, 1, "/d");
-  const baselineDelta = (value, baseline) => {
-    if (!Number.isFinite(value) || !(baseline > 0)) return "—";
-    const delta = Math.round((value / baseline - 1) * 100);
-    return `${delta > 0 ? "+" : ""}${delta}%`;
-  };
-
-  function kpi(label, value, badges, detail, href) {
-    const node = group(href ? "a" : "section", "card kpi", el("h2", label, "eyebrow"),
-      group("div", "row-meta", el("strong", value, "kpi-value"), ...badges), ...(detail ? [detail] : []));
-    if (href) node.href = href;
+  function button(label, onClick, className = "") {
+    const node = el("button", label, className);
+    node.type = "button";
+    node.addEventListener("click", onClick);
     return node;
   }
-
-  function baselineBadge({ decisionPromptsPerDay7d, s5BaselinePerDay, s5BaselineSource }) {
-    const delta = baselineDelta(decisionPromptsPerDay7d, s5BaselinePerDay);
-    const badge = tag(`${delta} vs S5 ${s5BaselinePerDay}/d`, delta === "—" ? "muted"
-      : decisionPromptsPerDay7d <= s5BaselinePerDay ? "good" : "warn");
-    badge.title = s5BaselineSource;
-    return badge;
+  function link(label, hash, className = "") {
+    const node = el("a", label, className);
+    node.href = hash;
+    return node;
   }
-
-  function summaryTiles(ctx) {
-    const { decisions, reminders, lanes, health } = ctx;
-    const interactions = health.factory?.ownerInteractionsPerUnit;
-    const weekly = health.factory?.weeklyGoalsHit;
-    const overdue = decisions.filter((decision) => decisionDue(decision)?.time < ctx.now).length;
-    const blockingLanes = new Set(decisions.filter(blocking).map(({ laneId }) => laneId).filter(Boolean));
-    const laneCount = (state) => lanes.filter((row) => row.state === state).length;
-    return group("section", "summary",
-      kpi("Decisions", decisions.length, [], note(`${plural(blockingLanes.size, "blocking lane")} · ${overdue} overdue · ${plural(reminders.length, "reminder")}`), "#decisions"),
-      kpi("Decision Prompts", perDay(interactions?.decisionPromptsPerDay7d), interactions ? [baselineBadge(interactions)] : [],
-        note(`${decimal(interactions?.interactionsPerDay7d)} total/day · ${decimal(interactions?.value, 2)} interactions/unit`), "#factory"),
-      kpi("Shipped (7d)", interactions?.shippedUnits7d ?? "—", weekly ? [tag(`${percent(weekly.rate)} goals hit`)] : [],
-        note(interactions ? `${plural(interactions.mergedPrs7d, "merged PR")} · ${plural(interactions.completedGoals7d, "completed goal")}` : "Output unavailable")),
-      kpi("Active Lanes", laneCount("active"), [], note(`${laneCount("waiting")} waiting · ${laneCount("paused")} paused`), "#lanes"));
+  const note = (text) => el("p", text, "muted");
+  const pill = (text, tone = "") => el("span", text, `pill ${tone}`);
+  const number = (value) => Number.isFinite(value) ? value.toLocaleString("en-US") : "—";
+  const percent = (value) => value == null ? "—" : `${number(value * 100)}%`;
+  function baselineBadge(promptsPerDay) {
+    if (promptsPerDay == null) return undefined;
+    const delta = Math.round((promptsPerDay / 53 - 1) * 100);
+    return pill(`${delta > 0 ? "+" : ""}${delta}% vs S5`, delta > 0 ? "warn" : "good");
   }
+  const money = (value) => Number.isFinite(value) ? usd.format(value) : "—";
+  const words = (value) => (value ?? "—").replaceAll("_", " ");
+  const dayMs = 86_400_000;
+  const utcDay = (time) => new Date(time).toISOString().slice(0, 10);
+  const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+  const timestamp = (value) => value ? `${value.replace("T", " ").slice(0, 16)} UTC` : "—";
+  const dataText = (value) => typeof value === "string" ? value : value == null ? "—" : JSON.stringify(value, null, 2);
 
-  const chartSeries = [
-    { key: "shippedUnits", style: "shipped", label: "Shipped units", color: "var(--blue)" },
-    { key: "ownerInteractions", style: "interactions", label: "Total interactions", color: "var(--amber)" },
-    { key: "decisionPrompts", style: "prompts", label: "Decision prompts", color: "var(--green)" },
-    { key: "baseline", style: "baseline", label: "Baseline", color: "var(--green)" },
-  ];
-  const visibleSeries = new Set(chartSeries.map(({ key }) => key));
-  let chartRange = 7;
-  let chartActiveDay;
-  let chartObserver;
-
-  function factoryChart(factory) {
-    if (!factory?.dailySeries14d.length) return card("Factory Activity", "chart", note("Factory activity unavailable."));
-    const { dailySeries14d, ownerInteractionsPerUnit: interactions } = factory;
-    const { s5BaselinePerDay: baseline, s5BaselineSource, coverageStartAt, hostCount } = interactions;
-    const baselineLabel = `S5 ${baseline}/d baseline`;
-    const legend = group("div", "factory-legend", ...chartSeries.map(({ key, style, label }) => {
-      const button = group("button", "factory-legend-item", el("span", "", `factory-swatch ${style}`),
-        el("span", key === "baseline" ? baselineLabel : label));
-      button.type = "button";
-      button.dataset.focus = `chart-series:${key}`;
-      button.setAttribute("aria-pressed", String(visibleSeries.has(key)));
-      if (key === "baseline") button.title = s5BaselineSource;
-      button.onclick = () => {
-        if (!visibleSeries.delete(key)) visibleSeries.add(key);
-        button.setAttribute("aria-pressed", String(visibleSeries.has(key)));
-        draw();
-      };
-      return button;
-    }));
-    const range = group("div", "filterbar", ...[7, 14].map((days) => {
-      const button = el("button", `${days}d`);
-      button.type = "button";
-      button.dataset.focus = `chart-range:${days}`;
-      button.setAttribute("aria-pressed", String(days === chartRange));
-      button.onclick = () => {
-        chartRange = days;
-        for (const option of range.children) option.setAttribute("aria-pressed", String(option === button));
-        draw();
-      };
-      return button;
-    }));
-    range.setAttribute("role", "group");
-    range.setAttribute("aria-label", "Factory activity range");
-    const plot = svg("svg", { class: "factory-plot", tabindex: 0, role: "img",
-      "aria-label": "Daily factory activity in UTC. Use the left and right arrow keys to inspect days." });
-    plot.dataset.focus = "factory-plot";
-    const overlay = svg("g", { "aria-hidden": "true" });
-    const tooltip = el("div", "", "chart-tooltip");
-    tooltip.hidden = true;
-    const announcement = el("p", "", "sr-only");
-    announcement.setAttribute("aria-live", "polite");
-    const frame = group("div", "factory-chart", plot, tooltip, announcement);
-    const coverage = coverageStartAt ? `Coverage since ${coverageStartAt.slice(0, 10)}` : "Coverage start unavailable";
-    const panel = card("Factory Activity", "chart", body(legend, frame, el("p", `${coverage} · ${plural(hostCount, "host")} · UTC`, "muted micro")));
-    panel.firstChild.append(range);
-    let series, width, left, right, top, bottom, step, y;
-    const x = (i) => left + (i + 0.5) * step;
-    const value = (day, key) => key === "baseline" ? baseline : day[key];
-
-    function draw() {
-      series = dailySeries14d.slice(-chartRange);
-      width = plot.clientWidth || 350;
-      const height = plot.clientHeight || 220;
-      left = 30;
-      right = width - 8;
-      top = 18;
-      bottom = height - 28;
-      step = (right - left) / series.length;
-      const active = chartSeries.filter(({ key }) => visibleSeries.has(key));
-      const maximum = Math.max(1, ...series.flatMap((day) => active.map(({ key }) => value(day, key)).filter(Number.isFinite)));
-      const increment = Math.max(1, Math.ceil(maximum / 4));
-      const ceiling = increment * 4;
-      y = (count) => bottom - count / ceiling * (bottom - top);
-      plot.setAttribute("viewBox", `0 0 ${width} ${height}`);
-      const nodes = [];
-      const label = (text, attributes) => {
-        const node = svg("text", attributes);
-        node.textContent = text;
-        return node;
-      };
-      for (let count = 0; count <= ceiling; count += increment) {
-        const lineY = y(count);
-        nodes.push(svg("line", { x1: left, x2: right, y1: lineY, y2: lineY, stroke: "var(--line-strong)" }),
-          label(count, { x: left - 6, y: lineY + 4, "text-anchor": "end", class: "chart-tick" }));
-      }
-      const labelEvery = Math.max(1, Math.ceil(36 / step));
-      series.forEach((day, index) => {
-        if ((series.length - 1 - index) % labelEvery === 0) {
-          nodes.push(label(day.day.slice(5), { x: x(index), y: bottom + 17, "text-anchor": "middle" }));
-        }
-        if (visibleSeries.has("shippedUnits") && Number.isFinite(day.shippedUnits)) {
-          const barWidth = Math.min(34, step * 0.64);
-          nodes.push(svg("rect", { class: "chart-bar", x: x(index) - barWidth / 2, y: y(day.shippedUnits), width: barWidth,
-            height: bottom - y(day.shippedUnits), rx: 2, fill: "var(--blue)", opacity: .58 }));
-        }
-      });
-      for (const { key, color } of active) {
-        if (key === "shippedUnits" || key === "baseline") continue;
-        let path = "";
-        let previous = false;
-        series.forEach((day, index) => {
-          const current = Number.isFinite(day[key]);
-          if (current) path += `${previous ? "L" : "M"}${x(index)},${y(day[key])}`;
-          previous = current;
-        });
-        if (path) nodes.push(svg("path", { d: path, fill: "none", stroke: color, "stroke-width": 2, "data-series": key }));
-      }
-      if (visibleSeries.has("baseline") && Number.isFinite(baseline)) {
-        const lineY = y(baseline);
-        const line = svg("line", { x1: left, x2: right, y1: lineY, y2: lineY, stroke: "var(--green)", "stroke-dasharray": "4 4" });
-        const source = svg("title", {});
-        source.textContent = s5BaselineSource;
-        line.append(source);
-        nodes.push(line, svg("rect", { x: right - 68, y: lineY - 9, width: 66, height: 18, rx: 8,
-          fill: "var(--surface)", stroke: "var(--accent-line)" }),
-          label(`S5 ${baseline}/d`, { x: right - 35, y: lineY + 4, "text-anchor": "middle", class: "baseline-label" }));
-      }
-      plot.replaceChildren(...nodes, overlay);
-      showDay(series.findIndex(({ day }) => day === chartActiveDay));
+  async function read(path, payload) {
+    const headers = proxyAuth ? {} : { Authorization: `Bearer ${token}` };
+    const request = { headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000) };
+    if (payload !== undefined) {
+      headers["Content-Type"] = "application/json";
+      request.method = "POST";
+      request.body = JSON.stringify(payload);
     }
-
-    function showDay(index, announce = false) {
-      const day = series[index];
-      chartActiveDay = day?.day;
-      tooltip.hidden = !day;
-      overlay.replaceChildren();
-      if (!day) return;
-      const at = x(index);
-      overlay.append(svg("line", { x1: at, x2: at, y1: top, y2: bottom, stroke: "var(--muted)", "stroke-dasharray": "3 4" }));
-      const rows = [];
-      for (const { key, label, color } of chartSeries) {
-        if (!visibleSeries.has(key)) continue;
-        const count = value(day, key);
-        rows.push([label, count ?? "—"]);
-        if (!Number.isFinite(count)) continue;
-        if (key === "shippedUnits") {
-          const barWidth = Math.min(34, step * 0.64);
-          overlay.append(svg("rect", { x: at - barWidth / 2, y: y(count), width: barWidth,
-            height: bottom - y(count), rx: 2, fill: color }));
-        } else {
-          overlay.append(svg("circle", { cx: at, cy: y(count), r: 4, fill: color, stroke: "var(--surface)", "stroke-width": 2 }));
-        }
-      }
-      rows.push([`vs S5 ${baseline}/d`, baselineDelta(day.decisionPrompts, baseline)],
-        ["Interactions / unit", decimal(Number.isFinite(day.ownerInteractions) && day.shippedUnits > 0
-          ? day.ownerInteractions / day.shippedUnits : null, 2)]);
-      const tooltipWidth = Math.min(200, width);
-      const offset = at + 12 + tooltipWidth <= width ? at + 12 : at - tooltipWidth - 12;
-      tooltip.style.setProperty("--tooltip-left", `${Math.max(0, Math.min(width - tooltipWidth, offset))}px`);
-      const date = dateFormat.format(Date.parse(day.day));
-      tooltip.replaceChildren(el("strong", date), group("dl", "", ...rows.flatMap(([label, count]) => [el("dt", label), el("dd", count)])));
-      if (announce) announcement.textContent = `${date}. ${rows.map(([label, count]) => `${label}: ${count}`).join(". ")}`;
-    }
-
-    const point = ({ clientX }) => {
-      const offset = Math.floor((clientX - plot.getBoundingClientRect().left - left) / step);
-      const index = Math.max(0, Math.min(series.length - 1, offset));
-      if (series[index].day !== chartActiveDay) showDay(index);
-    };
-    plot.onpointermove = (event) => { if (event.pointerType !== "touch") point(event); };
-    plot.onpointerleave = (event) => { if (event.pointerType !== "touch") showDay(-1); };
-    plot.onpointerdown = (event) => { if (event.pointerType === "touch") point(event); };
-    plot.onblur = () => showDay(-1);
-    plot.onkeydown = (event) => {
-      const index = series.findIndex(({ day }) => day === chartActiveDay);
-      const last = series.length - 1;
-      const next = { ArrowLeft: index < 0 ? last : Math.max(0, index - 1), ArrowRight: Math.min(last, index + 1),
-        Home: 0, End: last, Escape: -1 }[event.key];
-      if (next === undefined) return;
-      event.preventDefault();
-      showDay(next, true);
-    };
-    draw();
-    if (typeof ResizeObserver === "function") {
-      chartObserver = new ResizeObserver(draw);
-      chartObserver.observe(plot);
-    }
-    return panel;
-  }
-
-  function interactionBar(interactions) {
-    const { typedMessages7d, cardAnswers7d, secretPrompts7d, source, observedDays7d, wowDelta, mergedPrs7d, completedGoals7d } = interactions;
-    const counts = [["Typed", typedMessages7d, "var(--blue)"], ["Cards", cardAnswers7d, "var(--green)"],
-      ["Secrets", secretPrompts7d, "var(--amber)"]];
-    if (counts.every(([, count]) => count == null)) return note("Breakdown unavailable");
-    const total = counts.reduce((sum, [, count]) => sum + (count ?? 0), 0);
-    const defaultCaption = source === "pending_wait_fallback" ? "Fallback · pending waits"
-      : `${plural(total, "interaction")} · ${observedDays7d}d observed`;
-    const caption = note(defaultCaption);
-    const bar = group("div", "proportions", ...counts.map(([label, count, color]) => {
-      const detail = `${label} · ${count ?? "—"} (${percent(count != null && total ? count / total : null)})`;
-      const segment = el("button");
-      segment.type = "button";
-      segment.title = detail;
-      segment.dataset.focus = `interaction-type:${label}`;
-      segment.setAttribute("aria-label", detail);
-      segment.style.setProperty("--weight", count ?? 0);
-      segment.style.setProperty("--segment", count ? color : "var(--track)");
-      segment.onpointerenter = segment.onfocus = segment.onclick = () => { caption.textContent = detail; };
-      segment.onpointerleave = () => { if (document.activeElement !== segment) caption.textContent = defaultCaption; };
-      segment.onblur = () => { caption.textContent = defaultCaption; };
-      return segment;
-    }));
-    const detail = group("div", "stack", bar, caption);
-    detail.title = `${plural(mergedPrs7d, "merged PR")} · ${plural(completedGoals7d, "completed goal")}`
-      + (Number.isFinite(wowDelta) ? ` · ${wowDelta > 0 ? "+" : ""}${decimal(wowDelta, 2)} WoW` : "");
-    return detail;
-  }
-
-  function targetMeter(value, baseline) {
-    const max = Math.max(baseline * 1.25, value ?? 0);
-    const bar = meter(value, max, `${perDay(value)} decision prompts, S5 baseline ${baseline}/d`);
-    const tick = el("span", `${baseline}/d`, "target-tick");
-    tick.setAttribute("aria-hidden", "true");
-    tick.style.left = `${baseline / max * 100}%`;
-    return group("div", "target-meter", bar, tick);
-  }
-
-  function factoryMetrics(factory) {
-    if (!factory) return note("Factory metrics unavailable.");
-    const { ownerInteractionsPerUnit: interactions, weeklyGoalsHit: goals,
-      goalCycleTime: cycle, ciFailureRate: ci, ciVerifiedMergeRate: verified } = factory;
-    const observedCoverage = (observed, total, coverage) => coverage == null ? tag("Coverage unavailable")
-      : tag(`${observed}/${total} observed`, coverage < .8 ? "warn" : "muted");
-    const ciCoverage = observedCoverage(ci.observedPrs, ci.totalPrs, ci.coverage);
-    const mergeCoverage = observedCoverage(verified.observedMergedPrs, verified.totalMergedPrs, verified.coverage);
-    return group("div", "factory-grid",
-      kpi("Interactions / Unit", decimal(interactions.value, 2), [], interactionBar(interactions)),
-      kpi("Decision Prompts", perDay(interactions.decisionPromptsPerDay7d), [baselineBadge(interactions)],
-        targetMeter(interactions.decisionPromptsPerDay7d, interactions.s5BaselinePerDay)),
-      kpi("Weekly Goals Hit", percent(goals.rate), [tag(`${goals.completed} / ${goals.total} hit`)],
-        meter(goals.rate, 1, `${goals.completed} of ${goals.total} goals hit`)),
-      kpi("Goal Cycle Time", decimal(cycle.medianHours, 1, "h"), [tag(`n=${cycle.sampleSize} (${cycle.windowDays}d)`)], note("Median time to complete a goal")),
-      kpi("CI Failure Rate", percent(ci.rate), [tag(plural(ci.twoFailureStops, "two-fail stop"), ci.twoFailureStops ? "warn" : "muted")],
-        group("div", "row-meta", el("span", `${ci.failedPrs}/${ci.observedPrs} failed`, "micro"), ciCoverage)),
-      kpi("CI-Verified Merges", percent(verified.rate), [mergeCoverage],
-        el("p", `${verified.verifiedMergedPrs}/${verified.totalMergedPrs} merges verified · rate among observed`, "micro")));
-  }
-
-  function meter(current, target, label, tone = "") {
-    const bar = el("div", "", `meter ${tone}`);
-    if (Number.isFinite(current) && target > 0) {
-      const fill = el("span");
-      fill.style.setProperty("--fill", `${Math.max(0, Math.min(100, current / target * 100))}%`);
-      bar.append(fill);
-    }
-    bar.setAttribute("role", "img");
-    bar.setAttribute("aria-label", label);
-    return bar;
-  }
-
-  function laneLink(lane, className, ...children) {
-    const link = group("a", className, ...children);
-    link.href = `#lane/${encodeURIComponent(lane.slug)}`;
-    link.dataset.focus = `${className}:${lane.id}`;
-    return link;
-  }
-
-  // Only team rollups have observedAt. Session snapshots cannot describe team spend.
-  const hasRollup = (summary) => summary?.status === "available" && Boolean(summary.observedAt);
-  const amount = (summary) => hasRollup(summary) && Number.isFinite(summary.preferredUsd) ? summary.preferredUsd : null;
-  const money = (value) => value === null ? "Unavailable" : usd.format(value);
-  const spendPeriods = [["daily", "Today"], ["weekly", "This week"], ["monthly", "Month to date"]];
-  const spendTotals = (spend) => group("dl", "metrics", ...spendPeriods.map(([period, label]) =>
-    group("div", "", el("dt", label), el("dd", money(amount(spend[period]))))));
-
-  function duration(ms) {
-    const seconds = Math.max(0, Math.floor(ms / 1000));
-    if (seconds < 60) return `${seconds}s`;
-    const minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return `${minutes}m`;
-    const hours = Math.floor(minutes / 60);
-    return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
-  }
-
-  function modelBadge(run, compact = false) {
-    const model = text(run.model)?.split("/").filter(Boolean).at(-1);
-    const harness = (run.harness ?? run.semonIdentity?.nativeHarness ?? run.connectorKind ?? "").toLowerCase();
-    const provider = /^gpt-|^o[1-9](-|$)|^codex/.test(model ?? "") ? "codex"
-      : /^gemini/.test(model ?? "") ? "gemini" : /^claude/.test(model ?? "") ? "claude"
-        : { codex: "codex", claude: "claude", gemini: "gemini" }[harness];
-    const label = [{ codex: "Codex", gemini: "Gemini", claude: "Claude" }[provider], model].filter(Boolean).join(" · ");
-    if (compact && provider && model) {
-      return group("span", "model", icon(provider), srOnly(`${{ codex: "Codex", gemini: "Gemini", claude: "Claude" }[provider]} · `), el("span", model));
-    }
-    return provider ? group("span", "model", icon(provider), el("span", label)) : el("span", label, "model");
-  }
-
-  const runStates = { running: ["Running", "good"], waiting_input: ["Needs input", "warn"],
-    waiting_approval: ["Needs approval", "warn"] };
-  function runElapsed(run, now) {
-    const started = Date.parse(run.startedAt);
-    return Number.isFinite(started) ? el("span", duration(now - started), "mono micro muted") : el("span", "", "muted");
-  }
-  function runRow(run, label, now) {
-    const [state, tone] = runStates[run.status] ?? ["Unknown", "muted"];
-    return group("li", "run-row", group("div", "run-who", el("strong", label), modelBadge(run, true)),
-      group("div", "run-end", group("span", `run-state ${tone}`, el("i", "", "dot"), el("span", state)), runElapsed(run, now)));
-  }
-
-  const fleetRunLimit = 5;
-  let showAllRuns = false;
-  function fleetActivity({ health, now, observedAt }) {
-    const recentAgents = health.agents.filter((agent) => {
-      const seen = Date.parse(agent.lastSeenAt);
-      return agent.status === "active" || agent.status === "waiting" || (seen >= observedAt - dayMs && seen <= observedAt + clockGraceMs);
-    });
-    const states = [["active", "active", "good"], ["waiting", "waiting", "warn"],
-      ["idle", "idle", "accent"], ["offline", "offline", "muted"]];
-    if (recentAgents.some(({ status }) => status === "unknown")) states.push(["unknown", "unknown", "muted"]);
-    const bar = el("div", "", "fleet-bar");
-    bar.setAttribute("aria-hidden", "true");
-    const legend = el("div", "", "fleet-legend");
-    for (const [status, label, tone] of states) {
-      const count = recentAgents.filter((agent) => agent.status === status).length;
-      if (count) {
-        const segment = el("span", "", tone);
-        segment.style.setProperty("--count", count);
-        bar.append(segment);
-      }
-      legend.append(group("span", "lineup", el("i", "", `dot ${tone}`), el("strong", count), el("span", ` ${label}`)));
-    }
-    const agents = new Map(health.agents.map((agent) => [agent.id, agent]));
-    const runTime = (run) => Date.parse(run.startedAt ?? run.updatedAt) || 0;
-    const newestFirst = [...health.activeRuns].sort((a, b) => runTime(b) - runTime(a) || b.id.localeCompare(a.id));
-    const unique = new Map();
-    for (const run of newestFirst) if (!unique.has(run.agentId)) unique.set(run.agentId, run);
-    const activeRuns = [...unique.values()];
-    const count = activeRuns.length;
-    const visibleRuns = showAllRuns ? activeRuns : activeRuns.slice(0, fleetRunLimit);
-    const runs = visibleRuns.map((run) => runRow(run, agents.get(run.agentId)?.label ?? run.externalRunRef, now));
-    const list = group("ul", "rows", ...runs);
-    list.id = "fleet-active-runs";
-    const toggle = el("button", showAllRuns ? "Show fewer active runs" : `Show all ${count} active runs`, "inline-button");
-    toggle.type = "button";
-    toggle.dataset.focus = "fleet-run-toggle";
-    toggle.setAttribute("aria-expanded", String(showAllRuns));
-    toggle.setAttribute("aria-controls", list.id);
-    toggle.onclick = () => { showAllRuns = !showAllRuns; render(); };
-    return group("div", "stack", bar, legend, el("h3", "Active runs"),
-      runs.length ? list : note("No active runs."), ...(count > fleetRunLimit ? [toggle] : []));
-  }
-
-  const decisionDue = (decision) => dueDate(decision.evidence?.due);
-  const soon = (due, now) => due && due.time - now < 2 * dayMs;
-  const blocking = (decision) => decision.urgency === "blocking_today" || decision.urgency === "incident"
-    || hasDetails(decision.evidence?.blocks);
-  const urgencyTags = { incident: ["Incident", "bad"], blocking_today: ["Blocking today", "warn"], digest: ["Digest", "muted"] };
-  function jsonText(value) {
-    return text(value, value?.label, value?.title, value?.text, value?.summary, value?.description) ?? JSON.stringify(value);
-  }
-
-  function githubPr(value) {
-    if (typeof value !== "string" || URL.parse(value)?.href !== value) return null;
-    return /^https:\/\/github\.com\/([a-z\d-]+\/[\w.-]+)\/pull\/([1-9]\d*)$/i.exec(value);
-  }
-
-  function prChip(value) {
-    const path = githubPr(value);
-    if (!path) return null;
-    const link = group("a", "tag chip", icon("branch"), el("span", `${path[1]} #${path[2]}`));
-    link.href = value;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    return link;
-  }
-
-  function decisionCard(decision, ctx, heading = "h2") {
-    const due = decisionDue(decision);
-    const lane = ctx.laneNames.get(decision.laneId) ?? "Team";
-    const tags = group("div", "badges", tag(lane, "accent"));
-    if (due) {
-      const overdue = due.time < ctx.now;
-      tags.append(tag(`${overdue ? "Overdue" : "Due"} ${due.label}`, overdue ? "bad" : soon(due, ctx.now) ? "warn" : "muted"));
-    }
-    tags.append(tag(...urgencyTags[decision.urgency]));
-    const info = body(tags, el(heading, decision.title), group("div", "recommendation",
-      el("h3", "Recommended"), el("p", decision.recommendation)));
-    if (Array.isArray(decision.options) && decision.options.length) {
-      const options = decision.options.map(jsonText).filter((option, index) => index !== 0 || option !== decision.recommendation);
-      if (options.length) info.append(group("div", "", el("h3", "Options"),
-        group("ul", "options", ...options.map((option) => el("li", option)))));
-    }
-    const blocks = decision.evidence?.blocks;
-    if (hasDetails(blocks)) {
-      info.append(group("p", "", el("strong", "Blocks "), el("span", Array.isArray(blocks)
-        ? blocks.map(jsonText).join(" · ") : jsonText(blocks))));
-    }
-    const prs = decision.evidence?.prs;
-    if (Array.isArray(prs)) {
-      const chips = prs.map(prChip).filter(Boolean);
-      if (chips.length) {
-        for (const chip of chips) chip.dataset.focus = `${decision.id}:${chip.href}`;
-        info.append(group("div", "badges", ...chips));
-      }
-    }
-    return group("article", "card decision-card", info, el("footer", "Read-only · Answer in chat", "card-foot micro"));
-  }
-
-  let decisionFilter = "all";
-  function decisionsView(ctx) {
-    const filters = [["all", `All (${ctx.decisions.length})`], ["due", "Due soon"], ["blocking", "Blocking"]];
-    const filterbar = group("div", "filterbar", ...filters.map(([key, label]) => {
-      const button = el("button", label);
-      button.type = "button";
-      button.dataset.focus = key;
-      button.setAttribute("aria-pressed", String(decisionFilter === key));
-      button.onclick = () => { decisionFilter = key; render(); };
-      return button;
-    }));
-    const visible = ctx.decisions.filter((decision) => decisionFilter === "all"
-      || (decisionFilter === "due" && soon(decisionDue(decision), ctx.now))
-      || (decisionFilter === "blocking" && blocking(decision)));
-    const reminders = ctx.reminders ?? [];
-    return [el("h1", "Decisions"), filterbar, visible.length
-      ? group("div", "decision-list", ...visible.map((decision) => decisionCard(decision, ctx)))
-      : group("div", "card", body(note(ctx.decisions.length ? "No decisions match this filter." : "No pending owner decisions."))),
-      ...(reminders.length ? [card("Digest Reminders (non-paging)", "clock", group("ul", "rows", ...reminders.map((reminder) =>
-        group("li", "row-copy", el("strong", reminder.summary), note(ctx.laneNames.get(reminder.laneId) ?? "Team")))))] : [])];
-  }
-
-  const laneStates = {
-    risk: ["At risk", "warn", "alert"], waiting: ["Waiting", "accent", "decision"],
-    active: ["Active", "good", "activity"], paused: ["Paused", "muted", "pause"],
-    archived: ["Archived", "muted", "layers"],
-  };
-  const values = (value) => Array.isArray(value) ? value : [value];
-  function planBlockers(goal) {
-    const plan = planFor(goal);
-    return !goal || goal.completedAt ? [] : [...values(plan?.blocker), ...values(plan?.blockers)]
-      .filter(Boolean).map(jsonText);
-  }
-
-  function laneState(lane, goal, alerts, waiting) {
-    if (lane.status === "paused" || lane.status === "archived") return lane.status;
-    if (alerts || planBlockers(goal).length) return "risk";
-    return waiting ? "waiting" : "active";
-  }
-
-  function laneAttention({ decisions, alerts, health }) {
-    return {
-      pending: new Set(decisions.map(({ laneId }) => laneId)),
-      atRisk: new Set(alerts.map(({ laneId }) => laneId)),
-      waiting: new Set((health.agents ?? []).filter(({ status }) => status === "waiting").map(({ id }) => id)),
-    };
-  }
-
-  const rowMark = (mark, tone = "muted") => group("span", `row-mark ${tone}`, icon(mark));
-  const progress = (goal) => `${goal.metricCurrent ?? "—"}/${goal.metricTarget ?? "—"}`;
-  function goalProgress(goal, tone) {
-    const plan = planFor(goal);
-    const due = dueDate(plan?.due) ?? dueDate(plan?.targetDate);
-    return group("div", "row-meta", meter(goal.metricCurrent, goal.metricTarget, `${goal.metricName}: ${progress(goal)}`, tone),
-      el("span", `Done ${progress(goal)}`, "mono"), el("span", `Due ${due ? shortDay(due.time) : "—"}`, "mono muted"));
-  }
-
-  function laneTable(rows, emptyLabel) {
-    if (!rows.length) return note(emptyLabel);
-    const header = group("div", "matrix-row matrix-head", el("span", "Lane"), el("span", "Status", "matrix-status"),
-      el("span", "Progress"), el("span", "Ratio", "matrix-number"), el("span", "Due", "matrix-number"), el("span"));
-    header.setAttribute("aria-hidden", "true");
-    return group("div", "lane-table", header, ...rows.map(({ lane, goal, state }) => {
-      const [label, tone, mark] = laneStates[state];
-      const plan = planFor(goal);
-      const due = dueDate(plan?.due) ?? dueDate(plan?.targetDate);
-      const ratio = goal ? progress(goal) : "—";
-      const laneCell = group("div", "lineup", icon(mark, tone), el("span", lane.name, "lane-name"),
-        srOnly(` ${label} ${goal?.statement ?? "No goal recorded"}`));
-      const status = group("span", "matrix-status", tag(label, tone));
-      status.setAttribute("aria-hidden", "true");
-      const bar = meter(goal?.metricCurrent, goal?.metricTarget, goal ? `${goal.metricName}: ${ratio}` : "No goal", tone);
-      const chevron = el("span", "›", "matrix-chevron");
-      chevron.setAttribute("aria-hidden", "true");
-      return laneLink(lane, "matrix-row", laneCell, status, bar,
-        group("span", "matrix-number", srOnly("Ratio "), el("span", ratio)),
-        group("span", "matrix-number muted", srOnly("Due "), el("span", due ? shortDay(due.time) : "—")), chevron);
-    }));
-  }
-
-  let laneFilter = "all";
-  let laneSearch = "";
-  function lanesDirectory(ctx) {
-    const search = el("input", "", "lane-search");
-    search.type = "search";
-    search.placeholder = "Search lanes";
-    search.setAttribute("aria-label", "Search lanes");
-    search.dataset.focus = "lane-search";
-    search.value = laneSearch;
-    const list = el("div");
-    function updateRows() {
-      const query = laneSearch.trim().toLowerCase();
-      const rows = ctx.lanes.filter(({ lane, goal, state }) => (laneFilter === "all" || laneFilter === state)
-        && (!query || [lane.name, lane.slug, goal?.statement].some((value) => value?.toLowerCase().includes(query))));
-      list.replaceChildren(laneTable(rows, ctx.lanes.length ? "No lanes match these filters." : "No lanes registered."));
-    }
-    const filters = [["all", "All"], ...Object.entries(laneStates).filter(([key]) => key !== "archived")
-      .map(([key, [label]]) => [key, label])];
-    const buttons = filters.map(([key, label]) => {
-      const button = el("button", label);
-      button.type = "button";
-      button.dataset.focus = `lane-filter:${key}`;
-      button.setAttribute("aria-pressed", String(laneFilter === key));
-      button.onclick = () => {
-        laneFilter = key;
-        for (const item of buttons) item.setAttribute("aria-pressed", String(item === button));
-        updateRows();
-      };
-      return button;
-    });
-    search.oninput = () => { laneSearch = search.value; updateRows(); };
-    updateRows();
-    return [el("h1", "Lanes"), group("div", "lane-directory", search, group("div", "filterbar", ...buttons)),
-      card("Lane Directory", "layers", list)];
-  }
-
-  const openDisclosures = new Set();
-  function disclosure(key, label, className, ...children) {
-    const summary = el("summary", label, "disclosure-label");
-    summary.dataset.focus = key;
-    const panel = group("details", className, summary, ...children);
-    panel.open = openDisclosures.has(key);
-    panel.ontoggle = () => {
-      if (panel.open) openDisclosures.add(key);
-      else openDisclosures.delete(key);
-    };
-    return panel;
-  }
-
-  function laneGoalCard(lane, goal, history) {
-    const current = goal && !goal.completedAt ? goal : null;
-    const plan = planFor(current);
-    const next = text(plan?.nextStep, plan?.next,
-      ...(Array.isArray(current?.weeklyPlan) ? [plan, plan?.title, plan?.summary, plan?.text] : []));
-    const prior = history.filter(({ id }) => id !== current?.id);
-    const rows = prior.map((entry) => group("li", "detail-row", rowMark(entry.completedAt ? "check" : "target", entry.completedAt ? "good" : "muted"),
-      group("div", "row-copy", el("strong", entry.statement), note(`Week of ${entry.weekStart} · ${entry.metricName} ${progress(entry)}`)),
-      ...(entry.completedAt ? [tag("Completed", "good")] : [])));
-    return card("Current Goal & Next Step", "target", current ? body(el("p", current.statement, "lane-goal"),
-      goalProgress(current, "accent"), ...(next ? [group("p", "lineup", icon("arrow", "accent"), el("span", `Next: ${next}`))] : []))
-      : body(note("No active goal recorded")), rows.length
-      ? disclosure(`goal-history:${lane.id}`, `Goal History · ${rows.length}`, "goal-history", group("ul", "rows", ...rows))
-      : group("div", "card-foot stack", el("h3", "Goal History"), note("No prior goals recorded yet")));
-  }
-
-  const prStates = { failure: ["Failing", "bad"], error: ["CI unavailable", "warn"],
-    pending: ["Pending", "accent"], success: ["Passing", "good"] };
-  const isSettledPr = (pr) => pr.state === "merged" || pr.state === "closed" || pr.rollupState === "closed";
-  function prCause(pr) {
-    if (isSettledPr(pr)) return pr.state === "merged" ? "merged" : "closed";
-    switch (pr.rollupState) {
-    case "failure": {
-      const count = pr.totalChecks > 0 && pr.failedChecks > 0 ? `${pr.failedChecks}/${pr.totalChecks} checks failed` : "Checks failed";
-      return pr.consecutiveFailures > 0 ? `${count} · ${plural(pr.consecutiveFailures, "consecutive head")}` : count;
-    }
-    case "error": return pr.lastError ?? "GitHub PR checks unavailable";
-    case "pending": return pr.consecutiveFailures > 0 ? "re-running" : "Checks pending";
-    case "success": return "Checks passed";
-    default: return "No CI observation";
-    }
-  }
-  function prRow(pr) {
-    const settled = isSettledPr(pr);
-    const state = settled ? (pr.state === "merged" ? ["Merged", "good"] : ["Closed", "muted"])
-      : prStates[pr.rollupState] ?? (pr.isDraft ? ["Draft", "muted"] : [pr.state === "open" ? "Open" : "State unavailable", "muted"]);
-    const link = githubPr(pr.url);
-    const row = group(link ? "a" : "div", "detail-row", rowMark(settled && pr.state === "merged" ? "check" : "branch", state[1]),
-      group("div", "row-copy", el("strong", `#${pr.number}${pr.title ? ` ${pr.title}` : ""}`),
-        note(`${pr.repository} · ${prCause(pr)}`)), group("span", "row-end", tag(...state), ...(link ? [el("span", "›", "accent")] : [])));
-    if (link) {
-      row.href = pr.url;
-      row.target = "_blank";
-      row.rel = "noopener noreferrer";
-      row.dataset.focus = pr.url;
-    }
-    return row;
-  }
-
-  function lanePrCard(lane, prs) {
-    if (!prs.length) return card("Recent PRs & Merges", "branch", body(note("No linked PRs yet")));
-    const priority = (pr) => ["failure", "error"].includes(pr.rollupState) ? 0 : pr.rollupState === "pending" ? 1 : 2;
-    const recent = (a, b) => (b.lastWakeAt ?? b.lastCheckedAt ?? "").localeCompare(a.lastWakeAt ?? a.lastCheckedAt ?? "")
-      || b.number - a.number;
-    const open = prs.filter((pr) => !isSettledPr(pr)).sort((a, b) => priority(a) - priority(b) || recent(a, b));
-    const settled = prs.filter(isSettledPr).sort(recent);
-    const inlineSettled = settled.length <= 5 ? settled.map(prRow) : [];
-    const rows = open.length ? [group("div", "", ...open.map(prRow), ...inlineSettled)] : inlineSettled;
-    return card("Recent PRs & Merges", "branch", ...rows,
-      ...(settled.length > 5 ? [disclosure(`settled-prs:${lane.id}`, `Merged & closed · ${settled.length}`, "settled-prs", ...settled.map(prRow))] : []));
-  }
-
-  function laneRunsCard(lane, runs, now) {
-    const rows = runs.map((run) => runRow(run, run.agentLabel, now));
-    return card("Running Workers", "activity", rows.length ? group("ul", "rows run-list", ...rows) : body(note(`No active runs on ${lane.name}`)),
-      group("div", "card-foot", note(stallSignal)));
-  }
-
-  function laneSpendCard(spend) {
-    if (spend.status !== "available") return card("Lane Spend", "wallet", body(note("No data yet · awaiting per-lane Semon rollup")));
-    const total = Number.isFinite(spend.preferredUsd) ? usd.format(spend.preferredUsd) : "Unpriced";
-    return card("Lane Spend", "wallet", body(group("div", "row-meta", el("strong", total, "lane-goal"),
-      tag(`Coverage: ${spend.coverage}`, spend.coverage === "complete" ? "good" : "warn")), note("This week · Semon · USD")));
-  }
-
-  function laneBlockersCard(detail, pending, now) {
-    const notices = [...new Set([...detail.alerts.map(({ summary }) => summary), ...planBlockers(detail.goal),
-      ...detail.friction.map(({ summary }) => summary)])];
-    const decisions = pending.map((decision) => decisionCard(decision, { now, laneNames: new Map([[detail.lane.id, detail.lane.name]]) }, "h3"));
-    return card("Decisions & Blockers", "decision", group("div", "card-body stack lane-blockers",
-      ...decisions, ...(notices.length ? [group("ul", "rows", ...notices.map((summary) =>
-        group("li", "lineup", icon("alert", "warn"), el("span", summary))))] : []),
-      ...(!decisions.length && !notices.length ? [note("No open blockers or decisions")] : [])));
-  }
-
-  const timelineIcons = { goal_updated: ["target", "accent"], goal_completed: ["check", "good"],
-    decision_created: ["decision", "accent"], decision_answered: ["check", "good"], policy_alert: ["alert", "warn"],
-    pr_wake: ["branch", "muted"], pr_merged: ["branch", "good"] };
-  function laneTimeline(events) {
-    const rows = events.map(({ kind, at, summary }) => {
-      const time = el("time", `${new Date(at).toISOString().slice(0, 19).replace("T", " ")} UTC`);
-      time.dateTime = at;
-      return group("li", "", rowMark(...timelineIcons[kind]), el("p", summary), time);
-    });
-    return card("Activity Timeline", "clock", body(rows.length ? group("ol", "timeline", ...rows) : note("No recent activity recorded yet")));
-  }
-
-  function laneDetailView(result, slug, now) {
-    const back = group("a", "lineup lane-back", icon("back"), el("span", "Lanes"));
-    back.href = "#lanes";
-    back.dataset.focus = "lane-back";
-    const top = group("div", "lane-top", back);
-    const detail = result?.value;
-    if (!detail) return [top, el("h1", "Lane"), note(!slug || result?.error?.status === 404 ? "Lane not found."
-      : result?.error ? `Lane data unavailable. ${result.error.message}` : "Loading lane…")];
-    const { lane, goal, goalHistory, prs, activeRuns, recentAgents, spend, decisions, alerts, timeline } = detail;
-    const pending = decisions.filter(({ authority, status }) => authority === "owner" && status === "pending");
-    const waiting = pending.length > 0 || recentAgents.some(({ id, status }) => id === lane.ownerAgentId && status === "waiting");
-    const [stateLabel, tone] = laneStates[laneState(lane, goal, alerts.length, waiting)];
-    const modeledRuns = activeRuns.filter((run) => run.model && run.status !== "unknown");
-    const manager = modeledRuns.find((run) => run.isLaneOwner) ?? modeledRuns.find((run) => run.role === "manager");
-    top.append(group("div", "badges", tag(stateLabel, tone), ...(manager ? [modelBadge(manager)] : [])));
-    return [top, el("h1", lane.name), ...(result.error ? [note(`Stale lane data. ${result.error.message}`)] : []),
-      group("div", "grid lane-detail-grid", laneGoalCard(lane, goal, goalHistory), lanePrCard(lane, prs),
-        laneRunsCard(lane, activeRuns, now), laneSpendCard(spend), laneBlockersCard(detail, pending, now), laneTimeline(timeline))];
-  }
-
-  function adoptionCard(adoption) {
-    const title = "Open-Source Repositories";
-    const products = adoption?.products;
-    if (!products?.length) return card(title, "activity", body(note(adoption ? "No snapshots yet." : "Adoption data unavailable.")));
-    const labels = ["Product", "Stars", "Forks", "Visitors 7d", "Cloners 7d*", "npm 7d*", "Non-1P I/PR 7d", "Top referrer"];
-    const trafficNote = "* Cloners 7d and npm 7d: includes our own hosts/CI, not adoption. Adoption signals: stars, unique visitors, and non-1P issues/PRs.";
-    const adoptionNote = "Non-1P I/PR 7d (after exclusions; affiliation may be unknown).";
-    const counts = new Intl.NumberFormat("en-US");
-    const value = (count, delta) => count == null ? "—"
-      : counts.format(count) + (delta == null ? "" : ` (${delta > 0 ? "+" : ""}${counts.format(delta)})`);
-    const role = (node, name) => { node.setAttribute("role", name); return node; };
-    const header = role(group("tr", "", ...labels.map((label, index) => {
-      const cell = role(el("th", label), "columnheader");
-      if (index === 4 || index === 5) cell.setAttribute("title", trafficNote);
-      if (index === 6) cell.setAttribute("title", adoptionNote.slice(0, -1));
-      return cell;
-    })), "row");
-    const rows = products.map(({ latest, wow }) => {
-      const referrer = latest.topReferrers[0];
-      const cells = [
-        [value(latest.stars, wow?.stars)],
-        [value(latest.forks, wow?.forks)],
-        [value(latest.uniqueVisitorsWeek, wow?.uniqueVisitorsWeek), latest.trafficWeekComplete ? "" : "Partial week"],
-        [value(latest.uniqueClonersWeek, wow?.uniqueClonersWeek)],
-        [value(latest.npmDownloads7d, wow?.npmDownloads7d), latest.npmPackage],
-        [`${value(latest.outsideIssues7d, wow?.outsideIssues7d)} / ${value(latest.outsidePrs7d, wow?.outsidePrs7d)}`],
-        [referrer?.referrer ?? "—", referrer ? `${counts.format(referrer.uniques)} unique` : "", "referrer"],
-      ];
-      const name = group("div", "lineup", el("strong", latest.name), ...(latest.archived === true ? [tag("Archived")] : []));
-      const product = role(group("th", "", name, el("span", latest.repository, "adoption-detail muted")), "rowheader");
-      product.scope = "row";
-      const details = cells.map(([count, detail, kind], index) => {
-        const label = el("span", labels[index + 1], "adoption-label muted");
-        label.setAttribute("aria-hidden", "true");
-        const metric = group("span", "", el("span", count, kind === "referrer" ? "adoption-referrer" : ""), ...(detail ? [el("span", detail, "adoption-detail muted")] : []));
-        return role(group("td", "", label, metric), "cell");
-      });
-      return role(group("tr", "", product, ...details), "row");
-    });
-    const table = role(group("table", "adoption-table", role(group("thead", "", header), "rowgroup"),
-      role(group("tbody", "", ...rows), "rowgroup")), "table");
-    table.setAttribute("aria-label", title);
-    return card(title, "activity", body(note(`${adoptionNote} ${trafficNote}`), table));
-  }
-
-  function publishedPostsCard(publishedPosts) {
-    const title = "Published Posts";
-    const { profiles = [], posts = [] } = publishedPosts ?? {};
-    if (!profiles.length && !posts.length) return card(title, "activity", body(note("No published posts tracked yet.")));
-    const counts = new Intl.NumberFormat("en-US");
-    const value = (count, delta, unit = "") => count == null ? "—"
-      : counts.format(count) + unit + (delta == null ? "" : ` (${delta > 0 ? "+" : ""}${counts.format(delta)})`);
-    const profileLines = profiles.map(({ latest, wow }) => el("p",
-      ["Bluesky", latest.label ?? latest.handle ?? latest.actor, value(latest.followersCount, wow?.followersCount, " followers")].join(" · "),
-      "published-posts-profile"));
-    if (!posts.length) return card(title, "activity", body(...profileLines));
-
-    const metrics = [["Likes", "likeCount"], ["Reposts", "repostCount"], ["Replies", "replyCount"], ["Quotes", "quoteCount"]];
-    const role = (node, name) => { node.setAttribute("role", name); return node; };
-    const header = role(group("tr", "", ...["Post", ...metrics.map(([label]) => label)].map((label) =>
-      role(el("th", label), "columnheader"))), "row");
-    const rows = posts.map(({ latest, wow }) => {
-      const post = role(group("th", "", el("strong", latest.label ?? latest.postText ?? latest.uri),
-        el("span", latest.publishedAt?.slice(0, 10) ?? "—", "adoption-detail muted")), "rowheader");
-      post.scope = "row";
-      const details = metrics.map(([label, key]) => {
-        const name = el("span", label, "adoption-label muted");
-        name.setAttribute("aria-hidden", "true");
-        return role(group("td", "", name, el("span", value(latest[key], wow?.[key]))), "cell");
-      });
-      return role(group("tr", "", post, ...details), "row");
-    });
-    const table = role(group("table", "adoption-table published-posts-table", role(group("thead", "", header), "rowgroup"),
-      role(group("tbody", "", ...rows), "rowgroup")), "table");
-    table.setAttribute("aria-label", title);
-    return card(title, "activity", body(...profileLines, table));
-  }
-
-  let showAllPages = false;
-  function pageViewsCard(pageViews) {
-    const title = "Blog Page Views";
-    if (!pageViews?.length) return card(title, "activity", body(note("No blog page views tracked yet.")));
-    const metrics = [["Views 7d", "pageviews7d"], ["Visitors 7d", "visitors7d"], ["Views (day)", "pageviewsDay"]];
-    const counts = new Intl.NumberFormat("en-US");
-    const value = (count, delta) => count == null ? "—"
-      : counts.format(count) + (delta == null ? "" : ` (${delta > 0 ? "+" : ""}${counts.format(delta)})`);
-    const role = (node, name) => { node.setAttribute("role", name); return node; };
-    const header = role(group("tr", "", ...["Path", ...metrics.map(([label]) => label)].map((label) =>
-      role(el("th", label), "columnheader"))), "row");
-    const rows = (showAllPages ? pageViews : pageViews.slice(0, 10)).map(({ latest, wow }) => {
-      const path = role(group("th", "", el("strong", latest.projectName),
-        el("span", latest.requestPath, "adoption-detail muted")), "rowheader");
-      path.scope = "row";
-      const details = metrics.map(([label, key]) => {
-        const name = el("span", label, "adoption-label muted");
-        name.setAttribute("aria-hidden", "true");
-        return role(group("td", "", name, el("span", value(latest[key], wow?.[key]))), "cell");
-      });
-      return role(group("tr", "", path, ...details), "row");
-    });
-    const table = role(group("table", "adoption-table page-views-table", role(group("thead", "", header), "rowgroup"),
-      role(group("tbody", "", ...rows), "rowgroup")), "table");
-    table.setAttribute("aria-label", title);
-    table.id = "blog-page-views";
-    const unavailable = pageViews.every(({ latest }) =>
-      [latest.pageviews7d, latest.visitors7d, latest.pageviewsDay, latest.visitorsDay].every((count) => count == null));
-    const panel = card(title, "activity", body(...(unavailable ? [note("Counts unavailable (awaiting read-only Vercel token).")] : []), table));
-    if (pageViews.length > 10) panel.append(group("div", "card-foot", reportToggle(table, showAllPages,
-      showAllPages ? "Show top 10" : `Show all ${pageViews.length} paths`, () => { showAllPages = !showAllPages; })));
-    return panel;
-  }
-
-  function adoptionView(adoption) {
-    return [el("h1", "Adoption"), adoptionCard(adoption), publishedPostsCard(adoption?.publishedPosts), pageViewsCard(adoption?.pageViews)];
-  }
-
-  function pageLink(label, href) {
-    const link = el("a", label, "inline-button");
-    link.href = href;
-    return link;
-  }
-
-  function needsAttention(ctx) {
-    const decisions = [...ctx.decisions].sort((a, b) => Number(blocking(b)) - Number(blocking(a))
-      || (decisionDue(a)?.time ?? Infinity) - (decisionDue(b)?.time ?? Infinity));
-    const waiting = decisions.slice(0, 4).map((decision) => {
-      const due = decisionDue(decision);
-      const lane = ctx.laneNames.get(decision.laneId) ?? "Team";
-      const detail = due ? `${lane} · ${due.time < ctx.now ? "Overdue" : "Due"} ${due.label}` : lane;
-      return group("li", "row-copy", el("strong", decision.title), note(detail));
-    });
-    const alerts = ctx.alerts.slice(0, 4).map((alert) => {
-      const label = alertLabel(alert, ctx.laneNames);
-      return group("li", "row-copy", el("strong", label), ...(label !== alert.summary ? [note(alert.summary)] : []));
-    });
-    const fleet = hostStatus(ctx.health.hosts);
-    return group("section", "", el("h2", "Needs Attention", "eyebrow section-heading"),
-      group("div", "grid attention-grid",
-        card("Decisions Waiting", "decision", waiting.length ? group("ul", "rows", ...waiting) : note("No pending owner decisions."),
-          group("div", "card-foot", pageLink("Open queue →", "#decisions"))),
-        card("Open Alerts & System Health", "alert",
-          group("div", "stack", group("p", fleet.tone, el("span", fleet.label)), alerts.length
-            ? group("ul", "rows", ...alerts) : note("No open policy alerts.")),
-          group("div", "card-foot", pageLink("All lanes →", "#lanes")))));
-  }
-
-  function overview(ctx) {
-    const heading = group("div", "hero", el("h1", "Overview"), el("span", dateFormat.format(ctx.now), "micro"));
-    const priorities = ctx.lanes.filter(({ state }) => ["risk", "waiting", "active"].includes(state)).slice(0, 5);
-    const preview = card("Priority Lanes", "layers", laneTable(priorities, "No priority lanes."),
-      group("div", "card-foot", pageLink(`View all ${ctx.lanes.length} →`, "#lanes")));
-    preview.firstChild.append(tag(`Week of ${dayFormat.format(Date.parse(ctx.week))}`));
-    return [heading, summaryTiles(ctx), factoryChart(ctx.health.factory), needsAttention(ctx), preview];
-  }
-
-  function factoryView(ctx) {
-    return [el("h1", "Factory"), factoryMetrics(ctx.health.factory), factoryChart(ctx.health.factory), factorySpend(ctx)];
-  }
-
-  const hostStates = { connected: ["Live", "good"], connecting: ["Connecting", "muted"], stale: ["Stale", "warn"],
-    disconnected: ["Disconnected", "bad"], auth_expired: ["Auth expired", "bad"] };
-
-  function hostStatus(hosts = []) {
-    if (!hosts.length) return { label: "Hosts unavailable", tone: "muted" };
-    const live = hosts.filter(({ connectionState }) => connectionState === "connected").length;
-    const degraded = live !== hosts.length;
-    return { label: `${live}/${hosts.length} hosts live${degraded ? " · Degraded" : ""}`, tone: degraded ? "warn" : "good" };
-  }
-
-  function hostConnections(hosts = []) {
-    return hosts.length ? group("ul", "rows", ...hosts.map((host) => group("li", "detail-row",
-      group("div", "row-copy", el("strong", host.label || host.hostId), ...(host.lastError ? [note(host.lastError)] : [])),
-      tag(...hostStates[host.connectionState])))) : note("No hosts reporting.");
-  }
-
-  const reportWindows = {
-    "01:00Z": { label: "01:00Z", days: 1, shipped: "24h", spend: "daily", spendLabel: "Today" },
-    "13:00Z": { label: "13:00Z", days: 1, shipped: "24h", spend: "daily", spendLabel: "Today" },
-    weekly: { label: "Weekly", days: 7, shipped: "7 days", spend: "weekly", spendLabel: "This week" },
-  };
-  const defaultReportWindow = "13:00Z";
-  const digestEndpoint = (window) => `/v1/digest?window=${window}`;
-  let reportWindow = defaultReportWindow;
-  let showAllShipped = false;
-  let showAllFriction = false;
-
-  function reportSwitcher() {
-    const controls = group("div", "filterbar report-switch", ...Object.entries(reportWindows).map(([key, { label }]) => {
-      const button = el("button", label);
-      button.type = "button";
-      button.dataset.focus = `report-window:${key}`;
-      button.setAttribute("aria-pressed", String(key === reportWindow));
-      button.onclick = () => {
-        if (key === reportWindow) return;
-        reportWindow = key;
-        showAllShipped = false;
-        render();
-        if (token || proxyAuth) void refreshRoute();
-      };
-      return button;
-    }));
-    controls.setAttribute("role", "group");
-    controls.setAttribute("aria-label", "Digest window");
-    return controls;
-  }
-
-  function coverageBadge(...summaries) {
-    const rollups = summaries.filter(hasRollup);
-    if (rollups.length === 0) return tag("Unavailable");
-    if (rollups.some(({ coverage }) => coverage === "partial")) return tag("Partial", "warn");
-    if (rollups.length === summaries.length && rollups.every(({ coverage }) => coverage === "complete")) return tag("Complete", "good");
-    return tag("Unknown");
-  }
-
-  function reportVerdict(window, generatedAt, shipped, decisions, spend) {
-    const blockingLanes = new Set(decisions.filter(blocking).map(({ laneId }) => laneId).filter(Boolean));
-    const value = amount(spend);
-    const total = (label, value, detail, href, badge) => {
-      const parts = [el("strong", value), el("span", detail, "muted")];
-      const link = href ? group("a", "", ...parts) : null;
-      if (link) link.href = href;
-      return group("div", "", el("dt", label), group("dd", "", ...(link ? [link] : parts), ...(badge ? [badge] : [])));
-    };
-    const panel = card("Executive Verdict", "activity", body(group("dl", "metrics",
-      total("Shipped", shipped.length, window.shipped),
-      total("Decisions", decisions.length, !decisions.length ? "none waiting"
-        : blockingLanes.size ? `blocking ${plural(blockingLanes.size, "lane")}` : "waiting", "#decisions"),
-      total("Spend", money(value), window.spendLabel, "#factory", coverageBadge(spend)))));
-    panel.className += " report-verdict";
-    const time = el("time", `${dueFormat.format(Date.parse(generatedAt))}Z`, "micro muted");
-    time.dateTime = generatedAt;
-    panel.firstChild.append(time);
-    return panel;
-  }
-
-  function shippedItems({ linkedPrs, goals }, generatedAt, days) {
-    const end = Date.parse(generatedAt);
-    const since = end - days * dayMs;
-    const until = end + clockGraceMs;
-    const prs = mergedPullRequests(linkedPrs, since, until);
-    const completed = goals.flatMap((goal) => {
-      const time = Date.parse(goal.completedAt);
-      return time >= since && time <= until ? [{ goal, time }] : [];
-    });
-    return [...prs, ...completed].sort((a, b) => b.time - a.time);
-  }
-
-  function shippedRow({ pr, goal }, lanes) {
-    const lane = lanes.get(goal?.laneId);
-    const label = pr ? `${pr.repository} #${pr.number}` : lane?.name ?? "Lane unavailable";
-    const detail = pr ? pr.title : goal.statement;
-    const href = pr && githubPr(pr.url) ? pr.url : null;
-    const children = [rowMark(pr ? "branch" : "target", "good"),
-      group("span", "row-copy", el("strong", label), ...(detail ? [el("span", detail, "muted")] : [])),
-      tag(pr ? "Merged" : "Completed", "good")];
-    if (lane) {
-      const row = laneLink(lane, "detail-row report-row", ...children);
-      row.dataset.focus = `shipped-goal:${goal.id}`;
-      return row;
-    }
-    const row = group(href ? "a" : "div", "detail-row report-row", ...children);
-    if (href) {
-      row.href = href;
-      row.target = "_blank";
-      row.rel = "noopener noreferrer";
-      row.dataset.focus = href;
-    }
-    return row;
-  }
-
-  function reportToggle(list, expanded, label, onToggle) {
-    const button = el("button", label, "inline-button");
-    button.type = "button";
-    button.dataset.focus = `${list.id}-toggle`;
-    button.setAttribute("aria-expanded", String(expanded));
-    button.setAttribute("aria-controls", list.id);
-    button.onclick = () => { onToggle(); render(); };
-    return button;
-  }
-
-  function reportShipped(window, shipped, lanes) {
-    const title = `Shipped Feed · ${window.shipped}`;
-    if (!shipped.length) return card(title, "branch", body(note("No merged PRs or completed goals recorded in this window yet")));
-    const visible = showAllShipped ? shipped : shipped.slice(0, 8);
-    const list = group("div", "", ...visible.map((item) => shippedRow(item, lanes)));
-    list.id = "report-shipped";
-    return card(title, "branch", list, ...(shipped.length > 8 ? [group("div", "card-foot", reportToggle(list, showAllShipped,
-      showAllShipped ? "Show fewer shipped items" : `Show all ${shipped.length} shipped items`, () => { showAllShipped = !showAllShipped; }))] : []));
-  }
-
-  function factorySpend(ctx) {
-    const { spend, health, friction, now, questionCardsObservedAt, ownerQuestionCardsByDay } = ctx;
-    const budgets = health.budgets.filter(({ enabled, scopeKind }) => enabled && scopeKind === "team");
-    const budgetRows = budgets.map((budget) => {
-      const measured = budget.spend?.status === "available" && Number.isFinite(budget.spend.preferredUsd)
-        ? budget.spend.preferredUsd : null;
-      const used = budget.spendSource === "semon" ? amount(spend[budget.period]) : measured;
-      const label = `${money(used)} / ${usd.format(budget.capUsd)} · ${budget.period} cap${budget.spendSource === "magpie" ? " · Magpie" : ""}`;
-      if (used === null) return group("div", "budget", note(label));
-      const tone = used >= budget.capUsd ? "bad" : used >= budget.capUsd * budget.warnPct / 100 ? "warn" : "accent";
-      return group("div", "budget", group("div", "row-meta", note(label),
-        ...(tone === "bad" ? [tag("Cap reached", tone)] : tone === "warn" ? [tag("Warning threshold reached", tone)] : [])),
-        meter(used, budget.capUsd, label, tone));
-    });
-    const visible = showAllFriction ? friction : friction.slice(0, 5);
-    const rows = visible.map(({ kind, summary, createdAt }) => {
-      const time = el("time", `${duration(now - Date.parse(createdAt))} ago`, "micro muted");
-      time.dateTime = createdAt;
-      return group("li", "report-friction-row", group("div", "row-meta", tag(kind.replaceAll("_", " "), "warn"), time), el("p", summary));
-    });
-    const list = group("ul", "rows", ...rows);
-    list.id = "report-friction";
-    const panel = card("Spend, Budgets & Fleet Health", "wallet", body(spendTotals(spend), el("p", "Semon · USD", "micro"),
-      el("h3", "Team budgets"), ...(budgetRows.length ? budgetRows : [note("No team budget configured")])),
-      group("div", "spend-columns",
-        group("section", "stack", el("h3", "Open Friction"), rows.length ? list : note("No open friction items"),
-          ...(friction.length > 5 ? [reportToggle(list, showAllFriction, showAllFriction ? "Show fewer friction items"
-            : `Show all ${friction.length} open friction items`, () => { showAllFriction = !showAllFriction; })] : [])),
-        group("section", "stack", el("h3", "Host Connections"), hostConnections(health.hosts), fleetActivity(ctx))),
-      group("div", "card-foot stack", el("p", ownerQuestionCardsLine(ownerQuestionCardsByDay, questionCardsObservedAt)),
-        el("p", stallSignal)));
-    panel.className += " factory-spend";
-    panel.firstChild.append(coverageBadge(...spendPeriods.map(([period]) => spend[period])));
-    return panel;
-  }
-
-  function reportMarkdown(markdown) {
-    const pre = el("pre", markdown);
-    const feedback = note("");
-    feedback.setAttribute("role", "status");
-    const copy = el("button", "Copy Markdown", "inline-button");
-    copy.type = "button";
-    copy.dataset.focus = "copy-report-markdown";
-    copy.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(markdown);
-        feedback.textContent = "Markdown copied.";
-      } catch {
-        const selection = window.getSelection();
-        if (selection) {
-          selection.selectAllChildren(pre);
-          feedback.textContent = "Markdown selected. Use your device’s copy command.";
-        } else {
-          feedback.textContent = "Select and copy the Markdown below.";
-        }
-      }
-    };
-    return disclosure("report-markdown", "Raw Markdown Digest", "card report-markdown", body(copy, feedback, pre));
-  }
-
-  function reportView(result) {
-    const window = reportWindows[reportWindow];
-    const top = [el("h1", "Digests"), reportSwitcher()];
-    const reportDigest = result?.value;
-    if (!reportDigest || !ctx) {
-      const status = note(result?.error ? `Digest unavailable. ${result.error.message}` : `Loading ${window.label} digest…`);
-      status.setAttribute("role", "status");
-      return [...top, status, ...(reportDigest ? [reportMarkdown(reportDigest.markdown)] : [])];
-    }
-    const lanes = reportDigest.sections.lanes;
-    const generatedAt = reportDigest.generatedAt;
-    const shipped = shippedItems(ctx, generatedAt, window.days);
-    const lanesById = new Map(lanes.map((lane) => [lane.id, lane]));
-    return [...top, ...(result.error ? [note(`Stale digest data. ${result.error.message}`)] : []),
-      reportVerdict(window, generatedAt, shipped, ctx.decisions, ctx.spend[window.spend]),
-      reportShipped(window, shipped, lanesById), reportMarkdown(reportDigest.markdown)];
-  }
-
-  const routes = {
-    overview: ["Overview", "home", "workspace"],
-    decisions: ["Decisions", "decision", "workspace"],
-    lanes: ["Lanes", "layers", "workspace"],
-    factory: ["Factory", "chart", "analytics"],
-    adoption: ["Adoption", "activity", "analytics"],
-    digests: ["Digests", "report", "analytics"],
-  };
-  function route() {
-    const hash = location.hash.slice(1);
-    if (hash.startsWith("lane/")) return "lane";
-    if (hash === "report") return "digests";
-    if (hash === "blog-views") return "adoption";
-    return Object.hasOwn(routes, hash) ? hash : "overview";
-  }
-  function laneSlug() {
-    try {
-      const slug = decodeURIComponent(location.hash.slice("#lane/".length));
-      return /^[a-z\d][\w.-]{0,127}$/i.test(slug) ? slug : null;
-    } catch {
-      return null;
-    }
-  }
-  function routeEndpoint() {
-    const selected = route();
-    if (selected === "digests") return digestEndpoint(reportWindow);
-    if (selected !== "lane") return null;
-    const slug = laneSlug();
-    return slug === null ? null : `/v1/lanes/${encodeURIComponent(slug)}/detail`;
-  }
-  function navigation(mobile) {
-    return Object.entries(routes).map(([key, [label, mark, section]]) => {
-      const badge = el("span", "", "nav-count");
-      badge.hidden = true;
-      const markNode = mobile ? group("span", "tab-icon", icon(mark), badge) : icon(mark);
-      const link = group("a", mobile ? "" : "lineup", markNode, el("span", label));
-      if (!mobile) link.append(badge);
-      link.href = `#${key}`;
-      return { key, badge, link, mobile, section };
-    });
-  }
-
-  function render() {
-    const selected = route();
-    const navKey = selected === "lane" ? "lanes" : selected;
-    for (const { key, badge, link, mobile } of navItems) {
-      if (key === navKey) link.setAttribute("aria-current", "page");
-      else link.removeAttribute("aria-current");
-      const count = key === "decisions" ? ctx?.decisions.length : key === "lanes" && !mobile ? ctx?.lanes.length : undefined;
-      badge.hidden = count === undefined || (mobile && count === 0);
-      badge.textContent = count ?? "";
-    }
-    const view = byId("view");
-    const active = document.activeElement;
-    const focus = active?.dataset?.focus;
-    const result = routeResult?.endpoint === routeEndpoint() ? routeResult : undefined;
-    chartObserver?.disconnect();
-    chartObserver = undefined;
-    const nodes = selected === "lane" ? laneDetailView(result, laneSlug(), Date.now())
-      : selected === "digests" ? reportView(result)
-        : !ctx ? [el("h1", routes[selected][0])]
-          : selected === "decisions" ? decisionsView(ctx)
-            : selected === "lanes" ? lanesDirectory(ctx)
-              : selected === "factory" ? factoryView(ctx)
-                : selected === "adoption" ? adoptionView(ctx.adoption) : overview(ctx);
-    view.replaceChildren(...nodes);
-    const heading = view.querySelector("h1");
-    if (heading) {
-      heading.tabIndex = -1;
-      heading.dataset.focus = "route-heading";
-    }
-    if (focus) {
-      const replacement = [...view.querySelectorAll("[data-focus]")].find((node) => node.dataset.focus === focus);
-      replacement?.focus({ preventScroll: true });
-      if (focus === "lane-search" && Number.isInteger(active.selectionStart)) {
-        replacement?.setSelectionRange(active.selectionStart, active.selectionEnd);
-      }
-    }
-  }
-
-  async function read(path) {
-    const response = await fetch(path, {
-      headers: proxyAuth ? {} : { Authorization: `Bearer ${token}` },
-      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000),
-    });
-    if (response.status === 401 || response.status === 403) throw new Error("Dashboard authorization failed.");
+    const response = await fetch(path, request);
     if (!response.ok) throw Object.assign(new Error(`Platform returned HTTP ${response.status}.`), { status: response.status });
     return response.json();
   }
-
-  const refreshMs = 8_000;
-  let ctx;
-  let routeResult;
-  let routeRequest;
-  let lastSuccess;
-  let refreshFailed = false;
-  function updateAge() {
-    if (lastSuccess) {
-      const age = duration(Date.now() - lastSuccess);
-      byId("live").title = `${refreshFailed ? "Last successful update" : "Updated"} ${age} ago`;
-      byId("rail-hosts").title = byId("live").title;
-    }
+  function errorMessage(error) {
+    if (error.status === 401) return "Dashboard authorization expired or is missing. Reopen the dashboard and try again.";
+    if (error.status === 403) return "Dashboard access was denied.";
+    if (error.status === 404) return "This record is unavailable.";
+    return error.status ? error.message : "Could not reach the platform. Try again.";
   }
-  function updateStatus() {
-    const status = hostStatus(ctx?.health.hosts);
-    if (ctx) {
-      byId("live").textContent = byId("rail-hosts").textContent = status.label;
-      byId("rail-spend").textContent = `Weekly spend · ${money(amount(ctx.spend.weekly))}`;
-    }
-    const tone = refreshFailed ? "warn" : status.tone;
-    byId("live-dot").className = `dot ${tone}`;
-    byId("rail-dot").className = `dot ${tone}`;
-    updateAge();
-  }
-  function showError(message) {
-    const banner = byId("banner");
-    if (!lastSuccess) byId("view").querySelector(".loading")?.remove();
-    banner.textContent = message;
-    banner.hidden = false;
-  }
-  async function refreshRoute(defaultDigest) {
-    const endpoint = routeEndpoint();
-    if (endpoint === null) { routeRequest = undefined; return; }
-    if (routeRequest?.endpoint === endpoint) return;
-    const request = { endpoint };
-    routeRequest = request;
+  async function load(target, promise, render) {
+    target.replaceChildren(note("Loading…"));
     try {
-      const value = await (endpoint === digestEndpoint(defaultReportWindow) && defaultDigest ? defaultDigest : read(endpoint));
-      if (routeRequest === request) routeResult = { endpoint, value };
+      const data = await promise;
+      if (target.isConnected) render(data);
     } catch (error) {
-      if (routeRequest === request) {
-        const value = routeResult?.endpoint === endpoint && error.status !== 404 ? routeResult.value : undefined;
-        routeResult = { endpoint, value, error };
-      }
-    } finally {
-      if (routeRequest === request) {
-        routeRequest = undefined;
-        if (routeEndpoint() === endpoint) render();
-      }
+      if (target.isConnected) target.replaceChildren(note(errorMessage(error)));
     }
   }
-  async function refresh() {
-    try {
-      const defaultDigest = read(digestEndpoint(defaultReportWindow));
-      void refreshRoute(defaultDigest);
-      const [digest, health, friction, linkedPrs, goals, adoption, daily, weekly, monthly] = await Promise.all([
-        defaultDigest,
-        read("/v1/health/summary"),
-        read("/v1/friction?status=open"),
-        read("/v1/prs"),
-        read("/v1/goals"),
-        read("/v1/adoption").catch(() => null),
-        ...spendPeriods.map(([period]) => read(`/v1/spend/summary?period=${period}&source=semon&rollupOnly=true`)),
-      ]);
-      const now = Date.now();
-      ctx = context({ digest, health, friction, linkedPrs, goals, adoption, spend: { daily, weekly, monthly } }, now);
-      render();
-      lastSuccess = now;
-      refreshFailed = false;
-      byId("banner").hidden = true;
-    } catch (error) {
-      refreshFailed = true;
-      showError(`${lastSuccess ? "Stale data" : "Dashboard unavailable"}. ${error.message}`);
-      if (!lastSuccess) byId("live").textContent = "Retrying in 8 seconds";
-    } finally {
-      updateStatus();
-      setTimeout(refresh, refreshMs);
+  function segments(options, selected, change, label, className = "seg") {
+    const controls = group("div", className, ...options.map(([value, name]) => {
+      const item = button(name, () => {
+        for (const child of controls.children) child.setAttribute("aria-pressed", String(child === item));
+        change(value);
+      });
+      item.setAttribute("aria-pressed", String(value === selected));
+      return item;
+    }));
+    controls.setAttribute("role", "group");
+    controls.setAttribute("aria-label", label);
+    return controls;
+  }
+  const heading = (title, ...items) => group("header", "sec-head", el("h1", title), ...items);
+  const band = (title, ...items) => group("section", "stack band", el("h2", title), ...items);
+  function kpi(label, value, foot, { href, unit, info, badge } = {}) {
+    const title = group("div", "lineup", el("span", label, "kpi-lbl"));
+    const cell = group(href ? "a" : "div", "kpi-cell", title,
+      group("div", "lineup", el("strong", value, "kpi-val"), ...(unit && value !== "—" ? [el("span", unit, "muted")] : [])));
+    if (href) cell.href = href;
+    if (badge) title.append(badge);
+    if (foot) cell.append(el("p", foot, "kpi-foot"));
+    if (info) {
+      const formula = el("p", info, "formula-pop");
+      formula.id = `formula-${label.toLowerCase().replace(/[^a-z]+/g, "-")}`;
+      formula.hidden = true;
+      const toggle = button("i", () => {
+        formula.hidden = !formula.hidden;
+        toggle.setAttribute("aria-expanded", String(!formula.hidden));
+      }, "info-btn");
+      toggle.setAttribute("aria-label", `How ${label} is calculated`);
+      toggle.setAttribute("aria-controls", formula.id);
+      toggle.setAttribute("aria-expanded", "false");
+      title.append(toggle);
+      cell.append(formula);
     }
+    return cell;
+  }
+  function rows(headers, entries, empty) {
+    if (!entries.length) return note(empty);
+    return group("div", "", group("div", "data-row data-head", ...headers.map((item, index) => el("span", item, index ? "num" : ""))), ...entries);
+  }
+  function dataRow(label, middle, end, href) {
+    const row = group(href ? "a" : "div", "data-row", el("strong", label), el("span", middle, "num muted"), el("span", end, "num"));
+    if (href) row.href = href;
+    return row;
   }
 
-  const navItems = [...navigation(false), ...navigation(true)];
-  for (const [section, label] of [["workspace", "Workspace"], ["analytics", "Analytics"]]) {
-    byId("rail-nav").append(group("div", "rail-group", el("p", label, "eyebrow"),
-      ...navItems.filter((item) => !item.mobile && item.section === section).map(({ link }) => link)));
+  const routes = {
+    overview: ["Overview", "Home"],
+    decisions: ["Decisions", "Inbox"],
+    lanes: ["Lanes", "Lanes"],
+    factory: ["Factory", "Factory"],
+    adoption: ["Adoption", "Adopt"],
+  };
+  const adoptionTabs = [["product", "Open-Source"], ["post", "Published Posts"], ["page", "Blog Views"]];
+  const routeLink = (kind, key) => `#adoption/${kind}/${encodeURIComponent(key)}`;
+  function route(hash = location.hash) {
+    const [page, kind, key, extra] = hash.slice(1).split("/");
+    if (page === "report" || page === "digests") return { page: "overview" };
+    if (page === "blog-views") return { page: "adoption", kind: "page" };
+    if (page === "lane" && kind && key === undefined) {
+      try {
+        const slug = decodeURIComponent(kind);
+        return /^[a-z\d][\w.-]{0,127}$/i.test(slug) ? { page: "lanes", slug } : { page: "lanes" };
+      } catch { return { page: "lanes" }; }
+    }
+    if (page === "adoption" && adoptionTabs.some(([value]) => value === kind) && extra === undefined) {
+      try { return { page, kind, key: key ? decodeURIComponent(key) : undefined }; } catch { return { page, kind }; }
+    }
+    return { page: Object.hasOwn(routes, page) ? page : "overview" };
   }
-  byId("tabbar").append(...navItems.filter(({ mobile }) => mobile).map(({ link }) => link));
-  for (const node of document.querySelectorAll("[data-icon]")) node.append(icon(node.dataset.icon));
-  function openBlogBookmark() {
-    if (location.hash === "#blog-views") showAllPages = true;
+  const navItems = [];
+  for (const [id, mobile] of [["rail-nav", false], ["mobile-nav", true]]) {
+    for (const [page, labels] of Object.entries(routes)) {
+      const item = link("", `#${page}`, "nav-btn");
+      const badge = el("span", "", "nav-badge");
+      item.title = labels[0];
+      item.setAttribute("aria-label", labels[0]);
+      item.append(icon(page), el("span", labels[Number(mobile)], mobile ? "" : "rail-label"), badge);
+      byId(id).append(item);
+      navItems.push({ page, label: labels[0], item, badge });
+    }
   }
-  window.addEventListener("hashchange", () => {
-    chartActiveDay = undefined;
-    openBlogBookmark();
-    render();
-    if (token || proxyAuth) void refreshRoute();
-    window.scrollTo(0, 0);
-    byId("view").querySelector("h1")?.focus({ preventScroll: true });
+  function updateBadge(decisions) {
+    const pending = decisions?.filter(({ status }) => status === "pending").length;
+    for (const { page, label, item, badge } of navItems) {
+      if (page !== "decisions") continue;
+      badge.textContent = pending ? number(pending) : "";
+      item.setAttribute("aria-label", pending ? `${label}, ${pending} pending` : label);
+    }
+  }
+  function breadcrumbs(selected, item) {
+    const { page, slug, kind, key } = selected;
+    const crumbs = [link(routes[page][0], `#${page}`, page === "adoption" && key ? "adoption-root" : "")];
+    if (kind && key) {
+      const tab = adoptionTabs.find(([value]) => value === kind)[1];
+      crumbs.push(el("span", "/", "adoption-root"), link(tab, `#adoption/${kind}`));
+    }
+    if (slug || key) crumbs.push(el("span", "/"), el("span", item ?? "Detail"));
+    crumbs.at(-1).setAttribute("aria-current", "page");
+    byId("crumbs").replaceChildren(...crumbs);
+  }
+  function toggleRail(collapsed) {
+    byId("app").classList.toggle("collapsed", collapsed);
+    byId("rail-toggle").setAttribute("aria-expanded", String(!collapsed));
+    localStorage.setItem("ostrom-preview-sidebar", collapsed ? "collapsed" : "expanded");
+  }
+  byId("rail-toggle").append(icon("rail"));
+  byId("rail-toggle").addEventListener("click", () => toggleRail(!byId("app").classList.contains("collapsed")));
+  toggleRail(localStorage.getItem("ostrom-preview-sidebar") === "collapsed");
+
+  const themes = ["system", "light", "dark"];
+  let theme = "system";
+  function setTheme(value) {
+    theme = themes.includes(value) ? value : "system";
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("ostrom-preview-theme", theme);
+    const control = byId("theme-toggle");
+    control.replaceChildren(icon(theme));
+    control.title = `Theme: ${theme}. Click to change.`;
+    control.setAttribute("aria-label", control.title);
+  }
+  const toggleTheme = () => setTheme(themes[(themes.indexOf(theme) + 1) % themes.length]);
+  byId("theme-toggle").addEventListener("click", toggleTheme);
+  setTheme(localStorage.getItem("ostrom-preview-theme"));
+
+  let toastTimer;
+  function toast(message) {
+    const status = byId("toast");
+    clearTimeout(toastTimer);
+    status.textContent = message;
+    status.hidden = false;
+    toastTimer = setTimeout(() => { status.hidden = true; }, 5000);
+  }
+  async function copyDigest() {
+    try {
+      const window = new Date().getUTCHours() >= 13 ? "13:00Z" : "01:00Z";
+      const { markdown } = await read(`/v1/digest?${new URLSearchParams({ window })}`);
+      await navigator.clipboard.writeText(markdown);
+      toast("Digest Markdown copied.");
+    } catch (error) {
+      toast(error.status ? errorMessage(error) : "Could not copy the digest. Check clipboard access and try again.");
+    }
+  }
+  byId("copy-digest").prepend(icon("copy"));
+  byId("copy-digest").addEventListener("click", copyDigest);
+
+  const decisionsPath = "/v1/decisions?status=all&authority=owner";
+  let badgeRequest = 0;
+  async function refreshStatus() {
+    const request = ++badgeRequest;
+    const hosts = byId("hosts");
+    const decisions = read("/v1/decisions?status=pending&authority=owner").catch(() => undefined);
+    try {
+      const records = await read("/v1/hosts");
+      const available = records.filter(({ connectionState }) => connectionState === "connected").length;
+      byId("host-count").textContent = records.length ? `${available}/${records.length}` : "—";
+      hosts.title = records.length ? `${available} connected · ${records.length - available} degraded` : "No hosts registered";
+      hosts.className = `pill ${!records.length ? "" : available === records.length ? "good" : "warn"}`;
+    } catch {
+      byId("host-count").textContent = "—";
+      hosts.title = "Host status unavailable";
+      hosts.className = "pill warn";
+    }
+    const records = await decisions;
+    if (request === badgeRequest) updateBadge(records);
+  }
+
+  const seriesDefs = [
+    { field: "shippedUnits", label: "Shipped units", color: "var(--blue)", shape: "bar" },
+    { field: "ownerInteractions", label: "Total interactions", color: "var(--amber)", shape: "line" },
+    { field: "decisionPrompts", label: "Decision prompts", color: "var(--emerald)", shape: "line" },
+    { field: "baseline", label: "S5 baseline", color: "var(--emerald)", shape: "dash" },
+  ];
+  function chart(buckets, definitions, label) {
+    const section = el("div", "", "chart");
+    const active = new Set(definitions);
+    const legend = group("div", "legend", ...definitions.map((definition) => {
+      const toggle = button("", () => {
+        if (!active.delete(definition)) active.add(definition);
+        toggle.setAttribute("aria-pressed", String(active.has(definition)));
+        draw();
+      }, "legend-btn");
+      toggle.setAttribute("aria-pressed", "true");
+      toggle.style.setProperty("--series-color", definition.color);
+      toggle.append(el("span", "", "sw"), el("span", definition.label));
+      return toggle;
+    }));
+    const graph = el("div");
+    if (definitions.length > 1) section.append(legend);
+    section.append(graph);
+
+    function draw() {
+      if (!active.size) {
+        graph.replaceChildren(el("p", "Select a series to display.", "muted chart-empty"));
+        return;
+      }
+      const count = buckets.length;
+      const maximum = Math.max(0, ...[...active].flatMap(({ field }) => buckets.map((bucket) => bucket[field]).filter(Number.isFinite)));
+      const step = Math.max(1, Math.ceil(maximum / 3));
+      const top = step * 3;
+      const plot = el("div", "", "chart-plot");
+      const graphic = svg("svg", { viewBox: `0 0 ${count * 10} 180`, preserveAspectRatio: "none", "aria-hidden": "true" });
+      const y = (value) => 180 - (value / top) * 180;
+      for (const level of [0, step, step * 2, top]) {
+        graphic.append(svg("line", { x1: 0, x2: count * 10, y1: y(level), y2: y(level), stroke: "var(--line)", "vector-effect": "non-scaling-stroke" }));
+      }
+      for (const { field, color, shape } of active) {
+        let path = "";
+        let contiguous = false;
+        buckets.forEach((bucket, index) => {
+          const value = bucket[field];
+          if (!Number.isFinite(value)) { contiguous = false; return; }
+          const x = index * 10 + 5;
+          if (shape === "bar") {
+            graphic.append(svg("rect", { x: x - 3, y: y(value), width: 6, height: 180 - y(value), fill: color, opacity: ".65" }));
+          } else {
+            path += `${contiguous ? "L" : "M"}${x} ${y(value)} `;
+            if (shape === "line") {
+              // Draw isolated samples even when both adjacent observations are unavailable.
+              graphic.append(svg("line", { x1: x, x2: x, y1: y(value), y2: y(value) + .1,
+                stroke: color, "stroke-linecap": "round", "stroke-width": 3, "vector-effect": "non-scaling-stroke" }));
+            }
+            contiguous = true;
+          }
+        });
+        if (path) graphic.append(svg("path", { d: path, fill: "none", stroke: color, "stroke-width": 1.7,
+          "stroke-dasharray": shape === "dash" ? "5 4" : "none", "vector-effect": "non-scaling-stroke" }));
+      }
+      const tooltip = el("div", "", "chart-tt");
+      tooltip.hidden = true;
+      const hit = el("div", "", "chart-hit");
+      let selected = 0;
+      const controls = buckets.map((bucket, index) => {
+        const details = [...active].map(({ field, label }) => `${label}: ${bucket[field] == null ? "Unavailable" : number(bucket[field])}`);
+        const show = () => {
+          for (const [i, control] of controls.entries()) {
+            control.toggleAttribute("data-active", i === index);
+            control.tabIndex = i === index ? 0 : -1;
+          }
+          selected = index;
+          tooltip.className = `chart-tt ${index < count / 2 ? "right" : "left"}`;
+          tooltip.replaceChildren(el("strong", bucket.tooltipLabel ?? bucket.label), ...details.map((line) => el("p", line)));
+          tooltip.hidden = false;
+        };
+        const control = button("", show);
+        control.tabIndex = index === selected ? 0 : -1;
+        control.setAttribute("aria-label", [bucket.tooltipLabel ?? bucket.label, ...details].join(". "));
+        control.addEventListener("pointerenter", show);
+        control.addEventListener("focus", show);
+        control.addEventListener("keydown", (event) => {
+          const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: count - 1 }[event.key];
+          if (!Number.isInteger(next)) return;
+          event.preventDefault();
+          controls[Math.max(0, Math.min(count - 1, next))].focus();
+        });
+        return control;
+      });
+      const clear = () => {
+        tooltip.hidden = true;
+        controls[selected].removeAttribute("data-active");
+      };
+      hit.addEventListener("pointerleave", () => { if (!hit.contains(document.activeElement)) clear(); });
+      hit.addEventListener("focusout", (event) => { if (!hit.contains(event.relatedTarget)) clear(); });
+      hit.setAttribute("role", "group");
+      hit.setAttribute("aria-label", label);
+      hit.append(...controls);
+      plot.append(graphic, group("div", "chart-scale", ...[top, step * 2, step, 0].map((n) => el("span", number(n)))), hit, tooltip);
+      const labels = group("div", "chart-labels", el("span", buckets[0].label),
+        ...(count > 2 ? [el("span", buckets[Math.floor(count / 2)].label, "middle")] : []),
+        ...(count > 1 ? [el("span", buckets.at(-1).label)] : []));
+      graph.replaceChildren(plot, labels);
+    }
+    if (buckets.length) draw();
+    else graph.replaceChildren(note("No snapshots recorded."));
+    return section;
+  }
+  const ranges = [["24h", "24h (Hourly)"], ["7d", "7d"], ["14d", "14d"], ["30d", "30d"], ["custom", "Custom"]];
+  const factoryPath = (options) => `/v1/factory?${new URLSearchParams(options)}`;
+  function factoryChart(data) {
+    const hourly = data.granularity === "hour";
+    return chart(data.series.map((bucket) => ({ ...bucket, baseline: data.s5BaselinePerBucket,
+      tooltipLabel: hourly ? `${bucket.bucket.replace("T", " ")}:00 UTC` : `${bucket.bucket} UTC` })),
+    seriesDefs, `Factory Activity, ${hourly ? "hourly" : "daily"} UTC buckets`);
+  }
+  const metricRatio = (a, b) => `${number(a)}/${number(b)}`;
+  function factoryKpis(data) {
+    const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c, ciFailureRate: f, ciVerifiedMergeRate: m } = data;
+    const baseline = data.granularity === "hour" ? "2.2/hr" : "53/day";
+    return group("div", "kpi-grid",
+      kpi("Interactions / Unit", number(i.value), `${number(i.ownerInteractions)} interactions · ${number(i.shippedUnits)} shipped units`, {
+        unit: "per unit",
+        info: "Typed messages + card answers + secret prompts, divided by merged PRs + completed goals. Daily data can have partial coverage. Hourly totals require complete coverage. Unavailable if interactions are unobserved or output is zero.",
+      }),
+      kpi("Decision Prompts", number(i.decisionPromptsPerDay), `${number(i.decisionPrompts)} prompts · ${number(i.observedDays)} observed days · S5 ${baseline}`, {
+        unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay),
+        info: "(Card answers + secret prompts) ÷ observed days. The S5 reference is 53/day or 2.2/hr in hourly chart buckets. Hourly totals require complete coverage. Partial daily coverage uses the observed time.",
+      }),
+      kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} goals completed`, {
+        info: "Goals completed inside the range ÷ goals scheduled for overlapping UTC weeks on active lanes. The denominator includes goals set before the end of the range. Unavailable when no goals qualify.",
+      }),
+      kpi("Goal Cycle Time", number(c.medianHours), `${number(c.sampleSize)} goals with a set timestamp`, {
+        unit: "hours · median",
+        info: "Median hours from the first recorded goal-set event to completion. Only goals with a set audit event and a completion inside the range contribute. Unavailable when the sample is empty.",
+      }),
+      kpi("CI Failure Rate", percent(f.rate), `${metricRatio(f.failedPrs, f.observedPrs)} failed · ${metricRatio(f.observedPrs, f.totalPrs)} observed · ${number(f.twoFailureStops)} two-failure stops`, {
+        info: "Observed GitHub PRs with a failure rollup or at least one failing head ÷ candidate PRs with a check observation. Candidates include PRs merged, watched open PRs that woke, and qualifying check records updated in the range. Coverage is observed ÷ all candidate PRs.",
+      }),
+      kpi("CI-Verified Merges", percent(m.rate), `${metricRatio(m.verifiedMergedPrs, m.observedMergedPrs)} verified · ${metricRatio(m.observedMergedPrs, m.totalMergedPrs)} observed`, {
+        info: "Merges with successful checks and at least one check ÷ merges with a recorded merged-check observation. Observed merges from repos with zero checks count as unverified. Coverage is observed ÷ all merged PRs.",
+      }));
+  }
+  function rangeArea(target, overview = false) {
+    const output = el("div", "", "stack");
+    const custom = group("form", "custom-bar");
+    custom.hidden = true;
+    const from = el("input");
+    const to = el("input");
+    from.type = to.type = "date";
+    from.required = to.required = true;
+    from.value = utcDay(Date.now() - 6 * dayMs);
+    to.value = utcDay(Date.now());
+    let granularity = "day";
+    const interval = segments([["hour", "Hourly"], ["day", "Daily"]], granularity, (value) => { granularity = value; }, "Custom granularity");
+    const apply = el("button", "Apply", "btn-primary");
+    apply.type = "submit";
+    const hint = note("UTC dates, inclusive.");
+    const error = el("span");
+    error.setAttribute("role", "status");
+    custom.append(group("label", "lineup", el("span", "From"), from), group("label", "lineup", el("span", "Through"), to), interval, apply, hint, error);
+    let current = 0;
+    async function select(options) {
+      const request = ++current;
+      output.replaceChildren(note("Loading Factory activity…"));
+      try {
+        const result = await read(factoryPath(options));
+        if (request !== current || !output.isConnected) return;
+        const graph = factoryChart(result);
+        const coverage = result.hourlyAvailable === false ? note("Some hourly interaction buckets are unavailable.") : null;
+        const activity = group("section", overview ? "stack" : "band stack",
+          ...(!overview ? [el("h2", "Factory Activity"), note(`${result.granularity === "hour" ? "Hourly" : "Daily"} · ${timestamp(result.from)} to ${timestamp(result.to)}`)] : []),
+          ...(coverage ? [coverage] : []), graph);
+        output.replaceChildren(...(overview ? [activity] : [factoryKpis(result), activity]));
+      } catch (error) {
+        if (request === current && output.isConnected) output.replaceChildren(note(errorMessage(error)));
+      }
+    }
+    custom.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const days = (Date.parse(to.value) - Date.parse(from.value)) / dayMs + 1;
+      const limit = granularity === "hour" ? 7 : 90;
+      if (days < 1 || days > limit) {
+        error.textContent = `Choose an inclusive range of up to ${limit} days.`;
+        return;
+      }
+      error.textContent = "";
+      void select({ from: from.value, to: utcDay(Date.parse(to.value) + dayMs), granularity });
+    });
+    const initial = overview ? "14d" : "7d";
+    const controls = segments(overview ? ranges.slice(0, 3) : ranges, initial, (range) => {
+      custom.hidden = range !== "custom";
+      if (range !== "custom") void select({ range });
+    }, "Factory time range");
+    target.append(group("header", "sec-head", el(overview ? "h2" : "h1", overview ? "Factory Activity" : "Factory"), controls), custom, output);
+    void select({ range: initial });
+  }
+  function overviewView(target) {
+    const kpis = el("div", "", "kpi-grid");
+    const activity = el("section", "", "band stack");
+    target.append(heading("Overview"), kpis, activity);
+    rangeArea(activity, true);
+    void load(kpis, Promise.allSettled([read(decisionsPath), read(factoryPath({ range: "7d" })), read("/v1/lanes")]),
+      ([inbox, factory, lanes]) => {
+        const pending = inbox.value?.filter(({ status }) => status === "pending");
+        const i = factory.value?.ownerInteractionsPerUnit;
+        const active = lanes.value?.filter(({ status }) => status === "active");
+        const foot = (result, caption) => result.status === "rejected" ? errorMessage(result.reason) : caption;
+        kpis.replaceChildren(
+          kpi("Decisions Inbox", number(pending?.length), foot(inbox, "Pending owner decisions"), { href: "#decisions" }),
+          kpi("Decision Prompts", number(i?.decisionPromptsPerDay), foot(factory, "Card answers + secret prompts · last 7 days"), { href: "#factory", unit: "/ day", badge: baselineBadge(i?.decisionPromptsPerDay) }),
+          kpi("Shipped (7d)", number(i?.shippedUnits), foot(factory, i ? `${number(i.mergedPrs)} merged PRs · ${number(i.completedGoals)} completed goals` : ""), { href: "#factory", unit: "units" }),
+          kpi("Active Lanes", number(active?.length), foot(lanes, "Tracked lanes with active status"), { href: "#lanes" }));
+      });
+  }
+
+  function spendAmount(spend) {
+    return spend?.status === "available" ? spend.preferredUsd : null;
+  }
+  function factoryView(target) {
+    const range = el("section", "", "stack");
+    const spend = el("div");
+    const fleet = el("div");
+    const friction = el("div");
+    target.append(range, band("Spend & Budgets", spend), band("Fleet & Active Runs", fleet), band("Open Friction", friction));
+    rangeArea(range);
+    const health = read("/v1/health/summary");
+    const periods = [["daily", "Today"], ["weekly", "This Week"], ["monthly", "Month"]];
+    void load(spend, Promise.allSettled([
+      ...periods.map(([period]) => read(`/v1/spend/summary?period=${period}&source=semon&rollupOnly=true`)), health,
+    ]), (results) => {
+      const budgets = results[3].value?.budgets.filter(({ enabled, scopeKind }) => enabled && scopeKind === "team");
+      spend.replaceChildren(group("div", "stat-row", ...periods.map(([period, label], index) => {
+        const result = results[index];
+        const rollup = result.value;
+        const caps = budgets?.filter((budget) => budget.period === period) ?? [];
+        const foot = result.status === "rejected" ? errorMessage(result.reason)
+          : rollup.status === "available" ? `${words(rollup.coverage)} coverage` : "Spend unavailable";
+        const stat = kpi(label, money(spendAmount(rollup)), foot);
+        for (const cap of caps) stat.append(note(`${money(spendAmount(cap.spend))} / ${money(cap.capUsd)} cap · ${cap.spendSource}`));
+        return stat;
+      })), note(budgets === undefined ? "Budgets unavailable." : budgets.length ? "Spend from Semon · USD" : "No team budget configured."));
+    });
+    void load(fleet, health, ({ hosts, activeRuns, agents }) => {
+      const labels = new Map(agents.map(({ id, label }) => [id, label]));
+      const entries = hosts.map((host) => dataRow(host.label ?? host.hostId, "Host", words(host.connectionState)));
+      const seen = new Set();
+      const sorted = [...activeRuns].sort((a, b) => (b.startedAt ?? b.updatedAt).localeCompare(a.startedAt ?? a.updatedAt));
+      for (const run of sorted) {
+        if (seen.has(run.agentId)) continue;
+        seen.add(run.agentId);
+        entries.push(dataRow(labels.get(run.agentId) ?? "Active run", run.model ?? "—", words(run.status)));
+      }
+      fleet.replaceChildren(rows(["Host / Run", "Model / Type", "Status"], entries, "No hosts or active runs."));
+    });
+    void load(friction, read("/v1/friction?status=open"), (items) => {
+      friction.replaceChildren(rows(["Summary", "Kind", "Opened"],
+        items.map((item) => dataRow(item.summary, words(item.kind), timestamp(item.createdAt))), "No open friction."));
+    });
+  }
+
+  function metadata(fields) {
+    return group("dl", "metadata", ...fields.flatMap(([label, value]) => [el("dt", label), el("dd", dataText(value), "prewrap")]));
+  }
+  function decisionContent(decision, laneName) {
+    const header = group("div", "stack", group("div", "lineup", pill(words(decision.status), decision.status === "pending" ? "warn" : ""), pill(words(decision.urgency))),
+      el("h2", decision.title));
+    const recommendation = group("div", "rec-strip", el("h3", "Recommendation"), el("p", decision.recommendation, "prewrap"));
+    const fields = [["Requested by", decision.requestedBy], ["Requested", timestamp(decision.createdAt)], ["Lane", laneName],
+      ["Authority", words(decision.authority)], ["Category", words(decision.category)], ["Evidence", decision.evidence], ["Options", decision.options]];
+    if (decision.decidedAt) fields.push(["Actor", decision.decidedBy], ["Updated", timestamp(decision.decidedAt)]);
+    if (decision.answer != null) fields.push(["Answer", decision.answer]);
+    if (decision.rationale != null) fields.push(["Rationale", decision.rationale]);
+    if (decision.supersededById != null) fields.push(["Superseded by", decision.supersededById]);
+    return [header, recommendation, metadata(fields)];
+  }
+
+  const drafts = new Map();
+  function decisionError(error) {
+    if (error.status === 409) return "This decision changed since you opened it. Reopen the inbox to see its current status.";
+    if (error.status === 400 || error.status === 422) return "The platform rejected this action. Check your reply and try again.";
+    return errorMessage(error);
+  }
+  function resolveDecision(id, action, note) {
+    return read(`/v1/decisions/${encodeURIComponent(id)}/resolve`, action === "reply" ? { action, note } : { action });
+  }
+  function decisionsView(target) {
+    target.classList.add("flush");
+    const list = el("div", "", "inbox-list");
+    const pane = el("section", "", "inbox-pane");
+    const inbox = group("div", "inbox", list, pane);
+    let tab = "pending";
+    let selected;
+    let reading = false;
+    let decisions;
+    let reminders;
+    let error;
+    let reminderError;
+    let busy = false;
+    let confirmation;
+    let actionError;
+    let restoreSelection;
+    let lanes = [];
+    const tabs = segments([["pending", "Pending"], ["resolved", "Resolved"], ["reminders", "Reminders"]], tab, (value) => {
+      tab = value;
+      selected = undefined;
+      reading = false;
+      confirmation = actionError = undefined;
+      renderInbox();
+    }, "Inbox folders");
+    const header = heading("Decisions Inbox", tabs);
+    header.classList.add("inbox-head");
+    target.append(header, inbox);
+
+    function renderInbox(focusPane = false) {
+      const reminderTab = tab === "reminders";
+      const source = reminderTab ? reminders : decisions;
+      const failure = reminderTab ? reminderError : error;
+      const entries = reminderTab ? source : source?.filter(({ status }) => tab === "pending"
+        ? status === "pending" || status === "deferred" : status !== "pending" && status !== "deferred");
+      const active = entries?.find(({ id }) => id === selected) ?? entries?.[0];
+      selected = active?.id;
+      inbox.classList.toggle("reading", reading && Boolean(active));
+      list.replaceChildren(...(failure ? [note(errorMessage(failure))] : []));
+      if (!entries?.length) {
+        if (!failure) list.append(note(entries ? `No ${tab} items.` : "Loading…"));
+        pane.replaceChildren(...(confirmation ? [note(confirmation)] : []));
+        return;
+      }
+      for (const entry of entries) {
+        const item = button("", () => {
+          selected = entry.id;
+          reading = true;
+          actionError = undefined;
+          renderInbox(true);
+        }, "inbox-item");
+        item.setAttribute("aria-current", String(entry.id === selected));
+        item.append(group("div", "lineup", pill(reminderTab ? "Reminder" : words(entry.status), entry.status === "pending" ? "warn" : ""),
+          el("span", entry.createdAt?.slice(0, 10) ?? "—", "muted")), el("strong", entry.title ?? entry.summary));
+        list.append(item);
+        if (entry.id === selected) restoreSelection = item;
+      }
+      const back = button("Back to list", () => {
+        reading = false;
+        inbox.classList.remove("reading");
+        restoreSelection?.focus();
+      }, "lineup inbox-back btn-ghost");
+      back.prepend(icon("back"));
+      pane.replaceChildren(back);
+      if (confirmation) {
+        const status = note(confirmation);
+        status.setAttribute("role", "status");
+        pane.append(status);
+      }
+      const laneName = lanes.find(({ id }) => id === active.laneId)?.name ?? active.laneId;
+      if (reminderTab) {
+        pane.append(el("h2", active.summary), metadata([["Created", timestamp(active.createdAt)], ["Lane", laneName], ["Details", active.detail]]));
+      } else {
+        pane.append(...decisionContent(active, laneName));
+        if (active.status === "pending" || active.status === "deferred") pane.append(quickAction(active));
+      }
+      if (focusPane) {
+        const title = pane.querySelector("h2");
+        title.tabIndex = -1;
+        title.focus();
+      }
+    }
+    function quickAction(decision) {
+      const section = group("section", "action-area stack", el("h3", "Quick Action"));
+      const status = note(actionError ?? "");
+      status.setAttribute("role", "status");
+      const reply = el("textarea", "", "reply-input");
+      reply.setAttribute("aria-label", "Custom reply");
+      reply.placeholder = "Write a reply…";
+      reply.value = drafts.get(decision.id) ?? "";
+      reply.addEventListener("input", () => { drafts.set(decision.id, reply.value); });
+      const approve = button("Approve Recommendation", () => submit("approve"), "btn-primary");
+      const defer = button("Defer", () => submit("defer"), "btn-ghost");
+      const send = button("Send Reply", () => submit("reply"), "btn-ghost");
+      const controls = [approve, defer, send, reply, ...tabs.children, ...list.querySelectorAll("button")];
+      async function submit(action) {
+        if (busy) return;
+        if (action === "reply" && !reply.value.trim()) {
+          status.textContent = "Enter a reply before sending.";
+          reply.focus();
+          return;
+        }
+        busy = true;
+        controls.forEach((control) => { control.disabled = true; });
+        status.textContent = "Saving decision…";
+        actionError = undefined;
+        try {
+          const record = await resolveDecision(decision.id, action, reply.value);
+          drafts.delete(decision.id);
+          if (!inbox.isConnected) { void refreshStatus(); return; }
+          decisions = decisions.map((item) => item.id === record.id ? record : item);
+          try {
+            decisions = await read(decisionsPath);
+            error = undefined;
+          } catch (failure) {
+            error = failure;
+          }
+          if (!inbox.isConnected) { void refreshStatus(); return; }
+          badgeRequest++;
+          updateBadge(decisions);
+          confirmation = `${record.title} · ${words(record.status)} by ${record.decidedBy ?? "unknown actor"}.`;
+          if (record.status !== "deferred") {
+            tab = "resolved";
+            tabs.children[0].setAttribute("aria-pressed", "false");
+            tabs.children[1].setAttribute("aria-pressed", "true");
+          }
+          selected = record.id;
+          renderInbox(true);
+        } catch (failure) {
+          actionError = decisionError(failure);
+          status.textContent = actionError;
+        } finally {
+          busy = false;
+          controls.forEach((control) => { control.disabled = false; });
+        }
+      }
+      section.append(group("div", "lineup", approve, ...(decision.status === "pending" ? [defer] : [])), reply,
+        group("div", "lineup", send, status));
+      return section;
+    }
+
+    renderInbox();
+    // Load supporting context with the first inbox paint so it cannot disrupt a reply in progress.
+    void Promise.allSettled([read("/v1/lanes"), read("/v1/reminders"), read(decisionsPath)]).then(([laneResult, reminderResult, decisionResult]) => {
+      if (!inbox.isConnected) return;
+      if (laneResult.status === "fulfilled") lanes = laneResult.value;
+      if (reminderResult.status === "fulfilled") reminders = reminderResult.value;
+      else reminderError = reminderResult.reason;
+      if (decisionResult.status === "fulfilled") {
+        decisions = decisionResult.value;
+        badgeRequest++;
+        updateBadge(decisions);
+      } else error = decisionResult.reason;
+      renderInbox();
+    });
+  }
+
+  const laneLabels = { active: "Active", waiting: "Waiting", risk: "At Risk", paused: "Paused", archived: "Archived" };
+  const planFor = (goal) => Array.isArray(goal?.weeklyPlan) ? goal.weeklyPlan[0] : goal?.weeklyPlan;
+  const nextStep = (goal) => planFor(goal)?.nextStep ?? planFor(goal)?.next;
+  const asList = (value) => Array.isArray(value) ? value : value == null ? [] : [value];
+  function laneState(lane, goal, alerts, waiting) {
+    if (lane.status === "paused" || lane.status === "archived") return lane.status;
+    const plan = planFor(goal);
+    if (alerts || (!goal?.completedAt && [...asList(plan?.blocker), ...asList(plan?.blockers)].some(Boolean))) return "risk";
+    return waiting ? "waiting" : "active";
+  }
+  function goalProgress(goal, tooltip = false) {
+    const wrap = el("div", "", "bar-wrap");
+    const track = el("div", "", "bar-track");
+    const fill = el("div", "", "bar-fill");
+    const portion = goal?.completedAt ? 1 : goal?.metricTarget > 0 && Number.isFinite(goal.metricCurrent)
+      ? Math.max(0, Math.min(1, goal.metricCurrent / goal.metricTarget)) : 0;
+    fill.style.width = `${portion * 100}%`;
+    track.setAttribute("aria-hidden", "true");
+    track.append(fill);
+    wrap.append(track);
+    if (tooltip) {
+      const details = goal ? [goal.statement, `Next step: ${nextStep(goal) ?? "—"}`, `Updated: ${timestamp(goal.updatedAt)}`] : ["No weekly goal."];
+      const tip = group("div", "lane-tip", ...details.map((line) => el("p", line)));
+      tip.id = tooltip;
+      wrap.append(tip);
+    }
+    return wrap;
+  }
+  function lanesView(target) {
+    const search = el("input", "", "search");
+    search.type = "search";
+    search.placeholder = "Search lanes";
+    search.setAttribute("aria-label", "Search lanes");
+    const list = el("section");
+    let filter = "all";
+    let directory;
+    const filters = segments([["all", "All"], ...Object.entries(laneLabels).slice(0, 4)], filter, (value) => {
+      filter = value;
+      if (directory) renderDirectory();
+    }, "Lane status");
+    target.append(heading("Lanes", search), filters, list);
+    search.addEventListener("input", () => { if (directory) renderDirectory(); });
+    function renderDirectory() {
+      const query = search.value.trim().toLowerCase();
+      const matches = directory.filter(({ lane, state, goal }) => (filter === "all" || state === filter)
+        && [lane.name, lane.slug, goal?.statement].some((value) => value?.toLowerCase().includes(query)));
+      const rowHeader = group("div", "lane-head", el("span", "Lane"), el("span", "Status", "hide-sm"),
+        el("span", "Progress"), el("span", "Ratio", "num"), el("span", "Due", "num"));
+      const links = matches.map(({ lane, state, goal }, index) => {
+        const tip = `lane-tooltip-${index}`;
+        const row = link("", `#lane/${encodeURIComponent(lane.slug)}`, `lane-row ${state}`);
+        row.setAttribute("aria-label", `${lane.name}, ${laneLabels[state]}`);
+        row.setAttribute("aria-describedby", tip);
+        const due = planFor(goal)?.due ?? planFor(goal)?.targetDate;
+        row.append(group("span", "lane-name", group("span", `st-ico ${state}`, icon(state)), el("span", lane.name)),
+          el("span", laneLabels[state], "hide-sm muted"), goalProgress(goal, tip),
+          el("span", goal ? metricRatio(goal.metricCurrent, goal.metricTarget) : "—", "num"),
+          el("span", typeof due === "string" ? due.slice(5, 10) : "—", "num muted"));
+        return row;
+      });
+      const warning = list.querySelector(".lane-warning");
+      list.replaceChildren(...(warning ? [warning] : []), ...(links.length ? [rowHeader, ...links] : [note("No matching lanes.")]));
+    }
+
+    void load(list, Promise.allSettled([read("/v1/lanes"), read("/v1/goals"), read("/v1/health/summary"), read(decisionsPath)]),
+      ([lanes, goals, health, decisions]) => {
+        if (lanes.status === "rejected") throw lanes.reason;
+        const now = Date.now();
+        const week = utcDay(now - ((new Date(now).getUTCDay() + 6) % 7) * dayMs);
+        const current = new Map();
+        for (const goal of goals.value ?? []) {
+          if (goal.weekStart === week && !current.has(goal.laneId)) current.set(goal.laneId, goal);
+        }
+        const alerted = new Set(health.value?.policyAlerts.filter(isOwnerAlert).map(({ laneId }) => laneId));
+        const waiting = new Set(health.value?.agents.filter(({ status }) => status === "waiting").map(({ id }) => id));
+        const approvals = new Set(decisions.value?.filter(({ status }) => status === "pending" || status === "deferred").map(({ laneId }) => laneId));
+        directory = lanes.value.map((lane) => {
+          const goal = current.get(lane.id);
+          return { lane, goal, state: laneState(lane, goal, alerted.has(lane.id), waiting.has(lane.ownerAgentId) || approvals.has(lane.id)) };
+        });
+        list.replaceChildren();
+        if ([goals, health, decisions].some(({ status }) => status === "rejected")) {
+          list.append(el("p", "Some lane status or goal data is unavailable.", "muted lane-warning"));
+        }
+        renderDirectory();
+      });
+  }
+  function isOwnerAlert({ ruleCode, detail }) {
+    return !["goal_stale", "pr_green_ci", "digest_reminder"].includes(ruleCode)
+      && !["chief_pm", "lane_manager", "digest_reminder"].includes(detail?.routeTo) && detail?.ownerPage !== false;
+  }
+
+  function githubPr(value) {
+    return typeof value === "string" && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/i.test(value) ? value : undefined;
+  }
+  function laneDetail(target, { slug, ...selected }) {
+    const body = el("section", "", "stack");
+    target.append(heading("Lane"), body);
+    void load(body, read(`/v1/lanes/${encodeURIComponent(slug)}/detail`), ({ lane, currentWeekGoal: goal, prs, activeRuns, recentAgents, timeline, spend, alerts, decisions }) => {
+      breadcrumbs({ ...selected, slug }, lane.name);
+      const state = laneState(lane, goal, alerts.length > 0, decisions.some(({ status }) => status === "pending")
+        || recentAgents.some(({ id, status }) => id === lane.ownerAgentId && status === "waiting"));
+      target.querySelector("h1").textContent = lane.name;
+      target.firstChild.append(pill(laneLabels[state], state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : ""));
+      const goalBanner = group("section", "rec-strip stack", group("div", "sec-head", el("h2", "Weekly Goal"),
+        ...(goal ? [pill(`Week of ${goal.weekStart} · ${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.completedAt ? " Completed" : ""}`, goal.completedAt ? "good" : "")] : [])),
+      ...(goal ? [el("p", goal.statement), goalProgress(goal), note(`Next step: ${nextStep(goal) ?? "—"} · Updated ${timestamp(goal.updatedAt)}`)] : [note("No current-week goal.")]));
+      const panel = el("div", "", "stack");
+      function show(tab) {
+        if (tab === "prs") {
+          panel.replaceChildren(rows(["Pull Request", "Repository", "Status"], prs.map((pr) => {
+            const href = githubPr(pr.url);
+            const row = dataRow(`#${pr.number} ${pr.title ?? ""}`, pr.repository, words(pr.state === "open" ? pr.rollupState ?? pr.state : pr.state), href);
+            if (href) { row.target = "_blank"; row.rel = "noopener noreferrer"; }
+            return row;
+          }), "No linked PRs or merges."));
+        } else if (tab === "workers") {
+          panel.replaceChildren(rows(["Worker / Run", "Model", "Status"],
+            activeRuns.map((run) => dataRow(run.agentLabel, run.model ?? run.harness ?? "—", words(run.status))), "No active runs."),
+          rows(["Recent Agent", "Role", "Status"], recentAgents.map((agent) => dataRow(agent.label, words(agent.role), words(agent.status))), "No recent agents."));
+        } else {
+          panel.replaceChildren(note(`This week · ${money(spendAmount(spend))} · ${spend?.coverage ?? "spend unavailable"}`),
+            rows(["Activity", "Kind", "Time"], timeline.map((event) => dataRow(event.summary, words(event.kind), timestamp(event.at))), "No recent activity."));
+        }
+      }
+      const tabs = segments([["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]],
+        "prs", show, "Lane detail", "subtabs");
+      body.replaceChildren(goalBanner, group("section", "band stack", tabs, panel));
+      show("prs");
+    });
+  }
+
+  function adoptionName(kind, record) {
+    if (kind === "product") return record.name;
+    if (kind === "page") return record.requestPath;
+    return record.postText || record.label || "Published post";
+  }
+  function adoptionKey(kind, record) {
+    if (kind === "product") return record.slug;
+    if (kind === "page") return `${record.projectSlug}:${record.requestPath}`;
+    return record.uri;
+  }
+  function adoptionItems(summary) {
+    return { product: summary.products, post: summary.publishedPosts.posts, page: summary.pageViews };
+  }
+  function adoptionView(target, { kind = "product" }) {
+    const tabs = group("nav", "subtabs", ...adoptionTabs.map(([value, name]) => {
+      const tab = link(name, `#adoption/${value}`);
+      if (value === kind) tab.setAttribute("aria-current", "page");
+      return tab;
+    }));
+    tabs.setAttribute("aria-label", "Adoption data");
+    const panel = el("section", "", "adoption-list");
+    target.append(heading("Adoption"), group("div", "stack", tabs, panel));
+    void load(panel, read("/v1/adoption"), (summary) => {
+      const headers = { product: ["Product", "Stars", "Views 7d"], post: ["Post", "Likes", "Reposts"], page: ["Page", "Views 7d", "Visitors 7d"] };
+      const entries = adoptionItems(summary)[kind].map(({ latest, views7d }) => {
+        const values = kind === "product" ? [latest.stars, views7d]
+          : kind === "page" ? [latest.pageviews7d, latest.visitors7d] : [latest.likeCount, latest.repostCount];
+        return dataRow(adoptionName(kind, latest), ...values.map(number), routeLink(kind, adoptionKey(kind, latest)));
+      });
+      panel.replaceChildren(rows(headers[kind], entries, "No snapshots recorded for this tab."));
+    });
+  }
+  function adoptionDetail(target, selected) {
+    const { kind, key } = selected;
+    const panel = el("section", "", "stack");
+    target.append(heading("Adoption detail"), panel);
+    void load(panel, read(`/v1/adoption/detail?${new URLSearchParams({ kind, key })}`), ({ snapshots, dailyTraffic }) => {
+      const latest = snapshots.at(-1);
+      if (!latest) { panel.replaceChildren(note("No snapshots recorded.")); return; }
+      const name = adoptionName(kind, latest);
+      const title = kind === "post" && name.length > 100 ? `${name.slice(0, 97)}…` : name;
+      target.querySelector("h1").textContent = title;
+      breadcrumbs(selected, title);
+      const labels = kind === "product" ? [["Stars", "stars"], ["Forks", "forks"], ["npm Downloads (7d)", "npmDownloads7d"]]
+        : kind === "page" ? [["Views (7d)", "pageviews7d"], ["Visitors (7d)", "visitors7d"], ["Daily views", "pageviewsDay"]]
+          : [["Likes", "likeCount"], ["Reposts", "repostCount"], ["Replies", "replyCount"]];
+      const stats = group("div", "stat-row", ...labels.map(([label, field]) => kpi(label, number(latest[field]))));
+      const day = Date.parse(latest.snapshotDate);
+      const end = kind === "product" ? day - dayMs : day;
+      const records = kind === "product" ? dailyTraffic : snapshots;
+      const field = kind === "product" ? "views" : kind === "page" ? "pageviewsDay" : "likeCount";
+      const recorded = new Map(records.map((record) => [record.day ?? record.snapshotDate, record[field]]));
+      const trend = Array.from({ length: 7 }, (_, index) => {
+        const date = utcDay(end - (6 - index) * dayMs);
+        return { label: date.slice(5), tooltipLabel: date, count: recorded.get(date) ?? null };
+      });
+      const metric = kind === "post" ? "Recorded likes" : "Daily views";
+      const series = [{ field: "count", label: metric, color: "var(--emerald)", shape: "bar" }];
+      const description = kind === "product" ? latest.repository : kind === "page" ? latest.projectName : latest.postText;
+      panel.replaceChildren(...(description && description !== title ? [note(description)] : []), stats,
+        band("7-Day Trend", note(`${metric} · UTC`),
+          ...(trend.every(({ count }) => count === null) ? [note("No observations in these seven days.")] : []),
+          chart(trend, series, `${metric} by snapshot date`)));
+    });
+  }
+
+  const palette = byId("palette");
+  const commandInput = byId("cmd-input");
+  const results = byId("cmd-results");
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
+  byId("shortcut").textContent = shortcut;
+  byId("cmd-open").setAttribute("aria-keyshortcuts", "Control+k Meta+k");
+  const quickCommands = [
+    { label: "Copy Digest MD", run: copyDigest },
+    { label: "Toggle Theme", run: toggleTheme },
+  ];
+  const pageCommands = Object.entries(routes).map(([page, [label]]) => ({ label, href: `#${page}`, section: "Page" }));
+  let searchItems = [];
+  let commandIndex = 0;
+  let visibleCommands = [];
+  let paletteRequest = 0;
+  function pickCommand(command) {
+    palette.close();
+    if (command.href) location.hash = command.href;
+    else void command.run();
+  }
+  function highlightCommand(index) {
+    commandIndex = index;
+    for (const [i, item] of [...results.children].entries()) item.setAttribute("aria-selected", String(i === index));
+    const item = results.children[index];
+    if (item?.id) {
+      commandInput.setAttribute("aria-activedescendant", item.id);
+      item.scrollIntoView({ block: "nearest" });
+    } else commandInput.removeAttribute("aria-activedescendant");
+  }
+  function renderCommands() {
+    const query = commandInput.value.trim().toLowerCase();
+    visibleCommands = [...pageCommands, ...quickCommands, ...searchItems]
+      .filter(({ label, section }) => `${label} ${section ?? ""}`.toLowerCase().includes(query)).slice(0, 30);
+    results.replaceChildren(...visibleCommands.map((command, index) => {
+      const item = button(command.label, () => pickCommand(command), "cmd-item");
+      item.id = `command-${index}`;
+      item.tabIndex = -1;
+      item.setAttribute("role", "option");
+      return item;
+    }));
+    if (!visibleCommands.length) results.append(note("No matching commands."));
+    highlightCommand(0);
+  }
+  async function openPalette() {
+    const request = ++paletteRequest;
+    commandInput.value = "";
+    searchItems = [];
+    palette.showModal();
+    renderCommands();
+    commandInput.focus();
+    if (!token && !proxyAuth) return;
+    const [lanes, adoption] = await Promise.allSettled([read("/v1/lanes"), read("/v1/adoption")]);
+    if (request !== paletteRequest || !palette.open) return;
+    const items = (lanes.value ?? []).map(({ name, slug }) => ({ label: name, href: `#lane/${encodeURIComponent(slug)}`, section: "Lane" }));
+    if (adoption.value) {
+      for (const [kind, records] of Object.entries(adoptionItems(adoption.value))) {
+        const section = adoptionTabs.find(([value]) => value === kind)[1];
+        for (const { latest } of records) {
+          items.push({ label: adoptionName(kind, latest), href: routeLink(kind, adoptionKey(kind, latest)), section });
+        }
+      }
+    }
+    searchItems = items;
+    renderCommands();
+  }
+  commandInput.addEventListener("input", renderCommands);
+  commandInput.addEventListener("keydown", (event) => {
+    if (!visibleCommands.length) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      pickCommand(visibleCommands[commandIndex]);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const next = commandIndex + (event.key === "ArrowDown" ? 1 : -1);
+      highlightCommand((next + visibleCommands.length) % visibleCommands.length);
+    }
   });
-  openBlogBookmark();
-  render();
+  byId("cmd-open").addEventListener("click", openPalette);
+  window.addEventListener("keydown", (event) => {
+    if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+    event.preventDefault();
+    if (palette.open) palette.close();
+    else void openPalette();
+  });
+
+  const view = byId("view");
+  function navigate(focus = false) {
+    if (location.hash === "#report" || location.hash === "#digests") history.replaceState(null, "", "#overview");
+    const selected = route();
+    for (const { page, item } of navItems) {
+      if (page === selected.page) item.setAttribute("aria-current", "page");
+      else item.removeAttribute("aria-current");
+    }
+    breadcrumbs(selected);
+    view.classList.remove("flush");
+    view.replaceChildren();
+    if (!token && !proxyAuth) {
+      view.append(heading(routes[selected.page][0]), note("Open the CLI’s dashboard URL with /preview before the token fragment."));
+    } else if (selected.slug) laneDetail(view, selected);
+    else if (selected.key) adoptionDetail(view, selected);
+    else ({ overview: overviewView, decisions: decisionsView, lanes: lanesView, factory: factoryView, adoption: adoptionView })[selected.page](view, selected);
+    if (focus) {
+      window.scrollTo(0, 0);
+      const title = view.querySelector("h1");
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
+    }
+  }
+  window.addEventListener("hashchange", () => navigate(true));
+  navigate();
   if (token || proxyAuth) {
-    if (route() !== "lane" && route() !== "digests") byId("view").append(el("p", "Loading dashboard…", "muted loading"));
-    void refresh();
-    setInterval(updateAge, 1_000);
-  } else {
-    byId("live").textContent = "Dashboard unavailable";
-    showError("Open the CLI’s dashboard URL with /preview before the token fragment.");
+    void refreshStatus();
+    setInterval(refreshStatus, 30_000);
   }
 </script>
 </body>
