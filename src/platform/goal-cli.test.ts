@@ -40,6 +40,7 @@ test("ostrom-goal uses T3CODE_THREAD_ID and calls the local Unix socket", async 
   const ssh = () => assert.fail("the local wrapper should use the Unix socket");
   const set = await wrapper(["set", lane.slug, "--statement", "Ship a release", "--metric", "Releases", "--target", "1"], { env, ssh });
   assert.equal(set.code, 0, set.stderr);
+  assert.equal(set.stderr, 'ostrom-goal is deprecated and will be removed on 2026-12-10; use "ostrom goal ..." instead.\n');
   assert.deepEqual(JSON.parse(set.stdout), { goal: store.getLatestGoal(lane.id), audit: store.listGoalAuditEvents()[0] });
   const complete = await wrapper(["complete", lane.slug, "--thread", "thread-1", "--current", "1"], { env, ssh });
   assert.equal(complete.code, 0, complete.stderr);
@@ -74,7 +75,8 @@ test("ostrom-goal quotes only the configured remote command and sends goal field
     "--target", "2", "--current", "0", "--unit", "releases", "--week", "2026-11-23", "--plan", '["Test","Ship"]',
     "--approved-decision", "approved-plan"];
   for (const target of ["config-target", "env-target"]) {
-    const env = { OSTROM_GOAL_CONFIG: path, ...(target === "env-target" ? { OSTROM_GOAL_SSH_TARGET: target } : {}) };
+    const env = { XDG_RUNTIME_DIR: dirname(path), OSTROM_GOAL_CONFIG: path,
+      ...(target === "env-target" ? { OSTROM_GOAL_SSH_TARGET: target } : {}) };
     const ssh = (args: string[], input: string, childEnv: NodeJS.ProcessEnv) => {
       assert.deepEqual(args, ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new", "--", target,
         "'/test path/node' '--' '/test/it'\\''s/cli.ts' '--json' 'goal-self' '--stdin-json'"]);
@@ -85,6 +87,7 @@ test("ostrom-goal quotes only the configured remote command and sends goal field
       return { pid: 0, signal: null, output: [], status: 1, stdout: "", stderr: '{"error":"refused"}\n' };
     };
     const result = await wrapper(argv, { env, ssh });
-    assert.deepEqual(result, { code: 1, stdout: "", stderr: '{"error":"refused"}\n' });
+    assert.deepEqual(result, { code: 1, stdout: "",
+      stderr: 'ostrom-goal is deprecated and will be removed on 2026-12-10; use "ostrom goal ..." instead.\n{"error":"refused"}\n' });
   }
 });

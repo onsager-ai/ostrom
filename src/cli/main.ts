@@ -15,7 +15,7 @@ import { loadConfig } from "../ostromd/config.ts";
 import { Store, type OperatorStatus, type OperatorTicket, type OperatorTicketDetail } from "../store/store.ts";
 import { semonSessionUrl } from "../session/semon-link.ts";
 
-const USAGE = `usage: ostrom <command> [--json]
+const USAGE = `usage: ostrom-legacy <command> [--json]
 
 commands:
   status
@@ -80,7 +80,7 @@ function usage(): number {
 }
 
 function failure(error: unknown): number {
-  process.stderr.write(`ostrom: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.stderr.write(`ostrom-legacy: ${error instanceof Error ? error.message : String(error)}\n`);
   return 1;
 }
 

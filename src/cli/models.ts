@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { ModelChange, ModelView } from "../store/models.ts";
 import { Store } from "../store/store.ts";
 
-export const MODELS_USAGE = `usage: ostrom models [--json]
+export const MODELS_USAGE = `usage: ostrom-legacy models [--json]
        ostrom models allow|remove <claude|codex>/<model> [--json]
        ostrom models set <harness>/<model> [--efforts a,b] [--approval on|off] [--cost N] [--note TEXT] [--json]
        ostrom models objective <cost|balanced|quality> [--json]
@@ -73,7 +73,7 @@ export async function modelsMain(argv: readonly string[], env: Record<string, st
     else process.stdout.write(renderModels(value as ModelView));
     return 0;
   } catch (error) {
-    process.stderr.write(`ostrom: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.stderr.write(`ostrom-legacy: ${error instanceof Error ? error.message : String(error)}\n`);
     return 1;
   }
 }

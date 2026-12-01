@@ -13,14 +13,15 @@ import { promisify } from "node:util";
 import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { defaultTrackedReposPath, loadTrackedRepos } from "./config.ts";
+import { runOstromCli } from "./ostrom-cli.ts";
 import { semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore } from "./store.ts";
 import type { Decision, DecisionVerification, FrictionEntry, Goal, GoalAuditEvent, Lane, PolicyRule, SpendRollup } from "./types.ts";
 
-async function cli(argv: string[], input?: string) {
+async function cli(argv: string[], input?: string, run = runPlatformCli) {
   let stdout = "";
   let stderr = "";
-  const code = await runPlatformCli(argv, {
+  const code = await run(argv, {
     ...(input === undefined ? {} : { stdin: Readable.from([input]) }),
     stdout: { write: (text) => { stdout += text; } },
     stderr: { write: (text) => { stderr += text; } },
@@ -260,8 +261,8 @@ test("the CLI entry point serves the requested database and shuts down on SIGTER
   store.recordT3PrWake({ hostId: "east", threadId: "thread", prHost: "github.com", repository: "org/repo", number: 1,
     outcome: "watch", summary: "Watching", watchEnded: false, occurredAt: "2026-11-27T13:00:00Z" });
   store.close();
-  const script = fileURLToPath(new URL("./cli.ts", import.meta.url));
-  const child = spawn(process.execPath, [script, "serve", "--db", dbPath, "--socket", socketPath, "--json",
+  const script = fileURLToPath(new URL("./ostrom-cli.ts", import.meta.url));
+  const child = spawn(process.execPath, [script, "daemon", "serve", "--db", dbPath, "--socket", socketPath, "--json",
     "--tracked-repos-file", trackedPath, "--t3-state-db", nativePath, "--local-host-id", "local"],
     { stdio: ["ignore", "pipe", "pipe"] });
   const exited = once(child, "exit");
@@ -311,6 +312,8 @@ test("owner-interactions collects from a local T3 database and records aggregate
   t.after(async () => { await server.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
   const collect = await cli(["owner-interactions", "collect", "--host", "local", "--t3-db", path]);
   assert.equal(collect.code, 0, collect.stderr);
+  assert.deepEqual(await cli(["rollup", "interactions", "collect", "--host", "local", "--t3-db", path], undefined, runOstromCli),
+    collect);
   const pilot = await cli(["owner-interactions", "collect", "--pilot-attempts", "--host", "local", "--t3-db", path]);
   assert.equal(pilot.code, 0, pilot.stderr);
   assert.deepEqual(JSON.parse(pilot.stdout), { hostId: "local", available: false, confirmed: [], provisional: [], unjoined: [] });
@@ -324,6 +327,12 @@ test("owner-interactions collects from a local T3 database and records aggregate
   const record = await cli(["--socket", socket, "owner-interactions", "record-rollup", "--stdin-json", "--json"], collect.stdout);
   assert.equal(record.code, 0, record.stderr);
   assert.deepEqual(JSON.parse(record.stdout), JSON.parse(collect.stdout));
+  assert.deepEqual(await cli(["--socket", socket, "rollup", "interactions", "record", "--stdin-json", "--json"],
+    collect.stdout, runOstromCli), record);
+  const recordedPilot = await cli(["--socket", socket, "rollup", "pilot-attempts", "record", "--stdin-json", "--json"],
+    pilot.stdout, runOstromCli);
+  assert.equal(recordedPilot.code, 0, recordedPilot.stderr);
+  assert.deepEqual(JSON.parse(recordedPilot.stdout), { hostId: "local", upsertedAttempts: 0, upsertedUnjoined: 0 });
   assert.equal(store.readOwnerInteractionSummary().days[0]?.cardAnswers, 1);
 });
 
@@ -383,8 +392,8 @@ test("dashboard CLI requires the public and Access options in pairs", async () =
 });
 
 test("dashboard CLI starts with Cloudflare Access and no token file", async (t) => {
-  const script = fileURLToPath(new URL("./cli.ts", import.meta.url));
-  const child = spawn(process.execPath, [script, "dashboard", "--public-url", "https://dashboard.example",
+  const script = fileURLToPath(new URL("./ostrom-cli.ts", import.meta.url));
+  const child = spawn(process.execPath, [script, "daemon", "dashboard", "--public-url", "https://dashboard.example",
     "--cf-access-team-domain", "https://team.cloudflareaccess.com", "--cf-access-aud", "dashboard-audience", "--json"],
   { stdio: ["ignore", "pipe", "pipe"] });
   const exited = once(child, "exit");
@@ -404,4 +413,17 @@ test("dashboard CLI starts with Cloudflare Access and no token file", async (t) 
   assert.match(result.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   child.kill("SIGTERM");
   assert.deepEqual(await exited, [0, null]);
+});
+
+test("daemon status MCP commands accept the unified and bare forms", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-status-cli-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const prefix of [["daemon"], []]) {
+    const invalid = await cli([...prefix, "status-mcp", "--public-url", "https://status.example/path"], undefined, runOstromCli);
+    assert.equal(invalid.code, 2);
+    assert.match(invalid.stderr, /--public-url must be an HTTPS origin or an HTTP loopback origin/);
+    const approved = await cli([...prefix, "status-mcp-approve", "--state-dir", join(dir, "state"), "--json"], undefined, runOstromCli);
+    assert.equal(approved.code, 0, approved.stderr);
+    assert.match(JSON.parse(approved.stdout).code, /^[A-Za-z0-9_-]{43}$/);
+  }
 });

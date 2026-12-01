@@ -1,6 +1,6 @@
 # Running Ostrom
 
-`ostromd` is a user service. Install the two commands from a checkout with `npm link`
+`ostromd` is a user service. Install the CLI and daemon from a checkout with `npm link`
 (they run their TypeScript directly on Node 24). Put the runtime configuration in
 `~/.config/ostrom/env` (including `OSTROM_REPO`, `OSTROM_ALLOWLIST`, `OSTROM_DB`,
 worker, router, Watchdog, and optional `OSTROM_DISABLE_SEMON_STALLS` and `OSTROM_SEMON_URL` variables). Set `OSTROM_DISABLE_SEMON_STALLS=true` to skip Watchdog Semon reads while retaining budget and repeated-error checks. Set `OSTROM_SEMON_URL` to the Semon viewer base URL to add links to Worker sessions in the GitHub status card and `ostrom show`; a new session can return 404 for a few seconds while Semon indexes it. It must also set `PATH`: systemd starts user services
@@ -59,9 +59,9 @@ A daemon serves one `OSTROM_REPO`. To run several on one machine, use the templa
 Each instance sets `XDG_RUNTIME_DIR` to `$XDG_RUNTIME_DIR/ostrom-<name>`, so it gets its own
 operator socket. Leave `XDG_RUNTIME_DIR` out of both environment files: systemd lets a value there
 override the unit's, and one in the shared file would put every instance back on the same socket. Point the CLI and dashboard at an instance the same way:
-`XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR/ostrom-tolmap ostrom status`. Without the override they reach the
-single `ostromd.service` daemon. Stop that daemon before running an instance for the same
-repository.
+`XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR/ostrom-tolmap ostrom-legacy status`. Without the override they
+reach the single `ostromd.service` daemon. Stop that daemon before running an instance for the
+same repository.
 
 Both files are systemd environment files: one `KEY=VALUE` per line, with no `export` and no shell
 expansion. Then:
@@ -85,8 +85,8 @@ for a Worker's lifetime: Codex refuses to resume a session created under another
 Changing this variable does not migrate existing sessions. CI probes start and resume config
 resolution offline against a different file default, before any session or model call.
 
-The operator uses `ostrom status`, `tickets`, `show`, `pause`, `resume`, `stop`,
-`extend`, and `preview`. Run `ostrom dashboard` to open the read-only local dashboard while
+The operator uses `ostrom-legacy status`, `tickets`, `show`, `pause`, `resume`, `stop`,
+`extend`, and `preview`. Run `ostrom-legacy dashboard` to open the read-only local dashboard while
 ostromd is running; it prints a private loopback URL and stays attached until interrupted. The local operator API also serves `GET /v1/intake?limit=50` with recent
 observed events, Router decisions and excluded newly opened issues. The CLI and dashboard clients use
 the daemon's Unix socket at
@@ -97,19 +97,19 @@ mutating controls require the daemon.
 
 ## Model discovery and selections
 
-`ostrom models` lists the cached Claude and Codex catalogs, allowed selections, efforts,
+`ostrom-legacy models` lists the cached Claude and Codex catalogs, allowed selections, efforts,
 custom settings and discovery errors. Add `--json` for structured output. Discovery runs in the
-background at daemon startup using the same harness environment as Workers; `ostrom models
+background at daemon startup using the same harness environment as Workers; `ostrom-legacy models
 refresh` refreshes it on demand. A failed refresh exits nonzero and retains the last good catalog.
 New models start disallowed; retired allowed models are flagged in the list.
 
 ```sh
-ostrom models allow codex/gpt-6.2-sol
-ostrom models set codex/gpt-6.2-sol --efforts low,high --approval on --cost 2 --note "Rust changes"
-ostrom models remove codex/gpt-6.2-sol
-ostrom models objective cost
-ostrom models export > models.json
-ostrom models import models.json
+ostrom-legacy models allow codex/gpt-6.2-sol
+ostrom-legacy models set codex/gpt-6.2-sol --efforts low,high --approval on --cost 2 --note "Rust changes"
+ostrom-legacy models remove codex/gpt-6.2-sol
+ostrom-legacy models objective cost
+ostrom-legacy models export > models.json
+ostrom-legacy models import models.json
 ```
 
 Use the IDs and efforts shown by discovery. Settings require an allowed model; efforts must be a

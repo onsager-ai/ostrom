@@ -31,6 +31,24 @@ Under this management core sit pluggable **connectors**—starting read-only wit
    └──────────────┴───────────────┴───────────────┴──────────────┴──────────────┘
 ```
 
+### Command line
+
+Run `ostrom --help` for platform commands. `ostrom goal get <slug>` reads the lane's latest goal.
+`ostrom goal get` lists the latest unfinished goal for each active lane. In a Manager session,
+`ostrom goal set` and `ostrom goal complete` use `T3CODE_THREAD_ID` to check lane ownership and
+record the caller in the goal audit.
+
+Manager commands use the local platform socket when present. On another machine, set `OSTROM_REMOTE`
+to the SSH destination or use the existing `~/.config/ostrom/goal-remote.json` configuration
+(`OSTROM_GOAL_CONFIG` overrides the path). That file accepts `sshTarget`, `remoteNode`, and
+`remoteCli`. The remote CLI defaults to `ostrom-platform` during rollout. Explicit `--db` and
+`--socket` options select local administration.
+
+The systemd examples continue to use the `ostrom-platform` alias during rollout. Its bare daemon
+verbs and the existing rollup commands remain accepted. `ostrom-platform` and `ostrom-goal` are
+scheduled for removal on 2026-12-10. T3 read-only pairing remains on `ostrom-platform auth t3`
+during this transition. The `ostromd` client is now `ostrom-legacy`.
+
 ### How T3 Code fits as an element
 - T3 Code is one runtime connector (`src/connectors/t3/`) feeding normalized `agent`, `run`, `waiting_input`/`waiting_approval`, and `pr.watch_wake` facts from `t3-sg`, `hp-code-1`, and `hp-code-2` (all verified on T3 `v0.1.13`).
 - T3's `(environmentId, threadId, runId)` stays strictly separate from Ostrom's `agent.id` / `run.id` and Semon's `session_uid`. A long-lived T3 thread can switch native sessions across runs, so Ostrom never equates a T3 `threadId` with a provider native session ID.
@@ -63,10 +81,10 @@ Forward-only `STRICT` SQLite WAL migrations (`src/platform/migrations.ts`):
 
 The Decision Inbox eliminates informal relay errors where approvals live only in chat transcripts:
 
-1. **File:** A Manager or Chief PM submits a decision (`ostrom-platform decision create` / `POST /v1/decisions`) specifying `authority`, `category`, `urgency`, `title`, `evidence`, `recommendation`, and `options`. Rules in `team-policy.md` §1 determine whether `authority` must be `owner` or `chief_pm`.
+1. **File:** A Manager or Chief PM submits a decision (`ostrom decision create` / `POST /v1/decisions`) specifying `authority`, `category`, `urgency`, `title`, `evidence`, `recommendation`, and `options`. Rules in `team-policy.md` §1 determine whether `authority` must be `owner` or `chief_pm`.
 2. **Route:** `incident` and `blocking_today` owner decisions surface immediately for Chief PM escalation; `digest` decisions batch into the next 01:00Z / 13:00Z digest.
-3. **Answer:** The authorized decider records the answer once (`ostrom-platform decision answer <id>` / `POST /v1/decisions/:id/decide`), stamping `decided_by`, `decided_at`, `answer`, and `rationale`. The SQLite trigger blocks any later edit to those fields. **M1 trust boundary:** the write Unix socket (bound inside a `0700` directory with `0600` socket permissions) and direct SQLite database are restricted to the trusted operator/Chief PM OS account; `decided_by` is an operator attestation rather than an authenticated multi-tenant identity. Multi-principal write access requires derived caller identity before granting Managers write access to `/answer`.
-4. **Verify:** Before executing gated work, any Manager or automation runs `ostrom-platform decision verify <id> --json` (or `GET /v1/decisions/:id`). Exit code `0` means `status === "approved"`; any other state (`pending`, `rejected`, `superseded`, `expired`, or not found) exits non-zero (Repository Rule 4: a refusal is not a success). Weekly-plan approvals (`goal.approved_decision_id`) must reference an `approved` `weekly_plan` decision for that lane (or team-wide) and are cleared whenever a plan is modified without a new approval.
+3. **Answer:** The authorized decider records the answer once (`ostrom decision answer <id>` / `POST /v1/decisions/:id/decide`), stamping `decided_by`, `decided_at`, `answer`, and `rationale`. The SQLite trigger blocks any later edit to those fields. **M1 trust boundary:** the write Unix socket (bound inside a `0700` directory with `0600` socket permissions) and direct SQLite database are restricted to the trusted operator/Chief PM OS account; `decided_by` is an operator attestation rather than an authenticated multi-tenant identity. Multi-principal write access requires derived caller identity before granting Managers write access to `/answer`.
+4. **Verify:** Before executing gated work, any Manager or automation runs `ostrom decision verify <id> --json` (or `GET /v1/decisions/:id`). Exit code `0` means `status === "approved"`; any other state (`pending`, `rejected`, `superseded`, `expired`, or not found) exits non-zero (Repository Rule 4: a refusal is not a success). Weekly-plan approvals (`goal.approved_decision_id`) must reference an `approved` `weekly_plan` decision for that lane (or team-wide) and are cleared whenever a plan is modified without a new approval.
 
 ## 5. Spend adapter boundary (Semon PM contract)
 
@@ -134,9 +152,9 @@ The service expects Node and `ostrom-platform` on its PATH. Set PATH in a user s
 if they are installed elsewhere.
 
 ```sh
-ostrom-platform adoption collect --socket "$XDG_RUNTIME_DIR/ostrom/platform.sock" \
+ostrom adoption collect --socket "$XDG_RUNTIME_DIR/ostrom/platform.sock" \
   --products-config contrib/adoption/products.json
-ostrom-platform adoption summary
+ostrom adoption summary
 install -D -m 0644 contrib/adoption/products.json \
   "${XDG_CONFIG_HOME:-$HOME/.config}/ostrom/contrib/adoption/products.json"
 install -d ~/.config/systemd/user
@@ -164,7 +182,7 @@ Traffic snapshot deltas also require complete weeks in both snapshots.
 
 The daily adoption service also reads `~/.config/ostrom/adoption-bluesky.json` when it exists
 (under `$XDG_CONFIG_HOME/ostrom` if configured). To run only this collection, use
-`ostrom-platform adoption collect --posts-only`. Select a different file with
+`ostrom adoption collect --posts-only`. Select a different file with
 `--bluesky-config <path>`. A missing explicit file or an invalid config fails the command.
 
 ```json
@@ -195,7 +213,7 @@ week-over-week changes when comparable counts exist.
 ### Blog page views from Vercel
 
 The daily adoption service reads `~/.config/ostrom/adoption-vercel.json` when present. Use
-`ostrom-platform adoption collect --pages-only` to collect only page views. Both Vercel files
+`ostrom adoption collect --pages-only` to collect only page views. Both Vercel files
 live under `$XDG_CONFIG_HOME/ostrom` when set. The `--vercel-config` and `--vercel-token-file`
 flags select different files. A missing explicit file or invalid config fails the command.
 
