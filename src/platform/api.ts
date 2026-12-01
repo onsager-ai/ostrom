@@ -305,7 +305,9 @@ function sqliteStatus(error: Error): number | undefined {
 function apiError(error: unknown): PlatformApiError {
   if (error instanceof PlatformApiError) return error;
   if (error instanceof M4WritePolicyError) return new PlatformApiError(403, error.message, error.code);
-  if (error instanceof M4AuditWriteError) return new PlatformApiError(500, error.message, "audit_write_failed");
+  if (error instanceof M4AuditWriteError) {
+    return new PlatformApiError(500, "The T3 action succeeded, but the success audit could not be written", "audit_write_failed");
+  }
   if (error instanceof M4BusyError) return new PlatformApiError(409, error.message);
   if (error instanceof T3PairingError) return new PlatformApiError(400, error.message);
   if (error instanceof T3AdapterError) return new PlatformApiError(502, error.message);

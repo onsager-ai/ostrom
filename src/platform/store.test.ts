@@ -12,7 +12,7 @@ import type { OperatorAction, PolicyErrorCode, VerifiedOwnerActor } from "./m4-w
 import { pilotAttemptFixture, pilotHost, pilotReport, pilotSha } from "./pilot-attempts.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
-import { DecisionStateError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
+import { DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
 import type { CreateDecisionInput, T3HostUpdate, T3PrInput } from "./store.ts";
 import type { SpendRollup, SyncDigestRemindersInput } from "./types.ts";
 
@@ -1045,7 +1045,12 @@ test("pairing writes require owner clicks and commit the host and audit together
     () => store.setHostFullAccessOptIn({ ...target, enabled: "yes" }));
   db.exec(`CREATE TRIGGER reject_pair_approve BEFORE INSERT ON operator_audit_log WHEN new.action = 'pair_approve'
     BEGIN SELECT RAISE(ABORT, 'reject fixture audit'); END`);
-  assert.throws(() => store.approveHostPairing({ ...pairing, ownerConfirmed: true }), /reject fixture audit/);
+  assert.throws(() => store.approveHostPairing({ ...pairing, ownerConfirmed: true }), (error) => {
+    assert(error instanceof M4AuditWriteError);
+    assert(error.cause instanceof Error);
+    assert.match(error.cause.message, /reject fixture audit/);
+    return true;
+  });
   assert.equal(store.listOrchestratorHosts(now)[0]?.status, "pending");
   assert.equal(db.prepare("SELECT token_secret_ref FROM orchestrator_host_pairing").get()?.["token_secret_ref"], null);
   db.exec("DROP TRIGGER reject_pair_approve");

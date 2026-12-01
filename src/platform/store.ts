@@ -36,7 +36,7 @@ export class PlatformNotFoundError extends Error {}
 export class PlatformForbiddenError extends Error {}
 export class M4AuditWriteError extends Error {
   constructor(cause: unknown) {
-    super("The T3 action succeeded, but the success audit could not be written", { cause });
+    super("The success audit could not be written", { cause });
     this.name = "M4AuditWriteError";
   }
 }
