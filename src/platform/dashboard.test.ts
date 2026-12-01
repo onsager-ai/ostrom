@@ -1155,8 +1155,8 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   assert(times.some(({ title, attrs }) => title === expiry && attrs.get("datetime") === expiry));
   assert(times.some(({ title, attrs }) => title === occurredAt && attrs.get("datetime") === occurredAt));
   const links = previewNodes(view).filter(({ tag }) => tag === "a");
-  assert.deepEqual(links.map(({ href }) => href), [1, 6, 5, 2, 3].map((number) =>
-    `https://github.com/${number === 1 ? "ORG/Platform" : "org/platform"}/pull/${number}`));
+  assert.deepEqual(links.map(({ href }) => href), ["#control", ...[1, 6, 5, 2, 3].map((number) =>
+    `https://github.com/${number === 1 ? "ORG/Platform" : "org/platform"}/pull/${number}`)]);
   const disclosure = () => previewNodes(view).find((node) => node.tag === "details" && node.children[0]?.textContent === "Closed and draft PRs (2)");
   const folded = disclosure();
   assert(folded);
