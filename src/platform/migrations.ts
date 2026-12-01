@@ -575,6 +575,55 @@ const migrations = [
     report_json TEXT NOT NULL CHECK (json_valid(report_json))
   ) STRICT;
   `,
+  `
+  CREATE TABLE IF NOT EXISTS pilot_attempt (
+    host_id TEXT NOT NULL,
+    attempt_id TEXT NOT NULL,
+    attempt_n INTEGER NOT NULL CHECK (attempt_n > 0),
+    bucket TEXT NOT NULL CHECK (bucket IN ('confirmed', 'provisional')),
+    job_kind TEXT NOT NULL,
+    tier TEXT NOT NULL,
+    attempt_outcome TEXT NOT NULL,
+    failure_reason TEXT,
+    verdict TEXT,
+    head_sha TEXT,
+    provenance_json TEXT NOT NULL CHECK (json_valid(provenance_json)),
+    provider TEXT GENERATED ALWAYS AS (json_extract(provenance_json, '$.dispatch.provider')) VIRTUAL NOT NULL,
+    dispatched_at TEXT GENERATED ALWAYS AS (json_extract(provenance_json, '$.dispatch.at')) VIRTUAL NOT NULL,
+    completed_at TEXT GENERATED ALWAYS AS (json_extract(provenance_json, '$.handback.at')) VIRTUAL NOT NULL,
+    source_thread_id TEXT GENERATED ALWAYS AS (json_extract(provenance_json, '$.handback.threadId')) VIRTUAL NOT NULL,
+    child_thread_id TEXT GENERATED ALWAYS AS (json_extract(provenance_json, '$.dispatch.threadId')) VIRTUAL NOT NULL,
+    dispatch_message_id TEXT GENERATED ALWAYS AS (json_extract(provenance_json, '$.dispatch.messageId')) VIRTUAL NOT NULL,
+    handback_message_id TEXT GENERATED ALWAYS AS (json_extract(provenance_json, '$.handback.messageId')) VIRTUAL NOT NULL,
+    review_message_id TEXT GENERATED ALWAYS AS (json_extract(provenance_json, '$.review.messageId')) VIRTUAL,
+    early_stop_message_id TEXT GENERATED ALWAYS AS (json_extract(provenance_json, '$.earlyStop.messageId')) VIRTUAL,
+    recorded_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (host_id, attempt_id, attempt_n)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS pilot_attempt_by_cohort ON pilot_attempt(job_kind, tier);
+  CREATE INDEX IF NOT EXISTS pilot_attempt_by_head ON pilot_attempt(head_sha);
+  CREATE INDEX IF NOT EXISTS pilot_attempt_by_dispatch ON pilot_attempt(dispatched_at);
+
+  CREATE TABLE IF NOT EXISTS pilot_attempt_unjoined (
+    host_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    source_json TEXT NOT NULL CHECK (json_valid(source_json)),
+    fields_json TEXT CHECK (json_valid(fields_json)),
+    attempt_id TEXT GENERATED ALWAYS AS (json_extract(fields_json, '$.attemptId')) VIRTUAL,
+    attempt_n INTEGER GENERATED ALWAYS AS (json_extract(fields_json, '$.attemptN')) VIRTUAL,
+    job_kind TEXT GENERATED ALWAYS AS (json_extract(fields_json, '$.jobKind')) VIRTUAL,
+    tier TEXT GENERATED ALWAYS AS (json_extract(fields_json, '$.tier')) VIRTUAL,
+    provider TEXT GENERATED ALWAYS AS (json_extract(source_json, '$.provider')) VIRTUAL NOT NULL,
+    thread_id TEXT GENERATED ALWAYS AS (json_extract(source_json, '$.threadId')) VIRTUAL NOT NULL,
+    observed_at TEXT GENERATED ALWAYS AS (json_extract(source_json, '$.at')) VIRTUAL NOT NULL,
+    recorded_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (host_id, message_id)
+  ) STRICT;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

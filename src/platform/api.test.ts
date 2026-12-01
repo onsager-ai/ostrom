@@ -11,6 +11,7 @@ import { offsetDay } from "./adoption.ts";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import type { generateOwnerDigest } from "./digest.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
+import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore, weekOf } from "./store.ts";
 import type { T3PrInput, T3ThreadSnapshot } from "./store.ts";
@@ -22,10 +23,10 @@ const entry = {
   category: "release", recommendation: "Release after review", requestedBy: "product",
 } as const;
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, now: () => Date | string = () => new Date()) {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-api-"));
   const socketPath = join(directory, "api.sock");
-  const store = PlatformStore.open(":memory:");
+  const store = PlatformStore.open(":memory:", { now });
   const server = await startPlatformApiServer({ store, socketPath });
   t.after(async () => {
     try {
@@ -46,6 +47,34 @@ test("the platform health summary includes Factory metrics", async (t) => {
   assert.equal(factory.ownerInteractionsPerUnit.s5BaselinePerDay, 53);
   assert.match(factory.ownerInteractionsPerUnit.s5BaselineSource, /Brief #17/);
   assert.equal(factory.dailySeries14d.length, 14);
+});
+
+test("the socket validates pilot ingestion atomically and serves filtered reads", async (t) => {
+  const at = "2026-11-27T01:00:00.000Z";
+  const { client } = await fixture(t, () => at);
+  const route = "/v1/pilot-attempts";
+  const attempt = pilotAttemptFixture(1, at);
+  await assert.rejects(client.request("POST", route, pilotReport({
+    confirmed: [attempt, { ...attempt, fields: { ...attempt.fields, attemptN: 0 } }],
+  })), { status: 400 });
+  const list = (query = "") => client.request<ReturnType<PlatformStore["listPilotAttempts"]>>("GET", route + query);
+  assert.equal((await list()).attempts.length, 0);
+  await assert.rejects(client.request("POST", route, { pilotAttempts: { available: false } }), { status: 400 });
+  const supplied = { ...attempt, dispatch: { ...attempt.dispatch, text: "PRIVATE_FIXTURE" },
+    fields: { ...attempt.fields, summary: "PRIVATE_FIXTURE" } };
+  assert.deepEqual(await client.request("POST", route, { pilotAttempts: { ...pilotReport(), confirmed: [supplied] } }),
+    { hostId: pilotHost, upsertedAttempts: 1, upsertedUnjoined: 0 });
+  const report = await list(`?host=${pilotHost}&jobKind=repo-change&tier=luna&bucket=confirmed&days=1`);
+  assert.equal(report.windowDays, 1);
+  assert.equal(report.attempts.length, 1);
+  assert.deepEqual(report.attempts[0]?.dispatch, attempt.dispatch);
+  assert.deepEqual(report.attempts[0]?.fields, attempt.fields);
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE_FIXTURE/);
+  assert.equal((await list("?host=second-fixture")).attempts.length, 0);
+  assert.equal((await list("?bucket=provisional")).attempts.length, 0);
+  for (const query of ["?days=0", "?days=91", "?days=1.5", "?days=", "?bucket=invalid"]) {
+    await assert.rejects(list(query), { status: 400 });
+  }
 });
 
 test("Factory ingestion accepts verified merges and aggregate owner interactions over the socket", async (t) => {

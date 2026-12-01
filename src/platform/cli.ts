@@ -70,6 +70,7 @@ const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <
   factory sync-merges [--tracked-repos-file <path>] [--days N]
   owner-interactions collect --host HOST_ID [--t3-db <path>] [--pilot-attempts]
   owner-interactions record-rollup --stdin-json
+  pilot-attempts record --stdin-json
   friction add --kind KIND --summary TEXT [--lane SLUG] [--rule CODE]
   friction list [--status STATUS]
   auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]
@@ -161,6 +162,7 @@ const commands = new Map<string, { operands: number; flags: string }>([
   ["factory sync-merges", { operands: 0, flags: "tracked-repos-file days" }],
   ["owner-interactions collect", { operands: 0, flags: "host t3-db pilot-attempts" }],
   ["owner-interactions record-rollup", { operands: 0, flags: "stdin-json" }],
+  ["pilot-attempts record", { operands: 0, flags: "stdin-json" }],
   ["policy list", { operands: 0, flags: "" }],
   ["reminder sync", { operands: 0, flags: "stdin-json" }],
   ["reminder list", { operands: 0, flags: "source" }],
@@ -525,6 +527,9 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     case "owner-interactions record-rollup":
       if (!flags.has("--stdin-json")) throw new UsageError("owner-interactions record-rollup requires --stdin-json");
       return { data: await call("POST", "/v1/owner-interactions/rollups", parseJson(await text(stdin), "stdin-json")) };
+    case "pilot-attempts record":
+      if (!flags.has("--stdin-json")) throw new UsageError("pilot-attempts record requires --stdin-json");
+      return { data: await call("POST", "/v1/pilot-attempts", parseJson(await text(stdin), "stdin-json")) };
     case "policy list":
       return { data: await call("GET", "/v1/policy/rules") };
     case "reminder sync":
@@ -807,6 +812,7 @@ export async function runPlatformCli(argv: readonly string[], io: CliIO = {}): P
     }
 
     if (db !== undefined && socket !== undefined) throw new UsageError("choose --db or --socket");
+    if (command === "pilot-attempts record" && db !== undefined) throw new UsageError("pilot-attempts record requires the platform socket");
     if (command === "owner-interactions collect") {
       if (db !== undefined || socket !== undefined) throw new UsageError("owner-interactions collect does not use --db or --socket");
       const { optional, required } = flagReaders(flags);

@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 
+import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
+import { runPlatformCli } from "./cli.ts";
 import { readNativeT3OwnerInteractions } from "./owner-interactions.ts";
+import { PlatformStore } from "./store.ts";
 
 test("native T3 owner interaction collection returns daily history and the latest 35 days of hourly counts", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ostrom-native-t3-"));
@@ -147,6 +151,34 @@ function pilotFixture(t: TestContext) {
   const read = () => readNativeT3OwnerInteractions(path, "fixture-host", undefined, "pilot");
   return { path, thread, message, read };
 }
+
+test("pilot-attempts record accepts the collector CLI output directly over the socket", async (t) => {
+  const { path, thread, message, read } = pilotFixture(t);
+  thread("manager");
+  thread("child", "manager");
+  message("dispatch", "child", "codex", dispatch(1, "repo-change"), { parent: "manager" });
+  message("handback", "manager", "claude", handback(1, { route: "repo-change" }));
+  let exported = "";
+  const failOnStderr = { write: (message: string) => assert.fail(message) };
+  assert.equal(await runPlatformCli(["owner-interactions", "collect", "--host", "fixture-host", "--t3-db", path, "--pilot-attempts"], {
+    stdout: { write: (chunk) => { exported += chunk; } }, stderr: failOnStderr,
+  }), 0);
+  const store = PlatformStore.open(":memory:", { now: () => "2026-11-29T12:00:00Z" });
+  const socketPath = join(dirname(path), "platform.sock");
+  const api = await startPlatformApiServer({ store, socketPath });
+  t.after(async () => { await api.close(); store.close(); });
+  let result = "";
+  assert.equal(await runPlatformCli(["--socket", socketPath, "--json", "pilot-attempts", "record", "--stdin-json"], {
+    stdin: Readable.from([exported]), stdout: { write: (chunk) => { result += chunk; } }, stderr: failOnStderr,
+  }), 0);
+  assert.deepEqual(JSON.parse(result), { hostId: "fixture-host", upsertedAttempts: 1, upsertedUnjoined: 0 });
+  const { attempts } = await new PlatformApiClient(socketPath)
+    .request<ReturnType<PlatformStore["listPilotAttempts"]>>("GET", "/v1/pilot-attempts");
+  const [record] = attempts;
+  assert.ok(record);
+  const { fields, dispatch: brief, handback: resultSource, review, earlyStop } = record;
+  assert.deepEqual({ fields, dispatch: brief, handback: resultSource, review, earlyStop }, read().confirmed[0]);
+});
 
 test("native T3 pilot attempt evidence joins across each provider with a clean export", (t) => {
   const { path, thread, message, read } = pilotFixture(t);

@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import { adoptionSnapshot, blueskyPost, blueskyProfile, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
+import { pilotAttemptFixture, pilotHost, pilotReport, pilotSha } from "./pilot-attempts.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
 import { DecisionStateError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
@@ -48,7 +49,8 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
-  db.exec("DROP TABLE semon_pricing_pilot");
+  db.exec("DROP TABLE pilot_attempt; DROP TABLE pilot_attempt_unjoined");
+  if (fromVersion <= 20) db.exec("DROP TABLE semon_pricing_pilot");
   if (fromVersion <= 19) db.exec("DROP TABLE owner_interaction_hourly");
   if (fromVersion <= 18) db.exec("DROP TABLE github_merged_pr; DROP TABLE owner_interaction_rollup; DROP TABLE owner_interaction_source");
   if (fromVersion <= 17) db.exec("DELETE FROM policy_rule WHERE code = 'digest_reminder'");
@@ -792,7 +794,7 @@ test("migration 20 adds one replaceable Semon pricing pilot report and preserves
   rewindMigrations(db, 20);
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 20);
+  assert.equal(db.prepare("SELECT version FROM platform_schema_version WHERE version = 20").get()?.["version"], 20);
   assert.equal(upgraded.getSemonPricingPilotReport(), null);
   assert.deepEqual(upgraded.getSpendSnapshot(snapshot.sessionUid), snapshot);
   assert.deepEqual(upgraded.recordSemonPricingPilotReport(semonPricingPilot), semonPricingPilot);
@@ -804,6 +806,106 @@ test("migration 20 adds one replaceable Semon pricing pilot report and preserves
   reopened.recordSemonPricingPilotReport(emptySemonPricingPilot);
   assert.deepEqual(upgraded.getSemonPricingPilotReport(), emptySemonPricingPilot);
   assert.equal(db.prepare("SELECT count(*) AS count FROM semon_pricing_pilot").get()?.["count"], 1);
+});
+
+test("migration 21 persists pilot evidence and promotes a provisional attempt across re-ingests", (t) => {
+  const { db, path } = disk(t);
+  rewindMigrations(db, 21);
+  let now = "2026-11-27T02:00:00.000Z";
+  const store = PlatformStore.open(path, { now: () => now });
+  t.after(() => store.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
+  for (const table of ["pilot_attempt", "pilot_attempt_unjoined"]) {
+    assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
+  }
+  assert.deepEqual(db.prepare("SELECT name FROM pragma_index_list('pilot_attempt') WHERE origin = 'c' ORDER BY name")
+    .all().map((row) => row["name"]), ["pilot_attempt_by_cohort", "pilot_attempt_by_dispatch", "pilot_attempt_by_head"]);
+
+  const attempt = pilotAttemptFixture(1, "2026-11-27T00:00:00.000Z");
+  const missing = { source: attempt.dispatch, kind: "dispatch", reason: "missing_handback", fields: attempt.fields } as const;
+  const malformed = { source: { ...attempt.dispatch, messageId: "malformed" }, kind: "multiple", reason: "malformed" } as const;
+  const wrongOrigin = { source: { ...attempt.dispatch, messageId: "wrong-origin" }, kind: "review",
+    reason: "wrong_origin", fields: { verdict: "pass", headSha: pilotSha } } as const;
+  const unjoined = pilotReport({ unjoined: [missing, malformed, wrongOrigin] });
+  assert.deepEqual(store.recordPilotAttempts(unjoined), { hostId: pilotHost, upsertedAttempts: 0, upsertedUnjoined: 3 });
+  assert.deepEqual(store.listPilotAttempts().unjoined.map(({ reason }) => reason).sort(),
+    ["malformed", "missing_handback", "wrong_origin"]);
+  const provisional = { ...attempt, fields: { ...attempt.fields, outcome: "early_stop", failureReason: "early_stop" },
+    handback: { ...attempt.handback, messageId: "early-stop" } } as const;
+  assert.deepEqual(store.recordPilotAttempts(pilotReport({ provisional: [provisional] })),
+    { hostId: pilotHost, upsertedAttempts: 1, upsertedUnjoined: 0 });
+  const firstRecordedAt = now;
+  now = "2026-11-27T03:00:00.000Z";
+  const confirmed = { ...attempt, handback: { ...attempt.handback, at: now }, earlyStop: provisional.handback };
+  assert.deepEqual(store.recordPilotAttempts({ pilotAttempts: pilotReport({ confirmed: [confirmed] }) }),
+    { hostId: pilotHost, upsertedAttempts: 1, upsertedUnjoined: 0 });
+  assert.deepEqual(store.recordPilotAttempts(pilotReport({ confirmed: [confirmed], provisional: [provisional], unjoined: unjoined.unjoined })),
+    { hostId: pilotHost, upsertedAttempts: 0, upsertedUnjoined: 0 });
+  const reopened = PlatformStore.open(path, { now: () => now });
+  t.after(() => reopened.close());
+  const report = reopened.listPilotAttempts();
+  assert.deepEqual(report.totals, { confirmed: 1, provisional: 0, unjoined: 2, ciVerifiedMerges: 0 });
+  assert.deepEqual(report.attempts, [{ ...confirmed, hostId: pilotHost, bucket: "confirmed", recordedAt: firstRecordedAt,
+    updatedAt: now, ciVerifiedMerge: null }]);
+  assert.deepEqual({ ...db.prepare(`SELECT provider, source_thread_id, child_thread_id, dispatch_message_id,
+    handback_message_id, early_stop_message_id FROM pilot_attempt`).get() }, {
+    provider: "codex", source_thread_id: "manager-1", child_thread_id: "child-1", dispatch_message_id: "dispatch-1",
+    handback_message_id: "handback-1", early_stop_message_id: "early-stop",
+  });
+});
+
+test("pilot reports filter attempts and unjoined records and attribute only exact verified merges", (t) => {
+  const at = "2026-11-27T01:00:00.000Z";
+  const store = memory(t);
+  const otherSha = "b".repeat(40);
+  const failedSha = "c".repeat(40);
+  const verified = pilotAttemptFixture(1, at);
+  const failed = pilotAttemptFixture(2, at, { tier: "sol", outcome: "failed", failureReason: "ci_fail", verdict: "fail", headSha: failedSha });
+  const blocked = pilotAttemptFixture(3, at, { jobKind: "ci-log", outcome: "blocked", failureReason: "quota_or_route",
+    verdict: null, headSha: null });
+  const early = pilotAttemptFixture(4, at, { jobKind: "ci-log", tier: "sol", outcome: "early_stop",
+    failureReason: "early_stop", headSha: otherSha });
+  const yesterday = pilotAttemptFixture(5, "2026-11-26T23:59:59.999Z", { headSha: null, verdict: null });
+  const ancient = pilotAttemptFixture(6, "2026-08-01T00:00:00.000Z");
+  store.recordPilotAttempts(pilotReport({ confirmed: [verified, failed, blocked, yesterday, ancient], provisional: [early],
+    unjoined: [{ source: { ...blocked.dispatch, messageId: "extra-dispatch" }, kind: "dispatch",
+      reason: "missing_handback", fields: blocked.fields }] }));
+  store.recordPilotAttempts(pilotReport({ hostId: "second-fixture", confirmed: [verified] }));
+  const repository = "example-org/example-app";
+  store.upsertGitHubMergedPrs([pilotSha, otherSha, failedSha].map((headSha, index) =>
+    ({ repository, number: index + 1, mergedAt: at, headSha })));
+  store.recordGitHubPrCheck(repository, 1, { headSha: pilotSha, rollupState: "success", isDraft: false,
+    mergedChecked: true, totalChecks: 2, failedChecks: 0 });
+  store.recordGitHubPrCheck(repository, 2, { headSha: "d".repeat(40), rollupState: "success", isDraft: false,
+    mergedChecked: true, totalChecks: 2, failedChecks: 0 });
+  store.recordGitHubPrCheck(repository, 3, { headSha: failedSha, rollupState: "failure", isDraft: false,
+    mergedChecked: true, totalChecks: 1, failedChecks: 1 });
+  for (const hostId of [pilotHost, "second-fixture"]) {
+    store.upsertOwnerInteractionRollup({ hostId, days: [{ day: at.slice(0, 10),
+      typedMessages: 2, cardAnswers: 1, secretPrompts: 1, secretSaved: 1 }] });
+  }
+  const report = store.listPilotAttempts({ hostId: pilotHost, days: 1 });
+  assert.deepEqual(report.totals, { confirmed: 3, provisional: 1, unjoined: 1, ciVerifiedMerges: 1 });
+  assert.deepEqual(report.byCohort.map(({ jobKind, tier, outcomes, failureReasons, unjoined, ciVerifiedMerges }) =>
+    [jobKind, tier, outcomes, failureReasons, unjoined, ciVerifiedMerges]), [
+    ["ci-log", "luna", { blocked: 1 }, { quota_or_route: 1 }, 1, 0],
+    ["ci-log", "sol", { early_stop: 1 }, { early_stop: 1 }, 0, 0],
+    ["repo-change", "luna", { accepted: 1 }, {}, 0, 1],
+    ["repo-change", "sol", { failed: 1 }, { ci_fail: 1 }, 0, 0],
+  ]);
+  assert.deepEqual(report.attempts.map(({ ciVerifiedMerge }) => ciVerifiedMerge),
+    [{ repo: repository, number: 1, mergedAt: at, sha: pilotSha }, null, null, null]);
+  assert.deepEqual(report.ownerInteractionsContext, {
+    windowDays: 1, totalInteractions: 8, shippedUnits: 3, interactionsPerUnit: 2.67,
+    note: "Fleet-window context from owner_interaction_rollup + github_merged_pr (not per-attempt attributed)",
+  });
+  assert.deepEqual(store.listPilotAttempts({ jobKind: "ci-log", tier: "sol", bucket: "provisional" }).attempts
+    .map(({ fields }) => fields.attemptId), [early.fields.attemptId]);
+  const fleet = store.listPilotAttempts();
+  assert.equal(fleet.windowDays, 30);
+  assert.equal(fleet.totals.confirmed, 5);
+  assert.equal(fleet.totals.ciVerifiedMerges, 1);
+  assert.throws(() => store.listPilotAttempts({ days: 91 }), PlatformValidationError);
 });
 
 const s5BaselineSource =
