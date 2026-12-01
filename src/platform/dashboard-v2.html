@@ -1632,6 +1632,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         } catch (error) {
           issued = null;
           status.textContent = error.message;
+          submit.title = "";
           submit.disabled = cancel.disabled = false;
         }
       }, secondStep ? "" : "Requesting confirmation", "btn-primary");
@@ -1667,7 +1668,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       const expired = hosts.some(({ expiryWarning }) => expiryWarning === "expired");
       const expiring = hosts.some(({ expiryWarning }) => expiryWarning === "expiring_soon");
       warnings.hidden = !expired && !expiring;
-      const banner = controlWarning(expired ? "Host pairing expired. " : "Host token expires within 30 days. ");
+      const banner = controlWarning(expired ? "Host pairing expired. " : "Host token expires within 7 days. ");
       banner.append(link("Review Machine Pairing", "#control/pairing"));
       warnings.replaceChildren(banner);
       hostsChanged?.();

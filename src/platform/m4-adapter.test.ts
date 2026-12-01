@@ -132,6 +132,7 @@ test("failed full-access re-grant keeps the previous credential and discards onl
     id: hostId, connectorKind: "t3", endpointUrl: t3.endpoint,
   };
   let replacementRef: string | undefined;
+  let cleanupAuditThrew = false;
   const store = {
     getOrchestratorHost: () => host,
     getOrchestratorHostBinding: () => ({ tokenSecretRef: previousRef }),
@@ -139,7 +140,10 @@ test("failed full-access re-grant keeps the previous credential and discards onl
     recordOperatorAudit: (() => {
       let calls = 0;
       return () => {
-        if (++calls === 3) throw new Error("cleanup audit unavailable");
+        if (++calls === 2) {
+          cleanupAuditThrew = true;
+          throw new Error("cleanup audit unavailable");
+        }
       };
     })(),
     recordOperatorDenial: (error: Error) => assert.fail(`unexpected write policy denial: ${error.message}`),
@@ -159,6 +163,7 @@ test("failed full-access re-grant keeps the previous credential and discards onl
   await assert.rejects(control.write(`/v1/m4/hosts/${hostId}/full-access`, {
     confirmationToken: result.confirmationToken, challengeId: regrant.id, code: fixturePairCode,
   }, "owner@example.test"), { name: "M4WritePolicyError", code: "invalid_token_expiry" });
+  assert.equal(cleanupAuditThrew, true);
   assert(replacementRef);
   const previousToken = await loadToken(previousRef, secretDirectory);
   assert(previousToken);

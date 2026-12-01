@@ -1086,7 +1086,8 @@ test("pairing writes require owner clicks and commit the host and audit together
   assert.equal(approved.status, "reachable");
   assert.equal(approved.tokenExpiresAt, pairing.tokenExpiresAt);
   assert.equal(db.prepare("SELECT token_secret_ref FROM orchestrator_host_pairing").get()?.["token_secret_ref"], pairing.tokenSecretRef);
-  assert.equal(store.listOrchestratorHosts(now + 23 * dayMs)[0]?.expiryWarning, "expiring_soon");
+  assert.equal(store.listOrchestratorHosts(now + 23 * dayMs)[0]?.expiryWarning, "none");
+  assert.equal(store.listOrchestratorHosts(now + 29 * dayMs)[0]?.expiryWarning, "expiring_soon");
   assert.equal(store.listOrchestratorHosts(now + 30 * dayMs)[0]?.expiryWarning, "expired");
   assertM4Denial(store, "pair_approve", "host_not_pending",
     () => store.approveHostPairing({ ...pairing, ownerConfirmed: true }));

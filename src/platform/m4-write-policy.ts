@@ -3,7 +3,7 @@ import type { HostAccessCeiling, OrchestratorHost, OrchestratorSession, SendDeli
 const dayMs = 86_400_000;
 
 export function evaluateTokenExpiry(
-  expiresAt: string | null | undefined, nowMs = Date.now(), warningDays = 30,
+  expiresAt: string | null | undefined, nowMs = Date.now(), warningDays = 7,
 ): { warning: TokenExpiryWarning; daysRemaining: number | null } {
   if (expiresAt == null) return { warning: "none", daysRemaining: null };
   const remainingMs = Date.parse(expiresAt) - nowMs;
