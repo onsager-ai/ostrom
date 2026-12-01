@@ -47,10 +47,14 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
       const token = new URLSearchParams(url.hash.slice(1)).get("token");
       assert.match(token ?? "", /^[0-9a-f]{64}$/);
       const headers = { authorization: "Bearer " + token };
-      const page = await read(url, "/");
+      const page = await read(url, "/legacy");
       assert.equal(page.status, 200);
       assert.equal(page.body, await readFile(new URL("./dashboard.html", import.meta.url), "utf8"));
-      assert.equal((await read(url, "/dashboard.html")).body, page.body);
+      for (const path of ["/legacy", "/legacy/", "/dashboard.html"]) {
+        assert.equal((await read(url, path)).body, page.body);
+        assert.equal((await read(url, path, { origin: "https://foreign.example" })).status, 403);
+        assert.equal((await read(url, path, {}, "POST")).status, 405);
+      }
       assert.equal(page.headers["cache-control"], "no-store");
       assert.equal(page.headers["referrer-policy"], "no-referrer");
       assert.equal(page.headers["content-security-policy"],
@@ -69,7 +73,7 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
       assert(!page.body.includes("<script>invalid()</script>"));
 
       const previewHtml = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
-      for (const path of ["/preview", "/preview/", "/preview?style=a", "/preview?style=b"]) {
+      for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b"]) {
         const preview = await read(url, path);
         assert.equal(preview.status, 200);
         assert.equal(preview.body, previewHtml);
@@ -211,20 +215,30 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   assert.match(dashboard.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   const url = new URL(dashboard.url);
   const headers = { host: "dashboard.example", "cf-access-jwt-assertion": assertion };
-  for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/v1/hosts"]) {
+  for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/legacy", "/legacy/", "/dashboard.html", "/v1/hosts"]) {
     assert.equal((await read(url, path, { host: headers.host })).status, 403);
     assert.equal((await read(url, path, { ...headers, "cf-access-jwt-assertion": "invalid" })).status, 403);
   }
   const page = await read(url, "/", headers);
   assert.equal(page.status, 200);
   assert.match(page.body, /<html lang="en" data-auth="proxy">/);
-  for (const path of ["/preview", "/preview/", "/preview?style=a", "/preview?style=b"]) {
+  for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b"]) {
     const preview = await read(url, path, headers);
     assert.equal(preview.status, 200);
     assert.match(preview.body, /<html lang="en" data-auth="proxy">/);
-    assert.match(preview.body, /<title>Ostrom Preview<\/title>/);
+    assert.match(preview.body, /<title>Ostrom<\/title>/);
+    assert.equal(preview.body, page.body);
+    assert.match(String(preview.headers["content-security-policy"]), /; img-src data:$/);
     assert.equal((await read(url, path, { ...headers, host: url.host })).status, 403);
     assert.equal((await read(url, path, headers, "POST")).status, 405);
+  }
+  for (const path of ["/legacy", "/legacy/", "/dashboard.html"]) {
+    const legacy = await read(url, path, headers);
+    assert.equal(legacy.status, 200);
+    assert.match(legacy.body, /<html lang="en" data-auth="proxy">/);
+    assert.match(legacy.body, /id="live"/);
+    assert.doesNotMatch(String(legacy.headers["content-security-policy"]), /img-src/);
+    assert.equal((await read(url, path, { ...headers, origin: "https://foreign.example" })).status, 403);
   }
   const hosts = await read(url, "/v1/hosts", headers);
   assert.equal(hosts.status, 200);
@@ -271,7 +285,7 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
   assert.equal(tunnel.status, 405);
   assert.equal(tunnel.headers.allow, "GET");
   assert.equal((await read(url, "dashboard.example:443", { host: url.host }, "CONNECT")).status, 405);
-  for (const path of ["/", "/dashboard.html", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/v1/hosts", "/unknown"]) {
+  for (const path of ["/", "/legacy", "/legacy/", "/dashboard.html", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/v1/hosts", "/unknown"]) {
     assert.equal((await read(url, path, { host: proxyHeaders.host })).status, 401);
     assert.equal((await read(url, path, { ...proxyHeaders, authorization: `Bearer ${"0".repeat(64)}` })).status, 401);
   }
@@ -282,21 +296,24 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
   assert.equal(page.status, 200);
   assert.match(page.body, /<html lang="en" data-auth="proxy">/);
   assert(!page.body.includes(dashboardToken));
-  assert.equal((await read(url, "/dashboard.html", proxyHeaders)).body, page.body);
-  for (const path of ["/preview", "/preview/", "/preview?style=a", "/preview?style=b"]) {
+  const legacy = await read(url, "/legacy", proxyHeaders);
+  assert.equal(legacy.status, 200);
+  for (const path of ["/legacy/", "/dashboard.html"]) assert.equal((await read(url, path, proxyHeaders)).body, legacy.body);
+  for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b"]) {
     const preview = await read(url, path, proxyHeaders);
     assert.equal(preview.status, 200);
     assert.match(preview.body, /<html lang="en" data-auth="proxy">/);
-    assert.match(preview.body, /<title>Ostrom Preview<\/title>/);
+    assert.match(preview.body, /<title>Ostrom<\/title>/);
+    assert.equal(preview.body, page.body);
     assert(!preview.body.includes(dashboardToken));
   }
 
-  const script = /<script type="module">([\s\S]*?)<\/script>/.exec(page.body)?.[1];
+  const script = /<script type="module">([\s\S]*?)<\/script>/.exec(legacy.body)?.[1];
   assert(script);
   const windowSelect: { value: string; onchange?: () => void } = { value: "13:00Z" };
   const calls: string[] = [];
   const authorizationError = runInNewContext(`${script}\nread("/v1/hosts");`, {
-    location: { hash: "#system", pathname: "/", search: "" },
+    location: { hash: "#system", pathname: "/legacy", search: "" },
     history: { replaceState() { assert.fail("proxy navigation hash must survive startup"); } },
     localStorage: { getItem: () => null },
     document: {
@@ -400,7 +417,7 @@ test("public dashboard verifies Access JWTs and refreshes its key cache at a bou
   const withJwt = (assertion: string | string[], path = "/") =>
     read(url, path, { ...proxyHeaders, "cf-access-jwt-assertion": assertion });
 
-  for (const path of ["/", "/dashboard.html", "/v1/hosts", "/unknown"]) {
+  for (const path of ["/", "/preview", "/preview/", "/legacy", "/legacy/", "/dashboard.html", "/v1/hosts", "/unknown"]) {
     assert.equal((await read(url, path, proxyHeaders)).status, 403);
   }
   const valid = jwt();
@@ -728,13 +745,13 @@ test("T3 deep links encode both segments and follow evidence, lane, requester, o
 test("the loopback page removes the token fragment and retains authorization during hash navigation", async () => {
   const script = await dashboardScript();
   const token = "a".repeat(64);
-  const location = { hash: `#token=${token}`, pathname: "/", search: "" };
+  const location = { hash: `#token=${token}`, pathname: "/legacy", search: "" };
   const browser: { navigate?: () => void } = {};
   const calls: string[] = [];
   const authorization = runInNewContext(`${script}\nread("/v1/hosts");`, {
     location, URLSearchParams,
     history: { replaceState(_state: null, _title: string, path: string) {
-      assert.equal(path, "/");
+      assert.equal(path, "/legacy");
       location.hash = "";
     } },
     window: { addEventListener(_event: string, callback: () => void) { browser.navigate = callback; }, scrollTo() {} },
@@ -761,7 +778,7 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   assert.match(html, /color-scheme:\s*light dark/);
   assert.match(html, /grid-template-columns: 210px minmax\(0, 1fr\)/);
   assert.match(html, /\.app\.collapsed[^}]*50px minmax\(0, 1fr\)/);
-  assert.match(html, /\.mobile-bar \{[^}]*position: fixed[^}]*repeat\(5, minmax\(0, 1fr\)\)/);
+  assert.match(html, /\.mobile-bar \{[^}]*position: fixed[^}]*repeat\(6, minmax\(0, 1fr\)\)/);
   assert.match(html, /\.topbar \{[^}]*position: sticky/);
   assert.match(html, /\.inbox-list \{[^}]*border-right: 1px solid var\(--line\)/);
   assert.match(html, /\.rec-strip \{[^}]*border-left: 2px solid var\(--emerald\)/);
@@ -784,32 +801,51 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
     await readFile(new URL("../../docs/brand/favicon.svg", import.meta.url), "utf8"));
 });
 
-async function previewFunctions(proxy: boolean, responseFor = (_path: string): unknown => ({ status: "approved" })) {
+async function previewFunctions(proxy: boolean, responseFor = (_path: string): unknown => ({ status: "approved" }),
+  { hash, blockedStorage = false }: { hash?: string; blockedStorage?: boolean } = {}) {
   const script = await dashboardScript("./dashboard-v2.html");
   const calls: { path: string; options: RequestInit }[] = [];
   const routes: string[] = [];
   const token = "b".repeat(64);
-  const location = { hash: proxy ? "#factory" : `#token=${token}`, pathname: "/preview", search: "" };
-  const functions = runInNewContext(`${script.slice(0, script.indexOf('  window.addEventListener("hashchange"'))}
-    ({ resolveDecision, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea })`, {
+  const location = { hash: hash ?? (proxy ? "#factory" : `#token=${token}`), pathname: "/preview", search: "" };
+  const ids = new Map<string, PreviewTestElement>();
+  const events = new Map<string, () => void>();
+  const timers = new Map<number, () => void>();
+  const clipboard: string[] = [];
+  const element = (id: string) => {
+    if (!ids.has(id)) ids.set(id, mockPreviewElement("div"));
+    return ids.get(id)!;
+  };
+  element("host-count").textContent = "Connecting…";
+  const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
+  const functions = runInNewContext(`${source}
+    ({ resolveDecision, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands })`, {
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
       createElement: mockPreviewElement,
       createElementNS: (_namespace: string, tag: string) => mockPreviewElement(tag),
-      getElementById: () => mockPreviewElement("div"),
+      getElementById: element,
     },
-    navigator: { platform: "" },
-    window: { addEventListener() {} },
-    localStorage: { getItem: () => null, setItem() {} },
+    navigator: { platform: "", clipboard: { async writeText(text: string) { clipboard.push(text); } } },
+    window: { addEventListener(name: string, handler: () => void) { events.set(name, handler); }, scrollTo() {} },
+    setInterval(handler: () => void, delay: number) { timers.set(delay, handler); },
+    setTimeout() {},
+    clearTimeout() {},
+    localStorage: {
+      getItem() { if (blockedStorage) throw new Error("Storage blocked"); return null; },
+      setItem() { if (blockedStorage) throw new Error("Storage blocked"); },
+    },
     history: { replaceState(_state: null, _title: string, path: string) { routes.push(path); } },
     location, URLSearchParams, AbortSignal,
     async fetch(path: string, options: RequestInit) {
       calls.push({ path, options });
       if (path.includes("conflict")) return { ok: false, status: 409 };
+      if (path === "/v1/lanes/missing/detail") return { ok: false, status: 404 };
       return { ok: true, json: () => responseFor(path) };
     },
   });
-  return { functions, calls, routes, token };
+  return { functions, calls, routes, token, element, timers, clipboard,
+    navigate(hash: string) { location.hash = hash; events.get("hashchange")?.(); } };
 }
 
 interface PreviewTestElement {
@@ -819,8 +855,14 @@ interface PreviewTestElement {
   events: Map<string, () => void>;
   dataset: Record<string, string>;
   style: { setProperty(): void };
-  classList: { toggle(): void };
+  classList: { toggle(): void; add(): void; remove(): void };
   textContent: string;
+  title?: string;
+  href?: string;
+  value: string | number;
+  max?: number;
+  open?: boolean;
+  disabled?: boolean;
   className: string;
   hidden: boolean;
   isConnected: boolean;
@@ -828,6 +870,9 @@ interface PreviewTestElement {
   prepend(...nodes: PreviewTestElement[]): void;
   replaceChildren(...nodes: PreviewTestElement[]): void;
   setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  querySelector(tag: string): PreviewTestElement | undefined;
+  focus(): void;
   addEventListener(event: string, handler: () => void): void;
 }
 
@@ -836,12 +881,15 @@ function mockPreviewElement(tag: string): PreviewTestElement {
   const children: PreviewTestElement[] = [];
   const events = new Map<string, () => void>();
   return {
-    tag, attrs, children, events, dataset: {}, style: { setProperty() {} }, classList: { toggle() {} },
-    textContent: "", className: "", hidden: false, isConnected: true,
+    tag, attrs, children, events, dataset: {}, style: { setProperty() {} }, classList: { toggle() {}, add() {}, remove() {} },
+    textContent: "", value: "", className: "", hidden: false, isConnected: true,
     append(...nodes: PreviewTestElement[]) { children.push(...nodes); },
     prepend(...nodes: PreviewTestElement[]) { children.unshift(...nodes); },
     replaceChildren(...nodes: PreviewTestElement[]) { children.splice(0, children.length, ...nodes); },
     setAttribute(name: string, value: string) { attrs.set(name, value); },
+    removeAttribute(name: string) { attrs.delete(name); },
+    querySelector(tag) { return children.flatMap(previewNodes).find((node) => node.tag === tag); },
+    focus() {},
     addEventListener(event: string, handler: () => void) { events.set(event, handler); },
   };
 }
@@ -874,6 +922,7 @@ test("preview routes preserve adoption keys and legacy bookmarks and only accept
   assert.equal(functions.route(functions.routeLink("page", key)).key, key);
   assert.equal(functions.route("#adoption/page").kind, "page");
   assert.equal(functions.route("#adoption/post/%invalid").key, undefined);
+  assert.equal(functions.route("#system").page, "system");
   assert.equal(functions.route("#lane/example").slug, "example");
   assert.equal(functions.route("#lane/..").slug, undefined);
   assert.equal(functions.route("#report").page, "overview");
@@ -970,4 +1019,238 @@ test("preview renders six Factory formulas and distinguishes unobserved buckets 
   } finally {
     store.close();
   }
+});
+
+function previewNodes(node: PreviewTestElement): PreviewTestElement[] {
+  return [node, ...node.children.flatMap(previewNodes)];
+}
+const previewText = (node: PreviewTestElement) => previewNodes(node).map(({ textContent }) => textContent).filter(Boolean).join(" ");
+const browserTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+function operationsFixture() {
+  const occurredAt = "2026-11-20T09:00:00Z";
+  const expiry = "2026-11-20T12:00:00Z";
+  const lane = { id: "platform-id", slug: "platform", name: "Platform", status: "active", ownerAgentId: "manager" };
+  const goal = {
+    laneId: lane.id, weekStart: "2026-11-16", statement: "Ship the platform",
+    metricName: "Shipped units", metricCurrent: 2, metricTarget: 4, metricUnit: "PRs", approvedDecisionId: "approval-1",
+    weeklyPlan: { steps: [{ title: "Publish the spec" }, "Merge the follow-up"], nextStep: "Land the route swap" },
+  };
+  const decision = { id: "decision", laneId: lane.id, title: "Approve cutover", recommendation: "Approve the route swap",
+    status: "pending", authority: "owner", urgency: "blocking_today", createdAt: occurredAt };
+  const alerts = [
+    { laneId: lane.id, ruleCode: "pr_green_ci", summary: "Draft CI alert", detail: { repository: "ORG/Platform", number: 2 }, createdAt: occurredAt },
+    { laneId: lane.id, ruleCode: "two_failure_stop", summary: "Draft failure stop", detail: { repository: "org/platform", number: 2 }, createdAt: occurredAt },
+    { laneId: lane.id, ruleCode: "budget_warning", summary: "Budget warning", createdAt: expiry },
+    { laneId: null, ruleCode: "two_failure_stop", detail: { repository: "ORG/Platform", number: 1 }, summary: "Real failure stop", createdAt: occurredAt },
+    { laneId: null, ruleCode: "two_failure_stop", detail: { repository: "org/platform", number: 1 }, summary: "Newer failure stop", createdAt: expiry },
+  ];
+  const check = { repository: "org/platform", number: 1, rollupState: "failure", failedChecks: 2, totalChecks: 5,
+    isDraft: false, lastCheckedAt: occurredAt };
+  const linked = [
+    { prHost: "github.com", repository: "ORG/Platform", number: 1, state: "open", title: "Route swap", url: "https://github.com/ORG/Platform/pull/1" },
+    { prHost: "github.com", repository: "org/platform", number: 2, state: "open", title: "Draft fix", isDraft: true },
+    { prHost: "github.com", repository: "org/platform", number: 3, state: "merged", title: "Older merge" },
+    { prHost: "github.com", repository: "org/platform", number: 4, state: "open", title: "Unchecked change", url: "https://foreign.example/threads/4" },
+    { prHost: "gitlab.com", repository: "org/platform", number: 9, state: "open", title: "Foreign PR" },
+  ];
+  const friction = [
+    { laneId: lane.id, kind: "gate_block", summary: "Missing CI signal", createdAt: occurredAt },
+    { laneId: "other", kind: "correction", summary: "Other lane friction", createdAt: occurredAt },
+  ];
+  const spend = { status: "available", preferredUsd: 120, usdEst: 125, sourceReportedUsd: 119, billedUsd: 120,
+    coverage: "partial", source: "semon", observedAt: occurredAt, unpricedCount: 3, sessionCount: 2,
+    unlinkedRunCount: 4, missingSnapshotCount: 1, staleSnapshotCount: 0 };
+  const budgets = [
+    { id: "team-cap", scopeKind: "team", scopeId: null, period: "monthly", capUsd: 100, enabled: true, spend },
+    { id: "lane-cap", scopeKind: "lane", scopeId: lane.id, period: "weekly", capUsd: 10, enabled: false,
+      spend: { ...spend, observedAt: undefined, preferredUsd: null } },
+    { id: "daily-cap", scopeKind: "team", scopeId: null, period: "daily", capUsd: 2, enabled: false,
+      spend: { status: "unavailable" } },
+  ];
+  const stalled = { id: "stalled", agentId: "manager", laneId: lane.id, status: "running", model: "Sol", startedAt: occurredAt };
+  const health = {
+    hosts: [{ hostId: "east", label: "East", connectionState: "auth_expired", serverVersion: "1.2.3", tokenExpiresAt: expiry,
+      partialCoverage: true, lastError: "OAuth refresh failed" }, { hostId: "west", label: "West", connectionState: "connected" }],
+    agents: [
+      { id: "worker", laneId: lane.id, label: "A Worker", role: "worker", status: "active", hostId: "east" },
+      { id: "manager", laneId: null, label: "Z Manager", role: "lane_manager", status: "waiting", hostId: "east" },
+    ],
+    activeRuns: [stalled, { id: "active", agentId: "missing", status: "running", model: "Luna", startedAt: expiry, externalRunRef: "external-run" }],
+    stalledRuns: [stalled],
+    waits: [
+      { hostId: "east", threadId: "mcp:launch:one", kind: "user_input", questions: [{ question: "Ship it?" }], occurredAt },
+      { hostId: "east", threadId: "mcp:launch:two", kind: "approval", questions: [], occurredAt },
+    ],
+    pendingOwnerDecisions: [decision], githubPrs: [check,
+      { ...check, number: 2, isDraft: true }, { ...check, number: 5, rollupState: "success" },
+      { ...check, number: 6, rollupState: "pending" }],
+    budgets, spend,
+  };
+  const store = PlatformStore.open(":memory:");
+  const factory = store.readFactoryMetricsForRange({ range: "7d" }, "2026-11-28T13:00:00Z");
+  store.close();
+  function responseFor(path: string): unknown {
+    if (path === "/v1/hosts") return [];
+    if (path.startsWith("/v1/decisions?")) return [decision];
+    if (path === "/v1/health/summary") return health;
+    if (path === "/v1/prs") return linked;
+    if (path === "/v1/friction?status=open") return friction;
+    if (path === "/v1/lanes") return [lane];
+    if (path === "/v1/goals") return [];
+    if (path === "/v1/lanes/platform/detail") return {
+      lane, currentWeekGoal: null, prs: linked.slice(0, 1), timeline: [], spend, decisions: [decision],
+    };
+    if (path.startsWith("/v1/factory?")) return factory;
+    if (path.startsWith("/v1/spend/summary?")) return spend;
+    if (path.startsWith("/v1/digest?")) {
+      const window = new URLSearchParams(path.split("?")[1]).get("window");
+      return { window, markdown: `# Digest ${window}\n<script>text</script>`, sections: { lanes: [{ ...lane, goal }], policyAlerts: alerts } };
+    }
+    assert.fail(`Unexpected API read ${path}`);
+  }
+  return { responseFor, occurredAt, expiry, goal, alerts };
+}
+
+test("System renders Classic operations, folds draft and closed PRs, and switches digest windows", async () => {
+  const { responseFor, occurredAt, expiry } = operationsFixture();
+  const browser = await previewFunctions(true, responseFor, { hash: "#system", blockedStorage: true });
+  await browserTurn();
+  const view = browser.element("view");
+  const find = (tag: string, label?: string) => previewNodes(view).find((node) => node.tag === tag && (label === undefined || node.textContent === label));
+  assert.equal(browser.element("snapshot-banner").hidden, true);
+  assert.equal(browser.element("host-count").textContent, "0/0 hosts");
+  assert.match(browser.element("snapshot-age").textContent, /^Updated \d+s ago$/);
+  for (const id of ["rail-nav", "mobile-nav"]) {
+    const nav = browser.element(id);
+    assert.equal(nav.children.length, 6);
+    assert.equal(nav.children.find(({ href }) => href === "#system")?.attrs.get("aria-current"), "page");
+    assert.equal(nav.children.find(({ href }) => href === "#decisions")?.attrs.get("aria-label"), "Decisions, 1 pending");
+  }
+  assert(browser.functions.pageCommands.some(({ href }: { href: string }) => href === "#system"));
+  const system = previewText(view);
+  for (const expected of ["Per-Host Diagnostics", "2 agents · v1.2.3", "OAuth expired", "OAuth expiry unknown", "Partial coverage",
+    "OAuth refresh failed", "Open Waits", "mcp:launch:one", "Ship it?", "User input", "Approval", "Active Runs", "external-run",
+    "Stalled Runs", "Z Manager", "Sol", "Newer failure stop", "Budget warning", "2/5 checks failed", "Missing CI signal"]) {
+    assert(system.includes(expected), expected);
+  }
+  assert(system.indexOf("Newer failure stop") < system.indexOf("Real failure stop"));
+  assert(system.indexOf("Real failure stop") < system.indexOf("Budget warning"));
+  assert.doesNotMatch(system, /Draft CI alert|Draft failure stop|Foreign PR/);
+  const times = previewNodes(view).filter(({ tag }) => tag === "time");
+  assert(times.some(({ title, attrs }) => title === expiry && attrs.get("datetime") === expiry));
+  assert(times.some(({ title, attrs }) => title === occurredAt && attrs.get("datetime") === occurredAt));
+  const links = previewNodes(view).filter(({ tag }) => tag === "a");
+  assert.deepEqual(links.map(({ href }) => href), [1, 6, 5, 2, 3].map((number) =>
+    `https://github.com/${number === 1 ? "ORG/Platform" : "org/platform"}/pull/${number}`));
+  const disclosure = () => previewNodes(view).find((node) => node.tag === "details" && node.children[0]?.textContent === "Closed and draft PRs (2)");
+  const folded = disclosure();
+  assert(folded);
+  assert.equal(folded.open, false);
+  assert.match(previewText(folded), /Draft fix Draft .*Older merge/);
+  folded.open = true;
+  folded.events.get("toggle")?.();
+
+  const initialWindow = find("pre")?.textContent;
+  const initial = initialWindow?.match(/(01:00Z|13:00Z)/)?.[1];
+  assert(initial);
+  const windows = ["01:00Z", "13:00Z", "weekly"].filter((value) => value !== initial);
+  assert.equal(windows.length, 2);
+  for (const value of [...windows, initial]) {
+    const change = find("button", value);
+    assert(change);
+    const start = browser.calls.length;
+    change.events.get("click")?.();
+    assert(browser.calls.slice(start).some(({ path }) => path === `/v1/digest?window=${encodeURIComponent(value)}`));
+    await browserTurn();
+    assert.equal(find("pre")?.textContent, `# Digest ${value}\n<script>text</script>`);
+    assert.equal(disclosure()?.open, true);
+  }
+  const copy = find("button", "Copy Markdown");
+  assert(copy);
+  await copy.events.get("click")?.();
+  assert.equal(copy.textContent, "Copied");
+  assert.deepEqual(browser.clipboard, [find("pre")?.textContent]);
+});
+
+test("Factory reports monthly cap, all budgets, and spend coverage", async () => {
+  const { responseFor } = operationsFixture();
+  const browser = await previewFunctions(true, responseFor, { hash: "#factory" });
+  await browserTurn();
+  assert.equal(browser.element("snapshot-banner").hidden, true);
+  const view = browser.element("view");
+  const meter = previewNodes(view).find(({ tag }) => tag === "progress");
+  assert(meter);
+  assert.equal(meter.value, 100);
+  assert.equal(meter.max, 100);
+  assert.equal(meter.attrs.get("aria-label"), "Monthly spend $120.00 / $100.00 cap");
+  const text = previewText(view);
+  for (const expected of ["team-cap", "lane · platform-id · lane-cap · weekly", "disabled", "Estimated USD $125.00",
+    "Reported USD $119.00", "Billed USD $120.00", "Coverage partial", "3 unpriced steps across 2 sessions", "4 unlinked runs",
+    "No priced sessions", "Semon not enabled on this host"]) assert(text.includes(expected), expected);
+});
+
+test("Lane directory and detail keep earlier goals and show scoped operations, agents, and PRs", async () => {
+  const { responseFor, goal, alerts } = operationsFixture();
+  const browser = await previewFunctions(true, responseFor, { hash: "#lanes" });
+  await browserTurn();
+  const view = browser.element("view");
+  const goalLabels = [goal.statement, "Shipped units · 2/4 PRs", "Approved", "Publish the spec", "Merge the follow-up",
+    "Next: Land the route swap", "Blocker: Approve cutover"];
+  for (const label of goalLabels) assert(previewText(view).includes(label), label);
+  browser.navigate("#lane/platform");
+  await browserTurn();
+  const detail = previewText(view);
+  for (const label of [...goalLabels, "Open Decisions", "Policy Alerts", "Missing CI signal", alerts[3]!.summary,
+    "Closed and draft PRs (2)", "2/5 checks failed"]) assert(detail.includes(label), label);
+  assert.doesNotMatch(detail, /Other lane friction|Draft CI alert/);
+  const workers = previewNodes(view).find(({ textContent }) => textContent === "Workers & Runs");
+  assert(workers);
+  workers.events.get("click")?.();
+  const assigned = previewText(view);
+  assert.match(assigned, /Assigned Agents Z Manager Lane owner lane manager waiting Stalled run East A Worker worker active East/);
+  browser.navigate("#lane/missing");
+  await browserTurn();
+  assert.match(previewText(view), /Lane unavailable/);
+  assert(previewNodes(view).some(({ href, textContent }) => href === "#lanes" && textContent === "← Lanes"));
+});
+
+test("30-second refresh keeps the last good snapshot on failure and discards older responses", async () => {
+  const fixture = operationsFixture();
+  let healthResponse: () => unknown = () => fixture.responseFor("/v1/health/summary");
+  const browser = await previewFunctions(true, (path) => path === "/v1/health/summary" ? healthResponse() : fixture.responseFor(path),
+    { hash: "#system" });
+  await browserTurn();
+  const refresh = browser.timers.get(30_000);
+  assert(refresh);
+  const view = browser.element("view");
+  const before = previewText(view);
+  const banner = browser.element("snapshot-banner");
+  healthResponse = () => { throw new Error("Host disconnected"); };
+  refresh();
+  await browserTurn();
+  assert.equal(previewText(view), before);
+  assert.equal(banner.hidden, false);
+  assert.match(banner.textContent, /^Stale data — retrying in 30s/);
+
+  const older = Promise.withResolvers<unknown>();
+  healthResponse = () => older.promise;
+  refresh();
+  const health = fixture.responseFor("/v1/health/summary") as { hosts: object[] };
+  healthResponse = () => ({ ...health, hosts: [{ hostId: "new", label: "New fleet", connectionState: "connected" }] });
+  const callStart = browser.calls.length;
+  refresh();
+  await browserTurn();
+  assert(browser.calls.slice(callStart).some(({ path }) => path === "/v1/hosts"));
+  assert(browser.calls.slice(callStart).some(({ path }) => path === "/v1/decisions?status=pending&authority=owner"));
+  assert.equal(banner.hidden, true);
+  assert.match(previewText(view), /New fleet/);
+  older.resolve(health);
+  await browserTurn();
+  assert.match(previewText(view), /New fleet/);
+
+  const unavailable = await previewFunctions(true, () => { throw new Error("Offline"); }, { hash: "#system" });
+  await browserTurn();
+  assert.match(unavailable.element("snapshot-banner").textContent, /^Dashboard unavailable/);
+  assert.equal(unavailable.element("host-count").textContent, "Connecting…");
 });

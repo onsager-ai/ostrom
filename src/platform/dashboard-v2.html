@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Ostrom Preview</title>
-<!-- Embedded from docs/brand/favicon.svg to keep the preview self-contained. -->
+<title>Ostrom</title>
+<!-- Embedded from docs/brand/favicon.svg to keep the dashboard self-contained. -->
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiIgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByb2xlPSJpbWciIGFyaWEtbGFiZWw9Ik9zdHJvbSI+CiAgPHRpdGxlPk9zdHJvbTwvdGl0bGU+CiAgPHN0eWxlPgogICAgZyB7IGZpbGw6ICMxMTE7IH0KICAgIEBtZWRpYSAocHJlZmVycy1jb2xvci1zY2hlbWU6IGRhcmspIHsgZyB7IGZpbGw6ICNmMmYyZjI7IH0gfQogIDwvc3R5bGU+CiAgPGc+CiAgICA8cmVjdCB4PSIxMSIgeT0iMiIgd2lkdGg9IjEwIiBoZWlnaHQ9IjQiLz4KICAgIDxyZWN0IHg9IjI2IiB5PSIxMSIgd2lkdGg9IjQiIGhlaWdodD0iMTAiLz4KICAgIDxyZWN0IHg9IjExIiB5PSIyNiIgd2lkdGg9IjEwIiBoZWlnaHQ9IjQiLz4KICAgIDxyZWN0IHg9IjIiIHk9IjExIiB3aWR0aD0iNCIgaGVpZ2h0PSIxMCIvPgogICAgPHJlY3QgeD0iMTEiIHk9IjExIiB3aWR0aD0iMTAiIGhlaWdodD0iMTAiLz4KICA8L2c+Cjwvc3ZnPgo=">
 <style>
 :root {
@@ -83,10 +83,19 @@ kbd { font: inherit; color: var(--muted) }
   color: var(--muted); background: var(--raised);
 }
 .pill.good { color: var(--accent); background: var(--wash) }
+.pill.err { color: var(--risk); background: var(--raised) }
 .pill.warn { color: var(--amber); background: var(--amber-wash) }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none }
 .mobile-bar { display: none }
 .view { display: grid; gap: 26px; padding: 22px 26px 28px; min-width: 0; overflow-wrap: anywhere }
+.snapshot-banner { padding: 8px 14px; color: var(--risk); background: var(--raised) }
+.ops-row { display: grid; gap: 4px; padding: 9px 0; border-bottom: 1px solid var(--line) }
+.ops-row a, .back-link { color: var(--accent); text-decoration: underline }
+summary { cursor: pointer }
+.digest-markdown { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 8px 0 0 }
+.spend-meter { width: 100%; accent-color: var(--accent) }
+.lane-goal { padding: 0 8px 12px; border-bottom: 1px solid var(--line) }
+.goal-plan { margin: 0; padding-inline-start: 24px }
 .view.flush { padding: 0; gap: 0 }
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap }
 .stack { display: grid; gap: 10px; min-width: 0 }
@@ -141,12 +150,10 @@ a.kpi-cell:hover { background: var(--hover) }
 .bar-fill { height: 100%; border-radius: inherit; background: var(--emerald) }
 .waiting .bar-fill, .risk .bar-fill { background: var(--amber) }
 .paused .bar-fill { background: var(--muted) }
-.lane-tip, .chart-tt {
+.chart-tt {
   position: absolute; z-index: 3; background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--radius); padding: 8px 10px; box-shadow: 0 8px 24px #0003;
 }
-.lane-tip { display: none; top: 100%; right: 0; width: 215px; pointer-events: none }
-.bar-wrap:hover .lane-tip, .lane-row:focus-visible .lane-tip { display: block }
 .num { text-align: right }
 .custom-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 11px; border-radius: var(--radius); background: var(--wash) }
 .legend { display: flex; flex-wrap: wrap; gap: 5px 15px; margin: 8px 0 }
@@ -184,7 +191,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); padding-bottom: calc(62px + env(safe-area-inset-bottom)) }
   .sidebar, .rail-toggle, .cmd-label { display: none }
   .mobile-bar {
-    display: grid; position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(5, minmax(0, 1fr));
+    display: grid; position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(6, minmax(0, 1fr));
     background: var(--canvas); padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line);
   }
   .mobile-bar .nav-btn { display: grid; justify-items: center; gap: 2px; padding: 4px 0 }
@@ -207,6 +214,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .lane-head > span { white-space: nowrap }
   .hide-sm { display: none }
   .topbar-right { gap: 4px }
+  .topbar { flex-wrap: wrap }
   .crumbs .adoption-root { display: none }
   .chart-labels .middle { display: none }
 }
@@ -236,9 +244,11 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       <div class="topbar-right">
         <button id="cmd-open" class="cmd-trigger" type="button" aria-label="Command palette" aria-haspopup="dialog"><span class="cmd-label">Jump to… </span><kbd id="shortcut">Ctrl+K</kbd></button>
         <button id="theme-toggle" class="icon-btn" type="button"></button>
-        <span id="hosts" class="pill" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">—</span></span>
+        <span id="hosts" class="pill" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span></span>
+        <span id="snapshot-age" class="muted"></span>
       </div>
     </header>
+    <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
     <main id="view" class="view"><h1>Overview</h1></main>
   </div>
   <nav id="mobile-nav" class="mobile-bar" aria-label="Dashboard"></nav>
@@ -344,13 +354,52 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     if (error.status === 404) return "This record is unavailable.";
     return error.status ? error.message : "Could not reach the platform. Try again.";
   }
-  async function load(target, promise, render) {
-    target.replaceChildren(note("Loading…"));
+  let mountingView;
+  let activeView;
+  let refreshGeneration = 0;
+  const refreshInterval = 30_000;
+  function load(target, request, render, loading = "Loading…") {
+    target.replaceChildren(note(loading));
+    if (mountingView) {
+      mountingView.loads.push({ request, render });
+      return refreshView;
+    }
+    // The same view component can also be mounted on its own.
+    let generation = 0;
+    const reload = async () => {
+      const current = ++generation;
+      if (current > 1) target.replaceChildren(note(loading));
+      try {
+        const data = await request();
+        if (current === generation && target.isConnected) render(data);
+      } catch (error) {
+        if (current === generation && target.isConnected) target.replaceChildren(note(errorMessage(error)));
+      }
+    };
+    void reload();
+    return reload;
+  }
+  function updateSnapshotAge() {
+    const updatedAt = activeView?.updatedAt;
+    byId("snapshot-age").textContent = updatedAt == null ? ""
+      : `Updated ${duration(Math.max(0, Date.now() - updatedAt))} ago`;
+  }
+  async function refreshView() {
+    if (!activeView) return;
+    const snapshot = activeView;
+    const generation = ++refreshGeneration;
+    const banner = byId("snapshot-banner");
     try {
-      const data = await promise;
-      if (target.isConnected) render(data);
+      const results = await Promise.all(snapshot.loads.map(({ request }) => request()));
+      if (generation !== refreshGeneration) return;
+      snapshot.loads.forEach(({ render }, index) => render(results[index]));
+      snapshot.updatedAt = Date.now();
+      banner.hidden = true;
+      updateSnapshotAge();
     } catch (error) {
-      if (target.isConnected) target.replaceChildren(note(errorMessage(error)));
+      if (generation !== refreshGeneration) return;
+      banner.textContent = `${snapshot.updatedAt == null ? "Dashboard unavailable" : "Stale data"} — retrying in 30s. ${errorMessage(error)}`;
+      banner.hidden = false;
     }
   }
   function segments(options, selected, change, label, className = "seg") {
@@ -407,6 +456,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     lanes: ["Lanes", "Lanes"],
     factory: ["Factory", "Factory"],
     adoption: ["Adoption", "Adopt"],
+    system: ["System", "System"],
   };
   const adoptionTabs = [["product", "Open-Source"], ["post", "Published Posts"], ["page", "Blog Views"]];
   const routeLink = (kind, key) => `#adoption/${kind}/${encodeURIComponent(key)}`;
@@ -456,21 +506,27 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     crumbs.at(-1).setAttribute("aria-current", "page");
     byId("crumbs").replaceChildren(...crumbs);
   }
+  function preference(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+  function savePreference(key, value) {
+    try { localStorage.setItem(key, value); } catch { /* The change still applies for this visit. */ }
+  }
   function toggleRail(collapsed) {
     byId("app").classList.toggle("collapsed", collapsed);
     byId("rail-toggle").setAttribute("aria-expanded", String(!collapsed));
-    localStorage.setItem("ostrom-preview-sidebar", collapsed ? "collapsed" : "expanded");
+    savePreference("ostrom-preview-sidebar", collapsed ? "collapsed" : "expanded");
   }
   byId("rail-toggle").append(icon("rail"));
   byId("rail-toggle").addEventListener("click", () => toggleRail(!byId("app").classList.contains("collapsed")));
-  toggleRail(localStorage.getItem("ostrom-preview-sidebar") === "collapsed");
+  toggleRail(preference("ostrom-preview-sidebar") === "collapsed");
 
   const themes = ["system", "light", "dark"];
   let theme = "system";
   function setTheme(value) {
     theme = themes.includes(value) ? value : "system";
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("ostrom-preview-theme", theme);
+    savePreference("ostrom-preview-theme", theme);
     const control = byId("theme-toggle");
     control.replaceChildren(icon(theme));
     control.title = `Theme: ${theme}. Click to change.`;
@@ -478,7 +534,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   }
   const toggleTheme = () => setTheme(themes[(themes.indexOf(theme) + 1) % themes.length]);
   byId("theme-toggle").addEventListener("click", toggleTheme);
-  setTheme(localStorage.getItem("ostrom-preview-theme"));
+  setTheme(preference("ostrom-preview-theme"));
 
   let toastTimer;
   function toast(message) {
@@ -488,10 +544,11 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     status.hidden = false;
     toastTimer = setTimeout(() => { status.hidden = true; }, 5000);
   }
+  let digestWindow = new Date().getUTCHours() >= 13 ? "13:00Z" : "01:00Z";
+  const readDigest = () => read(`/v1/digest?${new URLSearchParams({ window: digestWindow })}`);
   async function copyDigest() {
     try {
-      const window = new Date().getUTCHours() >= 13 ? "13:00Z" : "01:00Z";
-      const { markdown } = await read(`/v1/digest?${new URLSearchParams({ window })}`);
+      const { markdown } = await readDigest();
       await navigator.clipboard.writeText(markdown);
       toast("Digest Markdown copied.");
     } catch (error) {
@@ -502,24 +559,13 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   byId("copy-digest").addEventListener("click", copyDigest);
 
   const decisionsPath = "/v1/decisions?status=all&authority=owner";
-  let badgeRequest = 0;
-  async function refreshStatus() {
-    const request = ++badgeRequest;
-    const hosts = byId("hosts");
-    const decisions = read("/v1/decisions?status=pending&authority=owner").catch(() => undefined);
-    try {
-      const records = await read("/v1/hosts");
-      const available = records.filter(({ connectionState }) => connectionState === "connected").length;
-      byId("host-count").textContent = records.length ? `${available}/${records.length}` : "—";
-      hosts.title = records.length ? `${available} connected · ${records.length - available} degraded` : "No hosts registered";
-      hosts.className = `pill ${!records.length ? "" : available === records.length ? "good" : "warn"}`;
-    } catch {
-      byId("host-count").textContent = "—";
-      hosts.title = "Host status unavailable";
-      hosts.className = "pill warn";
-    }
-    const records = await decisions;
-    if (request === badgeRequest) updateBadge(records);
+  function renderStatus([hosts, decisions]) {
+    const available = hosts.filter(({ connectionState }) => connectionState === "connected").length;
+    byId("host-count").textContent = `${available}/${hosts.length} hosts`;
+    const indicator = byId("hosts");
+    indicator.title = hosts.length ? `${available} connected · ${hosts.length - available} degraded` : "No hosts registered";
+    indicator.className = `pill ${!hosts.length ? "" : available === hosts.length ? "good" : "warn"}`;
+    updateBadge(decisions);
   }
 
   const seriesDefs = [
@@ -690,23 +736,16 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const error = el("span");
     error.setAttribute("role", "status");
     custom.append(group("label", "lineup", el("span", "From"), from), group("label", "lineup", el("span", "Through"), to), interval, apply, hint, error);
-    let current = 0;
-    async function select(options) {
-      const request = ++current;
-      output.replaceChildren(note("Loading Factory activity…"));
-      try {
-        const result = await read(factoryPath(options));
-        if (request !== current || !output.isConnected) return;
-        const graph = factoryChart(result);
-        const coverage = result.hourlyAvailable === false ? note("Some hourly interaction buckets are unavailable.") : null;
-        const activity = group("section", overview ? "stack" : "band stack",
-          ...(!overview ? [el("h2", "Factory Activity"), note(`${result.granularity === "hour" ? "Hourly" : "Daily"} · ${timestamp(result.from)} to ${timestamp(result.to)}`)] : []),
-          ...(coverage ? [coverage] : []), graph);
-        output.replaceChildren(...(overview ? [activity] : [factoryKpis(result), activity]));
-      } catch (error) {
-        if (request === current && output.isConnected) output.replaceChildren(note(errorMessage(error)));
-      }
-    }
+    const initial = overview ? "14d" : "7d";
+    let options = { range: initial };
+    const reload = load(output, () => read(factoryPath(options)), (result) => {
+      const graph = factoryChart(result);
+      const coverage = result.hourlyAvailable === false ? note("Some hourly interaction buckets are unavailable.") : null;
+      const activity = group("section", overview ? "stack" : "band stack",
+        ...(!overview ? [el("h2", "Factory Activity"), note(`${result.granularity === "hour" ? "Hourly" : "Daily"} · ${timestamp(result.from)} to ${timestamp(result.to)}`)] : []),
+        ...(coverage ? [coverage] : []), graph);
+      output.replaceChildren(...(overview ? [activity] : [factoryKpis(result), activity]));
+    }, "Loading Factory activity…");
     custom.addEventListener("submit", (event) => {
       event.preventDefault();
       const days = (Date.parse(to.value) - Date.parse(from.value)) / dayMs + 1;
@@ -716,79 +755,301 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         return;
       }
       error.textContent = "";
-      void select({ from: from.value, to: utcDay(Date.parse(to.value) + dayMs), granularity });
+      options = { from: from.value, to: utcDay(Date.parse(to.value) + dayMs), granularity };
+      void reload();
     });
-    const initial = overview ? "14d" : "7d";
     const controls = segments(overview ? ranges.slice(0, 3) : ranges, initial, (range) => {
       custom.hidden = range !== "custom";
-      if (range !== "custom") void select({ range });
+      if (range !== "custom") {
+        options = { range };
+        void reload();
+      }
     }, "Factory time range");
     target.append(group("header", "sec-head", el(overview ? "h2" : "h1", overview ? "Factory Activity" : "Factory"), controls), custom, output);
-    void select({ range: initial });
   }
   function overviewView(target) {
     const kpis = el("div", "", "kpi-grid");
     const activity = el("section", "", "band stack");
     target.append(heading("Overview"), kpis, activity);
     rangeArea(activity, true);
-    void load(kpis, Promise.allSettled([read(decisionsPath), read(factoryPath({ range: "7d" })), read("/v1/lanes")]),
+    load(kpis, () => Promise.all([read(decisionsPath), read(factoryPath({ range: "7d" })), read("/v1/lanes")]),
       ([inbox, factory, lanes]) => {
-        const pending = inbox.value?.filter(({ status }) => status === "pending");
-        const i = factory.value?.ownerInteractionsPerUnit;
-        const active = lanes.value?.filter(({ status }) => status === "active");
-        const foot = (result, caption) => result.status === "rejected" ? errorMessage(result.reason) : caption;
+        const pending = inbox.filter(({ status }) => status === "pending");
+        const i = factory.ownerInteractionsPerUnit;
+        const active = lanes.filter(({ status }) => status === "active");
         kpis.replaceChildren(
-          kpi("Decisions Inbox", number(pending?.length), foot(inbox, "Pending owner decisions"), { href: "#decisions" }),
-          kpi("Decision Prompts", number(i?.decisionPromptsPerDay), foot(factory, "Card answers + secret prompts · last 7 days"), {
-            href: "#factory", unit: "/ day", badge: baselineBadge(i?.decisionPromptsPerDay, s5PerDay(factory.value)),
+          kpi("Decisions Inbox", number(pending.length), "Pending owner decisions", { href: "#decisions" }),
+          kpi("Decision Prompts", number(i.decisionPromptsPerDay), "Card answers + secret prompts · last 7 days", {
+            href: "#factory", unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay, s5PerDay(factory)),
           }),
-          kpi("Shipped (7d)", number(i?.shippedUnits), foot(factory, i ? `${number(i.mergedPrs)} merged PRs · ${number(i.completedGoals)} completed goals` : ""), { href: "#factory", unit: "units" }),
-          kpi("Active Lanes", number(active?.length), foot(lanes, "Tracked lanes with active status"), { href: "#lanes" }));
+          kpi("Shipped (7d)", number(i.shippedUnits), `${number(i.mergedPrs)} merged PRs · ${number(i.completedGoals)} completed goals`, { href: "#factory", unit: "units" }),
+          kpi("Active Lanes", number(active.length), "Tracked lanes with active status", { href: "#lanes" }));
       });
+  }
+
+  function duration(ms) {
+    if (ms >= dayMs) return `${Math.floor(ms / dayMs)}d`;
+    if (ms >= 3_600_000) return `${Math.floor(ms / 3_600_000)}h`;
+    if (ms >= 60_000) return `${Math.floor(ms / 60_000)}m`;
+    return `${Math.floor(ms / 1000)}s`;
+  }
+  function age(iso, prefix = "", expiry = false) {
+    const elapsed = Date.now() - Date.parse(iso);
+    if (!Number.isFinite(elapsed)) return el("span", prefix + (expiry ? "expiry unknown" : "time unknown"), "muted");
+    const relative = elapsed < 1000 ? "just now" : `${duration(elapsed)} ago`;
+    const label = expiry ? elapsed < 0 ? `expires in ${duration(-elapsed)}` : `expired ${relative}` : relative;
+    const time = el("time", prefix + label, "muted");
+    time.setAttribute("datetime", iso);
+    time.title = iso;
+    return time;
+  }
+  const hostTones = { connected: "good", stale: "warn", auth_expired: "err", disconnected: "err" };
+  const checkTones = { success: "good", pending: "warn", failure: "err", error: "err" };
+  const hostLabels = (health) => new Map(health.hosts.map(({ hostId, label }) => [hostId, label]));
+  const newestFirst = (a, b) => b.createdAt.localeCompare(a.createdAt);
+  function opsRow(title, detail, ...tags) {
+    return group("div", "ops-row",
+      group("div", "lineup", typeof title === "string" ? el("strong", title) : title, ...tags),
+      ...(detail ? [note(detail)] : []));
+  }
+  function opsBand(title, items, empty) {
+    return band(title, ...(items.length ? items : [note(empty)]));
+  }
+  function hostRows(health) {
+    const counts = new Map();
+    for (const { hostId } of health.agents) counts.set(hostId, (counts.get(hostId) ?? 0) + 1);
+    return health.hosts.map((host) => {
+      const count = counts.get(host.hostId) ?? 0;
+      const row = opsRow(host.label ?? host.hostId,
+        `${count} ${count === 1 ? "agent" : "agents"}${host.serverVersion ? ` · v${host.serverVersion}` : ""}`,
+        pill(words(host.connectionState), hostTones[host.connectionState]), age(host.tokenExpiresAt, "OAuth ", true));
+      if (host.partialCoverage) row.append(pill("Partial coverage · reconciliation reached its thread limit", "warn"));
+      if (host.lastError) row.append(note(host.lastError));
+      return row;
+    });
+  }
+  function waitRows(health) {
+    const labels = hostLabels(health);
+    return health.waits.map((wait) => {
+      const questions = Array.isArray(wait.questions) ? wait.questions.map((item) => item?.question ?? item).join(" · ") : "";
+      return opsRow(wait.threadId, questions || labels.get(wait.hostId) || wait.hostId,
+        pill(wait.kind === "approval" ? "Approval" : "User input", "warn"), age(wait.occurredAt));
+    });
+  }
+  function runRows(runs, agents, stalledIds) {
+    const names = new Map(agents.map(({ id, label }) => [id, label]));
+    return runs.map((run) => {
+      const status = stalledIds.has(run.id) ? "stalled" : run.status;
+      return opsRow(names.get(run.agentId) ?? run.externalRunRef ?? run.id, run.model,
+        pill(words(status), status === "running" ? "good" : status === "stalled" ? "err" : "warn"),
+        ...(run.startedAt ? [age(run.startedAt, "started ")] : []));
+    });
+  }
+  function frictionRows(entries) {
+    return entries.map((item) => opsRow(item.summary, "", pill(words(item.kind)), age(item.createdAt)));
+  }
+
+  const githubPrKey = ({ repository, number }) => `${repository.toLowerCase()}#${number}`;
+  function githubPrs(checks, linked) {
+    const checksByKey = new Map(checks.map((pr) => [githubPrKey(pr), pr]));
+    const prs = new Map(checksByKey);
+    for (const pr of linked) {
+      if (pr.prHost.toLowerCase() !== "github.com") continue;
+      const key = githubPrKey(pr);
+      const check = checksByKey.get(key);
+      const existing = prs.get(key);
+      const state = pr.state === "merged" ? "merged" : existing?.state ?? pr.state;
+      prs.set(key, {
+        ...pr, ...existing, ...check, state, title: existing?.title ?? pr.title,
+        isDraft: check?.isDraft ?? existing?.isDraft ?? pr.isDraft,
+        rollupState: state === "closed" || state === "merged" ? "closed" : check?.rollupState ?? "unchecked",
+      });
+    }
+    return [...prs.values()];
+  }
+  const prDisclosureOpen = new Map();
+  function prRows(prs, viewKey) {
+    const rank = { failure: 0, error: 0, pending: 1, unchecked: 2, success: 3 };
+    const folded = (pr) => pr.rollupState === "closed" || pr.isDraft;
+    const open = prs.filter((pr) => !folded(pr)).sort((a, b) =>
+      rank[a.rollupState] - rank[b.rollupState] || a.repository.localeCompare(b.repository) || a.number - b.number);
+    const hidden = prs.filter(folded);
+    const render = (pr) => {
+      const title = `${pr.repository} #${pr.number}${pr.title ? ` · ${pr.title}` : ""}`;
+      const href = githubPr(pr.url ?? `https://github.com/${pr.repository}/pull/${pr.number}`);
+      const name = href ? link(title, href) : el("strong", title);
+      if (href) { name.target = "_blank"; name.rel = "noopener noreferrer"; }
+      return opsRow(name, pr.totalChecks == null ? "" : `${pr.failedChecks}/${pr.totalChecks} checks failed`,
+        ...(pr.isDraft ? [pill("Draft")] : []), pill(pr.rollupState, checkTones[pr.rollupState]),
+        ...(pr.lastCheckedAt ? [age(pr.lastCheckedAt, "checked ")] : []));
+    };
+    const items = open.map(render);
+    if (hidden.length) {
+      const hasDraft = hidden.some((pr) => pr.isDraft && pr.rollupState !== "closed");
+      const hasClosed = hidden.some((pr) => pr.rollupState === "closed");
+      const label = hasDraft && hasClosed ? "Closed and draft PRs" : hasDraft ? "Draft PRs" : "Closed PRs";
+      const details = group("details", "", el("summary", `${label} (${hidden.length})`), ...hidden.map(render));
+      details.open = prDisclosureOpen.get(viewKey) ?? false;
+      details.addEventListener("toggle", () => { prDisclosureOpen.set(viewKey, details.open); });
+      items.push(details);
+    }
+    return items;
+  }
+  function policySeverity({ ruleCode, detail }) {
+    return ruleCode === "pr_green_ci" || ruleCode === "goal_stale" || ruleCode === "budget_warning"
+      || (ruleCode === "budget_cap" && detail?.level === "warning") ? "warn" : "err";
+  }
+  function policyAlerts(alerts, prs) {
+    const draftByPr = new Map(prs.map((pr) => [githubPrKey(pr), pr.isDraft]));
+    return alerts.filter(({ ruleCode, detail }) => {
+      if (ruleCode !== "pr_green_ci" && ruleCode !== "two_failure_stop") return true;
+      const draft = typeof detail?.repository === "string" && Number.isInteger(detail.number)
+        ? draftByPr.get(githubPrKey(detail)) : undefined;
+      return !(draft ?? detail?.isDraft);
+    }).sort((a, b) => Number(policySeverity(a) === "warn") - Number(policySeverity(b) === "warn") || newestFirst(a, b));
+  }
+  function alertRows(alerts) {
+    return alerts.map((alert) => {
+      const severity = policySeverity(alert);
+      return opsRow(alert.summary, "", pill(severity === "err" ? "Critical" : "Warning", severity), age(alert.createdAt));
+    });
+  }
+  function repositoryLane(repository, lanes) {
+    const basename = typeof repository === "string" ? repository.split("/").at(-1).toLowerCase() : "";
+    const aliases = { "agent-workbench": "awb", "crawlab-pro": "crawlab" };
+    return lanes.find(({ slug }) => slug.toLowerCase() === basename)
+      ?? lanes.find(({ slug }) => slug.toLowerCase() === aliases[basename]);
+  }
+  function laneAlerts(lane, lanes, alerts) {
+    return alerts.filter((alert) => {
+      const ownerId = alert.detail?.agentId;
+      const match = lanes.find(({ id }) => id === alert.laneId)
+        ?? (ownerId ? lanes.find(({ ownerAgentId }) => ownerAgentId === ownerId) : undefined)
+        ?? repositoryLane(alert.detail?.repository, lanes);
+      return match?.id === lane.id;
+    });
+  }
+  async function readOperations() {
+    const [health, digest, friction, linkedPrs] = await Promise.all([
+      read("/v1/health/summary"), readDigest(), read("/v1/friction?status=open"), read("/v1/prs"),
+    ]);
+    const prs = githubPrs(health.githubPrs, linkedPrs);
+    const alerts = policyAlerts(digest.sections.policyAlerts, prs);
+    return { health, digest, friction, prs, alerts, stalledIds: new Set(health.stalledRuns.map(({ id }) => id)) };
+  }
+  function systemView(target) {
+    const output = el("div", "", "stack");
+    const markdown = el("pre", "", "digest-markdown");
+    let renderedWindow;
+    let copying = false;
+    let copyTimer;
+    const digestStatus = el("span", "Loading digest…", "muted");
+    digestStatus.setAttribute("role", "status");
+    const copy = button("Copy Markdown", async () => {
+      copying = true;
+      copy.disabled = true;
+      copy.textContent = "Copying…";
+      clearTimeout(copyTimer);
+      try {
+        await navigator.clipboard.writeText(markdown.textContent);
+        copy.textContent = "Copied";
+      } catch {
+        copy.textContent = "Copy failed";
+      } finally {
+        copying = false;
+        copy.disabled = digestWindow !== renderedWindow;
+        copyTimer = setTimeout(() => { copy.textContent = "Copy Markdown"; }, 3000);
+      }
+    }, "btn-ghost");
+    copy.disabled = true;
+    const windows = segments(["01:00Z", "13:00Z", "weekly"].map((value) => [value, value]), digestWindow, (value) => {
+      if (value === digestWindow && renderedWindow === value) return;
+      digestWindow = value;
+      digestStatus.textContent = "Loading digest…";
+      copy.disabled = true;
+      void reload();
+    }, "Digest window");
+    const reader = group("details", "", el("summary", "View Markdown"), markdown);
+    const reload = load(output, readOperations, ({ health, digest, friction, prs, alerts, stalledIds }) => {
+      output.replaceChildren(
+        opsBand("Per-Host Diagnostics", hostRows(health), "No hosts tracked."),
+        opsBand("Open Waits", waitRows(health), "No open waits."),
+        opsBand("Active Runs", runRows(health.activeRuns.filter(({ id }) => !stalledIds.has(id)), health.agents, stalledIds), "No active runs."),
+        opsBand("Stalled Runs", runRows(health.stalledRuns, health.agents, stalledIds), "No stalled runs."),
+        opsBand("Global Policy Alerts", alertRows(alerts), "No active alerts."),
+        opsBand("Global Open PRs", prRows(prs, "system"), "No GitHub PRs."),
+        opsBand("Global Open Friction", frictionRows(friction), "No open friction."));
+      markdown.textContent = digest.markdown;
+      renderedWindow = digest.window;
+      digestStatus.textContent = "";
+      copy.disabled = copying;
+    });
+    target.append(heading("System"), band("Owner Digest", group("div", "lineup", windows, copy, digestStatus), reader), output);
   }
 
   function spendAmount(spend) {
     return spend?.status === "available" ? spend.preferredUsd : null;
   }
+  const semonRollup = (spend) => spend.source === "semon" && spend.observedAt !== undefined;
+  const spendUnavailable = "Spend unavailable · Semon not enabled on this host";
+  const noPricedSpend = (spend) => `No priced ${semonRollup(spend) ? "steps" : "sessions"}`;
+  function spendRow(title, spend) {
+    if (spend.status === "unavailable") return opsRow(title, spendUnavailable);
+    const unpriced = semonRollup(spend) ? `${spend.unpricedCount} unpriced steps across ${spend.sessionCount} sessions`
+      : `${spend.unpricedCount} of ${spend.sessionCount} sessions unpriced`;
+    return opsRow(title, [
+      ...(spendAmount(spend) == null ? [noPricedSpend(spend)] : []),
+      `Estimated USD ${money(spend.usdEst)}`, `Reported USD ${money(spend.sourceReportedUsd)}`,
+      `Billed USD ${money(spend.billedUsd)}`, `Coverage ${spend.coverage}`, unpriced,
+      `${spend.unlinkedRunCount} unlinked runs`, `${spend.missingSnapshotCount} runs missing a snapshot`,
+      `${spend.staleSnapshotCount} stale snapshots`,
+    ].join(" · "));
+  }
+  function monthlySpend({ budgets, spend }) {
+    const budget = budgets.find(({ enabled, scopeKind, period }) => enabled && scopeKind === "team" && period === "monthly");
+    const summary = budget?.spend ?? spend;
+    const amount = spendAmount(summary);
+    const cap = budget?.capUsd;
+    const readout = amount == null ? summary.status === "unavailable" ? spendUnavailable : noPricedSpend(summary)
+      : `Monthly spend ${money(amount)}${cap == null ? "" : ` / ${money(cap)} cap`}`;
+    const result = group("div", "stack", note(readout));
+    if (amount != null && cap > 0) {
+      const meter = el("progress", "", "spend-meter");
+      meter.max = cap;
+      meter.value = Math.max(0, Math.min(amount, cap));
+      meter.setAttribute("aria-label", readout);
+      result.append(meter);
+    }
+    return result;
+  }
   function factoryView(target) {
     const range = el("section", "", "stack");
-    const spend = el("div");
-    const fleet = el("div");
-    const friction = el("div");
-    target.append(range, band("Spend & Budgets", spend), band("Fleet & Active Runs", fleet), band("Open Friction", friction));
+    const diagnostics = el("div", "", "stack");
+    target.append(range, diagnostics);
     rangeArea(range);
-    const health = read("/v1/health/summary");
     const periods = [["daily", "Today"], ["weekly", "This Week"], ["monthly", "Month"]];
-    void load(spend, Promise.allSettled([
-      ...periods.map(([period]) => read(`/v1/spend/summary?period=${period}&source=semon&rollupOnly=true`)), health,
-    ]), (results) => {
-      const budgets = results[3].value?.budgets.filter(({ enabled, scopeKind }) => enabled && scopeKind === "team");
-      spend.replaceChildren(group("div", "stat-row", ...periods.map(([period, label], index) => {
-        const result = results[index];
-        const rollup = result.value;
-        const caps = budgets?.filter((budget) => budget.period === period) ?? [];
-        const foot = result.status === "rejected" ? errorMessage(result.reason)
-          : rollup.status === "available" ? `${words(rollup.coverage)} coverage` : "Spend unavailable";
-        const stat = kpi(label, money(spendAmount(rollup)), foot);
-        for (const cap of caps) stat.append(note(`${money(spendAmount(cap.spend))} / ${money(cap.capUsd)} cap · ${cap.spendSource}`));
-        return stat;
-      })), note(budgets === undefined ? "Budgets unavailable." : budgets.length ? "Spend from Semon · USD" : "No team budget configured."));
-    });
-    void load(fleet, health, ({ hosts, activeRuns, agents }) => {
-      const labels = new Map(agents.map(({ id, label }) => [id, label]));
-      const entries = hosts.map((host) => dataRow(host.label ?? host.hostId, "Host", words(host.connectionState)));
-      const seen = new Set();
-      const sorted = [...activeRuns].sort((a, b) => (b.startedAt ?? b.updatedAt).localeCompare(a.startedAt ?? a.updatedAt));
-      for (const run of sorted) {
-        if (seen.has(run.agentId)) continue;
-        seen.add(run.agentId);
-        entries.push(dataRow(labels.get(run.agentId) ?? "Active run", run.model ?? "—", words(run.status)));
+    load(diagnostics, () => Promise.all([
+      read("/v1/health/summary"), read("/v1/friction?status=open"),
+      ...periods.map(([period]) => read(`/v1/spend/summary?period=${period}&source=semon&rollupOnly=true`)),
+    ]), ([health, friction, ...rollups]) => {
+      const budgets = health.budgets.map((budget) => spendRow(
+        `${budget.scopeKind}${budget.scopeId ? ` · ${budget.scopeId}` : ""} · ${budget.id} · ${budget.period} cap USD ${money(budget.capUsd)}${budget.enabled ? "" : " · disabled"}`,
+        budget.spend));
+      const totals = group("div", "stat-row", ...periods.map(([, label], index) => {
+        const rollup = rollups[index];
+        return kpi(label, money(spendAmount(rollup)), rollup.status === "unavailable" ? spendUnavailable
+          : spendAmount(rollup) == null ? noPricedSpend(rollup) : `${words(rollup.coverage)} coverage`);
+      }));
+      const stalledIds = new Set(health.stalledRuns.map(({ id }) => id));
+      const recent = new Map();
+      for (const run of [...health.activeRuns].sort((a, b) => (b.startedAt ?? b.updatedAt).localeCompare(a.startedAt ?? a.updatedAt))) {
+        if (!recent.has(run.agentId)) recent.set(run.agentId, run);
       }
-      fleet.replaceChildren(rows(["Host / Run", "Model / Type", "Status"], entries, "No hosts or active runs."));
-    });
-    void load(friction, read("/v1/friction?status=open"), (items) => {
-      friction.replaceChildren(rows(["Summary", "Kind", "Opened"],
-        items.map((item) => dataRow(item.summary, words(item.kind), timestamp(item.createdAt))), "No open friction."));
+      diagnostics.replaceChildren(
+        band("Spend & Budgets", totals, monthlySpend(health), spendRow("Team monthly", health.spend),
+          ...(budgets.length ? budgets : [note("No budgets configured.")])),
+        opsBand("Fleet & Active Runs", [...hostRows(health), ...runRows([...recent.values()], health.agents, stalledIds)], "No hosts or active runs."),
+        opsBand("Open Friction", frictionRows(friction), "No open friction."));
     });
   }
 
@@ -827,8 +1088,6 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     let reading = false;
     let decisions;
     let reminders;
-    let error;
-    let reminderError;
     let busy = false;
     let confirmation;
     let actionError;
@@ -848,15 +1107,14 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     function renderInbox(focusPane = false) {
       const reminderTab = tab === "reminders";
       const source = reminderTab ? reminders : decisions;
-      const failure = reminderTab ? reminderError : error;
       const entries = reminderTab ? source : source?.filter(({ status }) => tab === "pending"
         ? status === "pending" || status === "deferred" : status !== "pending" && status !== "deferred");
       const active = entries?.find(({ id }) => id === selected) ?? entries?.[0];
       selected = active?.id;
       inbox.classList.toggle("reading", reading && Boolean(active));
-      list.replaceChildren(...(failure ? [note(errorMessage(failure))] : []));
+      list.replaceChildren();
       if (!entries?.length) {
-        if (!failure) list.append(note(entries ? `No ${tab} items.` : "Loading…"));
+        list.append(note(entries ? `No ${tab} items.` : "Loading…"));
         pane.replaceChildren(...(confirmation ? [note(confirmation)] : []));
         return;
       }
@@ -925,16 +1183,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         try {
           const record = await resolveDecision(decision.id, action, reply.value);
           drafts.delete(decision.id);
-          if (!inbox.isConnected) { void refreshStatus(); return; }
+          if (!inbox.isConnected) { void refreshView(); return; }
           decisions = decisions.map((item) => item.id === record.id ? record : item);
-          try {
-            decisions = await read(decisionsPath);
-            error = undefined;
-          } catch (failure) {
-            error = failure;
-          }
-          if (!inbox.isConnected) { void refreshStatus(); return; }
-          badgeRequest++;
+          // Ignore any inbox snapshot started before the write completed.
+          refreshGeneration++;
           updateBadge(decisions);
           confirmation = `${record.title} · ${words(record.status)} by ${record.decidedBy ?? "unknown actor"}.`;
           if (record.status !== "deferred") {
@@ -958,48 +1210,63 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     }
 
     renderInbox();
-    // Load supporting context with the first inbox paint so it cannot disrupt a reply in progress.
-    void Promise.allSettled([read("/v1/lanes"), read("/v1/reminders"), read(decisionsPath)]).then(([laneResult, reminderResult, decisionResult]) => {
-      if (!inbox.isConnected) return;
-      if (laneResult.status === "fulfilled") lanes = laneResult.value;
-      if (reminderResult.status === "fulfilled") reminders = reminderResult.value;
-      else reminderError = reminderResult.reason;
-      if (decisionResult.status === "fulfilled") {
-        decisions = decisionResult.value;
-        badgeRequest++;
-        updateBadge(decisions);
-      } else error = decisionResult.reason;
-      renderInbox();
+    load(list, () => Promise.all([read("/v1/lanes"), read("/v1/reminders"), read(decisionsPath)]), (data) => {
+      if (busy) return;
+      [lanes, reminders, decisions] = data;
+      // Keep a focused reply in place, including its cursor and draft.
+      if (document.activeElement?.tagName !== "TEXTAREA" || !pane.contains(document.activeElement)) renderInbox();
     });
   }
 
   const laneLabels = { active: "Active", waiting: "Waiting", risk: "At Risk", paused: "Paused", archived: "Archived" };
   const planFor = (goal) => Array.isArray(goal?.weeklyPlan) ? goal.weeklyPlan[0] : goal?.weeklyPlan;
-  const nextStep = (goal) => planFor(goal)?.nextStep ?? planFor(goal)?.next;
   const asList = (value) => Array.isArray(value) ? value : value == null ? [] : [value];
+  const firstText = (...values) => values.find((value) => typeof value === "string" && value.trim())?.trim();
+  const planItem = (item) => typeof item === "string" ? firstText(item)
+    : firstText(item?.title, item?.summary, item?.text, item?.nextStep, item?.next);
+  const decisionRank = { incident: 0, blocking_today: 1, digest: 2 };
+  function openDecisions(decisions, lane) {
+    return decisions.filter(({ laneId, status }) => laneId === lane.id && ["pending", "deferred"].includes(status))
+      .sort((a, b) => decisionRank[a.urgency] - decisionRank[b.urgency] || newestFirst(a, b));
+  }
   function laneState(lane, goal, alerts, waiting) {
     if (lane.status === "paused" || lane.status === "archived") return lane.status;
     const plan = planFor(goal);
     if (alerts || (!goal?.completedAt && [...asList(plan?.blocker), ...asList(plan?.blockers)].some(Boolean))) return "risk";
     return waiting ? "waiting" : "active";
   }
-  function goalProgress(goal, tooltip = false) {
-    const wrap = el("div", "", "bar-wrap");
-    const track = el("div", "", "bar-track");
+  function goalProgress(goal) {
     const fill = el("div", "", "bar-fill");
     const portion = goal?.completedAt ? 1 : goal?.metricTarget > 0 && Number.isFinite(goal.metricCurrent)
       ? Math.max(0, Math.min(1, goal.metricCurrent / goal.metricTarget)) : 0;
     fill.style.width = `${portion * 100}%`;
+    const track = group("div", "bar-track", fill);
     track.setAttribute("aria-hidden", "true");
-    track.append(fill);
-    wrap.append(track);
-    if (tooltip) {
-      const details = goal ? [goal.statement, `Next step: ${nextStep(goal) ?? "—"}`, `Updated: ${timestamp(goal.updatedAt)}`] : ["No weekly goal."];
-      const tip = group("div", "lane-tip", ...details.map((line) => el("p", line)));
-      tip.id = tooltip;
-      wrap.append(tip);
+    return group("div", "bar-wrap", track);
+  }
+  function goalDetails(goal, decisions, alerts) {
+    const nodes = [];
+    const plan = planFor(goal);
+    if (goal) {
+      nodes.push(group("div", "lineup", el("strong", goal.statement), pill(`Week of ${goal.weekStart}`),
+        pill(goal.approvedDecisionId ? "Approved" : "Unapproved", goal.approvedDecisionId ? "good" : "warn"),
+        ...(goal.completedAt ? [pill("Completed", "good")] : [])));
+      if (goal.metricName.trim().toLowerCase() !== "unknown") {
+        nodes.push(note(`${goal.metricName} · ${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}`));
+      }
+      const weeklyPlan = goal.weeklyPlan;
+      const items = Array.isArray(weeklyPlan) ? weeklyPlan : weeklyPlan?.items ?? weeklyPlan?.steps ?? weeklyPlan?.tasks;
+      if (Array.isArray(items) && items.length) {
+        nodes.push(group("ul", "goal-plan", ...items.map((item) => el("li", planItem(item) ?? JSON.stringify(item)))));
+      }
+    } else {
+      nodes.push(note("No weekly goal."));
     }
-    return wrap;
+    const next = firstText(plan?.nextStep, plan?.next, Array.isArray(goal?.weeklyPlan) ? planItem(plan) : null, decisions[0]?.recommendation);
+    const blocker = firstText(planItem(plan?.blocker), ...asList(plan?.blockers).map(planItem), decisions[0]?.title, alerts[0]?.summary);
+    if (next) nodes.push(note(`Next: ${next}`));
+    if (blocker) nodes.push(note(`Blocker: ${blocker}`));
+    return nodes;
   }
   function lanesView(target) {
     const search = el("input", "", "search");
@@ -1021,42 +1288,37 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         && [lane.name, lane.slug, goal?.statement].some((value) => value?.toLowerCase().includes(query)));
       const rowHeader = group("div", "lane-head", el("span", "Lane"), el("span", "Status", "hide-sm"),
         el("span", "Progress"), el("span", "Ratio", "num"), el("span", "Due", "num"));
-      const links = matches.map(({ lane, state, goal }, index) => {
-        const tip = `lane-tooltip-${index}`;
+      const links = matches.map(({ lane, state, goal, decisions, alerts }) => {
         const row = link("", `#lane/${encodeURIComponent(lane.slug)}`, `lane-row ${state}`);
         row.setAttribute("aria-label", `${lane.name}, ${laneLabels[state]}`);
-        row.setAttribute("aria-describedby", tip);
         const due = planFor(goal)?.due ?? planFor(goal)?.targetDate;
         row.append(group("span", "lane-name", group("span", `st-ico ${state}`, icon(state)), el("span", lane.name)),
-          el("span", laneLabels[state], "hide-sm muted"), goalProgress(goal, tip),
+          el("span", laneLabels[state], "hide-sm muted"), goalProgress(goal),
           el("span", goal ? metricRatio(goal.metricCurrent, goal.metricTarget) : "—", "num"),
           el("span", typeof due === "string" ? due.slice(5, 10) : "—", "num muted"));
-        return row;
+        return group("article", "", row, group("div", "lane-goal stack", ...goalDetails(goal, decisions, alerts)));
       });
-      const warning = list.querySelector(".lane-warning");
-      list.replaceChildren(...(warning ? [warning] : []), ...(links.length ? [rowHeader, ...links] : [note("No matching lanes.")]));
+      list.replaceChildren(...(links.length ? [rowHeader, ...links] : [note("No matching lanes.")]));
     }
 
-    void load(list, Promise.allSettled([read("/v1/lanes"), read("/v1/goals"), read("/v1/health/summary"), read(decisionsPath)]),
-      ([lanes, goals, health, decisions]) => {
-        if (lanes.status === "rejected") throw lanes.reason;
+    load(list, () => Promise.all([read("/v1/lanes"), read("/v1/goals"), read("/v1/health/summary"), readDigest(), read("/v1/prs"), read(decisionsPath)]),
+      ([lanes, goals, health, digest, linkedPrs, decisions]) => {
         const now = Date.now();
         const week = utcDay(now - ((new Date(now).getUTCDay() + 6) % 7) * dayMs);
         const current = new Map();
-        for (const goal of goals.value ?? []) {
+        for (const goal of goals) {
           if (goal.weekStart === week && !current.has(goal.laneId)) current.set(goal.laneId, goal);
         }
-        const alerted = new Set(health.value?.policyAlerts.filter(isOwnerAlert).map(({ laneId }) => laneId));
-        const waiting = new Set(health.value?.agents.filter(({ status }) => status === "waiting").map(({ id }) => id));
-        const approvals = new Set(decisions.value?.filter(({ status }) => status === "pending" || status === "deferred").map(({ laneId }) => laneId));
-        directory = lanes.value.map((lane) => {
-          const goal = current.get(lane.id);
-          return { lane, goal, state: laneState(lane, goal, alerted.has(lane.id), waiting.has(lane.ownerAgentId) || approvals.has(lane.id)) };
+        const latest = new Map(digest.sections.lanes.map((lane) => [lane.id, lane.goal]));
+        const alerts = policyAlerts(digest.sections.policyAlerts, githubPrs(health.githubPrs, linkedPrs));
+        const waiting = new Set(health.agents.filter(({ status }) => status === "waiting").map(({ id }) => id));
+        directory = lanes.map((lane) => {
+          const goal = current.get(lane.id) ?? latest.get(lane.id);
+          const laneDecisions = openDecisions(decisions, lane);
+          const scoped = laneAlerts(lane, lanes, alerts);
+          const state = laneState(lane, goal, scoped.some(isOwnerAlert), waiting.has(lane.ownerAgentId) || laneDecisions.length > 0);
+          return { lane, goal, state, decisions: laneDecisions, alerts: scoped };
         });
-        list.replaceChildren();
-        if ([goals, health, decisions].some(({ status }) => status === "rejected")) {
-          list.append(el("p", "Some lane status or goal data is unavailable.", "muted lane-warning"));
-        }
         renderDirectory();
       });
   }
@@ -1066,43 +1328,77 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   }
 
   function githubPr(value) {
-    return typeof value === "string" && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/i.test(value) ? value : undefined;
+    return typeof value === "string" && /^https:\/\/github\.com\/[a-z\d-]+\/(?!\.{1,2}\/)[\w.-]+\/pull\/[1-9]\d*$/i.test(value) ? value : undefined;
   }
   function laneDetail(target, { slug, ...selected }) {
+    const title = el("h1", "Lane");
+    const stateBadge = el("span");
+    const back = link("← Lanes", "#lanes", "back-link");
+    const header = group("header", "sec-head", title, stateBadge, back);
     const body = el("section", "", "stack");
-    target.append(heading("Lane"), body);
-    void load(body, read(`/v1/lanes/${encodeURIComponent(slug)}/detail`), ({ lane, currentWeekGoal: goal, prs, activeRuns, recentAgents, timeline, spend, alerts, decisions }) => {
-      breadcrumbs({ ...selected, slug }, lane.name);
-      const state = laneState(lane, goal, alerts.length > 0, decisions.some(({ status }) => status === "pending")
-        || recentAgents.some(({ id, status }) => id === lane.ownerAgentId && status === "waiting"));
-      target.querySelector("h1").textContent = lane.name;
-      target.firstChild.append(pill(laneLabels[state], state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : ""));
-      const next = goal && goal.completedAt == null ? `Next step: ${nextStep(goal) ?? "—"} · ` : "";
-      const goalBanner = group("section", "rec-strip stack", group("div", "sec-head", el("h2", "Weekly Goal"),
-        ...(goal ? [pill(`Week of ${goal.weekStart} · ${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.completedAt ? " Completed" : ""}`, goal.completedAt ? "good" : "")] : [])),
-      ...(goal ? [el("p", goal.statement), goalProgress(goal), note(`${next}Updated ${timestamp(goal.updatedAt)}`)] : [note("No current-week goal.")]));
-      const panel = el("div", "", "stack");
-      function show(tab) {
-        if (tab === "prs") {
-          panel.replaceChildren(rows(["Pull Request", "Repository", "Status"], prs.map((pr) => {
-            const href = githubPr(pr.url);
-            const row = dataRow(`#${pr.number} ${pr.title ?? ""}`, pr.repository, words(pr.state === "open" ? pr.rollupState ?? pr.state : pr.state), href);
-            if (href) { row.target = "_blank"; row.rel = "noopener noreferrer"; }
-            return row;
-          }), "No linked PRs or merges."));
-        } else if (tab === "workers") {
-          panel.replaceChildren(rows(["Worker / Run", "Model", "Status"],
-            activeRuns.map((run) => dataRow(run.agentLabel, run.model ?? run.harness ?? "—", words(run.status))), "No active runs."),
-          rows(["Recent Agent", "Role", "Status"], recentAgents.map((agent) => dataRow(agent.label, words(agent.role), words(agent.status))), "No recent agents."));
-        } else {
-          panel.replaceChildren(note(`This week · ${money(spendAmount(spend))} · ${spend?.coverage ?? "spend unavailable"}`),
-            rows(["Activity", "Kind", "Time"], timeline.map((event) => dataRow(event.summary, words(event.kind), timestamp(event.at))), "No recent activity."));
-        }
+    const panel = el("div", "", "stack");
+    let tab = "prs";
+    let panels;
+    const tabs = segments([["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]],
+      tab, (value) => {
+        tab = value;
+        panel.replaceChildren(...panels[tab]());
+      }, "Lane detail", "subtabs");
+    const tabArea = group("section", "band stack", tabs, panel);
+    target.append(header, body);
+
+    const request = () => Promise.all([
+      read(`/v1/lanes/${encodeURIComponent(slug)}/detail`).catch((error) => {
+        if (error.status === 404) return null;
+        throw error;
+      }),
+      readOperations(),
+    ]);
+    load(body, request, ([detail, { health, digest, alerts, friction, prs, stalledIds }]) => {
+      if (!detail) {
+        title.textContent = "Lane unavailable";
+        stateBadge.textContent = "";
+        body.replaceChildren(note("This lane could not be found."));
+        return;
       }
-      const tabs = segments([["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]],
-        "prs", show, "Lane detail", "subtabs");
-      body.replaceChildren(goalBanner, group("section", "band stack", tabs, panel));
-      show("prs");
+      const { lane, currentWeekGoal, timeline, spend } = detail;
+      const lanes = digest.sections.lanes;
+      const goal = currentWeekGoal ?? lanes.find(({ id }) => id === lane.id)?.goal;
+      const decisions = openDecisions([...new Map([...health.pendingOwnerDecisions, ...detail.decisions].map((item) => [item.id, item])).values()], lane);
+      const scopedAlerts = laneAlerts(lane, lanes, alerts);
+      const agents = health.agents.filter(({ id, laneId }) => id === lane.ownerAgentId || laneId === lane.id)
+        .sort((a, b) => Number(b.id === lane.ownerAgentId) - Number(a.id === lane.ownerAgentId) || a.label.localeCompare(b.label));
+      const assigned = new Set(agents.map(({ id }) => id));
+      const stalledAgents = new Set(health.stalledRuns.map(({ agentId }) => agentId));
+      const runs = health.activeRuns.filter(({ agentId, laneId }) => laneId === lane.id || assigned.has(agentId));
+      const labels = hostLabels(health);
+      const linked = new Set(detail.prs.map(githubPrKey));
+      const scopedPrs = prs.filter((pr) => linked.has(githubPrKey(pr)) || repositoryLane(pr.repository, lanes)?.id === lane.id);
+      const state = laneState(lane, goal, scopedAlerts.length > 0, decisions.length > 0
+        || agents.some(({ id, status }) => id === lane.ownerAgentId && status === "waiting"));
+
+      breadcrumbs({ ...selected, slug }, lane.name);
+      title.textContent = lane.name;
+      stateBadge.textContent = laneLabels[state];
+      stateBadge.className = `pill ${state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : ""}`;
+      panels = {
+        prs: () => [opsBand("GitHub PRs", prRows(scopedPrs, `lane:${slug}`), "No linked PRs or merges.")],
+        workers: () => [
+          opsBand("Assigned Agents", agents.map((agent) => opsRow(agent.label, labels.get(agent.hostId) ?? agent.hostId,
+            ...(agent.id === lane.ownerAgentId ? [pill("Lane owner")] : []), pill(words(agent.role)), pill(words(agent.status)),
+            ...(stalledAgents.has(agent.id) ? [pill("Stalled run", "err")] : []))), "No assigned agents."),
+          opsBand("Active Runs", runRows(runs, agents, stalledIds), "No active runs."),
+        ],
+        activity: () => [note(`This week · ${money(spendAmount(spend))} · ${spend?.coverage ?? "spend unavailable"}`),
+          rows(["Activity", "Kind", "Time"], timeline.map((event) => dataRow(event.summary, words(event.kind), timestamp(event.at))), "No recent activity.")],
+      };
+      body.replaceChildren(group("section", "rec-strip stack", el("h2", "Weekly Goal"), goalProgress(goal), ...goalDetails(goal, decisions, scopedAlerts)),
+        opsBand("Open Decisions", decisions.map((decision) => opsRow(decision.title, decision.recommendation,
+          pill(words(decision.urgency)), pill(words(decision.status), "warn"), age(decision.createdAt))), "No open decisions."),
+        opsBand("Policy Alerts", alertRows(scopedAlerts), "No active alerts."),
+        opsBand("Open Friction", frictionRows(friction.filter(({ laneId }) => laneId === lane.id)), "No open friction."),
+        tabArea);
+      panel.replaceChildren(...panels[tab]());
     });
   }
 
@@ -1128,7 +1424,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     tabs.setAttribute("aria-label", "Adoption data");
     const panel = el("section", "", "adoption-list");
     target.append(heading("Adoption"), group("div", "stack", tabs, panel));
-    void load(panel, read("/v1/adoption"), (summary) => {
+    load(panel, () => read("/v1/adoption"), (summary) => {
       const headers = { product: ["Product", "Stars", "Views 7d"], post: ["Post", "Likes", "Reposts"], page: ["Page", "Views 7d", "Visitors 7d"] };
       const entries = adoptionItems(summary)[kind].map(({ latest, views7d }) => {
         const values = kind === "product" ? [latest.stars, views7d]
@@ -1142,7 +1438,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const { kind, key } = selected;
     const panel = el("section", "", "stack");
     target.append(heading("Adoption detail"), panel);
-    void load(panel, read(`/v1/adoption/detail?${new URLSearchParams({ kind, key })}`), ({ snapshots, dailyTraffic }) => {
+    load(panel, () => read(`/v1/adoption/detail?${new URLSearchParams({ kind, key })}`), ({ snapshots, dailyTraffic }) => {
       const latest = snapshots.at(-1);
       if (!latest) { panel.replaceChildren(note("No snapshots recorded.")); return; }
       const name = adoptionName(kind, latest);
@@ -1268,11 +1564,24 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     breadcrumbs(selected);
     view.classList.remove("flush");
     view.replaceChildren();
+    refreshGeneration++;
+    activeView = undefined;
+    byId("snapshot-banner").hidden = true;
+    updateSnapshotAge();
     if (!token && !proxyAuth) {
-      view.append(heading(routes[selected.page][0]), note("Open the CLI’s dashboard URL with /preview before the token fragment."));
-    } else if (selected.slug) laneDetail(view, selected);
-    else if (selected.key) adoptionDetail(view, selected);
-    else ({ overview: overviewView, decisions: decisionsView, lanes: lanesView, factory: factoryView, adoption: adoptionView })[selected.page](view, selected);
+      view.append(heading(routes[selected.page][0]), note("Open the CLI’s dashboard URL with its token fragment."));
+    } else {
+      const snapshot = { updatedAt: null, loads: [{
+        request: () => Promise.all([read("/v1/hosts"), read("/v1/decisions?status=pending&authority=owner")]),
+        render: renderStatus,
+      }] };
+      activeView = mountingView = snapshot;
+      if (selected.slug) laneDetail(view, selected);
+      else if (selected.key) adoptionDetail(view, selected);
+      else ({ overview: overviewView, decisions: decisionsView, lanes: lanesView, factory: factoryView, adoption: adoptionView, system: systemView })[selected.page](view, selected);
+      mountingView = undefined;
+      void refreshView();
+    }
     if (focus) {
       window.scrollTo(0, 0);
       const title = view.querySelector("h1");
@@ -1283,8 +1592,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   window.addEventListener("hashchange", () => navigate(true));
   navigate();
   if (token || proxyAuth) {
-    void refreshStatus();
-    setInterval(refreshStatus, 30_000);
+    setInterval(refreshView, refreshInterval);
+    setInterval(updateSnapshotAge, 1000);
   }
 </script>
 </body>
