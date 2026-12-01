@@ -644,8 +644,7 @@ const migrations = [
     updated_at TEXT NOT NULL,
     CHECK (access_ceiling <> 'full-access' OR (
       full_access_opt_in = 1 AND full_access_approved_by IS NOT NULL
-      AND length(trim(full_access_approved_by)) > 0
-      AND lower(trim(full_access_approved_by)) NOT IN ('agent', 'system', 'anonymous')
+      AND trim(full_access_approved_by) LIKE '_%@_%'
     ))
   ) STRICT;
 
@@ -653,9 +652,9 @@ const migrations = [
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     occurred_at TEXT NOT NULL,
     actor TEXT NOT NULL,
-    connector_kind TEXT NOT NULL CHECK (connector_kind IN ('t3', 'orca', 'paseo')),
+    connector_kind TEXT CHECK (connector_kind IN ('t3', 'orca', 'paseo')),
     host_id TEXT,
-    target_thread_id TEXT,
+    target_session_id TEXT,
     action TEXT NOT NULL CHECK (action IN (
       'start', 'send', 'settle', 'unsettle', 'unarchive', 'stop', 'interrupt', 'archive', 'unlink',
       'pair_start', 'pair_approve', 'full_access_enable', 'full_access_revoke'
@@ -664,7 +663,8 @@ const migrations = [
     reason TEXT,
     client_request_id TEXT,
     outcome TEXT NOT NULL CHECK (outcome IN ('succeeded', 'blocked', 'failed', 'denied')),
-    detail_json TEXT NOT NULL CHECK (json_valid(detail_json))
+    detail_json TEXT NOT NULL CHECK (json_valid(detail_json)),
+    CHECK (connector_kind IS NOT NULL OR outcome = 'denied')
   ) STRICT;
   CREATE INDEX operator_audit_log_by_time ON operator_audit_log(occurred_at);
   CREATE INDEX operator_audit_log_by_host ON operator_audit_log(host_id);

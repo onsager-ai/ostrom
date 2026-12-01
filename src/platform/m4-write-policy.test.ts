@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  assertHostAccessForAction, assertWriteTargetAllowed, evaluateTokenExpiry, resolveSendDeliveryMode, validateConfirmation,
+  assertHostAccessForAction, assertWriteTargetAllowed, createServerWritePolicyConfig, evaluateTokenExpiry,
+  resolveSendDeliveryMode, validateConfirmation, validatePairingTokenExpiry, verifyOwnerActor,
 } from "./m4-write-policy.ts";
+import type { SendMessageRequest } from "./orchestrator-adapter.ts";
 import { sendDeliveryModes } from "./orchestrator-adapter.ts";
 
 const dayMs = 86_400_000;
@@ -24,31 +26,63 @@ test("30-day token warnings start at seven days and expire at the deadline", () 
   assert.equal(evaluateTokenExpiry(expires, deadline - 2 * dayMs, 1).warning, "none");
 });
 
-test("write target guard matches protected thread IDs after trimming and case folding", () => {
-  const config = { chiefPmThreadId: " Chief-Fixture ", protectedThreadIds: [" PROTECTED-FIXTURE "] };
-  for (const threadId of ["Chief-Fixture", "  chief-fixture ", "protected-fixture"]) {
-    assert.throws(() => assertWriteTargetAllowed("send", { threadId }, config), { code: "chief_pm_protected" });
-  }
-  assert.throws(() => assertWriteTargetAllowed("send", { threadId: "chief-fixture" }, { chiefPmThreadId: "chief-fixture" }),
-    { code: "chief_pm_protected" });
-  assert.doesNotThrow(() => assertWriteTargetAllowed("send", { threadId: "ordinary-fixture" }, config));
+test("pairing approval accepts exactly 31 days and rejects one millisecond more", () => {
+  const nowMs = Date.parse("2026-01-01T00:00:00Z");
+  const deadline = nowMs + 31 * dayMs;
+  const expires = new Date(deadline).toISOString();
+  assert.equal(validatePairingTokenExpiry(expires, nowMs), expires);
+  assert.throws(() => validatePairingTokenExpiry(new Date(deadline + 1).toISOString(), nowMs), { code: "invalid_token_expiry" });
 });
 
-test("thread-scoped writes require a nonempty thread ID", () => {
-  const config = { chiefPmThreadId: "chief-fixture" };
+test("write target guard matches protected session IDs after trimming and case folding", () => {
+  const config = createServerWritePolicyConfig({
+    chiefPmSessionId: " Chief-Fixture ", protectedSessionIds: [" PROTECTED-FIXTURE "], ownerEmails: [],
+  });
+  for (const sessionId of ["Chief-Fixture", "  chief-fixture ", "protected-fixture"]) {
+    assert.throws(() => assertWriteTargetAllowed("send", { sessionId }, config), { code: "chief_pm_protected" });
+  }
+  assert.doesNotThrow(() => assertWriteTargetAllowed("send", { sessionId: "ordinary-fixture" }, config));
+});
+
+test("session-scoped writes require a nonempty session ID", () => {
+  const config = createServerWritePolicyConfig({ chiefPmSessionId: "chief-fixture", ownerEmails: [] });
   for (const action of ["send", "interrupt", "stop", "settle", "unsettle", "archive", "unarchive"] as const) {
-    for (const target of [{}, { threadId: null }, { threadId: "" }, { threadId: " \t " }]) {
-      assert.throws(() => assertWriteTargetAllowed(action, target, config), { code: "thread_id_required" });
+    for (const target of [{}, { sessionId: null }, { sessionId: "" }, { sessionId: " \t " }]) {
+      assert.throws(() => assertWriteTargetAllowed(action, target, config), { code: "session_id_required" });
     }
   }
   assert.doesNotThrow(() => assertWriteTargetAllowed("start", {}, config));
 });
 
+test("writes fail closed when the Chief PM session is missing or blank", () => {
+  for (const chiefPmSessionId of [null, undefined, "", " \t "]) {
+    const config = createServerWritePolicyConfig({ chiefPmSessionId, ownerEmails: [] });
+    assert.throws(() => assertWriteTargetAllowed("send", { sessionId: "ordinary-fixture" }, config),
+      { code: "policy_unconfigured" });
+    assert.throws(() => assertWriteTargetAllowed("start", {}, config), { code: "policy_unconfigured" });
+  }
+});
+
+test("owner verification requires an allowlisted authenticated email", () => {
+  const { ownerEmails } = createServerWritePolicyConfig({
+    ownerEmails: [" OWNER@EXAMPLE.COM ", "agent", "system", "anonymous", "claude", "bot"],
+  });
+  assert.equal(verifyOwnerActor(" Owner@Example.com ", ownerEmails).email, "owner@example.com");
+  for (const email of [null, undefined, "", " ", "claude", "bot", "agent", "system", "anonymous", "other@example.com"]) {
+    assert.throws(() => verifyOwnerActor(email, ownerEmails), { code: "owner_identity_required" });
+  }
+});
+
 test("an Antigravity session with a pending question queues any send mode", () => {
   for (const mode of sendDeliveryModes) {
     for (const driver of ["antigravity", " Antigravity "]) {
-      assert.deepEqual(resolveSendDeliveryMode({ driver, hasPendingQuestion: true }, mode),
-        { effectiveMode: "queue", forcedQueue: true, guardReason: "antigravity_pending_question" });
+      const resolved = resolveSendDeliveryMode({ driver, hasPendingQuestion: true }, mode);
+      const request: SendMessageRequest = { hostId: "host", sessionId: "session", message: "fixture", mode: resolved.effectiveMode };
+      // @ts-expect-error the adapter cannot accept an unresolved delivery mode
+      const unresolved: SendMessageRequest["mode"] = mode;
+      assert.deepEqual(resolved, { effectiveMode: "queue", forcedQueue: true, guardReason: "antigravity_pending_question" });
+      assert.equal(request.mode, "queue");
+      assert.equal(unresolved, mode);
     }
     for (const session of [
       { driver: "antigravity", hasPendingQuestion: false },
@@ -77,18 +111,17 @@ test("confirmation requirements depend on the action", () => {
     assert.doesNotThrow(() => validateConfirmation(action, { ...confirmed, reason: " " + "x".repeat(500) + " " }));
   }
   for (const action of ["pair_approve", "full_access_enable"] as const) {
-    for (const actor of ["", " ", " Agent ", "SYSTEM", "anonymous"]) {
-      assert.throws(() => validateConfirmation(action, { actor, ownerConfirmed: true }), { code: "owner_confirmation_required" });
-    }
-    assert.throws(() => validateConfirmation(action, { ownerConfirmed: true }), { code: "owner_confirmation_required" });
-    assert.throws(() => validateConfirmation(action, { actor: "fixture-owner", confirmed: true }),
-      { code: "owner_confirmation_required" });
-    assert.doesNotThrow(() => validateConfirmation(action, { actor: "fixture-owner", ownerConfirmed: true }));
+    assert.throws(() => validateConfirmation(action, { confirmed: true }), { code: "owner_confirmation_required" });
+    assert.doesNotThrow(() => validateConfirmation(action, { ownerConfirmed: true }));
   }
 });
 
 test("host writes respect pairing status, token expiry and the runtime ceiling", () => {
   const host = { status: "reachable", accessCeiling: "approval-required", tokenExpiresAt: null, fullAccessOptIn: false } as const;
+  for (const status of ["pending", "unreachable"] as const) {
+    assert.throws(() => assertHostAccessForAction({ ...host, status }, "approval-required", "send"),
+      { code: "host_not_reachable" });
+  }
   assert.throws(() => assertHostAccessForAction({ ...host, status: "expired" }, "approval-required", "start"), { code: "host_expired" });
   assert.throws(() => assertHostAccessForAction({ ...host, tokenExpiresAt: "2026-01-01T00:00:00Z" }, "approval-required", "start",
     Date.parse("2026-01-01T00:00:01Z")), { code: "host_expired" });

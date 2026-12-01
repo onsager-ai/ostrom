@@ -1,3 +1,5 @@
+import type { ResolvedSendDeliveryMode } from "./m4-write-policy.ts";
+
 export const orchestratorKinds = ["t3", "orca", "paseo"] as const;
 export type OrchestratorKind = typeof orchestratorKinds[number];
 
@@ -32,7 +34,7 @@ export interface OrchestratorHost {
 }
 
 export interface OrchestratorSession {
-  id: string;
+  sessionId: string;
   hostId: string;
   title: string;
   driver: string;
@@ -58,7 +60,7 @@ interface SessionTarget {
 
 export interface SendMessageRequest extends SessionTarget {
   message: string;
-  mode: SendDeliveryMode;
+  mode: ResolvedSendDeliveryMode;
 }
 
 export interface InterruptSessionRequest extends SessionTarget {
