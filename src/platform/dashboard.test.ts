@@ -1136,7 +1136,8 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   assert.match(browser.element("snapshot-age").textContent, /^Updated \d+s ago$/);
   for (const id of ["rail-nav", "mobile-nav"]) {
     const nav = browser.element(id);
-    assert.equal(nav.children.length, 6);
+    assert.equal(nav.children.length, id === "rail-nav" ? 7 : 6);
+    assert.equal(nav.children.some(({ href }) => href === "#control"), id === "rail-nav");
     assert.equal(nav.children.find(({ href }) => href === "#system")?.attrs.get("aria-current"), "page");
     assert.equal(nav.children.find(({ href }) => href === "#decisions")?.attrs.get("aria-label"), "Decisions, 1 pending");
   }
@@ -1295,6 +1296,39 @@ test("Control is routable from the sidebar and palette and keeps six mobile dest
   const request = calls.find(({ path }) => path === "/v1/m4/confirmations");
   assert.equal(request?.options.method, "POST");
   assert.deepEqual(JSON.parse(String(request?.options.body)), target);
+});
+
+test("Control requests a fresh confirmation token after a failed submit", async () => {
+  const host = {
+    id: "fixture-host", hostLabel: "Fixture machine", connectorKind: "t3", capabilities: ["pair_code"],
+    status: "reachable", accessCeiling: "approval-required",
+  };
+  const path = `/v1/m4/hosts/${host.id}/full-access`;
+  let confirmations = 0;
+  let submissions = 0;
+  const browser = await previewFunctions(true, (request) => {
+    if (request === "/v1/m4/hosts") return { hosts: [host] };
+    if (request === "/v1/m4/confirmations") return { confirmationToken: `confirmation-${++confirmations}` };
+    if (request === path) {
+      if (++submissions === 1) throw new Error("Confirmation expired");
+      return { host, challenge: { id: "fixture-challenge", method: "code", instructions: "Enter the host code" } };
+    }
+    return [];
+  }, { hash: "#control/pairing" });
+  await browserTurn();
+  const view = browser.element("view");
+  const enableButton = () => previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === "Enable full-access");
+  await enableButton()?.events.get("click")?.();
+  await browserTurn();
+  const card = previewNodes(view).find(({ className }) => className.includes("control-confirm"));
+  const submit = card && previewNodes(card).find(({ tag }) => tag === "button");
+  assert(submit);
+  await submit.events.get("click")?.();
+  assert.equal(submit.disabled, false);
+  assert.match(previewText(view), /Confirmation expired/);
+  await submit.events.get("click")?.();
+  assert.deepEqual(browser.calls.filter((call) => call.path === path)
+    .map(({ options }) => JSON.parse(String(options.body)).confirmationToken), ["confirmation-1", "confirmation-2"]);
 });
 
 test("M4 dashboard writes trust only same-origin Access-authenticated owners", async (t) => {

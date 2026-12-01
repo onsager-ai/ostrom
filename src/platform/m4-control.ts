@@ -233,6 +233,10 @@ export class M4Control {
         } catch (error) {
           try {
             intent();
+          } catch {
+            // Discard the unused credential even if the cleanup audit cannot be written.
+          }
+          try {
             await this.adapter.discardCredential(host.endpointUrl, credential.tokenSecretRef);
           } catch {
             // Preserve the pairing error if cleanup fails.

@@ -942,6 +942,35 @@ test("M4 socket requires a valid signed Access identity and audits rejected asse
   assert.equal(allowed?.outcome, "succeeded");
 });
 
+test("M4 pairing revokes the unused grant when approval and cleanup auditing fail", async (t) => {
+  const t3 = await mockT3(t);
+  const actor = "fixture-owner@example.test";
+  const access = fixtureAccess();
+  const { socketPath, store } = await fixture(t, () => new Date(), {
+    ...access.env,
+    OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_OWNER_EMAILS: actor, OSTROM_M4_OAUTH_REDIRECT_URI: t3.redirectUri,
+  }, access.options.fetchJwks);
+  const post = m4Post(socketPath, access.assertion(actor));
+  const { host, challenge } = await post<{ host: OrchestratorHost; challenge: { id: string } }>(
+    "/v1/m4/hosts/pair/start", await confirmed(post, "pair_start", {
+      hostLabel: "Fixture host", endpointUrl: t3.endpoint, method: "code",
+    }));
+
+  const recordOperatorAudit = store.recordOperatorAudit.bind(store);
+  let approvalAuditWrites = 0;
+  t.mock.method(store, "recordOperatorAudit", (input: RecordOperatorAuditInput) => {
+    if (input.action === "pair_approve" && ++approvalAuditWrites > 1) throw new Error("fixture audit insert failure");
+    return recordOperatorAudit(input);
+  });
+  await assert.rejects(post(`/v1/m4/hosts/${host.id}/pair/complete`, await confirmed(post, "pair_approve", {
+    challengeId: challenge.id, code: fixturePairCode,
+  }, { hostId: host.id })), { status: 500, code: "audit_write_failed" });
+  assert.equal(approvalAuditWrites, 3);
+  assert.equal(store.listOrchestratorHosts()[0]?.status, "pending");
+  assert.equal(t3.revoked.length, 1);
+  assert.equal(t3.tokens.size, 0);
+});
+
 test("M4 socket routes pair a host, gate full-access and queue Antigravity sends on T3", async (t) => {
   const t3 = await mockT3(t);
   const actor = "fixture-owner@example.test";

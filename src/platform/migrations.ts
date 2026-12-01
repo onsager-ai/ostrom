@@ -702,12 +702,12 @@ ${operatorAuditIndexesAndTriggers}
   `
   ALTER TABLE operator_audit_log RENAME TO operator_audit_log_v23;
   ${operatorAuditTable(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))",
-    ", 'lifecycle'", "'intent', 'allowed', 'denied', 'succeeded', 'failed'")}
+    ", 'lifecycle'", "'intent', 'succeeded', 'blocked', 'failed', 'denied'")}
   INSERT INTO operator_audit_log
     (id, occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode,
       reason, client_request_id, outcome, detail_json)
   SELECT id, occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode,
-    reason, client_request_id, CASE outcome WHEN 'blocked' THEN 'denied' ELSE outcome END, detail_json
+    reason, client_request_id, outcome, detail_json
   FROM operator_audit_log_v23;
   DROP TABLE operator_audit_log_v23;
   ${operatorAuditIndexesAndTriggers}

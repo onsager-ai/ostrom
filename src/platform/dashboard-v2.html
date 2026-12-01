@@ -1611,7 +1611,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       reason.maxLength = 500;
       const status = note("");
       status.setAttribute("role", "status");
-      let issued;
+      let issued = null;
       const submit = controlAction(label, async () => {
         if (secondStep && !reason.value.trim()) {
           reason.reportValidity();
@@ -1630,8 +1630,9 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
           toast(label + " completed.");
           void refreshView();
         } catch (error) {
+          issued = null;
           status.textContent = error.message;
-          cancel.disabled = false;
+          submit.disabled = cancel.disabled = false;
         }
       }, secondStep ? "" : "Requesting confirmation", "btn-primary");
       const cancel = button("Cancel", clearConfirmation, "btn-ghost");
@@ -1943,7 +1944,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
           ];
           return group("article", "control-audit-row",
             group("div", "lineup", el("strong", words(entry.action)), pill(entry.outcome,
-              ({ intent: "warn", succeeded: "good", denied: "err", failed: "err" })[entry.outcome])),
+              ({ intent: "warn", succeeded: "good", blocked: "warn", failed: "err", denied: "err" })[entry.outcome])),
             note(timestamp(entry.occurredAt)),
             group("dl", "control-audit-detail", ...fields.flatMap(([key, value]) => [el("dt", key, "muted"), el("dd", value || "—")])));
         }));

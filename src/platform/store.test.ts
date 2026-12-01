@@ -957,7 +957,7 @@ test("migration 24 preserves existing audit rows and appends intents", (t) => {
   const { db, path } = disk(t);
   const table = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'operator_audit_log'").get()?.["sql"];
   assert(typeof table === "string");
-  const v23 = table.replace("'intent', 'allowed', 'denied', 'succeeded', 'failed'", "'succeeded', 'blocked', 'failed', 'denied'");
+  const v23 = table.replace("'intent', ", "");
   assert.notEqual(v23, table);
   db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version = 24");
   db.exec(v23);
@@ -970,15 +970,15 @@ test("migration 24 preserves existing audit rows and appends intents", (t) => {
   const store = PlatformStore.open(path);
   t.after(() => store.close());
   const after = db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all();
-  assert.deepEqual(after.map((row) => ({ ...row })),
-    before.map((row) => ({ ...row, outcome: row["outcome"] === "blocked" ? "denied" : row["outcome"] })));
-  for (const outcome of ["intent", "allowed"]) insert.run(outcome);
-  assert.throws(() => insert.run("blocked"), /CHECK constraint failed/);
+  assert.deepEqual(after, before);
+  const intent = store.recordOperatorAudit({ actor: "fixture-owner@example.test", connectorKind: "t3", action: "send", outcome: "intent" });
+  assert.equal(intent.outcome, "intent");
+  assert.throws(() => insert.run("allowed"), /CHECK constraint failed/);
   for (const sql of ["UPDATE operator_audit_log SET reason = 'fixture'", "DELETE FROM operator_audit_log",
     "INSERT OR REPLACE INTO operator_audit_log SELECT * FROM operator_audit_log"]) {
     assert.throws(() => db.exec(sql), /operator_audit_log is append-only/);
   }
-  assert.equal(store.listOperatorAudit().length, 6);
+  assert.equal(store.listOperatorAudit().length, 5);
 });
 
 test("host pairing requires HTTPS for non-loopback endpoints", (t) => {

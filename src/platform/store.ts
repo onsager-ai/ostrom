@@ -106,7 +106,7 @@ interface OperatorAuditDetail {
   guardReason?: typeof pendingQuestionGuard;
   policyDenial?: PolicyErrorCode;
 }
-const operatorAuditOutcomes = ["intent", "allowed", "denied", "succeeded", "failed"] as const;
+const operatorAuditOutcomes = ["intent", "succeeded", "blocked", "failed", "denied"] as const;
 export interface OperatorAuditEntry {
   id: number;
   occurredAt: string;
