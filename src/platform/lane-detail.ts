@@ -1,6 +1,6 @@
 import { readSpendSummary } from "./budget-observer.ts";
 import { isOwnerPageAlert } from "./policy-observer.ts";
-import type { PlatformStore } from "./store.ts";
+import { weekOf, type PlatformStore } from "./store.ts";
 import type { Agent, Lane, T3ThreadPr } from "./types.ts";
 
 const dayMs = 86_400_000;
@@ -56,7 +56,7 @@ function linkedPullRequests(store: PlatformStore, lane: Lane, agents: Agent[]) {
   });
 }
 
-type TimelineKind = "goal_updated" | "goal_completed" | "decision_created" | "decision_answered"
+type TimelineKind = "goal_updated" | "goal_completed" | "decision_created" | "decision_answered" | "decision_deferred"
   | "policy_alert" | "pr_wake" | "pr_merged";
 
 export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date) {
@@ -68,6 +68,8 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date) {
   };
   const goal = store.getLatestGoal(lane.id);
   const goalHistory = store.listGoals(lane.id);
+  const currentWeek = weekOf(now.toISOString());
+  const currentWeekGoal = goalHistory.find(({ weekStart }) => weekStart === currentWeek) ?? null;
   const agents = store.listAgents();
   const belongs = ({ id, laneId }: Agent) => laneId === lane.id || id === lane.ownerAgentId;
   const laneAgents = agents.filter(belongs);
@@ -107,7 +109,8 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date) {
   }
   for (const decision of decisions) {
     add("decision_created", decision.createdAt, `Decision requested · ${decision.title}`);
-    add("decision_answered", decision.decidedAt, `Decision answered · ${decision.title}`);
+    if (decision.status === "deferred") add("decision_deferred", decision.decidedAt, `Decision deferred · ${decision.title}`);
+    else add("decision_answered", decision.decidedAt, `Decision answered · ${decision.title}`);
   }
   for (const alert of openAlerts) add("policy_alert", alert.createdAt, alert.summary);
   const openIds = new Set(openAlerts.map(({ id }) => id));
@@ -120,5 +123,5 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date) {
     else add("pr_wake", pr.lastWakeAt, `PR watch woke · ${name}${pr.lastWakeOutcome ? ` · ${pr.lastWakeOutcome}` : ""}`);
   }
   timeline.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  return { lane, goal, goalHistory, prs, activeRuns, recentAgents, spend, decisions, alerts, friction, timeline: timeline.slice(0, 25) };
+  return { lane, goal, currentWeekGoal, goalHistory, prs, activeRuns, recentAgents, spend, decisions, alerts, friction, timeline: timeline.slice(0, 25) };
 }

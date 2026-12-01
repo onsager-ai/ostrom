@@ -1,19 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-// Add a migration for existing databases when a table definition changes.
-const migrations = [
-  `
-  CREATE TABLE lane (
-    id TEXT PRIMARY KEY,
-    slug TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('active', 'paused', 'archived')),
-    owner_agent_id TEXT REFERENCES agent(id),
-    priority_rank INTEGER NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  ) STRICT;
-
-  CREATE TABLE decision (
+const decisionTable = (name: string, extraStatuses = "") => `
+  CREATE TABLE ${name} (
     id TEXT PRIMARY KEY,
     lane_id TEXT REFERENCES lane(id),
     authority TEXT NOT NULL CHECK (authority IN ('owner', 'chief_pm')),
@@ -23,7 +10,7 @@ const migrations = [
     evidence_json TEXT NOT NULL CHECK (json_valid(evidence_json)),
     recommendation TEXT NOT NULL,
     options_json TEXT NOT NULL CHECK (json_valid(options_json)),
-    status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'superseded', 'expired')),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'superseded', 'expired'${extraStatuses})),
     requested_by TEXT NOT NULL,
     decided_by TEXT,
     answer_json TEXT NOT NULL CHECK (json_valid(answer_json)),
@@ -34,12 +21,12 @@ const migrations = [
     CHECK ((status = 'superseded') = (superseded_by_id IS NOT NULL)),
     CHECK (superseded_by_id IS NULL OR superseded_by_id <> id),
     CHECK ((decided_by IS NULL) = (decided_at IS NULL)),
-    CHECK (status NOT IN ('approved', 'rejected') OR decided_by IS NOT NULL)
-  ) STRICT, WITHOUT ROWID;
-
+    CHECK (status NOT IN ('approved', 'rejected'${extraStatuses}) OR decided_by IS NOT NULL)
+  ) STRICT, WITHOUT ROWID;`;
+const decisionTriggers = (resolvedStatus = "") => `
   CREATE TRIGGER decision_is_immutable BEFORE UPDATE ON decision
   WHEN NEW.id IS NOT OLD.id OR OLD.status IN ('superseded', 'expired')
-    OR (OLD.status IN ('approved', 'rejected') AND NOT (
+    OR (OLD.status IN ('approved', 'rejected'${resolvedStatus}) AND NOT (
       NEW.status IS 'superseded' AND NEW.superseded_by_id IS NOT NULL
       AND NEW.lane_id IS OLD.lane_id
       AND NEW.authority IS OLD.authority
@@ -69,7 +56,24 @@ const migrations = [
   WHEN EXISTS (SELECT 1 FROM decision WHERE id = NEW.id)
   BEGIN
     SELECT RAISE(ABORT, 'decision already exists');
-  END;
+  END;`;
+
+// Add a migration for existing databases when a table definition changes.
+const migrations = [
+  `
+  CREATE TABLE lane (
+    id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('active', 'paused', 'archived')),
+    owner_agent_id TEXT REFERENCES agent(id),
+    priority_rank INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  ) STRICT;
+
+  ${decisionTable("decision")}
+  ${decisionTriggers()}
 
   CREATE TABLE decision_event (
     id INTEGER PRIMARY KEY,
@@ -539,11 +543,33 @@ const migrations = [
     last_synced_at TEXT NOT NULL
   ) STRICT;
   `,
+  `
+  CREATE TABLE owner_interaction_hourly (
+    host_id TEXT NOT NULL,
+    hour_utc TEXT NOT NULL CHECK (length(hour_utc) = 13),
+    typed_messages INTEGER NOT NULL CHECK (typed_messages >= 0),
+    card_answers INTEGER NOT NULL CHECK (card_answers >= 0),
+    secret_prompts INTEGER NOT NULL CHECK (secret_prompts >= 0),
+    secret_saved INTEGER NOT NULL CHECK (secret_saved >= 0),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (host_id, hour_utc)
+  ) STRICT;
+  CREATE INDEX owner_interaction_hourly_by_hour ON owner_interaction_hourly(hour_utc);
+
+  -- Dashboard replies are final without conferring approval. Deferred entries can be answered later.
+  ${decisionTable("decision_new", ", 'resolved', 'deferred'")}
+  INSERT INTO decision_new SELECT * FROM decision;
+  DROP TABLE decision;
+  ALTER TABLE decision_new RENAME TO decision;
+  ${decisionTriggers(", 'resolved'")}
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
 export function migrate(db: DatabaseSync): void {
-  db.exec("BEGIN IMMEDIATE");
+  // Rebuilding decision in migration 19 temporarily removes the parent of goal and decision_event.
+  // SQLite requires disabling FK enforcement before the transaction. Check the whole schema before commit.
+  db.exec("PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE");
   try {
     db.exec("CREATE TABLE IF NOT EXISTS platform_schema_version (version INTEGER PRIMARY KEY) STRICT");
     const row = db.prepare("SELECT coalesce(max(version), 0) AS version FROM platform_schema_version").get();
@@ -557,9 +583,14 @@ export function migrate(db: DatabaseSync): void {
       else migration(db);
       record.run(version);
     }
+    if (current < migrations.length && db.prepare("PRAGMA foreign_key_check").get() !== undefined) {
+      throw new Error("platform migration introduced a foreign key violation");
+    }
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
   }
 }

@@ -79,6 +79,7 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
   const days = window === "weekly" ? 7 : 2;
   const today = Date.parse(`${generatedAt.slice(0, 10)}T00:00:00Z`);
   const since = new Date(today - (days - 1) * 86_400_000).toISOString();
+  const decisionActions = store.listDashboardDecisionActions(since, generatedAt);
   const counts = new Map(store.countOwnerInterventionsByDay(since).map(({ day, count }) => [day, count]));
   const interventionsByDay = Array.from({ length: days }, (_, index) => {
     const day = new Date(Date.parse(since) + index * 86_400_000).toISOString().slice(0, 10);
@@ -89,7 +90,7 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
   const adoption = store.readAdoptionSummary(generatedAt);
   const social = publishedPostLines(adoption.publishedPosts, markdownText);
   const sections = {
-    decisions, lanes, agents: health.agents, activeRuns: health.activeRuns, stalledRuns: health.stalledRuns,
+    decisions, decisionActions, lanes, agents: health.agents, activeRuns: health.activeRuns, stalledRuns: health.stalledRuns,
     waits: health.waits, prs, policyAlerts, interventionsByDay, ownerQuestionCardsByDay, openFrictionCount: friction.length,
     topOpenFriction: friction[0] ?? null, budgets, spend, githubPrs, adoption, factory,
   };
@@ -107,6 +108,10 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
     bullets(decisions.map((decision) => `**${markdownText(decision.title)}** · ${markdownText(decision.id)} · `
       + `${decision.urgency} · ${decision.category} · ${decision.authority}\n`
       + `  Recommendation: ${markdownText(decision.recommendation)}\n  Evidence: ${data(decision.evidence)}`)),
+    ...(decisionActions.length ? ["### Recent dashboard decisions", bullets(decisionActions.map(({ title, action, resolution, note }) =>
+      `**${markdownText(title)}** · ${{ approve: "approved", defer: "deferred", reply: "replied" }[action]}`
+      + (resolution === null ? "" : ` · ${markdownText(resolution)}`)
+      + (note === null || note === resolution ? "" : ` · ${markdownText(note)}`)))] : []),
     "## Lanes, Goals & Weekly Plans",
     bullets(lanes.map(({ name, goal }) => goal === null ? `${markdownText(name)} · No goal`
       : `${markdownText(name)} · ${markdownText(goal.statement)} · ${markdownText(goal.metricName)} `

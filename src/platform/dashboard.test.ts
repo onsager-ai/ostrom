@@ -16,7 +16,7 @@ import { generateOwnerDigest } from "./digest.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { PlatformStore } from "./store.ts";
 
-function read(base: URL, path: string, headers: OutgoingHttpHeaders = {}, method = "GET") {
+function read(base: URL, path: string, headers: OutgoingHttpHeaders = {}, method = "GET", payload?: string) {
   return new Promise<{ status: number | undefined; headers: OutgoingHttpHeaders; body: string }>((resolve, reject) => {
     const req = request(base, { path, headers, method }, (response) => {
       let body = "";
@@ -29,11 +29,11 @@ function read(base: URL, path: string, headers: OutgoingHttpHeaders = {}, method
       resolve({ status: response.statusCode, headers: response.headers, body: "" });
     });
     req.on("error", reject);
-    req.end();
+    req.end(payload);
   });
 }
 
-test("serves the loopback page and proxies authenticated GETs only", async () => {
+test("serves the loopback pages and proxies authenticated reads", async () => {
   const directory = await mkdtemp(join(tmpdir(), "ostrom-platform-dashboard-"));
   const socketPath = join(directory, "platform.sock");
   const store = PlatformStore.open(":memory:");
@@ -110,7 +110,8 @@ test("serves the loopback page and proxies authenticated GETs only", async () =>
       assert.equal((await read(url, "/", {}, "HEAD")).status, 405);
       assert.equal((await read(url, "/v1/budgets", headers, "PUT")).status, 405);
       assert.equal((await read(url, "/v1/lanes/platform", headers, "PUT")).status, 405);
-      for (const path of ["/v1/budgets", "/v1/github/prs", "/v1/spend/summary", "/v1/goals"]) {
+      for (const path of ["/v1/budgets", "/v1/github/prs", "/v1/spend/summary", "/v1/goals", "/v1/factory?range=24h",
+        "/v1/decisions?status=all", "/v1/adoption/detail?kind=product&key=example"]) {
         assert.equal((await read(url, path, headers)).status, 200);
       }
       const hosts = await read(url, "/v1/hosts", { ...headers, origin: url.origin });
@@ -122,6 +123,13 @@ test("serves the loopback page and proxies authenticated GETs only", async () =>
       assert.equal(JSON.parse(digest.body).window, "13:00Z");
       assert.match(JSON.parse(digest.body).markdown, /Spend: unavailable/);
       assert.equal((await read(url, "/v1/digest?window=bad", headers)).status, 400);
+      const decision = store.createDecision(decisionInput);
+      const path = `/v1/decisions/${decision.id}/resolve`;
+      const body = JSON.stringify({ action: "defer" });
+      const json = { origin: url.origin, "content-type": "application/json" };
+      assert.equal((await read(url, path, json, "POST", body)).status, 401);
+      assert.equal((await read(url, path, { ...json, ...headers }, "POST", body)).status, 200);
+      assert.equal(store.getDecision(decision.id)?.status, "deferred");
     } finally {
       await dashboard.close();
     }
@@ -137,6 +145,8 @@ const teamDomain = "https://team.cloudflareaccess.com";
 const aud = "dashboard-audience";
 const dashboardToken = "a1".repeat(32);
 const proxyHeaders = { host: "dashboard.example", authorization: `Bearer ${dashboardToken}` };
+const decisionInput = { title: "Review release", authority: "owner", category: "release", urgency: "digest",
+  recommendation: "Ship after review", requestedBy: "release-manager" } as const;
 
 async function publicOptions(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "ostrom-public-dashboard-"));
@@ -179,7 +189,8 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   const jwk = { ...keyPair.publicKey.export({ format: "jwk" }), kid: "dashboard" };
   const nowSec = Date.now() / 1000;
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const input = `${encode({ alg: "RS256", kid: "dashboard" })}.${encode({ iss: teamDomain, aud, exp: nowSec + 3600 })}`;
+  const email = "owner@example.test";
+  const input = `${encode({ alg: "RS256", kid: "dashboard" })}.${encode({ iss: teamDomain, aud, email, exp: nowSec + 3600 })}`;
   const assertion = `${input}.${sign("RSA-SHA256", Buffer.from(input), keyPair.privateKey).toString("base64url")}`;
   const options = await publicOptions(t);
   const store = PlatformStore.open(":memory:");
@@ -216,6 +227,23 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   assert.equal((await read(url, "/", { ...headers, host: url.host })).status, 403);
   assert.equal((await read(url, "/", { ...headers, origin: `${publicUrl}/` })).status, 403);
   assert.equal((await read(url, "/v1/hosts", headers, "POST")).status, 405);
+  const decision = store.createDecision(decisionInput);
+  const path = `/v1/decisions/${decision.id}/resolve`;
+  const body = JSON.stringify({ action: "approve", actor: "forged", source: "forged" });
+  const writeHeaders = { ...headers, origin: publicUrl, "content-type": "application/json", "sec-fetch-site": "same-origin" };
+  for (const additional of [
+    {}, { "cf-access-authenticated-user-email": "other@example.test" },
+    { "cf-access-authenticated-user-email": email, "cf-access-jwt-assertion": "invalid" },
+    { "cf-access-authenticated-user-email": [email, email] },
+  ]) assert.equal((await read(url, path, { ...writeHeaders, ...additional }, "POST", body)).status, 403);
+  assert.equal(store.getDecision(decision.id)?.status, "pending");
+  const approved = await read(url, path, { ...writeHeaders, "cf-access-authenticated-user-email": email }, "POST", body);
+  assert.equal(approved.status, 200);
+  assert.equal(JSON.parse(approved.body).decidedBy, email);
+  const event = store.listDecisionEvents(decision.id).at(-1);
+  assert.equal(event?.actor, email);
+  assert.deepEqual(event?.detail, { action: "approve", status: "approved", source: "dashboard_v2",
+    resolution: decisionInput.recommendation, note: null });
 });
 
 test("public dashboard enforces proxy headers and keeps the bearer token out of the browser", async (t) => {
@@ -237,7 +265,7 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
   const tunnel = await read(url, "dashboard.example:443", proxyHeaders, "CONNECT");
   assert.equal(tunnel.status, 405);
   assert.equal(tunnel.headers.allow, "GET");
-  assert.equal((await read(url, "dashboard.example:443", { host: url.host }, "CONNECT")).status, 403);
+  assert.equal((await read(url, "dashboard.example:443", { host: url.host }, "CONNECT")).status, 405);
   for (const path of ["/", "/dashboard.html", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/v1/hosts", "/unknown"]) {
     assert.equal((await read(url, path, { host: proxyHeaders.host })).status, 401);
     assert.equal((await read(url, path, { ...proxyHeaders, authorization: `Bearer ${"0".repeat(64)}` })).status, 401);
@@ -285,6 +313,54 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
   windowSelect.value = "weekly";
   windowSelect.onchange();
   assert.deepEqual(calls.slice(5), ["/v1/digest?window=weekly", "/v1/health/summary", "/v1/friction?status=open", "/v1/prs"]);
+});
+
+test("dashboard bearer writes enforce same-origin JSON and the body limit, and stamp the audit", async (t) => {
+  const options = await publicOptions(t);
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const api = await startPlatformApiServer({ store, socketPath: options.socketPath });
+  t.after(() => api.close());
+  const dashboard = await startPlatformDashboard(options);
+  t.after(() => dashboard.close());
+  const url = new URL(dashboard.url);
+  const decision = store.createDecision(decisionInput);
+  const path = `/v1/decisions/${decision.id}/resolve`;
+  const body = JSON.stringify({ action: "reply", note: "Retest first", actor: "forged", source: "forged" });
+  const headers = { ...proxyHeaders, origin: publicUrl, "sec-fetch-site": "same-origin", "content-type": "application/json; charset=utf-8" };
+  const post = (overrides: OutgoingHttpHeaders = {}, payload = body) => {
+    const supplied = Object.fromEntries(Object.entries({ ...headers, ...overrides }).filter(([, value]) => value !== undefined));
+    return read(url, path, supplied, "POST", payload);
+  };
+  assert.equal((await post({ authorization: undefined, "cf-access-authenticated-user-email": "owner@example.test" })).status, 401);
+  assert.equal((await post({ authorization: `Bearer ${"0".repeat(64)}` })).status, 401);
+  for (const overrides of [
+    { origin: "https://evil.example" }, { origin: "null" }, { host: url.host }, { "sec-fetch-site": "same-site" },
+    { "sec-fetch-site": "cross-site" }, { "content-type": undefined }, { "content-type": "text/plain" },
+  ]) assert.equal((await post(overrides)).status, 403);
+  assert.equal((await post({}, "[]")).status, 400);
+  assert.equal((await post({}, "{")).status, 400);
+  const large = JSON.stringify({ action: "reply", note: "x".repeat(16_384) });
+  assert.equal((await post({ "content-length": Buffer.byteLength(large) }, large)).status, 403);
+  assert.equal((await post({ "transfer-encoding": "chunked" }, large)).status, 403);
+  for (const [method, otherPath] of [
+    ["PUT", path], ["DELETE", path], ["OPTIONS", path], ["POST", path + "/"],
+    ["POST", `/v1/decisions/${decision.id}/answer`], ["POST", "/v1/factory"], ["POST", "/v1/adoption/detail"],
+  ] as const) {
+    const response = await read(url, otherPath, headers, method, body);
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.allow, "GET");
+  }
+  assert.equal(store.getDecision(decision.id)?.status, "pending");
+  assert.equal(store.listDecisionEvents(decision.id).length, 1);
+  const result = await post();
+  assert.equal(result.status, 200);
+  assert.equal(JSON.parse(result.body).decidedBy, "dashboard-bearer");
+  assert.equal(JSON.parse(result.body).answer, "Retest first");
+  const event = store.listDecisionEvents(decision.id).at(-1);
+  assert.equal(event?.actor, "dashboard-bearer");
+  assert.deepEqual(event?.detail, { action: "reply", status: "resolved", source: "dashboard_v2",
+    resolution: "Retest first", note: "Retest first" });
 });
 
 test("public dashboard verifies Access JWTs and refreshes its key cache at a bounded rate", async (t) => {
