@@ -18,6 +18,8 @@ import {
 } from "./api.ts";
 import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, collectPublishedPosts, collectVercelPageViews,
   pageViewTableRows, publishedPostLines } from "./adoption.ts";
+import { remoteTransport } from "./cli-transport.ts";
+import type { SshRunner } from "./cli-transport.ts";
 import { defaultHostsConfigPath, loadAdoptionBlueskyConfig, loadAdoptionProducts, loadAdoptionTokens, loadAdoptionVercelConfig,
   loadAdoptionVercelTokens, loadPlatformHosts, loadTrackedRepos } from "./config.ts";
 import type { PlatformT3Host } from "./config.ts";
@@ -32,9 +34,10 @@ import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from ".
 import { PlatformStore } from "./store.ts";
 import { T3HostSupervisor } from "./t3-supervisor.ts";
 import { decisionCategories } from "./types.ts";
-import type { AdoptionSummary, DecisionVerification, Lane } from "./types.ts";
+import type { AdoptionSummary, DecisionVerification, Goal, Lane } from "./types.ts";
 
-const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <command>
+function usage(program: "ostrom" | "ostrom-platform"): string {
+  return `usage: ${program} [--db <path> | --socket <path>] [--json] <command>
 
   decision create --title TEXT --authority owner|chief_pm --category CATEGORY --urgency URGENCY
                   --recommendation TEXT --requested-by ACTOR [--lane SLUG] [--evidence JSON] [--options JSON]
@@ -47,6 +50,7 @@ const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <
   lane list
   lane show <slug>
   lane update <slug> [--name TEXT] [--status active|paused|archived] [--owner-agent ID] [--priority N]
+  goal get [slug]
   goal set <slug> --statement TEXT --metric NAME --target N [--current N] [--unit TEXT]
                   [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID]
   goal complete <slug> [--week YYYY-MM-DD] [--current N]
@@ -68,29 +72,30 @@ const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <
   spend record-pricing-pilot --stdin-json
   spend pricing-pilot
   factory sync-merges [--tracked-repos-file <path>] [--days N]
-  owner-interactions collect --host HOST_ID [--t3-db <path>] [--pilot-attempts]
-  owner-interactions record-rollup --stdin-json
-  pilot-attempts record --stdin-json
-  friction add --kind KIND --summary TEXT [--lane SLUG] [--rule CODE]
-  friction list [--status STATUS]
-  auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]
+  rollup interactions collect --host HOST_ID [--t3-db <path>] [--pilot-attempts]
+  rollup interactions record --stdin-json
+  rollup pilot-attempts record --stdin-json
+  friction log --kind KIND --summary TEXT [--lane SLUG] [--rule CODE]
+  friction list [--status STATUS]${program === "ostrom-platform" ? `
+  auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]` : ""}
   adoption collect [--products-config <path>] [--tokens-file <path>] [--first-party-file <path>]
                    [--bluesky-config <path>] [--vercel-config <path>] [--vercel-token-file <path>]
                    [--posts-only | --pages-only] [--now <iso>]
   adoption summary
   status
   digest [--window 01:00Z|13:00Z|weekly]
-  status-mcp --public-url <https://...> [--socket <path>] [--port 0] [--state-dir <path>]
-  status-mcp-approve [--state-dir <path>] [--ttl-sec 600]
-  dashboard [--socket <path>] [--port 0]
-            [--public-url <https://...> [--token-file <path>]
-             [--cf-access-team-domain <https://...> --cf-access-aud <audience>]]
-  serve [--socket <path>] [--db <path>] [--hosts-config <path>] [--tokens-dir <path>]
-        [--github-poll-ms N] [--semon-bin <path>]
-        [--tracked-repos-file <path>] [--t3-state-db <path>] [--local-host-id ID]
-        [--repo-merge-poll-ms N] [--owner-interaction-poll-ms N]
+  daemon status-mcp --public-url <https://...> [--socket <path>] [--port 0] [--state-dir <path>]
+  daemon status-mcp-approve [--state-dir <path>] [--ttl-sec 600]
+  daemon dashboard [--socket <path>] [--port 0]
+                   [--public-url <https://...> [--token-file <path>]
+                    [--cf-access-team-domain <https://...> --cf-access-aud <audience>]]
+  daemon serve [--socket <path>] [--db <path>] [--hosts-config <path>] [--tokens-dir <path>]
+               [--github-poll-ms N] [--semon-bin <path>]
+               [--tracked-repos-file <path>] [--t3-state-db <path>] [--local-host-id ID]
+               [--repo-merge-poll-ms N] [--owner-interaction-poll-ms N]
 
 Decision categories: ${decisionCategories.join(", ")}`;
+}
 
 type Call = (method: "GET" | "POST" | "PUT", path: string, body?: unknown) => Promise<unknown>;
 type Result = { data: unknown; exitCode?: number; text?: string };
@@ -101,6 +106,10 @@ interface CliIO {
   stdout?: { write(text: string): unknown };
   stderr?: { write(text: string): unknown };
   env?: NodeJS.ProcessEnv;
+}
+
+interface OstromIO extends CliIO {
+  ssh?: SshRunner;
 }
 
 class UsageError extends Error {}
@@ -134,7 +143,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
 
 const goalSetFlags = "statement metric target current unit week plan approved-decision";
 const goalCompleteFlags = "week current";
-const commands = new Map<string, { operands: number; flags: string }>([
+const commands = new Map<string, { operands: number; optionalOperand?: boolean; flags: string }>([
   ["decision create", { operands: 0, flags: "title authority category urgency recommendation requested-by lane evidence options" }],
   ["decision list", { operands: 0, flags: "status authority urgency lane" }],
   ["decision show", { operands: 1, flags: "" }],
@@ -145,6 +154,7 @@ const commands = new Map<string, { operands: number; flags: string }>([
   ["lane list", { operands: 0, flags: "" }],
   ["lane show", { operands: 1, flags: "" }],
   ["lane update", { operands: 1, flags: "name status owner-agent priority" }],
+  ["goal get", { operands: 1, optionalOperand: true, flags: "" }],
   ["goal set", { operands: 1, flags: goalSetFlags }],
   ["goal complete", { operands: 1, flags: goalCompleteFlags }],
   ["goal audit", { operands: 0, flags: "lane" }],
@@ -179,19 +189,39 @@ const commands = new Map<string, { operands: number; flags: string }>([
   ["serve", { operands: 0, flags: "hosts-config tokens-dir github-poll-ms semon-bin tracked-repos-file t3-state-db local-host-id repo-merge-poll-ms owner-interaction-poll-ms" }],
 ]);
 
-function validateCommand(args: string[], flags: Map<string, string>): string {
-  const first = args[0] ?? "";
-  const single = commands.has(first);
-  const command = single ? first : args.slice(0, 2).join(" ");
+const aliases = new Map([
+  ["friction log", "friction add"],
+  ["rollup interactions collect", "owner-interactions collect"],
+  ["rollup interactions record", "owner-interactions record-rollup"],
+  ["rollup pilot-attempts record", "pilot-attempts record"],
+  ["daemon serve", "serve"],
+  ["daemon dashboard", "dashboard"],
+  ["daemon status-mcp", "status-mcp"],
+  ["daemon status-mcp-approve", "status-mcp-approve"],
+]);
+
+const remoteCommands = new Set([
+  "status", "digest", "goal get", "goal set", "goal complete", "goal audit",
+  "goal-self set", "goal-self complete", "goal-self --stdin-json", "friction add", "friction list",
+  "lane list", "lane show", "decision list", "decision show", "decision verify", "budget list",
+  "spend summary", "spend pricing-pilot", "adoption summary", "policy list", "reminder list",
+]);
+
+function validateCommand(args: string[], flags: Map<string, string>, allowT3Auth = false) {
+  const words = commands.has(args[0] ?? "") ? 1 : args[0] === "rollup" ? 3 : 2;
+  const name = args.slice(0, words).join(" ");
+  const command = aliases.get(name) ?? name;
   const schema = commands.get(command);
-  const operands = args.slice(single ? 1 : 2);
-  if (schema === undefined || operands.length !== schema.operands || operands.some((arg) => arg.trim() === "")) {
+  const operands = args.slice(words);
+  if (schema === undefined || (command === "auth t3" && !allowT3Auth)
+    || (operands.length !== schema.operands && !(schema.optionalOperand && operands.length === 0))
+    || operands.some((arg) => arg.trim() === "")) {
     throw new UsageError("invalid command or operands");
   }
   for (const flag of flags.keys()) {
     if (!schema.flags.split(" ").includes(flag.slice(2))) throw new UsageError(`unknown option ${flag}`);
   }
-  return command;
+  return { command, operand: operands[0] ?? "" };
 }
 
 function parseJson(value: string | undefined, name: string): unknown {
@@ -480,6 +510,19 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         name: optional("name"), status: optional("status"), ownerAgentId: optional("owner-agent"),
         priorityRank: parseNumber(optional("priority"), "priority"),
       }) };
+    case "goal get": {
+      if (operand !== "") {
+        const lane = await call("GET", `/v1/lanes/${id}`) as Lane & { goal: Goal | null };
+        return { data: lane.goal };
+      }
+      const [goals, lanes] = await Promise.all([
+        call("GET", "/v1/goals") as Promise<Goal[]>,
+        call("GET", "/v1/lanes") as Promise<Lane[]>,
+      ]);
+      // The goal list is newest week first. Keep the first unfinished goal per active lane.
+      const remaining = new Set(lanes.filter((lane) => lane.status === "active").map((lane) => lane.id));
+      return { data: goals.filter((goal) => goal.completedAt === null && remaining.delete(goal.laneId)) };
+    }
     case "goal set":
       return { data: await call("PUT", `/v1/lanes/${id}/goal`, goalFields("set", flags)) };
     case "goal complete":
@@ -684,10 +727,11 @@ async function authorizeT3(host: PlatformT3Host, pairingCode: string, tokensDir:
   }
 }
 
-export async function runPlatformCli(argv: readonly string[], io: CliIO = {}): Promise<number> {
-  const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env, fetcher = fetch } = io;
+async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platform", io: OstromIO): Promise<number> {
+  const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env, fetcher = fetch, ssh } = io;
+  const unified = program === "ostrom";
   if (argv.length === 1 && argv[0] === "--help") {
-    stdout.write(`${usage}\n`);
+    stdout.write(`${usage(program)}\n`);
     return 0;
   }
   let json = false;
@@ -699,7 +743,7 @@ export async function runPlatformCli(argv: readonly string[], io: CliIO = {}): P
     const socket = flags.get("--socket");
     flags.delete("--db");
     flags.delete("--socket");
-    const command = validateCommand(args, flags);
+    const { command, operand } = validateCommand(args, flags, !unified);
     if (db?.trim() === "" || socket?.trim() === "") throw new UsageError("database and socket paths must be non-empty");
 
     const hostsConfig = flags.get("--hosts-config");
@@ -718,7 +762,7 @@ export async function runPlatformCli(argv: readonly string[], io: CliIO = {}): P
         t3StateDb: optional("t3-state-db") ?? defaultNativeT3DbPath(env),
         localHostId: optional("local-host-id") ?? (env["OSTROM_LOCAL_HOST_ID"]?.trim() || hostname()),
         ownerInteractionPollIntervalMs: pollInterval(optional("owner-interaction-poll-ms"), "owner-interaction-poll-ms") ?? 300_000,
-        log: (message) => { stderr.write(`ostrom-platform: ${message}\n`); },
+        log: (message) => { stderr.write(`${program}: ${message}\n`); },
       };
       const semonBin = flags.get("--semon-bin");
       if (semonBin?.trim() === "") throw new UsageError("--semon-bin requires a non-empty path");
@@ -735,7 +779,7 @@ export async function runPlatformCli(argv: readonly string[], io: CliIO = {}): P
         throw new UsageError("T3 v0.1.13 requires --pairing-code <code> to enforce read-only access");
       }
       const hosts = await loadPlatformHosts(hostsConfig ?? defaultHostsConfigPath(env));
-      const host = hosts.find((entry) => entry.id === args[2]);
+      const host = hosts.find((entry) => entry.id === operand);
       if (host === undefined) throw new UsageError("unknown T3 host ID");
       const result = await authorizeT3(host, pairingCode, explicitTokensDir ?? defaultT3TokenDirectory());
       stdout.write(json ? `${JSON.stringify(result)}\n`
@@ -829,13 +873,42 @@ export async function runPlatformCli(argv: readonly string[], io: CliIO = {}): P
       stdout.write(`${JSON.stringify(await querySemonTeamRollups(bin, new Date()))}\n`);
       return 0;
     }
+    const socketPath = socket ?? defaultPlatformSocketPath(env);
+    const implicitTransport = db === undefined && socket === undefined;
+    const remote = unified && implicitTransport && remoteCommands.has(command)
+      ? remoteTransport(socketPath, env, ssh)
+      : undefined;
+    const sessionThread = unified ? env["T3CODE_THREAD_ID"]?.trim() : undefined;
+    let ownerRequest: GoalSelfRequest | undefined;
+    if (implicitTransport && (sessionThread || remote) && (command === "goal set" || command === "goal complete")) {
+      if (!sessionThread) throw new UsageError("T3CODE_THREAD_ID is required for remote goal writes");
+      ownerRequest = goalSelfRequest(command === "goal set" ? "set" : "complete", operand, flags, sessionThread);
+    } else if (unified && (command === "goal-self set" || command === "goal-self complete")) {
+      ownerRequest = goalSelfRequest(command === "goal-self set" ? "set" : "complete", operand, flags, sessionThread);
+    } else if (unified && command === "goal-self --stdin-json") {
+      ownerRequest = await readGoalSelfRequest(stdin);
+      if (sessionThread && ownerRequest.callerThread !== sessionThread) {
+        throw new UsageError("callerThread must match T3CODE_THREAD_ID");
+      }
+    }
+    if (remote !== undefined) {
+      const result = ownerRequest === undefined
+        ? remote(argv)
+        : remote([...(json ? ["--json"] : []), "goal-self", "--stdin-json"], `${JSON.stringify(ownerRequest)}\n`);
+      stdout.write(result.stdout);
+      stderr.write(result.stderr);
+      return result.status ?? 1;
+    }
+
     const store = db === undefined ? undefined : PlatformStore.open(db);
     try {
-      const client = new PlatformApiClient(socket ?? defaultPlatformSocketPath(env));
+      const client = new PlatformApiClient(socketPath);
       const call: Call = store === undefined
         ? (method, path, data) => client.request(method, path, data)
         : async (method, path, data) => (await dispatchPlatformRequest(store, method, path, async () => data)).body;
-      const result = await execute(call, command, args[2] ?? "", flags, stdin, env, fetcher);
+      const result: Result = ownerRequest === undefined
+        ? await execute(call, command, operand, flags, stdin, env, fetcher)
+        : { data: await callGoalSelf(call, ownerRequest) };
       stdout.write(`${json ? JSON.stringify(result.data) : result.text ?? inspect(result.data, { depth: null, colors: false })}\n`);
       return result.exitCode ?? 0;
     } finally {
@@ -843,9 +916,17 @@ export async function runPlatformCli(argv: readonly string[], io: CliIO = {}): P
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    stderr.write(json ? `${JSON.stringify({ error: message })}\n` : `ostrom-platform: ${message}\n`);
+    stderr.write(json ? `${JSON.stringify({ error: message })}\n` : `${program}: ${message}\n`);
     return error instanceof UsageError ? 2 : 1;
   }
+}
+
+export function runOstromCli(argv: readonly string[], io: OstromIO = {}): Promise<number> {
+  return runCli(argv, "ostrom", io);
+}
+
+export function runPlatformCli(argv: readonly string[], io: CliIO = {}): Promise<number> {
+  return runCli(argv, "ostrom-platform", io);
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {

@@ -1,0 +1,59 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+type RemoteConfig = { sshTarget?: string; remoteNode?: string; remoteCli?: string };
+
+function remoteConfig(env: NodeJS.ProcessEnv): RemoteConfig {
+  const explicitPath = env["OSTROM_GOAL_CONFIG"];
+  const path = explicitPath ?? join(homedir(), ".config", "ostrom", "goal-remote.json");
+  let contents: string;
+  try {
+    contents = readFileSync(path, "utf8");
+  } catch (error) {
+    if (explicitPath === undefined && (error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw error;
+  }
+  const config: unknown = JSON.parse(contents);
+  if (typeof config !== "object" || config === null || Array.isArray(config)) {
+    throw new Error("goal remote config must be a JSON object");
+  }
+  for (const key of ["sshTarget", "remoteNode", "remoteCli"] as const) {
+    if (!(key in config)) continue;
+    const value = (config as Record<string, unknown>)[key];
+    if (typeof value !== "string" || value.trim() === "" || value.includes("\0")) {
+      throw new Error(`goal remote config ${key} must be non-empty text`);
+    }
+  }
+  return config as RemoteConfig;
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function runSsh(args: string[], input: string, env: NodeJS.ProcessEnv) {
+  return spawnSync("ssh", args, { input, env, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
+}
+
+export function remoteTransport(socketPath: string, env: NodeJS.ProcessEnv, ssh = runSsh) {
+  if (existsSync(socketPath)) return undefined;
+  const config = remoteConfig(env);
+  const target = env["OSTROM_REMOTE"]?.trim() || env["OSTROM_GOAL_SSH_TARGET"]?.trim()
+    || env["OSTROM_GOAL_REMOTE"]?.trim() || config.sshTarget;
+  if (target === undefined) return undefined;
+  const remoteCli = config.remoteCli ?? "ostrom-platform";
+  const executable = config.remoteNode === undefined ? [remoteCli] : [config.remoteNode, "--", remoteCli];
+
+  return (argv: readonly string[], input = "") => {
+    // SSH joins the remote command into shell text. Quote every argument as a literal.
+    const remote = [...executable, ...argv].map(shellQuote).join(" ");
+    const result = ssh(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
+      "--", target, remote], input, env);
+    if (result.error !== undefined) throw result.error;
+    return result;
+  };
+}
+
+export type SshRunner = typeof runSsh;
