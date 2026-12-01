@@ -266,6 +266,10 @@ export class M4Control {
         } catch (error) {
           try {
             intent();
+          } catch {
+            // Record cleanup intent independently so an audit failure cannot skip credential cleanup.
+          }
+          try {
             await this.adapter.discardCredential(host.endpointUrl, credential.tokenSecretRef);
           } catch {
             // The old grant remains active; failed cleanup only leaves the unused credential orphaned.
@@ -274,6 +278,10 @@ export class M4Control {
         }
         try {
           intent();
+        } catch {
+          // Record cleanup intent independently so an audit failure cannot skip credential cleanup.
+        }
+        try {
           await this.adapter.discardCredential(host.endpointUrl, previous.tokenSecretRef);
         } catch {
           // The new grant is committed; failed cleanup of the prior credential is an orphan.

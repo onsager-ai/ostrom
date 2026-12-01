@@ -136,7 +136,12 @@ test("failed full-access re-grant keeps the previous credential and discards onl
     getOrchestratorHost: () => host,
     getOrchestratorHostBinding: () => ({ tokenSecretRef: previousRef }),
     enforceWritePolicy: () => null,
-    recordOperatorAudit: () => {},
+    recordOperatorAudit: (() => {
+      let calls = 0;
+      return () => {
+        if (++calls === 3) throw new Error("cleanup audit unavailable");
+      };
+    })(),
     recordOperatorDenial: (error: Error) => assert.fail(`unexpected write policy denial: ${error.message}`),
     setHostFullAccessOptIn: ({ credential }: { credential: PairingCredential }) => {
       replacementRef = credential.tokenSecretRef;

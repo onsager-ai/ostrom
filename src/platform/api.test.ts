@@ -1243,6 +1243,7 @@ test("malformed Cloudflare Access configuration leaves reads running and denies 
   const actor = "fixture-owner@example.test";
   for (const malformed of [
     { OSTROM_CF_ACCESS_TEAM_DOMAIN: "invalid-team" }, { OSTROM_CF_ACCESS_AUD: " untrimmed " },
+    { OSTROM_CF_ACCESS_TEAM_DOMAIN: "", OSTROM_CF_ACCESS_AUD: "" },
   ]) {
     const { client, socketPath, store } = await fixture(t, () => new Date(), {
       ...access.env, ...malformed, OSTROM_M4_OWNER_EMAILS: actor, OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief",
