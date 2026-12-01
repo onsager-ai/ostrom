@@ -25,7 +25,7 @@
   --risk: light-dark(#a32f35, #efa09f);
   --blue: #60a5fa;
   --radius: 6px;
-  font: 15px/1.5 Inter, system-ui, sans-serif;
+  font: 13px/1.4 Inter, system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
 :root[data-theme="light"] { color-scheme: light }
@@ -34,14 +34,17 @@
 [hidden] { display: none !important }
 body { margin: 0; background: var(--canvas); color: var(--ink); -webkit-font-smoothing: antialiased }
 h1, h2, h3, p, dl, dd { margin: 0 }
-h1 { font-size: 21px; line-height: 1.25; letter-spacing: -.02em }
-h2, h3 { font-size: 15px; letter-spacing: -.01em }
+h1 { font-size: 18px; line-height: 1.2; letter-spacing: -.02em }
+h2, h3 { font-size: 14px; line-height: 1.25; letter-spacing: -.01em }
 button, input, textarea { font: inherit; color: inherit }
 button { padding: 0; background: none; border: 0; cursor: pointer }
 button:disabled { cursor: wait; opacity: .55 }
 a { color: inherit; text-decoration: none }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.muted { color: var(--muted) }
+.muted { color: var(--muted); font-size: 12px }
+.kpi-lbl, .kpi-foot, .data-row, .ops-row, .metadata, .inbox-item, .lane-row, .lane-head, .chart-labels, .chart-scale { font-size: 12px }
+.pill, .seg button, .subtabs a, .subtabs button, .legend-btn, .nav-btn, .copy-btn { font-size: 11.5px }
+.chart-labels, .chart-scale { font-size: 11.5px }
 .prewrap { white-space: pre-wrap }
 .icon { width: 17px; height: 17px; flex: none; vertical-align: middle }
 .app { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 100dvh }
@@ -87,7 +90,7 @@ kbd { font: inherit; color: var(--muted) }
 .pill.warn { color: var(--amber); background: var(--amber-wash) }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none }
 .mobile-bar { display: none }
-.view { display: grid; gap: 26px; padding: 22px 26px 28px; min-width: 0; overflow-wrap: anywhere }
+.view { display: grid; gap: 18px; padding: 18px 22px 24px; min-width: 0; overflow-wrap: anywhere }
 .snapshot-banner { padding: 8px 14px; color: var(--risk); background: var(--raised) }
 .ops-row { display: grid; gap: 4px; padding: 9px 0; border-bottom: 1px solid var(--line) }
 .ops-row a, .back-link { color: var(--accent); text-decoration: underline }
@@ -99,12 +102,12 @@ summary { cursor: pointer }
 .view.flush { padding: 0; gap: 0 }
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap }
 .stack { display: grid; gap: 10px; min-width: 0 }
-.band { padding-top: 22px; border-top: 1px solid var(--line) }
-.kpi-grid, .stat-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 28px }
+.band { padding-top: 14px; border-top: 1px solid var(--line) }
+.kpi-grid, .stat-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px }
 .stat-row { grid-template-columns: repeat(3, minmax(0, 1fr)) }
-.kpi-cell { display: grid; align-content: start; gap: 5px; min-width: 0; padding: 8px 10px; margin: -8px -10px; border-radius: 8px }
+.kpi-cell { display: grid; align-content: start; gap: 3px; min-width: 0; padding: 7px 8px; margin: -7px -8px; border-radius: 8px }
 a.kpi-cell:hover { background: var(--hover) }
-.kpi-val { font-size: 27px; letter-spacing: -.025em; line-height: 1.15 }
+.kpi-val { font-size: 22px; letter-spacing: -.025em; line-height: 1.1; font-variant-numeric: tabular-nums }
 .kpi-lbl, .kpi-foot { color: var(--muted) }
 .info-btn { width: 24px; height: 24px; border-radius: 50%; background: var(--raised); color: var(--muted); font-weight: 600 }
 .info-btn[aria-expanded="true"] { background: var(--wash); color: var(--accent) }
@@ -172,7 +175,7 @@ a.kpi-cell:hover { background: var(--hover) }
 .chart-scale { position: absolute; inset: -9px auto -9px -39px; display: flex; flex-direction: column; justify-content: space-between; color: var(--muted) }
 .chart-labels { display: flex; justify-content: space-between; gap: 5px; padding-left: 39px; color: var(--muted) }
 .chart-empty { min-height: 40px }
-.data-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; padding: 7px 8px; border-radius: var(--radius) }
+.data-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; padding: 5px 7px; border-radius: var(--radius) }
 .data-row .num { justify-self: end }
 .adoption-list { max-height: 58svh; overflow: auto; padding: 2px }
 .adoption-list .data-head { position: sticky; top: 0; background: var(--canvas) }
@@ -188,16 +191,16 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 .cmd-item:hover, .cmd-item[aria-selected="true"] { background: var(--wash) }
 .toast { position: fixed; z-index: 9; right: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius) }
 @media (width < 960px) {
-  .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); padding-bottom: calc(62px + env(safe-area-inset-bottom)) }
+  .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); padding-bottom: calc(50px + env(safe-area-inset-bottom)) }
   .sidebar, .rail-toggle, .cmd-label { display: none }
   .mobile-bar {
     display: grid; position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(6, minmax(0, 1fr));
-    background: var(--canvas); padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line);
+    background: var(--canvas); padding: 2px 6px calc(2px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line);
   }
-  .mobile-bar .nav-btn { display: grid; justify-items: center; gap: 2px; padding: 4px 0 }
+  .mobile-bar .nav-btn { display: grid; justify-items: center; gap: 1px; padding: 2px 0 }
   .mobile-bar .nav-badge { display: none }
   .topbar { padding-inline: 12px }
-  .view { padding: 18px 14px 24px }
+  .view { gap: 12px; padding: 12px 12px 18px }
   .inbox { grid-template-columns: minmax(0, 1fr); min-height: 0 }
   .inbox-head, .inbox-pane { padding-inline: 14px }
   .inbox-list { border: 0 }
@@ -206,17 +209,33 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .toast { bottom: calc(68px + env(safe-area-inset-bottom)) }
 }
 @media (width <= 540px) {
-  .kpi-grid { grid-template-columns: minmax(0, 1fr); gap: 18px }
+  .kpi-grid .kpi-cell { margin: 0; background: var(--surface); border: 1px solid var(--line) }
+  .kpi-grid .kpi-val { font-size: 20px }
+  .kpi-grid .kpi-foot { line-height: 1.3 }
   .stat-row { gap: 10px }
-  .stat-row .kpi-val { font-size: 21px }
+  .stat-row .kpi-val { font-size: 20px }
   .stat-row .kpi-cell { margin: 0; padding: 0 }
   .lane-head, .lane-row { grid-template-columns: minmax(0, 1fr) 74px 52px 43px; gap: 6px; padding-inline: 3px }
   .lane-head > span { white-space: nowrap }
   .hide-sm { display: none }
   .topbar-right { gap: 4px }
-  .topbar { flex-wrap: wrap }
   .crumbs .adoption-root { display: none }
   .chart-labels .middle { display: none }
+}
+@media (width <= 760px) {
+  h1 { font-size: 16px }
+  .kpi-grid .kpi-cell { min-width: 0; padding: 10px 12px; overflow-wrap: anywhere }
+  .kpi-grid .lineup { min-width: 0; flex-wrap: wrap; gap: 3px 5px }
+  .view > .sec-head > h1 { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0 }
+  .view:has(> .sec-head > h1) { gap: 8px }
+  .topbar { flex-wrap: nowrap; gap: 4px; min-height: 39px; padding: 4px 8px }
+  .topbar-left, .topbar-right { gap: 4px }
+  .topbar-right { flex: 0 1 auto; min-width: 0 }
+  .topbar .pill { padding-inline: 5px; white-space: nowrap }
+  #snapshot-age { white-space: nowrap }
+  .cmd-trigger { padding: 4px 6px }
+  .chart-plot { height: 130px }
+  .band { padding-top: 9px }
 }
 </style>
 </head>
@@ -544,10 +563,13 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     status.hidden = false;
     toastTimer = setTimeout(() => { status.hidden = true; }, 5000);
   }
-  let digestWindow = new Date().getUTCHours() >= 13 ? "13:00Z" : "01:00Z";
+  const defaultDigestWindow = () => new Date().getUTCHours() >= 13 ? "13:00Z" : "01:00Z";
+  let digestWindow = defaultDigestWindow();
+  let digestWindowExplicit = false;
   const readDigest = () => read(`/v1/digest?${new URLSearchParams({ window: digestWindow })}`);
   async function copyDigest() {
     try {
+      if (!digestWindowExplicit) digestWindow = defaultDigestWindow();
       const { markdown } = await readDigest();
       await navigator.clipboard.writeText(markdown);
       toast("Digest Markdown copied.");
@@ -821,7 +843,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     return health.hosts.map((host) => {
       const count = counts.get(host.hostId) ?? 0;
       const row = opsRow(host.label ?? host.hostId,
-        `${count} ${count === 1 ? "agent" : "agents"}${host.serverVersion ? ` · v${host.serverVersion}` : ""}`,
+        `${count} ${count === 1 ? "agent" : "agents"}${host.serverVersion ? ` · ${/^v/i.test(host.serverVersion) ? host.serverVersion : `v${host.serverVersion}`}` : ""}`,
         pill(words(host.connectionState), hostTones[host.connectionState]), age(host.tokenExpiresAt, "OAuth ", true));
       if (host.partialCoverage) row.append(pill("Partial coverage · reconciliation reached its thread limit", "warn"));
       if (host.lastError) row.append(note(host.lastError));
@@ -854,7 +876,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const checksByKey = new Map(checks.map((pr) => [githubPrKey(pr), pr]));
     const prs = new Map(checksByKey);
     for (const pr of linked) {
-      if (pr.prHost.toLowerCase() !== "github.com") continue;
+      if ((pr.prHost || "").toLowerCase() !== "github.com") continue;
       const key = githubPrKey(pr);
       const check = checksByKey.get(key);
       const existing = prs.get(key);
@@ -964,6 +986,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     copy.disabled = true;
     const windows = segments(["01:00Z", "13:00Z", "weekly"].map((value) => [value, value]), digestWindow, (value) => {
       if (value === digestWindow && renderedWindow === value) return;
+      digestWindowExplicit = true;
       digestWindow = value;
       digestStatus.textContent = "Loading digest…";
       copy.disabled = true;
