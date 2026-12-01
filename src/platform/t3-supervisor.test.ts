@@ -21,12 +21,15 @@ const later = "2026-11-27T01:01:00.000Z";
 const prKey = { host: "forge.example", repository: "org/repo", number: 17 };
 
 type Rpc = { id: number; method: string; params: {
-  name: string; cursor?: string; arguments: { action?: string; requestId?: string; cursor?: number; threadId?: string };
+  name: string; cursor?: string; arguments: {
+    action?: string; requestId?: string; cursor?: number; threadId?: string;
+    allProjects?: boolean; includeSubagents?: boolean; limit?: number; settled?: boolean; statuses?: string[];
+  };
 } };
 type FixtureRun = { runId: string; status: string; startedAt: string; completedAt: string; model: string };
 
-function idleThread(threadId: string) {
-  return { threadId, title: threadId, status: "idle", settled: false, latestRunId: "run",
+function idleThread(threadId: string, latestRunId: string | null = "run") {
+  return { threadId, title: threadId, status: "idle", settled: false, latestRunId,
     updatedAt: time, activeRunId: null, pendingRequestCount: 0 };
 }
 
@@ -35,21 +38,20 @@ function frame(response: ServerResponse, name: string, params: unknown): void {
   response.write("data: " + JSON.stringify(message) + "\n\n");
 }
 
-async function mockHost(id: string, options: { deny?: number; polling?: boolean; idleThreads?: ReturnType<typeof idleThread>[] } = {}) {
+async function mockHost(id: string, options: { deny?: number; polling?: boolean; threads?: ReturnType<typeof idleThread>[] } = {}) {
   let epoch = 1;
   let activity = 0;
   let environmentReads = 0;
-  let listPages = 0;
+  const listRequests: Rpc["params"]["arguments"][] = [];
   let requests = 0;
   let threadReads = 0;
   let settledRuns: FixtureRun[] | undefined;
   let threadReadFailure: "structured" | "text" | "transient" | undefined;
-  let unboundedList = false;
   let nextEnvironment: Promise<void> | undefined;
   let runStatus = "waiting";
   let prState = "open";
   let watching = true;
-  const pending = new Map<string, "user_input" | "approval">(options.idleThreads === undefined ? [["initial", "user_input"]] : []);
+  const pending = new Map<string, "user_input" | "approval">(options.threads === undefined ? [["initial", "user_input"]] : []);
   const streams = new Map<string, ServerResponse>();
   const retained: { event: T3MilestoneEvent; position: number }[] = [];
   const streamOpens: { cursor: string | undefined; name: string }[] = [];
@@ -104,11 +106,20 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
             await nextEnvironment;
             data = { environmentId: "env-" + id, serverVersion: "test" };
             break;
-          case "t3_thread_list":
-            listPages++;
-            data = unboundedList ? { threads: [], nextCursor: (args.cursor ?? 0) + 1 }
-              : args.cursor === undefined ? { threads: [], nextCursor: 1 } : { threads: options.idleThreads ?? [thread], nextCursor: null };
+          case "t3_thread_list": {
+            listRequests.push(args);
+            const threads = (options.threads ?? [thread]).filter((item) =>
+              (args.settled === undefined || item.settled === args.settled)
+              && (args.statuses === undefined || args.statuses.includes(item.status)));
+            if (options.threads === undefined && args.cursor === undefined && threads.length > 0) {
+              data = { threads: [], nextCursor: 1 };
+              break;
+            }
+            const start = options.threads === undefined ? 0 : args.cursor ?? 0;
+            const end = start + (args.limit ?? 50);
+            data = { threads: threads.slice(start, end), nextCursor: end < threads.length ? end : null };
             break;
+          }
           case "t3_thread_read":
             threadReads++;
             if (threadReadFailure !== undefined) {
@@ -125,11 +136,12 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
                 .end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
               return;
             }
-            if (options.idleThreads !== undefined) {
-              const idle = options.idleThreads.find(({ threadId }) => threadId === args.threadId);
-              assert(idle, "unexpected thread detail read");
-              data = { thread: idle, recentRuns: [{ runId: idle.latestRunId, status: "completed", startedAt: time,
-                completedAt: idle.updatedAt, model: "test" }] };
+            if (options.threads !== undefined) {
+              const listed = options.threads.find(({ threadId }) => threadId === args.threadId);
+              assert(listed, "unexpected thread detail read");
+              data = { thread: listed, recentRuns: listed.latestRunId === null ? [] : [{
+                runId: listed.latestRunId, status: "completed", startedAt: time, completedAt: listed.updatedAt, model: "test",
+              }] };
               break;
             }
             data = { thread, recentRuns: settledRuns ?? [{ runId: "run", status: runStatus, startedAt: time,
@@ -140,7 +152,7 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
               : { requestId: args.requestId, questions: [{ question: "Continue?" }] };
             break;
           case "list_thread_pull_requests":
-            data = { pullRequests: options.idleThreads === undefined ? [{ ...prKey, url: "https://forge.example/org/repo/pull/17", source: "manual", state: prState,
+            data = { pullRequests: options.threads === undefined ? [{ ...prKey, url: "https://forge.example/org/repo/pull/17", source: "manual", state: prState,
               watching, title: "Fix", headBranch: "fix", baseBranch: "main", isDraft: false }] : [], nextCursor: null };
             break;
           default:
@@ -168,7 +180,7 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
     host: { id, label: id, mcpUrl: "http://127.0.0.1:" + address.port + "/mcp" },
     get streamCount() { return streams.size; },
     get environmentReads() { return environmentReads; },
-    get listPages() { return listPages; },
+    listRequests,
     get threadReads() { return threadReads; },
     get requests() { return requests; },
     polls,
@@ -182,7 +194,6 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
       watching = false;
     },
     failThreadRead: (failure: typeof threadReadFailure) => { threadReadFailure = failure; },
-    setUnboundedList: (value: boolean) => { unboundedList = value; },
     pauseEnvironment: (promise: Promise<void>) => { nextEnvironment = promise; },
     rotate: () => { epoch++; activity = 0; retained.length = 0; },
     heartbeat: () => { frame(stream("thread.run_settled"), "heartbeat", { cursor: cursor() }); },
@@ -239,7 +250,8 @@ test("reconciles separate hosts, projects live milestones, and rebuilds after bo
     assert.equal(store.listT3ThreadPrs().length, 2);
     assert.equal(store.listT3ThreadPrs("west")[0]?.state, "merged");
     assert.equal(store.listT3ThreadPrs("west")[0]?.mergedAt, null);
-    assert.equal(east.listPages, 2);
+    assert.deepEqual(east.listRequests.map(({ settled, cursor }) => [settled, cursor]),
+      [[false, undefined], [false, 1], [undefined, undefined], [undefined, 1]]);
     for (const item of [store.listT3HostStates()[0], store.listOpenT3Waits()[0], store.listT3ThreadPrs()[0]]) {
       assert(item);
       assert.equal(Object.getPrototypeOf(item), Object.prototype);
@@ -306,7 +318,7 @@ test("reconciles separate hosts, projects live milestones, and rebuilds after bo
   }
 });
 
-test("reconciles newly settled runs after downtime and reports capped coverage", async () => {
+test("reconciles newly settled runs after downtime", async () => {
   const mock = await mockHost("outage");
   const store = PlatformStore.open(":memory:");
   try {
@@ -329,13 +341,60 @@ test("reconciles newly settled runs after downtime and reports capped coverage",
     assert.deepEqual(events.map((event) => event.ruleCode), ["two_failure_stop"]);
     await reconcileT3HostOnce(client, store, mock.host);
     assert.equal(mock.threadReads, 2, "unchanged settled threads do not need another detail read");
+  } finally {
+    store.close();
+    await mock.close();
+  }
+});
 
-    mock.setUnboundedList(true);
-    assert.equal((await reconcileT3HostOnce(client, store, mock.host)).partialCoverage, true);
+test("covers unsettled threads and recent settlements when settled history exceeds the page limit", async () => {
+  const earlier = "2026-11-27T00:59:00.000Z";
+  const oldSettled = { ...idleThread("old-settled"), updatedAt: earlier, settled: true };
+  const recent = idleThread("recent");
+  const threads = [recent, oldSettled];
+  const mock = await mockHost("history", { threads });
+  const store = PlatformStore.open(":memory:");
+  try {
+    const client = new T3McpClient(mock.host, "fixture");
+    await reconcileT3HostOnce(client, store, mock.host);
+    mock.listRequests.length = 0;
+
+    Object.assign(recent, { settled: true, updatedAt: later, latestRunId: "finished-during-outage" });
+    threads.splice(1, 0, idleThread("new-unsettled"), ...Array.from({ length: 2_001 }, (_, index) =>
+      ({ ...idleThread("historical-" + index, null), settled: true })),
+      { ...idleThread("old-unsettled"), updatedAt: earlier });
+
+    const state = await reconcileT3HostOnce(client, store, mock.host);
+    assert.equal(state.partialCoverage, false);
+    assert.equal(store.listT3HostStates()[0]?.partialCoverage, false);
+    const listArgs = { allProjects: true, includeSubagents: true, limit: 50 };
+    assert.deepEqual(mock.listRequests, [
+      { ...listArgs, settled: false }, listArgs,
+      ...Array.from({ length: 39 }, (_, index) => ({ ...listArgs, cursor: (index + 1) * 50 })),
+    ]);
+    assert.equal(mock.threadReads, 5, "the unsettled thread returned by both scans is read once");
+    assert.deepEqual(store.listAgents().map((agent) => [agent.label, agent.status]).sort(), [
+      ["new-unsettled", "idle"], ["old-settled", "idle"], ["old-unsettled", "idle"], ["recent", "idle"],
+    ]);
+    assert(store.listRuns().some((run) => run.externalRunRef === "finished-during-outage" && run.status === "completed"));
+  } finally {
+    store.close();
+    await mock.close();
+  }
+});
+
+test("reports partial coverage when the unsettled listing reaches its page limit", async () => {
+  const threads = Array.from({ length: 51 }, (_, index) => idleThread("unsettled-" + index));
+  const mock = await mockHost("unsettled", { threads });
+  const store = PlatformStore.open(":memory:");
+  try {
+    const client = new T3McpClient(mock.host, "fixture");
+    const state = await reconcileT3HostOnce(client, store, mock.host, { listPageLimit: 1 });
+    assert.equal(state.partialCoverage, true);
     assert.equal(store.listT3HostStates()[0]?.partialCoverage, true);
-    assert.equal(store.listAgents()[0]?.status, "idle", "an incomplete listing cannot prove removal");
-    mock.setUnboundedList(false);
-    assert.equal((await reconcileT3HostOnce(client, store, mock.host)).partialCoverage, false);
+    assert.deepEqual(mock.listRequests.map(({ settled, cursor }) => [settled, cursor]),
+      [[false, undefined], [undefined, undefined]]);
+    assert.equal(mock.threadReads, 50, "every listed candidate fits within the detail limit");
   } finally {
     store.close();
     await mock.close();
@@ -349,7 +408,7 @@ for (const [field, update] of [
 ] as const) {
   test(`skips an unchanged unsettled idle thread and re-reads it when ${field} changes`, async () => {
     const thread = idleThread("thread");
-    const mock = await mockHost("idle", { idleThreads: [thread] });
+    const mock = await mockHost("idle", { threads: [thread] });
     const store = PlatformStore.open(":memory:");
     try {
       const client = new T3McpClient(mock.host, "fixture");
@@ -373,12 +432,13 @@ for (const [field, update] of [
 }
 
 test("finishes a capped reconcile by skipping idle threads read on the prior pass", async () => {
-  const mock = await mockHost("capped", { idleThreads: [idleThread("a"), idleThread("b"), idleThread("c")] });
+  const mock = await mockHost("capped", { threads: [idleThread("a"), idleThread("b"), idleThread("c")] });
   const store = PlatformStore.open(":memory:");
   try {
     const client = new T3McpClient(mock.host, "fixture");
     const reconcile = () => reconcileT3HostOnce(client, store, mock.host, { threadLimit: 2, listPageLimit: 2 });
     assert.equal((await reconcile()).partialCoverage, true);
+    assert.equal(store.listT3HostStates()[0]?.partialCoverage, true);
     assert.equal(mock.threadReads, 2);
     assert.deepEqual(store.listAgents().map((agent) => agent.externalRef), ["env-capped/a", "env-capped/b"]);
 

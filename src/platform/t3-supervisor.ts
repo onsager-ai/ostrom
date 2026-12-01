@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { getTokenExpiryStatus, loadToken, T3AuthError, T3JsonRpcError, T3McpClient, T3ToolError } from "../connectors/t3/index.ts";
 import type {
-  T3MilestoneEvent, T3MilestoneName, T3ThreadListItem, T3ThreadPR,
+  T3MilestoneEvent, T3MilestoneName, T3ReadToolArgs, T3ThreadListItem, T3ThreadPR,
 } from "../connectors/t3/index.ts";
 import type { PlatformT3Host } from "./config.ts";
 import type { PlatformStore, T3HostUpdate, T3PrInput, T3ThreadSnapshot, T3WaitInput } from "./store.ts";
@@ -195,16 +195,28 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
   const environment = await client.readEnvironment({}, rpcSignal(signal));
   const context = contextFor(store, host, environment.environmentId);
   const listed = new Map<string, T3ThreadListItem>();
-  let cursor: number | null = null;
-  for (let page = 0; page < listPageLimit; page++) {
-    const result = await client.listThreads({
-      allProjects: true, includeSubagents: true, limit: pageSize, ...(cursor === null ? {} : { cursor }),
-      ...(opts.activeOnly ? { statuses: ["preparing", "queued", "starting", "running", "waiting"] } : {}),
-    }, rpcSignal(signal));
-    for (const thread of result.threads) listed.set(thread.threadId, thread);
-    cursor = result.nextCursor;
-    if (cursor === null) break;
+  async function listThreads(filters: Pick<T3ReadToolArgs["t3_thread_list"], "settled" | "statuses">) {
+    let cursor: number | null = null;
+    for (let page = 0; page < listPageLimit; page++) {
+      const result = await client.listThreads({
+        allProjects: true, includeSubagents: true, limit: pageSize, ...filters,
+        ...(cursor === null ? {} : { cursor }),
+      }, rpcSignal(signal));
+      for (const thread of result.threads) {
+        const previous = listed.get(thread.threadId);
+        if (previous === undefined || thread.updatedAt >= previous.updatedAt) listed.set(thread.threadId, thread);
+      }
+      cursor = result.nextCursor;
+      if (cursor === null) break;
+    }
+    return cursor;
   }
+
+  const coverageCursor = opts.activeOnly
+    ? await listThreads({ statuses: ["preparing", "queued", "starting", "running", "waiting"] })
+    : await listThreads({ settled: false });
+  // The unfiltered scan catches recent settling transitions and can prove a thread is missing.
+  const fullCursor = opts.activeOnly ? null : await listThreads({});
 
   const knownAgents = new Map(store.listAgents().filter((agent) => agent.hostId === host.id).map((agent) => [agent.id, agent]));
   const previousWaits = new Set(store.listOpenT3Waits(host.id).map((wait) => wait.threadId));
@@ -229,7 +241,7 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
     Number(active(b)) - Number(active(a)) || Number(changed(b)) - Number(changed(a))
     || b.updatedAt.localeCompare(a.updatedAt) || a.threadId.localeCompare(b.threadId));
   const selected = candidates.slice(0, threadLimit);
-  const partialCoverage = cursor !== null || selected.length < candidates.length;
+  const partialCoverage = coverageCursor !== null || selected.length < candidates.length;
   const snapshots: T3ThreadSnapshot[] = [];
   // Small batches keep in-flight calls bounded and wait for outstanding requests on failure.
   for (let index = 0; index < selected.length; index += concurrency) {
@@ -253,7 +265,7 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
     ...(!opts.activeOnly || partialCoverage ? { partialCoverage } : {}),
   }, snapshots, {
     observedAt: (opts.now?.() ?? new Date()).toISOString(),
-    ...(!opts.activeOnly && cursor === null ? {
+    ...(!opts.activeOnly && fullCursor === null ? {
       listedAgentIds: [...listed.keys()].map(idFor),
       listedThreadIds: [...listed.keys()],
     } : {}),
