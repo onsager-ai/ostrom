@@ -107,12 +107,11 @@ function pilotFixture(t: TestContext) {
     if (parent !== undefined) db.prepare(`INSERT INTO ${table}subagents VALUES (?, ?, ?, 'app_owned')`).run(`task-${id}`, parent, id);
   }
   function message(id: string, threadId: string, provider: string, text: string, {
-    parent, streaming = 0, status = "completed", ordinal = 1, payload = {},
-  }: { parent?: string; streaming?: number; status?: string; ordinal?: number; payload?: object } = {}) {
+    parent, role = parent === undefined ? "assistant" : "user", streaming = 0, status = "completed", ordinal = 1, payload = {},
+  }: { parent?: string; role?: "user" | "assistant"; streaming?: number; status?: string; ordinal?: number; payload?: object } = {}) {
     const at = new Date(Date.UTC(2026, 10, 29) + ++counter * 1000).toISOString();
     const runId = `run-${id}`;
     const providerThreadId = `native-${id}`;
-    const role = parent === undefined ? "assistant" : "user";
     db.prepare(`INSERT OR REPLACE INTO ${table}provider_threads VALUES (?, ?)`).run(
       providerThreadId, provider === "claude" ? "claudeAgent" : provider,
     );
@@ -134,7 +133,16 @@ function pilotFixture(t: TestContext) {
 test("native T3 pilot attempt evidence joins across each provider with a clean export", (t) => {
   const { path, thread, message, read } = pilotFixture(t);
   const now = new Date("2026-11-29T00:10:00Z");
+  thread("owner-thread");
+  for (const creationSource of ["web", "mobile"]) {
+    message(`typed-${creationSource}`, "owner-thread", "codex", "private owner message", {
+      role: "user", payload: { createdBy: "user", creationSource },
+    });
+  }
   const before = readNativeT3OwnerInteractions(path, "fixture-host", now);
+  const counts = { typedMessages: 2, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+  assert.deepEqual(before.days, [{ day: "2026-11-29", ...counts }]);
+  assert.deepEqual(before.hours, [{ hourUtc: "2026-11-29T00", ...counts }]);
   for (const [index, provider] of ["antigravity", "claude", "codex"].entries()) {
     const n = index + 1;
     const manager = `manager-${n}`;
@@ -178,10 +186,33 @@ test("native T3 pilot collection ignores code, quotes, relays, and unfinalized r
   message("delegated-notice", "manager", "claude", line, { payload: { delegatedCompletion: {} } });
   message("linked-relay", "manager", "claude", line, { payload: { linkedSender: {} } });
   message("launch-queued", "child", "codex", dispatch(1), { parent: "manager", status: "queued" });
-  message("fake-brief", "child", "codex", dispatch(1), { parent: "third-party" });
-  message("late-brief", "child", "codex", dispatch(1), { parent: "manager", ordinal: 2 });
   message("relay-brief", "child", "codex", dispatch(1), { parent: "manager", payload: { notification: {} } });
   assert.deepEqual(read(), { hostId: "fixture-host", available: true, confirmed: [], provisional: [], unjoined: [] });
+});
+
+test("finalized wire lines with the wrong T3 role or lineage are visible as unjoined", (t) => {
+  const { thread, message, read } = pilotFixture(t);
+  thread("manager");
+  thread("child", "manager");
+  thread("orphan", "missing-manager");
+  message("manager-dispatch", "manager", "claude", dispatch(1));
+  message("user-dispatch", "manager", "claude", dispatch(1), {
+    role: "user", payload: { createdBy: "user", creationSource: "web" },
+  });
+  message("orphan-dispatch", "orphan", "codex", dispatch(1), { parent: "missing-manager" });
+  message("fake-brief", "child", "codex", dispatch(1), { parent: "third-party" });
+  message("late-brief", "child", "codex", dispatch(1), { parent: "manager", ordinal: 2 });
+  message("child-handback", "child", "codex", handback(1, { outcome: "blocked" }));
+  message("user-handback", "manager", "claude", handback(1), { role: "user" });
+  message("manager-verdict", "manager", "claude", review());
+  message("user-verdict", "child", "codex", review(), { parent: "manager" });
+  const report = read();
+  assert.deepEqual(report.confirmed, []);
+  assert.deepEqual(report.provisional, []);
+  assert.deepEqual(report.unjoined.map(({ source, reason }) => [source.messageId, reason]), [
+    "manager-dispatch", "user-dispatch", "orphan-dispatch", "fake-brief", "late-brief",
+    "child-handback", "user-handback", "manager-verdict", "user-verdict",
+  ].map((id) => [id, "wrong_origin"]));
 });
 
 test("early stop stays provisional, and source updates and terminal replays count once", (t) => {
@@ -196,8 +227,9 @@ test("early stop stays provisional, and source updates and terminal replays coun
   message("early-replay", "manager", "antigravity", early);
   message("review", "child", "codex", review(), { ordinal: 2 });
   message("completion", "manager", "antigravity", handback(1));
-  message("completion-replay", "manager", "antigravity", handback(1));
-  message("completion-replay", "manager", "antigravity", handback(1));
+  message("completion-replay-1", "manager", "antigravity", handback(1));
+  message("completion-replay-2", "manager", "antigravity", handback(1));
+  message("completion-replay-2", "manager", "antigravity", handback(1)); // projection update to the same source message
   message("late-early-replay", "manager", "antigravity", early);
   const report = read();
   assert.deepEqual(report.provisional, []);

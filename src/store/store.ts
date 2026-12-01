@@ -130,6 +130,8 @@ export interface WorkerRun {
   runId: string;
   review: WorkerReviewTarget | undefined;
 }
+type WorkerAttemptPair = Pick<WorkerRun, "attemptId" | "attemptN">;
+type WorkerUsage = Pick<WorkerTurn, "inputTokens" | "cachedInputTokens" | "outputTokens">;
 
 /** A durable Worker prompt. Source pointers identify domain data, not a transcript. */
 export interface QueuedTurn {
@@ -986,8 +988,9 @@ export class Store {
     this.#run("UPDATE active_worker_run SET run_id = ? WHERE assignment_id = ?", randomUUID(), assignmentId);
   }
 
-  /** A true retry rotates the pair. An authorized early-stop continuation rotates only the invocation. */
-  claimWorkerRun(assignmentId: number, { review, continueRunId }: WorkerTurnContract = {}): WorkerRun | null {
+  /** Dispatch and recovery can establish a new pair. Follow-ups and early-stop continuations retain it. */
+  claimWorkerRun(assignmentId: number, { review, continueRunId }: WorkerTurnContract = {},
+    attempt?: "new" | WorkerAttemptPair): WorkerRun | null {
     return this.#transaction(() => {
       const assignment = this.getAssignment(assignmentId);
       if (assignment.state === "ended" || this.getTicket(assignment.ticketId).state === "ended") return null;
@@ -998,17 +1001,22 @@ export class Store {
       const continuing = continueRunId !== undefined;
       const target = continuing ? toWorkerReview(prior!) : review;
       if (continuing && review !== undefined && (target?.headSha !== review.headSha || target?.prNumber !== review.prNumber)) return null;
+      const keepPair = prior !== undefined && prior["assignment_id"] === assignmentId && (continuing || attempt === undefined);
+      const supplied = typeof attempt === "object" && !continuing ? attempt : undefined;
+      const attemptId = supplied?.attemptId ?? (keepPair ? prior["attempt_id"] as string : randomUUID());
+      const attemptN = supplied?.attemptN ?? (keepPair ? prior["attempt_n"] as number : Number(prior?.["attempt_n"] ?? 0) + 1);
       const run = {
-        assignmentId, attemptId: continuing ? prior!["attempt_id"] as string : randomUUID(),
-        attemptN: Number(prior?.["attempt_n"] ?? 0) + (continuing ? 0 : 1), runId: randomUUID(),
-        review: target,
+        assignmentId, attemptId, attemptN, runId: randomUUID(), review: target,
       };
+      const continuedPair = prior !== undefined && prior["attempt_id"] === attemptId &&
+        prior["attempt_n"] === attemptN && prior["continued"] === 1;
       if (prior !== undefined) this.interruptRecoveredTurn(prior["assignment_id"] as number, "superseded Worker invocation");
       this.#run(`INSERT INTO active_worker_run (ticket_id, assignment_id, attempt_id, attempt_n, run_id, continued, review_head_sha, review_pr_number)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ticket_id) DO UPDATE SET assignment_id = excluded.assignment_id,
         attempt_id = excluded.attempt_id, attempt_n = excluded.attempt_n, run_id = excluded.run_id, continued = excluded.continued,
         review_head_sha = excluded.review_head_sha, review_pr_number = excluded.review_pr_number`,
-      assignment.ticketId, assignmentId, run.attemptId, run.attemptN, run.runId, continuing ? 1 : 0,
+      assignment.ticketId, assignmentId, run.attemptId, run.attemptN, run.runId,
+      continuing || continuedPair ? 1 : 0,
       target?.headSha ?? null, target?.prNumber ?? null);
       return run;
     });
@@ -1052,6 +1060,28 @@ export class Store {
         this.recordOutcome(assignmentId, "waiting");
         this.#insertReply(blockedReply);
       }
+    });
+  }
+
+  /** Charges a late result to its original invocation while preserving the current turn marker and outcome. */
+  recordSupersededWorkerUsage(assignmentId: number, turnId: number, usage: WorkerUsage | null): void {
+    this.#transaction(() => {
+      const row = this.#get(`SELECT input_tokens, cached_input_tokens, output_tokens FROM turn
+        WHERE id = ? AND assignment_id = ? AND status IN ('running', 'interrupted')`, turnId, assignmentId);
+      if (row === undefined) return;
+      const previousInput = row["input_tokens"] as number;
+      const previousCached = row["cached_input_tokens"] as number;
+      const previousOutput = row["output_tokens"] as number;
+      const input = usage?.inputTokens ?? previousInput;
+      const cached = usage?.cachedInputTokens ?? previousCached;
+      const output = usage?.outputTokens ?? previousOutput;
+      this.#run(`UPDATE turn SET status = 'interrupted', ended_at = COALESCE(ended_at, ?),
+        result = COALESCE(result, 'superseded Worker invocation'),
+        input_tokens = ?, cached_input_tokens = ?, output_tokens = ? WHERE id = ?`,
+      this.#stamp(), input, cached, output, turnId);
+      this.#run(`UPDATE assignment SET input_tokens = input_tokens + ?, cached_input_tokens = cached_input_tokens + ?,
+        output_tokens = output_tokens + ? WHERE id = ?`,
+      input - previousInput, cached - previousCached, output - previousOutput, assignmentId);
     });
   }
 

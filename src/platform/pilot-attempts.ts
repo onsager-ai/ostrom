@@ -13,6 +13,7 @@ interface Candidate extends PilotMessage {
   role: string;
   text: string;
   parentThreadId: string | null;
+  childThread: number;
   managerBrief: number;
 }
 
@@ -39,10 +40,12 @@ export function readPilotAttempts(db: DatabaseSync, tables: ReadonlySet<unknown>
     SELECT m.message_id AS messageId, m.thread_id AS threadId, m.run_id AS runId, m.updated_at AS at,
            CASE coalesce(pt.driver, r.provider)
              WHEN 'claudeAgent' THEN 'claude' ELSE coalesce(pt.driver, r.provider) END AS provider,
-           m.role, json_extract(m.payload_json, '$.text') AS text, task.thread_id AS parentThreadId,
-           (m.role = 'user' AND task.thread_id IS NOT NULL AND r.ordinal = 1
+           m.role, json_extract(m.payload_json, '$.text') AS text, parent.thread_id AS parentThreadId,
+           json_extract(t.payload_json, '$.lineage.relationshipToParent') IS 'subagent' AS childThread,
+           (m.role = 'user' AND parent.thread_id IS NOT NULL AND r.ordinal = 1
             AND m.message_id = json_extract(r.payload_json, '$.userMessageId')
-            AND json_extract(m.payload_json, '$.senderThreadId') = task.thread_id
+            AND json_extract(m.payload_json, '$.senderThreadId') = parent.thread_id
+            AND json_extract(m.payload_json, '$.createdBy') = 'agent'
             AND json_extract(m.payload_json, '$.creationSource') IN ('mcp', 'server')) AS managerBrief
     FROM ${messages} m
     JOIN ${runs} r ON r.run_id = m.run_id AND r.thread_id = m.thread_id
@@ -53,15 +56,17 @@ export function readPilotAttempts(db: DatabaseSync, tables: ReadonlySet<unknown>
          AND task.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
          AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
          AND json_extract(t.payload_json, '$.forkedFrom.type') = 'node'
+    LEFT JOIN ${threads} parent ON parent.thread_id = task.thread_id
+         AND json_extract(parent.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
     WHERE m.streaming = 0 AND coalesce(pt.driver, r.provider) IN ('antigravity', 'claudeAgent', 'codex')
       AND json_extract(r.payload_json, '$.startedAt') IS NOT NULL
-      AND json_extract(m.payload_json, '$.createdBy') = 'agent'
       AND json_type(m.payload_json, '$.notification') IS NULL
       AND json_type(m.payload_json, '$.delegatedCompletion') IS NULL
       AND json_type(m.payload_json, '$.linkedSender') IS NULL
       AND json_type(m.payload_json, '$.text') = 'text'
       AND (m.role = 'user' AND r.status NOT IN ('queued', 'preparing', 'starting', 'rolled_back')
         OR m.role = 'assistant' AND r.status = 'completed' AND r.completed_at IS NOT NULL
+          AND json_extract(m.payload_json, '$.createdBy') = 'agent'
           AND json_extract(m.payload_json, '$.creationSource') = 'provider'
           AND json_type(m.payload_json, '$.senderThreadId') IS NULL
           AND m.node_id = json_extract(r.payload_json, '$.rootNodeId'))
@@ -79,9 +84,6 @@ export function readPilotAttempts(db: DatabaseSync, tables: ReadonlySet<unknown>
   };
 
   for (const row of rows) {
-    // In a child, only the authenticated launch brief can carry a dispatch. User messages
-    // that come from thread sends, completion delivery or notifications are not evidence.
-    if (row.role === "user" && row.managerBrief !== 1) continue;
     const record = parsePilotRecord(row.text);
     if (record === null) continue;
     const source = sourceOf(row);
@@ -93,7 +95,7 @@ export function readPilotAttempts(db: DatabaseSync, tables: ReadonlySet<unknown>
       const key = pairKey(row.parentThreadId, record.fields);
       if (dispatches.has(key)) reject(source, "dispatch", "duplicate_dispatch", record.fields);
       else dispatches.set(key, { source, fields: record.fields });
-    } else if (record.kind === "handback" && row.role === "assistant") {
+    } else if (record.kind === "handback" && row.role === "assistant" && row.childThread === 0) {
       handbacks.push({ source, fields: record.fields });
     } else if (record.kind === "review" && row.role === "assistant" && row.parentThreadId !== null) {
       const existing = reviews.get(row.threadId) ?? [];

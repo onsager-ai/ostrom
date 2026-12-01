@@ -543,7 +543,9 @@ export const migrations: readonly string[] = [
       (state = 'cancelled' AND started_at IS NULL AND finished_at IS NOT NULL AND turn_id IS NULL)
     )
   ) STRICT, WITHOUT ROWID;
-  INSERT INTO queued_turn_v28 SELECT * FROM queued_turn;
+  INSERT INTO queued_turn_v28 (assignment_id, delivery_key, kind, source_pointer, prompt, state, turn_id, created_at, started_at, finished_at)
+  SELECT assignment_id, delivery_key, kind, source_pointer, prompt, state, turn_id, created_at, started_at, finished_at
+  FROM queued_turn;
   DROP TABLE queued_turn;
   ALTER TABLE queued_turn_v28 RENAME TO queued_turn;
   CREATE INDEX queued_turn_unfinished ON queued_turn (assignment_id, state) WHERE state IN ('queued', 'running');
@@ -650,7 +652,9 @@ export const migrations: readonly string[] = [
       (state = 'cancelled' AND started_at IS NULL AND finished_at IS NOT NULL AND turn_id IS NULL)
     )
   ) STRICT, WITHOUT ROWID;
-  INSERT INTO queued_turn_v33 SELECT * FROM queued_turn;
+  INSERT INTO queued_turn_v33 (assignment_id, delivery_key, kind, source_pointer, prompt, state, turn_id, created_at, started_at, finished_at)
+  SELECT assignment_id, delivery_key, kind, source_pointer, prompt, state, turn_id, created_at, started_at, finished_at
+  FROM queued_turn;
   DROP TABLE queued_turn;
   ALTER TABLE queued_turn_v33 RENAME TO queued_turn;
   CREATE INDEX queued_turn_unfinished ON queued_turn (assignment_id, state) WHERE state IN ('queued', 'running');
@@ -703,7 +707,9 @@ export const migrations: readonly string[] = [
       (state = 'cancelled' AND started_at IS NULL AND finished_at IS NOT NULL AND turn_id IS NULL)
     )
   ) STRICT, WITHOUT ROWID;
-  INSERT INTO queued_turn_v35 SELECT * FROM queued_turn;
+  INSERT INTO queued_turn_v35 (assignment_id, delivery_key, kind, source_pointer, prompt, state, turn_id, created_at, started_at, finished_at)
+  SELECT assignment_id, delivery_key, kind, source_pointer, prompt, state, turn_id, created_at, started_at, finished_at
+  FROM queued_turn;
   DROP TABLE queued_turn;
   ALTER TABLE queued_turn_v35 RENAME TO queued_turn;
   CREATE INDEX queued_turn_unfinished ON queued_turn (assignment_id, state) WHERE state IN ('queued', 'running');
@@ -729,7 +735,9 @@ export const migrations: readonly string[] = [
       (state = 'cancelled' AND started_at IS NULL AND finished_at IS NOT NULL AND turn_id IS NULL)
     )
   ) STRICT, WITHOUT ROWID;
-  INSERT INTO queued_turn_v36 SELECT * FROM queued_turn;
+  INSERT INTO queued_turn_v36 (assignment_id, delivery_key, kind, source_pointer, prompt, state, turn_id, created_at, started_at, finished_at)
+  SELECT assignment_id, delivery_key, kind, source_pointer, prompt, state, turn_id, created_at, started_at, finished_at
+  FROM queued_turn;
   DROP TABLE queued_turn;
   ALTER TABLE queued_turn_v36 RENAME TO queued_turn;
   CREATE INDEX queued_turn_unfinished ON queued_turn (assignment_id, state) WHERE state IN ('queued', 'running');

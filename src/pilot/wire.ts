@@ -78,11 +78,12 @@ function plainLines(text: string): (string | null)[] {
   });
 }
 
-export function parsePilotRecord(text: string): PilotRecord | null {
+export function parsePilotRecord(text: string, expectedKind?: Kind): PilotRecord | null {
   const lines = plainLines(text.replace(/(?:\r?\n[ \t]*)+$/, ""));
   const records = lines.flatMap((line, index) => {
     const kind = line === null ? undefined : prefixKind(line);
-    return line !== null && kind !== undefined ? [{ line, index, kind }] : [];
+    return line !== null && kind !== undefined && (expectedKind === undefined || kind === expectedKind)
+      ? [{ line, index, kind }] : [];
   });
   if (records.length === 0) return null;
   if (records.length > 1) return { kind: "multiple", invalid: "malformed" };
@@ -92,7 +93,7 @@ export function parsePilotRecord(text: string): PilotRecord | null {
   const aboveOutcome = outcomeIndex === lines.length - 1 && index === outcomeIndex - 1;
   if (kind === "review") {
     const match = reviewLine.exec(line);
-    return match !== null && aboveOutcome
+    return match !== null && (outcomeIndex === -1 || aboveOutcome)
       ? { kind, fields: { verdict: match[1] as ReviewVerdict, headSha: match[2]! } }
       : invalid;
   }
@@ -104,7 +105,7 @@ export function parsePilotRecord(text: string): PilotRecord | null {
   }
   const attemptN = Number(match[4]);
   if (!Number.isSafeInteger(attemptN)) return invalid;
-  const fields = { attemptId: match[1]!.toLowerCase(), jobKind: match[2]!, tier: match[3]!, attemptN };
+  const fields = { attemptId: match[1]!, jobKind: match[2]!, tier: match[3]!, attemptN };
   if (kind === "dispatch") return { kind, fields };
   if (outcomeIndex !== -1 && !aboveOutcome || (match[7] === "null") !== (match[8] === "null")) return invalid;
   return { kind, fields: {

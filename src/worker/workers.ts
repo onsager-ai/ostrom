@@ -81,6 +81,13 @@ function queuedTurnKind(key: string): QueuedTurnKind {
 
 interface TurnCompletion { result: TurnResult; blocked: boolean; pushedHead: PushedHead | null; reviewProblem?: string; }
 
+function workerAttempt(prompt: string): "new" | Pick<WorkerRun, "attemptId" | "attemptN"> {
+  const record = parsePilotRecord(prompt, "dispatch");
+  if (record?.kind !== "dispatch" || !("fields" in record)) return "new";
+  const { attemptId, attemptN } = record.fields;
+  return { attemptId, attemptN };
+}
+
 export class Workers {
   readonly #deps: WorkersDeps;
   readonly #sessions = new Map<number, Session>();
@@ -109,12 +116,13 @@ export class Workers {
     const selected = sessionModel(store, ticketId, config);
     const id = store.createAssignment(ticketId);
     try {
-      const run = store.claimWorkerRun(id);
-      if (run === null) throw new Error("Worker dispatch was superseded");
       const suffix = randomUUID();
       const path = join(config.worktrees, `ticket-${ticketId}-${id}-${suffix}`);
       const branch = await (this.#deps.addWorktree ?? createWorktree)(config.repo, path, config.base, ticketId, id, suffix);
       store.configureNativeAssignment(id, { harness: selected.harness, model: selected.model, worktree: path, branch, machine: config.machine });
+      const prompt = workerBrief(context, branch, config.base, config.rules);
+      const run = store.claimWorkerRun(id, {}, workerAttempt(prompt));
+      if (run === null) throw new Error("Worker dispatch was superseded");
       let resolve!: (sessionId: string) => void;
       const started = new Promise<string>((r) => (resolve = r));
       const session = this.#deps.runners[selected.harness].start({
@@ -134,7 +142,7 @@ export class Workers {
           });
         },
       });
-      const turn = this.#enqueue(id, () => this.#firstTurn(run, session, workerBrief(context, branch, config.base, config.rules)));
+      const turn = this.#enqueue(id, () => this.#firstTurn(run, session, prompt));
       await Promise.race([started, turn]);
       const assignment = store.getAssignment(id);
       if (assignment.state === "ended") throw new Error(assignment.endReason ?? "the session did not start");
@@ -416,10 +424,13 @@ export class Workers {
     const controller = new AbortController();
     this.#inFlight.set(id, { controller, run });
     let completed: TurnCompletion;
+    let turnRecordId: number | undefined;
     try {
       const choice = await this.#effort(id, "dispatch", prompt, controller.signal);
       if (controller.signal.aborted) throw new Error("Turn cancelled before Worker start");
-      if (store.withCurrentWorkerRun(run, () => store.startWorkerTurn(id, "dispatch", choice.effort, this.#selectionReason(id, choice.reason))) === undefined) return;
+      turnRecordId = store.withCurrentWorkerRun(run, () =>
+        store.startWorkerTurn(id, "dispatch", choice.effort, this.#selectionReason(id, choice.reason)));
+      if (turnRecordId === undefined) return;
       completed = await this.#send(run, session, "dispatch", prompt, controller.signal, choice.effort);
     } catch (error) {
       if (this.#stopping) return;
@@ -441,7 +452,7 @@ export class Workers {
       if (this.#inFlight.get(id)?.controller === controller) this.#inFlight.delete(id);
     }
     if (this.#stopping) return;
-    store.withCurrentWorkerRun(run, () => this.#finished(id, completed));
+    this.#settle(run, turnRecordId, completed);
   }
 
   async #turn(
@@ -465,7 +476,8 @@ export class Workers {
     const nextTurn = assignment.turns + 1;
     const turnId = `${assignment.sessionId}:${nextTurn}`;
     if (store.beginQueuedTurn(id, key, turnId) === null) return;
-    const run = store.claimWorkerRun(id, queued.contract);
+    const kind = key.startsWith("stuck-recovery-") ? "recovery" : key.startsWith("redirect-") ? "redirect" : queued.kind;
+    const run = store.claimWorkerRun(id, queued.contract, kind === "recovery" ? workerAttempt(queued.prompt) : undefined);
     if (run === null) {
       store.finishQueuedTurn(id, key);
       this.#callbacksByKey.delete(this.#callbackKey(id, key));
@@ -499,16 +511,18 @@ export class Workers {
     const turn = store.beginTurn(id);
     if (turn !== nextTurn) throw new Error(`assignment ${id}: queued turn number changed`);
     if (assignment.outcome === "waiting") queueStatusCard(store, assignment.ticketId, new Date(), this.#deps.semonUrl);
-    const kind = key.startsWith("stuck-recovery-") ? "recovery" : key.startsWith("redirect-") ? "redirect" : queued.kind;
     onStart?.(turnId);
     for (const delivery of deliveries) delivery.callbacks.onStart?.(turnId);
     const controller = new AbortController();
     this.#inFlight.set(id, { controller, run });
     let completed: TurnCompletion;
+    let turnRecordId: number | undefined;
     try {
       const choice = await this.#effort(id, kind, prompt, controller.signal);
       if (controller.signal.aborted) throw new Error("Turn cancelled before Worker start");
-      if (store.withCurrentWorkerRun(run, () => store.startWorkerTurn(id, kind, choice.effort, this.#selectionReason(id, choice.reason))) === undefined) {
+      turnRecordId = store.withCurrentWorkerRun(run, () =>
+        store.startWorkerTurn(id, kind, choice.effort, this.#selectionReason(id, choice.reason)));
+      if (turnRecordId === undefined) {
         finish();
         return;
       }
@@ -533,7 +547,7 @@ export class Workers {
     }
     if (this.#stopping) return;
     finish();
-    if (store.withCurrentWorkerRun(run, () => this.#finished(id, completed))) {
+    if (this.#settle(run, turnRecordId, completed)) {
       for (const callback of [onComplete, ...deliveries.map((delivery) => delivery.callbacks.onComplete)]) {
         if (!callback) continue;
         const invoked = store.withCurrentWorkerRun(run, () => {
@@ -546,6 +560,13 @@ export class Workers {
     }
     this.#callbacksByKey.delete(this.#callbackKey(id, key));
     for (const delivery of deliveries) this.#callbacksByKey.delete(this.#callbackKey(id, delivery.turn.deliveryKey));
+  }
+
+  #settle(run: WorkerRun, turnRecordId: number, completed: TurnCompletion): boolean {
+    const { store } = this.#deps;
+    const settled = store.withCurrentWorkerRun(run, () => this.#finished(run.assignmentId, completed));
+    if (settled === undefined) store.recordSupersededWorkerUsage(run.assignmentId, turnRecordId, completed.result.usage);
+    return settled ?? false;
   }
 
   #annotate(id: number, nativeId: string, pr: number | null, title: string | null): void {
@@ -631,7 +652,7 @@ export class Workers {
   }
 
   async #checkReview(id: number, target: WorkerReviewTarget, text: string): Promise<string | undefined> {
-    const evidence = parsePilotRecord(text);
+    const evidence = parsePilotRecord(text, "review");
     if (evidence?.kind !== "review" || !("fields" in evidence) || evidence.fields.headSha !== target.headSha) {
       return "Worker review verdict did not identify the requested commit";
     }
