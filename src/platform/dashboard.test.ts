@@ -94,6 +94,12 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
       assert.equal((await read(url, "/v1/hosts", { ...headers, origin: "https://foreign.example" })).status, 403);
       assert.equal((await read(url, "/v1/decisions", headers, "POST")).status, 405);
       assert.equal((await read(url, "/v1/spend/rollups", headers, "POST")).status, 405);
+      const pilotPath = "/v1/pilot-attempts";
+      assert.equal((await read(url, pilotPath, headers, "POST")).status, 405);
+      assert.equal((await read(url, pilotPath)).status, 401);
+      const pilot = await read(url, pilotPath + "?days=1", headers);
+      assert.equal(pilot.status, 200);
+      assert.equal(JSON.parse(pilot.body).windowDays, 1);
       assert.equal((await read(url, "/v1/adoption/snapshots", headers, "POST")).status, 405);
       assert.equal((await read(url, "/v1/adoption/published-posts", headers, "POST")).status, 405);
       assert.equal((await read(url, "/v1/adoption/page-views", headers, "POST")).status, 405);

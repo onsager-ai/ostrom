@@ -81,6 +81,18 @@ export async function dispatchPlatformRequest(
   if (post && (route === "/v1/owner-interactions/rollups" || route === "/v1/owner-interactions/rollup")) {
     return ok(store.upsertOwnerInteractionRollup(await body<OwnerInteractionRollupInput>()));
   }
+  if (route === "/v1/pilot-attempts") {
+    if (post) return ok(store.recordPilotAttempts(await readBody()));
+    if (get) {
+      const days = query.get("days");
+      if (days !== null && !/^[0-9]+$/.test(days)) throw new PlatformValidationError("invalid days");
+      return ok(store.listPilotAttempts({
+        hostId: query.get("host") ?? undefined, jobKind: query.get("jobKind") ?? undefined,
+        tier: query.get("tier") ?? undefined, bucket: query.get("bucket") ?? undefined,
+        days: days === null ? undefined : Number(days),
+      }));
+    }
+  }
   if (get && route === "/v1/factory") {
     const options: Partial<Record<"range" | "from" | "to" | "granularity", string>> = {};
     for (const [key, value] of query) {

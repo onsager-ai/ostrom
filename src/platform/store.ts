@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 
+import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
 import { migrate } from "./migrations.ts";
@@ -19,12 +20,34 @@ import type {
   GitHubPrCheck, GitHubPrObservation, SemonPricingPilotReport, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
   AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionSocialProfileSnapshot,
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
-  OwnerInteractionSummary, SyncDigestRemindersInput,
+  OwnerInteractionSummary, PilotAttemptReport, PilotMessage, PilotUnjoined, SyncDigestRemindersInput,
 } from "./types.ts";
 
 export class PlatformValidationError extends Error {}
 export class PlatformNotFoundError extends Error {}
 export class PlatformForbiddenError extends Error {}
+
+const pilotBuckets = ["confirmed", "provisional"] as const;
+type PilotBucket = typeof pilotBuckets[number];
+type PilotAttempt = PilotAttemptReport["confirmed"][number];
+type PilotMerge = { repo: string; number: number; mergedAt: string; sha: string };
+type StoredPilotAttempt = PilotAttempt & {
+  hostId: string; bucket: PilotBucket; recordedAt: string; updatedAt: string; ciVerifiedMerge: PilotMerge | null;
+};
+type StoredPilotUnjoined = PilotUnjoined & { hostId: string; recordedAt: string; updatedAt: string };
+type PilotCohort = {
+  jobKind: string; tier: string; confirmed: number; provisional: number; unjoined: number;
+  outcomes: Partial<Record<HandbackFields["outcome"], number>>;
+  failureReasons: Partial<Record<NonNullable<HandbackFields["failureReason"]>, number>>;
+  ciVerifiedMerges: number;
+};
+interface PilotAttemptFilters {
+  hostId?: string | undefined;
+  jobKind?: string | undefined;
+  tier?: string | undefined;
+  bucket?: string | undefined;
+  days?: number | undefined;
+}
 
 const s5PromptBaselinePerDay = 53;
 const s5PromptBaselineSource =
@@ -367,7 +390,7 @@ function nonEmpty(value: unknown, field: string): asserts value is string {
   }
 }
 
-function pathIdentifier(value: unknown, field: string): void {
+function pathIdentifier(value: unknown, field: string): asserts value is string {
   // Starting with a letter or number excludes dot segments. The remaining characters exclude separators.
   if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value)) {
     throw new PlatformValidationError(`invalid ${field}: expected 1–128 letters, numbers, dots, underscores or hyphens, starting with a letter or number`);
@@ -393,7 +416,7 @@ function choice(value: unknown, values: readonly string[], field: string): void 
   }
 }
 
-function number(value: unknown, field: string, { integer = false, min = -Infinity, max = Infinity } = {}): void {
+function number(value: unknown, field: string, { integer = false, min = -Infinity, max = Infinity } = {}): asserts value is number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max
     || (integer && !Number.isSafeInteger(value))) {
     throw new PlatformValidationError(`invalid ${field}`);
@@ -414,7 +437,7 @@ function validateWeekStart(week: unknown): void {
   }
 }
 
-function isoTimestamp(value: string, field: string): string {
+function isoTimestamp(value: unknown, field: string): string {
   if (typeof value !== "string"
     || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
     || new Date(`${value.slice(0, 10)}T00:00:00Z`).toJSON()?.slice(0, 10) !== value.slice(0, 10)) {
@@ -423,6 +446,100 @@ function isoTimestamp(value: string, field: string): string {
   const normalized = new Date(value).toJSON();
   if (normalized === null) throw new PlatformValidationError(`invalid ${field}: expected an ISO timestamp`);
   return normalized;
+}
+
+const pilotCohortPattern = /^[a-z][a-z0-9_-]{0,63}$/;
+
+function pilotObject(value: unknown, field: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new PlatformValidationError(`invalid ${field}: expected an object`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function pilotToken(value: unknown, pattern: RegExp, field: string): string {
+  if (typeof value !== "string" || !pattern.test(value)) throw new PlatformValidationError(`invalid ${field}`);
+  return value;
+}
+
+function pilotChoice<T extends string>(value: unknown, choices: readonly T[], field: string): T {
+  choice(value, choices, field);
+  return value as T;
+}
+
+function pilotMessage(value: unknown): PilotMessage {
+  const { provider, threadId, messageId, runId, at } = pilotObject(value, "pilot provenance");
+  const id = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
+  return {
+    provider: pilotChoice(provider, ["antigravity", "claude", "codex"], "provider"),
+    threadId: pilotToken(threadId, id, "threadId"),
+    runId: pilotToken(runId, id, "runId"),
+    messageId: pilotToken(messageId, id, "messageId"),
+    at: isoTimestamp(at, "observation time"),
+  };
+}
+
+function pilotDispatch(fields: Record<string, unknown>): DispatchFields {
+  const { attemptId, attemptN, jobKind, tier } = fields;
+  number(attemptN, "attemptN", { integer: true, min: 1 });
+  return {
+    attemptId: pilotToken(attemptId, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, "attemptId"),
+    attemptN,
+    jobKind: pilotToken(jobKind, pilotCohortPattern, "jobKind"),
+    tier: pilotToken(tier, pilotCohortPattern, "tier"),
+  };
+}
+
+function pilotReview(fields: Record<string, unknown>) {
+  return {
+    verdict: pilotChoice(fields["verdict"], ["pass", "fail", "blocked"], "verdict"),
+    headSha: pilotToken(fields["headSha"], /^[0-9a-f]{40}$/, "headSha"),
+  };
+}
+
+function pilotFailureReason(value: unknown): FailureReason {
+  if (value === "review_finding" || value === "ci_fail" || value === "missed_requirement" || value === "early_stop" || value === "quota_or_route") {
+    return value;
+  }
+  throw new PlatformValidationError("invalid pilot failureReason");
+}
+
+function pilotHandback(fields: Record<string, unknown>): HandbackFields {
+  const { outcome, failureReason, verdict, headSha } = fields;
+  return {
+    ...pilotDispatch(fields),
+    outcome: pilotChoice(outcome, ["accepted", "failed", "early_stop", "blocked"], "outcome"),
+    failureReason: failureReason === null ? null : pilotFailureReason(failureReason),
+    ...(verdict === null && headSha === null ? { verdict: null, headSha: null } : pilotReview(fields)),
+  };
+}
+
+function pilotAttempt(value: unknown, bucket: PilotBucket): PilotAttempt {
+  const { fields, dispatch, handback, review, earlyStop } = pilotObject(value, "pilot attempt");
+  const parsed = pilotHandback(pilotObject(fields, "handback fields"));
+  if ((parsed.outcome === "early_stop") !== (bucket === "provisional")) {
+    throw new PlatformValidationError("pilot attempt outcome does not match its bucket");
+  }
+  return { fields: parsed, dispatch: pilotMessage(dispatch), handback: pilotMessage(handback),
+    review: review === null ? null : pilotMessage(review), earlyStop: earlyStop === null ? null : pilotMessage(earlyStop) };
+}
+
+function pilotUnjoined(value: unknown): PilotUnjoined {
+  const { source, kind, reason, fields } = pilotObject(value, "unjoined pilot record");
+  const entry: PilotUnjoined = {
+    source: pilotMessage(source),
+    kind: pilotChoice(kind, ["dispatch", "handback", "review", "multiple"], "kind"),
+    reason: pilotChoice(reason, ["malformed", "unsupported_schema", "wrong_origin", "duplicate_dispatch", "missing_dispatch",
+      "pre_launch_blocked", "dispatch_mismatch", "conflicting_terminal", "review_mismatch", "missing_handback"], "reason"),
+  };
+  if (fields === undefined) return entry;
+  const structured = pilotObject(fields, "unjoined fields");
+  switch (entry.kind) {
+    case "dispatch": return { ...entry, fields: pilotDispatch(structured) };
+    case "handback": return { ...entry, fields: pilotHandback(structured) };
+    case "review": return { ...entry, fields: pilotReview(structured) };
+    case "multiple": throw new PlatformValidationError("multiple pilot records cannot include fields");
+  }
 }
 
 function validateSpendFilter({ scopeKind, scopeId, period, source }: SpendSummaryFilter): void {
@@ -1309,6 +1426,172 @@ export class PlatformStore {
       days: this.all<OwnerInteractionSummary["days"][number]>(`SELECT host_id AS hostId, day, ${ownerInteractionCountColumns},
         updated_at AS updatedAt FROM owner_interaction_rollup ORDER BY day, host_id`),
     };
+  }
+
+  recordPilotAttempts(payload: unknown): { hostId: string; upsertedAttempts: number; upsertedUnjoined: number } {
+    const input = pilotObject(payload, "pilot report");
+    const { hostId, available, confirmed, provisional, unjoined } =
+      "pilotAttempts" in input ? pilotObject(input["pilotAttempts"], "pilotAttempts") : input;
+    pathIdentifier(hostId, "hostId");
+    if (typeof available !== "boolean" || !Array.isArray(confirmed) || !Array.isArray(provisional) || !Array.isArray(unjoined)) {
+      throw new PlatformValidationError("expected pilot report availability and confirmed, provisional and unjoined arrays");
+    }
+    if (!available && (confirmed.length || provisional.length || unjoined.length)) {
+      throw new PlatformValidationError("unavailable pilot report cannot include records");
+    }
+    const result = { hostId, upsertedAttempts: 0, upsertedUnjoined: 0 };
+    if (!available) return result;
+    const now = this.now();
+    return this.transaction(() => {
+      const upsert = this.db.prepare(`INSERT INTO pilot_attempt
+        (host_id, attempt_id, attempt_n, bucket, job_kind, tier, attempt_outcome, failure_reason, verdict, head_sha,
+         provenance_json, recorded_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (host_id, attempt_id, attempt_n) DO UPDATE SET bucket = excluded.bucket, job_kind = excluded.job_kind,
+          tier = excluded.tier, attempt_outcome = excluded.attempt_outcome, failure_reason = excluded.failure_reason,
+          verdict = excluded.verdict, head_sha = excluded.head_sha, provenance_json = excluded.provenance_json,
+          updated_at = excluded.updated_at
+        WHERE (excluded.bucket = 'confirmed' AND pilot_attempt.bucket = 'provisional')
+          OR (excluded.bucket = pilot_attempt.bucket
+            AND json_extract(excluded.provenance_json, '$.handback.at') >=
+              json_extract(pilot_attempt.provenance_json, '$.handback.at')
+            AND (excluded.job_kind, excluded.tier, excluded.attempt_outcome, excluded.failure_reason,
+              excluded.verdict, excluded.head_sha, excluded.provenance_json) IS NOT
+              (pilot_attempt.job_kind, pilot_attempt.tier, pilot_attempt.attempt_outcome, pilot_attempt.failure_reason,
+              pilot_attempt.verdict, pilot_attempt.head_sha, pilot_attempt.provenance_json))`);
+      const clearUnjoined = this.db.prepare(`DELETE FROM pilot_attempt_unjoined WHERE host_id = ? AND message_id IN (?, ?, ?, ?)`);
+      for (const [bucket, entries] of [["confirmed", confirmed], ["provisional", provisional]] as const) {
+        for (const entry of entries) {
+          const { fields, ...provenance } = pilotAttempt(entry, bucket);
+          const { attemptId, attemptN, jobKind, tier, outcome, failureReason, verdict, headSha } = fields;
+          const { dispatch, handback, earlyStop, review } = provenance;
+          const { changes } = upsert.run(hostId, attemptId, attemptN, bucket, jobKind, tier, outcome, failureReason, verdict, headSha,
+            JSON.stringify(provenance), now, now);
+          if (changes) {
+            result.upsertedAttempts += Number(changes);
+            clearUnjoined.run(hostId, dispatch.messageId, handback.messageId, earlyStop?.messageId ?? null, review?.messageId ?? null);
+          }
+        }
+      }
+      // An older export can still list evidence that a later export has already joined.
+      const upsertUnjoined = this.db.prepare(`INSERT INTO pilot_attempt_unjoined
+        (host_id, message_id, kind, reason, source_json, fields_json, recorded_at, updated_at)
+        SELECT $host, $message, $kind, $reason, $source, $fields, $now, $now WHERE NOT EXISTS (
+          SELECT 1 FROM pilot_attempt WHERE host_id = $host AND $message IN
+            (dispatch_message_id, handback_message_id, review_message_id, early_stop_message_id)
+        )
+        ON CONFLICT (host_id, message_id) DO UPDATE SET kind = excluded.kind, reason = excluded.reason,
+          source_json = excluded.source_json, fields_json = excluded.fields_json, updated_at = excluded.updated_at
+        WHERE $observed >= pilot_attempt_unjoined.observed_at
+          AND (excluded.kind, excluded.reason, excluded.source_json, excluded.fields_json) IS NOT
+            (pilot_attempt_unjoined.kind, pilot_attempt_unjoined.reason, pilot_attempt_unjoined.source_json, pilot_attempt_unjoined.fields_json)`);
+      for (const entry of unjoined) {
+        const { source, fields, kind, reason } = pilotUnjoined(entry);
+        result.upsertedUnjoined += Number(upsertUnjoined.run({
+          $host: hostId, $message: source.messageId, $kind: kind, $reason: reason, $source: JSON.stringify(source),
+          $fields: fields === undefined ? null : JSON.stringify(fields), $now: now, $observed: source.at,
+        }).changes);
+      }
+      return result;
+    });
+  }
+
+  listPilotAttempts({ hostId, jobKind, tier, bucket, days: windowDays = 30 }: PilotAttemptFilters = {}) {
+    if (hostId !== undefined) pathIdentifier(hostId, "hostId");
+    if (jobKind !== undefined) pilotToken(jobKind, pilotCohortPattern, "jobKind");
+    if (tier !== undefined) pilotToken(tier, pilotCohortPattern, "tier");
+    if (bucket !== undefined) choice(bucket, pilotBuckets, "bucket");
+    number(windowDays, "days", { integer: true, min: 1, max: 90 });
+    const generatedAt = this.now();
+    // Use UTC calendar days to align with the daily owner rollups.
+    const today = generatedAt.slice(0, 10);
+    const from = offsetDay(today, 1 - windowDays);
+    const filters = [hostId ?? null, jobKind ?? null, tier ?? null];
+    return this.transaction(() => {
+      type AttemptRow = Omit<StoredPilotAttempt, keyof PilotAttempt | "ciVerifiedMerge"> & {
+        fields: string; provenance: string; ciVerifiedMerge: string | null;
+      };
+      // A head can be shared by several PRs. Attribute a merge only when the verified match is unique.
+      const attempts = this.all<AttemptRow>(`
+        WITH verified_merges AS (
+          SELECT m.head_sha, json_object('repo', m.repository, 'number', m.number,
+            'mergedAt', m.merged_at, 'sha', m.head_sha) AS detail
+          FROM github_merged_pr m JOIN github_pr_check c ON c.repository = m.repository AND c.number = m.number
+          WHERE m.pr_host = 'github.com' AND m.merged_at <= ? AND c.head_sha = m.head_sha
+            AND c.merged_checked_at IS NOT NULL AND c.rollup_state = 'success' AND c.total_checks > 0
+          GROUP BY m.head_sha HAVING count(*) = 1
+        )
+        SELECT p.host_id AS hostId, p.bucket,
+          json_object('attemptId', p.attempt_id, 'attemptN', p.attempt_n, 'jobKind', p.job_kind, 'tier', p.tier,
+            'outcome', p.attempt_outcome, 'failureReason', p.failure_reason, 'verdict', p.verdict, 'headSha', p.head_sha) AS fields,
+          p.provenance_json AS provenance, p.recorded_at AS recordedAt, p.updated_at AS updatedAt,
+          m.detail AS ciVerifiedMerge
+        FROM pilot_attempt p LEFT JOIN verified_merges m ON m.head_sha = p.head_sha
+        WHERE p.dispatched_at >= ? AND p.dispatched_at <= ?
+          AND p.host_id = coalesce(?, p.host_id) AND p.job_kind = coalesce(?, p.job_kind) AND p.tier = coalesce(?, p.tier)
+          AND p.bucket = coalesce(?, p.bucket)
+        ORDER BY p.dispatched_at DESC, p.host_id, p.attempt_id, p.attempt_n`, generatedAt, from, generatedAt,
+      ...filters, bucket ?? null)
+        .map(({ provenance, fields, ciVerifiedMerge, ...row }): StoredPilotAttempt => ({
+          ...row, fields: JSON.parse(fields) as HandbackFields, ...(JSON.parse(provenance) as Omit<PilotAttempt, "fields">),
+          ciVerifiedMerge: ciVerifiedMerge === null ? null : JSON.parse(ciVerifiedMerge) as PilotMerge,
+        }));
+      const unjoined = this.all<Omit<StoredPilotUnjoined, "source" | "fields"> & { source: string; fields: string | null }>(
+        `SELECT host_id AS hostId, kind, reason, source_json AS source, fields_json AS fields,
+          recorded_at AS recordedAt, updated_at AS updatedAt FROM pilot_attempt_unjoined
+        WHERE host_id = coalesce(?, host_id) AND job_kind IS coalesce(?, job_kind) AND tier IS coalesce(?, tier)
+          AND observed_at >= ? AND observed_at <= ? ORDER BY observed_at DESC, host_id, message_id`, ...filters, from, generatedAt)
+        .map(({ source, fields, ...row }): StoredPilotUnjoined => ({
+          ...row, source: JSON.parse(source) as PilotMessage,
+          ...(fields === null ? {} : { fields: JSON.parse(fields) as NonNullable<PilotUnjoined["fields"]> }),
+        }));
+      const { totalInteractions, shippedUnits } = this.get<{ totalInteractions: number; shippedUnits: number }>(`
+        SELECT (SELECT coalesce(sum(typed_messages + card_answers + secret_prompts), 0)
+          FROM owner_interaction_rollup WHERE day BETWEEN ? AND ?) AS totalInteractions,
+          (SELECT count(*) FROM (${trackedMergesSql}) WHERE merged_at >= ? AND merged_at <= ?) AS shippedUnits`,
+      from, today, from, generatedAt)!;
+      const byCohort = new Map<string, PilotCohort & { merges: Set<string> }>();
+      const cohortFor = ({ jobKind: kind, tier: level }: DispatchFields) => {
+        const key = JSON.stringify([kind, level]);
+        const existing = byCohort.get(key);
+        if (existing !== undefined) return existing;
+        const cohort: PilotCohort & { merges: Set<string> } = {
+          jobKind: kind, tier: level, confirmed: 0, provisional: 0, unjoined: 0, outcomes: {},
+          failureReasons: {}, ciVerifiedMerges: 0, merges: new Set<string>() };
+        byCohort.set(key, cohort);
+        return cohort;
+      };
+      const totals = { confirmed: 0, provisional: 0, unjoined: unjoined.length, ciVerifiedMerges: 0 };
+      const verified = new Set<string>();
+      for (const attempt of attempts) {
+        const { fields, bucket: state, ciVerifiedMerge } = attempt;
+        const cohort = cohortFor(fields);
+        totals[state]++;
+        cohort[state]++;
+        const { outcome, failureReason } = fields;
+        cohort.outcomes[outcome] = (cohort.outcomes[outcome] ?? 0) + 1;
+        if (failureReason !== null) cohort.failureReasons[failureReason] = (cohort.failureReasons[failureReason] ?? 0) + 1;
+        if (ciVerifiedMerge !== null) {
+          const key = JSON.stringify([ciVerifiedMerge.repo, ciVerifiedMerge.number]);
+          cohort.merges.add(key);
+          verified.add(key);
+        }
+      }
+      for (const { fields } of unjoined) {
+        if (fields !== undefined && "jobKind" in fields) cohortFor(fields).unjoined++;
+      }
+      totals.ciVerifiedMerges = verified.size;
+      return {
+        windowDays, generatedAt, totals,
+        byCohort: [...byCohort.values()]
+          .sort((a, b) => a.jobKind.localeCompare(b.jobKind) || a.tier.localeCompare(b.tier))
+          .map(({ merges, ...cohort }) => ({ ...cohort, ciVerifiedMerges: merges.size })),
+        ownerInteractionsContext: {
+          windowDays, totalInteractions, shippedUnits, interactionsPerUnit: shippedUnits === 0 ? null : round2(totalInteractions / shippedUnits),
+          note: "Fleet-window context from owner_interaction_rollup + github_merged_pr (not per-attempt attributed)",
+        },
+        attempts, unjoined,
+      };
+    }, "read");
   }
 
   private factoryMergeSource(): string {
