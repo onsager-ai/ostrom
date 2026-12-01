@@ -469,7 +469,7 @@ function pilotChoice<T extends string>(value: unknown, choices: readonly T[], fi
 
 function pilotMessage(value: unknown): PilotMessage {
   const { provider, threadId, messageId, runId, at } = pilotObject(value, "pilot provenance");
-  const id = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
+  const id = /^[\x21-\x7E]{1,512}$/;
   return {
     provider: pilotChoice(provider, ["antigravity", "claude", "codex"], "provider"),
     threadId: pilotToken(threadId, id, "threadId"),

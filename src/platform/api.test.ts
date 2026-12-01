@@ -77,6 +77,26 @@ test("the socket validates pilot ingestion atomically and serves filtered reads"
   }
 });
 
+test("pilot ingestion accepts URL-encoded T3 provenance IDs and rejects invalid lengths or characters", async (t) => {
+  const at = "2026-11-27T01:00:00.000Z";
+  const { client, store } = await fixture(t, () => at);
+  const attempt = pilotAttemptFixture(1, at);
+  const threadId = "thread:delegated-task:command%3Amcp%3A00000000-0000-4000-8000-000000000001%3Adelegate-task%3A00000000-0000-4000-8000-000000000002";
+  const messageId = "message:mcp:00000000-0000-4000-8000-000000000001:thread-send:00000000-0000-4000-8000-000000000002";
+  const runId = "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253A00000000-0000-4000-8000-000000000001%253Adelegate-task%253A00000000-0000-4000-8000-000000000002:ordinal:1";
+  const provenance = { provider: "codex", threadId, messageId, runId, at } as const;
+  const payload = pilotReport({ confirmed: [{ ...attempt, dispatch: provenance, handback: provenance }] });
+  assert.deepEqual(store.recordPilotAttempts(payload), { hostId: pilotHost, upsertedAttempts: 1, upsertedUnjoined: 0 });
+  const second = pilotReport({ confirmed: [{ ...attempt, fields: { ...attempt.fields, attemptId: "123e4567-e89b-42d3-a456-000000000099" }, dispatch: provenance, handback: provenance }] });
+  assert.deepEqual(await client.request("POST", "/v1/pilot-attempts", second),
+    { hostId: pilotHost, upsertedAttempts: 1, upsertedUnjoined: 0 });
+  for (const invalid of ["", " ", "bad\nvalue", "x".repeat(513)]) {
+    const malformed = pilotReport({ confirmed: [{ ...attempt, dispatch: { ...provenance, threadId: invalid } }] });
+    assert.throws(() => store.recordPilotAttempts(malformed), /invalid threadId/);
+    await assert.rejects(client.request("POST", "/v1/pilot-attempts", malformed), { status: 400 });
+  }
+});
+
 test("Factory ingestion accepts verified merges and aggregate owner interactions over the socket", async (t) => {
   const { client, store } = await fixture(t);
   const now = new Date().toISOString();
