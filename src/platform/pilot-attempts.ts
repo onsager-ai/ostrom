@@ -6,6 +6,7 @@ import type { PilotAttemptReport, PilotMessage, PilotUnjoined } from "./types.ts
 const messages = "orchestration_v2_projection_messages";
 const threads = "orchestration_v2_projection_threads";
 const runs = "orchestration_v2_projection_runs";
+const nodes = "orchestration_v2_projection_nodes";
 const tasks = "orchestration_v2_projection_subagents";
 const providerThreads = "orchestration_v2_projection_provider_threads";
 
@@ -32,7 +33,7 @@ function sourceOf(row: Candidate): PilotMessage {
 
 /** Reads on the caller's T3 snapshot. Message text never leaves this function. */
 export function readPilotAttempts(db: DatabaseSync, tables: ReadonlySet<unknown>, hostId: string): PilotAttemptReport {
-  const available = [messages, threads, runs, tasks, providerThreads].every((table) => tables.has(table));
+  const available = [messages, threads, runs, nodes, tasks, providerThreads].every((table) => tables.has(table));
   const report: PilotAttemptReport = { hostId, available, confirmed: [], provisional: [], unjoined: [] };
   if (!available) return report;
 
@@ -50,6 +51,7 @@ export function readPilotAttempts(db: DatabaseSync, tables: ReadonlySet<unknown>
     FROM ${messages} m
     JOIN ${runs} r ON r.run_id = m.run_id AND r.thread_id = m.thread_id
     JOIN ${threads} t ON t.thread_id = m.thread_id
+    LEFT JOIN ${nodes} n ON n.node_id = m.node_id AND n.run_id = m.run_id AND n.thread_id = m.thread_id
     LEFT JOIN ${providerThreads} pt ON pt.provider_thread_id = r.provider_thread_id
     LEFT JOIN ${tasks} task ON task.child_thread_id = m.thread_id AND task.origin = 'app_owned'
          AND task.subagent_id = json_extract(t.payload_json, '$.forkedFrom.nodeId')
@@ -69,7 +71,8 @@ export function readPilotAttempts(db: DatabaseSync, tables: ReadonlySet<unknown>
           AND json_extract(m.payload_json, '$.createdBy') = 'agent'
           AND json_extract(m.payload_json, '$.creationSource') = 'provider'
           AND json_type(m.payload_json, '$.senderThreadId') IS NULL
-          AND m.node_id = json_extract(r.payload_json, '$.rootNodeId'))
+          AND n.kind = 'assistant_message' AND n.status = 'completed' AND n.completed_at IS NOT NULL
+          AND n.root_node_id = json_extract(r.payload_json, '$.rootNodeId'))
       AND (text LIKE '%Pilot-Dispatch:%' OR text LIKE '%Pilot-Handback:%' OR text LIKE '%Review-Verdict:%')
     ORDER BY m.updated_at, m.message_id
   `).iterate() as unknown as Iterable<Candidate>;
@@ -84,20 +87,26 @@ export function readPilotAttempts(db: DatabaseSync, tables: ReadonlySet<unknown>
   };
 
   for (const row of rows) {
-    const record = parsePilotRecord(row.text);
+    const { parentThreadId } = row;
+    const managerBrief = row.managerBrief === 1 && parentThreadId !== null;
+    const workerReply = row.role === "assistant" && parentThreadId !== null;
+    const managerReply = row.role === "assistant" && row.childThread === 0;
+    const expectedKind = managerBrief ? "dispatch" : workerReply ? "review" : managerReply ? "handback" : undefined;
+    const record = expectedKind === undefined ? parsePilotRecord(row.text)
+      : parsePilotRecord(row.text, expectedKind) ?? parsePilotRecord(row.text);
     if (record === null) continue;
     const source = sourceOf(row);
     if ("invalid" in record) {
       reject(source, record.kind, record.invalid);
       continue;
     }
-    if (record.kind === "dispatch" && row.managerBrief === 1 && row.parentThreadId !== null) {
-      const key = pairKey(row.parentThreadId, record.fields);
+    if (record.kind === "dispatch" && managerBrief) {
+      const key = pairKey(parentThreadId, record.fields);
       if (dispatches.has(key)) reject(source, "dispatch", "duplicate_dispatch", record.fields);
       else dispatches.set(key, { source, fields: record.fields });
-    } else if (record.kind === "handback" && row.role === "assistant" && row.childThread === 0) {
+    } else if (record.kind === "handback" && managerReply) {
       handbacks.push({ source, fields: record.fields });
-    } else if (record.kind === "review" && row.role === "assistant" && row.parentThreadId !== null) {
+    } else if (record.kind === "review" && workerReply) {
       const existing = reviews.get(row.threadId) ?? [];
       existing.push({ source, fields: record.fields, used: false });
       reviews.set(row.threadId, existing);
