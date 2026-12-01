@@ -196,7 +196,11 @@ export async function exchangeAuthorizationCode(
   if (!validBearer || !matchingScopes || !Number.isFinite(token.expires_in) || token.expires_in < 0
     || (access !== "read-only" && (token.expires_in === 0 || token.expires_in > 31 * 86_400))) {
     if (validBearer) {
-      await revokeOAuthToken(new URL("/oauth/mcp/revoke", tokenEndpoint), token.access_token);
+      try {
+        await revokeOAuthToken(new URL("/oauth/mcp/revoke", tokenEndpoint), token.access_token);
+      } catch {
+        // Preserve the token validation error if best-effort revocation fails.
+      }
     }
     throw new Error(`T3 OAuth token exchange did not return a ${access} bearer token`);
   }

@@ -5,10 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { loadToken } from "../connectors/t3/tokens.ts";
-import { createServerWritePolicyConfig } from "./m4-write-policy.ts";
 import { M4Control } from "./m4-control.ts";
 import { fixtureEnvironment, fixturePairCode, fixtureProject, fixtureProvider, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
-import { resolveSendDeliveryMode } from "./m4-write-policy.ts";
+import { createServerWritePolicyConfig, M4WritePolicyError, resolveSendDeliveryMode } from "./m4-write-policy.ts";
 import type { HostAccessCeiling, PairingCredential } from "./orchestrator-adapter.ts";
 import type { PlatformStore } from "./store.ts";
 import { T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
@@ -132,27 +131,30 @@ test("failed full-access re-grant keeps the previous credential and discards onl
   const host = {
     id: hostId, connectorKind: "t3", endpointUrl: t3.endpoint,
   };
-  let discardedNewRef: string | undefined;
+  let replacementRef: string | undefined;
   const store = {
     getOrchestratorHost: () => host,
     getOrchestratorHostBinding: () => ({ tokenSecretRef: previousRef }),
     enforceWritePolicy: () => null,
+    recordOperatorDenial: (error: Error) => assert.fail(`unexpected write policy denial: ${error.message}`),
     setHostFullAccessOptIn: ({ credential }: { credential: PairingCredential }) => {
-      discardedNewRef = credential.tokenSecretRef;
-      throw new Error("invalid token expiry");
+      replacementRef = credential.tokenSecretRef;
+      throw new M4WritePolicyError("invalid_token_expiry", "tokenExpiresAt must be a future timestamp within 31 days");
     },
   } as unknown as PlatformStore;
-  const control = new M4Control(store, adapter, createServerWritePolicyConfig({ ownerEmails: ["owner@example.test"] }));
+  const control = new M4Control(store, adapter, createServerWritePolicyConfig({
+    chiefPmSessionId: "chief-fixture", ownerEmails: ["owner@example.test"],
+  }));
 
   await assert.rejects(control.write(`/v1/m4/hosts/${hostId}/full-access`, {
     actor: "owner@example.test", ownerConfirmed: true, challengeId: regrant.id, code: fixturePairCode,
-  }), /invalid token expiry/);
-  assert(discardedNewRef);
+  }), { name: "M4WritePolicyError", code: "invalid_token_expiry" });
+  assert(replacementRef);
   const previousToken = await loadToken(previousRef, secretDirectory);
   assert(previousToken);
   assert.equal(t3.revoked.length, 1);
   assert.notEqual(t3.revoked[0], previousToken.accessToken);
   assert(t3.tokens.has(previousToken.accessToken));
   assert.equal(t3.tokens.size, 1);
-  assert.equal(await loadToken(discardedNewRef, secretDirectory), null);
+  assert.equal(await loadToken(replacementRef, secretDirectory), null);
 });

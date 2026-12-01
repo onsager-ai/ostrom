@@ -22,7 +22,6 @@ import { deleteToken, getTokenExpiryStatus, loadToken, saveToken } from "./token
 
 test("revokes a read-only bearer when the token response has mismatched scopes", async (t) => {
   const revoked: string[] = [];
-  let origin: string;
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
@@ -30,7 +29,7 @@ test("revokes a read-only bearer when the token response has mismatched scopes",
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ access_token: "mismatched-token", token_type: "Bearer", expires_in: 3600,
         scope: "orchestration:operate" }));
-    } else if (request.url === "/revoke") {
+    } else if (request.method === "POST" && request.url === "/oauth/mcp/revoke") {
       revoked.push(new URLSearchParams(Buffer.concat(chunks).toString()).get("token") ?? "");
       response.writeHead(200).end();
     } else {
@@ -45,7 +44,7 @@ test("revokes a read-only bearer when the token response has mismatched scopes",
   await once(server, "listening");
   const address = server.address();
   assert(address && typeof address === "object");
-  origin = `http://127.0.0.1:${address.port}`;
+  const origin = `http://127.0.0.1:${address.port}`;
 
   await assert.rejects(exchangeAuthorizationCode(`${origin}/token`, {
     clientId: "fixture-client", redirectUri: `${origin}/callback`, code: "fixture-code", verifier: "fixture-verifier",
