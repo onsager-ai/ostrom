@@ -440,6 +440,41 @@ export interface SpendRollup extends SpendSummaryFilter {
   observedAt: string;
 }
 
+// Wire format from onsager-ai/semon@9b4d1240fcc325cbcaf15f49d1b9f97aba1cfb29.
+// Each USD field has its own valuation basis. The pilot never supplies a spend total.
+export interface SemonPricingPilotReport {
+  cohort: string;
+  scenario: string;
+  since_utc: string;
+  until_utc: string;
+  asi_snapshot: string;
+  eligible_steps: number;
+  eligible_tokens: number;
+  supported_tokens: number;
+  unsupported_tokens: number;
+  unsupported_token_share_pct: number | null;
+  supported_unpriced_tokens: number;
+  verified_tokens: number;
+  verified_native_list_usd: number | null;
+  verified_token_coverage_pct: number | null;
+  raw_verified_token_coverage_pct: number | null;
+  requested_route_standard_list_scenario_usd: number | null;
+  incremental_scenario_steps: number;
+  incremental_scenario_tokens: number;
+  plain_codex_estimate_label: string;
+  plain_codex_estimate_usd: number | null;
+  plain_codex_estimate_steps: number;
+  plain_codex_estimate_tokens: number;
+  verified_or_scenario_tokens: number;
+  verified_or_scenario_token_coverage_pct: number | null;
+  verified_or_scenario_95_pct_gate_met: boolean | null;
+  raw_verified_or_scenario_token_coverage_pct: number | null;
+  unvalued_tokens_by_cause: Record<string, { tokens: number; steps: number; supported: boolean }>;
+  rate_history_fingerprint: string | null;
+  billing_mode: string | null;
+  reported_usd: number | null;
+}
+
 export function spendWindow(period: BudgetPeriod, now: Date | string): { since: string; until: string } {
   const until = new Date(now).toISOString();
   const start = new Date(`${until.slice(0, 10)}T00:00:00Z`);

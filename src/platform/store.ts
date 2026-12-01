@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
 import { migrate } from "./migrations.ts";
+import { parseSemonPricingPilotReport } from "./spend.ts";
 import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
   decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
@@ -15,7 +16,7 @@ import {
 import type {
   AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
   FactoryBucket, FactoryDay, FactoryMetrics, FactoryRangeMetrics, FactoryRangeOptions, FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendRollup, SpendSnapshot,
-  GitHubPrCheck, GitHubPrObservation, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
+  GitHubPrCheck, GitHubPrObservation, SemonPricingPilotReport, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
   AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionSocialProfileSnapshot,
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
   OwnerInteractionSummary, SyncDigestRemindersInput,
@@ -1603,6 +1604,18 @@ export class PlatformStore {
 
   getSpendSnapshot(sessionUid: string): SpendSnapshot | null {
     return this.get<SpendSnapshot>(`SELECT ${spendColumns} FROM spend_snapshot WHERE session_uid = ?`, sessionUid);
+  }
+
+  recordSemonPricingPilotReport(input: unknown): SemonPricingPilotReport {
+    const report = parseSemonPricingPilotReport(input);
+    this.db.prepare(`INSERT INTO semon_pricing_pilot (id, report_json) VALUES (1, ?)
+      ON CONFLICT (id) DO UPDATE SET report_json = excluded.report_json`).run(JSON.stringify(report));
+    return report;
+  }
+
+  getSemonPricingPilotReport(): SemonPricingPilotReport | null {
+    const row = this.get<{ report_json: string }>("SELECT report_json FROM semon_pricing_pilot WHERE id = 1");
+    return row === null ? null : parseSemonPricingPilotReport(JSON.parse(row.report_json));
   }
 
   upsertSpendRollup(input: SpendRollup): SpendRollup {

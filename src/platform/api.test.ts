@@ -11,6 +11,7 @@ import { offsetDay } from "./adoption.ts";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import type { generateOwnerDigest } from "./digest.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
+import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore, weekOf } from "./store.ts";
 import type { T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { spendWindow } from "./types.ts";
@@ -634,6 +635,34 @@ test("the Unix API upserts individual rollups and applies a batch atomically", a
   assert.deepEqual(await client.request("POST", route, [updated, weekly]), [updated, weekly]);
   assert.deepEqual(store.getSpendRollup(weekly, weekly.since), weekly);
   await assert.rejects(client.request("POST", route, null), { status: 400 });
+});
+
+test("the pricing pilot API keeps all four USD fields separate from spend summaries", async (t) => {
+  const { client } = await fixture(t);
+  const route = "/v1/spend/pricing-pilot";
+  assert.equal(await client.request("GET", route), null);
+
+  const now = new Date();
+  const rollup: SpendRollup = {
+    scopeKind: "team", scopeId: null, period: "monthly", source: "semon", ...spendWindow("monthly", now),
+    observedAt: now.toISOString(), sessionCount: 1, unpricedCount: 0, incompleteCount: 0,
+    usdEst: 8, sourceReportedUsd: 9, billedUsd: 10, coverage: "complete", snapshotId: "monthly", asOf: null,
+  };
+  await client.request("POST", "/v1/spend/rollups", rollup);
+
+  for (const report of [semonPricingPilot, { ...semonPricingPilot, reported_usd: 1.25 }, emptySemonPricingPilot]) {
+    assert.deepEqual(await client.request("POST", route, report), report);
+    assert.deepEqual(await client.request("GET", route), report);
+    const { usdEst, sourceReportedUsd, billedUsd, preferredUsd } = await client.request<{
+      usdEst: number; sourceReportedUsd: number; billedUsd: number; preferredUsd: number;
+    }>("GET", "/v1/spend/summary");
+    assert.deepEqual({ usdEst, sourceReportedUsd, billedUsd, preferredUsd },
+      { usdEst: 8, sourceReportedUsd: 9, billedUsd: 10, preferredUsd: 10 });
+  }
+
+  await assert.rejects(client.request("POST", route, { ...semonPricingPilot, plain_codex_estimate_label: null }),
+    { status: 400, message: "invalid Semon pricing pilot plain_codex_estimate_label" });
+  assert.deepEqual(await client.request("GET", route), emptySemonPricingPilot);
 });
 
 test("adoption snapshots are validated on the private socket and available by GET", async (t) => {

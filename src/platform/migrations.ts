@@ -569,6 +569,12 @@ const migrations = [
   ALTER TABLE decision_new RENAME TO decision;
   ${decisionTriggers(", 'resolved'")}
   `,
+  `
+  CREATE TABLE semon_pricing_pilot (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    report_json TEXT NOT NULL CHECK (json_valid(report_json))
+  ) STRICT;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

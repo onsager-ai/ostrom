@@ -3,7 +3,100 @@ import { promisify } from "node:util";
 
 import type { PlatformStore } from "./store.ts";
 import { budgetPeriods, isSemonKey, spendWindow } from "./types.ts";
-import type { SemonSessionIdentity, SpendRollup, SpendSnapshot } from "./types.ts";
+import type { SemonPricingPilotReport, SemonSessionIdentity, SpendRollup, SpendSnapshot } from "./types.ts";
+
+export class SemonPricingPilotValidationError extends Error {}
+
+type ReportObject = Record<string, unknown>;
+
+function reportObject(value: unknown): value is ReportObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+function reportField<T>(
+  row: ReportObject, key: string, accepts: (value: unknown) => value is T, path = key,
+): T {
+  const value = row[key];
+  if (Object.hasOwn(row, key) && accepts(value)) return value;
+  throw new SemonPricingPilotValidationError(`invalid Semon pricing pilot ${path}`);
+}
+
+function reportCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function reportUsd(value: unknown): value is number | null {
+  return value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0);
+}
+
+function reportPercent(value: unknown): value is number | null {
+  return reportUsd(value) && (value === null || value <= 100);
+}
+
+function reportUtc(value: unknown): value is string {
+  return typeof value === "string"
+    && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(value)
+    && new Date(`${value.slice(0, 10)}T00:00:00Z`).toJSON()?.slice(0, 10) === value.slice(0, 10);
+}
+
+// scripts/pricing/requested_route_pilot.py at the pinned Semon revision in types.ts.
+export function parseSemonPricingPilotReport(value: unknown): SemonPricingPilotReport {
+  if (!reportObject(value)) throw new SemonPricingPilotValidationError("expected a Semon pricing pilot JSON object");
+  const read = <T>(key: string, accepts: (field: unknown) => field is T) => reportField(value, key, accepts);
+  const since = read("since_utc", reportUtc);
+  const until = read("until_utc", reportUtc);
+  // Compare the UTC timestamps without dropping Python's fractional microseconds.
+  const utcKey = (timestamp: string) =>
+    timestamp.slice(0, 19) + timestamp.replace(/(?:Z|\+00:00)$/, "").slice(20).padEnd(6, "0");
+  if (utcKey(since) >= utcKey(until)) throw new SemonPricingPilotValidationError("Semon pricing pilot window must be nonempty");
+
+  const causes = read("unvalued_tokens_by_cause", reportObject);
+  const unvalued = Object.fromEntries(Object.entries(causes).map(([cause, entry]) => {
+    const path = `unvalued_tokens_by_cause.${cause}`;
+    if (!reportObject(entry)) throw new SemonPricingPilotValidationError(`invalid Semon pricing pilot ${path}`);
+    return [cause, {
+      tokens: reportField(entry, "tokens", reportCount, `${path}.tokens`),
+      steps: reportField(entry, "steps", reportCount, `${path}.steps`),
+      supported: reportField(entry, "supported", (field) => typeof field === "boolean", `${path}.supported`),
+    }] as const;
+  }));
+
+  return {
+    cohort: read("cohort", (field) => typeof field === "string"),
+    scenario: read("scenario", (field) => typeof field === "string"),
+    since_utc: since,
+    until_utc: until,
+    asi_snapshot: read("asi_snapshot", (field) => typeof field === "string"),
+    eligible_steps: read("eligible_steps", reportCount),
+    eligible_tokens: read("eligible_tokens", reportCount),
+    supported_tokens: read("supported_tokens", reportCount),
+    unsupported_tokens: read("unsupported_tokens", reportCount),
+    unsupported_token_share_pct: read("unsupported_token_share_pct", reportPercent),
+    supported_unpriced_tokens: read("supported_unpriced_tokens", reportCount),
+    verified_tokens: read("verified_tokens", reportCount),
+    verified_native_list_usd: read("verified_native_list_usd", reportUsd),
+    verified_token_coverage_pct: read("verified_token_coverage_pct", reportPercent),
+    raw_verified_token_coverage_pct: read("raw_verified_token_coverage_pct", reportPercent),
+    requested_route_standard_list_scenario_usd: read("requested_route_standard_list_scenario_usd", reportUsd),
+    incremental_scenario_steps: read("incremental_scenario_steps", reportCount),
+    incremental_scenario_tokens: read("incremental_scenario_tokens", reportCount),
+    plain_codex_estimate_label: read("plain_codex_estimate_label", (field) => typeof field === "string"),
+    plain_codex_estimate_usd: read("plain_codex_estimate_usd", reportUsd),
+    plain_codex_estimate_steps: read("plain_codex_estimate_steps", reportCount),
+    plain_codex_estimate_tokens: read("plain_codex_estimate_tokens", reportCount),
+    verified_or_scenario_tokens: read("verified_or_scenario_tokens", reportCount),
+    verified_or_scenario_token_coverage_pct: read("verified_or_scenario_token_coverage_pct", reportPercent),
+    verified_or_scenario_95_pct_gate_met: read("verified_or_scenario_95_pct_gate_met",
+      (field) => field === null || typeof field === "boolean"),
+    raw_verified_or_scenario_token_coverage_pct: read("raw_verified_or_scenario_token_coverage_pct", reportPercent),
+    unvalued_tokens_by_cause: unvalued,
+    rate_history_fingerprint: read("rate_history_fingerprint",
+      (field): field is string | null => field === null || (typeof field === "string" && /^[0-9a-f]{64}$/.test(field))),
+    billing_mode: read("billing_mode", (field) => field === null || typeof field === "string"),
+    reported_usd: read("reported_usd", reportUsd),
+  };
+}
 
 export type SpendLookup =
   | { status: "available"; snapshot: Readonly<SpendSnapshot> }
