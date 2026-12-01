@@ -47,7 +47,9 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     if (!html.includes(root)) throw new Error("Dashboard HTML is missing its expected root element");
     return Buffer.from(html.replace(root, '<html lang="en" data-auth="proxy">'));
   }
-  const [classic, dashboard] = await Promise.all([readPage("./dashboard.html"), readPage("./dashboard-v2.html")]);
+  const [classic, dashboard, dashboardNext] = await Promise.all([
+    readPage("./dashboard.html"), readPage("./dashboard-v2.html"), readPage("./dashboard-next.html"),
+  ]);
   const csp = "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'";
   let authority = "";
   const trusted = (host: string | undefined, origin: string | undefined) =>
@@ -116,6 +118,11 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     }
     if (path === "/dashboard.html" || path === "/legacy" || path === "/legacy/") {
       outgoing.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(classic);
+      return;
+    }
+    if (pathname === "/next" || pathname === "/next/") {
+      outgoing.setHeader("Content-Security-Policy", `${csp}; img-src data:`);
+      outgoing.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(dashboardNext);
       return;
     }
     if (path === "/" || pathname === "/preview" || pathname === "/preview/") {

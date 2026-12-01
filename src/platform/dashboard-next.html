@@ -1,0 +1,1684 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ostrom</title>
+<!-- Embedded from docs/brand/favicon.svg to keep the dashboard self-contained. -->
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiIgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByb2xlPSJpbWciIGFyaWEtbGFiZWw9Ik9zdHJvbSI+CiAgPHRpdGxlPk9zdHJvbTwvdGl0bGU+CiAgPHN0eWxlPgogICAgZyB7IGZpbGw6ICMxMTE7IH0KICAgIEBtZWRpYSAocHJlZmVycy1jb2xvci1zY2hlbWU6IGRhcmspIHsgZyB7IGZpbGw6ICNmMmYyZjI7IH0gfQogIDwvc3R5bGU+CiAgPGc+CiAgICA8cmVjdCB4PSIxMSIgeT0iMiIgd2lkdGg9IjEwIiBoZWlnaHQ9IjQiLz4KICAgIDxyZWN0IHg9IjI2IiB5PSIxMSIgd2lkdGg9IjQiIGhlaWdodD0iMTAiLz4KICAgIDxyZWN0IHg9IjExIiB5PSIyNiIgd2lkdGg9IjEwIiBoZWlnaHQ9IjQiLz4KICAgIDxyZWN0IHg9IjIiIHk9IjExIiB3aWR0aD0iNCIgaGVpZ2h0PSIxMCIvPgogICAgPHJlY3QgeD0iMTEiIHk9IjExIiB3aWR0aD0iMTAiIGhlaWdodD0iMTAiLz4KICA8L2c+Cjwvc3ZnPgo=">
+<style>
+:root {
+  color-scheme: light dark;
+  --canvas: light-dark(#f7f7f8, #09090b);
+  --surface: light-dark(#ffffff, #111214);
+  --raised: light-dark(#efeff1, #1b1c20);
+  --border: light-dark(#dcdce0, #2a2b31);
+  --line: color-mix(in srgb, var(--border) 60%, transparent);
+  --card-border: light-dark(#e4e4e8, #1f2025);
+  --ink: light-dark(#111113, #f3f4f6);
+  --muted: light-dark(#52525b, #9ca3af);
+  --emerald: #4a9d7e;
+  --accent: light-dark(#2f7355, #7ac9a9);
+  --wash: color-mix(in srgb, var(--emerald) 12%, transparent);
+  --hover: color-mix(in srgb, var(--raised) 65%, transparent);
+  --amber: light-dark(#895609, #e5a93c);
+  --amber-wash: color-mix(in srgb, #e5a93c 12%, transparent);
+  --risk: light-dark(#a32f35, #efa09f);
+  --risk-wash: color-mix(in srgb, #e5484d 13%, transparent);
+  --blue: #60a5fa;
+  --radius: 6px;
+  --card-radius: 9px;
+  font: 13px/1.4 Inter, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme="light"] { color-scheme: light }
+:root[data-theme="dark"] { color-scheme: dark }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; background: var(--canvas); color: var(--ink); -webkit-font-smoothing: antialiased }
+h1, h2, h3, p, dl, dd { margin: 0 }
+h1 { font-size: 18px; line-height: 1.2; letter-spacing: -.02em }
+h2, h3 { font-size: 14px; line-height: 1.25; letter-spacing: -.01em }
+button, input, textarea { font: inherit; color: inherit }
+button { padding: 0; background: none; border: 0; cursor: pointer }
+button:disabled { cursor: wait; opacity: .55 }
+a { color: inherit; text-decoration: none }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.muted { color: var(--muted); font-size: 12px }
+.kpi-lbl, .kpi-foot, .data-row, .ops-row, .metadata, .inbox-item, .lane-row, .lane-head, .chart-labels, .chart-scale { font-size: 12px }
+.pill, .seg button, .subtabs a, .subtabs button, .legend-btn, .nav-btn, .copy-btn { font-size: 11.5px }
+.chart-labels, .chart-scale { font-size: 11.5px }
+.prewrap { white-space: pre-wrap }
+.icon { width: 17px; height: 17px; flex: none; vertical-align: middle }
+.app { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 100dvh }
+.app.collapsed { grid-template-columns: 50px minmax(0, 1fr) }
+.sidebar {
+  position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 18px;
+  border-right: 1px solid var(--line); padding: 13px 10px; overflow: auto; background: var(--surface);
+}
+.brand, .nav-btn, .copy-btn { display: flex; align-items: center; gap: 9px; padding: 6px 8px }
+.brand { font-weight: 650; letter-spacing: -.015em }
+.brand-mark { width: 22px; height: 22px; flex: none }
+.nav-group { display: grid; gap: 2px }
+.nav-btn, .copy-btn { border-radius: var(--radius); color: var(--muted); text-align: left; min-width: 0 }
+.nav-btn:hover, .copy-btn:hover, .crumbs a:hover, .icon-btn:hover { background: var(--hover); color: var(--ink) }
+.nav-btn[aria-current="page"] { background: var(--wash); color: var(--ink); font-weight: 600 }
+.nav-btn[aria-current="page"] .icon { color: var(--accent) }
+.nav-badge { margin-left: auto; color: var(--accent) }
+.sidebar-foot { margin-top: auto }
+.app.collapsed .rail-label, .app.collapsed .nav-badge { display: none }
+.app.collapsed .sidebar { padding-inline: 5px }
+.app.collapsed .brand, .app.collapsed .nav-btn, .app.collapsed .copy-btn { justify-content: center; padding-inline: 0; width: 100% }
+.topbar {
+  position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--canvas) 88%, transparent); border-bottom: 1px solid var(--line);
+  backdrop-filter: saturate(1.4) blur(10px);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 22px; min-height: 47px;
+}
+.lineup, .topbar-left, .topbar-right, .crumbs { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.lineup { flex-wrap: wrap }
+.topbar-right { flex: none }
+.topbar-left { flex: 1 1 auto }
+.crumbs { gap: 4px; color: var(--muted); overflow: hidden }
+.crumbs > * { white-space: nowrap }
+.crumbs > :last-child { overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600 }
+.crumbs a { padding: 1px 3px; border-radius: 4px }
+.icon-btn { width: 30px; height: 30px; flex: none; border-radius: var(--radius); color: var(--muted) }
+.cmd-trigger, .btn-ghost, .btn-primary { padding: 5px 11px; min-height: 28px; border-radius: var(--radius); background: var(--raised) }
+.cmd-trigger, .btn-ghost { border: 1px solid var(--line) }
+.btn-ghost { background: var(--surface); font-weight: 550 }
+.btn-ghost:enabled:hover { background: var(--raised) }
+.cmd-trigger { color: var(--muted); white-space: nowrap; min-height: 26px; padding-block: 3px }
+kbd { font: inherit; color: var(--muted) }
+.pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; border-radius: 4px; line-height: 18px;
+  color: var(--muted); background: var(--raised); font-weight: 500; white-space: nowrap;
+}
+.pill.good { color: var(--accent); background: var(--wash) }
+.pill.err { color: var(--risk); background: var(--risk-wash) }
+.pill.warn { color: var(--amber); background: var(--amber-wash) }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none }
+.mobile-bar { display: none }
+.view { display: grid; align-content: start; gap: 14px; padding: 16px 22px 28px; min-width: 0; overflow-wrap: anywhere }
+.snapshot-banner { padding: 8px 14px; color: var(--risk); background: var(--risk-wash) }
+.ops-row { display: grid; gap: 2px; padding: 7px 0; border-bottom: 1px solid var(--line); min-width: 0 }
+.ops-row:last-child, .band > details:last-child { border-bottom: 0 }
+.ops-row .lineup { gap: 4px 7px }
+.ops-row .muted { line-height: 1.35 }
+.ops-row a, .back-link { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: 2px }
+.ops-row a { font-weight: 600 }
+.back-link { margin-left: auto; text-decoration: none }
+.back-link:hover { text-decoration: underline }
+summary { cursor: pointer; color: var(--muted); padding: 5px 0; width: fit-content }
+summary:hover { color: var(--ink) }
+.digest-markdown { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 6px 0 0; padding: 10px 12px; border-radius: var(--radius); background: var(--raised) }
+.spend-meter { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 9px; overflow: hidden; background: var(--raised); accent-color: var(--accent) }
+.spend-meter::-webkit-progress-bar { background: var(--raised) }
+.spend-meter::-webkit-progress-value { background: var(--emerald); border-radius: 9px }
+.spend-meter::-moz-progress-bar { background: var(--emerald); border-radius: 9px }
+.lane-goal.stack { gap: 3px; padding: 0 8px 11px 40px; border-bottom: 1px solid var(--line); font-size: 12px }
+.lane-goal > .lineup { gap: 4px 7px }
+.lane-goal > .lineup > strong { font-size: 13px; font-weight: 600 }
+.goal-plan { margin: 2px 0; padding-inline-start: 16px; color: var(--muted) }
+.goal-plan li::marker { color: var(--border) }
+.view.flush { padding: 0; gap: 0 }
+.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap }
+.stack { display: grid; gap: 10px; min-width: 0 }
+.band { gap: 6px; padding: 12px 14px 6px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
+.band > h2 { font-size: 13px; font-weight: 650 }
+.band > h2 + .muted { margin-top: -4px }
+.band > .stack, .band > .chart, .band > .lineup { padding-bottom: 8px }
+.kpi-grid, .stat-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
+.stat-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 18px }
+.kpi-cell { display: grid; align-content: start; gap: 3px; min-width: 0; padding: 7px 8px; margin: -7px -8px; border-radius: 8px }
+.kpi-grid .kpi-cell { margin: 0; padding: 11px 13px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
+.kpi-grid a.kpi-cell { transition: border-color .12s, background-color .12s }
+.kpi-grid a.kpi-cell:hover { border-color: var(--border); background: color-mix(in srgb, var(--surface) 70%, var(--raised)) }
+a.kpi-cell:hover { background: var(--hover) }
+.kpi-val { font-size: 22px; font-weight: 650; letter-spacing: -.025em; line-height: 1.1; font-variant-numeric: tabular-nums }
+.kpi-lbl { font-weight: 550 }
+.kpi-cell > .lineup:has(> .kpi-val) { align-items: baseline; gap: 5px }
+.kpi-lbl, .kpi-foot { color: var(--muted) }
+.kpi-foot { font-size: 11.5px; line-height: 1.35 }
+.info-btn { width: 24px; height: 24px; border-radius: 50%; background: var(--raised); color: var(--muted); font-weight: 600; font-size: 11px }
+.info-btn[aria-expanded="true"] { background: var(--wash); color: var(--accent) }
+.formula-pop, .rec-strip { padding: 10px 14px; border-left: 2px solid var(--emerald); background: var(--wash); border-radius: 0 6px 6px 0 }
+.rec-strip h3 { color: var(--accent) }
+.seg, .subtabs { display: flex; align-items: center; flex-wrap: wrap; gap: 3px }
+.seg { gap: 2px; width: fit-content; max-width: 100%; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface) }
+.seg button, .subtabs a, .subtabs button { padding: 4px 8px; color: var(--muted) }
+.seg button { min-height: 24px; border-radius: 6px; font-weight: 550; white-space: nowrap }
+.seg button:hover { color: var(--ink) }
+.seg button[aria-pressed="true"] { color: var(--ink); background: var(--raised); box-shadow: 0 0 0 1px var(--line) }
+.subtabs { gap: 2px; border-bottom: 1px solid var(--line) }
+.subtabs a, .subtabs button { padding: 7px 8px 8px; margin-bottom: -1px; border-bottom: 2px solid transparent; font-weight: 550 }
+.subtabs a:hover, .subtabs button:hover { color: var(--ink) }
+.subtabs [aria-current], .subtabs button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--emerald); background: none }
+.inbox-head { padding: 16px 24px 12px; border-bottom: 1px solid var(--line) }
+.inbox { display: grid; grid-template-columns: minmax(205px, 28%) minmax(0, 1fr); min-height: 460px }
+.inbox-list { border-right: 1px solid var(--line); padding: 8px; display: grid; align-content: start; gap: 2px }
+.inbox-item { padding: 8px 10px; border-radius: var(--radius); text-align: left; display: grid; gap: 4px; border: 1px solid transparent }
+.inbox-item strong { font-weight: 600; line-height: 1.3 }
+.inbox-item .lineup { gap: 6px }
+.inbox-item:hover, .lane-row:hover, a.data-row:hover { background: var(--hover) }
+.inbox-item[aria-current="true"] { background: var(--wash); border-color: color-mix(in srgb, var(--emerald) 25%, transparent) }
+.inbox-pane { padding: 18px 24px; display: grid; align-content: start; gap: 14px; min-width: 0 }
+.inbox-pane > .stack > h2 { font-size: 16px; letter-spacing: -.015em }
+.inbox-back { display: none }
+.metadata { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(0, 3fr); gap: 0 12px }
+.metadata dt, .metadata dd { padding: 5px 0; border-bottom: 1px solid var(--line) }
+.metadata dt { color: var(--muted) }
+.action-area { padding: 14px; border: 1px solid var(--card-border); border-radius: var(--card-radius); background: var(--surface) }
+.action-area h3 { font-size: 13px }
+.btn-primary { background: #2f7355; color: #ffffff; font-weight: 650; border: 1px solid #2f7355 }
+.btn-primary:enabled:hover { background: #28654a }
+.reply-input, .search, .custom-bar input {
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 6px 9px; min-width: 0;
+}
+.reply-input:focus-visible, .search:focus-visible, .custom-bar input:focus-visible { outline-offset: 0; border-color: var(--accent) }
+.reply-input { width: 100%; min-height: 64px; resize: vertical }
+.search { width: min(100%, 250px); min-height: 30px }
+.lane-head, .lane-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 88px 110px 65px 64px; align-items: center;
+  gap: 10px; padding: 8px; border-radius: var(--radius);
+}
+.lane-head, .data-head { color: var(--muted); font-weight: 600; font-size: 11px; letter-spacing: .02em; text-transform: uppercase }
+.lane-head { padding-block: 4px 6px; border-bottom: 1px solid var(--line); border-radius: 0 }
+.lane-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600 }
+.lane-name > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.st-ico { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; flex: none }
+.st-ico .icon { width: 14px; height: 14px }
+.st-ico.active { background: var(--wash); color: var(--accent) }
+.st-ico.waiting { background: var(--amber-wash); color: var(--amber) }
+.st-ico.risk { background: var(--risk-wash); color: var(--risk) }
+.st-ico.paused, .st-ico.archived { background: var(--raised); color: var(--muted) }
+.bar-wrap { position: relative; padding-block: 8px; min-width: 0 }
+.bar-track { height: 4px; border-radius: 9px; background: var(--raised); overflow: hidden }
+.bar-fill { height: 100%; border-radius: inherit; background: var(--emerald) }
+.waiting .bar-fill { background: var(--amber) }
+.risk .bar-fill { background: var(--risk) }
+.paused .bar-fill { background: var(--muted) }
+.chart-tt {
+  position: absolute; z-index: 3; background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 8px 10px; box-shadow: 0 8px 24px #0003;
+}
+.num { text-align: right }
+.custom-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 11px; border-radius: var(--card-radius); border: 1px solid var(--card-border); background: var(--surface) }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 10px }
+.legend-btn { display: inline-flex; align-items: center; gap: 6px; color: var(--muted) }
+.legend-btn[aria-pressed="false"] { text-decoration: line-through; opacity: .65 }
+.sw { width: 9px; height: 9px; border-radius: 2px; background: var(--series-color) }
+.chart { position: relative; min-width: 0 }
+.chart-plot { position: relative; height: 182px; margin-left: 39px }
+.chart-plot svg, .chart-hit { position: absolute; inset: 0; width: 100%; height: 100% }
+.chart-hit { display: flex }
+.chart-hit button { flex: 1; min-width: 0 }
+.chart-hit button[data-active] { background: var(--hover); box-shadow: inset 0 -2px var(--accent) }
+.chart-tt { top: 5px; max-width: 100%; width: max-content; pointer-events: none }
+.chart-tt.right { right: 0 }
+.chart-tt.left { left: 0 }
+.chart-scale { position: absolute; inset: -9px auto -9px -39px; display: flex; flex-direction: column; justify-content: space-between; color: var(--muted) }
+.chart-labels { display: flex; justify-content: space-between; gap: 5px; padding-left: 39px; color: var(--muted) }
+.chart-empty { min-height: 40px }
+.data-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; padding: 7px 8px; border-bottom: 1px solid var(--line) }
+.data-row:last-child { border-bottom: 0 }
+.data-row > strong { font-weight: 600 }
+.data-row .num { justify-self: end }
+.data-row.data-head { padding-block: 6px }
+.adoption-list { max-height: 58svh; overflow: auto; padding: 2px 6px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
+.adoption-list .data-head { position: sticky; top: 0; background: var(--surface) }
+dialog {
+  width: min(440px, calc(100% - 28px)); margin: 7vh auto 0; padding: 0; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 20px 48px #0006;
+}
+dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
+.cmd-input-row { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line) }
+.cmd-input { flex: 1; min-width: 0; background: none; border: 0 }
+.cmd-results { max-height: 55vh; overflow-y: auto; display: grid; gap: 2px; padding: 6px }
+.cmd-item { padding: 8px 10px; border-radius: var(--radius); text-align: left; overflow-wrap: anywhere }
+.cmd-item:hover, .cmd-item[aria-selected="true"] { background: var(--wash) }
+.toast { position: fixed; z-index: 9; right: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 8px 24px #0003 }
+@media (width < 960px) {
+  .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); padding-bottom: calc(50px + env(safe-area-inset-bottom)) }
+  .sidebar, .rail-toggle, .cmd-label { display: none }
+  .mobile-bar {
+    display: grid; position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(6, minmax(0, 1fr));
+    background: var(--canvas); padding: 2px 6px calc(2px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line);
+    background: color-mix(in srgb, var(--canvas) 90%, transparent); backdrop-filter: saturate(1.4) blur(10px);
+  }
+  .mobile-bar .nav-btn { display: grid; justify-items: center; gap: 1px; padding: 3px 0; font-size: 11px }
+  .mobile-bar .nav-btn[aria-current="page"] { color: var(--accent); background: none }
+  .mobile-bar .nav-btn[aria-current="page"] .icon { color: var(--accent) }
+  .mobile-bar .nav-badge { display: none }
+  .topbar { padding-inline: 12px }
+  .view { gap: 10px; padding: 10px 12px 18px }
+  .inbox { grid-template-columns: minmax(0, 1fr); min-height: 0 }
+  .inbox-head, .inbox-pane { padding-inline: 14px }
+  .inbox-list { border: 0 }
+  .inbox:not(.reading) .inbox-pane, .inbox.reading .inbox-list { display: none }
+  .inbox-back { display: flex; justify-self: start }
+  .toast { bottom: calc(68px + env(safe-area-inset-bottom)) }
+}
+@media (540px < width <= 1100px) {
+  .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .kpi-grid:has(> :nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+}
+@media (width > 1100px) {
+  .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .kpi-grid:has(> :nth-child(5)) { grid-template-columns: repeat(6, minmax(0, 1fr)) }
+}
+@media (width <= 540px) {
+  .kpi-grid { gap: 8px }
+  .kpi-grid .kpi-val { font-size: 20px }
+  .kpi-grid .kpi-foot { line-height: 1.3 }
+  .stat-row { gap: 10px }
+  .stat-row .kpi-val { font-size: 20px }
+  .stat-row .kpi-cell { margin: 0; padding: 0 }
+  .lane-head, .lane-row { grid-template-columns: minmax(0, 1fr) 74px 52px 43px; gap: 6px; padding-inline: 3px }
+  .lane-goal.stack { padding-left: 35px; padding-right: 3px }
+  .band { padding: 10px 12px 4px }
+  .metadata { grid-template-columns: minmax(84px, 1fr) minmax(0, 2.4fr) }
+  .lane-head > span { white-space: nowrap }
+  .hide-sm { display: none }
+  .topbar-right { gap: 4px }
+  .crumbs .adoption-root { display: none }
+  .chart-labels .middle { display: none }
+}
+@media (width <= 760px) {
+  h1 { font-size: 16px }
+  .kpi-grid .kpi-cell { min-width: 0; padding: 9px 11px; overflow-wrap: anywhere }
+  .kpi-grid .lineup { min-width: 0; flex-wrap: wrap; gap: 3px 5px }
+  .view > .sec-head > h1 { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0 }
+  .view:has(> .sec-head > h1) { gap: 8px }
+  .topbar { flex-wrap: nowrap; gap: 4px; min-height: 39px; padding: 4px 8px }
+  .topbar-left, .topbar-right { gap: 4px }
+  .topbar-right { flex: none }
+  .topbar .pill { padding-inline: 5px; white-space: nowrap }
+  #snapshot-age { white-space: nowrap }
+  .cmd-trigger { padding: 4px 6px }
+  .chart-plot { height: 130px }
+  .band { padding-top: 9px }
+}
+</style>
+</head>
+<body>
+<div id="app" class="app">
+  <aside id="sidebar" class="sidebar">
+    <a href="#overview" class="brand" aria-label="Ostrom overview">
+      <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+        <rect x="11" y="2" width="10" height="4"/>
+        <rect x="26" y="11" width="4" height="10"/>
+        <rect x="11" y="26" width="10" height="4"/>
+        <rect x="2" y="11" width="4" height="10"/>
+        <rect x="11" y="11" width="10" height="10"/>
+      </svg><span class="rail-label">Ostrom</span>
+    </a>
+    <nav id="rail-nav" class="nav-group" aria-label="Dashboard"></nav>
+    <div class="sidebar-foot"><button id="copy-digest" class="copy-btn" type="button" title="Copy Digest MD" aria-label="Copy Digest MD"><span class="rail-label">Copy Digest MD</span></button></div>
+  </aside>
+  <div>
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="rail-toggle" class="icon-btn rail-toggle" type="button" title="Toggle sidebar" aria-label="Toggle sidebar" aria-controls="sidebar"></button>
+        <nav id="crumbs" class="crumbs" aria-label="Breadcrumb"></nav>
+      </div>
+      <div class="topbar-right">
+        <button id="cmd-open" class="cmd-trigger" type="button" aria-label="Command palette" aria-haspopup="dialog"><span class="cmd-label">Jump to… </span><kbd id="shortcut">Ctrl+K</kbd></button>
+        <button id="theme-toggle" class="icon-btn" type="button"></button>
+        <span id="hosts" class="pill" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span></span>
+        <span id="snapshot-age" class="muted"></span>
+      </div>
+    </header>
+    <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
+    <main id="view" class="view"><h1>Overview</h1></main>
+  </div>
+  <nav id="mobile-nav" class="mobile-bar" aria-label="Dashboard"></nav>
+</div>
+<dialog id="palette" aria-label="Command palette">
+  <div class="cmd-input-row">
+    <input id="cmd-input" class="cmd-input" placeholder="Jump to page, lane, or action…" aria-label="Search commands" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmd-results" autocomplete="off" autofocus>
+    <kbd>Esc</kbd>
+  </div>
+  <div id="cmd-results" class="cmd-results" role="listbox" aria-label="Commands"></div>
+</dialog>
+<p id="toast" class="toast" role="status" hidden></p>
+<script type="module">
+  const proxyAuth = document.documentElement.dataset.auth === "proxy";
+  const tokenFragment = location.hash.startsWith("#token=");
+  const token = !proxyAuth && tokenFragment ? new URLSearchParams(location.hash.slice(1)).get("token") : null;
+  if (tokenFragment) history.replaceState(null, "", location.pathname + location.search);
+
+  const byId = (id) => document.getElementById(id);
+  function el(tag, text = "", className = "") {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+  function group(tag, className, ...children) {
+    const node = el(tag, "", className);
+    node.append(...children);
+    return node;
+  }
+  function svg(tag, attributes) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    return node;
+  }
+  const icons = {
+    overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    decisions: "M3 5h18v14H3z M3 7l9 6 9-6",
+    lanes: "M3 6h18M3 12h18M3 18h18",
+    factory: "M4 20v-7m5 7V6m6 14v-9m5 9V3",
+    adoption: "m3 18 6-7 4 3 8-10m-5 0h5v5",
+    rail: "M3 4h18v16H3z M9 4v16",
+    copy: "M8 8h12v13H8z M16 3H4v13",
+    system: "M2 4h20v13H2z M8 21h8M12 17v4",
+    light: "M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8m0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19",
+    dark: "M20 15A8 8 0 0 1 9 4a8.5 8.5 0 1 0 11 11z",
+    active: "m5 12 4 4 10-9",
+    waiting: "M12 7v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
+    risk: "M12 3 2 21h20z M12 9v5m0 3h.01",
+    paused: "M9 5v14m6-14v14",
+    archived: "M3 4h18v5H3z M5 9v11h14V9m-9 4h4",
+    back: "M20 12H5m6-6-6 6 6 6",
+  };
+  function icon(name) {
+    const node = svg("svg", { class: "icon", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+      "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+    node.append(svg("path", { d: icons[name] }));
+    return node;
+  }
+  function button(label, onClick, className = "") {
+    const node = el("button", label, className);
+    node.type = "button";
+    node.addEventListener("click", onClick);
+    return node;
+  }
+  function link(label, hash, className = "") {
+    const node = el("a", label, className);
+    node.href = hash;
+    return node;
+  }
+  const note = (text) => el("p", text, "muted");
+  const pill = (text, tone = "") => el("span", text, `pill ${tone}`);
+  const number = (value) => Number.isFinite(value) ? value.toLocaleString("en-US") : "—";
+  const percent = (value) => value == null ? "—" : `${number(value * 100)}%`;
+  function baselineBadge(promptsPerDay, baselinePerDay) {
+    if (promptsPerDay == null || baselinePerDay === 0) return undefined;
+    const delta = Math.round((promptsPerDay / baselinePerDay - 1) * 100);
+    return pill(`${delta > 0 ? "+" : ""}${delta}% vs S5`, delta > 0 ? "warn" : "good");
+  }
+  const money = (value) => Number.isFinite(value) ? usd.format(value) : "—";
+  const words = (value) => (value ?? "—").replaceAll("_", " ");
+  const dayMs = 86_400_000;
+  const utcDay = (time) => new Date(time).toISOString().slice(0, 10);
+  const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+  const timestamp = (value) => value ? `${value.replace("T", " ").slice(0, 16)} UTC` : "—";
+  const dataText = (value) => typeof value === "string" ? value : value == null ? "—" : JSON.stringify(value, null, 2);
+
+  async function read(path, payload) {
+    const headers = proxyAuth ? {} : { Authorization: `Bearer ${token}` };
+    const request = { headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000) };
+    if (payload !== undefined) {
+      headers["Content-Type"] = "application/json";
+      request.method = "POST";
+      request.body = JSON.stringify(payload);
+    }
+    const response = await fetch(path, request);
+    if (!response.ok) throw Object.assign(new Error(`Platform returned HTTP ${response.status}.`), { status: response.status });
+    return response.json();
+  }
+  function errorMessage(error) {
+    if (error.status === 401) return "Dashboard authorization expired or is missing. Reopen the dashboard and try again.";
+    if (error.status === 403) return "Dashboard access was denied.";
+    if (error.status === 404) return "This record is unavailable.";
+    return error.status ? error.message : "Could not reach the platform. Try again.";
+  }
+  let mountingView;
+  let activeView;
+  let refreshGeneration = 0;
+  const refreshInterval = 30_000;
+  function load(target, request, render, loading = "Loading…") {
+    target.replaceChildren(note(loading));
+    if (mountingView) {
+      mountingView.loads.push({ request, render });
+      return refreshView;
+    }
+    // The same view component can also be mounted on its own.
+    let generation = 0;
+    const reload = async () => {
+      const current = ++generation;
+      if (current > 1) target.replaceChildren(note(loading));
+      try {
+        const data = await request();
+        if (current === generation && target.isConnected) render(data);
+      } catch (error) {
+        if (current === generation && target.isConnected) target.replaceChildren(note(errorMessage(error)));
+      }
+    };
+    void reload();
+    return reload;
+  }
+  function updateSnapshotAge() {
+    const updatedAt = activeView?.updatedAt;
+    byId("snapshot-age").textContent = updatedAt == null ? ""
+      : `Updated ${duration(Math.max(0, Date.now() - updatedAt))} ago`;
+  }
+  async function refreshView() {
+    if (!activeView) return;
+    const snapshot = activeView;
+    const generation = ++refreshGeneration;
+    const banner = byId("snapshot-banner");
+    try {
+      const results = await Promise.all(snapshot.loads.map(({ request }) => request()));
+      if (generation !== refreshGeneration) return;
+      snapshot.loads.forEach(({ render }, index) => render(results[index]));
+      snapshot.updatedAt = Date.now();
+      banner.hidden = true;
+      updateSnapshotAge();
+    } catch (error) {
+      if (generation !== refreshGeneration) return;
+      banner.textContent = `${snapshot.updatedAt == null ? "Dashboard unavailable" : "Stale data"} — retrying in 30s. ${errorMessage(error)}`;
+      banner.hidden = false;
+    }
+  }
+  function segments(options, selected, change, label, className = "seg") {
+    const controls = group("div", className, ...options.map(([value, name]) => {
+      const item = button(name, () => {
+        for (const child of controls.children) child.setAttribute("aria-pressed", String(child === item));
+        change(value);
+      });
+      item.setAttribute("aria-pressed", String(value === selected));
+      return item;
+    }));
+    controls.setAttribute("role", "group");
+    controls.setAttribute("aria-label", label);
+    return controls;
+  }
+  const heading = (title, ...items) => group("header", "sec-head", el("h1", title), ...items);
+  const band = (title, ...items) => group("section", "stack band", el("h2", title), ...items);
+  function kpi(label, value, foot, { href, unit, info, badge } = {}) {
+    const title = group("div", "lineup", el("span", label, "kpi-lbl"));
+    const cell = group(href ? "a" : "div", "kpi-cell", title,
+      group("div", "lineup", el("strong", value, "kpi-val"), ...(unit && value !== "—" ? [el("span", unit, "muted")] : [])));
+    if (href) cell.href = href;
+    if (badge) title.append(badge);
+    if (foot) cell.append(el("p", foot, "kpi-foot"));
+    if (info) {
+      const formula = el("p", info, "formula-pop");
+      formula.id = `formula-${label.toLowerCase().replace(/[^a-z]+/g, "-")}`;
+      formula.hidden = true;
+      const toggle = button("i", () => {
+        formula.hidden = !formula.hidden;
+        toggle.setAttribute("aria-expanded", String(!formula.hidden));
+      }, "info-btn");
+      toggle.setAttribute("aria-label", `How ${label} is calculated`);
+      toggle.setAttribute("aria-controls", formula.id);
+      toggle.setAttribute("aria-expanded", "false");
+      title.append(toggle);
+      cell.append(formula);
+    }
+    return cell;
+  }
+  function rows(headers, entries, empty) {
+    if (!entries.length) return note(empty);
+    return group("div", "", group("div", "data-row data-head", ...headers.map((item, index) => el("span", item, index ? "num" : ""))), ...entries);
+  }
+  function dataRow(label, middle, end, href) {
+    const row = group(href ? "a" : "div", "data-row", el("strong", label), el("span", middle, "num muted"), el("span", end, "num"));
+    if (href) row.href = href;
+    return row;
+  }
+
+  const routes = {
+    overview: ["Overview", "Home"],
+    decisions: ["Decisions", "Inbox"],
+    lanes: ["Lanes", "Lanes"],
+    factory: ["Factory", "Factory"],
+    adoption: ["Adoption", "Adopt"],
+    system: ["System", "System"],
+  };
+  const adoptionTabs = [["product", "Open-Source"], ["post", "Published Posts"], ["page", "Blog Views"]];
+  const routeLink = (kind, key) => `#adoption/${kind}/${encodeURIComponent(key)}`;
+  function route(hash = location.hash) {
+    const [page, kind, key, extra] = hash.slice(1).split("/");
+    if (page === "report" || page === "digests") return { page: "overview" };
+    if (page === "blog-views") return { page: "adoption", kind: "page" };
+    if (page === "lane" && kind && key === undefined) {
+      try {
+        const slug = decodeURIComponent(kind);
+        return /^[a-z\d][\w.-]{0,127}$/i.test(slug) ? { page: "lanes", slug } : { page: "lanes" };
+      } catch { return { page: "lanes" }; }
+    }
+    if (page === "adoption" && adoptionTabs.some(([value]) => value === kind) && extra === undefined) {
+      try { return { page, kind, key: key ? decodeURIComponent(key) : undefined }; } catch { return { page, kind }; }
+    }
+    return { page: Object.hasOwn(routes, page) ? page : "overview" };
+  }
+  const navItems = [];
+  for (const [id, mobile] of [["rail-nav", false], ["mobile-nav", true]]) {
+    for (const [page, labels] of Object.entries(routes)) {
+      const item = link("", `#${page}`, "nav-btn");
+      const badge = el("span", "", "nav-badge");
+      item.title = labels[0];
+      item.setAttribute("aria-label", labels[0]);
+      item.append(icon(page), el("span", labels[Number(mobile)], mobile ? "" : "rail-label"), badge);
+      byId(id).append(item);
+      navItems.push({ page, label: labels[0], item, badge });
+    }
+  }
+  function updateBadge(decisions) {
+    const pending = decisions?.filter(({ status }) => status === "pending").length;
+    for (const { page, label, item, badge } of navItems) {
+      if (page !== "decisions") continue;
+      badge.textContent = pending ? number(pending) : "";
+      item.setAttribute("aria-label", pending ? `${label}, ${pending} pending` : label);
+    }
+  }
+  function breadcrumbs(selected, item) {
+    const { page, slug, kind, key } = selected;
+    const crumbs = [link(routes[page][0], `#${page}`, page === "adoption" && key ? "adoption-root" : "")];
+    if (kind && key) {
+      const tab = adoptionTabs.find(([value]) => value === kind)[1];
+      crumbs.push(el("span", "/", "adoption-root"), link(tab, `#adoption/${kind}`));
+    }
+    if (slug || key) crumbs.push(el("span", "/"), el("span", item ?? "Detail"));
+    crumbs.at(-1).setAttribute("aria-current", "page");
+    byId("crumbs").replaceChildren(...crumbs);
+  }
+  function preference(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+  function savePreference(key, value) {
+    try { localStorage.setItem(key, value); } catch { /* The change still applies for this visit. */ }
+  }
+  function toggleRail(collapsed) {
+    byId("app").classList.toggle("collapsed", collapsed);
+    byId("rail-toggle").setAttribute("aria-expanded", String(!collapsed));
+    savePreference("ostrom-preview-sidebar", collapsed ? "collapsed" : "expanded");
+  }
+  byId("rail-toggle").append(icon("rail"));
+  byId("rail-toggle").addEventListener("click", () => toggleRail(!byId("app").classList.contains("collapsed")));
+  toggleRail(preference("ostrom-preview-sidebar") === "collapsed");
+
+  const themes = ["system", "light", "dark"];
+  let theme = "system";
+  function setTheme(value) {
+    theme = themes.includes(value) ? value : "system";
+    document.documentElement.dataset.theme = theme;
+    savePreference("ostrom-preview-theme", theme);
+    const control = byId("theme-toggle");
+    control.replaceChildren(icon(theme));
+    control.title = `Theme: ${theme}. Click to change.`;
+    control.setAttribute("aria-label", control.title);
+  }
+  const toggleTheme = () => setTheme(themes[(themes.indexOf(theme) + 1) % themes.length]);
+  byId("theme-toggle").addEventListener("click", toggleTheme);
+  setTheme(preference("ostrom-preview-theme"));
+
+  let toastTimer;
+  function toast(message) {
+    const status = byId("toast");
+    clearTimeout(toastTimer);
+    status.textContent = message;
+    status.hidden = false;
+    toastTimer = setTimeout(() => { status.hidden = true; }, 5000);
+  }
+  const defaultDigestWindow = () => new Date().getUTCHours() >= 13 ? "13:00Z" : "01:00Z";
+  let digestWindow = defaultDigestWindow();
+  let digestWindowExplicit = false;
+  const readDigest = () => read(`/v1/digest?${new URLSearchParams({ window: digestWindow })}`);
+  async function copyDigest() {
+    try {
+      if (!digestWindowExplicit) digestWindow = defaultDigestWindow();
+      const { markdown } = await readDigest();
+      await navigator.clipboard.writeText(markdown);
+      toast("Digest Markdown copied.");
+    } catch (error) {
+      toast(error.status ? errorMessage(error) : "Could not copy the digest. Check clipboard access and try again.");
+    }
+  }
+  byId("copy-digest").prepend(icon("copy"));
+  byId("copy-digest").addEventListener("click", copyDigest);
+
+  const decisionsPath = "/v1/decisions?status=all&authority=owner";
+  function renderStatus([hosts, decisions]) {
+    const available = hosts.filter(({ connectionState }) => connectionState === "connected").length;
+    byId("host-count").textContent = `${available}/${hosts.length} hosts`;
+    const indicator = byId("hosts");
+    indicator.title = hosts.length ? `${available} connected · ${hosts.length - available} degraded` : "No hosts registered";
+    indicator.className = `pill ${!hosts.length ? "" : available === hosts.length ? "good" : "warn"}`;
+    updateBadge(decisions);
+  }
+
+  const seriesDefs = [
+    { field: "shippedUnits", label: "Shipped units", color: "var(--blue)", shape: "bar" },
+    { field: "ownerInteractions", label: "Total interactions", color: "var(--amber)", shape: "line" },
+    { field: "decisionPrompts", label: "Decision prompts", color: "var(--emerald)", shape: "line" },
+    { field: "baseline", label: "S5 baseline", color: "var(--emerald)", shape: "dash" },
+  ];
+  function chart(buckets, definitions, label) {
+    const section = el("div", "", "chart");
+    const active = new Set(definitions);
+    const legend = group("div", "legend", ...definitions.map((definition) => {
+      const toggle = button("", () => {
+        if (!active.delete(definition)) active.add(definition);
+        toggle.setAttribute("aria-pressed", String(active.has(definition)));
+        draw();
+      }, "legend-btn");
+      toggle.setAttribute("aria-pressed", "true");
+      toggle.style.setProperty("--series-color", definition.color);
+      toggle.append(el("span", "", "sw"), el("span", definition.label));
+      return toggle;
+    }));
+    const graph = el("div");
+    if (definitions.length > 1) section.append(legend);
+    section.append(graph);
+
+    function draw() {
+      if (!active.size) {
+        graph.replaceChildren(el("p", "Select a series to display.", "muted chart-empty"));
+        return;
+      }
+      const count = buckets.length;
+      const maximum = Math.max(0, ...[...active].flatMap(({ field }) => buckets.map((bucket) => bucket[field]).filter(Number.isFinite)));
+      const step = Math.max(1, Math.ceil(maximum / 3));
+      const top = step * 3;
+      const plot = el("div", "", "chart-plot");
+      const graphic = svg("svg", { viewBox: `0 0 ${count * 10} 180`, preserveAspectRatio: "none", "aria-hidden": "true" });
+      const y = (value) => 180 - (value / top) * 180;
+      for (const level of [0, step, step * 2, top]) {
+        graphic.append(svg("line", { x1: 0, x2: count * 10, y1: y(level), y2: y(level), stroke: "var(--line)", "vector-effect": "non-scaling-stroke" }));
+      }
+      for (const { field, color, shape } of active) {
+        let path = "";
+        let contiguous = false;
+        buckets.forEach((bucket, index) => {
+          const value = bucket[field];
+          if (!Number.isFinite(value)) { contiguous = false; return; }
+          const x = index * 10 + 5;
+          if (shape === "bar") {
+            graphic.append(svg("rect", { x: x - 3, y: y(value), width: 6, height: 180 - y(value), fill: color, opacity: ".65" }));
+          } else {
+            path += `${contiguous ? "L" : "M"}${x} ${y(value)} `;
+            if (shape === "line") {
+              // Draw isolated samples even when both adjacent observations are unavailable.
+              graphic.append(svg("line", { x1: x, x2: x, y1: y(value), y2: y(value) + .1,
+                stroke: color, "stroke-linecap": "round", "stroke-width": 3, "vector-effect": "non-scaling-stroke" }));
+            }
+            contiguous = true;
+          }
+        });
+        if (path) graphic.append(svg("path", { d: path, fill: "none", stroke: color, "stroke-width": 1.7,
+          "stroke-dasharray": shape === "dash" ? "5 4" : "none", "vector-effect": "non-scaling-stroke" }));
+      }
+      const tooltip = el("div", "", "chart-tt");
+      tooltip.hidden = true;
+      const hit = el("div", "", "chart-hit");
+      let selected = 0;
+      const controls = buckets.map((bucket, index) => {
+        const details = [...active].map(({ field, label }) => `${label}: ${bucket[field] == null ? "Unavailable" : number(bucket[field])}`);
+        const show = () => {
+          for (const [i, control] of controls.entries()) {
+            control.toggleAttribute("data-active", i === index);
+            control.tabIndex = i === index ? 0 : -1;
+          }
+          selected = index;
+          tooltip.className = `chart-tt ${index < count / 2 ? "right" : "left"}`;
+          tooltip.replaceChildren(el("strong", bucket.tooltipLabel ?? bucket.label), ...details.map((line) => el("p", line)));
+          tooltip.hidden = false;
+        };
+        const control = button("", show);
+        control.tabIndex = index === selected ? 0 : -1;
+        control.setAttribute("aria-label", [bucket.tooltipLabel ?? bucket.label, ...details].join(". "));
+        control.addEventListener("pointerenter", show);
+        control.addEventListener("focus", show);
+        control.addEventListener("keydown", (event) => {
+          const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: count - 1 }[event.key];
+          if (!Number.isInteger(next)) return;
+          event.preventDefault();
+          controls[Math.max(0, Math.min(count - 1, next))].focus();
+        });
+        return control;
+      });
+      const clear = () => {
+        tooltip.hidden = true;
+        controls[selected].removeAttribute("data-active");
+      };
+      hit.addEventListener("pointerleave", () => { if (!hit.contains(document.activeElement)) clear(); });
+      hit.addEventListener("focusout", (event) => { if (!hit.contains(event.relatedTarget)) clear(); });
+      hit.setAttribute("role", "group");
+      hit.setAttribute("aria-label", label);
+      hit.append(...controls);
+      plot.append(graphic, group("div", "chart-scale", ...[top, step * 2, step, 0].map((n) => el("span", number(n)))), hit, tooltip);
+      const labels = group("div", "chart-labels", el("span", buckets[0].label),
+        ...(count > 2 ? [el("span", buckets[Math.floor(count / 2)].label, "middle")] : []),
+        ...(count > 1 ? [el("span", buckets.at(-1).label)] : []));
+      graph.replaceChildren(plot, labels);
+    }
+    if (buckets.length) draw();
+    else graph.replaceChildren(note("No snapshots recorded."));
+    return section;
+  }
+  const ranges = [["24h", "24h (Hourly)"], ["7d", "7d"], ["14d", "14d"], ["30d", "30d"], ["custom", "Custom"]];
+  const factoryPath = (options) => `/v1/factory?${new URLSearchParams(options)}`;
+  const s5PerDay = (data) => data?.s5BaselinePerDay ?? (data?.granularity === "day" ? data.s5BaselinePerBucket : undefined) ?? 53;
+  const s5PerBucket = (data) => data.s5BaselinePerBucket ?? (data.granularity === "hour" ? 2.2 : s5PerDay(data));
+  function factoryChart(data) {
+    const hourly = data.granularity === "hour";
+    const baseline = s5PerBucket(data);
+    return chart(data.series.map((bucket) => ({ ...bucket, baseline,
+      tooltipLabel: hourly ? `${bucket.bucket.replace("T", " ")}:00 UTC` : `${bucket.bucket} UTC` })),
+    seriesDefs, `Factory Activity, ${hourly ? "hourly" : "daily"} UTC buckets`);
+  }
+  const metricRatio = (a, b) => `${number(a)}/${number(b)}`;
+  function factoryKpis(data) {
+    const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c, ciFailureRate: f, ciVerifiedMergeRate: m } = data;
+    const dailyBaseline = s5PerDay(data);
+    const hourly = data.granularity === "hour";
+    const baseline = `${number(s5PerBucket(data))}/${hourly ? "hr" : "day"}`;
+    const hourlyReference = hourly ? ` or ${baseline} in hourly chart buckets` : "";
+    return group("div", "kpi-grid",
+      kpi("Interactions / Unit", number(i.value), `${number(i.ownerInteractions)} interactions · ${number(i.shippedUnits)} shipped units`, {
+        unit: "per unit",
+        info: "Typed messages + card answers + secret prompts, divided by merged PRs + completed goals. Daily data can have partial coverage. Hourly totals require complete coverage. Unavailable if interactions are unobserved or output is zero.",
+      }),
+      kpi("Decision Prompts", number(i.decisionPromptsPerDay), `${number(i.decisionPrompts)} prompts · ${number(i.observedDays)} observed days · S5 ${baseline}`, {
+        unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay, dailyBaseline),
+        info: `(Card answers + secret prompts) ÷ observed days. The S5 reference is ${number(dailyBaseline)}/day${hourlyReference}. Hourly totals require complete coverage. Partial daily coverage uses the observed time.`,
+      }),
+      kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} goals completed`, {
+        info: "Goals completed inside the range ÷ goals scheduled for overlapping UTC weeks on active lanes. The denominator includes goals set before the end of the range. Unavailable when no goals qualify.",
+      }),
+      kpi("Goal Cycle Time", number(c.medianHours), `${number(c.sampleSize)} goals with a set timestamp`, {
+        unit: "hours · median",
+        info: "Median hours from the first recorded goal-set event to completion. Only goals with a set audit event and a completion inside the range contribute. Unavailable when the sample is empty.",
+      }),
+      kpi("CI Failure Rate", percent(f.rate), `${metricRatio(f.failedPrs, f.observedPrs)} failed · ${metricRatio(f.observedPrs, f.totalPrs)} observed · ${number(f.twoFailureStops)} two-failure stops`, {
+        info: "Observed GitHub PRs with a failure rollup or at least one failing head ÷ candidate PRs with a check observation. Candidates include PRs merged, watched open PRs that woke, and qualifying check records updated in the range. Coverage is observed ÷ all candidate PRs.",
+      }),
+      kpi("CI-Verified Merges", percent(m.rate), `${metricRatio(m.verifiedMergedPrs, m.observedMergedPrs)} verified · ${metricRatio(m.observedMergedPrs, m.totalMergedPrs)} observed`, {
+        info: "Merges with successful checks and at least one check ÷ merges with a recorded merged-check observation. Observed merges from repos with zero checks count as unverified. Coverage is observed ÷ all merged PRs.",
+      }));
+  }
+  function rangeArea(target, overview = false) {
+    const output = el("div", "", "stack");
+    const custom = group("form", "custom-bar");
+    custom.hidden = true;
+    const from = el("input");
+    const to = el("input");
+    from.type = to.type = "date";
+    from.required = to.required = true;
+    from.value = utcDay(Date.now() - 6 * dayMs);
+    to.value = utcDay(Date.now());
+    let granularity = "day";
+    const interval = segments([["hour", "Hourly"], ["day", "Daily"]], granularity, (value) => { granularity = value; }, "Custom granularity");
+    const apply = el("button", "Apply", "btn-primary");
+    apply.type = "submit";
+    const hint = note("UTC dates, inclusive.");
+    const error = el("span");
+    error.setAttribute("role", "status");
+    custom.append(group("label", "lineup", el("span", "From"), from), group("label", "lineup", el("span", "Through"), to), interval, apply, hint, error);
+    const initial = overview ? "14d" : "7d";
+    let options = { range: initial };
+    const reload = load(output, () => read(factoryPath(options)), (result) => {
+      const graph = factoryChart(result);
+      const coverage = result.hourlyAvailable === false ? note("Some hourly interaction buckets are unavailable.") : null;
+      const activity = group("section", overview ? "stack" : "band stack",
+        ...(!overview ? [el("h2", "Factory Activity"), note(`${result.granularity === "hour" ? "Hourly" : "Daily"} · ${timestamp(result.from)} to ${timestamp(result.to)}`)] : []),
+        ...(coverage ? [coverage] : []), graph);
+      output.replaceChildren(...(overview ? [activity] : [factoryKpis(result), activity]));
+    }, "Loading Factory activity…");
+    custom.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const days = (Date.parse(to.value) - Date.parse(from.value)) / dayMs + 1;
+      const limit = granularity === "hour" ? 7 : 90;
+      if (days < 1 || days > limit) {
+        error.textContent = `Choose an inclusive range of up to ${limit} days.`;
+        return;
+      }
+      error.textContent = "";
+      options = { from: from.value, to: utcDay(Date.parse(to.value) + dayMs), granularity };
+      void reload();
+    });
+    const controls = segments(overview ? ranges.slice(0, 3) : ranges, initial, (range) => {
+      custom.hidden = range !== "custom";
+      if (range !== "custom") {
+        options = { range };
+        void reload();
+      }
+    }, "Factory time range");
+    target.append(group("header", "sec-head", el(overview ? "h2" : "h1", overview ? "Factory Activity" : "Factory"), controls), custom, output);
+  }
+  function overviewView(target) {
+    const kpis = el("div", "", "kpi-grid");
+    const activity = el("section", "", "band stack");
+    target.append(heading("Overview"), kpis, activity);
+    rangeArea(activity, true);
+    load(kpis, () => Promise.all([read(decisionsPath), read(factoryPath({ range: "7d" })), read("/v1/lanes")]),
+      ([inbox, factory, lanes]) => {
+        const pending = inbox.filter(({ status }) => status === "pending");
+        const i = factory.ownerInteractionsPerUnit;
+        const active = lanes.filter(({ status }) => status === "active");
+        kpis.replaceChildren(
+          kpi("Decisions Inbox", number(pending.length), "Pending owner decisions", { href: "#decisions" }),
+          kpi("Decision Prompts", number(i.decisionPromptsPerDay), "Card answers + secret prompts · last 7 days", {
+            href: "#factory", unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay, s5PerDay(factory)),
+          }),
+          kpi("Shipped (7d)", number(i.shippedUnits), `${number(i.mergedPrs)} merged PRs · ${number(i.completedGoals)} completed goals`, { href: "#factory", unit: "units" }),
+          kpi("Active Lanes", number(active.length), "Tracked lanes with active status", { href: "#lanes" }));
+      });
+  }
+
+  function duration(ms) {
+    if (ms >= dayMs) return `${Math.floor(ms / dayMs)}d`;
+    if (ms >= 3_600_000) return `${Math.floor(ms / 3_600_000)}h`;
+    if (ms >= 60_000) return `${Math.floor(ms / 60_000)}m`;
+    return `${Math.floor(ms / 1000)}s`;
+  }
+  function age(iso, prefix = "", expiry = false) {
+    const elapsed = Date.now() - Date.parse(iso);
+    if (!Number.isFinite(elapsed)) return el("span", prefix + (expiry ? "expiry unknown" : "time unknown"), "muted");
+    const relative = elapsed < 1000 ? "just now" : `${duration(elapsed)} ago`;
+    const label = expiry ? elapsed < 0 ? `expires in ${duration(-elapsed)}` : `expired ${relative}` : relative;
+    const time = el("time", prefix + label, "muted");
+    time.setAttribute("datetime", iso);
+    time.title = iso;
+    return time;
+  }
+  const hostTones = { connected: "good", stale: "warn", auth_expired: "err", disconnected: "err" };
+  const checkTones = { success: "good", pending: "warn", failure: "err", error: "err" };
+  const hostLabels = (health) => new Map(health.hosts.map(({ hostId, label }) => [hostId, label]));
+  const newestFirst = (a, b) => b.createdAt.localeCompare(a.createdAt);
+  function opsRow(title, detail, ...tags) {
+    return group("div", "ops-row",
+      group("div", "lineup", typeof title === "string" ? el("strong", title) : title, ...tags),
+      ...(detail ? [note(detail)] : []));
+  }
+  function opsBand(title, items, empty) {
+    return band(title, ...(items.length ? items : [note(empty)]));
+  }
+  function hostRows(health) {
+    const counts = new Map();
+    for (const { hostId } of health.agents) counts.set(hostId, (counts.get(hostId) ?? 0) + 1);
+    return health.hosts.map((host) => {
+      const count = counts.get(host.hostId) ?? 0;
+      const row = opsRow(host.label ?? host.hostId,
+        `${count} ${count === 1 ? "agent" : "agents"}${host.serverVersion ? ` · ${/^v/i.test(host.serverVersion) ? host.serverVersion : `v${host.serverVersion}`}` : ""}`,
+        pill(words(host.connectionState), hostTones[host.connectionState]), age(host.tokenExpiresAt, "OAuth ", true));
+      if (host.partialCoverage) row.append(pill("Partial coverage · reconciliation reached its thread limit", "warn"));
+      if (host.lastError) row.append(note(host.lastError));
+      return row;
+    });
+  }
+  function waitRows(health) {
+    const labels = hostLabels(health);
+    return health.waits.map((wait) => {
+      const questions = Array.isArray(wait.questions) ? wait.questions.map((item) => item?.question ?? item).join(" · ") : "";
+      return opsRow(wait.threadId, questions || labels.get(wait.hostId) || wait.hostId,
+        pill(wait.kind === "approval" ? "Approval" : "User input", "warn"), age(wait.occurredAt));
+    });
+  }
+  function runRows(runs, agents, stalledIds) {
+    const names = new Map(agents.map(({ id, label }) => [id, label]));
+    return runs.map((run) => {
+      const status = stalledIds.has(run.id) ? "stalled" : run.status;
+      return opsRow(names.get(run.agentId) ?? run.externalRunRef ?? run.id, run.model,
+        pill(words(status), status === "running" ? "good" : status === "stalled" ? "err" : "warn"),
+        ...(run.startedAt ? [age(run.startedAt, "started ")] : []));
+    });
+  }
+  function frictionRows(entries) {
+    return entries.map((item) => opsRow(item.summary, "", pill(words(item.kind)), age(item.createdAt)));
+  }
+
+  const githubPrKey = ({ repository, number }) => `${repository.toLowerCase()}#${number}`;
+  function githubPrs(checks, linked) {
+    const checksByKey = new Map(checks.map((pr) => [githubPrKey(pr), pr]));
+    const prs = new Map(checksByKey);
+    for (const pr of linked) {
+      if ((pr.prHost || "").toLowerCase() !== "github.com") continue;
+      const key = githubPrKey(pr);
+      const check = checksByKey.get(key);
+      const existing = prs.get(key);
+      const state = pr.state === "merged" ? "merged" : existing?.state ?? pr.state;
+      prs.set(key, {
+        ...pr, ...existing, ...check, state, title: existing?.title ?? pr.title,
+        isDraft: check?.isDraft ?? existing?.isDraft ?? pr.isDraft,
+        rollupState: state === "closed" || state === "merged" ? "closed" : check?.rollupState ?? "unchecked",
+      });
+    }
+    return [...prs.values()];
+  }
+  const prDisclosureOpen = new Map();
+  function prRows(prs, viewKey) {
+    const rank = { failure: 0, error: 0, pending: 1, unchecked: 2, success: 3 };
+    const folded = (pr) => pr.rollupState === "closed" || pr.isDraft;
+    const open = prs.filter((pr) => !folded(pr)).sort((a, b) =>
+      rank[a.rollupState] - rank[b.rollupState] || a.repository.localeCompare(b.repository) || a.number - b.number);
+    const hidden = prs.filter(folded);
+    const render = (pr) => {
+      const title = `${pr.repository} #${pr.number}${pr.title ? ` · ${pr.title}` : ""}`;
+      const href = githubPr(pr.url ?? `https://github.com/${pr.repository}/pull/${pr.number}`);
+      const name = href ? link(title, href) : el("strong", title);
+      if (href) { name.target = "_blank"; name.rel = "noopener noreferrer"; }
+      return opsRow(name, pr.totalChecks == null ? "" : `${pr.failedChecks}/${pr.totalChecks} checks failed`,
+        ...(pr.isDraft ? [pill("Draft")] : []), pill(pr.rollupState, checkTones[pr.rollupState]),
+        ...(pr.lastCheckedAt ? [age(pr.lastCheckedAt, "checked ")] : []));
+    };
+    const items = open.map(render);
+    if (hidden.length) {
+      const hasDraft = hidden.some((pr) => pr.isDraft && pr.rollupState !== "closed");
+      const hasClosed = hidden.some((pr) => pr.rollupState === "closed");
+      const label = hasDraft && hasClosed ? "Closed and draft PRs" : hasDraft ? "Draft PRs" : "Closed PRs";
+      const details = group("details", "", el("summary", `${label} (${hidden.length})`), ...hidden.map(render));
+      details.open = prDisclosureOpen.get(viewKey) ?? false;
+      details.addEventListener("toggle", () => { prDisclosureOpen.set(viewKey, details.open); });
+      items.push(details);
+    }
+    return items;
+  }
+  function policySeverity({ ruleCode, detail }) {
+    return ruleCode === "pr_green_ci" || ruleCode === "goal_stale" || ruleCode === "budget_warning"
+      || (ruleCode === "budget_cap" && detail?.level === "warning") ? "warn" : "err";
+  }
+  function policyAlerts(alerts, prs) {
+    const draftByPr = new Map(prs.map((pr) => [githubPrKey(pr), pr.isDraft]));
+    return alerts.filter(({ ruleCode, detail }) => {
+      if (ruleCode !== "pr_green_ci" && ruleCode !== "two_failure_stop") return true;
+      const draft = typeof detail?.repository === "string" && Number.isInteger(detail.number)
+        ? draftByPr.get(githubPrKey(detail)) : undefined;
+      return !(draft ?? detail?.isDraft);
+    }).sort((a, b) => Number(policySeverity(a) === "warn") - Number(policySeverity(b) === "warn") || newestFirst(a, b));
+  }
+  function alertRows(alerts) {
+    return alerts.map((alert) => {
+      const severity = policySeverity(alert);
+      return opsRow(alert.summary, "", pill(severity === "err" ? "Critical" : "Warning", severity), age(alert.createdAt));
+    });
+  }
+  function repositoryLane(repository, lanes) {
+    const basename = typeof repository === "string" ? repository.split("/").at(-1).toLowerCase() : "";
+    const aliases = { "agent-workbench": "awb", "crawlab-pro": "crawlab" };
+    return lanes.find(({ slug }) => slug.toLowerCase() === basename)
+      ?? lanes.find(({ slug }) => slug.toLowerCase() === aliases[basename]);
+  }
+  function laneAlerts(lane, lanes, alerts) {
+    return alerts.filter((alert) => {
+      const ownerId = alert.detail?.agentId;
+      const match = lanes.find(({ id }) => id === alert.laneId)
+        ?? (ownerId ? lanes.find(({ ownerAgentId }) => ownerAgentId === ownerId) : undefined)
+        ?? repositoryLane(alert.detail?.repository, lanes);
+      return match?.id === lane.id;
+    });
+  }
+  async function readOperations() {
+    const [health, digest, friction, linkedPrs] = await Promise.all([
+      read("/v1/health/summary"), readDigest(), read("/v1/friction?status=open"), read("/v1/prs"),
+    ]);
+    const prs = githubPrs(health.githubPrs, linkedPrs);
+    const alerts = policyAlerts(digest.sections.policyAlerts, prs);
+    return { health, digest, friction, prs, alerts, stalledIds: new Set(health.stalledRuns.map(({ id }) => id)) };
+  }
+  function systemView(target) {
+    const output = el("div", "", "stack");
+    const markdown = el("pre", "", "digest-markdown");
+    let renderedWindow;
+    let copying = false;
+    let copyTimer;
+    const digestStatus = el("span", "Loading digest…", "muted");
+    digestStatus.setAttribute("role", "status");
+    const copy = button("Copy Markdown", async () => {
+      copying = true;
+      copy.disabled = true;
+      copy.textContent = "Copying…";
+      clearTimeout(copyTimer);
+      try {
+        await navigator.clipboard.writeText(markdown.textContent);
+        copy.textContent = "Copied";
+      } catch {
+        copy.textContent = "Copy failed";
+      } finally {
+        copying = false;
+        copy.disabled = digestWindow !== renderedWindow;
+        copyTimer = setTimeout(() => { copy.textContent = "Copy Markdown"; }, 3000);
+      }
+    }, "btn-ghost");
+    copy.disabled = true;
+    const windows = segments(["01:00Z", "13:00Z", "weekly"].map((value) => [value, value]), digestWindow, (value) => {
+      if (value === digestWindow && renderedWindow === value) return;
+      digestWindowExplicit = true;
+      digestWindow = value;
+      digestStatus.textContent = "Loading digest…";
+      copy.disabled = true;
+      void reload();
+    }, "Digest window");
+    const reader = group("details", "", el("summary", "View Markdown"), markdown);
+    const reload = load(output, readOperations, ({ health, digest, friction, prs, alerts, stalledIds }) => {
+      output.replaceChildren(
+        opsBand("Per-Host Diagnostics", hostRows(health), "No hosts tracked."),
+        opsBand("Open Waits", waitRows(health), "No open waits."),
+        opsBand("Active Runs", runRows(health.activeRuns.filter(({ id }) => !stalledIds.has(id)), health.agents, stalledIds), "No active runs."),
+        opsBand("Stalled Runs", runRows(health.stalledRuns, health.agents, stalledIds), "No stalled runs."),
+        opsBand("Global Policy Alerts", alertRows(alerts), "No active alerts."),
+        opsBand("Global Open PRs", prRows(prs, "system"), "No GitHub PRs."),
+        opsBand("Global Open Friction", frictionRows(friction), "No open friction."));
+      markdown.textContent = digest.markdown;
+      renderedWindow = digest.window;
+      digestStatus.textContent = "";
+      copy.disabled = copying;
+    });
+    target.append(heading("System"), band("Owner Digest", group("div", "lineup", windows, copy, digestStatus), reader), output);
+  }
+
+  function spendAmount(spend) {
+    return spend?.status === "available" ? spend.preferredUsd : null;
+  }
+  const semonRollup = (spend) => spend.source === "semon" && spend.observedAt !== undefined;
+  const spendUnavailable = "Spend unavailable · Semon not enabled on this host";
+  const noPricedSpend = (spend) => `No priced ${semonRollup(spend) ? "steps" : "sessions"}`;
+  function spendRow(title, spend) {
+    if (spend.status === "unavailable") return opsRow(title, spendUnavailable);
+    const unpriced = semonRollup(spend) ? `${spend.unpricedCount} unpriced steps across ${spend.sessionCount} sessions`
+      : `${spend.unpricedCount} of ${spend.sessionCount} sessions unpriced`;
+    return opsRow(title, [
+      ...(spendAmount(spend) == null ? [noPricedSpend(spend)] : []),
+      `Estimated USD ${money(spend.usdEst)}`, `Reported USD ${money(spend.sourceReportedUsd)}`,
+      `Billed USD ${money(spend.billedUsd)}`, `Coverage ${spend.coverage}`, unpriced,
+      `${spend.unlinkedRunCount} unlinked runs`, `${spend.missingSnapshotCount} runs missing a snapshot`,
+      `${spend.staleSnapshotCount} stale snapshots`,
+    ].join(" · "));
+  }
+  function monthlySpend({ budgets, spend }) {
+    const budget = budgets.find(({ enabled, scopeKind, period }) => enabled && scopeKind === "team" && period === "monthly");
+    const summary = budget?.spend ?? spend;
+    const amount = spendAmount(summary);
+    const cap = budget?.capUsd;
+    const readout = amount == null ? summary.status === "unavailable" ? spendUnavailable : noPricedSpend(summary)
+      : `Monthly spend ${money(amount)}${cap == null ? "" : ` / ${money(cap)} cap`}`;
+    const result = group("div", "stack", note(readout));
+    if (amount != null && cap > 0) {
+      const meter = el("progress", "", "spend-meter");
+      meter.max = cap;
+      meter.value = Math.max(0, Math.min(amount, cap));
+      meter.setAttribute("aria-label", readout);
+      result.append(meter);
+    }
+    return result;
+  }
+  function factoryView(target) {
+    const range = el("section", "", "stack");
+    const diagnostics = el("div", "", "stack");
+    target.append(range, diagnostics);
+    rangeArea(range);
+    const periods = [["daily", "Today"], ["weekly", "This Week"], ["monthly", "Month"]];
+    load(diagnostics, () => Promise.all([
+      read("/v1/health/summary"), read("/v1/friction?status=open"),
+      ...periods.map(([period]) => read(`/v1/spend/summary?period=${period}&source=semon&rollupOnly=true`)),
+    ]), ([health, friction, ...rollups]) => {
+      const budgets = health.budgets.map((budget) => spendRow(
+        `${budget.scopeKind}${budget.scopeId ? ` · ${budget.scopeId}` : ""} · ${budget.id} · ${budget.period} cap USD ${money(budget.capUsd)}${budget.enabled ? "" : " · disabled"}`,
+        budget.spend));
+      const totals = group("div", "stat-row", ...periods.map(([, label], index) => {
+        const rollup = rollups[index];
+        return kpi(label, money(spendAmount(rollup)), rollup.status === "unavailable" ? spendUnavailable
+          : spendAmount(rollup) == null ? noPricedSpend(rollup) : `${words(rollup.coverage)} coverage`);
+      }));
+      const stalledIds = new Set(health.stalledRuns.map(({ id }) => id));
+      const recent = new Map();
+      for (const run of [...health.activeRuns].sort((a, b) => (b.startedAt ?? b.updatedAt).localeCompare(a.startedAt ?? a.updatedAt))) {
+        if (!recent.has(run.agentId)) recent.set(run.agentId, run);
+      }
+      diagnostics.replaceChildren(
+        band("Spend & Budgets", totals, monthlySpend(health), spendRow("Team monthly", health.spend),
+          ...(budgets.length ? budgets : [note("No budgets configured.")])),
+        opsBand("Fleet & Active Runs", [...hostRows(health), ...runRows([...recent.values()], health.agents, stalledIds)], "No hosts or active runs."),
+        opsBand("Open Friction", frictionRows(friction), "No open friction."));
+    });
+  }
+
+  function metadata(fields) {
+    return group("dl", "metadata", ...fields.flatMap(([label, value]) => [el("dt", label), el("dd", dataText(value), "prewrap")]));
+  }
+  function decisionContent(decision, laneName) {
+    const header = group("div", "stack", group("div", "lineup", pill(words(decision.status), decision.status === "pending" ? "warn" : ""), pill(words(decision.urgency))),
+      el("h2", decision.title));
+    const recommendation = group("div", "rec-strip", el("h3", "Recommendation"), el("p", decision.recommendation, "prewrap"));
+    const fields = [["Requested by", decision.requestedBy], ["Requested", timestamp(decision.createdAt)], ["Lane", laneName],
+      ["Authority", words(decision.authority)], ["Category", words(decision.category)], ["Evidence", decision.evidence], ["Options", decision.options]];
+    if (decision.decidedAt) fields.push(["Actor", decision.decidedBy], ["Updated", timestamp(decision.decidedAt)]);
+    if (decision.answer != null) fields.push(["Answer", decision.answer]);
+    if (decision.rationale != null) fields.push(["Rationale", decision.rationale]);
+    if (decision.supersededById != null) fields.push(["Superseded by", decision.supersededById]);
+    return [header, recommendation, metadata(fields)];
+  }
+
+  const drafts = new Map();
+  function decisionError(error) {
+    if (error.status === 409) return "This decision changed since you opened it. Reopen the inbox to see its current status.";
+    if (error.status === 400 || error.status === 422) return "The platform rejected this action. Check your reply and try again.";
+    return errorMessage(error);
+  }
+  function resolveDecision(id, action, note) {
+    return read(`/v1/decisions/${encodeURIComponent(id)}/resolve`, action === "reply" ? { action, note } : { action });
+  }
+  function decisionsView(target) {
+    target.classList.add("flush");
+    const list = el("div", "", "inbox-list");
+    const pane = el("section", "", "inbox-pane");
+    const inbox = group("div", "inbox", list, pane);
+    let tab = "pending";
+    let selected;
+    let reading = false;
+    let decisions;
+    let reminders;
+    let busy = false;
+    let confirmation;
+    let actionError;
+    let restoreSelection;
+    let lanes = [];
+    const tabs = segments([["pending", "Pending"], ["resolved", "Resolved"], ["reminders", "Reminders"]], tab, (value) => {
+      tab = value;
+      selected = undefined;
+      reading = false;
+      confirmation = actionError = undefined;
+      renderInbox();
+    }, "Inbox folders");
+    const header = heading("Decisions Inbox", tabs);
+    header.classList.add("inbox-head");
+    target.append(header, inbox);
+
+    function renderInbox(focusPane = false) {
+      const reminderTab = tab === "reminders";
+      const source = reminderTab ? reminders : decisions;
+      const entries = reminderTab ? source : source?.filter(({ status }) => tab === "pending"
+        ? status === "pending" || status === "deferred" : status !== "pending" && status !== "deferred");
+      const active = entries?.find(({ id }) => id === selected) ?? entries?.[0];
+      selected = active?.id;
+      inbox.classList.toggle("reading", reading && Boolean(active));
+      list.replaceChildren();
+      if (!entries?.length) {
+        list.append(note(entries ? `No ${tab} items.` : "Loading…"));
+        pane.replaceChildren(...(confirmation ? [note(confirmation)] : []));
+        return;
+      }
+      for (const entry of entries) {
+        const item = button("", () => {
+          selected = entry.id;
+          reading = true;
+          actionError = undefined;
+          renderInbox(true);
+        }, "inbox-item");
+        item.setAttribute("aria-current", String(entry.id === selected));
+        item.append(group("div", "lineup", pill(reminderTab ? "Reminder" : words(entry.status), entry.status === "pending" ? "warn" : ""),
+          el("span", entry.createdAt?.slice(0, 10) ?? "—", "muted")), el("strong", entry.title ?? entry.summary));
+        list.append(item);
+        if (entry.id === selected) restoreSelection = item;
+      }
+      const back = button("Back to list", () => {
+        reading = false;
+        inbox.classList.remove("reading");
+        restoreSelection?.focus();
+      }, "lineup inbox-back btn-ghost");
+      back.prepend(icon("back"));
+      pane.replaceChildren(back);
+      if (confirmation) {
+        const status = note(confirmation);
+        status.setAttribute("role", "status");
+        pane.append(status);
+      }
+      const laneName = lanes.find(({ id }) => id === active.laneId)?.name ?? active.laneId;
+      if (reminderTab) {
+        pane.append(el("h2", active.summary), metadata([["Created", timestamp(active.createdAt)], ["Lane", laneName], ["Details", active.detail]]));
+      } else {
+        pane.append(...decisionContent(active, laneName));
+        if (active.status === "pending" || active.status === "deferred") pane.append(quickAction(active));
+      }
+      if (focusPane) {
+        const title = pane.querySelector("h2");
+        title.tabIndex = -1;
+        title.focus();
+      }
+    }
+    function quickAction(decision) {
+      const section = group("section", "action-area stack", el("h3", "Quick Action"));
+      const status = note(actionError ?? "");
+      status.setAttribute("role", "status");
+      const reply = el("textarea", "", "reply-input");
+      reply.setAttribute("aria-label", "Custom reply");
+      reply.placeholder = "Write a reply…";
+      reply.value = drafts.get(decision.id) ?? "";
+      reply.addEventListener("input", () => { drafts.set(decision.id, reply.value); });
+      const approve = button("Approve Recommendation", () => submit("approve"), "btn-primary");
+      const defer = button("Defer", () => submit("defer"), "btn-ghost");
+      const send = button("Send Reply", () => submit("reply"), "btn-ghost");
+      const controls = [approve, defer, send, reply, ...tabs.children, ...list.querySelectorAll("button")];
+      async function submit(action) {
+        if (busy) return;
+        if (action === "reply" && !reply.value.trim()) {
+          status.textContent = "Enter a reply before sending.";
+          reply.focus();
+          return;
+        }
+        busy = true;
+        controls.forEach((control) => { control.disabled = true; });
+        status.textContent = "Saving decision…";
+        actionError = undefined;
+        try {
+          const record = await resolveDecision(decision.id, action, reply.value);
+          drafts.delete(decision.id);
+          if (!inbox.isConnected) { void refreshView(); return; }
+          decisions = decisions.map((item) => item.id === record.id ? record : item);
+          // Ignore any inbox snapshot started before the write completed.
+          refreshGeneration++;
+          updateBadge(decisions);
+          confirmation = `${record.title} · ${words(record.status)} by ${record.decidedBy ?? "unknown actor"}.`;
+          if (record.status !== "deferred") {
+            tab = "resolved";
+            tabs.children[0].setAttribute("aria-pressed", "false");
+            tabs.children[1].setAttribute("aria-pressed", "true");
+          }
+          selected = record.id;
+          renderInbox(true);
+        } catch (failure) {
+          actionError = decisionError(failure);
+          status.textContent = actionError;
+        } finally {
+          busy = false;
+          controls.forEach((control) => { control.disabled = false; });
+        }
+      }
+      section.append(group("div", "lineup", approve, ...(decision.status === "pending" ? [defer] : [])), reply,
+        group("div", "lineup", send, status));
+      return section;
+    }
+
+    renderInbox();
+    load(list, () => Promise.all([read("/v1/lanes"), read("/v1/reminders"), read(decisionsPath)]), (data) => {
+      if (busy) return;
+      [lanes, reminders, decisions] = data;
+      // Keep a focused reply in place, including its cursor and draft.
+      if (document.activeElement?.tagName !== "TEXTAREA" || !pane.contains(document.activeElement)) renderInbox();
+    });
+  }
+
+  const laneLabels = { active: "Active", waiting: "Waiting", risk: "At Risk", paused: "Paused", archived: "Archived" };
+  const planFor = (goal) => Array.isArray(goal?.weeklyPlan) ? goal.weeklyPlan[0] : goal?.weeklyPlan;
+  const asList = (value) => Array.isArray(value) ? value : value == null ? [] : [value];
+  const firstText = (...values) => values.find((value) => typeof value === "string" && value.trim())?.trim();
+  const planItem = (item) => typeof item === "string" ? firstText(item)
+    : firstText(item?.title, item?.summary, item?.text, item?.nextStep, item?.next);
+  const decisionRank = { incident: 0, blocking_today: 1, digest: 2 };
+  function openDecisions(decisions, lane) {
+    return decisions.filter(({ laneId, status }) => laneId === lane.id && ["pending", "deferred"].includes(status))
+      .sort((a, b) => decisionRank[a.urgency] - decisionRank[b.urgency] || newestFirst(a, b));
+  }
+  function laneState(lane, goal, alerts, waiting) {
+    if (lane.status === "paused" || lane.status === "archived") return lane.status;
+    const plan = planFor(goal);
+    if (alerts || (!goal?.completedAt && [...asList(plan?.blocker), ...asList(plan?.blockers)].some(Boolean))) return "risk";
+    return waiting ? "waiting" : "active";
+  }
+  function goalProgress(goal) {
+    const fill = el("div", "", "bar-fill");
+    const portion = goal?.completedAt ? 1 : goal?.metricTarget > 0 && Number.isFinite(goal.metricCurrent)
+      ? Math.max(0, Math.min(1, goal.metricCurrent / goal.metricTarget)) : 0;
+    fill.style.width = `${portion * 100}%`;
+    const track = group("div", "bar-track", fill);
+    track.setAttribute("aria-hidden", "true");
+    return group("div", "bar-wrap", track);
+  }
+  function goalDetails(goal, decisions, alerts) {
+    const nodes = [];
+    const plan = planFor(goal);
+    if (goal) {
+      nodes.push(group("div", "lineup", el("strong", goal.statement), pill(`Week of ${goal.weekStart}`),
+        pill(goal.approvedDecisionId ? "Approved" : "Unapproved", goal.approvedDecisionId ? "good" : "warn"),
+        ...(goal.completedAt ? [pill("Completed", "good")] : [])));
+      if (goal.metricName.trim().toLowerCase() !== "unknown") {
+        nodes.push(note(`${goal.metricName} · ${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}`));
+      }
+      const weeklyPlan = goal.weeklyPlan;
+      const items = Array.isArray(weeklyPlan) ? weeklyPlan : weeklyPlan?.items ?? weeklyPlan?.steps ?? weeklyPlan?.tasks;
+      if (Array.isArray(items) && items.length) {
+        nodes.push(group("ul", "goal-plan", ...items.map((item) => el("li", planItem(item) ?? JSON.stringify(item)))));
+      }
+    } else {
+      nodes.push(note("No weekly goal."));
+    }
+    const next = firstText(plan?.nextStep, plan?.next, Array.isArray(goal?.weeklyPlan) ? planItem(plan) : null, decisions[0]?.recommendation);
+    const blocker = firstText(planItem(plan?.blocker), ...asList(plan?.blockers).map(planItem), decisions[0]?.title, alerts[0]?.summary);
+    if (next) nodes.push(note(`Next: ${next}`));
+    if (blocker) nodes.push(note(`Blocker: ${blocker}`));
+    return nodes;
+  }
+  function lanesView(target) {
+    const search = el("input", "", "search");
+    search.type = "search";
+    search.placeholder = "Search lanes";
+    search.setAttribute("aria-label", "Search lanes");
+    const list = el("section");
+    let filter = "all";
+    let directory;
+    const filters = segments([["all", "All"], ...Object.entries(laneLabels).slice(0, 4)], filter, (value) => {
+      filter = value;
+      if (directory) renderDirectory();
+    }, "Lane status");
+    target.append(heading("Lanes", search), filters, list);
+    search.addEventListener("input", () => { if (directory) renderDirectory(); });
+    function renderDirectory() {
+      const query = search.value.trim().toLowerCase();
+      const matches = directory.filter(({ lane, state, goal }) => (filter === "all" || state === filter)
+        && [lane.name, lane.slug, goal?.statement].some((value) => value?.toLowerCase().includes(query)));
+      const rowHeader = group("div", "lane-head", el("span", "Lane"), el("span", "Status", "hide-sm"),
+        el("span", "Progress"), el("span", "Ratio", "num"), el("span", "Due", "num"));
+      const links = matches.map(({ lane, state, goal, decisions, alerts }) => {
+        const row = link("", `#lane/${encodeURIComponent(lane.slug)}`, `lane-row ${state}`);
+        row.setAttribute("aria-label", `${lane.name}, ${laneLabels[state]}`);
+        const due = planFor(goal)?.due ?? planFor(goal)?.targetDate;
+        row.append(group("span", "lane-name", group("span", `st-ico ${state}`, icon(state)), el("span", lane.name)),
+          el("span", laneLabels[state], "hide-sm muted"), goalProgress(goal),
+          el("span", goal ? metricRatio(goal.metricCurrent, goal.metricTarget) : "—", "num"),
+          el("span", typeof due === "string" ? due.slice(5, 10) : "—", "num muted"));
+        return group("article", "", row, group("div", "lane-goal stack", ...goalDetails(goal, decisions, alerts)));
+      });
+      list.replaceChildren(...(links.length ? [rowHeader, ...links] : [note("No matching lanes.")]));
+    }
+
+    load(list, () => Promise.all([read("/v1/lanes"), read("/v1/goals"), read("/v1/health/summary"), readDigest(), read("/v1/prs"), read(decisionsPath)]),
+      ([lanes, goals, health, digest, linkedPrs, decisions]) => {
+        const now = Date.now();
+        const week = utcDay(now - ((new Date(now).getUTCDay() + 6) % 7) * dayMs);
+        const current = new Map();
+        for (const goal of goals) {
+          if (goal.weekStart === week && !current.has(goal.laneId)) current.set(goal.laneId, goal);
+        }
+        const latest = new Map(digest.sections.lanes.map((lane) => [lane.id, lane.goal]));
+        const alerts = policyAlerts(digest.sections.policyAlerts, githubPrs(health.githubPrs, linkedPrs));
+        const waiting = new Set(health.agents.filter(({ status }) => status === "waiting").map(({ id }) => id));
+        directory = lanes.map((lane) => {
+          const goal = current.get(lane.id) ?? latest.get(lane.id);
+          const laneDecisions = openDecisions(decisions, lane);
+          const scoped = laneAlerts(lane, lanes, alerts);
+          const state = laneState(lane, goal, scoped.some(isOwnerAlert), waiting.has(lane.ownerAgentId) || laneDecisions.length > 0);
+          return { lane, goal, state, decisions: laneDecisions, alerts: scoped };
+        });
+        renderDirectory();
+      });
+  }
+  function isOwnerAlert({ ruleCode, detail }) {
+    return !["goal_stale", "pr_green_ci", "digest_reminder"].includes(ruleCode)
+      && !["chief_pm", "lane_manager", "digest_reminder"].includes(detail?.routeTo) && detail?.ownerPage !== false;
+  }
+
+  function githubPr(value) {
+    return typeof value === "string" && /^https:\/\/github\.com\/[a-z\d-]+\/(?!\.{1,2}\/)[\w.-]+\/pull\/[1-9]\d*$/i.test(value) ? value : undefined;
+  }
+  function laneDetail(target, { slug, ...selected }) {
+    const title = el("h1", "Lane");
+    const stateBadge = el("span");
+    const back = link("← Lanes", "#lanes", "back-link");
+    const header = group("header", "sec-head", title, stateBadge, back);
+    const body = el("section", "", "stack");
+    const panel = el("div", "", "stack");
+    let tab = "prs";
+    let panels;
+    const tabs = segments([["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]],
+      tab, (value) => {
+        tab = value;
+        panel.replaceChildren(...panels[tab]());
+      }, "Lane detail", "subtabs");
+    const tabArea = group("section", "band stack", tabs, panel);
+    target.append(header, body);
+
+    const request = () => Promise.all([
+      read(`/v1/lanes/${encodeURIComponent(slug)}/detail`).catch((error) => {
+        if (error.status === 404) return null;
+        throw error;
+      }),
+      readOperations(),
+    ]);
+    load(body, request, ([detail, { health, digest, alerts, friction, prs, stalledIds }]) => {
+      if (!detail) {
+        title.textContent = "Lane unavailable";
+        stateBadge.textContent = "";
+        body.replaceChildren(note("This lane could not be found."));
+        return;
+      }
+      const { lane, currentWeekGoal, timeline, spend } = detail;
+      const lanes = digest.sections.lanes;
+      const goal = currentWeekGoal ?? lanes.find(({ id }) => id === lane.id)?.goal;
+      const decisions = openDecisions([...new Map([...health.pendingOwnerDecisions, ...detail.decisions].map((item) => [item.id, item])).values()], lane);
+      const scopedAlerts = laneAlerts(lane, lanes, alerts);
+      const agents = health.agents.filter(({ id, laneId }) => id === lane.ownerAgentId || laneId === lane.id)
+        .sort((a, b) => Number(b.id === lane.ownerAgentId) - Number(a.id === lane.ownerAgentId) || a.label.localeCompare(b.label));
+      const assigned = new Set(agents.map(({ id }) => id));
+      const stalledAgents = new Set(health.stalledRuns.map(({ agentId }) => agentId));
+      const runs = health.activeRuns.filter(({ agentId, laneId }) => laneId === lane.id || assigned.has(agentId));
+      const labels = hostLabels(health);
+      const linked = new Set(detail.prs.map(githubPrKey));
+      const scopedPrs = prs.filter((pr) => linked.has(githubPrKey(pr)) || repositoryLane(pr.repository, lanes)?.id === lane.id);
+      const state = laneState(lane, goal, scopedAlerts.length > 0, decisions.length > 0
+        || agents.some(({ id, status }) => id === lane.ownerAgentId && status === "waiting"));
+
+      breadcrumbs({ ...selected, slug }, lane.name);
+      title.textContent = lane.name;
+      stateBadge.textContent = laneLabels[state];
+      stateBadge.className = `pill ${state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : ""}`;
+      panels = {
+        prs: () => [opsBand("GitHub PRs", prRows(scopedPrs, `lane:${slug}`), "No linked PRs or merges.")],
+        workers: () => [
+          opsBand("Assigned Agents", agents.map((agent) => opsRow(agent.label, labels.get(agent.hostId) ?? agent.hostId,
+            ...(agent.id === lane.ownerAgentId ? [pill("Lane owner")] : []), pill(words(agent.role)), pill(words(agent.status)),
+            ...(stalledAgents.has(agent.id) ? [pill("Stalled run", "err")] : []))), "No assigned agents."),
+          opsBand("Active Runs", runRows(runs, agents, stalledIds), "No active runs."),
+        ],
+        activity: () => [note(`This week · ${money(spendAmount(spend))} · ${spend?.coverage ?? "spend unavailable"}`),
+          rows(["Activity", "Kind", "Time"], timeline.map((event) => dataRow(event.summary, words(event.kind), timestamp(event.at))), "No recent activity.")],
+      };
+      body.replaceChildren(group("section", "rec-strip stack", el("h2", "Weekly Goal"), goalProgress(goal), ...goalDetails(goal, decisions, scopedAlerts)),
+        opsBand("Open Decisions", decisions.map((decision) => opsRow(decision.title, decision.recommendation,
+          pill(words(decision.urgency)), pill(words(decision.status), "warn"), age(decision.createdAt))), "No open decisions."),
+        opsBand("Policy Alerts", alertRows(scopedAlerts), "No active alerts."),
+        opsBand("Open Friction", frictionRows(friction.filter(({ laneId }) => laneId === lane.id)), "No open friction."),
+        tabArea);
+      panel.replaceChildren(...panels[tab]());
+    });
+  }
+
+  function adoptionName(kind, record) {
+    if (kind === "product") return record.name;
+    if (kind === "page") return record.requestPath;
+    return record.postText || record.label || "Published post";
+  }
+  function adoptionKey(kind, record) {
+    if (kind === "product") return record.slug;
+    if (kind === "page") return `${record.projectSlug}:${record.requestPath}`;
+    return record.uri;
+  }
+  function adoptionItems(summary) {
+    return { product: summary.products, post: summary.publishedPosts.posts, page: summary.pageViews };
+  }
+  function adoptionView(target, { kind = "product" }) {
+    const tabs = group("nav", "subtabs", ...adoptionTabs.map(([value, name]) => {
+      const tab = link(name, `#adoption/${value}`);
+      if (value === kind) tab.setAttribute("aria-current", "page");
+      return tab;
+    }));
+    tabs.setAttribute("aria-label", "Adoption data");
+    const panel = el("section", "", "adoption-list");
+    target.append(heading("Adoption"), group("div", "stack", tabs, panel));
+    load(panel, () => read("/v1/adoption"), (summary) => {
+      const headers = { product: ["Product", "Stars", "Views 7d"], post: ["Post", "Likes", "Reposts"], page: ["Page", "Views 7d", "Visitors 7d"] };
+      const entries = adoptionItems(summary)[kind].map(({ latest, views7d }) => {
+        const values = kind === "product" ? [latest.stars, views7d]
+          : kind === "page" ? [latest.pageviews7d, latest.visitors7d] : [latest.likeCount, latest.repostCount];
+        return dataRow(adoptionName(kind, latest), ...values.map(number), routeLink(kind, adoptionKey(kind, latest)));
+      });
+      panel.replaceChildren(rows(headers[kind], entries, "No snapshots recorded for this tab."));
+    });
+  }
+  function adoptionDetail(target, selected) {
+    const { kind, key } = selected;
+    const panel = el("section", "", "stack");
+    target.append(heading("Adoption detail"), panel);
+    load(panel, () => read(`/v1/adoption/detail?${new URLSearchParams({ kind, key })}`), ({ snapshots, dailyTraffic }) => {
+      const latest = snapshots.at(-1);
+      if (!latest) { panel.replaceChildren(note("No snapshots recorded.")); return; }
+      const name = adoptionName(kind, latest);
+      const title = kind === "post" && name.length > 100 ? `${name.slice(0, 97)}…` : name;
+      target.querySelector("h1").textContent = title;
+      breadcrumbs(selected, title);
+      const labels = kind === "product" ? [["Stars", "stars"], ["Forks", "forks"], ["npm Downloads (7d)", "npmDownloads7d"]]
+        : kind === "page" ? [["Views (7d)", "pageviews7d"], ["Visitors (7d)", "visitors7d"], ["Daily views", "pageviewsDay"]]
+          : [["Likes", "likeCount"], ["Reposts", "repostCount"], ["Replies", "replyCount"]];
+      const stats = group("div", "stat-row", ...labels.map(([label, field]) => kpi(label, number(latest[field]))));
+      const day = Date.parse(latest.snapshotDate);
+      const end = kind === "product" ? day - dayMs : day;
+      const records = kind === "product" ? dailyTraffic : snapshots;
+      const field = kind === "product" ? "views" : kind === "page" ? "pageviewsDay" : "likeCount";
+      const recorded = new Map(records.map((record) => [record.day ?? record.snapshotDate, record[field]]));
+      const trend = Array.from({ length: 7 }, (_, index) => {
+        const date = utcDay(end - (6 - index) * dayMs);
+        return { label: date.slice(5), tooltipLabel: date, count: recorded.get(date) ?? null };
+      });
+      const metric = kind === "post" ? "Recorded likes" : "Daily views";
+      const series = [{ field: "count", label: metric, color: "var(--emerald)", shape: "bar" }];
+      const description = kind === "product" ? latest.repository : kind === "page" ? latest.projectName : latest.postText;
+      panel.replaceChildren(...(description && description !== title ? [note(description)] : []), stats,
+        band("7-Day Trend", note(`${metric} · UTC`),
+          ...(trend.every(({ count }) => count === null) ? [note("No observations in these seven days.")] : []),
+          chart(trend, series, `${metric} by snapshot date`)));
+    });
+  }
+
+  const palette = byId("palette");
+  const commandInput = byId("cmd-input");
+  const results = byId("cmd-results");
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
+  byId("shortcut").textContent = shortcut;
+  byId("cmd-open").setAttribute("aria-keyshortcuts", "Control+k Meta+k");
+  const quickCommands = [
+    { label: "Copy Digest MD", run: copyDigest },
+    { label: "Toggle Theme", run: toggleTheme },
+  ];
+  const pageCommands = Object.entries(routes).map(([page, [label]]) => ({ label, href: `#${page}`, section: "Page" }));
+  let searchItems = [];
+  let commandIndex = 0;
+  let visibleCommands = [];
+  let paletteRequest = 0;
+  function pickCommand(command) {
+    palette.close();
+    if (command.href) location.hash = command.href;
+    else void command.run();
+  }
+  function highlightCommand(index) {
+    commandIndex = index;
+    for (const [i, item] of [...results.children].entries()) item.setAttribute("aria-selected", String(i === index));
+    const item = results.children[index];
+    if (item?.id) {
+      commandInput.setAttribute("aria-activedescendant", item.id);
+      item.scrollIntoView({ block: "nearest" });
+    } else commandInput.removeAttribute("aria-activedescendant");
+  }
+  function renderCommands() {
+    const query = commandInput.value.trim().toLowerCase();
+    visibleCommands = [...pageCommands, ...quickCommands, ...searchItems]
+      .filter(({ label, section }) => `${label} ${section ?? ""}`.toLowerCase().includes(query)).slice(0, 30);
+    results.replaceChildren(...visibleCommands.map((command, index) => {
+      const item = button(command.label, () => pickCommand(command), "cmd-item");
+      item.id = `command-${index}`;
+      item.tabIndex = -1;
+      item.setAttribute("role", "option");
+      return item;
+    }));
+    if (!visibleCommands.length) results.append(note("No matching commands."));
+    highlightCommand(0);
+  }
+  async function openPalette() {
+    const request = ++paletteRequest;
+    commandInput.value = "";
+    searchItems = [];
+    palette.showModal();
+    renderCommands();
+    commandInput.focus();
+    if (!token && !proxyAuth) return;
+    const [lanes, adoption] = await Promise.allSettled([read("/v1/lanes"), read("/v1/adoption")]);
+    if (request !== paletteRequest || !palette.open) return;
+    const items = (lanes.value ?? []).map(({ name, slug }) => ({ label: name, href: `#lane/${encodeURIComponent(slug)}`, section: "Lane" }));
+    if (adoption.value) {
+      for (const [kind, records] of Object.entries(adoptionItems(adoption.value))) {
+        const section = adoptionTabs.find(([value]) => value === kind)[1];
+        for (const { latest } of records) {
+          items.push({ label: adoptionName(kind, latest), href: routeLink(kind, adoptionKey(kind, latest)), section });
+        }
+      }
+    }
+    searchItems = items;
+    renderCommands();
+  }
+  commandInput.addEventListener("input", renderCommands);
+  commandInput.addEventListener("keydown", (event) => {
+    if (!visibleCommands.length) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      pickCommand(visibleCommands[commandIndex]);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const next = commandIndex + (event.key === "ArrowDown" ? 1 : -1);
+      highlightCommand((next + visibleCommands.length) % visibleCommands.length);
+    }
+  });
+  byId("cmd-open").addEventListener("click", openPalette);
+  window.addEventListener("keydown", (event) => {
+    if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+    event.preventDefault();
+    if (palette.open) palette.close();
+    else void openPalette();
+  });
+
+  const view = byId("view");
+  function navigate(focus = false) {
+    if (location.hash === "#report" || location.hash === "#digests") history.replaceState(null, "", "#overview");
+    const selected = route();
+    for (const { page, item } of navItems) {
+      if (page === selected.page) item.setAttribute("aria-current", "page");
+      else item.removeAttribute("aria-current");
+    }
+    breadcrumbs(selected);
+    view.classList.remove("flush");
+    view.replaceChildren();
+    refreshGeneration++;
+    activeView = undefined;
+    byId("snapshot-banner").hidden = true;
+    updateSnapshotAge();
+    if (!token && !proxyAuth) {
+      view.append(heading(routes[selected.page][0]), note("Open the CLI’s dashboard URL with its token fragment."));
+    } else {
+      const snapshot = { updatedAt: null, loads: [{
+        request: () => Promise.all([read("/v1/hosts"), read("/v1/decisions?status=pending&authority=owner")]),
+        render: renderStatus,
+      }] };
+      activeView = mountingView = snapshot;
+      if (selected.slug) laneDetail(view, selected);
+      else if (selected.key) adoptionDetail(view, selected);
+      else ({ overview: overviewView, decisions: decisionsView, lanes: lanesView, factory: factoryView, adoption: adoptionView, system: systemView })[selected.page](view, selected);
+      mountingView = undefined;
+      void refreshView();
+    }
+    if (focus) {
+      window.scrollTo(0, 0);
+      const title = view.querySelector("h1");
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
+    }
+  }
+  window.addEventListener("hashchange", () => navigate(true));
+  navigate();
+  if (token || proxyAuth) {
+    setInterval(refreshView, refreshInterval);
+    setInterval(updateSnapshotAge, 1000);
+  }
+</script>
+</body>
+</html>

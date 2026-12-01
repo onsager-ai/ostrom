@@ -84,6 +84,16 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
         assert.equal((await read(url, path, { origin: "https://foreign.example" })).status, 403);
         assert.equal((await read(url, path, {}, "POST")).status, 405);
       }
+      const nextHtml = await readFile(new URL("./dashboard-next.html", import.meta.url), "utf8");
+      assert.equal(nextHtml, await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8"));
+      for (const path of ["/next", "/next/", "/next?style=a"]) {
+        const next = await read(url, path, headers);
+        assert.equal(next.status, 200);
+        assert.equal(next.body, nextHtml);
+        assert.equal(next.headers["content-security-policy"], page.headers["content-security-policy"] + "; img-src data:");
+        assert.equal((await read(url, path)).status, 401);
+        assert.equal((await read(url, path, {}, "POST")).status, 405);
+      }
 
       assert.equal((await read(url, "/?style=b")).status, 404);
       assert.equal((await read(url, "/previews?style=b")).status, 404);
@@ -226,7 +236,7 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   assert.match(dashboard.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   const url = new URL(dashboard.url);
   const headers = { host: "dashboard.example", "cf-access-jwt-assertion": assertion };
-  for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/legacy", "/legacy/", "/dashboard.html",
+  for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/next", "/next/", "/next?style=a", "/legacy", "/legacy/", "/dashboard.html",
     "/v1/hosts", "/v1/m4/hosts", "/v1/m4/audit"]) {
     assert.equal((await read(url, path, { host: headers.host })).status, 403);
     assert.equal((await read(url, path, { ...headers, "cf-access-jwt-assertion": "invalid" })).status, 403);
@@ -243,6 +253,12 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
     assert.match(String(preview.headers["content-security-policy"]), /; img-src data:$/);
     assert.equal((await read(url, path, { ...headers, host: url.host })).status, 403);
     assert.equal((await read(url, path, headers, "POST")).status, 405);
+  }
+  for (const path of ["/next", "/next/", "/next?style=a"]) {
+    const next = await read(url, path, headers);
+    assert.equal(next.status, 200);
+    assert.equal(next.body, await readFile(new URL("./dashboard-next.html", import.meta.url), "utf8"));
+    assert.match(String(next.headers["content-security-policy"]), /; img-src data:$/);
   }
   for (const path of ["/legacy", "/legacy/", "/dashboard.html"]) {
     const legacy = await read(url, path, headers);
@@ -297,7 +313,7 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
   assert.equal(tunnel.status, 405);
   assert.equal(tunnel.headers.allow, "GET");
   assert.equal((await read(url, "dashboard.example:443", { host: url.host }, "CONNECT")).status, 405);
-  for (const path of ["/", "/legacy", "/legacy/", "/dashboard.html", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/v1/hosts", "/unknown"]) {
+  for (const path of ["/", "/legacy", "/legacy/", "/dashboard.html", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/next", "/next/", "/next?style=a", "/v1/hosts", "/unknown"]) {
     assert.equal((await read(url, path, { host: proxyHeaders.host })).status, 401);
     assert.equal((await read(url, path, { ...proxyHeaders, authorization: `Bearer ${"0".repeat(64)}` })).status, 401);
   }
@@ -318,6 +334,12 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
     assert.match(preview.body, /<title>Ostrom<\/title>/);
     assert.equal(preview.body, page.body);
     assert(!preview.body.includes(dashboardToken));
+  }
+  for (const path of ["/next", "/next/", "/next?style=a"]) {
+    const next = await read(url, path, proxyHeaders);
+    assert.equal(next.status, 200);
+    assert.match(next.body, /<html lang="en" data-auth="proxy">/);
+    assert.match(String(next.headers["content-security-policy"]), /; img-src data:$/);
   }
 
   const script = /<script type="module">([\s\S]*?)<\/script>/.exec(legacy.body)?.[1];
@@ -429,7 +451,7 @@ test("public dashboard verifies Access JWTs and refreshes its key cache at a bou
   const withJwt = (assertion: string | string[], path = "/") =>
     read(url, path, { ...proxyHeaders, "cf-access-jwt-assertion": assertion });
 
-  for (const path of ["/", "/preview", "/preview/", "/legacy", "/legacy/", "/dashboard.html", "/v1/hosts", "/unknown"]) {
+  for (const path of ["/", "/preview", "/preview/", "/next", "/next/", "/legacy", "/legacy/", "/dashboard.html", "/v1/hosts", "/unknown"]) {
     assert.equal((await read(url, path, proxyHeaders)).status, 403);
   }
   const valid = jwt();
@@ -442,6 +464,7 @@ test("public dashboard verifies Access JWTs and refreshes its key cache at a bou
   for (const assertion of invalid) assert.equal((await withJwt(assertion)).status, 403);
   assert.equal((await withJwt([valid, valid])).status, 403);
   assert.equal((await withJwt(valid)).status, 200);
+  for (const path of ["/next", "/next/", "/next?style=a"]) assert.equal((await withJwt(valid, path)).status, 200);
   assert.equal((await withJwt(jwt({ aud: ["other", aud], nbf: nowSec + 60 }), "/dashboard.html")).status, 200);
   assert.equal((await withJwt(valid, "/unknown")).status, 404);
   assert.equal(fetchCount, 1);
