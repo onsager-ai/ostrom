@@ -11,7 +11,7 @@ const usage = `usage: ostrom-goal set <slug> [--thread <threadId>] --statement T
 
 export async function runGoalWrapper(argv: readonly string[], io: NonNullable<Parameters<typeof runOstromCli>[1]> = {}): Promise<number> {
   const { stderr = process.stderr, env = process.env } = io;
-  stderr.write('ostrom-goal is deprecated and will be removed on 2026-12-10; use "ostrom goal ..." instead.\n');
+  stderr.write('ostrom-goal is deprecated and will be removed after the AWB v0.3 shell-gate allowlist ships; use "ostrom goal ..." instead.\n');
   let input: string;
   try {
     const request = parseGoalSelfArgs(argv, env["T3CODE_THREAD_ID"]?.trim());
