@@ -48,6 +48,7 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     return Buffer.from(html.replace(root, '<html lang="en" data-auth="proxy">'));
   }
   const [page, preview] = await Promise.all([readPage("./dashboard.html"), readPage("./dashboard-v2.html")]);
+  const csp = "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'";
   let authority = "";
   const trusted = (host: string | undefined, origin: string | undefined) =>
     host === (publicOrigin?.host ?? authority) && (origin === undefined || origin === (publicOrigin?.origin ?? `http://${authority}`));
@@ -55,8 +56,7 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     outgoing.setHeader("Cache-Control", "no-store");
     outgoing.setHeader("Referrer-Policy", "no-referrer");
     outgoing.setHeader("X-Content-Type-Options", "nosniff");
-    outgoing.setHeader("Content-Security-Policy",
-      "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
+    outgoing.setHeader("Content-Security-Policy", csp);
     const { host, origin, authorization } = incoming.headers;
     if (!trusted(host, origin)) return send(outgoing, 403, "Forbidden");
     if (incoming.method !== "GET") {
@@ -74,6 +74,7 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     }
     const pathname = path.split("?", 1)[0];
     if (pathname === "/preview" || pathname === "/preview/") {
+      outgoing.setHeader("Content-Security-Policy", `${csp}; img-src data:`);
       outgoing.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(preview);
       return;
     }
