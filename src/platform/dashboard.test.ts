@@ -832,7 +832,7 @@ async function previewFunctions(proxy: boolean, responseFor = (_path: string): u
   element("host-count").textContent = "Connecting…";
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
-    ({ resolveDecision, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands })`, {
+    ({ resolveDecision, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation })`, {
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
       createElement: mockPreviewElement,
@@ -1268,6 +1268,35 @@ test("30-second refresh keeps the last good snapshot on failure and discards old
   assert.equal(unavailable.element("host-count").textContent, "Connecting…");
 });
 
+test("Control is routable from the sidebar and palette and keeps six mobile destinations", async () => {
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/m4/hosts") return { hosts: [{
+      id: "fixture-host", hostLabel: "Fixture machine", connectorKind: "t3",
+      capabilities: ["unlink"], status: "reachable", accessCeiling: "approval-required",
+      daysRemaining: 18, expiryWarning: "expiring_soon",
+    }] };
+    if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
+    return [];
+  }, { hash: "#control/pairing" });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const { functions, calls, element } = browser;
+  assert.equal(functions.route("#control").tab, "threads");
+  assert.equal(functions.route("#control/audit").tab, "audit");
+  assert.equal(functions.route("#control/pairing").tab, "pairing");
+  assert(element("rail-nav").children.some(({ href }) => href === "#control"));
+  assert(functions.pageCommands.some(({ href }: { href: string }) => href === "#control"));
+  assert.equal(element("mobile-nav").children.length, 6);
+  const labels = previewNodes(element("view")).map(({ textContent }) => textContent);
+  for (const label of ["Threads", "Machine Pairing", "Audit Trail", "Fixture machine", "Expiring in 18d", "Pair new machine"]) {
+    assert(labels.includes(label), label);
+  }
+  const target = { action: "unlink", hostId: "fixture-host", secondStep: true };
+  assert.equal((await functions.requestControlConfirmation(target)).confirmationToken, "fixture-confirmation");
+  const request = calls.find(({ path }) => path === "/v1/m4/confirmations");
+  assert.equal(request?.options.method, "POST");
+  assert.deepEqual(JSON.parse(String(request?.options.body)), target);
+});
+
 test("M4 dashboard writes trust only same-origin Access-authenticated owners", async (t) => {
   const owner = "fixture-owner@example.test";
   const other = "fixture-viewer@example.test";
@@ -1306,6 +1335,16 @@ test("M4 dashboard writes trust only same-origin Access-authenticated owners", a
   const post = (path: string, body: object, extra: OutgoingHttpHeaders = access(owner)) =>
     read(base, path, { ...headers, ...extra }, "POST", JSON.stringify(body));
   const start = "/v1/m4/hosts/pair/start";
+  const confirmations = "/v1/m4/confirmations";
+  const issue = async (action: string, target: { hostId?: string; sessionId?: string } = {}) => {
+    const response = await post(confirmations, { action, ...target });
+    assert.equal(response.status, 200);
+    return JSON.parse(response.body).confirmationToken as string;
+  };
+  assert.equal((await post(confirmations, { action: "pair_start" }, {})).status, 403);
+  assert.equal((await post(confirmations, { action: "pair_start" }, { ...access(owner), "sec-fetch-site": "cross-site" })).status, 403);
+  assert.equal((await post(confirmations, { action: "pair_start" }, { ...access(owner), "content-type": "text/plain" })).status, 403);
+  assert.equal((await post(confirmations, { action: "x".repeat(16_384) })).status, 403);
   assert.equal((await post(start, pairing, {})).status, 403);
   assert.equal((await post(start, pairing, { ...access(owner), "sec-fetch-site": "cross-site" })).status, 403);
   assert.equal((await post(start, pairing, { ...access(owner), "content-type": "text/plain" })).status, 403);
@@ -1318,7 +1357,7 @@ test("M4 dashboard writes trust only same-origin Access-authenticated owners", a
   assert.equal(denied.status, 403);
   assert.equal(JSON.parse(denied.body).code, "owner_identity_required");
   assert.equal(store.listOperatorAudit({ action: "pair_start" })[0]?.outcome, "denied");
-  const started = await post(start, { ...pairing, actor: other });
+  const started = await post(start, { ...pairing, actor: other, confirmationToken: await issue("pair_start") });
   assert.equal(started.status, 200);
   const { host, challenge } = JSON.parse(started.body);
   assert.equal(host.createdBy, owner);
@@ -1326,14 +1365,16 @@ test("M4 dashboard writes trust only same-origin Access-authenticated owners", a
   assert.equal(startedAudit?.actor, owner);
   assert.equal(startedAudit?.outcome, "succeeded");
   const paired = await post(`/v1/m4/hosts/${host.id}/pair/complete`, {
-    actor: other, ownerConfirmed: true, challengeId: challenge.id, code: fixturePairCode,
+    actor: other, confirmationToken: await issue("pair_approve", { hostId: host.id }),
+    challengeId: challenge.id, code: fixturePairCode,
   });
   assert.equal(paired.status, 200);
   assert.equal(JSON.parse(paired.body).host.status, "reachable");
 
   const send = "/v1/m4/sessions/send";
   const message = { actor: other, hostId: host.id, sessionId: chief.toUpperCase(), confirmed: true, message: "Fixture follow-up" };
-  const protectedWrite = await post(send, { ...message, clientRequestId: "x".repeat(2_000) + "\u0000" });
+  const protectedWrite = await post(send, { ...message, clientRequestId: "x".repeat(2_000) + "\u0000",
+    confirmationToken: await issue("send", { hostId: host.id, sessionId: message.sessionId }) });
   assert.equal(protectedWrite.status, 403);
   assert.equal(JSON.parse(protectedWrite.body).code, "chief_pm_protected");
   assert.equal(t3.calls.length, 0);
@@ -1341,7 +1382,8 @@ test("M4 dashboard writes trust only same-origin Access-authenticated owners", a
   assert.equal(audit?.outcome, "denied");
   assert.equal(audit?.actor, owner);
   assert.equal(audit?.clientRequestId, null);
-  const allowed = await post(send, { ...message, sessionId: fixtureThread.threadId, mode: "steer" });
+  const allowed = await post(send, { ...message, sessionId: fixtureThread.threadId, mode: "steer",
+    confirmationToken: await issue("send", { hostId: host.id, sessionId: fixtureThread.threadId }) });
   assert.equal(allowed.status, 200);
   assert.equal(JSON.parse(allowed.body).mode, "queue");
   assert.equal(t3.calls.at(-1)?.args.mode, "queue");

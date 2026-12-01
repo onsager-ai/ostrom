@@ -3,7 +3,7 @@ import type { HostAccessCeiling, OrchestratorHost, OrchestratorSession, SendDeli
 const dayMs = 86_400_000;
 
 export function evaluateTokenExpiry(
-  expiresAt: string | null | undefined, nowMs = Date.now(), warningDays = 7,
+  expiresAt: string | null | undefined, nowMs = Date.now(), warningDays = 30,
 ): { warning: TokenExpiryWarning; daysRemaining: number | null } {
   if (expiresAt == null) return { warning: "none", daysRemaining: null };
   const remainingMs = Date.parse(expiresAt) - nowMs;
@@ -22,6 +22,7 @@ export const operatorActions = [
   ...sessionWriteActions, "unlink",
   "pair_start", "pair_approve", "full_access_enable", "full_access_revoke",
 ] as const;
+export const destructiveActions: readonly string[] = ["stop", "interrupt", "archive", "unlink"];
 export type OperatorAction = typeof operatorActions[number];
 export const operatorAuditActions = [...operatorActions, "lifecycle"] as const;
 export type OperatorAuditAction = typeof operatorAuditActions[number];

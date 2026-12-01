@@ -88,7 +88,10 @@ export async function dispatchPlatformRequest(
   }
   if (get && route === "/v1/m4/hosts") {
     const now = new Date();
-    return ok({ generatedAt: now.toISOString(), hosts: store.listOrchestratorHosts(now.getTime()) });
+    const hosts = store.listOrchestratorHosts(now.getTime()).map((host) => ({
+      ...host, capabilities: m4?.control.hostCapabilities(host.connectorKind) ?? [],
+    }));
+    return ok({ generatedAt: now.toISOString(), hosts });
   }
   if (get && route === "/v1/m4/audit") {
     const limit = query.get("limit");
@@ -345,8 +348,16 @@ export async function startPlatformApiServer({ store, socketPath, env = process.
   }
   const teamDomain = env["OSTROM_CF_ACCESS_TEAM_DOMAIN"];
   const aud = env["OSTROM_CF_ACCESS_AUD"];
-  const verifyAccess = !teamDomain?.trim() || !aud?.trim() ? undefined
-    : cloudflareAccessVerifier({ teamDomain, aud, ...(fetchAccessJwks === undefined ? {} : { fetchJwks: fetchAccessJwks }) });
+  let verifyAccess: ReturnType<typeof cloudflareAccessVerifier> | undefined;
+  try {
+    if (teamDomain !== undefined || aud !== undefined) {
+      verifyAccess = cloudflareAccessVerifier({
+        teamDomain: teamDomain ?? "", aud: aud ?? "", ...(fetchAccessJwks === undefined ? {} : { fetchJwks: fetchAccessJwks }),
+      });
+    }
+  } catch (error) {
+    console.error("M4 writes disabled due to invalid Cloudflare Access configuration.", (error as Error).message);
+  }
   async function authenticate(assertions: string[] | undefined): Promise<string | M4WritePolicyError> {
     if (verifyAccess === undefined) {
       return new M4WritePolicyError("policy_unconfigured", "configure the Cloudflare Access team domain and audience before writing");

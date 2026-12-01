@@ -136,6 +136,7 @@ test("failed full-access re-grant keeps the previous credential and discards onl
     getOrchestratorHost: () => host,
     getOrchestratorHostBinding: () => ({ tokenSecretRef: previousRef }),
     enforceWritePolicy: () => null,
+    recordOperatorAudit: () => {},
     recordOperatorDenial: (error: Error) => assert.fail(`unexpected write policy denial: ${error.message}`),
     setHostFullAccessOptIn: ({ credential }: { credential: PairingCredential }) => {
       replacementRef = credential.tokenSecretRef;
@@ -146,8 +147,12 @@ test("failed full-access re-grant keeps the previous credential and discards onl
     chiefPmSessionId: "chief-fixture", ownerEmails: ["owner@example.test"],
   }));
 
+  const result = await control.write("/v1/m4/confirmations", {
+    action: "full_access_enable", hostId,
+  }, "owner@example.test");
+  assert("confirmationToken" in result);
   await assert.rejects(control.write(`/v1/m4/hosts/${hostId}/full-access`, {
-    ownerConfirmed: true, challengeId: regrant.id, code: fixturePairCode,
+    confirmationToken: result.confirmationToken, challengeId: regrant.id, code: fixturePairCode,
   }, "owner@example.test"), { name: "M4WritePolicyError", code: "invalid_token_expiry" });
   assert(replacementRef);
   const previousToken = await loadToken(previousRef, secretDirectory);

@@ -165,7 +165,7 @@ export class T3OrchestratorAdapter implements OrchestratorAdapter {
     const runtimeCeiling = request.runtimeCeiling === "full-access" ? "full-access" : "approval-required";
     const { client, environmentId } = await this.connection(hostId);
     const { threadId } = await client.call<{ threadId: string }>("t3_thread_launch", {
-      environmentId, projectId, title, modelSelection, message: prompt, runtimeMode: runtimeCeiling, clientRequestId,
+      environmentId, projectId, title, modelSelection, ...(prompt === undefined ? {} : { message: prompt }), runtimeMode: runtimeCeiling, clientRequestId,
     });
     if (typeof threadId !== "string" || !threadId) throw new T3AdapterError("Invalid T3 launch result");
     return { sessionId: threadId, hostId, title, driver, hasPendingQuestion: false, runtimeCeiling, capabilities: sessionCapabilities };
