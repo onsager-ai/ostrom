@@ -190,6 +190,37 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 .cmd-item { padding: 7px 9px; border-radius: var(--radius); text-align: left; overflow-wrap: anywhere }
 .cmd-item:hover, .cmd-item[aria-selected="true"] { background: var(--wash) }
 .toast { position: fixed; z-index: 9; right: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius) }
+.control { display: grid; gap: 12px; min-width: 0; font-size: 15px }
+.control :is(.muted, .pill, .seg button, .subtabs a, h2) { font-size: inherit }
+.control-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(324px, 100%), 1fr)); align-items: start }
+.control-card { display: grid; gap: 10px; padding: 13px; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius) }
+.control-field { display: grid; gap: 4px; min-width: 0 }
+.control :is(input, select, textarea) {
+  width: 100%; min-width: 0; padding: 6px 8px; font: inherit; color: var(--ink);
+  background: var(--canvas); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.control textarea { resize: vertical; min-height: 50px }
+.control :is(.muted, .stack):empty { display: none }
+.control button:disabled { cursor: not-allowed }
+.control-tabs { border-bottom: 1px solid var(--border) }
+.control-list { display: grid; gap: 4px; max-height: 230px; overflow-y: auto }
+.control-list button { text-align: left }
+.control-list button[aria-pressed="true"] { background: var(--wash); color: var(--accent) }
+.control-warning { padding: 8px 11px; border-radius: var(--radius); color: var(--amber); background: var(--amber-wash) }
+.control-confirm { border-color: var(--accent) }
+.control-confirm.destructive { border-color: var(--amber) }
+.control-audit { display: grid; gap: 8px }
+.control-audit-row { display: grid; gap: 5px; padding: 10px 0; border-bottom: 1px solid var(--line) }
+.control-audit-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px }
+.control-thread-grid { grid-template-areas: "live session" "start session"; grid-template-rows: auto 1fr }
+.control-live { grid-area: live }
+.control-session { grid-area: session }
+.control-start { grid-area: start }
+.control-warning a { text-decoration: underline }
+@media (width < 690px) {
+  .control-thread-grid { grid-template-areas: "live" "session" "start"; grid-template-rows: auto }
+}
+.control-shortcut { display: none }
 @media (width < 960px) {
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); padding-bottom: calc(50px + env(safe-area-inset-bottom)) }
   .sidebar, .rail-toggle, .cmd-label { display: none }
@@ -207,6 +238,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .inbox:not(.reading) .inbox-pane, .inbox.reading .inbox-list { display: none }
   .inbox-back { display: flex; justify-self: start }
   .toast { bottom: calc(68px + env(safe-area-inset-bottom)) }
+  .control-shortcut { display: inline-flex; font-size: 15px }
 }
 @media (width <= 540px) {
   .kpi-grid .kpi-cell { margin: 0; background: var(--surface); border: 1px solid var(--line) }
@@ -310,6 +342,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     factory: "M4 20v-7m5 7V6m6 14v-9m5 9V3",
     adoption: "m3 18 6-7 4 3 8-10m-5 0h5v5",
     rail: "M3 4h18v16H3z M9 4v16",
+    control: "M3 6h18M3 12h18M3 18h18M8 3v6m8 0v6m-6 0v6",
     copy: "M8 8h12v13H8z M16 3H4v13",
     system: "M2 4h20v13H2z M8 21h8M12 17v4",
     light: "M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8m0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19",
@@ -357,14 +390,18 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 
   async function read(path, payload) {
     const headers = proxyAuth ? {} : { Authorization: `Bearer ${token}` };
-    const request = { headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000) };
+    const timeout = path.startsWith("/v1/m4/") ? 65_000 : 10_000;
+    const request = { headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(timeout) };
     if (payload !== undefined) {
       headers["Content-Type"] = "application/json";
       request.method = "POST";
       request.body = JSON.stringify(payload);
     }
     const response = await fetch(path, request);
-    if (!response.ok) throw Object.assign(new Error(`Platform returned HTTP ${response.status}.`), { status: response.status });
+    if (!response.ok) {
+      const failure = payload !== undefined && path.startsWith("/v1/m4/") ? await response.json().catch(() => null) : null;
+      throw Object.assign(new Error(failure?.error ?? `Platform returned HTTP ${response.status}.`), { status: response.status });
+    }
     return response.json();
   }
   function errorMessage(error) {
@@ -476,13 +513,16 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     factory: ["Factory", "Factory"],
     adoption: ["Adoption", "Adopt"],
     system: ["System", "System"],
+    control: ["Control", "Control"],
   };
+  const controlTabs = [["threads", "Threads"], ["pairing", "Machine Pairing"], ["audit", "Audit Trail"]];
   const adoptionTabs = [["product", "Open-Source"], ["post", "Published Posts"], ["page", "Blog Views"]];
   const routeLink = (kind, key) => `#adoption/${kind}/${encodeURIComponent(key)}`;
   function route(hash = location.hash) {
     const [page, kind, key, extra] = hash.slice(1).split("/");
     if (page === "report" || page === "digests") return { page: "overview" };
     if (page === "blog-views") return { page: "adoption", kind: "page" };
+    if (page === "control") return { page, tab: controlTabs.some(([value]) => value === kind) ? kind : "threads" };
     if (page === "lane" && kind && key === undefined) {
       try {
         const slug = decodeURIComponent(kind);
@@ -497,6 +537,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   const navItems = [];
   for (const [id, mobile] of [["rail-nav", false], ["mobile-nav", true]]) {
     for (const [page, labels] of Object.entries(routes)) {
+      if (mobile && page === "control") continue;
       const item = link("", `#${page}`, "nav-btn");
       const badge = el("span", "", "nav-badge");
       item.title = labels[0];
@@ -792,7 +833,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   function overviewView(target) {
     const kpis = el("div", "", "kpi-grid");
     const activity = el("section", "", "band stack");
-    target.append(heading("Overview"), kpis, activity);
+    target.append(heading("Overview", link("Control", "#control", "btn-ghost control-shortcut")), kpis, activity);
     rangeArea(activity, true);
     load(kpis, () => Promise.all([read(decisionsPath), read(factoryPath({ range: "7d" })), read("/v1/lanes")]),
       ([inbox, factory, lanes]) => {
@@ -1007,7 +1048,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       digestStatus.textContent = "";
       copy.disabled = copying;
     });
-    target.append(heading("System"), band("Owner Digest", group("div", "lineup", windows, copy, digestStatus), reader), output);
+    target.append(heading("System", link("Control", "#control", "btn-ghost control-shortcut")), band("Owner Digest", group("div", "lineup", windows, copy, digestStatus), reader), output);
   }
 
   function spendAmount(spend) {
@@ -1491,6 +1532,432 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     });
   }
 
+
+  const connectorLabels = { t3: "T3 Code", orca: "Orca", paseo: "Paseo" };
+  const controlHostPath = (id) => "/v1/m4/hosts/" + encodeURIComponent(id);
+  const pairingStorageKey = "ostrom-m4-oauth";
+  function controlCard(title, ...contents) {
+    return group("section", "control-card", el("h2", title), ...contents);
+  }
+  function controlSelect(options) {
+    return group("select", "", ...options.map(([value, label]) => {
+      const option = el("option", label);
+      option.value = value;
+      return option;
+    }));
+  }
+  const controlField = (label, input) => group("label", "control-field", el("span", label), input);
+  const controlWarning = (message) => el("p", message, "control-warning");
+  function expiryBadge(host) {
+    if (host.expiryWarning === "expired") return pill("Expired — re-pair required", "err");
+    if (host.expiryWarning === "expiring_soon") return pill("Expiring in " + host.daysRemaining + "d", "warn");
+    return pill(host.daysRemaining == null ? "Expiry unavailable" : host.daysRemaining + "d remaining");
+  }
+  function controlAction(label, run, disabled = "", style = "btn-ghost") {
+    const item = button(label, run, style);
+    item.disabled = Boolean(disabled);
+    if (disabled) item.title = disabled;
+    return item;
+  }
+  function requestControlConfirmation(target) {
+    return read("/v1/m4/confirmations", target);
+  }
+  function takePairingCallback() {
+    const params = new URLSearchParams(location.search);
+    if (!params.has("state") || (!params.has("code") && !params.has("error"))) return null;
+    history.replaceState(null, "", location.pathname + "#control/pairing");
+    try {
+      const pending = JSON.parse(sessionStorage.getItem(pairingStorageKey));
+      sessionStorage.removeItem(pairingStorageKey);
+      const code = params.get("code");
+      const state = params.get("state");
+      const issuer = params.get("iss");
+      if (params.has("error") || !pending || !code || state !== pending.state || issuer !== pending.issuer) {
+        return { error: "Browser approval could not be verified. Start a new pairing." };
+      }
+      return { ...pending, proof: { code, state, issuer } };
+    } catch {
+      return { error: "Browser approval could not be recovered. Start a new pairing." };
+    }
+  }
+
+  function controlView(target, { tab }) {
+    const tabs = group("nav", "subtabs control-tabs", ...controlTabs.map(([key, label]) => {
+      const item = link(label, key === "threads" ? "#control" : "#control/" + key);
+      if (key === tab) item.setAttribute("aria-current", "page");
+      return item;
+    }));
+    tabs.setAttribute("aria-label", "Control");
+    const warnings = el("div");
+    warnings.hidden = true;
+    warnings.setAttribute("role", "status");
+    const confirmation = el("div");
+    confirmation.hidden = true;
+    const contents = el("div");
+    const authRequired = proxyAuth ? "" : "Sign in through Cloudflare Access to make changes.";
+    target.append(heading("Control"), group("div", "control", tabs, warnings,
+      ...(authRequired ? [note(authRequired)] : []), confirmation, contents));
+
+    let hosts = [];
+    const clearConfirmation = () => {
+      confirmation.hidden = true;
+      confirmation.replaceChildren();
+    };
+    async function confirm(label, path, action, payload, onSuccess, { hostId = payload.hostId, secondStep = false, targetLabel } = {}) {
+      const scope = { action, ...(hostId ? { hostId } : {}), ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
+        ...(secondStep ? { secondStep } : {}) };
+      const reason = el("input");
+      reason.required = true;
+      reason.maxLength = 500;
+      const status = note("");
+      status.setAttribute("role", "status");
+      let issued = null;
+      const submit = controlAction(label, async () => {
+        if (secondStep && !reason.value.trim()) {
+          reason.reportValidity();
+          status.textContent = "Enter a reason to continue.";
+          reason.focus();
+          return;
+        }
+        submit.disabled = cancel.disabled = true;
+        status.textContent = "Submitting…";
+        try {
+          const { confirmationToken } = issued ?? await requestControlConfirmation(scope);
+          const result = await read(path, { ...payload, confirmationToken, ...(secondStep ? { reason: reason.value.trim() } : {}) });
+          if (!card.isConnected) return;
+          clearConfirmation();
+          onSuccess?.(result);
+          toast(label + " completed.");
+          void refreshView();
+        } catch (error) {
+          issued = null;
+          status.textContent = error.message;
+          submit.title = "";
+          submit.disabled = cancel.disabled = false;
+        }
+      }, secondStep ? "" : "Requesting confirmation", "btn-primary");
+      const cancel = button("Cancel", clearConfirmation, "btn-ghost");
+      const selectedLabel = targetLabel ?? hosts.find(({ id }) => id === hostId)?.hostLabel;
+      const card = controlCard("Confirm " + label.toLowerCase(),
+        ...(selectedLabel ? [note(selectedLabel)] : []),
+        ...(secondStep ? [controlField("Reason required", reason)] : [note("Confirm within 2 minutes.")]),
+        group("div", "lineup", submit, cancel), status);
+      card.className += " control-confirm" + (secondStep ? " destructive" : "");
+      confirmation.replaceChildren(card);
+      confirmation.hidden = false;
+      if (secondStep) {
+        reason.focus();
+      } else {
+        try {
+          issued = await requestControlConfirmation(scope);
+          if (!card.isConnected) return;
+          submit.disabled = false;
+          submit.title = "";
+          submit.focus();
+        } catch (error) {
+          issued = null;
+          status.textContent = error.message;
+          submit.disabled = false;
+        }
+      }
+    }
+
+    let hostsChanged;
+    load(warnings, () => read("/v1/m4/hosts"), (data) => {
+      hosts = data.hosts;
+      const expired = hosts.some(({ expiryWarning }) => expiryWarning === "expired");
+      const expiring = hosts.some(({ expiryWarning }) => expiryWarning === "expiring_soon");
+      warnings.hidden = !expired && !expiring;
+      const banner = controlWarning(expired ? "Host pairing expired. " : "Host token expires within 7 days. ");
+      banner.append(link("Review Machine Pairing", "#control/pairing"));
+      warnings.replaceChildren(banner);
+      hostsChanged?.();
+    });
+    if (tab === "threads") {
+      let connector = "";
+      let selectedHost;
+      let selectedSession;
+      let sessionGeneration = 0;
+      const picker = controlSelect([]);
+      const sessions = el("div", "", "control-list");
+      const sessionPanel = el("div", "", "control-session");
+      const start = el("div", "", "control-start");
+      let catalogGeneration = 0;
+      const filters = segments([["", "All"], ...Object.entries(connectorLabels)], connector, (value) => {
+        connector = value;
+        updatePicker();
+      }, "Connector");
+      const live = controlCard("Live sessions", filters, controlField("Host", picker), sessions);
+      live.className += " control-live";
+      contents.replaceChildren(group("div", "control-grid control-thread-grid", live, sessionPanel, start));
+      const disabledFor = (host) => authRequired || (host.connectorKind !== "t3" ? "This connector is unavailable." :
+        host.status !== "reachable" || host.expiryWarning === "expired" ? "Pair a reachable host to make changes." :
+        host.accessCeiling === "read-only" ? "This host has read-only access." : "");
+      function editSession(host, session) {
+        const { id: hostId } = host;
+        const { sessionId } = session;
+        const payload = { hostId, sessionId };
+        const queue = session.driver === "antigravity" && session.hasPendingQuestion;
+        const mode = controlSelect(queue ? [["queue", "Queue"]] : [["auto", "Auto"],
+          ...(session.capabilities.includes("queue") ? [["queue", "Queue"]] : []),
+          ...(session.capabilities.includes("steer") ? [["steer", "Steer"]] : [])]);
+        mode.disabled = queue;
+        const message = el("textarea");
+        message.required = true;
+        const blocked = (capability) => disabledFor(host) ||
+          (!session.capabilities.includes(capability) ? "This connector does not support " + capability + "." : "");
+        const actions = [["Settle", "settle", "settle"], ["Unsettle", "unsettle", "settle"],
+          ["Interrupt", "interrupt", "interrupt"], ["Stop", "stop", "stop"], ["Archive", "archive", "archive"]];
+        const send = controlAction("Send message", () => {
+          if (!message.value.trim()) { message.reportValidity(); return; }
+          void confirm("Send message", "/v1/m4/sessions/send", "send", { ...payload, message: message.value, mode: mode.value },
+            () => { message.value = ""; }, { targetLabel: session.title });
+        }, blocked("send") || (queue && blocked("queue")), "btn-primary");
+        const unsupported = [blocked("send"), ...actions.map(([, , capability]) => blocked(capability))].filter(Boolean);
+        return controlCard(session.title, note(session.driver + " · " + session.runtimeCeiling),
+          ...(queue ? [controlWarning("Antigravity has a pending question. Delivery is locked to Queue.")] : []),
+          controlField("Message", message), controlField("Delivery mode", mode),
+          group("div", "lineup", send, ...actions.map(([label, action, capability]) => {
+            const lifecycle = ["settle", "unsettle", "archive"].includes(action);
+            const secondStep = ["interrupt", "stop", "archive"].includes(action);
+            return controlAction(label, () => confirm(label, "/v1/m4/sessions/" + (lifecycle ? "lifecycle" : action),
+              action, lifecycle ? { ...payload, action } : payload, reload, { secondStep, targetLabel: session.title }), blocked(capability));
+          })), ...(unsupported.length ? [note([...new Set(unsupported)].join(" "))] : []));
+      }
+      function startPanel(host, projects, providers) {
+        const project = controlSelect(projects.map(({ id, title }) => [id, title]));
+        const models = providers.flatMap((provider) => provider.models.map((model) => ({ provider, model })));
+        const model = controlSelect(models.map(({ provider, model }, index) => [String(index),
+          (model.label ?? model.id) + " · " + (provider.displayName ?? provider.driverKind)]));
+        const prompt = el("textarea");
+        const disabled = disabledFor(host) || (!host.capabilities.includes("start") ? "This connector does not support starting sessions." : "") || (!projects.length ? "No projects on this host." : !models.length ? "No models on this host." : "");
+        return controlCard("Start thread", note(host.hostLabel), controlField("Project", project), controlField("Model", model),
+          controlField("Initial message (optional)", prompt),
+          controlAction("Start thread", () => {
+            const chosen = models[Number(model.value)];
+            void confirm("Start thread", "/v1/m4/sessions/start", "start", {
+              hostId: host.id, projectId: project.value, driver: chosen.provider.driverKind,
+              providerInstanceId: chosen.provider.providerInstanceId, model: chosen.model.id,
+              ...(prompt.value.trim() ? { prompt: prompt.value } : {}),
+            }, ({ session }) => { selectedSession = session.sessionId; currentSessions = undefined; void reload(); });
+          }, disabled, "btn-primary"), ...(disabled ? [note(disabled)] : []));
+      }
+      let currentSessions;
+      function redrawSessions(host, records) {
+        if (JSON.stringify(currentSessions) === JSON.stringify(records)) return;
+        currentSessions = records;
+        const selected = records.find(({ sessionId }) => sessionId === selectedSession) ?? records[0];
+        selectedSession = selected?.sessionId;
+        function choose(session) {
+          clearConfirmation();
+          selectedSession = session.sessionId;
+          for (const [index, item] of [...sessions.children].entries()) item.setAttribute("aria-pressed", String(records[index] === session));
+          sessionPanel.replaceChildren(editSession(host, session));
+        }
+        sessions.replaceChildren(...records.map((record) => {
+          const item = button(record.title, () => choose(record), "btn-ghost");
+          item.setAttribute("aria-pressed", String(record === selected));
+          return item;
+        }));
+        if (!records.length) sessions.append(note("No live sessions."));
+        sessionPanel.replaceChildren(...(selected ? [editSession(host, selected)] : []));
+      }
+      async function reload(reset = false) {
+        const host = hosts.find(({ id }) => id === selectedHost);
+        const generation = ++sessionGeneration;
+        if (reset === true) {
+          clearConfirmation();
+          currentSessions = undefined;
+          selectedSession = undefined;
+          sessionPanel.replaceChildren();
+          start.replaceChildren();
+          catalogGeneration++;
+        }
+        if (!host || host.connectorKind !== "t3" || host.status !== "reachable" || host.expiryWarning === "expired") {
+          sessions.replaceChildren(note(host ? disabledFor(host) : "No hosts match this filter."));
+          return;
+        }
+        const path = controlHostPath(host.id);
+        if (reset === true) sessions.replaceChildren(note("Loading sessions…"));
+        if (reset === true) {
+          const catalog = catalogGeneration;
+          start.replaceChildren(note("Loading projects and models…"));
+          void Promise.all([read(path + "/projects"), read(path + "/models")]).then(([{ projects }, { providers }]) => {
+            if (catalog === catalogGeneration && start.isConnected) start.replaceChildren(startPanel(host, projects, providers));
+          }).catch((error) => {
+            if (catalog === catalogGeneration && start.isConnected) start.replaceChildren(note(errorMessage(error)));
+          });
+        }
+        try {
+          const { sessions: records } = await read(path + "/sessions");
+          if (generation !== sessionGeneration || !contents.isConnected) return;
+          redrawSessions(host, records);
+        } catch (error) {
+          if (generation === sessionGeneration && contents.isConnected) {
+            currentSessions = undefined;
+            sessions.replaceChildren(note(errorMessage(error)));
+          }
+        }
+      }
+      let selectedAccess;
+      const hostAccess = (host) => host && JSON.stringify([host.status, host.accessCeiling, host.expiryWarning === "expired"]);
+      function updatePicker() {
+        const options = hosts.filter((host) => !connector || host.connectorKind === connector);
+        picker.replaceChildren(...options.map(({ id, hostLabel }) => {
+          const option = el("option", hostLabel);
+          option.value = id;
+          return option;
+        }));
+        picker.disabled = options.length === 0;
+        const previous = selectedHost;
+        selectedHost = options.some(({ id }) => id === previous) ? previous : options[0]?.id;
+        picker.value = selectedHost ?? "";
+        const host = options.find(({ id }) => id === selectedHost);
+        const access = hostAccess(host);
+        const reset = previous !== selectedHost || access !== selectedAccess;
+        selectedAccess = access;
+        void reload(reset);
+      }
+      picker.addEventListener("change", () => {
+        const host = hosts.find(({ id }) => id === picker.value);
+        selectedHost = host?.id;
+        selectedAccess = hostAccess(host);
+        void reload(true);
+      });
+      hostsChanged = updatePicker;
+    } else if (tab === "pairing") {
+      const hostsList = el("div", "", "stack");
+      const handoff = el("div", "", "stack");
+      const label = el("input");
+      label.required = true;
+      label.maxLength = 200;
+      const endpoint = el("input");
+      endpoint.required = true;
+      endpoint.type = "url";
+      const connector = controlSelect(Object.entries(connectorLabels));
+      const method = controlSelect([["oauth", "Browser approval"], ["code", "12-character host code"]]);
+      const startPair = controlAction("Pair machine", () => {
+        if (!label.reportValidity() || !endpoint.reportValidity()) return;
+        if (!label.value.trim()) {
+          handoff.replaceChildren(controlWarning("Enter a machine label."));
+          return;
+        }
+        const url = URL.parse(endpoint.value);
+        if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+          handoff.replaceChildren(controlWarning("Enter an HTTPS endpoint URL without credentials, query or fragment."));
+          return;
+        }
+        void confirm("Start pairing", "/v1/m4/hosts/pair/start", "pair_start", {
+          hostLabel: label.value, endpointUrl: url.href, connectorKind: connector.value, method: method.value,
+        }, (result) => showChallenge(result), { targetLabel: label.value.trim() });
+      }, authRequired, "btn-primary");
+      const connectorNote = note("");
+      connector.addEventListener("change", () => {
+        startPair.disabled = Boolean(authRequired || connector.value !== "t3");
+        connectorNote.textContent = connector.value === "t3" ? "" : "Pairing is unavailable for this connector.";
+      });
+      contents.replaceChildren(group("div", "control-grid", controlCard("Paired hosts", hostsList),
+        controlCard("Pair new machine", controlField("Label", label), controlField("HTTPS endpoint URL", endpoint),
+          controlField("Connector", connector), controlField("Pairing method", method), note("Access ceiling · approval-required"),
+          startPair, connectorNote, handoff)));
+
+      function finish(pending, proof) {
+        const { hostId, action, path, challengeId, enabled } = pending;
+        void confirm(action === "pair_approve" ? "Complete pairing" : enabled ? "Enable full-access" : "Revoke full-access",
+          path, action, { challengeId, ...proof, ...(enabled === undefined ? {} : { enabled }) },
+          () => handoff.replaceChildren(), { hostId });
+      }
+      function showChallenge({ host, challenge }, enabled) {
+        const hostId = host.id;
+        const path = controlHostPath(hostId) + (enabled === undefined ? "/pair/complete" : "/full-access");
+        const action = enabled === undefined ? "pair_approve" : enabled ? "full_access_enable" : "full_access_revoke";
+        const pending = { hostId, path, action, enabled, challengeId: challenge.id };
+        const summary = note(host.hostLabel + " · " + challenge.instructions);
+        if (challenge.method === "code") {
+          const code = el("input");
+          code.required = true;
+          code.maxLength = 12;
+          code.autocomplete = "off";
+          code.pattern = "[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{12}";
+          handoff.replaceChildren(summary, controlField("Host code", code),
+            controlAction("Review approval", () => {
+              code.value = code.value.trim().toUpperCase();
+              if (code.reportValidity()) finish(pending, { code: code.value });
+            }, authRequired));
+          return;
+        }
+        const url = URL.parse(challenge.approvalUrl ?? "");
+        const issuer = URL.parse(host.endpointUrl)?.origin;
+        const state = url?.searchParams.get("state");
+        const callback = URL.parse(url?.searchParams.get("redirect_uri") ?? "");
+        if (!url || url.protocol !== "https:" || url.origin !== issuer || url.pathname !== "/oauth/mcp/authorize" ||
+            url.username || url.password || url.hash || !state || callback?.origin !== location.origin ||
+            !["/", "/preview", "/preview/"].includes(callback.pathname)) {
+          handoff.replaceChildren(controlWarning("The browser approval URL is invalid. Use a host code or check the dashboard callback configuration."));
+          return;
+        }
+        const openApproval = controlAction("Open browser approval", () => {
+          try {
+            sessionStorage.setItem(pairingStorageKey, JSON.stringify({ ...pending, issuer, state }));
+            location.assign(url.href);
+          } catch {
+            handoff.replaceChildren(controlWarning("Browser storage is unavailable. Use a host code."));
+          }
+        }, authRequired, "btn-primary");
+        handoff.replaceChildren(summary, openApproval);
+      }
+      if (pairingCallback) {
+        const callback = pairingCallback;
+        pairingCallback = null;
+        handoff.append(callback.error ? controlWarning(callback.error) : note("Browser approval received."));
+        if (!callback.error && !authRequired) finish(callback, callback.proof);
+      }
+      hostsChanged = () => {
+        hostsList.replaceChildren(...hosts.map((host) => {
+          const buttonLabel = host.fullAccessOptIn ? "Revoke full-access" : "Enable full-access";
+          const hostPath = controlHostPath(host.id);
+          const disabled = authRequired || (host.connectorKind !== "t3" ? "This connector is unavailable." : "");
+          const fullAccessDisabled = disabled || (!host.capabilities.includes("pair_oauth") && !host.capabilities.includes("pair_code")
+            ? "This connector does not support changing access." : "") || (host.status !== "reachable" || host.expiryWarning === "expired"
+            || host.accessCeiling === "read-only" ? "An active writable pairing is required." : "");
+          return group("div", "control-audit-row", el("strong", host.hostLabel),
+            note(connectorLabels[host.connectorKind] + " · " + host.status),
+            group("div", "lineup", pill(host.accessCeiling), expiryBadge(host)),
+            group("div", "lineup", controlAction(buttonLabel, () => {
+              const enabled = !host.fullAccessOptIn;
+              void confirm(buttonLabel, hostPath + "/full-access", enabled ? "full_access_enable" : "full_access_revoke",
+                { enabled, method: method.value }, (result) => showChallenge(result, enabled), { hostId: host.id });
+            }, fullAccessDisabled), controlAction("Unlink host", () => confirm("Unlink host", hostPath + "/unlink",
+              "unlink", {}, undefined, { hostId: host.id, secondStep: true }),
+            disabled || (!host.capabilities.includes("unlink") ? "This connector does not support unlinking." :
+              host.status === "unlinked" ? "This host is already unlinked." : ""))),
+            ...(disabled || fullAccessDisabled ? [note(disabled || fullAccessDisabled)] : []));
+        }));
+        if (!hosts.length) hostsList.append(note("No paired hosts."));
+      };
+    } else {
+      const audit = el("div", "", "control-audit");
+      contents.replaceChildren(controlCard("Who did what", audit));
+      load(audit, () => read("/v1/m4/audit"), ({ entries }) => {
+        audit.replaceChildren(...entries.map((entry) => {
+          const host = hosts.find(({ id }) => id === entry.hostId);
+          const fields = [
+            ["Actor", entry.actor], ["Target", [host?.hostLabel ?? entry.hostId, entry.targetSessionId].filter(Boolean).join(" / ")],
+            ["Delivery", entry.deliveryMode], ["Reason", entry.reason],
+          ];
+          return group("article", "control-audit-row",
+            group("div", "lineup", el("strong", words(entry.action)), pill(entry.outcome,
+              ({ intent: "warn", succeeded: "good", blocked: "warn", failed: "err", denied: "err" })[entry.outcome])),
+            note(timestamp(entry.occurredAt)),
+            group("dl", "control-audit-detail", ...fields.flatMap(([key, value]) => [el("dt", key, "muted"), el("dd", value || "—")])));
+        }));
+        if (!entries.length) audit.append(note("No operator actions recorded."));
+      });
+    }
+  }
+
+  let pairingCallback = takePairingCallback();
+
   const palette = byId("palette");
   const commandInput = byId("cmd-input");
   const results = byId("cmd-results");
@@ -1579,7 +2046,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   const view = byId("view");
   function navigate(focus = false) {
     if (location.hash === "#report" || location.hash === "#digests") history.replaceState(null, "", "#overview");
-    const selected = route();
+    const selected = pairingCallback ? { page: "control", tab: "pairing" } : route();
     for (const { page, item } of navItems) {
       if (page === selected.page) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
@@ -1601,7 +2068,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       activeView = mountingView = snapshot;
       if (selected.slug) laneDetail(view, selected);
       else if (selected.key) adoptionDetail(view, selected);
-      else ({ overview: overviewView, decisions: decisionsView, lanes: lanesView, factory: factoryView, adoption: adoptionView, system: systemView })[selected.page](view, selected);
+      else ({ overview: overviewView, decisions: decisionsView, lanes: lanesView, factory: factoryView, adoption: adoptionView, system: systemView,
+        control: controlView })[selected.page](view, selected);
       mountingView = undefined;
       void refreshView();
     }

@@ -47,7 +47,7 @@ export interface StartSessionRequest {
   hostId: string;
   projectId: string;
   driver: string;
-  prompt: string;
+  prompt?: string;
   title?: string;
   modelSelection?: { instanceId: string; model: string };
   runtimeCeiling: HostAccessCeiling;

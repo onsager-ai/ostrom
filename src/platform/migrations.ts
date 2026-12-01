@@ -59,7 +59,8 @@ const decisionTriggers = (resolvedStatus = "") => `
   END;`;
 
 // Add a migration for existing databases when a table definition changes.
-const operatorAuditTable = (deliveryModeCheck = "", additionalActions = "") => `
+const operatorAuditTable = (deliveryModeCheck = "", additionalActions = "",
+  outcomes = "'succeeded', 'blocked', 'failed', 'denied'") => `
   CREATE TABLE operator_audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     occurred_at TEXT NOT NULL,
@@ -74,7 +75,7 @@ const operatorAuditTable = (deliveryModeCheck = "", additionalActions = "") => `
     delivery_mode TEXT${deliveryModeCheck},
     reason TEXT,
     client_request_id TEXT,
-    outcome TEXT NOT NULL CHECK (outcome IN ('succeeded', 'blocked', 'failed', 'denied')),
+    outcome TEXT NOT NULL CHECK (outcome IN (${outcomes})),
     detail_json TEXT NOT NULL CHECK (json_valid(detail_json)),
     CHECK (connector_kind IS NOT NULL OR outcome = 'denied')
   ) STRICT;
@@ -696,6 +697,19 @@ ${operatorAuditIndexesAndTriggers}
     reason, client_request_id, outcome, detail_json
   FROM operator_audit_log_v22;
   DROP TABLE operator_audit_log_v22;
+  ${operatorAuditIndexesAndTriggers}
+  `,
+  `
+  ALTER TABLE operator_audit_log RENAME TO operator_audit_log_v23;
+  ${operatorAuditTable(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))",
+    ", 'lifecycle'", "'intent', 'succeeded', 'blocked', 'failed', 'denied'")}
+  INSERT INTO operator_audit_log
+    (id, occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode,
+      reason, client_request_id, outcome, detail_json)
+  SELECT id, occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode,
+    reason, client_request_id, outcome, detail_json
+  FROM operator_audit_log_v23;
+  DROP TABLE operator_audit_log_v23;
   ${operatorAuditIndexesAndTriggers}
   `,
 ];

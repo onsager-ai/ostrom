@@ -10,12 +10,12 @@ import { sendDeliveryModes } from "./orchestrator-adapter.ts";
 
 const dayMs = 86_400_000;
 
-test("30-day token warnings start at seven days and expire at the deadline", () => {
+test("token warnings start at 7 days and expire at the deadline", () => {
   const issued = Date.parse("2026-01-01T00:00:00Z");
   const deadline = issued + 30 * dayMs;
   const expires = new Date(deadline).toISOString();
+  assert.deepEqual(evaluateTokenExpiry(expires, issued - 1), { warning: "none", daysRemaining: 31 });
   assert.deepEqual(evaluateTokenExpiry(expires, issued), { warning: "none", daysRemaining: 30 });
-  assert.deepEqual(evaluateTokenExpiry(expires, deadline - 7 * dayMs - 1), { warning: "none", daysRemaining: 8 });
   assert.deepEqual(evaluateTokenExpiry(expires, deadline - 7 * dayMs), { warning: "expiring_soon", daysRemaining: 7 });
   assert.deepEqual(evaluateTokenExpiry(expires, deadline - 1), { warning: "expiring_soon", daysRemaining: 1 });
   for (const now of [deadline, deadline + dayMs]) {

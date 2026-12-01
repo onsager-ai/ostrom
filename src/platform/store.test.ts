@@ -885,13 +885,13 @@ function assertM4Denial(store: PlatformStore, action: OperatorAction, code: Poli
   return row;
 }
 
-test("migrations 22 and 23 upgrade schema 21 and enforce pairing and audit constraints", (t) => {
+test("migrations 22–24 upgrade schema 21 and enforce pairing and audit constraints", (t) => {
   const { db, path } = disk(t);
   rewindMigrations(db, 22);
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 23);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 24);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -932,7 +932,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   assert(typeof table === "string");
   const v22 = table.replace(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))", "");
   assert.notEqual(v22, table);
-  db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version = 23");
+  db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version >= 23");
   db.exec(v22);
   const insert = (mode: string | null) => db.prepare(`INSERT INTO operator_audit_log
     (occurred_at, actor, connector_kind, action, delivery_mode, outcome, detail_json)
@@ -942,7 +942,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 23);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 24);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -951,6 +951,34 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
     assert.throws(() => db.exec(sql), /operator_audit_log is append-only/);
   }
   assert.equal(insert("auto").lastInsertRowid, modes.length + 2);
+});
+
+test("migration 24 preserves existing audit rows and appends intents", (t) => {
+  const { db, path } = disk(t);
+  const table = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'operator_audit_log'").get()?.["sql"];
+  assert(typeof table === "string");
+  const v23 = table.replace("'intent', ", "");
+  assert.notEqual(v23, table);
+  db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version = 24");
+  db.exec(v23);
+  const insert = db.prepare(`INSERT INTO operator_audit_log
+    (occurred_at, actor, connector_kind, action, delivery_mode, outcome, detail_json)
+    VALUES ('2026-12-01T00:00:00Z', 'fixture-owner@example.test', 't3', 'send', 'queue', ?, '{}')`);
+  for (const outcome of ["succeeded", "blocked", "failed", "denied"]) insert.run(outcome);
+  const before = db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all();
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 23);
+  const store = PlatformStore.open(path);
+  t.after(() => store.close());
+  const after = db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all();
+  assert.deepEqual(after, before);
+  const intent = store.recordOperatorAudit({ actor: "fixture-owner@example.test", connectorKind: "t3", action: "send", outcome: "intent" });
+  assert.equal(intent.outcome, "intent");
+  assert.throws(() => insert.run("allowed"), /CHECK constraint failed/);
+  for (const sql of ["UPDATE operator_audit_log SET reason = 'fixture'", "DELETE FROM operator_audit_log",
+    "INSERT OR REPLACE INTO operator_audit_log SELECT * FROM operator_audit_log"]) {
+    assert.throws(() => db.exec(sql), /operator_audit_log is append-only/);
+  }
+  assert.equal(store.listOperatorAudit().length, 5);
 });
 
 test("host pairing requires HTTPS for non-loopback endpoints", (t) => {
@@ -1058,6 +1086,7 @@ test("pairing writes require owner clicks and commit the host and audit together
   assert.equal(approved.status, "reachable");
   assert.equal(approved.tokenExpiresAt, pairing.tokenExpiresAt);
   assert.equal(db.prepare("SELECT token_secret_ref FROM orchestrator_host_pairing").get()?.["token_secret_ref"], pairing.tokenSecretRef);
+  assert.equal(store.listOrchestratorHosts(now + 22 * dayMs)[0]?.expiryWarning, "none");
   assert.equal(store.listOrchestratorHosts(now + 23 * dayMs)[0]?.expiryWarning, "expiring_soon");
   assert.equal(store.listOrchestratorHosts(now + 30 * dayMs)[0]?.expiryWarning, "expired");
   assertM4Denial(store, "pair_approve", "host_not_pending",

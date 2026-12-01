@@ -10,7 +10,7 @@ Claude and Codex sessions, follow-ups routed by thread subscription, and a Watch
    the end-to-end loop runs and a real failure calls for it. Name that failure in the PR.
 2. **Do not rebuild what a neighbour owns.** The Claude Agent SDK and the Codex SDK run the agent
    loop. Semon reads sessions. T3 Code is the operator's foreground.
-   Background and autonomous loops never launch, send to, interrupt, stop or organize T3 sessions. Only owner-clicked M4 routes with a verified Access identity may.
+   Background and autonomous loops never pair, unlink, launch, send to, interrupt, stop or organize T3 sessions. Only owner-clicked M4 routes with a verified Access identity may.
    Ostrom stores its own domain records (triggers, threads,
    decisions, tickets, assignments, subscriptions, outbox) and pointers to the rest.
 3. **Deterministic first, then the model.** Filtering, dedup, fan-out and retries are code. Only

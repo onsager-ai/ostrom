@@ -22,6 +22,7 @@ export const operatorActions = [
   ...sessionWriteActions, "unlink",
   "pair_start", "pair_approve", "full_access_enable", "full_access_revoke",
 ] as const;
+export const destructiveActions: readonly string[] = ["stop", "interrupt", "archive", "unlink"];
 export type OperatorAction = typeof operatorActions[number];
 export const operatorAuditActions = [...operatorActions, "lifecycle"] as const;
 export type OperatorAuditAction = typeof operatorAuditActions[number];
