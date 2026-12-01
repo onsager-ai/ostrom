@@ -77,7 +77,8 @@ const handback = (n: number, {
 } = {}) =>
   `Pilot-Handback: schema=awb-handback/v1 · attempt_id=${attemptId(n)} · job_kind=${route} · tier=sol · attempt_n=1` +
   ` · attempt_outcome=${outcome} · failure_reason=${reason} · verdict=${verdict} · head_sha=${sha}`;
-const review = (sha = reviewSha) => `Review-Verdict: verdict=fail · head_sha=${sha}\nOutcome: completed`;
+const reviewLine = (sha = reviewSha) => `Review-Verdict: verdict=fail · head_sha=${sha}`;
+const review = (sha = reviewSha) => `${reviewLine(sha)}\nOutcome: completed`;
 
 function pilotFixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "ostrom-pilot-"));
@@ -90,6 +91,9 @@ function pilotFixture(t: TestContext) {
     CREATE TABLE ${table}runs (
       run_id TEXT PRIMARY KEY, thread_id TEXT, ordinal INTEGER, provider TEXT, provider_thread_id TEXT,
       status TEXT, completed_at TEXT, payload_json TEXT
+    );
+    CREATE TABLE ${table}nodes (
+      node_id TEXT PRIMARY KEY, thread_id TEXT, run_id TEXT, root_node_id TEXT, kind TEXT, status TEXT, completed_at TEXT
     );
     CREATE TABLE ${table}provider_threads (provider_thread_id TEXT PRIMARY KEY, driver TEXT);
     CREATE TABLE ${table}subagents (subagent_id TEXT PRIMARY KEY, thread_id TEXT, child_thread_id TEXT, origin TEXT);
@@ -107,20 +111,34 @@ function pilotFixture(t: TestContext) {
     if (parent !== undefined) db.prepare(`INSERT INTO ${table}subagents VALUES (?, ?, ?, 'app_owned')`).run(`task-${id}`, parent, id);
   }
   function message(id: string, threadId: string, provider: string, text: string, {
-    parent, role = parent === undefined ? "assistant" : "user", streaming = 0, status = "completed", ordinal = 1, payload = {},
-  }: { parent?: string; role?: "user" | "assistant"; streaming?: number; status?: string; ordinal?: number; payload?: object } = {}) {
+    parent, role = parent === undefined ? "assistant" : "user", streaming = 0, status = "completed", ordinal = 1,
+    payload = {}, runFrom, node = {},
+  }: {
+    parent?: string; role?: "user" | "assistant"; streaming?: number; status?: string; ordinal?: number; payload?: object;
+    runFrom?: string; node?: { runId?: string; rootNodeId?: string; status?: string };
+  } = {}) {
     const at = new Date(Date.UTC(2026, 10, 29) + ++counter * 1000).toISOString();
-    const runId = `run-${id}`;
-    const providerThreadId = `native-${id}`;
-    db.prepare(`INSERT OR REPLACE INTO ${table}provider_threads VALUES (?, ?)`).run(
-      providerThreadId, provider === "claude" ? "claudeAgent" : provider,
-    );
-    db.prepare(`INSERT OR REPLACE INTO ${table}runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      runId, threadId, ordinal, `${provider}-fixture-instance`, providerThreadId, status, status === "completed" ? at : null,
-      JSON.stringify({ startedAt: status === "queued" ? null : at, userMessageId: role === "user" ? id : "input", rootNodeId: `root-${id}` }),
+    const runId = `run-${runFrom ?? id}`;
+    const rootNodeId = `root-${runFrom ?? id}`;
+    if (runFrom === undefined) {
+      const providerThreadId = `native-${id}`;
+      db.prepare(`INSERT OR REPLACE INTO ${table}provider_threads VALUES (?, ?)`).run(
+        providerThreadId, provider === "claude" ? "claudeAgent" : provider,
+      );
+      db.prepare(`INSERT OR REPLACE INTO ${table}runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        runId, threadId, ordinal, `${provider}-fixture-instance`, providerThreadId, status, status === "completed" ? at : null,
+        JSON.stringify({ startedAt: status === "queued" ? null : at, userMessageId: role === "user" ? id : "input", rootNodeId }),
+      );
+    }
+    const assistant = role === "assistant";
+    const nodeId = assistant ? `${provider}-item-${id}` : rootNodeId;
+    const nodeStatus = node.status ?? status;
+    db.prepare(`INSERT OR REPLACE INTO ${table}nodes VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+      nodeId, threadId, node.runId ?? runId, node.rootNodeId ?? rootNodeId,
+      assistant ? "assistant_message" : "root_turn", nodeStatus, nodeStatus === "completed" ? at : null,
     );
     db.prepare(`INSERT OR REPLACE INTO ${table}messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      id, threadId, runId, `root-${id}`, role, streaming, at, at, JSON.stringify({
+      id, threadId, runId, nodeId, role, streaming, at, at, JSON.stringify({
         createdBy: "agent", creationSource: role === "user" ? "mcp" : "provider",
         ...(parent === undefined ? {} : { senderThreadId: parent }), text, ...payload,
       }),
@@ -149,9 +167,11 @@ test("native T3 pilot attempt evidence joins across each provider with a clean e
     const worker = `worker-${n}`;
     thread(manager);
     thread(worker, manager);
-    message(`brief-${n}`, worker, provider, `private brief\n\n${dispatch(n)}`, { parent: manager });
-    message(`review-${n}`, worker, provider, `private review\n\n${review()}`);
-    message(`handback-${n}`, manager, provider, `private handback\n\n${handback(n)}\nOutcome: completed`);
+    message(`brief-${n}`, worker, provider,
+      `private brief\n\n${dispatch(n)}\n\nEmit this template:\nReview-Verdict: verdict=<verdict> · head_sha=<sha>`,
+      { parent: manager });
+    message(`review-${n}`, worker, provider, `private review\n\n${review()}`, { runFrom: `brief-${n}` });
+    message(`handback-${n}`, manager, provider, `private handback\n\n${reviewLine()}\n\n${handback(n)}\nOutcome: completed`);
   }
   const report = read();
   assert.equal(report.available, true);
@@ -180,7 +200,10 @@ test("native T3 pilot collection ignores code, quotes, relays, and unfinalized r
     ["indented", "    " + line],
   ] as const) message(id, "manager", "claude", text);
   message("stream", "manager", "claude", line, { streaming: 1 });
-  message("not-final", "manager", "claude", line, { status: "running" });
+  message("not-final", "manager", "claude", line, { status: "running", node: { status: "completed" } });
+  message("node-not-final", "manager", "claude", line, { node: { status: "running" } });
+  message("foreign-node-run", "manager", "claude", line, { node: { runId: "run-not-final" } });
+  message("foreign-node-root", "manager", "claude", line, { node: { rootNodeId: "root-not-final" } });
   message("notification", "manager", "claude", line, { payload: { notification: {} } });
   message("relay", "manager", "claude", line, { payload: { senderThreadId: "elsewhere" } });
   message("delegated-notice", "manager", "claude", line, { payload: { delegatedCompletion: {} } });
@@ -213,6 +236,23 @@ test("finalized wire lines with the wrong T3 role or lineage are visible as unjo
     "manager-dispatch", "user-dispatch", "orphan-dispatch", "fake-brief", "late-brief",
     "child-handback", "user-handback", "manager-verdict", "user-verdict",
   ].map((id) => [id, "wrong_origin"]));
+});
+
+test("multiple records of the expected kind remain malformed", (t) => {
+  const { thread, message, read } = pilotFixture(t);
+  thread("manager");
+  thread("child", "manager");
+  message("two-dispatches", "child", "codex", `${dispatch(1)}\n${dispatch(2)}`, { parent: "manager" });
+  message("two-handbacks", "manager", "codex", `${handback(1)}\n${handback(2)}`);
+  message("two-reviews", "child", "codex", `${reviewLine()}\n${review()}`);
+  const report = read();
+  assert.deepEqual(report.confirmed, []);
+  assert.deepEqual(report.provisional, []);
+  assert.deepEqual(report.unjoined.map(({ source, kind, reason }) => [source.messageId, kind, reason]), [
+    ["two-dispatches", "multiple", "malformed"],
+    ["two-handbacks", "multiple", "malformed"],
+    ["two-reviews", "multiple", "malformed"],
+  ]);
 });
 
 test("early stop stays provisional, and source updates and terminal replays count once", (t) => {
