@@ -49,7 +49,8 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
-  db.exec("DROP TABLE pilot_attempt; DROP TABLE pilot_attempt_unjoined");
+  db.exec("DROP TABLE operator_audit_log; DROP TABLE orchestrator_host_pairing");
+  if (fromVersion <= 21) db.exec("DROP TABLE pilot_attempt; DROP TABLE pilot_attempt_unjoined");
   if (fromVersion <= 20) db.exec("DROP TABLE semon_pricing_pilot");
   if (fromVersion <= 19) db.exec("DROP TABLE owner_interaction_hourly");
   if (fromVersion <= 18) db.exec("DROP TABLE github_merged_pr; DROP TABLE owner_interaction_rollup; DROP TABLE owner_interaction_source");
@@ -814,7 +815,7 @@ test("migration 21 persists pilot evidence and promotes a provisional attempt ac
   let now = "2026-11-27T02:00:00.000Z";
   const store = PlatformStore.open(path, { now: () => now });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
+  assert.equal(db.prepare("SELECT version FROM platform_schema_version WHERE version = 21").get()?.["version"], 21);
   for (const table of ["pilot_attempt", "pilot_attempt_unjoined"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -864,6 +865,93 @@ test("migration 21 persists pilot evidence and promotes a provisional attempt ac
     provider: "codex", source_thread_id: "manager-1", child_thread_id: "child-1", dispatch_message_id: "dispatch-1",
     handback_message_id: "handback-1", early_stop_message_id: "early-stop",
   });
+});
+
+test("migration 22 upgrades schema 21 and enforces pairing and audit constraints", (t) => {
+  const { db, path } = disk(t);
+  rewindMigrations(db, 22);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
+  const store = PlatformStore.open(path);
+  t.after(() => store.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 22);
+  for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
+    assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
+  }
+  const host = store.createPendingHostPairing({
+    connectorKind: "paseo", hostLabel: "Fixture host", endpointUrl: "https://host.example/api", createdBy: "fixture-owner",
+  });
+  for (const assignment of [
+    "access_ceiling = 'full-access', full_access_approved_by = 'fixture-owner'",
+    "access_ceiling = 'full-access', full_access_opt_in = 1",
+    "full_access_opt_in = 2", "status = 'invalid'", "connector_kind = 'invalid'", "access_ceiling = 'invalid'",
+  ]) {
+    assert.throws(() => db.prepare(`UPDATE orchestrator_host_pairing SET ${assignment} WHERE id = ?`).run(host.id),
+      /CHECK constraint failed/);
+  }
+  assert.throws(() => db.exec("UPDATE operator_audit_log SET detail_json = 'invalid'"), /CHECK constraint failed/);
+});
+
+test("pairing writes require owner clicks and commit the host and audit together", (t) => {
+  const { store, db } = disk(t);
+  const now = Date.now();
+  const dayMs = 86_400_000;
+  const input = { id: "fixture-host", connectorKind: "t3", hostLabel: "Fixture host",
+    endpointUrl: "https://host.example/api", createdBy: "fixture-owner" } as const;
+  for (const endpointUrl of ["https://user:fixture-credential@host.example/api", "https://host.example/api?token=fixture-credential",
+    "https://host.example/api#fixture-credential"]) {
+    assert.throws(() => store.createPendingHostPairing({ ...input, endpointUrl }), /without credentials/);
+  }
+  const host = store.createPendingHostPairing(input);
+  assert.equal(host.status, "pending");
+  assert.equal(host.accessCeiling, "approval-required");
+  assert.equal(host.fullAccessOptIn, false);
+  assert.equal(host.expiryWarning, "none");
+  assert.equal(host.daysRemaining, null);
+  const target = { hostId: host.id, actor: "fixture-owner" };
+  const pairing = { ...target, tokenSecretRef: "secret-ref-fixture",
+    tokenExpiresAt: new Date(now + 30 * dayMs).toISOString() };
+  assert.throws(() => store.approveHostPairing(pairing), { code: "owner_confirmation_required" });
+  assert.throws(() => store.approveHostPairing({ ...pairing, actor: "system", ownerConfirmed: true }),
+    { code: "owner_confirmation_required" });
+  assert.throws(() => store.setHostFullAccessOptIn({ ...target, enabled: true, ownerConfirmed: true }), /approved host pairing/);
+  db.exec(`CREATE TRIGGER reject_pair_approve BEFORE INSERT ON operator_audit_log WHEN new.action = 'pair_approve'
+    BEGIN SELECT RAISE(ABORT, 'reject fixture audit'); END`);
+  assert.throws(() => store.approveHostPairing({ ...pairing, ownerConfirmed: true }), /reject fixture audit/);
+  assert.equal(store.listOrchestratorHosts(now)[0]?.status, "pending");
+  assert.equal(db.prepare("SELECT token_secret_ref FROM orchestrator_host_pairing").get()?.["token_secret_ref"], null);
+  db.exec("DROP TRIGGER reject_pair_approve");
+  const approved = store.approveHostPairing({ ...pairing, ownerConfirmed: true });
+  assert.equal(approved.status, "reachable");
+  assert.equal(approved.tokenExpiresAt, pairing.tokenExpiresAt);
+  assert.equal(db.prepare("SELECT token_secret_ref FROM orchestrator_host_pairing").get()?.["token_secret_ref"], pairing.tokenSecretRef);
+  assert.equal(store.listOrchestratorHosts(now + 23 * dayMs)[0]?.expiryWarning, "expiring_soon");
+  assert.equal(store.listOrchestratorHosts(now + 30 * dayMs)[0]?.expiryWarning, "expired");
+  assert.throws(() => store.approveHostPairing({ ...pairing, ownerConfirmed: true }), /only pending/);
+  assert.throws(() => store.setHostFullAccessOptIn({ ...target, enabled: true }), { code: "owner_confirmation_required" });
+  const enabled = store.setHostFullAccessOptIn({ ...target, enabled: true, ownerConfirmed: true });
+  assert.equal(enabled.accessCeiling, "full-access");
+  assert.equal(enabled.fullAccessOptIn, true);
+  assert.equal(enabled.fullAccessApprovedBy, target.actor);
+  assert.equal(enabled.fullAccessApprovedAt, enabled.updatedAt);
+  const revoked = store.setHostFullAccessOptIn({ ...target, enabled: false });
+  assert.equal(revoked.accessCeiling, "approval-required");
+  assert.equal(revoked.fullAccessOptIn, false);
+  assert.equal(revoked.fullAccessApprovedBy, null);
+  assert.equal(revoked.fullAccessApprovedAt, null);
+  store.setHostFullAccessOptIn({ ...target, enabled: true, ownerConfirmed: true });
+  assert.throws(() => store.unlinkHostPairing({ ...target, confirmed: true, reason: "Rotate pairing" }),
+    { code: "confirmation_required" });
+  const unlinked = store.unlinkHostPairing({ ...target, confirmed: true, secondConfirmed: true, reason: " Rotate pairing " });
+  assert.equal(unlinked.status, "unlinked");
+  assert.equal(unlinked.accessCeiling, "approval-required");
+  assert.equal(unlinked.fullAccessOptIn, false);
+  assert.equal(unlinked.tokenExpiresAt, null);
+  assert.equal(db.prepare("SELECT token_secret_ref FROM orchestrator_host_pairing").get()?.["token_secret_ref"], null);
+  const audit = store.listOperatorAudit({ hostId: host.id });
+  assert.deepEqual(audit.map(({ action }) => action),
+    ["unlink", "full_access_enable", "full_access_revoke", "full_access_enable", "pair_approve", "pair_start"]);
+  assert.equal(audit[0]?.reason, "Rotate pairing");
+  assert.doesNotMatch(JSON.stringify({ approved, audit }), /secret-ref-fixture|tokenSecretRef/);
 });
 
 test("pilot reports filter attempts and unjoined records and attribute only exact verified merges", (t) => {

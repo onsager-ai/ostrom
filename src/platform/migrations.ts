@@ -624,6 +624,45 @@ const migrations = [
     PRIMARY KEY (host_id, message_id)
   ) STRICT;
   `,
+  `
+  CREATE TABLE orchestrator_host_pairing (
+    id TEXT PRIMARY KEY,
+    connector_kind TEXT NOT NULL CHECK (connector_kind IN ('t3', 'orca', 'paseo')),
+    host_label TEXT NOT NULL,
+    endpoint_url TEXT NOT NULL,
+    external_environment_id TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'reachable', 'unreachable', 'expired', 'unlinked')),
+    access_ceiling TEXT NOT NULL DEFAULT 'approval-required'
+      CHECK (access_ceiling IN ('read-only', 'approval-required', 'full-access')),
+    full_access_opt_in INTEGER NOT NULL DEFAULT 0 CHECK (full_access_opt_in IN (0, 1)),
+    full_access_approved_by TEXT,
+    full_access_approved_at TEXT,
+    token_secret_ref TEXT,
+    token_expires_at TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (access_ceiling <> 'full-access' OR (full_access_opt_in = 1 AND full_access_approved_by IS NOT NULL))
+  ) STRICT;
+
+  CREATE TABLE operator_audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    occurred_at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    connector_kind TEXT NOT NULL CHECK (connector_kind IN ('t3', 'orca', 'paseo')),
+    host_id TEXT,
+    target_thread_id TEXT,
+    action TEXT NOT NULL,
+    delivery_mode TEXT,
+    reason TEXT,
+    client_request_id TEXT,
+    outcome TEXT NOT NULL,
+    detail_json TEXT NOT NULL CHECK (json_valid(detail_json))
+  ) STRICT;
+  CREATE INDEX operator_audit_log_by_time ON operator_audit_log(occurred_at);
+  CREATE INDEX operator_audit_log_by_host ON operator_audit_log(host_id);
+  CREATE INDEX operator_audit_log_by_action ON operator_audit_log(action);
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
