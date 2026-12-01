@@ -75,7 +75,8 @@ test("serves the loopback page and proxies authenticated GETs only", async () =>
         const preview = await read(url, path);
         assert.equal(preview.status, 200);
         assert.equal(preview.body, previewHtml);
-        for (const header of ["content-type", "content-security-policy", "cache-control", "referrer-policy", "x-content-type-options"]) {
+        assert.equal(preview.headers["content-security-policy"], page.headers["content-security-policy"] + "; img-src data:");
+        for (const header of ["content-type", "cache-control", "referrer-policy", "x-content-type-options"]) {
           assert.equal(preview.headers[header], page.headers[header]);
         }
         assert.equal((await read(url, path, { origin: "https://foreign.example" })).status, 403);
@@ -452,7 +453,7 @@ test("Lane Board caps exceptions, keeps lane summaries current, and preserves dr
     const [waiting, flagged, lanes, spend] = view.children;
     const titles = (panel) => panel.children[1].children.filter((node) => node.className?.split(" ").includes("row"))
       .map((node) => node.firstChild.firstChild.firstChild.textContent);
-    const laneRows = (panel) => panel.children[1].children.filter((node) => node.className === "lane-row");
+    const laneRows = (panel) => panel.children[1].children.filter((node) => node.className === "matrix-row");
     const laneNames = (panel) => laneRows(panel).map((node) => node.firstChild.firstChild.firstChild.firstChild.textContent);
     assert.deepEqual(titles(waiting), ["Incident newest", "Incident older", "Block today"]);
     assert.equal(waiting.children[1].children[3].textContent, "View all 4 waiting on you →");
@@ -677,17 +678,22 @@ test("the loopback page removes the token fragment and retains authorization dur
 test("the preview follows the system theme and contains no write controls or outbound T3 links", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   assert.match(html, /color-scheme:\s*light dark/);
-  assert.match(html, /:root \{[^}]*--accent: light-dark\(#3e5bd8, #7b93ff\)/);
+  assert.match(html, /:root \{[^}]*--accent: light-dark\(#2f7355, #4a9d7e\)/);
   assert.doesNotMatch(html, /data-style|\?style=/);
   assert.doesNotMatch(html, /t3-thread:\/\/|\.ts\.net\/threads\/|Open in T3/i);
   assert.doesNotMatch(html, /theme-toggle|data-theme|<form\b|type=["']submit|\binnerHTML\b/i);
   assert.doesNotMatch(html, /\bStalled\b/);
   assert.match(html, /Stall: unavailable \(Semon #788\)/);
-  assert.doesNotMatch(html, /\.tile p\b/);
-  assert.match(html, /\.tile strong \{[^}]*white-space: nowrap; text-overflow: ellipsis/);
-  assert.match(html, /\.tabbar\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*auto 0 0/);
-  assert.match(html, /main\s*\{[^}]*calc\(72px \+ env\(safe-area-inset-bottom\)\)/);
-  assert.match(html, /\.card-head \+ \.settled-prs \{ border-top: 0 \}/);
+  assert.match(html, /\.tabbar\s*\{[^}]*position:\s*fixed;[^}]*repeat\(6, minmax\(0, 1fr\)\)/);
+  const brand = await readFile(new URL("../../docs/brand/ostrom-mark.svg", import.meta.url), "utf8");
+  const rects = brand.match(/<rect[^>]*\/>/g);
+  const marks = [...html.matchAll(/<svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor"[^>]*>([\s\S]*?)<\/svg>/g)];
+  assert.equal(marks.length, 2);
+  for (const [, mark] of marks) assert.deepEqual(mark?.match(/<rect[^>]*\/>/g), rects);
+  const favicon = /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml;base64,([^"]+)">/.exec(html)?.[1];
+  assert(favicon);
+  assert.equal(Buffer.from(favicon, "base64").toString("utf8"),
+    await readFile(new URL("../../docs/brand/favicon.svg", import.meta.url), "utf8"));
 });
 
 const previewDom = `
@@ -724,7 +730,7 @@ const previewDom = `
   const testingNow = Date.parse("2026-11-28T13:00:00Z");
 `;
 
-test("preview overview summarizes UTC activity, prioritizes goals, and renders Semon rollups and recent fleet health", async () => {
+test("preview overview keeps four blocks and prioritizes lanes in the shared grid", async () => {
   const script = await dashboardScript("./dashboard-v2.html");
   runInNewContext(String.raw`${previewDom}
     ${script}
@@ -736,24 +742,47 @@ test("preview overview summarizes UTC activity, prioritizes goals, and renders S
     ];
     const weekStart = "2026-11-23";
     const goals = [
-      { laneId: "ongoing", weekStart, metricCurrent: 3, metricTarget: 8, metricName: "Items", weeklyPlan: { targetDate: "2026-11-29" } },
-      { laneId: "waiting", weekStart, metricCurrent: 1, metricTarget: 4, metricName: "Checks" },
-      { laneId: "risk", weekStart, metricCurrent: 0, metricTarget: 1, metricName: "Releases" },
-      { laneId: "old", weekStart: "2026-11-16", metricCurrent: 99, metricTarget: 99, statement: "Reviewed release", completedAt: "2026-11-28T13:00:20Z" },
-      { laneId: "old", weekStart: "2026-11-16", statement: "Beyond clock grace", completedAt: "2026-11-28T13:00:31Z" },
-      { laneId: "old", weekStart: "2026-11-16", statement: "Other goal", completedAt: "2026-11-23T03:00:00Z" },
-    ];
-    function pr(number, lastWakeAt, state = "merged") {
-      return { prHost: "github.com", repository: "org/project", number, lastWakeAt, state, title: "PR " + number };
-    }
-    const linkedPrs = [
-      pr(7, "2026-11-28T08:00:00Z"), pr(7, "2026-11-28T13:00:25Z"), pr(3, "2026-11-22T00:00:00Z"),
-      pr(1, "2026-11-21T23:59:59Z"), pr(2, "not a date"), pr(4, "2026-11-28T13:00:31Z"),
-      pr(9, "2026-11-28T11:00:00Z", "open"),
+      { laneId: "ongoing", weekStart, metricCurrent: 356, metricTarget: 60, metricName: "Items", weeklyPlan: { targetDate: "2026-11-29" } },
+      { laneId: "waiting", weekStart, metricCurrent: 2, metricTarget: 2, metricName: "Checks" },
+      { laneId: "old", weekStart: "2026-11-16", metricCurrent: 99, metricTarget: 99 },
     ];
     const risk = { laneId: "risk", summary: "Checks failing", detail: { repository: "org/project", number: 10 } };
+    const health = { pendingOwnerDecisions: [{ laneId: "waiting", title: "Approve release", urgency: "blocking_today",
+      evidence: { due: "2026-11-27" } }], policyAlerts: [risk], hosts: [
+        { hostId: "east", connectionState: "connected" }, { hostId: "west", connectionState: "stale" },
+      ] };
+    const digest = { generatedAt: "2026-11-28T12:59:30Z", sections: { lanes, policyAlerts: [
+      { laneId: "waiting", summary: "Review notes", ruleCode: "digest_reminder" },
+    ] } };
+    ctx = context({ digest, health, goals, linkedPrs: [], spend: {}, friction: [] }, testingNow);
+    render();
+
+    const [heading, summary, chart, attention, priority] = byId("view").children;
+    assert.equal(byId("view").children.length, 5);
+    assert.match(heading.textContent, /^Overview/);
+    assert.equal(summary.children.length, 4);
+    assert.match(summary.textContent, /Decisions11 blocking lane · 1 overdue · 1 reminder/);
+    assert.match(summary.textContent, /Decision Prompts—.*Shipped \(7d\)—.*Active Lanes21 waiting · 0 paused/);
+    assert.equal(summary.children[0].href, "#decisions");
+    assert.match(chart.textContent, /Factory ActivityFactory activity unavailable/);
+    assert.match(attention.textContent, /Needs AttentionDecisions WaitingApprove releaseWaiting lane · Overdue Nov 27Open queue →/);
+    assert.match(attention.textContent, /1\/2 hosts live · Degraded/);
+    assert.match(attention.textContent, /Risk lane #10Checks failingAll lanes →/);
+    const rows = (panel) => descendants(panel).filter((node) => node.className === "matrix-row");
+    assert.deepEqual(rows(priority).map((node) => node.href), rows(lanesDirectory(ctx)[2]).map((node) => node.href));
+    assert.equal(rows(priority).map((node) => node.href).join(","), "#lane/risk,#lane/waiting,#lane/ongoing,#lane/old");
+    assert.match(priority.textContent, /Ratio 2\/2Due —.*Ratio 356\/60Due 11-29/);
+    assert.doesNotMatch(priority.textContent, /99\/99/);
+    assert.doesNotMatch(byId("view").textContent, /Open-Source Repositories|Blog Page Views|Open Friction/);
+  `, { assert });
+});
+
+test("preview Factory preserves fleet recency, run deduplication, and expandable run details", async () => {
+  const script = await dashboardScript("./dashboard-v2.html");
+  runInNewContext(String.raw`${previewDom}
+    ${script}
     const health = {
-      pendingOwnerDecisions: [{ laneId: "waiting" }], policyAlerts: [risk], budgets: [],
+      pendingOwnerDecisions: [], policyAlerts: [], budgets: [],
       agents: [
         { id: "active", status: "active", label: "Running agent" },
         { id: "waiting", status: "waiting", label: "Waiting agent", lastSeenAt: "2026-11-20T09:00:00Z" },
@@ -772,67 +801,23 @@ test("preview overview summarizes UTC activity, prioritizes goals, and renders S
       ],
       stalledRuns: [{ id: "1" }, { id: "4" }],
     };
-    const rollup = (preferredUsd, coverage = "complete") =>
-      ({ status: "available", preferredUsd, coverage, observedAt: "2026-11-28T12:00:00Z" });
-    const spend = { daily: rollup(17.5), weekly: rollup(51, "partial"), monthly: rollup(173.21) };
-    ctx = context({ digest: { generatedAt: "2026-11-28T12:59:30Z", sections: { lanes } }, health, goals, linkedPrs, spend,
-      friction: [{ summary: "Repeated approval request" }] }, testingNow);
-
-    const summary = summaryTiles(ctx);
-    assert.equal(summary.textContent, "Shipped today1 PR · 1 goalAt risk1 alertNeeds you1 ask");
-    assert.deepEqual(summary.children.map(({ title }) => title), ["PR 7 · Reviewed release", "Risk lane #10", "Waiting lane"]);
-    assert.equal(summary.children[2].href, "#decisions");
-    const emptySummary = summaryTiles({ ...ctx, activity: activityByDay([], [], testingNow), alerts: [], decisions: [] });
-    assert.match(emptySummary.textContent, /0 alerts/);
-    assert.deepEqual(emptySummary.children.map(({ title }) => title), ["None recorded yet today", "All clear", "No pending decisions"]);
-
-    assert.equal(ctx.lanes.map(({ lane }) => lane.id).join(","), "waiting,risk,ongoing,old");
-    const laneText = goalsCard(ctx, true).textContent;
-    assert.match(laneText, /Waiting lane Waiting on owner.*Risk lane At risk.*Ongoing Active3\/811-29.*Prior week No goal/);
-    assert.doesNotMatch(laneText, /99\/99/);
-    assert.equal(overview({ ...ctx, decisions: [] }).flatMap(descendants).filter((node) => node.href === "#lane/ongoing").length, 2);
-
-    const cost = spendCard(ctx);
-    assert.match(cost.textContent, /PartialToday\$17\.50This week\$51\.00Month to date\$173\.21/);
-    assert.match(cost.textContent, /No team budget configured/);
-    assert.match(cost.textContent, /By-model & by-lane breakdown: No data yet/);
-    assert(!descendants(cost).some((node) => node.className?.includes("meter")));
-    health.budgets.push({ enabled: true, scopeKind: "team", period: "weekly", capUsd: 90, warnPct: 80, spendSource: "semon" });
-    assert(descendants(spendCard(ctx)).some((node) => node.className?.includes("meter")));
-    const missingCost = spendCard({ health, spend: {
-      daily: { status: "available", preferredUsd: 30, coverage: "complete" },
-      weekly: rollup(null), monthly: { status: "unavailable", preferredUsd: 17 },
-    } });
-    assert.match(missingCost.textContent, /UnknownTodayUnavailableThis weekUnavailableMonth to dateUnavailable/);
-
-    const fleet = fleetCard(ctx);
+    ctx = context({ digest: { generatedAt: "2026-11-28T12:59:30Z", sections: { lanes: [] } }, health, goals: [], linkedPrs: [],
+      spend: {}, friction: [] }, testingNow);
+    const fleet = fleetActivity(ctx);
     assert.match(fleet.textContent, /1 active1 waiting1 idle1 offline/);
     assert.match(fleet.textContent, /Codex · gpt-6.2-solRunning5m/);
     assert.match(fleet.textContent, /Gemini · gemini-newestNeeds approval/);
     assert.match(fleet.textContent, /Input runNeeds input/);
     assert.match(fleet.textContent, /Legacy runUnknown/);
-    assert.match(fleet.textContent, /Stall: unavailable \(Semon #788\)/);
     assert.doesNotMatch(fleet.textContent, /stalled|gpt-superseded-run|gemini-4-neon/i);
     assert.equal(descendants(fleet).filter((node) => node.className === "run-row").length, 4);
 
-    const throughputPanel = throughputCard(ctx);
-    const chart = descendants(throughputPanel).find((node) => node.tag === "svg" && node.attrs.role === "img");
-    assert(chart);
-    assert.equal(descendants(chart).filter((node) => node.tag === "rect").length, 2);
-    assert.equal(descendants(chart).filter((node) => node.tag === "circle").length, 2);
-    assert.notEqual(chart.attrs.preserveAspectRatio, "none");
-    assert.match(chart.attrs["aria-label"], /Nov 22: 1 PR merged, 0 goals completed/);
-    assert.match(chart.attrs["aria-label"], /Nov 28: 1 PR merged, 1 goal completed/);
-    assert.match(throughputPanel.textContent, /2 PRs merged2 goals completed/);
-    assert.match(throughputPanel.textContent, /1 open frictionRepeated approval request/);
-    assert.equal(throughput(activityByDay([], [], testingNow)).textContent, "No data yet");
-
-    const extraRuns = Array.from({ length: 4 }, (_, i) => ({ id: "extra-" + i, agentId: "extra-" + i,
-      externalRunRef: "Extra run " + i, status: "running" }));
-    ctx = { ...ctx, decisions: [], health: { ...health, activeRuns: [...health.activeRuns, ...extraRuns] } };
+    health.activeRuns.push(...Array.from({ length: 4 }, (_, i) => ({ id: "extra-" + i, agentId: "extra-" + i,
+      externalRunRef: "Extra run " + i, status: "running" })));
+    location.hash = "#factory";
     render();
     const visible = () => descendants(byId("view")).filter((node) => node.className === "run-row");
-    const toggle = () => descendants(byId("view")).find((node) => node.dataset.focus === "overview-run-toggle");
+    const toggle = () => descendants(byId("view")).find((node) => node.dataset.focus === "fleet-run-toggle");
     assert.equal(visible().length, 5);
     assert.equal(toggle().textContent, "Show all 8 active runs");
     assert.equal(toggle().attrs["aria-expanded"], "false");
@@ -860,136 +845,134 @@ test("preview shows zero-filled owner question cards for today and seven days, e
   const script = await dashboardScript("./dashboard-v2.html");
   runInNewContext(String.raw`${previewDom}
     ${script}
-    const health = { policyAlerts: [], pendingOwnerDecisions: [], budgets: [] };
+    const health = { policyAlerts: [], pendingOwnerDecisions: [], budgets: [], agents: [], activeRuns: [] };
     const blank = context({ digest: { generatedAt: "2026-11-28T13:00:00Z", sections: { lanes: [] } },
       health, friction: [], linkedPrs: [], goals: [], spend: { daily: {}, weekly: {}, monthly: {} } }, testingNow);
-    assert.match(throughputCard(blank).textContent, /Owner question cards · today 0 · 7d 0/);
+    assert.match(factorySpend(blank).textContent, /Owner question cards · today 0 · 7d 0/);
     const populated = context({ digest: questionDigest, health: populatedHealth, friction: [], linkedPrs: [], goals: [],
       spend: { daily: {}, weekly: {}, monthly: {} } }, testingNow);
-    assert.match(throughputCard(populated).textContent, /Owner question cards · today 1 · 7d 2 · 11-22: 0.*11-27: 1 · 11-28: 1/);
-    assert.match(reportSpend(populated).textContent, /Owner question cards · today 1 · 7d 2/);
-    assert.doesNotMatch(throughputCard(populated).textContent, /approval|True-S5|avoidable/i);
+    assert.match(factorySpend(populated).textContent, /Owner question cards · today 1 · 7d 2 · 11-22: 0.*11-27: 1 · 11-28: 1/);
+    assert.doesNotMatch(factorySpend(populated).textContent, /approval|True-S5|avoidable/i);
   `, { assert, questionDigest, populatedHealth });
 });
 
-test("preview shows the Factory directly below the summary when health provides metrics", async (t) => {
+test("preview shares the Factory chart with Overview and separates the six Factory metrics", async (t) => {
   const store = PlatformStore.open(":memory:", { now: () => "2026-11-28T13:00:00Z" });
   t.after(() => store.close());
   const factory = store.readFactoryMetrics();
   const script = await dashboardScript("./dashboard-v2.html");
   runInNewContext(String.raw`${previewDom}
     ${script}
-    const health = { policyAlerts: [], pendingOwnerDecisions: [], budgets: [], agents: [], activeRuns: [] };
-    const blank = context({ digest: { sections: { lanes: [] } }, health, friction: [], linkedPrs: [], goals: [],
-      spend: { daily: {}, weekly: {}, monthly: {} } }, testingNow);
-    assert(!overview(blank).some((node) => node.className.includes("factory")));
-    const cards = overview({ ...blank, health: { ...health, factory } });
-    assert.equal(cards[1].className, "summary");
-    {
-      const renderedFactory = cards[2];
-      assert.equal(renderedFactory.querySelector("h2").textContent, "Factory");
-      assert.equal(descendants(renderedFactory).filter((node) => node.className === "factory-metric").length, 6);
-      const interactionTile = descendants(renderedFactory).find((node) => node.className === "factory-metric");
-      assert.match(interactionTile.textContent, /Owner interactions \/ unit—0\.0\/day total \(6\.54d observed\)/);
-      const baselineNote = descendants(interactionTile).find((node) => node.attrs.title);
-      assert.equal(baselineNote.textContent, "0.0/day decision prompts vs S5 53/day");
-      assert.match(baselineNote.attrs.title, /Brief #17/);
-      assert.equal(baselineNote.attrs.title, factory.ownerInteractionsPerUnit.s5BaselineSource);
-      assert.match(renderedFactory.textContent, /0 typed \+ 0 cards \+ 0 secrets · 0 PRs \+ 0 goalsFallback/);
-      assert.match(renderedFactory.textContent, /CI failure rate—0\/0 failed · 0\/0 observed · 0 2-fail stops/);
-      assert.match(renderedFactory.textContent, /CI-verified merges—0\/0 CI pass · 0\/0 observed/);
-      const chart = descendants(renderedFactory).find((node) => node.className === "factory-chart");
-      assert.equal(chart.querySelector("h3").textContent, "14-day output vs. owner interactions");
-      const legend = descendants(chart).find((node) => node.className === "factory-legend");
-      assert.deepEqual(legend.children.map((node) => node.textContent),
-        ["Shipped units", "Total interactions", "Decision prompts", "S5 prompt baseline (53/day)"]);
-      assert.equal(descendants(chart).find((node) => node.className === "factory-dates muted").textContent, "11-1511-28");
-      const plot = descendants(renderedFactory).find((node) => node.tag === "svg" && node.attrs.class === "factory-plot");
-      assert.equal(plot.children.filter((node) => node.tag === "rect").length, 14);
-      const plotLines = plot.children.filter((node) => node.tag === "polyline");
-      assert.equal(plotLines.length, 2);
-      const [totalLine, promptLine] = plotLines;
-      const baseline = plot.querySelector("line");
-      assert.equal(baseline.querySelector("title").textContent, factory.ownerInteractionsPerUnit.s5BaselineSource);
-      assert(baseline.attrs["stroke-dasharray"]);
-      assert.equal(promptLine.attrs.stroke, baseline.attrs.stroke);
-      assert.notEqual(totalLine.attrs.stroke, baseline.attrs.stroke);
-      assert(!totalLine.attrs["stroke-dasharray"]);
-      assert(!promptLine.attrs["stroke-dasharray"]);
-      assert(!plot.querySelector("text"));
+    const native = { ...factory.ownerInteractionsPerUnit, value: 1.5, source: "native_t3",
+      interactionsPerDay7d: 3.8, decisionPromptsPerDay7d: 2.2, observedDays7d: 3.2,
+      coverageStartAt: "2026-11-25T08:12:00Z", hostCount: 2,
+      typedMessages7d: 5, cardAnswers7d: 3, secretPrompts7d: 4,
+      mergedPrs7d: 7, completedGoals7d: 1, shippedUnits7d: 8 };
+    const days = factory.dailySeries14d.map((day, i) => ({ ...day, ownerInteractions: 80 + i,
+      decisionPrompts: 60 + i, shippedUnits: i === 13 ? 0 : 3 }));
+    const health = { policyAlerts: [], pendingOwnerDecisions: [], budgets: [], agents: [], activeRuns: [],
+      factory: { ...factory, ownerInteractionsPerUnit: native, dailySeries14d: days } };
+    ctx = context({ digest: { sections: { lanes: [] } }, health, friction: [], linkedPrs: [], goals: [], spend: {} }, testingNow);
+    render();
+    const view = byId("view");
+    const node = (key) => descendants(view).find((item) => item.dataset.focus === key);
+    const plot = () => node("factory-plot");
+    const bars = () => plot().children.filter((item) => item.attrs.class === "chart-bar");
+    const path = (key) => plot().children.find((item) => item.attrs["data-series"] === key);
+    const tick = () => plot().children.filter((item) => item.attrs.class === "chart-tick").at(-1).textContent;
+    const tooltip = () => descendants(view).find((item) => item.className === "chart-tooltip");
 
-      const native = { ...factory.ownerInteractionsPerUnit, value: 1.5, wowDelta: -0.25, source: "native_t3",
-        interactionsPerDay7d: 3.8, decisionPrompts7d: 7, decisionPromptsPerDay7d: 2.2, observedDays7d: 3.2,
-        coverageStartAt: "2026-11-25T08:12:00Z", hostCount: 2,
-        typedMessages7d: 5, cardAnswers7d: 3, secretPrompts7d: 4, mergedPrs7d: 7, completedGoals7d: 1 };
-      const nativeTile = factoryCard({ ...factory, ownerInteractionsPerUnit: native });
-      assert.match(nativeTile.textContent, /1\.50-0\.25 WoW3\.8\/day total \(3\.2d observed · since 2026-11-25\)2\.2\/day decision prompts vs S5 53\/day/);
-      assert.match(nativeTile.textContent, /5 typed \+ 3 cards \+ 4 secrets · 7 PRs \+ 1 goal \(2 hosts\)/);
-      assert.match(nativeTile.textContent, /Coverage since 2026-11-25 · 2 hosts/);
-      assert.equal(descendants(nativeTile).find((node) => node.className === "good").textContent, "-0.25 WoW");
-      const chartWithCounts = factoryChart([
-        ...factory.dailySeries14d.slice(0, -1), { ...factory.dailySeries14d.at(-1), ownerInteractions: 100, decisionPrompts: 60 },
-      ], native);
-      const countedPlot = chartWithCounts.querySelector("svg");
-      const [countedTotal, countedPrompts] = countedPlot.children.filter((node) => node.tag === "polyline");
-      const lastY = (line) => Number(line.attrs.points.split(" ").at(-1).split(",")[1]);
-      assert.match(countedPlot.attrs["aria-label"], /100 total interactions, 60 decision prompts$/);
-      assert(lastY(countedTotal) >= 0 && lastY(countedTotal) < lastY(countedPrompts));
-      assert(lastY(countedPrompts) < Number(countedPlot.querySelector("line").attrs.y1));
-      const worse = factoryCard({ ...factory, ownerInteractionsPerUnit: { ...native, wowDelta: 0.25 } });
-      assert.equal(descendants(worse).find((node) => node.className === "warn").textContent, "+0.25 WoW");
+    assert.match(view.textContent, /Decision Prompts2\.2\/d-96% vs S5 53\/d3\.8 total\/day · 1\.50 interactions\/unit/);
+    assert.match(view.textContent, /Shipped \(7d\)8.*7 merged PRs · 1 completed goal/);
+    assert.equal(bars().length, 7);
+    assert.equal(node("chart-range:7").attrs["aria-pressed"], "true");
+    node("chart-range:14").onclick();
+    assert.equal(bars().length, 14);
+    assert.equal(node("chart-range:14").attrs["aria-pressed"], "true");
+    assert.equal(node("chart-series:baseline").title, factory.ownerInteractionsPerUnit.s5BaselineSource);
+    assert.equal(plot().children.find((item) => item.tag === "line" && item.attrs["stroke-dasharray"])
+      .querySelector("title").textContent, factory.ownerInteractionsPerUnit.s5BaselineSource);
+    const maximum = Number(tick());
+    node("chart-series:ownerInteractions").onclick();
+    assert.equal(node("chart-series:ownerInteractions").attrs["aria-pressed"], "false");
+    assert.equal(path("ownerInteractions"), undefined);
+    assert(Number(tick()) < maximum);
 
-      for (const observed of [3, 4]) {
-        const coveredFactory = factoryCard({ ...factory,
-          ciFailureRate: { totalPrs: 5, observedPrs: observed, failedPrs: 1, twoFailureStops: 0,
-            coverage: observed / 5, rate: 1 / observed },
-          ciVerifiedMergeRate: { totalMergedPrs: 5, observedMergedPrs: observed, verifiedMergedPrs: 2,
-            coverage: observed / 5, rate: 2 / observed, windowDays: 7 },
-        });
-        for (const title of ["CI failure rate", "CI-verified merges"]) {
-          const coverageTile = descendants(coveredFactory).find((node) =>
-            node.className?.startsWith("factory-metric") && node.querySelector("h3")?.textContent === title);
-          assert(coverageTile.textContent.includes(observed + "/5 observed"));
-          assert.equal(coverageTile.className.includes("low-coverage"), observed === 3);
-        }
+    plot().onkeydown({ key: "End", preventDefault() {} });
+    assert.equal(tooltip().hidden, false);
+    assert.match(tooltip().textContent, /Nov 28Shipped units0Decision prompts73Baseline53vs S5 53\/d\+38%Interactions \/ unit—/);
+    assert.doesNotMatch(tooltip().textContent, /Total interactions/);
+    plot().onkeydown({ key: "Escape", preventDefault() {} });
+    assert.equal(tooltip().hidden, true);
+
+    location.hash = "#factory";
+    window.hashchange();
+    assert.equal(bars().length, 14);
+    assert.equal(path("ownerInteractions"), undefined);
+    assert.match(view.textContent, /Coverage since 2026-11-25 · 2 hosts · UTC/);
+    const tiles = descendants(view).find((item) => item.className === "factory-grid").children;
+    assert.deepEqual(tiles.map((tile) => tile.querySelector("h2").textContent),
+      ["Interactions / Unit", "Decision Prompts", "Weekly Goals Hit", "Goal Cycle Time", "CI Failure Rate", "CI-Verified Merges"]);
+    node("interaction-type:Cards").onfocus();
+    assert.match(tiles[0].textContent, /Cards · 3 \(25%\)/);
+    node("interaction-type:Cards").onblur();
+    assert.match(tiles[0].textContent, /12 interactions · 3.2d observed/);
+    assert.match(tiles[1].textContent, /2\.2\/d-96% vs S5 53\/d53\/d/);
+    assert.match(tiles[2].textContent, /Weekly Goals Hit—0 \/ 0 hit/);
+    assert.match(tiles[3].textContent, /Goal Cycle Time—n=0 \(14d\)/);
+    assert.match(tiles[4].textContent, /CI Failure Rate—0 two-fail stops0\/0 failed0\/0 observed/);
+    assert.match(tiles[5].textContent, /CI-Verified Merges—0\/0 observed0\/0 merges verified/);
+
+    for (const observed of [3, 4]) {
+      const metrics = factoryMetrics({ ...factory,
+        ciFailureRate: { totalPrs: 5, observedPrs: observed, failedPrs: 1, twoFailureStops: 0,
+          coverage: observed / 5, rate: 1 / observed },
+        ciVerifiedMergeRate: { totalMergedPrs: 5, observedMergedPrs: observed, verifiedMergedPrs: 2,
+          coverage: observed / 5, rate: 2 / observed, windowDays: 7 },
+      });
+      for (const tile of metrics.children.slice(-2)) {
+        const badge = descendants(tile).find((item) => item.textContent === observed + "/5 observed");
+        assert(badge);
+        assert.equal(badge.className, observed === 3 ? "tag warn" : "tag muted");
       }
     }
+    assert.match(factoryMetrics(factory).textContent, /Fallback · pending waits/);
   `, { assert, factory });
 });
 
-test("preview caps the blog overview at ten paths and links to the full table", async () => {
+test("preview Adoption caps blog paths at ten and expands the legacy bookmark", async () => {
   const script = await dashboardScript("./dashboard-v2.html");
   const blogPages = Array.from({ length: 12 }, (_, index) => ({
     latest: vercelPageView(undefined, { requestPath: `/blog/path-${index + 1}`, pageviews7d: 12 - index }), wow: null,
   }));
   runInNewContext(String.raw`${previewDom}
     ${script}
-    {
-      const blogView = byId("view");
-      const blogRows = () => descendants(blogView).find((node) => node.attrs["aria-label"] === "Blog page views")
-        .querySelector("tbody").children;
-      const blogAction = () => descendants(blogView).find((node) => node.href === "#blog-views");
-      ctx = context({ digest: { sections: { lanes: [] } },
-        health: { policyAlerts: [], pendingOwnerDecisions: [], budgets: [], agents: [], activeRuns: [] },
-        friction: [], linkedPrs: [], goals: [], spend: {}, adoption: { products: [], pageViews: blogPages } }, testingNow);
-      render();
-      assert.equal(blogRows().length, 10);
-      assert(blogRows()[0].textContent.includes("/blog/path-1"));
-      assert(blogRows()[9].textContent.includes("/blog/path-10"));
-      assert.equal(blogAction().textContent, "Show all 12 paths");
-      assert.equal(blogAction().className, "inline-button");
-
-      location.hash = blogAction().href;
-      window.hashchange();
-      assert.equal(blogRows().length, 12);
-      assert(blogRows()[11].textContent.includes("/blog/path-12"));
-      assert.equal(blogAction(), undefined);
-      const blogBackLink = descendants(blogView).find((node) => node.href === "#overview");
-      assert.equal(blogBackLink.textContent, "Overview");
-      location.hash = blogBackLink.href;
-      window.hashchange();
-      assert.equal(blogRows().length, 10);
-    }
+    const view = byId("view");
+    const blogRows = () => descendants(view).find((node) => node.attrs["aria-label"] === "Blog Page Views")
+      .querySelector("tbody").children;
+    const toggle = () => descendants(view).find((node) => node.dataset.focus === "blog-page-views-toggle");
+    ctx = context({ digest: { sections: { lanes: [] } },
+      health: { policyAlerts: [], pendingOwnerDecisions: [], budgets: [], agents: [], activeRuns: [] },
+      friction: [], linkedPrs: [], goals: [], spend: {}, adoption: { products: [], pageViews: blogPages } }, testingNow);
+    render();
+    assert.doesNotMatch(view.textContent, /Blog Page Views/);
+    location.hash = "#adoption";
+    window.hashchange();
+    assert.equal(blogRows().length, 10);
+    assert(blogRows()[9].textContent.includes("/blog/path-10"));
+    assert.equal(toggle().textContent, "Show all 12 paths");
+    toggle().onclick();
+    assert.equal(blogRows().length, 12);
+    assert.equal(toggle().attrs["aria-expanded"], "true");
+    assert.equal(toggle().textContent, "Show top 10");
+    toggle().onclick();
+    assert.equal(blogRows().length, 10);
+    location.hash = "#blog-views";
+    window.hashchange();
+    assert.equal(view.querySelector("h1").textContent, "Adoption");
+    assert.equal(blogRows().length, 12);
+    assert(blogRows()[11].textContent.includes("/blog/path-12"));
+    assert(navItems.filter(({ key }) => key === "adoption").every(({ link }) => link.attrs["aria-current"] === "page"));
   `, { assert, blogPages });
 });
 
@@ -1012,24 +995,18 @@ test("preview excludes Chief PM alerts, Lane Manager alerts, and digest reminder
       health: { ...health, policyAlerts }, goals, linkedPrs: [], spend: {}, friction: [] }, testingNow);
 
     ctx = build([triage, laneManager, reminder, routedReminder]);
-    const quiet = summaryTiles(ctx);
-    assert.match(quiet.textContent, /At risk0 alerts/);
-    assert.equal(quiet.children[1].title, "All clear");
-    const quietLanes = goalsCard(ctx, true).textContent;
-    assert.match(quietLanes, /Stale lane Active/);
-    assert.doesNotMatch(quietLanes, /At risk/);
+    const quiet = needsAttention(ctx).textContent;
+    assert.match(quiet, /No open policy alerts/);
+    assert.doesNotMatch(quiet, /Review the notes|Review usage|CI checks failed|no recorded goal update/);
     const directory = lanesDirectory(ctx)[2].textContent;
-    assert.match(directory, /Stale lane/);
+    assert.match(directory, /Stale lane Active/);
     assert.doesNotMatch(directory, /At risk/);
-    const scorecard = reportScorecard(lanes, ctx, ctx.week).textContent;
-    assert.match(scorecard, /Stale lane/);
-    assert.doesNotMatch(scorecard, /At risk/);
+    assert.match(decisionsView(ctx).at(-1).textContent, /Digest Reminders \(non-paging\)Review the notesStale laneReview usageStale lane/);
 
     ctx = build([triage, laneManager, reminder, routedReminder, repeatedFailure]);
-    assert.match(summaryTiles(ctx).textContent, /At risk1 alert/);
-    assert.match(goalsCard(ctx, true).textContent, /Stale lane At risk/);
+    assert.match(needsAttention(ctx).textContent, /Two failures/);
+    assert.match(overview(ctx).at(-1).textContent, /Stale lane At risk/);
     assert.match(lanesDirectory(ctx)[2].textContent, /Stale lane.*At risk/);
-    assert.match(reportScorecard(lanes, ctx, ctx.week).textContent, /Stale lane At risk/);
   `, { assert });
 });
 
@@ -1096,15 +1073,17 @@ test("preview lane directory filters stored goals and links to the in-Ostrom lan
       { lane: { id: "paused", slug: "paused", name: "Paused lane", status: "paused" } },
       { lane: { id: "archive", slug: "archive", name: "Archived lane", status: "archived" } },
     ];
-    ctx = { lanes, decisions: [], alerts: [{ laneId: "ops" }], health: { agents: [{ id: "manager", status: "waiting" }] } };
+    ctx = context({ digest: { sections: { lanes: lanes.map(({ lane }, priorityRank) => ({ ...lane, priorityRank })) } },
+      health: { agents: [{ id: "manager", status: "waiting" }], pendingOwnerDecisions: [], policyAlerts: [{ laneId: "ops" }] },
+      goals: [] }, testingNow);
     location.hash = "#lanes";
     render();
     const view = byId("view");
-    const visibleLanes = () => descendants(view).filter((node) => node.className === "lane-row");
+    const visibleLanes = () => descendants(view).filter((node) => node.className === "matrix-row");
     const button = (label) => descendants(view).find((node) => node.tag === "button" && node.textContent === label);
-    assert.equal(visibleLanes().map((row) => row.href).join(","), "#lane/prod,#lane/ops,#lane/docs,#lane/paused,#lane/archive");
-    assert.match(visibleLanes()[0].textContent, /Product Active Ship the releaseDone 2\/3Due 11-30›/);
-    assert(descendants(visibleLanes()[0]).some((node) => node.attrs["aria-label"] === "PRs: 2/3"));
+    assert.equal(visibleLanes().map((row) => row.href).join(","), "#lane/ops,#lane/docs,#lane/prod,#lane/paused,#lane/archive");
+    assert.match(visibleLanes()[2].textContent, /Product Active Ship the releaseActiveRatio 2\/3Due 11-30›/);
+    assert(descendants(visibleLanes()[2]).some((node) => node.attrs["aria-label"] === "PRs: 2/3"));
     for (const [name, slug] of [["At risk", "ops"], ["Waiting", "docs"], ["Active", "prod"], ["Paused", "paused"]]) {
       button(name).onclick();
       assert.equal(button(name).attrs["aria-pressed"], "true");
@@ -1299,32 +1278,32 @@ test("preview report fetches the selected digest immediately and ignores a super
   await flushed();
   assert.equal(calls.filter((path) => path.includes("/v1/digest")).length, 1);
   assert.equal(calls[0], "/v1/digest?window=13:00Z");
-  assert.equal(browser.labels, "Daily · 01:00Z|Daily · 13:00Z|Weekly");
-  assert.equal(browser.selected, "Daily · 13:00Z");
-  assert.match(browser.text, /Shipped · 24h.*org\/repo #1/);
+  assert.equal(browser.labels, "01:00Z|13:00Z|Weekly");
+  assert.equal(browser.selected, "13:00Z");
+  assert.match(browser.text, /Shipped Feed · 24h.*org\/repo #1/);
   assert.doesNotMatch(browser.text, /org\/repo #[23]/);
 
   browser.choose("Weekly");
   assert.equal(calls.at(-1), "/v1/digest?window=weekly");
-  assert.match(browser.text, /Loading Weekly report/);
+  assert.match(browser.text, /Loading Weekly digest/);
   assert.doesNotMatch(browser.text, /org\/repo #1/);
-  browser.choose("Daily · 01:00Z");
+  browser.choose("01:00Z");
   assert.equal(calls.at(-1), "/v1/digest?window=01:00Z");
   await flushed();
-  assert.match(browser.text, /Shipped · 24h.*org\/repo #2/);
+  assert.match(browser.text, /Shipped Feed · 24h.*org\/repo #2/);
   assert.doesNotMatch(browser.text, /org\/repo #[13]/);
   weeklyResponse.resolve();
   await flushed();
-  assert.equal(browser.selected, "Daily · 01:00Z");
+  assert.equal(browser.selected, "01:00Z");
   assert.doesNotMatch(browser.text, /# Digest weekly|7 days|org\/repo #3/);
 
   browser.choose("Weekly");
   await flushed();
-  assert.match(browser.text, /Shipped · 7 days.*org\/repo #1.*org\/repo #2.*org\/repo #3.*# Digest weekly/);
-  browser.choose("Daily · 13:00Z");
+  assert.match(browser.text, /Shipped Feed · 7 days.*org\/repo #1.*org\/repo #2.*org\/repo #3.*# Digest weekly/);
+  browser.choose("13:00Z");
   assert.equal(calls.at(-1), "/v1/digest?window=13:00Z");
   await flushed();
-  assert.match(browser.text, /Shipped · 24h.*org\/repo #1/);
+  assert.match(browser.text, /Shipped Feed · 24h.*org\/repo #1/);
   assert.doesNotMatch(browser.text, /org\/repo #[23]/);
 });
 
@@ -1365,13 +1344,14 @@ test("preview executive report displays platform records, rollup coverage and th
     const linkedPrs = [
       pr(7, "2026-11-28T12:30:00Z"),
       pr(7, "2026-11-28T12:20:00Z", { title: "Stale duplicate" }),
-      pr(8, "2026-11-28T13:01:00Z"),
+      pr(8, "2026-11-28T13:05:00Z", { mergedAt: "2026-11-28T13:01:00Z" }),
       pr(9, "2026-11-28T13:01:01Z"),
       pr(10, "2026-11-27T12:59:59Z"),
       pr(11, "2026-11-28T12:31:00Z", { url: "https://github.com@foreign.example/org/repo/pull/11" }),
       pr(12, "2026-11-28T12:00:00Z", { state: "closed" }),
       pr(13, "2026-11-28T12:00:00Z", { state: "open" }),
       pr(14, null),
+      pr(15, "2026-11-28T11:00:00Z", { mergedAt: "2026-11-27T12:59:59Z" }),
       ...Array.from({ length: 6 }, (_, i) => pr(20 + i, "2026-11-28T11:00:00Z")),
     ];
     const friction = Array.from({ length: 6 }, (_, i) => ({ kind: i ? "repeated_ask" : "policy_break",
@@ -1388,17 +1368,16 @@ test("preview executive report displays platform records, rollup coverage and th
     const get = (id) => descendants(view).find((node) => node.id === id);
     const button = (label) => descendants(view).find((node) => node.tag === "button" && node.textContent === label);
     const panel = (className) => descendants(view).find((node) => node.className === className);
-    assert.match(panel("card report-verdict").textContent, /Executive Verdict.*Shipped1024hDecisions3blocking 2 lanesSpend\$17\.50TodayComplete/);
+    assert.match(panel("card report-verdict").textContent, /Executive Verdict.*Shipped1024hDecisions3waitingSpend\$17\.50TodayComplete/);
     const decisionsRows = descendants(view).filter((node) => node.href === "#decisions");
-    assert.equal(decisionsRows.length, 3);
-    assert.match(decisionsRows[0].textContent, /Lane 9Due Nov 29Review <release>\?Read the release draft/);
-    assert.match(decisionsRows[1].textContent, /No due date/);
-    assert.match(decisionsRows[2].textContent, /Overdue Nov 27/);
-    assert.equal(descendants(decisionsRows[0]).find((node) => node.className === "report-clamp muted").tag, "span");
+    assert.equal(decisionsRows.length, 1);
+    assert.match(decisionsRows[0].textContent, /3waiting/);
+    assert.equal(descendants(view).find((node) => node.href === "#factory").textContent, "$17.50Today");
+    assert.doesNotMatch(view.textContent, /Weekly Scorecard|Spend, Budgets & Fleet Health|Decisions Needed/);
 
     assert.equal(get("report-shipped").children.length, 8);
     assert.match(get("report-shipped").textContent, /org\/repo #8Change 8Merged.*org\/repo #7Change 7Merged/);
-    assert.doesNotMatch(get("report-shipped").textContent, /#9|#10|#12|#13|#14|Stale duplicate|Cut the release/);
+    assert.doesNotMatch(get("report-shipped").textContent, /#9|#10|#12|#13|#14|#15|Stale duplicate|Cut the release/);
     const showShipped = button("Show all 10 shipped items");
     assert.equal(showShipped.attrs["aria-expanded"], "false");
     showShipped.onclick();
@@ -1412,25 +1391,22 @@ test("preview executive report displays platform records, rollup coverage and th
     assert(external.every((node) => /^https:\/\/github\.com\/org\/repo\/pull\/\d+$/.test(node.href)
       && node.target === "_blank" && node.rel === "noopener noreferrer"));
 
-    const score = descendants(view).filter((node) => node.className === "matrix-row report-score");
-    assert.equal(score.length, 12);
-    assert.equal(score[0].href, "#lane/lane-8");
-    assert.match(score[0].textContent, /Lane 8 Waiting Plan lane-8—12-01/);
-    assert.equal(score[1].href, "#lane/lane-9");
-    assert.match(score[1].textContent, /Lane 9 At risk Ship two updates2\/411-30/);
-    assert(descendants(score[1]).some((node) => node.attrs["aria-label"] === "Releases: 2/4"));
-    assert.match(score.at(-1).textContent, /Lane 11 Paused/);
-    assert.match(view.textContent, /Weekly ScorecardWeek of Nov 23LaneDoneDue/);
-
-    assert.match(panel("card report-spend").textContent, /Spend & Harness FrictionPartialToday\$17\.50This week\$51\.00Month to date\$173\.21/);
-    assert.match(view.textContent, /\$51\.00 \/ \$50\.00 · weekly capCap reached/);
-    assert.match(view.textContent, /By-model & by-lane breakdown: No data yet \(awaiting Semon rollup\)/);
-    assert.match(view.textContent, /Stall: unavailable \(Semon #788\)/);
+    const factoryPanel = factorySpend(ctx);
+    assert.match(factoryPanel.textContent, /Spend, Budgets & Fleet HealthPartialToday\$17\.50This week\$51\.00Month to date\$173\.21/);
+    assert.match(factoryPanel.textContent, /\$51\.00 \/ \$50\.00 · weekly capCap reached/);
+    assert.match(factoryPanel.textContent, /Stall: unavailable \(Semon #788\)/);
+    const sessionSnapshot = { status: "available", preferredUsd: 77, coverage: "complete" };
+    assert.match(factorySpend({ ...ctx, spend: { daily: sessionSnapshot } }).textContent, /TodayUnavailable/);
+    assert.doesNotMatch(factorySpend({ ...ctx, spend: { daily: sessionSnapshot } }).textContent, /\$77\.00/);
+    location.hash = "#factory";
+    render();
     assert.equal(get("report-friction").children.length, 5);
     assert.match(get("report-friction").textContent, /policy break1h 0m agoFriction 0/);
     button("Show all 6 open friction items").onclick();
     assert.equal(get("report-friction").children.length, 6);
     assert.match(get("report-friction").textContent, /Friction 5/);
+    location.hash = "#digests";
+    render();
     assert.doesNotMatch(view.textContent, /Stalled|Open in T3/);
     assert(descendants(view).every((node) => node.tag !== "form" && (node.tag !== "button" || node.type === "button" && !node.disabled)));
 
@@ -1455,14 +1431,14 @@ test("preview executive report displays platform records, rollup coverage and th
         health: { ...health, budgets: [] }, spend: {} };
       render();
       assert.equal(view.children.at(-1).open, true);
-      assert.match(view.textContent, /Shipped024hDecisions0none waitingSpend—TodayUnavailable/);
+      assert.match(view.textContent, /Shipped024hDecisions0none waitingSpendUnavailableTodayUnavailable/);
       assert.match(reportVerdict(reportWindows.weekly, reportDigest.generatedAt, [], [{ laneId: null }], {}).textContent,
-        /Decisions1team-level/);
-      for (const empty of ["No owner decisions waiting", "No merged PRs or completed goals recorded in this window yet",
-        "No team budget configured", "No open friction items"]) assert(view.textContent.includes(empty));
+        /Decisions1waiting/);
+      assert.match(view.textContent, /No merged PRs or completed goals recorded in this window yet/);
+      assert.match(factorySpend(ctx).textContent, /No team budget configured.*No open friction items/);
       ctx.spend.daily = rollup(null, "unknown");
       render();
-      assert.match(panel("card report-verdict").textContent, /Spend—TodayUnknown/);
+      assert.match(panel("card report-verdict").textContent, /SpendUnavailableTodayUnknown/);
       ctx.spend.weekly = spend.weekly;
       reportWindow = "weekly";
       routeResult = { endpoint: routeEndpoint(), value: reportDigest };
@@ -1472,7 +1448,7 @@ test("preview executive report displays platform records, rollup coverage and th
   `, { assert, URL });
 });
 
-test("preview reads the overview cards from adoption and renders nullable counts and empty states", async () => {
+test("preview reads the Adoption route and renders nullable counts and empty states", async () => {
   const script = await dashboardScript("./dashboard-v2.html");
   const store = PlatformStore.open(":memory:");
   let summary: ReturnType<PlatformStore["readAdoptionSummary"]>;
@@ -1504,21 +1480,22 @@ test("preview reads the overview cards from adoption and renders nullable counts
   let requests = 0;
   const browser = runInNewContext(String.raw`${previewDom}
     document.documentElement.dataset.auth = "proxy";
+    location.hash = "#adoption";
     ${script}
     ({
       refresh,
       get rows() { return descendants(byId("view")).find((node) => node.tag === "tbody")?.children.length ?? 0; },
       get panel() {
         return byId("view").children.find((node) => descendants(node).some((child) =>
-          child.tag === "h2" && child.textContent === "Open-source adoption"));
+          child.tag === "h2" && child.textContent === "Open-Source Repositories"));
       },
       get postsPanel() {
         return byId("view").children.find((node) => descendants(node).some((child) =>
-          child.tag === "h2" && child.textContent === "Published posts"));
+          child.tag === "h2" && child.textContent === "Published Posts"));
       },
       get pagesPanel() {
         return byId("view").children.find((node) => descendants(node).some((child) =>
-          child.tag === "h2" && child.textContent === "Blog page views"));
+          child.tag === "h2" && child.textContent === "Blog Page Views"));
       },
       get cards() { return byId("view").children; },
       get non1pTitle() {

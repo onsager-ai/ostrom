@@ -4,403 +4,294 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ostrom Preview</title>
+<!-- Embedded from docs/brand/favicon.svg to keep the preview self-contained. -->
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiIgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByb2xlPSJpbWciIGFyaWEtbGFiZWw9Ik9zdHJvbSI+CiAgPHRpdGxlPk9zdHJvbTwvdGl0bGU+CiAgPHN0eWxlPgogICAgZyB7IGZpbGw6ICMxMTE7IH0KICAgIEBtZWRpYSAocHJlZmVycy1jb2xvci1zY2hlbWU6IGRhcmspIHsgZyB7IGZpbGw6ICNmMmYyZjI7IH0gfQogIDwvc3R5bGU+CiAgPGc+CiAgICA8cmVjdCB4PSIxMSIgeT0iMiIgd2lkdGg9IjEwIiBoZWlnaHQ9IjQiLz4KICAgIDxyZWN0IHg9IjI2IiB5PSIxMSIgd2lkdGg9IjQiIGhlaWdodD0iMTAiLz4KICAgIDxyZWN0IHg9IjExIiB5PSIyNiIgd2lkdGg9IjEwIiBoZWlnaHQ9IjQiLz4KICAgIDxyZWN0IHg9IjIiIHk9IjExIiB3aWR0aD0iNCIgaGVpZ2h0PSIxMCIvPgogICAgPHJlY3QgeD0iMTEiIHk9IjExIiB3aWR0aD0iMTAiIGhlaWdodD0iMTAiLz4KICA8L2c+Cjwvc3ZnPgo=">
 <style>
-/* Carbon & Slate Blue. Follows the system appearance through light-dark(); every text pair meets WCAG AA in both schemes. */
 :root {
   color-scheme: light dark;
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui, Roboto, "Helvetica Neue", sans-serif;
-  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", ui-sans-serif, system-ui, Roboto, "Helvetica Neue", sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, monospace;
-  --canvas: light-dark(#f6f7f9, #0b0c0f);
-  --surface: light-dark(#ffffff, #12141a);
-  --raised: light-dark(#eef0f4, #191c24);
-  --track: light-dark(#e4e7ed, #262a35);
-  --line: light-dark(rgba(15, 23, 42, .09), rgba(255, 255, 255, .08));
-  --line-strong: light-dark(rgba(15, 23, 42, .16), rgba(255, 255, 255, .14));
-  --ink: light-dark(#111827, #f3f4f6);
-  --muted: light-dark(#4b5563, #9ca3af);
-  --accent: light-dark(#3e5bd8, #7b93ff);
-  --accent-text: light-dark(#3349b5, #aebcff);
-  --on-accent: light-dark(#ffffff, #0b0c0f);
-  --tint: light-dark(#eef1fd, #1a2140);
-  --green: light-dark(#0b7448, #4cd497);
-  --green-tint: light-dark(#e7f5ee, #10241b);
-  --amber: light-dark(#8a5100, #f2b84b);
-  --amber-tint: light-dark(#fcf3e2, #271e0d);
-  --red: light-dark(#b42335, #f58787);
-  --red-tint: light-dark(#fdecee, #2b1417);
-  --shadow: light-dark(rgba(15, 23, 42, .05), transparent);
-  --elevation: 0 1px 2px var(--shadow);
+  --canvas: light-dark(#fbfbfa, #09090b);
+  --surface: light-dark(#ffffff, #131417);
+  --raised: light-dark(#f4f4f5, #1c1d21);
+  --track: light-dark(#eaeaeb, #26272c);
+  --line: light-dark(rgba(9, 9, 11, .08), rgba(255, 255, 255, .07));
+  --line-strong: light-dark(rgba(9, 9, 11, .14), rgba(255, 255, 255, .13));
+  --ink: light-dark(#111113, #f3f4f6);
+  --muted: light-dark(#52525b, #9ca3af);
+  --accent: light-dark(#2f7355, #4a9d7e);
+  --green: var(--accent);
+  --amber: light-dark(#a16207, #e5a93c);
+  --blue: light-dark(#2563eb, #60a5fa);
+  --red: light-dark(#dc2626, #e56b6f);
+  --tint: color-mix(in srgb, var(--accent) 14%, var(--surface));
   --accent-line: color-mix(in srgb, var(--accent) 34%, var(--surface));
-  --pad: 12px;
-  --gap: 10px;
-  --r-card: 10px;
-  --r-control: 8px;
-  --r-chip: 6px;
-  font: 400 15px/1.5 var(--sans);
+  --accent-text: light-dark(var(--accent), #7ac9a9);
+  --pad-x: 16px;
+  --pad-y: 16px;
+  --gap: 14px;
+  --card-radius: 8px;
+  --control-radius: 6px;
+  font: 13px/1.5 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
-  text-rendering: optimizeLegibility;
-  -webkit-text-size-adjust: 100%;
 }
-* { box-sizing: border-box }
+*, *::before, *::after { box-sizing: border-box }
 [hidden] { display: none !important }
-.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0 }
-body { margin: 0; background: var(--canvas); color: var(--ink); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale }
-::selection { background: color-mix(in srgb, var(--accent) 26%, transparent) }
-a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent }
-button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.card :focus-visible { outline-offset: -2px }
+body { margin: 0; background: var(--canvas); color: var(--ink); -webkit-font-smoothing: antialiased }
 h1, h2, h3, p, dl, dd { margin: 0 }
-h1, h2, h3 { font-family: var(--display); line-height: 1.25; letter-spacing: -.01em; font-weight: 600 }
-h1 { font-size: 19px; letter-spacing: -.02em }
-h2 { font-size: 15px }
-h3 { font-size: 15px }
-strong { font-weight: 600 }
-small, .micro { font-size: 13px }
-.mono, time { font-family: var(--mono); font-variant-numeric: tabular-nums; letter-spacing: 0 }
-.mono { font-size: 13px }
-.muted { color: var(--muted) }
-.accent { color: var(--accent-text) }
-.good { color: var(--green) }
+h1, h2, h3, strong { font-weight: 600 }
+h1 { justify-self: start; font-size: 20px; line-height: 1.25; letter-spacing: -.02em }
+h2, h3 { font-size: 14px; line-height: 1.35 }
+button, input { font: inherit; color: inherit }
+button { cursor: pointer }
+a { color: inherit; text-decoration: none }
+a, button { -webkit-tap-highlight-color: transparent }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0 }
+.muted, .micro, .card-foot { color: var(--muted) }
+.micro, .card-foot, .model { font-size: 12px }
+.accent, .good { color: var(--accent-text) }
 .warn { color: var(--amber) }
 .bad { color: var(--red) }
-.icon { width: 16px; height: 16px; flex: none; vertical-align: middle; stroke-width: 1.6 }
+.icon { width: 16px; height: 16px; flex: none; vertical-align: middle }
 .dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: currentColor }
-.ellipsis { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.lineup, .brand, .tag, .card-head { display: flex; align-items: center; gap: 8px; min-width: 0 }
-.tag {
-  display: inline-flex; gap: 5px; padding: 1px 7px; min-height: 22px; border: 1px solid var(--line); border-radius: var(--r-chip);
-  background: var(--raised); font-size: 13px; font-weight: 500; line-height: 1.45; max-width: 100%; white-space: nowrap;
+.lineup, .brand, .card-head, .hero, .row-meta, .badges, .lane-top { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.tag, .nav-count {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border: 1px solid var(--line);
+  border-radius: var(--control-radius); background: var(--raised); font-size: 12px; font-weight: 500; white-space: nowrap;
 }
-.tag .icon { width: 14px; height: 14px }
-.tag.accent { background: var(--tint); border-color: var(--accent-line) }
-.tag.good { background: var(--green-tint); border-color: color-mix(in srgb, var(--green) 26%, var(--surface)) }
-.tag.warn { background: var(--amber-tint); border-color: color-mix(in srgb, var(--amber) 26%, var(--surface)) }
-.tag.bad { background: var(--red-tint); border-color: color-mix(in srgb, var(--red) 26%, var(--surface)) }
-.shell { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-rows: 46px 1fr }
+.tag.accent, .tag.good { background: var(--tint); border-color: var(--accent-line) }
+.tag.warn, .tag.bad { background: color-mix(in srgb, currentColor 10%, var(--surface)); border-color: color-mix(in srgb, currentColor 28%, var(--surface)) }
+.tag .icon { width: 13px; height: 13px }
+.eyebrow, .matrix-head, .adoption-table thead {
+  color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+}
+.brand { font-size: 16px; font-weight: 650; letter-spacing: -.02em; min-height: 42px }
+.brand-mark { width: 26px; height: 26px; flex: none }
+.brand .tag { margin-left: 2px; font-weight: 500; letter-spacing: 0 }
 .app-header {
-  position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center;
-  gap: 8px; padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
-  border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--canvas) 86%, transparent);
-  -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 56px;
+  position: sticky; top: 0; z-index: 2; padding: 4px 14px;
+  background: var(--surface); border-bottom: 1px solid var(--line);
 }
-.brand { font-family: var(--display); font-size: 16px; font-weight: 600; letter-spacing: -.015em; min-height: 44px }
-.brand-mark, .card-icon {
-  width: 24px; height: 24px; flex: none; display: grid; place-items: center;
-  border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--muted);
-}
-.card-icon .icon { width: 14px; height: 14px }
-.brand-mark { background: var(--accent); color: var(--on-accent); border-color: transparent }
-.brand-mark .icon { width: 14px; height: 14px; stroke-width: 1.9 }
-.header-meta { gap: 6px; font-size: 13px; min-width: 0 }
-.header-meta > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.header-meta { min-width: 0; max-width: 55% }
+.header-meta > span:last-child { overflow: hidden; text-overflow: ellipsis }
 .rail { display: none }
 .tabbar {
-  position: fixed; inset: auto 0 0; z-index: 2; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  padding: 3px max(6px, env(safe-area-inset-right)) calc(3px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
-  border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 88%, transparent);
-  -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px);
+  position: fixed; inset: auto 0 0; z-index: 2; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+  border-top: 1px solid var(--line); background: var(--surface);
 }
 .tabbar a {
-  display: grid; place-content: center; justify-items: center; position: relative; min-height: 50px;
-  gap: 2px; border-radius: var(--r-control); font-size: 13px; font-weight: 500; letter-spacing: .005em; color: var(--muted);
+  display: grid; place-content: center; justify-items: center; gap: 3px; min-height: 46px;
+  border-radius: var(--control-radius); color: var(--muted); font-size: 12px; font-weight: 500;
 }
-.tabbar .icon { width: 20px; height: 20px }
-.tabbar a[aria-current="page"] { color: var(--accent-text); font-weight: 600 }
-.tabbar a[aria-current="page"] .tab-icon { background: var(--tint) }
-.rail a[aria-current="page"] { background: var(--tint); color: var(--accent-text); font-weight: 600 }
-.tab-icon { position: relative; display: flex; justify-content: center; width: 52px; padding: 3px 0; border-radius: 999px }
-.nav-count { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums }
-.tabbar .nav-count {
-  position: absolute; left: 30px; top: -5px; padding-inline: 5px; border-radius: 999px; min-width: 19px;
-  text-align: center; background: var(--accent); color: var(--on-accent); line-height: 18px;
-  box-shadow: 0 0 0 2px var(--surface);
+.tab-icon { display: flex; justify-content: center; width: 36px; position: relative }
+.tabbar .nav-count { position: absolute; left: 25px; top: -4px; padding: 0 3px; font-size: 10px; line-height: 13px; color: var(--accent-text); background: var(--tint); border-color: var(--accent-line) }
+.tabbar a[aria-current="page"], .rail a[aria-current="page"] { color: var(--accent-text); background: var(--tint); font-weight: 600 }
+.tabbar a:focus-visible { outline-offset: -2px }
+main { width: min(100%, 1320px); min-width: 0; margin-inline: auto; padding: 20px 14px calc(74px + env(safe-area-inset-bottom)); overflow-wrap: anywhere }
+.view, .stack { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0 }
+.view { gap: 20px }
+.stack { gap: 10px }
+.hero { justify-content: space-between; flex-wrap: wrap }
+.banner { padding: 10px 12px; margin-bottom: 16px; border: 1px solid color-mix(in srgb, var(--amber) 34%, var(--surface)); border-radius: var(--control-radius); background: var(--surface); color: var(--amber) }
+.card {
+  min-width: 0; padding: var(--pad-y) var(--pad-x); border: 1px solid var(--line); border-radius: var(--card-radius);
+  background: var(--surface);
 }
-main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px 12px calc(72px + env(safe-area-inset-bottom)); overflow-wrap: anywhere }
-.view, .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); min-width: 0 }
-.stack { gap: 8px }
-.hero { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px }
-.hero h1 { flex: none }
-.hero-meta { display: flex; align-items: center; justify-content: end; gap: 8px; min-width: 0; font-size: 13px; white-space: nowrap }
-.view > h1 { display: flex; align-items: center; min-height: 34px }
-.banner {
-  border: 1px solid color-mix(in srgb, var(--amber) 28%, var(--surface)); border-radius: var(--r-control);
-  padding: 8px 12px; margin-bottom: var(--gap); background: var(--amber-tint); color: var(--amber); font-weight: 500;
+.card-head { flex-wrap: wrap; justify-content: space-between; margin-bottom: 14px }
+.card-title { font-size: 14px; color: var(--ink) }
+.card-head > .lineup .icon { color: var(--muted) }
+.card-foot { margin-top: 12px }
+.grid, .summary, .factory-grid { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr) }
+.summary, .factory-grid { align-items: stretch }
+.kpi { display: grid; align-content: start; gap: 8px }
+a.kpi:hover { border-color: var(--accent-line) }
+.kpi-value { font-size: 24px; line-height: 1.1; letter-spacing: -.025em }
+.kpi .row-meta { min-height: 27px }
+.kpi .tag { font-size: 11px }
+.kpi p { min-width: 0; line-height: 1.4 }
+.metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px }
+.metrics > div + div { border-left: 1px solid var(--line); padding-left: 10px }
+.metrics dt { color: var(--muted); font-size: 12px }
+.metrics dd { margin-top: 3px; font-size: 16px; font-weight: 600; letter-spacing: -.015em }
+.metrics dd > span, .metrics dd a > span { display: block; font-size: 12px; font-weight: 400; letter-spacing: 0 }
+.metrics dd .tag { display: inline-flex; margin-top: 4px }
+.metrics dd a:hover strong { text-decoration: underline; text-underline-offset: 3px }
+.inline-button, .filterbar button, .factory-legend-item, .lane-search {
+  min-height: 34px; border: 1px solid var(--line-strong); padding: 5px 10px; border-radius: var(--control-radius);
+  background: var(--surface); color: var(--muted); font-weight: 500;
 }
-.tile, .card { min-width: 0; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--elevation) }
-.summary {
-  display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr);
-  border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); box-shadow: var(--elevation); overflow: clip;
-}
-.summary .tile { display: grid; align-content: center; gap: 1px; min-height: 62px; padding: 8px 10px; border: 0; border-radius: 0; box-shadow: none; background: transparent }
-.summary .tile + .tile { border-left: 1px solid var(--line) }
-.tile strong {
-  font-family: var(--display); line-height: 1.25; font-size: 16px; font-weight: 600; letter-spacing: -.015em;
-  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-}
-.tile-label { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 13px; font-weight: 500; color: var(--muted); white-space: nowrap }
-.tile-label > span { overflow: hidden; text-overflow: ellipsis }
-.tile-label .icon { width: 14px; height: 14px }
-.tile.callout { background: var(--tint) }
-.tile.callout strong { color: var(--accent-text) }
-.tile.callout:hover { background: color-mix(in srgb, var(--accent) 14%, var(--surface)) }
-.grid { display: grid; gap: var(--gap); align-items: start; grid-template-columns: minmax(0, 1fr) }
-.card { border-radius: var(--r-card); overflow: clip }
-.card-head { min-height: 44px; padding: 7px var(--pad); border-bottom: 1px solid var(--line) }
-.card-head h2 { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.card-body { padding: var(--pad) }
-.card-foot { border-top: 1px solid var(--line); padding: 8px var(--pad); color: var(--muted) }
-.card-foot strong { color: var(--ink) }
-.factory { font-size: 15px; max-width: 100%; overflow: hidden }
-.factory-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 8px }
-.factory-metric { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--raised) }
-.factory-metric strong { display: block; font-size: 20px; line-height: 1.3 }
-.factory-interaction-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px }
-.factory-metric .tag { font-size: 15px }
-.factory-metric.low-coverage { background: var(--surface); color: var(--muted) }
-.factory-chart { --prompt-line: var(--green); display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-top: 8px }
-.factory-plot { display: block; width: 100%; max-width: 100%; height: 120px; border-bottom: 1px solid var(--line-strong) }
-.factory-legend { display: flex; flex-wrap: wrap; gap: 4px 14px }
-.factory-legend-item { display: inline-flex; align-items: center; gap: 6px }
-.factory-swatch { width: 16px; flex: none }
-.factory-swatch.shipped { height: 9px; background: var(--accent); border-radius: 2px }
-.factory-swatch.interactions { border-top: 4px solid var(--amber) }
-.factory-swatch.prompts { border-top: 2px solid var(--prompt-line) }
-.factory-swatch.baseline { border-top: 2px dashed var(--prompt-line) }
-.factory-dates { display: flex; justify-content: space-between }
-.matrix-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) 52px minmax(40px, auto) 42px;
-  align-items: center; gap: 10px; min-height: 44px; padding: 4px var(--pad); border-bottom: 1px solid var(--line);
-}
-.matrix-row:last-child { border-bottom: 0 }
-.matrix-row > .mono:nth-last-child(-n + 2) { text-align: right }
-.matrix-head { min-height: 30px; background: var(--raised); color: var(--muted); font-size: 13px; font-weight: 500 }
-.matrix-head > span:nth-last-child(-n + 2) { text-align: right }
-.matrix-row .lineup { gap: 8px; font-weight: 500 }
-.lane-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500 }
+.inline-button { display: inline-flex; align-items: center; color: var(--accent-text) }
+.inline-button:hover, .filterbar button:hover, .factory-legend-item:hover { background: var(--raised); color: var(--ink) }
+.filterbar { display: flex; flex-wrap: wrap; gap: 3px; width: fit-content; max-width: 100%; padding: 3px; border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--raised) }
+.filterbar button { min-height: 32px; background: transparent; border-color: transparent }
+.filterbar button[aria-pressed="true"] { color: var(--accent-text); background: var(--tint); border-color: var(--accent-line) }
+.card-head .filterbar button { min-height: 28px; padding: 2px 9px }
 .meter, .fleet-bar { display: flex; height: 5px; overflow: hidden; border-radius: 999px; background: var(--track) }
 .meter > span { background: var(--accent); width: var(--fill); border-radius: inherit }
 .meter.warn > span { background: var(--amber) }
-.meter.good > span { background: var(--green) }
 .meter.bad > span { background: var(--red) }
-.meter.muted > span { background: var(--muted) }
-.inline-button, .filterbar button { min-height: 44px; border-radius: var(--r-control); font-weight: 500 }
-.inline-button { width: 100%; border: 0; padding: 6px var(--pad); text-align: left; background: transparent; color: var(--accent-text); font-weight: 600 }
-.inline-button:hover { background: var(--raised) }
-.card-foot .inline-button, .card-body > .inline-button { margin: -6px calc(-1 * var(--pad)); width: calc(100% + 2 * var(--pad)) }
-.card-foot a.inline-button { display: flex; align-items: center; font-size: 15px }
-.metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px }
-.metrics div + div { border-left: 1px solid var(--line); padding-left: 10px }
-.metrics dt { font-size: 13px; color: var(--muted) }
-.metrics dd { margin-top: 1px; font-family: var(--display); font-size: 16px; font-weight: 600; letter-spacing: -.015em }
-.budget { padding-top: 10px; border-top: 1px solid var(--line) }
 .budget .meter { margin-top: 6px }
-.fleet-bar { height: 6px; gap: 2px; background: transparent }
-.fleet-bar > span { flex: var(--count); background: currentColor; min-width: 0; border-radius: 2px }
-.fleet-bar > span:first-child { border-radius: 999px 2px 2px 999px }
-.fleet-bar > span:last-child { border-radius: 2px 999px 999px 2px }
-.fleet-bar > span:only-child { border-radius: 999px }
-.fleet-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; color: var(--muted) }
-.fleet-legend .lineup { gap: 5px; white-space: nowrap }
-.fleet-legend strong { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums }
-.rows { list-style: none; padding: 0; margin: 0 }
+.target-meter { position: relative; padding: 3px 0 16px }
+.target-tick { position: absolute; top: 0; font-size: 10px; color: var(--muted); transform: translateX(-50%); white-space: nowrap }
+.target-tick::before { content: ""; display: block; width: 1px; height: 11px; margin-inline: auto; background: var(--muted) }
+.proportions { display: flex; gap: 2px; border-radius: var(--control-radius); background: var(--track); min-height: 12px }
+.proportions button { flex: var(--weight); min-width: 8px; min-height: 12px; padding: 0; border: 0; border-radius: 3px; background: var(--segment) }
+.proportions button:hover, .proportions button:focus-visible { filter: brightness(1.2) }
+.factory-legend { display: flex; flex-wrap: wrap; gap: 5px }
+.factory-legend-item { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; min-height: 29px; padding-block: 3px }
+.factory-legend-item[aria-pressed="true"] { background: var(--raised); color: var(--ink) }
+.factory-legend-item[aria-pressed="false"] .factory-swatch { opacity: .45 }
+.factory-swatch { width: 14px; flex: none }
+.factory-swatch.shipped { height: 8px; background: var(--blue); border-radius: 2px; opacity: .8 }
+.factory-swatch.interactions { border-top: 2px solid var(--amber) }
+.factory-swatch.prompts { border-top: 2px solid var(--green) }
+.factory-swatch.baseline { border-top: 2px dashed var(--green) }
+.factory-chart { position: relative; min-width: 0 }
+.factory-plot { display: block; width: 100%; height: 220px; overflow: hidden; touch-action: pan-y }
+.factory-plot text { fill: var(--muted); font-family: inherit; font-size: 11px }
+.factory-plot .baseline-label { fill: var(--accent-text) }
+.chart-tooltip {
+  position: absolute; top: 13px; left: var(--tooltip-left); z-index: 1; pointer-events: none;
+  width: min(200px, 100%); padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: var(--control-radius);
+  background: var(--surface); box-shadow: 0 4px 12px #0002; font-size: 12px;
+}
+.chart-tooltip dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; margin-top: 5px }
+.chart-tooltip dt { color: var(--muted) }
+.chart-tooltip dd { text-align: right }
+.section-heading { margin-bottom: 10px }
+.attention-grid { align-items: stretch }
+.attention-grid .card { display: flex; flex-direction: column }
+.attention-grid .card-foot { margin-top: auto; padding-top: 12px }
+.rows, .timeline { list-style: none; padding: 0; margin: 0 }
 .rows li { border-top: 1px solid var(--line); padding: 8px 0 }
 .rows li:last-child { padding-bottom: 0 }
-.rows li.run-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding-block: 4px }
-.rows li.run-row:last-child { padding-bottom: 0 }
-.run-who { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0 }
-.run-who strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; flex: 0 1 auto }
-.run-who .model { flex: 0 100 auto; min-width: 18px }
-.run-state { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 500; white-space: nowrap }
-.run-end { display: flex; align-items: center; gap: 8px; flex: none }
-.run-end .mono { min-width: 3.4em; text-align: right }
-.run-list { padding-inline: var(--pad) }
-.run-list li.run-row:first-child { border-top: 0 }
-.run-list li.run-row:last-child { padding-bottom: 4px }
-.model { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted) }
-.model > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.model .icon { width: 14px; height: 14px }
-.chart { display: block; width: 100%; height: auto; overflow: visible }
-.chart rect { fill: var(--accent) }
-.chart circle { fill: var(--green); stroke: var(--surface); stroke-width: 2 }
-.chart line { stroke: var(--line-strong); stroke-width: 1; vector-effect: non-scaling-stroke }
-.chart-days { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; margin-top: 2px; font-size: 13px; color: var(--muted) }
-.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px }
-.chart-legend .lineup { gap: 6px }
-.chart-legend .dot { background: var(--green) }
-.key { width: 9px; height: 9px; border-radius: 2px; background: var(--accent) }
-.extras { display: none }
-.extras > .stack > h2 { padding-inline: 2px }
-.filterbar { display: flex; flex-wrap: wrap; gap: 6px }
-.filterbar button { padding: 0 10px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--muted) }
-.filterbar button:hover { color: var(--ink) }
-.filterbar button[aria-pressed="true"] { background: var(--tint); border-color: var(--accent-line); color: var(--accent-text); font-weight: 600 }
-.decision-list { display: grid; gap: var(--gap) }
-.decision-card { max-width: 760px }
-.decision-card h2 { font-size: 17px; line-height: 1.3; letter-spacing: -.015em }
-.decision-card .card-body { gap: 10px }
-.decision-card .card-foot { padding-block: 7px }
-.badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
-.recommendation { border: 1px solid var(--accent-line); background: var(--tint); border-radius: var(--r-control); padding: 8px 10px }
-.recommendation h3 { color: var(--accent-text); margin-bottom: 2px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em }
-.options { display: grid; gap: 4px; list-style: none; padding: 0; margin: 6px 0 0 }
-.options li { border: 1px solid var(--line); border-radius: var(--r-control); padding: 6px 10px; background: var(--canvas) }
-.chip { min-height: 44px; padding-inline: 10px; color: var(--accent-text); background: var(--surface); border-color: var(--line-strong) }
-.chip:hover { border-color: var(--accent); background: var(--tint) }
-.lane-directory { display: grid; gap: 8px }
-.lane-search {
-  width: 100%; min-height: 44px; padding: 8px var(--pad); border-radius: var(--r-control); border: 1px solid var(--line-strong);
-  background: var(--surface); color: var(--ink); font: inherit; box-shadow: var(--elevation);
+.row-meta, .badges { flex-wrap: wrap }
+.row-meta .meter { flex: 1 0 55px }
+.matrix-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(44px, .65fr) 55px 43px;
+  gap: 8px; align-items: center; min-width: 0; min-height: 44px; border-bottom: 1px solid var(--line);
 }
+.matrix-row:last-child { border-bottom: 0 }
+.matrix-head { min-height: 30px }
+.matrix-status, .matrix-chevron { display: none }
+.matrix-number { text-align: right }
+.matrix-row:hover:not(.matrix-head), a.detail-row:hover { background: var(--raised) }
+.matrix-row > .lineup { gap: 7px }
+.lane-name { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600 }
+.lane-directory { display: flex; gap: 10px; align-items: center; flex-wrap: wrap }
+.lane-search { width: min(100%, 240px); color: var(--ink); min-height: 39px }
 .lane-search::placeholder { color: var(--muted); opacity: 1 }
-.lane-search:focus-visible { outline-offset: 0; border-color: var(--accent) }
-.lane-row, .detail-row {
-  display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 48px; padding: 6px var(--pad); border-bottom: 1px solid var(--line);
-}
-.lane-row { min-height: 44px; padding-block: 4px }
-.lane-row:last-child, .detail-row:last-child { border-bottom: 0 }
-.lane-row:hover, a.detail-row:hover, a.matrix-row:hover, a.priority-row:hover { background: var(--raised) }
-.lane-row .row-copy, .detail-row .row-copy { flex: 1; min-width: 0; display: grid; gap: 2px }
-.lane-row .row-copy { display: flex; align-items: center }
-.lane-row strong, .detail-row strong { font-weight: 500 }
-.lane-row strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.row-mark {
-  display: grid; flex: none; width: 28px; height: 28px; place-items: center; border-radius: 7px;
-  background: var(--raised); border: 1px solid var(--line);
-}
-.row-mark .icon { width: 15px; height: 15px }
-.lane-row .row-mark { width: 26px; height: 26px }
-.row-mark.accent { background: var(--tint); border-color: var(--accent-line) }
-.row-mark.good { background: var(--green-tint); border-color: color-mix(in srgb, var(--green) 22%, var(--surface)) }
-.row-mark.warn { background: var(--amber-tint); border-color: color-mix(in srgb, var(--amber) 22%, var(--surface)) }
-.row-mark.bad { background: var(--red-tint); border-color: color-mix(in srgb, var(--red) 22%, var(--surface)) }
-.row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px }
-.row-meta .meter { flex: 1 0 42px }
-.row-meta .mono { white-space: nowrap }
-.goal-meta { display: flex; align-items: center; gap: 8px; flex: none }
-.goal-meta .meter { width: 44px }
-.goal-meta .mono { white-space: nowrap }
-.goal-meta .lineup { gap: 3px }
-.goal-meta .icon { width: 13px; height: 13px }
-.row-end { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 6px 8px }
-.detail-row .row-end { max-width: 42% }
-.lane-row > .accent:last-child, .row-end > .accent:last-child, .priority-row > .accent:last-child { font-size: 19px; line-height: 1; color: var(--muted) }
-.lane-top { display: flex; align-items: center; justify-content: space-between; gap: 4px 10px; min-height: 44px }
-.lane-top .badges { flex-wrap: nowrap; min-width: 0; overflow: hidden }
-.lane-top .model { min-width: 0 }
-.lane-back { min-height: 44px; padding-inline: 4px 8px; margin-left: -4px; color: var(--accent-text); font-weight: 500; flex: none }
+.detail-row { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 8px 0; border-top: 1px solid var(--line) }
+.row-copy { flex: 1; min-width: 0; display: grid; gap: 2px }
+.row-mark { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: var(--control-radius); border: 1px solid var(--line); background: var(--raised) }
+.row-mark .icon { width: 14px; height: 14px }
+.row-end { display: flex; align-items: center; gap: 5px }
+.lane-top { justify-content: space-between }
+.lane-back { min-height: 34px; color: var(--accent-text); font-weight: 500 }
 .lane-back:hover { text-decoration: underline; text-underline-offset: 3px }
-.lane-top + h1 { margin-top: -6px }
-.lane-goal { font-family: var(--display); font-size: 17px; font-weight: 600; line-height: 1.35; letter-spacing: -.015em }
-.goal-history, .settled-prs { border-top: 1px solid var(--line) }
-.card-head + .settled-prs { border-top: 0 }
-.disclosure-label { min-height: 44px; padding: 11px var(--pad); color: var(--accent-text); cursor: pointer; font-weight: 500 }
-.disclosure-label:hover { background: var(--raised) }
-.history-heading { padding-inline: var(--pad) }
-.lane-blockers .decision-card { box-shadow: none; background: var(--canvas) }
-.priority-row { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-block: -8px }
-.priority-row > span:first-child { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.timeline { list-style: none; margin: 0; padding: 0 }
-.timeline li { position: relative; padding: 2px 0 10px 36px; min-height: 46px }
-.timeline li::before { content: ""; position: absolute; top: 28px; bottom: 2px; left: 12px; border-left: 1px solid var(--line-strong) }
-.timeline li:last-child { padding-bottom: 0 }
+.lane-goal { font-size: 16px; font-weight: 600; letter-spacing: -.015em }
+.disclosure-label { padding-block: 5px; cursor: pointer; color: var(--accent-text); font-weight: 600 }
+.goal-history, .settled-prs { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 5px }
+.card-head + .settled-prs { border-top: 0; margin-top: 0; padding-top: 0 }
+.decision-list { display: grid; gap: var(--gap); max-width: 900px }
+.recommendation { border: 1px solid var(--accent-line); border-radius: var(--control-radius); background: var(--tint); padding: 9px 12px }
+.recommendation h3 { color: var(--accent-text); margin-bottom: 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em }
+.options { margin: 4px 0 0; padding-left: 18px }
+.chip { padding: 4px 8px; white-space: normal }
+.chip:hover { border-color: var(--accent-line); color: var(--accent-text) }
+.fleet-bar { height: 6px; gap: 2px }
+.fleet-bar > span { flex: var(--count); background: currentColor; border-radius: 2px }
+.fleet-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px }
+.run-row, .run-who, .run-end, .run-state { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.run-who { flex: 1; flex-wrap: wrap }
+.run-end { justify-content: end; flex-wrap: wrap }
+.run-state { font-size: 12px }
+.model { display: inline-flex; align-items: center; gap: 5px; color: var(--muted) }
+.model .icon { width: 14px; height: 14px }
+.timeline li { position: relative; min-height: 42px; padding: 2px 0 10px 34px }
+.timeline li::before { content: ""; position: absolute; top: 27px; bottom: 2px; left: 12px; border-left: 1px solid var(--line-strong) }
 .timeline li:last-child::before { display: none }
-.timeline li .row-mark { position: absolute; top: 1px; left: 0; width: 25px; height: 25px; border-radius: 50%; z-index: 1 }
-.timeline .icon { width: 13px; height: 13px }
-.timeline time { display: block; margin-top: 1px; font-size: 13px; color: var(--muted) }
-.report-switch {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; width: min(100%, 460px);
-  padding: 3px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface);
-}
-.report-switch button { padding: 4px; border-color: transparent }
-.report-verdict { background: linear-gradient(145deg, var(--tint), var(--surface) 80%); border-color: var(--accent-line) }
-.report-verdict .card-head { flex-wrap: wrap; border-color: var(--accent-line); color: var(--accent-text) }
-.report-verdict .card-icon { background: var(--tint); border-color: var(--accent-line); color: var(--accent-text) }
-.report-verdict .metrics div + div { border-color: var(--accent-line) }
-.report-verdict .metrics dt { color: var(--ink); font-size: 15px; font-weight: 600 }
-.report-verdict .metrics dd { font-size: clamp(17px, 4.8vw, 26px); line-height: 1.2 }
-.report-verdict .metrics dd > span { display: block; margin-top: 2px; font-size: 13px; font-weight: 500; letter-spacing: normal }
-.report-verdict .metrics dd > .tag { display: inline-flex }
-.report-row { min-height: 44px }
-.report-row .row-meta, .report-friction-row .row-meta { justify-content: space-between }
-.report-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
-.report-markdown pre { margin: 0; max-height: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 15px/1.5 var(--mono) }
-.adoption-table { display: block; width: 100%; font-size: 15px; font-variant-numeric: tabular-nums }
-.adoption-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-.adoption-table tbody { display: block }
-.adoption-table tr { display: grid; padding: 9px 0; border-bottom: 1px solid var(--line) }
-.adoption-table tbody tr:last-child { border-bottom: 0 }
-.adoption-table th, .adoption-table td { min-width: 0; text-align: start; overflow-wrap: anywhere }
-.adoption-table tbody th { padding-bottom: 4px }
-.adoption-table .lineup { flex-wrap: wrap }
-.adoption-table .tag { font-size: inherit }
-.adoption-table td { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px }
-.adoption-table .adoption-detail { display: block; font-weight: 400 }
-.adoption-table .adoption-referrer { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.published-posts-profile { overflow-wrap: anywhere }
-@media (min-width: 680px) {
-  .adoption-table thead { display: block; position: static; width: auto; height: auto; clip-path: none }
-  .adoption-table tr { grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(0, .8fr)) repeat(4, minmax(0, 1fr)) minmax(0, 1.1fr); gap: 8px }
-  .published-posts-table tr { grid-template-columns: minmax(0, 2.5fr) repeat(4, minmax(0, 1fr)) }
-  .page-views-table tr { grid-template-columns: minmax(0, 2.5fr) repeat(3, minmax(0, 1fr)) }
-  .adoption-table td { display: block }
-  .adoption-table tbody th { padding: 0 }
-  .adoption-label { display: none }
-}
-@media (hover: none) {
-  .lane-row:hover, a.detail-row:hover, a.matrix-row:hover, a.priority-row:hover, .inline-button:hover, .disclosure-label:hover { background: transparent }
+.timeline li .row-mark { position: absolute; top: 0; left: 0; border-radius: 50% }
+.timeline time { color: var(--muted); font-size: 12px }
+.spend-columns { display: grid; gap: 18px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line) }
+.report-verdict { border-color: var(--accent-line) }
+.report-markdown[open] > summary { margin-bottom: 10px }
+.report-markdown .inline-button { justify-self: start }
+.report-markdown pre { margin: 0; padding: 12px; border-radius: var(--control-radius); background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px }
+.adoption-table { width: 100%; table-layout: fixed; border-collapse: collapse }
+.adoption-table th, .adoption-table td { padding: 8px 5px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: right }
+.adoption-table th:first-child, .adoption-table td:first-child { width: 22%; padding-left: 0; text-align: left }
+.adoption-table :is(th, td):last-child { padding-right: 0 }
+.adoption-table th { font-weight: 600 }
+.adoption-table tr:last-child :is(th, td) { border-bottom: 0 }
+.adoption-table thead tr:last-child th { border-bottom: 1px solid var(--line-strong) }
+.adoption-detail { display: block; font-size: 12px; font-weight: 400 }
+.adoption-label { display: none }
+.published-posts-table th:first-child, .page-views-table th:first-child { width: 40% }
+@media (max-width: 779px) {
+  .adoption-table, .adoption-table tbody { display: block }
+  .adoption-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .adoption-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--line) }
+  .adoption-table tbody th:first-child { grid-column: 1 / -1; width: auto }
+  .adoption-table tbody td, .adoption-table tbody th { padding: 0; text-align: left; border: 0 }
+  .adoption-label { display: block; font-size: 11px }
 }
 @media (min-width: 640px) {
-  .lane-detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  :root { --pad-x: 22px; --pad-y: 20px; --gap: 16px }
+  main { padding-inline: 22px }
+  .grid, .summary, .factory-grid, .spend-columns { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .matrix-row { grid-template-columns: minmax(140px, 1fr) 84px 116px 68px 64px 16px; gap: 10px }
+  .matrix-status, .matrix-chevron { display: block }
+  .matrix-chevron { text-align: right; color: var(--muted) }
 }
 @media (min-width: 960px) {
-  :root { --pad: 14px; --gap: 14px }
-  .shell { grid-template-columns: 228px minmax(0, 1fr); grid-template-rows: 48px 1fr }
-  .app-header { grid-area: 1 / 2; justify-content: space-between; padding-inline: 24px }
-  .app-header .brand { display: none }
-  .tabbar { display: none }
+  .shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100dvh }
+  .app-header, .tabbar { display: none }
   .rail {
-    display: flex; flex-direction: column; position: sticky; top: 0; grid-area: 1 / 1 / 3 / 2;
-    height: 100vh; height: 100dvh; overflow-y: auto; padding: 0 12px 14px; border-right: 1px solid var(--line); background: var(--surface);
+    position: sticky; top: 0; height: 100dvh; overflow-y: auto; display: flex; flex-direction: column; gap: 22px;
+    padding: 18px 14px; border-right: 1px solid var(--line); background: var(--surface);
   }
-  .rail .brand { min-height: 48px; margin-inline: -12px; padding-inline: 16px; border-bottom: 1px solid var(--line) }
-  .rail nav { display: grid; gap: 2px; margin: 12px 0 }
-  .rail nav a { min-height: 44px; padding: 0 10px; border: 1px solid transparent; border-radius: var(--r-control); color: var(--muted); font-weight: 500 }
+  .rail > .brand { padding-inline: 7px }
+  .rail nav { display: grid; gap: 20px }
+  .rail-group { display: grid; gap: 3px }
+  .rail-group > .eyebrow { padding: 0 8px 4px }
+  .rail nav a { min-height: 36px; padding: 5px 8px; border-radius: var(--control-radius); color: var(--muted) }
   .rail nav a:hover { background: var(--raised); color: var(--ink) }
-  .rail nav a[aria-current="page"] { border-color: var(--accent-line) }
-  .rail .nav-count { margin-left: auto; font-family: var(--mono); font-weight: 500 }
-  .rail-foot { margin-top: auto; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--canvas); font-size: 13px }
-  .rail-foot p + p { margin-top: 8px }
-  main { grid-area: 2 / 2; width: min(100%, 1280px); padding: 16px 24px 32px }
-  h1 { font-size: 21px }
-  .summary .tile { padding: 10px 16px }
-  .tile strong { font-size: 18px }
-  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .matrix-row { grid-template-columns: minmax(0, 1fr) 96px 48px 48px; min-height: 40px }
-  .lane-row, .matrix-row:not(.matrix-head) { min-height: 44px }
-  .goal-meta .meter { width: 96px }
-  .extras { display: grid }
+  .nav-count { margin-left: auto; padding: 0 6px }
+  .rail-foot { display: grid; gap: 8px; margin-top: auto; padding: 12px 8px 0; border-top: 1px solid var(--line) }
+  main { padding: 27px 26px 42px }
+  .factory-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .factory-plot { height: 248px }
 }
-@media (max-width: 374px) {
-  .app-header { padding-inline: 8px }
-  .brand { gap: 6px }
-  .summary .tile { padding-inline: 7px }
-  .matrix-row { grid-template-columns: minmax(0, 1fr) 36px minmax(40px, auto) 42px; gap: 6px; padding-inline: 10px }
+@media (min-width: 1200px) {
+  main { padding-inline: 30px }
+  .summary { grid-template-columns: repeat(4, minmax(0, 1fr)) }
 }
 </style>
 </head>
 <body>
 <div class="shell">
   <header class="app-header">
-    <a class="brand" href="#overview"><span class="brand-mark" data-icon="command"></span>Ostrom</a>
-    <div class="lineup header-meta muted"><span id="live-dot" class="dot" aria-hidden="true"></span><span id="live">Connecting…</span></div>
-    <span class="tag muted">Preview</span>
+    <a class="brand" href="#overview"><svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+      <rect x="11" y="2" width="10" height="4"/>
+      <rect x="26" y="11" width="4" height="10"/>
+      <rect x="11" y="26" width="10" height="4"/>
+      <rect x="2" y="11" width="4" height="10"/>
+      <rect x="11" y="11" width="10" height="10"/>
+    </svg>Ostrom <span class="tag muted">Preview</span></a>
+    <div class="tag header-meta muted"><span id="live-dot" class="dot" aria-hidden="true"></span><span id="live">Connecting…</span></div>
   </header>
   <aside class="rail">
-    <a class="brand" href="#overview"><span class="brand-mark" data-icon="command"></span>Ostrom</a>
+    <a class="brand" href="#overview"><svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+      <rect x="11" y="2" width="10" height="4"/>
+      <rect x="26" y="11" width="4" height="10"/>
+      <rect x="11" y="26" width="10" height="4"/>
+      <rect x="2" y="11" width="4" height="10"/>
+      <rect x="11" y="11" width="10" height="10"/>
+    </svg>Ostrom <span class="tag muted">Preview</span></a>
     <nav id="rail-nav" aria-label="Dashboard"></nav>
-    <div class="rail-foot muted">
+    <div class="rail-foot muted micro">
       <p class="lineup"><span class="dot" id="rail-dot" aria-hidden="true"></span><span id="rail-hosts">Waiting for hosts</span></p>
       <p class="lineup"><span data-icon="wallet"></span><span id="rail-spend">Weekly spend unavailable</span></p>
     </div>
@@ -418,7 +309,6 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   if (tokenFragment) history.replaceState(null, "", location.pathname + location.search);
 
   const icons = {
-    command: "M9 7V6a2 2 0 1 0-2 2h10a2 2 0 1 0-2-2v12a2 2 0 1 0 2-2H7a2 2 0 1 0 2 2V7",
     home: "M3 10l9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 21v-7h6v7",
     decision: "M21 15a2 2 0 0 1-2 2H9l-5 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z M8 9h9m-9 4h5",
     layers: "m12 3 9 5-9 5-9-5z M3 12l9 5 9-5M3 16l9 5 9-5",
@@ -465,7 +355,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   const srOnly = (text) => el("span", text, "sr-only");
   const note = (text) => el("p", text, "muted");
   function card(title, mark, ...children) {
-    const header = group("header", "card-head", group("span", "card-icon", icon(mark)), el("h2", title));
+    const header = group("header", "card-head", group("div", "lineup", icon(mark), el("h2", title, "card-title")));
     return group("section", "card", header, ...children);
   }
   const body = (...children) => group("div", "card-body stack", ...children);
@@ -496,28 +386,12 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   function mergedPullRequests(linkedPrs, since, until) {
     const merged = new Map();
     for (const pr of linkedPrs) {
-      const time = Date.parse(pr.lastWakeAt);
-      if (pr.state !== "merged" || !(time >= since && time <= until)) continue;
+      const time = Date.parse(pr.mergedAt ?? (pr.state === "merged" ? pr.lastWakeAt : null));
+      if (!(time >= since && time <= until)) continue;
       const key = `${pr.prHost}/${pr.repository}/${pr.number}`.toLowerCase();
       if (!merged.has(key) || time > merged.get(key).time) merged.set(key, { pr, time });
     }
     return [...merged.values()];
-  }
-
-  function activityByDay(linkedPrs, goals, now) {
-    const days = Array.from({ length: 7 }, (_, i) => ({ day: utcDay(now - (6 - i) * dayMs), prs: [], goals: [] }));
-    const byDay = new Map(days.map((entry) => [entry.day, entry]));
-    for (const { pr, time } of mergedPullRequests(linkedPrs, Date.parse(days[0].day), Math.min(now + clockGraceMs,
-      Date.parse(days.at(-1).day) + dayMs - 1))) {
-      byDay.get(utcDay(time)).prs.push({ time, label: text(pr.title) ?? `${pr.repository} #${pr.number}` });
-    }
-    for (const goal of goals) {
-      const time = Date.parse(goal.completedAt);
-      if (Number.isFinite(time) && time <= now + clockGraceMs) {
-        byDay.get(utcDay(time))?.goals.push({ time, label: goal.statement });
-      }
-    }
-    return days;
   }
 
   function goalsForWeek(goals, week) {
@@ -530,30 +404,27 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return current;
   }
 
-  function laneRows(lanes, goals, decisions, alerts, week) {
-    const current = goalsForWeek(goals, week);
-    const atRisk = new Set(alerts.map(({ laneId }) => laneId));
-    const needsOwner = new Set(decisions.map(({ laneId }) => laneId));
+  function laneRows(lanes, goals, ctx) {
+    const current = goalsForWeek(goals, ctx.week);
+    const { pending, atRisk, waiting } = laneAttention(ctx);
+    const priority = { risk: 0, waiting: 0, active: 1, paused: 2, archived: 3 };
     return lanes.map((lane) => {
-      const goal = current.get(lane.id);
-      const plan = planFor(goal);
-      const blocked = !goal?.completedAt && (hasDetails(plan?.blocker) || hasDetails(plan?.blockers));
-      const risk = atRisk.has(lane.id) || needsOwner.has(lane.id) || blocked;
-      const progressing = lane.status === "active" && goal && !goal.completedAt;
-      const status = atRisk.has(lane.id) ? "At risk" : needsOwner.has(lane.id) ? "Waiting on owner"
-        : blocked ? "Blocked" : lane.status === "paused" ? "Paused" : lane.status === "archived" ? "Archived"
-          : goal?.completedAt ? "Done" : goal ? "Active" : "No goal";
-      const tone = risk ? "warn" : status === "Done" ? "good" : status === "Active" ? "accent" : "muted";
-      return { lane, goal, status, tone, rank: risk ? 0 : progressing ? 1 : 2 };
-    }).sort((a, b) => a.rank - b.rank || a.lane.priorityRank - b.lane.priorityRank || a.lane.name.localeCompare(b.lane.name));
+      const goal = current.get(lane.id) ?? lane.goal;
+      const state = laneState(lane, goal, atRisk.has(lane.id), pending.has(lane.id) || waiting.has(lane.ownerAgentId));
+      return { lane, goal, state };
+    }).sort((a, b) => priority[a.state] - priority[b.state] || a.lane.priorityRank - b.lane.priorityRank
+      || a.lane.name.localeCompare(b.lane.name));
+  }
+
+  function isDigestReminderAlert({ ruleCode, detail }) {
+    return ruleCode === "digest_reminder" || detail?.routeTo === "digest_reminder";
   }
 
   // Mirrors isOwnerPageAlert in policy-observer.ts.
   function isOwnerPageAlert({ ruleCode, detail }) {
     const chiefPmTriage = ruleCode === "goal_stale" || detail?.routeTo === "chief_pm";
     const laneManager = ruleCode === "pr_green_ci" || detail?.routeTo === "lane_manager";
-    const digestReminder = ruleCode === "digest_reminder" || detail?.routeTo === "digest_reminder";
-    return !chiefPmTriage && !laneManager && !digestReminder && detail?.ownerPage !== false;
+    return !chiefPmTriage && !laneManager && !isDigestReminderAlert({ ruleCode, detail }) && detail?.ownerPage !== false;
   }
 
   function context({ digest, health, friction, linkedPrs, goals, spend, adoption }, now) {
@@ -563,11 +434,12 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const generatedAt = Date.parse(digest.generatedAt);
     const observedAt = Number.isFinite(generatedAt) ? generatedAt : now;
     const week = monday(observedAt);
+    const reminders = (digest.sections.policyAlerts ?? health.policyAlerts).filter(isDigestReminderAlert);
+    const inputs = { health, decisions, alerts, week };
     return {
-      now, observedAt, health, friction, linkedPrs, goals, spend, adoption, week, decisions, alerts,
-      lanes: laneRows(lanes, goals, decisions, alerts, week),
+      ...inputs, now, observedAt, friction, linkedPrs, goals, spend, adoption, reminders,
+      lanes: laneRows(lanes, goals, inputs),
       laneNames: new Map(lanes.map(({ id, name }) => [id, name])),
-      activity: activityByDay(linkedPrs, goals, observedAt),
       ownerQuestionCardsByDay: health.ownerQuestionCardsByDay ?? digest.sections?.ownerQuestionCardsByDay ?? [],
       questionCardsObservedAt: observedAt,
     };
@@ -588,106 +460,282 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return alert.summary;
   }
 
-  function summaryTiles(ctx) {
-    const today = ctx.activity.at(-1);
-    const recent = [...today.prs, ...today.goals].sort((a, b) => b.time - a.time)
-      .slice(0, 2).map(({ label }) => label);
-    const waitingLanes = [...new Set(ctx.decisions.map(({ laneId }) => ctx.laneNames.get(laneId) ?? "Team"))];
-    const tiles = [
-      ["Shipped today", "check", "good", `${plural(today.prs.length, "PR")} · ${plural(today.goals.length, "goal")}`,
-        recent.join(" · ") || "None recorded yet today"],
-      ["At risk", "alert", ctx.alerts.length ? "warn" : "good", plural(ctx.alerts.length, "alert"),
-        ctx.alerts.length ? alertLabel(ctx.alerts[0], ctx.laneNames) : "All clear"],
-      ["Needs you", "decision", "accent", plural(ctx.decisions.length, "ask"),
-        waitingLanes.join(", ") || "No pending decisions", "#decisions"],
-    ];
-    // One label and one value per cell; the detail stays available as the cell's title.
-    return group("section", "summary", ...tiles.map(([label, mark, tone, count, detail, href]) => {
-      const tile = group(href ? "a" : "div", href ? "tile callout" : "tile",
-        group("span", "tile-label", icon(mark, tone), el("span", label)), el("strong", count));
-      tile.title = detail;
-      if (href) tile.href = href;
-      return tile;
-    }));
+  const decimal = (value, digits = 1, suffix = "") => Number.isFinite(value) ? `${value.toFixed(digits)}${suffix}` : "—";
+  const percent = (value) => Number.isFinite(value) ? `${Math.round(value * 100)}%` : "—";
+  const perDay = (value) => decimal(value, 1, "/d");
+  const baselineDelta = (value, baseline) => {
+    if (!Number.isFinite(value) || !(baseline > 0)) return "—";
+    const delta = Math.round((value / baseline - 1) * 100);
+    return `${delta > 0 ? "+" : ""}${delta}%`;
+  };
+
+  function kpi(label, value, badges, detail, href) {
+    const node = group(href ? "a" : "section", "card kpi", el("h2", label, "eyebrow"),
+      group("div", "row-meta", el("strong", value, "kpi-value"), ...badges), ...(detail ? [detail] : []));
+    if (href) node.href = href;
+    return node;
   }
 
-  function factoryChart(series, { s5BaselinePerDay: baseline, s5BaselineSource, coverageStartAt, hostCount }) {
-    const width = 350, height = 120, bottom = height - 3;
-    const step = width / series.length;
-    const max = Math.max(1, baseline, ...series.map(({ shippedUnits, ownerInteractions, decisionPrompts }) =>
-      Math.max(shippedUnits, ownerInteractions, decisionPrompts)));
-    const y = (count) => bottom - count / max * (bottom - 8);
-    const baselineY = y(baseline);
-    const baselineLabel = `S5 prompt baseline (${baseline}/day)`;
-    const plot = svg("svg", { class: "factory-plot", viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none",
-      role: "img", "aria-label": [baselineLabel, ...series.map(({ day, shippedUnits, ownerInteractions, decisionPrompts }) =>
-        `${day}: ${shippedUnits} shipped units, ${ownerInteractions} total interactions, ${decisionPrompts} decision prompts`)].join("; ") });
-    const baselineLine = svg("line", { x1: 0, x2: width, y1: baselineY, y2: baselineY, stroke: "var(--prompt-line)",
-      "stroke-dasharray": "4 4", "vector-effect": "non-scaling-stroke" });
-    const title = svg("title", {});
-    title.textContent = s5BaselineSource;
-    baselineLine.append(title);
-    plot.append(baselineLine);
-    series.forEach(({ shippedUnits }, index) => {
-      plot.append(svg("rect", { x: (index + 0.21) * step, y: y(shippedUnits), width: step * 0.58,
-        height: bottom - y(shippedUnits), rx: 2, fill: "var(--accent)" }));
-    });
-    const lines = [
-      { key: "ownerInteractions", style: "interactions", label: "Total interactions", color: "var(--amber)", strokeWidth: 4 },
-      { key: "decisionPrompts", style: "prompts", label: "Decision prompts", color: "var(--prompt-line)", strokeWidth: 2 },
-    ];
-    // Both colors stay visible when a day has only prompts.
-    for (const { key, color, strokeWidth } of lines) {
-      plot.append(svg("polyline", { points: series.map((day, index) => `${(index + 0.5) * step},${y(day[key])}`).join(" "),
-        fill: "none", stroke: color, "stroke-width": strokeWidth, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+  function baselineBadge({ decisionPromptsPerDay7d, s5BaselinePerDay, s5BaselineSource }) {
+    const delta = baselineDelta(decisionPromptsPerDay7d, s5BaselinePerDay);
+    const badge = tag(`${delta} vs S5 ${s5BaselinePerDay}/d`, delta === "—" ? "muted"
+      : decisionPromptsPerDay7d <= s5BaselinePerDay ? "good" : "warn");
+    badge.title = s5BaselineSource;
+    return badge;
+  }
+
+  function summaryTiles(ctx) {
+    const { decisions, reminders, lanes, health } = ctx;
+    const interactions = health.factory?.ownerInteractionsPerUnit;
+    const weekly = health.factory?.weeklyGoalsHit;
+    const overdue = decisions.filter((decision) => decisionDue(decision)?.time < ctx.now).length;
+    const blockingLanes = new Set(decisions.filter(blocking).map(({ laneId }) => laneId).filter(Boolean));
+    const laneCount = (state) => lanes.filter((row) => row.state === state).length;
+    return group("section", "summary",
+      kpi("Decisions", decisions.length, [], note(`${plural(blockingLanes.size, "blocking lane")} · ${overdue} overdue · ${plural(reminders.length, "reminder")}`), "#decisions"),
+      kpi("Decision Prompts", perDay(interactions?.decisionPromptsPerDay7d), interactions ? [baselineBadge(interactions)] : [],
+        note(`${decimal(interactions?.interactionsPerDay7d)} total/day · ${decimal(interactions?.value, 2)} interactions/unit`), "#factory"),
+      kpi("Shipped (7d)", interactions?.shippedUnits7d ?? "—", weekly ? [tag(`${percent(weekly.rate)} goals hit`)] : [],
+        note(interactions ? `${plural(interactions.mergedPrs7d, "merged PR")} · ${plural(interactions.completedGoals7d, "completed goal")}` : "Output unavailable")),
+      kpi("Active Lanes", laneCount("active"), [], note(`${laneCount("waiting")} waiting · ${laneCount("paused")} paused`), "#lanes"));
+  }
+
+  const chartSeries = [
+    { key: "shippedUnits", style: "shipped", label: "Shipped units", color: "var(--blue)" },
+    { key: "ownerInteractions", style: "interactions", label: "Total interactions", color: "var(--amber)" },
+    { key: "decisionPrompts", style: "prompts", label: "Decision prompts", color: "var(--green)" },
+    { key: "baseline", style: "baseline", label: "Baseline", color: "var(--green)" },
+  ];
+  const visibleSeries = new Set(chartSeries.map(({ key }) => key));
+  let chartRange = 7;
+  let chartActiveDay;
+  let chartObserver;
+
+  function factoryChart(factory) {
+    if (!factory?.dailySeries14d.length) return card("Factory Activity", "chart", note("Factory activity unavailable."));
+    const { dailySeries14d, ownerInteractionsPerUnit: interactions } = factory;
+    const { s5BaselinePerDay: baseline, s5BaselineSource, coverageStartAt, hostCount } = interactions;
+    const baselineLabel = `S5 ${baseline}/d baseline`;
+    const legend = group("div", "factory-legend", ...chartSeries.map(({ key, style, label }) => {
+      const button = group("button", "factory-legend-item", el("span", "", `factory-swatch ${style}`),
+        el("span", key === "baseline" ? baselineLabel : label));
+      button.type = "button";
+      button.dataset.focus = `chart-series:${key}`;
+      button.setAttribute("aria-pressed", String(visibleSeries.has(key)));
+      if (key === "baseline") button.title = s5BaselineSource;
+      button.onclick = () => {
+        if (!visibleSeries.delete(key)) visibleSeries.add(key);
+        button.setAttribute("aria-pressed", String(visibleSeries.has(key)));
+        draw();
+      };
+      return button;
+    }));
+    const range = group("div", "filterbar", ...[7, 14].map((days) => {
+      const button = el("button", `${days}d`);
+      button.type = "button";
+      button.dataset.focus = `chart-range:${days}`;
+      button.setAttribute("aria-pressed", String(days === chartRange));
+      button.onclick = () => {
+        chartRange = days;
+        for (const option of range.children) option.setAttribute("aria-pressed", String(option === button));
+        draw();
+      };
+      return button;
+    }));
+    range.setAttribute("role", "group");
+    range.setAttribute("aria-label", "Factory activity range");
+    const plot = svg("svg", { class: "factory-plot", tabindex: 0, role: "img",
+      "aria-label": "Daily factory activity in UTC. Use the left and right arrow keys to inspect days." });
+    plot.dataset.focus = "factory-plot";
+    const overlay = svg("g", { "aria-hidden": "true" });
+    const tooltip = el("div", "", "chart-tooltip");
+    tooltip.hidden = true;
+    const announcement = el("p", "", "sr-only");
+    announcement.setAttribute("aria-live", "polite");
+    const frame = group("div", "factory-chart", plot, tooltip, announcement);
+    const coverage = coverageStartAt ? `Coverage since ${coverageStartAt.slice(0, 10)}` : "Coverage start unavailable";
+    const panel = card("Factory Activity", "chart", body(legend, frame, el("p", `${coverage} · ${plural(hostCount, "host")} · UTC`, "muted micro")));
+    panel.firstChild.append(range);
+    let series, width, left, right, top, bottom, step, y;
+    const x = (i) => left + (i + 0.5) * step;
+    const value = (day, key) => key === "baseline" ? baseline : day[key];
+
+    function draw() {
+      series = dailySeries14d.slice(-chartRange);
+      width = plot.clientWidth || 350;
+      const height = plot.clientHeight || 220;
+      left = 30;
+      right = width - 8;
+      top = 18;
+      bottom = height - 28;
+      step = (right - left) / series.length;
+      const active = chartSeries.filter(({ key }) => visibleSeries.has(key));
+      const maximum = Math.max(1, ...series.flatMap((day) => active.map(({ key }) => value(day, key)).filter(Number.isFinite)));
+      const increment = Math.max(1, Math.ceil(maximum / 4));
+      const ceiling = increment * 4;
+      y = (count) => bottom - count / ceiling * (bottom - top);
+      plot.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      const nodes = [];
+      const label = (text, attributes) => {
+        const node = svg("text", attributes);
+        node.textContent = text;
+        return node;
+      };
+      for (let count = 0; count <= ceiling; count += increment) {
+        const lineY = y(count);
+        nodes.push(svg("line", { x1: left, x2: right, y1: lineY, y2: lineY, stroke: "var(--line-strong)" }),
+          label(count, { x: left - 6, y: lineY + 4, "text-anchor": "end", class: "chart-tick" }));
+      }
+      const labelEvery = Math.max(1, Math.ceil(36 / step));
+      series.forEach((day, index) => {
+        if ((series.length - 1 - index) % labelEvery === 0) {
+          nodes.push(label(day.day.slice(5), { x: x(index), y: bottom + 17, "text-anchor": "middle" }));
+        }
+        if (visibleSeries.has("shippedUnits") && Number.isFinite(day.shippedUnits)) {
+          const barWidth = Math.min(34, step * 0.64);
+          nodes.push(svg("rect", { class: "chart-bar", x: x(index) - barWidth / 2, y: y(day.shippedUnits), width: barWidth,
+            height: bottom - y(day.shippedUnits), rx: 2, fill: "var(--blue)", opacity: .58 }));
+        }
+      });
+      for (const { key, color } of active) {
+        if (key === "shippedUnits" || key === "baseline") continue;
+        let path = "";
+        let previous = false;
+        series.forEach((day, index) => {
+          const current = Number.isFinite(day[key]);
+          if (current) path += `${previous ? "L" : "M"}${x(index)},${y(day[key])}`;
+          previous = current;
+        });
+        if (path) nodes.push(svg("path", { d: path, fill: "none", stroke: color, "stroke-width": 2, "data-series": key }));
+      }
+      if (visibleSeries.has("baseline") && Number.isFinite(baseline)) {
+        const lineY = y(baseline);
+        const line = svg("line", { x1: left, x2: right, y1: lineY, y2: lineY, stroke: "var(--green)", "stroke-dasharray": "4 4" });
+        const source = svg("title", {});
+        source.textContent = s5BaselineSource;
+        line.append(source);
+        nodes.push(line, svg("rect", { x: right - 68, y: lineY - 9, width: 66, height: 18, rx: 8,
+          fill: "var(--surface)", stroke: "var(--accent-line)" }),
+          label(`S5 ${baseline}/d`, { x: right - 35, y: lineY + 4, "text-anchor": "middle", class: "baseline-label" }));
+      }
+      plot.replaceChildren(...nodes, overlay);
+      showDay(series.findIndex(({ day }) => day === chartActiveDay));
     }
 
-    const legend = [["shipped", "Shipped units"], ...lines.map(({ style, label }) => [style, label]), ["baseline", baselineLabel]];
-    const coverage = coverageStartAt ? `Coverage since ${coverageStartAt.slice(0, 10)}` : "Coverage start unavailable";
-    return group("div", "factory-chart", el("h3", "14-day output vs. owner interactions"),
-      group("div", "factory-legend", ...legend.map(([style, label]) =>
-        group("span", "factory-legend-item", el("span", "", `factory-swatch ${style}`), el("span", label)))),
-      plot, group("div", "factory-dates muted", el("span", series[0].day.slice(5)), el("span", series.at(-1).day.slice(5))),
-      note(`${coverage} · ${hostCount} ${hostCount === 1 ? "host" : "hosts"}`));
+    function showDay(index, announce = false) {
+      const day = series[index];
+      chartActiveDay = day?.day;
+      tooltip.hidden = !day;
+      overlay.replaceChildren();
+      if (!day) return;
+      const at = x(index);
+      overlay.append(svg("line", { x1: at, x2: at, y1: top, y2: bottom, stroke: "var(--muted)", "stroke-dasharray": "3 4" }));
+      const rows = [];
+      for (const { key, label, color } of chartSeries) {
+        if (!visibleSeries.has(key)) continue;
+        const count = value(day, key);
+        rows.push([label, count ?? "—"]);
+        if (!Number.isFinite(count)) continue;
+        if (key === "shippedUnits") {
+          const barWidth = Math.min(34, step * 0.64);
+          overlay.append(svg("rect", { x: at - barWidth / 2, y: y(count), width: barWidth,
+            height: bottom - y(count), rx: 2, fill: color }));
+        } else {
+          overlay.append(svg("circle", { cx: at, cy: y(count), r: 4, fill: color, stroke: "var(--surface)", "stroke-width": 2 }));
+        }
+      }
+      rows.push([`vs S5 ${baseline}/d`, baselineDelta(day.decisionPrompts, baseline)],
+        ["Interactions / unit", decimal(Number.isFinite(day.ownerInteractions) && day.shippedUnits > 0
+          ? day.ownerInteractions / day.shippedUnits : null, 2)]);
+      const tooltipWidth = Math.min(200, width);
+      const offset = at + 12 + tooltipWidth <= width ? at + 12 : at - tooltipWidth - 12;
+      tooltip.style.setProperty("--tooltip-left", `${Math.max(0, Math.min(width - tooltipWidth, offset))}px`);
+      const date = dateFormat.format(Date.parse(day.day));
+      tooltip.replaceChildren(el("strong", date), group("dl", "", ...rows.flatMap(([label, count]) => [el("dt", label), el("dd", count)])));
+      if (announce) announcement.textContent = `${date}. ${rows.map(([label, count]) => `${label}: ${count}`).join(". ")}`;
+    }
+
+    const point = ({ clientX }) => {
+      const offset = Math.floor((clientX - plot.getBoundingClientRect().left - left) / step);
+      const index = Math.max(0, Math.min(series.length - 1, offset));
+      if (series[index].day !== chartActiveDay) showDay(index);
+    };
+    plot.onpointermove = (event) => { if (event.pointerType !== "touch") point(event); };
+    plot.onpointerleave = (event) => { if (event.pointerType !== "touch") showDay(-1); };
+    plot.onpointerdown = (event) => { if (event.pointerType === "touch") point(event); };
+    plot.onblur = () => showDay(-1);
+    plot.onkeydown = (event) => {
+      const index = series.findIndex(({ day }) => day === chartActiveDay);
+      const last = series.length - 1;
+      const next = { ArrowLeft: index < 0 ? last : Math.max(0, index - 1), ArrowRight: Math.min(last, index + 1),
+        Home: 0, End: last, Escape: -1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      showDay(next, true);
+    };
+    draw();
+    if (typeof ResizeObserver === "function") {
+      chartObserver = new ResizeObserver(draw);
+      chartObserver.observe(plot);
+    }
+    return panel;
   }
 
-  function factoryCard(factory) {
-    const { ownerInteractionsPerUnit: interactions, weeklyGoalsHit: goals, goalCycleTime: cycle, ciFailureRate: ci,
-      ownerEscalationsPerOutput: escalations, ciVerifiedMergeRate: verified, dailySeries14d } = factory;
-    const decimal = (value, suffix = "") => value === null ? "—" : `${value.toFixed(1)}${suffix}`;
-    const percent = (rate) => rate === null ? "—" : `${Math.round(rate * 100)}%`;
-    const { value, wowDelta, interactionsPerDay7d, decisionPromptsPerDay7d, observedDays7d, coverageStartAt,
-      s5BaselinePerDay, s5BaselineSource, source, hostCount, typedMessages7d, cardAnswers7d, secretPrompts7d,
-      mergedPrs7d, completedGoals7d } = interactions;
-    const since = coverageStartAt ? ` · since ${coverageStartAt.slice(0, 10)}` : "";
-    const baselineNote = note(`${decimal(decisionPromptsPerDay7d, "/day")} decision prompts vs S5 ${s5BaselinePerDay}/day`);
-    baselineNote.setAttribute("title", s5BaselineSource);
-    const interactionTile = group("div", "factory-metric", el("h3", "Owner interactions / unit"),
-      group("div", "factory-interaction-value", el("strong", value?.toFixed(2) ?? "—"),
-        ...(wowDelta === null ? [] : [el("span", `${wowDelta > 0 ? "+" : ""}${wowDelta.toFixed(2)} WoW`,
-          wowDelta < 0 ? "good" : wowDelta > 0 ? "warn" : "muted")])),
-      note(`${decimal(interactionsPerDay7d, "/day")} total (${observedDays7d}d observed${since})`), baselineNote,
-      note(`${typedMessages7d} typed + ${cardAnswers7d} cards + ${secretPrompts7d} secrets · `
-        + `${mergedPrs7d} ${mergedPrs7d === 1 ? "PR" : "PRs"} + ${completedGoals7d} ${completedGoals7d === 1 ? "goal" : "goals"}`
-        + (source === "native_t3" ? ` (${hostCount} ${hostCount === 1 ? "host" : "hosts"})` : "")),
-      ...(source === "pending_wait_fallback" ? [el("span", "Fallback", "tag")] : []));
-    const tiles = [
-      ["Weekly goals hit", goals.rate === null ? "—" : `${goals.completed}/${goals.total} · ${percent(goals.rate)}`],
-      ["Goal cycle time", decimal(cycle.medianHours, "h median"), `n=${cycle.sampleSize} completed (${cycle.windowDays}d)`],
-      ["CI failure rate", percent(ci.rate),
-        `${ci.failedPrs}/${ci.observedPrs} failed · ${ci.observedPrs}/${ci.totalPrs} observed · ${ci.twoFailureStops} 2-fail stops`,
-        ci.totalPrs > 0 && (ci.coverage ?? 0) < 0.8],
-      ["Escalations / unit", decimal(escalations.value), "prompts + decisions + owner alerts"],
-      ["CI-verified merges", percent(verified.rate),
-        `${verified.verifiedMergedPrs}/${verified.observedMergedPrs} CI pass · ${verified.observedMergedPrs}/${verified.totalMergedPrs} observed`,
-        verified.totalMergedPrs > 0 && (verified.coverage ?? 0) < 0.8],
-    ];
-    const grid = group("div", "factory-grid", interactionTile, ...tiles.map(([label, metricValue, detail, lowCoverage]) =>
-      group("div", lowCoverage ? "factory-metric low-coverage" : "factory-metric",
-        el("h3", label), el("strong", metricValue), ...(detail ? [note(detail)] : []))));
-    const section = card("Factory", "chart", body(grid, factoryChart(dailySeries14d, interactions)));
-    section.className += " factory";
-    return section;
+  function interactionBar(interactions) {
+    const { typedMessages7d, cardAnswers7d, secretPrompts7d, source, observedDays7d, wowDelta, mergedPrs7d, completedGoals7d } = interactions;
+    const counts = [["Typed", typedMessages7d, "var(--blue)"], ["Cards", cardAnswers7d, "var(--green)"],
+      ["Secrets", secretPrompts7d, "var(--amber)"]];
+    const total = counts.reduce((sum, [, count]) => sum + (count ?? 0), 0);
+    const defaultCaption = source === "pending_wait_fallback" ? "Fallback · pending waits"
+      : `${plural(total, "interaction")} · ${observedDays7d}d observed`;
+    const caption = note(defaultCaption);
+    const bar = group("div", "proportions", ...counts.map(([label, count, color]) => {
+      const detail = `${label} · ${count ?? "—"} (${percent(count != null && total ? count / total : null)})`;
+      const segment = el("button");
+      segment.type = "button";
+      segment.title = detail;
+      segment.dataset.focus = `interaction-type:${label}`;
+      segment.setAttribute("aria-label", detail);
+      segment.style.setProperty("--weight", count ?? 0);
+      segment.style.setProperty("--segment", count ? color : "var(--track)");
+      segment.onpointerenter = segment.onfocus = segment.onclick = () => { caption.textContent = detail; };
+      segment.onpointerleave = () => { if (document.activeElement !== segment) caption.textContent = defaultCaption; };
+      segment.onblur = () => { caption.textContent = defaultCaption; };
+      return segment;
+    }));
+    const detail = group("div", "stack", bar, caption);
+    detail.title = `${plural(mergedPrs7d, "merged PR")} · ${plural(completedGoals7d, "completed goal")}`
+      + (Number.isFinite(wowDelta) ? ` · ${wowDelta > 0 ? "+" : ""}${decimal(wowDelta, 2)} WoW` : "");
+    return detail;
+  }
+
+  function targetMeter(value, baseline) {
+    const max = Math.max(baseline * 1.25, value ?? 0);
+    const bar = meter(value, max, `${perDay(value)} decision prompts, S5 baseline ${baseline}/d`);
+    const tick = el("span", `${baseline}/d`, "target-tick");
+    tick.setAttribute("aria-hidden", "true");
+    tick.style.left = `${baseline / max * 100}%`;
+    return group("div", "target-meter", bar, tick);
+  }
+
+  function factoryMetrics(factory) {
+    if (!factory) return note("Factory metrics unavailable.");
+    const { ownerInteractionsPerUnit: interactions, weeklyGoalsHit: goals,
+      goalCycleTime: cycle, ciFailureRate: ci, ciVerifiedMergeRate: verified } = factory;
+    const ciCoverage = tag(`${ci.observedPrs}/${ci.totalPrs} observed`, ci.totalPrs > 0 && (ci.coverage ?? 0) < .8 ? "warn" : "muted");
+    const mergeCoverage = tag(`${verified.observedMergedPrs}/${verified.totalMergedPrs} observed`,
+      verified.totalMergedPrs > 0 && (verified.coverage ?? 0) < .8 ? "warn" : "muted");
+    return group("div", "factory-grid",
+      kpi("Interactions / Unit", decimal(interactions.value, 2), [], interactionBar(interactions)),
+      kpi("Decision Prompts", perDay(interactions.decisionPromptsPerDay7d), [baselineBadge(interactions)],
+        targetMeter(interactions.decisionPromptsPerDay7d, interactions.s5BaselinePerDay)),
+      kpi("Weekly Goals Hit", percent(goals.rate), [tag(`${goals.completed} / ${goals.total} hit`)],
+        meter(goals.rate, 1, `${goals.completed} of ${goals.total} goals hit`)),
+      kpi("Goal Cycle Time", decimal(cycle.medianHours, 1, "h"), [tag(`n=${cycle.sampleSize} (${cycle.windowDays}d)`)], note("Median time to complete a goal")),
+      kpi("CI Failure Rate", percent(ci.rate), [tag(plural(ci.twoFailureStops, "two-fail stop"), ci.twoFailureStops ? "warn" : "muted")],
+        group("div", "row-meta", el("span", `${ci.failedPrs}/${ci.observedPrs} failed`, "micro"), ciCoverage)),
+      kpi("CI-Verified Merges", percent(verified.rate), [mergeCoverage],
+        el("p", `${verified.verifiedMergedPrs}/${verified.totalMergedPrs} merges verified · rate among observed`, "micro")));
   }
 
   function meter(current, target, label, tone = "") {
@@ -709,40 +757,6 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return link;
   }
 
-  // Each status has its own icon shape and colour so a row needs no second line.
-  const statusMarks = { "At risk": ["alert", "warn"], Blocked: ["alert", "warn"], "Waiting on owner": ["decision", "accent"],
-    Active: ["activity", "good"], Done: ["check", "good"], Paused: ["pause", "muted"], Archived: ["layers", "muted"],
-    "No goal": ["target", "muted"] };
-  function goalTable(rows) {
-    if (!rows.length) return body(note("No lanes registered."));
-    const columns = group("div", "matrix-row matrix-head", ...["Lane", "", "Done", "Due"].map((label) => el("span", label)));
-    return group("div", "", columns, ...rows.map(({ lane, goal, status, tone }) => {
-      const progress = goal ? `${goal.metricCurrent ?? "—"}/${goal.metricTarget}` : "—";
-      const plan = planFor(goal);
-      const due = dueDate(plan?.due) ?? dueDate(plan?.targetDate);
-      const laneCell = group("div", "lineup", icon(...statusMarks[status]), el("span", lane.name, "lane-name"), srOnly(` ${status}`));
-      const progressLabel = goal ? `${goal.metricName}: ${progress}` : "No current-week goal";
-      return laneLink(lane, "matrix-row", laneCell, meter(goal?.metricCurrent, goal?.metricTarget, progressLabel, tone),
-        el("span", progress, "mono"), el("span", due ? shortDay(due.time) : "—", "mono muted"));
-    }));
-  }
-
-  let showAll = false;
-  function goalsCard(ctx, limited = false) {
-    const rows = limited && !showAll ? ctx.lanes.slice(0, 8) : ctx.lanes;
-    const panel = card("Weekly goal progress", "target", goalTable(rows));
-    panel.firstChild.append(tag(`Week of ${dayFormat.format(Date.parse(ctx.week))}`));
-    if (limited && ctx.lanes.length > 8) {
-      const toggle = el("button", showAll ? "Show top 8 lanes" : `Show all ${ctx.lanes.length} lanes`, "inline-button");
-      toggle.type = "button";
-      toggle.dataset.focus = "all-lanes";
-      toggle.setAttribute("aria-expanded", String(showAll));
-      toggle.onclick = () => { showAll = !showAll; render(); };
-      panel.append(group("div", "card-foot", toggle));
-    }
-    return panel;
-  }
-
   // Only team rollups have observedAt. Session snapshots cannot describe team spend.
   const hasRollup = (summary) => summary?.status === "available" && Boolean(summary.observedAt);
   const amount = (summary) => hasRollup(summary) && Number.isFinite(summary.preferredUsd) ? summary.preferredUsd : null;
@@ -750,28 +764,6 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   const spendPeriods = [["daily", "Today"], ["weekly", "This week"], ["monthly", "Month to date"]];
   const spendTotals = (spend) => group("dl", "metrics", ...spendPeriods.map(([period, label]) =>
     group("div", "", el("dt", label), el("dd", money(amount(spend[period]))))));
-
-  function spendCard({ spend, health }) {
-    const snapshots = spendPeriods.map(([period]) => spend[period]);
-    const coverage = snapshots.some((summary) => amount(summary) !== null && summary.coverage === "partial") ? "Partial"
-      : snapshots.every((summary) => amount(summary) !== null && summary.coverage === "complete") ? "Complete" : "Unknown";
-    const budget = [...spendPeriods].reverse().map(([period]) => health.budgets.find((item) =>
-      item.enabled && item.scopeKind === "team" && item.period === period)).find(Boolean);
-    const budgetLine = group("div", "budget");
-    if (budget) {
-      const used = budget.spendSource === "semon" ? amount(spend[budget.period]) : null;
-      const label = `${money(used)} / ${usd.format(budget.capUsd)} · ${budget.period} cap`;
-      budgetLine.append(note(label));
-      if (used !== null) budgetLine.append(meter(used, budget.capUsd, label,
-        used >= budget.capUsd * budget.warnPct / 100 ? "warn" : "accent"));
-    } else {
-      budgetLine.append(note("No team budget configured"));
-    }
-    const panel = card("Spend", "wallet", body(spendTotals(spend), note("Semon · USD · month to date"), budgetLine,
-      note("By-model & by-lane breakdown: No data yet (awaiting Semon rollup)")));
-    panel.firstChild.append(tag(coverage, { Complete: "good", Partial: "warn", Unknown: "muted" }[coverage]));
-    return panel;
-  }
 
   function duration(ms) {
     const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -807,9 +799,9 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       group("div", "run-end", group("span", `run-state ${tone}`, el("i", "", "dot"), el("span", state)), runElapsed(run, now)));
   }
 
-  const overviewRunLimit = 5;
+  const fleetRunLimit = 5;
   let showAllRuns = false;
-  function fleetCard({ health, now, observedAt }) {
+  function fleetActivity({ health, now, observedAt }) {
     const recentAgents = health.agents.filter((agent) => {
       const seen = Date.parse(agent.lastSeenAt);
       return agent.status === "active" || agent.status === "waiting" || (seen >= observedAt - dayMs && seen <= observedAt + clockGraceMs);
@@ -836,59 +828,18 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     for (const run of newestFirst) if (!unique.has(run.agentId)) unique.set(run.agentId, run);
     const activeRuns = [...unique.values()];
     const count = activeRuns.length;
-    const visibleRuns = showAllRuns ? activeRuns : activeRuns.slice(0, overviewRunLimit);
+    const visibleRuns = showAllRuns ? activeRuns : activeRuns.slice(0, fleetRunLimit);
     const runs = visibleRuns.map((run) => runRow(run, agents.get(run.agentId)?.label ?? run.externalRunRef, now));
     const list = group("ul", "rows", ...runs);
-    list.id = "overview-active-runs";
+    list.id = "fleet-active-runs";
     const toggle = el("button", showAllRuns ? "Show fewer active runs" : `Show all ${count} active runs`, "inline-button");
     toggle.type = "button";
-    toggle.dataset.focus = "overview-run-toggle";
+    toggle.dataset.focus = "fleet-run-toggle";
     toggle.setAttribute("aria-expanded", String(showAllRuns));
     toggle.setAttribute("aria-controls", list.id);
     toggle.onclick = () => { showAllRuns = !showAllRuns; render(); };
-    const panel = card("Fleet health", "activity", body(bar, legend, el("h3", "Active runs"),
-      runs.length ? list : note("No active runs."), ...(count > overviewRunLimit ? [toggle] : [])),
-      group("div", "card-foot micro", el("span", stallSignal)));
-    panel.firstChild.append(tag("Last 24h"));
-    return panel;
-  }
-
-  function throughput(days) {
-    const counts = days.map(({ day, prs, goals }) => ({ day, prs: prs.length, goals: goals.length }));
-    const max = Math.max(...counts.flatMap(({ prs, goals }) => [prs, goals]));
-    if (!max) return note("No data yet");
-    const labels = counts.map(({ day, prs, goals }) =>
-      `${dayFormat.format(Date.parse(day))}: ${plural(prs, "PR")} merged, ${plural(goals, "goal")} completed`);
-    const chart = svg("svg", { class: "chart", viewBox: "0 0 350 90", role: "img",
-      "aria-label": labels.join(". ") });
-    chart.append(svg("line", { x1: 0, x2: 350, y1: 82, y2: 82 }));
-    for (const [index, { prs, goals }] of counts.entries()) {
-      const day = svg("g", {});
-      const title = svg("title", {});
-      title.textContent = labels[index];
-      day.append(title);
-      const x = index * 50 + 25;
-      const height = prs / max * 70;
-      if (prs) day.append(svg("rect", { x: x - 12, y: 82 - height, width: 24, height, rx: 2 }));
-      if (goals) day.append(svg("circle", { cx: x, cy: 82 - goals / max * 70, r: 4 }));
-      chart.append(day);
-    }
-    const dates = group("div", "chart-days", ...counts.map(({ day }) => el("time", day.slice(8))));
-    dates.setAttribute("aria-hidden", "true");
-    const totals = counts.reduce((sum, day) => ({ prs: sum.prs + day.prs, goals: sum.goals + day.goals }), { prs: 0, goals: 0 });
-    const legend = group("div", "chart-legend muted",
-      group("span", "lineup", el("i", "", "key"), el("span", `${plural(totals.prs, "PR")} merged`)),
-      group("span", "lineup", el("i", "", "dot good"), el("span", `${plural(totals.goals, "goal")} completed`)));
-    return group("div", "stack", legend, group("div", "", chart, dates));
-  }
-
-  function throughputCard({ activity, friction, ownerQuestionCardsByDay, questionCardsObservedAt }) {
-    const panel = card("Daily throughput", "chart", body(throughput(activity)),
-      group("div", "card-foot", el("strong", `${friction.length} open friction`),
-        ...(friction.length ? [el("p", friction[0].summary)] : []),
-        el("p", ownerQuestionCardsLine(ownerQuestionCardsByDay, questionCardsObservedAt))));
-    panel.firstChild.append(tag("7 days · UTC"));
-    return panel;
+    return group("div", "stack", bar, legend, el("h3", "Active runs"),
+      runs.length ? list : note("No active runs."), ...(count > fleetRunLimit ? [toggle] : []));
   }
 
   const decisionDue = (decision) => dueDate(decision.evidence?.due);
@@ -961,9 +912,12 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const visible = ctx.decisions.filter((decision) => decisionFilter === "all"
       || (decisionFilter === "due" && soon(decisionDue(decision), ctx.now))
       || (decisionFilter === "blocking" && blocking(decision)));
+    const reminders = ctx.reminders ?? [];
     return [el("h1", "Decisions"), filterbar, visible.length
       ? group("div", "decision-list", ...visible.map((decision) => decisionCard(decision, ctx)))
-      : group("div", "card", body(note(ctx.decisions.length ? "No decisions match this filter." : "No pending owner decisions.")))];
+      : group("div", "card", body(note(ctx.decisions.length ? "No decisions match this filter." : "No pending owner decisions."))),
+      ...(reminders.length ? [card("Digest Reminders (non-paging)", "clock", group("ul", "rows", ...reminders.map((reminder) =>
+        group("li", "row-copy", el("strong", reminder.summary), note(ctx.laneNames.get(reminder.laneId) ?? "Team")))))] : [])];
   }
 
   const laneStates = {
@@ -988,19 +942,12 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return {
       pending: new Set(decisions.map(({ laneId }) => laneId)),
       atRisk: new Set(alerts.map(({ laneId }) => laneId)),
-      waiting: new Set(health.agents.filter(({ status }) => status === "waiting").map(({ id }) => id)),
+      waiting: new Set((health.agents ?? []).filter(({ status }) => status === "waiting").map(({ id }) => id)),
     };
   }
 
   const rowMark = (mark, tone = "muted") => group("span", `row-mark ${tone}`, icon(mark));
-  const progress = (goal) => `${goal.metricCurrent ?? "—"}/${goal.metricTarget}`;
-  function goalMeta(goal, tone) {
-    const plan = planFor(goal);
-    const due = dueDate(plan?.due) ?? dueDate(plan?.targetDate);
-    return group("span", "goal-meta", meter(goal.metricCurrent, goal.metricTarget, `${goal.metricName}: ${progress(goal)}`, tone),
-      group("span", "mono", srOnly("Done "), el("span", progress(goal))),
-      group("span", "lineup mono muted", icon("clock"), srOnly("Due "), el("span", due ? shortDay(due.time) : "—")));
-  }
+  const progress = (goal) => `${goal.metricCurrent ?? "—"}/${goal.metricTarget ?? "—"}`;
   function goalProgress(goal, tone) {
     const plan = planFor(goal);
     const due = dueDate(plan?.due) ?? dueDate(plan?.targetDate);
@@ -1008,10 +955,32 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       el("span", `Done ${progress(goal)}`, "mono"), el("span", `Due ${due ? shortDay(due.time) : "—"}`, "mono muted"));
   }
 
+  function laneTable(rows, emptyLabel) {
+    if (!rows.length) return note(emptyLabel);
+    const header = group("div", "matrix-row matrix-head", el("span", "Lane"), el("span", "Status", "matrix-status"),
+      el("span", "Progress"), el("span", "Ratio", "matrix-number"), el("span", "Due", "matrix-number"), el("span"));
+    header.setAttribute("aria-hidden", "true");
+    return group("div", "lane-table", header, ...rows.map(({ lane, goal, state }) => {
+      const [label, tone, mark] = laneStates[state];
+      const plan = planFor(goal);
+      const due = dueDate(plan?.due) ?? dueDate(plan?.targetDate);
+      const ratio = goal ? progress(goal) : "—";
+      const laneCell = group("div", "lineup", icon(mark, tone), el("span", lane.name, "lane-name"),
+        srOnly(` ${label} ${goal?.statement ?? "No goal recorded"}`));
+      const status = group("span", "matrix-status", tag(label, tone));
+      status.setAttribute("aria-hidden", "true");
+      const bar = meter(goal?.metricCurrent, goal?.metricTarget, goal ? `${goal.metricName}: ${ratio}` : "No goal", tone);
+      const chevron = el("span", "›", "matrix-chevron");
+      chevron.setAttribute("aria-hidden", "true");
+      return laneLink(lane, "matrix-row", laneCell, status, bar,
+        group("span", "matrix-number", srOnly("Ratio "), el("span", ratio)),
+        group("span", "matrix-number muted", srOnly("Due "), el("span", due ? shortDay(due.time) : "—")), chevron);
+    }));
+  }
+
   let laneFilter = "all";
   let laneSearch = "";
   function lanesDirectory(ctx) {
-    const { pending, atRisk, waiting } = laneAttention(ctx);
     const search = el("input", "", "lane-search");
     search.type = "search";
     search.placeholder = "Search lanes";
@@ -1021,17 +990,9 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const list = el("div");
     function updateRows() {
       const query = laneSearch.trim().toLowerCase();
-      const rows = ctx.lanes.flatMap(({ lane, goal: weeklyGoal }) => {
-        const goal = lane.goal ?? weeklyGoal;
-        const state = laneState(lane, goal, atRisk.has(lane.id), pending.has(lane.id) || waiting.has(lane.ownerAgentId));
-        if (laneFilter !== "all" && laneFilter !== state) return [];
-        if (query && ![lane.name, lane.slug, goal?.statement].some((value) => value?.toLowerCase().includes(query))) return [];
-        const [label, tone, mark] = laneStates[state];
-        return [laneLink(lane, "lane-row", rowMark(mark, tone), group("div", "row-copy",
-          el("strong", lane.name), srOnly(` ${label}`), srOnly(` ${goal?.statement ?? "No goal recorded"}`)),
-          ...(goal ? [goalMeta(goal, tone)] : []), el("span", "›", "accent"))];
-      });
-      list.replaceChildren(...(rows.length ? rows : [body(note(ctx.lanes.length ? "No lanes match these filters." : "No lanes registered."))]));
+      const rows = ctx.lanes.filter(({ lane, goal, state }) => (laneFilter === "all" || laneFilter === state)
+        && (!query || [lane.name, lane.slug, goal?.statement].some((value) => value?.toLowerCase().includes(query))));
+      list.replaceChildren(laneTable(rows, ctx.lanes.length ? "No lanes match these filters." : "No lanes registered."));
     }
     const filters = [["all", "All"], ...Object.entries(laneStates).filter(([key]) => key !== "archived")
       .map(([key, [label]]) => [key, label])];
@@ -1050,7 +1011,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     search.oninput = () => { laneSearch = search.value; updateRows(); };
     updateRows();
     return [el("h1", "Lanes"), group("div", "lane-directory", search, group("div", "filterbar", ...buttons)),
-      card("Lane directory", "layers", list)];
+      card("Lane Directory", "layers", list)];
   }
 
   const openDisclosures = new Set();
@@ -1184,7 +1145,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   }
 
   function adoptionCard(adoption) {
-    const title = "Open-source adoption";
+    const title = "Open-Source Repositories";
     const products = adoption?.products;
     if (!products?.length) return card(title, "activity", body(note(adoption ? "No snapshots yet." : "Adoption data unavailable.")));
     const labels = ["Product", "Stars", "Forks", "Visitors 7d", "Cloners 7d*", "npm 7d*", "Non-1P I/PR 7d", "Top referrer"];
@@ -1229,7 +1190,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   }
 
   function publishedPostsCard(publishedPosts) {
-    const title = "Published posts";
+    const title = "Published Posts";
     const { profiles = [], posts = [] } = publishedPosts ?? {};
     if (!profiles.length && !posts.length) return card(title, "activity", body(note("No published posts tracked yet.")));
     const counts = new Intl.NumberFormat("en-US");
@@ -1261,8 +1222,9 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     return card(title, "activity", body(...profileLines, table));
   }
 
-  function pageViewsCard(pageViews, limit = pageViews?.length) {
-    const title = "Blog page views";
+  let showAllPages = false;
+  function pageViewsCard(pageViews) {
+    const title = "Blog Page Views";
     if (!pageViews?.length) return card(title, "activity", body(note("No blog page views tracked yet.")));
     const metrics = [["Views 7d", "pageviews7d"], ["Visitors 7d", "visitors7d"], ["Views (day)", "pageviewsDay"]];
     const counts = new Intl.NumberFormat("en-US");
@@ -1271,7 +1233,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const role = (node, name) => { node.setAttribute("role", name); return node; };
     const header = role(group("tr", "", ...["Path", ...metrics.map(([label]) => label)].map((label) =>
       role(el("th", label), "columnheader"))), "row");
-    const rows = pageViews.slice(0, limit).map(({ latest, wow }) => {
+    const rows = (showAllPages ? pageViews : pageViews.slice(0, 10)).map(({ latest, wow }) => {
       const path = role(group("th", "", el("strong", latest.projectName),
         el("span", latest.requestPath, "adoption-detail muted")), "rowheader");
       path.scope = "row";
@@ -1285,47 +1247,81 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const table = role(group("table", "adoption-table page-views-table", role(group("thead", "", header), "rowgroup"),
       role(group("tbody", "", ...rows), "rowgroup")), "table");
     table.setAttribute("aria-label", title);
+    table.id = "blog-page-views";
     const unavailable = pageViews.every(({ latest }) =>
       [latest.pageviews7d, latest.visitors7d, latest.pageviewsDay, latest.visitorsDay].every((count) => count == null));
     const panel = card(title, "activity", body(...(unavailable ? [note("Counts unavailable (awaiting read-only Vercel token).")] : []), table));
-    if (pageViews.length > limit) {
-      const showAll = el("a", `Show all ${pageViews.length} paths`, "inline-button");
-      showAll.href = "#blog-views";
-      panel.append(group("div", "card-foot", showAll));
-    }
+    if (pageViews.length > 10) panel.append(group("div", "card-foot", reportToggle(table, showAllPages,
+      showAllPages ? "Show top 10" : `Show all ${pageViews.length} paths`, () => { showAllPages = !showAllPages; })));
     return panel;
   }
 
-  function blogViewsDetail(ctx) {
-    const back = group("a", "lineup lane-back", icon("back"), el("span", "Overview"));
-    back.href = "#overview";
-    back.dataset.focus = "blog-views-back";
-    return [group("div", "lane-top", back), el("h1", "Blog"), ...(ctx ? [pageViewsCard(ctx.adoption?.pageViews)] : [])];
+  function adoptionView(adoption) {
+    return [el("h1", "Adoption"), adoptionCard(adoption), publishedPostsCard(adoption?.publishedPosts), pageViewsCard(adoption?.pageViews)];
+  }
+
+  function pageLink(label, href) {
+    const link = el("a", label, "inline-button");
+    link.href = href;
+    return link;
+  }
+
+  function needsAttention(ctx) {
+    const decisions = [...ctx.decisions].sort((a, b) => Number(blocking(b)) - Number(blocking(a))
+      || (decisionDue(a)?.time ?? Infinity) - (decisionDue(b)?.time ?? Infinity));
+    const waiting = decisions.slice(0, 4).map((decision) => {
+      const due = decisionDue(decision);
+      const lane = ctx.laneNames.get(decision.laneId) ?? "Team";
+      const detail = due ? `${lane} · ${due.time < ctx.now ? "Overdue" : "Due"} ${due.label}` : lane;
+      return group("li", "row-copy", el("strong", decision.title), note(detail));
+    });
+    const alerts = ctx.alerts.slice(0, 4).map((alert) => {
+      const label = alertLabel(alert, ctx.laneNames);
+      return group("li", "row-copy", el("strong", label), ...(label !== alert.summary ? [note(alert.summary)] : []));
+    });
+    const fleet = hostStatus(ctx.health.hosts);
+    return group("section", "", el("h2", "Needs Attention", "eyebrow section-heading"),
+      group("div", "grid attention-grid",
+        card("Decisions Waiting", "decision", waiting.length ? group("ul", "rows", ...waiting) : note("No pending owner decisions."),
+          group("div", "card-foot", pageLink("Open queue →", "#decisions"))),
+        card("Open Alerts & System Health", "alert",
+          group("div", "stack", group("p", fleet.tone, el("span", fleet.label)), alerts.length
+            ? group("ul", "rows", ...alerts) : note("No open policy alerts.")),
+          group("div", "card-foot", pageLink("All lanes →", "#lanes")))));
   }
 
   function overview(ctx) {
-    const top = group("div", "hero", el("h1", "Overview"), group("div", "hero-meta",
-      el("span", dateFormat.format(ctx.now), "muted"), tag(`Week of ${dayFormat.format(Date.parse(ctx.week))}`)));
-    const visuals = group("div", "grid", goalsCard(ctx, true), spendCard(ctx), fleetCard(ctx), throughputCard(ctx));
-    const decisions = ctx.decisions.map((decision) => decisionCard(decision, ctx));
-    const alerts = ctx.alerts.length ? group("ul", "rows", ...ctx.alerts.map((alert) => {
-      const label = alertLabel(alert, ctx.laneNames);
-      return group("li", "", el("strong", label), ...(label !== alert.summary ? [note(alert.summary)] : []));
-    })) : note("No open policy alerts.");
-    const priorities = ctx.lanes.filter(({ lane, rank }) => rank === 0 || lane.status === "active").slice(0, 5);
-    const extras = group("div", "grid extras",
-      group("section", "stack", el("h2", "Decisions needed"), ...(decisions.length ? decisions : [note("No pending owner decisions.")])),
-      card("Active alerts & priority lanes", "alert", body(alerts,
-        ...(priorities.length ? [group("ul", "rows", ...priorities.map(({ lane, status }) =>
-          group("li", "", laneLink(lane, "priority-row", el("span", `${lane.name} · ${status}`), el("span", "›", "accent")))))] : []))));
-    return [top, summaryTiles(ctx), ...(ctx.health.factory ? [factoryCard(ctx.health.factory)] : []),
-      adoptionCard(ctx.adoption), publishedPostsCard(ctx.adoption?.publishedPosts),
-      pageViewsCard(ctx.adoption?.pageViews, 10), visuals, extras];
+    const heading = group("div", "hero", el("h1", "Overview"), el("span", dateFormat.format(ctx.now), "micro"));
+    const priorities = ctx.lanes.filter(({ state }) => ["risk", "waiting", "active"].includes(state)).slice(0, 5);
+    const preview = card("Priority Lanes", "layers", laneTable(priorities, "No priority lanes."),
+      group("div", "card-foot", pageLink(`View all ${ctx.lanes.length} →`, "#lanes")));
+    preview.firstChild.append(tag(`Week of ${dayFormat.format(Date.parse(ctx.week))}`));
+    return [heading, summaryTiles(ctx), factoryChart(ctx.health.factory), needsAttention(ctx), preview];
+  }
+
+  function factoryView(ctx) {
+    return [el("h1", "Factory"), factoryMetrics(ctx.health.factory), factoryChart(ctx.health.factory), factorySpend(ctx)];
+  }
+
+  const hostStates = { connected: ["Live", "good"], connecting: ["Connecting", "muted"], stale: ["Stale", "warn"],
+    disconnected: ["Disconnected", "bad"], auth_expired: ["Auth expired", "bad"] };
+
+  function hostStatus(hosts = []) {
+    if (!hosts.length) return { label: "Hosts unavailable", tone: "muted" };
+    const live = hosts.filter(({ connectionState }) => connectionState === "connected").length;
+    const degraded = live !== hosts.length;
+    return { label: `${live}/${hosts.length} hosts live${degraded ? " · Degraded" : ""}`, tone: degraded ? "warn" : "good" };
+  }
+
+  function hostConnections(hosts = []) {
+    return hosts.length ? group("ul", "rows", ...hosts.map((host) => group("li", "detail-row",
+      group("div", "row-copy", el("strong", host.label || host.hostId), ...(host.lastError ? [note(host.lastError)] : [])),
+      tag(...hostStates[host.connectionState])))) : note("No hosts reporting.");
   }
 
   const reportWindows = {
-    "01:00Z": { label: "Daily · 01:00Z", days: 1, shipped: "24h", spend: "daily", spendLabel: "Today" },
-    "13:00Z": { label: "Daily · 13:00Z", days: 1, shipped: "24h", spend: "daily", spendLabel: "Today" },
+    "01:00Z": { label: "01:00Z", days: 1, shipped: "24h", spend: "daily", spendLabel: "Today" },
+    "13:00Z": { label: "13:00Z", days: 1, shipped: "24h", spend: "daily", spendLabel: "Today" },
     weekly: { label: "Weekly", days: 7, shipped: "7 days", spend: "weekly", spendLabel: "This week" },
   };
   const defaultReportWindow = "13:00Z";
@@ -1350,7 +1346,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       return button;
     }));
     controls.setAttribute("role", "group");
-    controls.setAttribute("aria-label", "Report window");
+    controls.setAttribute("aria-label", "Digest window");
     return controls;
   }
 
@@ -1363,35 +1359,24 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   }
 
   function reportVerdict(window, generatedAt, shipped, decisions, spend) {
-    const blockingLanes = new Set(decisions.map(({ laneId }) => laneId).filter(Boolean));
+    const blockingLanes = new Set(decisions.filter(blocking).map(({ laneId }) => laneId).filter(Boolean));
     const value = amount(spend);
-    const total = (label, value, ...details) => group("div", "", el("dt", label), group("dd", "", el("strong", value), ...details));
+    const total = (label, value, detail, href, badge) => {
+      const parts = [el("strong", value), el("span", detail, "muted")];
+      const link = href ? group("a", "", ...parts) : null;
+      if (link) link.href = href;
+      return group("div", "", el("dt", label), group("dd", "", ...(link ? [link] : parts), ...(badge ? [badge] : [])));
+    };
     const panel = card("Executive Verdict", "activity", body(group("dl", "metrics",
-      total("Shipped", shipped.length, el("span", window.shipped, "muted")),
-      total("Decisions", decisions.length, el("span", !decisions.length ? "none waiting"
-        : blockingLanes.size ? `blocking ${plural(blockingLanes.size, "lane")}` : "team-level", "muted")),
-      total("Spend", value === null ? "—" : usd.format(value), el("span", window.spendLabel, "muted"), coverageBadge(spend)))));
+      total("Shipped", shipped.length, window.shipped),
+      total("Decisions", decisions.length, !decisions.length ? "none waiting"
+        : blockingLanes.size ? `blocking ${plural(blockingLanes.size, "lane")}` : "waiting", "#decisions"),
+      total("Spend", money(value), window.spendLabel, "#factory", coverageBadge(spend)))));
     panel.className += " report-verdict";
     const time = el("time", `${dueFormat.format(Date.parse(generatedAt))}Z`, "micro muted");
     time.dateTime = generatedAt;
     panel.firstChild.append(time);
     return panel;
-  }
-
-  function reportDecisions({ decisions, now }, lanes) {
-    const rows = decisions.map((decision) => {
-      const due = decisionDue(decision);
-      const dueLabel = due ? `${due.time < now ? "Overdue" : "Due"} ${due.label}` : "No due date";
-      const dueTone = due && due.time < now ? "bad" : soon(due, now) ? "warn" : "muted";
-      const row = group("a", "detail-row report-row", rowMark("decision", "accent"),
-        group("span", "row-copy", group("span", "row-meta", tag(lanes.get(decision.laneId)?.name ?? "Team", "accent"), tag(dueLabel, dueTone)),
-          el("strong", decision.title), el("span", decision.recommendation, "report-clamp muted")));
-      row.href = "#decisions";
-      row.dataset.focus = `report-decision:${decision.id}`;
-      row.onclick = () => { decisionFilter = "all"; };
-      return row;
-    });
-    return card("Decisions Needed", "decision", rows.length ? group("div", "", ...rows) : body(note("No owner decisions waiting")));
   }
 
   function shippedItems({ linkedPrs, goals }, generatedAt, days) {
@@ -1440,7 +1425,7 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   }
 
   function reportShipped(window, shipped, lanes) {
-    const title = `Shipped · ${window.shipped}`;
+    const title = `Shipped Feed · ${window.shipped}`;
     if (!shipped.length) return card(title, "branch", body(note("No merged PRs or completed goals recorded in this window yet")));
     const visible = showAllShipped ? shipped : shipped.slice(0, 8);
     const list = group("div", "", ...visible.map((item) => shippedRow(item, lanes)));
@@ -1449,34 +1434,8 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
       showAllShipped ? "Show fewer shipped items" : `Show all ${shipped.length} shipped items`, () => { showAllShipped = !showAllShipped; }))] : []));
   }
 
-  function reportScorecard(lanes, ctx, week) {
-    const current = goalsForWeek(ctx.goals, week);
-    const { pending, atRisk, waiting } = laneAttention(ctx);
-    const priority = { risk: 0, waiting: 0, active: 1, paused: 2, archived: 2 };
-    const rows = lanes.map((lane) => {
-      const goal = current.get(lane.id);
-      const state = laneState(lane, goal, atRisk.has(lane.id), pending.has(lane.id) || waiting.has(lane.ownerAgentId));
-      return { lane, goal, state };
-    }).sort((a, b) => priority[a.state] - priority[b.state] || a.lane.priorityRank - b.lane.priorityRank
-      || a.lane.name.localeCompare(b.lane.name));
-    const columns = group("div", "matrix-row matrix-head report-score", ...["Lane", "", "Done", "Due"].map((label) => el("span", label)));
-    const listing = group("div", "", columns, ...rows.map(({ lane, goal, state }) => {
-      const [label, tone, mark] = laneStates[state];
-      const plan = planFor(goal);
-      const due = dueDate(plan?.due) ?? dueDate(plan?.targetDate);
-      const done = Number.isFinite(goal?.metricCurrent) ? progress(goal) : "—";
-      return laneLink(lane, "matrix-row report-score",
-        group("span", "lineup", icon(mark, tone), el("strong", lane.name, "lane-name"), srOnly(` ${label}`),
-          ...(goal ? [srOnly(` ${goal.statement}`)] : [])),
-        ...(done === "—" ? [el("span")] : [meter(goal.metricCurrent, goal.metricTarget, `${goal.metricName}: ${done}`, tone)]),
-        el("span", done, "mono"), el("span", due ? shortDay(due.time) : "—", "mono muted"));
-    }));
-    const panel = card("Weekly Scorecard", "target", rows.length ? listing : body(note("No lanes registered.")));
-    panel.firstChild.append(tag(`Week of ${dayFormat.format(Date.parse(week))}`));
-    return panel;
-  }
-
-  function reportSpend({ spend, health, friction, now, questionCardsObservedAt, ownerQuestionCardsByDay }) {
+  function factorySpend(ctx) {
+    const { spend, health, friction, now, questionCardsObservedAt, ownerQuestionCardsByDay } = ctx;
     const budgets = health.budgets.filter(({ enabled, scopeKind }) => enabled && scopeKind === "team");
     const budgetRows = budgets.map((budget) => {
       const measured = budget.spend?.status === "available" && Number.isFinite(budget.spend.preferredUsd)
@@ -1497,15 +1456,16 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     });
     const list = group("ul", "rows", ...rows);
     list.id = "report-friction";
-    const panel = card("Spend & Harness Friction", "wallet",
-      body(spendTotals(spend), note("Semon · USD · month to date"),
-        note(ownerQuestionCardsLine(ownerQuestionCardsByDay, questionCardsObservedAt)),
-        ...(budgetRows.length ? budgetRows : [note("No team budget configured")]),
-        note("By-model & by-lane breakdown: No data yet (awaiting Semon rollup)")),
-      group("div", "card-foot stack", el("h3", "Open Friction"), rows.length ? list : note("No open friction items"),
-        ...(friction.length > 5 ? [reportToggle(list, showAllFriction, showAllFriction ? "Show fewer friction items"
-          : `Show all ${friction.length} open friction items`, () => { showAllFriction = !showAllFriction; })] : []), note(stallSignal)));
-    panel.className += " report-spend";
+    const panel = card("Spend, Budgets & Fleet Health", "wallet", body(spendTotals(spend), el("p", "Semon · USD", "micro"),
+      el("h3", "Team budgets"), ...(budgetRows.length ? budgetRows : [note("No team budget configured")])),
+      group("div", "spend-columns",
+        group("section", "stack", el("h3", "Open Friction"), rows.length ? list : note("No open friction items"),
+          ...(friction.length > 5 ? [reportToggle(list, showAllFriction, showAllFriction ? "Show fewer friction items"
+            : `Show all ${friction.length} open friction items`, () => { showAllFriction = !showAllFriction; })] : [])),
+        group("section", "stack", el("h3", "Host Connections"), hostConnections(health.hosts), fleetActivity(ctx))),
+      group("div", "card-foot stack", el("p", ownerQuestionCardsLine(ownerQuestionCardsByDay, questionCardsObservedAt)),
+        el("p", stallSignal)));
+    panel.className += " factory-spend";
     panel.firstChild.append(coverageBadge(...spendPeriods.map(([period]) => spend[period])));
     return panel;
   }
@@ -1536,10 +1496,10 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
 
   function reportView(result) {
     const window = reportWindows[reportWindow];
-    const top = [el("h1", "Reports"), reportSwitcher()];
+    const top = [el("h1", "Digests"), reportSwitcher()];
     const reportDigest = result?.value;
     if (!reportDigest || !ctx) {
-      const status = note(result?.error ? `Report unavailable. ${result.error.message}` : `Loading ${window.label} report…`);
+      const status = note(result?.error ? `Digest unavailable. ${result.error.message}` : `Loading ${window.label} digest…`);
       status.setAttribute("role", "status");
       return [...top, status, ...(reportDigest ? [reportMarkdown(reportDigest.markdown)] : [])];
     }
@@ -1547,22 +1507,24 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const generatedAt = reportDigest.generatedAt;
     const shipped = shippedItems(ctx, generatedAt, window.days);
     const lanesById = new Map(lanes.map((lane) => [lane.id, lane]));
-    return [...top, ...(result.error ? [note(`Stale report data. ${result.error.message}`)] : []),
+    return [...top, ...(result.error ? [note(`Stale digest data. ${result.error.message}`)] : []),
       reportVerdict(window, generatedAt, shipped, ctx.decisions, ctx.spend[window.spend]),
-      group("div", "grid", reportDecisions(ctx, lanesById), reportShipped(window, shipped, lanesById)),
-      reportScorecard(lanes, ctx, monday(Date.parse(generatedAt))), reportSpend(ctx), reportMarkdown(reportDigest.markdown)];
+      reportShipped(window, shipped, lanesById), reportMarkdown(reportDigest.markdown)];
   }
 
   const routes = {
-    overview: ["Overview", "Home", "home"],
-    decisions: ["Decisions", "Decisions", "decision"],
-    lanes: ["Lanes", "Lanes", "layers"],
-    report: ["Reports", "Report", "report"],
+    overview: ["Overview", "home", "workspace"],
+    decisions: ["Decisions", "decision", "workspace"],
+    lanes: ["Lanes", "layers", "workspace"],
+    factory: ["Factory", "chart", "analytics"],
+    adoption: ["Adoption", "activity", "analytics"],
+    digests: ["Digests", "report", "analytics"],
   };
   function route() {
     const hash = location.hash.slice(1);
     if (hash.startsWith("lane/")) return "lane";
-    if (hash === "blog-views") return hash;
+    if (hash === "report") return "digests";
+    if (hash === "blog-views") return "adoption";
     return Object.hasOwn(routes, hash) ? hash : "overview";
   }
   function laneSlug() {
@@ -1575,26 +1537,26 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   }
   function routeEndpoint() {
     const selected = route();
-    if (selected === "report") return digestEndpoint(reportWindow);
+    if (selected === "digests") return digestEndpoint(reportWindow);
     if (selected !== "lane") return null;
     const slug = laneSlug();
     return slug === null ? null : `/v1/lanes/${encodeURIComponent(slug)}/detail`;
   }
   function navigation(mobile) {
-    return Object.entries(routes).map(([key, [desktopLabel, mobileLabel, mark]]) => {
+    return Object.entries(routes).map(([key, [label, mark, section]]) => {
       const badge = el("span", "", "nav-count");
       badge.hidden = true;
       const markNode = mobile ? group("span", "tab-icon", icon(mark), badge) : icon(mark);
-      const link = group("a", mobile ? "" : "lineup", markNode, el("span", mobile ? mobileLabel : desktopLabel));
+      const link = group("a", mobile ? "" : "lineup", markNode, el("span", label));
       if (!mobile) link.append(badge);
       link.href = `#${key}`;
-      return { key, badge, link, mobile };
+      return { key, badge, link, mobile, section };
     });
   }
 
   function render() {
     const selected = route();
-    const navKey = selected === "lane" ? "lanes" : selected === "blog-views" ? "overview" : selected;
+    const navKey = selected === "lane" ? "lanes" : selected;
     for (const { key, badge, link, mobile } of navItems) {
       if (key === navKey) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
@@ -1606,12 +1568,15 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
     const active = document.activeElement;
     const focus = active?.dataset?.focus;
     const result = routeResult?.endpoint === routeEndpoint() ? routeResult : undefined;
+    chartObserver?.disconnect();
+    chartObserver = undefined;
     const nodes = selected === "lane" ? laneDetailView(result, laneSlug(), Date.now())
-      : selected === "report" ? reportView(result)
-        : selected === "blog-views" ? blogViewsDetail(ctx)
-          : !ctx ? [el("h1", routes[selected][0])]
-            : selected === "decisions" ? decisionsView(ctx)
-              : selected === "lanes" ? lanesDirectory(ctx) : overview(ctx);
+      : selected === "digests" ? reportView(result)
+        : !ctx ? [el("h1", routes[selected][0])]
+          : selected === "decisions" ? decisionsView(ctx)
+            : selected === "lanes" ? lanesDirectory(ctx)
+              : selected === "factory" ? factoryView(ctx)
+                : selected === "adoption" ? adoptionView(ctx.adoption) : overview(ctx);
     view.replaceChildren(...nodes);
     const heading = view.querySelector("h1");
     if (heading) {
@@ -1643,18 +1608,20 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   let routeRequest;
   let lastSuccess;
   let refreshFailed = false;
-  const hostCount = () => `${ctx.health.hosts.filter(({ connectionState }) => connectionState === "connected").length}/${ctx.health.hosts.length}`;
   function updateAge() {
     if (lastSuccess) {
-      byId("live").textContent = `${hostCount()} hosts · ${refreshFailed ? "last update" : "updated"} ${duration(Date.now() - lastSuccess)} ago`;
+      const age = duration(Date.now() - lastSuccess);
+      byId("live").title = `${refreshFailed ? "Last successful update" : "Updated"} ${age} ago`;
+      byId("rail-hosts").title = byId("live").title;
     }
   }
   function updateStatus() {
+    const status = hostStatus(ctx?.health.hosts);
     if (ctx) {
-      byId("rail-hosts").textContent = `${hostCount()} connected`;
-      byId("rail-spend").textContent = `Weekly Semon · ${money(amount(ctx.spend.weekly))}`;
+      byId("live").textContent = byId("rail-hosts").textContent = status.label;
+      byId("rail-spend").textContent = `Weekly spend · ${money(amount(ctx.spend.weekly))}`;
     }
-    const tone = refreshFailed ? "warn" : "good";
+    const tone = refreshFailed ? "warn" : status.tone;
     byId("live-dot").className = `dot ${tone}`;
     byId("rail-dot").className = `dot ${tone}`;
     updateAge();
@@ -1716,17 +1683,27 @@ main { width: min(100%, 728px); min-width: 0; margin-inline: auto; padding: 10px
   }
 
   const navItems = [...navigation(false), ...navigation(true)];
-  for (const { link, mobile } of navItems) byId(mobile ? "tabbar" : "rail-nav").append(link);
+  for (const [section, label] of [["workspace", "Workspace"], ["analytics", "Analytics"]]) {
+    byId("rail-nav").append(group("div", "rail-group", el("p", label, "eyebrow"),
+      ...navItems.filter((item) => !item.mobile && item.section === section).map(({ link }) => link)));
+  }
+  byId("tabbar").append(...navItems.filter(({ mobile }) => mobile).map(({ link }) => link));
   for (const node of document.querySelectorAll("[data-icon]")) node.append(icon(node.dataset.icon));
+  function openBlogBookmark() {
+    if (location.hash === "#blog-views") showAllPages = true;
+  }
   window.addEventListener("hashchange", () => {
+    chartActiveDay = undefined;
+    openBlogBookmark();
     render();
     if (token || proxyAuth) void refreshRoute();
     window.scrollTo(0, 0);
     byId("view").querySelector("h1")?.focus({ preventScroll: true });
   });
+  openBlogBookmark();
   render();
   if (token || proxyAuth) {
-    if (route() !== "lane" && route() !== "report") byId("view").append(el("p", "Loading dashboard…", "muted loading"));
+    if (route() !== "lane" && route() !== "digests") byId("view").append(el("p", "Loading dashboard…", "muted loading"));
     void refresh();
     setInterval(updateAge, 1_000);
   } else {
