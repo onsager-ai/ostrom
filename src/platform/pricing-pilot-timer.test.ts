@@ -84,10 +84,10 @@ test("success sends the exact report and producer window to SSH", () => {
     const result = spawnSync("bash", [wrapper], { env: f.env, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(readFileSync(f.producerArgs, "utf8").trim().split("\n"), [
-      "--semon", "/tmp/semon-fixture", "--since", "2026-12-01T02:00:00Z", "--until", "2026-12-01T04:00:00Z",
+      f.script, "--semon", "/tmp/semon-fixture", "--since", "2026-12-01T02:00:00Z", "--until", "2026-12-01T04:00:00Z",
     ]);
     assert.equal(readFileSync(f.stdin, "utf8"), report);
-    assert.match(readFileSync(f.log, "utf8"), /-- example\.invalid ostrom --json spend record-pricing-pilot --stdin-json/);
+    assert.match(readFileSync(f.log, "utf8"), /-- example\.invalid "\$HOME\/\.local\/bin\/ostrom" --json spend record-pricing-pilot --stdin-json/);
   } finally { f.cleanup(); }
 });
 

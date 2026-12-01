@@ -7,7 +7,6 @@ THERMAL_GATE_BIN="${THERMAL_GATE_BIN:-agent-workbench}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 OSTROM_PRICING_WINDOW_HOURS="${OSTROM_PRICING_WINDOW_HOURS:-2}"
 OSTROM_REMOTE_HOST="${OSTROM_REMOTE_HOST:-}"
-OSTROM_REMOTE_BIN="${OSTROM_REMOTE_BIN:-$HOME/.local/bin/ostrom}"
 UNTIL_UTC="${UNTIL_UTC:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 SINCE_UTC="${SINCE_UTC:-$(date -u -d "$OSTROM_PRICING_WINDOW_HOURS hours ago" +%Y-%m-%dT%H:%M:%SZ)}"
 
@@ -16,8 +15,8 @@ if [[ ! -f "$SEMON_PRICING_SCRIPT" ]]; then
   exit 1
 fi
 
-if [[ -z "${OSTROM_REMOTE_CMD:-}" && -z "$OSTROM_REMOTE_HOST" ]]; then
-  echo "OSTROM_REMOTE_HOST must be configured when OSTROM_REMOTE_CMD is unset" >&2
+if [[ -z "$OSTROM_REMOTE_HOST" ]]; then
+  echo "OSTROM_REMOTE_HOST must be configured" >&2
   exit 1
 fi
 
@@ -38,9 +37,5 @@ if [[ ! -s "$report_file" ]]; then
   exit 1
 fi
 
-if [[ -n "${OSTROM_REMOTE_CMD:-}" ]]; then
-  OSTROM_REMOTE_BIN="$OSTROM_REMOTE_BIN" bash -c "$OSTROM_REMOTE_CMD" <"$report_file"
-else
-  ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$OSTROM_REMOTE_HOST" \
-    "$OSTROM_REMOTE_BIN --json spend record-pricing-pilot --stdin-json" <"$report_file"
-fi
+ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$OSTROM_REMOTE_HOST" \
+  '"$HOME/.local/bin/ostrom" --json spend record-pricing-pilot --stdin-json' <"$report_file"
