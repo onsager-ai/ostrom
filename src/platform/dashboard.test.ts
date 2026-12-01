@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
 import type { OutgoingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -95,9 +95,9 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
       assert.equal((await read(url, "/v1/hosts", { ...headers, origin: "https://foreign.example" })).status, 403);
       assert.equal((await read(url, "/v1/decisions", headers, "POST")).status, 405);
       assert.equal((await read(url, "/v1/spend/rollups", headers, "POST")).status, 405);
-      for (const path of ["/v1/m4/hosts", "/v1/m4/audit"]) {
+      for (const [path, status] of [["/v1/m4/hosts", 200], ["/v1/m4/audit", 403]] as const) {
         assert.equal((await read(url, path)).status, 401);
-        assert.equal((await read(url, path, headers)).status, 200);
+        assert.equal((await read(url, path, headers)).status, status);
         assert.equal((await read(url, path, headers, "POST")).status, 405);
       }
       const pilotPath = "/v1/pilot-attempts";
@@ -1298,7 +1298,7 @@ test("Control is routable from the sidebar and palette and keeps six mobile dest
   assert.deepEqual(JSON.parse(String(request?.options.body)), target);
 });
 
-test("Control requests a fresh confirmation token after a failed submit", async () => {
+test("Control clears the confirmation tooltip after a token request fails and retries with fresh tokens", async () => {
   const host = {
     id: "fixture-host", hostLabel: "Fixture machine", connectorKind: "t3", capabilities: ["pair_code"],
     status: "reachable", accessCeiling: "approval-required",
@@ -1308,7 +1308,10 @@ test("Control requests a fresh confirmation token after a failed submit", async 
   let submissions = 0;
   const browser = await previewFunctions(true, (request) => {
     if (request === "/v1/m4/hosts") return { hosts: [host] };
-    if (request === "/v1/m4/confirmations") return { confirmationToken: `confirmation-${++confirmations}` };
+    if (request === "/v1/m4/confirmations") {
+      if (++confirmations === 1) throw new Error("Confirmation request failed");
+      return { confirmationToken: `confirmation-${confirmations}` };
+    }
     if (request === path) {
       if (++submissions === 1) throw new Error("Confirmation expired");
       return { host, challenge: { id: "fixture-challenge", method: "code", instructions: "Enter the host code" } };
@@ -1323,15 +1326,46 @@ test("Control requests a fresh confirmation token after a failed submit", async 
   const card = previewNodes(view).find(({ className }) => className.includes("control-confirm"));
   const submit = card && previewNodes(card).find(({ tag }) => tag === "button");
   assert(submit);
+  assert.equal(submit.disabled, false);
+  assert.equal(submit.title, "");
+  assert.match(previewText(view), /Confirmation request failed/);
   await submit.events.get("click")?.();
   assert.equal(submit.disabled, false);
   assert.match(previewText(view), /Confirmation expired/);
   await submit.events.get("click")?.();
   assert.deepEqual(browser.calls.filter((call) => call.path === path)
-    .map(({ options }) => JSON.parse(String(options.body)).confirmationToken), ["confirmation-1", "confirmation-2"]);
+    .map(({ options }) => JSON.parse(String(options.body)).confirmationToken), ["confirmation-2", "confirmation-3"]);
 });
 
-test("M4 dashboard writes trust only same-origin Access-authenticated owners", async (t) => {
+test("M4 dashboard GETs forward the Access assertion only to M4 routes", async (t) => {
+  const { socketPath, publicUrl } = await publicOptions(t);
+  const access = fixtureAccess();
+  const assertion = access.assertion("fixture-owner@example.test");
+  const upstream = createServer((incoming, outgoing) => {
+    const received = incoming.headers["cf-access-jwt-assertion"];
+    outgoing.writeHead(200).end(JSON.stringify({ forwarded: received === assertion, present: received !== undefined }));
+  });
+  await new Promise<void>((resolve, reject) => {
+    upstream.once("error", reject);
+    upstream.listen(socketPath, resolve);
+  });
+  t.after(() => new Promise<void>((resolve, reject) => upstream.close((error) => error ? reject(error) : resolve())));
+  const dashboard = await startPlatformDashboard({ socketPath, publicUrl, cfAccess: access.options });
+  t.after(() => dashboard.close());
+  const base = new URL(dashboard.url);
+  const headers = { host: new URL(publicUrl).host, "cf-access-jwt-assertion": assertion };
+  for (const path of ["/v1/m4/hosts/fixture-host/projects", "/v1/m4/hosts/fixture-host/models",
+    "/v1/m4/hosts/fixture-host/sessions", "/v1/m4/audit?limit=1"]) {
+    const response = await read(base, path, headers);
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body), { forwarded: true, present: true });
+  }
+  const response = await read(base, "/v1/hosts", headers);
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(response.body), { forwarded: false, present: false });
+});
+
+test("M4 dashboard-sensitive reads require Access-authenticated owners and writes also require same origin", async (t) => {
   const owner = "fixture-owner@example.test";
   const other = "fixture-viewer@example.test";
   const chief = "fixture-chief";
@@ -1421,6 +1455,18 @@ test("M4 dashboard writes trust only same-origin Access-authenticated owners", a
   assert.equal(allowed.status, 200);
   assert.equal(JSON.parse(allowed.body).mode, "queue");
   assert.equal(t3.calls.at(-1)?.args.mode, "queue");
+
+  const ownerHeaders = access(owner);
+  const ownerAssertion = ownerHeaders["cf-access-jwt-assertion"];
+  const rejected = [{}, { "cf-access-jwt-assertion": ownerAssertion.replace(/[^.]+$/, "tampered") }, access(other)];
+  const hostPath = `/v1/m4/hosts/${host.id}`;
+  for (const [path, field] of [[hostPath + "/projects", "projects"], [hostPath + "/models", "providers"],
+    [hostPath + "/sessions", "sessions"], ["/v1/m4/audit?limit=1", "entries"]] as const) {
+    for (const extra of rejected) assert.equal((await read(base, path, { ...headers, ...extra })).status, 403, path);
+    const response = await read(base, path, { ...headers, ...ownerHeaders });
+    assert.equal(response.status, 200, path);
+    assert.equal(JSON.parse(response.body)[field].length, 1, path);
+  }
 });
 
 test("a local dashboard bearer without an authenticated owner email cannot write M4", async (t) => {

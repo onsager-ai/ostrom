@@ -83,6 +83,12 @@ export class M4Control {
     return connectorKind === this.adapter.kind ? this.adapter.capabilities : [];
   }
 
+  requireOwner(identity: string | M4WritePolicyError): VerifiedOwnerActor {
+    if (identity instanceof M4WritePolicyError) throw identity;
+    assertWritePolicyConfigured(this.config);
+    return verifyOwnerActor(identity, this.config.ownerEmails);
+  }
+
   async read(hostId: string, resource: string) {
     const host = this.store.getOrchestratorHost(hostId);
     if (host?.connectorKind !== "t3") throw new PlatformNotFoundError("T3 host not found");
@@ -100,9 +106,7 @@ export class M4Control {
     const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() || null : null;
     let actor: VerifiedOwnerActor | undefined;
     try {
-      if (identity instanceof M4WritePolicyError) throw identity;
-      assertWritePolicyConfigured(this.config);
-      actor = verifyOwnerActor(identity, this.config.ownerEmails);
+      actor = this.requireOwner(identity);
       if (action === undefined || (body.secondStep !== undefined && typeof body.secondStep !== "boolean")) {
         throw new PlatformValidationError("invalid confirmation request");
       }
@@ -164,9 +168,7 @@ export class M4Control {
         : hostRoute?.[2] === "unlink" ? "unlink"
         : sessionRoute === "lifecycle" ? lifecycleActions.find((choice) => choice === body.action) ?? "lifecycle"
         : oneOf(sessionRoute, ["start", "send", "interrupt", "stop"] as const, "session action");
-      if (identity instanceof M4WritePolicyError) throw identity;
-      assertWritePolicyConfigured(this.config);
-      actor = verifyOwnerActor(identity, this.config.ownerEmails);
+      actor = this.requireOwner(identity);
       if (auditAction === "lifecycle") throw new PlatformValidationError("invalid lifecycle action");
       action = auditAction;
       if ((host !== null && host.connectorKind !== "t3") || (newPairing && body.connectorKind !== undefined && body.connectorKind !== "t3")) {

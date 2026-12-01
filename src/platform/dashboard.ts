@@ -50,10 +50,10 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     host === (publicOrigin?.host ?? authority) && (origin === undefined || origin === (publicOrigin?.origin ?? `http://${authority}`));
   function proxy(outgoing: ServerResponse, path: string, body?: string, assertion?: string) {
     const upstream = request({ socketPath, method: body === undefined ? "GET" : "POST", path,
-      ...(body === undefined ? {} : { headers: {
-        "content-type": "application/json", "content-length": Buffer.byteLength(body),
+      headers: {
+        ...(body === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(body) }),
         ...(assertion === undefined ? {} : { "cf-access-jwt-assertion": assertion }),
-      } }),
+      },
     }, (response) => {
       outgoing.writeHead(response.statusCode ?? 502, { "Content-Type": "application/json; charset=utf-8" });
       response.once("error", () => outgoing.destroy());
@@ -132,7 +132,7 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     if (publicOrigin === undefined && !authorized(authorization)) {
       return send(outgoing, 401, "Unauthorized");
     }
-    proxy(outgoing, path);
+    proxy(outgoing, path, undefined, pathname.startsWith("/v1/m4/") && assertions?.length === 1 ? assertions[0] : undefined);
   });
   // Node delivers CONNECT outside the ordinary request handler.
   server.on("connect", (_incoming, socket) => {

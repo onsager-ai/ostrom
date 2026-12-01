@@ -77,13 +77,16 @@ export async function dispatchPlatformRequest(
   const body = async <T extends object>() => objectBody<T>(await readBody());
 
   if (get && route === "/v1/health") return ok({ ok: true });
-  if (m4 !== undefined) {
-    if (post && isM4WriteRoute(route)) {
-      const identity = await m4.authenticate();
-      const data = identity instanceof M4WritePolicyError ? {} : await body<Record<string, unknown>>();
-      return ok(await m4.control.write(route, data, identity));
-    }
-    const hostRead = get ? /^\/v1\/m4\/hosts\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(projects|models|sessions)$/.exec(route) : null;
+  if (m4 !== undefined && post && isM4WriteRoute(route)) {
+    const identity = await m4.authenticate();
+    const data = identity instanceof M4WritePolicyError ? {} : await body<Record<string, unknown>>();
+    return ok(await m4.control.write(route, data, identity));
+  }
+  const hostRead = get ? /^\/v1\/m4\/hosts\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(projects|models|sessions)$/.exec(route) : null;
+  const auditRead = get && route === "/v1/m4/audit";
+  if (hostRead !== null || auditRead) {
+    if (m4 === undefined) throw new M4WritePolicyError("policy_unconfigured", "M4 owner authentication is unavailable");
+    m4.control.requireOwner(await m4.authenticate());
     if (hostRead?.[1] !== undefined && hostRead[2] !== undefined) return ok(await m4.control.read(hostRead[1], hostRead[2]));
   }
   if (get && route === "/v1/m4/hosts") {
@@ -93,7 +96,7 @@ export async function dispatchPlatformRequest(
     }));
     return ok({ generatedAt: now.toISOString(), hosts });
   }
-  if (get && route === "/v1/m4/audit") {
+  if (auditRead) {
     const limit = query.get("limit");
     if (limit !== null && !/^[0-9]+$/.test(limit)) throw new PlatformValidationError("invalid limit");
     return ok({
@@ -356,11 +359,11 @@ export async function startPlatformApiServer({ store, socketPath, env = process.
       });
     }
   } catch (error) {
-    console.error("M4 writes disabled due to invalid Cloudflare Access configuration.", (error as Error).message);
+    console.error("M4 owner routes disabled due to invalid Cloudflare Access configuration.", (error as Error).message);
   }
   async function authenticate(assertions: string[] | undefined): Promise<string | M4WritePolicyError> {
     if (verifyAccess === undefined) {
-      return new M4WritePolicyError("policy_unconfigured", "configure the Cloudflare Access team domain and audience before writing");
+      return new M4WritePolicyError("policy_unconfigured", "configure the Cloudflare Access team domain and audience");
     }
     const claims = await verifyAccess(assertions);
     if (!claims || !claims.email?.trim()) {
