@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import { adoptionSnapshot, blueskyPost, blueskyProfile, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
+import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
 import { DecisionStateError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
 import type { CreateDecisionInput, T3HostUpdate, T3PrInput } from "./store.ts";
@@ -47,7 +48,8 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
-  db.exec("DROP TABLE owner_interaction_hourly");
+  db.exec("DROP TABLE semon_pricing_pilot");
+  if (fromVersion <= 19) db.exec("DROP TABLE owner_interaction_hourly");
   if (fromVersion <= 18) db.exec("DROP TABLE github_merged_pr; DROP TABLE owner_interaction_rollup; DROP TABLE owner_interaction_source");
   if (fromVersion <= 17) db.exec("DELETE FROM policy_rule WHERE code = 'digest_reminder'");
   if (fromVersion <= 16) db.exec("ALTER TABLE github_pr_check DROP COLUMN merged_checked_at");
@@ -770,7 +772,7 @@ test("migration 19 preserves decision references, audit history and daily intera
   rewindMigrations(db, 19);
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 19);
+  assert.equal(db.prepare("SELECT version FROM platform_schema_version WHERE version = 19").get()?.["version"], 19);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'owner_interaction_hourly'").get()?.["strict"], 1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   assert.deepEqual(upgraded.getDecision(decision.id), decision);
@@ -782,6 +784,26 @@ test("migration 19 preserves decision references, audit history and daily intera
   const resolved = upgraded.resolveDecision(reply.id, { action: "reply", note: "Different next step" });
   assert.equal(resolved.status, "resolved");
   assert.throws(() => db.exec("UPDATE decision SET title = 'changed' WHERE id = 'reply'"), /decision is immutable/);
+});
+
+test("migration 20 adds one replaceable Semon pricing pilot report and preserves existing spend", (t) => {
+  const { store, db, path } = disk(t);
+  const snapshot = store.upsertSpendSnapshot({ sessionUid: "session-1", source: "semon", billedUsd: 8 });
+  rewindMigrations(db, 20);
+  const upgraded = PlatformStore.open(path);
+  t.after(() => upgraded.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 20);
+  assert.equal(upgraded.getSemonPricingPilotReport(), null);
+  assert.deepEqual(upgraded.getSpendSnapshot(snapshot.sessionUid), snapshot);
+  assert.deepEqual(upgraded.recordSemonPricingPilotReport(semonPricingPilot), semonPricingPilot);
+  upgraded.recordSemonPricingPilotReport(semonPricingPilot);
+
+  const reopened = PlatformStore.open(path);
+  t.after(() => reopened.close());
+  assert.deepEqual(reopened.getSemonPricingPilotReport(), semonPricingPilot);
+  reopened.recordSemonPricingPilotReport(emptySemonPricingPilot);
+  assert.deepEqual(upgraded.getSemonPricingPilotReport(), emptySemonPricingPilot);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM semon_pricing_pilot").get()?.["count"], 1);
 });
 
 const s5BaselineSource =

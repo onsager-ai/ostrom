@@ -8,6 +8,7 @@ import { readSpendSummary } from "./budget-observer.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
+import { SemonPricingPilotValidationError } from "./spend.ts";
 import { DecisionStateError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
@@ -112,6 +113,10 @@ export async function dispatchPlatformRequest(
     const payload = await readBody();
     return ok(Array.isArray(payload) ? store.upsertSpendRollups(payload.map(objectBody<SpendRollup>))
       : store.upsertSpendRollup(objectBody<SpendRollup>(payload)));
+  }
+  if (route === "/v1/spend/pricing-pilot") {
+    if (get) return ok(store.getSemonPricingPilotReport());
+    if (post) return ok(store.recordSemonPricingPilotReport(await readBody()));
   }
   if (get && route === "/v1/spend/summary") {
     const filter = {
@@ -254,7 +259,8 @@ function sqliteStatus(error: Error): number | undefined {
 
 function apiError(error: unknown): PlatformApiError {
   if (error instanceof PlatformApiError) return error;
-  if (error instanceof PlatformValidationError || error instanceof SyntaxError || error instanceof URIError) {
+  if (error instanceof PlatformValidationError || error instanceof SemonPricingPilotValidationError
+    || error instanceof SyntaxError || error instanceof URIError) {
     return new PlatformApiError(400, error.message);
   }
   if (error instanceof PlatformNotFoundError) return new PlatformApiError(404, error.message);

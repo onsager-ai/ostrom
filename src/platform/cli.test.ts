@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { defaultTrackedReposPath, loadTrackedRepos } from "./config.ts";
+import { semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore } from "./store.ts";
 import type { Decision, DecisionVerification, FrictionEntry, Goal, GoalAuditEvent, Lane, PolicyRule, SpendRollup } from "./types.ts";
 
@@ -150,6 +151,13 @@ for (const transport of ["db", "socket"]) {
     assert.deepEqual(await call("spend", "record-rollup", "--rollup", JSON.stringify(batch)), batch);
     assert.deepEqual(store.getSpendRollup(rollup, rollup.since), batch[0]);
     assert.equal((await run("spend", "record-rollup", "--rollup", "{bad")).code, 2);
+    assert.equal(await call("spend", "pricing-pilot"), null);
+    assert.equal((await run("spend", "record-pricing-pilot")).code, 2);
+    const recordedPilot = await cli([...global, "spend", "record-pricing-pilot", "--stdin-json", "--json"],
+      JSON.stringify(semonPricingPilot));
+    assert.equal(recordedPilot.code, 0, recordedPilot.stderr);
+    assert.deepEqual(JSON.parse(recordedPilot.stdout), semonPricingPilot);
+    assert.deepEqual(await call("spend", "pricing-pilot"), semonPricingPilot);
     assert.notEqual((await run("spend", "summary", "--scope-id", "../unsafe")).code, 0);
     assert.notEqual((await run("spend", "summary", "--period", "yearly")).code, 0);
     assert.notEqual((await run("budget", "set", "--scope", "team", "--period", "weekly",

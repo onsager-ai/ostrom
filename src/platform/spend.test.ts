@@ -1,8 +1,54 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
+import {
+  parseSemonPricingPilotReport, querySemonTeamRollups, refreshSpendSnapshots, SemonCliSpendSource, SemonPricingPilotValidationError,
+} from "./spend.ts";
 import { PlatformStore } from "./store.ts";
-import { SemonCliSpendSource, querySemonTeamRollups, refreshSpendSnapshots } from "./spend.ts";
+
+test("the pricing pilot reader agrees with the pinned Semon report, including empty cohorts", () => {
+  for (const report of [semonPricingPilot, emptySemonPricingPilot]) {
+    assert.deepEqual(parseSemonPricingPilotReport(JSON.parse(JSON.stringify(report))), report);
+  }
+
+  const report = {
+    ...emptySemonPricingPilot,
+    since_utc: "2026-12-01T01:25:00+00:00",
+    until_utc: "2026-12-01T01:25:00.000001+00:00",
+    plain_codex_estimate_label: "  estimate: requested-model list rate, served model unverified\n",
+    billing_mode: null,
+  };
+  assert.deepEqual(parseSemonPricingPilotReport(report), report);
+});
+
+test("the pricing pilot reader rejects missing and malformed fields", () => {
+  const entries = Object.entries(semonPricingPilot);
+  for (const [field] of entries) {
+    const missing = Object.fromEntries(entries.filter(([name]) => name !== field));
+    assert.throws(() => parseSemonPricingPilotReport(missing), {
+      message: `invalid Semon pricing pilot ${field}`,
+    });
+  }
+  const malformed = [
+    null, [], { ...semonPricingPilot, eligible_steps: -1 },
+    { ...semonPricingPilot, eligible_tokens: Number.MAX_SAFE_INTEGER + 1 },
+    { ...semonPricingPilot, verified_or_scenario_95_pct_gate_met: "false" },
+    { ...semonPricingPilot, unsupported_token_share_pct: 101 },
+    { ...semonPricingPilot, plain_codex_estimate_label: null },
+    { ...semonPricingPilot, reported_usd: Infinity },
+    { ...semonPricingPilot, requested_route_standard_list_scenario_usd: "0.005" },
+    { ...semonPricingPilot, unvalued_tokens_by_cause: [] },
+    { ...semonPricingPilot, unvalued_tokens_by_cause: { missing: { tokens: 1, steps: 1, supported: 1 } } },
+    { ...semonPricingPilot, asi_snapshot: 41 },
+    { ...semonPricingPilot, rate_history_fingerprint: "unknown" },
+    { ...semonPricingPilot, since_utc: "2026-11-31T01:25:00Z" },
+    { ...semonPricingPilot, since_utc: semonPricingPilot.until_utc },
+  ];
+  for (const value of malformed) {
+    assert.throws(() => parseSemonPricingPilotReport(value), SemonPricingPilotValidationError);
+  }
+});
 
 const factColumns = [
   "session_uid", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_5m_tokens",

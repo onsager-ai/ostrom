@@ -65,6 +65,8 @@ const usage = `usage: ostrom-platform [--db <path> | --socket <path>] [--json] <
   spend summary [--scope team|lane|agent] [--scope-id ID] [--period daily|weekly|monthly] [--source semon|magpie]
   spend query-semon [--semon-bin <path>]
   spend record-rollup --rollup JSON
+  spend record-pricing-pilot --stdin-json
+  spend pricing-pilot
   factory sync-merges [--tracked-repos-file <path>] [--days N]
   owner-interactions collect --host HOST_ID [--t3-db <path>]
   owner-interactions record-rollup --stdin-json
@@ -153,6 +155,8 @@ const commands = new Map<string, { operands: number; flags: string }>([
   ["spend summary", { operands: 0, flags: "scope scope-id period source" }],
   ["spend query-semon", { operands: 0, flags: "semon-bin" }],
   ["spend record-rollup", { operands: 0, flags: "rollup" }],
+  ["spend record-pricing-pilot", { operands: 0, flags: "stdin-json" }],
+  ["spend pricing-pilot", { operands: 0, flags: "" }],
   ["factory sync-merges", { operands: 0, flags: "tracked-repos-file days" }],
   ["owner-interactions collect", { operands: 0, flags: "host t3-db" }],
   ["owner-interactions record-rollup", { operands: 0, flags: "stdin-json" }],
@@ -504,6 +508,11 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       })) };
     case "spend record-rollup":
       return { data: await call("POST", "/v1/spend/rollups", parseJson(required("rollup"), "rollup")) };
+    case "spend record-pricing-pilot":
+      if (!flags.has("--stdin-json")) throw new UsageError("spend record-pricing-pilot requires --stdin-json");
+      return { data: await call("POST", "/v1/spend/pricing-pilot", parseJson(await text(stdin), "stdin-json")) };
+    case "spend pricing-pilot":
+      return { data: await call("GET", "/v1/spend/pricing-pilot") };
     case "factory sync-merges": {
       const days = parseNumber(optional("days"), "days") ?? 21;
       if (!Number.isSafeInteger(days) || days < 1) throw new UsageError("--days must be a positive integer");
