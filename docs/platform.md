@@ -172,6 +172,10 @@ successful products and exits non-zero with the failed slugs. Fix the reported p
 the same command. A same-day rerun updates the snapshot and overlapping daily buckets. Check
 `adoption summary --json` for the capture dates and history after a rerun.
 
+The guarded daily Semon pricing-pilot import is installed from
+`contrib/systemd/ostrom-pricing-pilot-import.{sh,service,timer}`. It reads a two-hour UTC window;
+the thermal gate's exit 75 defers that run without sending a report to Ostrom.
+
 GitHub traffic shows the latest complete Monday-aligned bucket available at collection time, or a
 partial bucket if there is no complete one yet. npm and outside contributions cover the previous
 seven complete UTC days. SQLite keeps daily GitHub traffic beyond the provider's retention window.

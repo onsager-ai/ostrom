@@ -1,0 +1,14 @@
+[Unit]
+Description=Import the daily Semon pricing pilot report into Ostrom
+
+[Service]
+Type=oneshot
+CPUQuota=15%
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=128M
+TimeoutStartSec=90
+UMask=0077
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%E/ostrom/pricing-pilot-import.env
+ExecStart=%h/.local/bin/ostrom-pricing-pilot-import
