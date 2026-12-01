@@ -784,14 +784,14 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
     await readFile(new URL("../../docs/brand/favicon.svg", import.meta.url), "utf8"));
 });
 
-async function previewFunctions(proxy: boolean) {
+async function previewFunctions(proxy: boolean, responseFor = (_path: string): unknown => ({ status: "approved" })) {
   const script = await dashboardScript("./dashboard-v2.html");
   const calls: { path: string; options: RequestInit }[] = [];
   const routes: string[] = [];
   const token = "b".repeat(64);
   const location = { hash: proxy ? "#factory" : `#token=${token}`, pathname: "/preview", search: "" };
   const functions = runInNewContext(`${script.slice(0, script.indexOf('  window.addEventListener("hashchange"'))}
-    ({ resolveDecision, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart })`, {
+    ({ resolveDecision, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea })`, {
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
       createElement: mockPreviewElement,
@@ -806,7 +806,7 @@ async function previewFunctions(proxy: boolean) {
     async fetch(path: string, options: RequestInit) {
       calls.push({ path, options });
       if (path.includes("conflict")) return { ok: false, status: 409 };
-      return { ok: true, json: () => ({ status: "approved" }) };
+      return { ok: true, json: () => responseFor(path) };
     },
   });
   return { functions, calls, routes, token };
@@ -823,6 +823,7 @@ interface PreviewTestElement {
   textContent: string;
   className: string;
   hidden: boolean;
+  isConnected: boolean;
   append(...nodes: PreviewTestElement[]): void;
   prepend(...nodes: PreviewTestElement[]): void;
   replaceChildren(...nodes: PreviewTestElement[]): void;
@@ -836,7 +837,7 @@ function mockPreviewElement(tag: string): PreviewTestElement {
   const events = new Map<string, () => void>();
   return {
     tag, attrs, children, events, dataset: {}, style: { setProperty() {} }, classList: { toggle() {} },
-    textContent: "", className: "", hidden: false,
+    textContent: "", className: "", hidden: false, isConnected: true,
     append(...nodes: PreviewTestElement[]) { children.push(...nodes); },
     prepend(...nodes: PreviewTestElement[]) { children.unshift(...nodes); },
     replaceChildren(...nodes: PreviewTestElement[]) { children.splice(0, children.length, ...nodes); },
@@ -886,6 +887,55 @@ test("preview routes preserve adoption keys and legacy bookmarks and only accept
   assert.equal(functions.githubPr("javascript:alert(1)"), undefined);
 });
 
+test("preview Adoption renders missing counts as a dash and preserves zero", async () => {
+  const summary = {
+    products: [{ latest: { name: "Example", slug: "example", stars: null }, views7d: 0 }],
+    publishedPosts: { posts: [{ latest: { label: "Example post", uri: "at://example", likeCount: null, repostCount: 0 } }] },
+    pageViews: [{ latest: { projectSlug: "example", requestPath: "/example", pageviews7d: null, visitors7d: 0 } }],
+  };
+  const { functions, calls } = await previewFunctions(true, () => summary);
+  for (const kind of ["product", "post", "page"]) {
+    const target = mockPreviewElement("div");
+    functions.adoptionView(target, { kind });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const row = target.children[1]?.children[1]?.children[0]?.children[1];
+    assert.deepEqual(row?.children.slice(1).map(({ textContent }) => textContent), ["—", "0"]);
+  }
+  assert.deepEqual(calls.map(({ path }) => path), Array(3).fill("/v1/adoption"));
+});
+
+test("preview Factory ignores superseded and detached range responses", async () => {
+  const initial = Promise.withResolvers<unknown>();
+  const detached = Promise.withResolvers<unknown>();
+  const latest = { granularity: "day", series: [] };
+  const { functions, calls } = await previewFunctions(true, (path) => {
+    if (path.endsWith("range=14d")) return initial.promise;
+    if (path.endsWith("range=7d")) return detached.promise;
+    return latest;
+  });
+  const target = mockPreviewElement("div");
+  functions.rangeArea(target, true);
+  const controls = target.children[0]?.children[1];
+  const output = target.children[2];
+  assert(controls && output);
+  controls.children[0]?.events.get("click")?.();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.match(output.children[0]?.className ?? "", /stack/);
+  const rendered = output.children[0];
+  initial.resolve(latest);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(output.children[0], rendered);
+
+  controls.children[1]?.events.get("click")?.();
+  const loading = output.children[0];
+  assert.equal(loading?.textContent, "Loading Factory activity…");
+  output.isConnected = false;
+  detached.resolve(latest);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(output.children[0], loading);
+  assert.deepEqual(calls.map(({ path }) => path), ["14d", "24h", "7d"].map((range) => `/v1/factory?range=${range}`));
+});
+
 test("preview renders six Factory formulas and distinguishes unobserved buckets from zero", async () => {
   const { functions } = await previewFunctions(true);
   const store = PlatformStore.open(":memory:");
@@ -908,6 +958,15 @@ test("preview renders six Factory formulas and distinguishes unobserved buckets 
     const hits = flatten(plot).filter((node) => node.tag === "button" && !node.className);
     assert.equal(hits.length, 24);
     assert.match(hits[0]?.attrs.get("aria-label") ?? "", /Shipped units: 0\. Total interactions: Unavailable\. Decision prompts: Unavailable\. S5 baseline: 2.2/);
+
+    const withBaselines = { ...data, s5BaselinePerDay: 40, s5BaselinePerBucket: 1.7,
+      ownerInteractionsPerUnit: { ...data.ownerInteractionsPerUnit, decisionPromptsPerDay: 20 } };
+    const promptKpi = flatten(functions.factoryKpis(withBaselines)).map(({ textContent }) => textContent).join(" ");
+    assert.match(promptKpi, /-50% vs S5/);
+    assert.match(promptKpi, /S5 1\.7\/hr/);
+    assert.match(promptKpi, /S5 reference is 40\/day or 1\.7\/hr/);
+    const customHit = flatten(functions.factoryChart(withBaselines)).find((node) => node.tag === "button" && !node.className);
+    assert.match(customHit?.attrs.get("aria-label") ?? "", /S5 baseline: 1\.7/);
   } finally {
     store.close();
   }

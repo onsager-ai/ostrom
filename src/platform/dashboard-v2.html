@@ -118,7 +118,8 @@ a.kpi-cell:hover { background: var(--hover) }
 .metadata { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 4px 12px }
 .metadata dt { color: var(--muted) }
 .action-area { padding-top: 16px; border-top: 1px solid var(--line) }
-.btn-primary { background: var(--emerald); color: #09090b; font-weight: 650 }
+.btn-primary { background: #2f7355; color: #ffffff; font-weight: 650 }
+.btn-primary:enabled:hover { background: #28654a }
 .reply-input, .search, .custom-bar input {
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 6px 9px; min-width: 0;
 }
@@ -202,7 +203,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .stat-row { gap: 10px }
   .stat-row .kpi-val { font-size: 21px }
   .stat-row .kpi-cell { margin: 0; padding: 0 }
-  .lane-head, .lane-row { grid-template-columns: minmax(0, 1fr) 60px 52px 49px; gap: 6px; padding-inline: 3px }
+  .lane-head, .lane-row { grid-template-columns: minmax(0, 1fr) 74px 52px 43px; gap: 6px; padding-inline: 3px }
+  .lane-head > span { white-space: nowrap }
   .hide-sm { display: none }
   .topbar-right { gap: 4px }
   .crumbs .adoption-root { display: none }
@@ -311,9 +313,9 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   const pill = (text, tone = "") => el("span", text, `pill ${tone}`);
   const number = (value) => Number.isFinite(value) ? value.toLocaleString("en-US") : "—";
   const percent = (value) => value == null ? "—" : `${number(value * 100)}%`;
-  function baselineBadge(promptsPerDay) {
-    if (promptsPerDay == null) return undefined;
-    const delta = Math.round((promptsPerDay / 53 - 1) * 100);
+  function baselineBadge(promptsPerDay, baselinePerDay) {
+    if (promptsPerDay == null || baselinePerDay === 0) return undefined;
+    const delta = Math.round((promptsPerDay / baselinePerDay - 1) * 100);
     return pill(`${delta > 0 ? "+" : ""}${delta}% vs S5`, delta > 0 ? "warn" : "good");
   }
   const money = (value) => Number.isFinite(value) ? usd.format(value) : "—";
@@ -631,24 +633,30 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   }
   const ranges = [["24h", "24h (Hourly)"], ["7d", "7d"], ["14d", "14d"], ["30d", "30d"], ["custom", "Custom"]];
   const factoryPath = (options) => `/v1/factory?${new URLSearchParams(options)}`;
+  const s5PerDay = (data) => data?.s5BaselinePerDay ?? (data?.granularity === "day" ? data.s5BaselinePerBucket : undefined) ?? 53;
+  const s5PerBucket = (data) => data.s5BaselinePerBucket ?? (data.granularity === "hour" ? 2.2 : s5PerDay(data));
   function factoryChart(data) {
     const hourly = data.granularity === "hour";
-    return chart(data.series.map((bucket) => ({ ...bucket, baseline: data.s5BaselinePerBucket,
+    const baseline = s5PerBucket(data);
+    return chart(data.series.map((bucket) => ({ ...bucket, baseline,
       tooltipLabel: hourly ? `${bucket.bucket.replace("T", " ")}:00 UTC` : `${bucket.bucket} UTC` })),
     seriesDefs, `Factory Activity, ${hourly ? "hourly" : "daily"} UTC buckets`);
   }
   const metricRatio = (a, b) => `${number(a)}/${number(b)}`;
   function factoryKpis(data) {
     const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c, ciFailureRate: f, ciVerifiedMergeRate: m } = data;
-    const baseline = data.granularity === "hour" ? "2.2/hr" : "53/day";
+    const dailyBaseline = s5PerDay(data);
+    const hourly = data.granularity === "hour";
+    const baseline = `${number(s5PerBucket(data))}/${hourly ? "hr" : "day"}`;
+    const hourlyReference = hourly ? ` or ${baseline} in hourly chart buckets` : "";
     return group("div", "kpi-grid",
       kpi("Interactions / Unit", number(i.value), `${number(i.ownerInteractions)} interactions · ${number(i.shippedUnits)} shipped units`, {
         unit: "per unit",
         info: "Typed messages + card answers + secret prompts, divided by merged PRs + completed goals. Daily data can have partial coverage. Hourly totals require complete coverage. Unavailable if interactions are unobserved or output is zero.",
       }),
       kpi("Decision Prompts", number(i.decisionPromptsPerDay), `${number(i.decisionPrompts)} prompts · ${number(i.observedDays)} observed days · S5 ${baseline}`, {
-        unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay),
-        info: "(Card answers + secret prompts) ÷ observed days. The S5 reference is 53/day or 2.2/hr in hourly chart buckets. Hourly totals require complete coverage. Partial daily coverage uses the observed time.",
+        unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay, dailyBaseline),
+        info: `(Card answers + secret prompts) ÷ observed days. The S5 reference is ${number(dailyBaseline)}/day${hourlyReference}. Hourly totals require complete coverage. Partial daily coverage uses the observed time.`,
       }),
       kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} goals completed`, {
         info: "Goals completed inside the range ÷ goals scheduled for overlapping UTC weeks on active lanes. The denominator includes goals set before the end of the range. Unavailable when no goals qualify.",
@@ -731,7 +739,9 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         const foot = (result, caption) => result.status === "rejected" ? errorMessage(result.reason) : caption;
         kpis.replaceChildren(
           kpi("Decisions Inbox", number(pending?.length), foot(inbox, "Pending owner decisions"), { href: "#decisions" }),
-          kpi("Decision Prompts", number(i?.decisionPromptsPerDay), foot(factory, "Card answers + secret prompts · last 7 days"), { href: "#factory", unit: "/ day", badge: baselineBadge(i?.decisionPromptsPerDay) }),
+          kpi("Decision Prompts", number(i?.decisionPromptsPerDay), foot(factory, "Card answers + secret prompts · last 7 days"), {
+            href: "#factory", unit: "/ day", badge: baselineBadge(i?.decisionPromptsPerDay, s5PerDay(factory.value)),
+          }),
           kpi("Shipped (7d)", number(i?.shippedUnits), foot(factory, i ? `${number(i.mergedPrs)} merged PRs · ${number(i.completedGoals)} completed goals` : ""), { href: "#factory", unit: "units" }),
           kpi("Active Lanes", number(active?.length), foot(lanes, "Tracked lanes with active status"), { href: "#lanes" }));
       });
@@ -1067,9 +1077,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         || recentAgents.some(({ id, status }) => id === lane.ownerAgentId && status === "waiting"));
       target.querySelector("h1").textContent = lane.name;
       target.firstChild.append(pill(laneLabels[state], state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : ""));
+      const next = goal && goal.completedAt == null ? `Next step: ${nextStep(goal) ?? "—"} · ` : "";
       const goalBanner = group("section", "rec-strip stack", group("div", "sec-head", el("h2", "Weekly Goal"),
         ...(goal ? [pill(`Week of ${goal.weekStart} · ${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.completedAt ? " Completed" : ""}`, goal.completedAt ? "good" : "")] : [])),
-      ...(goal ? [el("p", goal.statement), goalProgress(goal), note(`Next step: ${nextStep(goal) ?? "—"} · Updated ${timestamp(goal.updatedAt)}`)] : [note("No current-week goal.")]));
+      ...(goal ? [el("p", goal.statement), goalProgress(goal), note(`${next}Updated ${timestamp(goal.updatedAt)}`)] : [note("No current-week goal.")]));
       const panel = el("div", "", "stack");
       function show(tab) {
         if (tab === "prs") {
