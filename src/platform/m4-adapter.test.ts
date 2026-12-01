@@ -5,9 +5,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { loadToken } from "../connectors/t3/tokens.ts";
+import { createServerWritePolicyConfig } from "./m4-write-policy.ts";
+import { M4Control } from "./m4-control.ts";
 import { fixtureEnvironment, fixturePairCode, fixtureProject, fixtureProvider, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { resolveSendDeliveryMode } from "./m4-write-policy.ts";
 import type { HostAccessCeiling, PairingCredential } from "./orchestrator-adapter.ts";
+import type { PlatformStore } from "./store.ts";
 import { T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
 
 test("T3 v0.1.13 PKCE pairing, reads, writes, and unlink use the pinned MCP wire format", async (t) => {
@@ -107,4 +110,49 @@ test("a host pairing code exchanges once and full access requires a separate exp
   await adapter.unlinkHost(hostId);
   assert.deepEqual(await readdir(secretDirectory), []);
   assert.equal(t3.tokens.size, 0);
+});
+
+test("failed full-access re-grant keeps the previous credential and discards only the new one", async (t) => {
+  const t3 = await mockT3(t);
+  const secretDirectory = await mkdtemp(join(tmpdir(), "ostrom-m4-regrant-"));
+  t.after(() => rm(secretDirectory, { recursive: true, force: true }));
+  const hostId = "fixture-host";
+  let saved: PairingCredential | undefined;
+  const adapter = new T3OrchestratorAdapter({
+    secretDirectory, redirectUri: t3.redirectUri,
+    binding: () => saved === undefined ? null : {
+      endpointUrl: t3.endpoint, externalEnvironmentId: null, accessCeiling: "approval-required",
+      tokenSecretRef: saved.tokenSecretRef,
+    },
+  });
+  const pairing = await adapter.startPairing({ hostId, endpointUrl: t3.endpoint, method: "code" });
+  saved = await adapter.approvePairing(hostId, pairing.id, { code: fixturePairCode });
+  const previousRef = saved.tokenSecretRef;
+  const regrant = await adapter.startPairing({ hostId, endpointUrl: t3.endpoint, method: "code" }, "full-access");
+  const host = {
+    id: hostId, connectorKind: "t3", endpointUrl: t3.endpoint,
+  };
+  let discardedNewRef: string | undefined;
+  const store = {
+    getOrchestratorHost: () => host,
+    getOrchestratorHostBinding: () => ({ tokenSecretRef: previousRef }),
+    enforceWritePolicy: () => null,
+    setHostFullAccessOptIn: ({ credential }: { credential: PairingCredential }) => {
+      discardedNewRef = credential.tokenSecretRef;
+      throw new Error("invalid token expiry");
+    },
+  } as unknown as PlatformStore;
+  const control = new M4Control(store, adapter, createServerWritePolicyConfig({ ownerEmails: ["owner@example.test"] }));
+
+  await assert.rejects(control.write(`/v1/m4/hosts/${hostId}/full-access`, {
+    actor: "owner@example.test", ownerConfirmed: true, challengeId: regrant.id, code: fixturePairCode,
+  }), /invalid token expiry/);
+  assert(discardedNewRef);
+  const previousToken = await loadToken(previousRef, secretDirectory);
+  assert(previousToken);
+  assert.equal(t3.revoked.length, 1);
+  assert.notEqual(t3.revoked[0], previousToken.accessToken);
+  assert(t3.tokens.has(previousToken.accessToken));
+  assert.equal(t3.tokens.size, 1);
+  assert.equal(await loadToken(discardedNewRef, secretDirectory), null);
 });

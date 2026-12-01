@@ -8,6 +8,7 @@ import {
 import type { T3AuthorizeOptions, T3OAuthAccess } from "../connectors/t3/oauth.ts";
 import { deleteToken, loadToken, saveToken } from "../connectors/t3/tokens.ts";
 import type { T3Project, T3ReadToolResults, T3ThreadListItem } from "../connectors/t3/types.ts";
+import type { ResolvedSendDeliveryMode } from "./m4-write-policy.ts";
 import type {
   InterruptSessionRequest, LifecycleActionRequest, OrchestratorAdapter, OrchestratorCapability, OrchestratorHost,
   OrchestratorSession, PairingChallenge, PairingCredential, PairingProof, PairingStartRequest, SendMessageRequest,
@@ -170,7 +171,7 @@ export class T3OrchestratorAdapter implements OrchestratorAdapter {
     return { sessionId: threadId, hostId, title, driver, hasPendingQuestion: false, runtimeCeiling, capabilities: sessionCapabilities };
   }
 
-  async sendMessage({ hostId, sessionId, message, mode, clientRequestId }: SendMessageRequest): Promise<void> {
+  async sendMessage({ hostId, sessionId, message, mode, clientRequestId }: Omit<SendMessageRequest, "mode"> & { mode: ResolvedSendDeliveryMode }): Promise<void> {
     const { client, environmentId } = await this.connection(hostId);
     await client.call("t3_thread_send", { environmentId, threadId: sessionId, message, mode, clientRequestId });
   }

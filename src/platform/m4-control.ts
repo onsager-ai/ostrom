@@ -166,13 +166,23 @@ export class M4Control {
         const previous = this.store.getOrchestratorHostBinding(hostId);
         if (previous === null) throw new PlatformNotFoundError("T3 host binding not found");
         const credential = await this.adapter.approvePairing(hostId, text(body.challengeId, "challengeId"), proof(body), access);
+        let updatedHost: ReturnType<PlatformStore["setHostFullAccessOptIn"]>;
         try {
-          await this.adapter.discardCredential(host.endpointUrl, previous.tokenSecretRef);
-          return { host: this.store.setHostFullAccessOptIn({ ...input, enabled, credential }) };
+          updatedHost = this.store.setHostFullAccessOptIn({ ...input, enabled, credential });
         } catch (error) {
-          await this.adapter.discardCredential(host.endpointUrl, credential.tokenSecretRef);
+          try {
+            await this.adapter.discardCredential(host.endpointUrl, credential.tokenSecretRef);
+          } catch {
+            // The old grant remains active; failed cleanup only leaves the unused credential orphaned.
+          }
           throw error;
         }
+        try {
+          await this.adapter.discardCredential(host.endpointUrl, previous.tokenSecretRef);
+        } catch {
+          // The new grant is committed; failed cleanup of the prior credential is an orphan.
+        }
+        return { host: updatedHost };
       }
       if (action === "unlink") {
         if (host.status !== "unlinked") await this.adapter.unlinkHost(hostId);
