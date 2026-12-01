@@ -58,20 +58,30 @@ export interface T3OAuthAuthorization {
   resource?: string;
 }
 
+export type T3OAuthAccess = "read-only" | "approval-required" | "full-access";
+
+const accessScopes: Record<T3OAuthAccess, readonly string[]> = {
+  "read-only": ["orchestration:read"],
+  "approval-required": ["orchestration:read", "orchestration:operate"],
+  "full-access": ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"],
+};
+
 interface T3CodeExchangeOptions {
   clientId: string;
   redirectUri: string;
   code: string;
   verifier: string;
   resource?: string;
+  access?: T3OAuthAccess;
 }
 
 async function oauthRequest(url: string | URL, operation: string, body?: URLSearchParams | string): Promise<Response> {
-  const response = await fetch(url, body === undefined ? { redirect: "error" } : {
+  const transport = { redirect: "error", signal: AbortSignal.timeout(15_000) } as const;
+  const response = await fetch(url, body === undefined ? transport : {
+    ...transport,
     method: "POST",
     headers: { "content-type": typeof body === "string" ? "application/json" : "application/x-www-form-urlencoded" },
     body,
-    redirect: "error",
   });
   if (!response.ok) {
     await response.body?.cancel();
@@ -153,12 +163,12 @@ export function buildAuthorizeUrl(authorizationEndpoint: string | URL, options: 
 
 export function approveWithPairingCode(
   approvalUrlOrOrigin: string | URL,
-  { authorization, code }: { authorization: T3OAuthAuthorization; code: string },
+  { authorization, code, access = "read-only" }: { authorization: T3OAuthAuthorization; code: string; access?: T3OAuthAccess },
 ): Promise<{ redirectTo: string }> {
   const endpoint = new URL("/oauth/mcp/decision", approvalUrlOrOrigin);
   return oauthJson(endpoint, "pairing-code approval", JSON.stringify({
     authorization,
-    decision: { _tag: "pairing-code", access: "read-only", code },
+    decision: { _tag: "pairing-code", access, code },
   }));
 }
 
@@ -178,10 +188,21 @@ export async function exchangeAuthorizationCode(
   const token = await oauthJson<{ access_token: string; token_type: string; expires_in: number; scope: string }>(
     tokenEndpoint, "token exchange", body,
   );
-  if (token.token_type !== "Bearer" || token.scope !== "orchestration:read" ||
-      typeof token.access_token !== "string" || !token.access_token ||
-      !Number.isFinite(token.expires_in) || token.expires_in < 0) {
-    throw new Error("T3 OAuth token exchange did not return a read-only bearer token");
+  const access = options.access ?? "read-only";
+  const scopes = typeof token.scope === "string" ? token.scope.split(/\s+/) : [];
+  const expected = accessScopes[access];
+  const matchingScopes = scopes.length === expected.length && expected.every((scope) => scopes.includes(scope));
+  const validBearer = token.token_type === "Bearer" && typeof token.access_token === "string" && token.access_token.length > 0;
+  if (!validBearer || !matchingScopes || !Number.isFinite(token.expires_in) || token.expires_in < 0
+    || (access !== "read-only" && (token.expires_in === 0 || token.expires_in > 31 * 86_400))) {
+    if (validBearer) {
+      try {
+        await revokeOAuthToken(new URL("/oauth/mcp/revoke", tokenEndpoint), token.access_token);
+      } catch {
+        // Preserve the token validation error if best-effort revocation fails.
+      }
+    }
+    throw new Error(`T3 OAuth token exchange did not return a ${access} bearer token`);
   }
   return { accessToken: token.access_token, expiresAt: now + token.expires_in * 1000 };
 }

@@ -48,6 +48,8 @@ export interface StartSessionRequest {
   projectId: string;
   driver: string;
   prompt: string;
+  title?: string;
+  modelSelection?: { instanceId: string; model: string };
   runtimeCeiling: HostAccessCeiling;
   clientRequestId?: string;
 }
@@ -78,6 +80,17 @@ export interface PairingStartRequest {
   method: "oauth" | "code";
 }
 
+export interface PairingProof {
+  code: string;
+  state?: string;
+  issuer?: string;
+}
+
+export interface PairingCredential {
+  tokenSecretRef: string;
+  tokenExpiresAt: string;
+}
+
 export interface PairingChallenge {
   id: string;
   method: PairingStartRequest["method"];
@@ -96,6 +109,6 @@ export interface OrchestratorAdapter {
   interruptSession(request: InterruptSessionRequest): Promise<void>;
   applyLifecycleAction(request: LifecycleActionRequest): Promise<void>;
   startPairing(request: PairingStartRequest): Promise<PairingChallenge>;
-  approvePairing(hostId: string, challengeId: string): Promise<{ tokenSecretRef: string; tokenExpiresAt: string }>;
+  approvePairing(hostId: string, challengeId: string, proof: PairingProof): Promise<PairingCredential>;
   unlinkHost(hostId: string): Promise<void>;
 }

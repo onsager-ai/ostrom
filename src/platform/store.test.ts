@@ -12,7 +12,7 @@ import type { OperatorAction, PolicyErrorCode, VerifiedOwnerActor } from "./m4-w
 import { pilotAttemptFixture, pilotHost, pilotReport, pilotSha } from "./pilot-attempts.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
-import { DecisionStateError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
+import { DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
 import type { CreateDecisionInput, T3HostUpdate, T3PrInput } from "./store.ts";
 import type { SpendRollup, SyncDigestRemindersInput } from "./types.ts";
 
@@ -885,13 +885,13 @@ function assertM4Denial(store: PlatformStore, action: OperatorAction, code: Poli
   return row;
 }
 
-test("migration 22 upgrades schema 21 and enforces pairing and audit constraints", (t) => {
+test("migrations 22 and 23 upgrade schema 21 and enforce pairing and audit constraints", (t) => {
   const { db, path } = disk(t);
   rewindMigrations(db, 22);
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 22);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 23);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -924,6 +924,33 @@ test("migration 22 upgrades schema 21 and enforces pairing and audit constraints
     assert.throws(() => db.exec(sql), /operator_audit_log is append-only/);
   }
   assert.deepEqual(store.listOperatorAudit(), audit);
+});
+
+test("migration 23 keeps existing delivery modes and restores append-only audit constraints", (t) => {
+  const { db, path } = disk(t);
+  const table = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'operator_audit_log'").get()?.["sql"];
+  assert(typeof table === "string");
+  const v22 = table.replace(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))", "");
+  assert.notEqual(v22, table);
+  db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version = 23");
+  db.exec(v22);
+  const insert = (mode: string | null) => db.prepare(`INSERT INTO operator_audit_log
+    (occurred_at, actor, connector_kind, action, delivery_mode, outcome, detail_json)
+    VALUES ('2026-12-01T00:00:00Z', 'fixture-owner', 't3', 'send', ?, 'succeeded', '{}')`).run(mode);
+  const modes = [null, "auto", "queue", "steer", "restart"];
+  for (const mode of modes) insert(mode);
+  insert("legacy-invalid");
+  const store = PlatformStore.open(path);
+  t.after(() => store.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 23);
+  assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
+    [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
+  assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
+  for (const sql of ["UPDATE operator_audit_log SET delivery_mode = 'queue'", "DELETE FROM operator_audit_log",
+    "INSERT OR REPLACE INTO operator_audit_log SELECT * FROM operator_audit_log"]) {
+    assert.throws(() => db.exec(sql), /operator_audit_log is append-only/);
+  }
+  assert.equal(insert("auto").lastInsertRowid, modes.length + 2);
 });
 
 test("host pairing requires HTTPS for non-loopback endpoints", (t) => {
@@ -973,6 +1000,12 @@ test("the store records write policy denials before throwing the typed error", (
     ["denied", "session_id_required", { policyDenial: "session_id_required" }],
     ["denied", "chief_pm_protected", { policyDenial: "chief_pm_protected" }],
   ]);
+  for (const clientRequestId of ["x".repeat(2_000), "\x00\n\u202e", { malformed: true }]) {
+    const row = assertM4Denial(store, "send", "chief_pm_protected", () =>
+      store.enforceWritePolicy({ ...request, clientRequestId: clientRequestId as string,
+        session: { ...request.session, sessionId: "Chief-Fixture" } }, policy));
+    assert.equal(row.clientRequestId, null);
+  }
   const unconfigured = createServerWritePolicyConfig({ ownerEmails: [ownerEmail] });
   assertM4Denial(store, "send", "policy_unconfigured", () => store.enforceWritePolicy(request, unconfigured));
 });
@@ -1012,7 +1045,12 @@ test("pairing writes require owner clicks and commit the host and audit together
     () => store.setHostFullAccessOptIn({ ...target, enabled: "yes" }));
   db.exec(`CREATE TRIGGER reject_pair_approve BEFORE INSERT ON operator_audit_log WHEN new.action = 'pair_approve'
     BEGIN SELECT RAISE(ABORT, 'reject fixture audit'); END`);
-  assert.throws(() => store.approveHostPairing({ ...pairing, ownerConfirmed: true }), /reject fixture audit/);
+  assert.throws(() => store.approveHostPairing({ ...pairing, ownerConfirmed: true }), (error) => {
+    assert(error instanceof M4AuditWriteError);
+    assert(error.cause instanceof Error);
+    assert.match(error.cause.message, /reject fixture audit/);
+    return true;
+  });
   assert.equal(store.listOrchestratorHosts(now)[0]?.status, "pending");
   assert.equal(db.prepare("SELECT token_secret_ref FROM orchestrator_host_pairing").get()?.["token_secret_ref"], null);
   db.exec("DROP TRIGGER reject_pair_approve");

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { request } from "node:http";
+import type { OutgoingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,12 +12,13 @@ import { offsetDay } from "./adoption.ts";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import type { generateOwnerDigest } from "./digest.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
+import { fixtureAccess, fixtureEnvironment, fixturePairCode, fixtureProject, fixtureProvider, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-policy.ts";
 import type { OrchestratorHost } from "./orchestrator-adapter.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore, weekOf } from "./store.ts";
-import type { OperatorAuditEntry, T3PrInput, T3ThreadSnapshot } from "./store.ts";
+import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { spendWindow } from "./types.ts";
 import type { AdoptionDetail, AdoptionSummary, Decision, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, Goal, GoalAuditEvent, Lane, SpendRollup } from "./types.ts";
 
@@ -25,11 +27,15 @@ const entry = {
   category: "release", recommendation: "Release after review", requestedBy: "product",
 } as const;
 
-async function fixture(t: TestContext, now: () => Date | string = () => new Date()) {
+async function fixture(
+  t: TestContext, now: () => Date | string = () => new Date(), env?: NodeJS.ProcessEnv,
+  fetchAccessJwks?: NonNullable<Parameters<typeof startPlatformApiServer>[0]["fetchAccessJwks"]>,
+) {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-api-"));
   const socketPath = join(directory, "api.sock");
   const store = PlatformStore.open(":memory:", { now });
-  const server = await startPlatformApiServer({ store, socketPath });
+  const server = await startPlatformApiServer({ store, socketPath, fetchAccessJwks,
+    ...(env === undefined ? {} : { env: { XDG_STATE_HOME: directory, ...env } }) });
   t.after(async () => {
     try {
       await server.close();
@@ -225,11 +231,11 @@ test("the reminder API syncs active items and lists open reminders by source", a
   assert.deepEqual(await client.request("GET", "/v1/reminders"), []);
 });
 
-function rawPost(socketPath: string, path: string, body?: string, length?: number):
+function rawPost(socketPath: string, path: string, body?: string, length?: number, extraHeaders?: OutgoingHttpHeaders):
   Promise<{ status: number | undefined; contentType: string | undefined; data: unknown }> {
   return new Promise((resolve, reject) => {
     const headers = length === undefined ? { "transfer-encoding": "chunked" } : { "content-length": length };
-    const req = request({ socketPath, method: "POST", path, headers }, (response) => {
+    const req = request({ socketPath, method: "POST", path, headers: { ...headers, ...extraHeaders } }, (response) => {
       response.setEncoding("utf8");
       let text = "";
       response.on("data", (chunk: string) => { text += chunk; });
@@ -868,4 +874,253 @@ test("adoption detail returns seven calendar days of real data for a product, po
     await assert.rejects(detail(kind, malformed), { status: 400 });
   }
   await assert.rejects(client.request("GET", "/v1/adoption/detail?kind=product"), { status: 400 });
+});
+
+function m4Post(socketPath: string, assertion?: string | string[]) {
+  return async <T = unknown>(path: string, body: object): Promise<T> => {
+    const response = await rawPost(socketPath, path, JSON.stringify(body), undefined,
+      assertion === undefined ? {} : { "cf-access-jwt-assertion": assertion });
+    if (response.status !== 200) {
+      const failure = response.data as { error: string; code?: string };
+      throw new PlatformApiError(response.status ?? 500, failure.error, failure.code);
+    }
+    return response.data as T;
+  };
+}
+
+test("M4 socket requires a valid signed Access identity and audits rejected assertions", async (t) => {
+  const t3 = await mockT3(t);
+  const actor = "fixture-owner@example.test";
+  const access = fixtureAccess();
+  const { socketPath, store } = await fixture(t, () => new Date(), {
+    ...access.env,
+    OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_OWNER_EMAILS: actor,
+    OSTROM_M4_OAUTH_REDIRECT_URI: t3.redirectUri,
+  }, access.options.fetchJwks);
+  const path = "/v1/m4/hosts/pair/start";
+  const body = { actor, ownerConfirmed: true, confirmed: true, endpointUrl: t3.endpoint, hostLabel: "Fixture host" };
+  const valid = access.assertion(actor);
+  const [header, payload, signature] = valid.split(".") as [string, string, string];
+  const tamperedPayload = Buffer.from(JSON.stringify({
+    ...JSON.parse(Buffer.from(payload, "base64url").toString()), email: "other@example.test",
+  })).toString("base64url");
+  const invalid = [
+    undefined, access.assertion(actor, { exp: Date.now() / 1000 - 1 }),
+    `${header}.${tamperedPayload}.${signature}`, access.assertion(actor, { aud: "wrong-audience" }),
+    access.assertion(actor, { iss: "https://other-team.cloudflareaccess.com" }),
+    access.assertion(actor, { nbf: Date.now() / 1000 + 120 }),
+    access.assertion(actor, { email: null }), [valid, valid],
+  ];
+  for (const [index, assertion] of invalid.entries()) {
+    await assert.rejects(m4Post(socketPath, assertion)(path, body), { status: 403, code: "owner_identity_required" });
+    const entries = store.listOperatorAudit({ action: "pair_start" });
+    assert.equal(entries.length, index + 1);
+    assert.equal(entries[0]?.outcome, "denied");
+    assert.equal(entries[0]?.actor, "unverified");
+    assert.equal(entries[0]?.reason, "owner_identity_required");
+  }
+  assert.deepEqual(store.listOrchestratorHosts(), []);
+  const { host } = await m4Post(socketPath, valid)<{ host: OrchestratorHost }>(path, { ...body, actor: "other@example.test" });
+  assert.equal(host.createdBy, actor);
+  const [allowed] = store.listOperatorAudit({ hostId: host.id });
+  assert.equal(allowed?.actor, actor);
+  assert.equal(allowed?.outcome, "succeeded");
+});
+
+test("M4 socket routes pair a host, gate full-access and queue Antigravity sends on T3", async (t) => {
+  const t3 = await mockT3(t);
+  const actor = "fixture-owner@example.test";
+  const access = fixtureAccess();
+  const { client, socketPath, store } = await fixture(t, () => new Date(), {
+    ...access.env,
+    OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_OWNER_EMAILS: actor, OSTROM_M4_OAUTH_REDIRECT_URI: t3.redirectUri,
+  }, access.options.fetchJwks);
+  const post = m4Post(socketPath, access.assertion(actor));
+  const startPath = "/v1/m4/hosts/pair/start";
+  const request = { actor, confirmed: true, hostLabel: "Fixture host", endpointUrl: t3.endpoint };
+  const started = await post<{ host: OrchestratorHost; challenge: { id: string; approvalUrl: string } }>(startPath, request);
+  const { host, challenge } = started;
+  assert.equal(host.status, "pending");
+  const path = `/v1/m4/hosts/${host.id}`;
+  const proof = await t3.browserApproval(challenge.approvalUrl);
+  const complete = { actor, ownerConfirmed: true, challengeId: challenge.id, ...proof };
+  await assert.rejects(m4Post(socketPath)(path + "/pair/complete", complete),
+    { status: 403, code: "owner_identity_required" });
+  const [forgedCompletion] = store.listOperatorAudit({ hostId: host.id, action: "pair_approve" });
+  assert.equal(forgedCompletion?.outcome, "denied");
+  assert.equal(forgedCompletion?.actor, "unverified");
+  await assert.rejects(post(path + "/pair/complete", { ...complete, ownerConfirmed: false }),
+    { status: 403, code: "owner_confirmation_required" });
+  const active = await post<{ host: OrchestratorHost }>(path + "/pair/complete", complete);
+  assert.equal(active.host.status, "reachable");
+  assert.equal(active.host.accessCeiling, "approval-required");
+  assert(!("tokenSecretRef" in active.host));
+  assert(!("tokenSecretRef" in store.listOrchestratorHosts()[0]!));
+  for (const token of t3.tokens) assert(!JSON.stringify(active).includes(token));
+  assert.deepEqual(await client.request("GET", path + "/projects"), { projects: [fixtureProject] });
+  assert.deepEqual(await client.request("GET", path + "/models"), { providers: [fixtureProvider] });
+  const listed = await client.request<{ sessions: { sessionId: string; hasPendingQuestion: boolean }[] }>("GET", path + "/sessions");
+  assert.equal(listed.sessions[0]?.sessionId, fixtureThread.threadId);
+  assert.equal(listed.sessions[0]?.hasPendingQuestion, true);
+  const launch = {
+    ...request, hostId: host.id, projectId: fixtureProject.id, driver: fixtureProvider.driverKind, prompt: "Fixture work",
+    runtimeCeiling: "full-access", providerInstanceId: fixtureProvider.providerInstanceId, model: "fixture-model",
+  };
+  await assert.rejects(post("/v1/m4/sessions/start", launch),
+    { status: 403, code: "full_access_opt_in_required" });
+  await assert.rejects(post(path + "/full-access", { actor, method: "code" }),
+    { status: 403, code: "owner_confirmation_required" });
+  const upgrade = await post<{ host: OrchestratorHost; challenge: { id: string } }>(path + "/full-access", { actor, ownerConfirmed: true, method: "code" });
+  assert.equal(upgrade.host.fullAccessOptIn, false);
+  const upgraded = await post<{ host: OrchestratorHost }>(path + "/full-access", {
+    actor, ownerConfirmed: true, challengeId: upgrade.challenge.id, code: fixturePairCode,
+  });
+  assert.equal(upgraded.host.accessCeiling, "full-access");
+  assert.equal(upgraded.host.fullAccessApprovedBy, actor);
+  assert.equal(t3.revoked.length, 1);
+  await post("/v1/m4/sessions/start", launch);
+  assert.equal(t3.calls.at(-1)?.args.runtimeMode, "full-access");
+  const callCount = t3.calls.length;
+  await assert.rejects(post("/v1/m4/sessions/lifecycle", {
+    hostId: host.id, sessionId: fixtureThread.threadId, action: "unknown",
+  }), { status: 400, message: "invalid lifecycle action" });
+  const [invalidLifecycle] = store.listOperatorAudit({ action: "lifecycle" });
+  assert.equal(invalidLifecycle?.actor, actor);
+  assert.equal(invalidLifecycle?.targetSessionId, fixtureThread.threadId);
+  assert.equal(invalidLifecycle?.outcome, "denied");
+  assert.equal(invalidLifecycle?.reason, "invalid_input");
+  assert.equal(t3.calls.length, callCount);
+  await assert.rejects(post(startPath, { ...request, method: "unknown" }), { status: 400, message: "invalid method" });
+  const [invalidMethod] = store.listOperatorAudit({ action: "pair_start" });
+  assert.equal(invalidMethod?.outcome, "denied");
+  assert.equal(invalidMethod?.reason, "invalid_input");
+  await assert.rejects(post(path + "/full-access", { ownerConfirmed: true, challengeId: "fixture-challenge" }), { status: 400 });
+  const [invalidProof] = store.listOperatorAudit({ action: "full_access_enable" });
+  assert.equal(invalidProof?.outcome, "denied");
+  assert.equal(invalidProof?.reason, "invalid_input");
+
+  const send = {
+    actor, hostId: host.id, sessionId: fixtureThread.threadId, confirmed: true, message: "Fixture follow-up", mode: "steer",
+    driver: "forged-driver", hasPendingQuestion: false,
+  };
+  assert.deepEqual(await post("/v1/m4/sessions/send", send), { ok: true, mode: "queue", forcedQueue: true });
+  assert.equal(t3.calls.at(-1)?.args.mode, "queue");
+  assert.deepEqual(store.listOperatorAudit({ action: "send" }).map(({ outcome, deliveryMode, detail }) => ({ outcome, deliveryMode, detail })),
+    [{ outcome: "succeeded", deliveryMode: "queue", detail: { forcedQueue: true, guardReason: "antigravity_pending_question" } }]);
+
+  const recordOperatorAudit = store.recordOperatorAudit.bind(store);
+  const attempts: RecordOperatorAuditInput["outcome"][] = [];
+  const mockAudit = t.mock.method(store, "recordOperatorAudit", (input: RecordOperatorAuditInput) => {
+    attempts.push(input.outcome);
+    if (input.outcome === "succeeded") throw new Error("fixture audit insert failure");
+    return recordOperatorAudit(input);
+  });
+  const sendsBefore = t3.calls.filter(({ name }) => name === "t3_thread_send").length;
+  try {
+    await assert.rejects(post("/v1/m4/sessions/send", send), {
+      status: 500, code: "audit_write_failed", message: "The T3 action succeeded, but the success audit could not be written",
+    });
+    assert.equal(t3.calls.filter(({ name }) => name === "t3_thread_send").length, sendsBefore + 1);
+    assert.deepEqual(attempts, ["succeeded"]);
+    assert.deepEqual(store.listOperatorAudit({ action: "send" }).map(({ outcome }) => outcome), ["succeeded"]);
+  } finally {
+    mockAudit.mock.restore();
+  }
+
+  t3.fail("t3_thread_send");
+  let failure: unknown;
+  try {
+    await post("/v1/m4/sessions/send", send);
+  } catch (error) {
+    failure = error;
+  }
+  assert(failure instanceof PlatformApiError);
+  assert.equal(failure.status, 502);
+  for (const token of t3.tokens) {
+    assert(!failure.message.includes(token));
+    assert(!JSON.stringify(store.listOperatorAudit()).includes(token));
+  }
+  assert.equal(store.listOperatorAudit({ action: "send" })[0]?.outcome, "failed");
+  const unlink = await post<{ host: OrchestratorHost }>(path + "/unlink", {
+    actor, confirmed: true, secondConfirmed: true, reason: "Fixture cleanup",
+  });
+  assert.equal(unlink.host.status, "unlinked");
+  assert.equal(t3.tokens.size, 0);
+  assert.equal(store.getOrchestratorHostBinding(host.id), null);
+});
+
+test("M4 unlink protects the Chief PM environment, including when T3 would end the peer's MCP session", async (t) => {
+  const t3 = await mockT3(t);
+  const access = fixtureAccess();
+  const actor = "fixture-owner@example.test";
+  const chiefEnvironment = "fixture-chief-environment";
+  const { socketPath, store } = await fixture(t, () => new Date(), {
+    ...access.env,
+    OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_OWNER_EMAILS: actor,
+    OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID: chiefEnvironment, OSTROM_M4_OAUTH_REDIRECT_URI: t3.redirectUri,
+  }, access.options.fetchJwks);
+  const post = m4Post(socketPath, access.assertion(actor));
+  const unlink = { confirmed: true, secondConfirmed: true, reason: "Fixture cleanup" };
+  const { ownerEmails } = createServerWritePolicyConfig({ ownerEmails: [actor] });
+  store.createPendingHostPairing({
+    id: chiefEnvironment, connectorKind: "t3", hostLabel: "Fixture host",
+    endpointUrl: t3.endpoint, createdBy: verifyOwnerActor(actor, ownerEmails),
+  });
+  await assert.rejects(post(`/v1/m4/hosts/${chiefEnvironment}/unlink`, unlink), { status: 403, code: "chief_pm_protected" });
+  const [hostIdDenial] = store.listOperatorAudit({ hostId: chiefEnvironment, action: "unlink" });
+  assert.equal(hostIdDenial?.outcome, "denied");
+  for (const externalEnvironmentId of [chiefEnvironment, fixtureEnvironment]) {
+    const { host, challenge } = await post<{ host: OrchestratorHost; challenge: { id: string } }>("/v1/m4/hosts/pair/start", {
+      confirmed: true, endpointUrl: t3.endpoint, hostLabel: "Fixture host", method: "code", externalEnvironmentId,
+    });
+    const path = `/v1/m4/hosts/${host.id}`;
+    await post(path + "/pair/complete", { ownerConfirmed: true, challengeId: challenge.id, code: fixturePairCode });
+    if (externalEnvironmentId === chiefEnvironment) {
+      await assert.rejects(post(path + "/unlink", unlink), { status: 403, code: "chief_pm_protected" });
+      assert.equal(store.getOrchestratorHost(host.id)?.status, "reachable");
+      assert.equal(t3.tokens.size, 1);
+      const [entry] = store.listOperatorAudit({ action: "unlink", hostId: host.id });
+      assert.equal(entry?.outcome, "denied");
+      assert.equal(entry?.reason, "chief_pm_protected");
+      assert.equal(entry?.actor, actor);
+    } else {
+      const result = await post<{ host: OrchestratorHost }>(path + "/unlink", unlink);
+      assert.equal(result.host.status, "unlinked");
+      assert.equal(store.listOperatorAudit({ action: "unlink", hostId: host.id })[0]?.outcome, "succeeded");
+    }
+  }
+  assert.deepEqual(t3.calls.filter(({ name }) => name === "t3_environment_unlink").map(({ args }) => args),
+    [{ environmentId: fixtureEnvironment }]);
+});
+
+test("all M4 writes fail closed when the server Access, owner, or Chief PM setting is missing", async (t) => {
+  const actor = "fixture-owner@example.test";
+  const access = fixtureAccess();
+  for (const env of [
+    { ...access.env, OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief" },
+    { ...access.env, OSTROM_M4_OWNER_EMAILS: actor },
+    { OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_OWNER_EMAILS: actor },
+  ]) {
+    const { client, socketPath, store } = await fixture(t, () => new Date(), env, access.options.fetchJwks);
+    const post = m4Post(socketPath, access.assertion(actor));
+    const auditRoutes = [
+      ["/v1/m4/hosts/pair/start", "pair_start"], ["/v1/m4/hosts/fixture-host/pair/complete", "pair_approve"],
+      ["/v1/m4/hosts/fixture-host/full-access", "full_access_enable"], ["/v1/m4/hosts/fixture-host/unlink", "unlink"],
+      ["/v1/m4/sessions/start", "start"], ["/v1/m4/sessions/send", "send"],
+      ["/v1/m4/sessions/interrupt", "interrupt"], ["/v1/m4/sessions/stop", "stop"], ["/v1/m4/sessions/lifecycle", "lifecycle"],
+    ];
+    for (const [route, action] of auditRoutes) {
+      await assert.rejects(post(route! + "?chiefPmSessionId=fixture-chief", {
+        actor, action: action === "lifecycle" ? "invalid" : action, chiefPmSessionId: "fixture-chief", ownerEmails: [actor],
+      }), { status: 403, code: "policy_unconfigured" });
+      const [audit] = store.listOperatorAudit({ limit: 1 });
+      assert.equal(audit?.action, action);
+      assert.equal(audit?.outcome, "denied");
+      assert.equal(audit?.actor, "unverified");
+    }
+    assert.deepEqual(await client.request("GET", "/v1/health"), { ok: true });
+    const decision = store.createDecision({ ...entry, evidence: {}, options: ["Approve", "Defer"] });
+    assert.equal((await client.request<Decision>("POST", `/v1/decisions/${decision.id}/resolve`, { action: "approve" })).status,
+      "approved");
+  }
 });

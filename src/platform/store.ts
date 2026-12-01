@@ -8,14 +8,14 @@ import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wir
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
 import {
-  M4WritePolicyError, assertHostAccessForAction, assertVerifiedOwnerActor, assertWriteTargetAllowed, evaluateTokenExpiry,
-  isVerifiedOwnerActor, operatorActions, pendingQuestionGuard, policyErrorCodes, resolveSendDeliveryMode,
-  validateConfirmation, validatePairingTokenExpiry,
+  M4WritePolicyError, assertHostAccessForAction, assertVerifiedOwnerActor, assertWritePolicyConfigured, assertWriteTargetAllowed, evaluateTokenExpiry,
+  isVerifiedOwnerActor, operatorAuditActions, pendingQuestionGuard, policyErrorCodes, resolveSendDeliveryMode,
+  sanitizeClientRequestId, validateConfirmation, validatePairingTokenExpiry,
 } from "./m4-write-policy.ts";
-import type { OperatorAction, OperatorConfirmation, PolicyErrorCode, ServerWritePolicyConfig, SessionWriteAction, VerifiedOwnerActor } from "./m4-write-policy.ts";
+import type { OperatorAction, OperatorAuditAction, OperatorConfirmation, PolicyErrorCode, ServerWritePolicyConfig, VerifiedOwnerActor } from "./m4-write-policy.ts";
 import { migrate } from "./migrations.ts";
 import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
-import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, SendDeliveryMode } from "./orchestrator-adapter.ts";
+import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, PairingCredential, SendDeliveryMode } from "./orchestrator-adapter.ts";
 import { parseSemonPricingPilotReport } from "./spend.ts";
 import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
@@ -34,6 +34,12 @@ import type {
 export class PlatformValidationError extends Error {}
 export class PlatformNotFoundError extends Error {}
 export class PlatformForbiddenError extends Error {}
+export class M4AuditWriteError extends Error {
+  constructor(cause: unknown) {
+    super("The success audit could not be written", { cause });
+    this.name = "M4AuditWriteError";
+  }
+}
 
 const pilotBuckets = ["confirmed", "provisional"] as const;
 type PilotBucket = typeof pilotBuckets[number];
@@ -84,6 +90,7 @@ export interface ApproveHostPairingInput extends HostOperatorInput {
 }
 export interface SetHostFullAccessOptInInput extends HostOperatorInput {
   enabled: boolean;
+  credential?: PairingCredential;
 }
 export type UnlinkHostPairingInput = HostOperatorInput;
 
@@ -91,7 +98,7 @@ type EnforceWritePolicyInput = HostOperatorInput & {
   targetRuntimeCeiling: HostAccessCeiling;
 } & (
   | { action: "send"; session: Pick<OrchestratorSession, "sessionId" | "driver" | "hasPendingQuestion">; requestedMode: SendDeliveryMode }
-  | { action: Exclude<SessionWriteAction, "send">; sessionId?: string | null }
+  | { action: OperatorAction; sessionId?: string | null }
 );
 
 interface OperatorAuditDetail {
@@ -107,7 +114,7 @@ export interface OperatorAuditEntry {
   connectorKind: OrchestratorKind | null;
   hostId: string | null;
   targetSessionId: string | null;
-  action: OperatorAction;
+  action: OperatorAuditAction;
   deliveryMode: SendDeliveryMode | null;
   reason: string | null;
   clientRequestId: string | null;
@@ -751,6 +758,18 @@ function sumFactoryDays(days: FactoryDay[]) {
   }), { mergedPrs: 0, completedGoals: 0, shippedUnits: 0, ownerInteractions: 0, ...emptyOwnerCounts });
 }
 
+export function validateHostEndpoint(endpointUrl: string): string {
+  const endpoint = URL.parse(endpointUrl);
+  if (endpoint === null || !["https:", "http:"].includes(endpoint.protocol) || endpoint.username || endpoint.password
+    || endpoint.href.includes("?") || endpoint.href.includes("#")) {
+    throw new PlatformValidationError("endpointUrl must be an HTTP(S) URL without credentials, query or fragment");
+  }
+  if (endpoint.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname)) {
+    throw new PlatformValidationError("endpointUrl must use HTTPS for non-loopback hosts");
+  }
+  return endpoint.href;
+}
+
 export class PlatformStore {
   private readonly db: DatabaseSync;
   private readonly clock: () => Date | string;
@@ -823,36 +842,29 @@ export class PlatformStore {
       throw error;
     }
     optionalText(input.externalEnvironmentId, "externalEnvironmentId");
-    const endpoint = URL.parse(input.endpointUrl);
-    if (endpoint === null || !["https:", "http:"].includes(endpoint.protocol) || endpoint.username || endpoint.password
-      || endpoint.href.includes("?") || endpoint.href.includes("#")) {
-      throw new PlatformValidationError("endpointUrl must be an HTTP(S) URL without credentials, query or fragment");
-    }
-    if (endpoint.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname)) {
-      throw new PlatformValidationError("endpointUrl must use HTTPS for non-loopback hosts");
-    }
+    const endpointUrl = validateHostEndpoint(input.endpointUrl);
     return this.transaction(() => {
       const now = this.now();
       const actor = input.createdBy.email;
       const row = this.write<OrchestratorHostRow>(`INSERT INTO orchestrator_host_pairing
         (id, connector_kind, host_label, endpoint_url, external_environment_id, status, created_by, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?) RETURNING ${orchestratorHostColumns}`,
-      id, input.connectorKind, input.hostLabel.trim(), endpoint.href, input.externalEnvironmentId ?? null, actor, now, now);
-      this.recordOperatorAudit({ actor, connectorKind: row.connectorKind, hostId: id,
-        action: "pair_start", clientRequestId: input.clientRequestId ?? null, outcome: "succeeded" });
+      id, input.connectorKind, input.hostLabel.trim(), endpointUrl, input.externalEnvironmentId ?? null, actor, now, now);
+      this.recordOperatorSuccess({ actor, connectorKind: row.connectorKind, hostId: id,
+        action: "pair_start", clientRequestId: input.clientRequestId ?? null });
       return orchestratorHostFromRow(row, Date.parse(now));
     });
   }
 
-  private recordOperatorDenial(
-    error: M4WritePolicyError, action: OperatorAction, actor: unknown, connectorKind: OrchestratorKind | null,
+  recordOperatorDenial(
+    error: M4WritePolicyError, action: OperatorAuditAction, actor: unknown, connectorKind: OrchestratorKind | null,
     hostId: unknown, clientRequestId: unknown, targetSessionId?: unknown,
   ): void {
     this.recordOperatorAudit({
       actor: isVerifiedOwnerActor(actor) ? actor.email : "unverified", connectorKind,
       hostId: typeof hostId === "string" ? hostId : null,
       targetSessionId: typeof targetSessionId === "string" ? targetSessionId.trim() || null : null,
-      clientRequestId: typeof clientRequestId === "string" ? clientRequestId : null,
+      clientRequestId: sanitizeClientRequestId(clientRequestId),
       action, reason: error.code, outcome: "denied", detail: { policyDenial: error.code },
     });
   }
@@ -886,12 +898,52 @@ export class PlatformStore {
   enforceWritePolicy(
     input: EnforceWritePolicyInput, policyConfig: ServerWritePolicyConfig,
   ): ReturnType<typeof resolveSendDeliveryMode> | null {
-    const sessionId = input.action === "send" ? input.session.sessionId : input.sessionId;
-    return this.withHostWritePolicy(input, input.action, (host, _now, nowMs) => {
-      assertWriteTargetAllowed(input.action, { sessionId }, policyConfig);
-      assertHostAccessForAction(host, input.targetRuntimeCeiling, input.action, nowMs);
-      validateConfirmation(input.action, input);
-      return input.action === "send" ? resolveSendDeliveryMode(input.session, input.requestedMode) : null;
+    if (input.action === "pair_start") {
+      try {
+        assertWritePolicyConfigured(policyConfig);
+        assertVerifiedOwnerActor(input.actor);
+        validateConfirmation("pair_start", input);
+      } catch (error) {
+        if (error instanceof M4WritePolicyError) {
+          this.recordOperatorDenial(error, input.action, input.actor, "t3", input.hostId, input.clientRequestId);
+        }
+        throw error;
+      }
+      return null;
+    }
+    const { action } = input;
+    const sessionId = "session" in input ? input.session.sessionId : input.sessionId;
+    return this.withHostWritePolicy(input, action, (host, _now, nowMs) => {
+      assertWritePolicyConfigured(policyConfig);
+      switch (action) {
+        case "pair_approve":
+          validateConfirmation(action, input);
+          if (host.status !== "pending") throw new M4WritePolicyError("host_not_pending", "only pending host pairings can be approved");
+          return null;
+        case "full_access_enable":
+        case "full_access_revoke":
+          validateConfirmation(action, input);
+          assertHostAccessForAction(host, "approval-required", action, nowMs);
+          return null;
+        case "unlink": {
+          // A remote unlink can end the linked environment's MCP session (endedThere).
+          const chiefEnvironment = policyConfig.chiefPmEnvironmentId;
+          if (chiefEnvironment !== null && (host.id.toLowerCase() === chiefEnvironment
+            || host.externalEnvironmentId?.trim().toLowerCase() === chiefEnvironment)) {
+            throw new M4WritePolicyError("chief_pm_protected", "the Chief PM environment cannot be unlinked");
+          }
+          if (chiefEnvironment === null && host.externalEnvironmentId !== null) {
+            throw new M4WritePolicyError("policy_unconfigured", "configure the Chief PM environment before unlinking a linked environment");
+          }
+          validateConfirmation(action, input);
+          return null;
+        }
+        default:
+          assertWriteTargetAllowed(action, { sessionId }, policyConfig);
+          assertHostAccessForAction(host, input.targetRuntimeCeiling, action, nowMs);
+          validateConfirmation(action, input);
+          return "session" in input ? resolveSendDeliveryMode(input.session, input.requestedMode) : null;
+      }
     }, sessionId, "read");
   }
 
@@ -908,8 +960,8 @@ export class PlatformStore {
       const row = this.write<OrchestratorHostRow>(`UPDATE orchestrator_host_pairing
         SET status = 'reachable', token_secret_ref = ?, token_expires_at = ?, updated_at = ? WHERE id = ?
         RETURNING ${orchestratorHostColumns}`, input.tokenSecretRef, expiresAt, now, host.id);
-      this.recordOperatorAudit({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
-        action: "pair_approve", clientRequestId: input.clientRequestId ?? null, outcome: "succeeded" });
+      this.recordOperatorSuccess({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
+        action: "pair_approve", clientRequestId: input.clientRequestId ?? null });
       return orchestratorHostFromRow(row, nowMs);
     });
   }
@@ -927,14 +979,16 @@ export class PlatformStore {
         if (host.status === "pending") throw new M4WritePolicyError("host_not_reachable", "pairing approval is required");
         if (host.status === "unlinked") throw new M4WritePolicyError("host_unlinked", "cannot revoke opt-in on an unlinked host");
       }
+      const expiresAt = input.credential === undefined ? null : validatePairingTokenExpiry(input.credential.tokenExpiresAt, nowMs);
       // Preserve a stricter ceiling when revoking an opt-in that is already off.
       const ceiling = input.enabled ? "full-access" : host.accessCeiling === "read-only" ? "read-only" : "approval-required";
       const row = this.write<OrchestratorHostRow>(`UPDATE orchestrator_host_pairing SET access_ceiling = ?,
-        full_access_opt_in = ?, full_access_approved_by = ?, full_access_approved_at = ?, updated_at = ? WHERE id = ?
+        full_access_opt_in = ?, full_access_approved_by = ?, full_access_approved_at = ?,
+        token_secret_ref = coalesce(?, token_secret_ref), token_expires_at = coalesce(?, token_expires_at), updated_at = ? WHERE id = ?
         RETURNING ${orchestratorHostColumns}`,
-      ceiling, input.enabled ? 1 : 0, input.enabled ? input.actor.email : null, input.enabled ? now : null, now, host.id);
-      this.recordOperatorAudit({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
-        action, clientRequestId: input.clientRequestId ?? null, outcome: "succeeded" });
+      ceiling, input.enabled ? 1 : 0, input.enabled ? input.actor.email : null, input.enabled ? now : null, input.credential?.tokenSecretRef ?? null, expiresAt, now, host.id);
+      this.recordOperatorSuccess({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
+        action, clientRequestId: input.clientRequestId ?? null });
       return orchestratorHostFromRow(row, nowMs);
     });
   }
@@ -948,10 +1002,23 @@ export class PlatformStore {
         access_ceiling = CASE WHEN access_ceiling = 'full-access' THEN 'approval-required' ELSE access_ceiling END,
         full_access_opt_in = 0, full_access_approved_by = NULL, full_access_approved_at = NULL, updated_at = ?
         WHERE id = ? RETURNING ${orchestratorHostColumns}`, now, host.id);
-      this.recordOperatorAudit({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
-        action: "unlink", reason: input.reason ?? null, clientRequestId: input.clientRequestId ?? null, outcome: "succeeded" });
+      this.recordOperatorSuccess({ actor: input.actor.email, connectorKind: host.connectorKind, hostId: host.id,
+        action: "unlink", reason: input.reason ?? null, clientRequestId: input.clientRequestId ?? null });
       return orchestratorHostFromRow(row, nowMs);
     });
+  }
+
+  getOrchestratorHost(id: string): OrchestratorHost | null {
+    const row = this.get<OrchestratorHostRow>(`SELECT ${orchestratorHostColumns} FROM orchestrator_host_pairing WHERE id = ?`, id);
+    return row === null ? null : orchestratorHostFromRow(row, Date.parse(this.now()));
+  }
+
+  getOrchestratorHostBinding(id: string, includeInactive = false) {
+    return this.get<Pick<OrchestratorHost, "endpointUrl" | "externalEnvironmentId" | "accessCeiling"> & { tokenSecretRef: string }>(
+      `SELECT endpoint_url AS endpointUrl, external_environment_id AS externalEnvironmentId, access_ceiling AS accessCeiling,
+        token_secret_ref AS tokenSecretRef FROM orchestrator_host_pairing WHERE id = ? AND connector_kind = 't3'
+        AND token_secret_ref IS NOT NULL AND (? = 1 OR (status = 'reachable' AND token_expires_at > ?))`,
+      id, Number(includeInactive), this.now());
   }
 
   listOrchestratorHosts(nowMs = Date.parse(this.now())): OrchestratorHost[] {
@@ -959,10 +1026,18 @@ export class PlatformStore {
       ORDER BY host_label, id`).map((row) => orchestratorHostFromRow(row, nowMs));
   }
 
+  recordOperatorSuccess(input: Omit<RecordOperatorAuditInput, "outcome">): void {
+    try {
+      this.recordOperatorAudit({ ...input, outcome: "succeeded" });
+    } catch (error) {
+      throw new M4AuditWriteError(error);
+    }
+  }
+
   recordOperatorAudit(input: RecordOperatorAuditInput): OperatorAuditEntry {
     nonEmpty(input.actor, "actor");
     if (input.connectorKind !== null) choice(input.connectorKind, orchestratorKinds, "connectorKind");
-    choice(input.action, operatorActions, "action");
+    choice(input.action, operatorAuditActions, "action");
     choice(input.outcome, operatorAuditOutcomes, "outcome");
     if (input.deliveryMode != null) choice(input.deliveryMode, sendDeliveryModes, "deliveryMode");
     optionalText(input.hostId, "hostId");

@@ -4,7 +4,7 @@ import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { request } from "node:http";
 import type { OutgoingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -12,6 +12,7 @@ import { runInNewContext } from "node:vm";
 import { adoptionSnapshot } from "./adoption.fixture.ts";
 import { startPlatformApiServer } from "./api.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
+import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { PlatformStore } from "./store.ts";
 
 function read(base: URL, path: string, headers: OutgoingHttpHeaders = {}, method = "GET", payload?: string) {
@@ -1265,4 +1266,113 @@ test("30-second refresh keeps the last good snapshot on failure and discards old
   await browserTurn();
   assert.match(unavailable.element("snapshot-banner").textContent, /^Dashboard unavailable/);
   assert.equal(unavailable.element("host-count").textContent, "Connecting…");
+});
+
+test("M4 dashboard writes trust only same-origin Access-authenticated owners", async (t) => {
+  const owner = "fixture-owner@example.test";
+  const other = "fixture-viewer@example.test";
+  const chief = "fixture-chief";
+  const t3 = await mockT3(t);
+  const accessFixture = fixtureAccess();
+  const access = (email: string) => ({ "cf-access-jwt-assertion": accessFixture.assertion(email) });
+  const options = await publicOptions(t);
+  const store = PlatformStore.open(":memory:");
+  const api = await startPlatformApiServer({
+    store, socketPath: options.socketPath, fetchAccessJwks: accessFixture.options.fetchJwks, env: {
+      ...accessFixture.env,
+      XDG_STATE_HOME: dirname(options.socketPath),
+      OSTROM_M4_CHIEF_PM_SESSION_ID: chief,
+      OSTROM_M4_OWNER_EMAILS: owner,
+      OSTROM_M4_OAUTH_REDIRECT_URI: t3.redirectUri,
+    },
+  });
+  const dashboard = await startPlatformDashboard({
+    socketPath: options.socketPath, publicUrl: options.publicUrl,
+    cfAccess: accessFixture.options,
+  });
+  t.after(async () => {
+    await dashboard.close();
+    await api.close();
+    store.close();
+  });
+  const base = new URL(dashboard.url);
+  const headers = {
+    host: new URL(options.publicUrl).host, origin: options.publicUrl,
+    "content-type": "application/json", "sec-fetch-site": "same-origin",
+  };
+  const pairing = {
+    actor: owner, confirmed: true, hostLabel: "Fixture host", endpointUrl: t3.endpoint, method: "code",
+  };
+  const post = (path: string, body: object, extra: OutgoingHttpHeaders = access(owner)) =>
+    read(base, path, { ...headers, ...extra }, "POST", JSON.stringify(body));
+  const start = "/v1/m4/hosts/pair/start";
+  assert.equal((await post(start, pairing, {})).status, 403);
+  assert.equal((await post(start, pairing, { ...access(owner), "sec-fetch-site": "cross-site" })).status, 403);
+  assert.equal((await post(start, pairing, { ...access(owner), "content-type": "text/plain" })).status, 403);
+  assert.equal((await post(start, { ...pairing, hostLabel: "x".repeat(16_384) })).status, 403);
+  assert.equal((await post("/v1/pilot-attempts", pairing)).status, 405);
+  assert.equal((await post(start + "/", pairing)).status, 405);
+  assert.deepEqual(store.listOperatorAudit(), []);
+
+  const denied = await post(start, pairing, { ...access(other), "cf-access-authenticated-user-email": owner });
+  assert.equal(denied.status, 403);
+  assert.equal(JSON.parse(denied.body).code, "owner_identity_required");
+  assert.equal(store.listOperatorAudit({ action: "pair_start" })[0]?.outcome, "denied");
+  const started = await post(start, { ...pairing, actor: other });
+  assert.equal(started.status, 200);
+  const { host, challenge } = JSON.parse(started.body);
+  assert.equal(host.createdBy, owner);
+  const [startedAudit] = store.listOperatorAudit({ hostId: host.id, action: "pair_start" });
+  assert.equal(startedAudit?.actor, owner);
+  assert.equal(startedAudit?.outcome, "succeeded");
+  const paired = await post(`/v1/m4/hosts/${host.id}/pair/complete`, {
+    actor: other, ownerConfirmed: true, challengeId: challenge.id, code: fixturePairCode,
+  });
+  assert.equal(paired.status, 200);
+  assert.equal(JSON.parse(paired.body).host.status, "reachable");
+
+  const send = "/v1/m4/sessions/send";
+  const message = { actor: other, hostId: host.id, sessionId: chief.toUpperCase(), confirmed: true, message: "Fixture follow-up" };
+  const protectedWrite = await post(send, { ...message, clientRequestId: "x".repeat(2_000) + "\u0000" });
+  assert.equal(protectedWrite.status, 403);
+  assert.equal(JSON.parse(protectedWrite.body).code, "chief_pm_protected");
+  assert.equal(t3.calls.length, 0);
+  const [audit] = store.listOperatorAudit({ action: "send" });
+  assert.equal(audit?.outcome, "denied");
+  assert.equal(audit?.actor, owner);
+  assert.equal(audit?.clientRequestId, null);
+  const allowed = await post(send, { ...message, sessionId: fixtureThread.threadId, mode: "steer" });
+  assert.equal(allowed.status, 200);
+  assert.equal(JSON.parse(allowed.body).mode, "queue");
+  assert.equal(t3.calls.at(-1)?.args.mode, "queue");
+});
+
+test("a local dashboard bearer without an authenticated owner email cannot write M4", async (t) => {
+  const options = await publicOptions(t);
+  const store = PlatformStore.open(":memory:");
+  const access = fixtureAccess();
+  const api = await startPlatformApiServer({
+    store, socketPath: options.socketPath, fetchAccessJwks: access.options.fetchJwks,
+    env: { ...access.env, OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_OWNER_EMAILS: "fixture-owner@example.test" },
+  });
+  const dashboard = await startPlatformDashboard({ socketPath: options.socketPath });
+  t.after(async () => {
+    await dashboard.close();
+    await api.close();
+    store.close();
+  });
+  const url = new URL(dashboard.url);
+  const actor = "fixture-owner@example.test";
+  const token = new URLSearchParams(url.hash.slice(1)).get("token");
+  assert(token);
+  const path = "/v1/m4/hosts/pair/start";
+  const headers = { "content-type": "application/json", "cf-access-authenticated-user-email": actor };
+  const body = JSON.stringify({ actor, confirmed: true });
+  assert.equal((await read(url, path, headers, "POST", body)).status, 401);
+  const response = await read(url, path, { ...headers, authorization: "Bearer " + token }, "POST", body);
+  assert.equal(response.status, 403);
+  assert.equal(JSON.parse(response.body).code, "owner_identity_required");
+  const [denial] = store.listOperatorAudit({ action: "pair_start" });
+  assert.equal(denial?.outcome, "denied");
+  assert.equal(denial?.actor, "unverified");
 });
