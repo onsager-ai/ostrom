@@ -169,7 +169,7 @@ a.kpi:hover { border-color: var(--accent-line) }
 .row-meta, .badges { flex-wrap: wrap }
 .row-meta .meter { flex: 1 0 55px }
 .matrix-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(44px, .65fr) 55px 43px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(44px, .65fr) 60px 43px;
   gap: 8px; align-items: center; min-width: 0; min-height: 44px; border-bottom: 1px solid var(--line);
 }
 .matrix-row:last-child { border-bottom: 0 }
@@ -407,7 +407,7 @@ a.kpi:hover { border-color: var(--accent-line) }
   function laneRows(lanes, goals, ctx) {
     const current = goalsForWeek(goals, ctx.week);
     const { pending, atRisk, waiting } = laneAttention(ctx);
-    const priority = { risk: 0, waiting: 0, active: 1, paused: 2, archived: 3 };
+    const priority = { risk: 0, waiting: 1, active: 2, paused: 3, archived: 4 };
     return lanes.map((lane) => {
       const goal = current.get(lane.id) ?? lane.goal;
       const state = laneState(lane, goal, atRisk.has(lane.id), pending.has(lane.id) || waiting.has(lane.ownerAgentId));
@@ -685,6 +685,7 @@ a.kpi:hover { border-color: var(--accent-line) }
     const { typedMessages7d, cardAnswers7d, secretPrompts7d, source, observedDays7d, wowDelta, mergedPrs7d, completedGoals7d } = interactions;
     const counts = [["Typed", typedMessages7d, "var(--blue)"], ["Cards", cardAnswers7d, "var(--green)"],
       ["Secrets", secretPrompts7d, "var(--amber)"]];
+    if (counts.every(([, count]) => count == null)) return note("Breakdown unavailable");
     const total = counts.reduce((sum, [, count]) => sum + (count ?? 0), 0);
     const defaultCaption = source === "pending_wait_fallback" ? "Fallback · pending waits"
       : `${plural(total, "interaction")} · ${observedDays7d}d observed`;
@@ -722,9 +723,10 @@ a.kpi:hover { border-color: var(--accent-line) }
     if (!factory) return note("Factory metrics unavailable.");
     const { ownerInteractionsPerUnit: interactions, weeklyGoalsHit: goals,
       goalCycleTime: cycle, ciFailureRate: ci, ciVerifiedMergeRate: verified } = factory;
-    const ciCoverage = tag(`${ci.observedPrs}/${ci.totalPrs} observed`, ci.totalPrs > 0 && (ci.coverage ?? 0) < .8 ? "warn" : "muted");
-    const mergeCoverage = tag(`${verified.observedMergedPrs}/${verified.totalMergedPrs} observed`,
-      verified.totalMergedPrs > 0 && (verified.coverage ?? 0) < .8 ? "warn" : "muted");
+    const observedCoverage = (observed, total, coverage) => coverage == null ? tag("Coverage unavailable")
+      : tag(`${observed}/${total} observed`, coverage < .8 ? "warn" : "muted");
+    const ciCoverage = observedCoverage(ci.observedPrs, ci.totalPrs, ci.coverage);
+    const mergeCoverage = observedCoverage(verified.observedMergedPrs, verified.totalMergedPrs, verified.coverage);
     return group("div", "factory-grid",
       kpi("Interactions / Unit", decimal(interactions.value, 2), [], interactionBar(interactions)),
       kpi("Decision Prompts", perDay(interactions.decisionPromptsPerDay7d), [baselineBadge(interactions)],

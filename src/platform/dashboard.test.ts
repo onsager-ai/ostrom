@@ -453,7 +453,7 @@ test("Lane Board caps exceptions, keeps lane summaries current, and preserves dr
     const [waiting, flagged, lanes, spend] = view.children;
     const titles = (panel) => panel.children[1].children.filter((node) => node.className?.split(" ").includes("row"))
       .map((node) => node.firstChild.firstChild.firstChild.textContent);
-    const laneRows = (panel) => panel.children[1].children.filter((node) => node.className === "matrix-row");
+    const laneRows = (panel) => panel.children[1].children.filter((node) => node.className === "lane-row");
     const laneNames = (panel) => laneRows(panel).map((node) => node.firstChild.firstChild.firstChild.firstChild.textContent);
     assert.deepEqual(titles(waiting), ["Incident newest", "Incident older", "Block today"]);
     assert.equal(waiting.children[1].children[3].textContent, "View all 4 waiting on you →");
@@ -681,7 +681,8 @@ test("the preview follows the system theme and contains no write controls or out
   assert.match(html, /:root \{[^}]*--accent: light-dark\(#2f7355, #4a9d7e\)/);
   assert.doesNotMatch(html, /data-style|\?style=/);
   assert.doesNotMatch(html, /t3-thread:\/\/|\.ts\.net\/threads\/|Open in T3/i);
-  assert.doesNotMatch(html, /theme-toggle|data-theme|<form\b|type=["']submit|\binnerHTML\b/i);
+  assert.doesNotMatch(html, /theme-toggle|data-theme|<form\b|type=["']submit/i);
+  assert.doesNotMatch(html, /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b|\bdocument\s*\.\s*write(?:ln)?\b/i);
   assert.doesNotMatch(html, /\bStalled\b/);
   assert.match(html, /Stall: unavailable \(Semon #788\)/);
   assert.match(html, /\.tabbar\s*\{[^}]*position:\s*fixed;[^}]*repeat\(6, minmax\(0, 1fr\)\)/);
@@ -920,8 +921,8 @@ test("preview shares the Factory chart with Overview and separates the six Facto
     assert.match(tiles[1].textContent, /2\.2\/d-96% vs S5 53\/d53\/d/);
     assert.match(tiles[2].textContent, /Weekly Goals Hit—0 \/ 0 hit/);
     assert.match(tiles[3].textContent, /Goal Cycle Time—n=0 \(14d\)/);
-    assert.match(tiles[4].textContent, /CI Failure Rate—0 two-fail stops0\/0 failed0\/0 observed/);
-    assert.match(tiles[5].textContent, /CI-Verified Merges—0\/0 observed0\/0 merges verified/);
+    assert.match(tiles[4].textContent, /CI Failure Rate—0 two-fail stops0\/0 failedCoverage unavailable/);
+    assert.match(tiles[5].textContent, /CI-Verified Merges—Coverage unavailable0\/0 merges verified/);
 
     for (const observed of [3, 4]) {
       const metrics = factoryMetrics({ ...factory,
@@ -937,6 +938,18 @@ test("preview shares the Factory chart with Overview and separates the six Facto
       }
     }
     assert.match(factoryMetrics(factory).textContent, /Fallback · pending waits/);
+    assert.match(interactionBar({ ...native, typedMessages7d: 0, cardAnswers7d: 0, secretPrompts7d: 0 }).textContent,
+      /0 interactions/);
+    const missing = factoryMetrics({ ...factory,
+      ownerInteractionsPerUnit: { ...native, typedMessages7d: null, cardAnswers7d: undefined, secretPrompts7d: null },
+      ciFailureRate: { ...factory.ciFailureRate, totalPrs: 5, coverage: null },
+      ciVerifiedMergeRate: { ...factory.ciVerifiedMergeRate, totalMergedPrs: 5, coverage: undefined },
+    }).children;
+    assert.match(missing[0].textContent, /Breakdown unavailable/);
+    assert.doesNotMatch(missing[0].textContent, /0 interactions/);
+    for (const tile of missing.slice(-2)) {
+      assert.equal(descendants(tile).find((item) => item.textContent === "Coverage unavailable").className, "tag muted");
+    }
   `, { assert, factory });
 });
 
