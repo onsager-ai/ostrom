@@ -9,6 +9,15 @@ import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
 import { isM4WriteRoute } from "./m4-control.ts";
 
+const pwaFiles = [
+  ["/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json; charset=utf-8"],
+  ["/sw.js", "sw.js", "text/javascript; charset=utf-8"],
+  ["/icons/icon-192.png", "icon-192.png", "image/png"],
+  ["/icons/icon-512.png", "icon-512.png", "image/png"],
+  ["/icons/icon-512-maskable.png", "icon-512-maskable.png", "image/png"],
+  ["/icons/apple-touch-icon.png", "apple-touch-icon.png", "image/png"],
+] as const;
+
 export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, tokenFile, cfAccess }: {
   socketPath: string;
   port?: number;
@@ -43,8 +52,17 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     if (!html.includes(root)) throw new Error("Dashboard HTML is missing its expected root element");
     return Buffer.from(html.replace(root, '<html lang="en" data-auth="proxy">'));
   }
-  const [classic, dashboard] = await Promise.all([readPage("./dashboard.html"), readPage("./dashboard-v2.html")]);
+  const [classic, dashboard, assets] = await Promise.all([
+    readPage("./dashboard.html"),
+    readPage("./dashboard-v2.html"),
+    Promise.all(pwaFiles.map(async ([path, file, contentType]) => {
+      const body = await readFile(new URL(`./pwa/${file}`, import.meta.url));
+      return [path, { body, contentType }] as const;
+    })),
+  ]);
+  const pwaAssets = new Map<string, { body: Buffer; contentType: string }>(assets);
   const csp = "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'";
+  const dashboardCsp = `${csp}; manifest-src 'self'; img-src 'self' data:; worker-src 'self'`;
   let authority = "";
   const trusted = (host: string | undefined, origin: string | undefined) =>
     host === (publicOrigin?.host ?? authority) && (origin === undefined || origin === (publicOrigin?.origin ?? `http://${authority}`));
@@ -124,8 +142,14 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
       return;
     }
     if (path === "/" || pathname === "/preview" || pathname === "/preview/") {
-      outgoing.setHeader("Content-Security-Policy", `${csp}; img-src data:`);
+      outgoing.setHeader("Content-Security-Policy", dashboardCsp);
       outgoing.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(dashboard);
+      return;
+    }
+    const asset = pwaAssets.get(pathname === "/apple-touch-icon.png" ? "/icons/apple-touch-icon.png" : pathname);
+    if (asset !== undefined) {
+      if (pathname === "/sw.js") outgoing.setHeader("Service-Worker-Allowed", "/");
+      outgoing.writeHead(200, { "Content-Type": asset.contentType }).end(asset.body);
       return;
     }
     if (!path.startsWith("/v1/") || pathname === "/v1/goals/audit") return send(outgoing, 404, "Not found");

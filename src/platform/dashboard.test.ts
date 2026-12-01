@@ -15,6 +15,28 @@ import { startPlatformDashboard } from "./dashboard.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { PlatformStore } from "./store.ts";
 
+const pwaManifest = {
+  name: "Ostrom",
+  short_name: "Ostrom",
+  display: "standalone",
+  start_url: "/",
+  scope: "/",
+  theme_color: "#09090b",
+  background_color: "#09090b",
+  icons: [
+    { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+    { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+    { src: "/icons/icon-512-maskable.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+  ],
+};
+const pwaIcons = [
+  ...pwaManifest.icons.map(({ src, sizes }) => [src, Number(sizes.split("x")[0])] as const),
+  ["/icons/apple-touch-icon.png", 180],
+  ["/apple-touch-icon.png", 180],
+] as const;
+const pwaPaths = ["/manifest.webmanifest", "/sw.js", ...pwaIcons.map(([path]) => path)];
+const pwaCsp = "; manifest-src 'self'; img-src 'self' data:; worker-src 'self'";
+
 function read(base: URL, path: string, headers: OutgoingHttpHeaders = {}, method = "GET", payload?: string) {
   return new Promise<{ status: number | undefined; headers: OutgoingHttpHeaders; body: string }>((resolve, reject) => {
     const req = request(base, { path, headers, method }, (response) => {
@@ -78,7 +100,7 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
         const preview = await read(url, path);
         assert.equal(preview.status, 200);
         assert.equal(preview.body, previewHtml);
-        assert.equal(preview.headers["content-security-policy"], page.headers["content-security-policy"] + "; img-src data:");
+        assert.equal(preview.headers["content-security-policy"], page.headers["content-security-policy"] + pwaCsp);
         for (const header of ["content-type", "cache-control", "referrer-policy", "x-content-type-options"]) {
           assert.equal(preview.headers[header], page.headers[header]);
         }
@@ -227,7 +249,7 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   assert.match(dashboard.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   const url = new URL(dashboard.url);
   const headers = { host: "dashboard.example", "cf-access-jwt-assertion": assertion };
-  for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/legacy", "/legacy/", "/dashboard.html",
+  for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/legacy", "/legacy/", "/dashboard.html", ...pwaPaths,
     "/v1/hosts", "/v1/m4/hosts", "/v1/m4/audit"]) {
     assert.equal((await read(url, path, { host: headers.host })).status, 403);
     assert.equal((await read(url, path, { ...headers, "cf-access-jwt-assertion": "invalid" })).status, 403);
@@ -235,13 +257,16 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   const page = await read(url, "/", headers);
   assert.equal(page.status, 200);
   assert.match(page.body, /<html lang="en" data-auth="proxy">/);
+  for (const path of pwaPaths) {
+    assert.equal((await read(url, path, { ...headers, origin: publicUrl })).status, 200, path);
+  }
   for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b"]) {
     const preview = await read(url, path, headers);
     assert.equal(preview.status, 200);
     assert.match(preview.body, /<html lang="en" data-auth="proxy">/);
     assert.match(preview.body, /<title>Ostrom<\/title>/);
     assert.equal(preview.body, page.body);
-    assert.match(String(preview.headers["content-security-policy"]), /; img-src data:$/);
+    assert(String(preview.headers["content-security-policy"]).endsWith(pwaCsp));
     assert.equal((await read(url, path, { ...headers, host: url.host })).status, 403);
     assert.equal((await read(url, path, headers, "POST")).status, 405);
   }
@@ -298,7 +323,7 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
   assert.equal(tunnel.status, 405);
   assert.equal(tunnel.headers.allow, "GET");
   assert.equal((await read(url, "dashboard.example:443", { host: url.host }, "CONNECT")).status, 405);
-  for (const path of ["/", "/legacy", "/legacy/", "/dashboard.html", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/v1/hosts", "/unknown"]) {
+  for (const path of ["/", "/legacy", "/legacy/", "/dashboard.html", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/v1/hosts", "/unknown", ...pwaPaths]) {
     assert.equal((await read(url, path, { host: proxyHeaders.host })).status, 401);
     assert.equal((await read(url, path, { ...proxyHeaders, authorization: `Bearer ${"0".repeat(64)}` })).status, 401);
   }
@@ -309,6 +334,9 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
   assert.equal(page.status, 200);
   assert.match(page.body, /<html lang="en" data-auth="proxy">/);
   assert(!page.body.includes(dashboardToken));
+  for (const path of pwaPaths) {
+    assert.equal((await read(url, path, proxyHeaders)).status, 200, path);
+  }
   const legacy = await read(url, "/legacy", proxyHeaders);
   assert.equal(legacy.status, 200);
   for (const path of ["/legacy/", "/dashboard.html"]) assert.equal((await read(url, path, proxyHeaders)).body, legacy.body);
@@ -784,6 +812,62 @@ test("the loopback page removes the token fragment and retains authorization dur
   location.hash = "#lane/crawlab";
   browser.navigate();
   assert.equal(location.hash, "#lane/crawlab");
+});
+
+test("serves installable dashboard assets before loopback bearer authorization", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ostrom-dashboard-pwa-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const dashboard = await startPlatformDashboard({ socketPath: join(directory, "api.sock") });
+  t.after(() => dashboard.close());
+  const url = new URL(dashboard.url);
+
+  const manifest = await read(url, "/manifest.webmanifest");
+  assert.equal(manifest.status, 200);
+  assert.equal(manifest.headers["content-type"], "application/manifest+json; charset=utf-8");
+  assert.equal(manifest.headers["cache-control"], "no-store");
+  assert.deepEqual(JSON.parse(manifest.body), pwaManifest);
+
+  for (const [path, size] of pwaIcons) {
+    const icon = await fetch(new URL(path, url));
+    assert.equal(icon.status, 200, path);
+    assert.equal(icon.headers.get("content-type"), "image/png", path);
+    assert.equal(icon.headers.get("cache-control"), "no-store", path);
+    const png = Buffer.from(await icon.arrayBuffer());
+    assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", path);
+    assert.equal(png.toString("ascii", 12, 16), "IHDR", path);
+    assert.equal(png.readUInt32BE(16), size, path);
+    assert.equal(png.readUInt32BE(20), size, path);
+    assert.equal(png[25], 2, `${path} should be opaque RGB`);
+  }
+
+  const worker = await read(url, "/sw.js");
+  assert.equal(worker.status, 200);
+  assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
+  assert.equal(worker.headers["cache-control"], "no-store");
+  assert.equal(worker.headers["service-worker-allowed"], "/");
+  assert.doesNotMatch(worker.body, /\bcaches\b|\brespondWith\b/);
+
+  const page = await read(url, "/");
+  assert.equal(page.status, 200);
+  for (const tag of [
+    '<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">',
+    '<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">',
+    '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfbfa">',
+    '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#09090b">',
+    '<meta name="apple-mobile-web-app-capable" content="yes">',
+    '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
+    '<meta name="apple-mobile-web-app-title" content="Ostrom">',
+    '<meta name="mobile-web-app-capable" content="yes">',
+  ]) assert(page.body.includes(tag), tag);
+  assert(page.body.includes('navigator.serviceWorker.register("/sw.js")'));
+  const legacy = await read(url, "/legacy");
+  assert.equal(legacy.status, 200);
+  assert.equal(legacy.body, await readFile(new URL("./dashboard.html", import.meta.url), "utf8"));
+  assert.doesNotMatch(legacy.body, /manifest\.webmanifest|apple-touch-icon|serviceWorker/);
+  for (const path of pwaPaths) {
+    assert.equal((await read(url, path, {}, "POST")).status, 405, path);
+  }
+  assert.equal((await read(url, "/v1/hosts")).status, 401);
 });
 
 test("preview uses the calm shell and the official monochrome mark with no unsafe DOM sinks", async () => {

@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ostrom</title>
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfbfa">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#09090b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Ostrom">
+<meta name="mobile-web-app-capable" content="yes">
 <!-- Embedded from docs/brand/favicon.svg to keep the dashboard self-contained. -->
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiIgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByb2xlPSJpbWciIGFyaWEtbGFiZWw9Ik9zdHJvbSI+CiAgPHRpdGxlPk9zdHJvbTwvdGl0bGU+CiAgPHN0eWxlPgogICAgZyB7IGZpbGw6ICMxMTE7IH0KICAgIEBtZWRpYSAocHJlZmVycy1jb2xvci1zY2hlbWU6IGRhcmspIHsgZyB7IGZpbGw6ICNmMmYyZjI7IH0gfQogIDwvc3R5bGU+CiAgPGc+CiAgICA8cmVjdCB4PSIxMSIgeT0iMiIgd2lkdGg9IjEwIiBoZWlnaHQ9IjQiLz4KICAgIDxyZWN0IHg9IjI2IiB5PSIxMSIgd2lkdGg9IjQiIGhlaWdodD0iMTAiLz4KICAgIDxyZWN0IHg9IjExIiB5PSIyNiIgd2lkdGg9IjEwIiBoZWlnaHQ9IjQiLz4KICAgIDxyZWN0IHg9IjIiIHk9IjExIiB3aWR0aD0iNCIgaGVpZ2h0PSIxMCIvPgogICAgPHJlY3QgeD0iMTEiIHk9IjExIiB3aWR0aD0iMTAiIGhlaWdodD0iMTAiLz4KICA8L2c+Cjwvc3ZnPgo=">
 <style>
@@ -2086,6 +2094,13 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   if (token || proxyAuth) {
     setInterval(refreshView, refreshInterval);
     setInterval(updateSnapshotAge, 1000);
+  }
+  try {
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  } catch {
+    // Installation is optional for the dashboard.
   }
 </script>
 </body>
