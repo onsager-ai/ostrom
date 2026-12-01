@@ -558,7 +558,13 @@ const migrations = [
 
   -- Dashboard replies are final without conferring approval. Deferred entries can be answered later.
   ${decisionTable("decision_new", ", 'resolved', 'deferred'")}
-  INSERT INTO decision_new SELECT * FROM decision;
+  INSERT INTO decision_new (
+    id, lane_id, authority, category, urgency, title, evidence_json, recommendation, options_json, status,
+    requested_by, decided_by, answer_json, rationale, superseded_by_id, created_at, decided_at
+  )
+  SELECT id, lane_id, authority, category, urgency, title, evidence_json, recommendation, options_json, status,
+    requested_by, decided_by, answer_json, rationale, superseded_by_id, created_at, decided_at
+  FROM decision;
   DROP TABLE decision;
   ALTER TABLE decision_new RENAME TO decision;
   ${decisionTriggers(", 'resolved'")}

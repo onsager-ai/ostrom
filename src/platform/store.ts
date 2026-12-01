@@ -1461,6 +1461,7 @@ export class PlatformStore {
         FROM goal WHERE completed_at >= ? AND completed_at < ? GROUP BY bucket`, bucketLength, from, to);
       const goalsByBucket = new Map(goals.map(({ bucket, count }) => [bucket, count]));
       const { source, coverageStartAt, hostCount } = this.factoryOwnerCoverage(hourly);
+      const coverageStart = coverageStartAt === null ? null : Date.parse(coverageStartAt);
       const table = hourly ? "owner_interaction_hourly" : "owner_interaction_rollup";
       const column = hourly ? "hour_utc" : "day";
       const interactions = source === "native_t3"
@@ -1478,6 +1479,8 @@ export class PlatformStore {
         const mergedPrs = mergesByBucket.get(bucket) ?? 0;
         const completedGoals = goalsByBucket.get(bucket) ?? 0;
         const output = { bucket, label, mergedPrs, completedGoals, shippedUnits: mergedPrs + completedGoals };
+        const bucketObservedMs = Math.max(0, Math.min(time + step, end, now) - Math.max(time, start, coverageStart ?? start));
+        if (!hourly && (coverageStart === null || bucketObservedMs === 0)) return { ...output, ...missingInteractions };
         const stored = interactionsByBucket.get(bucket);
         if (hourly && stored?.hosts !== hostCount) return { ...output, ...missingInteractions };
         let counts: OwnerInteractionCounts | null = stored ?? emptyOwnerCounts;
@@ -1486,8 +1489,7 @@ export class PlatformStore {
           counts = hourly ? null : this.factoryPartialDayInteractions(Math.max(time, start), Math.min(time + step, end), hostCount);
         }
         if (counts === null) return { ...output, ...missingInteractions };
-        observedMs += Math.max(0, Math.min(time + step, end, now)
-          - Math.max(time, start, coverageStartAt === null ? start : Date.parse(coverageStartAt)));
+        observedMs += bucketObservedMs;
         const { typedMessages, cardAnswers, secretPrompts, secretSaved } = counts;
         const decisionPrompts = cardAnswers + secretPrompts;
         return { ...output, typedMessages, cardAnswers, secretPrompts, secretSaved,
@@ -1496,14 +1498,15 @@ export class PlatformStore {
       const sum = (field: Exclude<keyof FactoryBucket, "bucket" | "label">) =>
         series.reduce((total, item) => total + (item[field] ?? 0), 0);
       const allObserved = series.every((item) => item.ownerInteractions !== null);
-      const totals = allObserved ? {
+      const interactionsAvailable = hourly ? allObserved : observedMs > 0;
+      const totals = interactionsAvailable ? {
         typedMessages: sum("typedMessages"), cardAnswers: sum("cardAnswers"), secretPrompts: sum("secretPrompts"),
         secretSaved: sum("secretSaved"), decisionPrompts: sum("decisionPrompts"), ownerInteractions: sum("ownerInteractions"),
       } : missingInteractions;
       const mergedPrs = sum("mergedPrs");
       const completedGoals = sum("completedGoals");
       const shippedUnits = mergedPrs + completedGoals;
-      const ownerResponses = allObserved ? sum("typedMessages") + sum("cardAnswers") + sum("secretSaved") : null;
+      const ownerResponses = interactionsAvailable ? sum("typedMessages") + sum("cardAnswers") + sum("secretSaved") : null;
       const observedDays = round2(observedMs / dayMs);
       const perUnit = (count: number | null, round: (value: number) => number) =>
         count === null || shippedUnits === 0 ? null : round(count / shippedUnits);

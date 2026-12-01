@@ -290,6 +290,7 @@ test("the CLI entry point serves the requested database and shuts down on SIGTER
 });
 
 test("owner-interactions collects from a local T3 database and records aggregate JSON through the socket", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-27T13:30:00Z") });
   const dir = mkdtempSync(join(tmpdir(), "ostrom-owner-interactions-"));
   const path = join(dir, "statev2.sqlite");
   const socket = join(dir, "platform.sock");
@@ -305,6 +306,9 @@ test("owner-interactions collects from a local T3 database and records aggregate
   assert.deepEqual(JSON.parse(collect.stdout), { hostId: "local", coverageStartAt: "2026-11-27T12:00:00.000Z",
     latestInteractionAt: "2026-11-27T12:00:00.000Z", days: [
       { day: "2026-11-27", typedMessages: 0, cardAnswers: 1, secretPrompts: 0, secretSaved: 0 },
+    ], hours: [
+      { hourUtc: "2026-11-27T12", typedMessages: 0, cardAnswers: 1, secretPrompts: 0, secretSaved: 0 },
+      { hourUtc: "2026-11-27T13", typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 },
     ] });
   const record = await cli(["--socket", socket, "owner-interactions", "record-rollup", "--stdin-json", "--json"], collect.stdout);
   assert.equal(record.code, 0, record.stderr);

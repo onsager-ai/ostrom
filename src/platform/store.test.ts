@@ -1045,6 +1045,41 @@ test("windowed Factory KPIs use half-open timestamps and retain hourly source co
   assert.equal(clipped.series[0]?.mergedPrs, 0);
 });
 
+test("daily Factory interaction rates use only measured time after collection begins", (t) => {
+  const store = memory(t, () => "2026-11-30T12:00:00.000Z");
+  const range = { from: "2026-11-27", to: "2026-11-30", granularity: "day" };
+  const assertUnobserved = (options = range) => {
+    const { series, ownerInteractionsPerUnit: totals, ownerEscalationsPerOutput: escalations } = store.readFactoryMetricsForRange(options);
+    assert(series.every(({ ownerInteractions, decisionPrompts }) => ownerInteractions === null && decisionPrompts === null));
+    assert.equal(totals.observedDays, 0);
+    assert.equal(totals.ownerInteractions, null);
+    assert.equal(totals.ownerResponses, null);
+    assert.equal(totals.interactionsPerDay, null);
+    assert.equal(totals.decisionPromptsPerDay, null);
+    assert.equal(escalations.ownerPrompts, null);
+  };
+  assertUnobserved();
+  store.upsertOwnerInteractionRollup({ hostId: "east", days: [] });
+  assertUnobserved();
+
+  const coverageStartAt = "2026-11-28T12:00:00.000Z";
+  store.upsertOwnerInteractionRollup({ hostId: "east", coverageStartAt, days: [
+    { day: "2026-11-28", typedMessages: 3, cardAnswers: 2, secretPrompts: 1, secretSaved: 1 },
+  ] });
+  assertUnobserved({ ...range, to: coverageStartAt });
+  const { series, ownerInteractionsPerUnit: totals } = store.readFactoryMetricsForRange(range);
+  assert.deepEqual(series.map(({ bucket, typedMessages, cardAnswers, secretPrompts, secretSaved, decisionPrompts, ownerInteractions }) =>
+    [bucket, typedMessages, cardAnswers, secretPrompts, secretSaved, decisionPrompts, ownerInteractions]), [
+    ["2026-11-27", null, null, null, null, null, null],
+    ["2026-11-28", 3, 2, 1, 1, 3, 6],
+    ["2026-11-29", 0, 0, 0, 0, 0, 0],
+  ]);
+  assert.equal(totals.observedDays, 1.5);
+  assert.equal(totals.ownerInteractions, 6);
+  assert.equal(totals.interactionsPerDay, 4);
+  assert.equal(totals.decisionPromptsPerDay, 2);
+});
+
 test("hourly rollups upsert by host and hour, expire after 45 days and retain daily history", (t) => {
   let now = "2026-11-30T14:28:00.000Z";
   const store = memory(t, () => now);
