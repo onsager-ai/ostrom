@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 
-import type { DispatchFields, HandbackFields } from "../pilot/wire.ts";
+import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
 import { migrate } from "./migrations.ts";
@@ -497,13 +497,19 @@ function pilotReview(fields: Record<string, unknown>) {
   };
 }
 
+function pilotFailureReason(value: unknown): FailureReason {
+  if (value === "review_finding" || value === "ci_fail" || value === "missed_requirement" || value === "early_stop" || value === "quota_or_route") {
+    return value;
+  }
+  throw new PlatformValidationError("invalid pilot failureReason");
+}
+
 function pilotHandback(fields: Record<string, unknown>): HandbackFields {
   const { outcome, failureReason, verdict, headSha } = fields;
   return {
     ...pilotDispatch(fields),
     outcome: pilotChoice(outcome, ["accepted", "failed", "early_stop", "blocked"], "outcome"),
-    failureReason: failureReason === null ? null : pilotChoice(failureReason,
-      ["review_finding", "ci_fail", "missed_requirement", "early_stop", "quota_or_route"], "failureReason"),
+    failureReason: failureReason === null ? null : pilotFailureReason(failureReason),
     ...(verdict === null && headSha === null ? { verdict: null, headSha: null } : pilotReview(fields)),
   };
 }
@@ -1445,7 +1451,9 @@ export class PlatformStore {
           verdict = excluded.verdict, head_sha = excluded.head_sha, provenance_json = excluded.provenance_json,
           updated_at = excluded.updated_at
         WHERE (excluded.bucket = 'confirmed' AND pilot_attempt.bucket = 'provisional')
-          OR (excluded.bucket = pilot_attempt.bucket AND excluded.completed_at >= pilot_attempt.completed_at
+          OR (excluded.bucket = pilot_attempt.bucket
+            AND json_extract(excluded.provenance_json, '$.handback.at') >=
+              json_extract(pilot_attempt.provenance_json, '$.handback.at')
             AND (excluded.job_kind, excluded.tier, excluded.attempt_outcome, excluded.failure_reason,
               excluded.verdict, excluded.head_sha, excluded.provenance_json) IS NOT
               (pilot_attempt.job_kind, pilot_attempt.tier, pilot_attempt.attempt_outcome, pilot_attempt.failure_reason,

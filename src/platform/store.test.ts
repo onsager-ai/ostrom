@@ -841,11 +841,17 @@ test("migration 21 persists pilot evidence and promotes a provisional attempt ac
     { hostId: pilotHost, upsertedAttempts: 1, upsertedUnjoined: 0 });
   assert.deepEqual(store.recordPilotAttempts(pilotReport({ confirmed: [confirmed], provisional: [provisional], unjoined: unjoined.unjoined })),
     { hostId: pilotHost, upsertedAttempts: 0, upsertedUnjoined: 0 });
+  const modified = { ...confirmed, fields: { ...confirmed.fields, jobKind: "ci-log" } };
+  assert.deepEqual(store.recordPilotAttempts(pilotReport({ confirmed: [modified] })),
+    { hostId: pilotHost, upsertedAttempts: 1, upsertedUnjoined: 0 });
+  assert.deepEqual(store.recordPilotAttempts(pilotReport({ confirmed: [modified] })),
+    { hostId: pilotHost, upsertedAttempts: 0, upsertedUnjoined: 0 });
+  assert.equal(db.prepare("SELECT count(*) AS count FROM pilot_attempt").get()?.["count"], 1);
   const reopened = PlatformStore.open(path, { now: () => now });
   t.after(() => reopened.close());
   const report = reopened.listPilotAttempts();
   assert.deepEqual(report.totals, { confirmed: 1, provisional: 0, unjoined: 2, ciVerifiedMerges: 0 });
-  assert.deepEqual(report.attempts, [{ ...confirmed, hostId: pilotHost, bucket: "confirmed", recordedAt: firstRecordedAt,
+  assert.deepEqual(report.attempts, [{ ...modified, hostId: pilotHost, bucket: "confirmed", recordedAt: firstRecordedAt,
     updatedAt: now, ciVerifiedMerge: null }]);
   assert.deepEqual({ ...db.prepare(`SELECT provider, source_thread_id, child_thread_id, dispatch_message_id,
     handback_message_id, early_stop_message_id FROM pilot_attempt`).get() }, {
