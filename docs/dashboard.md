@@ -41,6 +41,17 @@ visible without a PM interpreting the store. It cannot see an unsubmitted GitHub
   names the corresponding CLI command. Adding browser controls later needs a separate decision
   about authenticated POSTs and cross-origin requests; M3 introduces no mutation surface.
 
+## M4 Control
+
+The Unix-socket API requires a verified Cloudflare Access JWT for an email in
+`OSTROM_M4_OWNER_EMAILS` to read a host's projects, models or sessions, or to read the operator
+audit trail. These routes use the same server configuration as M4 writes. The host overview
+remains available for the pairing and expiry indicators.
+
+Confirmation tokens prove that the same verified owner asked to confirm that action for that
+target. A caller with that owner's verified identity can request a token directly through the
+API, so the token provides no evidence of a physical button click.
+
 ## What the operator sees
 
 Use one card per active ticket: issue/PR number, the latest decision's summary, a plain-language

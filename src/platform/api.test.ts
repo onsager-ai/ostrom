@@ -57,17 +57,22 @@ test("the platform health summary includes Factory metrics", async (t) => {
   assert.equal(factory.dailySeries14d.length, 14);
 });
 
-test("the socket serves pairing metadata and filtered operator audit without credentials", async (t) => {
-  const { store, client } = await fixture(t);
+test("the socket serves pairing metadata and gives owners filtered audit entries with secrets redacted", async (t) => {
+  const email = "fixture-owner@example.test";
+  const access = fixtureAccess();
+  const { store, client, socketPath } = await fixture(t, () => new Date(), {
+    ...access.env, OSTROM_M4_OWNER_EMAILS: email, OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief",
+  }, access.options.fetchJwks);
+  const get = m4Get(socketPath, access.assertion(email));
   const hostsPath = "/v1/m4/hosts";
   const auditPath = "/v1/m4/audit";
   const listHosts = () => client.request<{ generatedAt: string; hosts: OrchestratorHost[] }>("GET", hostsPath);
   const listAudit = (query = "") =>
-    client.request<{ generatedAt: string; entries: OperatorAuditEntry[] }>("GET", auditPath + query);
+    get<{ generatedAt: string; entries: OperatorAuditEntry[] }>(auditPath + query);
   assert.deepEqual((await listHosts()).hosts, []);
   assert.deepEqual((await listAudit()).entries, []);
-  const { ownerEmails } = createServerWritePolicyConfig({ ownerEmails: ["owner@example.com"] });
-  const actor = verifyOwnerActor("owner@example.com", ownerEmails);
+  const { ownerEmails } = createServerWritePolicyConfig({ ownerEmails: [email] });
+  const actor = verifyOwnerActor(email, ownerEmails);
   const host = store.createPendingHostPairing({
     connectorKind: "orca", hostLabel: "Fixture host", endpointUrl: "https://host.example/api", createdBy: actor,
   });
@@ -231,11 +236,10 @@ test("the reminder API syncs active items and lists open reminders by source", a
   assert.deepEqual(await client.request("GET", "/v1/reminders"), []);
 });
 
-function rawPost(socketPath: string, path: string, body?: string, length?: number, extraHeaders?: OutgoingHttpHeaders):
+function rawRequest(socketPath: string, method: "GET" | "POST", path: string, headers: OutgoingHttpHeaders, body?: string):
   Promise<{ status: number | undefined; contentType: string | undefined; data: unknown }> {
   return new Promise((resolve, reject) => {
-    const headers = length === undefined ? { "transfer-encoding": "chunked" } : { "content-length": length };
-    const req = request({ socketPath, method: "POST", path, headers: { ...headers, ...extraHeaders } }, (response) => {
+    const req = request({ socketPath, method, path, headers }, (response) => {
       response.setEncoding("utf8");
       let text = "";
       response.on("data", (chunk: string) => { text += chunk; });
@@ -254,6 +258,11 @@ function rawPost(socketPath: string, path: string, body?: string, length?: numbe
     req.once("error", reject);
     req.end(body);
   });
+}
+
+function rawPost(socketPath: string, path: string, body?: string, length?: number, extraHeaders?: OutgoingHttpHeaders) {
+  const headers = length === undefined ? { "transfer-encoding": "chunked" } : { "content-length": length };
+  return rawRequest(socketPath, "POST", path, { ...headers, ...extraHeaders }, body);
 }
 
 test("the Unix socket is private, and the decision API returns 201, 404, and 409", async (t) => {
@@ -876,16 +885,23 @@ test("adoption detail returns seven calendar days of real data for a product, po
   await assert.rejects(client.request("GET", "/v1/adoption/detail?kind=product"), { status: 400 });
 });
 
+function m4Response<T>(response: Awaited<ReturnType<typeof rawRequest>>): T {
+  if (response.status !== 200) {
+    const failure = response.data as { error: string; code?: string };
+    throw new PlatformApiError(response.status ?? 500, failure.error, failure.code);
+  }
+  return response.data as T;
+}
+
 function m4Post(socketPath: string, assertion?: string | string[]) {
-  return async <T = unknown>(path: string, body: object): Promise<T> => {
-    const response = await rawPost(socketPath, path, JSON.stringify(body), undefined,
-      assertion === undefined ? {} : { "cf-access-jwt-assertion": assertion });
-    if (response.status !== 200) {
-      const failure = response.data as { error: string; code?: string };
-      throw new PlatformApiError(response.status ?? 500, failure.error, failure.code);
-    }
-    return response.data as T;
-  };
+  const headers = assertion === undefined ? {} : { "cf-access-jwt-assertion": assertion };
+  return async <T = unknown>(path: string, body: object) =>
+    m4Response<T>(await rawPost(socketPath, path, JSON.stringify(body), undefined, headers));
+}
+
+function m4Get(socketPath: string, assertion?: string) {
+  const headers = assertion === undefined ? {} : { "cf-access-jwt-assertion": assertion };
+  return async <T = unknown>(path: string) => m4Response<T>(await rawRequest(socketPath, "GET", path, headers));
 }
 
 async function confirmed(
@@ -975,11 +991,13 @@ test("M4 socket routes pair a host, gate full-access and queue Antigravity sends
   const t3 = await mockT3(t);
   const actor = "fixture-owner@example.test";
   const access = fixtureAccess();
-  const { client, socketPath, store } = await fixture(t, () => new Date(), {
+  const { socketPath, store } = await fixture(t, () => new Date(), {
     ...access.env,
     OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_OWNER_EMAILS: actor, OSTROM_M4_OAUTH_REDIRECT_URI: t3.redirectUri,
   }, access.options.fetchJwks);
-  const post = m4Post(socketPath, access.assertion(actor));
+  const assertion = access.assertion(actor);
+  const post = m4Post(socketPath, assertion);
+  const get = m4Get(socketPath, assertion);
   const startPath = "/v1/m4/hosts/pair/start";
   const request = { actor, confirmed: true, hostLabel: "Fixture host", endpointUrl: t3.endpoint };
   const started = await post<{ host: OrchestratorHost; challenge: { id: string; approvalUrl: string } }>(startPath, await confirmed(post, "pair_start", request));
@@ -1002,9 +1020,17 @@ test("M4 socket routes pair a host, gate full-access and queue Antigravity sends
   assert(!("tokenSecretRef" in active.host));
   assert(!("tokenSecretRef" in store.listOrchestratorHosts()[0]!));
   for (const token of t3.tokens) assert(!JSON.stringify(active).includes(token));
-  assert.deepEqual(await client.request("GET", path + "/projects"), { projects: [fixtureProject] });
-  assert.deepEqual(await client.request("GET", path + "/models"), { providers: [fixtureProvider] });
-  const listed = await client.request<{ sessions: { sessionId: string; hasPendingQuestion: boolean }[] }>("GET", path + "/sessions");
+  const callsBeforeReads = t3.calls.length;
+  const rejectedAssertions = [undefined, assertion.replace(/[^.]+$/, "tampered"), access.assertion("fixture-viewer@example.test")];
+  for (const route of [path + "/projects", path + "/models", path + "/sessions", "/v1/m4/audit?limit=1"]) {
+    for (const rejected of rejectedAssertions) {
+      await assert.rejects(m4Get(socketPath, rejected)(route), { status: 403, code: "owner_identity_required" });
+    }
+  }
+  assert.equal(t3.calls.length, callsBeforeReads);
+  assert.deepEqual(await get(path + "/projects"), { projects: [fixtureProject] });
+  assert.deepEqual(await get(path + "/models"), { providers: [fixtureProvider] });
+  const listed = await get<{ sessions: { sessionId: string; hasPendingQuestion: boolean }[] }>(path + "/sessions");
   assert.equal(listed.sessions[0]?.sessionId, fixtureThread.threadId);
   assert.equal(listed.sessions[0]?.hasPendingQuestion, true);
   const launch = {
@@ -1148,7 +1174,7 @@ test("M4 unlink protects the Chief PM environment, including when T3 would end t
     [{ environmentId: fixtureEnvironment }]);
 });
 
-test("all M4 writes fail closed when the server Access, owner, or Chief PM setting is missing", async (t) => {
+test("M4 owner routes fail closed when the server Access, owner, or Chief PM setting is missing", async (t) => {
   const actor = "fixture-owner@example.test";
   const access = fixtureAccess();
   for (const env of [
@@ -1157,7 +1183,13 @@ test("all M4 writes fail closed when the server Access, owner, or Chief PM setti
     { OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_OWNER_EMAILS: actor },
   ]) {
     const { client, socketPath, store } = await fixture(t, () => new Date(), env, access.options.fetchJwks);
-    const post = m4Post(socketPath, access.assertion(actor));
+    const assertion = access.assertion(actor);
+    const post = m4Post(socketPath, assertion);
+    const get = m4Get(socketPath, assertion);
+    for (const route of ["/v1/m4/hosts/fixture-host/projects", "/v1/m4/hosts/fixture-host/models",
+      "/v1/m4/hosts/fixture-host/sessions", "/v1/m4/audit"]) {
+      await assert.rejects(get(route), { status: 403, code: "policy_unconfigured" });
+    }
     const auditRoutes = [
       ["/v1/m4/confirmations", "lifecycle"],
       ["/v1/m4/hosts/pair/start", "pair_start"], ["/v1/m4/hosts/fixture-host/pair/complete", "pair_approve"],

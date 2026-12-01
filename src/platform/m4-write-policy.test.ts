@@ -16,6 +16,7 @@ test("token warnings start at 7 days and expire at the deadline", () => {
   const expires = new Date(deadline).toISOString();
   assert.deepEqual(evaluateTokenExpiry(expires, issued - 1), { warning: "none", daysRemaining: 31 });
   assert.deepEqual(evaluateTokenExpiry(expires, issued), { warning: "none", daysRemaining: 30 });
+  assert.deepEqual(evaluateTokenExpiry(expires, deadline - 7 * dayMs - 1), { warning: "none", daysRemaining: 8 });
   assert.deepEqual(evaluateTokenExpiry(expires, deadline - 7 * dayMs), { warning: "expiring_soon", daysRemaining: 7 });
   assert.deepEqual(evaluateTokenExpiry(expires, deadline - 1), { warning: "expiring_soon", daysRemaining: 1 });
   for (const now of [deadline, deadline + dayMs]) {

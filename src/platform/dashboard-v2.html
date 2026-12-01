@@ -204,7 +204,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 .control button:disabled { cursor: not-allowed }
 .control-tabs { border-bottom: 1px solid var(--border) }
 .control-list { display: grid; gap: 4px; max-height: 230px; overflow-y: auto }
-.control-list button { text-align: left }
+.control-list button { text-align: left; overflow-wrap: anywhere }
 .control-list button[aria-pressed="true"] { background: var(--wash); color: var(--accent) }
 .control-warning { padding: 8px 11px; border-radius: var(--radius); color: var(--amber); background: var(--amber-wash) }
 .control-confirm { border-color: var(--accent) }
@@ -1657,6 +1657,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         } catch (error) {
           issued = null;
           status.textContent = error.message;
+          submit.title = "";
           submit.disabled = false;
         }
       }
