@@ -326,8 +326,8 @@ export interface T3ReadToolResults {
 export type T3ReadToolName = keyof T3ReadToolArgs;
 
 export type T3McpToolCallRequest = T3RpcRequest<"tools/call", {
-  name: T3ReadToolName;
-  arguments: T3ReadToolArgs[T3ReadToolName];
+  name: string;
+  arguments: object;
   _meta: T3McpRequestMetadata;
 }>;
 

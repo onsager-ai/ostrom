@@ -7,6 +7,8 @@ import { dirname, isAbsolute, join } from "node:path";
 import { readSpendSummary } from "./budget-observer.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { readLaneDetail } from "./lane-detail.ts";
+import { M4BusyError, M4Control, isM4WriteRoute } from "./m4-control.ts";
+import { M4WritePolicyError, createServerWritePolicyConfig } from "./m4-write-policy.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { DecisionStateError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
@@ -14,6 +16,7 @@ import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
   RecordFrictionInput, ResolveDecisionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
 } from "./store.ts";
+import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
 import type {
   AdoptionCapture, AdoptionPageViewSnapshot, AdoptionPublishedPostCapture, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput,
@@ -24,11 +27,13 @@ type Method = "GET" | "POST" | "PUT";
 
 export class PlatformApiError extends Error {
   readonly status: number;
+  readonly code: string | undefined;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = "PlatformApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -56,6 +61,7 @@ function objectBody<T extends object>(body: unknown): T {
 
 export async function dispatchPlatformRequest(
   store: PlatformStore, method: string | undefined, path: string, readBody: (allowEmpty?: boolean) => Promise<unknown>,
+  m4?: M4Control,
 ): Promise<{ status: number; body: unknown }> {
   // Split the query before decoding identifiers so dot segments reach store validation.
   const separator = path.indexOf("?");
@@ -69,6 +75,11 @@ export async function dispatchPlatformRequest(
   const body = async <T extends object>() => objectBody<T>(await readBody());
 
   if (get && route === "/v1/health") return ok({ ok: true });
+  if (m4 !== undefined) {
+    if (post && isM4WriteRoute(route)) return ok(await m4.write(route, await body<Record<string, unknown>>()));
+    const hostRead = get ? /^\/v1\/m4\/hosts\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(projects|models|sessions)$/.exec(route) : null;
+    if (hostRead?.[1] !== undefined && hostRead[2] !== undefined) return ok(await m4.read(hostRead[1], hostRead[2]));
+  }
   if (get && route === "/v1/m4/hosts") {
     const now = new Date();
     return ok({ generatedAt: now.toISOString(), hosts: store.listOrchestratorHosts(now.getTime()) });
@@ -287,6 +298,10 @@ function sqliteStatus(error: Error): number | undefined {
 
 function apiError(error: unknown): PlatformApiError {
   if (error instanceof PlatformApiError) return error;
+  if (error instanceof M4WritePolicyError) return new PlatformApiError(403, error.message, error.code);
+  if (error instanceof M4BusyError) return new PlatformApiError(409, error.message);
+  if (error instanceof T3PairingError) return new PlatformApiError(400, error.message);
+  if (error instanceof T3AdapterError) return new PlatformApiError(502, error.message);
   if (error instanceof PlatformValidationError || error instanceof SemonPricingPilotValidationError
     || error instanceof SyntaxError || error instanceof URIError) {
     return new PlatformApiError(400, error.message);
@@ -305,9 +320,10 @@ export interface PlatformApiServer {
   close(): Promise<void>;
 }
 
-export async function startPlatformApiServer({ store, socketPath }: {
+export async function startPlatformApiServer({ store, socketPath, env = process.env }: {
   store: PlatformStore;
   socketPath: string;
+  env?: NodeJS.ProcessEnv;
 }): Promise<PlatformApiServer> {
   const parent = dirname(socketPath);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -317,9 +333,17 @@ export async function startPlatformApiServer({ store, socketPath }: {
     || (uid !== undefined && stat.uid !== uid)) {
     throw new PlatformValidationError("socket parent must be a private directory owned by the current user");
   }
+  const m4 = new M4Control(store, new T3OrchestratorAdapter({
+    secretDirectory: join(stateDirectory(env), "t3-host-secrets"),
+    redirectUri: env["OSTROM_M4_OAUTH_REDIRECT_URI"],
+    binding: (id, includeInactive) => store.getOrchestratorHostBinding(id, includeInactive),
+  }), createServerWritePolicyConfig({
+    chiefPmSessionId: env["OSTROM_M4_CHIEF_PM_SESSION_ID"],
+    ownerEmails: (env["OSTROM_M4_OWNER_EMAILS"] ?? "").split(",").filter((email) => email.trim() !== ""),
+  }));
   const server = createServer(async (request, response) => {
     try {
-      const result = await dispatchPlatformRequest(store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty));
+      const result = await dispatchPlatformRequest(store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty), m4);
       reply(response, result.status, result.body);
     } catch (error) {
       const failure = apiError(error);
@@ -327,7 +351,7 @@ export async function startPlatformApiServer({ store, socketPath }: {
         response.setHeader("connection", "close");
         request.resume();
       }
-      reply(response, failure.status, { error: failure.message });
+      reply(response, failure.status, { error: failure.message, ...(failure.code === undefined ? {} : { code: failure.code }) });
     }
   });
 
@@ -379,7 +403,9 @@ export class PlatformApiClient {
             else {
               const message = typeof result === "object" && result !== null && "error" in result
                 && typeof result.error === "string" ? result.error : `HTTP ${status}`;
-              reject(new PlatformApiError(status, message));
+              const code = typeof result === "object" && result !== null && "code" in result && typeof result.code === "string"
+                ? result.code : undefined;
+              reject(new PlatformApiError(status, message, code));
             }
           } catch (error) {
             reject(error);

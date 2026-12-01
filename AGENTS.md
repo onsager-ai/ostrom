@@ -9,9 +9,12 @@ Claude and Codex sessions, follow-ups routed by thread subscription, and a Watch
 1. **The loop before governance.** No policy signing, gates, manifests or verdict machinery until
    the end-to-end loop runs and a real failure calls for it. Name that failure in the PR.
 2. **Do not rebuild what a neighbour owns.** The Claude Agent SDK and the Codex SDK run the agent
-   loop. Semon reads sessions. T3 Code is the operator's foreground, and Ostrom never creates T3
-   threads. Ostrom stores its own domain records (triggers, threads, decisions, tickets,
-   assignments, subscriptions, outbox) and pointers to the rest.
+   loop. Semon reads sessions. T3 Code is the operator's foreground, and Ostrom's autonomous
+   background loops never create foreground T3 threads. Only explicit owner-initiated M4 actions
+   may launch, send to, interrupt, stop, or organize T3 sessions through `OrchestratorAdapter`,
+   with an authenticated owner email, explicit confirmation, an `operator_audit_log` entry, and
+   protection for the Chief PM session. Ostrom stores its own domain records (triggers, threads,
+   decisions, tickets, assignments, subscriptions, outbox) and pointers to the rest.
 3. **Deterministic first, then the model.** Filtering, dedup, fan-out and retries are code. Only
    accept/ignore, model and effort judgements, and reply wording go to a model.
 4. **A refusal is not a success.** A command that did not do its job exits non-zero.

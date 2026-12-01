@@ -59,10 +59,10 @@ export class T3JsonRpcError extends Error {
 
 export class T3ToolError extends Error {
   override name = "T3ToolError";
-  readonly tool: T3ReadToolName;
+  readonly tool: string;
   readonly code: string | undefined;
 
-  constructor(tool: T3ReadToolName, message: string, code?: string) {
+  constructor(tool: string, message: string, code?: string) {
     super(message);
     this.tool = tool;
     this.code = code;
@@ -132,9 +132,10 @@ async function* sseData(response: Response): AsyncGenerator<string> {
   }
 }
 
-export class T3McpClient {
+export class T3McpTransport {
   readonly #mcpUrl: string;
   readonly #accessToken: string;
+  readonly #privateHeaders: Readonly<Record<string, string>>;
   #nextId = 1;
   readonly #metadata: T3McpRequestMetadata = {
     "io.modelcontextprotocol/protocolVersion": T3_MCP_PROTOCOL_VERSION,
@@ -142,9 +143,10 @@ export class T3McpClient {
     "io.modelcontextprotocol/clientInfo": { name: "ostrom", version: "0.1.0" },
   };
 
-  constructor(target: T3TargetConfig, accessToken: string) {
+  constructor(target: Pick<T3TargetConfig, "mcpUrl">, accessToken: string, privateHeaders: Readonly<Record<string, string>> = {}) {
     this.#mcpUrl = target.mcpUrl;
     this.#accessToken = accessToken;
+    this.#privateHeaders = privateHeaders;
   }
 
   async initialize(signal?: AbortSignal): Promise<T3McpDiscoverResult> {
@@ -162,31 +164,7 @@ export class T3McpClient {
     return result;
   }
 
-  async callTool<Name extends T3ReadToolName>(
-    name: Name,
-    args: T3ReadToolArgs[NoInfer<Name>],
-    signal?: AbortSignal,
-  ): Promise<T3ReadToolResults[Name]> {
-    if (typeof name !== "string" || !Object.hasOwn(readTools, name)) {
-      throw new T3ReadOnlyPolicyError("Tool is outside the T3 read-only allowlist");
-    }
-
-    let wireArgs: T3ReadToolArgs[T3ReadToolName] = args;
-    if (name === "t3_pending_request") {
-      const pending = args as Partial<T3ReadToolArgs["t3_pending_request"]> | null | undefined;
-      const action = pending?.action;
-      if (action !== "list" && action !== "read") {
-        throw new T3ReadOnlyPolicyError("t3_pending_request only permits list and read");
-      }
-      // Use the checked action in the outgoing payload.
-      wireArgs = {
-        action,
-        environmentId: pending?.environmentId,
-        threadId: pending?.threadId,
-        requestId: pending && "requestId" in pending ? pending.requestId : undefined,
-      } as T3ReadToolArgs["t3_pending_request"];
-    }
-
+  protected async invokeTool<Result>(name: string, wireArgs: object, signal?: AbortSignal): Promise<Result> {
     const result = await this.#request<T3McpToolResult>({
       jsonrpc: "2.0",
       id: this.#nextId++,
@@ -203,33 +181,9 @@ export class T3McpClient {
     if (result.resultType === "input_required") {
       throw new T3ToolError(name, `T3 tool ${name} requested client input`);
     }
-    if (result.structuredContent) return result.structuredContent as unknown as T3ReadToolResults[Name];
-    if (text !== undefined) return JSON.parse(text) as T3ReadToolResults[Name];
+    if (result.structuredContent) return result.structuredContent as unknown as Result;
+    if (text !== undefined) return JSON.parse(text) as Result;
     throw new T3ToolError(name, `T3 tool ${name} returned no content`);
-  }
-
-  readEnvironment(args: T3ReadToolArgs["t3_environment_read"] = {}, signal?: AbortSignal) {
-    return this.callTool("t3_environment_read", args, signal);
-  }
-
-  listProjects(args: T3ReadToolArgs["t3_project_list"] = {}, signal?: AbortSignal) {
-    return this.callTool("t3_project_list", args, signal);
-  }
-
-  listThreads(args: T3ReadToolArgs["t3_thread_list"] = {}, signal?: AbortSignal) {
-    return this.callTool("t3_thread_list", args, signal);
-  }
-
-  readThread(args: T3ReadToolArgs["t3_thread_read"], signal?: AbortSignal) {
-    return this.callTool("t3_thread_read", args, signal);
-  }
-
-  pendingRequest(args: T3ReadToolArgs["t3_pending_request"], signal?: AbortSignal) {
-    return this.callTool("t3_pending_request", args, signal);
-  }
-
-  listThreadPullRequests(args: T3ReadToolArgs["list_thread_pull_requests"], signal?: AbortSignal) {
-    return this.callTool("list_thread_pull_requests", args, signal);
   }
 
   async pollEvents<Name extends T3MilestoneName>(
@@ -300,6 +254,7 @@ export class T3McpClient {
 
   async #post(request: Request, signal?: AbortSignal): Promise<Response> {
     const headers: Record<string, string> = {
+      ...this.#privateHeaders,
       authorization: `Bearer ${this.#accessToken}`,
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
@@ -345,5 +300,59 @@ export class T3McpClient {
 
   async #request<Result>(request: Request, signal?: AbortSignal): Promise<Result> {
     return this.#readResponse<Result>(await this.#post(request, signal), request);
+  }
+}
+
+export class T3McpClient extends T3McpTransport {
+  async callTool<Name extends T3ReadToolName>(
+    name: Name,
+    args: T3ReadToolArgs[NoInfer<Name>],
+    signal?: AbortSignal,
+  ): Promise<T3ReadToolResults[Name]> {
+    if (typeof name !== "string" || !Object.hasOwn(readTools, name)) {
+      throw new T3ReadOnlyPolicyError("Tool is outside the T3 read-only allowlist");
+    }
+
+    let wireArgs: T3ReadToolArgs[T3ReadToolName] = args;
+    if (name === "t3_pending_request") {
+      const pending = args as Partial<T3ReadToolArgs["t3_pending_request"]> | null | undefined;
+      const action = pending?.action;
+      if (action !== "list" && action !== "read") {
+        throw new T3ReadOnlyPolicyError("t3_pending_request only permits list and read");
+      }
+      // Use the checked action in the outgoing payload.
+      wireArgs = {
+        action,
+        environmentId: pending?.environmentId,
+        threadId: pending?.threadId,
+        requestId: pending && "requestId" in pending ? pending.requestId : undefined,
+      } as T3ReadToolArgs["t3_pending_request"];
+    }
+
+    return this.invokeTool<T3ReadToolResults[Name]>(name, wireArgs, signal);
+  }
+
+  readEnvironment(args: T3ReadToolArgs["t3_environment_read"] = {}, signal?: AbortSignal) {
+    return this.callTool("t3_environment_read", args, signal);
+  }
+
+  listProjects(args: T3ReadToolArgs["t3_project_list"] = {}, signal?: AbortSignal) {
+    return this.callTool("t3_project_list", args, signal);
+  }
+
+  listThreads(args: T3ReadToolArgs["t3_thread_list"] = {}, signal?: AbortSignal) {
+    return this.callTool("t3_thread_list", args, signal);
+  }
+
+  readThread(args: T3ReadToolArgs["t3_thread_read"], signal?: AbortSignal) {
+    return this.callTool("t3_thread_read", args, signal);
+  }
+
+  pendingRequest(args: T3ReadToolArgs["t3_pending_request"], signal?: AbortSignal) {
+    return this.callTool("t3_pending_request", args, signal);
+  }
+
+  listThreadPullRequests(args: T3ReadToolArgs["list_thread_pull_requests"], signal?: AbortSignal) {
+    return this.callTool("list_thread_pull_requests", args, signal);
   }
 }

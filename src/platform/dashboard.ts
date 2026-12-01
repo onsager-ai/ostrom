@@ -6,6 +6,8 @@ import { readFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { isM4WriteRoute } from "./m4-control.ts";
+
 interface CloudflareAccessOptions {
   teamDomain: string;
   aud: string;
@@ -60,7 +62,7 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
       response.once("error", () => outgoing.destroy());
       response.pipe(outgoing);
     });
-    upstream.setTimeout(5_000, () => upstream.destroy(new Error("Platform API timed out")));
+    upstream.setTimeout(path.startsWith("/v1/m4/") ? 65_000 : 5_000, () => upstream.destroy(new Error("Platform API timed out")));
     upstream.once("error", () => {
       if (outgoing.headersSent) outgoing.destroy();
       else send(outgoing, 502, "Platform API unavailable");
@@ -77,7 +79,8 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     const path = incoming.url ?? "/";
     const pathname = path.split("?", 1)[0]!;
     const resolveDecision = incoming.method === "POST" && /^\/v1\/decisions\/[^/]+\/resolve$/.test(pathname);
-    if (incoming.method !== "GET" && !resolveDecision) {
+    const writeM4 = incoming.method === "POST" && isM4WriteRoute(pathname);
+    if (incoming.method !== "GET" && !resolveDecision && !writeM4) {
       outgoing.setHeader("Allow", "GET");
       return send(outgoing, 405, "Method not allowed");
     }
@@ -85,7 +88,7 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     if (publicOrigin !== undefined && tokenFile !== undefined && !authorized(authorization)) return send(outgoing, 401, "Unauthorized");
     const access = await verifyAccess?.(incoming.headersDistinct["cf-access-jwt-assertion"]);
     if (access === false) return send(outgoing, 403, "Forbidden");
-    if (resolveDecision) {
+    if (resolveDecision || writeM4) {
       let actor = "dashboard-bearer";
       if (access !== undefined) {
         const emails = incoming.headersDistinct["cf-access-authenticated-user-email"];
@@ -101,17 +104,18 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
         return send(outgoing, 403, "Forbidden");
       }
       try {
-        const json = await readDecisionBody(incoming);
+        const json = await readWriteBody(incoming);
         if (json === null) {
           outgoing.setHeader("Connection", "close");
           incoming.resume();
-          return send(outgoing, 403, "Decision request exceeds 16 KiB");
+          return send(outgoing, 403, resolveDecision ? "Decision request exceeds 16 KiB" : "M4 request exceeds 16 KiB");
         }
         const body: unknown = JSON.parse(json);
         if (!isRecord(body)) return send(outgoing, 400, "Expected a JSON object");
-        return proxy(outgoing, pathname, JSON.stringify({ action: body.action, note: body.note, actor, source: "dashboard_v2" }));
+        return proxy(outgoing, pathname, JSON.stringify(resolveDecision
+          ? { action: body.action, note: body.note, actor, source: "dashboard_v2" } : { ...body, actor }));
       } catch {
-        return send(outgoing, 400, "Invalid decision request");
+        return send(outgoing, 400, resolveDecision ? "Invalid decision request" : "Invalid M4 request");
       }
     }
     if (path === "/dashboard.html" || path === "/legacy" || path === "/legacy/") {
@@ -149,7 +153,7 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
   };
 }
 
-async function readDecisionBody(incoming: IncomingMessage): Promise<string | null> {
+async function readWriteBody(incoming: IncomingMessage): Promise<string | null> {
   const limit = 16 * 1024;
   if (Number(incoming.headers["content-length"]) > limit) return null;
   const chunks: Buffer[] = [];

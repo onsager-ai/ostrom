@@ -23,12 +23,11 @@ export const operatorActions = [
   "pair_start", "pair_approve", "full_access_enable", "full_access_revoke",
 ] as const;
 export type OperatorAction = typeof operatorActions[number];
-type ConfirmedAction = Exclude<OperatorAction, "pair_start" | "full_access_revoke">;
 export const policyErrorCodes = [
   "policy_unconfigured", "chief_pm_protected", "session_id_required", "confirmation_required", "reason_required",
   "owner_confirmation_required", "owner_identity_required", "host_not_found", "host_not_pending",
   "host_not_reachable", "host_expired", "host_unlinked", "host_read_only", "full_access_opt_in_required",
-  "invalid_token_expiry", "invalid_pairing_secret_ref", "invalid_full_access_opt_in",
+  "invalid_token_expiry", "invalid_pairing_secret_ref", "invalid_full_access_opt_in", "connector_unsupported",
 ] as const;
 export type PolicyErrorCode = typeof policyErrorCodes[number];
 
@@ -100,6 +99,18 @@ export class M4WritePolicyError extends Error {
   }
 }
 
+export function sanitizeClientRequestId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value.replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
+  return cleaned && cleaned.length <= 128 ? cleaned : null;
+}
+
+export function assertWritePolicyConfigured(config: ServerWritePolicyConfig): void {
+  if (!config.chiefPmSessionId || !config.ownerEmails.some((email) => /^[^\s@]+@[^\s@]+$/.test(email))) {
+    throw new M4WritePolicyError("policy_unconfigured", "configure a Chief PM session and owner email before writing");
+  }
+}
+
 export function assertWriteTargetAllowed(
   action: SessionWriteAction,
   target: { sessionId?: string | null | undefined },
@@ -149,10 +160,11 @@ export interface OperatorConfirmation {
   ownerConfirmed?: boolean;
 }
 
-export function validateConfirmation(action: ConfirmedAction, confirmation: OperatorConfirmation): void {
+export function validateConfirmation(action: OperatorAction, confirmation: OperatorConfirmation): void {
   switch (action) {
     case "pair_approve":
-    case "full_access_enable": {
+    case "full_access_enable":
+    case "full_access_revoke": {
       if (confirmation.ownerConfirmed !== true) {
         throw new M4WritePolicyError("owner_confirmation_required", `${action} requires explicit confirmation from a human owner`);
       }
@@ -171,6 +183,7 @@ export function validateConfirmation(action: ConfirmedAction, confirmation: Oper
       }
       return;
     }
+    case "pair_start":
     case "start":
     case "send":
     case "settle":

@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { loadToken } from "../connectors/t3/tokens.ts";
+import { fixtureEnvironment, fixturePairCode, fixtureProject, fixtureProvider, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
+import { resolveSendDeliveryMode } from "./m4-write-policy.ts";
+import type { HostAccessCeiling, PairingCredential } from "./orchestrator-adapter.ts";
+import { T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
+
+test("T3 v0.1.13 PKCE pairing, reads, writes, and unlink use the pinned MCP wire format", async (t) => {
+  const t3 = await mockT3(t);
+  const secretDirectory = await mkdtemp(join(tmpdir(), "ostrom-m4-adapter-"));
+  t.after(() => rm(secretDirectory, { recursive: true, force: true }));
+  const hostId = "fixture-host";
+  let saved: PairingCredential | undefined;
+  const adapter = new T3OrchestratorAdapter({
+    secretDirectory, redirectUri: t3.redirectUri,
+    binding: (id) => id !== hostId || saved === undefined ? null : {
+      endpointUrl: t3.endpoint, externalEnvironmentId: fixtureEnvironment, accessCeiling: "approval-required",
+      tokenSecretRef: saved.tokenSecretRef,
+    },
+  });
+  const challenge = await adapter.startPairing({ hostId, endpointUrl: t3.endpoint, method: "oauth" });
+  assert(challenge.approvalUrl);
+  const proof = await t3.browserApproval(challenge.approvalUrl);
+  await assert.rejects(adapter.approvePairing(hostId, challenge.id, { ...proof, state: "wrong-state" }), T3PairingError);
+  await assert.rejects(adapter.approvePairing("other-host", challenge.id, proof), T3PairingError);
+  saved = await adapter.approvePairing(hostId, challenge.id, proof);
+  await assert.rejects(adapter.approvePairing(hostId, challenge.id, proof), T3PairingError);
+  const { tokenSecretRef } = saved;
+  const path = join(secretDirectory, tokenSecretRef + ".json");
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  const token = await loadToken(tokenSecretRef, secretDirectory);
+  assert(token && t3.tokens.has(token.accessToken));
+  assert(!JSON.stringify(saved).includes(token.accessToken));
+
+  assert.deepEqual(await adapter.listProjects(hostId), [fixtureProject]);
+  assert.deepEqual(await adapter.listModels(hostId), [fixtureProvider]);
+  assert.deepEqual(await adapter.listHosts(hostId), { environmentId: "fixture-host", links: [] });
+  const [session] = await adapter.listSessions(hostId);
+  assert(session && session.hasPendingQuestion);
+  const launched = await adapter.startSession({
+    hostId, projectId: fixtureProject.id, driver: fixtureProvider.driverKind, prompt: "Fixture prompt",
+    runtimeCeiling: "approval-required", modelSelection: { instanceId: fixtureProvider.providerInstanceId, model: "fixture-model" },
+  });
+  assert.equal(launched.sessionId, "fixture-launched");
+  const { effectiveMode } = resolveSendDeliveryMode(session, "restart");
+  const target = { hostId, sessionId: fixtureThread.threadId };
+  await adapter.sendMessage({ ...target, message: "Fixture follow-up", mode: effectiveMode });
+  await adapter.interruptSession({ ...target, reason: "Fixture interrupt" });
+  await adapter.stopSession({ ...target, reason: "Fixture stop" });
+  for (const action of ["settle", "unsettle", "archive", "unarchive"] as const) {
+    await adapter.setSessionLifecycle({ ...target, action });
+  }
+  await adapter.unlinkHost(hostId);
+  assert.deepEqual(await readdir(secretDirectory), []);
+  assert.equal(t3.tokens.size, 0);
+  assert.equal(t3.revoked.length, 1);
+  const find = (name: string) => t3.calls.filter((call) => call.name === name);
+  assert.deepEqual(find("t3_thread_launch")[0]?.args, {
+    environmentId: fixtureEnvironment, projectId: fixtureProject.id, title: "Ostrom session",
+    modelSelection: { instanceId: fixtureProvider.providerInstanceId, model: "fixture-model" },
+    message: "Fixture prompt", runtimeMode: "approval-required",
+  });
+  assert.equal(find("t3_thread_send")[0]?.args.mode, "queue");
+  assert.deepEqual(find("t3_thread_interrupt").map((call) => call.args.stop), [false, true]);
+  assert.deepEqual(find("t3_thread_organize").map((call) => call.args.action), ["settle", "unsettle", "archive", "unarchive"]);
+  assert.deepEqual(find("t3_environment_unlink")[0]?.args, { environmentId: fixtureEnvironment });
+  assert(t3.calls.every(({ ceiling }) => ceiling === "approval-required/default"));
+});
+
+test("a host pairing code exchanges once and full access requires a separate explicit challenge", async (t) => {
+  const t3 = await mockT3(t);
+  const secretDirectory = await mkdtemp(join(tmpdir(), "ostrom-m4-code-"));
+  t.after(() => rm(secretDirectory, { recursive: true, force: true }));
+  const hostId = "fixture-host";
+  let accessCeiling: HostAccessCeiling = "approval-required";
+  let saved: PairingCredential | undefined;
+  const adapter = new T3OrchestratorAdapter({
+    secretDirectory, redirectUri: t3.redirectUri,
+    binding: () => saved === undefined ? null : {
+      endpointUrl: t3.endpoint, externalEnvironmentId: null, accessCeiling, tokenSecretRef: saved.tokenSecretRef,
+    },
+  });
+  const request = { hostId, endpointUrl: t3.endpoint, method: "code" } as const;
+  const proof = { code: fixturePairCode };
+  const ordinary = await adapter.startPairing(request);
+  assert.equal(ordinary.approvalUrl, undefined);
+  await assert.rejects(adapter.approvePairing(hostId, ordinary.id, { code: "BAD0CODE" }), T3PairingError);
+  await assert.rejects(adapter.approvePairing(hostId, ordinary.id, proof, "full-access"), T3PairingError);
+  assert.deepEqual(t3.decisions, []);
+  saved = await adapter.approvePairing(hostId, ordinary.id, proof);
+  const oldRef = saved.tokenSecretRef;
+
+  const elevated = await adapter.startPairing(request, "full-access");
+  await assert.rejects(adapter.approvePairing(hostId, elevated.id, proof), T3PairingError);
+  saved = await adapter.approvePairing(hostId, elevated.id, proof, "full-access");
+  accessCeiling = "full-access";
+  await adapter.discardCredential(t3.endpoint, oldRef);
+  await adapter.listProjects(hostId);
+  assert.deepEqual(t3.decisions, ["approval-required", "full-access"]);
+  assert.equal(t3.calls.at(-1)?.ceiling, "full-access/default");
+  assert.equal(await loadToken(oldRef, secretDirectory), null);
+  await adapter.unlinkHost(hostId);
+  assert.deepEqual(await readdir(secretDirectory), []);
+  assert.equal(t3.tokens.size, 0);
+});

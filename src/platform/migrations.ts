@@ -59,6 +59,40 @@ const decisionTriggers = (resolvedStatus = "") => `
   END;`;
 
 // Add a migration for existing databases when a table definition changes.
+const operatorAuditTable = (deliveryModeCheck = "") => `
+  CREATE TABLE operator_audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    occurred_at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    connector_kind TEXT CHECK (connector_kind IN ('t3', 'orca', 'paseo')),
+    host_id TEXT,
+    target_session_id TEXT,
+    action TEXT NOT NULL CHECK (action IN (
+      'start', 'send', 'settle', 'unsettle', 'unarchive', 'stop', 'interrupt', 'archive', 'unlink',
+      'pair_start', 'pair_approve', 'full_access_enable', 'full_access_revoke'
+    )),
+    delivery_mode TEXT${deliveryModeCheck},
+    reason TEXT,
+    client_request_id TEXT,
+    outcome TEXT NOT NULL CHECK (outcome IN ('succeeded', 'blocked', 'failed', 'denied')),
+    detail_json TEXT NOT NULL CHECK (json_valid(detail_json)),
+    CHECK (connector_kind IS NOT NULL OR outcome = 'denied')
+  ) STRICT;
+`;
+const operatorAuditIndexesAndTriggers = `
+  CREATE INDEX operator_audit_log_by_time ON operator_audit_log(occurred_at);
+  CREATE INDEX operator_audit_log_by_host ON operator_audit_log(host_id);
+  CREATE INDEX operator_audit_log_by_action ON operator_audit_log(action);
+  CREATE TRIGGER operator_audit_log_no_update BEFORE UPDATE ON operator_audit_log
+    BEGIN SELECT RAISE(ABORT, 'operator_audit_log is append-only'); END;
+  CREATE TRIGGER operator_audit_log_no_delete BEFORE DELETE ON operator_audit_log
+    BEGIN SELECT RAISE(ABORT, 'operator_audit_log is append-only'); END;
+  -- REPLACE can skip DELETE triggers when recursive triggers are disabled.
+  CREATE TRIGGER operator_audit_log_no_replace BEFORE INSERT ON operator_audit_log
+    WHEN EXISTS (SELECT 1 FROM operator_audit_log WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, 'operator_audit_log is append-only'); END;
+`;
+
 const migrations = [
   `
   CREATE TABLE lane (
@@ -648,35 +682,21 @@ const migrations = [
     ))
   ) STRICT;
 
-  CREATE TABLE operator_audit_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    occurred_at TEXT NOT NULL,
-    actor TEXT NOT NULL,
-    connector_kind TEXT CHECK (connector_kind IN ('t3', 'orca', 'paseo')),
-    host_id TEXT,
-    target_session_id TEXT,
-    action TEXT NOT NULL CHECK (action IN (
-      'start', 'send', 'settle', 'unsettle', 'unarchive', 'stop', 'interrupt', 'archive', 'unlink',
-      'pair_start', 'pair_approve', 'full_access_enable', 'full_access_revoke'
-    )),
-    delivery_mode TEXT,
-    reason TEXT,
-    client_request_id TEXT,
-    outcome TEXT NOT NULL CHECK (outcome IN ('succeeded', 'blocked', 'failed', 'denied')),
-    detail_json TEXT NOT NULL CHECK (json_valid(detail_json)),
-    CHECK (connector_kind IS NOT NULL OR outcome = 'denied')
-  ) STRICT;
-  CREATE INDEX operator_audit_log_by_time ON operator_audit_log(occurred_at);
-  CREATE INDEX operator_audit_log_by_host ON operator_audit_log(host_id);
-  CREATE INDEX operator_audit_log_by_action ON operator_audit_log(action);
-  CREATE TRIGGER operator_audit_log_no_update BEFORE UPDATE ON operator_audit_log
-    BEGIN SELECT RAISE(ABORT, 'operator_audit_log is append-only'); END;
-  CREATE TRIGGER operator_audit_log_no_delete BEFORE DELETE ON operator_audit_log
-    BEGIN SELECT RAISE(ABORT, 'operator_audit_log is append-only'); END;
-  -- REPLACE can skip DELETE triggers when recursive triggers are disabled.
-  CREATE TRIGGER operator_audit_log_no_replace BEFORE INSERT ON operator_audit_log
-    WHEN EXISTS (SELECT 1 FROM operator_audit_log WHERE id = NEW.id)
-    BEGIN SELECT RAISE(ABORT, 'operator_audit_log is append-only'); END;
+${operatorAuditTable()}
+${operatorAuditIndexesAndTriggers}
+  `,
+  `
+  ALTER TABLE operator_audit_log RENAME TO operator_audit_log_v22;
+  ${operatorAuditTable(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))")}
+  INSERT INTO operator_audit_log
+    (id, occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode,
+      reason, client_request_id, outcome, detail_json)
+  SELECT id, occurred_at, actor, connector_kind, host_id, target_session_id, action,
+    CASE WHEN delivery_mode IN ('auto', 'queue', 'steer', 'restart') THEN delivery_mode END,
+    reason, client_request_id, outcome, detail_json
+  FROM operator_audit_log_v22;
+  DROP TABLE operator_audit_log_v22;
+  ${operatorAuditIndexesAndTriggers}
   `,
 ];
 

@@ -596,10 +596,10 @@ function collectLocalOwnerInteractions(store: PlatformStore, { t3StateDb, localH
 
 async function serve(dbPath: string, socketPath: string, hosts: readonly PlatformT3Host[] | undefined,
   tokensDir: string, started: () => void, githubPollMs: number | undefined, semonBin: string | undefined,
-  factory: FactoryPolling): Promise<void> {
+  factory: FactoryPolling, env: NodeJS.ProcessEnv): Promise<void> {
   const store = PlatformStore.open(dbPath);
   try {
-    const server = await startPlatformApiServer({ store, socketPath });
+    const server = await startPlatformApiServer({ store, socketPath, env });
     let supervisor: T3HostSupervisor | undefined;
     try {
       if (hosts !== undefined) supervisor = new T3HostSupervisor(store, hosts, { tokensDir });
@@ -724,7 +724,7 @@ export async function runPlatformCli(argv: readonly string[], io: CliIO = {}): P
       if (semonBin?.trim() === "") throw new UsageError("--semon-bin requires a non-empty path");
       await serve(db ?? defaultPlatformDbPath(env), path, hosts, explicitTokensDir ?? defaultT3TokenDirectory(), () => {
         stdout.write(json ? `${JSON.stringify({ socketPath: path })}\n` : `Listening on ${path}\n`);
-      }, githubPollMs, semonBin, factory);
+      }, githubPollMs, semonBin, factory, env);
       return 0;
     }
 
