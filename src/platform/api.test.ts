@@ -6,13 +6,15 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import { adoptionSnapshot, adoptionTraffic, blueskyPost, blueskyProfile, vercelPageView } from "./adoption.fixture.ts";
+import { adoptionSnapshot, adoptionTraffic, blueskyPost, blueskyProfile, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
+import { offsetDay } from "./adoption.ts";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
+import type { generateOwnerDigest } from "./digest.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
-import { PlatformStore } from "./store.ts";
+import { PlatformStore, weekOf } from "./store.ts";
 import type { T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { spendWindow } from "./types.ts";
-import type { AdoptionSummary, Decision, DecisionVerification, FactoryMetrics, Goal, GoalAuditEvent, Lane, SpendRollup } from "./types.ts";
+import type { AdoptionDetail, AdoptionSummary, Decision, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, Goal, GoalAuditEvent, Lane, SpendRollup } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -57,6 +59,10 @@ test("Factory ingestion accepts verified merges and aggregate owner interactions
   const mergePath = "/v1/github/merged-prs";
   assert.deepEqual(await client.request("GET", "/v1/owner-interactions"), { sources: [], days: [] });
   assert.deepEqual(await client.request("POST", rollupPath, rollup), rollup);
+  const { day: _day, ...counts } = rollup.days[0]!;
+  const hours = [{ hourUtc: now.slice(0, 13), ...counts }];
+  assert.deepEqual(await client.request("POST", "/v1/owner-interactions/rollup", { ...rollup, hours }), { ...rollup, hours });
+  await assert.rejects(client.request("POST", rollupPath, { ...rollup, hours: [{ ...hours[0], typedMessages: -1 }] }), { status: 400 });
   await assert.rejects(client.request("POST", rollupPath, { ...rollup, days: [{ ...rollup.days[0], day: "2026-02-30" }] }), { status: 400 });
   assert.deepEqual(await client.request("GET", "/v1/owner-interactions"), store.readOwnerInteractionSummary());
   const merged = { repository, number: 1, mergedAt: now };
@@ -69,6 +75,42 @@ test("Factory ingestion accepts verified merges and aggregate owner interactions
   assert.equal(factory.ownerInteractionsPerUnit.decisionPrompts7d, 2);
   assert.equal(factory.ownerInteractionsPerUnit.decisionPromptsPerDay7d, 2);
   assert.equal(factory.dailySeries14d.find((item) => item.day === day)?.decisionPrompts, 2);
+});
+
+test("Factory GET validates range, granularity and custom UTC boundaries", async (t) => {
+  const { client } = await fixture(t);
+  const get = (query = "") => client.request<FactoryRangeMetrics>("GET", `/v1/factory${query}`);
+  for (const [query, range, granularity, count] of [
+    ["", "7d", "day", 7], ["?range=24h", "24h", "hour", 24], ["?range=7d", "7d", "day", 7],
+    ["?range=14d", "14d", "day", 14], ["?range=30d", "30d", "day", 30],
+    ["?range=24h&granularity=day", "24h", "day", 1], ["?range=7d&granularity=hour", "7d", "hour", 168],
+    ["?from=2026-11-02&to=2026-11-04", "custom", "hour", 48],
+    ["?from=2026-11-02&to=2026-11-05", "custom", "day", 3],
+    ["?from=2026-11-02T10:15%2B08:00&to=2026-11-02T04:30Z", "custom", "hour", 3],
+  ] as const) {
+    const result = await get(query);
+    assert.equal(result.range, range);
+    assert.equal(result.granularity, granularity);
+    assert.equal(result.series.length, count);
+    assert.equal(result.s5BaselinePerBucket, granularity === "hour" ? 2.2 : 53);
+    assert(result.series.every(({ shippedUnits }) => shippedUnits === 0));
+    if (granularity === "hour") {
+      assert.equal(result.hourlyAvailable, false);
+      assert(result.series.every(({ ownerInteractions }) => ownerInteractions === null));
+    }
+  }
+  const custom = await get("?from=2026-11-02T10:15%2B08:00&to=2026-11-02T04:30Z");
+  assert.equal(custom.from, "2026-11-02T02:15:00.000Z");
+  assert.equal(custom.to, "2026-11-02T04:30:00.000Z");
+  assert.deepEqual(custom.series.map(({ bucket }) => bucket), ["2026-11-02T02", "2026-11-02T03", "2026-11-02T04"]);
+  for (const query of [
+    "?range=5d", "?range=", "?range=7d&granularity=weekly", "?range=14d&granularity=hour",
+    "?from=2026-11-02", "?to=2026-11-03", "?range=7d&from=2026-11-02&to=2026-11-03",
+    "?from=2026-02-30&to=2026-03-05", "?from=2026-11-02T10:00&to=2026-11-03",
+    "?from=2026-11-03&to=2026-11-03", "?from=2026-11-04&to=2026-11-03",
+    "?from=2026-01-01&to=2026-07-01", "?from=2026-11-02T00:30Z&to=2026-11-09T00:30Z&granularity=hour",
+    "?range=7d&range=30d", "?days=7",
+  ]) await assert.rejects(get(query), { status: 400 }, query);
 });
 
 test("the reminder API syncs active items and lists open reminders by source", async (t) => {
@@ -166,6 +208,54 @@ test("the Unix server rejects public and symlinked socket parents before it bind
   symlinkSync(directory, symlink);
   await assert.rejects(startPlatformApiServer({ store, socketPath: join(symlink, "api.sock") }));
   assert.equal(existsSync(join(directory, "api.sock")), false);
+});
+
+test("decision quick actions are audited, discoverable, and reflected in the digest", async (t) => {
+  const { client, store } = await fixture(t);
+  const deferred = store.createDecision({ ...entry, id: "defer" });
+  const reply = store.createDecision({ ...entry, id: "reply" });
+  const approved = store.createDecision({ ...entry, id: "approve" });
+  const resolve = (id: string, body: unknown) => client.request<Decision>("POST", `/v1/decisions/${id}/resolve`, body);
+  for (const body of [null, {}, { action: "reject" }, { action: "reply", note: " " }, { action: "reply", note: 5 },
+    { action: "approve", actor: "" }, { action: "approve", source: null }]) {
+    await assert.rejects(resolve(reply.id, body), { status: 400 });
+  }
+  await assert.rejects(resolve("missing", { action: "defer" }), { status: 404 });
+  assert.equal(store.listDecisionEvents(reply.id).length, 1);
+  const deferredResult = await resolve(deferred.id, { action: "defer", note: "Wait for the review" });
+  assert.equal(deferredResult.status, "deferred");
+  assert.equal(deferredResult.rationale, "Wait for the review");
+  await assert.rejects(resolve(deferred.id, { action: "defer" }), { status: 409 });
+  assert.deepEqual(await client.request("GET", "/v1/decisions?status=deferred"), [deferredResult]);
+
+  const approvedResult = await resolve(approved.id, { action: "approve", actor: "owner@example.test", note: "Ship today" });
+  assert.equal(approvedResult.status, "approved");
+  assert.equal(approvedResult.answer, entry.recommendation);
+  assert.equal(approvedResult.rationale, "Ship today");
+  assert.equal(approvedResult.decidedBy, "owner@example.test");
+  assert(approvedResult.decidedAt);
+  assert.deepEqual(store.listDecisionEvents(approved.id).at(-1), {
+    id: store.listDecisionEvents(approved.id).at(-1)?.id, decisionId: approved.id, kind: "answered", actor: "owner@example.test",
+    createdAt: approvedResult.decidedAt,
+    detail: { action: "approve", status: "approved", source: "dashboard_v2", resolution: entry.recommendation, note: "Ship today" },
+  });
+  const replied = await resolve(reply.id, { action: "reply", note: "  Release next week  " });
+  assert.equal(replied.status, "resolved");
+  assert.equal(replied.answer, "Release next week");
+  assert.equal((await client.request<DecisionVerification>("GET", `/v1/decisions/${reply.id}/verify`)).valid, false);
+  await assert.rejects(resolve(reply.id, { action: "approve" }), { status: 409 });
+  assert.deepEqual(new Set((await client.request<Decision[]>("GET", "/v1/decisions?status=all")).map(({ status }) => status)),
+    new Set(["deferred", "approved", "resolved"]));
+  const later = await resolve(deferred.id, { action: "approve" });
+  assert.equal(later.status, "approved");
+  assert.equal(store.listDecisionEvents(deferred.id).length, 3);
+
+  const digest = await client.request<ReturnType<typeof generateOwnerDigest>>("GET", "/v1/digest");
+  assert.deepEqual(digest.sections.decisions, []);
+  assert.equal(digest.sections.decisionActions.length, 4);
+  assert.match(digest.markdown, /Recent dashboard decisions/);
+  assert.match(digest.markdown, /deferred · Wait for the review/);
+  assert.match(digest.markdown, /replied · Release next week/);
 });
 
 test("invalid JSON, values, and oversized bodies return JSON errors", async (t) => {
@@ -495,6 +585,20 @@ test("the Unix API writes budgets and exposes spend and GitHub PR observations",
   await assert.rejects(client.request("PUT", "/v1/github/prs", {}), { status: 404 });
 });
 
+test("lane detail exposes a completed current-week goal even when an older goal is open", async (t) => {
+  const { store, client } = await fixture(t);
+  const lane = store.createLane({ slug: "awb", name: "Agent Workbench" });
+  const weekStart = weekOf(new Date().toISOString());
+  const input = { laneId: lane.id, statement: "Ship three milestones", metricName: "Milestones", metricTarget: 3 };
+  const older = store.setGoal({ ...input, weekStart: offsetDay(weekStart, -7) });
+  store.setGoal({ ...input, weekStart });
+  const completed = store.completeGoal(lane.id, { weekStart, metricCurrent: 3 });
+  const detail = await client.request<ReturnType<typeof readLaneDetail>>("GET", "/v1/lanes/awb/detail");
+  assert.deepEqual(detail.goal, older);
+  assert.deepEqual(detail.currentWeekGoal, completed);
+  assert.deepEqual(detail.goalHistory, [completed, older]);
+});
+
 test("the Unix API upserts individual rollups and applies a batch atomically", async (t) => {
   const { store, socketPath, client } = await fixture(t);
   const now = new Date();
@@ -610,4 +714,38 @@ test("the private page views route validates the full batch before writing", asy
   assert.equal(good.status, 201);
   assert.deepEqual(good.data, { pageViews: 1 });
   assert.deepEqual((await client.request<AdoptionSummary>("GET", "/v1/adoption")).pageViews, [{ latest: row, wow: null }]);
+});
+
+test("adoption detail returns seven calendar days of real data for a product, post, or page", async (t) => {
+  const { client, store } = await fixture(t);
+  const detail = (kind: string, key: string) =>
+    client.request<AdoptionDetail>("GET", `/v1/adoption/detail?${new URLSearchParams({ kind, key })}`);
+  const product = adoptionSnapshot();
+  const previous = adoptionSnapshot("2026-11-24", { stars: 40 });
+  const traffic = [adoptionTraffic("2026-11-23"), adoptionTraffic("2026-11-29", 0)];
+  store.recordAdoptionSnapshot(adoptionSnapshot("2026-11-23"), []);
+  store.recordAdoptionSnapshot(previous, [adoptionTraffic("2026-11-22")]);
+  store.recordAdoptionSnapshot(product, traffic);
+  assert.deepEqual(await detail("product", product.slug), {
+    kind: "product", key: product.slug, snapshots: [previous, product], dailyTraffic: traffic,
+  });
+
+  const post = blueskyPost();
+  const olderPost = blueskyPost("2026-11-24", { likeCount: null });
+  store.recordPublishedPostSnapshots([], [post, olderPost, blueskyPost("2026-11-23"),
+    blueskyPost(undefined, { uri: blueskyUri("other") })]);
+  assert.deepEqual(await detail("post", post.uri), { kind: "post", key: post.uri, snapshots: [olderPost, post] });
+
+  const page = vercelPageView(undefined, { pageviewsDay: 0, requestPath: "/blog/a:b" });
+  const olderPage = vercelPageView("2026-11-24", { requestPath: page.requestPath });
+  store.recordPageViewSnapshots([page, olderPage, vercelPageView("2026-11-23", { requestPath: page.requestPath }), vercelPageView()]);
+  const key = `${page.projectSlug}:${page.requestPath}`;
+  assert.deepEqual(await detail("page", key), { kind: "page", key, snapshots: [olderPage, page] });
+  for (const [kind, absent] of [["product", "untracked"], ["post", blueskyUri("missing")], ["page", "blog:/missing"]] as const) {
+    await assert.rejects(detail(kind, absent), { status: 404 });
+  }
+  for (const [kind, malformed] of [["other", "x"], ["product", "Invalid!"], ["post", "https://example.test"], ["page", "/blog/"]] as const) {
+    await assert.rejects(detail(kind, malformed), { status: 400 });
+  }
+  await assert.rejects(client.request("GET", "/v1/adoption/detail?kind=product"), { status: 400 });
 });

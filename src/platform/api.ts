@@ -11,7 +11,7 @@ import { readPlatformHealth } from "./policy-observer.ts";
 import { DecisionStateError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
-  RecordFrictionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
+  RecordFrictionInput, ResolveDecisionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
 } from "./store.ts";
 import type {
   AdoptionCapture, AdoptionPageViewSnapshot, AdoptionPublishedPostCapture, FrictionStatus, SpendRollup, SpendSummaryFilter,
@@ -77,10 +77,22 @@ export async function dispatchPlatformRequest(
     return ok({ mergedUpserted: store.upsertGitHubMergedPrs(prs) });
   }
   if (get && route === "/v1/owner-interactions") return ok(store.readOwnerInteractionSummary());
-  if (post && route === "/v1/owner-interactions/rollups") {
+  if (post && (route === "/v1/owner-interactions/rollups" || route === "/v1/owner-interactions/rollup")) {
     return ok(store.upsertOwnerInteractionRollup(await body<OwnerInteractionRollupInput>()));
   }
+  if (get && route === "/v1/factory") {
+    const options: Partial<Record<"range" | "from" | "to" | "granularity", string>> = {};
+    for (const [key, value] of query) {
+      if (key !== "range" && key !== "from" && key !== "to" && key !== "granularity") {
+        throw new PlatformValidationError("unexpected Factory query parameter");
+      }
+      if (options[key] !== undefined) throw new PlatformValidationError(`duplicate ${key}`);
+      options[key] = value;
+    }
+    return ok(store.readFactoryMetricsForRange(options));
+  }
   if (get && route === "/v1/adoption") return ok(store.readAdoptionSummary());
+  if (get && route === "/v1/adoption/detail") return ok(store.readAdoptionDetail(query.get("kind"), query.get("key")));
   if (post && route === "/v1/adoption/snapshots") {
     const { snapshot, dailyTraffic } = await body<AdoptionCapture>();
     store.recordAdoptionSnapshot(snapshot, dailyTraffic);
@@ -118,6 +130,8 @@ export async function dispatchPlatformRequest(
     if (get) return ok(store.listDecisions(Object.fromEntries(query) as DecisionFilter));
     if (post) return created(store.createDecision(await body<CreateDecisionInput>()));
   }
+  const resolve = post ? /^\/v1\/decisions\/([^/]+)\/resolve$/.exec(route)?.[1] : undefined;
+  if (resolve !== undefined) return ok(store.resolveDecision(decodeURIComponent(resolve), await body<ResolveDecisionInput>()));
   const decision = /^\/v1\/decisions\/([^/]+)(?:\/(verify|answer|decide|supersede))?$/.exec(route);
   if (decision?.[1] !== undefined) {
     const id = decodeURIComponent(decision[1]);

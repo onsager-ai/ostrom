@@ -4,17 +4,17 @@ import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 
-import { isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
+import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
 import { migrate } from "./migrations.ts";
 import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
-  decisionCategories, decisionStatuses, decisionUrgencies, frictionKinds, frictionStatuses,
+  decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
   isSemonKey, laneStatuses, runStatuses, spendSources, spendWindow,
 } from "./types.ts";
 import type {
-  AdoptionDailyTraffic, AdoptionSnapshot, AdoptionSummary, Agent, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
-  FactoryDay, FactoryMetrics, FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendRollup, SpendSnapshot,
+  AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
+  FactoryBucket, FactoryDay, FactoryMetrics, FactoryRangeMetrics, FactoryRangeOptions, FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendRollup, SpendSnapshot,
   GitHubPrCheck, GitHubPrObservation, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
   AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionSocialProfileSnapshot,
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
@@ -49,12 +49,18 @@ type GoalLaneReference = { laneId?: string; laneSlug?: string };
 
 export type CreateDecisionInput = Pick<Decision, "authority" | "category" | "urgency" | "title" | "recommendation" | "requestedBy">
   & Partial<Pick<Decision, "id" | "laneId" | "evidence" | "options">>;
-export type DecisionFilter = Partial<Pick<Decision, "status" | "authority" | "urgency" | "laneId">>;
+export type DecisionFilter = Partial<Pick<Decision, "authority" | "urgency" | "laneId">> & { status?: DecisionStatus | "all" };
 export interface AnswerDecisionInput {
   status: "approved" | "rejected";
   decidedBy: string;
   answer: JsonValue;
   rationale?: string | null;
+}
+export interface ResolveDecisionInput {
+  action: typeof decisionQuickActions[number];
+  note?: string;
+  actor?: string;
+  source?: string;
 }
 interface DecisionAction {
   actor: string;
@@ -135,6 +141,13 @@ type AdoptionRow = Omit<AdoptionSnapshot, "archived" | "trafficWeekComplete" | "
   trafficWeekComplete: number;
   topReferrers: string;
 };
+
+function adoptionFromRow(row: AdoptionRow): AdoptionSnapshot {
+  return {
+    ...row, archived: row.archived === 1, trafficWeekComplete: row.trafficWeekComplete === 1,
+    topReferrers: JSON.parse(row.topReferrers) as AdoptionSnapshot["topReferrers"],
+  };
+}
 
 function validateAdoptionSnapshot(snapshot: AdoptionSnapshot): string {
   if (!isAdoptionSlug(snapshot.slug)
@@ -282,15 +295,20 @@ const trackedMergesSql = `SELECT lower(pr_host) AS pr_host, lower(repository) AS
   min(merged_at) AS merged_at FROM github_merged_pr GROUP BY lower(pr_host), lower(repository), number`;
 const ownerInteractionCountColumns = `typed_messages AS typedMessages, card_answers AS cardAnswers,
   secret_prompts AS secretPrompts, secret_saved AS secretSaved`;
+const ownerInteractionSums = `sum(typed_messages) AS typedMessages, sum(card_answers) AS cardAnswers,
+  sum(secret_prompts) AS secretPrompts, sum(secret_saved) AS secretSaved`;
 const ownerInteractionSourceColumns = `host_id AS hostId, coverage_start_at AS coverageStartAt,
   latest_interaction_at AS latestInteractionAt, last_synced_at AS lastSyncedAt`;
 const openGitHubPrsSql = `SELECT lower(pr.repository) AS repository, pr.number,
-  max(pr.watching) AS watching, max(pr.is_draft) AS is_draft
+  max(pr.watching) AS watching, max(pr.is_draft) AS is_draft, max(pr.last_wake_at) AS last_wake_at
   FROM t3_thread_pr AS pr LEFT JOIN merged ON merged.pr_host = 'github.com'
     AND merged.repository = lower(pr.repository) AND merged.number = pr.number
   WHERE lower(pr.pr_host) = 'github.com' AND merged.number IS NULL
     AND (pr.state = 'open' OR (pr.state IS NULL AND pr.watching = 1))
   GROUP BY lower(pr.repository), pr.number`;
+type FactoryMergeBucket = { bucket: string; count: number; observed: number; verified: number };
+type OwnerInteractionCoverage = { coverageStartAt: string | null; hostCount: number };
+type CiCounts = Pick<FactoryMetrics["ciFailureRate"], "totalPrs" | "observedPrs" | "failedPrs" | "twoFailureStops">;
 const observedCheckSql = `ci.rollup_state != 'error' AND (ci.merged_checked_at IS NOT NULL
   OR ci.rollup_state IN ('success', 'failure') OR ci.total_checks > 0)`;
 
@@ -453,7 +471,7 @@ function runFromRow(row: RunRow): Run {
   return { ...row, waitingDetail: decode(row.waitingDetail), semonIdentity: JSON.parse(row.semonIdentity) as Run["semonIdentity"] };
 }
 
-function weekOf(iso: string): string {
+export function weekOf(iso: string): string {
   const date = new Date(iso);
   date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
   return date.toISOString().slice(0, 10);
@@ -463,6 +481,57 @@ const round1 = (value: number): number => Math.round(value * 10) / 10;
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 const ratio = (numerator: number, denominator: number): number | null => denominator === 0 ? null : numerator / denominator;
 const emptyOwnerCounts: OwnerInteractionCounts = { typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+const hourMs = 3_600_000;
+const dayMs = 24 * hourMs;
+
+function ownerCounts({ typedMessages, cardAnswers, secretPrompts, secretSaved }: OwnerInteractionCounts): OwnerInteractionCounts {
+  if (![typedMessages, cardAnswers, secretPrompts, secretSaved].every(isAdoptionCount)) {
+    throw new PlatformValidationError("owner interaction counts must be non-negative integers");
+  }
+  return { typedMessages, cardAnswers, secretPrompts, secretSaved };
+}
+
+const rangeHours = { "24h": 24, "7d": 7 * 24, "14d": 14 * 24, "30d": 30 * 24 } as const;
+const missingInteractions = {
+  typedMessages: null, cardAnswers: null, secretPrompts: null, secretSaved: null, ownerInteractions: null, decisionPrompts: null,
+};
+
+function factoryBoundary(value: string, field: string): number {
+  if (isAdoptionDay(value)) return Date.parse(value);
+  try {
+    return Date.parse(adoptionCaptureTime(value));
+  } catch {
+    throw new PlatformValidationError(`invalid ${field}: expected a UTC date or ISO timestamp with a timezone`);
+  }
+}
+
+function factoryWindow(options: FactoryRangeOptions, now: number) {
+  const custom = options.from !== undefined || options.to !== undefined;
+  const preset = factoryRanges.find((range) => range === (options.range ?? "7d"));
+  if (preset === undefined) throw new PlatformValidationError("range must be 24h, 7d, 14d, or 30d");
+  if (custom && (options.range !== undefined || options.from === undefined || options.to === undefined)) {
+    throw new PlatformValidationError("provide either range or both from and to");
+  }
+  const customFrom = options.from === undefined ? 0 : factoryBoundary(options.from, "from");
+  const customTo = options.to === undefined ? 0 : factoryBoundary(options.to, "to");
+  const span = custom ? customTo - customFrom : rangeHours[preset] * hourMs;
+  if (span <= 0 || span > 90 * dayMs) throw new PlatformValidationError("from must precede to by at most 90 days");
+
+  const requested = options.granularity ?? (custom ? span <= 48 * hourMs ? "hour" : "day" : preset === "24h" ? "hour" : "day");
+  const granularity = factoryGranularities.find((value) => value === requested);
+  if (granularity === undefined) throw new PlatformValidationError("granularity must be hour or day");
+  const step = granularity === "hour" ? hourMs : dayMs;
+  // Presets include the current UTC bucket. Explicit boundaries are kept as supplied.
+  const end = custom ? customTo : Math.ceil(now / step) * step;
+  const start = custom ? customFrom : end - span;
+  const firstBucket = Math.floor(start / step) * step;
+  const bucketCount = Math.ceil((end - firstBucket) / step);
+  if (granularity === "hour" && bucketCount > 168) throw new PlatformValidationError("hourly ranges may contain at most 168 buckets");
+  return {
+    range: custom ? "custom" as const : preset, from: new Date(start).toISOString(), to: new Date(end).toISOString(),
+    granularity, step, bucketCount, firstBucket, start, end,
+  };
+}
 
 function observedDays(startDay: string, endMs: number, coverageStartAt: string | null): number {
   const windowStart = Date.parse(startDay);
@@ -718,10 +787,7 @@ export class PlatformStore {
         const views7d = daily.length === 14 ? sum(daily.slice(7), "views") : null;
         const clones7d = daily.length === 14 ? sum(daily.slice(7), "clones") : null;
         return {
-          latest: {
-            ...row, archived: Boolean(row["archived"]), historyDays, trafficWeekComplete: row.trafficWeekComplete === 1,
-            topReferrers: JSON.parse(row.topReferrers) as AdoptionSnapshot["topReferrers"],
-          },
+          latest: { ...adoptionFromRow(row), historyDays },
           wow, views7d, clones7d,
           views7dDelta: views7d === null ? null : views7d - sum(daily.slice(0, 7), "views"),
           clones7dDelta: clones7d === null ? null : clones7d - sum(daily.slice(0, 7), "clones"),
@@ -729,6 +795,50 @@ export class PlatformStore {
       });
       return { observedAt, products, publishedPosts: this.readPublishedPosts(), pageViews: this.readPageViews() };
     }, "read");
+  }
+
+  readAdoptionDetail(kind: string | null, key: string | null): AdoptionDetail {
+    if (key === null) throw new PlatformValidationError("adoption detail requires a key");
+    if (kind === "product") {
+      if (!isAdoptionSlug(key)) throw new PlatformValidationError("product key must be a slug");
+      return this.transaction<AdoptionDetail>(() => {
+        const latest = this.get<AdoptionRow>(`SELECT ${adoptionSelect} FROM adoption_snapshot s WHERE product_slug = ?
+          ORDER BY snapshot_date DESC LIMIT 1`, key);
+        if (latest === null) throw new PlatformNotFoundError("adoption product not found");
+        const { repository, snapshotDate } = latest;
+        const snapshots = this.all<AdoptionRow>(`SELECT ${adoptionSelect} FROM adoption_snapshot s
+          WHERE product_slug = ? AND snapshot_date >= ? ORDER BY snapshot_date`, key, offsetDay(snapshotDate, -6));
+        const dailyTraffic = this.all<AdoptionDailyTraffic>(`SELECT day, views, unique_visitors AS uniqueVisitors,
+          clones, unique_cloners AS uniqueCloners FROM adoption_traffic_daily
+          WHERE product_slug = ? AND repository = ? COLLATE NOCASE AND day >= ? AND day < ? ORDER BY day`,
+        key, repository, offsetDay(snapshotDate, -7), snapshotDate);
+        return { kind, key, snapshots: snapshots.map(adoptionFromRow), dailyTraffic };
+      }, "read");
+    }
+    if (kind === "post") {
+      if (!isBlueskyPostUri(key)) throw new PlatformValidationError("post key must be a Bluesky post URI");
+      const snapshots = this.all<AdoptionPostSnapshot>(`SELECT ${postSnapshotColumns} FROM adoption_post_snapshot
+        WHERE platform = 'bluesky' AND uri = ? AND snapshot_date >= date((
+          SELECT max(snapshot_date) FROM adoption_post_snapshot WHERE platform = 'bluesky' AND uri = ?
+        ), '-6 days') ORDER BY snapshot_date`, key, key);
+      if (snapshots.length === 0) throw new PlatformNotFoundError("adoption post not found");
+      return { kind, key, snapshots };
+    }
+    if (kind === "page") {
+      const separator = key.indexOf(":");
+      const project = key.slice(0, separator);
+      const path = key.slice(separator + 1);
+      if (separator < 0 || !isAdoptionSlug(project) || !isAdoptionRequestPath(path)) {
+        throw new PlatformValidationError("page key must be projectSlug:/path");
+      }
+      const snapshots = this.all<AdoptionPageViewSnapshot>(`SELECT ${pageViewColumns} FROM adoption_page_view
+        WHERE platform = 'vercel' AND project_slug = ? AND request_path = ? AND snapshot_date >= date((
+          SELECT max(snapshot_date) FROM adoption_page_view WHERE platform = 'vercel' AND project_slug = ? AND request_path = ?
+        ), '-6 days') ORDER BY snapshot_date`, project, path, project, path);
+      if (snapshots.length === 0) throw new PlatformNotFoundError("adoption page not found");
+      return { kind, key, snapshots };
+    }
+    throw new PlatformValidationError("kind must be product, post, or page");
   }
 
   private validateLane(id: string | null | undefined): void {
@@ -773,17 +883,39 @@ export class PlatformStore {
     choice(input.status, ["approved", "rejected"], "status");
     nonEmpty(input.decidedBy, "decidedBy");
     optionalText(input.rationale, "rationale");
-    const answer = encode(input.answer, "answer");
     return this.transaction(() => {
-      this.requireDecisionState(id, ["pending"], "answer");
-      const time = this.now();
-      const row = this.write<DecisionRow>(`UPDATE decision
-        SET status = ?, decided_by = ?, answer_json = ?, rationale = ?, decided_at = ?
-        WHERE id = ? RETURNING ${decisionColumns}`,
-      input.status, input.decidedBy, answer, input.rationale ?? null, time, id);
-      this.appendDecisionEvent(id, "answered", input.decidedBy, { status: input.status }, time);
-      return decisionFromRow(row);
+      this.requireDecisionState(id, ["pending", "deferred"], "answer");
+      return this.recordDecisionAnswer(id, input, { status: input.status });
     });
+  }
+
+  resolveDecision(id: string, { action, note, actor = "owner", source = "dashboard_v2" }: ResolveDecisionInput): Decision {
+    choice(action, decisionQuickActions, "action");
+    nonEmpty(actor, "actor");
+    nonEmpty(source, "source");
+    if (note !== undefined && typeof note !== "string") throw new PlatformValidationError("note must be text");
+    const text = note?.trim() || null;
+    if (action === "reply" && text === null) throw new PlatformValidationError("reply requires a non-empty note");
+    return this.transaction(() => {
+      const allowed: DecisionStatus[] = action === "defer" ? ["pending"] : ["pending", "deferred"];
+      const decision = this.requireDecisionState(id, allowed, action);
+      const status = action === "approve" ? "approved" : action === "reply" ? "resolved" : "deferred";
+      const answer = action === "approve" ? decision.recommendation : action === "reply" ? text : null;
+      return this.recordDecisionAnswer(id, { status, decidedBy: actor, answer, rationale: action === "reply" ? null : text },
+        { action, status, source, resolution: answer, note: text });
+    });
+  }
+
+  private recordDecisionAnswer(id: string, input: Omit<AnswerDecisionInput, "status"> & {
+    status: AnswerDecisionInput["status"] | "resolved" | "deferred";
+  }, detail: JsonValue): Decision {
+    const time = this.now();
+    const row = this.write<DecisionRow>(`UPDATE decision
+      SET status = ?, decided_by = ?, answer_json = ?, rationale = ?, decided_at = ?
+      WHERE id = ? RETURNING ${decisionColumns}`,
+    input.status, input.decidedBy, encode(input.answer, "answer"), input.rationale ?? null, time, id);
+    this.appendDecisionEvent(id, "answered", input.decidedBy, detail, time);
+    return decisionFromRow(row);
   }
 
   supersedeDecision(id: string, input: SupersedeDecisionInput): Decision {
@@ -792,7 +924,7 @@ export class PlatformStore {
     optionalText(input.rationale, "rationale");
     if (input.supersededById === id) throw new PlatformValidationError("a decision cannot supersede itself");
     return this.transaction(() => {
-      this.requireDecisionState(id, ["pending", "approved", "rejected"], "supersede");
+      this.requireDecisionState(id, ["pending", "approved", "rejected", "resolved", "deferred"], "supersede");
       if (this.getDecision(input.supersededById) === null) {
         throw new PlatformValidationError(`unknown replacement decision ${input.supersededById}`);
       }
@@ -808,7 +940,7 @@ export class PlatformStore {
     nonEmpty(input.actor, "actor");
     optionalText(input.rationale, "rationale");
     return this.transaction(() => {
-      this.requireDecisionState(id, ["pending"], "expire");
+      this.requireDecisionState(id, ["pending", "deferred"], "expire");
       const row = this.write<DecisionRow>(`UPDATE decision SET status = 'expired'
         WHERE id = ? RETURNING ${decisionColumns}`, id);
       this.appendDecisionEvent(id, "expired", input.actor, { rationale: input.rationale ?? null }, this.now());
@@ -816,10 +948,11 @@ export class PlatformStore {
     });
   }
 
-  private requireDecisionState(id: string, allowed: readonly DecisionStatus[], action: string): void {
+  private requireDecisionState(id: string, allowed: readonly DecisionStatus[], action: string): Decision {
     const decision = this.getDecision(id);
     if (decision === null) throw new PlatformNotFoundError(`decision ${id} not found`);
     if (!allowed.includes(decision.status)) throw new DecisionStateError(id, decision.status, action);
+    return decision;
   }
 
   getDecision(id: string): Decision | null {
@@ -830,14 +963,14 @@ export class PlatformStore {
 
   listDecisions(filter: DecisionFilter = {}): Decision[] {
     const { status, authority, urgency, laneId } = filter;
-    if (status !== undefined) choice(status, decisionStatuses, "status");
+    if (status !== undefined && status !== "all") choice(status, decisionStatuses, "status");
     if (authority !== undefined) choice(authority, decisionAuthorities, "authority");
     if (urgency !== undefined) choice(urgency, decisionUrgencies, "urgency");
     optionalText(laneId, "laneId");
     return this.all<DecisionRow>(`SELECT ${decisionColumns} FROM decision
       WHERE status = coalesce(?, status) AND authority = coalesce(?, authority)
         AND urgency = coalesce(?, urgency) AND (? = 0 OR lane_id IS ?)
-      ORDER BY created_at DESC, id`, status ?? null, authority ?? null, urgency ?? null,
+      ORDER BY created_at DESC, id`, status === "all" ? null : status ?? null, authority ?? null, urgency ?? null,
     laneId === undefined ? 0 : 1, laneId ?? null).map(decisionFromRow);
   }
 
@@ -846,6 +979,18 @@ export class PlatformStore {
     return this.all<DecisionEventRow>(`SELECT id, decision_id AS decisionId, kind, actor,
       detail_json AS detail, created_at AS createdAt FROM decision_event WHERE decision_id = ? ORDER BY id`,
     decisionId).map((row) => ({ ...row, detail: decode(row.detail) }));
+  }
+
+  listDashboardDecisionActions(since: string, until: string) {
+    return this.all<{
+      decisionId: string; title: string; actor: string; createdAt: string;
+      action: ResolveDecisionInput["action"]; resolution: string | null; note: string | null;
+    }>(`SELECT decision.id AS decisionId, decision.title, event.actor, event.created_at AS createdAt,
+      json_extract(event.detail_json, '$.action') AS action, json_extract(event.detail_json, '$.resolution') AS resolution,
+      json_extract(event.detail_json, '$.note') AS note
+      FROM decision_event AS event JOIN decision ON decision.id = event.decision_id
+      WHERE event.kind = 'answered' AND json_extract(event.detail_json, '$.source') = 'dashboard_v2'
+        AND event.created_at >= ? AND event.created_at <= ? ORDER BY event.created_at DESC, event.id DESC`, since, until);
   }
 
   verifyDecision(id: string): DecisionVerification {
@@ -1104,7 +1249,7 @@ export class PlatformStore {
       GROUP BY day ORDER BY day`, since?.toISOString() ?? null, since?.toISOString() ?? null);
   }
 
-  upsertOwnerInteractionRollup({ hostId, coverageStartAt, latestInteractionAt, days }: OwnerInteractionRollupInput): OwnerInteractionRollupInput {
+  upsertOwnerInteractionRollup({ hostId, coverageStartAt, latestInteractionAt, days, hours }: OwnerInteractionRollupInput): OwnerInteractionRollupInput {
     nonEmpty(hostId, "hostId");
     const coverageStart = coverageStartAt == null ? null : isoTimestamp(coverageStartAt, "coverageStartAt");
     const latestInteraction = latestInteractionAt == null ? null : isoTimestamp(latestInteractionAt, "latestInteractionAt");
@@ -1114,12 +1259,19 @@ export class PlatformStore {
       if (input == null || !isAdoptionDay(input.day) || seen.has(input.day)) {
         throw new PlatformValidationError("days must contain unique UTC dates (YYYY-MM-DD)");
       }
-      const { day, typedMessages, cardAnswers, secretPrompts, secretSaved } = input;
-      if (![typedMessages, cardAnswers, secretPrompts, secretSaved].every(isAdoptionCount)) {
-        throw new PlatformValidationError("owner interaction counts must be non-negative integers");
-      }
+      const { day } = input;
       seen.add(day);
-      return { day, typedMessages, cardAnswers, secretPrompts, secretSaved };
+      return { day, ...ownerCounts(input) };
+    });
+    if (hours !== undefined && !Array.isArray(hours)) throw new PlatformValidationError("hours must be an array");
+    const hourly = hours?.map((input) => {
+      const hourUtc = input?.hourUtc;
+      if (typeof hourUtc !== "string" || !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3])$/.test(hourUtc)
+        || !isAdoptionDay(hourUtc.slice(0, 10)) || seen.has(hourUtc)) {
+        throw new PlatformValidationError("hours must contain unique UTC hours (YYYY-MM-DDTHH)");
+      }
+      seen.add(hourUtc);
+      return { hourUtc, ...ownerCounts(input) };
     });
     const now = this.now();
     this.transaction(() => {
@@ -1133,8 +1285,21 @@ export class PlatformStore {
       for (const { day, typedMessages, cardAnswers, secretPrompts, secretSaved } of daily) {
         insert.run(hostId, day, typedMessages, cardAnswers, secretPrompts, secretSaved, now);
       }
+      if (hourly !== undefined) {
+        const upsertHour = this.db.prepare(`INSERT INTO owner_interaction_hourly
+          (host_id, hour_utc, typed_messages, card_answers, secret_prompts, secret_saved, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (host_id, hour_utc) DO UPDATE SET
+            typed_messages = excluded.typed_messages, card_answers = excluded.card_answers,
+            secret_prompts = excluded.secret_prompts, secret_saved = excluded.secret_saved, updated_at = excluded.updated_at`);
+        for (const { hourUtc, typedMessages, cardAnswers, secretPrompts, secretSaved } of hourly) {
+          upsertHour.run(hostId, hourUtc, typedMessages, cardAnswers, secretPrompts, secretSaved, now);
+        }
+      }
+      const cutoff = new Date(Date.parse(now) - 45 * dayMs).toISOString().slice(0, 13);
+      this.db.prepare("DELETE FROM owner_interaction_hourly WHERE hour_utc < ?").run(cutoff);
     });
-    return { hostId, coverageStartAt: coverageStart, latestInteractionAt: latestInteraction, days: daily };
+    return { hostId, coverageStartAt: coverageStart, latestInteractionAt: latestInteraction, days: daily,
+      ...(hourly === undefined ? {} : { hours: hourly }) };
   }
 
   readOwnerInteractionSummary(): OwnerInteractionSummary {
@@ -1145,6 +1310,69 @@ export class PlatformStore {
     };
   }
 
+  private factoryMergeSource(): string {
+    // Once populated, the tracked repository table is the sole Factory merge source, excluding untracked T3 links.
+    return this.get("SELECT 1 FROM github_merged_pr LIMIT 1") === null
+      ? `SELECT * FROM (${linkedMergesSql}) WHERE merged_at IS NOT NULL` : trackedMergesSql;
+  }
+
+  private factoryMergeBuckets(from: string, to: string, bucketLength: 10 | 13): FactoryMergeBucket[] {
+    return this.all<FactoryMergeBucket>(`WITH merged AS (${this.factoryMergeSource()})
+      SELECT substr(merged.merged_at, 1, ?) AS bucket, count(*) AS count,
+        count(*) FILTER (WHERE ci.merged_checked_at IS NOT NULL) AS observed,
+        count(*) FILTER (WHERE ci.merged_checked_at IS NOT NULL AND ci.rollup_state = 'success' AND ci.total_checks > 0) AS verified
+      FROM merged LEFT JOIN github_pr_check AS ci ON merged.pr_host = 'github.com'
+        AND ci.repository = merged.repository AND ci.number = merged.number
+      WHERE merged.merged_at >= ? AND merged.merged_at < ? GROUP BY bucket`, bucketLength, from, to);
+  }
+
+  private factoryGoalCycle(from: string, to: string) {
+    const cycles = this.all<{ completedAt: string; setAt: string }>(`SELECT goal.completed_at AS completedAt, min(audit.created_at) AS setAt
+      FROM goal JOIN goal_audit_log AS audit ON audit.goal_id = goal.id AND audit.action = 'set'
+      WHERE goal.completed_at >= ? AND goal.completed_at < ? GROUP BY goal.id`, from, to)
+      .map(({ completedAt, setAt }) => (Date.parse(completedAt) - Date.parse(setAt)) / 3_600_000)
+      .sort((a, b) => a - b);
+    const middle = Math.floor(cycles.length / 2);
+    const medianHours = cycles.length === 0 ? null : (cycles[middle]! + cycles[Math.floor((cycles.length - 1) / 2)]!) / 2;
+    return { medianHours, sampleSize: cycles.length };
+  }
+
+  private factoryCi(from: string, to: string, includeAllOpen = false): FactoryMetrics["ciFailureRate"] {
+    const ci = this.get<CiCounts>(`
+      WITH merged AS (${this.factoryMergeSource()}), open_github AS (${openGitHubPrsSql}), candidates AS (
+        SELECT repository, number FROM merged WHERE pr_host = 'github.com' AND merged_at >= ? AND merged_at < ?
+        UNION SELECT repository, number FROM open_github WHERE (? = 1 OR (last_wake_at >= ? AND last_wake_at < ?))
+        UNION SELECT ci.repository, ci.number FROM github_pr_check AS ci
+          LEFT JOIN merged ON merged.pr_host = 'github.com' AND merged.repository = ci.repository AND merged.number = ci.number
+          WHERE ci.updated_at >= ? AND ci.updated_at < ? AND merged.number IS NULL
+            AND NOT (ci.rollup_state = 'closed' AND ci.total_checks = 0 AND ci.merged_checked_at IS NULL)
+      )
+      SELECT count(*) AS totalPrs, count(*) FILTER (WHERE ${observedCheckSql}) AS observedPrs,
+        count(*) FILTER (WHERE ${observedCheckSql} AND
+          (json_array_length(ci.failing_heads_json) >= 1 OR ci.rollup_state = 'failure')) AS failedPrs,
+        count(*) FILTER (WHERE ${observedCheckSql} AND json_array_length(ci.failing_heads_json) >= 2) AS twoFailureStops
+      FROM candidates LEFT JOIN github_pr_check AS ci USING (repository, number)`, from, to, Number(includeAllOpen), from, to, from, to)!;
+    return { ...ci, coverage: ratio(ci.observedPrs, ci.totalPrs), rate: ratio(ci.failedPrs, ci.observedPrs) };
+  }
+
+  private factoryOwnerEscalations(from: string, to: string) {
+    return this.get<{ ownerDecisions: number; ownerPageAlerts: number }>(`
+      SELECT (SELECT count(*) FROM decision WHERE authority = 'owner' AND created_at >= ? AND created_at < ?) AS ownerDecisions,
+        (SELECT count(*) FROM policy_event WHERE rule_code NOT IN ('goal_stale', 'pr_green_ci', 'digest_reminder')
+          AND coalesce(json_extract(detail_json, '$.routeTo'), '') NOT IN ('chief_pm', 'lane_manager', 'digest_reminder')
+          AND coalesce(json_extract(detail_json, '$.ownerPage'), 1) != 0
+          AND created_at >= ? AND created_at < ?) AS ownerPageAlerts`, from, to, from, to)!;
+  }
+
+  private factoryOwnerCoverage(nativeOnly = false) {
+    const native = this.get<OwnerInteractionCoverage>(`SELECT min(coverage_start_at) AS coverageStartAt, count(*) AS hostCount
+      FROM owner_interaction_source`)!;
+    if (nativeOnly || native.hostCount > 0) return { ...native, source: "native_t3" as const };
+    const fallback = this.get<OwnerInteractionCoverage>(`SELECT min(occurred_at) AS coverageStartAt, count(DISTINCT host_id) AS hostCount
+      FROM t3_pending_wait WHERE kind = 'user_input'`)!;
+    return { ...fallback, source: "pending_wait_fallback" as const };
+  }
+
   readFactoryMetrics(nowIso = this.now()): FactoryMetrics {
     const timestamp = isoTimestamp(nowIso, "nowIso");
     const today = timestamp.slice(0, 10);
@@ -1153,30 +1381,13 @@ export class PlatformStore {
     const start14d = offsetDay(today, -13);
     const tomorrow = offsetDay(today, 1);
 
-    // Once populated, the tracked repository table is the sole Factory merge source, excluding untracked T3 links.
-    const mergedPrsSql = this.get("SELECT 1 FROM github_merged_pr LIMIT 1") === null
-      ? `SELECT * FROM (${linkedMergesSql}) WHERE merged_at IS NOT NULL` : trackedMergesSql;
-    const merges = this.all<{ day: string; count: number; observed: number; verified: number }>(`WITH merged AS (${mergedPrsSql})
-      SELECT substr(merged.merged_at, 1, 10) AS day, count(*) AS count,
-        count(*) FILTER (WHERE ci.merged_checked_at IS NOT NULL) AS observed,
-        count(*) FILTER (WHERE ci.merged_checked_at IS NOT NULL AND ci.rollup_state = 'success' AND ci.total_checks > 0) AS verified
-      FROM merged LEFT JOIN github_pr_check AS ci ON merged.pr_host = 'github.com'
-        AND ci.repository = merged.repository AND ci.number = merged.number
-      WHERE merged.merged_at >= ? AND merged.merged_at < ? GROUP BY day`, start14d, tomorrow);
+    const merges = this.factoryMergeBuckets(start14d, tomorrow, 10);
     const completedByDay = this.all<{ day: string; count: number }>(`SELECT substr(completed_at, 1, 10) AS day, count(*) AS count
       FROM goal WHERE completed_at >= ? AND completed_at < ? GROUP BY day`, start14d, tomorrow);
-    const mergesByDay = new Map(merges.map(({ day, count }) => [day, count]));
+    const mergesByDay = new Map(merges.map(({ bucket, count }) => [bucket, count]));
     const goalsByDay = new Map(completedByDay.map(({ day, count }) => [day, count]));
-    type Coverage = { coverageStartAt: string | null; hostCount: number };
-    const native = this.get<Coverage>(`SELECT min(coverage_start_at) AS coverageStartAt, count(*) AS hostCount
-      FROM owner_interaction_source`)!;
-    const source = native.hostCount > 0 ? "native_t3" : "pending_wait_fallback";
-    const { coverageStartAt, hostCount } = source === "native_t3" ? native : this.get<Coverage>(`
-      SELECT min(occurred_at) AS coverageStartAt, count(DISTINCT host_id) AS hostCount
-      FROM t3_pending_wait WHERE kind = 'user_input'`)!;
-    const interactions = source === "native_t3" ? this.all<OwnerInteractionDay>(`SELECT day,
-      sum(typed_messages) AS typedMessages, sum(card_answers) AS cardAnswers,
-      sum(secret_prompts) AS secretPrompts, sum(secret_saved) AS secretSaved
+    const { source, coverageStartAt, hostCount } = this.factoryOwnerCoverage();
+    const interactions = source === "native_t3" ? this.all<OwnerInteractionDay>(`SELECT day, ${ownerInteractionSums}
       FROM owner_interaction_rollup WHERE day >= ? AND day < ? GROUP BY day`, start14d, tomorrow)
       : this.countOwnerQuestionCardsByDay(start14d).map(({ day, count }) => ({ day, ...emptyOwnerCounts, cardAnswers: count }));
     const interactionsByDay = new Map(interactions.map(({ day, ...counts }) => [day, counts]));
@@ -1202,36 +1413,11 @@ export class PlatformStore {
 
     const weekly = this.get<{ completed: number; total: number }>(`SELECT count(completed_at) AS completed, count(*) AS total
       FROM goal JOIN lane ON lane.id = goal.lane_id WHERE lane.status = 'active' AND goal.week_start = ?`, weekStart)!;
-    const cycles = this.all<{ completedAt: string; setAt: string }>(`SELECT goal.completed_at AS completedAt, min(audit.created_at) AS setAt
-      FROM goal JOIN goal_audit_log AS audit ON audit.goal_id = goal.id AND audit.action = 'set'
-      WHERE goal.completed_at >= ? AND goal.completed_at < ? GROUP BY goal.id`, start14d, tomorrow)
-      .map(({ completedAt, setAt }) => (Date.parse(completedAt) - Date.parse(setAt)) / 3_600_000)
-      .sort((a, b) => a - b);
-    const middle = Math.floor(cycles.length / 2);
-    const medianHours = cycles.length === 0 ? null : (cycles[middle]! + cycles[Math.floor((cycles.length - 1) / 2)]!) / 2;
-
-    const ci = this.get<{ totalPrs: number; observedPrs: number; failedPrs: number; twoFailureStops: number }>(`
-      WITH merged AS (${mergedPrsSql}), open_github AS (${openGitHubPrsSql}), candidates AS (
-        SELECT repository, number FROM merged WHERE pr_host = 'github.com' AND merged_at >= ? AND merged_at < ?
-        UNION SELECT repository, number FROM open_github
-        UNION SELECT ci.repository, ci.number FROM github_pr_check AS ci
-          LEFT JOIN merged ON merged.pr_host = 'github.com' AND merged.repository = ci.repository AND merged.number = ci.number
-          WHERE ci.updated_at >= ? AND ci.updated_at < ? AND merged.number IS NULL
-            AND NOT (ci.rollup_state = 'closed' AND ci.total_checks = 0 AND ci.merged_checked_at IS NULL)
-      )
-      SELECT count(*) AS totalPrs, count(*) FILTER (WHERE ${observedCheckSql}) AS observedPrs,
-        count(*) FILTER (WHERE ${observedCheckSql} AND
-          (json_array_length(ci.failing_heads_json) >= 1 OR ci.rollup_state = 'failure')) AS failedPrs,
-        count(*) FILTER (WHERE ${observedCheckSql} AND json_array_length(ci.failing_heads_json) >= 2) AS twoFailureStops
-      FROM candidates LEFT JOIN github_pr_check AS ci USING (repository, number)`, start7d, tomorrow, start7d, tomorrow)!;
-    const { ownerDecisions7d, ownerPageAlerts7d } = this.get<{ ownerDecisions7d: number; ownerPageAlerts7d: number }>(`
-      SELECT (SELECT count(*) FROM decision WHERE authority = 'owner' AND created_at >= ? AND created_at < ?) AS ownerDecisions7d,
-        (SELECT count(*) FROM policy_event WHERE rule_code NOT IN ('goal_stale', 'pr_green_ci', 'digest_reminder')
-          AND coalesce(json_extract(detail_json, '$.routeTo'), '') NOT IN ('chief_pm', 'lane_manager', 'digest_reminder')
-          AND coalesce(json_extract(detail_json, '$.ownerPage'), 1) != 0
-          AND created_at >= ? AND created_at < ?) AS ownerPageAlerts7d`, start7d, tomorrow, start7d, tomorrow)!;
+    const cycle = this.factoryGoalCycle(start14d, tomorrow);
+    const ci = this.factoryCi(start7d, tomorrow, true);
+    const { ownerDecisions: ownerDecisions7d, ownerPageAlerts: ownerPageAlerts7d } = this.factoryOwnerEscalations(start7d, tomorrow);
     const totalEscalations7d = decisionPrompts7d + ownerDecisions7d + ownerPageAlerts7d;
-    const recentMerges = merges.filter(({ day }) => day >= start7d);
+    const recentMerges = merges.filter(({ bucket }) => bucket >= start7d);
     const observedMergedPrs = recentMerges.reduce((total, { observed }) => total + observed, 0);
     const verifiedMergedPrs = recentMerges.reduce((total, { verified }) => total + verified, 0);
 
@@ -1244,14 +1430,116 @@ export class PlatformStore {
         responsesPerUnit: shippedUnits7d > 0 ? round2(ownerResponses7d / shippedUnits7d) : null,
         wowDelta: value === null || prevValue === null ? null : round2(value - prevValue) },
       weeklyGoalsHit: { ...weekly, rate: ratio(weekly.completed, weekly.total), weekStart },
-      goalCycleTime: { medianHours, sampleSize: cycles.length, windowDays: 14 },
-      ciFailureRate: { ...ci, coverage: ratio(ci.observedPrs, ci.totalPrs), rate: ratio(ci.failedPrs, ci.observedPrs) },
+      goalCycleTime: { ...cycle, windowDays: 14 },
+      ciFailureRate: ci,
       ownerEscalationsPerOutput: { ownerPrompts7d: decisionPrompts7d, ownerDecisions7d, ownerPageAlerts7d, totalEscalations7d,
         value: shippedUnits7d === 0 ? null : round1(totalEscalations7d / shippedUnits7d) },
       ciVerifiedMergeRate: { verifiedMergedPrs, observedMergedPrs, totalMergedPrs: mergedPrs7d,
         coverage: ratio(observedMergedPrs, mergedPrs7d), rate: ratio(verifiedMergedPrs, observedMergedPrs), windowDays: 7 },
       dailySeries14d,
     };
+  }
+
+  private factoryPartialDayInteractions(start: number, end: number, hostCount: number): OwnerInteractionCounts | null {
+    if (start % hourMs !== 0 || end % hourMs !== 0) return null;
+    const hourKey = (time: number) => new Date(time).toISOString().slice(0, 13);
+    const row = this.get<OwnerInteractionCounts & { samples: number }>(`SELECT count(*) AS samples, ${ownerInteractionSums}
+      FROM owner_interaction_hourly WHERE hour_utc >= ? AND hour_utc < ?`, hourKey(start), hourKey(end))!;
+    return row.samples === hostCount * (end - start) / hourMs ? row : null;
+  }
+
+  readFactoryMetricsForRange(options: FactoryRangeOptions = {}, nowIso = this.now()): FactoryRangeMetrics {
+    const now = Date.parse(isoTimestamp(nowIso, "nowIso"));
+    const { range, from, to, granularity, step, bucketCount, firstBucket, start, end } = factoryWindow(options, now);
+    const hourly = granularity === "hour";
+    const bucketLength = hourly ? 13 : 10;
+    const bucketKey = (ms: number) => new Date(ms).toISOString().slice(0, bucketLength);
+    return this.transaction(() => {
+      const merges = this.factoryMergeBuckets(from, to, bucketLength);
+      const mergesByBucket = new Map(merges.map(({ bucket, count }) => [bucket, count]));
+      const goals = this.all<{ bucket: string; count: number }>(`SELECT substr(completed_at, 1, ?) AS bucket, count(*) AS count
+        FROM goal WHERE completed_at >= ? AND completed_at < ? GROUP BY bucket`, bucketLength, from, to);
+      const goalsByBucket = new Map(goals.map(({ bucket, count }) => [bucket, count]));
+      const { source, coverageStartAt, hostCount } = this.factoryOwnerCoverage(hourly);
+      const coverageStart = coverageStartAt === null ? null : Date.parse(coverageStartAt);
+      const table = hourly ? "owner_interaction_hourly" : "owner_interaction_rollup";
+      const column = hourly ? "hour_utc" : "day";
+      const interactions = source === "native_t3"
+        ? this.all<OwnerInteractionCounts & { bucket: string; hosts: number }>(`SELECT ${column} AS bucket, count(*) AS hosts, ${ownerInteractionSums}
+          FROM ${table} WHERE ${column} >= ? AND ${column} <= ? GROUP BY bucket`, bucketKey(start), bucketKey(end - 1))
+        : this.all<{ bucket: string; count: number }>(`SELECT substr(occurred_at, 1, 10) AS bucket, count(*) AS count
+          FROM t3_pending_wait WHERE kind = 'user_input' AND occurred_at >= ? AND occurred_at < ? GROUP BY bucket`, from, to)
+          .map(({ bucket, count }) => ({ bucket, ...emptyOwnerCounts, cardAnswers: count, hosts: hostCount }));
+      const interactionsByBucket = new Map(interactions.map((item) => [item.bucket, item]));
+      let observedMs = 0;
+      const series: FactoryBucket[] = Array.from({ length: bucketCount }, (_, index) => {
+        const time = firstBucket + index * step;
+        const bucket = bucketKey(time);
+        const label = hourly ? `${bucket.slice(5, 10)} ${bucket.slice(11)}:00` : bucket.slice(5);
+        const mergedPrs = mergesByBucket.get(bucket) ?? 0;
+        const completedGoals = goalsByBucket.get(bucket) ?? 0;
+        const output = { bucket, label, mergedPrs, completedGoals, shippedUnits: mergedPrs + completedGoals };
+        const bucketObservedMs = Math.max(0, Math.min(time + step, end, now) - Math.max(time, start, coverageStart ?? start));
+        if (!hourly && (coverageStart === null || bucketObservedMs === 0)) return { ...output, ...missingInteractions };
+        const stored = interactionsByBucket.get(bucket);
+        if (hourly && stored?.hosts !== hostCount) return { ...output, ...missingInteractions };
+        let counts: OwnerInteractionCounts | null = stored ?? emptyOwnerCounts;
+        if (source === "native_t3" && (time < start || time + step > end)) {
+          // Whole hours can reconstruct a clipped day. Native rollups have no finer timestamps.
+          counts = hourly ? null : this.factoryPartialDayInteractions(Math.max(time, start), Math.min(time + step, end), hostCount);
+        }
+        if (counts === null) return { ...output, ...missingInteractions };
+        observedMs += bucketObservedMs;
+        const { typedMessages, cardAnswers, secretPrompts, secretSaved } = counts;
+        const decisionPrompts = cardAnswers + secretPrompts;
+        return { ...output, typedMessages, cardAnswers, secretPrompts, secretSaved,
+          decisionPrompts, ownerInteractions: typedMessages + decisionPrompts };
+      });
+      const sum = (field: Exclude<keyof FactoryBucket, "bucket" | "label">) =>
+        series.reduce((total, item) => total + (item[field] ?? 0), 0);
+      const allObserved = series.every((item) => item.ownerInteractions !== null);
+      const interactionsAvailable = hourly ? allObserved : observedMs > 0;
+      const totals = interactionsAvailable ? {
+        typedMessages: sum("typedMessages"), cardAnswers: sum("cardAnswers"), secretPrompts: sum("secretPrompts"),
+        secretSaved: sum("secretSaved"), decisionPrompts: sum("decisionPrompts"), ownerInteractions: sum("ownerInteractions"),
+      } : missingInteractions;
+      const mergedPrs = sum("mergedPrs");
+      const completedGoals = sum("completedGoals");
+      const shippedUnits = mergedPrs + completedGoals;
+      const ownerResponses = interactionsAvailable ? sum("typedMessages") + sum("cardAnswers") + sum("secretSaved") : null;
+      const observedDays = round2(observedMs / dayMs);
+      const perUnit = (count: number | null, round: (value: number) => number) =>
+        count === null || shippedUnits === 0 ? null : round(count / shippedUnits);
+
+      // Include scheduled weeks overlapping the window, with hits timestamped inside the window.
+      const weekly = this.get<{ completed: number; total: number }>(`SELECT
+        count(*) FILTER (WHERE completed_at >= ? AND completed_at < ?) AS completed, count(*) AS total
+        FROM goal JOIN lane ON lane.id = goal.lane_id
+        WHERE lane.status = 'active' AND goal.week_start BETWEEN ? AND ?
+          AND coalesce((SELECT min(created_at) FROM goal_audit_log WHERE goal_id = goal.id AND action = 'set'), goal.week_start) < ?`,
+      from, to, weekOf(from), weekOf(new Date(end - 1).toISOString()), to)!;
+      const { ownerDecisions, ownerPageAlerts } = this.factoryOwnerEscalations(from, to);
+      const totalEscalations = totals.decisionPrompts === null ? null : totals.decisionPrompts + ownerDecisions + ownerPageAlerts;
+      const observedMergedPrs = merges.reduce((total, { observed }) => total + observed, 0);
+      const verifiedMergedPrs = merges.reduce((total, { verified }) => total + verified, 0);
+      const windowDays = (end - start) / dayMs;
+      return {
+        range, from, to, granularity, series, s5BaselinePerBucket: hourly ? round1(s5PromptBaselinePerDay / 24) : s5PromptBaselinePerDay,
+        ...(hourly ? { hourlyAvailable: allObserved } : {}),
+        ownerInteractionsPerUnit: { ...totals, mergedPrs, completedGoals, shippedUnits, ownerResponses,
+          source, coverageStartAt, hostCount, s5BaselineSource: s5PromptBaselineSource, observedDays,
+          interactionsPerDay: totals.ownerInteractions === null || observedMs === 0 ? null : round1(totals.ownerInteractions * dayMs / observedMs),
+          decisionPromptsPerDay: totals.decisionPrompts === null || observedMs === 0 ? null : round1(totals.decisionPrompts * dayMs / observedMs),
+          value: perUnit(totals.ownerInteractions, round2), responsesPerUnit: perUnit(ownerResponses, round2) },
+        weeklyGoalsHit: { ...weekly, rate: ratio(weekly.completed, weekly.total) },
+        goalCycleTime: { ...this.factoryGoalCycle(from, to), windowDays },
+        ciFailureRate: this.factoryCi(from, to),
+        ownerEscalationsPerOutput: { ownerPrompts: totals.decisionPrompts, ownerDecisions, ownerPageAlerts,
+          totalEscalations, value: perUnit(totalEscalations, round1) },
+        ciVerifiedMergeRate: { verifiedMergedPrs, observedMergedPrs, totalMergedPrs: mergedPrs, windowDays,
+          coverage: ratio(observedMergedPrs, mergedPrs), rate: ratio(verifiedMergedPrs, observedMergedPrs) },
+      };
+    }, "read");
   }
 
   upsertBudget(input: UpsertBudgetInput): Budget {

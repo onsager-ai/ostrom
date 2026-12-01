@@ -4,7 +4,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } fr
 import type { Stats } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 
 interface CloudflareAccessOptions {
   teamDomain: string;
@@ -52,38 +52,10 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
   let authority = "";
   const trusted = (host: string | undefined, origin: string | undefined) =>
     host === (publicOrigin?.host ?? authority) && (origin === undefined || origin === (publicOrigin?.origin ?? `http://${authority}`));
-  const server = createServer(async (incoming, outgoing) => {
-    outgoing.setHeader("Cache-Control", "no-store");
-    outgoing.setHeader("Referrer-Policy", "no-referrer");
-    outgoing.setHeader("X-Content-Type-Options", "nosniff");
-    outgoing.setHeader("Content-Security-Policy", csp);
-    const { host, origin, authorization } = incoming.headers;
-    if (!trusted(host, origin)) return send(outgoing, 403, "Forbidden");
-    if (incoming.method !== "GET") {
-      outgoing.setHeader("Allow", "GET");
-      return send(outgoing, 405, "Method not allowed");
-    }
-    if (publicOrigin !== undefined && tokenFile !== undefined && !authorized(authorization)) return send(outgoing, 401, "Unauthorized");
-    if (verifyAccess !== undefined && !await verifyAccess(incoming.headersDistinct["cf-access-jwt-assertion"])) {
-      return send(outgoing, 403, "Forbidden");
-    }
-    const path = incoming.url ?? "/";
-    if (path === "/" || path === "/dashboard.html") {
-      outgoing.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page);
-      return;
-    }
-    const pathname = path.split("?", 1)[0];
-    if (pathname === "/preview" || pathname === "/preview/") {
-      outgoing.setHeader("Content-Security-Policy", `${csp}; img-src data:`);
-      outgoing.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(preview);
-      return;
-    }
-    if (!path.startsWith("/v1/") || path.split("?", 1)[0] === "/v1/goals/audit") return send(outgoing, 404, "Not found");
-    if (publicOrigin === undefined && !authorized(authorization)) {
-      return send(outgoing, 401, "Unauthorized");
-    }
-
-    const upstream = request({ socketPath, method: "GET", path }, (response) => {
+  function proxy(outgoing: ServerResponse, path: string, body?: string) {
+    const upstream = request({ socketPath, method: body === undefined ? "GET" : "POST", path,
+      ...(body === undefined ? {} : { headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) } }),
+    }, (response) => {
       outgoing.writeHead(response.statusCode ?? 502, { "Content-Type": "application/json; charset=utf-8" });
       response.once("error", () => outgoing.destroy());
       response.pipe(outgoing);
@@ -94,13 +66,72 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
       else send(outgoing, 502, "Platform API unavailable");
     });
     outgoing.once("close", () => upstream.destroy());
-    upstream.end();
+    upstream.end(body);
+  }
+  const server = createServer(async (incoming, outgoing) => {
+    outgoing.setHeader("Cache-Control", "no-store");
+    outgoing.setHeader("Referrer-Policy", "no-referrer");
+    outgoing.setHeader("X-Content-Type-Options", "nosniff");
+    outgoing.setHeader("Content-Security-Policy", csp);
+    const { host, origin, authorization } = incoming.headers;
+    const path = incoming.url ?? "/";
+    const pathname = path.split("?", 1)[0]!;
+    const resolveDecision = incoming.method === "POST" && /^\/v1\/decisions\/[^/]+\/resolve$/.test(pathname);
+    if (incoming.method !== "GET" && !resolveDecision) {
+      outgoing.setHeader("Allow", "GET");
+      return send(outgoing, 405, "Method not allowed");
+    }
+    if (!trusted(host, origin)) return send(outgoing, 403, "Forbidden");
+    if (publicOrigin !== undefined && tokenFile !== undefined && !authorized(authorization)) return send(outgoing, 401, "Unauthorized");
+    const access = await verifyAccess?.(incoming.headersDistinct["cf-access-jwt-assertion"]);
+    if (access === false) return send(outgoing, 403, "Forbidden");
+    if (resolveDecision) {
+      let actor = "dashboard-bearer";
+      if (access !== undefined) {
+        const emails = incoming.headersDistinct["cf-access-authenticated-user-email"];
+        const email = emails?.length === 1 ? emails[0]?.trim() : undefined;
+        if (!email || email !== access.email) return send(outgoing, 403, "Forbidden");
+        actor = email;
+      } else if (!authorized(authorization)) {
+        return send(outgoing, 401, "Unauthorized");
+      }
+      const fetchSite = incoming.headers["sec-fetch-site"];
+      const mediaType = incoming.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
+      if ((fetchSite !== undefined && fetchSite !== "same-origin") || mediaType !== "application/json") {
+        return send(outgoing, 403, "Forbidden");
+      }
+      try {
+        const json = await readDecisionBody(incoming);
+        if (json === null) {
+          outgoing.setHeader("Connection", "close");
+          incoming.resume();
+          return send(outgoing, 403, "Decision request exceeds 16 KiB");
+        }
+        const body: unknown = JSON.parse(json);
+        if (!isRecord(body)) return send(outgoing, 400, "Expected a JSON object");
+        return proxy(outgoing, pathname, JSON.stringify({ action: body.action, note: body.note, actor, source: "dashboard_v2" }));
+      } catch {
+        return send(outgoing, 400, "Invalid decision request");
+      }
+    }
+    if (path === "/" || path === "/dashboard.html") {
+      outgoing.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page);
+      return;
+    }
+    if (pathname === "/preview" || pathname === "/preview/") {
+      outgoing.setHeader("Content-Security-Policy", `${csp}; img-src data:`);
+      outgoing.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(preview);
+      return;
+    }
+    if (!path.startsWith("/v1/") || pathname === "/v1/goals/audit") return send(outgoing, 404, "Not found");
+    if (publicOrigin === undefined && !authorized(authorization)) {
+      return send(outgoing, 401, "Unauthorized");
+    }
+    proxy(outgoing, path);
   });
   // Node delivers CONNECT outside the ordinary request handler.
-  server.on("connect", (incoming, socket) => {
-    const allowedHost = trusted(incoming.headers.host, incoming.headers.origin);
-    const status = allowedHost ? "405 Method Not Allowed\r\nAllow: GET" : "403 Forbidden";
-    socket.end(`HTTP/1.1 ${status}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  server.on("connect", (_incoming, socket) => {
+    socket.end("HTTP/1.1 405 Method Not Allowed\r\nAllow: GET\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -116,6 +147,19 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     url: publicOrigin === undefined ? `http://${authority}/#token=${token}` : `http://${authority}/`,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
   };
+}
+
+async function readDecisionBody(incoming: IncomingMessage): Promise<string | null> {
+  const limit = 16 * 1024;
+  if (Number(incoming.headers["content-length"]) > limit) return null;
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of incoming.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > limit) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 function httpsOrigin(raw: string, setting: string): URL {
@@ -209,7 +253,7 @@ function cloudflareAccessVerifier({ teamDomain, aud, fetchJwks = fetchAccessJwks
   }
 
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  return async (assertions: string[] | undefined): Promise<boolean> => {
+  return async (assertions: string[] | undefined): Promise<false | { email?: string }> => {
     if (assertions?.length !== 1 || typeof assertions[0] !== "string") return false;
     const [encodedHeader, encodedPayload, encodedSignature, extra] = assertions[0].split(".");
     if (!encodedHeader || !encodedPayload || !encodedSignature || extra !== undefined) return false;
@@ -227,7 +271,8 @@ function cloudflareAccessVerifier({ teamDomain, aud, fetchJwks = fetchAccessJwks
       const signature = decodeBase64url(encodedSignature);
       const key = await findKey(header.kid);
       if (key === undefined || now() / 1000 >= exp) return false;
-      return verify("RSA-SHA256", Buffer.from(`${encodedHeader}.${encodedPayload}`), key, signature);
+      if (!verify("RSA-SHA256", Buffer.from(`${encodedHeader}.${encodedPayload}`), key, signature)) return false;
+      return typeof payload.email === "string" ? { email: payload.email } : {};
     } catch {
       return false;
     }

@@ -1,7 +1,8 @@
 export const decisionAuthorities = ["owner", "chief_pm"] as const;
 export const decisionCategories = ["spending", "credentials", "infra_network", "release", "direction", "policy_exception", "weekly_plan", "owner_action", "routine"] as const;
 export const decisionUrgencies = ["incident", "blocking_today", "digest"] as const;
-export const decisionStatuses = ["pending", "approved", "rejected", "superseded", "expired"] as const;
+export const decisionStatuses = ["pending", "approved", "rejected", "superseded", "expired", "resolved", "deferred"] as const;
+export const decisionQuickActions = ["approve", "defer", "reply"] as const;
 export const policyRuleModes = ["observe", "gate"] as const;
 export const frictionKinds = ["correction", "repeated_ask", "owner_intervention", "gate_block", "policy_break"] as const;
 export const frictionStatuses = ["open", "selected", "kept", "reverted"] as const;
@@ -274,11 +275,16 @@ export interface OwnerInteractionDay extends OwnerInteractionCounts {
   day: string;
 }
 
+export interface OwnerInteractionHourRow extends OwnerInteractionCounts {
+  hourUtc: string;
+}
+
 export interface OwnerInteractionRollupInput {
   hostId: string;
   coverageStartAt?: string | null;
   latestInteractionAt?: string | null;
   days: OwnerInteractionDay[];
+  hours?: OwnerInteractionHourRow[];
 }
 
 export interface OwnerInteractionSource {
@@ -340,6 +346,46 @@ export interface FactoryDay extends OwnerInteractionDay {
   shippedUnits: number;
   ownerInteractions: number;
   decisionPrompts: number;
+}
+
+type FactoryInteractionTotals = { [K in keyof OwnerInteractionCounts]: number | null } & {
+  ownerInteractions: number | null;
+  decisionPrompts: number | null;
+};
+
+export type FactoryBucket = FactoryInteractionTotals & Pick<FactoryDay, "mergedPrs" | "completedGoals" | "shippedUnits"> & {
+  bucket: string;
+  label: string;
+};
+
+export const factoryRanges = ["24h", "7d", "14d", "30d"] as const;
+export const factoryGranularities = ["hour", "day"] as const;
+export interface FactoryRangeOptions {
+  range?: string;
+  from?: string;
+  to?: string;
+  granularity?: string;
+}
+
+export interface FactoryRangeMetrics {
+  range: typeof factoryRanges[number] | "custom";
+  from: string;
+  to: string;
+  granularity: typeof factoryGranularities[number];
+  s5BaselinePerBucket: number;
+  hourlyAvailable?: boolean;
+  series: FactoryBucket[];
+  ownerInteractionsPerUnit: FactoryInteractionTotals & Pick<FactoryDay, "mergedPrs" | "completedGoals" | "shippedUnits">
+    & Pick<FactoryMetrics["ownerInteractionsPerUnit"], "value" | "responsesPerUnit" | "coverageStartAt" | "hostCount" | "source" | "s5BaselineSource">
+    & { ownerResponses: number | null; observedDays: number; interactionsPerDay: number | null; decisionPromptsPerDay: number | null };
+  weeklyGoalsHit: Omit<FactoryMetrics["weeklyGoalsHit"], "weekStart">;
+  goalCycleTime: Omit<FactoryMetrics["goalCycleTime"], "windowDays"> & { windowDays: number };
+  ciFailureRate: FactoryMetrics["ciFailureRate"];
+  ownerEscalationsPerOutput: {
+    ownerPrompts: number | null; ownerDecisions: number; ownerPageAlerts: number;
+    totalEscalations: number | null; value: number | null;
+  };
+  ciVerifiedMergeRate: Omit<FactoryMetrics["ciVerifiedMergeRate"], "windowDays"> & { windowDays: number };
 }
 
 export interface GitHubMergedPrInput {
@@ -538,3 +584,9 @@ export interface AdoptionSummary {
   publishedPosts: { profiles: AdoptionSocialProfileSummary[]; posts: AdoptionPostSummary[] };
   pageViews: AdoptionPageViewSummary[];
 }
+
+export type AdoptionDetail = { key: string } & (
+  { kind: "product"; snapshots: AdoptionSnapshot[]; dailyTraffic: AdoptionDailyTraffic[] }
+  | { kind: "post"; snapshots: AdoptionPostSnapshot[] }
+  | { kind: "page"; snapshots: AdoptionPageViewSnapshot[] }
+);

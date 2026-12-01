@@ -47,7 +47,8 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
-  db.exec("DROP TABLE github_merged_pr; DROP TABLE owner_interaction_rollup; DROP TABLE owner_interaction_source");
+  db.exec("DROP TABLE owner_interaction_hourly");
+  if (fromVersion <= 18) db.exec("DROP TABLE github_merged_pr; DROP TABLE owner_interaction_rollup; DROP TABLE owner_interaction_source");
   if (fromVersion <= 17) db.exec("DELETE FROM policy_rule WHERE code = 'digest_reminder'");
   if (fromVersion <= 16) db.exec("ALTER TABLE github_pr_check DROP COLUMN merged_checked_at");
   if (fromVersion <= 15) db.exec("ALTER TABLE t3_thread_pr DROP COLUMN merged_at");
@@ -742,7 +743,7 @@ test("migration 18 clears T3 observation times and never counts a legacy PR wake
   rewindMigrations(db, 18);
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 18);
+  assert.equal(db.prepare("SELECT version FROM platform_schema_version WHERE version = 18").get()?.["version"], 18);
   for (const table of ["github_merged_pr", "owner_interaction_rollup", "owner_interaction_source"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -755,6 +756,32 @@ test("migration 18 clears T3 observation times and never counts a legacy PR wake
   const metrics = upgraded.readFactoryMetrics(sync);
   assert.equal(metrics.ownerInteractionsPerUnit.mergedPrs7d, 0);
   assert(metrics.dailySeries14d.every(({ mergedPrs }) => mergedPrs === 0));
+});
+
+test("migration 19 preserves decision references, audit history and daily interaction rollups", (t) => {
+  const { store, db, path } = disk(t);
+  const lane = store.createLane({ slug: "awb", name: "Agent Workbench" });
+  const request = store.createDecision({ ...decisionInput("plan"), laneId: lane.id });
+  const decision = store.answerDecision(request.id, { status: "approved", decidedBy: "owner", answer: "yes" });
+  const goal = store.setGoal({ ...ownerGoalInput, laneId: lane.id, approvedDecisionId: decision.id });
+  const audit = store.listDecisionEvents(decision.id);
+  const days = [{ day: "2026-09-15", typedMessages: 1, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 }];
+  store.upsertOwnerInteractionRollup({ hostId: "east", days });
+  rewindMigrations(db, 19);
+  const upgraded = PlatformStore.open(path);
+  t.after(() => upgraded.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 19);
+  assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'owner_interaction_hourly'").get()?.["strict"], 1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  assert.deepEqual(upgraded.getDecision(decision.id), decision);
+  assert.deepEqual(upgraded.listDecisionEvents(decision.id), audit);
+  assert.deepEqual(upgraded.getLatestGoal(lane.id), goal);
+  assert.equal(upgraded.readOwnerInteractionSummary().days[0]?.day, days[0]?.day);
+  assert.throws(() => db.exec("UPDATE decision SET title = 'changed' WHERE id = 'plan'"), /decision is immutable/);
+  const reply = upgraded.createDecision(decisionInput("reply"));
+  const resolved = upgraded.resolveDecision(reply.id, { action: "reply", note: "Different next step" });
+  assert.equal(resolved.status, "resolved");
+  assert.throws(() => db.exec("UPDATE decision SET title = 'changed' WHERE id = 'reply'"), /decision is immutable/);
 });
 
 const s5BaselineSource =
@@ -938,6 +965,138 @@ test("Factory owner interactions use native counts across hosts and time since c
   assert.equal(empty.decisionPrompts7d, 0);
   assert.equal(empty.decisionPromptsPerDay7d, null);
   assert.equal(empty.value, 0);
+});
+
+test("windowed Factory KPIs use half-open timestamps and retain hourly source coverage", (t) => {
+  let now = "2026-11-30T07:00:00.000Z";
+  const store = memory(t, () => now);
+  const lane = laneWithOwner(store, "build", "environment/thread-owner");
+  store.setGoalAsOwner(lane.slug, "thread-owner", { ...ownerGoalInput, weekStart: "2026-11-30" });
+  const repository = "example/project";
+  const check = { headSha: "a", isDraft: false, totalChecks: 2 } as const;
+  store.recordGitHubPrCheck(repository, 4, { ...check, rollupState: "failure", failedChecks: 1 });
+  now = "2026-11-30T08:00:00.000Z";
+  store.upsertGitHubMergedPrs([
+    { repository, number: 1, mergedAt: now },
+    { repository, number: 2, mergedAt: "2026-11-30T10:00:00Z" },
+    { repository, number: 3, mergedAt: "2026-11-30T07:59:59.999Z" },
+  ]);
+  store.recordGitHubPrCheck(repository, 1, { ...check, rollupState: "success", failedChecks: 0, mergedChecked: true });
+  store.recordGitHubPrCheck(repository, 5, { ...check, rollupState: "failure", failedChecks: 1 });
+  store.createDecision(decisionInput("in-window"));
+  store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Owner alert" });
+  now = "2026-11-30T09:10:00.000Z";
+  store.completeGoalAsOwner(lane.slug, "thread-owner");
+  now = "2026-11-30T10:00:00.000Z";
+  store.createDecision(decisionInput("at-end"));
+  store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Next window" });
+  const from = "2026-11-30T08:00:00Z";
+  const to = now;
+  const options = { from, to };
+  const zero = { typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+  const input = { hostId: "east", coverageStartAt: from, days: [{ day: "2026-11-30", ...zero, typedMessages: 4 }] };
+  assert.throws(() => store.upsertOwnerInteractionRollup({
+    ...input, hours: [{ hourUtc: "2026-02-30T11", ...zero }],
+  }), PlatformValidationError);
+  assert.deepEqual(store.readOwnerInteractionSummary().sources, []);
+  store.upsertOwnerInteractionRollup(input);
+  const missing = store.readFactoryMetricsForRange(options);
+  assert.equal(missing.hourlyAvailable, false);
+  assert.equal(missing.ownerInteractionsPerUnit.value, null);
+  assert(missing.series.every(({ ownerInteractions }) => ownerInteractions === null));
+
+  store.upsertOwnerInteractionRollup({ ...input, hours: [
+    { hourUtc: "2026-11-30T08", typedMessages: 4, cardAnswers: 2, secretPrompts: 1, secretSaved: 1 },
+    { hourUtc: "2026-11-30T09", ...zero },
+  ] });
+  store.upsertOwnerInteractionRollup(input);
+  const metrics = store.readFactoryMetricsForRange(options);
+  assert.equal(metrics.hourlyAvailable, true);
+  assert.equal(metrics.s5BaselinePerBucket, 2.2);
+  assert.deepEqual(metrics.series, [
+    { bucket: "2026-11-30T08", label: "11-30 08:00", mergedPrs: 1, completedGoals: 0, shippedUnits: 1,
+      typedMessages: 4, cardAnswers: 2, secretPrompts: 1, secretSaved: 1, decisionPrompts: 3, ownerInteractions: 7 },
+    { bucket: "2026-11-30T09", label: "11-30 09:00", mergedPrs: 0, completedGoals: 1, shippedUnits: 1,
+      ...zero, decisionPrompts: 0, ownerInteractions: 0 },
+  ]);
+  assert.equal(metrics.ownerInteractionsPerUnit.value, 3.5);
+  assert.equal(metrics.ownerInteractionsPerUnit.ownerResponses, 7);
+  assert.deepEqual(metrics.weeklyGoalsHit, { completed: 1, total: 1, rate: 1 });
+  assert.equal(metrics.goalCycleTime.sampleSize, 1);
+  assert.equal(metrics.goalCycleTime.medianHours, 13 / 6);
+  assert.deepEqual(metrics.ciFailureRate, { totalPrs: 2, observedPrs: 2, failedPrs: 1, twoFailureStops: 0, coverage: 1, rate: 0.5 });
+  assert.deepEqual(metrics.ownerEscalationsPerOutput, {
+    ownerPrompts: 3, ownerDecisions: 1, ownerPageAlerts: 1, totalEscalations: 5, value: 2.5,
+  });
+  assert.deepEqual(metrics.ciVerifiedMergeRate, { verifiedMergedPrs: 1, observedMergedPrs: 1, totalMergedPrs: 1,
+    coverage: 1, rate: 1, windowDays: 1 / 12 });
+  const grouped = store.readFactoryMetricsForRange({ ...options, granularity: "day" });
+  assert.equal(grouped.series.length, 1);
+  assert.equal(grouped.series[0]?.ownerInteractions, 7);
+  assert.equal(grouped.ownerInteractionsPerUnit.value, 3.5);
+
+  store.upsertOwnerInteractionRollup({ hostId: "west", days: [], hours: [{ hourUtc: "2026-11-30T08", ...zero }] });
+  const partial = store.readFactoryMetricsForRange(options);
+  assert.equal(partial.hourlyAvailable, false);
+  assert.deepEqual(partial.series.map(({ ownerInteractions }) => ownerInteractions), [7, null]);
+  assert.equal(partial.ownerEscalationsPerOutput.value, null);
+  const clipped = store.readFactoryMetricsForRange({ from: "2026-11-30T08:30:00Z", to });
+  assert.equal(clipped.series[0]?.ownerInteractions, null);
+  assert.equal(clipped.series[0]?.mergedPrs, 0);
+});
+
+test("daily Factory interaction rates use only measured time after collection begins", (t) => {
+  const store = memory(t, () => "2026-11-30T12:00:00.000Z");
+  const range = { from: "2026-11-27", to: "2026-11-30", granularity: "day" };
+  const assertUnobserved = (options = range) => {
+    const { series, ownerInteractionsPerUnit: totals, ownerEscalationsPerOutput: escalations } = store.readFactoryMetricsForRange(options);
+    assert(series.every(({ ownerInteractions, decisionPrompts }) => ownerInteractions === null && decisionPrompts === null));
+    assert.equal(totals.observedDays, 0);
+    assert.equal(totals.ownerInteractions, null);
+    assert.equal(totals.ownerResponses, null);
+    assert.equal(totals.interactionsPerDay, null);
+    assert.equal(totals.decisionPromptsPerDay, null);
+    assert.equal(escalations.ownerPrompts, null);
+  };
+  assertUnobserved();
+  store.upsertOwnerInteractionRollup({ hostId: "east", days: [] });
+  assertUnobserved();
+
+  const coverageStartAt = "2026-11-28T12:00:00.000Z";
+  store.upsertOwnerInteractionRollup({ hostId: "east", coverageStartAt, days: [
+    { day: "2026-11-28", typedMessages: 3, cardAnswers: 2, secretPrompts: 1, secretSaved: 1 },
+  ] });
+  assertUnobserved({ ...range, to: coverageStartAt });
+  const { series, ownerInteractionsPerUnit: totals } = store.readFactoryMetricsForRange(range);
+  assert.deepEqual(series.map(({ bucket, typedMessages, cardAnswers, secretPrompts, secretSaved, decisionPrompts, ownerInteractions }) =>
+    [bucket, typedMessages, cardAnswers, secretPrompts, secretSaved, decisionPrompts, ownerInteractions]), [
+    ["2026-11-27", null, null, null, null, null, null],
+    ["2026-11-28", 3, 2, 1, 1, 3, 6],
+    ["2026-11-29", 0, 0, 0, 0, 0, 0],
+  ]);
+  assert.equal(totals.observedDays, 1.5);
+  assert.equal(totals.ownerInteractions, 6);
+  assert.equal(totals.interactionsPerDay, 4);
+  assert.equal(totals.decisionPromptsPerDay, 2);
+});
+
+test("hourly rollups upsert by host and hour, expire after 45 days and retain daily history", (t) => {
+  let now = "2026-11-30T14:28:00.000Z";
+  const store = memory(t, () => now);
+  const counts = { typedMessages: 1, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+  const days = [{ day: "2026-09-25", ...counts }];
+  const current = { hourUtc: "2026-11-30T14", ...counts };
+  store.upsertOwnerInteractionRollup({ hostId: "east", days, hours: [
+    { hourUtc: "2026-10-16T13", ...counts }, { hourUtc: "2026-10-16T14", ...counts }, current,
+  ] });
+  const history = { from: "2026-10-16T13:00:00Z", to: "2026-10-16T15:00:00Z" };
+  assert.deepEqual(store.readFactoryMetricsForRange(history).series.map(({ typedMessages }) => typedMessages), [null, 1]);
+  assert.throws(() => store.upsertOwnerInteractionRollup({ hostId: "east", days: [], hours: [current, current] }), PlatformValidationError);
+  now = "2026-11-30T15:00:00.000Z";
+  store.upsertOwnerInteractionRollup({ hostId: "east", days, hours: [{ ...current, typedMessages: 3 }] });
+  assert.deepEqual(store.readFactoryMetricsForRange(history).series.map(({ typedMessages }) => typedMessages), [null, null]);
+  assert.equal(store.readFactoryMetricsForRange({ range: "24h" }).series.at(-1)?.typedMessages, 3);
+  assert.equal(store.readOwnerInteractionSummary().days[0]?.day, days[0]?.day);
 });
 
 test("syncing digest reminders updates open rows and resolves only omitted items from that source", (t) => {
