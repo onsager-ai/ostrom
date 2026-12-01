@@ -40,7 +40,7 @@ test("ostrom-goal uses T3CODE_THREAD_ID and calls the local Unix socket", async 
   const ssh = () => assert.fail("the local wrapper should use the Unix socket");
   const set = await wrapper(["set", lane.slug, "--statement", "Ship a release", "--metric", "Releases", "--target", "1"], { env, ssh });
   assert.equal(set.code, 0, set.stderr);
-  assert.equal(set.stderr, 'ostrom-goal is deprecated and will be removed on 2026-12-10; use "ostrom goal ..." instead.\n');
+  assert.equal(set.stderr, 'ostrom-goal is deprecated and will be removed after the AWB v0.3 shell-gate allowlist ships; use "ostrom goal ..." instead.\n');
   assert.deepEqual(JSON.parse(set.stdout), { goal: store.getLatestGoal(lane.id), audit: store.listGoalAuditEvents()[0] });
   const complete = await wrapper(["complete", lane.slug, "--thread", "thread-1", "--current", "1"], { env, ssh });
   assert.equal(complete.code, 0, complete.stderr);
@@ -88,6 +88,6 @@ test("ostrom-goal quotes only the configured remote command and sends goal field
     };
     const result = await wrapper(argv, { env, ssh });
     assert.deepEqual(result, { code: 1, stdout: "",
-      stderr: 'ostrom-goal is deprecated and will be removed on 2026-12-10; use "ostrom goal ..." instead.\n{"error":"refused"}\n' });
+      stderr: 'ostrom-goal is deprecated and will be removed after the AWB v0.3 shell-gate allowlist ships; use "ostrom goal ..." instead.\n{"error":"refused"}\n' });
   }
 });

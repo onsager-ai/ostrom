@@ -45,9 +45,10 @@ to the SSH destination or use the existing `~/.config/ostrom/goal-remote.json` c
 `--socket` options select local administration.
 
 The systemd examples continue to use the `ostrom-platform` alias during rollout. Its bare daemon
-verbs and the existing rollup commands remain accepted. `ostrom-platform` and `ostrom-goal` are
-scheduled for removal on 2026-12-10. T3 read-only pairing remains on `ostrom-platform auth t3`
-during this transition. The `ostromd` client is now `ostrom-legacy`.
+verbs and the existing rollup commands remain accepted. `ostrom-platform` and `ostrom-goal` will
+remain until the AWB v0.3 shell-gate allowlist ships. T3 read-only pairing remains on
+`ostrom-platform auth t3` during this transition. The `ostromd` client is now `ostrom-legacy`,
+which remains on its existing soak-cleanup removal plan.
 
 ### How T3 Code fits as an element
 - T3 Code is one runtime connector (`src/connectors/t3/`) feeding normalized `agent`, `run`, `waiting_input`/`waiting_approval`, and `pr.watch_wake` facts from `t3-sg`, `hp-code-1`, and `hp-code-2` (all verified on T3 `v0.1.13`).
