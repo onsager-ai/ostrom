@@ -888,7 +888,71 @@ test("migration 22 upgrades schema 21 and enforces pairing and audit constraints
     assert.throws(() => db.prepare(`UPDATE orchestrator_host_pairing SET ${assignment} WHERE id = ?`).run(host.id),
       /CHECK constraint failed/);
   }
-  assert.throws(() => db.exec("UPDATE operator_audit_log SET detail_json = 'invalid'"), /CHECK constraint failed/);
+  const enableFullAccess = db.prepare(`UPDATE orchestrator_host_pairing SET access_ceiling = 'full-access',
+    full_access_opt_in = 1, full_access_approved_by = ? WHERE id = ?`);
+  for (const actor of ["", "  ", " Agent ", "SYSTEM", " anonymous "]) {
+    assert.throws(() => enableFullAccess.run(actor, host.id), /CHECK constraint failed/);
+  }
+  const insertAudit = db.prepare(`INSERT INTO operator_audit_log (occurred_at, actor, connector_kind, action, outcome, detail_json)
+    VALUES ('2026-12-01T00:00:00Z', 'fixture-owner', 'paseo', ?, ?, ?)`);
+  for (const [action, outcome, detail] of [
+    ["invalid", "succeeded", "{}"], ["pair_start", "invalid", "{}"], ["pair_start", "succeeded", "invalid"],
+  ] as const) {
+    assert.throws(() => insertAudit.run(action, outcome, detail), /CHECK constraint failed/);
+  }
+  const audit = store.listOperatorAudit();
+  for (const sql of ["UPDATE operator_audit_log SET detail_json = '{}'", "DELETE FROM operator_audit_log",
+    "INSERT OR REPLACE INTO operator_audit_log SELECT * FROM operator_audit_log"]) {
+    assert.throws(() => db.exec(sql), /operator_audit_log is append-only/);
+  }
+  assert.deepEqual(store.listOperatorAudit(), audit);
+});
+
+test("host pairing requires HTTPS for non-loopback endpoints", (t) => {
+  const store = memory(t);
+  const input = { connectorKind: "t3", hostLabel: "Fixture host", createdBy: "fixture-owner" } as const;
+  for (const hostname of ["host.example", "127.0.0.2", "localhost.example"]) {
+    assert.throws(() => store.createPendingHostPairing({ ...input, endpointUrl: `http://${hostname}/api` }),
+      /HTTPS for non-loopback hosts/);
+  }
+  for (const hostname of ["localhost", "127.0.0.1", "[::1]"]) {
+    const endpointUrl = `http://${hostname}:8080/api`;
+    assert.equal(store.createPendingHostPairing({ ...input, endpointUrl }).endpointUrl, endpointUrl);
+  }
+});
+
+test("the store records write policy denials before throwing the typed error", (t) => {
+  const { store, db } = disk(t);
+  const { id: hostId } = store.createPendingHostPairing({
+    connectorKind: "t3", hostLabel: "Fixture host", endpointUrl: "https://host.example", createdBy: "fixture-owner",
+  });
+  const actor = "fixture-owner";
+  store.approveHostPairing({ hostId, actor, ownerConfirmed: true, tokenSecretRef: "fixture-secret-ref",
+    tokenExpiresAt: new Date(Date.now() + 86_400_000).toISOString() });
+  const request = { hostId, actor, action: "send", targetRuntimeCeiling: "approval-required", confirmed: true,
+    clientRequestId: "fixture-request", session: { driver: " Antigravity ", hasPendingQuestion: true }, requestedMode: "steer" } as const;
+  const policy = { chiefPmThreadId: "chief-fixture" };
+  assert.throws(() => store.enforceWritePolicy({ ...request, threadId: "Chief-Fixture" }, policy),
+    { name: "M4WritePolicyError", code: "chief_pm_protected" });
+  assert.deepEqual({ ...db.prepare(`SELECT actor, action, host_id, target_thread_id, client_request_id, outcome, reason, detail_json
+    FROM operator_audit_log WHERE outcome = 'denied'`).get() }, {
+    actor, action: "send", host_id: hostId, target_thread_id: "Chief-Fixture", client_request_id: "fixture-request",
+    outcome: "denied", reason: "chief_pm_protected", detail_json: JSON.stringify({ policyDenial: "chief_pm_protected" }),
+  });
+  const threadId = "ordinary-fixture";
+  assert.throws(() => store.enforceWritePolicy(request, policy), { code: "thread_id_required" });
+  assert.throws(() => store.enforceWritePolicy({ ...request, threadId, confirmed: false }, policy),
+    { code: "confirmation_required" });
+  assert.throws(() => store.enforceWritePolicy({ ...request, threadId, targetRuntimeCeiling: "full-access" }, policy),
+    { code: "full_access_opt_in_required" });
+  assert.deepEqual(store.enforceWritePolicy({ ...request, threadId }, policy),
+    { effectiveMode: "queue", forcedQueue: true, guardReason: "antigravity_pending_question" });
+  assert.deepEqual(store.listOperatorAudit({ action: "send", hostId }).map(({ outcome, reason, detail }) => [outcome, reason, detail]), [
+    ["denied", "full_access_opt_in_required", { policyDenial: "full_access_opt_in_required" }],
+    ["denied", "confirmation_required", { policyDenial: "confirmation_required" }],
+    ["denied", "thread_id_required", { policyDenial: "thread_id_required" }],
+    ["denied", "chief_pm_protected", { policyDenial: "chief_pm_protected" }],
+  ]);
 });
 
 test("pairing writes require owner clicks and commit the host and audit together", (t) => {

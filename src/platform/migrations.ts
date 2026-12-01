@@ -642,7 +642,11 @@ const migrations = [
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    CHECK (access_ceiling <> 'full-access' OR (full_access_opt_in = 1 AND full_access_approved_by IS NOT NULL))
+    CHECK (access_ceiling <> 'full-access' OR (
+      full_access_opt_in = 1 AND full_access_approved_by IS NOT NULL
+      AND length(trim(full_access_approved_by)) > 0
+      AND lower(trim(full_access_approved_by)) NOT IN ('agent', 'system', 'anonymous')
+    ))
   ) STRICT;
 
   CREATE TABLE operator_audit_log (
@@ -652,16 +656,27 @@ const migrations = [
     connector_kind TEXT NOT NULL CHECK (connector_kind IN ('t3', 'orca', 'paseo')),
     host_id TEXT,
     target_thread_id TEXT,
-    action TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN (
+      'start', 'send', 'settle', 'unsettle', 'unarchive', 'stop', 'interrupt', 'archive', 'unlink',
+      'pair_start', 'pair_approve', 'full_access_enable', 'full_access_revoke'
+    )),
     delivery_mode TEXT,
     reason TEXT,
     client_request_id TEXT,
-    outcome TEXT NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('succeeded', 'blocked', 'failed', 'denied')),
     detail_json TEXT NOT NULL CHECK (json_valid(detail_json))
   ) STRICT;
   CREATE INDEX operator_audit_log_by_time ON operator_audit_log(occurred_at);
   CREATE INDEX operator_audit_log_by_host ON operator_audit_log(host_id);
   CREATE INDEX operator_audit_log_by_action ON operator_audit_log(action);
+  CREATE TRIGGER operator_audit_log_no_update BEFORE UPDATE ON operator_audit_log
+    BEGIN SELECT RAISE(ABORT, 'operator_audit_log is append-only'); END;
+  CREATE TRIGGER operator_audit_log_no_delete BEFORE DELETE ON operator_audit_log
+    BEGIN SELECT RAISE(ABORT, 'operator_audit_log is append-only'); END;
+  -- REPLACE can skip DELETE triggers when recursive triggers are disabled.
+  CREATE TRIGGER operator_audit_log_no_replace BEFORE INSERT ON operator_audit_log
+    WHEN EXISTS (SELECT 1 FROM operator_audit_log WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, 'operator_audit_log is append-only'); END;
   `,
 ];
 

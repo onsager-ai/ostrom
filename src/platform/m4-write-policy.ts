@@ -15,15 +15,25 @@ export function evaluateTokenExpiry(
   };
 }
 
+const sessionWriteActions = ["start", "send", "settle", "unsettle", "unarchive", "stop", "interrupt", "archive"] as const;
+export type SessionWriteAction = typeof sessionWriteActions[number];
+
 export const operatorActions = [
-  "start", "send", "settle", "unsettle", "unarchive", "stop", "interrupt", "archive", "unlink",
+  ...sessionWriteActions, "unlink",
   "pair_start", "pair_approve", "full_access_enable", "full_access_revoke",
 ] as const;
 export type OperatorAction = typeof operatorActions[number];
 type ConfirmedAction = Exclude<OperatorAction, "pair_start" | "full_access_revoke">;
-type PolicyErrorCode =
-  | "chief_pm_protected" | "confirmation_required" | "reason_required" | "owner_confirmation_required"
-  | "host_expired" | "host_unlinked" | "host_read_only" | "full_access_opt_in_required";
+export const policyErrorCodes = [
+  "chief_pm_protected", "thread_id_required", "confirmation_required", "reason_required", "owner_confirmation_required",
+  "host_expired", "host_unlinked", "host_read_only", "full_access_opt_in_required",
+] as const;
+export type PolicyErrorCode = typeof policyErrorCodes[number];
+
+export interface WritePolicyConfig {
+  chiefPmThreadId: string | null;
+  protectedThreadIds?: readonly string[];
+}
 
 export class M4WritePolicyError extends Error {
   readonly code: PolicyErrorCode;
@@ -36,11 +46,15 @@ export class M4WritePolicyError extends Error {
 }
 
 export function assertWriteTargetAllowed(
+  action: SessionWriteAction,
   target: { threadId?: string | null },
-  policyConfig: { chiefPmThreadId: string | null; protectedThreadIds?: readonly string[] },
+  policyConfig: WritePolicyConfig,
 ): void {
   const threadId = target.threadId?.trim().toLowerCase();
-  if (!threadId) return;
+  if (!threadId) {
+    if (action !== "start") throw new M4WritePolicyError("thread_id_required", `${action} requires a thread ID`);
+    return;
+  }
   if (threadId === policyConfig.chiefPmThreadId?.trim().toLowerCase()
     || policyConfig.protectedThreadIds?.some((id) => threadId === id.trim().toLowerCase())) {
     throw new M4WritePolicyError("chief_pm_protected", "writes to protected threads are prohibited");
@@ -51,7 +65,7 @@ export const pendingQuestionGuard = "antigravity_pending_question";
 export function resolveSendDeliveryMode(
   session: Pick<OrchestratorSession, "driver" | "hasPendingQuestion">, requestedMode: SendDeliveryMode,
 ): { effectiveMode: SendDeliveryMode; forcedQueue: boolean; guardReason: typeof pendingQuestionGuard | null } {
-  if (session.driver === "antigravity" && session.hasPendingQuestion === true) {
+  if ((session.driver || "").trim().toLowerCase() === "antigravity" && session.hasPendingQuestion === true) {
     return { effectiveMode: "queue", forcedQueue: true, guardReason: pendingQuestionGuard };
   }
   return { effectiveMode: requestedMode, forcedQueue: false, guardReason: null };

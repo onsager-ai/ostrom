@@ -7,11 +7,14 @@ import { isDeepStrictEqual } from "node:util";
 import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
-import { assertHostAccessForAction, evaluateTokenExpiry, operatorActions, pendingQuestionGuard, validateConfirmation } from "./m4-write-policy.ts";
-import type { OperatorAction, OperatorConfirmation } from "./m4-write-policy.ts";
+import {
+  M4WritePolicyError, assertHostAccessForAction, assertWriteTargetAllowed, evaluateTokenExpiry, operatorActions,
+  pendingQuestionGuard, policyErrorCodes, resolveSendDeliveryMode, validateConfirmation,
+} from "./m4-write-policy.ts";
+import type { OperatorAction, OperatorConfirmation, PolicyErrorCode, SessionWriteAction, WritePolicyConfig } from "./m4-write-policy.ts";
 import { migrate } from "./migrations.ts";
 import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
-import type { OrchestratorHost, OrchestratorKind, SendDeliveryMode } from "./orchestrator-adapter.ts";
+import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, SendDeliveryMode } from "./orchestrator-adapter.ts";
 import { parseSemonPricingPilotReport } from "./spend.ts";
 import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
@@ -68,25 +71,34 @@ type OptionalFields<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
 
 export type CreatePendingHostPairingInput = Pick<OrchestratorHost, "connectorKind" | "hostLabel" | "endpointUrl" | "createdBy">
   & Partial<Pick<OrchestratorHost, "id" | "externalEnvironmentId">> & { clientRequestId?: string };
-interface HostPairingChange extends OperatorConfirmation {
+interface HostOperatorInput extends OperatorConfirmation {
   hostId: string;
   actor: string;
   clientRequestId?: string;
 }
-export interface ApproveHostPairingInput extends HostPairingChange {
+export interface ApproveHostPairingInput extends HostOperatorInput {
   tokenSecretRef: string;
   tokenExpiresAt: string;
 }
-export interface SetHostFullAccessOptInInput extends HostPairingChange {
+export interface SetHostFullAccessOptInInput extends HostOperatorInput {
   enabled: boolean;
 }
-export type UnlinkHostPairingInput = HostPairingChange;
+export type UnlinkHostPairingInput = HostOperatorInput;
+
+type EnforceWritePolicyInput = HostOperatorInput & {
+  threadId?: string | null;
+  targetRuntimeCeiling: HostAccessCeiling;
+} & (
+  | { action: "send"; session: Pick<OrchestratorSession, "driver" | "hasPendingQuestion">; requestedMode: SendDeliveryMode }
+  | { action: Exclude<SessionWriteAction, "send"> }
+);
 
 interface OperatorAuditDetail {
   forcedQueue?: boolean;
   guardReason?: typeof pendingQuestionGuard;
+  policyDenial?: PolicyErrorCode;
 }
-const operatorAuditOutcomes = ["succeeded", "blocked", "failed"] as const;
+const operatorAuditOutcomes = ["succeeded", "blocked", "failed", "denied"] as const;
 export interface OperatorAuditEntry {
   id: number;
   occurredAt: string;
@@ -811,6 +823,9 @@ export class PlatformStore {
       || endpoint.href.includes("?") || endpoint.href.includes("#")) {
       throw new PlatformValidationError("endpointUrl must be an HTTP(S) URL without credentials, query or fragment");
     }
+    if (endpoint.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname)) {
+      throw new PlatformValidationError("endpointUrl must use HTTPS for non-loopback hosts");
+    }
     return this.transaction(() => {
       const now = this.now();
       const actor = input.createdBy.trim();
@@ -828,6 +843,24 @@ export class PlatformStore {
     const row = this.get<OrchestratorHostRow>(`SELECT ${orchestratorHostColumns} FROM orchestrator_host_pairing WHERE id = ?`, hostId);
     if (row === null) throw new PlatformNotFoundError("orchestrator host not found");
     return orchestratorHostFromRow(row, nowMs);
+  }
+
+  enforceWritePolicy(input: EnforceWritePolicyInput, policyConfig: WritePolicyConfig): ReturnType<typeof resolveSendDeliveryMode> | null {
+    const nowMs = Date.parse(this.now());
+    const host = this.requireOrchestratorHost(input.hostId, nowMs);
+    try {
+      assertWriteTargetAllowed(input.action, input, policyConfig);
+      assertHostAccessForAction(host, input.targetRuntimeCeiling, input.action, nowMs);
+      validateConfirmation(input.action, input);
+      return input.action === "send" ? resolveSendDeliveryMode(input.session, input.requestedMode) : null;
+    } catch (error) {
+      if (error instanceof M4WritePolicyError) {
+        this.recordOperatorAudit({ actor: input.actor, connectorKind: host.connectorKind, hostId: host.id,
+          targetThreadId: input.threadId?.trim() || null, action: input.action, clientRequestId: input.clientRequestId ?? null,
+          reason: error.code, outcome: "denied", detail: { policyDenial: error.code } });
+      }
+      throw error;
+    }
   }
 
   approveHostPairing(input: ApproveHostPairingInput): OrchestratorHost {
@@ -917,6 +950,9 @@ export class PlatformStore {
     const detail: OperatorAuditDetail = {};
     if (typeof input.detail?.forcedQueue === "boolean") detail.forcedQueue = input.detail.forcedQueue;
     if (input.detail?.guardReason === pendingQuestionGuard) detail.guardReason = pendingQuestionGuard;
+    if (input.detail?.policyDenial && policyErrorCodes.includes(input.detail.policyDenial)) {
+      detail.policyDenial = input.detail.policyDenial;
+    }
     const row = this.write<OperatorAuditRow>(`INSERT INTO operator_audit_log
       (occurred_at, actor, connector_kind, host_id, target_thread_id, action, delivery_mode, reason, client_request_id,
       outcome, detail_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${operatorAuditColumns}`,

@@ -27,18 +27,29 @@ test("30-day token warnings start at seven days and expire at the deadline", () 
 test("write target guard matches protected thread IDs after trimming and case folding", () => {
   const config = { chiefPmThreadId: " Chief-Fixture ", protectedThreadIds: [" PROTECTED-FIXTURE "] };
   for (const threadId of ["Chief-Fixture", "  chief-fixture ", "protected-fixture"]) {
-    assert.throws(() => assertWriteTargetAllowed({ threadId }, config), { code: "chief_pm_protected" });
+    assert.throws(() => assertWriteTargetAllowed("send", { threadId }, config), { code: "chief_pm_protected" });
   }
-  assert.throws(() => assertWriteTargetAllowed({ threadId: "chief-fixture" }, { chiefPmThreadId: "chief-fixture" }),
+  assert.throws(() => assertWriteTargetAllowed("send", { threadId: "chief-fixture" }, { chiefPmThreadId: "chief-fixture" }),
     { code: "chief_pm_protected" });
-  assert.doesNotThrow(() => assertWriteTargetAllowed({ threadId: "ordinary-fixture" }, config));
-  assert.doesNotThrow(() => assertWriteTargetAllowed({}, config));
+  assert.doesNotThrow(() => assertWriteTargetAllowed("send", { threadId: "ordinary-fixture" }, config));
+});
+
+test("thread-scoped writes require a nonempty thread ID", () => {
+  const config = { chiefPmThreadId: "chief-fixture" };
+  for (const action of ["send", "interrupt", "stop", "settle", "unsettle", "archive", "unarchive"] as const) {
+    for (const target of [{}, { threadId: null }, { threadId: "" }, { threadId: " \t " }]) {
+      assert.throws(() => assertWriteTargetAllowed(action, target, config), { code: "thread_id_required" });
+    }
+  }
+  assert.doesNotThrow(() => assertWriteTargetAllowed("start", {}, config));
 });
 
 test("an Antigravity session with a pending question queues any send mode", () => {
   for (const mode of sendDeliveryModes) {
-    assert.deepEqual(resolveSendDeliveryMode({ driver: "antigravity", hasPendingQuestion: true }, mode),
-      { effectiveMode: "queue", forcedQueue: true, guardReason: "antigravity_pending_question" });
+    for (const driver of ["antigravity", " Antigravity "]) {
+      assert.deepEqual(resolveSendDeliveryMode({ driver, hasPendingQuestion: true }, mode),
+        { effectiveMode: "queue", forcedQueue: true, guardReason: "antigravity_pending_question" });
+    }
     for (const session of [
       { driver: "antigravity", hasPendingQuestion: false },
       { driver: "other-driver", hasPendingQuestion: true },
