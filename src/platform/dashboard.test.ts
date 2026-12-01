@@ -85,7 +85,7 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
         assert.equal((await read(url, path, {}, "POST")).status, 405);
       }
       const nextHtml = await readFile(new URL("./dashboard-next.html", import.meta.url), "utf8");
-      assert.equal(nextHtml, await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8"));
+      assert.notEqual(nextHtml, previewHtml);
       for (const path of ["/next", "/next/", "/next?style=a"]) {
         const next = await read(url, path, headers);
         assert.equal(next.status, 200);
@@ -257,7 +257,9 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   for (const path of ["/next", "/next/", "/next?style=a"]) {
     const next = await read(url, path, headers);
     assert.equal(next.status, 200);
-    assert.equal(next.body, await readFile(new URL("./dashboard-next.html", import.meta.url), "utf8"));
+    const nextHtml = await readFile(new URL("./dashboard-next.html", import.meta.url), "utf8");
+    assert.equal(next.body, nextHtml);
+    assert.notEqual(next.body, page.body);
     assert.match(String(next.headers["content-security-policy"]), /; img-src data:$/);
   }
   for (const path of ["/legacy", "/legacy/", "/dashboard.html"]) {
@@ -338,7 +340,10 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
   for (const path of ["/next", "/next/", "/next?style=a"]) {
     const next = await read(url, path, proxyHeaders);
     assert.equal(next.status, 200);
-    assert.match(next.body, /<html lang="en" data-auth="proxy">/);
+    const nextHtml = (await readFile(new URL("./dashboard-next.html", import.meta.url), "utf8"))
+      .replace('<html lang="en">', '<html lang="en" data-auth="proxy">');
+    assert.equal(next.body, nextHtml);
+    assert.notEqual(next.body, page.body);
     assert.match(String(next.headers["content-security-policy"]), /; img-src data:$/);
   }
 
