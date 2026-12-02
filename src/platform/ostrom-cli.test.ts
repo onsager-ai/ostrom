@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -161,4 +161,154 @@ test("the connector CLI is local and documents operator and systemd use", async 
   assert.match((await ostrom(["--help"], { env, ssh })).stdout, /connect --help/);
   assert.equal((await ostrom(["connect"], { env, ssh })).code, 2);
   assert.equal((await ostrom(["connect", "--daemon", "--server", "https://connect.example.test"], { env, ssh })).code, 2);
+});
+
+test("connector check verifies private configuration, endpoints and the systemd unit without exposing values", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ostrom-connector-check-"));
+  const config = join(root, "config");
+  mkdirSync(config, { mode: 0o700 });
+  chmodSync(config, 0o700);
+  const envFile = join(config, "connector.env");
+  const unitFile = join(root, "unit.service");
+  const templateFile = join(root, "template.service");
+  const secret = "fixture-secret-do-not-print";
+  const fingerprint = "a".repeat(64);
+  const encoded = [
+    "OSTROM_CONNECTOR_SERVER=https://hub.example.test",
+    `OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT=${fingerprint}`,
+    "OSTROM_T3_OAUTH_ORIGIN=https://auth.example.test",
+    `OSTROM_M4_CHIEF_PM_SESSION_ID=${secret}`,
+    "OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID=fixture-environment",
+  ].join("\n");
+  writeFileSync(envFile, encoded, { mode: 0o600 });
+  chmodSync(envFile, 0o600);
+  writeFileSync(unitFile, "[Service]\nExecStart=ostrom connect --daemon\n");
+  writeFileSync(templateFile, "[Service]\nExecStart=ostrom connect --daemon\n");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const common = ["connector", "check"];
+  const checkHelp = await ostrom([...common, "--help"], { env: {} });
+  assert.equal(checkHelp.code, 0);
+  assert.match(checkHelp.stdout, /^usage: ostrom connector check /);
+  const fixtureFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("oauth-protected-resource")) return Response.json({
+      resource: "https://auth.example.test/mcp", authorization_servers: ["https://auth.example.test"],
+    });
+    return new Response(null, { status: 401 });
+  };
+  const args = ["--env-file", envFile, "--unit-file", unitFile, "--template-file", templateFile];
+  const human = await ostrom([...common, ...args], { env: {}, fetcher: fixtureFetch });
+  assert.equal(human.code, 0, human.stderr);
+  assert.match(human.stdout, /Host is ready for the owner to run ostrom connect/);
+  assert.doesNotMatch(human.stdout + human.stderr, new RegExp(secret));
+  const json = await ostrom([...common, ...args, "--json"], { env: {}, fetcher: fixtureFetch });
+  assert.equal(json.code, 0, json.stderr);
+  assert.equal(JSON.parse(json.stdout).ok, true);
+  assert.doesNotMatch(json.stdout + json.stderr, new RegExp(secret));
+
+  const missing = await ostrom([...common, "--env-file", join(root, "missing"), "--unit-file", unitFile,
+    "--template-file", templateFile], { env: {}, fetcher: fixtureFetch });
+  assert.equal(missing.code, 1);
+  assert.match(missing.stdout, /FAIL connector_env:/);
+  assert.match(missing.stdout, /FAIL t3_oauth_metadata: skipped/);
+
+  chmodSync(envFile, 0o644);
+  const loose = await ostrom([...common, ...args], { env: {}, fetcher: fixtureFetch });
+  assert.equal(loose.code, 1);
+  assert.match(loose.stdout, /file must be a regular file with mode 0600/);
+  chmodSync(envFile, 0o600);
+
+  writeFileSync(envFile, encoded.replace(`OSTROM_M4_CHIEF_PM_SESSION_ID=${secret}\n`, ""), { mode: 0o600 });
+  chmodSync(envFile, 0o600);
+  const missingKey = await ostrom([...common, ...args], { env: {}, fetcher: fixtureFetch });
+  assert.equal(missingKey.code, 1);
+  assert.match(missingKey.stdout, /missing required key OSTROM_M4_CHIEF_PM_SESSION_ID/);
+  const ambientMissing = await ostrom([...common, ...args], { env: { OSTROM_M4_CHIEF_PM_SESSION_ID: secret }, fetcher: fixtureFetch });
+  assert.equal(ambientMissing.code, 1);
+  assert.match(ambientMissing.stdout, /missing required key OSTROM_M4_CHIEF_PM_SESSION_ID/);
+  assert.doesNotMatch(ambientMissing.stdout + ambientMissing.stderr, new RegExp(secret));
+  writeFileSync(envFile, encoded.replace(fingerprint, "bad"), { mode: 0o600 });
+  chmodSync(envFile, 0o600);
+  const malformed = await ostrom([...common, ...args], { env: {}, fetcher: fixtureFetch });
+  assert.equal(malformed.code, 1);
+  assert.match(malformed.stdout, /64-character lowercase hex fingerprint/);
+  for (const [origin, badUrl] of [
+    ["https://hub.example.test", "https://hub.example.test/v1/connector"],
+    ["https://hub.example.test", "https://hub.example.test?"],
+    ["https://hub.example.test", '"https://hub.example.test#"'],
+    ["https://auth.example.test", "https://auth.example.test/v1/connector"],
+  ] as const) {
+    writeFileSync(envFile, encoded.replace(origin, badUrl), { mode: 0o600 });
+    chmodSync(envFile, 0o600);
+    const invalidUrl = await ostrom([...common, ...args], { env: {}, fetcher: fixtureFetch });
+    assert.equal(invalidUrl.code, 1);
+    assert.match(invalidUrl.stdout, /OSTROM_(CONNECTOR_SERVER|T3_OAUTH_ORIGIN) must be an HTTPS or loopback HTTP URL/);
+    assert.doesNotMatch(invalidUrl.stdout + invalidUrl.stderr, new RegExp(secret));
+  }
+  chmodSync(config, 0o755);
+  writeFileSync(envFile, encoded, { mode: 0o600 });
+  chmodSync(envFile, 0o600);
+  const looseParent = await ostrom([...common, ...args], { env: {}, fetcher: fixtureFetch });
+  assert.equal(looseParent.code, 1);
+  assert.match(looseParent.stdout, /parent directory must have mode 0700/);
+  assert.doesNotMatch(looseParent.stdout + looseParent.stderr, new RegExp(secret));
+});
+
+test("connector check reports OAuth, hub and systemd failures", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ostrom-connector-failures-"));
+  const config = join(root, "config");
+  mkdirSync(config, { mode: 0o700 });
+  chmodSync(config, 0o700);
+  const envFile = join(config, "connector.env");
+  writeFileSync(envFile, ["OSTROM_CONNECTOR_SERVER=https://hub.example.test", `OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT=${"b".repeat(64)}`,
+    "OSTROM_T3_OAUTH_ORIGIN=https://auth.example.test", "OSTROM_M4_CHIEF_PM_SESSION_ID=fixture-session",
+    "OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID=fixture-environment"].join("\n"), { mode: 0o600 });
+  chmodSync(envFile, 0o600);
+  const template = join(root, "template.service");
+  const unit = join(root, "unit.service");
+  writeFileSync(template, "expected unit");
+  writeFileSync(unit, "drifted unit");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const args = ["connector", "check", "--env-file", envFile, "--unit-file", unit, "--template-file", template, "--json"];
+  const scenarios: Array<{ fetcher: typeof fetch; includes: string }> = [
+    { fetcher: async () => new Response("upstream", { status: 502 }), includes: "HTTP 502" },
+    { fetcher: async (input) => String(input).includes("oauth-protected-resource") ? new Response("{", { status: 200 }) : new Response(null, { status: 200 }), includes: "invalid JSON response" },
+    { fetcher: async (input) => String(input).includes("oauth-protected-resource") ? Response.json({ resource: "fixture" }) : new Response(null, { status: 200 }), includes: "authorization_servers" },
+    { fetcher: async (input) => String(input).includes("oauth-protected-resource") ? Response.json({ resource: "fixture", authorization_servers: ["https://auth.example.test"] }) : new Response(null, { status: 503 }), includes: "unexpected HTTP 503" },
+    { fetcher: async () => { throw new Error("fetch failed"); }, includes: "fetch failed" },
+  ];
+  for (const scenario of scenarios) {
+    const result = await ostrom(args, { env: {}, fetcher: scenario.fetcher });
+    assert.equal(result.code, 1);
+    assert.match(result.stdout, new RegExp(scenario.includes));
+    assert.doesNotMatch(result.stdout + result.stderr, /fixture-session/);
+  }
+  for (const endpoint of ["oauth-protected-resource", "hub.example.test"]) {
+    let cancelled = false;
+    const redirect = await ostrom(args, { env: {}, fetcher: async (input, init) => {
+      assert.equal(init?.redirect, "manual");
+      if (String(input).includes(endpoint)) {
+        const response = new Response("redirect body", { status: 302, headers: { location: "https://elsewhere.example.test/" } });
+        const body = response.body!;
+        const cancel = body.cancel.bind(body);
+        body.cancel = async (reason) => { cancelled = true; await cancel(reason); };
+        return response;
+      }
+      if (String(input).includes("oauth-protected-resource")) return Response.json({
+        resource: "https://auth.example.test/mcp", authorization_servers: ["https://auth.example.test"],
+      });
+      return new Response(null, { status: 401 });
+    } });
+    assert.equal(redirect.code, 1);
+    assert.match(redirect.stdout, /HTTP 302|unexpected HTTP 302/);
+    assert.ok(cancelled);
+    assert.doesNotMatch(redirect.stdout + redirect.stderr, /fixture-session/);
+  }
+  writeFileSync(unit, "expected unit");
+  const missingUnit = await ostrom(["connector", "check", "--env-file", envFile, "--unit-file", join(root, "absent"),
+    "--template-file", template, "--json"], {
+    env: {}, fetcher: async (input) => String(input).includes("oauth-protected-resource") ? Response.json({ resource: "fixture", authorization_servers: ["https://auth.example.test"] }) : new Response(null, { status: 200 }),
+  });
+  assert.equal(missingUnit.code, 1);
+  assert.match(missingUnit.stdout, /unit or template file is missing/);
 });
