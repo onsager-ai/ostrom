@@ -309,10 +309,6 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 .control-session { grid-area: session }
 .control-start { grid-area: start }
 .control-warning a { text-decoration: underline }
-@media (width < 960px), (pointer: coarse) {
-  .control :is(button, a) { min-width: 44px }
-  .control-warning a { display: inline-flex; align-items: center; min-height: 44px }
-}
 @media (width < 690px) {
   .control-thread-grid { grid-template-areas: "live" "session" "start"; grid-template-rows: auto }
 }
