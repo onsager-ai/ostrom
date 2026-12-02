@@ -33,9 +33,9 @@ const credentialMessages = {
 export class ConnectorCredentialError extends Error {
   readonly code: keyof typeof credentialMessages;
 
-  constructor(code: ConnectorCredentialError["code"], wipeFailed = false) {
+  constructor(code: ConnectorCredentialError["code"], wipeFailed = false, wipeError?: string) {
     const message = credentialMessages[code];
-    super(wipeFailed ? `${message} Could not erase the local credential.` : message);
+    super(wipeFailed ? `${message} ERROR: Could not erase the local credential; the revoked token may still be on disk.${wipeError ? ` ${wipeError}` : ""}` : message);
     this.code = code;
   }
 }
@@ -163,12 +163,15 @@ export async function runConnectorPair({
     payload: { hostLabel, connectorKind: "t3", publicKeySpki: keys.publicKeySpki, detectedTools: ["t3"] },
     signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]), now,
   });
-  const start = await response.json() as ConnectorPairingCode & { deviceCode: string; pollIntervalMs: number };
+  const start = await response.json() as ConnectorPairingCode & { deviceCode: string; pollIntervalMs: number; serverPublicKeySpki?: string };
   const deadline = Date.parse(start.expiresAt);
   if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(start.userCode) || start.keyFingerprint !== keyFingerprint ||
       !connectorTokenPattern.test(start.deviceCode) || !Number.isFinite(deadline) ||
       !Number.isSafeInteger(start.pollIntervalMs) || start.pollIntervalMs <= 0) {
     throw new Error("Invalid connector pairing response");
+  }
+  if (start.serverPublicKeySpki !== undefined && computeKeyFingerprint(start.serverPublicKeySpki) !== serverKeyFingerprint) {
+    throw new Error("Connector server key fingerprint does not match the configured pin; no pairing code was shown");
   }
   await onCode({ userCode: start.userCode, keyFingerprint, expiresAt: start.expiresAt });
   for (let remaining = deadline - now(); remaining > 0; remaining = deadline - now()) {
@@ -191,7 +194,7 @@ export async function runConnectorPair({
       throw new Error("Invalid connector approval response");
     }
     if (computeKeyFingerprint(serverPublicKeySpki) !== serverKeyFingerprint) {
-      throw new Error("Connector server key fingerprint does not match the configured pin");
+      throw new Error("Connector server key fingerprint does not match the configured pin after approval");
     }
     const statePath = await writeConnectorState(stateDir, {
       ...keys, ...t3, hostId, hostLabel, connectorKind: "t3", serverUrl: origin, keyFingerprint, connectorToken,
@@ -529,8 +532,8 @@ export async function runConnectorDaemon({
       lifetime.abort();
       try {
         await clearConnectorToken(stateDir, hostId, credential.connectorToken);
-      } catch {
-        throw new ConnectorCredentialError(error.code, true);
+      } catch (wipeError) {
+        throw new ConnectorCredentialError(error.code, true, wipeError instanceof Error ? wipeError.message : "unknown error");
       }
       throw error;
     }

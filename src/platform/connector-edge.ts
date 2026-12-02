@@ -349,7 +349,8 @@ export async function startConnectorEdgeServer({
         for (let attempt = 0; attempt < 5; attempt++) {
           const userCode = generateUserCode();
           if (store.createConnectorPairing({ ...input, userCode })) {
-            return json(response, 201, { requestId, deviceCode, userCode, keyFingerprint, expiresAt, pollIntervalMs: 3000 });
+            return json(response, 201, { requestId, deviceCode, userCode, keyFingerprint, expiresAt, pollIntervalMs: 3000,
+              serverPublicKeySpki: keys.publicKeySpki });
           }
         }
         throw new ConnectorError(503, "pairing_unavailable", "could not allocate a connector pairing code");

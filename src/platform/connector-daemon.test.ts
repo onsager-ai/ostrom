@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes, sign } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,7 +18,7 @@ import {
   signInstructionEnvelope, verifyPopRequest,
 } from "./connector-protocol.ts";
 import type { ConnectorResult, InstructionEnvelope, SignedInstructionEnvelope } from "./connector-protocol.ts";
-import { defaultLocalT3Url, readConnectorState, writeConnectorState } from "./connector-state.ts";
+import { clearConnectorToken, defaultLocalT3Url, readConnectorState, writeConnectorState } from "./connector-state.ts";
 import type { ConnectorState } from "./connector-state.ts";
 import { M4Control } from "./m4-control.ts";
 import { createServerWritePolicyConfig } from "./m4-write-policy.ts";
@@ -182,6 +183,26 @@ test("pairing rejects an approved server signing key that differs from the pin",
   const otherPin = computeKeyFingerprint(generateEd25519Keypair().publicKeySpki);
   await assert.rejects(f.pair(true, otherPin), /server key fingerprint does not match/);
   await assert.rejects(stat(join(f.stateDir, "connector")), { code: "ENOENT" });
+});
+
+test("connector state writes and token clears serialize so a replacement token survives", async (t) => {
+  const f = await edgeFixture(t);
+  const paired = await f.pair();
+  const state = await readConnectorState(f.stateDir, paired.hostId);
+  const replacement = randomBytes(32).toString("base64url");
+  await Promise.all([
+    clearConnectorToken(f.stateDir, paired.hostId, state.connectorToken!),
+    writeConnectorState(f.stateDir, { ...state, connectorToken: replacement }),
+  ]);
+  assert.equal((await readConnectorState(f.stateDir, paired.hostId)).connectorToken, replacement);
+});
+
+test("connector user unit uses reconnect backoff and filesystem hardening", () => {
+  const unit = readFileSync(new URL("../../contrib/systemd/ostrom-connector.service", import.meta.url), "utf8");
+  assert.doesNotMatch(unit, /network-online\.target/);
+  assert.match(unit, /reconnect backoff covers a missing or late network/);
+  for (const directive of ["ProtectHome=read-only", "ReadWritePaths=%h/.local/state/ostrom", "PrivateDevices=yes",
+    "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes"]) assert.match(unit, new RegExp(directive.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });
 
 test("denied and expired pairings leave no credential on disk", async (t) => {

@@ -1,7 +1,6 @@
 [Unit]
 Description=Ostrom host connector
-After=network-online.target
-Wants=network-online.target
+# The daemon reconnect backoff covers a missing or late network.
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
@@ -17,7 +16,12 @@ RestartSec=5
 RestartPreventExitStatus=3
 NoNewPrivileges=yes
 PrivateTmp=yes
+PrivateDevices=yes
 ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
 ReadWritePaths=%h/.local/state/ostrom
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 LockPersonality=yes
