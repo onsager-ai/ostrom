@@ -6,11 +6,11 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import { adoptionSnapshot, adoptionTraffic, blueskyDid, blueskyHandle, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
-import { collectAdoptionProduct, collectPublishedPosts, collectVercelPageViews, offsetDay } from "./adoption.ts";
+import { adoptionSnapshot, adoptionTraffic, blueskyDid, blueskyHandle, blueskyPost, blueskyProfile, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
+import { collectAdoptionProduct, collectKirznerAdoption, offsetDay } from "./adoption.ts";
 import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
-import { loadAdoptionBlueskyConfig, loadAdoptionProducts, loadAdoptionTokens, loadAdoptionVercelConfig } from "./config.ts";
+import { loadAdoptionKirznerConfig, loadAdoptionKirznerToken, loadAdoptionProducts, loadAdoptionTokens } from "./config.ts";
 import { PlatformStore, PlatformValidationError } from "./store.ts";
 import type { AdoptionSummary } from "./types.ts";
 
@@ -316,8 +316,8 @@ test("CLI refuses private or unverified repositories and also collects configure
   await writeFile(firstPartyFile, JSON.stringify(["Host-Author"]));
   await mkdir(join(root, "ostrom"));
   const uri = blueskyUri("launch");
-  await writeFile(join(root, "ostrom", "adoption-bluesky.json"), JSON.stringify({
-    actors: [], uris: [{ uri, label: "Launch post" }],
+  await writeFile(join(root, "ostrom", "adoption-kirzner.json"), JSON.stringify({
+    baseUrl: kirznerConfig.baseUrl, uris: [{ uri, label: "Launch post" }],
   }));
   const { fetcher } = githubFixtures({
     issuePage: () => ["shared-author", "HOST-AUTHOR", "configured-author", "outside-author"].map((login) => issue(login)),
@@ -329,15 +329,15 @@ test("CLI refuses private or unverified repositories and also collects configure
   const status = await runPlatformCli(cmd, {
     stdout: { write: (line) => output.push(line) },
     stderr: { write: (line) => output.push(line) },
-    env: { XDG_CONFIG_HOME: root, OSTROM_ADOPTION_TOKENS_JSON: encTokens, GH_TOKEN: fineGrained },
+    env: { XDG_CONFIG_HOME: root, OSTROM_ADOPTION_TOKENS_JSON: encTokens, GH_TOKEN: fineGrained,
+      OSTROM_KIRZNER_MONITORING_TOKEN: kirznerToken },
     fetcher: async (...args) => {
-      const { pathname, origin, searchParams } = new URL(String(args[0]));
+      const { pathname, origin } = new URL(String(args[0]));
       calls.push(pathname);
-      if (origin === "https://public.api.bsky.app") {
-        assert.equal(pathname, "/xrpc/app.bsky.feed.getPosts");
-        assert.deepEqual(searchParams.getAll("uris"), [uri]);
-        assert.equal(args[1]?.headers, undefined);
-        return Response.json({ posts: [] });
+      if (origin === kirznerConfig.baseUrl) {
+        assert.equal(pathname, "/api/monitoring/summary");
+        assert.equal(new Headers(args[1]?.headers).get("authorization"), `Bearer ${kirznerToken}`);
+        return Response.json({ ...emptyKirznerSummary, collected_at: capturedAt, posts: [kirznerPost({ likes: null, published_at: null })] });
       }
       if (pathname.endsWith("/denied")) return new Response(fineGrained, { status: 403 });
       const counts = { archived: false, stargazers_count: 42, forks_count: 8 };
@@ -374,313 +374,181 @@ test("CLI refuses private or unverified repositories and also collects configure
   }
 });
 
-test("Bluesky config is optional by default and validates explicit sources", async (t) => {
+const kirznerToken = "fixture-monitoring-token";
+const kirznerConfig = {
+  baseUrl: "https://monitoring.example.test",
+  actors: [{ actor: blueskyHandle, label: "Fixture team" }],
+  uris: [],
+  projects: [{ projectSlug: "fixture.example.test", slug: "blog", pathPrefixes: ["/blog/", "/zh/blog/"], trackedPaths: ["/about"] }],
+};
+const emptyKirznerSummary = { collected_at: null, accounts: [], posts: [], page_views: [] };
+
+function kirznerAccount(overrides: Record<string, unknown> = {}) {
+  return {
+    platform: "bluesky", actor_id: blueskyDid, handle: blueskyHandle, label: "Fixture account",
+    snapshot_date: "2026-11-30", collected_at: capturedAt, followers: 5, posts_count: 7, wow: null, ...overrides,
+  };
+}
+
+function kirznerPost(overrides: Record<string, unknown> = {}) {
+  return {
+    platform: "bluesky", uri: blueskyUri("launch"), actor_id: blueskyDid, handle: blueskyHandle,
+    label: null, title: "Fixture launch", text_excerpt: null, product_slug: null, published_at: "2026-11-20T10:00:00Z",
+    snapshot_date: "2026-11-30", collected_at: capturedAt,
+    likes: 12, replies: 0, reposts: null, quotes: null, views: null, wow: null, ...overrides,
+  };
+}
+
+function kirznerPage(requestPath: string, day = "2026-11-30", overrides: Record<string, unknown> = {}) {
+  return {
+    platform: "vercel", project_slug: "fixture.example.test", project_name: "Example blog", request_path: requestPath,
+    snapshot_date: day, collected_at: `${day}T04:10:00Z`, window_day: offsetDay(day, -1),
+    window_7d_start: offsetDay(day, -7), window_7d_end: offsetDay(day, -1),
+    pageviews_day: 12, visitors_day: 9, pageviews_7d: 100, visitors_7d: 80, wow: null, ...overrides,
+  };
+}
+
+test("loads Kirzner config and a private JSON token from XDG config or the environment", async (t) => {
   const root = await directory(t);
   const env = { XDG_CONFIG_HOME: root };
   const configDir = join(root, "ostrom");
-  const file = join(configDir, "adoption-bluesky.json");
+  const configFile = join(configDir, "adoption-kirzner.json");
+  const tokenFile = join(configDir, "kirzner-monitoring-token.json");
   await mkdir(configDir);
-  assert.equal(await loadAdoptionBlueskyConfig(undefined, env), null);
-  await assert.rejects(loadAdoptionBlueskyConfig(file, env), /cannot read adoption Bluesky config/);
-  const good = {
-    actors: [{ actor: blueskyHandle, discoverAuthorFeed: true }, { actor: blueskyDid, label: " Example team " }],
-    uris: [{ uri: blueskyUri("launch"), productSlug: "kirzner" }],
-  };
-  for (const bad of [
-    "{", "null", JSON.stringify({ ...good, actors: [{ actor: "not a handle" }] }),
-    JSON.stringify({ ...good, actors: [{ actor: blueskyHandle, discoverAuthorFeed: 1 }] }),
-    JSON.stringify({ ...good, uris: [{ uri: "at://example.bsky.social/app.bsky.feed.post/a/b" }] }),
-    JSON.stringify({ ...good, uris: [{ uri: blueskyUri("launch"), label: true }] }),
-    JSON.stringify({ ...good, uris: [{ uri: blueskyUri("launch"), productSlug: "/" }] }),
-    JSON.stringify({ ...good, kirznerCampaignFiles: null }),
-    ...["http://publisher.example/api/publish/status", "https://publisher.example/other",
-      "https://user@publisher.example/api/publish/status"].map((url) => JSON.stringify({ ...good, kirznerPublishStatusUrls: [url] })),
+  assert.equal(await loadAdoptionKirznerConfig(undefined, env), null);
+  await assert.rejects(loadAdoptionKirznerConfig(configFile, env), /cannot read adoption Kirzner config/);
+  await assert.rejects(loadAdoptionKirznerToken(undefined, env), /cannot open Kirzner monitoring token file/);
+  for (const invalid of [
+    "{",
+    JSON.stringify({ ...kirznerConfig, baseUrl: "http://monitoring.example.test" }),
+    JSON.stringify({ ...kirznerConfig, baseUrl: "https://fixture-user@monitoring.example.test" }),
+    JSON.stringify({ ...kirznerConfig, actors: [{ actor: "invalid actor" }] }),
+    JSON.stringify({ ...kirznerConfig, projects: [{ projectSlug: "fixture.example.test", trackedPaths: ["invalid"] }] }),
+    JSON.stringify({ ...kirznerConfig, projects: [...kirznerConfig.projects, ...kirznerConfig.projects] }),
   ]) {
-    await writeFile(file, bad);
-    await assert.rejects(loadAdoptionBlueskyConfig(file, env), /invalid/);
+    await writeFile(configFile, invalid);
+    await assert.rejects(loadAdoptionKirznerConfig(undefined, env), /invalid|unique/);
   }
-  const status = "http://localhost/api/publish/status?platform=bluesky";
-  await writeFile(file, JSON.stringify({ ...good, kirznerCampaignFiles: ["campaign.json"], kirznerPublishStatusUrls: [status] }));
-  assert.deepEqual(await loadAdoptionBlueskyConfig(undefined, env), {
-    ...good, actors: [{ actor: blueskyHandle, discoverAuthorFeed: true }, { actor: blueskyDid, label: "Example team" }],
-    kirznerCampaignFiles: [join(configDir, "campaign.json")], kirznerPublishStatusUrls: [status],
-  });
+  await writeFile(configFile, JSON.stringify(kirznerConfig));
+  assert.deepEqual(await loadAdoptionKirznerConfig(undefined, env), kirznerConfig);
+  assert.deepEqual(await loadAdoptionKirznerConfig(configFile, { ...env, OSTROM_KIRZNER_BASE_URL: "http://localhost:4321" }),
+    { ...kirznerConfig, baseUrl: "http://localhost:4321" });
+  await writeFile(tokenFile, JSON.stringify({ token: kirznerToken }), { mode: 0o600 });
+  assert.equal(await loadAdoptionKirznerToken(undefined, env), kirznerToken);
+  const envToken = { ...env, OSTROM_KIRZNER_MONITORING_TOKEN: "fixture-env-token" };
+  assert.equal(await loadAdoptionKirznerToken(undefined, envToken), "fixture-env-token");
+  assert.equal(await loadAdoptionKirznerToken(tokenFile, envToken), kirznerToken);
+  if (process.platform !== "win32") {
+    await chmod(tokenFile, 0o644);
+    await assert.rejects(loadAdoptionKirznerToken(undefined, env), /mode 0600/);
+    await chmod(tokenFile, 0o600);
+  }
+  await writeFile(tokenFile, '{"token":');
+  await assert.rejects(loadAdoptionKirznerToken(undefined, env), /invalid JSON/);
 });
 
-test("collects token-free Bluesky profiles and batches deduplicated post references from every source", async (t) => {
-  const campaign = join(await directory(t), "campaign.json");
-  const status = "https://publisher.example/api/publish/status";
-  const explicit = Array.from({ length: 20 }, (_, index) => ({ uri: blueskyUri(`post-${index}`) }));
-  const launch = explicit[0]!.uri;
-  const deleted = explicit[1]!.uri;
-  const author = { did: blueskyDid, handle: blueskyHandle };
-  const otherDid = "did:plc:otherexampleactor123456";
-  await writeFile(campaign, JSON.stringify({
-    campaign: "example", items: [], records: [
-      { uri: launch, label: "Duplicate" }, { uri: blueskyUri("file-uri") },
-      { post_uri: blueskyUri("file-post-uri") }, { reference: blueskyUri("file-reference") },
-      { url: blueskyUri("file-url") }, { native_id: blueskyUri("file-native-id"), item: "Campaign item" },
-      { uri: "at://example.bsky.social/app.bsky.feed.like/not-a-post" },
-    ],
-  }));
-  const routes: string[] = [];
-  const batches: string[][] = [];
-  const fetcher: typeof fetch = async (input, init) => {
-    const url = new URL(String(input));
-    routes.push(url.pathname);
-    assert.ok(init);
-    assert.equal(init.method, "GET");
-    assert.equal(init.redirect, "error");
-    assert.ok(init.signal instanceof AbortSignal);
-    assert.equal(init.headers, undefined);
-    if (url.href === status) return Response.json({ items: [
-      { platform: "bluesky", state: "confirmed_public", public_url: blueskyUri("status-uri") },
-      { platform: "bluesky", state: "confirmed_public", public_url: `https://bsky.app/profile/${blueskyHandle}/post/status-handle` },
-      { platform: "bluesky", state: "confirmed_public", public_url: `https://bsky.app/profile/${blueskyDid}/post/status-did` },
-      { platform: "bluesky", state: "verified_draft", public_url: blueskyUri("draft") },
-      { platform: "other", state: "confirmed_public", public_url: blueskyUri("wrong-platform") },
-      { platform: "bluesky", state: "confirmed_public", public_url: "https://other.example/profile/example.bsky.social/post/wrong-host" },
-    ] });
-    assert.equal(url.origin, "https://public.api.bsky.app");
-    if (url.pathname.endsWith(".getProfile")) {
-      assert.equal(url.searchParams.get("actor"), blueskyDid);
-      return Response.json({ ...author, followersCount: 123, postsCount: "invalid" });
-    }
-    if (url.pathname.endsWith(".getAuthorFeed")) {
-      assert.deepEqual(Object.fromEntries(url.searchParams), { actor: blueskyDid, filter: "posts_no_replies", limit: "50" });
-      return Response.json({ feed: [
-        { post: { author, uri: launch } },
-        { post: { author, uri: blueskyUri("feed-post") } },
-        { post: { author: { did: otherDid }, uri: `at://${otherDid}/app.bsky.feed.post/repost` } },
-      ] });
-    }
-    assert.ok(url.pathname.endsWith(".getPosts"));
-    const uris = url.searchParams.getAll("uris");
-    batches.push(uris);
-    return Response.json({ posts: uris.filter((uri) => uri !== deleted).map((uri) => uri === launch
-      ? { uri, author, likeCount: 0, repostCount: false, quoteCount: -1, viewsCount: 999,
-        record: { text: `  Example\n launch   ${"x".repeat(150)}`, createdAt: "2026-11-20T10:00:00Z" } }
-      : { uri, indexedAt: "2026-11-22T10:00:00Z" }) });
-  };
-  const result = await collectPublishedPosts({
-    actors: [{ actor: blueskyDid, label: "Example team", discoverAuthorFeed: true }],
-    uris: [{ uri: launch, label: "Explicit launch", productSlug: "kirzner" }, ...explicit],
-    kirznerCampaignFiles: [campaign], kirznerPublishStatusUrls: [status],
-  }, capturedAt, fetcher);
-  assert.deepEqual(result.errors, []);
-  assert.deepEqual(routes, ["/xrpc/app.bsky.actor.getProfile", "/api/publish/status",
-    "/xrpc/app.bsky.feed.getAuthorFeed", "/xrpc/app.bsky.feed.getPosts", "/xrpc/app.bsky.feed.getPosts"]);
-  assert.deepEqual(result.profiles, [{
-    platform: "bluesky", actor: blueskyDid, handle: blueskyHandle, label: "Example team", snapshotDate: "2026-11-30",
-    capturedAt, followersCount: 123, postsCount: null,
-  }]);
-  assert.deepEqual(batches.map((batch) => batch.length), [25, 4]);
-  assert.deepEqual(batches.flat(), [...explicit.map(({ uri }) => uri),
-    ...["file-uri", "file-post-uri", "file-reference", "file-url", "file-native-id",
-      "status-uri", "status-handle", "status-did", "feed-post"].map(blueskyUri)]);
-  assert.equal(result.posts.length, 29);
-  assert.deepEqual(result.posts[0], {
-    platform: "bluesky", uri: launch, actor: blueskyDid, handle: blueskyHandle, label: "Explicit launch", productSlug: "kirzner",
-    snapshotDate: "2026-11-30", capturedAt, postText: `Example launch ${"x".repeat(105)}`, publishedAt: "2026-11-20T10:00:00.000Z",
-    likeCount: 0, repostCount: null, replyCount: null, quoteCount: null, viewsCount: null,
-  });
-  assert.deepEqual(result.posts[1], {
-    platform: "bluesky", uri: deleted, actor: blueskyDid, handle: null, label: null, productSlug: null,
-    snapshotDate: "2026-11-30", capturedAt, postText: null, publishedAt: null,
-    likeCount: null, repostCount: null, replyCount: null, quoteCount: null, viewsCount: null,
-  });
-  assert.equal(result.posts.find(({ uri }) => uri === blueskyUri("file-native-id"))?.label, "Campaign item");
-  assert.equal(result.posts.at(-1)?.publishedAt, null);
-});
-
-test("normalizes handle AT-URIs to DIDs and matches unprofiled handle references", async () => {
-  const handleUri = `at://${blueskyHandle}/app.bsky.feed.post/post1`;
-  const didUri = blueskyUri("post1");
-  const calls: string[][] = [];
-  const fetcher: typeof fetch = async (input) => {
-    const url = new URL(String(input));
-    if (url.pathname.endsWith(".getProfile")) return Response.json({ did: blueskyDid, handle: blueskyHandle });
-    assert.ok(url.pathname.endsWith(".getPosts"));
-    const uris = url.searchParams.getAll("uris");
-    calls.push(uris);
-    return Response.json({ posts: uris.map((uri) => ({ uri, author: { did: blueskyDid, handle: blueskyHandle },
-      likeCount: 7, repostCount: 3, record: { createdAt: "2026-11-20T10:00:00Z" } })) });
-  };
-  const profiled = await collectPublishedPosts({ actors: [{ actor: blueskyDid }],
-    uris: [{ uri: handleUri }, { uri: didUri }], kirznerCampaignFiles: [], kirznerPublishStatusUrls: [] }, capturedAt, fetcher);
-  assert.deepEqual(calls, [[didUri]]);
-  assert.equal(profiled.posts.length, 1);
-  assert.equal(profiled.posts[0]?.uri, didUri);
-  assert.equal(profiled.posts[0]?.likeCount, 7);
-  assert.equal(profiled.posts[0]?.repostCount, 3);
-
-  const unprofiledHandle = "unlisted.bsky.social";
-  const unprofiledUri = `at://${unprofiledHandle}/app.bsky.feed.post/post2`;
-  const unprofiledDidUri = blueskyUri("post2");
-  const unprofiled = await collectPublishedPosts({ actors: [], uris: [
-    { uri: unprofiledUri, label: "Unprofiled reference" },
-    { uri: unprofiledDidUri, productSlug: "kirzner" },
-  ],
-    kirznerCampaignFiles: [], kirznerPublishStatusUrls: [] }, capturedAt, async (input) => {
-    const url = new URL(String(input));
-    assert.ok(url.pathname.endsWith(".getPosts"));
-    return Response.json({ posts: [{ uri: unprofiledDidUri, author: { did: blueskyDid, handle: unprofiledHandle },
-      likeCount: 11, repostCount: 4, record: {} }] });
-  });
-  assert.equal(unprofiled.posts.length, 1);
-  assert.equal(unprofiled.posts[0]?.uri, unprofiledDidUri);
-  assert.equal(unprofiled.posts[0]?.likeCount, 11);
-  assert.equal(unprofiled.posts[0]?.repostCount, 4);
-  assert.equal(unprofiled.posts[0]?.label, "Unprofiled reference");
-  assert.equal(unprofiled.posts[0]?.productSlug, "kirzner");
-  assert.equal(unprofiled.posts[0]?.publishedAt, null);
-});
-
-test("posts-only collection needs no GitHub configuration and persists healthy rows on partial failure", async (t) => {
-  const root = await directory(t);
-  const file = join(root, "bluesky.json");
-  const db = join(root, "platform.sqlite");
-  const env = { XDG_CONFIG_HOME: root };
-  const stdout: string[] = [];
-  const stderr: string[] = [];
-  const io = { env, stdout: { write: (line: string) => stdout.push(line) }, stderr: { write: (line: string) => stderr.push(line) } };
-  const collect = ["adoption", "collect", "--posts-only", "--db", db, "--now", capturedAt];
-  assert.equal(await runPlatformCli(collect, io), 1);
-  assert.match(stdout.pop() ?? "", /unconfigured/);
-  assert.equal(await runPlatformCli([...collect, "--bluesky-config", file], io), 1);
-  assert.match(stderr.pop() ?? "", /cannot read adoption Bluesky config/);
-  const denied = "denied.bsky.social";
-  const uris = Array.from({ length: 26 }, (_, index) => ({ uri: blueskyUri(`post-${index}`), label: `Post ${index}` }));
-  await writeFile(file, JSON.stringify({ actors: [{ actor: denied }, { actor: blueskyDid }], uris }));
-  const fetcher: typeof fetch = async (input) => {
-    const url = new URL(String(input));
-    assert.equal(url.origin, "https://public.api.bsky.app");
-    if (url.pathname.endsWith(".getProfile")) return url.searchParams.get("actor") === denied
-      ? new Response(null, { status: 503 }) : Response.json({ handle: blueskyHandle });
-    assert.ok(url.pathname.endsWith(".getPosts"));
-    return url.searchParams.getAll("uris").length === 25 ? new Response(null, { status: 503 }) : Response.json({ posts: [] });
-  };
-  assert.equal(await runPlatformCli([...collect, "--bluesky-config", file, "--json"], { ...io, fetcher }), 1);
-  assert.deepEqual(JSON.parse(stdout.pop() ?? ""), {
-    capturedAt, recorded: [], failed: [], publishedPosts: {
-      profiles: 1, posts: 1, errors: [`${denied}: Bluesky getProfile returned HTTP 503`, "Bluesky getPosts batch 1 returned HTTP 503"],
-    },
-  });
-  assert.equal(await runPlatformCli(["adoption", "summary", "--db", db], io), 0);
-  assert.match(stdout.pop() ?? "", /Published posts\nBluesky .* — followers\nPost 25 · — · — likes · — reposts · — replies · — quotes/);
-});
-
-const vercelProject = {
-  projectId: "prj_example123", teamId: "team_example123", slug: "blog", name: "Example blog",
-  pathPrefixes: ["/blog/"], trackedPaths: ["/about", "/unreturned"],
-};
-const vercelToken = "fixture-analytics-token";
-
-test("Vercel queries both complete UTC windows and preserves unreturned counts", async () => {
-  const seen: string[] = [];
-  const fetcher: typeof fetch = async (input, init) => {
-    const url = new URL(String(input));
-    const since = url.searchParams.get("since")!;
-    seen.push(since);
-    assert.equal(url.origin + url.pathname, "https://api.vercel.com/v1/query/web-analytics/visits/aggregate");
-    assert.deepEqual(Object.fromEntries(url.searchParams), { projectId: "prj_example123", teamId: "team_example123",
-      since, until: "2026-11-30T00:00:00.000Z", by: "requestPath", limit: "100" });
+test("pulls a single authenticated summary and selects Bluesky and current Vercel snapshots", async () => {
+  const otherHandle = "fixture-other.example.test";
+  const oldDate = "2026-11-29";
+  const config = { ...kirznerConfig, uris: [{ uri: blueskyUri("launch"), label: "Launch", productSlug: "fixture-app" }],
+    projects: [...kirznerConfig.projects,
+      { projectSlug: "fixture-second", slug: "second", pathPrefixes: [], trackedPaths: [] },
+      { projectSlug: "fixture-third", slug: "third", pathPrefixes: ["/blog/"], trackedPaths: [] }] };
+  let requests = 0;
+  const result = await collectKirznerAdoption(config, kirznerToken, async (input, init) => {
+    requests++;
+    assert.equal(String(input), "https://monitoring.example.test/api/monitoring/summary");
     assert.equal(init?.method, "GET");
     assert.equal(init?.redirect, "error");
     assert.ok(init?.signal instanceof AbortSignal);
-    const headers = new Headers(init?.headers);
-    assert.equal(headers.get("authorization"), `Bearer ${vercelToken}`);
-    assert.equal(headers.get("accept"), "application/json");
-    return Response.json({ data: since.startsWith("2026-11-29") ? [
-      { requestPath: "/blog/day", pageviews: 0, visitors: 0 }, { requestPath: "Others", pageviews: 90, visitors: 80 },
-      { requestPath: "/excluded", pageviews: 9, visitors: 8 }, { requestPath: "/about", pageviews: "1", visitors: 1 },
-    ] : [
-      { requestPath: "/blog/week", pageviews: 19, visitors: 9 }, { requestPath: "referrer", pageviews: 1, visitors: 1 },
-      { requestPath: "/about", pageviews: 7 },
-    ] });
-  };
-  const rows = await collectVercelPageViews(vercelProject, new Map([["team_example123", vercelToken]]), capturedAt, fetcher);
-  assert.deepEqual(seen, ["2026-11-29T00:00:00.000Z", "2026-11-23T00:00:00.000Z"]);
-  assert.deepEqual(rows, [
-    vercelPageView(undefined, { requestPath: "/about", visitorsDay: 1, pageviews7d: 7 }),
-    vercelPageView(undefined, { requestPath: "/unreturned" }),
-    vercelPageView(undefined, { requestPath: "/blog/day", pageviewsDay: 0, visitorsDay: 0 }),
-    vercelPageView(undefined, { requestPath: "/blog/week", pageviews7d: 19, visitors7d: 9 }),
+    assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${kirznerToken}`);
+    return Response.json({
+      collected_at: capturedAt,
+      accounts: [kirznerAccount(), kirznerAccount({ platform: "x", followers: 999 }),
+        kirznerAccount({ actor_id: otherHandle, handle: otherHandle })],
+      posts: [kirznerPost(), kirznerPost({ platform: "x", likes: 999 }),
+        kirznerPost({ uri: blueskyUri("unlisted"), actor_id: otherHandle, handle: otherHandle })],
+      page_views: [kirznerPage("/blog/stale", oldDate), kirznerPage("/blog/current"), kirznerPage("/zh/blog/current"),
+        kirznerPage("/about", undefined, { pageviews_day: 0, visitors_day: null }),
+        kirznerPage("/outside"), kirznerPage("/blog/wrong-platform", undefined, { platform: "x" }),
+        kirznerPage("/blog/wrong-project", undefined, { project_slug: "fixture-unlisted" }),
+        kirznerPage("/second-current", oldDate, { project_slug: "fixture-second" }),
+        kirznerPage("/blog/third-stale", oldDate, { project_slug: "fixture-third" }),
+        kirznerPage("/third-current-excluded", undefined, { project_slug: "fixture-third" })],
+    });
+  });
+  assert.equal(requests, 1);
+  assert.deepEqual(result.profiles, [blueskyProfile(undefined, {
+    actor: blueskyHandle, label: "Fixture team", followersCount: 5, postsCount: 7,
+  })]);
+  assert.deepEqual(result.posts, [blueskyPost(undefined, { label: "Launch", productSlug: "fixture-app", postText: null })]);
+  const counts = { pageviewsDay: 12, visitorsDay: 9, pageviews7d: 100, visitors7d: 80 };
+  assert.deepEqual(result.pageViews, [
+    vercelPageView(undefined, { ...counts, requestPath: "/blog/current" }),
+    vercelPageView(undefined, { ...counts, requestPath: "/zh/blog/current" }),
+    vercelPageView(undefined, { ...counts, requestPath: "/about", pageviewsDay: 0, visitorsDay: null }),
+    vercelPageView(oldDate, { ...counts, requestPath: "/second-current", projectSlug: "second" }),
   ]);
 });
 
-test("pages-only collection records nulls for missing credentials and refuses unsafe token files", async (t) => {
+test("pages-only and posts-only collection preserve the SQLite cache on a failed Kirzner pull", async (t) => {
   const root = await directory(t);
-  const configDir = join(root, "ostrom");
-  const config = join(configDir, "adoption-vercel.json");
-  const tokenFile = join(configDir, "adoption-vercel-token.json");
   const db = join(root, "platform.sqlite");
-  const env = { XDG_CONFIG_HOME: root, VERCEL_TOKEN: vercelToken };
-  const stdout: string[] = [];
-  const stderr: string[] = [];
-  const io = { env, stdout: { write: (line: string) => stdout.push(line) }, stderr: { write: (line: string) => stderr.push(line) },
-    fetcher: (async () => assert.fail("missing token must skip fetch")) satisfies typeof fetch };
-  const command = ["adoption", "collect", "--pages-only", "--db", db, "--now", capturedAt];
-  assert.equal(await runPlatformCli(command, io), 1);
-  assert.match(stdout.pop() ?? "", /unconfigured/);
-  assert.equal(await runPlatformCli([...command, "--vercel-config", config], io), 1);
-  assert.match(stderr.pop() ?? "", /cannot read adoption Vercel config/);
-  await mkdir(configDir);
-  for (const projects of [[vercelProject, vercelProject], [{ ...vercelProject, trackedPaths: ["invalid"] }]]) {
-    await writeFile(config, JSON.stringify({ projects }));
-    await assert.rejects(loadAdoptionVercelConfig(undefined, env), /unique|expected paths/);
-  }
-  await writeFile(config, JSON.stringify({ projects: [
-    { ...vercelProject, trackedPaths: ["/blog/", "/blog/", "/blog/article"] },
-    { ...vercelProject, slug: "prefix", pathPrefixes: ["/articles/"], trackedPaths: [] },
-    { slug: "root", name: "Example blog", projectId: "prj_example456" },
-  ] }));
-  assert.equal(await runPlatformCli(command, io), 0);
-  assert.equal(await runPlatformCli([...command, "--vercel-token-file", tokenFile], io), 1);
-  assert.match(stderr.pop() ?? "", /cannot open adoption Vercel token file/);
-  await writeFile(tokenFile, JSON.stringify({ other: vercelToken }), { mode: 0o600 });
-  assert.equal(await runPlatformCli(command, io), 0);
-  if (process.platform !== "win32") {
-    await chmod(tokenFile, 0o644);
-    assert.equal(await runPlatformCli(command, io), 1);
-    assert.match(stderr.pop() ?? "", /mode 0600/);
-    await chmod(tokenFile, 0o600);
-  }
-  await writeFile(tokenFile, `{"token":"${vercelToken}"`);
-  assert.equal(await runPlatformCli(command, io), 1);
-  assert.match(stderr.pop() ?? "", /invalid JSON/);
+  const config = join(root, "kirzner.json");
+  const env = { XDG_CONFIG_HOME: root, OSTROM_KIRZNER_MONITORING_TOKEN: kirznerToken };
+  const output: string[] = [];
   const store = PlatformStore.open(db);
   t.after(() => store.close());
-  assert.deepEqual(store.readAdoptionSummary().pageViews.map(({ latest }) => latest), [
-    vercelPageView(), vercelPageView(undefined, { requestPath: "/blog/article" }),
-    vercelPageView(undefined, { projectSlug: "prefix", requestPath: "/articles/" }),
-    vercelPageView(undefined, { projectSlug: "root", requestPath: "/" }),
-  ]);
-  assert.equal(await runPlatformCli(["adoption", "summary", "--db", db], io), 0);
-  assert.match(stdout.pop() ?? "", /Blog page views\nPath\tViews 7d\tVisitors 7d\tViews \(day\)\nExample blog · \/blog\/\t—\t—\t—/);
-  assert.doesNotMatch([...stdout, ...stderr].join(""), /fixture-analytics-token/);
-});
+  const writer = { write: (line: string) => output.push(line) };
+  const command = ["adoption", "collect", "--db", db, "--now", "2026-12-02T04:15:00Z"];
+  const run = (mode: string, fetcher: typeof fetch, extra: string[] = []) =>
+    runPlatformCli([...command, mode, ...extra], { env, stdout: writer, stderr: writer, fetcher });
 
-test("Vercel HTTP failures exit non-zero and preserve healthy projects", async (t) => {
-  const root = await directory(t);
-  const config = join(root, "vercel.json");
-  const tokenFile = join(root, "token.json");
-  const db = join(root, "platform.sqlite");
-  await writeFile(config, JSON.stringify({ projects: [
-    vercelProject, { ...vercelProject, slug: "denied", projectId: "prj_denied456" },
-  ] }));
-  await writeFile(tokenFile, JSON.stringify({ token: vercelToken }), { mode: 0o600 });
-  const stdout: string[] = [];
-  const fetcher: typeof fetch = async (input, init) => {
-    assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${vercelToken}`);
-    const denied = new URL(String(input)).searchParams.get("projectId") === "prj_denied456";
-    return denied ? new Response(vercelToken, { status: 403 }) : Response.json({ data: [] });
-  };
-  assert.equal(await runPlatformCli(["adoption", "collect", "--pages-only", "--db", db, "--now", capturedAt,
-    "--vercel-config", config, "--vercel-token-file", tokenFile], { stdout: { write: (line) => stdout.push(line) }, fetcher }), 1);
-  assert.match(stdout.join(""), /Vercel denied: Vercel Web Analytics 1d returned HTTP 403/);
-  assert.doesNotMatch(stdout.join(""), /fixture-analytics-token/);
-  const store = PlatformStore.open(db);
-  t.after(() => store.close());
-  assert.deepEqual(store.readAdoptionSummary().pageViews.map(({ latest }) => latest.projectSlug), ["blog", "blog"]);
+  const noFetch: typeof fetch = async () => assert.fail("missing configuration must skip fetch");
+  assert.equal(await run("--posts-only", noFetch), 1);
+  assert.match(output.pop() ?? "", /unconfigured/);
+  assert.equal(await run("--pages-only", noFetch, ["--kirzner-config", config]), 1);
+  assert.match(output.pop() ?? "", /cannot read adoption Kirzner config/);
+
+  await writeFile(config, JSON.stringify(kirznerConfig));
+  const flags = ["--kirzner-config", config];
+  const good: typeof fetch = async () => Response.json({ collected_at: capturedAt,
+    accounts: [kirznerAccount()], posts: [kirznerPost()], page_views: [kirznerPage("/blog/current"), kirznerPage("/blog/stale", "2026-11-29")] });
+  const old = vercelPageView("2026-11-29", { requestPath: "/blog/old-cache", pageviews7d: 900 });
+  store.recordPageViewSnapshots([old]);
+  assert.equal(await run("--pages-only", good, flags), 0);
+  assert.deepEqual(store.readAdoptionSummary(capturedAt).publishedPosts, { profiles: [], posts: [] });
+  assert.equal(await run("--posts-only", good, flags), 0);
+  const before = store.readAdoptionSummary(capturedAt);
+  assert.deepEqual(before.pageViews.map(({ latest }) => [latest.requestPath, latest.snapshotDate]), [["/blog/current", "2026-11-30"]]);
+  assert.deepEqual(store.readAdoptionDetail("page", "blog:/blog/old-cache"), {
+    kind: "page", key: "blog:/blog/old-cache", snapshots: [old],
+  });
+  assert.equal(before.publishedPosts.posts[0]?.latest.label, "Fixture launch");
+  assert.equal(before.publishedPosts.profiles[0]?.latest.followersCount, 5);
+  const failures: Array<[typeof fetch, RegExp]> = [
+    [async () => new Response(kirznerToken, { status: 401 }), /returned HTTP 401/],
+    [async () => new Response(kirznerToken, { status: 403 }), /returned HTTP 403/],
+    [async () => new Response("{"), /returned invalid data/],
+    [async () => { throw new Error(kirznerToken); }, /request failed/],
+    [async () => Response.json({ ...emptyKirznerSummary, page_views: [kirznerPage("/blog/current", undefined, { visitors_day: "9" })] }),
+      /returned invalid data/],
+    [async () => Response.json({ ...emptyKirznerSummary, page_views: null }), /returned invalid data/],
+  ];
+  for (const [fetcher, error] of failures) {
+    assert.equal(await run("--pages-only", fetcher, flags), 1);
+    const log = output.pop() ?? "";
+    assert.match(log, error);
+    assert.doesNotMatch(log, /fixture-monitoring-token/);
+    assert.deepEqual(store.readAdoptionSummary(capturedAt), before);
+  }
+  assert.equal(await run("--posts-only", async () => Response.json({
+    ...emptyKirznerSummary, accounts: [kirznerAccount({ posts_count: -1 })],
+    posts: [kirznerPost({ likes: 99 })],
+  }), flags), 1);
+  assert.match(output.pop() ?? "", /returned invalid data/);
+  assert.deepEqual(store.readAdoptionSummary(capturedAt), before);
+  assert.equal(await run("--posts-only", async () => Response.json(emptyKirznerSummary), flags), 0);
+  assert.deepEqual(store.readAdoptionSummary(capturedAt), before);
+  assert.doesNotMatch(output.join(""), /fixture-monitoring-token/);
 });

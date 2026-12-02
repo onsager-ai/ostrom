@@ -183,72 +183,53 @@ Rolling views and clone totals and deltas appear once the last 14 complete UTC d
 saved bucket. Week-over-week snapshot deltas need a baseline 7–10 days before the latest snapshot.
 Traffic snapshot deltas also require complete weeks in both snapshots.
 
-### Published Bluesky posts
+### Bluesky and Vercel snapshots from Kirzner
 
-The daily adoption service also reads `~/.config/ostrom/adoption-bluesky.json` when it exists
-(under `$XDG_CONFIG_HOME/ostrom` if configured). To run only this collection, use
-`ostrom adoption collect --posts-only`. Select a different file with
-`--bluesky-config <path>`. A missing explicit file or an invalid config fails the command.
+The daily adoption command pulls `GET /api/monitoring/summary` once when
+`$XDG_CONFIG_HOME/ostrom/adoption-kirzner.json` exists. The default config directory
+is `~/.config/ostrom`. `--kirzner-config <path>` selects a different file.
 
 ```json
 {
+  "baseUrl": "https://monitoring.example.test",
   "actors": [
-    { "actor": "did:plc:exampleactor1234567890ab", "label": "Team Bluesky" }
+    { "actor": "fixture-bluesky.example.test", "label": "Team Bluesky" }
   ],
   "uris": [
-    { "uri": "at://did:plc:exampleactor1234567890ab/app.bsky.feed.post/abc123", "label": "Launch post", "productSlug": "kirzner" }
+    { "uri": "at://did:plc:exampleactor1234567890ab/app.bsky.feed.post/abc123", "label": "Launch post", "productSlug": "fixture-app" }
   ],
-  "kirznerCampaignFiles": [],
-  "kirznerPublishStatusUrls": []
-}
-```
-
-Actors can be DIDs or handles. Set `discoverAuthorFeed` to `true` to include posts from an actor's
-recent public feed. Both Kirzner lists are optional. Relative campaign status JSON paths are
-resolved against the config directory. Publish status URLs must use HTTPS or loopback HTTP and
-point to `/api/publish/status`.
-
-The collector sends no tokens. It gets daily profile counts and batches of up to 25 posts from
-the public Bluesky XRPC API. Unfetched counts and views are stored as `null` in `platform.sqlite`
-and shown as `—`. If a successful batch omits a post, its counts are still recorded as unknown.
-Failed requests are reported with a non-zero exit code. Successful profiles and batches are
-saved so the same command can be rerun. The preview, digest and CLI show the latest counts and
-week-over-week changes when comparable counts exist.
-
-### Blog page views from Vercel
-
-The daily adoption service reads `~/.config/ostrom/adoption-vercel.json` when present. Use
-`ostrom adoption collect --pages-only` to collect only page views. Both Vercel files
-live under `$XDG_CONFIG_HOME/ostrom` when set. The `--vercel-config` and `--vercel-token-file`
-flags select different files. A missing explicit file or invalid config fails the command.
-
-```json
-{
   "projects": [
     {
+      "projectSlug": "fixture-blog.example.test",
       "slug": "blog",
-      "name": "Blog",
-      "projectId": "prj_example123",
-      "teamId": "team_example123",
-      "pathPrefixes": ["/blog/"],
-      "trackedPaths": ["/blog/"]
+      "pathPrefixes": ["/blog/", "/zh/blog/"],
+      "trackedPaths": ["/blog/", "/zh/blog/"]
     }
   ]
 }
 ```
 
-`teamId`, `pathPrefixes` and `trackedPaths` are optional. Prefixes filter returned paths.
-Tracked paths always get a snapshot, even if they are outside the prefixes or the API omits them.
+Set `baseUrl` to the Kirzner HTTPS origin or supply `OSTROM_KIRZNER_BASE_URL` in the
+collector's environment. Local development can use loopback HTTP. Store the Kirzner
+`monitoring`-scope bearer token in `kirzner-monitoring-token.json` in the same default
+config directory as `{ "token": "<token>" }` with mode `0600`. The collector also accepts
+`OSTROM_KIRZNER_MONITORING_TOKEN` or an explicit `--kirzner-token-file <path>`.
 
-Keep the token in `~/.config/ostrom/adoption-vercel-token.json` (mode `600`). Use a 90-day
-token with `Web Analytics: Read Only` and `Projects: Read Only`. The scheduled expiry is
-`2027-02-28`, with renewal due by `2027-02-21`. The file accepts `{ "token": "<token>" }`
-or a map keyed by project slug or team ID with an optional `default` token. Project tokens
-take precedence over team tokens and the default.
+Actors can be DIDs or handles. `uris` optionally selects individual posts and overrides
+their labels and product slugs. Kirzner must already monitor those posts. The Vercel
+`projectSlug` must match Kirzner's `project_slug`. Set the optional `slug` to Ostrom's
+existing project slug to keep its SQLite history and detail links. On a project's newest
+reported date, the collector includes paths matching any configured prefix or tracked
+path. An empty prefix list includes all paths for the project. Configure Kirzner to track
+paths that should get snapshots even on days with no traffic.
 
-Vercel counts cover the previous complete UTC day and seven complete UTC days. When the
-default token file is absent or no token matches the project, the collector stores `null`
-counts in `platform.sqlite` for each tracked path, or for the first prefix (or `/`) when no
-paths are tracked. Unreturned counts are also `null`. The preview, digest and CLI show these
-counts as `—`. An HTTP failure leaves that project's snapshots untouched, saves successful
-projects, and exits non-zero.
+Use `ostrom adoption collect --posts-only` for Bluesky or `--pages-only` for Vercel.
+Source dates and unknown counts are preserved in SQLite. A failed pull leaves the cache
+available and exits non-zero. Review dates with `ostrom adoption summary --json`.
+
+During rollout, migrate the actor and path selections from the former Bluesky and Vercel
+config files into `adoption-kirzner.json`. Keep the GitHub adoption files and flags.
+The checked-in service commands discover the new config and token by default. Replace
+any local overrides of the old collector flags with the Kirzner flags or default paths.
+Once the first Kirzner pull is verified, retire the old direct-collector files, including
+`adoption-vercel-token.json`.

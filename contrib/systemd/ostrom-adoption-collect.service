@@ -1,5 +1,5 @@
 [Unit]
-Description=Collect Ostrom adoption and configured public Bluesky snapshots
+Description=Collect Ostrom adoption from GitHub and configured Kirzner snapshots
 Requires=ostrom-platform.service
 After=ostrom-platform.service
 

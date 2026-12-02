@@ -1,12 +1,10 @@
-import { readFile } from "node:fs/promises";
-
 import {
-  isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyDid, isBlueskyHandle, isBlueskyPostUri, validateAdoptionToken,
+  isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, validateAdoptionToken,
 } from "./config.ts";
-import type { AdoptionBlueskyConfig, AdoptionVercelProject, BlueskyPostReference } from "./config.ts";
+import type { AdoptionKirznerConfig } from "./config.ts";
 import type {
   AdoptionCapture, AdoptionDailyTraffic, AdoptionPageViewSnapshot, AdoptionPostSnapshot, AdoptionProduct, AdoptionPublishedPostCapture,
-  AdoptionReferrer, AdoptionSummary,
+  AdoptionReferrer, AdoptionSocialProfileSnapshot, AdoptionSummary,
 } from "./types.ts";
 
 const timeoutMs = 15_000;
@@ -32,10 +30,6 @@ export function adoptionCaptureTime(value: string): string {
 
 export function isAdoptionCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-function nullableCount(value: unknown): number | null {
-  return isAdoptionCount(value) ? value : null;
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -220,52 +214,6 @@ export function adoptionValue(value: number | null, delta: number | null | undef
   return value === null ? "—" : `${value}${delta == null ? "" : ` (${delta > 0 ? "+" : ""}${delta})`}`;
 }
 
-function vercelPathCounts(value: unknown) {
-  const counts = new Map<string, { pageviews: number | null; visitors: number | null }>();
-  for (const entry of array(object(value)["data"])) {
-    const { requestPath, pageviews, visitors } = object(entry);
-    if (typeof requestPath !== "string") throw new Error("expected a Vercel request path");
-    if (isAdoptionRequestPath(requestPath)) {
-      counts.set(requestPath, { pageviews: nullableCount(pageviews), visitors: nullableCount(visitors) });
-    }
-  }
-  return counts;
-}
-
-export async function collectVercelPageViews(
-  project: AdoptionVercelProject, tokens: ReadonlyMap<string, string>, capturedAt: string, fetcher: typeof fetch = fetch,
-): Promise<AdoptionPageViewSnapshot[]> {
-  capturedAt = adoptionCaptureTime(capturedAt);
-  const snapshotDate = capturedAt.slice(0, 10);
-  const windowDay = offsetDay(snapshotDate, -1);
-  const window7dStart = offsetDay(snapshotDate, -7);
-  const snapshot = { platform: "vercel" as const, projectSlug: project.slug, projectName: project.name,
-    snapshotDate, capturedAt, windowDay, window7dStart, window7dEnd: windowDay };
-  const token = tokens.get(project.slug) ?? (project.teamId === null ? undefined : tokens.get(project.teamId))
-    ?? tokens.get("default") ?? tokens.get("token");
-  if (token === undefined) {
-    const paths = project.trackedPaths.length ? project.trackedPaths : [project.pathPrefixes[0] ?? "/"];
-    return paths.map((requestPath) => ({ ...snapshot, requestPath,
-      pageviewsDay: null, visitorsDay: null, pageviews7d: null, visitors7d: null }));
-  }
-
-  const query = (start: string, window: string) => {
-    const params = new URLSearchParams({ projectId: project.projectId, since: `${start}T00:00:00.000Z`,
-      until: `${snapshotDate}T00:00:00.000Z`, by: "requestPath", limit: "100" });
-    if (project.teamId !== null) params.set("teamId", project.teamId);
-    return read(fetcher, `https://api.vercel.com/v1/query/web-analytics/visits/aggregate?${params}`,
-      `Vercel Web Analytics ${window}`, vercelPathCounts, { Authorization: `Bearer ${token}`, Accept: "application/json" });
-  };
-  const [daily, weekly] = await Promise.all([query(windowDay, "1d"), query(window7dStart, "7d")]);
-  const paths = new Set(project.trackedPaths);
-  for (const path of [...daily.keys(), ...weekly.keys()]) {
-    if (!project.pathPrefixes.length || project.pathPrefixes.some((prefix) => path.startsWith(prefix))) paths.add(path);
-  }
-  return [...paths].map((requestPath) => ({ ...snapshot, requestPath,
-    pageviewsDay: daily.get(requestPath)?.pageviews ?? null, visitorsDay: daily.get(requestPath)?.visitors ?? null,
-    pageviews7d: weekly.get(requestPath)?.pageviews ?? null, visitors7d: weekly.get(requestPath)?.visitors ?? null }));
-}
-
 export function pageViewTableRows(pageViews: AdoptionSummary["pageViews"], escape = (value: string) => value): string[][] {
   return pageViews.map(({ latest, wow }) => [
     `${escape(latest.projectName)} · ${escape(latest.requestPath)}`,
@@ -279,178 +227,110 @@ function plainText(value: unknown): string | undefined {
   return value.replace(/\s+/g, " ").replace(/\p{Cc}/gu, "").trim() || undefined;
 }
 
-function publicTimestamp(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  try {
-    return adoptionCaptureTime(value);
-  } catch {
-    return null;
-  }
+function timestamp(value: unknown): string {
+  if (typeof value !== "string") throw new Error("expected a collection timestamp");
+  return adoptionCaptureTime(value);
 }
 
-function webPostUri(value: unknown, didByHandle: ReadonlyMap<string, string>): string | undefined {
-  if (isBlueskyPostUri(value)) return value;
-  const url = typeof value === "string" ? URL.parse(value) : null;
-  if (url?.origin !== "https://bsky.app" || url.username || url.password) return undefined;
-  const match = /^\/profile\/([^/]+)\/post\/([^/]+)$/.exec(url.pathname);
-  if (match === null) return undefined;
-  try {
-    const actor = decodeURIComponent(match[1]!);
-    const rkey = decodeURIComponent(match[2]!);
-    const uri = `at://${didByHandle.get(actor.toLowerCase()) ?? actor}/app.bsky.feed.post/${rkey}`;
-    if (isBlueskyActor(actor) && isBlueskyPostUri(uri)) return uri;
-  } catch {
-    // Invalid URL encoding cannot produce a post URI.
-  }
-  return undefined;
+function kirznerSnapshot(row: Record<string, unknown>) {
+  const snapshotDate = row["snapshot_date"];
+  const capturedAt = timestamp(row["collected_at"]);
+  if (!isAdoptionDay(snapshotDate) || capturedAt.slice(0, 10) !== snapshotDate) throw new Error("invalid snapshot date");
+  return { snapshotDate, capturedAt };
 }
 
-function reference(uri: string, row: Record<string, unknown>): BlueskyPostReference {
-  const label = plainText(row["label"]) ?? plainText(row["item"]) ?? plainText(row["item_id"]) ?? plainText(row["itemId"]);
-  const productSlug = row["productSlug"] ?? row["product_slug"];
-  return { uri, ...(label === undefined ? {} : { label }), ...(isAdoptionSlug(productSlug) ? { productSlug } : {}) };
+function kirznerRows(value: unknown, platform: string): Record<string, unknown>[] {
+  return array(value).map(object).filter((row) => {
+    if (typeof row["platform"] !== "string") throw new Error("invalid snapshot platform");
+    return row["platform"] === platform;
+  });
 }
 
-export async function collectPublishedPosts(
-  config: AdoptionBlueskyConfig, capturedAt: string, fetcher: typeof fetch = fetch,
-): Promise<AdoptionPublishedPostCapture & { errors: string[] }> {
-  capturedAt = adoptionCaptureTime(capturedAt);
-  const snapshot = { platform: "bluesky" as const, snapshotDate: capturedAt.slice(0, 10), capturedAt };
-  const errors: string[] = [];
-  const profiles: AdoptionPublishedPostCapture["profiles"] = [];
+function kirznerCount(value: unknown): number | null {
+  return value === null ? null : count(value);
+}
+
+function nullableText(value: unknown): string | null {
+  if (value === null || typeof value === "string") return value;
+  throw new Error("expected text or null");
+}
+
+function kirznerBluesky(
+  accounts: Record<string, unknown>[], entries: Record<string, unknown>[], config: AdoptionKirznerConfig,
+): AdoptionPublishedPostCapture {
+  const profiles: AdoptionSocialProfileSnapshot[] = [];
   const posts: AdoptionPostSnapshot[] = [];
-  const references = new Map<string, BlueskyPostReference>();
-  const didByActor = new Map<string, string>();
-  const didByHandle = new Map<string, string>();
-  const canonicalUri = (uri: string) => {
-    const match = /^at:\/\/([^/]+)(\/app\.bsky\.feed\.post\/[^/]+)$/.exec(uri);
-    const did = match && didByHandle.get(match[1]!.toLowerCase());
-    return did ? `at://${did}${match[2]}` : uri;
-  };
-  const uriKey = (uri: string) => uri.replace(/^at:\/\/([^/]+)/, (_match, authority: string) => `at://${authority.toLowerCase()}`);
-  const add = (post: BlueskyPostReference) => {
-    if (!references.has(post.uri)) references.set(post.uri, post);
-  };
-  const bluesky = <T>(method: string, params: URLSearchParams, label: string, parse: (value: unknown) => T) =>
-    read(fetcher, `https://public.api.bsky.app/xrpc/${method}?${params}`, label, parse);
+  const selectedActor = (actor: string, handle: string) =>
+    config.actors.find((entry) => entry.actor === actor || entry.actor.toLowerCase() === handle.toLowerCase());
+  for (const row of accounts) {
+    const { actor_id: actor, handle, label } = row;
+    if (!isBlueskyActor(actor) || !isBlueskyHandle(handle) || typeof label !== "string") throw new Error("invalid Bluesky account");
+    const configured = selectedActor(actor, handle);
+    if (configured === undefined) continue;
+    profiles.push({ ...kirznerSnapshot(row), platform: "bluesky", actor: configured.actor, handle, label: configured.label ?? label,
+      followersCount: kirznerCount(row["followers"]), postsCount: kirznerCount(row["posts_count"]) });
+  }
+  for (const row of entries) {
+    const { uri, actor_id: actor, handle, product_slug: productSlug, published_at: publishedAt } = row;
+    if (!isBlueskyPostUri(uri) || !isBlueskyActor(actor) || !isBlueskyHandle(handle)) throw new Error("invalid Bluesky post");
+    const handleUri = `at://${handle}/app.bsky.feed.post/${uri.split("/").at(-1)}`;
+    const reference = config.uris.find((entry) => entry.uri === uri || entry.uri === handleUri);
+    if (reference === undefined && selectedActor(actor, handle) === undefined) continue;
+    if (productSlug !== null && !isAdoptionSlug(productSlug)) throw new Error("invalid Bluesky post product slug");
+    const label = nullableText(row["label"]);
+    const title = nullableText(row["title"]);
+    posts.push({
+      ...kirznerSnapshot(row), platform: "bluesky", uri, actor, handle,
+      label: reference?.label ?? label ?? title, productSlug: reference?.productSlug ?? productSlug,
+      postText: nullableText(row["text_excerpt"]), publishedAt: publishedAt === null ? null : timestamp(publishedAt),
+      likeCount: kirznerCount(row["likes"]), repostCount: kirznerCount(row["reposts"]), replyCount: kirznerCount(row["replies"]),
+      quoteCount: kirznerCount(row["quotes"]), viewsCount: kirznerCount(row["views"]),
+    });
+  }
+  return { profiles, posts };
+}
 
-  for (const post of config.uris) add(post);
-  for (const { actor, label } of config.actors) {
-    try {
-      const profile = await bluesky("app.bsky.actor.getProfile", new URLSearchParams({ actor }), "Bluesky getProfile", object);
-      const handle = isBlueskyHandle(profile["handle"]) ? profile["handle"] : null;
-      const did = isBlueskyDid(profile["did"]) ? profile["did"] : isBlueskyDid(actor) ? actor : null;
-      if (did !== null) {
-        didByActor.set(actor, did);
-        if (handle !== null) didByHandle.set(handle.toLowerCase(), did);
-        if (isBlueskyHandle(actor)) didByHandle.set(actor.toLowerCase(), did);
+function kirznerPages(rows: Record<string, unknown>[], projects: AdoptionKirznerConfig["projects"]): AdoptionPageViewSnapshot[] {
+  const snapshots: AdoptionPageViewSnapshot[] = [];
+  for (const project of projects) {
+    const entries = rows.filter((row) => row["project_slug"] === project.projectSlug)
+      .map((row) => ({ row, ...kirznerSnapshot(row) }));
+    const latest = entries.reduce((day, entry) => entry.snapshotDate > day ? entry.snapshotDate : day, "");
+    for (const { row, snapshotDate, capturedAt } of entries) {
+      if (snapshotDate !== latest) continue;
+      const { request_path: requestPath, project_name: projectName,
+        window_day: windowDay, window_7d_start: window7dStart, window_7d_end: window7dEnd } = row;
+      if (!isAdoptionRequestPath(requestPath) || typeof projectName !== "string" || projectName.trim() === ""
+        || !isAdoptionDay(windowDay) || windowDay !== offsetDay(snapshotDate, -1)
+        || !isAdoptionDay(window7dStart) || window7dStart !== offsetDay(snapshotDate, -7) || window7dEnd !== windowDay) {
+        throw new Error("invalid Vercel page view");
       }
-      profiles.push({ ...snapshot, actor, handle, label: label ?? null,
-        followersCount: nullableCount(profile["followersCount"]), postsCount: nullableCount(profile["postsCount"]) });
-    } catch (error) {
-      errors.push(`${actor}: ${(error as Error).message}`);
-    }
-  }
-  for (const [index, file] of config.kirznerCampaignFiles.entries()) {
-    try {
-      const records = array(object(JSON.parse(await readFile(file, "utf8")))["records"]).map(object);
-      for (const row of records) {
-        const uri = [row["uri"], row["post_uri"], row["reference"], row["url"], row["native_id"]].find(isBlueskyPostUri);
-        if (uri !== undefined) add(reference(uri, row));
-      }
-    } catch {
-      errors.push(`Kirzner campaign file ${index + 1} could not be read as campaign status JSON`);
-    }
-  }
-  for (const [index, url] of config.kirznerPublishStatusUrls.entries()) {
-    try {
-      const items = await read(fetcher, url, `Kirzner publish status URL ${index + 1}`, (value) => array(object(value)["items"]).map(object));
-      for (const row of items) {
-        if (row["state"] !== "confirmed_public" || row["platform"] !== "bluesky") continue;
-        const uri = webPostUri(row["public_url"], didByHandle);
-        if (uri !== undefined) add(reference(uri, row));
-      }
-    } catch (error) {
-      errors.push((error as Error).message);
-    }
-  }
-  for (const { actor, discoverAuthorFeed } of config.actors) {
-    if (!discoverAuthorFeed) continue;
-    try {
-      const params = new URLSearchParams({ actor, filter: "posts_no_replies", limit: "50" });
-      const feed = await bluesky("app.bsky.feed.getAuthorFeed", params, "Bluesky getAuthorFeed",
-        (value) => array(object(value)["feed"]).map((entry) => object(object(entry)["post"])));
-      const did = didByActor.get(actor) ?? (isBlueskyDid(actor) ? actor : null);
-      for (const post of feed) {
-        const uri = post["uri"];
-        if (!isBlueskyPostUri(uri)) continue;
-        const authority = uri.split("/")[2]!;
-        const author = post["author"] == null ? {} : object(post["author"]);
-        const handle = author["handle"] ?? authority;
-        if (did !== null ? (author["did"] ?? authority) === did
-          : typeof handle === "string" && handle.toLowerCase() === actor.toLowerCase()) add({ uri });
-      }
-    } catch (error) {
-      errors.push(`${actor}: ${(error as Error).message}`);
-    }
-  }
-
-  const canonicalReferences = new Map<string, BlueskyPostReference>();
-  for (const post of references.values()) {
-    const uri = canonicalUri(post.uri);
-    if (!canonicalReferences.has(uri)) canonicalReferences.set(uri, { ...post, uri });
-  }
-  const requested = [...canonicalReferences.values()];
-  for (let start = 0; start < requested.length; start += 25) {
-    const batch = requested.slice(start, start + 25);
-    try {
-      const params = new URLSearchParams();
-      for (const { uri } of batch) params.append("uris", uri);
-      const returned = await bluesky("app.bsky.feed.getPosts", params, `Bluesky getPosts batch ${start / 25 + 1}`,
-        (value) => array(object(value)["posts"]).map(object));
-      const byUri = new Map<string, Record<string, unknown>>();
-      for (const post of returned) {
-        const postUri = post["uri"];
-        if (typeof postUri !== "string") continue;
-        byUri.set(uriKey(postUri), post);
-        const author = post["author"] == null ? {} : object(post["author"]);
-        const authorHandle = author["handle"];
-        const rkey = postUri.split("/").at(-1);
-        if (isBlueskyHandle(authorHandle) && rkey) {
-          byUri.set(uriKey(`at://${authorHandle}/app.bsky.feed.post/${rkey}`), post);
-        }
-      }
-      const rows = batch.map(({ uri, label, productSlug }) => {
-        const post = byUri.get(uriKey(uri));
-        const responseUri = typeof post?.["uri"] === "string" ? canonicalUri(post["uri"]) : uri;
-        const record = post?.["record"] == null ? {} : object(post["record"]);
-        const author = post?.["author"] == null ? {} : object(post["author"]);
-        const authority = uri.split("/")[2];
-        const actor = isBlueskyDid(author["did"]) ? author["did"] : isBlueskyActor(authority) ? authority : null;
-        const handle = isBlueskyHandle(author["handle"]) ? author["handle"] : null;
-        const excerpt = plainText(record["text"]);
-        return {
-          ...snapshot, uri: responseUri, actor, handle, label: label ?? null, productSlug: productSlug ?? null,
-          postText: excerpt === undefined ? null : Array.from(excerpt).slice(0, 120).join("").trimEnd(),
-          publishedAt: publicTimestamp(record["createdAt"]),
-          likeCount: nullableCount(post?.["likeCount"]), repostCount: nullableCount(post?.["repostCount"]),
-          replyCount: nullableCount(post?.["replyCount"]), quoteCount: nullableCount(post?.["quoteCount"]), viewsCount: null,
-        };
+      if (project.pathPrefixes.length && !project.pathPrefixes.some((prefix) => requestPath.startsWith(prefix))
+        && !project.trackedPaths.includes(requestPath)) continue;
+      snapshots.push({
+        platform: "vercel", projectSlug: project.slug, projectName, requestPath, snapshotDate, capturedAt,
+        windowDay, window7dStart, window7dEnd, pageviewsDay: kirznerCount(row["pageviews_day"]),
+        visitorsDay: kirznerCount(row["visitors_day"]), pageviews7d: kirznerCount(row["pageviews_7d"]),
+        visitors7d: kirznerCount(row["visitors_7d"]),
       });
-      for (const row of rows) {
-        const existing = posts.find((post) => post.uri === row.uri);
-        if (existing) {
-          existing.label ??= row.label;
-          existing.productSlug ??= row.productSlug;
-        } else {
-          posts.push(row);
-        }
-      }
-    } catch (error) {
-      errors.push((error as Error).message);
     }
   }
-  return { profiles, posts, errors };
+  return snapshots;
+}
+
+export async function collectKirznerAdoption(
+  config: AdoptionKirznerConfig, token: string, fetcher: typeof fetch = fetch,
+): Promise<AdoptionPublishedPostCapture & { pageViews: AdoptionPageViewSnapshot[] }> {
+  return read(fetcher, new URL("/api/monitoring/summary", config.baseUrl).href, "Kirzner monitoring summary", (value) => {
+    const summary = object(value);
+    if (summary["collected_at"] !== null) timestamp(summary["collected_at"]);
+    const accounts = kirznerRows(summary["accounts"], "bluesky");
+    const posts = kirznerRows(summary["posts"], "bluesky");
+    const pages = kirznerRows(summary["page_views"], "vercel");
+    const publishedPosts = config.actors.length || config.uris.length
+      ? kirznerBluesky(accounts, posts, config) : { profiles: [], posts: [] };
+    return { ...publishedPosts, pageViews: kirznerPages(pages, config.projects) };
+  }, { Authorization: `Bearer ${token}`, Accept: "application/json" });
 }
 
 export function publishedPostLines(

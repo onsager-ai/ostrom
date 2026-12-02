@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { parseEnv } from "node:util";
 
 import type { T3TargetConfig } from "../connectors/t3/index.ts";
@@ -163,31 +163,29 @@ export function isBlueskyActor(value: unknown): value is string {
   return isBlueskyDid(value) || isBlueskyHandle(value);
 }
 
-export interface BlueskyPostReference {
+interface BlueskyPostReference {
   uri: string;
   label?: string;
   productSlug?: string;
 }
 
-export interface AdoptionBlueskyConfig {
-  actors: Array<{ actor: string; label?: string; discoverAuthorFeed?: boolean }>;
+interface AdoptionKirznerProject {
+  projectSlug: string;
+  slug: string;
+  pathPrefixes: string[];
+  trackedPaths: string[];
+}
+
+export interface AdoptionKirznerConfig {
+  baseUrl: string;
+  actors: Array<{ actor: string; label?: string }>;
   uris: BlueskyPostReference[];
-  kirznerCampaignFiles: string[];
-  kirznerPublishStatusUrls: string[];
+  projects: AdoptionKirznerProject[];
 }
 
 function configArray(value: unknown, field: string): unknown[] {
   if (!Array.isArray(value)) throw new Error(`invalid ${field}: expected an array`);
   return value;
-}
-
-export interface AdoptionVercelProject {
-  slug: string;
-  name: string;
-  projectId: string;
-  teamId: string | null;
-  pathPrefixes: string[];
-  trackedPaths: string[];
 }
 
 export function isAdoptionRequestPath(value: unknown): value is string {
@@ -200,111 +198,81 @@ function vercelPaths(value: unknown, field: string): string[] {
   return [...new Set(paths)];
 }
 
-export async function loadAdoptionVercelConfig(
-  path?: string, env: NodeJS.ProcessEnv = process.env,
-): Promise<AdoptionVercelProject[] | null> {
-  const file = path ?? configPath("adoption-vercel.json", env);
-  let encoded: string;
-  try {
-    encoded = await readFile(file, "utf8");
-  } catch (error) {
-    if (path === undefined && (error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new Error(`cannot read adoption Vercel config: ${file}`, { cause: error });
-  }
-  const seen = new Set<string>();
-  return configArray(configJson(encoded, "adoption Vercel config")["projects"], "Vercel projects").map((entry) => {
-    const { slug, name, projectId, teamId = null, pathPrefixes = [], trackedPaths = [] } = configRecord(entry, "Vercel project");
-    if (!isAdoptionSlug(slug) || seen.has(slug)) throw new Error("Vercel project slugs must be valid and unique");
-    if (typeof name !== "string" || name.trim() === "") throw new Error("invalid Vercel project name");
-    if (typeof projectId !== "string" || projectId.trim() === "") throw new Error("invalid Vercel projectId");
-    if (teamId !== null && typeof teamId !== "string") throw new Error("invalid Vercel teamId");
-    seen.add(slug);
-    return { slug, name: name.trim(), projectId, teamId, pathPrefixes: vercelPaths(pathPrefixes, "Vercel pathPrefixes"),
-      trackedPaths: vercelPaths(trackedPaths, "Vercel trackedPaths") };
-  });
-}
-
-export async function loadAdoptionVercelTokens(
-  path?: string, env: NodeJS.ProcessEnv = process.env,
-): Promise<ReadonlyMap<string, string>> {
-  let file;
-  try {
-    file = await open(path ?? configPath("adoption-vercel-token.json", env), "r");
-  } catch (error) {
-    if (path === undefined && (error as NodeJS.ErrnoException).code === "ENOENT") return new Map();
-    throw new Error("cannot open adoption Vercel token file");
-  }
-  let encoded: string;
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile() || (stat.mode & 0o077) !== 0) {
-      throw new Error("adoption Vercel token file must be a private regular file (mode 0600)");
-    }
-    encoded = await file.readFile("utf8");
-  } finally {
-    await file.close();
-  }
-  const tokens = new Map<string, string>();
-  for (const [key, token] of Object.entries(configJson(encoded, "adoption Vercel token file"))) {
-    if (typeof token !== "string" || !/^[\x21-\x7e]+$/.test(token)) {
-      throw new Error("expected a non-empty Vercel token without whitespace");
-    }
-    tokens.set(key, token);
-  }
-  return tokens;
-}
-
 function optionalBlueskyLabel(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || value.trim() === "") throw new Error("invalid Bluesky label: expected non-empty text");
   return value.trim();
 }
 
-export async function loadAdoptionBlueskyConfig(
+export async function loadAdoptionKirznerConfig(
   path?: string, env: NodeJS.ProcessEnv = process.env,
-): Promise<AdoptionBlueskyConfig | null> {
-  const file = path ?? configPath("adoption-bluesky.json", env);
+): Promise<AdoptionKirznerConfig | null> {
+  const file = path ?? configPath("adoption-kirzner.json", env);
   let encoded: string;
   try {
     encoded = await readFile(file, "utf8");
   } catch (error) {
-    if (path === undefined && (error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new Error(`cannot read adoption Bluesky config: ${file}`, { cause: error });
+    if (path === undefined && env["OSTROM_KIRZNER_BASE_URL"] === undefined && (error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error("cannot read adoption Kirzner config");
   }
-  const { actors: rawActors, uris: rawUris, kirznerCampaignFiles: files = [], kirznerPublishStatusUrls: urls = [] } =
-    configJson(encoded, "adoption Bluesky config");
+  const { baseUrl, actors: rawActors = [], uris: rawUris = [], projects: rawProjects = [] } =
+    configJson(encoded, "adoption Kirzner config");
+  const address = env["OSTROM_KIRZNER_BASE_URL"] ?? baseUrl;
+  const url = typeof address === "string" ? URL.parse(address) : null;
+  const loopback = url?.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url === null || (url.protocol !== "https:" && !loopback) || url.username || url.password
+    || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error("invalid Kirzner base URL: expected an HTTPS or loopback HTTP origin");
+  }
   const actors = configArray(rawActors, "Bluesky actors").map((entry) => {
-    const { actor, label, discoverAuthorFeed } = configRecord(entry, "Bluesky actor");
+    const { actor, label } = configRecord(entry, "Bluesky actor");
     if (!isBlueskyActor(actor)) throw new Error("invalid Bluesky actor: expected a DID or handle");
-    if (discoverAuthorFeed !== undefined && typeof discoverAuthorFeed !== "boolean") {
-      throw new Error("invalid discoverAuthorFeed: expected a boolean");
-    }
     const name = optionalBlueskyLabel(label);
-    return { actor, ...(name === undefined ? {} : { label: name }),
-      ...(discoverAuthorFeed === undefined ? {} : { discoverAuthorFeed }) };
+    return { actor, ...(name === undefined ? {} : { label: name }) };
   });
   const uris = configArray(rawUris, "Bluesky uris").map((entry) => {
     const { uri, label, productSlug } = configRecord(entry, "Bluesky post");
     if (!isBlueskyPostUri(uri)) throw new Error("invalid Bluesky post AT-URI");
     if (productSlug !== undefined && !isAdoptionSlug(productSlug)) throw new Error("invalid Bluesky post productSlug");
     const name = optionalBlueskyLabel(label);
-    return { uri, ...(name === undefined ? {} : { label: name }),
-      ...(productSlug === undefined ? {} : { productSlug }) };
+    return { uri, ...(name === undefined ? {} : { label: name }), ...(productSlug === undefined ? {} : { productSlug }) };
   });
-  const kirznerCampaignFiles = configArray(files, "kirznerCampaignFiles").map((entry) => {
-    if (typeof entry !== "string" || entry.trim() === "") throw new Error("invalid Kirzner campaign filename");
-    return resolve(dirname(file), entry);
-  });
-  const kirznerPublishStatusUrls = configArray(urls, "kirznerPublishStatusUrls").map((entry) => {
-    const url = typeof entry === "string" && /^https?:\/\//.test(entry) ? URL.parse(entry) : null;
-    const loopback = url && (url.hostname === "localhost" || url.hostname === "[::1]" || /^127\./.test(url.hostname) && /^\d+(?:\.\d+){3}$/.test(url.hostname));
-    if (url === null || (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))
-      || url.username || url.password || url.hash || url.pathname !== "/api/publish/status") {
-      throw new Error("invalid Kirzner publish status URL: expected HTTPS or loopback HTTP to /api/publish/status");
+  const projectSlugs = new Set<string>();
+  const localSlugs = new Set<string>();
+  const projects = configArray(rawProjects, "Vercel projects").map((entry) => {
+    const { projectSlug, slug = projectSlug, pathPrefixes = [], trackedPaths = [] } = configRecord(entry, "Vercel project");
+    if (!isAdoptionSlug(projectSlug) || !isAdoptionSlug(slug) || projectSlugs.has(projectSlug) || localSlugs.has(slug)) {
+      throw new Error("Vercel project slugs must be valid and unique");
     }
-    return url.href;
+    projectSlugs.add(projectSlug);
+    localSlugs.add(slug);
+    return { projectSlug, slug, pathPrefixes: vercelPaths(pathPrefixes, "Vercel pathPrefixes"),
+      trackedPaths: vercelPaths(trackedPaths, "Vercel trackedPaths") };
   });
-  return { actors, uris, kirznerCampaignFiles, kirznerPublishStatusUrls };
+  if (!actors.length && !uris.length && !projects.length) throw new Error("adoption Kirzner config requires actors, uris, or projects");
+  return { baseUrl: url.origin, actors, uris, projects };
+}
+
+export async function loadAdoptionKirznerToken(path?: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  let token: unknown = path === undefined ? env["OSTROM_KIRZNER_MONITORING_TOKEN"] : undefined;
+  if (token === undefined) {
+    const file = await open(path ?? configPath("kirzner-monitoring-token.json", env), "r").catch(() => {
+      throw new Error("cannot open Kirzner monitoring token file");
+    });
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
+        throw new Error("Kirzner monitoring token file must be a private regular file (mode 0600)");
+      }
+      token = configJson(await file.readFile("utf8"), "Kirzner monitoring token file")["token"];
+    } finally {
+      await file.close();
+    }
+  }
+  if (typeof token !== "string" || !/^[A-Za-z0-9._~+/-]+=*$/.test(token)) {
+    throw new Error("invalid Kirzner monitoring bearer token");
+  }
+  return token;
 }
 
 function firstPartyLogins(value: unknown): string[] {
