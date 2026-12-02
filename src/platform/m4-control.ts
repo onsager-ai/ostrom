@@ -1,24 +1,29 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import {
-  M4WritePolicyError, assertWritePolicyConfigured, destructiveActions, operatorActions, sanitizeClientRequestId, verifyOwnerActor,
+  M4WritePolicyError, assertWritePolicyConfigured, decisionOperatorActions, destructiveActions, operatorActions,
+  sanitizeClientRequestId, verifyOwnerActor,
 } from "./m4-write-policy.ts";
-import type { OperatorAction, OperatorAuditAction, OperatorConfirmation, ServerWritePolicyConfig, VerifiedOwnerActor } from "./m4-write-policy.ts";
+import type { DecisionOperatorAction, OperatorAction, OperatorConfirmation, ServerWritePolicyConfig, VerifiedOwnerActor } from "./m4-write-policy.ts";
 import { sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { LifecycleActionRequest, PairingProof } from "./orchestrator-adapter.ts";
-import { M4AuditWriteError, PlatformNotFoundError, PlatformValidationError, validateHostEndpoint } from "./store.ts";
+import { DecisionStateError, M4AuditWriteError, PlatformNotFoundError, PlatformValidationError, validateHostEndpoint } from "./store.ts";
 import type { PlatformStore, RecordOperatorAuditInput } from "./store.ts";
 import type { T3OrchestratorAdapter } from "./t3-orchestrator-adapter.ts";
 
 const sessionRoutes = /^\/v1\/m4\/sessions\/(start|send|interrupt|stop|lifecycle)$/;
 const hostRoutes = /^\/v1\/m4\/hosts\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(pair\/complete|full-access|unlink)$/;
+const decisionIdPattern = "[A-Za-z0-9][A-Za-z0-9._-]{0,127}";
+const decisionIdRegex = new RegExp(`^${decisionIdPattern}$`);
+const decisionResolveRoute = new RegExp(`^/v1/m4/decisions/(${decisionIdPattern})/resolve$`);
 const confirmations = "/v1/m4/confirmations";
 const confirmationTtlMs = 120_000;
 const pairingStart = "/v1/m4/hosts/pair/start";
 const lifecycleActions = ["settle", "unsettle", "archive", "unarchive"] as const satisfies readonly LifecycleActionRequest["action"][];
 
 export function isM4WriteRoute(path: string): boolean {
-  return path === confirmations || path === pairingStart || sessionRoutes.test(path) || hostRoutes.test(path);
+  return path === confirmations || path === pairingStart || sessionRoutes.test(path)
+    || hostRoutes.test(path) || decisionResolveRoute.test(path);
 }
 
 export class M4BusyError extends Error {}
@@ -53,9 +58,10 @@ function lifecycleAction(value: unknown) {
 }
 
 interface ConfirmationTarget {
-  action: OperatorAction;
+  action: OperatorAction | DecisionOperatorAction;
   hostId: string | null;
   sessionId: string | null;
+  decisionId?: string;
   secondStep: boolean;
 }
 
@@ -101,9 +107,12 @@ export class M4Control {
   }
 
   private issueConfirmation(body: Record<string, unknown>, identity: string | M4WritePolicyError) {
-    const action = operatorActions.find((item) => item === body.action);
+    const decisionAction = decisionOperatorActions.find((item) => item === body.action);
+    const action = decisionAction ?? operatorActions.find((item) => item === body.action);
     const hostId = typeof body.hostId === "string" ? body.hostId.trim() || null : null;
     const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() || null : null;
+    const decisionId = decisionAction !== undefined && typeof body.decisionId === "string" && decisionIdRegex.test(body.decisionId)
+      ? body.decisionId : undefined;
     let actor: VerifiedOwnerActor | undefined;
     try {
       actor = this.requireOwner(identity);
@@ -111,8 +120,11 @@ export class M4Control {
         throw new PlatformValidationError("invalid confirmation request");
       }
       const hostOnly = ["pair_approve", "full_access_enable", "full_access_revoke", "unlink", "start"].includes(action);
-      if ((hostId !== null) !== (action !== "pair_start") ||
-          (sessionId !== null) !== (!hostOnly && action !== "pair_start")) {
+      const validTarget = decisionAction !== undefined
+        ? decisionId !== undefined && body.hostId === undefined && body.sessionId === undefined
+        : (hostId !== null) === (action !== "pair_start") &&
+          (sessionId !== null) === (!hostOnly && action !== "pair_start");
+      if (!validTarget) {
         throw new PlatformValidationError("invalid confirmation target");
       }
       const secondStep = body.secondStep === true;
@@ -124,11 +136,14 @@ export class M4Control {
         if (issued.expiresAt <= now) this.confirmations.delete(key);
       }
       const confirmationToken = randomBytes(32).toString("base64url");
-      this.confirmations.set(confirmationToken, { email: actor.email, action, hostId, sessionId, secondStep, expiresAt: now + confirmationTtlMs });
+      this.confirmations.set(confirmationToken, {
+        email: actor.email, action, hostId, sessionId, ...(decisionId === undefined ? {} : { decisionId }),
+        secondStep, expiresAt: now + confirmationTtlMs,
+      });
       return { confirmationToken };
     } catch (error) {
       const denial = error instanceof M4WritePolicyError ? error : new M4WritePolicyError("invalid_input", "invalid confirmation request");
-      this.store.recordOperatorDenial(denial, action ?? "lifecycle", actor, null, hostId, null, sessionId);
+      this.store.recordOperatorDenial(denial, action ?? "lifecycle", actor, null, hostId, null, sessionId, decisionId);
       throw error;
     }
   }
@@ -137,14 +152,45 @@ export class M4Control {
     const issued = typeof token === "string" ? this.confirmations.get(token) : undefined;
     if (issued === undefined || issued.expiresAt <= Date.now() || issued.email !== actor.email ||
         issued.action !== target.action || issued.hostId !== target.hostId || issued.sessionId !== target.sessionId ||
-        issued.secondStep !== target.secondStep) {
+        issued.decisionId !== target.decisionId || issued.secondStep !== target.secondStep) {
       throw new M4WritePolicyError("confirmation_required", "a valid confirmation token is required");
     }
     this.confirmations.delete(token as string);
   }
 
+  private resolveDecision(decisionId: string, body: Record<string, unknown>, identity: string | M4WritePolicyError) {
+    const action = body.action === "approve" ? "decision_approve" : body.action === "defer" ? "decision_defer" : null;
+    let actor: VerifiedOwnerActor | undefined;
+    try {
+      actor = this.requireOwner(identity instanceof M4WritePolicyError && identity.code === "policy_unconfigured"
+        ? new M4WritePolicyError("owner_identity_required", "a verified Cloudflare Access email is required") : identity);
+      if (action === null) throw new PlatformValidationError("invalid decision action");
+      this.consumeConfirmation(body.confirmationToken, actor, { action, decisionId, hostId: null, sessionId: null, secondStep: false });
+    } catch (error) {
+      const denial = error instanceof M4WritePolicyError ? error : new M4WritePolicyError("invalid_input", "invalid decision action");
+      this.store.recordOperatorDenial(denial, action ?? "decision_resolve", actor, null, null, null, null, decisionId);
+      throw error;
+    }
+
+    const clientRequestId = randomUUID();
+    const audit: Omit<RecordOperatorAuditInput, "outcome"> = {
+      actor: actor.email, action, connectorKind: null, clientRequestId, detail: { decisionId },
+    };
+    this.store.recordOperatorAudit({ ...audit, outcome: "intent" });
+    try {
+      return this.store.resolveConfirmedDecision(decisionId, action === "decision_approve" ? "approve" : "defer", actor, clientRequestId);
+    } catch (error) {
+      const reason = error instanceof DecisionStateError ? "decision_state"
+        : error instanceof PlatformNotFoundError ? "decision_not_found" : null;
+      this.store.recordOperatorAudit({ ...audit, outcome: reason === null ? "failed" : "denied", reason });
+      throw error;
+    }
+  }
+
   async write(route: string, body: Record<string, unknown>, identity: string | M4WritePolicyError) {
     if (route === confirmations) return this.issueConfirmation(body, identity);
+    const decisionId = decisionResolveRoute.exec(route)?.[1];
+    if (decisionId !== undefined) return this.resolveDecision(decisionId, body, identity);
     const hostRoute = hostRoutes.exec(route);
     const sessionRoute = sessionRoutes.exec(route)?.[1];
     const newPairing = route === pairingStart;
@@ -158,7 +204,7 @@ export class M4Control {
     const connectorKind = newPairing ? "t3" : host?.connectorKind ?? null;
     const clientRequestId = sanitizeClientRequestId(body.clientRequestId);
     let actor: VerifiedOwnerActor | undefined;
-    let auditAction: OperatorAuditAction = "lifecycle";
+    let auditAction: OperatorAction | "lifecycle" = "lifecycle";
     let action: OperatorAction;
     let secondStep = false;
     try {

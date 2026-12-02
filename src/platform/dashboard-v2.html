@@ -88,6 +88,9 @@ a { color: inherit; text-decoration: none }
 .lineup { flex-wrap: wrap }
 .topbar-right { flex: none }
 .topbar-left { flex: 1 1 auto }
+.topbar-title { display: grid; gap: 2px; min-width: 0 }
+.host-pulse { display: flex; align-items: center; gap: 6px; min-width: 0 }
+#snapshot-age { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .crumbs { gap: 4px; color: var(--muted); overflow: hidden }
 .crumbs > * { white-space: nowrap }
 .crumbs > :last-child { overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600 }
@@ -110,6 +113,24 @@ kbd { font: inherit; color: var(--muted) }
 .pill.warn { color: var(--amber); background: var(--amber-wash) }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none }
 .mobile-bar { display: none }
+#more-sheet { inset: auto 0 0; width: 100%; max-width: none; margin: 0; border-radius: 16px 16px 0 0 }
+.more-panel { display: grid; gap: 8px; padding: 12px calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); font-size: 15px }
+.more-links { display: grid; gap: 4px }
+.more-links .nav-btn { min-height: 44px; font-size: inherit }
+.more-links .more-control { background: var(--wash); color: var(--accent); font-weight: 650 }
+.more-links .nav-btn[aria-current="page"] { box-shadow: inset 3px 0 var(--accent) }
+.more-links .lineup { column-gap: 10px }
+.home-kpis.kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.home-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.home-decision > .band { padding-bottom: 12px; border-color: var(--emerald) }
+.home-decision .rec-strip { margin-block: 2px }
+.home-decision [role="status"]:empty { position: absolute }
+.home-lanes { display: grid }
+.home-lane { min-height: 44px; padding: 6px 0; border-bottom: 1px solid var(--line) }
+.home-lane:last-child { border-bottom: 0 }
+.home-lane:hover { color: var(--accent) }
+.home-lane-progress { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.home-fleet .pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere }
 @media (display-mode: standalone) {
   /* black-translucent always draws white status-bar text, so keep the inset dark in the light theme. */
   .topbar::before, .sidebar::before {
@@ -286,16 +307,15 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 @media (width < 690px) {
   .control-thread-grid { grid-template-areas: "live" "session" "start"; grid-template-rows: auto }
 }
-.control-shortcut { display: none }
 @media (width < 960px) {
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); padding-bottom: calc(64px + env(safe-area-inset-bottom)) }
   .sidebar, .rail-toggle, .cmd-label { display: none }
   .mobile-bar {
-    display: grid; position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(6, minmax(0, 1fr));
+    display: grid; position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(4, minmax(0, 1fr));
     background: var(--canvas); padding: 2px calc(6px + env(safe-area-inset-right)) calc(2px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left)); border-top: 1px solid var(--line);
     background: color-mix(in srgb, var(--canvas) 90%, transparent); backdrop-filter: saturate(1.4) blur(10px);
   }
-  .mobile-bar .nav-btn { display: grid; justify-items: center; gap: 1px; padding: 3px 0; font-size: 11px }
+  .mobile-bar .nav-btn { display: grid; justify-items: center; align-content: center; gap: 2px; padding: 4px 0; font-size: 15px; min-height: 52px }
   .mobile-bar .nav-btn[aria-current="page"] { color: var(--accent); background: none }
   .mobile-bar .nav-btn[aria-current="page"] .icon { color: var(--accent) }
   .mobile-bar .nav-badge { display: none }
@@ -307,7 +327,6 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .inbox:not(.reading) .inbox-pane, .inbox.reading .inbox-list { display: none }
   .inbox-back { display: flex; justify-self: start }
   .toast { bottom: calc(68px + env(safe-area-inset-bottom)) }
-  .control-shortcut { display: inline-flex; font-size: 15px }
 }
 @media (540px < width <= 1100px) {
   .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) }
@@ -330,10 +349,6 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .metadata { grid-template-columns: minmax(84px, 1fr) minmax(0, 2.4fr) }
   .lane-head > span { white-space: nowrap }
   .hide-sm { display: none }
-  /* Stack host status over freshness so both stay readable at 15px beside the 44px buttons. */
-  .topbar-right { display: grid; grid-auto-flow: column; grid-template-rows: auto auto; align-items: center; justify-items: end; gap: 0 4px }
-  #cmd-open, #theme-toggle { grid-row: span 2 }
-  #snapshot-age { line-height: 1.2 }
   .crumbs .adoption-root { display: none }
   .chart-labels .middle { display: none }
 }
@@ -349,7 +364,6 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   }
   .topbar-left, .topbar-right { gap: 4px }
   .topbar .pill { padding-inline: 5px; white-space: nowrap }
-  #snapshot-age { white-space: nowrap }
   .chart-plot { height: 130px }
   .band { padding-top: 9px }
 }
@@ -359,7 +373,6 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .cmd-trigger kbd { display: none }
   .cmd-trigger .icon { display: block }
   .crumbs a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 6px }
-  .mobile-bar .nav-btn { min-height: 44px }
   .seg button, .subtabs a, .subtabs button, .legend-btn, .back-link, .ops-row a, .btn-ghost, .btn-primary, .cmd-item, .inbox-item,
   .lane-row, a.data-row, .search, .reply-input, .control :is(input, select) { min-height: 44px }
   .seg button, .subtabs a, .legend-btn { display: inline-flex; align-items: center }
@@ -372,13 +385,17 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   :root { font-size: 15px }
   h2, h3, .band > h2, .action-area h3 { font-size: 16px }
   .muted, .kpi-lbl, .kpi-foot, .data-row, .ops-row, .metadata, .inbox-item, .lane-row, .lane-goal.stack, .lane-goal > .lineup > strong,
-  .pill, .seg button, .subtabs a, .subtabs button, .legend-btn, .info-btn, .chart-labels, .chart-scale, .digest-markdown,
-  .mobile-bar .nav-btn, .control-shortcut { font-size: 15px }
+  .pill, .seg button, .subtabs a, .subtabs button, .legend-btn, .info-btn, .chart-labels, .chart-scale, .digest-markdown { font-size: 15px }
   .lane-head, .data-head { font-size: 15px; text-transform: none; letter-spacing: 0 }
   .pill { line-height: 22px }
   .chart-plot { margin-left: 44px }
   .chart-scale { left: -44px }
   .chart-labels { padding-left: 44px }
+}
+@media (width <= 540px) {
+  .home-activity .chart-plot { margin-left: 32px }
+  .home-activity .chart-scale { left: -32px }
+  .home-activity .chart-labels { padding-left: 32px }
 }
 </style>
 </head>
@@ -401,20 +418,31 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     <header class="topbar">
       <div class="topbar-left">
         <button id="rail-toggle" class="icon-btn rail-toggle" type="button" title="Toggle sidebar" aria-label="Toggle sidebar" aria-controls="sidebar"></button>
-        <nav id="crumbs" class="crumbs" aria-label="Breadcrumb"></nav>
+        <div class="topbar-title">
+          <nav id="crumbs" class="crumbs" aria-label="Breadcrumb"></nav>
+          <div class="host-pulse">
+            <span id="hosts" class="pill" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span></span>
+            <span id="snapshot-age" class="muted"></span>
+          </div>
+        </div>
       </div>
       <div class="topbar-right">
-        <button id="cmd-open" class="cmd-trigger" type="button" aria-label="Command palette" aria-haspopup="dialog"><span class="cmd-label">Jump to… </span><kbd id="shortcut">Ctrl+K</kbd></button>
+        <button id="refresh-view" class="icon-btn" type="button" title="Refresh dashboard" aria-label="Refresh dashboard"></button>
         <button id="theme-toggle" class="icon-btn" type="button"></button>
-        <span id="hosts" class="pill" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span></span>
-        <span id="snapshot-age" class="muted"></span>
+        <button id="cmd-open" class="cmd-trigger" type="button" aria-label="Command palette" aria-haspopup="dialog"><span class="cmd-label">Jump </span><kbd id="shortcut">Ctrl+K</kbd></button>
       </div>
     </header>
     <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
-    <main id="view" class="view"><h1>Overview</h1></main>
+    <main id="view" class="view"><h1>Home</h1></main>
   </div>
   <nav id="mobile-nav" class="mobile-bar" aria-label="Dashboard"></nav>
 </div>
+<dialog id="more-sheet" role="dialog" aria-labelledby="more-title">
+  <div class="more-panel">
+    <header class="sec-head"><h2 id="more-title">More</h2><button id="more-close" class="btn-ghost" type="button">Close</button></header>
+    <nav id="more-links" class="more-links" aria-label="More pages"></nav>
+  </div>
+</dialog>
 <dialog id="palette" aria-label="Command palette">
   <div class="cmd-input-row">
     <input id="cmd-input" class="cmd-input" placeholder="Jump to page, lane, or action…" aria-label="Search commands" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmd-results" autocomplete="off" autofocus>
@@ -465,6 +493,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     archived: "M3 4h18v5H3z M5 9v11h14V9m-9 4h4",
     back: "M20 12H5m6-6-6 6 6 6",
     search: "M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14m5 12 4.5 4.5",
+    more: "M4 12h2m5 0h2m5 0h2",
+    refresh: "M20 9a8 8 0 1 0 0 6m0-12v6h-6",
   };
   function icon(name) {
     const node = svg("svg", { class: "icon", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
@@ -513,7 +543,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const response = await fetch(path, request);
     if (!response.ok) {
       const failure = payload !== undefined && path.startsWith("/v1/m4/") ? await response.json().catch(() => null) : null;
-      throw Object.assign(new Error(failure?.error ?? `Platform returned HTTP ${response.status}.`), { status: response.status });
+      throw Object.assign(new Error(failure?.error ?? `Platform returned HTTP ${response.status}.`),
+        { status: response.status, code: failure?.code });
     }
     return response.json();
   }
@@ -573,6 +604,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       if (snapshot.updatedAt == null) for (const { target } of snapshot.loads) target?.replaceChildren(loadError("Unavailable — retrying in 30s."));
     }
   }
+  byId("refresh-view").append(icon("refresh"));
+  byId("refresh-view").addEventListener("click", refreshView);
   function segments(options, selected, change, label, className = "seg") {
     const controls = group("div", className, ...options.map(([value, name]) => {
       const item = button(name, () => {
@@ -650,18 +683,52 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     return { page: Object.hasOwn(routes, page) ? page : "overview" };
   }
   const navItems = [];
-  for (const [id, mobile] of [["rail-nav", false], ["mobile-nav", true]]) {
-    for (const [page, labels] of Object.entries(routes)) {
-      if (mobile && page === "control") continue;
+  const mobilePages = ["overview", "decisions", "lanes"];
+  const morePages = ["control", "factory", "adoption", "system"];
+  const moreSheet = byId("more-sheet");
+  const moreHint = el("span", "", "muted");
+  for (const [id, pages] of [["rail-nav", Object.keys(routes)], ["mobile-nav", mobilePages], ["more-links", morePages]]) {
+    for (const page of pages) {
+      const label = routes[page][id === "mobile-nav" ? 1 : 0];
       const item = link("", `#${page}`, "nav-btn");
       const badge = el("span", "", "nav-badge");
-      item.title = labels[0];
-      item.setAttribute("aria-label", labels[0]);
-      item.append(icon(page), el("span", labels[Number(mobile)], mobile ? "" : "rail-label"), badge);
+      item.title = label;
+      item.setAttribute("aria-label", label);
+      item.append(icon(page), el("span", label, id === "rail-nav" ? "rail-label" : ""), badge);
+      if (id === "more-links") {
+        item.addEventListener("click", () => moreSheet.close());
+        if (page === "control") {
+          item.classList.add("more-control");
+          item.setAttribute("aria-describedby", "more-control-hint");
+          moreHint.id = "more-control-hint";
+          const title = item.children[1];
+          item.replaceChildren(icon(page), group("span", "lineup", title, moreHint));
+        }
+      }
       byId(id).append(item);
-      navItems.push({ page, label: labels[0], item, badge });
+      navItems.push({ page, label, item, badge });
     }
   }
+  const moreToggle = button("", async () => {
+    moreSheet.showModal();
+    if (!token && !proxyAuth) return;
+    try {
+      const { hosts } = await read("/v1/m4/hosts");
+      const paired = hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
+      const expiry = paired.some(({ expiryWarning }) => expiryWarning === "expired") ? " · Pairing expired"
+        : paired.some(({ expiryWarning }) => expiryWarning === "expiring_soon") ? " · Expiring soon" : "";
+      moreHint.textContent = `${paired.length} paired${expiry}`;
+    } catch {
+      moreHint.textContent = "";
+    }
+  }, "nav-btn");
+  moreToggle.append(icon("more"), el("span", "More"));
+  moreToggle.setAttribute("aria-haspopup", "dialog");
+  moreToggle.setAttribute("aria-controls", "more-sheet");
+  byId("mobile-nav").append(moreToggle);
+  byId("more-close").addEventListener("click", () => moreSheet.close());
+  moreSheet.addEventListener("click", (event) => { if (event.target === moreSheet) moreSheet.close(); });
+  window.addEventListener("resize", () => { if (moreSheet.open && window.innerWidth >= 960) moreSheet.close(); });
   function updateBadge(decisions) {
     const pending = decisions?.filter(({ status }) => status === "pending").length;
     for (const { page, label, item, badge } of navItems) {
@@ -672,7 +739,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   }
   function breadcrumbs(selected, item) {
     const { page, slug, kind, key } = selected;
-    const crumbs = [link(routes[page][0], `#${page}`, page === "adoption" && key ? "adoption-root" : "")];
+    const label = page === "overview" || page === "decisions" ? routes[page][1] : routes[page][0];
+    const crumbs = [slug || key ? link(label, `#${page}`, page === "adoption" ? "adoption-root" : "") : el("span", label)];
     if (kind && key) {
       const tab = adoptionTabs.find(([value]) => value === kind)[1];
       crumbs.push(el("span", "/", "adoption-root"), link(tab, `#adoption/${kind}`));
@@ -896,7 +964,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         info: "Merges with successful checks and at least one check ÷ merges with a recorded merged-check observation. Observed merges from repos with zero checks count as unverified. Coverage is observed ÷ all merged PRs.",
       }));
   }
-  function rangeArea(target, overview = false) {
+  function rangeArea(target) {
     const output = el("div", "", "stack");
     const custom = group("form", "custom-bar");
     custom.hidden = true;
@@ -914,15 +982,15 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const error = el("span");
     error.setAttribute("role", "status");
     custom.append(group("label", "lineup", el("span", "From"), from), group("label", "lineup", el("span", "Through"), to), interval, apply, hint, error);
-    const initial = overview ? "14d" : "7d";
+    const initial = "7d";
     let options = { range: initial };
     const reload = load(output, () => read(factoryPath(options)), (result) => {
       const graph = factoryChart(result);
       const coverage = result.hourlyAvailable === false ? note("Some hourly interaction buckets are unavailable.") : null;
-      const activity = group("section", overview ? "stack" : "band stack",
-        ...(!overview ? [el("h2", "Factory Activity"), note(`${result.granularity === "hour" ? "Hourly" : "Daily"} · ${timestamp(result.from)} to ${timestamp(result.to)}`)] : []),
+      const activity = group("section", "band stack",
+        el("h2", "Factory Activity"), note(`${result.granularity === "hour" ? "Hourly" : "Daily"} · ${timestamp(result.from)} to ${timestamp(result.to)}`),
         ...(coverage ? [coverage] : []), graph);
-      output.replaceChildren(...(overview ? [activity] : [factoryKpis(result), activity]));
+      output.replaceChildren(factoryKpis(result), activity);
     }, "Loading Factory activity…");
     custom.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -936,33 +1004,145 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       options = { from: from.value, to: utcDay(Date.parse(to.value) + dayMs), granularity };
       void reload();
     });
-    const controls = segments(overview ? ranges.slice(0, 3) : ranges, initial, (range) => {
+    const controls = segments(ranges, initial, (range) => {
       custom.hidden = range !== "custom";
       if (range !== "custom") {
         options = { range };
         void reload();
       }
     }, "Factory time range");
-    target.append(group("header", "sec-head", el(overview ? "h2" : "h1", overview ? "Factory Activity" : "Factory"), controls), custom, output);
+    target.append(group("header", "sec-head", el("h1", "Factory"), controls), custom, output);
   }
+
+  function homeDecision(decision, onResolved) {
+    const status = el("p", "", "muted");
+    status.setAttribute("role", "status");
+    const confirmation = el("div", "", "rec-strip stack");
+    confirmation.hidden = true;
+    const approve = button("Approve Rec", () => start("approve", approve), "btn-primary");
+    const defer = button("Defer", () => start("defer", defer), "btn-ghost");
+    const choices = group("div", "lineup", approve, defer, link("Open Inbox", "#decisions", "btn-ghost"));
+    const summary = firstText(decision.evidence?.summary, decision.evidence);
+    const card = band("Needs You Now", group("div", "lineup", el("strong", decision.title), pill(words(decision.urgency), "warn")),
+      ...(summary ? [note(summary)] : []), group("div", "rec-strip", el("h3", "Recommendation"), el("p", decision.recommendation, "prewrap")),
+      choices, confirmation, status);
+
+    function showChoices(trigger) {
+      confirmation.hidden = true;
+      confirmation.replaceChildren();
+      choices.hidden = false;
+      trigger.focus();
+    }
+    function showError(error, trigger) {
+      if (!card.isConnected) return;
+      status.classList.add("load-error");
+      status.textContent = error.code === "confirmation_required" ? "Confirmation expired or was already used. Start again."
+        : error.status === 403 ? "A verified owner sign-in through Cloudflare Access is required."
+        : error.status === 409 ? "This decision changed. Refresh or open Inbox to see its current status."
+        : errorMessage(error);
+      showChoices(trigger);
+    }
+    async function start(action, trigger) {
+      status.classList.remove("load-error");
+      status.textContent = "Requesting confirmation…";
+      approve.disabled = defer.disabled = true;
+      try {
+        const { confirmationToken } = await requestControlConfirmation({ action: `decision_${action}`, decisionId: decision.id });
+        if (!card.isConnected) return;
+        const cancel = button("Cancel", () => showChoices(trigger), "btn-ghost");
+        const confirm = button(action === "approve" ? "Confirm approval" : "Confirm defer", async () => {
+          confirm.disabled = cancel.disabled = true;
+          status.textContent = "Submitting…";
+          try {
+            await read(`/v1/m4/decisions/${encodeURIComponent(decision.id)}/resolve`, { action, confirmationToken });
+            onResolved(decision.id);
+            toast(action === "approve" ? "Recommendation approved." : "Decision deferred.");
+            void refreshView();
+          } catch (error) {
+            showError(error, trigger);
+          }
+        }, "btn-primary");
+        confirmation.replaceChildren(note("Confirm within 2 minutes."), group("div", "lineup", confirm, cancel));
+        choices.hidden = true;
+        confirmation.hidden = false;
+        status.textContent = "";
+        confirm.focus();
+      } catch (error) {
+        showError(error, trigger);
+      } finally {
+        approve.disabled = defer.disabled = false;
+        if (card.isConnected && confirmation.hidden && status.textContent) trigger.focus();
+      }
+    }
+    return card;
+  }
+
   function overviewView(target) {
-    const kpis = el("div", "", "kpi-grid");
-    const activity = el("section", "", "band stack");
-    target.append(heading("Overview", link("Control", "#control", "btn-ghost control-shortcut")), kpis, activity);
-    rangeArea(activity, true);
-    load(kpis, () => Promise.all([read(decisionsPath), read(factoryPath({ range: "7d" })), read("/v1/lanes")]),
-      ([inbox, factory, lanes]) => {
-        const pending = inbox.filter(({ status }) => status === "pending");
-        const i = factory.ownerInteractionsPerUnit;
-        const active = lanes.filter(({ status }) => status === "active");
-        kpis.replaceChildren(
-          kpi("Decisions Inbox", number(pending.length), "Pending owner decisions", { href: "#decisions" }),
-          kpi("Decision Prompts", number(i.decisionPromptsPerDay), "Card answers + secret prompts · last 7 days", {
-            href: "#factory", unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay, s5PerDay(factory)),
-          }),
-          kpi("Shipped (7d)", number(i.shippedUnits), `${number(i.mergedPrs)} merged PRs · ${number(i.completedGoals)} completed goals`, { href: "#factory", unit: "units" }),
-          kpi("Active Lanes", number(active.length), "Tracked lanes with active status", { href: "#lanes" }));
-      });
+    const title = el("h1", "Home", "home-title");
+    const attention = el("div", "", "home-decision");
+    const kpis = el("div", "", "kpi-grid home-kpis");
+    const pulse = el("div", "", "home-lanes");
+    const fleet = el("div", "", "lineup home-fleet");
+    const activity = el("div", "", "stack home-activity");
+    target.append(title, attention, kpis, band("Active Lanes Pulse", pulse),
+      band("Fleet Hosts", fleet), band("Factory Activity · 7 days", activity));
+
+    let currentDecision;
+    const renderDecision = (decision) => {
+      if (currentDecision === decision?.id && attention.children.length) return;
+      const restoreFocus = document.activeElement && attention.contains(document.activeElement);
+      currentDecision = decision?.id;
+      attention.hidden = !decision;
+      attention.replaceChildren(...(decision ? [homeDecision(decision, (id) => {
+        if (id === currentDecision) renderDecision();
+      })] : []));
+      if (restoreFocus) {
+        title.tabIndex = -1;
+        title.focus({ preventScroll: true });
+      }
+    };
+    attention.hidden = true;
+    load(pulse, readLaneDirectory, ({ directory, decisions }) => {
+      const pending = decisions.filter(({ status }) => status === "pending").sort(priorityDecisionFirst);
+      renderDecision(pending[0]);
+      // The KPIs combine the current inbox and lane counts with the seven-day snapshot below.
+      counts = { pending: pending.length, active: directory.filter(({ lane }) => lane.status === "active").length };
+      renderKpis();
+      const rank = { risk: 0, waiting: 1, active: 2 };
+      const top = directory.filter(({ state }) => Object.hasOwn(rank, state))
+        .sort((a, b) => rank[a.state] - rank[b.state]).slice(0, 4);
+      pulse.replaceChildren(...(top.length ? top.map(({ lane, state, goal }) => {
+        const row = link("", `#lane/${encodeURIComponent(lane.slug)}`, "home-lane stack");
+        const metric = goal?.metricName.toLowerCase() !== "unknown" && goal?.metricCurrent != null
+          ? ` · ${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}` : "";
+        row.append(group("span", "lineup", el("strong", lane.name), pill(laneLabels[state], state === "active" ? "good" : "warn")),
+          el("span", goal ? `${goal.statement}${metric}` : "No weekly goal", "muted home-lane-progress"));
+        return row;
+      }) : [note("No active lanes.")]));
+    });
+    let counts;
+    let factory;
+    function renderKpis() {
+      if (!counts || !factory) return;
+      const i = factory.ownerInteractionsPerUnit;
+      kpis.replaceChildren(
+        kpi("Decisions Inbox", number(counts.pending), "Pending owner decisions", { href: "#decisions" }),
+        kpi("Shipped (7d)", number(i.shippedUnits), `${number(i.mergedPrs)} merged PRs · ${number(i.completedGoals)} completed goals`, { href: "#factory", unit: "units" }),
+        kpi("Active Lanes", number(counts.active), "Tracked lanes with active status", { href: "#lanes" }),
+        kpi("Decision Prompts", number(i.decisionPromptsPerDay), "Card answers + secret prompts · last 7 days", {
+          href: "#factory", unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay, s5PerDay(factory)),
+        }));
+    }
+    load(activity, () => read(factoryPath({ range: "7d" })), (result) => {
+      factory = result;
+      renderKpis();
+      activity.replaceChildren(factoryChart(result));
+    });
+    load(fleet, () => read("/v1/m4/hosts"), ({ hosts }) => {
+      const paired = hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
+      fleet.replaceChildren(...(paired.length ? paired.map(({ hostLabel, status }) =>
+        pill(`${hostLabel} · ${words(status)}`, status === "reachable" ? "good" : "err")) : [note("No paired hosts.")]));
+    });
   }
 
   function duration(ms) {
@@ -1163,7 +1343,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       digestStatus.textContent = "";
       copy.disabled = copying;
     });
-    target.append(heading("System", link("Control", "#control", "btn-ghost control-shortcut")), band("Owner Digest", group("div", "lineup", windows, copy, digestStatus), reader), output);
+    target.append(heading("System"), band("Owner Digest", group("div", "lineup", windows, copy, digestStatus), reader), output);
   }
 
   function spendAmount(spend) {
@@ -1404,9 +1584,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   const planItem = (item) => typeof item === "string" ? firstText(item)
     : firstText(item?.title, item?.summary, item?.text, item?.nextStep, item?.next);
   const decisionRank = { incident: 0, blocking_today: 1, digest: 2 };
+  const priorityDecisionFirst = (a, b) => decisionRank[a.urgency] - decisionRank[b.urgency] || newestFirst(a, b);
   function openDecisions(decisions, lane) {
     return decisions.filter(({ laneId, status }) => laneId === lane.id && ["pending", "deferred"].includes(status))
-      .sort((a, b) => decisionRank[a.urgency] - decisionRank[b.urgency] || newestFirst(a, b));
+      .sort(priorityDecisionFirst);
   }
   function laneState(lane, goal, alerts, waiting) {
     if (lane.status === "paused" || lane.status === "archived") return lane.status;
@@ -1447,6 +1628,28 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     if (blocker) nodes.push(note(`Blocker: ${blocker}`));
     return nodes;
   }
+  async function readLaneDirectory() {
+    const [lanes, goals, health, digest, linkedPrs, decisions] = await Promise.all([
+      read("/v1/lanes"), read("/v1/goals"), read("/v1/health/summary"), readDigest(), read("/v1/prs"), read(decisionsPath),
+    ]);
+    const now = Date.now();
+    const week = utcDay(now - ((new Date(now).getUTCDay() + 6) % 7) * dayMs);
+    const current = new Map();
+    for (const goal of goals) {
+      if (goal.weekStart === week && !current.has(goal.laneId)) current.set(goal.laneId, goal);
+    }
+    const latest = new Map(digest.sections.lanes.map((lane) => [lane.id, lane.goal]));
+    const alerts = policyAlerts(digest.sections.policyAlerts, githubPrs(health.githubPrs, linkedPrs));
+    const waiting = new Set(health.agents.filter(({ status }) => status === "waiting").map(({ id }) => id));
+    const directory = lanes.map((lane) => {
+      const goal = current.get(lane.id) ?? latest.get(lane.id);
+      const laneDecisions = openDecisions(decisions, lane);
+      const scoped = laneAlerts(lane, lanes, alerts);
+      const state = laneState(lane, goal, scoped.some(isOwnerAlert), waiting.has(lane.ownerAgentId) || laneDecisions.length > 0);
+      return { lane, goal, state, decisions: laneDecisions, alerts: scoped };
+    });
+    return { directory, decisions };
+  }
   function lanesView(target) {
     const search = el("input", "", "search");
     search.type = "search";
@@ -1480,26 +1683,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       list.replaceChildren(...(links.length ? [rowHeader, ...links] : [note("No matching lanes.")]));
     }
 
-    load(list, () => Promise.all([read("/v1/lanes"), read("/v1/goals"), read("/v1/health/summary"), readDigest(), read("/v1/prs"), read(decisionsPath)]),
-      ([lanes, goals, health, digest, linkedPrs, decisions]) => {
-        const now = Date.now();
-        const week = utcDay(now - ((new Date(now).getUTCDay() + 6) % 7) * dayMs);
-        const current = new Map();
-        for (const goal of goals) {
-          if (goal.weekStart === week && !current.has(goal.laneId)) current.set(goal.laneId, goal);
-        }
-        const latest = new Map(digest.sections.lanes.map((lane) => [lane.id, lane.goal]));
-        const alerts = policyAlerts(digest.sections.policyAlerts, githubPrs(health.githubPrs, linkedPrs));
-        const waiting = new Set(health.agents.filter(({ status }) => status === "waiting").map(({ id }) => id));
-        directory = lanes.map((lane) => {
-          const goal = current.get(lane.id) ?? latest.get(lane.id);
-          const laneDecisions = openDecisions(decisions, lane);
-          const scoped = laneAlerts(lane, lanes, alerts);
-          const state = laneState(lane, goal, scoped.some(isOwnerAlert), waiting.has(lane.ownerAgentId) || laneDecisions.length > 0);
-          return { lane, goal, state, decisions: laneDecisions, alerts: scoped };
-        });
-        renderDirectory();
-      });
+    load(list, readLaneDirectory, (result) => {
+      directory = result.directory;
+      renderDirectory();
+    });
   }
   function isOwnerAlert({ ruleCode, detail }) {
     return !["goal_stale", "pr_green_ci", "digest_reminder"].includes(ruleCode)
@@ -2058,7 +2245,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         audit.replaceChildren(...entries.map((entry) => {
           const host = hosts.find(({ id }) => id === entry.hostId);
           const fields = [
-            ["Actor", entry.actor], ["Target", [host?.hostLabel ?? entry.hostId, entry.targetSessionId].filter(Boolean).join(" / ")],
+            ["Actor", entry.actor], ["Target", entry.detail?.decisionId ??
+              [host?.hostLabel ?? entry.hostId, entry.targetSessionId].filter(Boolean).join(" / ")],
             ["Delivery", entry.deliveryMode], ["Reason", entry.reason],
           ];
           return group("article", "control-audit-row",
@@ -2168,6 +2356,9 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       if (page === selected.page) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
+    if (morePages.includes(selected.page)) moreToggle.setAttribute("aria-current", "page");
+    else moreToggle.removeAttribute("aria-current");
+    if (moreSheet.open) moreSheet.close();
     breadcrumbs(selected);
     view.classList.remove("flush");
     view.replaceChildren();
@@ -2176,7 +2367,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     byId("snapshot-banner").hidden = true;
     updateSnapshotAge();
     if (!token && !proxyAuth) {
-      view.append(heading(routes[selected.page][0]), note("Open the CLI’s dashboard URL with its token fragment."));
+      view.append(heading(selected.page === "overview" ? "Home" : routes[selected.page][0]), note("Open the CLI’s dashboard URL with its token fragment."));
     } else {
       const snapshot = { updatedAt: null, loads: [{
         request: () => Promise.all([read("/v1/hosts"), read("/v1/decisions?status=pending&authority=owner")]),

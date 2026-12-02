@@ -885,13 +885,13 @@ function assertM4Denial(store: PlatformStore, action: OperatorAction, code: Poli
   return row;
 }
 
-test("migrations 22–24 upgrade schema 21 and enforce pairing and audit constraints", (t) => {
+test("migrations 22–25 upgrade schema 21 and enforce pairing and audit constraints", (t) => {
   const { db, path } = disk(t);
   rewindMigrations(db, 22);
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 24);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 25);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -942,7 +942,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 24);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 25);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -959,7 +959,7 @@ test("migration 24 preserves existing audit rows and appends intents", (t) => {
   assert(typeof table === "string");
   const v23 = table.replace("'intent', ", "");
   assert.notEqual(v23, table);
-  db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version = 24");
+  db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version >= 24");
   db.exec(v23);
   const insert = db.prepare(`INSERT INTO operator_audit_log
     (occurred_at, actor, connector_kind, action, delivery_mode, outcome, detail_json)
@@ -979,6 +979,29 @@ test("migration 24 preserves existing audit rows and appends intents", (t) => {
     assert.throws(() => db.exec(sql), /operator_audit_log is append-only/);
   }
   assert.equal(store.listOperatorAudit().length, 5);
+});
+
+test("migration 25 keeps version 24 audit entries and permits connector-free decision actions", (t) => {
+  const { db, path } = disk(t);
+  const table = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'operator_audit_log'").get()?.["sql"];
+  assert(typeof table === "string");
+  const v24 = table.replace(", 'decision_approve', 'decision_defer', 'decision_resolve'", "")
+    .replace(" OR action IN ('decision_approve', 'decision_defer')", "");
+  assert.notEqual(v24, table);
+  db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version = 25");
+  db.exec(v24);
+  const insert = db.prepare(`INSERT INTO operator_audit_log (occurred_at, actor, connector_kind, action, outcome, detail_json)
+    VALUES ('2026-12-01T00:00:00Z', 'fixture-owner', ?, ?, ?, '{}')`);
+  const existing = insert.run("t3", "send", "intent");
+  const before = db.prepare("SELECT * FROM operator_audit_log").get();
+  assert.throws(() => insert.run(null, "decision_approve", "intent"), /CHECK constraint failed/);
+  const store = PlatformStore.open(path);
+  t.after(() => store.close());
+  assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
+  const decision = insert.run(null, "decision_approve", "intent");
+  assert.equal(decision.lastInsertRowid, Number(existing.lastInsertRowid) + 1);
+  assert.throws(() => insert.run(null, "send", "intent"), /CHECK constraint failed/);
+  assert.throws(() => db.exec("DELETE FROM operator_audit_log"), /operator_audit_log is append-only/);
 });
 
 test("host pairing requires HTTPS for non-loopback endpoints", (t) => {

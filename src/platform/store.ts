@@ -102,6 +102,7 @@ type EnforceWritePolicyInput = HostOperatorInput & {
 );
 
 interface OperatorAuditDetail {
+  decisionId?: string;
   forcedQueue?: boolean;
   guardReason?: typeof pendingQuestionGuard;
   policyDenial?: PolicyErrorCode;
@@ -858,14 +859,15 @@ export class PlatformStore {
 
   recordOperatorDenial(
     error: M4WritePolicyError, action: OperatorAuditAction, actor: unknown, connectorKind: OrchestratorKind | null,
-    hostId: unknown, clientRequestId: unknown, targetSessionId?: unknown,
+    hostId: unknown, clientRequestId: unknown, targetSessionId?: unknown, decisionId?: string,
   ): void {
     this.recordOperatorAudit({
       actor: isVerifiedOwnerActor(actor) ? actor.email : "unverified", connectorKind,
       hostId: typeof hostId === "string" ? hostId : null,
       targetSessionId: typeof targetSessionId === "string" ? targetSessionId.trim() || null : null,
       clientRequestId: sanitizeClientRequestId(clientRequestId),
-      action, reason: error.code, outcome: "denied", detail: { policyDenial: error.code },
+      action, reason: error.code, outcome: "denied",
+      detail: { policyDenial: error.code, ...(decisionId === undefined ? {} : { decisionId }) },
     });
   }
 
@@ -1048,6 +1050,10 @@ export class PlatformStore {
     if (reason !== null && reason.length > 500) throw new PlatformValidationError("reason must be at most 500 characters");
     // Persist only known audit metadata. Connector responses and credentials are never audit detail.
     const detail: OperatorAuditDetail = {};
+    if (input.detail?.decisionId !== undefined) {
+      pathIdentifier(input.detail.decisionId, "decision ID");
+      detail.decisionId = input.detail.decisionId;
+    }
     if (typeof input.detail?.forcedQueue === "boolean") detail.forcedQueue = input.detail.forcedQueue;
     if (input.detail?.guardReason === pendingQuestionGuard) detail.guardReason = pendingQuestionGuard;
     if (input.detail?.policyDenial && policyErrorCodes.includes(input.detail.policyDenial)) {
@@ -1371,6 +1377,19 @@ export class PlatformStore {
       const answer = action === "approve" ? decision.recommendation : action === "reply" ? text : null;
       return this.recordDecisionAnswer(id, { status, decidedBy: actor, answer, rationale: action === "reply" ? null : text },
         { action, status, source, resolution: answer, note: text });
+    });
+  }
+
+  resolveConfirmedDecision(id: string, action: "approve" | "defer", actor: VerifiedOwnerActor, clientRequestId: string): Decision {
+    assertVerifiedOwnerActor(actor);
+    return this.transaction(() => {
+      const decision = this.resolveDecision(id, { action, actor: actor.email });
+      // Commit the resolution and its success row together.
+      this.recordOperatorAudit({
+        actor: actor.email, action: action === "approve" ? "decision_approve" : "decision_defer",
+        connectorKind: null, clientRequestId, detail: { decisionId: id }, outcome: "succeeded",
+      });
+      return decision;
     });
   }
 
