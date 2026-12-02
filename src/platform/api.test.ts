@@ -317,43 +317,52 @@ test("the Unix server rejects public and symlinked socket parents before it bind
   assert.equal(existsSync(join(directory, "api.sock")), false);
 });
 
-test("decision quick actions are audited, discoverable, and reflected in the digest", async (t) => {
-  const { client, store } = await fixture(t);
+test("confirmed decision actions are discoverable and reflected in the digest", async (t) => {
+  const access = fixtureAccess();
+  const owner = "fixture-owner@example.test";
+  const { client, socketPath, store } = await fixture(t, () => new Date(), {
+    ...access.env, OSTROM_M4_OWNER_EMAILS: owner, OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief",
+  }, access.options.fetchJwks);
+  const post = m4Post(socketPath, access.assertion(owner));
   const deferred = store.createDecision({ ...entry, id: "defer" });
   const reply = store.createDecision({ ...entry, id: "reply" });
   const approved = store.createDecision({ ...entry, id: "approve" });
-  const resolve = (id: string, body: unknown) => client.request<Decision>("POST", `/v1/decisions/${id}/resolve`, body);
-  for (const body of [null, {}, { action: "reject" }, { action: "reply", note: " " }, { action: "reply", note: 5 },
-    { action: "approve", actor: "" }, { action: "approve", source: null }]) {
-    await assert.rejects(resolve(reply.id, body), { status: 400 });
-  }
-  await assert.rejects(resolve("missing", { action: "defer" }), { status: 404 });
+  const resolve = async (id: string, action: "approve" | "defer" | "reply", note?: unknown) => {
+    const { confirmationToken } = await post<{ confirmationToken: string }>("/v1/m4/confirmations", {
+      action: `decision_${action}`, decisionId: id,
+    });
+    return post<Decision>(`/v1/m4/decisions/${id}/resolve`, { action, note, confirmationToken });
+  };
+  for (const note of [undefined, " ", 5]) await assert.rejects(resolve(reply.id, "reply", note), { status: 400 });
+  assert.deepEqual(store.listOperatorAudit({ action: "decision_reply" }).map(({ outcome }) => outcome),
+    ["denied", "denied", "denied"]);
+  await assert.rejects(resolve("missing", "defer"), { status: 404 });
   assert.equal(store.listDecisionEvents(reply.id).length, 1);
-  const deferredResult = await resolve(deferred.id, { action: "defer", note: "Wait for the review" });
+  const deferredResult = await resolve(deferred.id, "defer");
   assert.equal(deferredResult.status, "deferred");
-  assert.equal(deferredResult.rationale, "Wait for the review");
-  await assert.rejects(resolve(deferred.id, { action: "defer" }), { status: 409 });
+  assert.equal(deferredResult.rationale, null);
+  await assert.rejects(resolve(deferred.id, "defer"), { status: 409 });
   assert.deepEqual(await client.request("GET", "/v1/decisions?status=deferred"), [deferredResult]);
 
-  const approvedResult = await resolve(approved.id, { action: "approve", actor: "owner@example.test", note: "Ship today" });
+  const approvedResult = await resolve(approved.id, "approve");
   assert.equal(approvedResult.status, "approved");
   assert.equal(approvedResult.answer, entry.recommendation);
-  assert.equal(approvedResult.rationale, "Ship today");
-  assert.equal(approvedResult.decidedBy, "owner@example.test");
+  assert.equal(approvedResult.rationale, null);
+  assert.equal(approvedResult.decidedBy, owner);
   assert(approvedResult.decidedAt);
   assert.deepEqual(store.listDecisionEvents(approved.id).at(-1), {
-    id: store.listDecisionEvents(approved.id).at(-1)?.id, decisionId: approved.id, kind: "answered", actor: "owner@example.test",
+    id: store.listDecisionEvents(approved.id).at(-1)?.id, decisionId: approved.id, kind: "answered", actor: owner,
     createdAt: approvedResult.decidedAt,
-    detail: { action: "approve", status: "approved", source: "dashboard_v2", resolution: entry.recommendation, note: "Ship today" },
+    detail: { action: "approve", status: "approved", source: "dashboard_v2", resolution: entry.recommendation, note: null },
   });
-  const replied = await resolve(reply.id, { action: "reply", note: "  Release next week  " });
+  const replied = await resolve(reply.id, "reply", "  Release next week  ");
   assert.equal(replied.status, "resolved");
   assert.equal(replied.answer, "Release next week");
   assert.equal((await client.request<DecisionVerification>("GET", `/v1/decisions/${reply.id}/verify`)).valid, false);
-  await assert.rejects(resolve(reply.id, { action: "approve" }), { status: 409 });
+  await assert.rejects(resolve(reply.id, "approve"), { status: 409 });
   assert.deepEqual(new Set((await client.request<Decision[]>("GET", "/v1/decisions?status=all")).map(({ status }) => status)),
     new Set(["deferred", "approved", "resolved"]));
-  const later = await resolve(deferred.id, { action: "approve" });
+  const later = await resolve(deferred.id, "approve");
   assert.equal(later.status, "approved");
   assert.equal(store.listDecisionEvents(deferred.id).length, 3);
 
@@ -361,7 +370,7 @@ test("decision quick actions are audited, discoverable, and reflected in the dig
   assert.deepEqual(digest.sections.decisions, []);
   assert.equal(digest.sections.decisionActions.length, 4);
   assert.match(digest.markdown, /Recent dashboard decisions/);
-  assert.match(digest.markdown, /deferred · Wait for the review/);
+  assert.match(digest.markdown, /deferred/);
   assert.match(digest.markdown, /replied · Release next week/);
 });
 
@@ -1227,7 +1236,11 @@ test("M4 owner routes fail closed when the server Access, owner, or Chief PM set
     }
     assert.deepEqual(await client.request("GET", "/v1/health"), { ok: true });
     const decision = store.createDecision({ ...entry, evidence: {}, options: ["Approve", "Defer"] });
-    assert.equal((await client.request<Decision>("POST", `/v1/decisions/${decision.id}/resolve`, { action: "approve" })).status,
+    await assert.rejects(client.request("POST", `/v1/decisions/${decision.id}/resolve`, { action: "approve" }), { status: 404 });
+    assert.equal(store.getDecision(decision.id)?.status, "pending");
+    assert.equal((await client.request<Decision>("POST", `/v1/decisions/${decision.id}/answer`, {
+      status: "approved", decidedBy: actor, answer: decision.recommendation,
+    })).status,
       "approved");
   }
 });
@@ -1372,7 +1385,7 @@ test("M4 owner decision actions bind confirmations to actor, action and decision
   }
 });
 
-test("M4 rolls back decision resolution if the success audit cannot be written", async (t) => {
+test("M4 rolls back a decision reply if the success audit cannot be written", async (t) => {
   const access = fixtureAccess();
   const owner = "fixture-owner@example.test";
   const { socketPath, store } = await fixture(t, () => new Date(), {
@@ -1386,12 +1399,14 @@ test("M4 rolls back decision resolution if the success audit cannot be written",
     return record(input);
   });
   const { confirmationToken } = await post<{ confirmationToken: string }>("/v1/m4/confirmations", {
-    action: "decision_approve", decisionId: decision.id,
+    action: "decision_reply", decisionId: decision.id,
   });
-  await assert.rejects(post(`/v1/m4/decisions/${decision.id}/resolve`, { action: "approve", confirmationToken }), { status: 500 });
+  await assert.rejects(post(`/v1/m4/decisions/${decision.id}/resolve`, {
+    action: "reply", note: "Wait for the review", confirmationToken,
+  }), { status: 500 });
   assert.equal(store.getDecision(decision.id)?.status, "pending");
   assert.deepEqual(store.listDecisionEvents(decision.id).map(({ kind }) => kind), ["created"]);
-  assert.deepEqual(store.listOperatorAudit({ action: "decision_approve" }).map(({ outcome }) => outcome), ["failed", "intent"]);
+  assert.deepEqual(store.listOperatorAudit({ action: "decision_reply" }).map(({ outcome }) => outcome), ["failed", "intent"]);
 });
 
 test("malformed Cloudflare Access configuration leaves reads running and denies M4 writes", async (t) => {

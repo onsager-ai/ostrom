@@ -15,6 +15,7 @@ import { OutboundConnectorAdapter, outboundConnectorCapabilities } from "./outbo
 import { DecisionStateError, M4AuditWriteError, PlatformNotFoundError, PlatformValidationError, validateHostEndpoint } from "./store.ts";
 import type { PlatformStore, RecordOperatorAuditInput } from "./store.ts";
 import type { T3OrchestratorAdapter } from "./t3-orchestrator-adapter.ts";
+import { decisionQuickActions } from "./types.ts";
 
 const sessionRoutes = /^\/v1\/m4\/sessions\/(start|send|interrupt|stop|lifecycle)$/;
 const hostRoutes = /^\/v1\/m4\/hosts\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(pair\/complete|full-access|unlink)$/;
@@ -34,7 +35,11 @@ const lifecycleActions = ["settle", "unsettle", "archive", "unarchive"] as const
 
 export function isM4WriteRoute(path: string): boolean {
   return path === confirmations || path === pairingStart || sessionRoutes.test(path)
-    || hostRoutes.test(path) || decisionResolveRoute.test(path) || Object.hasOwn(connectorOwnerRoutes, path);
+    || hostRoutes.test(path) || isM4DecisionResolveRoute(path) || Object.hasOwn(connectorOwnerRoutes, path);
+}
+
+export function isM4DecisionResolveRoute(path: string): boolean {
+  return decisionResolveRoute.test(path);
 }
 
 export class M4BusyError extends Error {}
@@ -207,13 +212,17 @@ export class M4Control {
   }
 
   private resolveDecision(decisionId: string, body: Record<string, unknown>, identity: string | M4WritePolicyError) {
-    const action = body.action === "approve" ? "decision_approve" : body.action === "defer" ? "decision_defer" : null;
+    const resolution = decisionQuickActions.find((action) => action === body.action);
+    let action: DecisionOperatorAction | undefined;
     let actor: VerifiedOwnerActor | undefined;
+    let note: string | undefined;
     try {
       actor = this.requireOwner(identity instanceof M4WritePolicyError && identity.code === "policy_unconfigured"
         ? new M4WritePolicyError("owner_identity_required", "a verified Cloudflare Access email is required") : identity);
-      if (action === null) throw new PlatformValidationError("invalid decision action");
-      this.consumeConfirmation(body.confirmationToken, actor, { action, decisionId, hostId: null, sessionId: null, userCode: null, secondStep: false });
+      if (resolution === undefined) throw new PlatformValidationError("invalid decision action");
+      action = `decision_${resolution}`;
+      if (resolution === "reply") note = text(body.note, "note", 16 * 1024);
+      this.consumeConfirmation(body.confirmationToken, actor, { action, decisionId, hostId: null, sessionId: null, secondStep: false });
     } catch (error) {
       const denial = error instanceof M4WritePolicyError ? error : new M4WritePolicyError("invalid_input", "invalid decision action");
       this.store.recordOperatorDenial(denial, action ?? "decision_resolve", actor, null, null, null, null, decisionId);
@@ -226,7 +235,7 @@ export class M4Control {
     };
     this.store.recordOperatorAudit({ ...audit, outcome: "intent" });
     try {
-      return this.store.resolveConfirmedDecision(decisionId, action === "decision_approve" ? "approve" : "defer", actor, clientRequestId);
+      return this.store.resolveConfirmedDecision(decisionId, resolution, actor, clientRequestId, note);
     } catch (error) {
       const reason = error instanceof DecisionStateError ? "decision_state"
         : error instanceof PlatformNotFoundError ? "decision_not_found" : null;

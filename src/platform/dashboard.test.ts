@@ -163,16 +163,11 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
       const path = `/v1/decisions/${decision.id}/resolve`;
       const body = JSON.stringify({ action: "defer" });
       const json = { origin: url.origin, "content-type": "application/json" };
-      assert.equal((await read(url, path, json, "POST", body)).status, 401);
-      assert.equal((await read(url, path, { ...json, ...headers }, "POST", body)).status, 200);
-      assert.equal(store.getDecision(decision.id)?.status, "deferred");
+      assert.equal((await read(url, path, json, "POST", body)).status, 404);
+      assert.equal((await read(url, path, { ...json, ...headers }, "POST", body)).status, 404);
       const refreshed = JSON.parse((await read(url, "/v1/decisions?status=all&authority=owner", headers)).body);
-      assert.equal(refreshed.find(({ id }: { id: string }) => id === decision.id)?.status, "deferred");
-      const approval = await read(url, path, { ...json, ...headers }, "POST", JSON.stringify({ action: "approve" }));
-      assert.equal(approval.status, 200);
-      assert.equal(JSON.parse(approval.body).status, "approved");
-      assert.equal(JSON.parse(approval.body).decidedBy, "dashboard-bearer");
-      assert.equal((await read(url, path, { ...json, ...headers }, "POST", body)).status, 409);
+      assert.equal(refreshed.find(({ id }: { id: string }) => id === decision.id)?.status, "pending");
+      assert.equal(store.listDecisionEvents(decision.id).length, 1);
     } finally {
       await dashboard.close();
     }
@@ -288,19 +283,9 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   const path = `/v1/decisions/${decision.id}/resolve`;
   const body = JSON.stringify({ action: "approve", actor: "forged", source: "forged" });
   const writeHeaders = { ...headers, origin: publicUrl, "content-type": "application/json", "sec-fetch-site": "same-origin" };
-  for (const additional of [
-    {}, { "cf-access-authenticated-user-email": "other@example.test" },
-    { "cf-access-authenticated-user-email": email, "cf-access-jwt-assertion": "invalid" },
-    { "cf-access-authenticated-user-email": [email, email] },
-  ]) assert.equal((await read(url, path, { ...writeHeaders, ...additional }, "POST", body)).status, 403);
+  assert.equal((await read(url, path, { ...writeHeaders, "cf-access-authenticated-user-email": email }, "POST", body)).status, 404);
   assert.equal(store.getDecision(decision.id)?.status, "pending");
-  const approved = await read(url, path, { ...writeHeaders, "cf-access-authenticated-user-email": email }, "POST", body);
-  assert.equal(approved.status, 200);
-  assert.equal(JSON.parse(approved.body).decidedBy, email);
-  const event = store.listDecisionEvents(decision.id).at(-1);
-  assert.equal(event?.actor, email);
-  assert.deepEqual(event?.detail, { action: "approve", status: "approved", source: "dashboard_v2",
-    resolution: decisionInput.recommendation, note: null });
+  assert.equal(store.listDecisionEvents(decision.id).length, 1);
 });
 
 test("public dashboard enforces proxy headers and keeps the bearer token out of the browser", async (t) => {
@@ -378,7 +363,7 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
   assert.deepEqual(calls.slice(5), ["/v1/digest?window=weekly", "/v1/health/summary", "/v1/friction?status=open", "/v1/prs"]);
 });
 
-test("dashboard bearer writes enforce same-origin JSON and the body limit, and stamp the audit", async (t) => {
+test("dashboard decision writes enforce same-origin JSON, the body limit, and owner authentication", async (t) => {
   const options = await publicOptions(t);
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());
@@ -388,7 +373,7 @@ test("dashboard bearer writes enforce same-origin JSON and the body limit, and s
   t.after(() => dashboard.close());
   const url = new URL(dashboard.url);
   const decision = store.createDecision(decisionInput);
-  const path = `/v1/decisions/${decision.id}/resolve`;
+  const path = `/v1/m4/decisions/${decision.id}/resolve`;
   const body = JSON.stringify({ action: "reply", note: "Retest first", actor: "forged", source: "forged" });
   const headers = { ...proxyHeaders, origin: publicUrl, "sec-fetch-site": "same-origin", "content-type": "application/json; charset=utf-8" };
   const post = (overrides: OutgoingHttpHeaders = {}, payload = body) => {
@@ -398,7 +383,7 @@ test("dashboard bearer writes enforce same-origin JSON and the body limit, and s
   assert.equal((await post({ authorization: undefined, "cf-access-authenticated-user-email": "owner@example.test" })).status, 401);
   assert.equal((await post({ authorization: `Bearer ${"0".repeat(64)}` })).status, 401);
   for (const overrides of [
-    { origin: "https://evil.example" }, { origin: "null" }, { host: url.host }, { "sec-fetch-site": "same-site" },
+    { origin: "https://evil.example" }, { origin: "null" }, { origin: undefined }, { host: url.host }, { "sec-fetch-site": "same-site" },
     { "sec-fetch-site": "cross-site" }, { "content-type": undefined }, { "content-type": "text/plain" },
   ]) assert.equal((await post(overrides)).status, 403);
   assert.equal((await post({}, "[]")).status, 400);
@@ -408,22 +393,22 @@ test("dashboard bearer writes enforce same-origin JSON and the body limit, and s
   assert.equal((await post({ "transfer-encoding": "chunked" }, large)).status, 403);
   for (const [method, otherPath] of [
     ["PUT", path], ["DELETE", path], ["OPTIONS", path], ["POST", path + "/"],
-    ["POST", `/v1/decisions/${decision.id}/answer`], ["POST", "/v1/factory"], ["POST", "/v1/adoption/detail"],
+    ["POST", `/v1/decisions/${decision.id}/answer`], ["POST", `/v1/decisions/${decision.id}/decide`],
+    ["POST", `/v1/decisions/${decision.id}/supersede`], ["POST", "/v1/factory"], ["POST", "/v1/adoption/detail"],
   ] as const) {
     const response = await read(url, otherPath, headers, method, body);
     assert.equal(response.status, 405);
     assert.equal(response.headers.allow, "GET");
   }
+  const result = await post();
+  assert.equal(result.status, 403);
+  assert.equal(JSON.parse(result.body).code, "owner_identity_required");
   assert.equal(store.getDecision(decision.id)?.status, "pending");
   assert.equal(store.listDecisionEvents(decision.id).length, 1);
-  const result = await post();
-  assert.equal(result.status, 200);
-  assert.equal(JSON.parse(result.body).decidedBy, "dashboard-bearer");
-  assert.equal(JSON.parse(result.body).answer, "Retest first");
-  const event = store.listDecisionEvents(decision.id).at(-1);
-  assert.equal(event?.actor, "dashboard-bearer");
-  assert.deepEqual(event?.detail, { action: "reply", status: "resolved", source: "dashboard_v2",
-    resolution: "Retest first", note: "Retest first" });
+  const [audit] = store.listOperatorAudit();
+  assert.equal(audit?.actor, "unverified");
+  assert.equal(audit?.outcome, "denied");
+  assert.deepEqual(audit?.detail, { policyDenial: "owner_identity_required", decisionId: decision.id });
 });
 
 test("public dashboard verifies Access JWTs and refreshes its key cache at a bounded rate", async (t) => {
@@ -920,7 +905,7 @@ async function previewFunctions(proxy: boolean, responseFor = (_path: string): u
   element("host-count").textContent = "Connecting…";
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
-    ({ resolveDecision, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation })`, {
+    ({ decisionsView, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation })`, {
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
       createElement: mockPreviewElement,
@@ -973,6 +958,7 @@ interface PreviewTestElement {
   setAttribute(name: string, value: string): void;
   removeAttribute(name: string): void;
   querySelector(tag: string): PreviewTestElement | undefined;
+  querySelectorAll(tag: string): PreviewTestElement[];
   focus(): void;
   showModal(): void;
   close(): void;
@@ -992,6 +978,7 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     setAttribute(name: string, value: string) { attrs.set(name, value); },
     removeAttribute(name: string) { attrs.delete(name); },
     querySelector(tag) { return children.flatMap(previewNodes).find((node) => node.tag === tag); },
+    querySelectorAll(tag) { return children.flatMap(previewNodes).filter((node) => node.tag === tag); },
     focus() {},
     showModal() { this.open = true; },
     close() { this.open = false; },
@@ -999,24 +986,61 @@ function mockPreviewElement(tag: string): PreviewTestElement {
   };
 }
 
-test("preview decision actions keep dashboard auth and use only the allowed request fields", async () => {
+test("Inbox requires explicit confirmation before approving, deferring, or replying", async () => {
   for (const proxy of [false, true]) {
-    const { functions, calls, routes, token } = await previewFunctions(proxy);
-    assert.deepEqual(routes, proxy ? [] : ["/preview"]);
-    await functions.resolveDecision("example", "approve");
-    await functions.resolveDecision("example", "defer");
-    await functions.resolveDecision("example", "reply", "<script>treated as text</script>");
-    await assert.rejects(functions.resolveDecision("conflict", "approve"), { status: 409 });
-    assert.deepEqual(calls.slice(0, 3).map(({ options }) => JSON.parse(String(options.body))), [
-      { action: "approve" }, { action: "defer" }, { action: "reply", note: "<script>treated as text</script>" },
-    ]);
-    for (const { path, options } of calls) {
-      assert.match(path, /^\/v1\/decisions\/[^/]+\/resolve$/);
-      assert.equal(options.method, "POST");
-      assert.equal(options.redirect, "error");
-      const headers = new Headers(options.headers);
-      assert.equal(headers.get("content-type"), "application/json");
-      assert.equal(headers.get("authorization"), proxy ? null : `Bearer ${token}`);
+    for (const [action, label, confirmLabel, status] of [
+      ["approve", "Approve Recommendation", "Confirm approval", "approved"],
+      ["defer", "Defer", "Confirm defer", "deferred"],
+      ["reply", "Send Reply", "Confirm reply", "resolved"],
+    ] as const) {
+      const decision = { ...decisionInput, id: "fixture-decision", status: "pending" };
+      const resolvePath = `/v1/m4/decisions/${decision.id}/resolve`;
+      const { functions, calls, token } = await previewFunctions(proxy, (path) => {
+        if (path.startsWith("/v1/decisions?")) return [decision];
+        if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
+        if (path === resolvePath) return { ...decision, status };
+        return [];
+      });
+      const target = mockPreviewElement("div");
+      functions.decisionsView(target);
+      await browserTurn();
+      const click = (name: string) => {
+        const handler = previewNodes(target).find((node) => node.tag === "button" && node.textContent === name)?.events.get("click");
+        assert(handler, name);
+        handler();
+      };
+      const writes = () => calls.filter(({ options }) => options.method === "POST");
+      const reply = target.querySelector("textarea");
+      assert(reply);
+      if (action === "reply") {
+        click(label);
+        assert.equal(writes().length, 0);
+        reply.value = "Review the fixture first";
+        reply.events.get("input")?.();
+      }
+      click(label);
+      await browserTurn();
+      assert.deepEqual(writes().map(({ path }) => path), ["/v1/m4/confirmations"]);
+      assert.match(previewText(target), /Confirm within 2 minutes/);
+      click("Cancel");
+      assert.equal(writes().length, 1);
+      click(label);
+      await browserTurn();
+      click(confirmLabel);
+      await browserTurn();
+      const issue = ["/v1/m4/confirmations", { action: `decision_${action}`, decisionId: decision.id }];
+      assert.deepEqual(writes().map(({ path, options }) => [path, JSON.parse(String(options.body))]), [
+        issue, issue, [resolvePath, {
+          action, confirmationToken: "fixture-confirmation", ...(action === "reply" ? { note: reply.value } : {}),
+        }],
+      ]);
+      for (const { options } of writes()) {
+        assert.equal(options.redirect, "error");
+        assert.equal(options.referrerPolicy, "same-origin");
+        const headers = new Headers(options.headers);
+        assert.equal(headers.get("content-type"), "application/json");
+        assert.equal(headers.get("authorization"), proxy ? null : `Bearer ${token}`);
+      }
     }
   }
 });
@@ -1668,16 +1692,44 @@ test("M4 dashboard-sensitive reads require Access-authenticated owners and write
   const decisionPath = `/v1/m4/decisions/${decision.id}/resolve`;
   const confirmationToken = await issue("decision_approve", { decisionId: decision.id });
   const payload = { action: "approve", confirmationToken, actor: other };
-  for (const extra of [...rejected, { ...access(owner), "sec-fetch-site": "cross-site" }]) {
-    assert.equal((await post(decisionPath, payload, extra)).status, 403);
+  assert.equal((await post(`/v1/decisions/${decision.id}/resolve`, payload)).status, 404);
+  assert.deepEqual(store.listOperatorAudit({ action: "decision_approve" }), []);
+  for (const extra of rejected) {
+    const denied = await post(decisionPath, payload, extra);
+    assert.equal(denied.status, 403);
+    assert.equal(JSON.parse(denied.body).code, "owner_identity_required");
+    const [audit] = store.listOperatorAudit({ limit: 1 });
+    assert.equal(audit?.outcome, "denied");
+    assert.deepEqual(audit?.detail, { policyDenial: "owner_identity_required", decisionId: decision.id });
   }
+  assert.equal((await post(decisionPath, payload, { ...access(owner), "sec-fetch-site": "cross-site" })).status, 403);
   assert.equal(store.getDecision(decision.id)?.status, "pending");
   const approved = await post(decisionPath, payload);
   assert.equal(approved.status, 200);
   assert.equal(JSON.parse(approved.body).decidedBy, owner);
   assert.equal(JSON.parse(approved.body).status, "approved");
-  // The Access-authenticated viewer reaches the API, where the owner check records the denial.
   assert.deepEqual(store.listOperatorAudit({ action: "decision_approve" }).map(({ outcome }) => outcome), ["succeeded", "intent", "denied"]);
+
+  const replyDecision = store.createDecision(decisionInput);
+  const replyPath = `/v1/m4/decisions/${replyDecision.id}/resolve`;
+  const reply = { action: "reply", note: "Retest first", confirmationToken: await issue("decision_reply", { decisionId: replyDecision.id }) };
+  const mismatched = await post(replyPath, { ...reply, confirmationToken: await issue("decision_approve", { decisionId: replyDecision.id }) });
+  assert.equal(mismatched.status, 403);
+  assert.equal(JSON.parse(mismatched.body).code, "confirmation_required");
+  assert.equal(store.getDecision(replyDecision.id)?.status, "pending");
+  const sent = await post(replyPath, reply);
+  assert.equal(sent.status, 200);
+  assert.equal(JSON.parse(sent.body).status, "resolved");
+  assert.equal(JSON.parse(sent.body).answer, reply.note);
+  const conflict = await post(replyPath, { ...reply, confirmationToken: await issue("decision_reply", { decisionId: replyDecision.id }) });
+  assert.equal(conflict.status, 409);
+  const [deniedConflict, conflictIntent, succeeded, intent, deniedMismatch] = store.listOperatorAudit({ action: "decision_reply" });
+  assert.deepEqual([deniedConflict?.outcome, conflictIntent?.outcome, succeeded?.outcome, intent?.outcome, deniedMismatch?.outcome],
+    ["denied", "intent", "succeeded", "intent", "denied"]);
+  assert.equal(deniedConflict?.reason, "decision_state");
+  assert.equal(deniedConflict?.clientRequestId, conflictIntent?.clientRequestId);
+  assert.equal(succeeded?.clientRequestId, intent?.clientRequestId);
+  assert.deepEqual(succeeded?.detail, { decisionId: replyDecision.id });
 });
 
 test("a local dashboard bearer without an authenticated owner email cannot write M4", async (t) => {

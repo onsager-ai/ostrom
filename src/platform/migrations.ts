@@ -776,6 +776,21 @@ ${operatorAuditIndexesAndTriggers}
   DROP TABLE operator_audit_log_v25;
   ${operatorAuditIndexesAndTriggers}
   `,
+  `
+  ALTER TABLE operator_audit_log RENAME TO operator_audit_log_v26;
+  ${operatorAuditTable(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))",
+    ", 'lifecycle', 'decision_approve', 'decision_defer', 'decision_resolve', 'connector_pair_approve', 'connector_pair_deny', 'credential_ttl_update', 'decision_reply'",
+    "'intent', 'succeeded', 'blocked', 'failed', 'denied'",
+    " OR action IN ('decision_approve', 'decision_defer', 'decision_reply') OR action IN ('credential_ttl_update', 'connector_pair_approve', 'connector_pair_deny')")}
+  INSERT INTO operator_audit_log
+    (id, occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode,
+      reason, client_request_id, outcome, detail_json)
+  SELECT id, occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode,
+    reason, client_request_id, outcome, detail_json
+  FROM operator_audit_log_v26;
+  DROP TABLE operator_audit_log_v26;
+  ${operatorAuditIndexesAndTriggers}
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
