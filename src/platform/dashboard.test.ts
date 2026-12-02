@@ -1692,23 +1692,23 @@ test("M4 dashboard-sensitive reads require Access-authenticated owners and write
   const decisionPath = `/v1/m4/decisions/${decision.id}/resolve`;
   const confirmationToken = await issue("decision_approve", { decisionId: decision.id });
   const payload = { action: "approve", confirmationToken, actor: other };
+  const auditBeforeLegacy = store.listOperatorAudit();
   assert.equal((await post(`/v1/decisions/${decision.id}/resolve`, payload)).status, 404);
-  assert.deepEqual(store.listOperatorAudit({ action: "decision_approve" }), []);
+  assert.deepEqual(store.listOperatorAudit(), auditBeforeLegacy);
   for (const extra of rejected) {
     const denied = await post(decisionPath, payload, extra);
     assert.equal(denied.status, 403);
     assert.equal(JSON.parse(denied.body).code, "owner_identity_required");
-    const [audit] = store.listOperatorAudit({ limit: 1 });
-    assert.equal(audit?.outcome, "denied");
-    assert.deepEqual(audit?.detail, { policyDenial: "owner_identity_required", decisionId: decision.id });
   }
   assert.equal((await post(decisionPath, payload, { ...access(owner), "sec-fetch-site": "cross-site" })).status, 403);
+  assert.deepEqual(store.listOperatorAudit({ action: "decision_resolve" }).map(({ outcome, detail }) => ({ outcome, detail })),
+    rejected.map(() => ({ outcome: "denied", detail: { policyDenial: "owner_identity_required", decisionId: decision.id } })));
   assert.equal(store.getDecision(decision.id)?.status, "pending");
   const approved = await post(decisionPath, payload);
   assert.equal(approved.status, 200);
   assert.equal(JSON.parse(approved.body).decidedBy, owner);
   assert.equal(JSON.parse(approved.body).status, "approved");
-  assert.deepEqual(store.listOperatorAudit({ action: "decision_approve" }).map(({ outcome }) => outcome), ["succeeded", "intent", "denied"]);
+  assert.deepEqual(store.listOperatorAudit({ action: "decision_approve" }).map(({ outcome }) => outcome), ["succeeded", "intent"]);
 
   const replyDecision = store.createDecision(decisionInput);
   const replyPath = `/v1/m4/decisions/${replyDecision.id}/resolve`;
