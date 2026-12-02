@@ -134,7 +134,7 @@ async function* sseData(response: Response): AsyncGenerator<string> {
 
 export class T3McpTransport {
   readonly #mcpUrl: string;
-  readonly #accessToken: string;
+  readonly #accessToken: string | undefined;
   readonly #privateHeaders: Readonly<Record<string, string>>;
   #nextId = 1;
   readonly #metadata: T3McpRequestMetadata = {
@@ -143,7 +143,7 @@ export class T3McpTransport {
     "io.modelcontextprotocol/clientInfo": { name: "ostrom", version: "0.1.0" },
   };
 
-  constructor(target: Pick<T3TargetConfig, "mcpUrl">, accessToken: string, privateHeaders: Readonly<Record<string, string>> = {}) {
+  constructor(target: Pick<T3TargetConfig, "mcpUrl">, accessToken: string | undefined, privateHeaders: Readonly<Record<string, string>> = {}) {
     this.#mcpUrl = target.mcpUrl;
     this.#accessToken = accessToken;
     this.#privateHeaders = privateHeaders;
@@ -255,7 +255,7 @@ export class T3McpTransport {
   async #post(request: Request, signal?: AbortSignal): Promise<Response> {
     const headers: Record<string, string> = {
       ...this.#privateHeaders,
-      authorization: `Bearer ${this.#accessToken}`,
+      ...(this.#accessToken === undefined ? {} : { authorization: `Bearer ${this.#accessToken}` }),
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
       "mcp-protocol-version": T3_MCP_PROTOCOL_VERSION,

@@ -1,0 +1,30 @@
+[Unit]
+Description=Ostrom host connector
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=128M
+CPUQuota=15%
+UMask=0077
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=%h/.local/state/ostrom
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+EnvironmentFile=-%h/.config/ostrom/connector.env
+ExecStart=%h/.local/bin/ostrom connect --daemon
+
+[Install]
+WantedBy=default.target

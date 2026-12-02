@@ -150,3 +150,15 @@ test("unified CLI rejects thread controls and host pairing before transport", as
   assert.match(help.stdout, /^usage: ostrom /);
   assert.doesNotMatch(help.stdout, /auth t3|pairing-code/);
 });
+
+test("the connector CLI is local and documents operator and systemd use", async () => {
+  const ssh = () => assert.fail("connector commands must never reach SSH");
+  const env = { OSTROM_REMOTE: "fixture-target" };
+  const result = await ostrom(["connect", "--help"], { env, ssh });
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /For operator and systemd use only/);
+  assert.match(result.stdout, /OSTROM_T3_TOKEN_PATH/);
+  assert.match((await ostrom(["--help"], { env, ssh })).stdout, /connect --help/);
+  assert.equal((await ostrom(["connect"], { env, ssh })).code, 2);
+  assert.equal((await ostrom(["connect", "--daemon", "--server", "https://connect.example.test"], { env, ssh })).code, 2);
+});

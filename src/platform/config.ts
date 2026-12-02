@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { parseEnv } from "node:util";
 
 import type { T3TargetConfig } from "../connectors/t3/index.ts";
 import type { AdoptionProduct } from "./types.ts";
@@ -14,6 +15,15 @@ export interface PlatformT3Host extends T3TargetConfig {
 function configPath(file: string, env: NodeJS.ProcessEnv): string {
   const config = env["XDG_CONFIG_HOME"] ?? "";
   return join(isAbsolute(config) ? config : join(homedir(), ".config"), "ostrom", file);
+}
+
+export async function loadConnectorServerKeyFingerprint(env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  try {
+    return parseEnv(await readFile(configPath("connector.env", env), "utf8")).OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }
 
 export function defaultHostsConfigPath(env: NodeJS.ProcessEnv = process.env): string {
