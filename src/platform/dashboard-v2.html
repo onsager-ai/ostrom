@@ -362,6 +362,9 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-view .seg { gap: 4px; padding: 4px; border-radius: 12px }
 .fleet-view .seg button { min-height: 36px; padding: 6px 10px; border-radius: 8px; font-size: 15px; font-weight: 500 }
 .fleet-view .seg button[aria-pressed="true"] { background: var(--raised); color: var(--ink); font-weight: 500; text-decoration: underline }
+@media (max-width: 375px) {
+  .fleet-view .seg { gap: 0 }
+}
 .fleet h2, .fleet-inspector h2 { font-size: 20px; font-weight: 600; line-height: 1.25 }
 .fleet h3, .fleet-inspector h3 { font-size: 18px; font-weight: 600; line-height: 1.25 }
 .fleet-box {
@@ -2359,7 +2362,7 @@ dialog.fleet-inspector {
   }
   async function readLaneDirectory() {
     const [lanes, goals, health, digest, linkedPrs, decisions] = await Promise.all([
-      read("/v1/lanes"), read("/v1/goals"), read("/v1/health/summary"), readDigest(), read("/v1/prs"), read("/v1/decisions?status=all"),
+      read("/v1/lanes"), read("/v1/goals"), read("/v1/health/summary"), readDigest(), read("/v1/prs"), read(decisionsPath),
     ]);
     const now = Date.now();
     const week = utcDay(now - ((new Date(now).getUTCDay() + 6) % 7) * dayMs);
@@ -2372,12 +2375,12 @@ dialog.fleet-inspector {
     const waiting = new Set(health.agents.filter(({ status }) => status === "waiting").map(({ id }) => id));
     const directory = lanes.map((lane) => {
       const goal = current.get(lane.id) ?? latest.get(lane.id);
-      const laneDecisions = openDecisions(decisions.filter(({ authority }) => authority === "owner"), lane);
+      const laneDecisions = openDecisions(decisions, lane);
       const scoped = laneAlerts(lane, lanes, alerts);
       const state = laneState(lane, goal, scoped.some(isOwnerAlert), waiting.has(lane.ownerAgentId) || laneDecisions.length > 0);
       return { lane, goal, state, decisions: laneDecisions, alerts: scoped };
     });
-    return { directory, decisions, health };
+    return { directory, health };
   }
   const fleetSpendPath = "/v1/spend/summary?period=daily&includeLanes=true";
   const fleetStatuses = { running: "Running", waiting: "Waiting", blocked: "Blocked", idle: "Idle", offline: "Offline", unknown: "Unknown" };
@@ -2529,6 +2532,7 @@ dialog.fleet-inspector {
 
   function fleetDependencies(entries, decisions, parents, laneByAgent) {
     const agents = entries.flatMap(({ sessions }) => sessions.map(({ agent }) => agent));
+    const lanes = new Map(entries.map(({ lane }) => [lane.id, lane]));
     const dependencies = [];
     for (const agent of agents) {
       if (agent.status === "offline") continue;
@@ -2541,17 +2545,15 @@ dialog.fleet-inspector {
         if (to && to.id !== from.id) dependencies.push({ from, to, summary: `${sessionLabel(agent)} is waiting for ${sessionLabel(target)}` });
       }
     }
-    for (const { lane: to } of entries) {
-      for (const decision of openDecisions(decisions, to)) {
-        const ref = decision.requestedBy;
-        if (!ref) continue;
-        const requester = singleMatch(agents.filter((agent) => ref === agent.id || ref === agent.externalRef
-          || agent.externalRef && ref === agentThread(agent)));
-        const from = requester && laneByAgent.get(requester.id);
-        if (from && from.id !== to.id) {
-          dependencies.push({ from, to, summary: `${sessionLabel(requester)} requested a decision`,
-            detail: `${decision.category ? `${words(decision.category)} · ` : ""}${timestamp(decision.createdAt)}` });
-        }
+    for (const { laneId, requestedBy, category, createdAt } of decisions) {
+      const to = lanes.get(laneId);
+      if (!to || !requestedBy) continue;
+      const requester = singleMatch(agents.filter((agent) => requestedBy === agent.id || requestedBy === agent.externalRef
+        || agent.externalRef && requestedBy === agentThread(agent)));
+      const from = requester && laneByAgent.get(requester.id);
+      if (from && from.id !== to.id) {
+        dependencies.push({ from, to, summary: `${sessionLabel(requester)} requested a decision`,
+          detail: `${category ? `${words(category)} · ` : ""}${timestamp(createdAt)}` });
       }
     }
     return dependencies;
@@ -2753,7 +2755,8 @@ dialog.fleet-inspector {
       parents = scope.parents;
       const byLane = new Map((spend.lanes ?? []).map((item) => [item.laneId, item]));
       entries = fleetLanes(directory, health, scope.laneByAgent).map((entry) => ({ ...entry, spend: byLane.get(entry.lane.id) }));
-      dependencies = fleetDependencies(entries, result.decisions, parents, scope.laneByAgent);
+      const decisionRefs = health.laneDecisionRefs ?? directory.flatMap(({ decisions }) => decisions);
+      dependencies = fleetDependencies(entries, decisionRefs, parents, scope.laneByAgent);
       fleetOverview(overview, entries, spend);
       if (body.children[0] !== content) body.replaceChildren(content);
       renderDirectory();

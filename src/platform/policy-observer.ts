@@ -88,8 +88,12 @@ export function readPlatformHealth(store: PlatformStore, {
     return remainingMs > 0 && remainingMs <= tokenWarnDays * 86_400_000
       ? [{ hostId: host.hostId, expiresAt: host.tokenExpiresAt, remainingMs }] : [];
   });
+  const pending = pendingDecisions(store);
+  const laneDecisionRefs = [...pending, ...store.listDecisions({ status: "deferred" })]
+    .filter(({ laneId }) => laneId !== null)
+    .map(({ laneId, requestedBy, category, createdAt }) => ({ laneId, requestedBy, category, createdAt }));
   return {
-    hosts, agents, activeRuns, stalledRuns, latestRuns, tokenExpiryWarnings,
+    hosts, agents, activeRuns, stalledRuns, latestRuns, laneDecisionRefs, tokenExpiryWarnings,
     factory: store.readFactoryMetrics(new Date(now).toISOString()),
     ownerQuestionCardsByDay: ownerQuestionCardsByDay(store, now, 7),
     githubPrs: store.listGitHubPrChecks(),
@@ -97,7 +101,7 @@ export function readPlatformHealth(store: PlatformStore, {
     ...readBudgetsAndSpend(store, now),
     waits: store.listOpenT3Waits(),
     unhealthyHosts: hosts.filter((host) => ["stale", "disconnected", "auth_expired"].includes(host.connectionState)),
-    pendingOwnerDecisions: pendingDecisions(store).filter((decision) => decision.authority === "owner"),
+    pendingOwnerDecisions: pending.filter((decision) => decision.authority === "owner"),
   };
 }
 

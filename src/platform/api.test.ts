@@ -58,7 +58,7 @@ test("the platform health summary includes Factory metrics", async (t) => {
   assert.equal(factory.dailySeries14d.length, 14);
 });
 
-test("the health read includes recorded delegation and the latest run per session", async (t) => {
+test("the health read includes delegation, latest runs and open lane decision references", async (t) => {
   const at = "2026-11-30T01:00:00.000Z";
   const { client, store } = await fixture(t, () => at);
   const delegation = { parentRef: "fixture-env/manager-thread", awaitedThreadIds: ["child-thread"] };
@@ -68,11 +68,16 @@ test("the health read includes recorded delegation and the latest run per sessio
     store.upsertRun({ id, agentId: "worker", connectorKind: "t3", hostId: "fixture-host", externalRunRef: id,
       status: "completed", model: "Fixture model", startedAt, completedAt: at });
   }
+  const lane = store.createLane({ slug: "release", name: "Release" });
+  store.createDecision({ ...entry, id: "open-decision", laneId: lane.id, requestedBy: "worker", authority: "chief_pm" });
+  store.createDecision({ ...entry, id: "closed-decision", laneId: lane.id });
+  store.answerDecision("closed-decision", { status: "approved", decidedBy: "fixture-approver" });
   const health = await client.request<ReturnType<typeof readPlatformHealth>>("GET", "/v1/health/summary");
   assert.deepEqual(health.agents.map((agent) => agent.delegation), [delegation]);
   assert.deepEqual(health.activeRuns, []);
   assert.deepEqual(health.latestRuns, [{ agentId: "worker", status: "completed", model: "Fixture model",
     startedAt: at, completedAt: at, updatedAt: at }]);
+  assert.deepEqual(health.laneDecisionRefs, [{ laneId: lane.id, requestedBy: "worker", category: "release", createdAt: at }]);
 });
 
 test("the socket serves pairing metadata and gives owners filtered audit entries with secrets redacted", async (t) => {

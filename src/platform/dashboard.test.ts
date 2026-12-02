@@ -1821,12 +1821,11 @@ test("Fleet Topology keeps unmatched sessions flat and only shows recorded cross
     hostId: "west", laneId: release.id };
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/health/summary") return { ...health, agents: [agents[0], manager, child, remote],
-      latestRuns: [{ agentId: child.id, status: "completed", completedAt: occurredAt }] };
+      latestRuns: [{ agentId: child.id, status: "completed", completedAt: occurredAt }], laneDecisionRefs: [
+        { laneId: release.id, requestedBy: child.externalRef, category: "release", createdAt: occurredAt },
+        { laneId: lane.id, requestedBy: "Another lane", createdAt: occurredAt },
+      ] };
     if (path === "/v1/lanes") return [lane, release];
-    if (path === "/v1/decisions?status=all") return [
-      { id: "cross", laneId: release.id, requestedBy: child.externalRef, status: "pending", category: "release", createdAt: occurredAt },
-      { id: "unlinked", laneId: lane.id, requestedBy: "Another lane", status: "pending", createdAt: occurredAt },
-    ];
     return responseFor(path);
   }, { hash: "#lanes/topology/platform" });
   await browserTurn();
