@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
-import { parsePilotRecord, type DispatchFields, type HandbackFields, type PilotRecord, type ReviewFields } from "../pilot/wire.ts";
+import { parsePilotHandbacks, parsePilotRecord, type DispatchFields, type HandbackFields, type PilotRecord, type ReviewFields } from "../pilot/wire.ts";
 import type { PilotAttemptReport, PilotMessage, PilotUnjoined } from "./types.ts";
 
 const messages = "orchestration_v2_projection_messages";
@@ -92,26 +92,30 @@ export function readPilotAttempts(db: DatabaseSync, tables: ReadonlySet<unknown>
     const workerReply = row.role === "assistant" && parentThreadId !== null;
     const managerReply = row.role === "assistant" && row.childThread === 0;
     const expectedKind = managerBrief ? "dispatch" : workerReply ? "review" : managerReply ? "handback" : undefined;
-    const record = expectedKind === undefined ? parsePilotRecord(row.text)
-      : parsePilotRecord(row.text, expectedKind) ?? parsePilotRecord(row.text);
-    if (record === null) continue;
+    const parsed = expectedKind === "handback" ? parsePilotHandbacks(row.text)
+      : expectedKind === undefined ? parsePilotRecord(row.text)
+        : parsePilotRecord(row.text, expectedKind) ?? parsePilotRecord(row.text);
+    const records = Array.isArray(parsed) ? parsed : parsed === null ? [] : [parsed];
+    if (records.length === 0) continue;
     const source = sourceOf(row);
-    if ("invalid" in record) {
-      reject(source, record.kind, record.invalid);
-      continue;
-    }
-    if (record.kind === "dispatch" && managerBrief) {
-      const key = pairKey(parentThreadId, record.fields);
-      if (dispatches.has(key)) reject(source, "dispatch", "duplicate_dispatch", record.fields);
-      else dispatches.set(key, { source, fields: record.fields });
-    } else if (record.kind === "handback" && managerReply) {
-      handbacks.push({ source, fields: record.fields });
-    } else if (record.kind === "review" && workerReply) {
-      const existing = reviews.get(row.threadId) ?? [];
-      existing.push({ source, fields: record.fields, used: false });
-      reviews.set(row.threadId, existing);
-    } else {
-      reject(source, record.kind, "wrong_origin", record.fields);
+    for (const record of records) {
+      if ("invalid" in record) {
+        reject(source, record.kind, record.invalid);
+        continue;
+      }
+      if (record.kind === "dispatch" && managerBrief) {
+        const key = pairKey(parentThreadId, record.fields);
+        if (dispatches.has(key)) reject(source, "dispatch", "duplicate_dispatch", record.fields);
+        else dispatches.set(key, { source, fields: record.fields });
+      } else if (record.kind === "handback" && managerReply) {
+        handbacks.push({ source, fields: record.fields });
+      } else if (record.kind === "review" && workerReply) {
+        const existing = reviews.get(row.threadId) ?? [];
+        existing.push({ source, fields: record.fields, used: false });
+        reviews.set(row.threadId, existing);
+      } else {
+        reject(source, record.kind, "wrong_origin", record.fields);
+      }
     }
   }
 

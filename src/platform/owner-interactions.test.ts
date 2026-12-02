@@ -180,6 +180,25 @@ test("pilot-attempts record accepts the collector CLI output directly over the s
   assert.deepEqual({ fields, dispatch: brief, handback: resultSource, review, earlyStop }, read().confirmed[0]);
 });
 
+test("one manager turn joins multiple handbacks to their separate attempts", (t) => {
+  const { thread, message, read } = pilotFixture(t);
+  thread("manager");
+  thread("child", "manager");
+  message("dispatch-1", "child", "codex", dispatch(1, "repo-change"), { parent: "manager" });
+  message("dispatch-2", "child", "codex", dispatch(2, "repo-change"), { parent: "manager" });
+  message("handbacks", "manager", "claude", `${handback(1, { route: "repo-change", verdict: "null", sha: reviewSha })}\n` +
+    `${handback(2, { route: "repo-change", verdict: "pass", sha: "null" })}\nOutcome: completed`);
+  message("dispatch-3", "child", "codex", dispatch(3, "repo-change"), { parent: "manager" });
+  message("dispatch-4", "child", "codex", dispatch(4, "repo-change"), { parent: "manager" });
+  message("handbacks-without-outcome", "manager", "claude", `${handback(3, { route: "repo-change" })}\n${handback(4, { route: "repo-change" })}`);
+  const report = read();
+  assert.deepEqual(report.confirmed.map(({ fields }) => [fields.attemptId, fields.verdict, fields.headSha]), [
+    [attemptId(1), null, reviewSha], [attemptId(2), "pass", null],
+    [attemptId(3), "fail", reviewSha], [attemptId(4), "fail", reviewSha],
+  ]);
+  assert.deepEqual(report.unjoined, []);
+});
+
 test("native T3 pilot attempt evidence joins across each provider with a clean export", (t) => {
   const { path, thread, message, read } = pilotFixture(t);
   const now = new Date("2026-11-29T00:10:00Z");
