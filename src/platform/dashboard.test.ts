@@ -877,11 +877,13 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   assert.match(html, /color-scheme:\s*light dark/);
   assert.match(html, /grid-template-columns: 210px minmax\(0, 1fr\)/);
   assert.match(html, /\.app\.collapsed[^}]*50px minmax\(0, 1fr\)/);
-  assert.match(html, /\.mobile-bar \{[^}]*position: fixed[^}]*repeat\(6, minmax\(0, 1fr\)\)/);
+  assert.match(html, /\.mobile-bar \{[^}]*position: fixed[^}]*repeat\(4, minmax\(0, 1fr\)\)/);
   assert.match(html, /\.topbar \{[^}]*position: sticky/);
+  assert.match(html, /<dialog id="more-sheet" role="dialog" aria-labelledby="more-title">/);
+  assert.doesNotMatch(html, /control-shortcut/);
   assert.match(html, /\.inbox-list \{[^}]*border-right: 1px solid var\(--line\)/);
   assert.match(html, /\.rec-strip \{[^}]*border-left: 2px solid var\(--emerald\)/);
-  for (const label of ["Breadcrumb", "Command palette", "Copy Digest MD", "Host status"]) {
+  for (const label of ["Breadcrumb", "Command palette", "Copy Digest MD", "Host status", "Refresh dashboard"]) {
     assert.ok(html.includes(`aria-label="${label}"`));
   }
   for (const label of ["Pending", "Resolved", "Reminders", "Approve Recommendation", "Defer", "Send Reply",
@@ -972,6 +974,8 @@ interface PreviewTestElement {
   removeAttribute(name: string): void;
   querySelector(tag: string): PreviewTestElement | undefined;
   focus(): void;
+  showModal(): void;
+  close(): void;
   addEventListener(event: string, handler: () => void): void;
 }
 
@@ -989,6 +993,8 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     removeAttribute(name: string) { attrs.delete(name); },
     querySelector(tag) { return children.flatMap(previewNodes).find((node) => node.tag === tag); },
     focus() {},
+    showModal() { this.open = true; },
+    close() { this.open = false; },
     addEventListener(event: string, handler: () => void) { events.set(event, handler); },
   };
 }
@@ -1055,33 +1061,35 @@ test("preview Adoption renders missing counts as a dash and preserves zero", asy
 test("preview Factory ignores superseded and detached range responses", async () => {
   const initial = Promise.withResolvers<unknown>();
   const detached = Promise.withResolvers<unknown>();
-  const latest = { granularity: "day", series: [] };
+  const store = PlatformStore.open(":memory:");
+  const latest = store.readFactoryMetricsForRange({ range: "7d" }, "2026-11-28T13:00:00Z");
+  store.close();
   const { functions, calls } = await previewFunctions(true, (path) => {
-    if (path.endsWith("range=14d")) return initial.promise;
-    if (path.endsWith("range=7d")) return detached.promise;
+    if (path.endsWith("range=7d")) return initial.promise;
+    if (path.endsWith("range=14d")) return detached.promise;
     return latest;
   });
   const target = mockPreviewElement("div");
-  functions.rangeArea(target, true);
+  functions.rangeArea(target);
   const controls = target.children[0]?.children[1];
   const output = target.children[2];
   assert(controls && output);
   controls.children[0]?.events.get("click")?.();
   await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.match(output.children[0]?.className ?? "", /stack/);
+  assert.match(output.children[0]?.className ?? "", /kpi-grid/);
   const rendered = output.children[0];
   initial.resolve(latest);
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(output.children[0], rendered);
 
-  controls.children[1]?.events.get("click")?.();
+  controls.children[2]?.events.get("click")?.();
   const loading = output.children[0];
   assert.equal(loading?.textContent, "Loading Factory activity…");
   output.isConnected = false;
   detached.resolve(latest);
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(output.children[0], loading);
-  assert.deepEqual(calls.map(({ path }) => path), ["14d", "24h", "7d"].map((range) => `/v1/factory?range=${range}`));
+  assert.deepEqual(calls.map(({ path }) => path), ["7d", "24h", "14d"].map((range) => `/v1/factory?range=${range}`));
 });
 
 test("preview renders six Factory formulas and distinguishes unobserved buckets from zero", async () => {
@@ -1211,6 +1219,93 @@ function operationsFixture() {
   return { responseFor, occurredAt, expiry, goal, alerts };
 }
 
+test("Home puts the most urgent decision first and confirms approve and defer without a form", async () => {
+  const fixture = operationsFixture();
+  const followUp = { id: "fixture-follow-up", title: "Routine fixture follow-up", status: "pending", urgency: "digest",
+    createdAt: fixture.expiry, recommendation: "Revisit this next week" };
+  const first = { id: "fixture-urgent", title: "<urgent fixture decision>", status: "pending", urgency: "incident",
+    createdAt: fixture.occurredAt, evidence: { summary: "<fixture evidence>" }, recommendation: "<fixture recommendation>" };
+  let decisions = [followUp, first];
+  const browser = await previewFunctions(true, (path) => {
+    if (path.startsWith("/v1/decisions?")) return decisions;
+    if (path === "/v1/m4/hosts") return { hosts: [
+      { hostLabel: "Fixture north", status: "reachable" }, { hostLabel: "Fixture south", status: "unreachable" },
+    ] };
+    if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
+    if (path.startsWith("/v1/m4/decisions/")) {
+      const id = path.split("/")[4];
+      decisions = decisions.filter((decision) => decision.id !== id);
+      return { id, status: id === first.id ? "approved" : "deferred" };
+    }
+    return fixture.responseFor(path);
+  }, { hash: "#overview" });
+  await browserTurn();
+  const view = browser.element("view");
+  const attention = view.children.find(({ className }) => className === "home-decision");
+  assert(attention);
+  const labels = previewText(view);
+  for (const label of ["Needs You Now", first.title, first.evidence.summary, first.recommendation, "Decisions Inbox",
+    "Shipped (7d)", "Active Lanes", "Decision Prompts", "Active Lanes Pulse", "Ship the platform · 2/4 PRs", "At Risk",
+    "Fixture north · reachable", "Fixture south · unreachable", "Factory Activity · 7 days"]) assert(labels.includes(label), label);
+  assert(labels.indexOf("Needs You Now") < labels.indexOf("Decisions Inbox"));
+  assert(!labels.includes(followUp.title));
+  assert(!previewNodes(view).some(({ tag, href }) => ["form", "input", "textarea"].includes(tag) || href === "#control"));
+  assert(previewNodes(attention).some(({ href, textContent }) => href === "#decisions" && textContent === "Open Inbox"));
+  assert(previewNodes(view).some(({ href }) => href === "#lane/platform"));
+  const button = (label: string) => previewNodes(attention).find(({ tag, textContent }) => tag === "button" && textContent === label);
+  const writes = () => browser.calls.filter(({ options }) => options.method === "POST").map(({ path, options }) =>
+    [path, JSON.parse(String(options.body))]);
+
+  await button("Approve Rec")?.events.get("click")?.();
+  assert.match(previewText(attention), /Confirm within 2 minutes/);
+  assert.deepEqual(writes(), [["/v1/m4/confirmations", { action: "decision_approve", decisionId: first.id }]]);
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  await button("Confirm approval")?.events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(attention), /Routine fixture follow-up/);
+  await button("Defer")?.events.get("click")?.();
+  await button("Confirm defer")?.events.get("click")?.();
+  await browserTurn();
+  assert.equal(attention.hidden, true);
+  assert.deepEqual(writes(), [
+    ["/v1/m4/confirmations", { action: "decision_approve", decisionId: first.id }],
+    [`/v1/m4/decisions/${first.id}/resolve`, { action: "approve", confirmationToken: "fixture-confirmation" }],
+    ["/v1/m4/confirmations", { action: "decision_defer", decisionId: followUp.id }],
+    [`/v1/m4/decisions/${followUp.id}/resolve`, { action: "defer", confirmationToken: "fixture-confirmation" }],
+  ]);
+});
+
+test("Home surfaces owner authentication and confirmation expiry inline", async () => {
+  const fixture = operationsFixture();
+  let issuance = 0;
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/m4/hosts") return { hosts: [] };
+    if (path === "/v1/m4/confirmations") {
+      if (++issuance === 1) throw Object.assign(new Error("Denied"), { status: 403, code: "owner_identity_required" });
+      return { confirmationToken: "fixture-expired" };
+    }
+    if (path === "/v1/m4/decisions/decision/resolve") {
+      throw Object.assign(new Error("Expired"), { status: 403, code: "confirmation_required" });
+    }
+    return fixture.responseFor(path);
+  }, { hash: "#overview" });
+  await browserTurn();
+  const view = browser.element("view");
+  const click = async (label: string) => {
+    const button = previewNodes(view).find(({ textContent, tag }) => tag === "button" && textContent === label);
+    assert(button);
+    await button.events.get("click")?.();
+  };
+  await click("Approve Rec");
+  assert.match(previewText(view), /verified owner sign-in through Cloudflare Access is required/);
+  await click("Approve Rec");
+  await click("Confirm approval");
+  assert.match(previewText(view), /Confirmation expired or was already used/);
+  assert.match(previewText(view), /Approve cutover/);
+  assert.equal(browser.calls.filter(({ path }) => path === "/v1/m4/confirmations").length, 2);
+});
+
 test("System renders Classic operations, folds draft and closed PRs, and switches digest windows", async () => {
   const { responseFor, occurredAt, expiry } = operationsFixture();
   const browser = await previewFunctions(true, responseFor, { hash: "#system", blockedStorage: true });
@@ -1222,10 +1317,12 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   assert.match(browser.element("snapshot-age").textContent, /^Updated \d+s ago$/);
   for (const id of ["rail-nav", "mobile-nav"]) {
     const nav = browser.element(id);
-    assert.equal(nav.children.length, id === "rail-nav" ? 7 : 6);
+    assert.equal(nav.children.length, id === "rail-nav" ? 7 : 4);
     assert.equal(nav.children.some(({ href }) => href === "#control"), id === "rail-nav");
-    assert.equal(nav.children.find(({ href }) => href === "#system")?.attrs.get("aria-current"), "page");
-    assert.equal(nav.children.find(({ href }) => href === "#decisions")?.attrs.get("aria-label"), "Decisions, 1 pending");
+    const active = id === "rail-nav" ? nav.children.find(({ href }) => href === "#system") : nav.children[3];
+    assert.equal(active?.attrs.get("aria-current"), "page");
+    assert.equal(nav.children.find(({ href }) => href === "#decisions")?.attrs.get("aria-label"),
+      id === "rail-nav" ? "Decisions, 1 pending" : "Inbox, 1 pending");
   }
   assert(browser.functions.pageCommands.some(({ href }: { href: string }) => href === "#system"));
   const system = previewText(view);
@@ -1241,8 +1338,8 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   assert(times.some(({ title, attrs }) => title === expiry && attrs.get("datetime") === expiry));
   assert(times.some(({ title, attrs }) => title === occurredAt && attrs.get("datetime") === occurredAt));
   const links = previewNodes(view).filter(({ tag }) => tag === "a");
-  assert.deepEqual(links.map(({ href }) => href), ["#control", ...[1, 6, 5, 2, 3].map((number) =>
-    `https://github.com/${number === 1 ? "ORG/Platform" : "org/platform"}/pull/${number}`)]);
+  assert.deepEqual(links.map(({ href }) => href), [1, 6, 5, 2, 3].map((number) =>
+    `https://github.com/${number === 1 ? "ORG/Platform" : "org/platform"}/pull/${number}`));
   const disclosure = () => previewNodes(view).find((node) => node.tag === "details" && node.children[0]?.textContent === "Closed and draft PRs (2)");
   const folded = disclosure();
   assert(folded);
@@ -1355,7 +1452,7 @@ test("30-second refresh keeps the last good snapshot on failure and discards old
   assert.equal(unavailable.element("host-count").textContent, "Connecting…");
 });
 
-test("Control is routable from the sidebar and palette and keeps six mobile destinations", async () => {
+test("mobile uses Home, Inbox, Lanes and More, with Control pinned first in the drawer", async () => {
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/m4/hosts") return { hosts: [{
       id: "fixture-host", hostLabel: "Fixture machine", connectorKind: "t3",
@@ -1372,7 +1469,18 @@ test("Control is routable from the sidebar and palette and keeps six mobile dest
   assert.equal(functions.route("#control/pairing").tab, "pairing");
   assert(element("rail-nav").children.some(({ href }) => href === "#control"));
   assert(functions.pageCommands.some(({ href }: { href: string }) => href === "#control"));
-  assert.equal(element("mobile-nav").children.length, 6);
+  const mobile = element("mobile-nav").children;
+  assert.deepEqual(mobile.map(({ href }) => href), ["#overview", "#decisions", "#lanes", undefined]);
+  assert.deepEqual(mobile.map((node) => node.children[1]?.textContent), ["Home", "Inbox", "Lanes", "More"]);
+  assert.equal(mobile[3]?.attrs.get("aria-current"), "page");
+  assert.equal(mobile[3]?.attrs.get("aria-haspopup"), "dialog");
+  const drawer = element("more-links");
+  assert.deepEqual(drawer.children.map(({ href }) => href), ["#control", "#factory", "#adoption", "#system"]);
+  await mobile[3]?.events.get("click")?.();
+  assert.equal(element("more-sheet").open, true);
+  assert.match(previewText(drawer.children[0]!), /Control 1 paired · Expiring soon/);
+  element("more-close").events.get("click")?.();
+  assert.equal(element("more-sheet").open, false);
   const labels = previewNodes(element("view")).map(({ textContent }) => textContent);
   for (const label of ["Threads", "Machine Pairing", "Audit Trail", "Fixture machine", "Expiring in 18d", "Pair new machine"]) {
     assert(labels.includes(label), label);
@@ -1490,7 +1598,7 @@ test("M4 dashboard-sensitive reads require Access-authenticated owners and write
     read(base, path, { ...headers, ...extra }, "POST", JSON.stringify(body));
   const start = "/v1/m4/hosts/pair/start";
   const confirmations = "/v1/m4/confirmations";
-  const issue = async (action: string, target: { hostId?: string; sessionId?: string } = {}) => {
+  const issue = async (action: string, target: { hostId?: string; sessionId?: string; decisionId?: string } = {}) => {
     const response = await post(confirmations, { action, ...target });
     assert.equal(response.status, 200);
     return JSON.parse(response.body).confirmationToken as string;
@@ -1553,6 +1661,23 @@ test("M4 dashboard-sensitive reads require Access-authenticated owners and write
     assert.equal(response.status, 200, path);
     assert.equal(JSON.parse(response.body)[field].length, 1, path);
   }
+  const decision = store.createDecision({
+    authority: "owner", category: "release", urgency: "blocking_today", title: "Fixture decision",
+    recommendation: "Continue the fixture rollout", requestedBy: "fixture-team",
+  });
+  const decisionPath = `/v1/m4/decisions/${decision.id}/resolve`;
+  const confirmationToken = await issue("decision_approve", { decisionId: decision.id });
+  const payload = { action: "approve", confirmationToken, actor: other };
+  for (const extra of [...rejected, { ...access(owner), "sec-fetch-site": "cross-site" }]) {
+    assert.equal((await post(decisionPath, payload, extra)).status, 403);
+  }
+  assert.equal(store.getDecision(decision.id)?.status, "pending");
+  const approved = await post(decisionPath, payload);
+  assert.equal(approved.status, 200);
+  assert.equal(JSON.parse(approved.body).decidedBy, owner);
+  assert.equal(JSON.parse(approved.body).status, "approved");
+  // The Access-authenticated viewer reaches the API, where the owner check records the denial.
+  assert.deepEqual(store.listOperatorAudit({ action: "decision_approve" }).map(({ outcome }) => outcome), ["succeeded", "intent", "denied"]);
 });
 
 test("a local dashboard bearer without an authenticated owner email cannot write M4", async (t) => {

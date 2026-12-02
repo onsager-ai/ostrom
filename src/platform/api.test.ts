@@ -1270,6 +1270,111 @@ test("M4 confirmation tokens bind actor, action, host and session and expire aft
   assert.equal(t3.calls.filter(({ name }) => name === "t3_thread_send").length, 1);
 });
 
+test("M4 owner decision actions bind confirmations to actor, action and decision and append audit rows", async (t) => {
+  const access = fixtureAccess();
+  const owner = "fixture-owner@example.test";
+  const other = "second-owner@example.test";
+  const { socketPath, store } = await fixture(t, () => new Date(), {
+    ...access.env, OSTROM_M4_OWNER_EMAILS: [owner, other].join(","), OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief",
+  }, access.options.fetchJwks);
+  const post = m4Post(socketPath, access.assertion(owner));
+  const approvals = store.createDecision({ ...entry, id: "fixture-approval" });
+  const deferrals = store.createDecision({ ...entry, id: "fixture-deferral" });
+  const resolve = (id: string) => `/v1/m4/decisions/${id}/resolve`;
+  const issue = (action: "approve" | "defer", decisionId: string) => post<{ confirmationToken: string }>(
+    "/v1/m4/confirmations", { action: `decision_${action}`, decisionId });
+  const denied = async (request: Promise<unknown>, decisionId: string, action: string, reason = "confirmation_required") => {
+    await assert.rejects(request, { status: 403, code: reason });
+    const [audit] = store.listOperatorAudit({ limit: 1 });
+    assert(audit);
+    assert.equal(audit.action, action);
+    assert.equal(audit.outcome, "denied");
+    assert.equal(audit.connectorKind, null);
+    assert.equal(audit.reason, reason);
+    assert.deepEqual(audit.detail, { policyDenial: reason, decisionId });
+  };
+
+  const approvalPath = resolve(approvals.id);
+  const deferralPath = resolve(deferrals.id);
+  await denied(m4Post(socketPath)(approvalPath, { action: "approve", actor: owner }),
+    approvals.id, "decision_resolve", "owner_identity_required");
+  assert.equal(store.listOperatorAudit({ limit: 1 })[0]?.actor, "unverified");
+  await denied(post(approvalPath, { action: "approve" }), approvals.id, "decision_approve");
+
+  const approval = { action: "approve", ...await issue("approve", approvals.id) };
+  await denied(m4Post(socketPath, access.assertion(other))(approvalPath, approval), approvals.id, "decision_approve");
+  await denied(post(approvalPath, { ...approval, action: "defer" }), approvals.id, "decision_defer");
+  await denied(post(deferralPath, approval), deferrals.id, "decision_approve");
+  assert.equal(store.getDecision(approvals.id)?.status, "pending");
+  assert.equal(store.getDecision(deferrals.id)?.status, "pending");
+
+  const assertSuccess = (id: string, action: string) => {
+    const [done, intent] = store.listOperatorAudit({ action, limit: 2 });
+    assert(done && intent);
+    assert.equal(intent.outcome, "intent");
+    assert.equal(done.outcome, "succeeded");
+    assert(done.id > intent.id);
+    assert(intent.clientRequestId);
+    assert.equal(done.clientRequestId, intent.clientRequestId);
+    for (const audit of [done, intent]) {
+      assert.equal(audit.actor, owner);
+      assert.equal(audit.connectorKind, null);
+      assert.deepEqual(audit.detail, { decisionId: id });
+    }
+  };
+  const approved = await post<Decision>(approvalPath, { ...approval, actor: other, note: "Ignored" });
+  assert.equal(approved.status, "approved");
+  assert.equal(approved.decidedBy, owner);
+  assert.equal(approved.answer, approvals.recommendation);
+  assert.equal(approved.rationale, null);
+  assertSuccess(approvals.id, "decision_approve");
+  await denied(post(approvalPath, approval), approvals.id, "decision_approve");
+
+  const deferred = await post<Decision>(deferralPath, { action: "defer", ...await issue("defer", deferrals.id) });
+  assert.equal(deferred.status, "deferred");
+  assert.equal(deferred.decidedBy, owner);
+  assertSuccess(deferrals.id, "decision_defer");
+
+  await assert.rejects(post(approvalPath, { action: "defer", ...await issue("defer", approvals.id) }), { status: 409 });
+  const [conflict, conflictIntent] = store.listOperatorAudit({ action: "decision_defer", limit: 2 });
+  assert.equal(conflict?.outcome, "denied");
+  assert.equal(conflict?.reason, "decision_state");
+  assert.equal(conflictIntent?.outcome, "intent");
+  assert.equal(conflict?.clientRequestId, conflictIntent?.clientRequestId);
+
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    const expired = await issue("approve", deferrals.id);
+    t.mock.timers.tick(120_000);
+    await denied(post(deferralPath, { action: "approve", ...expired }), deferrals.id, "decision_approve");
+    assert.equal(store.getDecision(deferrals.id)?.status, "deferred");
+  } finally {
+    t.mock.timers.reset();
+  }
+});
+
+test("M4 rolls back decision resolution if the success audit cannot be written", async (t) => {
+  const access = fixtureAccess();
+  const owner = "fixture-owner@example.test";
+  const { socketPath, store } = await fixture(t, () => new Date(), {
+    ...access.env, OSTROM_M4_OWNER_EMAILS: owner, OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief",
+  }, access.options.fetchJwks);
+  const post = m4Post(socketPath, access.assertion(owner));
+  const decision = store.createDecision(entry);
+  const record = store.recordOperatorAudit.bind(store);
+  t.mock.method(store, "recordOperatorAudit", (input: Parameters<typeof record>[0]) => {
+    if (input.outcome === "succeeded") throw new Error("Fixture audit write failed");
+    return record(input);
+  });
+  const { confirmationToken } = await post<{ confirmationToken: string }>("/v1/m4/confirmations", {
+    action: "decision_approve", decisionId: decision.id,
+  });
+  await assert.rejects(post(`/v1/m4/decisions/${decision.id}/resolve`, { action: "approve", confirmationToken }), { status: 500 });
+  assert.equal(store.getDecision(decision.id)?.status, "pending");
+  assert.deepEqual(store.listDecisionEvents(decision.id).map(({ kind }) => kind), ["created"]);
+  assert.deepEqual(store.listOperatorAudit({ action: "decision_approve" }).map(({ outcome }) => outcome), ["failed", "intent"]);
+});
+
 test("malformed Cloudflare Access configuration leaves reads running and denies M4 writes", async (t) => {
   const access = fixtureAccess();
   const actor = "fixture-owner@example.test";

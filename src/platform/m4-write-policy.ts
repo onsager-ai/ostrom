@@ -24,7 +24,9 @@ export const operatorActions = [
 ] as const;
 export const destructiveActions: readonly string[] = ["stop", "interrupt", "archive", "unlink"];
 export type OperatorAction = typeof operatorActions[number];
-export const operatorAuditActions = [...operatorActions, "lifecycle"] as const;
+export const decisionOperatorActions = ["decision_approve", "decision_defer"] as const;
+export type DecisionOperatorAction = typeof decisionOperatorActions[number];
+export const operatorAuditActions = [...operatorActions, ...decisionOperatorActions, "lifecycle", "decision_resolve"] as const;
 export type OperatorAuditAction = typeof operatorAuditActions[number];
 export const policyErrorCodes = [
   "policy_unconfigured", "chief_pm_protected", "session_id_required", "confirmation_required", "reason_required",
