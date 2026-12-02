@@ -1,6 +1,7 @@
 import { isAdoptionDay, offsetDay } from "./adoption.ts";
 
 export const semonDigestCostSchema = "semon-digest-cost/v1";
+export const STALE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
 
 export class SemonDigestCostValidationError extends Error {}
 
@@ -31,6 +32,10 @@ function count(value: unknown): value is number {
   return amount(value) && Number.isSafeInteger(value);
 }
 
+function safeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value);
+}
+
 function percent(value: unknown): value is number {
   return amount(value) && value <= 100;
 }
@@ -50,9 +55,84 @@ export function normalizeDigestCostTime(value: string): string {
     `.${(fraction ?? "").padEnd(6, "0")}Z`);
 }
 
+/** Normalize the UTC timestamp formats emitted by Semon and DuckDB. */
+export function normalizeUtcTimestamp(value: string | null): string | null {
+  if (value === null) return null;
+  const normalized = value.replace(" ", "T").replace(/\+00$/, "Z").replace(/\+00:00$/, "Z");
+  return generatedTime(normalized) ? new Date(normalized).toISOString() : null;
+}
+
+export type SourceFreshness = {
+  key: string;
+  source: string;
+  group: "t3" | "semon" | "github" | "goals" | "adoption" | "interactions";
+  updatedAt: string | null;
+  ageMinutes: number | null;
+  stale: boolean;
+  cause: string | null;
+};
+
+export function isOlderThan2h(updatedAt: string | null, now: Date | string): boolean {
+  return updatedAt === null || new Date(now).getTime() - Date.parse(updatedAt) > STALE_THRESHOLD_MS;
+}
+
+export function semonSourceFreshness(readout: unknown, now: Date | string): SourceFreshness[] {
+  if (readout === null || typeof readout !== "object") return [];
+  const payload = readout as Record<string, unknown>;
+  const fresh = payload.freshness;
+  if (fresh === null || typeof fresh !== "object") return [];
+  const freshness = fresh as Record<string, unknown>;
+  const labels: Record<string, string> = { claude: "Semon · Claude", codex: "Semon · Codex", antigravity: "Semon · Antigravity", kiro: "Semon · Kiro", t3: "Semon · T3" };
+  const entries = freshness.sources !== null && typeof freshness.sources === "object"
+    ? Object.entries(freshness.sources as Record<string, unknown>).map(([key, value]) => {
+      const item = value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
+      const updatedAt = typeof item.last_ingest_utc === "string" ? normalizeUtcTimestamp(item.last_ingest_utc) : null;
+      const ageMinutes = typeof item.age_minutes === "number" && Number.isFinite(item.age_minutes) ? item.age_minutes : null;
+      return { key: `semon:${key}`, source: labels[key] ?? `Semon · ${key}`, group: "semon" as const,
+        updatedAt, ageMinutes, stale: item.status === "stale" || item.status === "missing" || isOlderThan2h(updatedAt, now),
+        cause: typeof item.cause === "string" ? item.cause : null };
+    })
+    : ([ ["antigravity", freshness.antigravity_max_ts_utc], ["spend-steps", freshness.fact_step_max_ts_utc] ] as const)
+      .map(([key, time]) => {
+        const updatedAt = typeof time === "string" ? normalizeUtcTimestamp(time) : null;
+        const source = key === "antigravity" ? "Semon · Antigravity" : "Semon · Spend steps";
+        const ageMinutes = updatedAt === null ? null : Math.max(0, (new Date(now).getTime() - Date.parse(updatedAt)) / 60_000);
+        return { key: `semon:${key}`, source, group: "semon" as const, updatedAt, ageMinutes, stale: isOlderThan2h(updatedAt, now), cause: null };
+      });
+  return entries;
+}
+
 function factTime(value: unknown): value is string {
   // DuckDB can print its UTC timestamps with a space and +00.
   return typeof value === "string" && generatedTime(value.replace(" ", "T").replace(/\+00$/, "Z"));
+}
+
+function parseFreshnessAddition(freshness: Record<string, unknown>) {
+  const result: Record<string, unknown> = { ...freshness };
+  if (Object.hasOwn(freshness, "as_of_utc") && !nullable(generatedTime)(freshness.as_of_utc)) return invalid("freshness.as_of_utc");
+  if (Object.hasOwn(freshness, "stale_threshold_minutes") && !nullable(amount)(freshness.stale_threshold_minutes)) return invalid("freshness.stale_threshold_minutes");
+  if (Object.hasOwn(freshness, "stale_sources") && (!Array.isArray(freshness.stale_sources) || !freshness.stale_sources.every(text))) return invalid("freshness.stale_sources");
+  if (Object.hasOwn(freshness, "manifest_mtime_utc") && !nullable(generatedTime)(freshness.manifest_mtime_utc)) return invalid("freshness.manifest_mtime_utc");
+  if (Object.hasOwn(freshness, "generation") && !nullable(safeInteger)(freshness.generation)) return invalid("freshness.generation");
+  if (Object.hasOwn(freshness, "warehouse_cursor_phase") && freshness.warehouse_cursor_phase !== null) {
+    const cursor = record(freshness.warehouse_cursor_phase, "freshness.warehouse_cursor_phase");
+    field(cursor, "phase", text, "freshness.warehouse_cursor_phase");
+    field(cursor, "snapshot", nullable(text), "freshness.warehouse_cursor_phase");
+    field(cursor, "after_ordinal", nullable(count), "freshness.warehouse_cursor_phase");
+  }
+  if (Object.hasOwn(freshness, "sources")) {
+    const sources = record(freshness.sources, "freshness.sources");
+    result.sources = Object.fromEntries(Object.entries(sources).map(([key, value]) => {
+      if (!text(key)) return invalid("freshness.sources key");
+      const path = `freshness.sources.${key}`;
+      const entry = record(value, path);
+      const last = field(entry, "last_ingest_utc", nullable(factTime), path);
+      return [key, { ...entry, last_ingest_utc: last, age_minutes: field(entry, "age_minutes", nullable(amount), path),
+        status: field(entry, "status", (v): v is string => v === "fresh" || v === "stale" || v === "missing", path),
+        cause: field(entry, "cause", nullable((v): v is string => typeof v === "string"), path) }];
+    }));
+  }
+  return result;
 }
 
 function tokenCounts(value: unknown, path: string): Record<string, number> {
@@ -121,6 +201,7 @@ export function parseSemonDigestCost(value: unknown) {
   const optionalView = (key: string) => report[key] == null ? undefined : record(report[key], key);
   const eodProjection = optionalView("eod_projection");
   const antigravityViews = optionalView("antigravity_views");
+  const antigravityQuota = optionalView("antigravity_quota");
   return {
     ...report,
     schema: semonDigestCostSchema,
@@ -129,7 +210,7 @@ export function parseSemonDigestCost(value: unknown) {
     prev_7d_start_utc: priorStart,
     prev_7d_end_utc: priorEnd,
     freshness: {
-      ...freshness,
+      ...parseFreshnessAddition(freshness),
       snapshot: field(freshness, "snapshot", nullable(text), freshnessPath),
       fact_step_max_ts_utc: field(freshness, "fact_step_max_ts_utc", nullable(factTime), freshnessPath),
       fact_step_lag_minutes: field(freshness, "fact_step_lag_minutes", nullable(amount), freshnessPath),
@@ -157,6 +238,7 @@ export function parseSemonDigestCost(value: unknown) {
     top_drivers_today: topDrivers,
     ...(eodProjection === undefined ? {} : { eod_projection: eodProjection }),
     ...(antigravityViews === undefined ? {} : { antigravity_views: antigravityViews }),
+    ...(antigravityQuota === undefined ? {} : { antigravity_quota: antigravityQuota }),
   };
 }
 

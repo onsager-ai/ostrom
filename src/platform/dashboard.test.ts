@@ -836,10 +836,12 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v9"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v10"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
+  assert.match(page.body, /id="snapshot-age" aria-live="polite"/);
+  assert.match(page.body, /#snapshot-age \{ background: transparent; border: 0; border-radius: 0; padding: 0; font-size: 13px;/);
   for (const tag of [
     '<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">',
     '<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">',
@@ -1698,8 +1700,7 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   const find = (tag: string, label?: string) => previewNodes(view).find((node) => node.tag === tag && (label === undefined || node.textContent === label));
   assert.equal(browser.element("snapshot-banner").hidden, true);
   assert.equal(browser.element("host-count").textContent, "0/0 hosts");
-  // Fresh data keeps the header quiet.
-  assert.equal(browser.element("snapshot-age").textContent, "");
+  assert.match(browser.element("snapshot-age").textContent, /^Stale · /);
   for (const id of ["rail-nav", "mobile-nav"]) {
     const nav = browser.element(id);
     assert.equal(nav.children.length, id === "rail-nav" ? 8 : 4);
@@ -2228,7 +2229,7 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
   assert.match(previewText(view), /Per-Host Diagnostics/);
   assert.equal(hasSkeleton(view), false);
   assert.equal(browser.element("sync-line").hidden, false);
-  assert.equal(browser.element("snapshot-age").textContent, "");
+  assert.match(browser.element("snapshot-age").textContent, /^Stale · /);
   assert(browser.calls.filter(({ path }) => path === "/v1/health/summary").length >= 2, "the switch still revalidates");
 });
 
@@ -2308,7 +2309,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v9", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v10", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
@@ -2402,7 +2403,7 @@ test("More's Control pairing summary is never cached and a session-ending answer
   assert.match(previewText(view), /Sign in again/);
 });
 
-test("the header stays quiet while fresh and shows age only after a minute or when offline", async () => {
+test("the header shows source freshness, snapshot age and offline state", async () => {
   const fixture = operationsFixture();
   let now = Date.parse("2026-12-01T09:00:00Z");
   // The page reads the clock through Date.now() and new Date(); both follow `now`.
@@ -2415,13 +2416,13 @@ test("the header stays quiet while fresh and shows age only after a minute or wh
   const tick = browser.timers.get(1000);
   assert(tick);
   tick();
-  assert.equal(age.textContent, "");
+  assert.match(age.textContent, /^Stale · /);
   now += 59_000;
   tick();
-  assert.equal(age.textContent, "");
+  assert.match(age.textContent, /^Stale · /);
   now += 66_000;
   tick();
-  assert.equal(age.textContent, "Updated 2m ago");
+  assert.match(age.textContent, /^Stale · /);
   navigator.onLine = false;
   tick();
   assert.equal(age.textContent, "Offline · cached 2m ago");
