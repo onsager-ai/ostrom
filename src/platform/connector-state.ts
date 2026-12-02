@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, rename, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { computeKeyFingerprint } from "./connector-protocol.ts";
 
@@ -98,11 +98,11 @@ export async function readConnectorState(stateDir: string, hostId: string): Prom
   return state;
 }
 
-async function replaceConnectorState(directory: string, path: string, state: ConnectorState): Promise<void> {
+async function writePrivateFile(directory: string, path: string, content: string): Promise<void> {
   const temp = join(directory, randomUUID() + ".tmp");
   const file = await open(temp, "wx", 0o600);
   try {
-    await file.writeFile(JSON.stringify(state) + "\n", "utf8");
+    await file.writeFile(content, "utf8");
     await file.sync();
     await file.close();
     await rename(temp, path);
@@ -115,10 +115,20 @@ async function replaceConnectorState(directory: string, path: string, state: Con
   }
 }
 
+export async function writeConnectorT3Token(path: string, token: string): Promise<void> {
+  const directory = dirname(path);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const stat = await lstat(directory);
+  if (!stat.isDirectory() || !owned(stat.uid) || (stat.mode & 0o022) !== 0) {
+    throw new Error("Local T3 token directory must be owned by the current user and writable only by its owner");
+  }
+  await writePrivateFile(directory, path, token + "\n");
+}
+
 export async function writeConnectorState(stateDir: string, state: ConnectorState): Promise<string> {
   const path = connectorStatePath(stateDir, state.hostId);
   const directory = await connectorDirectory(stateDir, true);
-  await replaceConnectorState(directory, path, state);
+  await writePrivateFile(directory, path, JSON.stringify(state) + "\n");
   return path;
 }
 
@@ -128,5 +138,5 @@ export async function clearConnectorToken(stateDir: string, hostId: string, toke
   const state = await readConnectorState(stateDir, hostId);
   if (state.hostId !== hostId || state.connectorToken !== token) return;
   delete state.connectorToken;
-  await replaceConnectorState(directory, path, state);
+  await writePrivateFile(directory, path, JSON.stringify(state) + "\n");
 }

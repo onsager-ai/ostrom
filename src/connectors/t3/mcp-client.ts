@@ -78,6 +78,10 @@ function raiseRpcError(error: T3RpcError): never {
   if (error.message === "Access revoked" || error.message === "Forbidden: Access revoked") {
     throw new T3AuthError("Access revoked");
   }
+  if (error.message === "invalid_mcp_credential" ||
+      (error.data as { code?: unknown } | null | undefined)?.code === "invalid_mcp_credential") {
+    throw new T3AuthError("Invalid MCP credential");
+  }
   throw new T3JsonRpcError(error);
 }
 
@@ -176,6 +180,9 @@ export class T3McpTransport {
       const details = result.structuredContent;
       const message = typeof details?.["message"] === "string" ? details["message"] : text;
       const code = typeof details?.["code"] === "string" ? details["code"] : undefined;
+      if (code === "invalid_mcp_credential" || message === "invalid_mcp_credential") {
+        throw new T3AuthError("Invalid MCP credential");
+      }
       throw new T3ToolError(name, message ?? `T3 tool ${name} failed`, code);
     }
     if (result.resultType === "input_required") {
@@ -270,7 +277,7 @@ export class T3McpTransport {
       redirect: "error",
     });
     if (response.status === 401 || response.status === 403) {
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => {});
       throw new T3AuthError(`T3 rejected MCP access (HTTP ${response.status})`, response.status);
     }
     return response;
