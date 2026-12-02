@@ -1035,6 +1035,7 @@ test("Inbox presents decision evidence, choices, and request metadata in readabl
     ]),
   };
   const [, , metadata]: PreviewTestElement[] = functions.decisionContent(decision, "Router");
+  assert.ok(metadata);
   const labels = metadata.children.filter(({ tag }) => tag === "dt").map(({ textContent }) => textContent);
   assert.deepEqual(Array.from(labels), ["Lane", "Requested", "Category", "Evidence", "Options"]);
   const text = previewText(metadata).replace(/\s+/g, " ");
@@ -1054,6 +1055,7 @@ test("Inbox presents decision evidence, choices, and request metadata in readabl
     ...decision, requestedBy: "Release manager", authority: "chief_pm", createdAt: "2026-12-01T04:36:00Z",
     evidence: { note: "Reviewed" }, options: ["Approve", "Defer"],
   }, "Router");
+  assert.ok(other);
   const otherText = previewText(other).replace(/\s+/g, " ");
   assert.match(otherText, /Requested by Release manager.*1d ago.*Authority chief pm.*Evidence Note: Reviewed.*Options Approve Defer/);
   assert.doesNotMatch(otherText, /[{}\[\]"]/);
