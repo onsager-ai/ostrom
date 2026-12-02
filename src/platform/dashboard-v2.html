@@ -42,11 +42,12 @@
   --series-orange: light-dark(#a85a00, #e69f00);
   --series-purple: light-dark(#a3407a, #e08ec0);
   --series-baseline: light-dark(#6b6b74, #a1a1aa);
-  /* The floating labelled tab bar plus its lift off the bottom edge. */
-  --tabbar: 76px;
+  /* The floating tab bar (48px tabs, 8px padding, 2px border) plus its 14px lift. */
+  --tabbar: 72px;
   --card-radius: 14px;
-  --radius-button: 10px;
+  --radius-row: 10px;
   --pill: 9999px;
+  --radius-button: var(--pill);
   font: 14px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
   letter-spacing: -.005em;
   font-variant-numeric: tabular-nums;
@@ -62,9 +63,12 @@ h2, h3 { font-size: 14px; line-height: 1.25; font-weight: 650; letter-spacing: -
 button, input, textarea, select { font: inherit; color: inherit }
 input, textarea, select { font-size: 16px }
 button { padding: 0; background: none; border: 0; cursor: pointer }
-button, summary, .brand, .nav-btn, .circle-btn, .chip, .link-more, .back-link, .ops-row a,
-.subtabs a, a.row, a.lane-row, a.data-row, a.kpi-cell, a.mrow, .info-btn > span, .skel-bar.skel-btn {
+button, .brand, .nav-btn, .circle-btn, .chip, .link-more, .back-link, .subtabs a, .info-btn > span, .skel-bar.skel-btn {
   border-radius: var(--radius-button);
+}
+summary, .ops-row a, a.row, a.lane-row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-item,
+.fleet-item, .fleet-lane-title, .orchestration-session, .control-list button {
+  border-radius: var(--radius-row);
 }
 button:disabled { cursor: not-allowed; opacity: .45 }
 a { color: inherit; text-decoration: none }
@@ -103,9 +107,9 @@ a { color: inherit; text-decoration: none }
 .nav-btn[aria-current="page"] { background: var(--wash); color: var(--accent); font-weight: 650 }
 .nav-badge { margin-left: auto; color: var(--amber); font-size: 13px; font-weight: 600 }
 .sidebar-foot { margin-top: auto }
-.app.collapsed .rail-label, .app.collapsed .nav-badge { display: none }
+.app.collapsed .sidebar :is(.rail-label, .nav-badge) { display: none }
 .app.collapsed .sidebar { padding-inline: 3px }
-.app.collapsed .brand, .app.collapsed .nav-btn, .app.collapsed .copy-btn { justify-content: center; padding-inline: 0; width: 100% }
+.app.collapsed .sidebar :is(.brand, .nav-btn, .copy-btn) { justify-content: center; padding-inline: 0; width: 100% }
 .topbar {
   position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: max(env(safe-area-inset-top, 0px), 10px) calc(20px + env(safe-area-inset-right)) 8px calc(20px + env(safe-area-inset-left));
@@ -286,11 +290,8 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .formula-pop, .rec-strip { display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; background: var(--wash); font-size: 13px }
 .rec-strip h2, .rec-strip h3 { color: var(--accent); font-size: 13px }
 .rec-strip p { font-size: 14px }
-.seg, .subtabs, .mobile-bar {
-  padding: 3px; border-radius: calc(var(--radius-button) + 4px);
-}
 .seg, .subtabs {
-  display: flex; align-items: stretch; gap: 2px; width: fit-content; max-width: 100%;
+  display: flex; align-items: stretch; gap: 2px; width: fit-content; max-width: 100%; padding: 3px; border-radius: var(--pill);
   border: 1px solid var(--card-border); background: var(--surface);
 }
 .seg.wide, .subtabs { width: 100% }
@@ -360,14 +361,14 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-view { gap: 24px }
 .fleet-view .search { border-color: var(--muted); border-radius: 8px }
 .fleet-view .search::placeholder { color: var(--muted); opacity: 1 }
-.fleet-view .seg { gap: 4px; padding: 4px; border-radius: 12px }
-.fleet-view .seg > * { min-height: 36px; padding: 6px 10px; border-radius: 8px; font-size: 15px; font-weight: 500 }
+.fleet-view .seg { gap: 4px; padding: 4px }
+.fleet-view .seg > * { min-height: 36px; padding: 6px 10px; font-size: 15px; font-weight: 500 }
 .fleet-view .seg > [aria-pressed="true"] { background: var(--raised); color: var(--ink); font-weight: 500; text-decoration: underline }
 @media (max-width: 375px) {
   .fleet-view .seg { gap: 0 }
 }
-.lane-switch { width: fit-content; padding: 4px; border-radius: 12px }
-.subtabs.lane-switch > * { flex: 0 0 auto; min-height: 36px; padding: 6px 12px; border-radius: 8px; font-size: 15px; font-weight: 500 }
+.lane-switch { width: fit-content; padding: 4px }
+.subtabs.lane-switch > * { flex: 0 0 auto; min-height: 36px; padding: 6px 12px; font-size: 15px; font-weight: 500 }
 .lane-switch > [aria-current="page"] { background: var(--raised); color: var(--ink); font-weight: 500; text-decoration: underline }
 .orchestration { gap: 24px }
 .orchestration-grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) }
@@ -384,7 +385,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-box.orchestration-list { padding: 4px }
 .orchestration-session {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
-  position: relative; border-radius: 8px;
+  position: relative;
   padding: 12px 16px; text-align: start; width: 100%; min-height: 44px; overflow-wrap: anywhere;
 }
 .orchestration-session > :first-child { display: grid; gap: 4px }
@@ -422,7 +423,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-item, .fleet-lane-title {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere;
 }
-.fleet-item { min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px }
+.fleet-item { min-height: 44px; padding: 8px 12px; border: 1px solid var(--border) }
 .fleet-item .icon, .fleet-lane-title .icon { color: var(--muted); width: 16px; height: 16px }
 .fleet-item > :first-child, .fleet-lane-title > :first-child { min-width: 0 }
 .fleet-amount { flex: none; white-space: nowrap }
@@ -433,7 +434,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-sessions { display: flex; flex-wrap: wrap; gap: 8px }
 .fleet-session {
   position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  min-width: 44px; min-height: 44px; padding: 8px 12px; border: 1px solid currentColor; border-radius: 8px;
+  min-width: 44px; min-height: 44px; padding: 8px 12px; border: 1px solid currentColor;
   color: var(--muted); font-weight: 500;
 }
 .fleet-session.running, .fleet-session-state.running { color: var(--accent) }
@@ -515,8 +516,8 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .adoption-list > div { padding: 3px }
 .adoption-list > p { padding: 14px }
 .adoption-list .data-head { position: sticky; top: 0; z-index: 1; background: var(--surface) }
-.adoption-tabs { padding: 4px; border-radius: 12px }
-.subtabs.adoption-tabs > * { flex: 1 1 auto; min-width: min-content; border-radius: 8px; font-size: 15px }
+.adoption-tabs { padding: 4px }
+.subtabs.adoption-tabs > * { flex: 1 1 auto; min-width: min-content; font-size: 15px }
 .adoption-tabs > [aria-current="page"] { background: var(--raised); color: var(--ink); text-decoration: underline }
 .publication-list { padding: 4px; border-radius: 12px; font-size: 15px }
 .publication-list > p { font-size: inherit }
@@ -567,7 +568,7 @@ dialog.fleet-inspector {
     calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
 .inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 12px }
-.inspector-close { min-height: 44px; padding: 8px 16px; border: 1px solid var(--muted); border-radius: 8px; font-weight: 500 }
+.inspector-close { min-height: 44px; padding: 8px 16px; border: 1px solid var(--muted); font-weight: 500 }
 .inspector-data, .inspector-run { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere }
 .inspector-fields { display: grid; grid-template-columns: minmax(92px, auto) minmax(0, 1fr); gap: 8px 16px }
 .inspector-actions { display: grid; border-top: 1px solid var(--border) }
@@ -624,19 +625,18 @@ dialog.fleet-inspector {
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr) }
   .sidebar, .rail-toggle, #refresh-view { display: none }
   .mobile-bar {
-    display: grid; position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto; bottom: calc(14px + env(safe-area-inset-bottom) * .4);
+    display: grid; position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto; bottom: calc(14px + env(safe-area-inset-bottom));
     width: min(328px, calc(100% - 40px)); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
-    border: 1px solid var(--glass-line); background: var(--glass);
+    padding: 4px; border: 1px solid var(--glass-line); border-radius: var(--pill); background: var(--glass);
     backdrop-filter: blur(22px) saturate(1.7); -webkit-backdrop-filter: blur(22px) saturate(1.7); box-shadow: 0 10px 30px var(--shadow-color);
   }
   .mobile-bar .nav-btn {
-    position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-    height: 52px; padding: 0 2px; color: var(--ink); opacity: .82;
+    position: relative; display: grid; place-items: center;
+    height: 48px; padding: 0; color: var(--ink);
   }
-  .mobile-bar .nav-btn[aria-current="page"] { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--accent); opacity: 1 }
-  .mobile-bar .icon { width: 22px; height: 22px }
-  .mobile-bar .tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 16px; font-weight: 550; letter-spacing: -.01em }
-  .mobile-bar .nav-badge { position: absolute; top: 5px; right: calc(50% - 17px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); font-size: 0; box-shadow: 0 0 0 2px var(--surface) }
+  .mobile-bar .nav-btn[aria-current="page"] { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--accent) }
+  .mobile-bar .icon { width: 24px; height: 24px }
+  .mobile-bar .nav-badge { position: absolute; top: calc(50% - 12px); right: calc(50% - 16px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); font-size: 0; box-shadow: 0 0 0 2px var(--surface) }
   .mobile-bar .nav-badge:empty { display: none }
   .topbar { padding-left: calc(16px + env(safe-area-inset-left)); padding-right: calc(16px + env(safe-area-inset-right)) }
   .view { padding: 2px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left)) }
@@ -1263,7 +1263,10 @@ dialog.fleet-inspector {
       const badge = el("span", "", "nav-badge");
       item.title = label;
       item.setAttribute("aria-label", label);
-      item.append(icon(page), el("span", label, id === "rail-nav" ? "rail-label" : "tab-label"), badge);
+      badge.setAttribute("aria-hidden", "true");
+      item.append(icon(page));
+      if (id === "rail-nav") item.append(el("span", label, "rail-label"));
+      item.append(badge);
       byId(id).append(item);
       navItems.push({ page, label, item, badge, mobile: id === "mobile-nav" });
     }
