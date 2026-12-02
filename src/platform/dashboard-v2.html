@@ -142,9 +142,12 @@ a { color: inherit; text-decoration: none }
 .chip.warn .dot { color: var(--amber) }
 .chip.err .dot { color: var(--risk) }
 #snapshot-age:empty { display: none }
-.chip[data-age="stale"] #host-count, .chip[data-age="offline"] #host-count { display: none }
-.chip[data-age="stale"], .chip[data-age="stale"] .dot { color: var(--amber) }
-.chip[data-age="offline"], .chip[data-age="offline"] .dot { color: var(--muted) }
+#snapshot-age {
+  background: transparent; border: 0; border-radius: 0; padding: 0; font-size: 13px;
+  min-height: 44px; max-width: min(32vw, 360px); color: var(--muted); text-align: start; overflow-wrap: anywhere;
+}
+#snapshot-age[data-state="stale"], .freshness-source[data-state="stale"] .freshness-status { color: var(--amber) }
+.freshness-source[data-state="error"] .freshness-status { color: var(--risk) }
 .load-error { color: var(--risk) }
 .pill {
   display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: var(--pill); line-height: 20px;
@@ -557,6 +560,10 @@ dialog.fleet-inspector {
 }
 .inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 12px }
 .inspector-close { min-height: 44px; padding: 8px 16px; border: 1px solid var(--muted); font-weight: 500 }
+.freshness-sources { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none }
+.freshness-source { border-top: 1px solid var(--line); padding-top: 12px; overflow-wrap: anywhere }
+.freshness-source time { display: block }
+.freshness-sheet h2 { font-size: 16px }
 .fleet-sheet-actions { display: flex; flex-wrap: wrap; gap: 8px }
 .fleet-sheet .inspector-content { gap: 16px }
 .fleet-sheet-panel:focus-visible { outline-offset: 0 }
@@ -647,6 +654,8 @@ dialog.fleet-inspector {
 }
 @media (width <= 540px) {
   .page-title { font-size: 22px }
+  .topbar { flex-wrap: wrap; row-gap: 0 }
+  #snapshot-age { flex-basis: 100%; max-width: none }
   .seg.wide button, .subtabs a, .subtabs button { padding-inline: 6px }
   .seg.wide button, .subtabs a, .subtabs button { flex: 1 1 0 }
   .inbox-head .seg.wide button { flex: 1 1 auto; padding-inline: 4px }
@@ -688,9 +697,10 @@ dialog.fleet-inspector {
       </div>
       <div class="topbar-right">
         <button id="refresh-view" class="icon-btn" type="button" title="Refresh dashboard" aria-label="Refresh dashboard"></button>
-        <a id="hosts" class="chip" href="#system" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span><span id="snapshot-age"></span></a>
+        <a id="hosts" class="chip" href="#system" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span></a>
         <button id="cmd-open" class="circle-btn" type="button" aria-label="Command palette" aria-haspopup="dialog"></button>
       </div>
+      <button type="button" id="snapshot-age" aria-live="polite" aria-haspopup="dialog" aria-controls="freshness-sheet"></button>
       <div id="sync-line" class="sync-line" aria-hidden="true" hidden></div>
     </header>
     <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
@@ -704,6 +714,16 @@ dialog.fleet-inspector {
     <button id="cmd-close" class="cmd-close" type="button">Close</button>
   </div>
   <div id="cmd-results" class="cmd-results" role="listbox" aria-label="Commands"></div>
+</dialog>
+<dialog id="freshness-sheet" class="fleet-inspector freshness-sheet" aria-labelledby="freshness-heading">
+  <div class="inspector-content">
+    <div class="inspector-head">
+      <h2 id="freshness-heading">Source freshness</h2>
+      <button id="freshness-close" class="inspector-close" type="button" autofocus>Close</button>
+    </div>
+    <p id="freshness-empty" class="muted" hidden>No source timestamps available.</p>
+    <ul id="freshness-sources" class="freshness-sources"></ul>
+  </div>
 </dialog>
 <dialog id="fleet-lane-sheet" class="fleet-inspector fleet-sheet" aria-labelledby="fleet-sheet-heading">
   <div class="inspector-content">
@@ -959,11 +979,11 @@ dialog.fleet-inspector {
       node.hidden = true;
     }
     byId("sync-line").hidden = true;
+    clearFreshness();
     byId("snapshot-age").textContent = moreHint.textContent = systemHint.textContent = "";
     byId("host-count").textContent = "Signed out";
     byId("hosts").className = "chip";
     byId("hosts").title = "";
-    byId("hosts").dataset.age = "";
     updateBadge([]);
     const view = byId("view");
     view.classList.remove("flush");
@@ -1096,6 +1116,7 @@ dialog.fleet-inspector {
         snapshot.loads[index].shown = true;
       });
       if (snapshot.loads.some(({ shown }) => shown)) {
+        trackedFreshness = extractFreshness(results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []));
         snapshot.updatedAt = cachedAt;
         updateSnapshotAge();
       }
@@ -1104,17 +1125,87 @@ dialog.fleet-inspector {
   function ago(ms) {
     return ms < 60_000 ? "just now" : `${duration(ms)} ago`;
   }
-  // Quiet while data is under a minute old; the text changes at most once a minute.
+  const snapshotAge = byId("snapshot-age");
+  const freshnessSheet = byId("freshness-sheet");
+  const freshnessList = byId("freshness-sources");
+  const freshnessThresholdMs = 2 * 60 * 60 * 1000;
+  let trackedFreshness = new Map();
+  let displayedFreshness = "";
+  function extractFreshness(results) {
+    const found = new Map();
+    for (const result of results.flat(Infinity)) {
+      for (const response of [result, result?.health]) {
+        for (const entries of [response?.sourceFreshness, response?.providerFreshness]) {
+          if (!Array.isArray(entries)) continue;
+          for (const entry of entries) {
+            if (typeof entry?.key === "string" && typeof entry.source === "string" && !found.has(entry.key)) {
+              found.set(entry.key, entry);
+            }
+          }
+        }
+      }
+    }
+    return found;
+  }
+  function clearFreshness() {
+    trackedFreshness.clear();
+    if (freshnessSheet.open) freshnessSheet.close();
+    freshnessList.replaceChildren();
+    displayedFreshness = "";
+  }
+  function sourceAges(now) {
+    return [...trackedFreshness.values()].map((entry) => {
+      const parsed = typeof entry.lastSuccessAt === "string" && entry.lastSuccessAt ? Date.parse(entry.lastSuccessAt) : NaN;
+      const timestamp = Number.isFinite(parsed) ? parsed : null;
+      return { ...entry, timestamp, relative: timestamp === null ? "unknown" : ago(Math.max(0, now - timestamp)),
+        stale: entry.stale || entry.error != null || timestamp === null || now - timestamp > freshnessThresholdMs };
+    }).sort((a, b) => Number(b.stale) - Number(a.stale) ||
+      (a.timestamp === b.timestamp ? 0 : (a.timestamp ?? -Infinity) - (b.timestamp ?? -Infinity)));
+  }
+  function renderFreshnessSheet(sources) {
+    const display = JSON.stringify(sources.map(({ key, source, lastSuccessAt, relative, stale, error }) =>
+      [key, source, lastSuccessAt, relative, stale, error]));
+    if (display === displayedFreshness) return;
+    displayedFreshness = display;
+    byId("freshness-empty").hidden = sources.length > 0;
+    freshnessList.replaceChildren(...sources.map((entry) => {
+      const timestamp = entry.timestamp === null ? el("p", entry.relative, "muted")
+        : el("time", `${entry.relative} · ${entry.lastSuccessAt}`, "muted");
+      if (entry.timestamp !== null) timestamp.setAttribute("datetime", entry.lastSuccessAt);
+      const row = group("li", "freshness-source", el("strong", entry.source), timestamp);
+      if (entry.error != null || entry.stale) {
+        row.dataset.state = entry.error != null ? "error" : "stale";
+        row.append(el("p", entry.error != null ? `Error · ${entry.error}` : "Stale", "freshness-status"));
+      }
+      return row;
+    }));
+  }
+  snapshotAge.addEventListener("click", () => {
+    renderFreshnessSheet(sourceAges(Date.now()));
+    snapshotAge.focus({ preventScroll: true });
+    freshnessSheet.showModal();
+  });
+  byId("freshness-close").addEventListener("click", () => freshnessSheet.close());
+  let pressedFreshnessBackdrop = false;
+  freshnessSheet.addEventListener("pointerdown", (event) => { pressedFreshnessBackdrop = event.target === freshnessSheet; });
+  freshnessSheet.addEventListener("click", (event) => {
+    if (pressedFreshnessBackdrop && event.target === freshnessSheet) freshnessSheet.close();
+  });
   function updateSnapshotAge() {
+    if (sessionEnded) return;
+    const now = Date.now();
     const updatedAt = activeView?.updatedAt;
-    const elapsed = updatedAt == null ? null : Math.max(0, Date.now() - updatedAt);
+    const elapsed = updatedAt == null ? null : Math.max(0, now - updatedAt);
     const offline = navigator.onLine === false;
+    const sources = sourceAges(now);
+    const stale = sources.filter((source) => source.stale);
+    const names = stale.slice(0, 2).map(({ source, relative }) => `${source} (${relative})`);
     const text = offline ? elapsed === null ? "Offline" : `Offline · cached ${ago(elapsed)}`
-      : elapsed === null || elapsed < 60_000 ? "" : `Updated ${ago(elapsed)}`;
-    const age = byId("snapshot-age");
-    if (age.textContent !== text) age.textContent = text;
-    // The hosts chip turns into the age readout only when there is something to say.
-    byId("hosts").dataset.age = offline ? "offline" : text ? "stale" : "";
+      : stale.length ? `Stale · ${names.join(", ")}${stale.length > 2 ? ` +${stale.length - 2}` : ""}`
+        : elapsed === null ? "" : `Updated ${ago(elapsed)}`;
+    if (snapshotAge.textContent !== text) snapshotAge.textContent = text;
+    snapshotAge.dataset.state = offline ? "offline" : stale.length ? "stale" : "fresh";
+    if (freshnessSheet.open) renderFreshnessSheet(sources);
     activeView?.updateCountdowns?.();
   }
   async function refreshView() {
@@ -1131,6 +1222,7 @@ dialog.fleet-inspector {
         load.render(results[index]);
         load.shown = true;
       });
+      trackedFreshness = extractFreshness(results);
       snapshot.updatedAt = Date.now();
       banner.hidden = true;
       updateSnapshotAge();
@@ -4199,6 +4291,7 @@ dialog.fleet-inspector {
     view.replaceChildren();
     refreshGeneration++;
     activeView = undefined;
+    clearFreshness();
     byId("snapshot-banner").hidden = true;
     updateSnapshotAge();
     if (!token && !proxyAuth) {

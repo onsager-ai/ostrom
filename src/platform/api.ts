@@ -14,6 +14,7 @@ import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, isM4WriteRoute } from "./m4-control.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig } from "./m4-write-policy.ts";
+import { adoptionFreshness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { SemonDigestCostValidationError } from "./spend-digest-cost.ts";
@@ -155,7 +156,10 @@ export async function dispatchPlatformRequest(
     }
     return ok(store.readFactoryMetricsForRange(options));
   }
-  if (get && route === "/v1/adoption") return ok(store.readAdoptionSummary());
+  if (get && route === "/v1/adoption") {
+    const adoption = store.readAdoptionSummary();
+    return ok({ ...adoption, sourceFreshness: [adoptionFreshness(adoption, adoption.observedAt)] });
+  }
   if (get && route === "/v1/adoption/detail") return ok(store.readAdoptionDetail(query.get("kind"), query.get("key")));
   if (post && route === "/v1/adoption/snapshots") {
     const { snapshot, dailyTraffic } = await body<AdoptionCapture>();
@@ -184,7 +188,7 @@ export async function dispatchPlatformRequest(
     } as SpendSummaryFilter;
     const now = new Date();
     const options = { rollupOnly: query.get("rollupOnly") === "true" };
-    const summary = readSpendSummary(store, filter, now, options);
+    const summary = { ...readSpendSummary(store, filter, now, options), providerFreshness: readSemonFreshness(store, now) };
     if (filter.scopeKind === "team" && query.get("includeLanes") === "true") {
       const lanes = store.listLanes().map(({ id }) => {
         const { preferredUsd, coverage } = readSpendSummary(store, { ...filter, scopeKind: "lane", scopeId: id }, now, options);
@@ -194,7 +198,11 @@ export async function dispatchPlatformRequest(
     }
     return ok(summary);
   }
-  if (get && route === "/v1/health/summary") return ok(readPlatformHealth(store, { now: new Date() }));
+  if (get && route === "/v1/health/summary") {
+    const now = new Date();
+    return ok({ ...readPlatformHealth(store, { now }), sourceFreshness: readSourceFreshness(store, now),
+      staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000 });
+  }
   if (get && route === "/v1/digest") {
     const window = query.get("window") ?? "01:00Z";
     if (!isDigestWindow(window)) throw new PlatformValidationError("invalid digest window");

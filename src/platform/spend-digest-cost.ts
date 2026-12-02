@@ -50,9 +50,38 @@ export function normalizeDigestCostTime(value: string): string {
     `.${(fraction ?? "").padEnd(6, "0")}Z`);
 }
 
+function duckDbUtc(value: string): string {
+  return value.replace(" ", "T").replace(/\+00(?::00)?$/, "Z");
+}
+
 function factTime(value: unknown): value is string {
-  // DuckDB can print its UTC timestamps with a space and +00.
-  return typeof value === "string" && generatedTime(value.replace(" ", "T").replace(/\+00$/, "Z"));
+  return typeof value === "string" && generatedTime(duckDbUtc(value));
+}
+
+export function normalizeUtcTimestamp(value: string | null): string | null {
+  return factTime(value) ? new Date(duckDbUtc(value)).toISOString() : null;
+}
+
+type SemonSourceStatus = "fresh" | "stale" | "missing";
+
+function sourceStatus(value: unknown): value is SemonSourceStatus {
+  return value === "fresh" || value === "stale" || value === "missing";
+}
+
+function parseFreshnessSources(freshness: Record<string, unknown>) {
+  if (!Object.hasOwn(freshness, "sources")) return undefined;
+  const sources = record(freshness.sources, "freshness.sources");
+  return Object.fromEntries(Object.entries(sources).map(([key, value]) => {
+    if (!text(key)) return invalid("freshness.sources key");
+    const path = `freshness.sources.${key}`;
+    const entry = record(value, path);
+    return [key, { ...entry,
+      last_ingest_utc: field(entry, "last_ingest_utc", nullable(factTime), path),
+      age_minutes: field(entry, "age_minutes", nullable(amount), path),
+      status: field(entry, "status", sourceStatus, path),
+      cause: field(entry, "cause", nullable((v): v is string => typeof v === "string"), path),
+    }] as const;
+  }));
 }
 
 function tokenCounts(value: unknown, path: string): Record<string, number> {
@@ -121,6 +150,7 @@ export function parseSemonDigestCost(value: unknown) {
   const optionalView = (key: string) => report[key] == null ? undefined : record(report[key], key);
   const eodProjection = optionalView("eod_projection");
   const antigravityViews = optionalView("antigravity_views");
+  const sources = parseFreshnessSources(freshness);
   return {
     ...report,
     schema: semonDigestCostSchema,
@@ -130,6 +160,7 @@ export function parseSemonDigestCost(value: unknown) {
     prev_7d_end_utc: priorEnd,
     freshness: {
       ...freshness,
+      ...(sources === undefined ? {} : { sources }),
       snapshot: field(freshness, "snapshot", nullable(text), freshnessPath),
       fact_step_max_ts_utc: field(freshness, "fact_step_max_ts_utc", nullable(factTime), freshnessPath),
       fact_step_lag_minutes: field(freshness, "fact_step_lag_minutes", nullable(amount), freshnessPath),
