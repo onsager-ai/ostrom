@@ -831,7 +831,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v5"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v6"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -1855,6 +1855,146 @@ test("Fleet Topology keeps unmatched sessions flat and only shows recorded cross
   assert.match(previewText(topology), /Z Manager is waiting for Release review Platform/);
 });
 
+test("Lanes opens Fleet by default and Orchestration filters the tracked T3 sessions", async () => {
+  const { health, responseFor } = operationsFixture();
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/m4/hosts") return { hosts: [] };
+    if (path === "/v1/reminders") return [];
+    if (path === "/v1/health/summary") return { ...health, agents: health.agents.map((agent) => ({
+      ...agent, connectorKind: "t3", label: agent.id === "worker" ? "Review cutover on East" : agent.label,
+    })) };
+    return responseFor(path);
+  }, { hash: "#lanes" });
+  const view = browser.element("view");
+  const tab = (label: string) => previewNodes(view).find((node) => node.tag === "a" && node.textContent === label);
+  await browserTurn();
+  assert.equal(tab("Fleet")?.attrs.get("aria-current"), "page");
+  assert.equal(tab("Orchestration")?.href, "#lanes/orchestration");
+  assert.match(previewText(view), /Matrix Topology List/);
+  browser.navigate("#lanes/orchestration");
+  await browserTurn();
+  assert.equal(tab("Orchestration")?.attrs.get("aria-current"), "page");
+  assert.equal(browser.element("page-title").textContent, "Orchestration");
+  assert.match(previewText(view), /1 of 2 tracked hosts connected 3 sessions tracked · 0 paired and reachable/);
+  assert.match(previewText(view), /Orca Not connected Desktop runtime .*Paseo Not connected Agent daemon/);
+  assert.match(previewText(view), /Observe available .*Observe planned Control requires approval/);
+  assert.match(previewText(view), /Review cutover on Host 1/);
+  assert.doesNotMatch(previewText(view), /\bEast\b|worker-thread/);
+  const buttonNamed = (label: string) => previewNodes(view).find((node) => node.tag === "button" && node.textContent === label);
+  for (const label of ["Orca", "Paseo"]) {
+    buttonNamed(label)?.events.get("click")?.();
+    assert.match(previewText(view), new RegExp(`No ${label} sessions connected`));
+    assert.doesNotMatch(previewText(view), /Review cutover/);
+  }
+  buttonNamed("T3 Code")?.events.get("click")?.();
+  const search = view.querySelector("input");
+  assert(search);
+  search.value = "platform";
+  search.events.get("input")?.();
+  assert.match(previewText(view), /2 sessions.*Review cutover/);
+  assert.doesNotMatch(previewText(view), /Release thread/);
+  const session = previewNodes(view).find((node) => node.className === "orchestration-session");
+  session?.events.get("click")?.();
+  const controls = browser.element("inspector-controls");
+  assert.match(previewText(controls), /Pair a T3 Code host in Control to send messages or stop sessions/);
+  browser.element("inspector-close").events.get("click")?.();
+  buttonNamed("+ Start work")?.events.get("click")?.();
+  assert.equal(controls.querySelector("a")?.href, "#control");
+  assert.match(previewText(controls), /Pair a T3 Code host in Control to start work/);
+  assert.equal(browser.calls.filter(({ options }) => options.method === "POST").length, 0);
+
+  for (const [hash, expected] of [
+    ["#control", /Threads Machine Pairing Audit Trail/],
+    ["#more", /Control Threads, pairing and audit/],
+    ["#decisions", /Approve cutover/],
+    ["#overview", /Pulse.*Platform/],
+    ["#lanes/topology/platform", /Lane topology/],
+    ["#lane/platform", /PRs & Merges.*Workers & Runs/],
+  ] as const) {
+    browser.navigate(hash);
+    await browserTurn();
+    assert.match(previewText(view), expected, hash);
+  }
+  assert.equal(browser.element("back-btn").href, "#lanes");
+});
+
+test("Orchestration sends Start, Steer and Stop through the existing M4 confirmations and session routes", async () => {
+  const { health, responseFor } = operationsFixture();
+  const host = { id: "paired-fixture", hostLabel: "Private fixture machine", connectorKind: "t3", status: "reachable",
+    transport: "outbound_connector", connectorConnected: true, accessCeiling: "approval-required", capabilities: ["start", "send", "stop"] };
+  const session = { sessionId: "worker-thread", hostId: host.id, title: "Private fixture machine",
+    driver: "codex", runtimeCeiling: "approval-required", capabilities: ["send", "steer", "stop"] };
+  const hostPath = "/v1/m4/hosts/" + host.id;
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/m4/hosts") return { hosts: [host] };
+    if (path === hostPath + "/sessions") return { sessions: [session] };
+    if (path === hostPath + "/projects") return { projects: [{ id: "project", title: "Sample project" }] };
+    if (path === hostPath + "/models") return { providers: [{ driverKind: "codex", providerInstanceId: "provider", models: [{ id: "model" }] }] };
+    if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
+    if (path.startsWith("/v1/m4/sessions/")) return { session };
+    if (path === "/v1/health/summary") return { ...health, agents: health.agents.map((agent) => ({ ...agent, connectorKind: "t3" })) };
+    return responseFor(path);
+  }, { hash: "#lanes/orchestration" });
+  await browserTurn();
+  const view = browser.element("view");
+  const inspector = browser.element("inspector-controls");
+  const click = (root: PreviewTestElement, label: string) => {
+    const confirmation = previewNodes(root).find((node) => node.className.includes("control-confirm"));
+    const node = previewNodes(confirmation ?? root).find((node) => node.tag === "button" && node.textContent === label);
+    assert(node && !node.disabled, label);
+    node.events.get("click")?.();
+  };
+  assert.match(previewText(view), /1 paired and reachable/);
+  click(view, "+ Start work");
+  await browserTurn();
+  const project = inspector.querySelector("select");
+  assert(project);
+  project.value = "project";
+  click(inspector, "Start thread");
+  await browserTurn();
+  click(inspector, "Start thread");
+  await browserTurn();
+
+  const row = previewNodes(view).find((node) => node.className === "orchestration-session" && previewText(node).startsWith("A Worker"));
+  assert(row);
+  row.events.get("click")?.();
+  await browserTurn();
+  assert.doesNotMatch(previewText(inspector), /Private fixture machine|worker-thread|Interrupt|Archive/);
+  const message = inspector.querySelector("textarea");
+  const delivery = inspector.querySelector("select");
+  assert(message && delivery);
+  message.value = "Continue the review";
+  delivery.value = "steer";
+  click(inspector, "Send message");
+  await browserTurn();
+  click(inspector, "Send message");
+  await browserTurn();
+  click(inspector, "Stop");
+  const reason = inspector.querySelector("input");
+  assert(reason);
+  reason.value = "Review is complete";
+  click(inspector, "Stop");
+  await browserTurn();
+  const writes = browser.calls.filter(({ options }) => options.method === "POST")
+    .map(({ path, options }) => [path, JSON.parse(String(options.body))]);
+  assert.deepEqual(writes, [
+    ["/v1/m4/confirmations", { action: "start", hostId: host.id }],
+    ["/v1/m4/sessions/start", { hostId: host.id, projectId: "project", driver: "codex", providerInstanceId: "provider",
+      model: "model", confirmationToken: "fixture-confirmation" }],
+    ["/v1/m4/confirmations", { action: "send", hostId: host.id, sessionId: session.sessionId }],
+    ["/v1/m4/sessions/send", { hostId: host.id, sessionId: session.sessionId, message: "Continue the review",
+      mode: "steer", confirmationToken: "fixture-confirmation" }],
+    ["/v1/m4/confirmations", { action: "stop", hostId: host.id, sessionId: session.sessionId, secondStep: true }],
+    ["/v1/m4/sessions/stop", { hostId: host.id, sessionId: session.sessionId, reason: "Review is complete", confirmationToken: "fixture-confirmation" }],
+  ]);
+  const unmatched = previewNodes(view).find((node) => node.className === "orchestration-session" && previewText(node).startsWith("Z Manager"));
+  assert(unmatched);
+  unmatched.events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(inspector), /This session is unavailable in Control/);
+  assert.equal(browser.calls.filter(({ options }) => options.method === "POST").length, 6);
+});
+
 test("Fleet distinguishes unavailable spend from recorded zero and handles lanes without sessions", async () => {
   const { responseFor } = operationsFixture();
   const spendPath = "/v1/spend/summary?period=daily&includeLanes=true";
@@ -2058,7 +2198,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v5", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v6", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
