@@ -199,8 +199,13 @@ test("connector user unit uses reconnect backoff and filesystem hardening", () =
   const unit = readFileSync(new URL("../../contrib/systemd/ostrom-connector.service", import.meta.url), "utf8");
   assert.doesNotMatch(unit, /network-online\.target/);
   assert.match(unit, /reconnect backoff covers a missing or late network/);
-  for (const directive of ["ProtectHome=read-only", "ReadWritePaths=%h/.local/state/ostrom", "PrivateDevices=yes",
-    "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes"]) assert.match(unit, new RegExp(directive.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  for (const directive of ["StartLimitIntervalSec=300", "StartLimitBurst=5", "Nice=15", "IOSchedulingClass=idle",
+    "MemoryMax=128M", "CPUQuota=15%", "UMask=0077", "NoNewPrivileges=yes", "PrivateTmp=yes", "PrivateUsers=yes",
+    "ProtectSystem=strict", "ProtectHome=read-only", "ProtectKernelTunables=yes", "ReadWritePaths=%h/.local/state/ostrom",
+    "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX", "LockPersonality=yes", "RestrictNamespaces=yes"])
+    assert.ok(unit.includes(directive), `missing ${directive}`);
+  for (const directive of ["CapabilityBoundingSet=", "PrivateDevices=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes"])
+    assert.ok(!unit.includes(directive), `unexpected incompatible directive ${directive}`);
 });
 
 test("denied and expired pairings leave no credential on disk", async (t) => {
