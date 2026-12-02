@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
@@ -8,6 +8,10 @@ import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wir
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS } from "./connector-protocol.ts";
+import { externalDecisionDigest, isExternalDecisionEvidence } from "./external-inbox-protocol.ts";
+import type { ExternalChoice } from "./external-inbox-protocol.ts";
+import { ExternalInboxStore, externalInboxSchema } from "./external-inbox-store.ts";
+import type { TrialPrincipal } from "./external-inbox-store.ts";
 import {
   M4WritePolicyError, assertHostAccessForAction, assertVerifiedOwnerActor, assertWritePolicyConfigured, assertWriteTargetAllowed, evaluateTokenExpiry,
   isVerifiedOwnerActor, operatorAuditActions, pendingQuestionGuard, policyErrorCodes, resolveSendDeliveryMode,
@@ -797,9 +801,14 @@ export function validateHostEndpoint(endpointUrl: string): string {
   return endpoint.href;
 }
 
+function isExternalInboxTrialDatabase(db: DatabaseSync): boolean {
+  return db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'external_inbox_trial'").get() !== undefined;
+}
+
 export class PlatformStore {
   private readonly db: DatabaseSync;
   private readonly clock: () => Date | string;
+  private inbox: ExternalInboxStore | undefined;
 
   private constructor(db: DatabaseSync, clock: () => Date | string) {
     this.db = db;
@@ -810,12 +819,95 @@ export class PlatformStore {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     const db = new DatabaseSync(path);
     try {
-      db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL");
+      db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON");
+      if (isExternalInboxTrialDatabase(db)) throw new Error("Open the External-Agent Inbox trial through its dedicated store");
+      db.exec("PRAGMA journal_mode = WAL");
       migrate(db);
       return new PlatformStore(db, opts.now ?? (() => new Date()));
     } catch (error) {
       db.close();
       throw error;
+    }
+  }
+
+  static openExternalInboxTrial(path: string, options: {
+    audience: string; allowlist: readonly TrialPrincipal[]; now?: () => number;
+  }): { store: PlatformStore; inbox: ExternalInboxStore } {
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(options.audience)) throw new Error("Invalid trial audience");
+    const directory = lstatSync(dirname(path));
+    const uid = process.getuid?.();
+    if (!directory.isDirectory() || (directory.mode & 0o077) !== 0 || (uid !== undefined && directory.uid !== uid)) {
+      throw new Error("Trial database requires an owner-only directory");
+    }
+    let fresh = false;
+    try {
+      closeSync(openSync(path, "wx", 0o600));
+      fresh = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    const file = lstatSync(path);
+    if (!file.isFile() || file.nlink !== 1 || (file.mode & 0o077) !== 0 || (uid !== undefined && file.uid !== uid)) {
+      throw new Error("Trial database must be a regular owner-only file");
+    }
+
+    const db = new DatabaseSync(path);
+    try {
+      if (!fresh && !isExternalInboxTrialDatabase(db)) {
+        throw new Error("Existing database is not an External-Agent Inbox trial store");
+      }
+      db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = DELETE; PRAGMA secure_delete = ON");
+      migrate(db);
+      const now = options.now ?? Date.now;
+      const store = new PlatformStore(db, () => new Date(now()));
+      if (fresh) {
+        chmodSync(path, 0o600);
+        store.transaction(() => {
+          db.exec(externalInboxSchema);
+          db.prepare("INSERT INTO external_inbox_trial VALUES (?)").run(options.audience);
+        });
+      }
+      const inbox = new ExternalInboxStore(db, {
+        transaction: (operation) => store.transaction(operation),
+        create: (input) => store.createDecision(input),
+        get: (id) => store.getDecision(id),
+        answer: (id, status, actor, answer) => store.recordDecisionAnswer(id, { status, decidedBy: actor, answer }, answer),
+        expire: (id) => { store.expireDecision(id, { actor: "external-inbox" }); },
+        audit: (input) => { store.recordOperatorAudit(input); },
+      }, now, options.audience);
+      inbox.purge();
+      inbox.loadAllowlist(options.allowlist);
+      store.inbox = inbox;
+      return { store, inbox };
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
+
+  get externalInboxTrialEnabled(): boolean {
+    return this.inbox !== undefined;
+  }
+
+  checkExternalDecisionConfirmation(id: string, digest: unknown): string {
+    const decision = this.requireDecisionState(id, ["pending"], "confirm");
+    const expected = externalDecisionDigest(decision.evidence);
+    if (this.inbox === undefined || expected === null || digest !== expected || decision.authority !== "owner") {
+      throw new M4WritePolicyError("confirmation_required", "the displayed external action digest is required");
+    }
+    return expected;
+  }
+
+  resolveExternalDecision(id: string, choice: ExternalChoice, digest: string, actor: VerifiedOwnerActor): Decision {
+    assertVerifiedOwnerActor(actor);
+    const decision = this.inbox?.resolve(id, choice, digest, actor.email);
+    if (decision == null) throw new M4WritePolicyError("invalid_input", "external action refused");
+    return decision;
+  }
+
+  private assertGenericDecisionWrite(decision: Decision): void {
+    if (isExternalDecisionEvidence(decision.evidence)) {
+      throw new PlatformForbiddenError("external action requires digest-bound owner resolution");
     }
   }
 
@@ -1530,7 +1622,7 @@ export class PlatformStore {
     nonEmpty(input.decidedBy, "decidedBy");
     optionalText(input.rationale, "rationale");
     return this.transaction(() => {
-      this.requireDecisionState(id, ["pending", "deferred"], "answer");
+      this.assertGenericDecisionWrite(this.requireDecisionState(id, ["pending", "deferred"], "answer"));
       return this.recordDecisionAnswer(id, input, { status: input.status });
     });
   }
@@ -1545,6 +1637,7 @@ export class PlatformStore {
     return this.transaction(() => {
       const allowed: DecisionStatus[] = action === "defer" ? ["pending"] : ["pending", "deferred"];
       const decision = this.requireDecisionState(id, allowed, action);
+      this.assertGenericDecisionWrite(decision);
       const status = action === "approve" ? "approved" : action === "reply" ? "resolved" : "deferred";
       const answer = action === "approve" ? decision.recommendation : action === "reply" ? text : null;
       return this.recordDecisionAnswer(id, { status, decidedBy: actor, answer, rationale: action === "reply" ? null : text },
@@ -1585,7 +1678,7 @@ export class PlatformStore {
     optionalText(input.rationale, "rationale");
     if (input.supersededById === id) throw new PlatformValidationError("a decision cannot supersede itself");
     return this.transaction(() => {
-      this.requireDecisionState(id, ["pending", "approved", "rejected", "resolved", "deferred"], "supersede");
+      this.assertGenericDecisionWrite(this.requireDecisionState(id, ["pending", "approved", "rejected", "resolved", "deferred"], "supersede"));
       if (this.getDecision(input.supersededById) === null) {
         throw new PlatformValidationError(`unknown replacement decision ${input.supersededById}`);
       }

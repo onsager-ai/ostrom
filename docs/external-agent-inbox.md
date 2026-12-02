@@ -48,9 +48,13 @@ dispatch or outbound delivery.
   quarantine receipt under a unique key and link the task and card once, including after restart
   or concurrent submissions. Nonce replay is always refused, including byte-for-byte retries.
 - Return a JSON-RPC `error` with a fixed code and message, and `id: null` if there is no validated
-  RPC ID. Use 400 for malformed envelopes/params or unsupported methods or versions, 401 for
-  invalid auth or freshness, 403 for a terminal refusal, and 404 for absent or foreign task IDs.
-  Use 413 for excess bytes and 415 for media type or encoding. Use the pinned §9.5 codes and
+  RPC ID. Use 405 for non-POST and 404 for a path other than `/a2a/rpc`, both with `-32010`.
+  Use 400 for a query string, malformed or duplicate-key JSON, invalid envelopes or parameters, or
+  unsupported methods or versions. Use 403 with `-32010` for the wrong Host, any browser Origin,
+  invalid auth or freshness, a revoked key, or a terminal refusal. Use 404 for absent or foreign task
+  IDs.
+  Use 413 for excess body bytes, 431 for excess header bytes, 408 for an exceeded request
+  deadline, and 415 for media type or encoding. Use the pinned §9.5 codes and
   messages for JSON, envelope, method, parameter and internal errors (500). Use `-32001` for
   task lookup, `-32005` for media type or encoding, and `-32009` for version, with the §9.5
   `ErrorInfo` shape and no metadata. Auth, terminal refusal, message conflict, size and rate
@@ -86,7 +90,7 @@ The audience is an exact recipient identifier issued at onboarding and unique to
 The timestamp is a decimal Unix milliseconds string less than 30 seconds from the server clock.
 The nonce is 16 random bytes encoded as unpadded base64url. Hash the exact body bytes as lowercase
 SHA-256 hex. Reject any absent, repeated, expired, unknown or invalid credential with the same
-401 response. Store accepted nonces under the stable principal for 60 seconds from acceptance
+403 response. Store accepted nonces under the stable principal for 60 seconds from acceptance
 in the trial store so a restart or key rotation cannot reopen the freshness window. Follow the
 existing Ed25519 proof-of-possession pattern in [connector-protocol.ts](../src/platform/connector-protocol.ts)
 without using paired connector credentials or their signature domain.
@@ -174,10 +178,19 @@ requests with both the approved and an unlisted key. Use the existing owner conf
 the private platform boundary and a test owner identity. Use a controlled clock for replay,
 expiry and purge tests. The runner needs no production credentials or services.
 
+Run `npm run external-inbox-trial` in an interactive owner terminal. The command creates
+a fresh owner-only database, binds both TCP listeners to ephemeral ports on `127.0.0.1`, and
+prints the database path for the soak review. Keep the session open during the soak. Each
+`submit` displays the pending task and the owner card's exact scope and digest before asking
+for a choice. The trial owner fixture works only over the private Unix socket. Reject and
+Quarantine-Drop produce a fixed refusal on the follow-up poll and a non-zero client exit.
+The trial database uses SQLite secure deletion and a rollback journal. The trial takes no
+snapshots.
+
 | Exercise | Required evidence |
 | --- | --- |
 | Approved caller submits the pinned fixture request, polls, and the owner approves | One quarantine receipt and one card show the verified principal and exact scope. Pending polling performs zero reads. One explicit approval causes one fixture read, with one audit trail and a completed task containing the fixed expected status. Subsequent polls reuse that result. |
-| Unlisted caller, missing auth, wrong or rotated-out key, and cross-principal polling | A valid Card grants no access. Invalid credentials return 401. An authenticated different principal cannot distinguish a foreign task from an unknown one. Revocation blocks pending execution. No proposal or action is created by denied ingress. |
+| Unlisted caller, missing auth, wrong or rotated-out key, and cross-principal polling | A valid Card grants no access. Invalid credentials return 403. An authenticated different principal cannot distinguish a foreign task from an unknown one. Revocation blocks pending execution. No proposal or action is created by denied ingress. |
 | Spoofed publisher or mutated Card | Invalid signature or digest fails onboarding. Submitting Card fields on an ordinary request cannot change the caller principal, register an agent or cause a network fetch. |
 | Oversize, wrong media type, malformed body and prompt injection | 413 or 415 at the transport boundary, or 400 for invalid JSON, fields or instructions. Persist only bounded metadata for transport failures. Authenticated invalid bytes stay isolated. No raw data reaches a card, prompt, thread, connector, or result. |
 | Mutation after approval or attempted generic answer | Changing the stored body or parameters breaks the digest check. Exercise the executor after recording the approval but before consuming it, using a test transaction seam. A generic answer or a confirmation for another digest cannot trigger execution. |

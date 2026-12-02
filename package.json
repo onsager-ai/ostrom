@@ -15,6 +15,7 @@
     "ostromd": "src/ostromd/main.ts"
   },
   "scripts": {
+    "external-inbox-trial": "node src/platform/external-inbox-trial-cli.ts",
     "typecheck": "tsc",
     "test": "node --test --test-timeout=60000 \"src/**/*.test.ts\""
   },

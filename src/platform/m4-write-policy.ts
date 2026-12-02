@@ -1,4 +1,5 @@
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorSession, SendDeliveryMode, TokenExpiryWarning } from "./orchestrator-adapter.ts";
+import { externalChoices } from "./external-inbox-protocol.ts";
 import { decisionQuickActions } from "./types.ts";
 
 const dayMs = 86_400_000;
@@ -29,7 +30,12 @@ export const destructiveActions: readonly string[] = ["stop", "interrupt", "arch
 export type OperatorAction = typeof operatorActions[number];
 export const decisionOperatorActions = decisionQuickActions.map((action) => `decision_${action}` as const);
 export type DecisionOperatorAction = typeof decisionOperatorActions[number];
-export const operatorAuditActions = [...operatorActions, ...connectorOwnerActions, ...decisionOperatorActions, "lifecycle", "decision_resolve"] as const;
+export const externalDecisionOperatorActions = externalChoices.map((action) => `external_inbox_${action}` as const);
+export type ExternalDecisionOperatorAction = typeof externalDecisionOperatorActions[number];
+export const operatorAuditActions = [
+  ...operatorActions, ...connectorOwnerActions, ...decisionOperatorActions, ...externalDecisionOperatorActions,
+  "lifecycle", "decision_resolve",
+] as const;
 export type OperatorAuditAction = typeof operatorAuditActions[number];
 export const policyErrorCodes = [
   "policy_unconfigured", "chief_pm_protected", "session_id_required", "confirmation_required", "reason_required",
