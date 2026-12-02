@@ -20,6 +20,7 @@ Run on the host that serves T3. The CLI reads $XDG_CONFIG_HOME/ostrom/connector.
 which override the file. Pairing requires OSTROM_CONNECTOR_SERVER and the trusted
 OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT. OSTROM_CONNECTOR_HOST_ID selects a paired
 host. OSTROM_CONNECTOR_STATE_DIR defaults to $XDG_STATE_HOME/ostrom (~/.local/state/ostrom).
+For operator and systemd use only.
 Use --t3-url or OSTROM_T3_URL for loopback MCP (default http://127.0.0.1:3773).
 Use --t3-token-path or OSTROM_T3_TOKEN_PATH for the mode-0600 bearer file (default
 $XDG_CONFIG_HOME/ostrom/t3-local-token for new authorizations).
