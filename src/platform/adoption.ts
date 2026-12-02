@@ -1,10 +1,12 @@
 import {
-  isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, validateAdoptionToken,
+  isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri,
+  loadAdoptionKirznerConfig, loadAdoptionKirznerToken, validateAdoptionToken,
 } from "./config.ts";
 import type { AdoptionKirznerConfig } from "./config.ts";
+import type { PlatformStore } from "./store.ts";
 import type {
   AdoptionCapture, AdoptionDailyTraffic, AdoptionPageViewSnapshot, AdoptionPostSnapshot, AdoptionProduct, AdoptionPublishedPostCapture,
-  AdoptionReferrer, AdoptionSocialProfileSnapshot, AdoptionSummary,
+  AdoptionPublicationEvent, AdoptionReferrer, AdoptionSocialProfileSnapshot, AdoptionSummary,
 } from "./types.ts";
 
 const timeoutMs = 15_000;
@@ -318,9 +320,50 @@ function kirznerPages(rows: Record<string, unknown>[], projects: AdoptionKirzner
   return snapshots;
 }
 
+export function isAdoptionPublicationUrl(value: unknown): value is string {
+  if (typeof value !== "string" || !/^https?:\/\//i.test(value) || /[\s\\\p{Cc}]/u.test(value)) return false;
+  const url = URL.parse(value);
+  return url !== null && (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password;
+}
+
+function requiredText(value: unknown): string {
+  if (typeof value !== "string" || value.trim() === "") throw new Error("expected nonempty text");
+  return value;
+}
+
+function publicationUrl(value: unknown): string | null {
+  if (value == null) return null;
+  if (!isAdoptionPublicationUrl(value)) throw new Error("invalid publication URL");
+  return value;
+}
+
+function kirznerPublications(value: unknown, capturedAt: string): AdoptionPublicationEvent[] | undefined {
+  // Older Kirzner builds omit the field. Only a supplied array describes the current set.
+  if (value === undefined) return undefined;
+  return array(value).flatMap((entry) => {
+    try {
+      const row = object(entry);
+      if (row["status"] !== "posted") return [];
+      const postedAt = row["posted_at"] == null ? null : requiredText(row["posted_at"]);
+      if (postedAt !== null) timestamp(postedAt.toUpperCase());
+      // Keep the source timestamp so the cache can reproduce the source ordering.
+      return [{
+        externalId: requiredText(row["id"]), campaignId: requiredText(row["campaign_id"]),
+        campaignSlug: requiredText(row["campaign_slug"]), postId: requiredText(row["post_id"]),
+        postSlug: requiredText(row["post_slug"]), title: requiredText(row["title"]), channel: requiredText(row["channel"]),
+        lang: requiredText(row["lang"]), mode: requiredText(row["mode"]), status: "posted" as const,
+        targetUrl: publicationUrl(row["target_url"]), postedUrl: publicationUrl(row["posted_url"]), postedAt, capturedAt,
+      }];
+    } catch {
+      return [];
+    }
+  });
+}
+
 export async function collectKirznerAdoption(
   config: AdoptionKirznerConfig, token: string, fetcher: typeof fetch = fetch,
-): Promise<AdoptionPublishedPostCapture & { pageViews: AdoptionPageViewSnapshot[] }> {
+  { capturedAt = new Date().toISOString(), includePublications = true } = {},
+): Promise<AdoptionPublishedPostCapture & { pageViews: AdoptionPageViewSnapshot[]; publications?: AdoptionPublicationEvent[] }> {
   return read(fetcher, new URL("/api/monitoring/summary", config.baseUrl).href, "Kirzner monitoring summary", (value) => {
     const summary = object(value);
     if (summary["collected_at"] !== null) timestamp(summary["collected_at"]);
@@ -329,8 +372,49 @@ export async function collectKirznerAdoption(
     const pages = kirznerRows(summary["page_views"], "vercel");
     const publishedPosts = config.actors.length || config.uris.length
       ? kirznerBluesky(accounts, posts, config) : { profiles: [], posts: [] };
-    return { ...publishedPosts, pageViews: kirznerPages(pages, config.projects) };
+    const publications = includePublications ? kirznerPublications(summary["publications"], capturedAt) : undefined;
+    return { ...publishedPosts, pageViews: kirznerPages(pages, config.projects), ...(publications === undefined ? {} : { publications }) };
   }, { Authorization: `Bearer ${token}`, Accept: "application/json" });
+}
+
+export interface KirznerCollectionOptions {
+  configFile: string | undefined;
+  tokenFile: string | undefined;
+  capturedAt: string;
+  mode: "full" | "posts" | "pages";
+}
+
+type KirznerCache = {
+  [Method in "recordPublishedPostSnapshots" | "recordPageViewSnapshots" | "recordPublicationEvents"]:
+    (...args: Parameters<PlatformStore[Method]>) => void | Promise<void>;
+};
+
+export async function syncKirznerAdoption(
+  store: Omit<KirznerCache, "recordPublicationEvents"> & { recordPublicationEvents?: KirznerCache["recordPublicationEvents"] },
+  options: KirznerCollectionOptions, env: NodeJS.ProcessEnv, fetcher: typeof fetch,
+) {
+  const { configFile, tokenFile, mode } = options;
+  const config = await loadAdoptionKirznerConfig(configFile, env);
+  const includePosts = mode !== "pages" && config !== null && (config.actors.length > 0 || config.uris.length > 0);
+  const includePages = mode !== "posts" && config !== null && config.projects.length > 0;
+  if (config === null || (mode !== "full" && !includePosts && !includePages)) {
+    if (mode !== "full" || tokenFile !== undefined) throw new Error("Kirzner monitoring collection is unconfigured for this command");
+    return {};
+  }
+  const token = await loadAdoptionKirznerToken(tokenFile, env);
+  const { profiles, posts, pageViews, publications } = await collectKirznerAdoption({
+    ...config, actors: includePosts ? config.actors : [], uris: includePosts ? config.uris : [],
+    projects: includePages ? config.projects : [],
+  }, token, fetcher, { capturedAt: adoptionCaptureTime(options.capturedAt), includePublications: mode === "full" });
+  if (includePosts && (profiles.length || posts.length)) await store.recordPublishedPostSnapshots(profiles, posts);
+  if (includePages && pageViews.length) await store.recordPageViewSnapshots(pageViews);
+  if (publications !== undefined) await store.recordPublicationEvents?.(publications);
+  return {
+    ...(includePosts ? { publishedPosts: { profiles: profiles.length, posts: posts.length, errors: [] } } : {}),
+    ...(includePages ? { pageViews: { snapshots: pageViews.length, recorded: [...new Set(pageViews.map(({ projectSlug }) => projectSlug))] },
+      projects: config.projects.length } : {}),
+    ...(publications === undefined ? {} : { publications: publications.length }),
+  };
 }
 
 export function publishedPostLines(

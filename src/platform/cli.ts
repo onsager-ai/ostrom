@@ -2,6 +2,7 @@
 
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
+import { resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { inspect } from "node:util";
@@ -13,14 +14,14 @@ import {
 } from "../connectors/t3/index.ts";
 
 import {
-  defaultPlatformDbPath, defaultPlatformSocketPath, dispatchPlatformRequest,
+  collectKirznerSocketPath, defaultPlatformDbPath, defaultPlatformSocketPath, dispatchPlatformRequest,
   PlatformApiClient, startPlatformApiServer,
 } from "./api.ts";
-import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, collectKirznerAdoption,
-  pageViewTableRows, publishedPostLines } from "./adoption.ts";
+import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, pageViewTableRows, publishedPostLines, syncKirznerAdoption } from "./adoption.ts";
+import type { KirznerCollectionOptions } from "./adoption.ts";
 import { remoteTransport } from "./cli-transport.ts";
 import type { SshRunner } from "./cli-transport.ts";
-import { defaultHostsConfigPath, loadAdoptionKirznerConfig, loadAdoptionKirznerToken, loadAdoptionProducts, loadAdoptionTokens,
+import { defaultHostsConfigPath, loadAdoptionProducts, loadAdoptionTokens,
   loadPlatformHosts, loadTrackedRepos } from "./config.ts";
 import type { PlatformT3Host } from "./config.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
@@ -330,7 +331,10 @@ function callGoalSelf(call: Call, { slug, ...body }: GoalSelfRequest): Promise<u
   return call("POST", `/v1/lanes/${encodeURIComponent(slug)}/goal/self`, body);
 }
 
-async function collectAdoption(call: Call, flags: Map<string, string>, env: NodeJS.ProcessEnv, fetcher: typeof fetch): Promise<Result> {
+async function collectAdoption(
+  call: Call, flags: Map<string, string>, env: NodeJS.ProcessEnv, fetcher: typeof fetch,
+  collectKirzner: (options: KirznerCollectionOptions) => ReturnType<typeof syncKirznerAdoption>,
+): Promise<Result> {
   const { optional } = flagReaders(flags);
   const capturedAt = adoptionCaptureTime(optional("now") ?? new Date().toISOString());
   const postsOnly = flags.has("--posts-only");
@@ -364,31 +368,23 @@ async function collectAdoption(call: Call, flags: Map<string, string>, env: Node
   }
   let publishedPosts;
   let pageViews;
+  let publications;
   try {
     const tokenFile = optional("kirzner-token-file");
-    const config = await loadAdoptionKirznerConfig(optional("kirzner-config"), env);
-    const includePosts = !pagesOnly && config !== null && (config.actors.length > 0 || config.uris.length > 0);
-    const includePages = !postsOnly && config !== null && config.projects.length > 0;
-    if (config !== null && (includePosts || includePages)) {
-      const token = await loadAdoptionKirznerToken(tokenFile, env);
-      const { profiles, posts, pageViews: snapshots } = await collectKirznerAdoption({
-        ...config, actors: includePosts ? config.actors : [], uris: includePosts ? config.uris : [],
-        projects: includePages ? config.projects : [],
-      }, token, fetcher);
-      if (includePosts) {
-        if (profiles.length || posts.length) await call("POST", "/v1/adoption/published-posts", { profiles, posts });
-        publishedPosts = { profiles: profiles.length, posts: posts.length, errors: [] };
-        lines.push(`Recorded ${profiles.length} Bluesky profiles and ${posts.length} published posts from Kirzner.`);
-      }
-      if (includePages) {
-        if (snapshots.length) await call("POST", "/v1/adoption/page-views", { pageViews: snapshots });
-        const recorded = [...new Set(snapshots.map(({ projectSlug }) => projectSlug))];
-        pageViews = { snapshots: snapshots.length, recorded };
-        lines.push(`Recorded ${snapshots.length} page view snapshots across ${recorded.length} of ${config.projects.length} Vercel projects from Kirzner.`);
-      }
-    } else if (postsOnly || pagesOnly || tokenFile !== undefined) {
-      throw new Error("Kirzner monitoring collection is unconfigured for this command");
+    const configFile = optional("kirzner-config");
+    const result = await collectKirzner({
+      configFile: configFile === undefined ? undefined : resolve(configFile),
+      tokenFile: tokenFile === undefined ? undefined : resolve(tokenFile),
+      capturedAt, mode: postsOnly ? "posts" : pagesOnly ? "pages" : "full",
+    });
+    ({ publishedPosts, pageViews, publications } = result);
+    if (publishedPosts !== undefined) {
+      lines.push(`Recorded ${publishedPosts.profiles} Bluesky profiles and ${publishedPosts.posts} published posts from Kirzner.`);
     }
+    if (pageViews !== undefined) {
+      lines.push(`Recorded ${pageViews.snapshots} page view snapshots across ${pageViews.recorded.length} of ${result.projects} Vercel projects from Kirzner.`);
+    }
+    if (publications !== undefined) lines.push(`Synced ${publications} publication ${publications === 1 ? "event" : "events"} from Kirzner.`);
   } catch (error) {
     const reason = error instanceof Error ? error.message : "collection failed";
     failed.push({ slug: "kirzner", reason });
@@ -396,13 +392,13 @@ async function collectAdoption(call: Call, flags: Map<string, string>, env: Node
   }
   return {
     data: { capturedAt, recorded, failed, ...(publishedPosts === undefined ? {} : { publishedPosts }),
-      ...(pageViews === undefined ? {} : { pageViews }) },
+      ...(pageViews === undefined ? {} : { pageViews }), ...(publications === undefined ? {} : { publications }) },
     exitCode: failed.length ? 1 : 0,
     text: lines.join("\n"),
   };
 }
 
-async function execute(call: Call, command: string, operand: string, flags: Map<string, string>, stdin: Readable, env: NodeJS.ProcessEnv, fetcher: typeof fetch): Promise<Result> {
+async function execute(call: Call, command: string, operand: string, flags: Map<string, string>, stdin: Readable, env: NodeJS.ProcessEnv): Promise<Result> {
   const { optional, required } = flagReaders(flags);
   const laneId = async () => {
     const slug = optional("lane");
@@ -425,8 +421,6 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
   };
   const id = encodeURIComponent(operand);
   switch (command) {
-    case "adoption collect":
-      return collectAdoption(call, flags, env, fetcher);
     case "adoption summary": {
       const data = await call("GET", "/v1/adoption") as AdoptionSummary;
       const lines = data.products.map(({ latest, wow }) => [
@@ -443,6 +437,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       }
       const social = data.publishedPosts ? publishedPostLines(data.publishedPosts) : [];
       if (social.length) sections.push(["Published posts", ...social].join("\n"));
+      if (data.publications?.length) sections.push(`Publications\n${data.publications.length} posted events from Kirzner`);
       if (data.pageViews?.length) {
         sections.push(["Blog page views", "Path\tViews 7d\tVisitors 7d\tViews (day)",
           ...pageViewTableRows(data.pageViews).map((row) => row.join("\t"))].join("\n"));
@@ -893,9 +888,23 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       const call: Call = store === undefined
         ? (method, path, data) => client.request(method, path, data)
         : async (method, path, data) => (await dispatchPlatformRequest(store, method, path, async () => data)).body;
-      const result: Result = ownerRequest === undefined
-        ? await execute(call, command, operand, flags, stdin, env, fetcher)
-        : { data: await callGoalSelf(call, ownerRequest) };
+      let result: Result;
+      if (command === "adoption collect") {
+        result = await collectAdoption(call, flags, env, fetcher, (options) => {
+          if (store !== undefined) return syncKirznerAdoption(store, options, env, fetcher);
+          if (options.mode === "full") {
+            return client.request<Awaited<ReturnType<typeof syncKirznerAdoption>>>("POST", collectKirznerSocketPath, options);
+          }
+          return syncKirznerAdoption({
+            async recordPublishedPostSnapshots(profiles, posts) { await call("POST", "/v1/adoption/published-posts", { profiles, posts }); },
+            async recordPageViewSnapshots(pageViews) { await call("POST", "/v1/adoption/page-views", { pageViews }); },
+          }, options, env, fetcher);
+        });
+      } else if (ownerRequest === undefined) {
+        result = await execute(call, command, operand, flags, stdin, env);
+      } else {
+        result = { data: await callGoalSelf(call, ownerRequest) };
+      }
       stdout.write(`${json ? JSON.stringify(result.data) : result.text ?? inspect(result.data, { depth: null, colors: false })}\n`);
       return result.exitCode ?? 0;
     } finally {

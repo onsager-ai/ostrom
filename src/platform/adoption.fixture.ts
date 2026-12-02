@@ -1,5 +1,15 @@
 import { offsetDay } from "./adoption.ts";
-import type { AdoptionDailyTraffic, AdoptionPageViewSnapshot, AdoptionPostSnapshot, AdoptionSnapshot, AdoptionSocialProfileSnapshot } from "./types.ts";
+import type { AdoptionDailyTraffic, AdoptionPageViewSnapshot, AdoptionPostSnapshot, AdoptionPublicationEvent, AdoptionSnapshot, AdoptionSocialProfileSnapshot } from "./types.ts";
+
+export function publicationEvent(overrides: Partial<AdoptionPublicationEvent> = {}): AdoptionPublicationEvent {
+  return {
+    externalId: "release-bluesky", campaignId: "launch", campaignSlug: "winter-launch",
+    postId: "release", postSlug: "release-notes", title: "Release notes", channel: "bluesky",
+    lang: "en", mode: "manual", status: "posted", targetUrl: "https://example.test/release",
+    postedUrl: "https://social.example.test/release", postedAt: "2026-11-30T04:05:00Z",
+    capturedAt: "2026-11-30T04:10:00.000Z", ...overrides,
+  };
+}
 
 export function adoptionSnapshot(day = "2026-11-30", overrides: Partial<AdoptionSnapshot> = {}): AdoptionSnapshot {
   const date = new Date(day);

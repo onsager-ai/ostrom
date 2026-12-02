@@ -223,6 +223,12 @@ reported date, the collector includes paths matching any configured prefix or tr
 path. An empty prefix list includes all paths for the project. Configure Kirzner to track
 paths that should get snapshots even on days with no traffic.
 
+A full `ostrom adoption collect` also syncs the posted publications from Kirzner. The
+Adoption dashboard lists them under Publications. A supplied publication array replaces
+the cached set, and an older Kirzner response that omits the array preserves the cache.
+The full socket command uses the platform daemon's Kirzner environment and accepts the
+explicit config and token file flags. With `--db`, the CLI uses its own environment.
+
 Use `ostrom adoption collect --posts-only` for Bluesky or `--pages-only` for Vercel.
 Source dates and unknown counts are preserved in SQLite. A failed pull leaves the cache
 available and exits non-zero. Review dates with `ostrom adoption summary --json`.

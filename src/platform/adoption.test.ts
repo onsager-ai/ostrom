@@ -6,9 +6,9 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import { adoptionSnapshot, adoptionTraffic, blueskyDid, blueskyHandle, blueskyPost, blueskyProfile, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
+import { adoptionSnapshot, adoptionTraffic, blueskyDid, blueskyHandle, blueskyPost, blueskyProfile, blueskyUri, publicationEvent, vercelPageView } from "./adoption.fixture.ts";
 import { collectAdoptionProduct, collectKirznerAdoption, offsetDay } from "./adoption.ts";
-import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
+import { collectKirznerSocketPath, PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { loadAdoptionKirznerConfig, loadAdoptionKirznerToken, loadAdoptionProducts, loadAdoptionTokens } from "./config.ts";
 import { PlatformStore, PlatformValidationError } from "./store.ts";
@@ -298,13 +298,23 @@ test("keeps history, rejects invalid captures atomically, and uses the closest b
     .map(({ strict }) => strict), [1, 1, 1, 1, 1]);
 });
 
-test("CLI refuses private or unverified repositories and also collects configured Bluesky posts", async (t) => {
+test("CLI refuses private or unverified repositories and syncs Kirzner posts and publications over the private socket", async (t) => {
   const root = await directory(t);
   const config = join(root, "products.json");
   const firstPartyFile = join(root, "first-party.json");
   const socketPath = join(root, "platform.sock");
   const store = PlatformStore.open(":memory:");
-  const server = await startPlatformApiServer({ store, socketPath });
+  const env = { XDG_CONFIG_HOME: root, OSTROM_KIRZNER_MONITORING_TOKEN: kirznerToken };
+  let kirznerRequests = 0;
+  let publications: unknown = [kirznerPublication()];
+  const server = await startPlatformApiServer({ store, socketPath, env, kirznerFetch: async (input, init) => {
+    kirznerRequests++;
+    assert.equal(String(input), `${kirznerConfig.baseUrl}/api/monitoring/summary`);
+    assert.equal(init?.method, "GET");
+    assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${kirznerToken}`);
+    return Response.json({ ...emptyKirznerSummary, collected_at: capturedAt,
+      posts: [kirznerPost({ likes: null, published_at: null })], publications });
+  } });
   t.after(async () => { await server.close(); store.close(); });
   await writeFile(config, JSON.stringify({ firstPartyLogins: ["Shared-Author"], products: [
     { ...product, slug: "denied", repository: "example-org/denied", npmPackage: null },
@@ -329,16 +339,10 @@ test("CLI refuses private or unverified repositories and also collects configure
   const status = await runPlatformCli(cmd, {
     stdout: { write: (line) => output.push(line) },
     stderr: { write: (line) => output.push(line) },
-    env: { XDG_CONFIG_HOME: root, OSTROM_ADOPTION_TOKENS_JSON: encTokens, GH_TOKEN: fineGrained,
-      OSTROM_KIRZNER_MONITORING_TOKEN: kirznerToken },
+    env: { ...env, OSTROM_ADOPTION_TOKENS_JSON: encTokens, GH_TOKEN: fineGrained },
     fetcher: async (...args) => {
-      const { pathname, origin } = new URL(String(args[0]));
+      const { pathname } = new URL(String(args[0]));
       calls.push(pathname);
-      if (origin === kirznerConfig.baseUrl) {
-        assert.equal(pathname, "/api/monitoring/summary");
-        assert.equal(new Headers(args[1]?.headers).get("authorization"), `Bearer ${kirznerToken}`);
-        return Response.json({ ...emptyKirznerSummary, collected_at: capturedAt, posts: [kirznerPost({ likes: null, published_at: null })] });
-      }
       if (pathname.endsWith("/denied")) return new Response(fineGrained, { status: 403 });
       const counts = { archived: false, stargazers_count: 42, forks_count: 8 };
       if (pathname.endsWith("/private")) return Response.json({ ...counts, private: true });
@@ -351,11 +355,25 @@ test("CLI refuses private or unverified repositories and also collects configure
   assert.match(output.join(""), /private: refusing non-public repository example-org\/private/);
   assert.match(output.join(""), /unverified: refusing non-public repository example-org\/unverified/);
   assert.match(output.join(""), /Recorded 0 Bluesky profiles and 1 published posts/);
+  assert.match(output.join(""), /Synced 1 publication event from Kirzner/);
   assert.doesNotMatch(output.join(""), /pat_fixture/);
   assert.deepEqual(calls.filter((path) => /^\/repos\/example-org\//.test(path)),
     ["/repos/example-org/denied", "/repos/example-org/private", "/repos/example-org/unverified"]);
   assert.equal(calls.filter((path) => path.startsWith("/downloads/")).length, 2);
-  const summary = await new PlatformApiClient(socketPath).request<AdoptionSummary>("GET", "/v1/adoption");
+  const client = new PlatformApiClient(socketPath);
+  const summary = await client.request<AdoptionSummary>("GET", "/v1/adoption");
+  assert.equal(kirznerRequests, 1);
+  assert.deepEqual(summary.publications, [publicationEvent()]);
+  const options = { capturedAt, mode: "full" };
+  await assert.rejects(client.request("POST", collectKirznerSocketPath, { ...options, publications: [] }), /invalid Kirzner collection options/);
+  await assert.rejects(client.request("POST", "/v1/adoption/publications", { publications: [] }), /not found/);
+  assert.equal(kirznerRequests, 1);
+  publications = undefined;
+  await client.request("POST", collectKirznerSocketPath, options);
+  assert.deepEqual((await client.request<AdoptionSummary>("GET", "/v1/adoption")).publications, [publicationEvent()]);
+  publications = [];
+  await client.request("POST", collectKirznerSocketPath, options);
+  assert.deepEqual((await client.request<AdoptionSummary>("GET", "/v1/adoption")).publications, []);
   assert.deepEqual(summary.products.map(({ latest }) => latest.slug), ["example"]);
   assert.equal(summary.products[0]?.latest.outsideIssues7d, 1);
   assert.equal(summary.publishedPosts.posts[0]?.latest.uri, uri);
@@ -382,6 +400,15 @@ const kirznerConfig = {
   projects: [{ projectSlug: "fixture.example.test", slug: "blog", pathPrefixes: ["/blog/", "/zh/blog/"], trackedPaths: ["/about"] }],
 };
 const emptyKirznerSummary = { collected_at: null, accounts: [], posts: [], page_views: [] };
+
+function kirznerPublication(overrides: Record<string, unknown> = {}) {
+  const event = publicationEvent();
+  return {
+    id: event.externalId, campaign_id: event.campaignId, campaign_slug: event.campaignSlug, post_id: event.postId,
+    post_slug: event.postSlug, title: event.title, channel: event.channel, lang: event.lang, mode: event.mode,
+    status: event.status, target_url: event.targetUrl, posted_url: event.postedUrl, posted_at: event.postedAt, ...overrides,
+  };
+}
 
 function kirznerAccount(overrides: Record<string, unknown> = {}) {
   return {
@@ -491,6 +518,26 @@ test("pulls a single authenticated summary and selects Bluesky and current Verce
   ]);
 });
 
+test("pins Kirzner publication fields, ignores invalid or unsafe rows, and distinguishes absence from empty", async () => {
+  const pull = (summary: unknown) => collectKirznerAdoption(kirznerConfig, kirznerToken,
+    async () => Response.json(summary), { capturedAt });
+  const valid = kirznerPublication();
+  const nullable = kirznerPublication({ id: "release-linkedin", channel: "linkedin", target_url: undefined,
+    posted_url: null, posted_at: null });
+  const http = kirznerPublication({ id: "release-x", channel: "x", posted_url: "http://social.example.test/release" });
+  const result = await pull({ ...emptyKirznerSummary, publications: [valid, nullable, http, null,
+    kirznerPublication({ status: "approved" }), kirznerPublication({ posted_url: "javascript:alert(1)" }),
+    kirznerPublication({ target_url: "JaVaScRiPt:alert(1)" }), kirznerPublication({ posted_url: "//social.example.test/release" }),
+    kirznerPublication({ target_url: "https:\\example.test" }), kirznerPublication({ posted_at: "yesterday" }),
+    kirznerPublication({ campaign_id: 11 }), kirznerPublication({ title: " " })] });
+  assert.deepEqual(result.publications, [publicationEvent(),
+    publicationEvent({ externalId: "release-linkedin", channel: "linkedin", targetUrl: null, postedUrl: null, postedAt: null }),
+    publicationEvent({ externalId: "release-x", channel: "x", postedUrl: "http://social.example.test/release" })]);
+  assert.equal((await pull(emptyKirznerSummary)).publications, undefined);
+  assert.deepEqual((await pull({ ...emptyKirznerSummary, publications: [] })).publications, []);
+  await assert.rejects(pull({ ...emptyKirznerSummary, publications: null }), /returned invalid data/);
+});
+
 test("pages-only and posts-only collection preserve the SQLite cache on a failed Kirzner pull", async (t) => {
   const root = await directory(t);
   const db = join(root, "platform.sqlite");
@@ -516,10 +563,12 @@ test("pages-only and posts-only collection preserve the SQLite cache on a failed
     accounts: [kirznerAccount()], posts: [kirznerPost()], page_views: [kirznerPage("/blog/current"), kirznerPage("/blog/stale", "2026-11-29")] });
   const old = vercelPageView("2026-11-29", { requestPath: "/blog/old-cache", pageviews7d: 900 });
   store.recordPageViewSnapshots([old]);
+  store.recordPublicationEvents([publicationEvent()]);
   assert.equal(await run("--pages-only", good, flags), 0);
   assert.deepEqual(store.readAdoptionSummary(capturedAt).publishedPosts, { profiles: [], posts: [] });
   assert.equal(await run("--posts-only", good, flags), 0);
   const before = store.readAdoptionSummary(capturedAt);
+  assert.deepEqual(before.publications, [publicationEvent()]);
   assert.deepEqual(before.pageViews.map(({ latest }) => [latest.requestPath, latest.snapshotDate]), [["/blog/current", "2026-11-30"]]);
   assert.deepEqual(store.readAdoptionDetail("page", "blog:/blog/old-cache"), {
     kind: "page", key: "blog:/blog/old-cache", snapshots: [old],
@@ -548,7 +597,7 @@ test("pages-only and posts-only collection preserve the SQLite cache on a failed
   }), flags), 1);
   assert.match(output.pop() ?? "", /returned invalid data/);
   assert.deepEqual(store.readAdoptionSummary(capturedAt), before);
-  assert.equal(await run("--posts-only", async () => Response.json(emptyKirznerSummary), flags), 0);
+  assert.equal(await run("--posts-only", async () => Response.json({ ...emptyKirznerSummary, publications: [] }), flags), 0);
   assert.deepEqual(store.readAdoptionSummary(capturedAt), before);
   assert.doesNotMatch(output.join(""), /fixture-monitoring-token/);
 });

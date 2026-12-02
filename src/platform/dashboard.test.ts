@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 
-import { adoptionSnapshot } from "./adoption.fixture.ts";
+import { adoptionSnapshot, publicationEvent } from "./adoption.fixture.ts";
 import { startPlatformApiServer } from "./api.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
@@ -131,11 +131,15 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
       assert.equal((await read(url, "/v1/adoption/snapshots", headers, "POST")).status, 405);
       assert.equal((await read(url, "/v1/adoption/published-posts", headers, "POST")).status, 405);
       assert.equal((await read(url, "/v1/adoption/page-views", headers, "POST")).status, 405);
+      assert.equal((await read(url, "/v1/adoption/publications", headers, "POST")).status, 405);
+      assert.equal((await read(url, "/internal/adoption/collect-kirzner", headers, "POST")).status, 405);
       const snapshot = adoptionSnapshot();
       store.recordAdoptionSnapshot(snapshot, []);
+      store.recordPublicationEvents([publicationEvent()]);
       const adoption = await read(url, "/v1/adoption", headers);
       assert.equal(adoption.status, 200);
       assert.deepEqual(JSON.parse(adoption.body).products[0].latest, { ...snapshot, historyDays: 0 });
+      assert.deepEqual(JSON.parse(adoption.body).publications, [publicationEvent()]);
       assert.equal((await read(url, "/v1/lanes/platform/goal/self", headers, "POST")).status, 405);
       const detail = await read(url, "/v1/lanes/platform/detail", headers);
       assert.equal(detail.status, 200);
@@ -831,7 +835,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v6"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v7"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -878,7 +882,7 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
     assert.ok(html.includes(`aria-label="${label}"`));
   }
   for (const label of ["Pending", "History", "Reminders", "Approve", "Defer", "Reply", "Needs you now", "Pulse", "Appearance",
-    "PRs & Merges", "Workers & Runs", "Activity & Spend", "Open-Source", "Published Posts", "Blog Views", "7-Day Trend"]) {
+    "PRs & Merges", "Workers & Runs", "Activity & Spend", "Open-Source", "Published Posts", "Publications", "Blog Views", "7-Day Trend"]) {
     assert.ok(html.includes(label));
   }
   assert.doesNotMatch(html, /Needs Attention|Priority Lanes|data-style|\?style=/);
@@ -1307,6 +1311,47 @@ test("preview Adoption hides Views 7d until any product has traffic data", async
     assert.deepEqual(head?.children.map(({ textContent }) => textContent), expected);
     assert.equal(first?.children.length, expected.length);
     assert.equal(/appears once GitHub traffic analytics sync/.test(previewText(panel)), expected.length === 2);
+  }
+});
+
+test("preview Adoption renders publication data as text and only links absolute HTTP or HTTPS URLs", async () => {
+  const unsafeTitle = "<img src=x onerror=alert(1)>";
+  const safe = publicationEvent({ targetUrl: "http://example.test/release" });
+  const unsafe = publicationEvent({ title: unsafeTitle, postedUrl: "java\tscript:alert(1)", targetUrl: "//example.test/release",
+    postedAt: null });
+  const { functions, calls } = await previewFunctions(true, () => ({ publications: [safe, unsafe] }));
+  const target = mockPreviewElement("div");
+  const selected = functions.route("#adoption/publication/ignored");
+  assert.equal(selected.page, "adoption");
+  assert.equal(selected.kind, "publication");
+  assert.equal(selected.key, undefined);
+  functions.adoptionView(target, selected);
+  await browserTurn();
+  const tabs = target.querySelector("nav");
+  assert.deepEqual(tabs?.children.map(({ textContent }) => textContent), ["Open-Source", "Published Posts", "Publications", "Blog Views"]);
+  assert.equal(tabs?.children[2]?.attrs.get("aria-current"), "page");
+  const articles = target.querySelectorAll("article");
+  assert.equal(articles.length, 2);
+  const [first, second] = articles;
+  assert.match(previewText(first!), /Release notes.*bluesky.*winter-launch.*2026-11-30 04:05 UTC/s);
+  assert.equal(first?.querySelector("time")?.attrs.get("datetime"), "2026-11-30T04:05:00.000Z");
+  assert.deepEqual(first?.querySelectorAll("a").map(({ href, attrs }) => [href, attrs.get("target"), attrs.get("rel")]),
+    [[safe.postedUrl, "_blank", "noopener noreferrer"], [safe.targetUrl, "_blank", "noopener noreferrer"]]);
+  assert.equal(second?.querySelectorAll("a").length, 0);
+  assert.equal(second?.querySelectorAll("img").length, 0);
+  assert.ok(previewText(second!).includes(unsafeTitle));
+  assert.ok(previewText(second!).includes("—"));
+  assert.deepEqual(calls.map(({ path }) => path), ["/v1/adoption"]);
+});
+
+test("preview Adoption shows the publication empty state with an old or empty cache", async () => {
+  for (const summary of [{}, { publications: [] }]) {
+    const { functions } = await previewFunctions(true, () => summary);
+    const target = mockPreviewElement("div");
+    functions.adoptionView(target, { kind: "publication" });
+    await browserTurn();
+    assert.equal(target.querySelector("section")?.querySelector("p")?.textContent, "No publications recorded yet");
+    assert.equal(target.querySelectorAll("article").length, 0);
   }
 });
 
@@ -2198,7 +2243,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v6", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v7", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
@@ -2400,7 +2445,7 @@ test("mobile uses Home, Inbox, Lanes and More tabs, More subviews keep one activ
   const view = element("view");
   const more = previewText(view);
   for (const label of ["Operate Control Threads, pairing and audit 1 paired · Expiring soon System Hosts, runs and agent waits",
-    "Insights Factory Throughput, CI and spend Adoption Open-source, posts and blog views", "Appearance", "Theme",
+    "Insights Factory Throughput, CI and spend Adoption Open-source, posts, publications and blog views", "Appearance", "Theme",
     "System Dark Light", "App", "Copy digest Markdown", "Refresh now", "Session Cloudflare Access"]) assert(more.includes(label), label);
   assert.deepEqual(previewNodes(view).filter(({ tag }) => tag === "a").map(({ href }) => href),
     ["#control", "#system", "#factory", "#adoption"]);

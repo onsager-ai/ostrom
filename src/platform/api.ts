@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
+import { syncKirznerAdoption } from "./adoption.ts";
 import { readSpendSummary } from "./budget-observer.ts";
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
@@ -30,6 +31,7 @@ import type {
 
 const bodyLimit = 1024 * 1024;
 type Method = "GET" | "POST" | "PUT";
+export const collectKirznerSocketPath = "/internal/adoption/collect-kirzner";
 
 export class PlatformApiError extends Error {
   readonly status: number;
@@ -356,7 +358,7 @@ export interface PlatformApiServer {
 
 export async function startPlatformApiServer({
   store, socketPath, env = process.env, fetchAccessJwks, connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
-  connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback,
+  connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback, kirznerFetch = fetch,
 }: {
   store: PlatformStore;
   socketPath: string;
@@ -366,6 +368,7 @@ export async function startPlatformApiServer({
   connectorHost?: string | undefined;
   externalInboxTrialOwner?: string;
   telegramLoopback?: TelegramLoopbackOptions;
+  kirznerFetch?: typeof fetch;
 }): Promise<PlatformApiServer> {
   if (externalInboxTrialOwner !== undefined && (!store.externalInboxTrialEnabled || connectorListen !== undefined)) {
     throw new PlatformValidationError("the test owner is allowed only on a private External-Agent Inbox trial socket");
@@ -419,6 +422,21 @@ export async function startPlatformApiServer({
     try {
       if (request.method === "GET" && request.url === telegramDeliveryStatusPath) {
         return reply(response, 200, { deliveries: store.listTelegramDeliveryStatuses() });
+      }
+      if (request.method === "POST" && request.url === collectKirznerSocketPath) {
+        // The private socket can request a pull. Only Kirzner supplies publication records.
+        const { configFile, tokenFile, capturedAt, mode, ...extra } =
+          objectBody<Record<string, unknown>>(await requestBody(request));
+        if (Object.keys(extra).length || mode !== "full" || typeof capturedAt !== "string"
+          || (configFile !== undefined && (typeof configFile !== "string" || !isAbsolute(configFile)))
+          || (tokenFile !== undefined && (typeof tokenFile !== "string" || !isAbsolute(tokenFile)))) {
+          throw new PlatformValidationError("invalid Kirzner collection options");
+        }
+        try {
+          return reply(response, 200, await syncKirznerAdoption(store, { configFile, tokenFile, capturedAt, mode }, env, kirznerFetch));
+        } catch (error) {
+          throw new PlatformApiError(502, error instanceof Error ? error.message : "Kirzner collection failed");
+        }
       }
       const result = await dispatchPlatformRequest(
         store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty), {

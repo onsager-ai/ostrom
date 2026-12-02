@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 
 import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
-import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
+import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS } from "./connector-protocol.ts";
 import { externalDecisionDigest, isExternalDecisionEvidence } from "./external-inbox-protocol.ts";
@@ -34,7 +34,7 @@ import type {
   AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
   FactoryBucket, FactoryDay, FactoryMetrics, FactoryRangeMetrics, FactoryRangeOptions, FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendRollup, SpendSnapshot,
   GitHubPrCheck, GitHubPrObservation, SemonPricingPilotReport, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
-  AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionSocialProfileSnapshot,
+  AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionPublicationEvent, AdoptionSocialProfileSnapshot,
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
   OwnerInteractionSummary, PilotAttemptReport, PilotMessage, PilotUnjoined, SyncDigestRemindersInput,
 } from "./types.ts";
@@ -1515,6 +1515,28 @@ export class PlatformStore {
     });
   }
 
+  recordPublicationEvents(events: readonly AdoptionPublicationEvent[]): void {
+    this.transaction(() => {
+      const upsert = this.db.prepare(`INSERT INTO adoption_publication_event
+        (external_id, campaign_id, campaign_slug, post_id, post_slug, title, channel, lang, mode, status,
+          target_url, posted_url, posted_at, captured_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (campaign_id, post_id, channel) DO UPDATE SET external_id = excluded.external_id,
+          campaign_slug = excluded.campaign_slug, post_slug = excluded.post_slug, title = excluded.title,
+          lang = excluded.lang, mode = excluded.mode, status = excluded.status, target_url = excluded.target_url,
+          posted_url = excluded.posted_url, posted_at = excluded.posted_at, captured_at = excluded.captured_at`);
+      for (const event of events) {
+        for (const url of [event.targetUrl, event.postedUrl]) {
+          if (url !== null && !isAdoptionPublicationUrl(url)) throw new PlatformValidationError("invalid publication URL");
+        }
+        upsert.run(event.externalId, event.campaignId, event.campaignSlug, event.postId, event.postSlug, event.title,
+          event.channel, event.lang, event.mode, event.status, event.targetUrl, event.postedUrl, event.postedAt, event.capturedAt);
+      }
+      this.db.prepare(`DELETE FROM adoption_publication_event WHERE (campaign_id, post_id, channel) NOT IN (
+        SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?))`)
+        .run(JSON.stringify(events.map(({ campaignId, postId, channel }) => [campaignId, postId, channel])));
+    });
+  }
+
   private readPageViews(): AdoptionPageViewSummary[] {
     return this.all<AdoptionPageViewSnapshot>(`SELECT ${pageViewColumns} FROM adoption_page_view
       JOIN (SELECT platform, project_slug, max(snapshot_date) AS snapshot_date FROM adoption_page_view
@@ -1605,7 +1627,11 @@ export class PlatformStore {
           clones7dDelta: clones7d === null ? null : clones7d - sum(daily.slice(0, 7), "clones"),
         };
       });
-      return { observedAt, products, publishedPosts: this.readPublishedPosts(), pageViews: this.readPageViews() };
+      const publications = this.all<AdoptionPublicationEvent>(`SELECT external_id AS externalId, campaign_id AS campaignId,
+        campaign_slug AS campaignSlug, post_id AS postId, post_slug AS postSlug, title, channel, lang, mode, status,
+        target_url AS targetUrl, posted_url AS postedUrl, posted_at AS postedAt, captured_at AS capturedAt
+        FROM adoption_publication_event ORDER BY posted_at DESC, campaign_id, post_id, channel`);
+      return { observedAt, products, publishedPosts: this.readPublishedPosts(), publications, pageViews: this.readPageViews() };
     }, "read");
   }
 
