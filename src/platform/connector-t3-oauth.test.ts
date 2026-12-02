@@ -19,6 +19,12 @@ const hostId = "fixture-host";
 const t3EnvironmentId = "fixture-environment";
 const scope = "orchestration:read orchestration:operate";
 
+async function collectRequestBody(request: AsyncIterable<Buffer>): Promise<Buffer[]> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk);
+  return chunks;
+}
+
 async function serve(t: TestContext, listener: RequestListener): Promise<string> {
   const server = createServer(listener);
   server.listen(0, "127.0.0.1");
@@ -45,7 +51,7 @@ async function fixture(t: TestContext, {
   let redirectUri: string;
   const oauthOrigin = await serve(t, (request, response) => {
     void (async () => {
-      const body = await Array.fromAsync(request as AsyncIterable<Buffer>);
+      const body = await collectRequestBody(request as AsyncIterable<Buffer>);
       const text = Buffer.concat(body).toString();
       const reply = (status: number, payload: object) => response.writeHead(status, { "content-type": "application/json" })
         .end(JSON.stringify(payload));
@@ -86,7 +92,7 @@ async function fixture(t: TestContext, {
   const t3Url = await serve(t, (request, response) => {
     void (async () => {
       assert.equal(request.url, "/mcp");
-      const body = Buffer.concat(await Array.fromAsync(request as AsyncIterable<Buffer>)).toString();
+      const body = Buffer.concat(await collectRequestBody(request as AsyncIterable<Buffer>)).toString();
       const { id, method, params } = JSON.parse(body) as { id: number; method: string; params: { name?: string } };
       if (request.headers.authorization !== `Bearer ${token}` && !allowAnonymous) {
         return response.writeHead(401).end('{"error":"invalid_mcp_credential"}');
