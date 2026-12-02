@@ -1439,7 +1439,7 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   const system = previewText(view);
   for (const expected of ["Per-Host Diagnostics", "3 sessions tracked · 2 live · v1.2.3", "OAuth expired", "OAuth expiry unknown", "Partial coverage",
     "OAuth refresh failed", "Open Waits", "Release thread", "Untitled thread", "Ship it? · East", "User input", "Approval",
-    "Stale delegated-task waits, over 24h (1)", "Delegated task from Release thread", "Active Runs", "external-run",
+    "Stale delegated waits, over 24h (1)", "Delegated task from Release thread", "Active Runs", "external-run",
     "Stalled Runs", "Z Manager", "Sol", "Newer failure stop", "Budget warning", "2/5 checks failed", "Missing CI signal"]) {
     assert(system.includes(expected), expected);
   }

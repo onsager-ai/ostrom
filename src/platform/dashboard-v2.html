@@ -76,7 +76,7 @@ a { color: inherit; text-decoration: none }
 .brand-mark { width: 22px; height: 22px; flex: none }
 .nav-group { display: grid; gap: 2px }
 .nav-btn, .copy-btn { border-radius: var(--radius); color: var(--muted); text-align: left; min-width: 0 }
-/* Hover styles stay off touch screens, where :hover sticks to the last tapped spot (e.g. a second tab). */
+/* Hover styles stay off touch screens, where a tap can leave the last item highlighted. */
 @media (hover: hover) {
   .nav-btn:hover, .copy-btn:hover, .crumbs a:hover, .icon-btn:hover { background: var(--hover); color: var(--ink) }
   .btn-ghost:enabled:hover { background: var(--raised) }
@@ -1315,7 +1315,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       (delegated && isStale ? stale : live).push(row);
     }
     if (stale.length) {
-      const details = group("details", "", el("summary", `Stale delegated-task waits, over 24h (${stale.length})`), ...stale);
+      const details = group("details", "", el("summary", `Stale delegated waits, over 24h (${stale.length})`), ...stale);
       details.open = waitDisclosureOpen.get("system") ?? false;
       details.addEventListener("toggle", () => { waitDisclosureOpen.set("system", details.open); });
       live.push(details);
