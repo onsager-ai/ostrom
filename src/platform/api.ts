@@ -343,7 +343,7 @@ export interface PlatformApiServer {
 
 export async function startPlatformApiServer({
   store, socketPath, env = process.env, fetchAccessJwks, connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
-  connectorHost = env["OSTROM_CONNECTOR_HOST"],
+  connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner,
 }: {
   store: PlatformStore;
   socketPath: string;
@@ -351,7 +351,11 @@ export async function startPlatformApiServer({
   fetchAccessJwks?: CloudflareAccessOptions["fetchJwks"];
   connectorListen?: string | undefined;
   connectorHost?: string | undefined;
+  externalInboxTrialOwner?: string;
 }): Promise<PlatformApiServer> {
+  if (externalInboxTrialOwner !== undefined && (!store.externalInboxTrialEnabled || connectorListen !== undefined)) {
+    throw new PlatformValidationError("the test owner is allowed only on a private External-Agent Inbox trial socket");
+  }
   const parent = dirname(socketPath);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   const stat = lstatSync(parent);
@@ -373,6 +377,7 @@ export async function startPlatformApiServer({
     console.error("M4 owner routes disabled due to invalid Cloudflare Access configuration.", (error as Error).message);
   }
   async function authenticate(assertions: string[] | undefined): Promise<string | M4WritePolicyError> {
+    if (externalInboxTrialOwner !== undefined) return externalInboxTrialOwner;
     if (verifyAccess === undefined) {
       return new M4WritePolicyError("policy_unconfigured", "configure the Cloudflare Access team domain and audience");
     }
@@ -390,9 +395,11 @@ export async function startPlatformApiServer({
     redirectUri: env["OSTROM_M4_OAUTH_REDIRECT_URI"],
     binding: (id, includeInactive) => store.getOrchestratorHostBinding(id, includeInactive),
   }), createServerWritePolicyConfig({
-    chiefPmSessionId: env["OSTROM_M4_CHIEF_PM_SESSION_ID"],
+    chiefPmSessionId: externalInboxTrialOwner === undefined ? env["OSTROM_M4_CHIEF_PM_SESSION_ID"] : "trial-owner",
     chiefPmEnvironmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"],
-    ownerEmails: (env["OSTROM_M4_OWNER_EMAILS"] ?? "").split(",").filter((email) => email.trim() !== ""),
+    ownerEmails: externalInboxTrialOwner === undefined
+      ? (env["OSTROM_M4_OWNER_EMAILS"] ?? "").split(",").filter((email) => email.trim() !== "")
+      : [externalInboxTrialOwner],
   }), hub);
   const server = createServer(async (request, response) => {
     try {

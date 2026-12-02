@@ -3,16 +3,17 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { ConnectorError } from "./connector-edge.ts";
 import type { ConnectorHub } from "./connector-edge.ts";
 import { CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
+import { externalChoices } from "./external-inbox-protocol.ts";
 import {
-  M4WritePolicyError, assertWritePolicyConfigured, connectorOwnerActions, decisionOperatorActions, destructiveActions, operatorActions,
+  M4WritePolicyError, assertWritePolicyConfigured, connectorOwnerActions, decisionOperatorActions, destructiveActions, externalDecisionOperatorActions, operatorActions,
   sanitizeClientRequestId, verifyOwnerActor,
 } from "./m4-write-policy.ts";
-import type { ConnectorOwnerAction, DecisionOperatorAction, OperatorAction, OperatorAuditAction, OperatorConfirmation,
+import type { ConnectorOwnerAction, DecisionOperatorAction, ExternalDecisionOperatorAction, OperatorAction, OperatorAuditAction, OperatorConfirmation,
   ServerWritePolicyConfig, VerifiedOwnerActor } from "./m4-write-policy.ts";
 import { sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { LifecycleActionRequest, OrchestratorHost, PairingProof } from "./orchestrator-adapter.ts";
 import { OutboundConnectorAdapter, outboundConnectorCapabilities } from "./outbound-connector-adapter.ts";
-import { DecisionStateError, M4AuditWriteError, PlatformNotFoundError, PlatformValidationError, validateHostEndpoint } from "./store.ts";
+import { DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, validateHostEndpoint } from "./store.ts";
 import type { PlatformStore, RecordOperatorAuditInput } from "./store.ts";
 import type { T3OrchestratorAdapter } from "./t3-orchestrator-adapter.ts";
 import { decisionQuickActions } from "./types.ts";
@@ -83,10 +84,11 @@ function pairingUserCode(action: ConfirmationTarget["action"], value: unknown): 
 }
 
 interface ConfirmationTarget {
-  action: OperatorAction | ConnectorOwnerAction | DecisionOperatorAction;
+  action: OperatorAction | ConnectorOwnerAction | DecisionOperatorAction | ExternalDecisionOperatorAction;
   hostId: string | null;
   sessionId: string | null;
   decisionId?: string;
+  actionDigest?: string;
   userCode: string | null;
   secondStep: boolean;
 }
@@ -157,7 +159,8 @@ export class M4Control {
   }
 
   private issueConfirmation(body: Record<string, unknown>, identity: string | M4WritePolicyError) {
-    const decisionAction = decisionOperatorActions.find((item) => item === body.action);
+    const externalAction = externalDecisionOperatorActions.find((item) => item === body.action);
+    const decisionAction = externalAction ?? decisionOperatorActions.find((item) => item === body.action);
     const action = decisionAction ?? confirmationActions.find((item) => item === body.action);
     const hostId = typeof body.hostId === "string" ? body.hostId.trim() || null : null;
     const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() || null : null;
@@ -179,6 +182,8 @@ export class M4Control {
       if (!validTarget) {
         throw new PlatformValidationError("invalid confirmation target");
       }
+      const actionDigest = externalAction === undefined || decisionId === undefined ? undefined
+        : this.store.checkExternalDecisionConfirmation(decisionId, body.actionDigest);
       const secondStep = body.secondStep === true;
       if (secondStep !== destructiveActions.includes(action)) {
         throw new M4WritePolicyError("confirmation_required", "invalid confirmation step for this action");
@@ -191,7 +196,7 @@ export class M4Control {
       const confirmationToken = randomBytes(32).toString("base64url");
       this.confirmations.set(confirmationToken, {
         email: actor.email, action, hostId, sessionId, userCode, ...(decisionId === undefined ? {} : { decisionId }),
-        secondStep, expiresAt: now + confirmationTtlMs,
+        ...(actionDigest === undefined ? {} : { actionDigest }), secondStep, expiresAt: now + confirmationTtlMs,
       });
       return { confirmationToken };
     } catch (error) {
@@ -205,13 +210,33 @@ export class M4Control {
     const issued = typeof token === "string" ? this.confirmations.get(token) : undefined;
     if (issued === undefined || issued.expiresAt <= Date.now() || issued.email !== actor.email ||
         issued.action !== target.action || issued.hostId !== target.hostId || issued.sessionId !== target.sessionId ||
-        issued.decisionId !== target.decisionId || issued.userCode !== target.userCode || issued.secondStep !== target.secondStep) {
+        issued.decisionId !== target.decisionId || issued.actionDigest !== target.actionDigest ||
+        issued.userCode !== target.userCode || issued.secondStep !== target.secondStep) {
       throw new M4WritePolicyError("confirmation_required", "a valid confirmation token is required");
     }
     this.confirmations.delete(token as string);
   }
 
   private resolveDecision(decisionId: string, body: Record<string, unknown>, identity: string | M4WritePolicyError) {
+    const externalChoice = externalChoices.find((choice) => `external_inbox_${choice}` === body.action);
+    if (externalChoice !== undefined) {
+      const action = `external_inbox_${externalChoice}` as const;
+      let owner: VerifiedOwnerActor | undefined;
+      let actionDigest: string;
+      try {
+        owner = this.requireOwner(identity);
+        actionDigest = this.store.checkExternalDecisionConfirmation(decisionId, body.actionDigest);
+        this.consumeConfirmation(body.confirmationToken, owner, {
+          action, decisionId, actionDigest, hostId: null, sessionId: null, userCode: null, secondStep: false,
+        });
+      } catch (error) {
+        const denial = error instanceof M4WritePolicyError ? error
+          : new M4WritePolicyError("invalid_input", "invalid external action");
+        this.store.recordOperatorDenial(denial, action, owner, null, null, null, null, decisionId);
+        throw error;
+      }
+      return this.store.resolveExternalDecision(decisionId, externalChoice, actionDigest, owner);
+    }
     const resolution = decisionQuickActions.find((action) => action === body.action);
     let action: DecisionOperatorAction | undefined;
     let actor: VerifiedOwnerActor | undefined;
@@ -238,6 +263,7 @@ export class M4Control {
       return this.store.resolveConfirmedDecision(decisionId, resolution, actor, clientRequestId, note);
     } catch (error) {
       const reason = error instanceof DecisionStateError ? "decision_state"
+        : error instanceof PlatformForbiddenError ? "forbidden"
         : error instanceof PlatformNotFoundError ? "decision_not_found" : null;
       this.store.recordOperatorAudit({ ...audit, outcome: reason === null ? "failed" : "denied", reason });
       throw error;

@@ -65,10 +65,15 @@ function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
   db.prepare("DELETE FROM platform_schema_version WHERE version >= ?").run(fromVersion);
 }
 
+function withoutExternalActions(table: string): string {
+  const actions = "'external_inbox_approve', 'external_inbox_reject', 'external_inbox_quarantine_drop'";
+  return table.replace(`, ${actions}`, "").replace(` OR action IN (${actions})`, "");
+}
+
 function auditTableBeforeDecisionReplies(db: DatabaseSync): string {
   const table = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'operator_audit_log'").get()?.["sql"];
   assert(typeof table === "string");
-  const v26 = table.replaceAll(", 'decision_reply'", "");
+  const v26 = withoutExternalActions(table).replaceAll(", 'decision_reply'", "");
   assert.notEqual(v26, table);
   return v26;
 }
@@ -933,7 +938,7 @@ test("migrations 22–27 upgrade schema 21 and enforce pairing and audit constra
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 27);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 28);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -983,7 +988,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 27);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 28);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -1058,7 +1063,7 @@ test("migration 26 preserves inbound credentials and decision audit entries and 
       '2026-12-30T00:00:00.000Z', 'owner@example.test', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run();
   const store = PlatformStore.open(path, { now: () => "2026-12-01T00:00:00.000Z" });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 27);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 28);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
   assert.equal(insert.run("connector_pair_approve").lastInsertRowid, Number(existing.lastInsertRowid) + 1);
   assert.throws(() => insert.run("send"), /CHECK constraint failed/);
@@ -1086,7 +1091,7 @@ test("migration 27 retains decision and connector audits and permits connector-f
   assert.throws(() => insert.run("decision_reply", "intent"), /CHECK constraint failed/);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 27);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 28);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all(), before);
   assert.equal(insert.run("decision_reply", "intent").lastInsertRowid, actions.length + 1);
   for (const action of actions) insert.run(action, "intent");
@@ -1095,6 +1100,26 @@ test("migration 27 retains decision and connector audits and permits connector-f
     "INSERT OR REPLACE INTO operator_audit_log SELECT * FROM operator_audit_log"]) {
     assert.throws(() => db.exec(sql), /operator_audit_log is append-only/);
   }
+});
+
+test("migration 28 preserves prior operator audits and admits only the external Inbox actions", (t) => {
+  const { db, path } = disk(t);
+  const current = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'operator_audit_log'").get()?.["sql"];
+  assert(typeof current === "string");
+  db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version >= 28");
+  db.exec(withoutExternalActions(current));
+  const insert = db.prepare(`INSERT INTO operator_audit_log (occurred_at, actor, action, outcome, detail_json)
+    VALUES ('2026-12-01T00:00:00Z', 'fixture-owner', ?, 'succeeded', '{}')`);
+  insert.run("decision_reply");
+  const before = db.prepare("SELECT * FROM operator_audit_log").all();
+  const actions = ["external_inbox_approve", "external_inbox_reject", "external_inbox_quarantine_drop"];
+  for (const action of actions) assert.throws(() => insert.run(action), /CHECK constraint failed/);
+  const store = PlatformStore.open(path);
+  t.after(() => store.close());
+  assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").all(), before);
+  for (const [index, action] of actions.entries()) assert.equal(insert.run(action).lastInsertRowid, index + 2);
+  assert.throws(() => insert.run("external_inbox_other"), /CHECK constraint failed/);
+  assert.throws(() => db.exec("DELETE FROM operator_audit_log"), /operator_audit_log is append-only/);
 });
 
 test("host pairing requires HTTPS for non-loopback endpoints", (t) => {
