@@ -20,6 +20,7 @@ const requestTimeoutMs = 15_000;
 const maxTimerMs = 2_147_483_647;
 
 type ConnectorCredential = Pick<ConnectorState, "hostId"> & { connectorToken: string };
+type InstructionAdapter = Pick<LocalConnectorAdapter, "readSession" | "execute">;
 
 export class ConnectorCredentialError extends Error {
   readonly code: "host_revoked" | "token_expired" | "missing_credential";
@@ -274,7 +275,7 @@ function assertWriteTarget(
 
 async function performInstruction(
   envelope: InstructionEnvelope, state: ConnectorState, t3Url: string, env: NodeJS.ProcessEnv,
-  seen: Map<string, number>, adapter: LocalConnectorAdapter, signal: AbortSignal, now: () => number,
+  seen: Map<string, number>, adapter: InstructionAdapter, signal: AbortSignal, now: () => number,
 ): Promise<ConnectorResult> {
   const { instructionId, action } = envelope;
   try {
@@ -341,7 +342,7 @@ export async function runConnectorDaemon({
   stateDir: string;
   hostId: string;
   t3Url?: string;
-  localAdapter?: Pick<LocalConnectorAdapter, "readSession" | "execute">;
+  localAdapter?: InstructionAdapter;
   heartbeatMs?: number;
   signal?: AbortSignal;
   fetcher?: typeof fetch;
