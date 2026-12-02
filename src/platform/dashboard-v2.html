@@ -2380,7 +2380,7 @@ dialog.fleet-inspector {
       const state = laneState(lane, goal, scoped.some(isOwnerAlert), waiting.has(lane.ownerAgentId) || laneDecisions.length > 0);
       return { lane, goal, state, decisions: laneDecisions, alerts: scoped };
     });
-    return { directory, health };
+    return { directory, decisions, health };
   }
   const fleetSpendPath = "/v1/spend/summary?period=daily&includeLanes=true";
   const fleetStatuses = { running: "Running", waiting: "Waiting", blocked: "Blocked", idle: "Idle", offline: "Offline", unknown: "Unknown" };
