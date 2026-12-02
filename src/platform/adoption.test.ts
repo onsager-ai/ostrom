@@ -307,13 +307,14 @@ test("CLI refuses private or unverified repositories and syncs Kirzner posts and
   const env = { XDG_CONFIG_HOME: root, OSTROM_KIRZNER_MONITORING_TOKEN: kirznerToken };
   let kirznerRequests = 0;
   let publications: unknown = [kirznerPublication()];
+  let pageViews = [kirznerPage("/blog/current")];
   const server = await startPlatformApiServer({ store, socketPath, env, kirznerFetch: async (input, init) => {
     kirznerRequests++;
     assert.equal(String(input), `${kirznerConfig.baseUrl}/api/monitoring/summary`);
     assert.equal(init?.method, "GET");
     assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${kirznerToken}`);
     return Response.json({ ...emptyKirznerSummary, collected_at: capturedAt,
-      posts: [kirznerPost({ likes: null, published_at: null })], publications });
+      posts: [kirznerPost({ likes: null, published_at: null })], page_views: pageViews, publications });
   } });
   t.after(async () => { await server.close(); store.close(); });
   await writeFile(config, JSON.stringify({ firstPartyLogins: ["Shared-Author"], products: [
@@ -328,6 +329,7 @@ test("CLI refuses private or unverified repositories and syncs Kirzner posts and
   const uri = blueskyUri("launch");
   await writeFile(join(root, "ostrom", "adoption-kirzner.json"), JSON.stringify({
     baseUrl: kirznerConfig.baseUrl, uris: [{ uri, label: "Launch post" }],
+    projects: [{ ...kirznerConfig.projects[0], pathPrefixes: ["/blog/", "/zh/blog/"], trackedPaths: ["/blog/"] }],
   }));
   const { fetcher } = githubFixtures({
     issuePage: () => ["shared-author", "HOST-AUTHOR", "configured-author", "outside-author"].map((login) => issue(login)),
@@ -364,10 +366,32 @@ test("CLI refuses private or unverified repositories and syncs Kirzner posts and
   const summary = await client.request<AdoptionSummary>("GET", "/v1/adoption");
   assert.equal(kirznerRequests, 1);
   assert.deepEqual(summary.publications, [publicationEvent()]);
+  assert.deepEqual(summary.pageViews.map(({ latest }) => latest.requestPath), ["/blog/current"]);
   const options = { capturedAt, mode: "full" };
   await assert.rejects(client.request("POST", collectKirznerSocketPath, { ...options, publications: [] }), /invalid Kirzner collection options/);
   await assert.rejects(client.request("POST", "/v1/adoption/publications", { publications: [] }), /not found/);
   assert.equal(kirznerRequests, 1);
+
+  pageViews = sitePaths.map((path) => kirznerPage(path));
+  publications = [];
+  const runSelective = (flag: string) => runPlatformCli(["adoption", "collect", "--socket", socketPath, flag], {
+    env: {}, fetcher: async () => assert.fail("the daemon should pull from Kirzner"),
+    stdout: { write: (line) => output.push(line) },
+  });
+  assert.equal(await runSelective("--pages-only"), 0);
+  assert.equal(kirznerRequests, 2);
+  const pagesOnly = await client.request<AdoptionSummary>("GET", "/v1/adoption");
+  assert.deepEqual(pagesOnly.pageViews.map(({ latest }) => latest.requestPath).sort(), [...sitePaths, "/blog/current"].sort());
+  assert.deepEqual(pagesOnly.publishedPosts, summary.publishedPosts);
+  assert.deepEqual(pagesOnly.publications, summary.publications);
+
+  pageViews = [kirznerPage("/posts-only-ignored")];
+  assert.equal(await runSelective("--posts-only"), 0);
+  assert.equal(kirznerRequests, 3);
+  const postsOnly = await client.request<AdoptionSummary>("GET", "/v1/adoption");
+  assert.deepEqual(postsOnly.pageViews, pagesOnly.pageViews);
+  assert.deepEqual(postsOnly.publications, summary.publications);
+
   publications = undefined;
   await client.request("POST", collectKirznerSocketPath, options);
   assert.deepEqual((await client.request<AdoptionSummary>("GET", "/v1/adoption")).publications, [publicationEvent()]);
@@ -397,8 +421,9 @@ const kirznerConfig = {
   baseUrl: "https://monitoring.example.test",
   actors: [{ actor: blueskyHandle, label: "Fixture team" }],
   uris: [],
-  projects: [{ projectSlug: "fixture.example.test", slug: "blog", pathPrefixes: ["/blog/", "/zh/blog/"], trackedPaths: ["/about"] }],
+  projects: [{ projectSlug: "fixture.example.test", slug: "blog" }],
 };
+const sitePaths = ["/", "/blog", "/zh/blog", "/about", "/zh/about", "/projects", "/zh/projects"];
 const emptyKirznerSummary = { collected_at: null, accounts: [], posts: [], page_views: [] };
 
 function kirznerPublication(overrides: Record<string, unknown> = {}) {
@@ -450,7 +475,7 @@ test("loads Kirzner config and a private JSON token from XDG config or the envir
     JSON.stringify({ ...kirznerConfig, baseUrl: "http://monitoring.example.test" }),
     JSON.stringify({ ...kirznerConfig, baseUrl: "https://fixture-user@monitoring.example.test" }),
     JSON.stringify({ ...kirznerConfig, actors: [{ actor: "invalid actor" }] }),
-    JSON.stringify({ ...kirznerConfig, projects: [{ projectSlug: "fixture.example.test", trackedPaths: ["invalid"] }] }),
+    JSON.stringify({ ...kirznerConfig, projects: [{ projectSlug: "invalid slug" }] }),
     JSON.stringify({ ...kirznerConfig, projects: [...kirznerConfig.projects, ...kirznerConfig.projects] }),
   ]) {
     await writeFile(configFile, invalid);
@@ -474,13 +499,11 @@ test("loads Kirzner config and a private JSON token from XDG config or the envir
   await assert.rejects(loadAdoptionKirznerToken(undefined, env), /invalid JSON/);
 });
 
-test("pulls a single authenticated summary and selects Bluesky and current Vercel snapshots", async () => {
+test("pulls a single authenticated summary and keeps every path from each configured project's newest Vercel snapshot", async () => {
   const otherHandle = "fixture-other.example.test";
   const oldDate = "2026-11-29";
   const config = { ...kirznerConfig, uris: [{ uri: blueskyUri("launch"), label: "Launch", productSlug: "fixture-app" }],
-    projects: [...kirznerConfig.projects,
-      { projectSlug: "fixture-second", slug: "second", pathPrefixes: [], trackedPaths: [] },
-      { projectSlug: "fixture-third", slug: "third", pathPrefixes: ["/blog/"], trackedPaths: [] }] };
+    projects: [...kirznerConfig.projects, { projectSlug: "fixture-second", slug: "second" }] };
   let requests = 0;
   const result = await collectKirznerAdoption(config, kirznerToken, async (input, init) => {
     requests++;
@@ -496,12 +519,10 @@ test("pulls a single authenticated summary and selects Bluesky and current Verce
       posts: [kirznerPost(), kirznerPost({ platform: "x", likes: 999 }),
         kirznerPost({ uri: blueskyUri("unlisted"), actor_id: otherHandle, handle: otherHandle })],
       page_views: [kirznerPage("/blog/stale", oldDate), kirznerPage("/blog/current"), kirznerPage("/zh/blog/current"),
-        kirznerPage("/about", undefined, { pageviews_day: 0, visitors_day: null }),
-        kirznerPage("/outside"), kirznerPage("/blog/wrong-platform", undefined, { platform: "x" }),
+        ...sitePaths.map((path) => kirznerPage(path, undefined, { pageviews_day: 0, visitors_day: null })),
+        kirznerPage("/blog/wrong-platform", undefined, { platform: "x" }),
         kirznerPage("/blog/wrong-project", undefined, { project_slug: "fixture-unlisted" }),
-        kirznerPage("/second-current", oldDate, { project_slug: "fixture-second" }),
-        kirznerPage("/blog/third-stale", oldDate, { project_slug: "fixture-third" }),
-        kirznerPage("/third-current-excluded", undefined, { project_slug: "fixture-third" })],
+        kirznerPage("/second-current", oldDate, { project_slug: "fixture-second" })],
     });
   });
   assert.equal(requests, 1);
@@ -513,7 +534,7 @@ test("pulls a single authenticated summary and selects Bluesky and current Verce
   assert.deepEqual(result.pageViews, [
     vercelPageView(undefined, { ...counts, requestPath: "/blog/current" }),
     vercelPageView(undefined, { ...counts, requestPath: "/zh/blog/current" }),
-    vercelPageView(undefined, { ...counts, requestPath: "/about", pageviewsDay: 0, visitorsDay: null }),
+    ...sitePaths.map((requestPath) => vercelPageView(undefined, { ...counts, requestPath, pageviewsDay: 0, visitorsDay: null })),
     vercelPageView(oldDate, { ...counts, requestPath: "/second-current", projectSlug: "second" }),
   ]);
 });

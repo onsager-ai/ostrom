@@ -26,7 +26,7 @@ import { startTelegramLoopback, type TelegramLoopbackOptions } from "./telegram-
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
 import type {
-  AdoptionCapture, AdoptionPageViewSnapshot, AdoptionPublishedPostCapture, FrictionStatus, SpendRollup, SpendSummaryFilter,
+  AdoptionCapture, AdoptionPublishedPostCapture, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput,
 } from "./types.ts";
 
@@ -166,11 +166,6 @@ export async function dispatchPlatformRequest(
     const { profiles, posts } = await body<AdoptionPublishedPostCapture>();
     store.recordPublishedPostSnapshots(profiles, posts);
     return created({ profiles: profiles.length, posts: posts.length });
-  }
-  if (post && route === "/v1/adoption/page-views") {
-    const { pageViews } = await body<{ pageViews: AdoptionPageViewSnapshot[] }>();
-    store.recordPageViewSnapshots(pageViews);
-    return created({ pageViews: pageViews.length });
   }
   if (post && route === "/v1/spend/rollups") {
     const payload = await readBody();
@@ -430,7 +425,8 @@ export async function startPlatformApiServer({
         // The private socket can request a pull. Only Kirzner supplies publication records.
         const { configFile, tokenFile, capturedAt, mode, ...extra } =
           objectBody<Record<string, unknown>>(await requestBody(request));
-        if (Object.keys(extra).length || mode !== "full" || typeof capturedAt !== "string"
+        if (Object.keys(extra).length || typeof capturedAt !== "string"
+          || (mode !== "full" && mode !== "posts" && mode !== "pages")
           || (configFile !== undefined && (typeof configFile !== "string" || !isAbsolute(configFile)))
           || (tokenFile !== undefined && (typeof tokenFile !== "string" || !isAbsolute(tokenFile)))) {
           throw new PlatformValidationError("invalid Kirzner collection options");

@@ -927,21 +927,12 @@ test("the published posts route rejects invalid rows and returns nullable counts
   assert.deepEqual(summary.publishedPosts, { profiles: [{ latest: profile, wow: null }], posts: [{ latest: post, wow: null }] });
 });
 
-test("the private page views route validates the full batch before writing", async (t) => {
-  const { client, socketPath } = await fixture(t);
-  const path = "/v1/adoption/page-views";
-  const row = vercelPageView(undefined, { pageviews7d: 0 });
-  const invalidRows = [null, [], { ...row, requestPath: "blog" }, { ...row, projectSlug: "Invalid!" },
-    { ...row, snapshotDate: "2026-11-31" }, { ...row, window7dEnd: row.snapshotDate }, { ...row, pageviewsDay: -1 },
-    { ...row, visitorsDay: "0" }, { ...row, visitors7d: Number.MAX_SAFE_INTEGER + 1 }, { ...row, visitors7d: undefined }];
-  for (const invalid of [null, [], {}, { pageViews: null }, ...invalidRows.map((entry) => ({ pageViews: [row, entry] }))]) {
-    assert.equal((await rawPost(socketPath, path, JSON.stringify(invalid))).status, 400);
-  }
-  const empty = await client.request<AdoptionSummary>("GET", "/v1/adoption");
-  assert.deepEqual(empty, { observedAt: empty.observedAt, products: [], publishedPosts: { profiles: [], posts: [] }, pageViews: [], publications: [] });
-  const good = await rawPost(socketPath, path, JSON.stringify({ pageViews: [row] }));
-  assert.equal(good.status, 201);
-  assert.deepEqual(good.data, { pageViews: 1 });
+test("the retired page-view write route rejects a direct collector overwrite", async (t) => {
+  const { client, store } = await fixture(t);
+  const row = vercelPageView(undefined, { requestPath: "/blog/current", pageviews7d: 100 });
+  store.recordPageViewSnapshots([row]);
+  const legacy = { ...row, projectName: "Blog", capturedAt: "2026-11-30T04:11:00.000Z", pageviews7d: 1 };
+  await assert.rejects(client.request("POST", "/v1/adoption/page-views", { pageViews: [legacy] }), { status: 404 });
   assert.deepEqual((await client.request<AdoptionSummary>("GET", "/v1/adoption")).pageViews, [{ latest: row, wow: null }]);
 });
 

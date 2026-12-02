@@ -307,8 +307,6 @@ function kirznerPages(rows: Record<string, unknown>[], projects: AdoptionKirzner
         || !isAdoptionDay(window7dStart) || window7dStart !== offsetDay(snapshotDate, -7) || window7dEnd !== windowDay) {
         throw new Error("invalid Vercel page view");
       }
-      if (project.pathPrefixes.length && !project.pathPrefixes.some((prefix) => requestPath.startsWith(prefix))
-        && !project.trackedPaths.includes(requestPath)) continue;
       snapshots.push({
         platform: "vercel", projectSlug: project.slug, projectName, requestPath, snapshotDate, capturedAt,
         windowDay, window7dStart, window7dEnd, pageviewsDay: kirznerCount(row["pageviews_day"]),
@@ -384,14 +382,8 @@ export interface KirznerCollectionOptions {
   mode: "full" | "posts" | "pages";
 }
 
-type KirznerCache = {
-  [Method in "recordPublishedPostSnapshots" | "recordPageViewSnapshots" | "recordPublicationEvents"]:
-    (...args: Parameters<PlatformStore[Method]>) => void | Promise<void>;
-};
-
 export async function syncKirznerAdoption(
-  store: Omit<KirznerCache, "recordPublicationEvents"> & { recordPublicationEvents?: KirznerCache["recordPublicationEvents"] },
-  options: KirznerCollectionOptions, env: NodeJS.ProcessEnv, fetcher: typeof fetch,
+  store: PlatformStore, options: KirznerCollectionOptions, env: NodeJS.ProcessEnv, fetcher: typeof fetch,
 ) {
   const { configFile, tokenFile, mode } = options;
   const config = await loadAdoptionKirznerConfig(configFile, env);
@@ -406,9 +398,9 @@ export async function syncKirznerAdoption(
     ...config, actors: includePosts ? config.actors : [], uris: includePosts ? config.uris : [],
     projects: includePages ? config.projects : [],
   }, token, fetcher, { capturedAt: adoptionCaptureTime(options.capturedAt), includePublications: mode === "full" });
-  if (includePosts && (profiles.length || posts.length)) await store.recordPublishedPostSnapshots(profiles, posts);
-  if (includePages && pageViews.length) await store.recordPageViewSnapshots(pageViews);
-  if (publications !== undefined) await store.recordPublicationEvents?.(publications);
+  if (includePosts && (profiles.length || posts.length)) store.recordPublishedPostSnapshots(profiles, posts);
+  if (includePages && pageViews.length) store.recordPageViewSnapshots(pageViews);
+  if (publications !== undefined) store.recordPublicationEvents(publications);
   return {
     ...(includePosts ? { publishedPosts: { profiles: profiles.length, posts: posts.length, errors: [] } } : {}),
     ...(includePages ? { pageViews: { snapshots: pageViews.length, recorded: [...new Set(pageViews.map(({ projectSlug }) => projectSlug))] },
