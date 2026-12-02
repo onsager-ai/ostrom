@@ -903,7 +903,7 @@ test("preview gives buttons and button-like links one radius", async () => {
   assert.ok(shared);
   const selectors = new Set(shared.split(",").map((selector) => selector.trim()));
   for (const control of ["button", "summary", ".brand", ".nav-btn", ".circle-btn", ".chip", ".link-more",
-    ".back-link", ".ops-row a", ".subtabs a", "a.row", "a.lane-row", "a.data-row", "a.kpi-cell", "a.mrow", ".info-btn > span", ".skel-btn"]) {
+    ".back-link", ".ops-row a", ".subtabs a", "a.row", "a.lane-row", "a.data-row", "a.kpi-cell", "a.mrow", ".info-btn > span", ".skel-bar.skel-btn"]) {
     assert.ok(selectors.has(control), control);
   }
   assert.equal([...css.matchAll(/--radius-button\s*:/g)].length, 1);
@@ -920,9 +920,17 @@ test("preview gives buttons and button-like links one radius", async () => {
 test("preview sets the app viewport and keeps form fields above the iOS focus-zoom threshold", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   assert.match(html, /name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"/);
-  const size = html.match(/\ninput, textarea, select \{ font-size: (\d+)px \}/)?.[1];
+  const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
+  const size = css.match(/\ninput, textarea, select \{ font-size: (\d+)px \}/)?.[1];
   assert(Number(size) >= 16);
-  assert.doesNotMatch(html, /(?:\.cmd-input|\.control :is\(input, select, textarea\)) \{[^}]*font-size:/);
+  const formControl = /(?:^|[\s,(>+~])(?:input|textarea|select)(?![\w-])|\.(?:reply-input|search|cmd-input|custom-bar)(?![\w-])/i;
+  for (const [, selector = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!formControl.test(selector)) continue;
+    for (const [, value = ""] of body.matchAll(/(?:^|;)\s*font-size\s*:\s*([^;]+)/gi)) {
+      const [, amount, unit] = /^(\d*\.?\d+)(px|rem)(?:\s*!important)?$/i.exec(value.trim()) ?? [];
+      assert(Number(amount) >= (unit?.toLowerCase() === "rem" ? 1 : 16), `${selector.trim()}: font-size: ${value.trim()}`);
+    }
+  }
   assert.match(html, /\.app \{[^}]*touch-action: manipulation/);
   assert.match(html, /\ndialog \{[^}]*touch-action: manipulation/);
 });
