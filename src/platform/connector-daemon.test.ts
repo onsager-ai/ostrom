@@ -341,6 +341,16 @@ test("raw signed bytes, TTL, host identity and replay are checked before T3 acce
   assert.deepEqual(f.reads, []);
 });
 
+test("instruction execution rechecks local T3 identity and refuses a changed environment", async (t) => {
+  const f = await streamFixture(t, {});
+  const before = f.calls.length;
+  f.adapter.getEnvironmentId = async () => "environment-beta";
+  const result = await f.send(f.signed(f.instruction({ instructionId: "changed-environment" })));
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "t3_environment_mismatch");
+  assert.equal(f.calls.length, before);
+});
+
 test("a signed instruction older than daemon startup minus clock skew cannot run before it expires", async (t) => {
   const f = await streamFixture(t, {});
   const instruction = (instructionId: string, ageMs: number) => f.signed(f.instruction({
@@ -445,16 +455,44 @@ test("already expired credentials are wiped before dialing", async (t) => {
   assert.equal((await readConnectorState(f.stateDir, hostId)).connectorToken, undefined);
 });
 
-test("a different or unreadable T3 environment prevents SSE and preserves paired state", async (t) => {
+test("a confirmed different T3 environment prevents SSE and preserves paired state", async (t) => {
   const f = await savedFixture(t);
   const adapter = fakeAdapter().adapter;
-  for (const getEnvironmentId of [async () => "ENVIRONMENT-ALPHA", async () => { throw new Error("T3 unavailable"); }]) {
-    await assert.rejects(runConnectorDaemon({
-      stateDir: f.stateDir, hostId, now: f.now, localAdapter: { ...adapter, getEnvironmentId },
-      fetcher: () => assert.fail("opened SSE without verifying the local T3 environment"),
-    }), /does not match the paired environment|T3 unavailable/);
-    assert.deepEqual(await readConnectorState(f.stateDir, hostId), f.state);
-  }
+  await assert.rejects(runConnectorDaemon({
+    stateDir: f.stateDir, hostId, now: f.now,
+    localAdapter: { ...adapter, getEnvironmentId: async () => "ENVIRONMENT-ALPHA" },
+    fetcher: () => assert.fail("opened SSE without verifying the local T3 environment"),
+  }), /does not match the paired environment/);
+  assert.deepEqual(await readConnectorState(f.stateDir, hostId), f.state);
+});
+
+test("a T3 probe outage during connect retries with backoff", async (t) => {
+  const f = await savedFixture(t);
+  const shutdown = new AbortController();
+  const adapter = fakeAdapter().adapter;
+  const original = adapter.getEnvironmentId;
+  let probes = 0;
+  const startedAt = performance.now();
+  adapter.getEnvironmentId = async (signal) => {
+    if (++probes === 1) throw new Error("T3 restarting");
+    shutdown.abort();
+    return original(signal);
+  };
+  const run = runConnectorDaemon({
+    stateDir: f.stateDir, hostId, localAdapter: adapter, now: f.now, signal: shutdown.signal,
+    fetcher: () => assert.fail("connected after shutdown"),
+  });
+  await run;
+  assert.equal(probes, 2);
+  assert(performance.now() - startedAt >= 990);
+});
+
+test("missing paired environment fails closed before connecting", async (t) => {
+  const f = await savedFixture(t, { t3EnvironmentId: "" });
+  await assert.rejects(runConnectorDaemon({
+    stateDir: f.stateDir, hostId, now: f.now, localAdapter: fakeAdapter().adapter,
+    fetcher: () => assert.fail("connected without a paired T3 environment"),
+  }), /no paired T3 environment/);
 });
 
 test("the connector backs off on a transient edge failure and honors Retry-After", async (t) => {

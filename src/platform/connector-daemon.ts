@@ -20,7 +20,7 @@ const requestTimeoutMs = 15_000;
 const maxTimerMs = 2_147_483_647;
 
 type ConnectorCredential = Pick<ConnectorState, "hostId"> & { connectorToken: string };
-type InstructionAdapter = Pick<LocalConnectorAdapter, "readSession" | "execute">;
+type InstructionAdapter = Pick<LocalConnectorAdapter, "readSession" | "execute" | "getEnvironmentId">;
 type DaemonAdapter = InstructionAdapter & Pick<LocalConnectorAdapter, "getEnvironmentId">;
 
 const credentialMessages = {
@@ -38,6 +38,12 @@ export class ConnectorCredentialError extends Error {
     super(wipeFailed ? `${message} Could not erase the local credential.` : message);
     this.code = code;
   }
+}
+
+export class ConnectorEnvironmentError extends Error {}
+
+class T3ProbeError extends Error {
+  constructor(cause: unknown) { super("Local T3 environment probe failed", { cause }); }
 }
 
 class RemoteError extends Error {
@@ -329,12 +335,28 @@ async function performInstruction(
     }
     checkDeadline(envelope, now(), oldestIssuedAt);
     instructionSignal.throwIfAborted();
+    let environmentId: string;
+    try {
+      environmentId = await adapter.getEnvironmentId(instructionSignal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw new T3ProbeError(error);
+    }
+    if (environmentId !== state.t3EnvironmentId) {
+      throw new ConnectorEnvironmentError("Local T3 environment does not match the paired environment. Pair this host again.");
+    }
     const result = await adapter.execute(instruction, instructionSignal);
     return { instructionId, ok: true, ...(result === undefined ? {} : { result }) };
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof ConnectorInstructionError) {
       return { instructionId, ok: false, errorCode: error.code, errorMessage: error.message };
+    }
+    if (error instanceof ConnectorEnvironmentError) {
+      return { instructionId, ok: false, errorCode: "t3_environment_mismatch", errorMessage: error.message };
+    }
+    if (error instanceof T3ProbeError) {
+      return { instructionId, ok: false, errorCode: "t3_unreachable", errorMessage: "Local T3 environment could not be verified because T3 is unreachable" };
     }
     if (now() > Date.parse(envelope.expiresAt)) {
       return { instructionId, ok: false, errorCode: "instruction_expired", errorMessage: "Connector instruction expired" };
@@ -383,14 +405,23 @@ export async function runConnectorDaemon({
     const localUrl = loopbackT3Url(t3Url ?? state.t3Url);
     const adapter = localAdapter ?? new T3LocalAdapter({ ...state, t3Url: localUrl });
     const pairedEnvironmentId = state.t3EnvironmentId;
-    if (!pairedEnvironmentId?.trim()) throw new Error("Connector has no paired T3 environment. Pair this host again.");
+    if (!pairedEnvironmentId?.trim()) throw new ConnectorEnvironmentError("Connector has no paired T3 environment. Pair this host again.");
     const credentialFailure = Promise.withResolvers<never>();
 
     async function connect(): Promise<void> {
       let backoff = 1_000;
       while (!signal.aborted) {
-        if (await adapter.getEnvironmentId(signal) !== pairedEnvironmentId) {
-          throw new Error("Local T3 environment does not match the paired environment. Pair this host again.");
+        try {
+          if (await adapter.getEnvironmentId(signal) !== pairedEnvironmentId) {
+            throw new ConnectorEnvironmentError("Local T3 environment does not match the paired environment. Pair this host again.");
+          }
+        } catch (error) {
+          if (signal.aborted) return;
+          if (error instanceof ConnectorEnvironmentError) throw error;
+          console.warn("Local T3 environment probe failed; retrying connector connection", error);
+          await wait(backoff * (1 + Math.random() / 4), signal);
+          backoff = Math.min(30_000, backoff * 2);
+          continue;
         }
         if (signal.aborted) return;
         const attempt = new AbortController();

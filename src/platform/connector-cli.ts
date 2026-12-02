@@ -3,7 +3,7 @@ import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 
 import { loadConnectorServerKeyFingerprint } from "./config.ts";
-import { ConnectorCredentialError, runConnectorDaemon, runConnectorPair } from "./connector-daemon.ts";
+import { ConnectorCredentialError, ConnectorEnvironmentError, runConnectorDaemon, runConnectorPair } from "./connector-daemon.ts";
 import { resolveConnectorHostId } from "./connector-state.ts";
 
 const usage = `usage: ostrom connect [--name <label>] [--server <url>] [--server-key-fingerprint <64-hex>]
@@ -97,8 +97,8 @@ export async function runConnectorCli(argv: readonly string[], {
   } catch (error) {
     if (controller.signal.aborted && values.daemon && !(error instanceof ConnectorCredentialError)) return 0;
     stderr.write(`ostrom connect: ${error instanceof Error ? error.message : "Connector failed"}\n`);
-    // The service uses this exit status to stop restarting with a rejected credential.
-    return values.daemon && error instanceof ConnectorCredentialError ? 3 : 1;
+    // The service uses this exit status to stop restarting on credentials or pairing identity errors.
+    return values.daemon && (error instanceof ConnectorCredentialError || error instanceof ConnectorEnvironmentError) ? 3 : 1;
   } finally {
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
