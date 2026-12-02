@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, sign } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,6 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import { dispatchPlatformRequest } from "./api.ts";
+import { runConnectorCli } from "./connector-cli.ts";
 import { runConnectorDaemon, runConnectorPair } from "./connector-daemon.ts";
 import { ConnectorHub, startConnectorEdgeServer } from "./connector-edge.ts";
 import {
@@ -45,7 +46,7 @@ function fakeAdapter() {
     runtimeCeiling: "approval-required", capabilities: [],
   };
   const adapter: LocalConnectorAdapter = {
-    async detectLocalT3() { return { detectedTools: ["t3"], environmentId: "environment-alpha" }; },
+    async getEnvironmentId() { return "environment-alpha"; },
     async readSession(targetHost, targetSession) {
       reads.push(targetSession);
       return { ...session, hostId: targetHost, sessionId: targetSession };
@@ -65,6 +66,7 @@ async function edgeFixture(t: TestContext) {
   const now = () => clock;
   const store = PlatformStore.open(":memory:", { now: () => new Date(clock) });
   const keys = generateEd25519Keypair();
+  const serverKeyFingerprint = computeKeyFingerprint(keys.publicKeySpki);
   const hub = new ConnectorHub(store, keys, now);
   const edge = await startConnectorEdgeServer({ host: "127.0.0.1", port: 0, store, hub, heartbeatMs: 20 });
   t.after(async () => { await edge.close(); store.close(); });
@@ -90,9 +92,9 @@ async function edgeFixture(t: TestContext) {
   const unlink = (targetHost: string) => confirmed(`/hosts/${targetHost}/unlink`, "unlink",
     { reason: "Fixture revocation" }, { hostId: targetHost, secondStep: true });
 
-  async function pair(approve = true) {
+  async function pair(approve = true, pin = serverKeyFingerprint) {
     return runConnectorPair({
-      hostLabel: stateLabel, serverUrl, stateDir, localAdapter: local.adapter, now, chiefPmSessionId: chief,
+      hostLabel: stateLabel, serverUrl, serverKeyFingerprint: pin, stateDir, localAdapter: local.adapter, now, chiefPmSessionId: chief,
       onCode: async ({ userCode, keyFingerprint, expiresAt }) => {
         assert.match(userCode, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
         assert.equal(Date.parse(expiresAt) > clock, true);
@@ -105,7 +107,7 @@ async function edgeFixture(t: TestContext) {
     });
   }
 
-  return { stateDir, now, api, confirmed, unlink, pair, hub, ...local,
+  return { stateDir, now, api, confirmed, unlink, pair, hub, serverKeyFingerprint, serverPublicKeySpki: keys.publicKeySpki, ...local,
     advance(ms: number) { clock += ms; },
   };
 }
@@ -117,6 +119,7 @@ test("pairing, signed reads and writes, heartbeat, and live revocation round-tri
   assert.equal(state.runtimeCeiling, "approval-required");
   assert.equal(state.t3Url, defaultLocalT3Url);
   assert.equal(state.t3EnvironmentId, "environment-alpha");
+  assert.equal(state.serverPublicKeySpki, f.serverPublicKeySpki);
   assert.equal((await stat(dirname(paired.statePath))).mode & 0o777, 0o700);
   assert.equal((await stat(paired.statePath)).mode & 0o777, 0o600);
 
@@ -161,6 +164,26 @@ test("pairing, signed reads and writes, heartbeat, and live revocation round-tri
   assert.equal(connections, 1);
 });
 
+test("a missing or malformed server key pin prevents pairing before any network request", async (t) => {
+  const stateDir = await tempDir(t);
+  for (const serverKeyFingerprint of [undefined, "A".repeat(64), "0".repeat(63)]) {
+    await assert.rejects(runConnectorPair({
+      hostLabel: stateLabel, serverUrl: "https://connect.example.test", serverKeyFingerprint, stateDir,
+      localAdapter: { getEnvironmentId: () => assert.fail("probed T3 without a valid pin") },
+      fetcher: () => assert.fail("started pairing without a valid pin"),
+      onCode: () => assert.fail("issued a pairing code without a valid pin"),
+    }), /requires a 64-character lowercase hex server key fingerprint/);
+  }
+  await assert.rejects(stat(join(stateDir, "connector")), { code: "ENOENT" });
+});
+
+test("pairing rejects an approved server signing key that differs from the pin", async (t) => {
+  const f = await edgeFixture(t);
+  const otherPin = computeKeyFingerprint(generateEd25519Keypair().publicKeySpki);
+  await assert.rejects(f.pair(true, otherPin), /server key fingerprint does not match/);
+  await assert.rejects(stat(join(f.stateDir, "connector")), { code: "ENOENT" });
+});
+
 test("denied and expired pairings leave no credential on disk", async (t) => {
   const f = await edgeFixture(t);
   await assert.rejects(f.pair(false), /pairing was denied/);
@@ -176,7 +199,7 @@ test("denied and expired pairings leave no credential on disk", async (t) => {
   };
   await assert.rejects(runConnectorPair({
     hostLabel: stateLabel, serverUrl: "https://connect.example.test", stateDir: f.stateDir,
-    localAdapter: f.adapter, now: f.now, fetcher,
+    serverKeyFingerprint: f.serverKeyFingerprint, localAdapter: f.adapter, now: f.now, fetcher,
     onCode() { f.advance(1); },
   }), /pairing expired/);
   assert(started);
@@ -318,6 +341,20 @@ test("raw signed bytes, TTL, host identity and replay are checked before T3 acce
   assert.deepEqual(f.reads, []);
 });
 
+test("a signed instruction older than daemon startup minus clock skew cannot run before it expires", async (t) => {
+  const f = await streamFixture(t, {});
+  const instruction = (instructionId: string, ageMs: number) => f.signed(f.instruction({
+    instructionId, issuedAt: new Date(f.now() - ageMs).toISOString(), expiresAt: new Date(f.now() + 1_000).toISOString(),
+  }));
+  const rejected = await f.send(instruction("before-startup-window", 5_001));
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.errorCode, "stale_instruction");
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.reads, []);
+  assert.equal((await f.send(instruction("on-startup-window", 5_000))).ok, true);
+  assert.equal(f.calls.length, 1);
+});
+
 test("Chief PM and full-access guards reject writes before T3 and queue an ordinary pending Antigravity thread", async (t) => {
   const f = await streamFixture(t, {
     OSTROM_M4_CHIEF_PM_SESSION_ID: " chief-env-session ", OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID: "chief-environment",
@@ -367,7 +404,7 @@ test("explicit full access in local state permits a full-access launch", async (
   assert.deepEqual(f.calls, [{ action: "start_session", request: { hostId, ...request.payload as object } }]);
 });
 
-test("a heartbeat 401 wipes the credential even while the event stream is open", async (t) => {
+test("an empty heartbeat 401 wipes the credential even while the event stream is open", async (t) => {
   const f = await savedFixture(t);
   const calls: string[] = [];
   const fetcher: typeof fetch = async (input) => {
@@ -377,13 +414,26 @@ test("a heartbeat 401 wipes the credential even while the event stream is open",
       return new Response(new ReadableStream({}), { headers: { "content-type": "text/event-stream" } });
     }
     assert(path.endsWith("/heartbeat"));
-    return Response.json({ code: "token_expired" }, { status: 401 });
+    return new Response(null, { status: 401 });
   };
   await assert.rejects(runConnectorDaemon({
     stateDir: f.stateDir, hostId, fetcher, heartbeatMs: 1, localAdapter: fakeAdapter().adapter, now: f.now,
-  }), { code: "token_expired" });
+  }), { code: "credential_rejected" });
   assert.equal((await readConnectorState(f.stateDir, hostId)).connectorToken, undefined);
   assert.deepEqual(calls, ["/v1/connector/events", "/v1/connector/heartbeat"]);
+});
+
+test("a 401 for a replaced credential preserves the newer pairing", async (t) => {
+  const f = await savedFixture(t);
+  const replacement = { ...f.state, connectorToken: randomBytes(32).toString("base64url") };
+  const fetcher: typeof fetch = async () => {
+    await writeConnectorState(f.stateDir, replacement);
+    return new Response(null, { status: 401 });
+  };
+  await assert.rejects(runConnectorDaemon({
+    stateDir: f.stateDir, hostId, localAdapter: fakeAdapter().adapter, now: f.now, fetcher,
+  }), { code: "credential_rejected" });
+  assert.deepEqual(await readConnectorState(f.stateDir, hostId), replacement);
 });
 
 test("already expired credentials are wiped before dialing", async (t) => {
@@ -395,18 +445,38 @@ test("already expired credentials are wiped before dialing", async (t) => {
   assert.equal((await readConnectorState(f.stateDir, hostId)).connectorToken, undefined);
 });
 
+test("a different or unreadable T3 environment prevents SSE and preserves paired state", async (t) => {
+  const f = await savedFixture(t);
+  const adapter = fakeAdapter().adapter;
+  for (const getEnvironmentId of [async () => "ENVIRONMENT-ALPHA", async () => { throw new Error("T3 unavailable"); }]) {
+    await assert.rejects(runConnectorDaemon({
+      stateDir: f.stateDir, hostId, now: f.now, localAdapter: { ...adapter, getEnvironmentId },
+      fetcher: () => assert.fail("opened SSE without verifying the local T3 environment"),
+    }), /does not match the paired environment|T3 unavailable/);
+    assert.deepEqual(await readConnectorState(f.stateDir, hostId), f.state);
+  }
+});
+
 test("the connector backs off on a transient edge failure and honors Retry-After", async (t) => {
   const f = await savedFixture(t);
   const attempts: number[] = [];
   const shutdown = new AbortController();
   const reconnected = Promise.withResolvers<void>();
+  const adapter = fakeAdapter().adapter;
+  const getEnvironmentId = adapter.getEnvironmentId;
+  let environmentChecks = 0;
+  adapter.getEnvironmentId = (signal) => {
+    environmentChecks++;
+    return getEnvironmentId(signal);
+  };
   const fetcher: typeof fetch = async () => {
     attempts.push(performance.now());
+    assert.equal(environmentChecks, attempts.length);
     if (attempts.length === 1) return new Response(null, { status: 503, headers: { "retry-after": "2" } });
     reconnected.resolve();
     return new Response(new ReadableStream({}), { headers: { "content-type": "text/event-stream" } });
   };
-  const run = runConnectorDaemon({ stateDir: f.stateDir, hostId, fetcher, signal: shutdown.signal, now: f.now });
+  const run = runConnectorDaemon({ stateDir: f.stateDir, hostId, localAdapter: adapter, fetcher, signal: shutdown.signal, now: f.now });
   t.after(async () => { shutdown.abort(); await run; });
   await Promise.race([reconnected.promise, run]);
   assert.equal(attempts.length, 2);
@@ -431,7 +501,7 @@ test("only exact loopback T3 origins and private connector files are accepted", 
   await assert.rejects(readConnectorState(f.stateDir, hostId), /mode 0700/);
 });
 
-test("the loopback adapter probes MCP and maps the nine connector actions with a separate local bearer", async (t) => {
+async function localT3Fixture(t: TestContext) {
   const dir = await tempDir(t);
   const token = randomBytes(32).toString("base64url");
   const tokenPath = join(dir, "local-t3.token");
@@ -486,8 +556,13 @@ test("the loopback adapter probes MCP and maps the nine connector actions with a
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const addr = server.address();
   assert(addr && typeof addr === "object");
-  const adapter = new T3LocalAdapter({ t3Url: `http://127.0.0.1:${addr.port}`, t3TokenPath: tokenPath });
-  assert.deepEqual(await adapter.detectLocalT3(), { detectedTools: ["t3"], environmentId: "environment-alpha" });
+  return { t3Url: `http://${addr.address}:${addr.port}`, tokenPath, calls, thread, provider };
+}
+
+test("the loopback adapter probes MCP and maps the nine connector actions with a separate local bearer", async (t) => {
+  const { t3Url, tokenPath, calls, thread, provider } = await localT3Fixture(t);
+  const adapter = new T3LocalAdapter({ t3Url, t3TokenPath: tokenPath });
+  assert.equal(await adapter.getEnvironmentId(), "environment-alpha");
   const signal = new AbortController().signal;
   function execute(action: InstructionEnvelope["action"], payload = {}, reason?: string) {
     return adapter.execute(parseLocalInstruction({
@@ -518,5 +593,84 @@ test("the loopback adapter probes MCP and maps the nine connector actions with a
     { name: "t3_thread_organize", args: { threadId: thread.threadId, action: "settle" } },
   ]);
   await chmod(tokenPath, 0o644);
-  await assert.rejects(adapter.detectLocalT3(), /mode 0600/);
+  await assert.rejects(adapter.getEnvironmentId(), /mode 0600/);
 });
+
+test("the CLI reads the server key pin from the flag, environment, or connector.env in that order", async (t) => {
+  const { t3Url, tokenPath } = await localT3Fixture(t);
+  const root = await tempDir(t);
+  const configDir = join(root, "ostrom");
+  await mkdir(configDir);
+  const configFile = join(configDir, "connector.env");
+  const { publicKeySpki: serverPublicKeySpki } = generateEd25519Keypair();
+  const pin = computeKeyFingerprint(serverPublicKeySpki);
+  const otherPin = computeKeyFingerprint(generateEd25519Keypair().publicKeySpki);
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("/pair/start")) {
+      const { publicKeySpki } = JSON.parse(String(init?.body)) as { publicKeySpki: string };
+      return Response.json({
+        userCode: "ABCD-2345", keyFingerprint: computeKeyFingerprint(publicKeySpki), expiresAt,
+        deviceCode: randomBytes(32).toString("base64url"), pollIntervalMs: 1,
+      });
+    }
+    assert(path.endsWith("/pair/poll"));
+    return Response.json({
+      status: "approved", hostId, expiresAt, serverPublicKeySpki, connectorToken: randomBytes(32).toString("base64url"),
+    });
+  };
+  for (const source of ["file", "environment", "flag"]) {
+    const stateDir = join(root, source);
+    const env: NodeJS.ProcessEnv = {
+      XDG_CONFIG_HOME: root, OSTROM_T3_URL: t3Url, OSTROM_T3_TOKEN_PATH: tokenPath,
+      OSTROM_CONNECTOR_SERVER: "https://connect.example.test", OSTROM_CONNECTOR_STATE_DIR: stateDir,
+    };
+    await writeFile(configFile, `OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT="${source === "file" ? pin : otherPin}"\n`);
+    if (source !== "file") env.OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT = source === "environment" ? pin : otherPin;
+    const args = source === "flag" ? ["--server-key-fingerprint", pin] : [];
+    const errors: string[] = [];
+    assert.equal(await runConnectorCli(args, {
+      env, fetcher, stdout: { write: () => {} }, stderr: { write: (message) => errors.push(message) },
+    }), 0, errors.join(""));
+    const saved = await readConnectorState(stateDir, hostId);
+    assert.equal(saved.serverPublicKeySpki, serverPublicKeySpki);
+    assert.equal(saved.t3EnvironmentId, "environment-alpha");
+  }
+});
+
+for (const endpoint of ["events", "results"] as const) {
+  test(`an unknown ${endpoint} 401 clears the credential and makes the CLI exit with status 3`, async (t) => {
+    const { t3Url, tokenPath } = await localT3Fixture(t);
+    const f = await savedFixture(t, { t3Url, t3TokenPath: tokenPath });
+    const instruction = signInstructionEnvelope({
+      instructionId: "results-unauthorized", hostId, action: "list_projects", payload: {},
+      issuedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 10_000).toISOString(),
+    }, f.serverKeys.privateKeyPem);
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const paths: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      const path = new URL(String(input)).pathname;
+      paths.push(path);
+      if (endpoint === "results" && path.endsWith("/events")) {
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            stream = controller;
+            controller.enqueue(Buffer.from(`event: instruction\ndata: ${JSON.stringify(instruction)}\n\n`));
+          },
+        }), { headers: { "content-type": "text/event-stream" } });
+      }
+      stream?.close();
+      return Response.json({ error: "unauthorized" }, { status: 401 });
+    };
+    const errors: string[] = [];
+    assert.equal(await runConnectorCli(["--daemon", "--state-dir", f.stateDir, "--host-id", hostId], {
+      env: {}, fetcher, stderr: { write: (message) => errors.push(message) },
+    }), 3, errors.join(""));
+    assert.match(errors.join(""), /Server rejected the connector credential/);
+    const { connectorToken, ...stateWithoutToken } = f.state;
+    assert.deepEqual(await readConnectorState(f.stateDir, hostId), stateWithoutToken);
+    assert.equal((await stat(f.path)).mode & 0o777, 0o600);
+    assert.deepEqual(paths, endpoint === "events" ? ["/v1/connector/events"] : ["/v1/connector/events", "/v1/connector/results"]);
+  });
+}

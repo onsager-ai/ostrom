@@ -22,7 +22,7 @@ export type LocalInstruction =
   | { action: "set_session_lifecycle"; request: LifecycleRequest };
 
 export interface LocalConnectorAdapter {
-  detectLocalT3(signal?: AbortSignal): Promise<{ detectedTools: ["t3"]; environmentId?: string }>;
+  getEnvironmentId(signal?: AbortSignal): Promise<string>;
   readSession(hostId: string, sessionId: string, signal: AbortSignal): Promise<OrchestratorSession>;
   execute(instruction: LocalInstruction, signal: AbortSignal): Promise<unknown>;
 }
@@ -64,13 +64,14 @@ export class T3LocalAdapter implements LocalConnectorAdapter {
     return new T3ControlClient({ mcpUrl: this.mcpUrl }, token, { "t3-mode-limit": `${this.runtimeCeiling}/default` }, signal);
   }
 
-  async detectLocalT3(signal?: AbortSignal): Promise<{ detectedTools: ["t3"]; environmentId: string }> {
-    const client = await this.client(signal);
+  async getEnvironmentId(signal?: AbortSignal): Promise<string> {
     const timeout = AbortSignal.timeout(5_000);
+    const probeSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
+    const client = await this.client(probeSignal);
     try {
-      await client.initialize(signal === undefined ? timeout : AbortSignal.any([signal, timeout]));
-      const { environmentId } = await client.call<{ environmentId: string }>("t3_environment_read", {});
-      if (typeof environmentId === "string" && environmentId.trim()) return { detectedTools: ["t3"], environmentId };
+      await client.initialize(probeSignal);
+      const { environmentId } = await client.call<{ environmentId: unknown }>("t3_environment_read", {});
+      if (typeof environmentId === "string" && environmentId.trim()) return environmentId;
     } catch {
       // Local transport errors can include request details.
     }

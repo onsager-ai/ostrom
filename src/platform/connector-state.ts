@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { computeKeyFingerprint } from "./connector-protocol.ts";
@@ -102,8 +102,14 @@ export async function writeConnectorState(stateDir: string, state: ConnectorStat
   const path = connectorStatePath(stateDir, state.hostId);
   const directory = await connectorDirectory(stateDir, true);
   const temp = join(directory, randomUUID() + ".tmp");
+  const file = await open(temp, "wx", 0o600);
   try {
-    await writeFile(temp, JSON.stringify(state) + "\n", { flag: "wx", mode: 0o600 });
+    try {
+      await file.writeFile(JSON.stringify(state) + "\n", "utf8");
+      await file.sync();
+    } finally {
+      await file.close();
+    }
     await rename(temp, path);
   } catch (error) {
     await unlink(temp).catch(() => {});

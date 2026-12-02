@@ -2,16 +2,21 @@ import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 
+import { loadConnectorServerKeyFingerprint } from "./config.ts";
 import { ConnectorCredentialError, runConnectorDaemon, runConnectorPair } from "./connector-daemon.ts";
 import { resolveConnectorHostId } from "./connector-state.ts";
 
-const usage = `usage: ostrom connect [--name <label>] [--server <url>] [--t3-url <url>] [--state-dir <dir>]
+const usage = `usage: ostrom connect [--name <label>] [--server <url>] [--server-key-fingerprint <64-hex>]
+                      [--t3-url <url>] [--state-dir <dir>]
        ostrom connect --daemon [--host-id <id>] [--state-dir <dir>] [--t3-url <url>]
 
 For operator and systemd use only. Run on the host that serves the local T3 endpoint.
 Set OSTROM_CONNECTOR_SERVER to the Ostrom HTTPS origin and OSTROM_CONNECTOR_HOST_ID
-to select a paired host. The connector uses OSTROM_CONNECTOR_STATE_DIR, or otherwise
-$XDG_STATE_HOME/ostrom (default ~/.local/state/ostrom).
+to select a paired host. Pairing requires the SHA-256 fingerprint of the server's
+signing key from a trusted source. Set OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT in the
+environment or in $XDG_CONFIG_HOME/ostrom/connector.env (default ~/.config/ostrom/connector.env).
+The connector uses OSTROM_CONNECTOR_STATE_DIR, or otherwise $XDG_STATE_HOME/ostrom
+(default ~/.local/state/ostrom).
 OSTROM_T3_URL defaults to http://127.0.0.1:3773 when pairing. If T3 requires a bearer,
 set OSTROM_T3_TOKEN_PATH to a separate local mode-0600 file before pairing.
 Set OSTROM_M4_CHIEF_PM_SESSION_ID and/or OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID to protect
@@ -37,12 +42,14 @@ export async function runConnectorCli(argv: readonly string[], {
         daemon: { type: "boolean" },
         name: { type: "string" },
         server: { type: "string" },
+        "server-key-fingerprint": { type: "string" },
         "t3-url": { type: "string" },
         "state-dir": { type: "string" },
         "host-id": { type: "string" },
       },
     }));
     if (values.daemon && (values.name !== undefined || values.server !== undefined)) throw new Error("--name and --server are for pairing");
+    if (values.daemon && values["server-key-fingerprint"] !== undefined) throw new Error("--server-key-fingerprint is for pairing");
     if (!values.daemon && values["host-id"] !== undefined) throw new Error("--host-id requires --daemon");
   } catch (error) {
     stderr.write(`ostrom connect: ${(error as Error).message}\n`);
@@ -73,8 +80,10 @@ export async function runConnectorCli(argv: readonly string[], {
     } else {
       const { OSTROM_T3_TOKEN_PATH: t3TokenPath, OSTROM_M4_CHIEF_PM_SESSION_ID: chiefPmSessionId,
         OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID: chiefPmEnvironmentId } = env;
+      const serverKeyFingerprint = values["server-key-fingerprint"] ?? env.OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT ??
+        await loadConnectorServerKeyFingerprint(env);
       const paired = await runConnectorPair({
-        ...options, hostLabel: values.name ?? hostname(), serverUrl: serverUrl!,
+        ...options, hostLabel: values.name ?? hostname(), serverUrl: serverUrl!, serverKeyFingerprint,
         ...(t3TokenPath === undefined ? {} : { t3TokenPath }),
         ...(chiefPmSessionId === undefined ? {} : { chiefPmSessionId }),
         ...(chiefPmEnvironmentId === undefined ? {} : { chiefPmEnvironmentId }),
@@ -88,7 +97,7 @@ export async function runConnectorCli(argv: readonly string[], {
   } catch (error) {
     if (controller.signal.aborted && values.daemon && !(error instanceof ConnectorCredentialError)) return 0;
     stderr.write(`ostrom connect: ${error instanceof Error ? error.message : "Connector failed"}\n`);
-    // The service uses this exit status to stop restarting a revoked connector.
+    // The service uses this exit status to stop restarting with a rejected credential.
     return values.daemon && error instanceof ConnectorCredentialError ? 3 : 1;
   } finally {
     process.off("SIGINT", interrupt);

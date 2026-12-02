@@ -21,14 +21,21 @@ const maxTimerMs = 2_147_483_647;
 
 type ConnectorCredential = Pick<ConnectorState, "hostId"> & { connectorToken: string };
 type InstructionAdapter = Pick<LocalConnectorAdapter, "readSession" | "execute">;
+type DaemonAdapter = InstructionAdapter & Pick<LocalConnectorAdapter, "getEnvironmentId">;
+
+const credentialMessages = {
+  host_revoked: "Connector host was unlinked.",
+  token_expired: "Connector credential has expired.",
+  missing_credential: "Connector credential is missing. Pair this host again.",
+  credential_rejected: "Server rejected the connector credential. Pair this host again.",
+};
 
 export class ConnectorCredentialError extends Error {
-  readonly code: "host_revoked" | "token_expired" | "missing_credential";
+  readonly code: keyof typeof credentialMessages;
 
   constructor(code: ConnectorCredentialError["code"], wipeFailed = false) {
-    const message = code === "host_revoked" ? "Connector host was unlinked"
-      : code === "token_expired" ? "Connector credential has expired" : "Connector credential is missing. Pair this host again.";
-    super(wipeFailed ? message + ". Could not erase the local credential." : message);
+    const message = credentialMessages[code];
+    super(wipeFailed ? `${message} Could not erase the local credential.` : message);
     this.code = code;
   }
 }
@@ -95,16 +102,17 @@ async function request(
     if (response.ok) return response;
     if (response.status === 401 && credential !== undefined) {
       const failure = await response.json().catch(() => null) as { code?: unknown } | null;
-      if (failure?.code === "host_revoked" || failure?.code === "token_expired") throw new ConnectorCredentialError(failure.code);
-    } else {
-      await response.body?.cancel();
+      const code = failure?.code;
+      throw new ConnectorCredentialError(code === "host_revoked" || code === "token_expired" ? code : "credential_rejected");
     }
+    await response.body?.cancel();
     const retryAfter = response.headers.get("retry-after") ?? "";
     const retryAfterMs = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1_000 : Date.parse(retryAfter) - now();
     throw new RemoteError(response.status, Number.isFinite(retryAfterMs) ? Math.max(0, retryAfterMs) : 0);
   } catch (error) {
+    if (error instanceof ConnectorCredentialError) throw error;
     signal.throwIfAborted();
-    if (error instanceof RemoteError || error instanceof ConnectorCredentialError) throw error;
+    if (error instanceof RemoteError) throw error;
     throw new RemoteError(0);
   } finally {
     clearTimeout(timer);
@@ -118,16 +126,17 @@ export interface ConnectorPairingCode {
 }
 
 export async function runConnectorPair({
-  hostLabel, serverUrl, stateDir, t3Url = defaultLocalT3Url, t3TokenPath, localAdapter,
+  hostLabel, serverUrl, serverKeyFingerprint, stateDir, t3Url = defaultLocalT3Url, t3TokenPath, localAdapter,
   chiefPmSessionId, chiefPmEnvironmentId, onCode, signal = new AbortController().signal,
   fetcher = fetch, now = Date.now,
 }: {
   hostLabel: string;
   serverUrl: string;
+  serverKeyFingerprint?: string | undefined;
   stateDir: string;
   t3Url?: string;
   t3TokenPath?: string;
-  localAdapter?: Pick<LocalConnectorAdapter, "detectLocalT3">;
+  localAdapter?: Pick<LocalConnectorAdapter, "getEnvironmentId">;
   chiefPmSessionId?: string;
   chiefPmEnvironmentId?: string;
   onCode(code: ConnectorPairingCode): void | Promise<void>;
@@ -135,14 +144,17 @@ export async function runConnectorPair({
   fetcher?: typeof fetch;
   now?: () => number;
 }): Promise<{ hostId: string; expiresAt: string; statePath: string }> {
+  if (serverKeyFingerprint === undefined || !/^[a-f0-9]{64}$/.test(serverKeyFingerprint)) {
+    throw new Error("Pairing requires a 64-character lowercase hex server key fingerprint. Set --server-key-fingerprint or OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT.");
+  }
   const origin = serverOrigin(serverUrl);
   const t3 = { t3Url: loopbackT3Url(t3Url), ...(t3TokenPath === undefined ? {} : { t3TokenPath }) };
   const adapter = localAdapter ?? new T3LocalAdapter(t3);
   const keys = generateEd25519Keypair();
   const keyFingerprint = computeKeyFingerprint(keys.publicKeySpki);
-  const { detectedTools, environmentId } = await adapter.detectLocalT3(signal);
+  const t3EnvironmentId = await adapter.getEnvironmentId(signal);
   const response = await request(origin, api + "/pair/start", fetcher, {
-    payload: { hostLabel, connectorKind: "t3", publicKeySpki: keys.publicKeySpki, detectedTools },
+    payload: { hostLabel, connectorKind: "t3", publicKeySpki: keys.publicKeySpki, detectedTools: ["t3"] },
     signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]), now,
   });
   const start = await response.json() as ConnectorPairingCode & { deviceCode: string; pollIntervalMs: number };
@@ -172,11 +184,12 @@ export async function runConnectorPair({
         !connectorTokenPattern.test(connectorToken) || !(Date.parse(expiresAt) > now())) {
       throw new Error("Invalid connector approval response");
     }
-    computeKeyFingerprint(serverPublicKeySpki);
+    if (computeKeyFingerprint(serverPublicKeySpki) !== serverKeyFingerprint) {
+      throw new Error("Connector server key fingerprint does not match the configured pin");
+    }
     const statePath = await writeConnectorState(stateDir, {
       ...keys, ...t3, hostId, hostLabel, connectorKind: "t3", serverUrl: origin, keyFingerprint, connectorToken,
-      expiresAt, serverPublicKeySpki, runtimeCeiling: "approval-required",
-      ...(environmentId === undefined ? {} : { t3EnvironmentId: environmentId }),
+      expiresAt, serverPublicKeySpki, t3EnvironmentId, runtimeCeiling: "approval-required",
       ...(chiefPmSessionId === undefined ? {} : { chiefPmSessionId }),
       ...(chiefPmEnvironmentId === undefined ? {} : { chiefPmEnvironmentId }),
     });
@@ -238,7 +251,7 @@ function verifiedInstruction(data: string, publicKey: string): InstructionEnvelo
   }
 }
 
-function checkDeadline(envelope: InstructionEnvelope, now: number): number {
+function checkDeadline(envelope: InstructionEnvelope, now: number, oldestIssuedAt: number): number {
   if (typeof envelope.issuedAt !== "string" || typeof envelope.expiresAt !== "string") {
     throw new ConnectorInstructionError("invalid_instruction", "Invalid connector instruction timestamps");
   }
@@ -248,6 +261,9 @@ function checkDeadline(envelope: InstructionEnvelope, now: number): number {
   if (!Number.isFinite(issuedAt) || !Number.isFinite(expiresAt) || expiresAt < issuedAt ||
       expiresAt - issuedAt > CONNECTOR_INSTRUCTION_TTL_MS || expiresAt - now > CONNECTOR_INSTRUCTION_TTL_MS) {
     throw new ConnectorInstructionError("invalid_instruction", "Connector instruction exceeds the 30-second validity window");
+  }
+  if (issuedAt < oldestIssuedAt) {
+    throw new ConnectorInstructionError("stale_instruction", "Connector instruction predates daemon startup");
   }
   return expiresAt;
 }
@@ -275,7 +291,7 @@ function assertWriteTarget(
 
 async function performInstruction(
   envelope: InstructionEnvelope, state: ConnectorState, t3Url: string, env: NodeJS.ProcessEnv,
-  seen: Map<string, number>, adapter: InstructionAdapter, signal: AbortSignal, now: () => number,
+  seen: Map<string, number>, adapter: InstructionAdapter, signal: AbortSignal, now: () => number, oldestIssuedAt: number,
 ): Promise<ConnectorResult> {
   const { instructionId, action } = envelope;
   try {
@@ -284,7 +300,7 @@ async function performInstruction(
       throw new ConnectorInstructionError("wrong_host", "Connector instruction targets a different host");
     }
     const time = now();
-    const expiresAt = checkDeadline(envelope, time);
+    const expiresAt = checkDeadline(envelope, time, oldestIssuedAt);
     for (const [id, seenUntil] of seen) {
       if (seenUntil > time) break;
       seen.delete(id);
@@ -311,7 +327,7 @@ async function performInstruction(
         instruction.request.mode = resolveSendDeliveryMode(session, instruction.request.mode).effectiveMode;
       }
     }
-    checkDeadline(envelope, now());
+    checkDeadline(envelope, now(), oldestIssuedAt);
     instructionSignal.throwIfAborted();
     const result = await adapter.execute(instruction, instructionSignal);
     return { instructionId, ok: true, ...(result === undefined ? {} : { result }) };
@@ -337,18 +353,21 @@ async function wait(ms: number, signal: AbortSignal): Promise<void> {
 
 export async function runConnectorDaemon({
   stateDir, hostId, t3Url, localAdapter, heartbeatMs = 60_000, signal: shutdown, fetcher = fetch, now = Date.now,
-  env = process.env,
+  env = process.env, startupClockSkewMs = 5_000,
 }: {
   stateDir: string;
   hostId: string;
   t3Url?: string;
-  localAdapter?: InstructionAdapter;
+  localAdapter?: DaemonAdapter;
   heartbeatMs?: number;
   signal?: AbortSignal;
   fetcher?: typeof fetch;
   now?: () => number;
   env?: NodeJS.ProcessEnv;
+  startupClockSkewMs?: number;
 }): Promise<void> {
+  const daemonStartedAtMs = now();
+  const oldestIssuedAt = daemonStartedAtMs - startupClockSkewMs;
   const state = await readConnectorState(stateDir, hostId);
   if (state.connectorToken === undefined) throw new ConnectorCredentialError("missing_credential");
   const credential = { hostId, connectorToken: state.connectorToken };
@@ -363,18 +382,35 @@ export async function runConnectorDaemon({
     const origin = serverOrigin(state.serverUrl);
     const localUrl = loopbackT3Url(t3Url ?? state.t3Url);
     const adapter = localAdapter ?? new T3LocalAdapter({ ...state, t3Url: localUrl });
+    const pairedEnvironmentId = state.t3EnvironmentId;
+    if (!pairedEnvironmentId?.trim()) throw new Error("Connector has no paired T3 environment. Pair this host again.");
+    const credentialFailure = Promise.withResolvers<never>();
 
     async function connect(): Promise<void> {
       let backoff = 1_000;
       while (!signal.aborted) {
+        if (await adapter.getEnvironmentId(signal) !== pairedEnvironmentId) {
+          throw new Error("Local T3 environment does not match the paired environment. Pair this host again.");
+        }
+        if (signal.aborted) return;
         const attempt = new AbortController();
         const attemptSignal = AbortSignal.any([signal, attempt.signal]);
         let connectedAt: number | undefined;
         let work = Promise.resolve();
         const options = { privateKeyPem: state.privateKeyPem, credential, signal: attemptSignal, now };
 
+        async function send(path: string, payload?: object): Promise<Response> {
+          try {
+            return await request(origin, api + path, fetcher, payload === undefined ? options : { ...options, payload });
+          } catch (error) {
+            // A 401 on any request is terminal even if the event stream ends at the same time.
+            if (error instanceof ConnectorCredentialError) credentialFailure.reject(error);
+            throw error;
+          }
+        }
+
         async function events(): Promise<void> {
-          const response = await request(origin, api + "/events", fetcher, options);
+          const response = await send("/events");
           connectedAt = now();
           for await (const frame of eventStream(response)) {
             attemptSignal.throwIfAborted();
@@ -394,14 +430,14 @@ export async function runConnectorDaemon({
             if (envelope === undefined) continue;
             // Serialize T3 actions while keeping the SSE reader free to receive revocations.
             work = work.then(async () => {
-              const result = await performInstruction(envelope, state, localUrl, env, seen, adapter, attemptSignal, now);
+              const result = await performInstruction(envelope, state, localUrl, env, seen, adapter, attemptSignal, now, oldestIssuedAt);
               const size = Buffer.byteLength(JSON.stringify(result), "utf8");
               const payload = size <= CONNECTOR_MAX_BODY_BYTES ? result : {
                 instructionId: result.instructionId, ok: false,
                 errorCode: "result_too_large", errorMessage: "Local T3 result exceeds the connector response limit",
               };
               try {
-                const receipt = await request(origin, api + "/results", fetcher, { ...options, payload });
+                const receipt = await send("/results", payload);
                 await receipt.body?.cancel();
               } catch (error) {
                 // The edge no longer wants results for unknown or timed-out instructions.
@@ -417,7 +453,7 @@ export async function runConnectorDaemon({
         async function heartbeat(): Promise<void> {
           while (!attemptSignal.aborted) {
             await delay(heartbeatMs, undefined, { signal: attemptSignal });
-            const response = await request(origin, api + "/heartbeat", fetcher, { ...options, payload: {} });
+            const response = await send("/heartbeat", {});
             await response.body?.cancel();
           }
         }
@@ -445,7 +481,7 @@ export async function runConnectorDaemon({
       throw new ConnectorCredentialError("token_expired");
     }
 
-    await Promise.race([connect(), expire()]);
+    await Promise.race([credentialFailure.promise, connect(), expire()]);
   } catch (error) {
     if (error instanceof ConnectorCredentialError) {
       lifetime.abort();
