@@ -6,7 +6,7 @@
 <title>Ostrom</title>
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfbfa">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f7f8">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#09090b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -62,7 +62,7 @@ a { color: inherit; text-decoration: none }
 .app.collapsed { grid-template-columns: 50px minmax(0, 1fr) }
 .sidebar {
   position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 18px;
-  border-right: 1px solid var(--line); padding: 13px 10px; overflow: auto; background: var(--surface);
+  border-right: 1px solid var(--line); padding: calc(13px + env(safe-area-inset-top)) 10px 13px calc(10px + env(safe-area-inset-left)); overflow: auto; background: var(--surface);
 }
 .brand, .nav-btn, .copy-btn { display: flex; align-items: center; gap: 9px; padding: 6px 8px }
 .brand { font-weight: 650; letter-spacing: -.015em }
@@ -80,7 +80,9 @@ a { color: inherit; text-decoration: none }
 .topbar {
   position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--canvas) 88%, transparent); border-bottom: 1px solid var(--line);
   backdrop-filter: saturate(1.4) blur(10px);
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 22px; min-height: 47px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: calc(8px + env(safe-area-inset-top)) calc(22px + env(safe-area-inset-right)) 8px calc(22px + env(safe-area-inset-left));
+  min-height: calc(47px + env(safe-area-inset-top));
 }
 .lineup, .topbar-left, .topbar-right, .crumbs { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .lineup { flex-wrap: wrap }
@@ -235,7 +237,7 @@ a.kpi-cell:hover { background: var(--hover) }
 .adoption-list { max-height: 58svh; overflow: auto; padding: 2px 6px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
 .adoption-list .data-head { position: sticky; top: 0; background: var(--surface) }
 dialog {
-  width: min(440px, calc(100% - 28px)); margin: 7vh auto 0; padding: 0; color: var(--ink); background: var(--surface);
+  width: min(440px, calc(100% - 28px)); margin: max(7vh, calc(12px + env(safe-area-inset-top))) auto 0; padding: 0; color: var(--ink); background: var(--surface);
   border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 20px 48px #0006;
 }
 dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
@@ -281,15 +283,15 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .sidebar, .rail-toggle, .cmd-label { display: none }
   .mobile-bar {
     display: grid; position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(6, minmax(0, 1fr));
-    background: var(--canvas); padding: 2px 6px calc(2px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line);
+    background: var(--canvas); padding: 2px calc(6px + env(safe-area-inset-right)) calc(2px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left)); border-top: 1px solid var(--line);
     background: color-mix(in srgb, var(--canvas) 90%, transparent); backdrop-filter: saturate(1.4) blur(10px);
   }
   .mobile-bar .nav-btn { display: grid; justify-items: center; gap: 1px; padding: 3px 0; font-size: 11px }
   .mobile-bar .nav-btn[aria-current="page"] { color: var(--accent); background: none }
   .mobile-bar .nav-btn[aria-current="page"] .icon { color: var(--accent) }
   .mobile-bar .nav-badge { display: none }
-  .topbar { padding-inline: 12px }
-  .view { gap: 10px; padding: 10px 12px 18px }
+  .topbar { padding-left: calc(12px + env(safe-area-inset-left)); padding-right: calc(12px + env(safe-area-inset-right)) }
+  .view { gap: 10px; padding: 10px 12px 18px; padding-left: calc(12px + env(safe-area-inset-left)); padding-right: calc(12px + env(safe-area-inset-right)) }
   .inbox { grid-template-columns: minmax(0, 1fr); min-height: 0 }
   .inbox-head, .inbox-pane { padding-inline: 14px }
   .inbox-list { border: 0 }
@@ -329,7 +331,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .kpi-grid .lineup { min-width: 0; flex-wrap: wrap; gap: 3px 5px }
   .view > .sec-head > h1 { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0 }
   .view:has(> .sec-head > h1) { gap: 8px }
-  .topbar { flex-wrap: nowrap; gap: 4px; min-height: 39px; padding: 4px 8px }
+  .topbar {
+    flex-wrap: nowrap; gap: 4px; min-height: calc(39px + env(safe-area-inset-top));
+    padding: calc(4px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) 4px calc(8px + env(safe-area-inset-left));
+  }
   .topbar-left, .topbar-right { gap: 4px }
   .topbar-right { flex: none }
   .topbar .pill { padding-inline: 5px; white-space: nowrap }

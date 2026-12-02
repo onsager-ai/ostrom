@@ -852,7 +852,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   for (const tag of [
     '<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">',
     '<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">',
-    '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfbfa">',
+    '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f7f8">',
     '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#09090b">',
     '<meta name="apple-mobile-web-app-capable" content="yes">',
     '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
@@ -872,6 +872,8 @@ test("serves installable dashboard assets before loopback bearer authorization",
 
 test("preview uses the calm shell and the official monochrome mark with no unsafe DOM sinks", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /name="viewport" content="[^"]*viewport-fit=cover/);
+  assert.match(html, /\.topbar\s*\{[^}]*env\(safe-area-inset-top\)/);
   assert.match(html, /color-scheme:\s*light dark/);
   assert.match(html, /grid-template-columns: 210px minmax\(0, 1fr\)/);
   assert.match(html, /\.app\.collapsed[^}]*50px minmax\(0, 1fr\)/);
