@@ -1,5 +1,6 @@
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorSession, SendDeliveryMode, TokenExpiryWarning } from "./orchestrator-adapter.ts";
 import { externalChoices } from "./external-inbox-protocol.ts";
+import { telegramAuditActions } from "./telegram-protocol.ts";
 import { decisionQuickActions } from "./types.ts";
 
 const dayMs = 86_400_000;
@@ -33,7 +34,7 @@ export type DecisionOperatorAction = typeof decisionOperatorActions[number];
 export const externalDecisionOperatorActions = externalChoices.map((action) => `external_inbox_${action}` as const);
 export type ExternalDecisionOperatorAction = typeof externalDecisionOperatorActions[number];
 export const operatorAuditActions = [
-  ...operatorActions, ...connectorOwnerActions, ...decisionOperatorActions, ...externalDecisionOperatorActions,
+  ...operatorActions, ...connectorOwnerActions, ...decisionOperatorActions, ...externalDecisionOperatorActions, ...telegramAuditActions,
   "lifecycle", "decision_resolve",
 ] as const;
 export type OperatorAuditAction = typeof operatorAuditActions[number];

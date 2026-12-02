@@ -17,7 +17,7 @@ export function object(value: unknown): value is ObjectValue {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function fields(value: ObjectValue, required: readonly string[], optional: readonly string[] = []): boolean {
+export function fields(value: ObjectValue, required: readonly string[], optional: readonly string[] = []): boolean {
   return required.every((key) => Object.hasOwn(value, key))
     && Object.keys(value).every((key) => required.includes(key) || optional.includes(key));
 }

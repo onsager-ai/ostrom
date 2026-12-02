@@ -22,6 +22,9 @@ import { migrate } from "./migrations.ts";
 import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, PairingCredential, SendDeliveryMode } from "./orchestrator-adapter.ts";
 import { parseSemonPricingPilotReport } from "./spend.ts";
+import { privateHostAgentIdentifiers } from "./status-mcp-redaction.ts";
+import { eligibleTelegramCard, positiveId, telegramActionDigest, type TelegramChoice } from "./telegram-protocol.ts";
+import { TelegramStore, type TelegramDeliveryStatus } from "./telegram-store.ts";
 import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
   decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
@@ -108,6 +111,9 @@ type EnforceWritePolicyInput = HostOperatorInput & {
 
 interface OperatorAuditDetail {
   decisionId?: string;
+  deliveryId?: string;
+  replyId?: string;
+  updateId?: number;
   forcedQueue?: boolean;
   guardReason?: typeof pendingQuestionGuard;
   policyDenial?: PolicyErrorCode;
@@ -914,6 +920,58 @@ export class PlatformStore {
     }
   }
 
+  openTelegramLoopback(options: ConstructorParameters<typeof TelegramStore>[2]): TelegramStore {
+    return new TelegramStore(this.db, {
+      transaction: (operation) => this.transaction(operation),
+      getDecision: (id) => this.getDecision(id),
+      buttonCard: (id) => this.telegramButtonCard(id),
+      answerCard: (id, eventId, action, digest) => this.answerTelegramCard(id, eventId, action, digest),
+      privateIdentifiers: () => {
+        const identifiers = privateHostAgentIdentifiers(this.listT3HostStates(), this.listAgents());
+        for (const host of this.listOrchestratorHosts()) {
+          identifiers.push(host.id, host.hostLabel, host.endpointUrl);
+          if (host.externalEnvironmentId !== null) identifiers.push(host.externalEnvironmentId);
+        }
+        return identifiers;
+      },
+      audit: (input) => { this.recordOperatorAudit(input); },
+    }, options);
+  }
+
+  listTelegramDeliveryStatuses(): TelegramDeliveryStatus[] {
+    if (this.get("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'telegram_delivery'") === null) return [];
+    return this.all<TelegramDeliveryStatus>(`SELECT id, principal, kind, decision_id AS decisionId, state, attempts,
+      accepted_at AS acceptedAt, CASE WHEN state = 'retry_wait' THEN due_at END AS nextAttemptAt, reason
+      FROM telegram_delivery ORDER BY accepted_at DESC, rowid DESC LIMIT 50`);
+  }
+
+  private telegramButtonCard(id: string) {
+    const decision = this.getDecision(id);
+    if (!eligibleTelegramCard(decision)) return null;
+    try {
+      this.assertGenericDecisionWrite(decision);
+    } catch (error) {
+      if (error instanceof PlatformForbiddenError) return null;
+      throw error;
+    }
+    const event = this.get<{ id: string }>(
+      "SELECT CAST(id AS TEXT) AS id FROM decision_event WHERE decision_id = ? ORDER BY decision_event.id DESC LIMIT 1", id);
+    return event === null ? null : { decision, eventId: event.id };
+  }
+
+  // Only TelegramStore gets this entry point. Its transaction has verified the owner and the
+  // single-use claim, and commits the answer with claim consumption, the receipt and the audit.
+  private answerTelegramCard(id: string, eventId: string, action: TelegramChoice, digest: string): boolean {
+    const card = this.telegramButtonCard(id);
+    if (card === null || card.eventId !== eventId
+      || telegramActionDigest(id, eventId, card.decision.recommendation, action) !== digest) return false;
+    const status = action === "approve" ? "approved" : action === "reject" ? "rejected" : "deferred";
+    const answer = action === "approve" ? card.decision.recommendation : null;
+    this.recordDecisionAnswer(id, { status, answer, decidedBy: "owner:telegram" },
+      { source: "telegram", choice: action, digest, status, resolution: answer });
+    return true;
+  }
+
   close(): void {
     this.db.close();
   }
@@ -1321,6 +1379,15 @@ export class PlatformStore {
       pathIdentifier(input.detail.decisionId, "decision ID");
       detail.decisionId = input.detail.decisionId;
     }
+    if (input.detail?.deliveryId !== undefined) {
+      pathIdentifier(input.detail.deliveryId, "delivery ID");
+      detail.deliveryId = input.detail.deliveryId;
+    }
+    if (input.detail?.replyId !== undefined) {
+      pathIdentifier(input.detail.replyId, "reply ID");
+      detail.replyId = input.detail.replyId;
+    }
+    if (positiveId(input.detail?.updateId)) detail.updateId = input.detail.updateId;
     if (typeof input.detail?.forcedQueue === "boolean") detail.forcedQueue = input.detail.forcedQueue;
     if (input.detail?.guardReason === pendingQuestionGuard) detail.guardReason = pendingQuestionGuard;
     if (input.detail?.policyDenial && policyErrorCodes.includes(input.detail.policyDenial)) {
