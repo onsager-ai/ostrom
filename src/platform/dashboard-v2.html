@@ -54,7 +54,8 @@ a { color: inherit; text-decoration: none }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .muted { color: var(--muted); font-size: 12px }
 .kpi-lbl, .kpi-foot, .data-row, .ops-row, .metadata, .inbox-item, .lane-row, .lane-head, .chart-labels, .chart-scale { font-size: 12px }
-.pill, .seg button, .subtabs a, .subtabs button, .legend-btn, .nav-btn, .copy-btn { font-size: 11.5px }
+.pill, .seg button, .subtabs a, .subtabs button, .legend-btn, .nav-btn, .copy-btn { font-size: 11px }
+.pill { line-height: 18px; padding-inline: 6px }
 .chart-labels, .chart-scale { font-size: 11.5px }
 .prewrap { white-space: pre-wrap }
 .icon { width: 17px; height: 17px; flex: none; vertical-align: middle }
@@ -114,9 +115,9 @@ kbd { font: inherit; color: var(--muted) }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none }
 .mobile-bar { display: none }
 #more-sheet { inset: auto 0 0; width: 100%; max-width: none; margin: 0; border-radius: 16px 16px 0 0 }
-.more-panel { display: grid; gap: 8px; padding: 12px calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); font-size: 15px }
+.more-panel { display: grid; gap: 8px; padding: 12px calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); font-size: 13px }
 .more-links { display: grid; gap: 4px }
-.more-links .nav-btn { min-height: 44px; font-size: inherit }
+.more-links .nav-btn { min-height: 34px; font-size: inherit }
 .more-links .more-control { background: var(--wash); color: var(--accent); font-weight: 650 }
 .more-links .nav-btn[aria-current="page"] { box-shadow: inset 3px 0 var(--accent) }
 .more-links .lineup { column-gap: 10px }
@@ -277,8 +278,9 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 .cmd-item { padding: 8px 10px; border-radius: var(--radius); text-align: left; overflow-wrap: anywhere }
 .cmd-item:hover, .cmd-item[aria-selected="true"] { background: var(--wash) }
 .toast { position: fixed; z-index: 9; right: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 8px 24px #0003 }
-.control { display: grid; gap: 12px; min-width: 0; font-size: 15px }
-.control :is(.muted, .pill, .seg button, .subtabs a, h2) { font-size: inherit }
+.control { display: grid; gap: 12px; min-width: 0; font-size: 13px }
+.control :is(.muted, .pill, .seg button, .subtabs a) { font-size: 12px }
+.control h2 { font-size: 13.5px }
 .control-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(324px, 100%), 1fr)); align-items: start }
 .control-card { display: grid; gap: 10px; padding: 13px; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius) }
 .control-field { display: grid; gap: 4px; min-width: 0 }
@@ -308,19 +310,19 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .control-thread-grid { grid-template-areas: "live" "session" "start"; grid-template-rows: auto }
 }
 @media (width < 960px) {
-  .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); padding-bottom: calc(64px + env(safe-area-inset-bottom)) }
+  .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); padding-bottom: calc(52px + env(safe-area-inset-bottom)) }
   .sidebar, .rail-toggle, .cmd-label { display: none }
   .mobile-bar {
     display: grid; position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(4, minmax(0, 1fr));
     background: var(--canvas); padding: 2px calc(6px + env(safe-area-inset-right)) calc(2px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left)); border-top: 1px solid var(--line);
     background: color-mix(in srgb, var(--canvas) 90%, transparent); backdrop-filter: saturate(1.4) blur(10px);
   }
-  .mobile-bar .nav-btn { display: grid; justify-items: center; align-content: center; gap: 2px; padding: 4px 0; font-size: 15px; min-height: 52px }
+  .mobile-bar .nav-btn { display: grid; justify-items: center; align-content: center; gap: 1px; padding: 3px 0; font-size: 11px; min-height: 44px }
   .mobile-bar .nav-btn[aria-current="page"] { color: var(--accent); background: none }
   .mobile-bar .nav-btn[aria-current="page"] .icon { color: var(--accent) }
   .mobile-bar .nav-badge { display: none }
   .topbar { padding-left: calc(12px + env(safe-area-inset-left)); padding-right: calc(12px + env(safe-area-inset-right)) }
-  .view { gap: 10px; padding: 10px 12px 18px; padding-left: calc(12px + env(safe-area-inset-left)); padding-right: calc(12px + env(safe-area-inset-right)) }
+  .view { gap: 8px; padding: 8px 10px 14px; padding-left: calc(10px + env(safe-area-inset-left)); padding-right: calc(10px + env(safe-area-inset-right)) }
   .inbox { grid-template-columns: minmax(0, 1fr); min-height: 0 }
   .inbox-head, .inbox-pane { padding-inline: 14px }
   .inbox-list { border: 0 }
@@ -337,15 +339,15 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .kpi-grid:has(> :nth-child(5)) { grid-template-columns: repeat(6, minmax(0, 1fr)) }
 }
 @media (width <= 540px) {
-  .kpi-grid { gap: 8px }
-  .kpi-grid .kpi-val { font-size: 20px }
+  .kpi-grid { gap: 6px }
+  .kpi-grid .kpi-val { font-size: 18px }
   .kpi-grid .kpi-foot { line-height: 1.3 }
   .stat-row { gap: 10px }
-  .stat-row .kpi-val { font-size: 20px }
+  .stat-row .kpi-val { font-size: 18px }
   .stat-row .kpi-cell { margin: 0; padding: 0 }
   .lane-head, .lane-row { grid-template-columns: minmax(0, 1fr) 72px 56px 50px; gap: 6px; padding-inline: 3px }
   .lane-goal.stack { padding-left: 35px; padding-right: 3px }
-  .band { padding: 10px 12px 4px }
+  .band { padding: 8px 10px 4px }
   .metadata { grid-template-columns: minmax(84px, 1fr) minmax(0, 2.4fr) }
   .lane-head > span { white-space: nowrap }
   .hide-sm { display: none }
@@ -353,8 +355,11 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .chart-labels .middle { display: none }
 }
 @media (width <= 760px) {
-  h1 { font-size: 16px }
-  .kpi-grid .kpi-cell { min-width: 0; padding: 9px 11px; overflow-wrap: anywhere }
+  h1 { font-size: 15px }
+  h2, h3, .band > h2, .action-area h3 { font-size: 13px }
+  .inbox-pane > .stack > h2 { font-size: 13px }
+  .kpi-grid .kpi-cell { min-width: 0; padding: 7px 9px; overflow-wrap: anywhere }
+  .control-card { padding: 10px; gap: 8px }
   .kpi-grid .lineup { min-width: 0; flex-wrap: wrap; gap: 3px 5px }
   .view > .sec-head > h1 { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0 }
   .view:has(> .sec-head > h1) { gap: 8px }
@@ -364,38 +369,29 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   }
   .topbar-left, .topbar-right { gap: 4px }
   .topbar .pill { padding-inline: 5px; white-space: nowrap }
-  .chart-plot { height: 130px }
-  .band { padding-top: 9px }
+  .chart-plot { height: 130px; margin-left: 34px }
+  .chart-scale { left: -34px }
+  .chart-labels { padding-left: 34px }
 }
 @media (width < 960px), (pointer: coarse) {
-  .icon-btn, .cmd-trigger { min-width: 44px; min-height: 44px }
+  .icon-btn, .cmd-trigger { min-width: 34px; min-height: 34px }
   .cmd-trigger { display: inline-grid; place-items: center; padding: 0 }
   .cmd-trigger kbd { display: none }
   .cmd-trigger .icon { display: block }
-  .crumbs a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 6px }
-  .seg button, .subtabs a, .subtabs button, .legend-btn, .back-link, .ops-row a, .btn-ghost, .btn-primary, .cmd-item, .inbox-item,
-  .lane-row, a.data-row, .search, .reply-input, .control :is(input, select) { min-height: 44px }
+  .crumbs a { display: inline-flex; align-items: center; min-height: 28px; padding-inline: 6px }
+  .seg button, .legend-btn { min-height: 28px }
+  .subtabs a, .subtabs button, .back-link, .ops-row a, .cmd-item, .inbox-item, .lane-row, a.data-row { min-height: 32px }
+  .btn-ghost, .btn-primary, .search, .reply-input, .control :is(input, select) { min-height: 34px }
   .seg button, .subtabs a, .legend-btn { display: inline-flex; align-items: center }
-  .seg button { min-width: 44px; justify-content: center }
+  .seg button { min-width: 28px; justify-content: center }
   a.btn-ghost { display: inline-flex; align-items: center }
-  summary { padding-block: 12px }
-  .info-btn { width: 44px; height: 44px; padding: 10px; margin: -10px; background-clip: content-box }
-}
-@media (width <= 760px) {
-  :root { font-size: 15px }
-  h2, h3, .band > h2, .action-area h3 { font-size: 16px }
-  .muted, .kpi-lbl, .kpi-foot, .data-row, .ops-row, .metadata, .inbox-item, .lane-row, .lane-goal.stack, .lane-goal > .lineup > strong,
-  .pill, .seg button, .subtabs a, .subtabs button, .legend-btn, .info-btn, .chart-labels, .chart-scale, .digest-markdown { font-size: 15px }
-  .lane-head, .data-head { font-size: 15px; text-transform: none; letter-spacing: 0 }
-  .pill { line-height: 22px }
-  .chart-plot { margin-left: 44px }
-  .chart-scale { left: -44px }
-  .chart-labels { padding-left: 44px }
+  summary { padding-block: 8px }
+  .info-btn { width: 30px; height: 30px; padding: 5px; margin: -5px; background-clip: content-box }
 }
 @media (width <= 540px) {
-  .home-activity .chart-plot { margin-left: 32px }
-  .home-activity .chart-scale { left: -32px }
-  .home-activity .chart-labels { padding-left: 32px }
+  .home-activity .chart-plot { margin-left: 28px }
+  .home-activity .chart-scale { left: -28px }
+  .home-activity .chart-labels { padding-left: 28px }
 }
 </style>
 </head>
