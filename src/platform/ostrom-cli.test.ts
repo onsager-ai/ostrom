@@ -237,7 +237,7 @@ test("connector check verifies private configuration, endpoints and the systemd 
     ["https://hub.example.test", "https://hub.example.test?"],
     ["https://hub.example.test", "https://hub.example.test#"],
     ["https://auth.example.test", "https://auth.example.test/v1/connector"],
-  ]) {
+  ] as const) {
     writeFileSync(envFile, encoded.replace(origin, badUrl), { mode: 0o600 });
     chmodSync(envFile, 0o600);
     const invalidUrl = await ostrom([...common, ...args], { env: {}, fetcher: fixtureFetch });
