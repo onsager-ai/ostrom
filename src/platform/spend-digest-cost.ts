@@ -107,7 +107,18 @@ function factTime(value: unknown): value is string {
   return typeof value === "string" && generatedTime(value.replace(" ", "T").replace(/\+00$/, "Z"));
 }
 
-function parseFreshnessAddition(freshness: Record<string, unknown>) {
+type SemonFreshnessAdditions = {
+  as_of_utc?: string | null;
+  stale_threshold_minutes?: number | null;
+  stale_sources?: string[];
+  manifest_mtime_utc?: string | null;
+  generation?: number | null;
+  warehouse_cursor_phase?: { phase: string; snapshot: string | null; after_ordinal: number | null } | null;
+  sources?: Record<string, { last_ingest_utc: string | null; age_minutes: number | null;
+    status: "fresh" | "stale" | "missing"; cause: string | null }>;
+};
+
+function parseFreshnessAddition(freshness: Record<string, unknown>): SemonFreshnessAdditions {
   const result: Record<string, unknown> = { ...freshness };
   if (Object.hasOwn(freshness, "as_of_utc") && !nullable(generatedTime)(freshness.as_of_utc)) return invalid("freshness.as_of_utc");
   if (Object.hasOwn(freshness, "stale_threshold_minutes") && !nullable(amount)(freshness.stale_threshold_minutes)) return invalid("freshness.stale_threshold_minutes");
@@ -132,7 +143,7 @@ function parseFreshnessAddition(freshness: Record<string, unknown>) {
         cause: field(entry, "cause", nullable((v): v is string => typeof v === "string"), path) }];
     }));
   }
-  return result;
+  return result as SemonFreshnessAdditions;
 }
 
 function tokenCounts(value: unknown, path: string): Record<string, number> {

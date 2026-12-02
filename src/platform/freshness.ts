@@ -33,9 +33,10 @@ export function readSourceFreshness(store: PlatformStore, now: Date | string): S
   const adoptionFeeds = [
     item("adoption:github-npm", "Adoption · GitHub/npm", "adoption", latest(adoption.products.map(({ latest: product }) => product.capturedAt)), timestamp),
     item("adoption:bluesky", "Adoption · Bluesky posts", "adoption", latest([
-      ...adoption.publishedPosts.profiles.map(({ capturedAt }) => capturedAt), ...adoption.publishedPosts.posts.map(({ capturedAt }) => capturedAt),
+      ...adoption.publishedPosts.profiles.map(({ latest: profile }) => profile.capturedAt),
+      ...adoption.publishedPosts.posts.map(({ latest: post }) => post.capturedAt),
     ]), timestamp),
-    item("adoption:blog", "Adoption · Blog views", "adoption", latest(adoption.pageViews.map(({ capturedAt }) => capturedAt)), timestamp),
+    item("adoption:blog", "Adoption · Blog views", "adoption", latest(adoption.pageViews.map(({ latest: page }) => page.capturedAt)), timestamp),
     item("adoption:publications", "Adoption · Publications", "adoption", latest(adoption.publications.map(({ capturedAt }) => capturedAt)), timestamp),
   ];
   const interactions = store.readOwnerInteractionSummary().sources.map((source) => item(`interaction:${source.hostId}`, `Interactions · ${source.hostId}`, "interactions", source.lastSyncedAt, timestamp));
