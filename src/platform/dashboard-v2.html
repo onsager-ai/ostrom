@@ -91,7 +91,7 @@ a { color: inherit; text-decoration: none }
 .crumbs { gap: 4px; color: var(--muted); overflow: hidden }
 .crumbs > * { white-space: nowrap }
 .crumbs > :last-child { overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600 }
-.crumbs a { padding: 1px 3px; border-radius: 4px }
+.crumbs a { padding: 3px 4px; border-radius: 4px }
 .icon-btn { width: 30px; height: 30px; flex: none; border-radius: var(--radius); color: var(--muted) }
 .cmd-trigger, .btn-ghost, .btn-primary { padding: 5px 11px; min-height: 28px; border-radius: var(--radius); background: var(--raised) }
 .cmd-trigger, .btn-ghost { border: 1px solid var(--line) }
@@ -99,6 +99,8 @@ a { color: inherit; text-decoration: none }
 .btn-ghost:enabled:hover { background: var(--raised) }
 .cmd-trigger { color: var(--muted); white-space: nowrap; min-height: 26px; padding-block: 3px }
 kbd { font: inherit; color: var(--muted) }
+.cmd-trigger .icon { display: none }
+.load-error { color: var(--risk) }
 .pill {
   display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; border-radius: 4px; line-height: 18px;
   color: var(--muted); background: var(--raised); font-weight: 500; white-space: nowrap;
@@ -108,6 +110,12 @@ kbd { font: inherit; color: var(--muted) }
 .pill.warn { color: var(--amber); background: var(--amber-wash) }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none }
 .mobile-bar { display: none }
+@media (display-mode: standalone) {
+  /* black-translucent always draws white status-bar text, so keep the inset dark in the light theme. */
+  .topbar::before, .sidebar::before {
+    content: ""; position: absolute; inset: 0 0 auto; height: env(safe-area-inset-top); background: light-dark(#18181b, transparent);
+  }
+}
 .view { display: grid; align-content: start; gap: 14px; padding: 16px 22px 28px; min-width: 0; overflow-wrap: anywhere }
 .snapshot-banner { padding: 8px 14px; color: var(--risk); background: var(--risk-wash) }
 .ops-row { display: grid; gap: 2px; padding: 7px 0; border-bottom: 1px solid var(--line); min-width: 0 }
@@ -117,6 +125,7 @@ kbd { font: inherit; color: var(--muted) }
 .ops-row a, .back-link { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: 2px }
 .ops-row a { font-weight: 600 }
 .back-link { margin-left: auto; text-decoration: none }
+.ops-row a, .back-link { display: inline-flex; align-items: center; min-height: 24px }
 .back-link:hover { text-decoration: underline }
 summary { cursor: pointer; color: var(--muted); padding: 5px 0; width: fit-content }
 summary:hover { color: var(--ink) }
@@ -214,7 +223,7 @@ a.kpi-cell:hover { background: var(--hover) }
 .num { text-align: right }
 .custom-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 11px; border-radius: var(--card-radius); border: 1px solid var(--card-border); background: var(--surface) }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 10px }
-.legend-btn { display: inline-flex; align-items: center; gap: 6px; color: var(--muted) }
+.legend-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; color: var(--muted) }
 .legend-btn[aria-pressed="false"] { text-decoration: line-through; opacity: .65 }
 .sw { width: 9px; height: 9px; border-radius: 2px; background: var(--series-color) }
 .chart { position: relative; min-width: 0 }
@@ -279,7 +288,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 }
 .control-shortcut { display: none }
 @media (width < 960px) {
-  .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); padding-bottom: calc(50px + env(safe-area-inset-bottom)) }
+  .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); padding-bottom: calc(64px + env(safe-area-inset-bottom)) }
   .sidebar, .rail-toggle, .cmd-label { display: none }
   .mobile-bar {
     display: grid; position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -315,13 +324,16 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .stat-row { gap: 10px }
   .stat-row .kpi-val { font-size: 20px }
   .stat-row .kpi-cell { margin: 0; padding: 0 }
-  .lane-head, .lane-row { grid-template-columns: minmax(0, 1fr) 74px 52px 43px; gap: 6px; padding-inline: 3px }
+  .lane-head, .lane-row { grid-template-columns: minmax(0, 1fr) 72px 56px 50px; gap: 6px; padding-inline: 3px }
   .lane-goal.stack { padding-left: 35px; padding-right: 3px }
   .band { padding: 10px 12px 4px }
   .metadata { grid-template-columns: minmax(84px, 1fr) minmax(0, 2.4fr) }
   .lane-head > span { white-space: nowrap }
   .hide-sm { display: none }
-  .topbar-right { gap: 4px }
+  /* Stack host status over freshness so both stay readable at 15px beside the 44px buttons. */
+  .topbar-right { display: grid; grid-auto-flow: column; grid-template-rows: auto auto; align-items: center; justify-items: end; gap: 0 4px }
+  #cmd-open, #theme-toggle { grid-row: span 2 }
+  #snapshot-age { line-height: 1.2 }
   .crumbs .adoption-root { display: none }
   .chart-labels .middle { display: none }
 }
@@ -332,16 +344,41 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .view > .sec-head > h1 { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0 }
   .view:has(> .sec-head > h1) { gap: 8px }
   .topbar {
-    flex-wrap: nowrap; gap: 4px; min-height: calc(39px + env(safe-area-inset-top));
+    gap: 4px; min-height: calc(52px + env(safe-area-inset-top));
     padding: calc(4px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) 4px calc(8px + env(safe-area-inset-left));
   }
   .topbar-left, .topbar-right { gap: 4px }
-  .topbar-right { flex: none }
   .topbar .pill { padding-inline: 5px; white-space: nowrap }
   #snapshot-age { white-space: nowrap }
-  .cmd-trigger { padding: 4px 6px }
   .chart-plot { height: 130px }
   .band { padding-top: 9px }
+}
+@media (width < 960px), (pointer: coarse) {
+  .icon-btn, .cmd-trigger { min-width: 44px; min-height: 44px }
+  .cmd-trigger { display: inline-grid; place-items: center; padding: 0 }
+  .cmd-trigger kbd { display: none }
+  .cmd-trigger .icon { display: block }
+  .crumbs a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 6px }
+  .mobile-bar .nav-btn { min-height: 44px }
+  .seg button, .subtabs a, .subtabs button, .legend-btn, .back-link, .ops-row a, .btn-ghost, .btn-primary, .cmd-item, .inbox-item,
+  .lane-row, a.data-row, .search, .reply-input, .control :is(input, select) { min-height: 44px }
+  .seg button, .subtabs a, .legend-btn { display: inline-flex; align-items: center }
+  .seg button { min-width: 44px; justify-content: center }
+  a.btn-ghost { display: inline-flex; align-items: center }
+  summary { padding-block: 12px }
+  .info-btn { width: 44px; height: 44px; padding: 10px; margin: -10px; background-clip: content-box }
+}
+@media (width <= 760px) {
+  :root { font-size: 15px }
+  h2, h3, .band > h2, .action-area h3 { font-size: 16px }
+  .muted, .kpi-lbl, .kpi-foot, .data-row, .ops-row, .metadata, .inbox-item, .lane-row, .lane-goal.stack, .lane-goal > .lineup > strong,
+  .pill, .seg button, .subtabs a, .subtabs button, .legend-btn, .info-btn, .chart-labels, .chart-scale, .digest-markdown,
+  .mobile-bar .nav-btn, .control-shortcut { font-size: 15px }
+  .lane-head, .data-head { font-size: 15px; text-transform: none; letter-spacing: 0 }
+  .pill { line-height: 22px }
+  .chart-plot { margin-left: 44px }
+  .chart-scale { left: -44px }
+  .chart-labels { padding-left: 44px }
 }
 </style>
 </head>
@@ -427,6 +464,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     paused: "M9 5v14m6-14v14",
     archived: "M3 4h18v5H3z M5 9v11h14V9m-9 4h4",
     back: "M20 12H5m6-6-6 6 6 6",
+    search: "M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14m5 12 4.5 4.5",
   };
   function icon(name) {
     const node = svg("svg", { class: "icon", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
@@ -446,6 +484,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     return node;
   }
   const note = (text) => el("p", text, "muted");
+  const loadError = (text) => el("p", text, "muted load-error");
   const pill = (text, tone = "") => el("span", text, `pill ${tone}`);
   const number = (value) => Number.isFinite(value) ? value.toLocaleString("en-US") : "—";
   const percent = (value) => value == null ? "—" : `${number(value * 100)}%`;
@@ -491,7 +530,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   function load(target, request, render, loading = "Loading…") {
     target.replaceChildren(note(loading));
     if (mountingView) {
-      mountingView.loads.push({ request, render });
+      mountingView.loads.push({ request, render, target });
       return refreshView;
     }
     // The same view component can also be mounted on its own.
@@ -503,7 +542,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         const data = await request();
         if (current === generation && target.isConnected) render(data);
       } catch (error) {
-        if (current === generation && target.isConnected) target.replaceChildren(note(errorMessage(error)));
+        if (current === generation && target.isConnected) target.replaceChildren(loadError(errorMessage(error)));
       }
     };
     void reload();
@@ -530,6 +569,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       if (generation !== refreshGeneration) return;
       banner.textContent = `${snapshot.updatedAt == null ? "Dashboard unavailable" : "Stale data"} — retrying in 30s. ${errorMessage(error)}`;
       banner.hidden = false;
+      // Replace first-load placeholders so a failed view does not look like it is still loading.
+      if (snapshot.updatedAt == null) for (const { target } of snapshot.loads) target?.replaceChildren(loadError("Unavailable — retrying in 30s."));
     }
   }
   function segments(options, selected, change, label, className = "seg") {
@@ -2039,6 +2080,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
   byId("shortcut").textContent = shortcut;
   byId("cmd-open").setAttribute("aria-keyshortcuts", "Control+k Meta+k");
+  byId("cmd-open").prepend(icon("search"));
   const quickCommands = [
     { label: "Copy Digest MD", run: copyDigest },
     { label: "Toggle Theme", run: toggleTheme },
