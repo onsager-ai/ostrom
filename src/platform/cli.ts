@@ -82,7 +82,8 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
                    [--kirzner-config <path>] [--kirzner-token-file <path>]
                    [--posts-only | --pages-only] [--now <iso>]
   adoption summary${program === "ostrom" ? `
-  connect --help (operator and systemd use only)` : ""}
+  connect --help (operator and systemd use only)
+  telegram --help (loopback trial)` : ""}
   status
   digest [--window 01:00Z|13:00Z|weekly]
   daemon status-mcp --public-url <https://...> [--socket <path>] [--port 0] [--state-dir <path>]
