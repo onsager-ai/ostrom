@@ -701,6 +701,32 @@ test("the Unix API writes budgets and exposes spend and GitHub PR observations",
   await assert.rejects(client.request("PUT", "/v1/github/prs", {}), { status: 404 });
 });
 
+test("the team spend summary can include lane costs for the same window", async (t) => {
+  const { store, client } = await fixture(t);
+  const lane = store.createLane({ slug: "platform", name: "Platform" });
+  const empty = store.createLane({ slug: "release", name: "Release" });
+  const now = new Date();
+  const rollup = {
+    scopeKind: "team", scopeId: null, period: "daily", source: "semon",
+    ...spendWindow("daily", now), observedAt: now.toISOString(), sessionCount: 1, unpricedCount: 0, incompleteCount: 0,
+    usdEst: 5, sourceReportedUsd: null, billedUsd: null, preferredUsd: 5, coverage: "complete", snapshotId: null, asOf: null,
+  } as const;
+  store.upsertSpendRollup(rollup);
+  store.upsertSpendRollup({ ...rollup, scopeKind: "lane", scopeId: lane.id, usdEst: 3, preferredUsd: 3 });
+  const path = "/v1/spend/summary?period=daily";
+  const { lanes, ...team } = await client.request<Record<string, unknown>>("GET", `${path}&includeLanes=true`);
+  assert.equal(team.preferredUsd, 5);
+  assert.equal(team.scopeKind, "team");
+  assert.equal(team.period, "daily");
+  assert.deepEqual(lanes, [
+    { laneId: lane.id, preferredUsd: 3, coverage: "complete" },
+    { laneId: empty.id, preferredUsd: null, coverage: "unknown" },
+  ]);
+  const plain = await client.request<Record<string, unknown>>("GET", path);
+  assert.equal(plain.preferredUsd, team.preferredUsd);
+  assert.equal(plain.lanes, undefined);
+});
+
 test("lane detail exposes a completed current-week goal even when an older goal is open", async (t) => {
   const { store, client } = await fixture(t);
   const lane = store.createLane({ slug: "awb", name: "Agent Workbench" });

@@ -95,6 +95,8 @@ a { color: inherit; text-decoration: none }
   .row:hover, .mrow:hover, .inbox-item:hover, .lane-row:hover, a.data-row:hover { background-color: var(--hover) }
   .link-more:hover, .back-link:hover, .ops-row a:hover { color: var(--ink) }
   .cmd-item:hover { background-color: var(--wash) }
+  .fleet-session:hover, .fleet-item:hover { background-color: var(--hover) }
+  .fleet-lane-title:hover h3 { text-decoration: underline }
   summary:hover { color: var(--ink) }
 }
 .nav-btn[aria-current="page"] { background: var(--wash); color: var(--accent); font-weight: 650 }
@@ -351,6 +353,58 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .lane-state { font-size: 13px; color: var(--muted); white-space: nowrap }
 .lane-state.risk { color: var(--risk) }
 .lane-state.waiting { color: var(--amber) }
+.fleet {
+  display: grid; gap: 12px; min-width: 0; font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums;
+}
+.fleet-view { gap: 24px }
+.fleet-view .search { border-radius: 8px }
+.fleet-choice { gap: 4px; padding: 4px; border-radius: 12px }
+.seg.fleet-choice > * { padding: 8px 12px; border-radius: 8px; font-size: 15px; font-weight: 500 }
+.seg.fleet-choice > [aria-pressed="true"] { background: var(--raised); color: var(--ink); font-weight: 500; text-decoration: underline }
+.fleet h2 { font-size: 20px; font-weight: 600; line-height: 1.25 }
+.fleet h3 { font-size: 18px; font-weight: 600; line-height: 1.25 }
+.fleet-box {
+  min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+}
+.fleet-summary, .fleet-lanes { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) }
+.fleet-metrics {
+  display: grid; gap: 16px 12px; grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.fleet-metric { display: grid; gap: 4px; align-content: start; min-width: 0 }
+.fleet-metric > :first-child { white-space: nowrap }
+.fleet-metric strong { font-size: 24px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere }
+.fleet-meta { color: var(--muted); overflow-wrap: anywhere }
+.fleet-panel, .fleet-card { display: grid; gap: 12px; align-content: start }
+.fleet-item, .fleet-lane-title {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere;
+}
+.fleet-item { min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px }
+.fleet-item .icon, .fleet-lane-title .icon { color: var(--muted); width: 16px; height: 16px }
+.fleet-item > :first-child, .fleet-lane-title > :first-child { min-width: 0 }
+.fleet-amount { flex: none; white-space: nowrap }
+.fleet-card { position: relative }
+.fleet-lane-title::after { content: ""; position: absolute; inset: 0; border-radius: 12px }
+.fleet-lane-title:focus-visible { outline: none }
+.fleet-lane-title:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px }
+.fleet-sessions { display: flex; flex-wrap: wrap; gap: 8px }
+.fleet-session {
+  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: 44px; min-height: 44px; padding: 8px 12px; border: 1px solid currentColor; border-radius: 8px;
+  color: var(--muted); font-weight: 500;
+}
+.fleet-session.running { color: var(--accent) }
+.fleet-session.waiting { color: var(--amber) }
+.fleet-session.blocked, .fleet-blocked { color: var(--risk) }
+.fleet-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor }
+.fleet-footer {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px;
+  border-top: 1px solid var(--line); padding-top: 8px;
+}
+.fleet-focused { outline: 2px solid var(--accent); outline-offset: -2px; scroll-margin-top: 112px }
+@media (min-width: 660px) {
+  .fleet-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .fleet-summary, .fleet-lanes { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
 .st-ico { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none }
 .st-ico .icon { width: 14px; height: 14px }
 .st-ico.active { background: var(--wash); color: var(--accent) }
@@ -1042,14 +1096,15 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   const adoptionTabs = [["product", "Open-Source"], ["post", "Published Posts"], ["page", "Blog Views"]];
   const routeLink = (kind, key) => `#adoption/${kind}/${encodeURIComponent(key)}`;
   function route(hash = location.hash) {
-    const [page, kind, key, extra] = hash.slice(1).split("/");
+    const [page, kind, key, extra, tail] = hash.slice(1).split("/");
     if (page === "report" || page === "digests") return { page: "overview" };
     if (page === "blog-views") return { page: "adoption", kind: "page" };
     if (page === "control") return { page, tab: controlTabs.some(([value]) => value === kind) ? kind : "threads" };
-    if (page === "lane" && kind && key === undefined) {
+    if (page === "lane" && kind && (key === undefined || key === "session" && extra && tail === undefined)) {
       try {
         const slug = decodeURIComponent(kind);
-        return laneSlugPattern.test(slug) ? { page: "lanes", slug } : { page: "lanes" };
+        if (!laneSlugPattern.test(slug)) return { page: "lanes" };
+        return extra ? { page: "lanes", slug, session: decodeURIComponent(extra) } : { page: "lanes", slug };
       } catch { return { page: "lanes" }; }
     }
     if (page === "adoption" && adoptionTabs.some(([value]) => value === kind) && extra === undefined) {
@@ -2262,24 +2317,132 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     });
     return { directory, decisions, health };
   }
+  const fleetSpendPath = "/v1/spend/summary?period=daily&includeLanes=true";
+  const fleetStatuses = { running: "Running", waiting: "Waiting", blocked: "Blocked", idle: "Idle", offline: "Offline", unknown: "Unknown" };
+  const fleetRoles = { chief_pm: "M", manager: "M", lane_manager: "M", worker: "W" };
+  let laneLayout = "matrix";
+  const laneHref = (lane) => `#lane/${encodeURIComponent(lane.slug)}`;
+  const sessionLabel = (agent) => agent.externalRef && agent.label === agentThread(agent) ? "Untitled session" : agent.label;
+
+  function fleetLanes(directory, health) {
+    const byId = new Map(directory.map((entry) => [entry.lane.id, { ...entry, sessions: [] }]));
+    const byOwner = new Map([...byId.values()].filter(({ lane }) => lane.ownerAgentId).map((entry) => [entry.lane.ownerAgentId, entry]));
+    const stalled = new Set(health.stalledRuns.map(({ agentId }) => agentId));
+    const waiting = new Set(health.activeRuns.filter(({ status }) => status === "waiting_input" || status === "waiting_approval")
+      .map(({ agentId }) => agentId));
+    const running = new Set(health.activeRuns.filter(({ status }) => status === "running").map(({ agentId }) => agentId));
+    for (const agent of health.agents) {
+      const entry = byId.get(agent.laneId) ?? byOwner.get(agent.id);
+      if (!entry) continue;
+      const status = stalled.has(agent.id) ? "blocked"
+        : waiting.has(agent.id) || agent.status === "waiting" ? "waiting"
+        : running.has(agent.id) || agent.status === "active" ? "running" : agent.status;
+      entry.sessions.push({ agent, status });
+    }
+    const stalledLanes = new Set(health.stalledRuns.map(({ laneId }) => laneId));
+    return [...byId.values()].map((entry) => {
+      const { lane, sessions, alerts, goal, decisions, state } = entry;
+      sessions.sort((a, b) => Number(b.agent.id === lane.ownerAgentId) - Number(a.agent.id === lane.ownerAgentId)
+        || a.agent.label.localeCompare(b.agent.label));
+      const blocked = sessions.find(({ status }) => status === "blocked")?.agent;
+      const stall = blocked ? `Stalled run · ${sessionLabel(blocked)}` : stalledLanes.has(lane.id) ? "Stalled run" : undefined;
+      const blocker = laneSteps(goal?.completedAt ? null : goal,
+        decisions.filter(({ urgency }) => urgency === "incident" || urgency === "blocking_today"), []).blocker;
+      const critical = stall ?? (alerts[0] && policySeverity(alerts[0]) === "err" ? alerts[0].summary : blocker);
+      const alert = critical ?? alerts[0]?.summary;
+      const fleetState = alert && state !== "paused" && state !== "archived" ? "risk" : state;
+      return { ...entry, state: fleetState, alert, critical: Boolean(critical) };
+    });
+  }
+  function fleetMetric(label, value, detail) {
+    return group("div", "fleet-metric", el("span", label, "fleet-meta"), el("strong", value), el("span", detail, "fleet-meta"));
+  }
+  function fleetOverview(target, entries, spend) {
+    const counts = { running: 0, waiting: 0, blocked: 0, idle: 0 };
+    const sessions = entries.flatMap((entry) => entry.sessions);
+    for (const { status } of sessions) if (Object.hasOwn(counts, status)) counts[status]++;
+    const alerts = entries.filter(({ alert }) => alert).sort((a, b) => Number(b.critical) - Number(a.critical));
+    const total = spendAmount(spend);
+    const metrics = group("div", "fleet-box fleet-metrics",
+      fleetMetric("Sessions", `${number(counts.running + counts.waiting + counts.blocked)}/${number(sessions.length)}`, "Live / tracked"),
+      fleetMetric("Running", number(counts.running), `${number(counts.waiting)} waiting · ${number(counts.idle)} idle`),
+      fleetMetric("Blocked", number(counts.blocked), `${number(alerts.length)} ${alerts.length === 1 ? "lane" : "lanes"} flagged`),
+      fleetMetric("Spend today", money(total), !Number.isFinite(total) ? "No spend data" : spend.coverage === "partial" ? "Partial · UTC" : "UTC"));
+    function panel(title, items, empty) {
+      return group("section", "fleet-box fleet-panel", el("h3", title), ...(items.length ? items : [el("p", empty, "fleet-meta")]));
+    }
+    const flagged = alerts.slice(0, 3).map(({ lane, alert, critical }) => {
+      const item = link("", laneHref(lane), "fleet-item");
+      item.append(group("span", "", el("span", lane.name),
+        el("p", alert, critical ? "fleet-blocked" : "fleet-meta")), icon("chev"));
+      return item;
+    });
+    if (alerts.length > flagged.length) flagged.push(el("p", `${number(alerts.length - flagged.length)} more flagged lanes in the matrix`, "fleet-meta"));
+    const ranked = entries.filter(({ spend }) => spend?.preferredUsd > 0)
+      .sort((a, b) => b.spend.preferredUsd - a.spend.preferredUsd).slice(0, 3);
+    const burn = ranked.map(({ lane, spend }) => {
+      const item = link("", laneHref(lane), "fleet-item");
+      item.append(el("span", lane.name), el("span", money(spend.preferredUsd), "fleet-meta fleet-amount"));
+      return item;
+    });
+    target.replaceChildren(el("h2", "Fleet"), metrics, group("div", "fleet-summary",
+      panel("Needs attention", flagged, "No flagged lanes."), panel("Highest burn", burn,
+        entries.some(({ spend }) => spend?.preferredUsd === 0) ? "No positive lane spend recorded today." : "No lane spend data today.")));
+  }
+  function fleetCard({ lane, state, sessions, spend }) {
+    const href = laneHref(lane);
+    const title = link("", href, "fleet-lane-title");
+    title.append(el("h3", lane.name), icon("chev"));
+    const tiles = sessions.map(({ agent, status }) => {
+      const tile = link(fleetRoles[agent.role] ?? "·", `${href}/session/${encodeURIComponent(agent.id)}`, `fleet-session ${status}`);
+      tile.title = `${sessionLabel(agent)} · ${words(agent.role)} · ${fleetStatuses[status]}`;
+      tile.setAttribute("aria-label", tile.title);
+      const dot = el("span", "", "fleet-dot");
+      dot.setAttribute("aria-hidden", "true");
+      tile.append(dot);
+      return tile;
+    });
+    const amount = spend?.preferredUsd;
+    return group("article", "fleet-box fleet-card", title,
+      el("p", `${number(sessions.length)} ${sessions.length === 1 ? "session" : "sessions"}`, "fleet-meta"),
+      ...(tiles.length ? [group("div", "fleet-sessions", ...tiles)] : []),
+      group("div", "fleet-footer", el("span", laneLabels[state], state === "risk" ? "fleet-blocked" : "fleet-meta"),
+        el("span", Number.isFinite(amount) ? `${money(amount)} today${spend.coverage === "partial" ? " · partial" : ""}` : "Spend unavailable", "fleet-meta")));
+  }
   function lanesView(target) {
+    const overview = el("section", "", "fleet");
     const search = el("input", "", "search");
     search.type = "search";
     search.placeholder = "Search lanes";
     search.setAttribute("aria-label", "Search lanes");
     const list = el("section", "", "card lane-list");
+    const matrix = el("section", "", "fleet fleet-lanes");
+    list.hidden = true;
     let filter = "all";
     let directory;
+    let entries;
+    const views = segments([["matrix", "Matrix"], ["list", "List"]], laneLayout, (value) => {
+      laneLayout = value;
+      if (directory) renderDirectory();
+    }, "Lane layout", "seg fleet-choice");
     const filters = segments([["all", "All"], ...Object.entries(laneLabels).slice(0, 4)], filter, (value) => {
       filter = value;
       if (directory) renderDirectory();
     }, "Lane status");
-    target.append(group("div", "toolbar", search, filters), list);
+    const content = group("div", "stack fleet-view", overview, group("div", "toolbar", search, group("div", "lineup", filters, views)), matrix, list);
+    const body = el("div", "", "stack");
+    target.append(body);
     search.addEventListener("input", () => { if (directory) renderDirectory(); });
     function renderDirectory() {
       const query = search.value.trim().toLowerCase();
-      const matches = directory.filter(({ lane, state, goal }) => (filter === "all" || state === filter)
+      const matches = (laneLayout === "matrix" ? entries : directory).filter(({ lane, state, goal }) => (filter === "all" || state === filter)
         && [lane.name, lane.slug, goal?.statement].some((value) => value?.toLowerCase().includes(query)));
+      matrix.hidden = laneLayout !== "matrix";
+      list.hidden = laneLayout !== "list";
+      if (laneLayout === "matrix") {
+        matrix.replaceChildren(...(matches.length ? matches.map(fleetCard) : [el("p", "No matching lanes.", "fleet-meta")]));
+        return;
+      }
       const rowHeader = group("div", "lane-head", el("span", "Lane"), el("span", "Status"),
         el("span", "Progress"), el("span", "Ratio", "num"), el("span", "Due", "num"), el("span"));
       // Two lines per lane: name, state and ratio, then the blocker or the next step. Lane detail keeps every goal field.
@@ -2298,8 +2461,12 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       list.replaceChildren(...(links.length ? [rowHeader, ...links] : [note("No matching lanes.")]));
     }
 
-    load(list, readLaneDirectory, (result) => {
+    load(body, () => Promise.all([readLaneDirectory(), read(fleetSpendPath)]), ([result, spend]) => {
       directory = result.directory;
+      const byLane = new Map((spend.lanes ?? []).map((item) => [item.laneId, item]));
+      entries = fleetLanes(directory, result.health).map((entry) => ({ ...entry, spend: byLane.get(entry.lane.id) }));
+      fleetOverview(overview, entries, spend);
+      if (body.children[0] !== content) body.replaceChildren(content);
       renderDirectory();
     });
   }
@@ -2311,7 +2478,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   function githubPr(value) {
     return typeof value === "string" && /^https:\/\/github\.com\/[a-z\d-]+\/(?!\.{1,2}\/)[\w.-]+\/pull\/[1-9]\d*$/i.test(value) ? value : undefined;
   }
-  function laneDetail(target, { slug, origin }) {
+  function laneDetail(target, { slug, origin, session }) {
     const back = origin === "overview" ? { href: "#overview", label: routes.overview } : { href: "#lanes", label: routes.lanes };
     setTitle("Lane", back);
     const stateBadge = el("span");
@@ -2319,7 +2486,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const body = el("section", "", "stack");
     body.dataset.skeleton = "bands";
     const panel = el("div", "", "stack");
-    let tab = "prs";
+    let tab = session ? "workers" : "prs";
+    let focusSession = Boolean(session);
     let panels;
     const tabs = segments([["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]],
       tab, (value) => {
@@ -2362,12 +2530,21 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       setTitle(lane.name, back);
       stateBadge.textContent = laneLabels[state];
       stateBadge.className = `pill ${state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : ""}`;
+      let selectedAgentRow;
       panels = {
         prs: () => [opsBand("GitHub PRs", prRows(scopedPrs, `lane:${slug}`), "No linked PRs or merges.")],
         workers: () => [
-          opsBand("Assigned Agents", agents.map((agent) => opsRow(agent.label, labels.get(agent.hostId) ?? agent.hostId,
-            ...(agent.id === lane.ownerAgentId ? [pill("Lane owner")] : []), pill(words(agent.role)), pill(words(agent.status)),
-            ...(stalledAgents.has(agent.id) ? [pill("Stalled run", "err")] : []))), "No assigned agents."),
+          opsBand("Assigned Agents", agents.map((agent) => {
+            const row = opsRow(agent.label, labels.get(agent.hostId) ?? agent.hostId,
+              ...(agent.id === lane.ownerAgentId ? [pill("Lane owner")] : []), pill(words(agent.role)), pill(words(agent.status)),
+              ...(stalledAgents.has(agent.id) ? [pill("Stalled run", "err")] : []));
+            if (agent.id === session) {
+              row.className += " fleet-focused";
+              row.tabIndex = -1;
+              selectedAgentRow = row;
+            }
+            return row;
+          }), "No assigned agents."),
           opsBand("Active Runs", runRows(runs, agents, stalledIds), "No active runs."),
         ],
         activity: () => [note(`This week · ${money(spendAmount(spend))} · ${spend?.coverage ?? "spend unavailable"}`),
@@ -2380,6 +2557,11 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         opsBand("Open Friction", frictionRows(friction.filter(({ laneId }) => laneId === lane.id)), "No open friction."),
         tabArea);
       panel.replaceChildren(...panels[tab]());
+      if (focusSession && selectedAgentRow) {
+        selectedAgentRow.focus();
+        selectedAgentRow.scrollIntoView?.({ block: "nearest" });
+        focusSession = false;
+      }
     });
   }
 
