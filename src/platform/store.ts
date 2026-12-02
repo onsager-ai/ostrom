@@ -1552,13 +1552,15 @@ export class PlatformStore {
     });
   }
 
-  resolveConfirmedDecision(id: string, action: "approve" | "defer", actor: VerifiedOwnerActor, clientRequestId: string): Decision {
+  resolveConfirmedDecision(
+    id: string, action: ResolveDecisionInput["action"], actor: VerifiedOwnerActor, clientRequestId: string, note?: string,
+  ): Decision {
     assertVerifiedOwnerActor(actor);
     return this.transaction(() => {
-      const decision = this.resolveDecision(id, { action, actor: actor.email });
+      const decision = this.resolveDecision(id, { action, actor: actor.email, ...(note === undefined ? {} : { note }) });
       // Commit the resolution and its success row together.
       this.recordOperatorAudit({
-        actor: actor.email, action: action === "approve" ? "decision_approve" : "decision_defer",
+        actor: actor.email, action: `decision_${action}`,
         connectorKind: null, clientRequestId, detail: { decisionId: id }, outcome: "succeeded",
       });
       return decision;

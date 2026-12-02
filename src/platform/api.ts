@@ -18,7 +18,7 @@ import { SemonPricingPilotValidationError } from "./spend.ts";
 import { DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
-  RecordFrictionInput, ResolveDecisionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
+  RecordFrictionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
 } from "./store.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
 import type {
@@ -193,8 +193,6 @@ export async function dispatchPlatformRequest(
     if (get) return ok(store.listDecisions(Object.fromEntries(query) as DecisionFilter));
     if (post) return created(store.createDecision(await body<CreateDecisionInput>()));
   }
-  const resolve = post ? /^\/v1\/decisions\/([^/]+)\/resolve$/.exec(route)?.[1] : undefined;
-  if (resolve !== undefined) return ok(store.resolveDecision(decodeURIComponent(resolve), await body<ResolveDecisionInput>()));
   const decision = /^\/v1\/decisions\/([^/]+)(?:\/(verify|answer|decide|supersede))?$/.exec(route);
   if (decision?.[1] !== undefined) {
     const id = decodeURIComponent(decision[1]);

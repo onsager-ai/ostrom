@@ -534,6 +534,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     if (payload !== undefined) {
       headers["Content-Type"] = "application/json";
       request.method = "POST";
+      // Preserve the browser's Origin header for same-origin writes.
+      request.referrerPolicy = "same-origin";
       request.body = JSON.stringify(payload);
     }
     const response = await fetch(path, request);
@@ -1043,14 +1045,14 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       status.textContent = "Requesting confirmation…";
       approve.disabled = defer.disabled = true;
       try {
-        const { confirmationToken } = await requestControlConfirmation({ action: `decision_${action}`, decisionId: decision.id });
+        const { confirmationToken } = await requestDecisionConfirmation(decision.id, action);
         if (!card.isConnected) return;
         const cancel = button("Cancel", () => showChoices(trigger), "btn-ghost");
-        const confirm = button(action === "approve" ? "Confirm approval" : "Confirm defer", async () => {
+        const confirm = button(decisionConfirmLabels[action], async () => {
           confirm.disabled = cancel.disabled = true;
           status.textContent = "Submitting…";
           try {
-            await read(`/v1/m4/decisions/${encodeURIComponent(decision.id)}/resolve`, { action, confirmationToken });
+            await resolveDecision(decision.id, action, confirmationToken);
             onResolved(decision.id);
             toast(action === "approve" ? "Recommendation approved." : "Decision deferred.");
             void refreshView();
@@ -1425,13 +1427,20 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   }
 
   const drafts = new Map();
+  const decisionConfirmLabels = { approve: "Confirm approval", defer: "Confirm defer", reply: "Confirm reply" };
   function decisionError(error) {
+    if (error.code === "confirmation_required") return "Confirmation expired or was already used. Start again.";
+    if (error.status === 403) return "A verified owner sign-in through Cloudflare Access is required.";
     if (error.status === 409) return "This decision changed since you opened it. Reopen the inbox to see its current status.";
     if (error.status === 400 || error.status === 422) return "The platform rejected this action. Check your reply and try again.";
     return errorMessage(error);
   }
-  function resolveDecision(id, action, note) {
-    return read(`/v1/decisions/${encodeURIComponent(id)}/resolve`, action === "reply" ? { action, note } : { action });
+  function requestDecisionConfirmation(decisionId, action) {
+    return requestControlConfirmation({ action: `decision_${action}`, decisionId });
+  }
+  function resolveDecision(id, action, confirmationToken, note) {
+    return read(`/v1/m4/decisions/${encodeURIComponent(id)}/resolve`,
+      { action, confirmationToken, ...(action === "reply" ? { note } : {}) });
   }
   function decisionsView(target) {
     target.classList.add("flush");
@@ -1503,7 +1512,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         pane.append(el("h2", active.summary), metadata([["Created", timestamp(active.createdAt)], ["Lane", laneName], ["Details", active.detail]]));
       } else {
         pane.append(...decisionContent(active, laneName));
-        if (active.status === "pending" || active.status === "deferred") pane.append(quickAction(active));
+        if (active.status === "pending" || active.status === "deferred") pane.append(quickAction(active, back));
       }
       if (focusPane) {
         const title = pane.querySelector("h2");
@@ -1511,7 +1520,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         title.focus();
       }
     }
-    function quickAction(decision) {
+    function quickAction(decision, back) {
       const section = group("section", "action-area stack", el("h3", "Quick Action"));
       const status = note(actionError ?? "");
       status.setAttribute("role", "status");
@@ -1520,25 +1529,64 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       reply.placeholder = "Write a reply…";
       reply.value = drafts.get(decision.id) ?? "";
       reply.addEventListener("input", () => { drafts.set(decision.id, reply.value); });
-      const approve = button("Approve Recommendation", () => submit("approve"), "btn-primary");
-      const defer = button("Defer", () => submit("defer"), "btn-ghost");
-      const send = button("Send Reply", () => submit("reply"), "btn-ghost");
-      const controls = [approve, defer, send, reply, ...tabs.children, ...list.querySelectorAll("button")];
-      async function submit(action) {
+      const approve = button("Approve Recommendation", () => start("approve", approve), "btn-primary");
+      const defer = button("Defer", () => start("defer", defer), "btn-ghost");
+      const send = button("Send Reply", () => start("reply", send), "btn-ghost");
+      const confirmPanel = el("div", "", "rec-strip stack");
+      confirmPanel.hidden = true;
+      const controls = [approve, defer, send, reply, back, ...tabs.children, ...list.querySelectorAll("button")];
+      function setBusy(value) {
+        busy = value;
+        controls.forEach((control) => { control.disabled = value; });
+      }
+      function closeConfirmation() {
+        confirmPanel.hidden = true;
+        confirmPanel.replaceChildren();
+        setBusy(false);
+      }
+      function showError(failure, trigger) {
+        actionError = decisionError(failure);
+        status.textContent = actionError;
+        closeConfirmation();
+        trigger.focus();
+      }
+      async function start(action, trigger) {
         if (busy) return;
-        if (action === "reply" && !reply.value.trim()) {
+        const noteText = reply.value.trim();
+        if (action === "reply" && !noteText) {
           status.textContent = "Enter a reply before sending.";
           reply.focus();
           return;
         }
-        busy = true;
-        controls.forEach((control) => { control.disabled = true; });
-        status.textContent = "Saving decision…";
+        setBusy(true);
+        status.textContent = "Requesting confirmation…";
         actionError = undefined;
         try {
-          const record = await resolveDecision(decision.id, action, reply.value);
+          const { confirmationToken } = await requestDecisionConfirmation(decision.id, action);
+          if (!section.isConnected) return;
+          const cancel = button("Cancel", () => {
+            closeConfirmation();
+            trigger.focus();
+          }, "btn-ghost");
+          const confirm = button(decisionConfirmLabels[action], () => {
+            confirm.disabled = cancel.disabled = true;
+            void submit(action, confirmationToken, noteText, trigger);
+          }, "btn-primary");
+          confirmPanel.replaceChildren(note("Confirm within 2 minutes."), group("div", "lineup", confirm, cancel));
+          confirmPanel.hidden = false;
+          status.textContent = "";
+          confirm.focus();
+        } catch (failure) {
+          showError(failure, trigger);
+        }
+      }
+      async function submit(action, confirmationToken, noteText, trigger) {
+        status.textContent = "Saving decision…";
+        try {
+          const record = await resolveDecision(decision.id, action, confirmationToken, noteText);
           drafts.delete(decision.id);
           if (!inbox.isConnected) { void refreshView(); return; }
+          closeConfirmation();
           decisions = decisions.map((item) => item.id === record.id ? record : item);
           // Ignore any inbox snapshot started before the write completed.
           refreshGeneration++;
@@ -1552,15 +1600,11 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
           selected = record.id;
           renderInbox(true);
         } catch (failure) {
-          actionError = decisionError(failure);
-          status.textContent = actionError;
-        } finally {
-          busy = false;
-          controls.forEach((control) => { control.disabled = false; });
+          showError(failure, trigger);
         }
       }
       section.append(group("div", "lineup", approve, ...(decision.status === "pending" ? [defer] : [])), reply,
-        group("div", "lineup", send, status));
+        group("div", "lineup", send, status), confirmPanel);
       return section;
     }
 

@@ -1,4 +1,5 @@
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorSession, SendDeliveryMode, TokenExpiryWarning } from "./orchestrator-adapter.ts";
+import { decisionQuickActions } from "./types.ts";
 
 const dayMs = 86_400_000;
 
@@ -26,7 +27,7 @@ export const connectorOwnerActions = ["credential_ttl_update", "connector_pair_a
 export type ConnectorOwnerAction = typeof connectorOwnerActions[number];
 export const destructiveActions: readonly string[] = ["stop", "interrupt", "archive", "unlink"];
 export type OperatorAction = typeof operatorActions[number];
-export const decisionOperatorActions = ["decision_approve", "decision_defer"] as const;
+export const decisionOperatorActions = decisionQuickActions.map((action) => `decision_${action}` as const);
 export type DecisionOperatorAction = typeof decisionOperatorActions[number];
 export const operatorAuditActions = [...operatorActions, ...connectorOwnerActions, ...decisionOperatorActions, "lifecycle", "decision_resolve"] as const;
 export type OperatorAuditAction = typeof operatorAuditActions[number];

@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
-import { isM4WriteRoute } from "./m4-control.ts";
+import { isM4DecisionResolveRoute, isM4WriteRoute } from "./m4-control.ts";
 
 const pwaFiles = [
   ["/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json; charset=utf-8"],
@@ -93,9 +93,11 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     const { host, origin, authorization } = incoming.headers;
     const path = incoming.url ?? "/";
     const pathname = path.split("?", 1)[0]!;
-    const resolveDecision = incoming.method === "POST" && /^\/v1\/decisions\/[^/]+\/resolve$/.test(pathname);
     const writeM4 = incoming.method === "POST" && isM4WriteRoute(pathname);
-    if (incoming.method !== "GET" && !resolveDecision && !writeM4) {
+    if (incoming.method === "POST" && /^\/v1\/decisions\/[^/]+\/resolve$/.test(pathname)) {
+      return send(outgoing, 404, "Not found");
+    }
+    if (incoming.method !== "GET" && !writeM4) {
       outgoing.setHeader("Allow", "GET");
       return send(outgoing, 405, "Method not allowed");
     }
@@ -103,19 +105,14 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     if (publicOrigin !== undefined && tokenFile !== undefined && !authorized(authorization)) return send(outgoing, 401, "Unauthorized");
     const assertions = incoming.headersDistinct["cf-access-jwt-assertion"];
     const access = await verifyAccess?.(assertions);
-    if (access === false) return send(outgoing, 403, "Forbidden");
-    if (resolveDecision || writeM4) {
+    const decisionWrite = writeM4 && isM4DecisionResolveRoute(pathname);
+    if (access === false && !decisionWrite) return send(outgoing, 403, "Forbidden");
+    if (writeM4) {
       if (access === undefined && !authorized(authorization)) return send(outgoing, 401, "Unauthorized");
-      let actor = "dashboard-bearer";
-      if (resolveDecision && access !== undefined) {
-        const emails = incoming.headersDistinct["cf-access-authenticated-user-email"];
-        const email = emails?.length === 1 ? emails[0]?.trim() : undefined;
-        if (!email || email !== access.email) return send(outgoing, 403, "Forbidden");
-        actor = email;
-      }
       const fetchSite = incoming.headers["sec-fetch-site"];
       const mediaType = incoming.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
-      if ((fetchSite !== undefined && fetchSite !== "same-origin") || mediaType !== "application/json") {
+      if ((decisionWrite && origin === undefined) ||
+          (fetchSite !== undefined && fetchSite !== "same-origin") || mediaType !== "application/json") {
         return send(outgoing, 403, "Forbidden");
       }
       try {
@@ -123,18 +120,15 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
         if (json === null) {
           outgoing.setHeader("Connection", "close");
           incoming.resume();
-          return send(outgoing, 403, resolveDecision ? "Decision request exceeds 16 KiB" : "M4 request exceeds 16 KiB");
+          return send(outgoing, 403, "M4 request exceeds 16 KiB");
         }
         const body: unknown = JSON.parse(json);
         if (!isRecord(body)) return send(outgoing, 400, "Expected a JSON object");
-        if (resolveDecision) {
-          return proxy(outgoing, pathname, JSON.stringify({
-            action: body.action, note: body.note, actor, source: "dashboard_v2",
-          }));
-        }
-        return proxy(outgoing, pathname, JSON.stringify(body), assertions?.length === 1 ? assertions[0] : undefined);
+        // Let the API audit decision denials without forwarding an assertion the proxy rejected.
+        const assertion = access !== false && assertions?.length === 1 ? assertions[0] : undefined;
+        return proxy(outgoing, pathname, JSON.stringify(body), assertion);
       } catch {
-        return send(outgoing, 400, resolveDecision ? "Invalid decision request" : "Invalid M4 request");
+        return send(outgoing, 400, "Invalid M4 request");
       }
     }
     if (path === "/dashboard.html" || path === "/legacy" || path === "/legacy/") {
