@@ -896,25 +896,26 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
     await readFile(new URL("../../docs/brand/favicon.svg", import.meta.url), "utf8"));
 });
 
-test("preview gives buttons and button-like links one radius", async () => {
+test("preview uses pills for single-line controls and smaller corners for multiline rows", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
-  const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
-  const shared = css.match(/([^{}]+)\{\s*border-radius: var\(--radius-button\);\s*\}/)?.[1];
-  assert.ok(shared);
-  const selectors = new Set(shared.split(",").map((selector) => selector.trim()));
-  for (const control of ["button", "summary", ".brand", ".nav-btn", ".circle-btn", ".chip", ".link-more",
-    ".back-link", ".ops-row a", ".subtabs a", "a.row", "a.lane-row", "a.data-row", "a.kpi-cell", "a.mrow", ".info-btn > span", ".skel-bar.skel-btn"]) {
-    assert.ok(selectors.has(control), control);
-  }
-  assert.equal([...css.matchAll(/--radius-button\s*:/g)].length, 1);
-  assert.match(css, /--radius-button: 10px/);
-  assert.match(css, /\.seg, \.subtabs, \.mobile-bar \{\s*padding: 3px; border-radius: calc\(var\(--radius-button\) \+ 4px\)/);
-  for (const [, selector = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (selector === shared) continue;
-    if (/\b(?:button|summary)\b|-(?:btn|link)\b|\.(?:btn-[\w-]+|brand|chip|link-more|mrow|inbox-item)\b|a\.(?:row|lane-row|data-row|kpi-cell)\b|\.(?:subtabs|ops-row)\s+a\b/.test(selector)) {
-      assert.doesNotMatch(body, /border-(?:[\w-]+-)?radius\s*:/, selector);
-    }
-  }
+  assert.match(html, /--pill: 9999px/);
+  assert.match(html, /--card-radius: 14px/);
+  assert.match(html, /\nbutton \{[^}]*border-radius: var\(--pill\)/);
+  assert.match(html, /\.btn-primary, \.btn-ghost \{[^}]*min-height: 44px[^}]*padding: 0 16px[^}]*border: 6px solid transparent[^}]*border-radius: var\(--pill\)[^}]*white-space: nowrap/);
+  assert.match(html, /\.control-list button \{[^}]*padding: 8px 14px; border: 0; border-radius: var\(--card-radius\)[^}]*white-space: normal/);
+  assert.match(html, /\.list :is\(\.row, \.mrow\), \.inbox-item, \.lane-row, a\.data-row \{ border-radius: var\(--card-radius\)/);
+});
+
+test("preview insets grouped controls and keeps Inbox folders on one line", async () => {
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /\.seg, \.subtabs, \.mobile-bar \{\s*padding: 3px; border-radius: var\(--pill\)/);
+  assert.match(html, /\.card\.list, \.inbox-list, \.lane-list \{ padding: 3px; border-radius: calc\(var\(--card-radius\) \+ 4px\)/);
+  assert.doesNotMatch(html, /\.lane-list\s*\{[^}]*overflow:\s*hidden/);
+  assert.match(html, /\.circle-btn::before, \.chip::before \{[^}]*inset: 6px 0[^}]*border-radius: 12px/);
+  assert.match(html, /\.seg button, \.subtabs a, \.subtabs button \{[^}]*flex: 1 1 auto/);
+  assert.match(html, /\.seg button \{[^}]*white-space: nowrap/);
+  assert.match(html, /@media \(width <= 540px\) \{[^]*?\.seg button, \.subtabs a, \.subtabs button \{ padding-inline: 6px \}/);
+  assert.doesNotMatch(html, /\.seg\.wide button\s*\{[^}]*flex:\s*1 1 0/);
 });
 
 test("preview sets the app viewport and keeps form fields above the iOS focus-zoom threshold", async () => {
@@ -927,8 +928,8 @@ test("preview sets the app viewport and keeps form fields above the iOS focus-zo
   for (const [, selector = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!formControl.test(selector)) continue;
     for (const [, value = ""] of body.matchAll(/(?:^|;)\s*font-size\s*:\s*([^;]+)/gi)) {
-      const [, amount, unit] = /^(\d*\.?\d+)(px|rem)(?:\s*!important)?$/i.exec(value.trim()) ?? [];
-      assert(Number(amount) >= (unit?.toLowerCase() === "rem" ? 1 : 16), `${selector.trim()}: font-size: ${value.trim()}`);
+      const amount = /^(\d*\.?\d+)px(?:\s*!important)?$/i.exec(value.trim())?.[1];
+      assert(Number(amount) >= 16, `${selector.trim()}: font-size: ${value.trim()}`);
     }
   }
   assert.match(html, /\.app \{[^}]*touch-action: manipulation/);
