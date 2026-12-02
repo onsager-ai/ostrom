@@ -830,7 +830,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v3"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v4"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -1732,6 +1732,9 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   const view = browser.element("view");
   const goalLabels = [goal.statement, "Shipped units · 2/4 PRs", "Approved", "Publish the spec", "Merge the follow-up",
     "Next: Land the route swap", "Blocker: Approve cutover"];
+  const list = previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === "List");
+  assert(list);
+  list.events.get("click")?.();
   // The directory keeps two lines per lane: name, state and ratio, then the blocker ahead of the next step.
   const row = previewNodes(view).find(({ className }) => className.startsWith("lane-row "));
   assert(row);
@@ -1768,6 +1771,52 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   browser.navigate("#lane/missing");
   await browserTurn();
   assert.equal(browser.element("back-btn").href, "#overview");
+});
+
+test("Fleet uses scoped sessions, stalled runs and daily spend and opens the selected session", async () => {
+  const { responseFor } = operationsFixture();
+  const browser = await previewFunctions(true, (path) => path === "/v1/spend/summary?period=daily&includeLanes=true"
+    ? { status: "available", preferredUsd: 4, coverage: "partial", lanes: [{ laneId: "platform-id", preferredUsd: 3, coverage: "complete" }] }
+    : responseFor(path), { hash: "#lanes" });
+  await browserTurn();
+  const view = browser.element("view");
+  assert.match(previewText(view), /Sessions 2\/2 Live \/ tracked Running 1 0 waiting · 0 idle Blocked 1 1 lane flagged Spend today \$4.00 Partial · UTC/);
+  assert.match(previewText(view), /Needs attention Platform Stalled run · Z Manager Highest burn Platform \$3.00/);
+  const card = previewNodes(view).find(({ className }) => className === "fleet-box fleet-card");
+  assert(card);
+  assert.match(previewText(card), /Platform 2 sessions M W At Risk \$3.00 today/);
+  const manager = previewNodes(card).find(({ className }) => className === "fleet-session blocked");
+  assert(manager);
+  assert.equal(manager.attrs.get("aria-label"), "Z Manager · lane manager · Blocked");
+  assert.equal(manager.href, "#lane/platform/session/manager");
+  browser.navigate(manager.href);
+  await browserTurn();
+  assert.equal(browser.element("back-btn").href, "#lanes");
+  assert.match(previewText(view), /Assigned Agents.*Z Manager.*Active Runs/);
+  const focused = previewNodes(view).find(({ className }) => className.includes("fleet-focused"));
+  assert(focused);
+  assert.match(previewText(focused), /^Z Manager/);
+  assert.equal(previewNodes(view).find(({ textContent }) => textContent === "Workers & Runs")?.attrs.get("aria-pressed"), "true");
+});
+
+test("Fleet distinguishes unavailable spend from recorded zero and handles lanes without sessions", async () => {
+  const { responseFor } = operationsFixture();
+  const spendPath = "/v1/spend/summary?period=daily&includeLanes=true";
+  const run = async (spend: unknown) => {
+    const browser = await previewFunctions(true, (path) => {
+      if (path === spendPath) return spend;
+      if (path === "/v1/health/summary") {
+        return { ...responseFor(path) as object, agents: [], activeRuns: [], stalledRuns: [] };
+      }
+      return responseFor(path);
+    }, { hash: "#lanes" });
+    await browserTurn();
+    return previewText(browser.element("view"));
+  };
+  assert.match(await run({ status: "unavailable", lanes: [] }),
+    /Sessions 0\/0.*Spend today — No spend data.*No lane spend data today.*0 sessions.*Spend unavailable/);
+  assert.match(await run({ status: "available", preferredUsd: 0, lanes: [{ laneId: "platform-id", preferredUsd: 0 }] }),
+    /Spend today \$0.00 UTC.*No positive lane spend recorded today.*0 sessions.*\$0.00 today/);
 });
 
 test("30-second refresh keeps the last good snapshot on failure and discards older responses", async () => {
@@ -1953,7 +2002,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v3", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v4", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
