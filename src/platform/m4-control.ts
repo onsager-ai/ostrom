@@ -1,12 +1,17 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
+import { ConnectorError } from "./connector-edge.ts";
+import type { ConnectorHub } from "./connector-edge.ts";
+import { CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
 import {
-  M4WritePolicyError, assertWritePolicyConfigured, decisionOperatorActions, destructiveActions, operatorActions,
+  M4WritePolicyError, assertWritePolicyConfigured, connectorOwnerActions, decisionOperatorActions, destructiveActions, operatorActions,
   sanitizeClientRequestId, verifyOwnerActor,
 } from "./m4-write-policy.ts";
-import type { DecisionOperatorAction, OperatorAction, OperatorConfirmation, ServerWritePolicyConfig, VerifiedOwnerActor } from "./m4-write-policy.ts";
+import type { ConnectorOwnerAction, DecisionOperatorAction, OperatorAction, OperatorAuditAction, OperatorConfirmation,
+  ServerWritePolicyConfig, VerifiedOwnerActor } from "./m4-write-policy.ts";
 import { sendDeliveryModes } from "./orchestrator-adapter.ts";
-import type { LifecycleActionRequest, PairingProof } from "./orchestrator-adapter.ts";
+import type { LifecycleActionRequest, OrchestratorHost, PairingProof } from "./orchestrator-adapter.ts";
+import { OutboundConnectorAdapter, outboundConnectorCapabilities } from "./outbound-connector-adapter.ts";
 import { DecisionStateError, M4AuditWriteError, PlatformNotFoundError, PlatformValidationError, validateHostEndpoint } from "./store.ts";
 import type { PlatformStore, RecordOperatorAuditInput } from "./store.ts";
 import type { T3OrchestratorAdapter } from "./t3-orchestrator-adapter.ts";
@@ -19,11 +24,17 @@ const decisionResolveRoute = new RegExp(`^/v1/m4/decisions/(${decisionIdPattern}
 const confirmations = "/v1/m4/confirmations";
 const confirmationTtlMs = 120_000;
 const pairingStart = "/v1/m4/hosts/pair/start";
+const confirmationActions = [...operatorActions, ...connectorOwnerActions];
+const connectorOwnerRoutes = {
+  "/v1/m4/settings": "credential_ttl_update",
+  "/v1/m4/connector-pairings/approve": "connector_pair_approve",
+  "/v1/m4/connector-pairings/deny": "connector_pair_deny",
+} as const satisfies Record<string, ConnectorOwnerAction>;
 const lifecycleActions = ["settle", "unsettle", "archive", "unarchive"] as const satisfies readonly LifecycleActionRequest["action"][];
 
 export function isM4WriteRoute(path: string): boolean {
   return path === confirmations || path === pairingStart || sessionRoutes.test(path)
-    || hostRoutes.test(path) || decisionResolveRoute.test(path);
+    || hostRoutes.test(path) || decisionResolveRoute.test(path) || Object.hasOwn(connectorOwnerRoutes, path);
 }
 
 export class M4BusyError extends Error {}
@@ -57,11 +68,21 @@ function lifecycleAction(value: unknown) {
   return oneOf(value, lifecycleActions, "lifecycle action");
 }
 
+function pairingUserCode(action: ConfirmationTarget["action"], value: unknown): string | null {
+  if (action !== "connector_pair_approve" && action !== "connector_pair_deny") return null;
+  const code = text(value, "userCode").toUpperCase();
+  if (!/^[2-9A-HJKM-NP-Z]{4}-[2-9A-HJKM-NP-Z]{4}$/.test(code)) {
+    throw new PlatformValidationError("invalid userCode");
+  }
+  return code;
+}
+
 interface ConfirmationTarget {
-  action: OperatorAction | DecisionOperatorAction;
+  action: OperatorAction | ConnectorOwnerAction | DecisionOperatorAction;
   hostId: string | null;
   sessionId: string | null;
   decisionId?: string;
+  userCode: string | null;
   secondStep: boolean;
 }
 
@@ -78,15 +99,36 @@ export class M4Control {
   private readonly store: PlatformStore;
   private readonly adapter: T3OrchestratorAdapter;
   private readonly config: ServerWritePolicyConfig;
+  private readonly hub: ConnectorHub | undefined;
 
-  constructor(store: PlatformStore, adapter: T3OrchestratorAdapter, config: ServerWritePolicyConfig) {
+  constructor(store: PlatformStore, adapter: T3OrchestratorAdapter, config: ServerWritePolicyConfig, hub?: ConnectorHub) {
     this.store = store;
     this.adapter = adapter;
     this.config = config;
+    this.hub = hub;
   }
 
-  hostCapabilities(connectorKind: string) {
-    return connectorKind === this.adapter.kind ? this.adapter.capabilities : [];
+  hostCapabilities(host: OrchestratorHost) {
+    if (host.transport === "outbound_connector") return outboundConnectorCapabilities;
+    return host.connectorKind === this.adapter.kind ? this.adapter.capabilities : [];
+  }
+
+  connectorConnected(host: OrchestratorHost): boolean {
+    return host.transport === "outbound_connector" && (this.hub?.isConnected(host.id) ?? false);
+  }
+
+  readSettings() {
+    return { ...this.store.getM4ControlSettings(), minDays: CONNECTOR_MIN_TTL_DAYS, maxDays: CONNECTOR_MAX_TTL_DAYS };
+  }
+
+  listConnectorPairings() {
+    return this.store.listPendingConnectorPairings(this.hub ? new Date(this.hub.now()).toISOString() : undefined);
+  }
+
+  private sessionAdapter(host: OrchestratorHost) {
+    if (host.transport !== "outbound_connector") return this.adapter;
+    if (!this.hub) throw new ConnectorError(503, "host_offline", "connector host is offline");
+    return new OutboundConnectorAdapter(this.hub);
   }
 
   requireOwner(identity: string | M4WritePolicyError): VerifiedOwnerActor {
@@ -97,18 +139,21 @@ export class M4Control {
 
   async read(hostId: string, resource: string) {
     const host = this.store.getOrchestratorHost(hostId);
-    if (host?.connectorKind !== "t3") throw new PlatformNotFoundError("T3 host not found");
+    if (!host || (host.transport !== "outbound_connector" && host.connectorKind !== "t3")) {
+      throw new PlatformNotFoundError("T3 host not found");
+    }
+    const adapter = this.sessionAdapter(host);
     switch (resource) {
-      case "projects": return { projects: await this.adapter.listProjects(hostId) };
-      case "models": return { providers: await this.adapter.listModels(hostId) };
-      case "sessions": return { sessions: await this.adapter.listSessions(hostId) };
+      case "projects": return { projects: await adapter.listProjects(hostId) };
+      case "models": return { providers: await adapter.listModels(hostId) };
+      case "sessions": return { sessions: await adapter.listSessions(hostId) };
       default: throw new PlatformNotFoundError("route not found");
     }
   }
 
   private issueConfirmation(body: Record<string, unknown>, identity: string | M4WritePolicyError) {
     const decisionAction = decisionOperatorActions.find((item) => item === body.action);
-    const action = decisionAction ?? operatorActions.find((item) => item === body.action);
+    const action = decisionAction ?? confirmationActions.find((item) => item === body.action);
     const hostId = typeof body.hostId === "string" ? body.hostId.trim() || null : null;
     const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() || null : null;
     const decisionId = decisionAction !== undefined && typeof body.decisionId === "string" && decisionIdRegex.test(body.decisionId)
@@ -119,11 +164,13 @@ export class M4Control {
       if (action === undefined || (body.secondStep !== undefined && typeof body.secondStep !== "boolean")) {
         throw new PlatformValidationError("invalid confirmation request");
       }
-      const hostOnly = ["pair_approve", "full_access_enable", "full_access_revoke", "unlink", "start"].includes(action);
+      const global = action === "pair_start" || action === "credential_ttl_update" || action === "connector_pair_deny";
+      const hostOnly = global || ["pair_approve", "full_access_enable", "full_access_revoke", "unlink", "start",
+        "connector_pair_approve"].includes(action);
       const validTarget = decisionAction !== undefined
         ? decisionId !== undefined && body.hostId === undefined && body.sessionId === undefined
-        : (hostId !== null) === (action !== "pair_start") &&
-          (sessionId !== null) === (!hostOnly && action !== "pair_start");
+        : (action === "connector_pair_approve" || (hostId !== null) === !global) &&
+          (sessionId !== null) === !hostOnly;
       if (!validTarget) {
         throw new PlatformValidationError("invalid confirmation target");
       }
@@ -131,13 +178,14 @@ export class M4Control {
       if (secondStep !== destructiveActions.includes(action)) {
         throw new M4WritePolicyError("confirmation_required", "invalid confirmation step for this action");
       }
+      const userCode = pairingUserCode(action, body.userCode);
       const now = Date.now();
       for (const [key, issued] of this.confirmations) {
         if (issued.expiresAt <= now) this.confirmations.delete(key);
       }
       const confirmationToken = randomBytes(32).toString("base64url");
       this.confirmations.set(confirmationToken, {
-        email: actor.email, action, hostId, sessionId, ...(decisionId === undefined ? {} : { decisionId }),
+        email: actor.email, action, hostId, sessionId, userCode, ...(decisionId === undefined ? {} : { decisionId }),
         secondStep, expiresAt: now + confirmationTtlMs,
       });
       return { confirmationToken };
@@ -152,7 +200,7 @@ export class M4Control {
     const issued = typeof token === "string" ? this.confirmations.get(token) : undefined;
     if (issued === undefined || issued.expiresAt <= Date.now() || issued.email !== actor.email ||
         issued.action !== target.action || issued.hostId !== target.hostId || issued.sessionId !== target.sessionId ||
-        issued.decisionId !== target.decisionId || issued.secondStep !== target.secondStep) {
+        issued.decisionId !== target.decisionId || issued.userCode !== target.userCode || issued.secondStep !== target.secondStep) {
       throw new M4WritePolicyError("confirmation_required", "a valid confirmation token is required");
     }
     this.confirmations.delete(token as string);
@@ -165,7 +213,7 @@ export class M4Control {
       actor = this.requireOwner(identity instanceof M4WritePolicyError && identity.code === "policy_unconfigured"
         ? new M4WritePolicyError("owner_identity_required", "a verified Cloudflare Access email is required") : identity);
       if (action === null) throw new PlatformValidationError("invalid decision action");
-      this.consumeConfirmation(body.confirmationToken, actor, { action, decisionId, hostId: null, sessionId: null, secondStep: false });
+      this.consumeConfirmation(body.confirmationToken, actor, { action, decisionId, hostId: null, sessionId: null, userCode: null, secondStep: false });
     } catch (error) {
       const denial = error instanceof M4WritePolicyError ? error : new M4WritePolicyError("invalid_input", "invalid decision action");
       this.store.recordOperatorDenial(denial, action ?? "decision_resolve", actor, null, null, null, null, decisionId);
@@ -187,10 +235,55 @@ export class M4Control {
     }
   }
 
+  private writeConnectorControl(action: ConnectorOwnerAction, body: Record<string, unknown>, identity: string | M4WritePolicyError) {
+    const hostId = action === "connector_pair_approve" && typeof body.hostId === "string" ? body.hostId.trim() : null;
+    const clientRequestId = sanitizeClientRequestId(body.clientRequestId);
+    let actor: VerifiedOwnerActor | undefined;
+    try {
+      actor = this.requireOwner(identity);
+      const userCode = pairingUserCode(action, body.userCode);
+      this.consumeConfirmation(body.confirmationToken, actor, { action, hostId, sessionId: null, userCode, secondStep: false });
+      const audit = { actor: actor.email, action, connectorKind: null, hostId, clientRequestId };
+      this.store.recordOperatorAudit({ ...audit, outcome: "intent" });
+      const now = new Date(this.hub?.now() ?? Date.now()).toISOString();
+      if (userCode === null) {
+        const { credentialTtlDays } = body;
+        const settings = this.store.updateM4CredentialTtlDays({ credentialTtlDays, updatedBy: actor, now, clientRequestId });
+        this.hub?.closeExpiredStreams();
+        return { ...settings, minDays: CONNECTOR_MIN_TTL_DAYS, maxDays: CONNECTOR_MAX_TTL_DAYS };
+      }
+      if (action === "connector_pair_deny") {
+        this.store.denyConnectorPairing({ userCode, actor, now, clientRequestId });
+        return { ok: true };
+      }
+      if (!this.hub) throw new ConnectorError(503, "connector_disabled", "connector edge is disabled");
+      if (body.hostId !== undefined && (hostId === null || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(hostId))) {
+        throw new PlatformValidationError("invalid hostId");
+      }
+      const connectorToken = randomBytes(32).toString("base64url");
+      const approved = this.store.approveConnectorPairing({
+        userCode, hostId, tokenHash: sha256Hex(connectorToken), actor, now, clientRequestId,
+      });
+      this.hub.queueHandoff(approved.requestId, approved.hostId, connectorToken, approved.requestExpiresAt);
+      return { hostId: approved.hostId, expiresAt: approved.expiresAt };
+    } catch (error) {
+      if (error instanceof M4WritePolicyError || error instanceof PlatformValidationError || error instanceof PlatformNotFoundError) {
+        const denial = error instanceof M4WritePolicyError ? error : new M4WritePolicyError("invalid_input", error.message);
+        this.store.recordOperatorDenial(denial, action, actor, null, hostId, clientRequestId);
+      } else if (actor) {
+        this.store.recordOperatorAudit({ actor: actor.email, action, connectorKind: null, hostId, clientRequestId, outcome: "failed" });
+      }
+      throw error;
+    }
+  }
+
   async write(route: string, body: Record<string, unknown>, identity: string | M4WritePolicyError) {
     if (route === confirmations) return this.issueConfirmation(body, identity);
     const decisionId = decisionResolveRoute.exec(route)?.[1];
     if (decisionId !== undefined) return this.resolveDecision(decisionId, body, identity);
+    if (Object.hasOwn(connectorOwnerRoutes, route)) {
+      return this.writeConnectorControl(connectorOwnerRoutes[route as keyof typeof connectorOwnerRoutes], body, identity);
+    }
     const hostRoute = hostRoutes.exec(route);
     const sessionRoute = sessionRoutes.exec(route)?.[1];
     const newPairing = route === pairingStart;
@@ -217,11 +310,17 @@ export class M4Control {
       actor = this.requireOwner(identity);
       if (auditAction === "lifecycle") throw new PlatformValidationError("invalid lifecycle action");
       action = auditAction;
-      if ((host !== null && host.connectorKind !== "t3") || (newPairing && body.connectorKind !== undefined && body.connectorKind !== "t3")) {
+      if ((host !== null && host.transport !== "outbound_connector" && host.connectorKind !== "t3") ||
+          (newPairing && body.connectorKind !== undefined && body.connectorKind !== "t3")) {
         throw new M4WritePolicyError("connector_unsupported", "the M4 write routes support T3 hosts");
       }
+      if (host?.transport === "outbound_connector" && (auditAction === "pair_approve" || fullAccess)) {
+        throw new M4WritePolicyError("connector_unsupported", "outbound connectors use device-code pairing and approval-required access");
+      }
       secondStep = destructiveActions.includes(action);
-      this.consumeConfirmation(body.confirmationToken, actor, { action, hostId: newPairing ? null : hostId, sessionId, secondStep });
+      this.consumeConfirmation(body.confirmationToken, actor, {
+        action, hostId: newPairing ? null : hostId, sessionId, userCode: null, secondStep,
+      });
     } catch (error) {
       if (error instanceof M4WritePolicyError || error instanceof PlatformValidationError) {
         const denial = error instanceof M4WritePolicyError ? error : new M4WritePolicyError("invalid_input", error.message);
@@ -242,7 +341,7 @@ export class M4Control {
     };
     const input = { hostId, actor, ...acceptedId, ...confirmation };
     const audit: Omit<RecordOperatorAuditInput, "outcome"> = {
-      actor: actor.email, action, hostId, targetSessionId: sessionId, clientRequestId, connectorKind: "t3",
+      actor: actor.email, action, hostId, targetSessionId: sessionId, clientRequestId, connectorKind: connectorKind ?? "t3",
       ...(secondStep ? { reason: confirmation.reason?.trim() ?? null } : {}),
     };
 
@@ -339,10 +438,13 @@ export class M4Control {
       if (action === "unlink") {
         if (host.status !== "unlinked") {
           intent();
-          await this.adapter.unlinkHost(hostId);
+          if (host.transport !== "outbound_connector") await this.adapter.unlinkHost(hostId);
         }
-        return { host: this.store.unlinkHostPairing(input) };
+        const unlinked = this.store.unlinkHostPairing(input);
+        if (host.transport === "outbound_connector") this.hub?.revokeHost(hostId);
+        return { host: unlinked };
       }
+      const sessionAdapter = this.sessionAdapter(host);
       if (action === "start") {
         const runtimeCeiling = body.runtimeCeiling === undefined ? "approval-required"
           : oneOf(body.runtimeCeiling, ["approval-required", "full-access"] as const, "runtimeCeiling");
@@ -354,13 +456,13 @@ export class M4Control {
         const prompt = body.prompt === undefined ? {} : { prompt: text(body.prompt, "prompt", 120_000) };
         const title = body.title === undefined ? {} : { title: text(body.title, "title") };
         intent();
-        const session = await this.adapter.startSession({ hostId, projectId, driver, runtimeCeiling, ...prompt, ...title, ...selected, ...wireId });
+        const session = await sessionAdapter.startSession({ hostId, projectId, driver, runtimeCeiling, ...prompt, ...title, ...selected, ...wireId });
         this.store.recordOperatorSuccess({ ...audit, targetSessionId: session.sessionId });
         return { session };
       }
 
       if (sessionId === null || sessionId === "") throw new PlatformValidationError("sessionId is required");
-      const session = await this.adapter.readSession(hostId, sessionId);
+      const session = await sessionAdapter.readSession(hostId, sessionId);
       if (action === "send") {
         const requestedMode = oneOf(body.mode ?? "auto", sendDeliveryModes, "mode");
         const resolution = this.store.enforceWritePolicy({
@@ -372,7 +474,7 @@ export class M4Control {
         audit.detail = { forcedQueue, ...(guardReason === null ? {} : { guardReason }) };
         const message = text(body.message, "message", 120_000);
         intent();
-        await this.adapter.sendMessage({ hostId, sessionId, message, mode: effectiveMode, ...wireId });
+        await sessionAdapter.sendMessage({ hostId, sessionId, message, mode: effectiveMode, ...wireId });
         this.store.recordOperatorSuccess(audit);
         return { ok: true, mode: effectiveMode, forcedQueue };
       }
@@ -380,9 +482,11 @@ export class M4Control {
       this.store.enforceWritePolicy({ ...input, action, sessionId, targetRuntimeCeiling: session.runtimeCeiling }, this.config);
       const target = { hostId, sessionId, ...wireId };
       intent();
-      if (action === "interrupt") await this.adapter.interruptSession({ ...target, reason: audit.reason ?? "" });
-      else if (action === "stop") await this.adapter.stopSession({ ...target, reason: audit.reason ?? "" });
-      else await this.adapter.setSessionLifecycle({ ...target, action: lifecycleAction(action) });
+      if (action === "interrupt") await sessionAdapter.interruptSession({ ...target, reason: audit.reason ?? "" });
+      else if (action === "stop") await sessionAdapter.stopSession({ ...target, reason: audit.reason ?? "" });
+      else await sessionAdapter.setSessionLifecycle({ ...target, action: lifecycleAction(action),
+        ...(audit.reason === undefined || audit.reason === null ? {} : { reason: audit.reason }),
+      });
       this.store.recordOperatorSuccess(audit);
       return { ok: true };
     } catch (error) {

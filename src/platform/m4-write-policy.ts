@@ -22,11 +22,13 @@ export const operatorActions = [
   ...sessionWriteActions, "unlink",
   "pair_start", "pair_approve", "full_access_enable", "full_access_revoke",
 ] as const;
+export const connectorOwnerActions = ["credential_ttl_update", "connector_pair_approve", "connector_pair_deny"] as const;
+export type ConnectorOwnerAction = typeof connectorOwnerActions[number];
 export const destructiveActions: readonly string[] = ["stop", "interrupt", "archive", "unlink"];
 export type OperatorAction = typeof operatorActions[number];
 export const decisionOperatorActions = ["decision_approve", "decision_defer"] as const;
 export type DecisionOperatorAction = typeof decisionOperatorActions[number];
-export const operatorAuditActions = [...operatorActions, ...decisionOperatorActions, "lifecycle", "decision_resolve"] as const;
+export const operatorAuditActions = [...operatorActions, ...connectorOwnerActions, ...decisionOperatorActions, "lifecycle", "decision_resolve"] as const;
 export type OperatorAuditAction = typeof operatorAuditActions[number];
 export const policyErrorCodes = [
   "policy_unconfigured", "chief_pm_protected", "session_id_required", "confirmation_required", "reason_required",
@@ -207,7 +209,7 @@ export function validateConfirmation(action: OperatorAction, confirmation: Opera
 }
 
 export function assertHostAccessForAction(
-  host: Pick<OrchestratorHost, "status" | "accessCeiling" | "tokenExpiresAt" | "fullAccessOptIn">,
+  host: Pick<OrchestratorHost, "status" | "accessCeiling" | "tokenExpiresAt" | "fullAccessOptIn"> & Partial<Pick<OrchestratorHost, "transport">>,
   targetRuntimeCeiling: HostAccessCeiling, action: OperatorAction, nowMs = Date.now(),
 ): void {
   if (host.status === "unlinked") {
@@ -216,7 +218,7 @@ export function assertHostAccessForAction(
   if (host.status === "expired" || evaluateTokenExpiry(host.tokenExpiresAt, nowMs).warning === "expired") {
     throw new M4WritePolicyError("host_expired", `cannot ${action} with an expired host pairing`);
   }
-  if (host.status !== "reachable") {
+  if (host.status !== "reachable" && host.transport !== "outbound_connector") {
     throw new M4WritePolicyError("host_not_reachable", `cannot ${action} on a ${host.status} host pairing`);
   }
   if (host.accessCeiling === "read-only") {

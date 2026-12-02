@@ -19,6 +19,9 @@ export interface OrchestratorHost {
   connectorKind: OrchestratorKind;
   hostLabel: string;
   endpointUrl: string;
+  transport: "inbound_oauth" | "outbound_connector";
+  connectorLastSeenAt: string | null;
+  keyFingerprint: string | null;
   externalEnvironmentId: string | null;
   status: HostPairingStatus;
   accessCeiling: HostAccessCeiling;

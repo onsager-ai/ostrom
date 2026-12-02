@@ -51,7 +51,7 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
-  db.exec("DROP TABLE operator_audit_log; DROP TABLE orchestrator_host_pairing");
+  db.exec("DROP TABLE connector_pairing_request; DROP TABLE m4_control_settings; DROP TABLE operator_audit_log; DROP TABLE orchestrator_host_pairing");
   if (fromVersion <= 21) db.exec("DROP TABLE pilot_attempt; DROP TABLE pilot_attempt_unjoined");
   if (fromVersion <= 20) db.exec("DROP TABLE semon_pricing_pilot");
   if (fromVersion <= 19) db.exec("DROP TABLE owner_interaction_hourly");
@@ -64,6 +64,41 @@ function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
   if (fromVersion <= 12) db.exec("ALTER TABLE adoption_snapshot DROP COLUMN archived");
   db.prepare("DELETE FROM platform_schema_version WHERE version >= ?").run(fromVersion);
 }
+
+function rewindConnectorMigration(db: DatabaseSync): string {
+  const table = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'operator_audit_log'").get()?.["sql"];
+  assert(typeof table === "string");
+  db.exec("DROP TABLE connector_pairing_request; DROP TABLE m4_control_settings; DELETE FROM platform_schema_version WHERE version = 26");
+  for (const column of ["transport", "connector_public_key_spki", "connector_key_fingerprint", "connector_token_hash",
+    "connector_token_issued_at", "connector_last_seen_at"]) {
+    db.exec(`ALTER TABLE orchestrator_host_pairing DROP COLUMN ${column}`);
+  }
+  return table.replace(", 'connector_pair_approve', 'connector_pair_deny', 'credential_ttl_update'", "")
+    .replace(" OR action IN ('credential_ttl_update', 'connector_pair_approve', 'connector_pair_deny')", "");
+}
+
+function auditTableBeforeDecisions(table: string): string {
+  return table.replace(", 'decision_approve', 'decision_defer', 'decision_resolve'", "")
+    .replace(" OR action IN ('decision_approve', 'decision_defer')", "");
+}
+
+test("creating a connector pairing prunes expired requests and preserves live requests", (t) => {
+  const store = memory(t);
+  const input = {
+    hostLabel: "host-alpha", connectorKind: "t3" as const, detectedTools: ["t3"], publicKeySpki: "fixture-key",
+    keyFingerprint: "fixture-fingerprint", createdAt: "2026-11-27T04:00:00.000Z",
+  };
+  const expiredAt = "2026-11-27T04:01:00.000Z";
+  const liveUntil = "2026-11-27T04:02:00.000Z";
+  assert(store.createConnectorPairing({ ...input, id: "old", userCode: "AAAA-AAAA", deviceCodeHash: "old-hash", expiresAt: expiredAt }));
+  assert(store.createConnectorPairing({ ...input, id: "live", userCode: "BBBB-BBBB", deviceCodeHash: "live-hash", expiresAt: liveUntil }));
+  assert(store.createConnectorPairing({
+    ...input, id: "new", userCode: "AAAA-AAAA", deviceCodeHash: "new-hash", expiresAt: liveUntil, createdAt: expiredAt,
+  }));
+  assert.equal(store.getConnectorPairingByDeviceHash("old-hash"), null);
+  assert.equal(store.getConnectorPairingByDeviceHash("live-hash")?.id, "live");
+  assert.equal(store.getConnectorPairingByDeviceHash("new-hash")?.id, "new");
+});
 
 test("migration 17 seeds the digest reminder rule on an existing database", (t) => {
   const { db, path } = disk(t);
@@ -885,13 +920,13 @@ function assertM4Denial(store: PlatformStore, action: OperatorAction, code: Poli
   return row;
 }
 
-test("migrations 22–25 upgrade schema 21 and enforce pairing and audit constraints", (t) => {
+test("migrations 22–26 upgrade schema 21 and enforce pairing and audit constraints", (t) => {
   const { db, path } = disk(t);
   rewindMigrations(db, 22);
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 25);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 26);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -928,9 +963,8 @@ test("migrations 22–25 upgrade schema 21 and enforce pairing and audit constra
 
 test("migration 23 keeps existing delivery modes and restores append-only audit constraints", (t) => {
   const { db, path } = disk(t);
-  const table = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'operator_audit_log'").get()?.["sql"];
-  assert(typeof table === "string");
-  const v22 = table.replace(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))", "");
+  const table = rewindConnectorMigration(db);
+  const v22 = auditTableBeforeDecisions(table).replace(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))", "");
   assert.notEqual(v22, table);
   db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version >= 23");
   db.exec(v22);
@@ -942,7 +976,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 25);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 26);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -955,9 +989,8 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
 
 test("migration 24 preserves existing audit rows and appends intents", (t) => {
   const { db, path } = disk(t);
-  const table = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'operator_audit_log'").get()?.["sql"];
-  assert(typeof table === "string");
-  const v23 = table.replace("'intent', ", "");
+  const table = rewindConnectorMigration(db);
+  const v23 = auditTableBeforeDecisions(table).replace("'intent', ", "");
   assert.notEqual(v23, table);
   db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version >= 24");
   db.exec(v23);
@@ -983,10 +1016,8 @@ test("migration 24 preserves existing audit rows and appends intents", (t) => {
 
 test("migration 25 keeps version 24 audit entries and permits connector-free decision actions", (t) => {
   const { db, path } = disk(t);
-  const table = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'operator_audit_log'").get()?.["sql"];
-  assert(typeof table === "string");
-  const v24 = table.replace(", 'decision_approve', 'decision_defer', 'decision_resolve'", "")
-    .replace(" OR action IN ('decision_approve', 'decision_defer')", "");
+  const table = rewindConnectorMigration(db);
+  const v24 = auditTableBeforeDecisions(table);
   assert.notEqual(v24, table);
   db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version = 25");
   db.exec(v24);
@@ -1002,6 +1033,37 @@ test("migration 25 keeps version 24 audit entries and permits connector-free dec
   assert.equal(decision.lastInsertRowid, Number(existing.lastInsertRowid) + 1);
   assert.throws(() => insert.run(null, "send", "intent"), /CHECK constraint failed/);
   assert.throws(() => db.exec("DELETE FROM operator_audit_log"), /operator_audit_log is append-only/);
+});
+
+test("migration 26 preserves inbound credentials and decision audit entries and initializes connector settings", (t) => {
+  const { db, path } = disk(t);
+  const v25 = rewindConnectorMigration(db);
+  db.exec("DROP TABLE operator_audit_log");
+  db.exec(v25);
+  const insert = db.prepare(`INSERT INTO operator_audit_log (occurred_at, actor, connector_kind, action, outcome, detail_json)
+    VALUES ('2026-12-01T00:00:00Z', 'fixture-owner', NULL, ?, 'intent', '{}')`);
+  const existing = insert.run("decision_approve");
+  const before = db.prepare("SELECT * FROM operator_audit_log").get();
+  assert.throws(() => insert.run("connector_pair_approve"), /CHECK constraint failed/);
+  db.prepare(`INSERT INTO orchestrator_host_pairing
+    (id, connector_kind, host_label, endpoint_url, status, token_secret_ref, token_expires_at, created_by, created_at, updated_at)
+    VALUES ('host-alpha', 't3', 'Fixture host', 'https://example.test', 'reachable', 'fixture-ref',
+      '2026-12-30T00:00:00.000Z', 'owner@example.test', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run();
+  const store = PlatformStore.open(path, { now: () => "2026-12-01T00:00:00.000Z" });
+  t.after(() => store.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 26);
+  assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
+  assert.equal(insert.run("connector_pair_approve").lastInsertRowid, Number(existing.lastInsertRowid) + 1);
+  assert.throws(() => insert.run("send"), /CHECK constraint failed/);
+  assert.throws(() => db.exec("DELETE FROM operator_audit_log"), /operator_audit_log is append-only/);
+  const host = store.getOrchestratorHost("host-alpha");
+  assert.equal(host?.transport, "inbound_oauth");
+  assert.equal(host?.connectorLastSeenAt, null);
+  assert.equal(host?.keyFingerprint, null);
+  assert.equal(store.getOrchestratorHostBinding("host-alpha")?.tokenSecretRef, "fixture-ref");
+  assert.equal(store.getM4ControlSettings().credentialTtlDays, 30);
+  assert.equal(store.getM4ControlSettings().updatedBy, null);
+  assert.throws(() => db.exec("UPDATE m4_control_settings SET credential_ttl_days = 0"), /CHECK constraint failed/);
 });
 
 test("host pairing requires HTTPS for non-loopback endpoints", (t) => {

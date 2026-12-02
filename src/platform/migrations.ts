@@ -727,6 +727,55 @@ ${operatorAuditIndexesAndTriggers}
   DROP TABLE operator_audit_log_v24;
   ${operatorAuditIndexesAndTriggers}
   `,
+  `
+  CREATE TABLE m4_control_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    credential_ttl_days INTEGER NOT NULL DEFAULT 30 CHECK (credential_ttl_days BETWEEN 1 AND 365),
+    updated_by TEXT,
+    updated_at TEXT NOT NULL
+  ) STRICT;
+  INSERT INTO m4_control_settings VALUES (1, 30, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
+  ALTER TABLE orchestrator_host_pairing ADD COLUMN transport TEXT NOT NULL DEFAULT 'inbound_oauth'
+    CHECK (transport IN ('inbound_oauth', 'outbound_connector'));
+  ALTER TABLE orchestrator_host_pairing ADD COLUMN connector_public_key_spki TEXT;
+  ALTER TABLE orchestrator_host_pairing ADD COLUMN connector_key_fingerprint TEXT;
+  ALTER TABLE orchestrator_host_pairing ADD COLUMN connector_token_hash TEXT;
+  ALTER TABLE orchestrator_host_pairing ADD COLUMN connector_token_issued_at TEXT;
+  ALTER TABLE orchestrator_host_pairing ADD COLUMN connector_last_seen_at TEXT;
+
+  CREATE TABLE connector_pairing_request (
+    id TEXT PRIMARY KEY,
+    device_code_hash TEXT NOT NULL UNIQUE,
+    user_code TEXT NOT NULL UNIQUE,
+    host_label TEXT NOT NULL,
+    connector_kind TEXT NOT NULL CHECK (connector_kind IN ('t3', 'orca', 'paseo')),
+    detected_tools_json TEXT NOT NULL CHECK (json_valid(detected_tools_json)),
+    public_key_spki TEXT NOT NULL,
+    key_fingerprint TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'consumed')),
+    host_id TEXT REFERENCES orchestrator_host_pairing(id),
+    approved_by TEXT,
+    approved_at TEXT,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX connector_pairing_pending ON connector_pairing_request(status, expires_at);
+
+  ALTER TABLE operator_audit_log RENAME TO operator_audit_log_v25;
+  ${operatorAuditTable(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))",
+    ", 'lifecycle', 'decision_approve', 'decision_defer', 'decision_resolve', 'connector_pair_approve', 'connector_pair_deny', 'credential_ttl_update'",
+    "'intent', 'succeeded', 'blocked', 'failed', 'denied'",
+    " OR action IN ('decision_approve', 'decision_defer') OR action IN ('credential_ttl_update', 'connector_pair_approve', 'connector_pair_deny')")}
+  INSERT INTO operator_audit_log
+    (id, occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode,
+      reason, client_request_id, outcome, detail_json)
+  SELECT id, occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode,
+    reason, client_request_id, outcome, detail_json
+  FROM operator_audit_log_v25;
+  DROP TABLE operator_audit_log_v25;
+  ${operatorAuditIndexesAndTriggers}
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
