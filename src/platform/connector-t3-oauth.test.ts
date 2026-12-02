@@ -167,6 +167,7 @@ async function fixture(t: TestContext, {
   }
   return {
     tokenPath, stateDir, token, code, t3Url, oauthOrigin, toolCalls, pairRequests, exchanges, run, revocations: () => revocations,
+    recordApprovalUrl(url: URL) { approvalUrl = url; },
     async seedState() {
       const keys = generateEd25519Keypair();
       const state: ConnectorState = {
@@ -251,14 +252,15 @@ test("pairing revokes the minted T3 token when the token path cannot be written"
       callbackPort: 0,
       input: undefined,
       onApproval(url) {
+        f.recordApprovalUrl(url);
         const redirect = new URL(url.searchParams.get("redirect_uri") ?? "");
         redirect.searchParams.set("code", f.code);
         redirect.searchParams.set("state", url.searchParams.get("state") ?? "");
-        redirect.searchParams.set("iss", redirect.origin);
+        redirect.searchParams.set("iss", f.oauthOrigin);
         callbackRequest = fetch(redirect);
       },
     },
-  }));
+  }), { code: "EISDIR" });
   assert(callbackRequest);
   const callbackResponse = await callbackRequest;
   assert.equal(callbackResponse.status, 200);
