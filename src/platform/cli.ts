@@ -897,13 +897,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       if (command === "adoption collect") {
         result = await collectAdoption(call, flags, env, fetcher, (options) => {
           if (store !== undefined) return syncKirznerAdoption(store, options, env, fetcher);
-          if (options.mode === "full") {
-            return client.request<Awaited<ReturnType<typeof syncKirznerAdoption>>>("POST", collectKirznerSocketPath, options);
-          }
-          return syncKirznerAdoption({
-            async recordPublishedPostSnapshots(profiles, posts) { await call("POST", "/v1/adoption/published-posts", { profiles, posts }); },
-            async recordPageViewSnapshots(pageViews) { await call("POST", "/v1/adoption/page-views", { pageViews }); },
-          }, options, env, fetcher);
+          return client.request<Awaited<ReturnType<typeof syncKirznerAdoption>>>("POST", collectKirznerSocketPath, options);
         });
       } else if (ownerRequest === undefined) {
         result = await execute(call, command, operand, flags, stdin, env);

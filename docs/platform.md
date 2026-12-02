@@ -219,9 +219,7 @@ is `~/.config/ostrom`. `--kirzner-config <path>` selects a different file.
   "projects": [
     {
       "projectSlug": "fixture-blog.example.test",
-      "slug": "blog",
-      "pathPrefixes": ["/blog/", "/zh/blog/"],
-      "trackedPaths": ["/blog/", "/zh/blog/"]
+      "slug": "blog"
     }
   ]
 }
@@ -236,24 +234,23 @@ config directory as `{ "token": "<token>" }` with mode `0600`. The collector als
 Actors can be DIDs or handles. `uris` optionally selects individual posts and overrides
 their labels and product slugs. Kirzner must already monitor those posts. The Vercel
 `projectSlug` must match Kirzner's `project_slug`. Set the optional `slug` to Ostrom's
-existing project slug to keep its SQLite history and detail links. On a project's newest
-reported date, the collector includes paths matching any configured prefix or tracked
-path. An empty prefix list includes all paths for the project. Configure Kirzner to track
-paths that should get snapshots even on days with no traffic.
+existing project slug to keep its SQLite history and detail links. Ostrom stores every path
+Kirzner reports for the project's newest snapshot date. Remove the obsolete `pathPrefixes`
+and `trackedPaths` keys from older Ostrom configs. The collector ignores both keys.
+Configure Kirzner to track paths that should get snapshots even on days with no traffic.
 
 A full `ostrom adoption collect` also syncs the posted publications from Kirzner. The
 Adoption dashboard lists them under Publications. A supplied publication array replaces
 the cached set, and an older Kirzner response that omits the array preserves the cache.
-The full socket command uses the platform daemon's Kirzner environment and accepts the
-explicit config and token file flags. With `--db`, the CLI uses its own environment.
+Socket collection uses the platform daemon's Kirzner environment and accepts the explicit
+config and token file flags. With `--db`, the CLI uses its own environment.
 
 Use `ostrom adoption collect --posts-only` for Bluesky or `--pages-only` for Vercel.
 Source dates and unknown counts are preserved in SQLite. A failed pull leaves the cache
 available and exits non-zero. Review dates with `ostrom adoption summary --json`.
 
-During rollout, migrate the actor and path selections from the former Bluesky and Vercel
-config files into `adoption-kirzner.json`. Keep the GitHub adoption files and flags.
-The checked-in service commands discover the new config and token by default. Replace
-any local overrides of the old collector flags with the Kirzner flags or default paths.
-Once the first Kirzner pull is verified, retire the old direct-collector files, including
-`adoption-vercel-token.json`.
+During rollout, update both the daemon and the CLI used by `ostrom-adoption-collect.service`.
+Keep the daily timer and the GitHub adoption files and flags. The service discovers the
+Kirzner config and token by default. Replace any local overrides of the old collector flags
+with the Kirzner flags or default paths. Move the legacy `adoption-vercel.json` outside
+the active config directory so a rollback cannot resume direct Vercel collection.

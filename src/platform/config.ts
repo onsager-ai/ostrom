@@ -204,8 +204,6 @@ interface BlueskyPostReference {
 interface AdoptionKirznerProject {
   projectSlug: string;
   slug: string;
-  pathPrefixes: string[];
-  trackedPaths: string[];
 }
 
 export interface AdoptionKirznerConfig {
@@ -222,12 +220,6 @@ function configArray(value: unknown, field: string): unknown[] {
 
 export function isAdoptionRequestPath(value: unknown): value is string {
   return typeof value === "string" && value.startsWith("/") && !/\p{Cc}/u.test(value);
-}
-
-function vercelPaths(value: unknown, field: string): string[] {
-  const paths = configArray(value, field);
-  if (!paths.every(isAdoptionRequestPath)) throw new Error(`invalid ${field}: expected paths beginning with /`);
-  return [...new Set(paths)];
 }
 
 function optionalBlueskyLabel(value: unknown): string | undefined {
@@ -272,14 +264,13 @@ export async function loadAdoptionKirznerConfig(
   const projectSlugs = new Set<string>();
   const localSlugs = new Set<string>();
   const projects = configArray(rawProjects, "Vercel projects").map((entry) => {
-    const { projectSlug, slug = projectSlug, pathPrefixes = [], trackedPaths = [] } = configRecord(entry, "Vercel project");
+    const { projectSlug, slug = projectSlug } = configRecord(entry, "Vercel project");
     if (!isAdoptionSlug(projectSlug) || !isAdoptionSlug(slug) || projectSlugs.has(projectSlug) || localSlugs.has(slug)) {
       throw new Error("Vercel project slugs must be valid and unique");
     }
     projectSlugs.add(projectSlug);
     localSlugs.add(slug);
-    return { projectSlug, slug, pathPrefixes: vercelPaths(pathPrefixes, "Vercel pathPrefixes"),
-      trackedPaths: vercelPaths(trackedPaths, "Vercel trackedPaths") };
+    return { projectSlug, slug };
   });
   return { baseUrl: url.origin, actors, uris, projects };
 }
