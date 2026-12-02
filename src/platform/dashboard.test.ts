@@ -2039,7 +2039,7 @@ test("More's Control pairing summary is never cached and a session-ending answer
   });
   await browserTurn();
   const view = browser.element("view");
-  assert.match(previewText(view), /Control 1 paired · Expiring soon/);
+  assert.match(previewText(view), /Control Threads, pairing and audit 1 paired · Expiring soon/);
   assert.equal(storage.state.records.has("/v1/m4/hosts"), false);
   expired = true;
   browser.navigate("#more");
@@ -2167,6 +2167,8 @@ test("mobile uses Home, Inbox, Lanes and More tabs, More subviews keep one activ
     assert.equal(previewText(element("back-btn")), "More", page);
     assert.equal(element("back-btn").dataset.scope, "more", page);
   }
+  browser.navigate("#more");
+  await browserTurn();
   const light = previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === "Light");
   assert(light);
   light.events.get("click")?.();
