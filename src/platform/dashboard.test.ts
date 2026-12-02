@@ -830,7 +830,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.doesNotMatch(worker.body, /\bcaches\b|\brespondWith\b/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v2"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -896,7 +896,10 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
 });
 
 async function previewFunctions(proxy: boolean, responseFor: (path: string, options: RequestInit) => unknown = () => ({ status: "approved" }),
-  { hash, blockedStorage = false }: { hash?: string; blockedStorage?: boolean } = {}) {
+  { hash, blockedStorage = false, globals = {}, respond }: {
+    hash?: string; blockedStorage?: boolean; globals?: Record<string, unknown>;
+    respond?: (path: string, options: RequestInit) => object | undefined;
+  } = {}) {
   const script = await dashboardScript("./dashboard-v2.html");
   const calls: { path: string; options: RequestInit }[] = [];
   const routes: string[] = [];
@@ -913,7 +916,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   element("host-count").textContent = "Connecting…";
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
-    ({ decisionsView, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
+    ({ read, decisionsView, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
       number, percent, hoursText, seriesDefs })`, {
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
@@ -934,10 +937,14 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
     location, URLSearchParams, AbortSignal,
     async fetch(path: string, options: RequestInit) {
       calls.push({ path, options });
+      const response = respond?.(path, options);
+      if (response) return response;
       if (path.includes("conflict")) return { ok: false, status: 409 };
       if (path === "/v1/lanes/missing/detail") return { ok: false, status: 404 };
-      return { ok: true, json: () => responseFor(path, options) };
+      return { ok: true, status: 200, type: "basic", headers: new Headers({ "content-type": "application/json; charset=utf-8" }),
+        json: () => responseFor(path, options) };
     },
+    ...globals,
   });
   return { functions, calls, routes, token, element, timers, clipboard,
     navigate(hash: string) { location.hash = hash; events.get("hashchange")?.(); } };
@@ -1047,7 +1054,7 @@ test("Inbox requires explicit confirmation before approving, deferring, or reply
         }],
       ]);
       for (const { options } of writes()) {
-        assert.equal(options.redirect, "error");
+        assert.equal(options.redirect, "manual");
         assert.equal(options.referrerPolicy, "same-origin");
         const headers = new Headers(options.headers);
         assert.equal(headers.get("content-type"), "application/json");
@@ -1425,7 +1432,8 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   const find = (tag: string, label?: string) => previewNodes(view).find((node) => node.tag === tag && (label === undefined || node.textContent === label));
   assert.equal(browser.element("snapshot-banner").hidden, true);
   assert.equal(browser.element("host-count").textContent, "0/0 hosts");
-  assert.match(browser.element("snapshot-age").textContent, /^Updated \d+s ago$/);
+  // Fresh data keeps the header quiet.
+  assert.equal(browser.element("snapshot-age").textContent, "");
   for (const id of ["rail-nav", "mobile-nav"]) {
     const nav = browser.element(id);
     assert.equal(nav.children.length, id === "rail-nav" ? 7 : 4);
@@ -1566,6 +1574,240 @@ test("30-second refresh keeps the last good snapshot on failure and discards old
   await browserTurn();
   assert.match(unavailable.element("snapshot-banner").textContent, /^Dashboard unavailable/);
   assert.equal(unavailable.element("host-count").textContent, "Connecting…");
+});
+
+// A minimal IndexedDB stand-in: one object store keyed by path, answering in microtasks like the real one.
+function fakeIndexedDb(records = new Map<string, { path: string; scope: string; cachedAt: number; data: unknown }>()) {
+  const state = { records, deletes: 0 };
+  const answer = (result: () => unknown) => {
+    const request: { result?: unknown; onsuccess?: () => void; onerror?: () => void } = {};
+    queueMicrotask(() => { request.result = result(); request.onsuccess?.(); });
+    return request;
+  };
+  const store = {
+    getAll: () => answer(() => [...records.values()]),
+    put: (record: { path: string; scope: string; cachedAt: number; data: unknown }) => answer(() => records.set(record.path, record)),
+    delete: (path: string) => answer(() => records.delete(path)),
+    clear: () => answer(() => records.clear()),
+  };
+  const database = { createObjectStore() {}, transaction: () => ({ objectStore: () => store }), close() {} };
+  const api = {
+    open() {
+      const request: { result?: unknown; onupgradeneeded?: () => void; onsuccess?: () => void } = {};
+      queueMicrotask(() => { request.result = database; request.onupgradeneeded?.(); request.onsuccess?.(); });
+      return request;
+    },
+    deleteDatabase(name: string) {
+      assert.equal(name, "ostrom-pwa-cache-v1");
+      state.deletes++;
+      records.clear();
+      return {};
+    },
+  };
+  return { state, api };
+}
+const hasSkeleton = (node: PreviewTestElement) => previewNodes(node).some(({ className }) => /\bskel\b/.test(className));
+const hang = () => new Promise<never>(() => {});
+
+test("cached snapshots paint tab switches at once, persist only non-Control reads, and revalidate in the background", async () => {
+  const fixture = operationsFixture();
+  const storage = fakeIndexedDb();
+  let hold = false;
+  const responseFor = (path: string) => hold ? hang() : path === "/v1/m4/hosts" ? { hosts: [] } : fixture.responseFor(path);
+  const browser = await previewFunctions(true, responseFor, { hash: "#system", globals: { indexedDB: storage.api } });
+  await browserTurn();
+  const view = browser.element("view");
+  assert.match(previewText(view), /Per-Host Diagnostics/);
+  assert.equal(hasSkeleton(view), false);
+  browser.navigate("#overview");
+  await browserTurn();
+  const paths = [...storage.state.records.keys()];
+  assert(paths.includes("/v1/health/summary") && paths.includes("/v1/hosts"));
+  assert(browser.calls.some(({ path }) => path === "/v1/m4/hosts"));
+  assert.equal(paths.some((path) => path.startsWith("/v1/m4/")), false, "Control reads never reach IndexedDB");
+  for (const record of storage.state.records.values()) {
+    assert.equal(record.scope, "proxy");
+    assert(Date.now() - record.cachedAt < 60_000);
+  }
+
+  // The network now hangs: the System view still paints from memory, with only the quiet sync line showing.
+  hold = true;
+  browser.navigate("#system");
+  await browserTurn();
+  assert.match(previewText(view), /Per-Host Diagnostics/);
+  assert.equal(hasSkeleton(view), false);
+  assert.equal(browser.element("sync-line").hidden, false);
+  assert.equal(browser.element("snapshot-age").textContent, "");
+  assert(browser.calls.filter(({ path }) => path === "/v1/health/summary").length >= 2, "the switch still revalidates");
+});
+
+test("a cold launch paints the IndexedDB snapshot, and drops expired or other-session entries", async () => {
+  const fixture = operationsFixture();
+  const first = fakeIndexedDb();
+  const seed = await previewFunctions(true, fixture.responseFor, { hash: "#system", globals: { indexedDB: first.api } });
+  await browserTurn();
+  assert.match(previewText(seed.element("view")), /Per-Host Diagnostics/);
+  const saved = [...first.state.records.values()];
+  assert(saved.length > 0);
+
+  const reopen = async (records: typeof saved) => {
+    const storage = fakeIndexedDb(new Map(records.map((record) => [record.path, record])));
+    const browser = await previewFunctions(true, hang, { hash: "#system", globals: { indexedDB: storage.api } });
+    await browserTurn();
+    return { browser, storage, view: browser.element("view") };
+  };
+  const warm = await reopen(saved);
+  assert.match(previewText(warm.view), /Per-Host Diagnostics/);
+  assert.equal(hasSkeleton(warm.view), false);
+  assert.equal(warm.browser.element("host-count").textContent, "0/0 hosts");
+
+  const expired = await reopen(saved.map((record) => ({ ...record, cachedAt: Date.now() - 86_400_001 })));
+  assert.equal(hasSkeleton(expired.view), true);
+  assert.equal(expired.storage.state.records.size, 0);
+
+  const foreign = await reopen(saved.map((record) => ({ ...record, scope: "token:0123456789abcdef" })));
+  assert.equal(hasSkeleton(foreign.view), true);
+  assert.equal(foreign.storage.state.records.size, 0);
+
+  // Without IndexedDB the cache lives in memory only and the view still loads.
+  const memoryOnly = await previewFunctions(true, fixture.responseFor, { hash: "#system" });
+  await browserTurn();
+  assert.match(previewText(memoryOnly.element("view")), /Per-Host Diagnostics/);
+});
+
+test("a 401, 403 or login redirect wipes every cached copy, other tabs and the screen", async () => {
+  const html = new Headers({ "content-type": "text/html; charset=utf-8" });
+  const plain = new Headers({ "content-type": "text/plain; charset=utf-8" });
+  for (const [label, failure] of [
+    ["401", { ok: false, status: 401, type: "basic", headers: plain }],
+    ["403", { ok: false, status: 403, type: "basic", headers: plain }],
+    ["opaqueredirect", { ok: false, status: 0, type: "opaqueredirect", headers: new Headers() }],
+    ["login page", { ok: true, status: 200, type: "basic", headers: html }],
+  ] as const) {
+    const fixture = operationsFixture();
+    const storage = fakeIndexedDb();
+    const shellCaches = new Set(["ostrom-shell-v2", "unrelated"]);
+    const broadcasts: unknown[] = [];
+    const workerMessages: unknown[] = [];
+    class FakeChannel {
+      constructor(name: string) { assert.equal(name, "ostrom-session"); }
+      addEventListener() {}
+      postMessage(data: unknown) { broadcasts.push(data); }
+    }
+    let failing = false;
+    const browser = await previewFunctions(true, fixture.responseFor, {
+      hash: "#system",
+      respond: (path) => failing && path.startsWith("/v1/") ? failure : undefined,
+      globals: {
+        indexedDB: storage.api,
+        BroadcastChannel: FakeChannel,
+        caches: { async keys() { return [...shellCaches]; }, async delete(key: string) { return shellCaches.delete(key); } },
+        navigator: { platform: "", serviceWorker: { controller: { postMessage(message: unknown) { workerMessages.push(message); } } } },
+      },
+    });
+    await browserTurn();
+    const view = browser.element("view");
+    assert.match(previewText(view), /East/, label);
+    assert(storage.state.records.size > 0, label);
+    failing = true;
+    browser.timers.get(30_000)?.();
+    await browserTurn();
+    assert.equal(storage.state.deletes, 1, label);
+    assert.equal(storage.state.records.size, 0, label);
+    assert.deepEqual([...shellCaches], ["unrelated"], label);
+    assert.deepEqual(workerMessages, [{ type: "PURGE_CACHE" }], label);
+    assert.deepEqual(broadcasts, ["ended"], label);
+    const text = previewText(view);
+    assert.match(text, /Sign in again/, label);
+    assert.doesNotMatch(text, /East|Per-Host|Platform/, label);
+    assert.equal(browser.element("host-count").textContent, "Signed out", label);
+    assert.equal(browser.element("snapshot-banner").hidden, true, label);
+    assert.equal(browser.element("sync-line").hidden, true, label);
+    // Later navigation cannot bring cached data back.
+    failing = false;
+    browser.navigate("#lanes");
+    await browserTurn();
+    assert.match(previewText(view), /Sign in again/, label);
+  }
+
+  // Another tab's broadcast clears this one too, and a JSON 403 from Control is a policy answer, not a lost session.
+  const fixture = operationsFixture();
+  const listeners: ((event: { data: unknown }) => void)[] = [];
+  class Listener {
+    addEventListener(_type: string, listener: (event: { data: unknown }) => void) { listeners.push(listener); }
+    postMessage() {}
+  }
+  const json403 = { ok: false, status: 403, type: "basic", headers: new Headers({ "content-type": "application/json" }), json: async () => ({ error: "Denied" }) };
+  const browser = await previewFunctions(true, fixture.responseFor, { hash: "#system", globals: { BroadcastChannel: Listener },
+    respond: (path) => path === "/v1/m4/settings" ? json403 : undefined });
+  await browserTurn();
+  await assert.rejects(browser.functions.read("/v1/m4/settings"), { status: 403 });
+  assert.match(previewText(browser.element("view")), /Per-Host Diagnostics/);
+  assert.equal(listeners.length, 1);
+  listeners[0]?.({ data: "ended" });
+  assert.match(previewText(browser.element("view")), /Sign in again/);
+});
+
+test("the header stays quiet while fresh and shows age only after a minute or when offline", async () => {
+  const fixture = operationsFixture();
+  let now = Date.parse("2026-12-01T09:00:00Z");
+  // The page reads the clock through Date.now() and new Date(); both follow `now`.
+  const FixedDate = Object.assign(function fixedDate(value?: string | number) { return new Date(value ?? now); },
+    { now: () => now, parse: Date.parse, UTC: Date.UTC });
+  const navigator = { platform: "", onLine: true };
+  const browser = await previewFunctions(true, fixture.responseFor, { hash: "#system", globals: { Date: FixedDate, navigator } });
+  await browserTurn();
+  const age = browser.element("snapshot-age");
+  const tick = browser.timers.get(1000);
+  assert(tick);
+  tick();
+  assert.equal(age.textContent, "");
+  now += 59_000;
+  tick();
+  assert.equal(age.textContent, "");
+  now += 66_000;
+  tick();
+  assert.equal(age.textContent, "Updated 2m ago");
+  navigator.onLine = false;
+  tick();
+  assert.equal(age.textContent, "Offline · cached 2m ago");
+
+  // Offline with nothing loaded says so plainly.
+  const empty = await previewFunctions(true, () => { throw new Error("Offline"); },
+    { hash: "#system", globals: { navigator: { platform: "", onLine: false } } });
+  await browserTurn();
+  assert.equal(empty.element("snapshot-age").textContent, "Offline");
+});
+
+test("first-load skeletons show only without a snapshot and never outlive an error", async () => {
+  const fixture = operationsFixture();
+  let failing = false;
+  const pending = await previewFunctions(true, hang, { hash: "#system" });
+  await browserTurn();
+  assert.equal(hasSkeleton(pending.element("view")), true);
+  const skeleton = previewNodes(pending.element("view")).find(({ className }) => /\bskel\b/.test(className));
+  assert.equal(skeleton?.attrs.get("role"), "status");
+
+  const failed = await previewFunctions(true, () => { throw new Error("Down"); }, { hash: "#system" });
+  await browserTurn();
+  assert.equal(hasSkeleton(failed.element("view")), false);
+  assert.match(previewText(failed.element("view")), /Unavailable — retrying in 30s/);
+
+  // With data on screen, a failed refresh keeps it and shows a calm notice instead of an alarm.
+  const browser = await previewFunctions(true, (path) => {
+    if (failing) throw new Error("Down");
+    return fixture.responseFor(path);
+  }, { hash: "#system" });
+  await browserTurn();
+  failing = true;
+  browser.timers.get(30_000)?.();
+  await browserTurn();
+  assert.match(previewText(browser.element("view")), /Per-Host Diagnostics/);
+  assert.equal(hasSkeleton(browser.element("view")), false);
+  assert.equal(browser.element("snapshot-banner").hidden, false);
+  assert.match(browser.element("snapshot-banner").textContent, /^Stale data/);
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.skel-bar \{ animation: none/);
 });
 
 test("mobile uses Home, Inbox, Lanes and More, with Control pinned first in the drawer", async () => {

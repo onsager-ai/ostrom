@@ -1,5 +1,73 @@
-self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+// Caches only the static app shell. API data (/v1/*), /legacy and every other path stay on the network.
+const shellCache = "ostrom-shell-v2";
+const shellTypes = new Map([
+  ["/", "text/html"],
+  ["/manifest.webmanifest", "application/manifest+json"],
+  ["/icons/icon-192.png", "image/png"],
+  ["/icons/icon-512.png", "image/png"],
+  ["/icons/icon-512-maskable.png", "image/png"],
+  ["/icons/apple-touch-icon.png", "image/png"],
+]);
+// A launch waits this long for the network, so an expired Access session reaches its login page; then the cached shell opens.
+const navigationTimeout = 2500;
 
-// Leave each request to the browser's normal network handling.
-self.addEventListener("fetch", () => {});
+// Ostrom never redirects; a redirect, 401 or 403 means Cloudflare Access wants a new sign-in.
+const authFailure = (response) => response.type === "opaqueredirect" || response.redirected
+  || response.status === 401 || response.status === 403;
+const storable = (path, response) => response.ok && response.status === 200 && response.type === "basic"
+  && !response.redirected && (response.headers.get("content-type") ?? "").startsWith(shellTypes.get(path));
+
+async function purge(keep) {
+  const keys = await caches.keys();
+  await Promise.all(keys.filter((key) => key.startsWith("ostrom-") && key !== keep).map((key) => caches.delete(key)));
+}
+async function endSession() {
+  await purge();
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  for (const client of windows) client.postMessage({ type: "SESSION_ENDED" });
+}
+async function fromNetwork(path, request) {
+  const response = await fetch(request ?? path, request ? undefined : { redirect: "manual", cache: "no-store", credentials: "same-origin" });
+  if (authFailure(response)) await endSession();
+  else if (storable(path, response)) await (await caches.open(shellCache)).put(path, response.clone());
+  return response;
+}
+async function respond(event, path) {
+  const navigation = event.request.mode === "navigate";
+  const network = fromNetwork(path, navigation ? event.request : undefined);
+  event.waitUntil(network.catch(() => {}));
+  const cached = caches.open(shellCache).then((cache) => cache.match(path));
+  if (navigation) {
+    let timer;
+    const timeout = new Promise((resolve) => { timer = setTimeout(resolve, navigationTimeout); });
+    try {
+      const response = await Promise.race([network, timeout]);
+      if (response) return response;
+    } catch {
+      // Offline: fall back to the cached shell below.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return (await cached) ?? network;
+}
+
+self.addEventListener("install", (event) => event.waitUntil((async () => {
+  await Promise.allSettled([...shellTypes.keys()].map((path) => fromNetwork(path)));
+  await self.skipWaiting();
+})()));
+self.addEventListener("activate", (event) => event.waitUntil((async () => {
+  await purge(shellCache);
+  await self.clients.claim();
+})()));
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "PURGE_CACHE") event.waitUntil(purge());
+});
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin || url.search || !shellTypes.has(url.pathname)) return;
+  // The shell HTML is answered only for page loads; other requests for "/" keep normal network handling.
+  if ((url.pathname === "/") !== (request.mode === "navigate")) return;
+  event.respondWith(respond(event, url.pathname));
+});
