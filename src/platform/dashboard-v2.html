@@ -432,8 +432,9 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 }
 .fleet-action.fleet-warn { border-color: currentColor }
 .fleet-filter.seg > *, .fleet-sheet-tabs.seg > * { min-width: 44px; min-height: 44px; padding: 6px 10px; font-size: 15px; font-weight: 500 }
-.fleet-sheet-tabs.seg { flex-wrap: wrap }
-.fleet-sheet-tabs.seg > [aria-selected="true"] { background: var(--wash); color: var(--accent); text-decoration: underline }
+.fleet-sheet-tabs.seg { flex-wrap: wrap; border: 0; padding: 0; background: none; gap: 6px }
+.fleet-sheet-tabs.seg > * { background: var(--surface); border: 1px solid var(--border) }
+.fleet-sheet-tabs.seg > [aria-selected="true"] { background: var(--wash); border-color: var(--accent); color: var(--accent); text-decoration: underline }
 .fleet-focused { outline: 2px solid var(--accent); outline-offset: -2px; scroll-margin-top: 112px }
 .fleet-topology { gap: 24px }
 .fleet-topology .lineup { justify-content: space-between; gap: 12px }
@@ -2810,6 +2811,9 @@ dialog.fleet-inspector {
   let pressedBackdrop = false;
   inspector.addEventListener("pointerdown", (event) => { pressedBackdrop = event.target === inspector; });
   inspector.addEventListener("click", (event) => { if (pressedBackdrop && event.target === inspector) closeInspector(); });
+  let pressedFleetBackdrop = false;
+  fleetSheet.addEventListener("pointerdown", (event) => { pressedFleetBackdrop = event.target === fleetSheet; });
+  fleetSheet.addEventListener("click", (event) => { if (pressedFleetBackdrop && event.target === fleetSheet) closeFleetSheet(); });
   inspectorDetail.addEventListener("click", (event) => {
     if (!inspected?.lane || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -2900,7 +2904,8 @@ dialog.fleet-inspector {
       const start = page * pageSize;
       const visible = paged ? rows.slice(start, start + pageSize) : rows;
       const empty = selected === "live" ? "No live sessions." : selected === "recent" ? "No sessions settled in the last 24 hours."
-        : scope === "finished" ? "No finished sessions." : "No stale sessions.";
+        : selected === "history" && !history.length ? "No finished or stale sessions."
+          : scope === "finished" ? "No finished sessions." : "No stale sessions.";
       const content = [];
       if (selected === "live") {
         const managerState = manager ? sessionStatus(manager.status).toLowerCase() : "untracked";
