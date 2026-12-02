@@ -158,6 +158,39 @@ kbd { font: inherit; color: var(--muted) }
 }
 .view { display: grid; align-content: start; gap: 14px; padding: 16px 22px 28px; min-width: 0; overflow-wrap: anywhere }
 .snapshot-banner { padding: 8px 14px; color: var(--risk); background: var(--risk-wash) }
+.snapshot-banner.calm { color: var(--muted); background: var(--raised) }
+/* A quiet 2px sweep along the header's bottom edge while a view revalidates; it only shows if the refresh takes a moment. */
+.sync-line { position: absolute; inset: auto 0 -1px; height: 2px; overflow: hidden; pointer-events: none; animation: sync-show .2s .4s both }
+.sync-line::after {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 30%;
+  background: color-mix(in srgb, var(--emerald) 60%, transparent); animation: sync-sweep 1.2s ease-in-out infinite;
+}
+@keyframes sync-show { from { opacity: 0 } to { opacity: 1 } }
+@keyframes sync-sweep { from { transform: translateX(-100%) } to { transform: translateX(340%) } }
+.skel { display: grid; gap: 8px; min-width: 0 }
+.skel-bar {
+  display: block; height: 12px; border-radius: 4px;
+  background: linear-gradient(90deg, var(--raised) 30%, color-mix(in srgb, var(--raised) 45%, var(--surface)) 50%, var(--raised) 70%) 0 0 / 300% 100%;
+  animation: skel-shimmer 1.6s linear infinite;
+}
+@keyframes skel-shimmer { from { background-position: 100% 0 } to { background-position: 0 0 } }
+.skel-row { height: 32px }
+.skel-rows .skel-row { height: 40px }
+.home-lanes .skel-row { height: 56px }
+.skel-item { height: 52px }
+.skel-line { height: 20px }
+.skel-short { width: 60% }
+.skel-title { width: 35%; height: 13px }
+.skel-chart { height: 214px }
+.skel-kpi { display: grid; gap: 6px; align-content: start }
+.skel-label { width: 55% }
+.skel-value { width: 40%; height: 24px }
+.skel-foot { width: 80%; height: 28px }
+@media (prefers-reduced-motion: reduce) {
+  .skel-bar { animation: none; background: var(--raised) }
+  .sync-line { animation: none }
+  .sync-line::after { animation: none; width: 100%; opacity: .5 }
+}
 .ops-row { display: grid; gap: 2px; padding: 7px 0; border-bottom: 1px solid var(--line); min-width: 0 }
 .ops-row:last-child, .band > details:last-child { border-bottom: 0 }
 .ops-row .lineup { gap: 4px 7px }
@@ -448,6 +481,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         <button id="theme-toggle" class="icon-btn" type="button"></button>
         <button id="cmd-open" class="cmd-trigger" type="button" aria-label="Command palette" aria-haspopup="dialog"><span class="cmd-label">Jump </span><kbd id="shortcut">Ctrl+K</kbd></button>
       </div>
+      <div id="sync-line" class="sync-line" aria-hidden="true" hidden></div>
     </header>
     <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
     <main id="view" class="view"><h1>Home</h1></main>
@@ -558,10 +592,149 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   const timestamp = (value) => value ? `${value.replace("T", " ").slice(0, 16)} UTC` : "—";
   const dataText = (value) => typeof value === "string" ? value : value == null ? "—" : JSON.stringify(value, null, 2);
 
+  // The last good GET response per API path, so tab switches and cold launches render at once while the network revalidates.
+  // Control (/v1/m4/*) reads and every write stay out of it. IndexedDB keeps a copy for at most a day, tagged with the session scope.
+  const snapshotTtl = 86_400_000;
+  const cacheDatabase = "ostrom-pwa-cache-v1";
+  const snapshots = new Map();
+  const snapshotPaths = new Set([
+    "/v1/adoption", "/v1/adoption/detail", "/v1/decisions", "/v1/digest", "/v1/factory", "/v1/friction",
+    "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes", "/v1/prs", "/v1/reminders", "/v1/spend/summary",
+  ]);
+  const laneSlugPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+  function cacheable(path) {
+    if (!path.startsWith("/v1/")) return false;
+    const { pathname } = new URL(path, "https://ostrom.invalid");
+    if (snapshotPaths.has(pathname)) return true;
+    const laneDetailPath = /^\/v1\/lanes\/([^/]+)\/detail$/.exec(pathname);
+    return laneDetailPath !== null && laneSlugPattern.test(laneDetailPath[1]);
+  }
+  function fresh(cachedAt) {
+    if (!Number.isFinite(cachedAt)) return false;
+    const age = Date.now() - cachedAt;
+    return age >= 0 && age < snapshotTtl;
+  }
+  let cacheOnly = false;
+  let cacheOldest = Infinity;
+  let cacheScope = null;
+  let database;
+  let sessionEnded = false;
+  const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("ostrom-session") : null;
+  sessionChannel?.addEventListener("message", ({ data }) => { if (data === "ended") endSession(false); });
+  function settled(operation) {
+    return new Promise((resolve, reject) => {
+      operation.onsuccess = () => resolve(operation.result);
+      operation.onerror = () => reject(operation.error);
+    });
+  }
+  function openDatabase() {
+    return new Promise((resolve) => {
+      try {
+        const opening = indexedDB.open(cacheDatabase, 1);
+        opening.onupgradeneeded = () => opening.result.createObjectStore("snapshots", { keyPath: "path" });
+        opening.onsuccess = () => {
+          opening.result.onversionchange = () => opening.result.close();
+          resolve(opening.result);
+        };
+        opening.onerror = opening.onblocked = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+  const snapshotStore = (db, mode) => db.transaction("snapshots", mode).objectStore("snapshots");
+  // A non-identifying scope: Access mode, or a truncated hash of the loopback token. Ostrom has no principal read to key on.
+  async function sessionScope() {
+    if (proxyAuth) return "proxy";
+    if (!token || !globalThis.crypto?.subtle) return null;
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
+    return `token:${[...digest.slice(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+  }
+  async function hydrateSnapshots() {
+    cacheScope = await sessionScope();
+    if (cacheScope === null || sessionEnded) return;
+    database = openDatabase();
+    const db = await database;
+    if (!db || sessionEnded) return;
+    const records = await settled(snapshotStore(db, "readonly").getAll());
+    if (sessionEnded) return;
+    const store = snapshotStore(db, "readwrite");
+    if (records.some(({ scope }) => scope !== cacheScope)) {
+      store.clear();
+      return;
+    }
+    for (const { path, cachedAt, data } of records) {
+      if (!fresh(cachedAt) || !cacheable(path)) store.delete(path);
+      else if (!snapshots.has(path)) snapshots.set(path, { data, cachedAt });
+    }
+  }
+  function remember(path, data) {
+    if (sessionEnded || !cacheable(path)) return;
+    const cachedAt = Date.now();
+    snapshots.set(path, { data, cachedAt });
+    void database?.then((db) => {
+      if (db && !sessionEnded) snapshotStore(db, "readwrite").put({ path, scope: cacheScope, cachedAt, data });
+    }).catch(() => {});
+  }
+  // Wipes every cached copy in this tab, the device store, the shell cache and other open tabs, then leaves no private data on screen.
+  function endSession(broadcast = true) {
+    if (sessionEnded) return;
+    sessionEnded = true;
+    snapshots.clear();
+    try { sessionStorage.removeItem(pairingStorageKey); } catch {}
+    const opened = database;
+    database = undefined;
+    void opened?.then((db) => db?.close());
+    try {
+      globalThis.indexedDB?.deleteDatabase(cacheDatabase);
+    } catch {
+      // Storage is blocked, so nothing was persisted.
+    }
+    void globalThis.caches?.keys()
+      .then((keys) => Promise.all(keys.filter((key) => key.startsWith("ostrom-")).map((key) => caches.delete(key))))
+      .catch(() => {});
+    globalThis.navigator?.serviceWorker?.controller?.postMessage({ type: "PURGE_CACHE" });
+    if (broadcast) sessionChannel?.postMessage("ended");
+    activeView = undefined;
+    refreshGeneration++;
+    for (const id of ["palette", "more-sheet"]) byId(id).close();
+    byId("cmd-results").replaceChildren();
+    byId("crumbs").replaceChildren(el("span", "Session ended"));
+    for (const id of ["snapshot-banner", "toast"]) {
+      const node = byId(id);
+      if (!node) continue;
+      node.textContent = "";
+      node.hidden = true;
+    }
+    byId("sync-line").hidden = true;
+    byId("snapshot-age").textContent = moreHint.textContent = "";
+    byId("host-count").textContent = "Signed out";
+    byId("hosts").className = "pill";
+    byId("hosts").title = "";
+    updateBadge([]);
+    const view = byId("view");
+    view.classList.remove("flush");
+    view.replaceChildren(heading("Session ended"),
+      note("Sign in again to keep using the dashboard. Data cached on this device was cleared."),
+      group("div", "lineup", button("Sign in again", () => location.reload(), "btn-primary")));
+  }
+  // Cloudflare Access answers an expired session with a redirect to its login page; Ostrom itself never redirects.
+  // A JSON 403 is an M4 policy answer for this owner, and a write's plain 403 is a proxy check, not a lost session.
+  function sessionExpired(response, write) {
+    const type = () => response.headers.get("content-type") ?? "";
+    return response.type === "opaqueredirect" || response.status === 401
+      || (response.status === 403 && !write && !type().includes("json")) || (response.ok && type().startsWith("text/html"));
+  }
   async function read(path, payload) {
+    if (cacheOnly && payload === undefined) {
+      const hit = snapshots.get(path);
+      if (!hit || !fresh(hit.cachedAt)) throw Object.assign(new Error("Not cached"), { cacheMiss: true });
+      cacheOldest = Math.min(cacheOldest, hit.cachedAt);
+      return hit.data;
+    }
     const headers = proxyAuth ? {} : { Authorization: `Bearer ${token}` };
     const timeout = path.startsWith("/v1/m4/") ? 65_000 : 10_000;
-    const request = { headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(timeout) };
+    const request = { headers, cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(timeout) };
     if (payload !== undefined) {
       headers["Content-Type"] = "application/json";
       request.method = "POST";
@@ -570,12 +743,18 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       request.body = JSON.stringify(payload);
     }
     const response = await fetch(path, request);
+    if (sessionExpired(response, payload !== undefined)) {
+      endSession();
+      throw Object.assign(new Error("Your session ended. Sign in again."), { status: response.status || 401, sessionEnded: true });
+    }
     if (!response.ok) {
       const failure = path.startsWith("/v1/m4/") ? await response.json().catch(() => null) : null;
       throw Object.assign(new Error(failure?.error ?? `Platform returned HTTP ${response.status}.`),
         { status: response.status, code: failure?.code });
     }
-    return response.json();
+    const data = await response.json();
+    if (payload === undefined) remember(path, data);
+    return data;
   }
   function errorMessage(error) {
     if (error.code === "owner_identity_required") return "A verified owner sign-in through Cloudflare Access is required.";
@@ -587,12 +766,33 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   let mountingView;
   let activeView;
   let refreshGeneration = 0;
+  let lastRefresh = 0;
   const refreshInterval = 30_000;
+  // First-load placeholders shaped like the content they stand in for, so it drops in without moving the page.
+  const skeletonBars = (...names) => names.map((name) => el("span", "", `skel-bar ${name}`));
+  const skeletonKpis = (count) => Array.from({ length: count },
+    () => group("div", "kpi-cell skel-kpi", ...skeletonBars("skel-label", "skel-value", "skel-foot")));
+  function skeleton(kind = "rows", label = "Loading…") {
+    const bars = skeletonBars;
+    const kpiCells = (count) => group("div", "kpi-grid", ...skeletonKpis(count));
+    const shapes = {
+      rows: () => bars("skel-row", "skel-row", "skel-row", "skel-row"),
+      lines: () => bars("skel-line", "skel-line", "skel-line skel-short"),
+      chart: () => bars("skel-chart"),
+      inbox: () => bars("skel-item", "skel-item", "skel-item"),
+      factory: () => [kpiCells(6), group("div", "band stack", ...bars("skel-title", "skel-line skel-short", "skel-chart"))],
+      bands: () => [0, 1].map(() => group("div", "band stack", ...bars("skel-title", "skel-row", "skel-row", "skel-row"))),
+    };
+    const shape = group("div", `skel skel-${kind}`, ...shapes[kind]());
+    shape.setAttribute("role", "status");
+    shape.setAttribute("aria-label", label);
+    return shape;
+  }
   // `fail` lets a view clear status text that lives outside the load target, so nothing stays on "Loading…".
   function load(target, request, render, loading = "Loading…", fail) {
-    target.replaceChildren(note(loading));
+    target.replaceChildren(skeleton(target.dataset.skeleton, loading));
     if (mountingView) {
-      mountingView.loads.push({ request, render, target, fail });
+      mountingView.loads.push({ request, render, target, fail, shown: false });
       return refreshView;
     }
     // The same view component can also be mounted on its own.
@@ -604,7 +804,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         const data = await request();
         if (current === generation && target.isConnected) render(data);
       } catch (error) {
-        if (current === generation && target.isConnected) {
+        if (current === generation && target.isConnected && !error.sessionEnded) {
           target.replaceChildren(loadError(errorMessage(error)));
           fail?.(error);
         }
@@ -613,36 +813,82 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     void reload();
     return reload;
   }
+  // Paints a view from the snapshot cache before the network answers. Every request issues its reads up front,
+  // so the cache-only window closes before this returns and the renders land in microtasks, ahead of the first paint.
+  function renderCached(snapshot) {
+    if (!snapshots.size) return;
+    cacheOnly = true;
+    cacheOldest = Infinity;
+    let pending;
+    try {
+      pending = snapshot.loads.map(({ request }) => {
+        try { return request(); } catch (error) { return Promise.reject(error); }
+      });
+    } finally {
+      cacheOnly = false;
+    }
+    const cachedAt = cacheOldest;
+    void Promise.allSettled(pending).then((results) => {
+      if (snapshot !== activeView || snapshot.updatedAt != null || sessionEnded) return;
+      results.forEach((result, index) => {
+        if (result.status !== "fulfilled") return;
+        snapshot.loads[index].render(result.value);
+        snapshot.loads[index].shown = true;
+      });
+      if (snapshot.loads.some(({ shown }) => shown)) {
+        snapshot.updatedAt = cachedAt;
+        updateSnapshotAge();
+      }
+    });
+  }
+  function ago(ms) {
+    return ms < 60_000 ? "just now" : `${duration(ms)} ago`;
+  }
+  // Quiet while data is under a minute old; the text changes at most once a minute.
   function updateSnapshotAge() {
     const updatedAt = activeView?.updatedAt;
-    byId("snapshot-age").textContent = updatedAt == null ? ""
-      : `Updated ${duration(Math.max(0, Date.now() - updatedAt))} ago`;
+    const elapsed = updatedAt == null ? null : Math.max(0, Date.now() - updatedAt);
+    const text = navigator.onLine === false ? elapsed === null ? "Offline" : `Offline · cached ${ago(elapsed)}`
+      : elapsed === null || elapsed < 60_000 ? "" : `Updated ${ago(elapsed)}`;
+    const age = byId("snapshot-age");
+    if (age.textContent !== text) age.textContent = text;
     activeView?.updateCountdowns?.();
   }
   async function refreshView() {
-    if (!activeView) return;
+    if (!activeView || sessionEnded) return;
     const snapshot = activeView;
     const generation = ++refreshGeneration;
     const banner = byId("snapshot-banner");
+    lastRefresh = Date.now();
+    byId("sync-line").hidden = false;
     try {
       const results = await Promise.all(snapshot.loads.map(({ request }) => request()));
       if (generation !== refreshGeneration) return;
-      snapshot.loads.forEach(({ render }, index) => render(results[index]));
+      snapshot.loads.forEach((load, index) => {
+        load.render(results[index]);
+        load.shown = true;
+      });
       snapshot.updatedAt = Date.now();
       banner.hidden = true;
       updateSnapshotAge();
     } catch (error) {
-      if (generation !== refreshGeneration) return;
+      if (generation !== refreshGeneration || error.sessionEnded) return;
       const offline = navigator.onLine === false;
+      const cached = snapshot.updatedAt != null;
       banner.textContent = offline
-        ? `You are offline — ${snapshot.updatedAt == null ? "nothing loaded yet" : "showing the last loaded data"}. Refreshes when you reconnect.`
-        : `${snapshot.updatedAt == null ? "Dashboard unavailable" : "Stale data"} — retrying in 30s. ${errorMessage(error)}`;
-      banner.hidden = false;
+        ? `You are offline — ${cached ? "showing the last loaded data" : "nothing loaded yet"}. Refreshes when you reconnect.`
+        : `${cached ? "Stale data" : "Dashboard unavailable"} — retrying in 30s. ${errorMessage(error)}`;
+      banner.classList.toggle("calm", cached);
+      // Offline with data on screen, the header's "Offline · cached" line says enough.
+      banner.hidden = offline && cached;
       for (const { fail } of snapshot.loads) fail?.(error);
-      // Replace first-load placeholders so a failed view does not look like it is still loading.
-      if (snapshot.updatedAt == null) {
-        for (const { target } of snapshot.loads) target?.replaceChildren(loadError(offline ? "Unavailable offline." : "Unavailable — retrying in 30s."));
+      // Replace placeholders that never got data, so a failed view does not look like it is still loading.
+      for (const { target, shown } of snapshot.loads) {
+        if (!shown) target?.replaceChildren(loadError(offline ? "Unavailable offline." : "Unavailable — retrying in 30s."));
       }
+      updateSnapshotAge();
+    } finally {
+      if (generation === refreshGeneration) byId("sync-line").hidden = true;
     }
   }
   window.addEventListener("offline", () => void refreshView());
@@ -720,7 +966,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     if (page === "lane" && kind && key === undefined) {
       try {
         const slug = decodeURIComponent(kind);
-        return /^[a-z\d][\w.-]{0,127}$/i.test(slug) ? { page: "lanes", slug } : { page: "lanes" };
+        return laneSlugPattern.test(slug) ? { page: "lanes", slug } : { page: "lanes" };
       } catch { return { page: "lanes" }; }
     }
     if (page === "adoption" && adoptionTabs.some(([value]) => value === kind) && extra === undefined) {
@@ -1040,6 +1286,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   }
   function rangeArea(target) {
     const output = el("div", "", "stack");
+    output.dataset.skeleton = "factory";
     const custom = group("form", "custom-bar");
     custom.hidden = true;
     const from = el("input");
@@ -1158,6 +1405,11 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const fleet = el("div", "", "stack home-fleet");
     const activity = el("div", "", "stack home-activity");
     const pulseNote = note("");
+    pulse.dataset.skeleton = "rows";
+    activity.dataset.skeleton = "chart";
+    fleet.dataset.skeleton = "lines";
+    // The KPIs fill in once two loads land; hold their space until then.
+    kpis.append(...skeletonKpis(4));
     target.append(title, attention, kpis, band("Active Lanes Pulse", pulseNote, pulse),
       band("Fleet Hosts", fleet), band("Factory Activity · 7 days", activity));
 
@@ -1195,9 +1447,13 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       }) : [note("No active lanes.")]), ...(open.length > top.length
         ? [link(`View all ${number(open.length)} active lanes →`, "#lanes", "back-link home-more")] : []));
       pulseNote.textContent = open.length > top.length ? `Top ${top.length} of ${number(open.length)} active lanes, most urgent first` : "";
-    });
+    }, "Loading…", clearKpis);
     let counts;
     let factory;
+    // A failed first load must not leave the KPI placeholders up.
+    function clearKpis() {
+      if (!counts || !factory) kpis.replaceChildren();
+    }
     function renderKpis() {
       if (!counts || !factory) return;
       const i = factory.ownerInteractionsPerUnit;
@@ -1214,9 +1470,13 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       factory = result;
       renderKpis();
       activity.replaceChildren(factoryChart(result));
-    });
-    // Fleet hosts are the telemetry hosts the header counts; Control pairings are a separate, optional read.
-    load(fleet, () => Promise.all([read("/v1/hosts"), read("/v1/m4/hosts").catch(() => null)]), ([hosts, control]) => {
+    }, "Loading…", clearKpis);
+    // Fleet hosts are the telemetry hosts the header counts; Control pairings are a separate, optional read that is
+    // never cached, so a cached paint leaves their line out until the network answers.
+    load(fleet, () => Promise.all([read("/v1/hosts"), read("/v1/m4/hosts").catch((error) => {
+      if (error.sessionEnded) throw error;
+      return error.cacheMiss ? undefined : null;
+    })]), ([hosts, control]) => {
       const connected = hosts.filter(({ connectionState }) => connectionState === "connected").length;
       const paired = control?.hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
       const controlLine = paired === undefined ? note("Control pairings unavailable.")
@@ -1225,7 +1485,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         note(hosts.length ? `${number(connected)} of ${number(hosts.length)} hosts connected` : "No hosts registered."),
         ...(hosts.length ? [group("div", "lineup", ...hosts.map(({ hostId, label, connectionState }) =>
           pill(`${label || hostId} · ${words(connectionState)}`, hostTones[connectionState] ?? "")))] : []),
-        controlLine);
+        ...(control === undefined ? [] : [controlLine]));
     });
   }
 
@@ -1458,6 +1718,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     }, "Digest window");
     const preview = el("p", "", "muted");
     const reader = group("details", "", el("summary", "View full digest"), markdown);
+    output.dataset.skeleton = "bands";
     const reload = load(output, readOperations, ({ health, digest, friction, prs, alerts, stalledIds }) => {
       output.replaceChildren(
         opsBand("Per-Host Diagnostics", hostRows(health), "No hosts tracked."),
@@ -1520,6 +1781,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   function factoryView(target) {
     const range = el("section", "", "stack");
     const diagnostics = el("div", "", "stack");
+    diagnostics.dataset.skeleton = "bands";
     target.append(range, diagnostics);
     rangeArea(range);
     const periods = [["daily", "Today"], ["weekly", "This Week"], ["monthly", "Month"]];
@@ -1747,6 +2009,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     }
 
     renderInbox();
+    list.dataset.skeleton = "inbox";
     load(list, () => Promise.all([read("/v1/lanes"), read("/v1/reminders"), read(decisionsPath)]), (data) => {
       if (busy) return;
       [lanes, reminders, decisions] = data;
@@ -1887,6 +2150,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const back = link("← Lanes", "#lanes", "back-link");
     const header = group("header", "sec-head", title, stateBadge, back);
     const body = el("section", "", "stack");
+    body.dataset.skeleton = "bands";
     const panel = el("div", "", "stack");
     let tab = "prs";
     let panels;
@@ -2671,6 +2935,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 
   const view = byId("view");
   function navigate(focus = false) {
+    if (sessionEnded) return;
     if (location.hash === "#report" || location.hash === "#digests") history.replaceState(null, "", "#overview");
     const selected = pairingCallback ? { page: "control", tab: "pairing" } : route();
     for (const { page, item } of navItems) {
@@ -2700,6 +2965,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       else ({ overview: overviewView, decisions: decisionsView, lanes: lanesView, factory: factoryView, adoption: adoptionView, system: systemView,
         control: controlView })[selected.page](view, selected);
       mountingView = undefined;
+      renderCached(snapshot);
       void refreshView();
     }
     if (focus) {
@@ -2710,13 +2976,27 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     }
   }
   window.addEventListener("hashchange", () => navigate(true));
-  navigate();
+  const hydrated = (token || proxyAuth) && globalThis.indexedDB ? hydrateSnapshots().catch(() => {}) : undefined;
+  if (hydrated) {
+    // Give the device cache a moment so a cold launch opens on the last snapshot rather than placeholders.
+    void Promise.race([hydrated, new Promise((resolve) => setTimeout(resolve, 150))]).then(() => {
+      navigate();
+      void hydrated.then(() => { if (activeView && activeView.updatedAt == null) renderCached(activeView); });
+    });
+  } else navigate();
   if (token || proxyAuth) {
     setInterval(refreshView, refreshInterval);
     setInterval(updateSnapshotAge, 1000);
+    // Coming back to the app revalidates at once, so an expired sign-in is caught before stale data lingers.
+    const revalidate = () => {
+      if (document.visibilityState !== "hidden" && Date.now() - lastRefresh > 5_000) void refreshView();
+    };
+    window.addEventListener("focus", revalidate);
+    window.addEventListener("visibilitychange", revalidate);
   }
   try {
     if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", ({ data }) => { if (data?.type === "SESSION_ENDED") endSession(); });
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
   } catch {
