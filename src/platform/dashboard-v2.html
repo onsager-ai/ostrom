@@ -34,6 +34,12 @@
   --risk: light-dark(#a32f35, #efa09f);
   --risk-wash: color-mix(in srgb, #e5484d 13%, transparent);
   --blue: #60a5fa;
+  /* Okabe-Ito based chart series: distinct hues that stay apart under common colour-vision deficiencies. */
+  --series-blue: light-dark(#0b6aa2, #56b4e9);
+  --series-orange: light-dark(#a85a00, #e69f00);
+  --series-purple: light-dark(#a3407a, #e08ec0);
+  --series-baseline: light-dark(#6b6b74, #a1a1aa);
+  --tabbar: 50px;
   --radius: 6px;
   --card-radius: 9px;
   font: 13px/1.4 Inter, system-ui, sans-serif;
@@ -70,7 +76,21 @@ a { color: inherit; text-decoration: none }
 .brand-mark { width: 22px; height: 22px; flex: none }
 .nav-group { display: grid; gap: 2px }
 .nav-btn, .copy-btn { border-radius: var(--radius); color: var(--muted); text-align: left; min-width: 0 }
-.nav-btn:hover, .copy-btn:hover, .crumbs a:hover, .icon-btn:hover { background: var(--hover); color: var(--ink) }
+/* Hover styles stay off touch screens, where a tap can leave the last item highlighted. */
+@media (hover: hover) {
+  .nav-btn:hover, .copy-btn:hover, .crumbs a:hover, .icon-btn:hover { background: var(--hover); color: var(--ink) }
+  .btn-ghost:enabled:hover { background: var(--raised) }
+  .home-lane:hover { color: var(--accent) }
+  .back-link:hover { text-decoration: underline }
+  summary:hover { color: var(--ink) }
+  .kpi-grid a.kpi-cell:hover { border-color: var(--border); background: color-mix(in srgb, var(--surface) 70%, var(--raised)) }
+  a.kpi-cell:hover { background: var(--hover) }
+  .seg button:hover { color: var(--ink) }
+  .subtabs a:hover, .subtabs button:hover { color: var(--ink) }
+  .inbox-item:hover, .lane-row:hover, a.data-row:hover { background: var(--hover) }
+  .btn-primary:enabled:hover { background: #28654a }
+  .cmd-item:hover { background: var(--wash) }
+}
 .nav-btn[aria-current="page"] { background: var(--wash); color: var(--ink); font-weight: 600 }
 .nav-btn[aria-current="page"] .icon { color: var(--accent) }
 .nav-badge { margin-left: auto; color: var(--accent) }
@@ -100,7 +120,6 @@ a { color: inherit; text-decoration: none }
 .cmd-trigger, .btn-ghost, .btn-primary { padding: 5px 11px; min-height: 28px; border-radius: var(--radius); background: var(--raised) }
 .cmd-trigger, .btn-ghost { border: 1px solid var(--line) }
 .btn-ghost { background: var(--surface); font-weight: 550 }
-.btn-ghost:enabled:hover { background: var(--raised) }
 .cmd-trigger { color: var(--muted); white-space: nowrap; min-height: 26px; padding-block: 3px }
 kbd { font: inherit; color: var(--muted) }
 .cmd-trigger .icon { display: none }
@@ -129,7 +148,6 @@ kbd { font: inherit; color: var(--muted) }
 .home-lanes { display: grid }
 .home-lane { min-height: 44px; padding: 6px 0; border-bottom: 1px solid var(--line) }
 .home-lane:last-child { border-bottom: 0 }
-.home-lane:hover { color: var(--accent) }
 .home-lane-progress { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .home-fleet .pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere }
 @media (display-mode: standalone) {
@@ -148,9 +166,7 @@ kbd { font: inherit; color: var(--muted) }
 .ops-row a { font-weight: 600 }
 .back-link { margin-left: auto; text-decoration: none }
 .ops-row a, .back-link { display: inline-flex; align-items: center; min-height: 24px }
-.back-link:hover { text-decoration: underline }
 summary { cursor: pointer; color: var(--muted); padding: 5px 0; width: fit-content }
-summary:hover { color: var(--ink) }
 .digest-markdown { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 6px 0 0; padding: 10px 12px; border-radius: var(--radius); background: var(--raised) }
 .spend-meter { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 9px; overflow: hidden; background: var(--raised); accent-color: var(--accent) }
 .spend-meter::-webkit-progress-bar { background: var(--raised) }
@@ -173,8 +189,6 @@ summary:hover { color: var(--ink) }
 .kpi-cell { display: grid; align-content: start; gap: 3px; min-width: 0; padding: 7px 8px; margin: -7px -8px; border-radius: 8px }
 .kpi-grid .kpi-cell { margin: 0; padding: 11px 13px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
 .kpi-grid a.kpi-cell { transition: border-color .12s, background-color .12s }
-.kpi-grid a.kpi-cell:hover { border-color: var(--border); background: color-mix(in srgb, var(--surface) 70%, var(--raised)) }
-a.kpi-cell:hover { background: var(--hover) }
 .kpi-val { font-size: 22px; font-weight: 650; letter-spacing: -.025em; line-height: 1.1; font-variant-numeric: tabular-nums }
 .kpi-lbl { font-weight: 550 }
 .kpi-cell > .lineup:has(> .kpi-val) { align-items: baseline; gap: 5px }
@@ -188,11 +202,9 @@ a.kpi-cell:hover { background: var(--hover) }
 .seg { gap: 2px; width: fit-content; max-width: 100%; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface) }
 .seg button, .subtabs a, .subtabs button { padding: 4px 8px; color: var(--muted) }
 .seg button { min-height: 24px; border-radius: 6px; font-weight: 550; white-space: nowrap }
-.seg button:hover { color: var(--ink) }
 .seg button[aria-pressed="true"] { color: var(--ink); background: var(--raised); box-shadow: 0 0 0 1px var(--line) }
 .subtabs { gap: 2px; border-bottom: 1px solid var(--line) }
 .subtabs a, .subtabs button { padding: 7px 8px 8px; margin-bottom: -1px; border-bottom: 2px solid transparent; font-weight: 550 }
-.subtabs a:hover, .subtabs button:hover { color: var(--ink) }
 .subtabs [aria-current], .subtabs button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--emerald); background: none }
 .inbox-head { padding: 16px 24px 12px; border-bottom: 1px solid var(--line) }
 .inbox { display: grid; grid-template-columns: minmax(205px, 28%) minmax(0, 1fr); min-height: 460px }
@@ -200,7 +212,6 @@ a.kpi-cell:hover { background: var(--hover) }
 .inbox-item { padding: 8px 10px; border-radius: var(--radius); text-align: left; display: grid; gap: 4px; border: 1px solid transparent }
 .inbox-item strong { font-weight: 600; line-height: 1.3 }
 .inbox-item .lineup { gap: 6px }
-.inbox-item:hover, .lane-row:hover, a.data-row:hover { background: var(--hover) }
 .inbox-item[aria-current="true"] { background: var(--wash); border-color: color-mix(in srgb, var(--emerald) 25%, transparent) }
 .inbox-pane { padding: 18px 24px; display: grid; align-content: start; gap: 14px; min-width: 0 }
 .inbox-pane > .stack > h2 { font-size: 16px; letter-spacing: -.015em }
@@ -211,7 +222,6 @@ a.kpi-cell:hover { background: var(--hover) }
 .action-area { padding: 14px; border: 1px solid var(--card-border); border-radius: var(--card-radius); background: var(--surface) }
 .action-area h3 { font-size: 13px }
 .btn-primary { background: #2f7355; color: #ffffff; font-weight: 650; border: 1px solid #2f7355 }
-.btn-primary:enabled:hover { background: #28654a }
 .reply-input, .search, .custom-bar input {
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 6px 9px; min-width: 0;
 }
@@ -243,11 +253,16 @@ a.kpi-cell:hover { background: var(--hover) }
   border-radius: var(--radius); padding: 8px 10px; box-shadow: 0 8px 24px #0003;
 }
 .num { text-align: right }
+.ratio-done { display: grid; justify-items: end; gap: 2px }
+.data-row.cols-2 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) }
+.home-more { margin-left: 0; width: fit-content }
 .custom-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 11px; border-radius: var(--card-radius); border: 1px solid var(--card-border); background: var(--surface) }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 10px }
 .legend-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; color: var(--muted) }
 .legend-btn[aria-pressed="false"] { text-decoration: line-through; opacity: .65 }
 .sw { width: 9px; height: 9px; border-radius: 2px; background: var(--series-color) }
+.sw.line { width: 14px; height: 3px }
+.sw.dash { width: 14px; height: 0; border-top: 2px dashed var(--series-color); border-radius: 0; background: none }
 .chart { position: relative; min-width: 0 }
 .chart-plot { position: relative; height: 182px; margin-left: 39px }
 .chart-plot svg, .chart-hit { position: absolute; inset: 0; width: 100%; height: 100% }
@@ -276,7 +291,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 .cmd-input { flex: 1; min-width: 0; background: none; border: 0 }
 .cmd-results { max-height: 55vh; overflow-y: auto; display: grid; gap: 2px; padding: 6px }
 .cmd-item { padding: 8px 10px; border-radius: var(--radius); text-align: left; overflow-wrap: anywhere }
-.cmd-item:hover, .cmd-item[aria-selected="true"] { background: var(--wash) }
+.cmd-item[aria-selected="true"] { background: var(--wash) }
 .toast { position: fixed; z-index: 9; right: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 8px 24px #0003 }
 .control { display: grid; gap: 12px; min-width: 0; font-size: 13px }
 .control :is(.muted, .pill, .seg button, .subtabs a) { font-size: 12px }
@@ -313,10 +328,11 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .control-thread-grid { grid-template-areas: "live" "session" "start"; grid-template-rows: auto }
 }
 @media (width < 960px) {
-  .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); padding-bottom: calc(52px + env(safe-area-inset-bottom)) }
+  .app, .app.collapsed { grid-template-columns: minmax(0, 1fr) }
   .sidebar, .rail-toggle, .cmd-label { display: none }
   .mobile-bar {
-    display: grid; position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(4, minmax(0, 1fr));
+    display: grid; position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center;
+    min-height: calc(var(--tabbar) + env(safe-area-inset-bottom));
     background: var(--canvas); padding: 2px calc(6px + env(safe-area-inset-right)) calc(2px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left)); border-top: 1px solid var(--line);
     background: color-mix(in srgb, var(--canvas) 90%, transparent); backdrop-filter: saturate(1.4) blur(10px);
   }
@@ -325,13 +341,15 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .mobile-bar .nav-btn[aria-current="page"] .icon { color: var(--accent) }
   .mobile-bar .nav-badge { display: none }
   .topbar { padding-left: calc(12px + env(safe-area-inset-left)); padding-right: calc(12px + env(safe-area-inset-right)) }
-  .view { gap: 8px; padding: 8px 10px 14px; padding-left: calc(10px + env(safe-area-inset-left)); padding-right: calc(10px + env(safe-area-inset-right)) }
+  .view { gap: 8px; padding: 8px 12px 14px; padding-left: calc(12px + env(safe-area-inset-left)); padding-right: calc(12px + env(safe-area-inset-right)) }
+  /* Reserve the fixed tab bar, the home indicator and breathing room so the last row is never hidden. */
+  .view, .view.flush { padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 24px) }
   .inbox { grid-template-columns: minmax(0, 1fr); min-height: 0 }
   .inbox-head, .inbox-pane { padding-inline: 14px }
   .inbox-list { border: 0 }
   .inbox:not(.reading) .inbox-pane, .inbox.reading .inbox-list { display: none }
   .inbox-back { display: flex; justify-self: start }
-  .toast { bottom: calc(68px + env(safe-area-inset-bottom)) }
+  .toast { bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 12px) }
 }
 @media (540px < width <= 1100px) {
   .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) }
@@ -368,7 +386,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   .view:has(> .sec-head > h1) { gap: 8px }
   .topbar {
     gap: 4px; min-height: calc(52px + env(safe-area-inset-top));
-    padding: calc(4px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) 4px calc(8px + env(safe-area-inset-left));
+    padding: calc(4px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 4px calc(12px + env(safe-area-inset-left));
   }
   .topbar-left, .topbar-right { gap: 4px }
   .topbar .pill { padding-inline: 5px; white-space: nowrap }
@@ -515,8 +533,18 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   const note = (text) => el("p", text, "muted");
   const loadError = (text) => el("p", text, "muted load-error");
   const pill = (text, tone = "") => el("span", text, `pill ${tone}`);
-  const number = (value) => Number.isFinite(value) ? value.toLocaleString("en-US") : "—";
-  const percent = (value) => value == null ? "—" : `${number(value * 100)}%`;
+  // One decimal is enough for rates and per-day figures; small fractions keep a second digit so they do not read as zero.
+  const number = (value) => Number.isFinite(value)
+    ? value.toLocaleString("en-US", { maximumFractionDigits: value !== 0 && Math.abs(value) < 1 ? 2 : 1 }) : "—";
+  const percent = (value) => Number.isFinite(value) ? `${(value * 100).toLocaleString("en-US", { maximumFractionDigits: 1 })}%` : "—";
+  function hoursText(hours) {
+    if (!Number.isFinite(hours)) return "—";
+    const minutes = Math.max(0, Math.round(hours * 60));
+    if (minutes < 60) return `${minutes}m`;
+    const [days, restHours, restMinutes] = [Math.floor(minutes / 1440), Math.floor(minutes / 60) % 24, minutes % 60];
+    if (days) return restHours ? `${days}d ${restHours}h` : `${days}d`;
+    return restMinutes ? `${restHours}h ${restMinutes}m` : `${restHours}h`;
+  }
   function baselineBadge(promptsPerDay, baselinePerDay) {
     if (promptsPerDay == null || baselinePerDay === 0) return undefined;
     const delta = Math.round((promptsPerDay / baselinePerDay - 1) * 100);
@@ -560,10 +588,11 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   let activeView;
   let refreshGeneration = 0;
   const refreshInterval = 30_000;
-  function load(target, request, render, loading = "Loading…") {
+  // `fail` lets a view clear status text that lives outside the load target, so nothing stays on "Loading…".
+  function load(target, request, render, loading = "Loading…", fail) {
     target.replaceChildren(note(loading));
     if (mountingView) {
-      mountingView.loads.push({ request, render, target });
+      mountingView.loads.push({ request, render, target, fail });
       return refreshView;
     }
     // The same view component can also be mounted on its own.
@@ -575,7 +604,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         const data = await request();
         if (current === generation && target.isConnected) render(data);
       } catch (error) {
-        if (current === generation && target.isConnected) target.replaceChildren(loadError(errorMessage(error)));
+        if (current === generation && target.isConnected) {
+          target.replaceChildren(loadError(errorMessage(error)));
+          fail?.(error);
+        }
       }
     };
     void reload();
@@ -601,12 +633,20 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       updateSnapshotAge();
     } catch (error) {
       if (generation !== refreshGeneration) return;
-      banner.textContent = `${snapshot.updatedAt == null ? "Dashboard unavailable" : "Stale data"} — retrying in 30s. ${errorMessage(error)}`;
+      const offline = navigator.onLine === false;
+      banner.textContent = offline
+        ? `You are offline — ${snapshot.updatedAt == null ? "nothing loaded yet" : "showing the last loaded data"}. Refreshes when you reconnect.`
+        : `${snapshot.updatedAt == null ? "Dashboard unavailable" : "Stale data"} — retrying in 30s. ${errorMessage(error)}`;
       banner.hidden = false;
+      for (const { fail } of snapshot.loads) fail?.(error);
       // Replace first-load placeholders so a failed view does not look like it is still loading.
-      if (snapshot.updatedAt == null) for (const { target } of snapshot.loads) target?.replaceChildren(loadError("Unavailable — retrying in 30s."));
+      if (snapshot.updatedAt == null) {
+        for (const { target } of snapshot.loads) target?.replaceChildren(loadError(offline ? "Unavailable offline." : "Unavailable — retrying in 30s."));
+      }
     }
   }
+  window.addEventListener("offline", () => void refreshView());
+  window.addEventListener("online", () => void refreshView());
   byId("refresh-view").append(icon("refresh"));
   byId("refresh-view").addEventListener("click", refreshView);
   function segments(options, selected, change, label, className = "seg") {
@@ -649,10 +689,13 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   }
   function rows(headers, entries, empty) {
     if (!entries.length) return note(empty);
-    return group("div", "", group("div", "data-row data-head", ...headers.map((item, index) => el("span", item, index ? "num" : ""))), ...entries);
+    const head = group("div", `data-row data-head${headers.length === 2 ? " cols-2" : ""}`,
+      ...headers.map((item, index) => el("span", item, index ? "num" : "")));
+    return group("div", "", head, ...entries);
   }
   function dataRow(label, middle, end, href) {
-    const row = group(href ? "a" : "div", "data-row", el("strong", label), el("span", middle, "num muted"), el("span", end, "num"));
+    const values = end === undefined ? [el("span", middle, "num")] : [el("span", middle, "num muted"), el("span", end, "num")];
+    const row = group(href ? "a" : "div", `data-row${end === undefined ? " cols-2" : ""}`, el("strong", label), ...values);
     if (href) row.href = href;
     return row;
   }
@@ -718,9 +761,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     try {
       const { hosts } = await read("/v1/m4/hosts");
       const paired = hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
-      const expiry = paired.some(({ expiryWarning }) => expiryWarning === "expired") ? " · Pairing expired"
-        : paired.some(({ expiryWarning }) => expiryWarning === "expiring_soon") ? " · Expiring soon" : "";
-      moreHint.textContent = `${paired.length} paired${expiry}`;
+      moreHint.textContent = `${paired.length} paired${pairingExpiry(paired)}`;
     } catch {
       moreHint.textContent = "";
     }
@@ -818,11 +859,19 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   }
 
   const seriesDefs = [
-    { field: "shippedUnits", label: "Shipped units", color: "var(--blue)", shape: "bar" },
-    { field: "ownerInteractions", label: "Total interactions", color: "var(--amber)", shape: "line" },
-    { field: "decisionPrompts", label: "Decision prompts", color: "var(--emerald)", shape: "line" },
-    { field: "baseline", label: "S5 baseline", color: "var(--emerald)", shape: "dash" },
+    { field: "shippedUnits", label: "Shipped units", color: "var(--series-blue)", shape: "bar" },
+    { field: "ownerInteractions", label: "Total interactions", color: "var(--series-orange)", shape: "line" },
+    { field: "decisionPrompts", label: "Decision prompts", color: "var(--series-purple)", shape: "line" },
+    { field: "baseline", label: "S5 baseline", color: "var(--series-baseline)", shape: "dash" },
   ];
+  // One chart tooltip is open at a time; touch has no pointer leave, so dismiss it on any outside tap, scroll or blur.
+  let openTooltip;
+  function dismissTooltip(event) {
+    if (openTooltip && !(event?.target && openTooltip.hit.contains(event.target))) openTooltip.clear();
+  }
+  window.addEventListener("pointerdown", dismissTooltip, true);
+  window.addEventListener("scroll", () => dismissTooltip(), { passive: true });
+  window.addEventListener("blur", () => dismissTooltip());
   function chart(buckets, definitions, label) {
     const section = el("div", "", "chart");
     const active = new Set(definitions);
@@ -834,7 +883,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       }, "legend-btn");
       toggle.setAttribute("aria-pressed", "true");
       toggle.style.setProperty("--series-color", definition.color);
-      toggle.append(el("span", "", "sw"), el("span", definition.label));
+      toggle.append(el("span", "", `sw ${definition.shape === "bar" ? "" : definition.shape}`), el("span", definition.label));
       return toggle;
     }));
     const graph = el("div");
@@ -846,6 +895,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         graph.replaceChildren(el("p", "Select a series to display.", "muted chart-empty"));
         return;
       }
+      dismissTooltip();
       const count = buckets.length;
       const maximum = Math.max(0, ...[...active].flatMap(({ field }) => buckets.map((bucket) => bucket[field]).filter(Number.isFinite)));
       const step = Math.max(1, Math.ceil(maximum / 3));
@@ -882,6 +932,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       tooltip.hidden = true;
       const hit = el("div", "", "chart-hit");
       let selected = 0;
+      let shown = false;
       const controls = buckets.map((bucket, index) => {
         const details = [...active].map(({ field, label }) => `${label}: ${bucket[field] == null ? "Unavailable" : number(bucket[field])}`);
         const show = () => {
@@ -893,13 +944,24 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
           tooltip.className = `chart-tt ${index < count / 2 ? "right" : "left"}`;
           tooltip.replaceChildren(el("strong", bucket.tooltipLabel ?? bucket.label), ...details.map((line) => el("p", line)));
           tooltip.hidden = false;
+          shown = true;
+          openTooltip = { hit, clear };
         };
-        const control = button("", show);
+        // A second tap on the same bar closes its tooltip. Focus can open it between pointerdown and click, so
+        // remember whether it was already open when the tap started.
+        let openAtPress = false;
+        const control = button("", (event) => {
+          if (event?.pointerType && event.pointerType !== "mouse" && openAtPress) clear();
+          else show();
+          openAtPress = false;
+        });
+        control.addEventListener("pointerdown", () => { openAtPress = shown && selected === index; });
         control.tabIndex = index === selected ? 0 : -1;
         control.setAttribute("aria-label", [bucket.tooltipLabel ?? bucket.label, ...details].join(". "));
-        control.addEventListener("pointerenter", show);
+        control.addEventListener("pointerenter", (event) => { if (event.pointerType === "mouse") show(); });
         control.addEventListener("focus", show);
         control.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") { clear(); return; }
           const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: count - 1 }[event.key];
           if (!Number.isInteger(next)) return;
           event.preventDefault();
@@ -907,11 +969,13 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         });
         return control;
       });
-      const clear = () => {
+      function clear() {
         tooltip.hidden = true;
+        shown = false;
         controls[selected].removeAttribute("data-active");
-      };
-      hit.addEventListener("pointerleave", () => { if (!hit.contains(document.activeElement)) clear(); });
+        if (openTooltip?.hit === hit) openTooltip = undefined;
+      }
+      hit.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse" && !hit.contains(document.activeElement)) clear(); });
       hit.addEventListener("focusout", (event) => { if (!hit.contains(event.relatedTarget)) clear(); });
       hit.setAttribute("role", "group");
       hit.setAttribute("aria-label", label);
@@ -926,7 +990,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     else graph.replaceChildren(note("No snapshots recorded."));
     return section;
   }
-  const ranges = [["24h", "24h (Hourly)"], ["7d", "7d"], ["14d", "14d"], ["30d", "30d"], ["custom", "Custom"]];
+  // The Activity note names the hourly granularity, so the range label stays short enough for a phone row.
+  const ranges = [["24h", "24h"], ["7d", "7d"], ["14d", "14d"], ["30d", "30d"], ["custom", "Custom"]];
   const factoryPath = (options) => `/v1/factory?${new URLSearchParams(options)}`;
   const s5PerDay = (data) => data?.s5BaselinePerDay ?? (data?.granularity === "day" ? data.s5BaselinePerBucket : undefined) ?? 53;
   const s5PerBucket = (data) => data.s5BaselinePerBucket ?? (data.granularity === "hour" ? 2.2 : s5PerDay(data));
@@ -938,6 +1003,12 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     seriesDefs, `Factory Activity, ${hourly ? "hourly" : "daily"} UTC buckets`);
   }
   const metricRatio = (a, b) => `${number(a)}/${number(b)}`;
+  const pulseLimit = 4;
+  const hasMetric = (goal) => typeof goal?.metricName === "string" && goal.metricName.trim() !== "" && goal.metricName.trim().toLowerCase() !== "unknown";
+  const goalMetric = (goal, prefix = "") => hasMetric(goal) && goal.metricCurrent != null
+    ? `${prefix}${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}` : "";
+  const pairingExpiry = (paired) => paired.some(({ expiryWarning }) => expiryWarning === "expired") ? " · Pairing expired"
+    : paired.some(({ expiryWarning }) => expiryWarning === "expiring_soon") ? " · Expiring soon" : "";
   function factoryKpis(data) {
     const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c, ciFailureRate: f, ciVerifiedMergeRate: m } = data;
     const dailyBaseline = s5PerDay(data);
@@ -956,8 +1027,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} goals completed`, {
         info: "Goals completed inside the range ÷ goals scheduled for overlapping UTC weeks on active lanes. The denominator includes goals set before the end of the range. Unavailable when no goals qualify.",
       }),
-      kpi("Goal Cycle Time", number(c.medianHours), `${number(c.sampleSize)} goals with a set timestamp`, {
-        unit: "hours · median",
+      kpi("Goal Cycle Time", hoursText(c.medianHours), `${number(c.sampleSize)} goals with a set timestamp`, {
+        unit: "median",
         info: "Median hours from the first recorded goal-set event to completion. Only goals with a set audit event and a completion inside the range contribute. Unavailable when the sample is empty.",
       }),
       kpi("CI Failure Rate", percent(f.rate), `${metricRatio(f.failedPrs, f.observedPrs)} failed · ${metricRatio(f.observedPrs, f.totalPrs)} observed · ${number(f.twoFailureStops)} two-failure stops`, {
@@ -1084,9 +1155,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const attention = el("div", "", "home-decision");
     const kpis = el("div", "", "kpi-grid home-kpis");
     const pulse = el("div", "", "home-lanes");
-    const fleet = el("div", "", "lineup home-fleet");
+    const fleet = el("div", "", "stack home-fleet");
     const activity = el("div", "", "stack home-activity");
-    target.append(title, attention, kpis, band("Active Lanes Pulse", pulse),
+    const pulseNote = note("");
+    target.append(title, attention, kpis, band("Active Lanes Pulse", pulseNote, pulse),
       band("Fleet Hosts", fleet), band("Factory Activity · 7 days", activity));
 
     let currentDecision;
@@ -1107,20 +1179,22 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     load(pulse, readLaneDirectory, ({ directory, decisions }) => {
       const pending = decisions.filter(({ status }) => status === "pending").sort(priorityDecisionFirst);
       renderDecision(pending[0]);
-      // The KPIs combine the current inbox and lane counts with the seven-day snapshot below.
-      counts = { pending: pending.length, active: directory.filter(({ lane }) => lane.status === "active").length };
-      renderKpis();
+      // Pulse and the KPI count the same set: lanes that are not paused or archived.
       const rank = { risk: 0, waiting: 1, active: 2 };
-      const top = directory.filter(({ state }) => Object.hasOwn(rank, state))
-        .sort((a, b) => rank[a.state] - rank[b.state]).slice(0, 4);
+      const open = directory.filter(({ state }) => Object.hasOwn(rank, state)).sort((a, b) => rank[a.state] - rank[b.state]);
+      const tally = (state) => open.filter((item) => item.state === state).length;
+      counts = { pending: pending.length, deferred: decisions.filter(({ status }) => status === "deferred").length,
+        active: open.length, risk: tally("risk"), waiting: tally("waiting") };
+      renderKpis();
+      const top = open.slice(0, pulseLimit);
       pulse.replaceChildren(...(top.length ? top.map(({ lane, state, goal }) => {
         const row = link("", `#lane/${encodeURIComponent(lane.slug)}`, "home-lane stack");
-        const metric = goal?.metricName.toLowerCase() !== "unknown" && goal?.metricCurrent != null
-          ? ` · ${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}` : "";
         row.append(group("span", "lineup", el("strong", lane.name), pill(laneLabels[state], state === "active" ? "good" : "warn")),
-          el("span", goal ? `${goal.statement}${metric}` : "No weekly goal", "muted home-lane-progress"));
+          el("span", goal ? `${goal.statement}${goalMetric(goal, " · ")}` : "No weekly goal", "muted home-lane-progress"));
         return row;
-      }) : [note("No active lanes.")]));
+      }) : [note("No active lanes.")]), ...(open.length > top.length
+        ? [link(`View all ${number(open.length)} active lanes →`, "#lanes", "back-link home-more")] : []));
+      pulseNote.textContent = open.length > top.length ? `Top ${top.length} of ${number(open.length)} active lanes, most urgent first` : "";
     });
     let counts;
     let factory;
@@ -1128,9 +1202,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       if (!counts || !factory) return;
       const i = factory.ownerInteractionsPerUnit;
       kpis.replaceChildren(
-        kpi("Decisions Inbox", number(counts.pending), "Pending owner decisions", { href: "#decisions" }),
+        kpi("Decisions Inbox", number(counts.pending), `Pending owner decisions${counts.deferred ? ` · ${number(counts.deferred)} deferred` : ""}`,
+          { href: "#decisions" }),
         kpi("Shipped (7d)", number(i.shippedUnits), `${number(i.mergedPrs)} merged PRs · ${number(i.completedGoals)} completed goals`, { href: "#factory", unit: "units" }),
-        kpi("Active Lanes", number(counts.active), "Tracked lanes with active status", { href: "#lanes" }),
+        kpi("Active Lanes", number(counts.active), `${number(counts.risk)} at risk · ${number(counts.waiting)} waiting · paused excluded`, { href: "#lanes" }),
         kpi("Decision Prompts", number(i.decisionPromptsPerDay), "Card answers + secret prompts · last 7 days", {
           href: "#factory", unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay, s5PerDay(factory)),
         }));
@@ -1140,10 +1215,17 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       renderKpis();
       activity.replaceChildren(factoryChart(result));
     });
-    load(fleet, () => read("/v1/m4/hosts"), ({ hosts }) => {
-      const paired = hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
-      fleet.replaceChildren(...(paired.length ? paired.map(({ hostLabel, status }) =>
-        pill(`${hostLabel} · ${words(status)}`, status === "reachable" ? "good" : "err")) : [note("No paired hosts.")]));
+    // Fleet hosts are the telemetry hosts the header counts; Control pairings are a separate, optional read.
+    load(fleet, () => Promise.all([read("/v1/hosts"), read("/v1/m4/hosts").catch(() => null)]), ([hosts, control]) => {
+      const connected = hosts.filter(({ connectionState }) => connectionState === "connected").length;
+      const paired = control?.hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
+      const controlLine = paired === undefined ? note("Control pairings unavailable.")
+        : link(`Control pairings · ${number(paired.length)} paired${pairingExpiry(paired)}`, "#control/pairing", "back-link home-more");
+      fleet.replaceChildren(
+        note(hosts.length ? `${number(connected)} of ${number(hosts.length)} hosts connected` : "No hosts registered."),
+        ...(hosts.length ? [group("div", "lineup", ...hosts.map(({ hostId, label, connectionState }) =>
+          pill(`${label || hostId} · ${words(connectionState)}`, hostTones[connectionState] ?? "")))] : []),
+        controlLine);
     });
   }
 
@@ -1175,26 +1257,70 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   function opsBand(title, items, empty) {
     return band(title, ...(items.length ? items : [note(empty)]));
   }
+  // Agent records are one per observed T3 thread, kept after the thread goes quiet, so the count is sessions ever tracked.
+  const liveAgentStatuses = new Set(["active", "waiting"]);
   function hostRows(health) {
     const counts = new Map();
-    for (const { hostId } of health.agents) counts.set(hostId, (counts.get(hostId) ?? 0) + 1);
+    for (const { hostId, status } of health.agents) {
+      const count = counts.get(hostId) ?? { total: 0, live: 0 };
+      count.total++;
+      if (liveAgentStatuses.has(status)) count.live++;
+      counts.set(hostId, count);
+    }
     return health.hosts.map((host) => {
-      const count = counts.get(host.hostId) ?? 0;
+      const { total, live } = counts.get(host.hostId) ?? { total: 0, live: 0 };
       const row = opsRow(host.label ?? host.hostId,
-        `${count} ${count === 1 ? "agent" : "agents"}${host.serverVersion ? ` · ${/^v/i.test(host.serverVersion) ? host.serverVersion : `v${host.serverVersion}`}` : ""}`,
+        `${number(total)} ${total === 1 ? "session" : "sessions"} tracked · ${number(live)} live${host.serverVersion ? ` · ${/^v/i.test(host.serverVersion) ? host.serverVersion : `v${host.serverVersion}`}` : ""}`,
         pill(words(host.connectionState), hostTones[host.connectionState]), age(host.tokenExpiresAt, "OAuth ", true));
       if (host.partialCoverage) row.append(pill("Partial coverage · reconciliation reached its thread limit", "warn"));
       if (host.lastError) row.append(note(host.lastError));
       return row;
     });
   }
-  function waitRows(health) {
+  const staleWaitMs = dayMs;
+  const waitDisclosureOpen = new Map();
+  function decodedThread(threadId) {
+    let text = threadId;
+    try { text = decodeURIComponent(threadId); } catch { /* Keep the stored form. */ }
+    return text.replace(/^thread:/, "");
+  }
+  const agentThread = (agent) => agent.externalRef.slice(agent.externalRef.indexOf("/") + 1);
+  // Name a wait by its thread title and lane, never by the raw (often URL-encoded) thread ID.
+  function waitOwner(wait, health, lanes) {
+    const threadId = decodedThread(wait.threadId);
+    const onHost = health.agents.filter(({ hostId }) => hostId === wait.hostId);
+    const agent = onHost.find((item) => [wait.threadId, threadId].includes(decodedThread(agentThread(item))));
+    const delegated = threadId.startsWith("delegated-task:");
+    const parent = delegated ? onHost.find((item) => item !== agent && agentThread(item).length > 8
+      && threadId.includes(decodedThread(agentThread(item)))) : undefined;
+    const owner = agent ?? parent;
+    const lane = owner && (lanes.find(({ id }) => id === owner.laneId) ?? lanes.find(({ ownerAgentId }) => ownerAgentId === owner.id));
+    const titled = agent && ![wait.threadId, threadId].includes(agent.label) ? agent.label : undefined;
+    const title = titled ?? (delegated ? parent ? `Delegated task from ${parent.label}` : "Delegated task" : "Untitled thread");
+    return { title, lane: lane?.name, delegated };
+  }
+  function waitRows(health, lanes = []) {
     const labels = hostLabels(health);
-    return health.waits.map((wait) => {
-      const questions = Array.isArray(wait.questions) ? wait.questions.map((item) => item?.question ?? item).join(" · ") : "";
-      return opsRow(wait.threadId, questions || labels.get(wait.hostId) || wait.hostId,
-        pill(wait.kind === "approval" ? "Approval" : "User input", "warn"), age(wait.occurredAt));
-    });
+    const live = [];
+    const stale = [];
+    for (const wait of [...health.waits].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))) {
+      const questions = Array.isArray(wait.questions) ? wait.questions.map((item) => firstText(item?.question, item))
+        .filter(Boolean).join(" · ") : "";
+      const { title, lane, delegated } = waitOwner(wait, health, lanes);
+      const elapsed = Date.now() - Date.parse(wait.occurredAt);
+      const isStale = elapsed > staleWaitMs;
+      const detail = [questions, lane ? `Lane: ${lane}` : "", labels.get(wait.hostId) ?? wait.hostId].filter(Boolean).join(" · ");
+      const row = opsRow(title, detail, pill(wait.kind === "approval" ? "Approval" : "User input", "warn"),
+        ...(isStale ? [pill(`Stale · ${duration(elapsed)}`)] : []), age(wait.occurredAt));
+      (delegated && isStale ? stale : live).push(row);
+    }
+    if (stale.length) {
+      const details = group("details", "", el("summary", `Stale delegated waits, over 24h (${stale.length})`), ...stale);
+      details.open = waitDisclosureOpen.get("system") ?? false;
+      details.addEventListener("toggle", () => { waitDisclosureOpen.set("system", details.open); });
+      live.push(details);
+    }
+    return live;
   }
   function runRows(runs, agents, stalledIds) {
     const names = new Map(agents.map(({ id, label }) => [id, label]));
@@ -1330,22 +1456,30 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       copy.disabled = true;
       void reload();
     }, "Digest window");
-    const reader = group("details", "", el("summary", "View Markdown"), markdown);
+    const preview = el("p", "", "muted");
+    const reader = group("details", "", el("summary", "View full digest"), markdown);
     const reload = load(output, readOperations, ({ health, digest, friction, prs, alerts, stalledIds }) => {
       output.replaceChildren(
         opsBand("Per-Host Diagnostics", hostRows(health), "No hosts tracked."),
-        opsBand("Open Waits", waitRows(health), "No open waits."),
+        opsBand("Open Waits", waitRows(health, digest.sections.lanes), "No open waits."),
         opsBand("Active Runs", runRows(health.activeRuns.filter(({ id }) => !stalledIds.has(id)), health.agents, stalledIds), "No active runs."),
         opsBand("Stalled Runs", runRows(health.stalledRuns, health.agents, stalledIds), "No stalled runs."),
         opsBand("Global Policy Alerts", alertRows(alerts), "No active alerts."),
         opsBand("Global Open PRs", prRows(prs, "system"), "No GitHub PRs."),
         opsBand("Global Open Friction", frictionRows(friction), "No open friction."));
       markdown.textContent = digest.markdown;
+      preview.replaceChildren(el("span", `${digest.window === "weekly" ? "Weekly" : digest.window} digest · `),
+        ...(digest.generatedAt ? [age(digest.generatedAt, "generated "), el("span", " · ")] : []),
+        el("span", digest.summary || "Summary unavailable"));
       renderedWindow = digest.window;
       digestStatus.textContent = "";
       copy.disabled = copying;
+    }, "Loading…", () => {
+      digestStatus.textContent = renderedWindow === undefined ? "Digest unavailable."
+        : renderedWindow === digestWindow ? "" : `Showing the ${renderedWindow} digest; ${digestWindow} is unavailable.`;
+      copy.disabled = copying || renderedWindow === undefined;
     });
-    target.append(heading("System"), band("Owner Digest", group("div", "lineup", windows, copy, digestStatus), reader), output);
+    target.append(heading("System"), band("Owner Digest", group("div", "lineup", windows, copy, digestStatus), preview, reader), output);
   }
 
   function spendAmount(spend) {
@@ -1461,7 +1595,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     let actionError;
     let restoreSelection;
     let lanes = [];
-    const tabs = segments([["pending", "Pending"], ["resolved", "Resolved"], ["reminders", "Reminders"]], tab, (value) => {
+    const folders = [["pending", "Pending"], ["deferred", "Deferred"], ["resolved", "Resolved"], ["reminders", "Reminders"]];
+    const tabs = segments(folders, tab, (value) => {
       tab = value;
       selected = undefined;
       reading = false;
@@ -1475,8 +1610,9 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     function renderInbox(focusPane = false) {
       const reminderTab = tab === "reminders";
       const source = reminderTab ? reminders : decisions;
-      const entries = reminderTab ? source : source?.filter(({ status }) => tab === "pending"
-        ? status === "pending" || status === "deferred" : status !== "pending" && status !== "deferred");
+      // Pending matches the Home and badge count exactly; deferred decisions wait in their own folder.
+      const entries = reminderTab ? source : source?.filter(({ status }) => tab === "pending" || tab === "deferred"
+        ? status === tab : status !== "pending" && status !== "deferred");
       const active = entries?.find(({ id }) => id === selected) ?? entries?.[0];
       selected = active?.id;
       inbox.classList.toggle("reading", reading && Boolean(active));
@@ -1495,7 +1631,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         }, "inbox-item");
         item.setAttribute("aria-current", String(entry.id === selected));
         item.append(group("div", "lineup", pill(reminderTab ? "Reminder" : words(entry.status), entry.status === "pending" ? "warn" : ""),
-          el("span", entry.createdAt?.slice(0, 10) ?? "—", "muted")), el("strong", entry.title ?? entry.summary));
+          age(entry.createdAt, "opened "), ...(entry.status === "deferred" && entry.decidedAt ? [age(entry.decidedAt, "deferred ")] : [])),
+        el("strong", entry.title ?? entry.summary));
         list.append(item);
         if (entry.id === selected) restoreSelection = item;
       }
@@ -1596,11 +1733,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
           refreshGeneration++;
           updateBadge(decisions);
           confirmation = `${record.title} · ${words(record.status)} by ${record.decidedBy ?? "unknown actor"}.`;
-          if (record.status !== "deferred") {
-            tab = "resolved";
-            tabs.children[0].setAttribute("aria-pressed", "false");
-            tabs.children[1].setAttribute("aria-pressed", "true");
-          }
+          tab = record.status === "deferred" ? "deferred" : "resolved";
+          for (const [index, control] of [...tabs.children].entries()) control.setAttribute("aria-pressed", String(folders[index][0] === tab));
           selected = record.id;
           renderInbox(true);
         } catch (failure) {
@@ -1639,6 +1773,13 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     if (alerts || (!goal?.completedAt && [...asList(plan?.blocker), ...asList(plan?.blockers)].some(Boolean))) return "risk";
     return waiting ? "waiting" : "active";
   }
+  function goalRatio(goal) {
+    const reading = el("span", goal ? metricRatio(goal.metricCurrent, goal.metricTarget) : "—");
+    if (!goal?.completedAt) return group("span", "num", reading);
+    const cell = group("span", "num ratio-done", reading, el("span", "Done", "pill good"));
+    cell.setAttribute("aria-label", `${reading.textContent}, done`);
+    return cell;
+  }
   function goalProgress(goal) {
     const fill = el("div", "", "bar-fill");
     const portion = goal?.completedAt ? 1 : goal?.metricTarget > 0 && Number.isFinite(goal.metricCurrent)
@@ -1652,10 +1793,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const nodes = [];
     const plan = planFor(goal);
     if (goal) {
+      // Approval is only worth a badge when present; a missing approval is the normal state and was noise on every goal.
       nodes.push(group("div", "lineup", el("strong", goal.statement), pill(`Week of ${goal.weekStart}`),
-        pill(goal.approvedDecisionId ? "Approved" : "Unapproved", goal.approvedDecisionId ? "good" : "warn"),
-        ...(goal.completedAt ? [pill("Completed", "good")] : [])));
-      if (goal.metricName.trim().toLowerCase() !== "unknown") {
+        ...(goal.approvedDecisionId ? [pill("Approved", "good")] : []), ...(goal.completedAt ? [pill("Done", "good")] : [])));
+      if (hasMetric(goal)) {
         nodes.push(note(`${goal.metricName} · ${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}`));
       }
       const weeklyPlan = goal.weeklyPlan;
@@ -1720,7 +1861,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         const due = planFor(goal)?.due ?? planFor(goal)?.targetDate;
         row.append(group("span", "lane-name", group("span", `st-ico ${state}`, icon(state)), el("span", lane.name)),
           el("span", laneLabels[state], "hide-sm muted"), goalProgress(goal),
-          el("span", goal ? metricRatio(goal.metricCurrent, goal.metricTarget) : "—", "num"),
+          goalRatio(goal),
           el("span", typeof due === "string" ? due.slice(5, 10) : "—", "num muted"));
         return group("article", "", row, group("div", "lane-goal stack", ...goalDetails(goal, decisions, alerts)));
       });
@@ -1835,13 +1976,19 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const panel = el("section", "", "adoption-list");
     target.append(heading("Adoption"), group("div", "stack", tabs, panel));
     load(panel, () => read("/v1/adoption"), (summary) => {
-      const headers = { product: ["Product", "Stars", "Views 7d"], post: ["Post", "Likes", "Reposts"], page: ["Page", "Views 7d", "Visitors 7d"] };
-      const entries = adoptionItems(summary)[kind].map(({ latest, views7d }) => {
-        const values = kind === "product" ? [latest.stars, views7d]
+      const items = adoptionItems(summary)[kind];
+      // GitHub traffic views arrive with a separate sync; until any product has them the column is all dashes.
+      const views = kind !== "product" || items.some(({ views7d }) => views7d != null);
+      const headers = { product: ["Product", "Stars", ...(views ? ["Views 7d"] : [])], post: ["Post", "Likes", "Reposts"],
+        page: ["Page", "Views 7d", "Visitors 7d"] };
+      const entries = items.map(({ latest, views7d }) => {
+        const values = kind === "product" ? [latest.stars, ...(views ? [views7d] : [])]
           : kind === "page" ? [latest.pageviews7d, latest.visitors7d] : [latest.likeCount, latest.repostCount];
-        return dataRow(adoptionName(kind, latest), ...values.map(number), routeLink(kind, adoptionKey(kind, latest)));
+        const [middle, end] = values.map(number);
+        return dataRow(adoptionName(kind, latest), middle, end, routeLink(kind, adoptionKey(kind, latest)));
       });
-      panel.replaceChildren(rows(headers[kind], entries, "No snapshots recorded for this tab."));
+      panel.replaceChildren(rows(headers[kind], entries, "No snapshots recorded for this tab."),
+        ...(views || !entries.length ? [] : [note("Views 7d appears once GitHub traffic analytics sync.")]));
     });
   }
   function adoptionDetail(target, selected) {
