@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, offsetDay } from "./adoption.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
+import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS } from "./connector-protocol.ts";
 import {
   M4WritePolicyError, assertHostAccessForAction, assertVerifiedOwnerActor, assertWritePolicyConfigured, assertWriteTargetAllowed, evaluateTokenExpiry,
   isVerifiedOwnerActor, operatorAuditActions, pendingQuestionGuard, policyErrorCodes, resolveSendDeliveryMode,
@@ -131,11 +132,36 @@ export interface OperatorAuditFilter {
 }
 
 const orchestratorHostColumns = `id, connector_kind AS connectorKind, host_label AS hostLabel, endpoint_url AS endpointUrl,
-  external_environment_id AS externalEnvironmentId, status, access_ceiling AS accessCeiling,
+  external_environment_id AS externalEnvironmentId, status, access_ceiling AS accessCeiling, transport,
+  connector_last_seen_at AS connectorLastSeenAt, connector_key_fingerprint AS keyFingerprint,
   full_access_opt_in AS fullAccessOptIn, full_access_approved_by AS fullAccessApprovedBy,
   full_access_approved_at AS fullAccessApprovedAt, token_expires_at AS tokenExpiresAt,
   created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt`;
 type OrchestratorHostRow = Omit<OrchestratorHost, "fullAccessOptIn" | "expiryWarning" | "daysRemaining"> & { fullAccessOptIn: number };
+
+const m4SettingsColumns = "credential_ttl_days AS credentialTtlDays, updated_by AS updatedBy, updated_at AS updatedAt";
+interface M4ControlSettings {
+  credentialTtlDays: number;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+const connectorPairingColumns = `id, user_code AS userCode, host_label AS hostLabel,
+  connector_kind AS connectorKind, detected_tools_json AS detectedToolsJson, public_key_spki AS publicKeySpki,
+  key_fingerprint AS keyFingerprint, status, host_id AS hostId, expires_at AS expiresAt, created_at AS createdAt`;
+interface ConnectorPairingRow {
+  id: string;
+  userCode: string;
+  hostLabel: string;
+  connectorKind: OrchestratorKind;
+  detectedToolsJson: string;
+  publicKeySpki: string;
+  keyFingerprint: string;
+  status: "pending" | "approved" | "denied" | "expired" | "consumed";
+  hostId: string | null;
+  expiresAt: string;
+  createdAt: string;
+}
 
 function orchestratorHostFromRow(row: OrchestratorHostRow, nowMs: number): OrchestratorHost {
   const { warning, daysRemaining } = evaluateTokenExpiry(row.tokenExpiresAt, nowMs);
@@ -1000,7 +1026,7 @@ export class PlatformStore {
       validateConfirmation("unlink", input);
       if (host.status === "unlinked") return host;
       const row = this.write<OrchestratorHostRow>(`UPDATE orchestrator_host_pairing SET status = 'unlinked',
-        token_secret_ref = NULL, token_expires_at = NULL,
+        token_secret_ref = NULL, token_expires_at = NULL, connector_token_hash = NULL,
         access_ceiling = CASE WHEN access_ceiling = 'full-access' THEN 'approval-required' ELSE access_ceiling END,
         full_access_opt_in = 0, full_access_approved_by = NULL, full_access_approved_at = NULL, updated_at = ?
         WHERE id = ? RETURNING ${orchestratorHostColumns}`, now, host.id);
@@ -1019,13 +1045,147 @@ export class PlatformStore {
     return this.get<Pick<OrchestratorHost, "endpointUrl" | "externalEnvironmentId" | "accessCeiling"> & { tokenSecretRef: string }>(
       `SELECT endpoint_url AS endpointUrl, external_environment_id AS externalEnvironmentId, access_ceiling AS accessCeiling,
         token_secret_ref AS tokenSecretRef FROM orchestrator_host_pairing WHERE id = ? AND connector_kind = 't3'
-        AND token_secret_ref IS NOT NULL AND (? = 1 OR (status = 'reachable' AND token_expires_at > ?))`,
+        AND transport = 'inbound_oauth' AND token_secret_ref IS NOT NULL
+        AND (? = 1 OR (status = 'reachable' AND token_expires_at > ?))`,
       id, Number(includeInactive), this.now());
   }
 
   listOrchestratorHosts(nowMs = Date.parse(this.now())): OrchestratorHost[] {
     return this.all<OrchestratorHostRow>(`SELECT ${orchestratorHostColumns} FROM orchestrator_host_pairing
       ORDER BY host_label, id`).map((row) => orchestratorHostFromRow(row, nowMs));
+  }
+
+  getM4ControlSettings(): M4ControlSettings {
+    const settings = this.get<M4ControlSettings>(`SELECT ${m4SettingsColumns} FROM m4_control_settings WHERE id = 1`);
+    if (settings === null) throw new Error("M4 control settings are missing");
+    return settings;
+  }
+
+  updateM4CredentialTtlDays({ credentialTtlDays, updatedBy, now = this.now(), clientRequestId }: {
+    credentialTtlDays: unknown; updatedBy: VerifiedOwnerActor; now?: string; clientRequestId?: string | null;
+  }): M4ControlSettings {
+    assertVerifiedOwnerActor(updatedBy);
+    number(credentialTtlDays, "credentialTtlDays", { integer: true, min: CONNECTOR_MIN_TTL_DAYS, max: CONNECTOR_MAX_TTL_DAYS });
+    return this.transaction(() => {
+      const settings = this.write<M4ControlSettings>(`UPDATE m4_control_settings
+        SET credential_ttl_days = ?, updated_by = ?, updated_at = ? WHERE id = 1 RETURNING ${m4SettingsColumns}`,
+      credentialTtlDays, updatedBy.email, now);
+      const limit = "strftime('%Y-%m-%dT%H:%M:%fZ', connector_token_issued_at, ?)";
+      const modifier = `+${credentialTtlDays} days`;
+      this.db.prepare(`UPDATE orchestrator_host_pairing SET token_expires_at = ${limit}, updated_at = ?
+        WHERE transport = 'outbound_connector' AND status <> 'unlinked' AND token_expires_at > ${limit}`)
+        .run(modifier, now, modifier);
+      this.recordOperatorSuccess({ actor: updatedBy.email, action: "credential_ttl_update", connectorKind: null,
+        clientRequestId: clientRequestId ?? null });
+      return settings;
+    });
+  }
+
+  createConnectorPairing(input: Pick<ConnectorPairingRow, "id" | "userCode" | "hostLabel" | "connectorKind" |
+    "publicKeySpki" | "keyFingerprint" | "expiresAt" | "createdAt"> & { deviceCodeHash: string; detectedTools: string[] }): boolean {
+    const result = this.db.prepare(`INSERT INTO connector_pairing_request
+      (id, device_code_hash, user_code, host_label, connector_kind, detected_tools_json, public_key_spki,
+        key_fingerprint, status, expires_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT(user_code) DO NOTHING`)
+      .run(input.id, input.deviceCodeHash, input.userCode, input.hostLabel, input.connectorKind,
+        JSON.stringify(input.detectedTools), input.publicKeySpki, input.keyFingerprint, input.expiresAt, input.createdAt);
+    return Number(result.changes) === 1;
+  }
+
+  getConnectorPairingByDeviceHash(hash: string): ConnectorPairingRow | null {
+    return this.get<ConnectorPairingRow>(`SELECT ${connectorPairingColumns} FROM connector_pairing_request WHERE device_code_hash = ?`, hash);
+  }
+
+  listPendingConnectorPairings(now = this.now()) {
+    return this.all<ConnectorPairingRow>(`SELECT ${connectorPairingColumns} FROM connector_pairing_request
+      WHERE status = 'pending' AND expires_at > ? ORDER BY created_at, id`, now)
+      .map(({ id, userCode, hostLabel, connectorKind, detectedToolsJson, keyFingerprint, status, expiresAt, createdAt }) => ({
+        id, userCode, hostLabel, connectorKind, detectedTools: JSON.parse(detectedToolsJson) as string[],
+        keyFingerprint, status, expiresAt, createdAt,
+      }));
+  }
+
+  private pendingConnectorPairing(userCode: string, now: string): ConnectorPairingRow {
+    const pairing = this.get<ConnectorPairingRow>(`SELECT ${connectorPairingColumns} FROM connector_pairing_request
+      WHERE user_code = ? AND status = 'pending' AND expires_at > ?`, userCode, now);
+    if (pairing === null) throw new PlatformNotFoundError("pending connector pairing not found");
+    return pairing;
+  }
+
+  approveConnectorPairing(input: {
+    userCode: string; hostId: string | null; tokenHash: string; actor: VerifiedOwnerActor;
+    now: string; clientRequestId: string | null;
+  }) {
+    assertVerifiedOwnerActor(input.actor);
+    return this.transaction(() => {
+      const pairing = this.pendingConnectorPairing(input.userCode, input.now);
+      const hostId = input.hostId ?? newId("host");
+      const expiresAt = new Date(Date.parse(input.now) + this.getM4ControlSettings().credentialTtlDays * CONNECTOR_DAY_MS).toISOString();
+      const credential = [pairing.publicKeySpki, pairing.keyFingerprint, input.tokenHash, input.now, expiresAt];
+      if (input.hostId === null) {
+        this.db.prepare(`INSERT INTO orchestrator_host_pairing (id, connector_kind, host_label, endpoint_url, status, transport,
+          connector_public_key_spki, connector_key_fingerprint, connector_token_hash, connector_token_issued_at,
+          token_expires_at, created_by, created_at, updated_at)
+          VALUES (?, ?, ?, '', 'pending', 'outbound_connector', ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(hostId, pairing.connectorKind, pairing.hostLabel, ...credential, input.actor.email, input.now, input.now);
+      } else {
+        const changed = this.db.prepare(`UPDATE orchestrator_host_pairing SET host_label = ?, status = 'pending',
+          connector_public_key_spki = ?, connector_key_fingerprint = ?, connector_token_hash = ?,
+          connector_token_issued_at = ?, token_expires_at = ?, connector_last_seen_at = NULL, updated_at = ?
+          WHERE id = ? AND transport = 'outbound_connector' AND connector_kind = ?
+          AND (status = 'unlinked' OR token_expires_at <= ?)`)
+          .run(pairing.hostLabel, ...credential, input.now, hostId, pairing.connectorKind, input.now);
+        if (Number(changed.changes) !== 1) {
+          throw new PlatformValidationError("host must be an expired or unlinked outbound connector of the same kind");
+        }
+      }
+      this.db.prepare(`UPDATE connector_pairing_request SET status = 'approved', host_id = ?, approved_by = ?, approved_at = ?
+        WHERE id = ?`).run(hostId, input.actor.email, input.now, pairing.id);
+      this.recordOperatorSuccess({ actor: input.actor.email, action: "connector_pair_approve", hostId,
+        connectorKind: pairing.connectorKind, clientRequestId: input.clientRequestId });
+      return { requestId: pairing.id, requestExpiresAt: pairing.expiresAt, hostId, expiresAt };
+    });
+  }
+
+  denyConnectorPairing(input: { userCode: string; actor: VerifiedOwnerActor; now: string; clientRequestId: string | null }): void {
+    assertVerifiedOwnerActor(input.actor);
+    this.transaction(() => {
+      const pairing = this.pendingConnectorPairing(input.userCode, input.now);
+      this.db.prepare("UPDATE connector_pairing_request SET status = 'denied' WHERE id = ?").run(pairing.id);
+      this.recordOperatorSuccess({ actor: input.actor.email, action: "connector_pair_deny",
+        connectorKind: pairing.connectorKind, clientRequestId: input.clientRequestId });
+    });
+  }
+
+  finishConnectorPairing(id: string, status: "expired" | "consumed", now: string): boolean {
+    return this.transaction(() => {
+      const pairing = this.get<{ hostId: string | null; approvedAt: string | null }>(
+        `UPDATE connector_pairing_request SET status = ? WHERE id = ?
+          AND (status = 'approved' OR (status = 'pending' AND ? = 'expired'))
+          RETURNING host_id AS hostId, approved_at AS approvedAt`, status, id, status);
+      if (!pairing) return false;
+      if (status === "expired" && pairing.hostId !== null) {
+        // An undelivered credential should never prevent a fresh owner approval.
+        this.db.prepare(`UPDATE orchestrator_host_pairing SET status = 'expired',
+          token_expires_at = min(token_expires_at, ?), updated_at = ?
+          WHERE id = ? AND status = 'pending' AND connector_token_issued_at = ?`)
+          .run(now, now, pairing.hostId, pairing.approvedAt);
+      }
+      return true;
+    });
+  }
+
+  getConnectorCredential(hostId: string) {
+    return this.get<{ status: OrchestratorHost["status"]; expiresAt: string | null; tokenHash: string | null; publicKeySpki: string | null }>(
+      `SELECT status, token_expires_at AS expiresAt, connector_token_hash AS tokenHash,
+        connector_public_key_spki AS publicKeySpki FROM orchestrator_host_pairing WHERE id = ? AND transport = 'outbound_connector'`, hostId);
+  }
+
+  touchConnectorHost(hostId: string, now: string, connected: boolean): void {
+    this.db.prepare(`UPDATE orchestrator_host_pairing SET connector_last_seen_at = ?, updated_at = ?,
+      status = CASE WHEN ? THEN 'reachable' ELSE status END
+      WHERE id = ? AND transport = 'outbound_connector' AND status <> 'unlinked' AND token_expires_at > ?`)
+      .run(now, now, Number(connected), hostId, now);
   }
 
   recordOperatorSuccess(input: Omit<RecordOperatorAuditInput, "outcome">): void {

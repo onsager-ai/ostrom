@@ -7,6 +7,8 @@ import { dirname, isAbsolute, join } from "node:path";
 import { readSpendSummary } from "./budget-observer.ts";
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
+import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeServer } from "./connector-edge.ts";
+import { loadOrCreateServerSigningKey } from "./connector-protocol.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, isM4WriteRoute } from "./m4-control.ts";
@@ -63,7 +65,7 @@ function objectBody<T extends object>(body: unknown): T {
 
 export async function dispatchPlatformRequest(
   store: PlatformStore, method: string | undefined, path: string, readBody: (allowEmpty?: boolean) => Promise<unknown>,
-  m4?: { control: M4Control; authenticate: () => Promise<string | M4WritePolicyError> },
+  m4?: { control: M4Control; authenticate: () => Promise<string | M4WritePolicyError>; ownerAssertion?: string | undefined },
 ): Promise<{ status: number; body: unknown }> {
   // Split the query before decoding identifiers so dot segments reach store validation.
   const separator = path.indexOf("?");
@@ -80,19 +82,24 @@ export async function dispatchPlatformRequest(
   if (m4 !== undefined && post && isM4WriteRoute(route)) {
     const identity = await m4.authenticate();
     const data = identity instanceof M4WritePolicyError ? {} : await body<Record<string, unknown>>();
-    return ok(await m4.control.write(route, data, identity));
+    return ok(await m4.control.write(route, data, identity, typeof identity === "string" ? m4.ownerAssertion : undefined));
   }
   const hostRead = get ? /^\/v1\/m4\/hosts\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(projects|models|sessions)$/.exec(route) : null;
   const auditRead = get && route === "/v1/m4/audit";
-  if (hostRead !== null || auditRead) {
+  const settingsRead = get && route === "/v1/m4/settings";
+  const pairingsRead = get && route === "/v1/m4/connector-pairings";
+  if (hostRead !== null || auditRead || settingsRead || pairingsRead) {
     if (m4 === undefined) throw new M4WritePolicyError("policy_unconfigured", "M4 owner authentication is unavailable");
     m4.control.requireOwner(await m4.authenticate());
     if (hostRead?.[1] !== undefined && hostRead[2] !== undefined) return ok(await m4.control.read(hostRead[1], hostRead[2]));
+    if (settingsRead) return ok(m4.control.readSettings());
+    if (pairingsRead) return ok({ pairings: m4.control.listConnectorPairings() });
   }
   if (get && route === "/v1/m4/hosts") {
     const now = new Date();
     const hosts = store.listOrchestratorHosts(now.getTime()).map((host) => ({
-      ...host, capabilities: m4?.control.hostCapabilities(host.connectorKind) ?? [],
+      ...host, capabilities: m4?.control.hostCapabilities(host) ?? [],
+      connectorConnected: m4?.control.connectorConnected(host) ?? false,
     }));
     return ok({ generatedAt: now.toISOString(), hosts });
   }
@@ -310,6 +317,7 @@ function sqliteStatus(error: Error): number | undefined {
 
 function apiError(error: unknown): PlatformApiError {
   if (error instanceof PlatformApiError) return error;
+  if (error instanceof ConnectorError) return new PlatformApiError(error.status, error.message, error.code);
   if (error instanceof M4WritePolicyError) return new PlatformApiError(403, error.message, error.code);
   if (error instanceof M4AuditWriteError) {
     return new PlatformApiError(500, "The T3 action succeeded, but the success audit could not be written", "audit_write_failed");
@@ -335,11 +343,14 @@ export interface PlatformApiServer {
   close(): Promise<void>;
 }
 
-export async function startPlatformApiServer({ store, socketPath, env = process.env, fetchAccessJwks }: {
+export async function startPlatformApiServer({
+  store, socketPath, env = process.env, fetchAccessJwks, connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
+}: {
   store: PlatformStore;
   socketPath: string;
   env?: NodeJS.ProcessEnv;
   fetchAccessJwks?: CloudflareAccessOptions["fetchJwks"];
+  connectorListen?: string | undefined;
 }): Promise<PlatformApiServer> {
   const parent = dirname(socketPath);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -371,6 +382,9 @@ export async function startPlatformApiServer({ store, socketPath, env = process.
     }
     return claims.email;
   }
+  const listener = connectorListen === undefined ? undefined : parseConnectorListen(connectorListen);
+  const hub = listener === undefined ? undefined
+    : new ConnectorHub(store, loadOrCreateServerSigningKey(join(stateDirectory(env), "connector")));
   const control = new M4Control(store, new T3OrchestratorAdapter({
     secretDirectory: join(stateDirectory(env), "t3-host-secrets"),
     redirectUri: env["OSTROM_M4_OAUTH_REDIRECT_URI"],
@@ -379,12 +393,14 @@ export async function startPlatformApiServer({ store, socketPath, env = process.
     chiefPmSessionId: env["OSTROM_M4_CHIEF_PM_SESSION_ID"],
     chiefPmEnvironmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"],
     ownerEmails: (env["OSTROM_M4_OWNER_EMAILS"] ?? "").split(",").filter((email) => email.trim() !== ""),
-  }));
+  }), hub);
   const server = createServer(async (request, response) => {
     try {
+      const assertions = request.headersDistinct["cf-access-jwt-assertion"];
       const result = await dispatchPlatformRequest(
         store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty), {
-          control, authenticate: () => authenticate(request.headersDistinct["cf-access-jwt-assertion"]),
+          control, authenticate: () => authenticate(assertions),
+          ownerAssertion: assertions?.length === 1 ? assertions[0] : undefined,
         },
       );
       reply(response, result.status, result.body);
@@ -416,7 +432,14 @@ export async function startPlatformApiServer({ store, socketPath, env = process.
       }
     });
   });
-  return { close };
+  if (!listener || !hub) return { close };
+  try {
+    const connector = await startConnectorEdgeServer({ ...listener, store, hub });
+    return { close: async () => { await Promise.all([connector.close(), close()]); } };
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }
 
 export class PlatformApiClient {

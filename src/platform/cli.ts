@@ -90,6 +90,7 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
                    [--public-url <https://...> [--token-file <path>]
                     [--cf-access-team-domain <https://...> --cf-access-aud <audience>]]
   daemon serve [--socket <path>] [--db <path>] [--hosts-config <path>] [--tokens-dir <path>]
+               [--connector-listen <loopback:port>]
                [--github-poll-ms N] [--semon-bin <path>]
                [--tracked-repos-file <path>] [--t3-state-db <path>] [--local-host-id ID]
                [--repo-merge-poll-ms N] [--owner-interaction-poll-ms N]
@@ -639,10 +640,10 @@ function collectLocalOwnerInteractions(store: PlatformStore, { t3StateDb, localH
 
 async function serve(dbPath: string, socketPath: string, hosts: readonly PlatformT3Host[] | undefined,
   tokensDir: string, started: () => void, githubPollMs: number | undefined, semonBin: string | undefined,
-  factory: FactoryPolling, env: NodeJS.ProcessEnv): Promise<void> {
+  factory: FactoryPolling, env: NodeJS.ProcessEnv, connectorListen?: string): Promise<void> {
   const store = PlatformStore.open(dbPath);
   try {
-    const server = await startPlatformApiServer({ store, socketPath, env });
+    const server = await startPlatformApiServer({ store, socketPath, env, connectorListen });
     let supervisor: T3HostSupervisor | undefined;
     try {
       if (hosts !== undefined) supervisor = new T3HostSupervisor(store, hosts, { tokensDir });
@@ -768,7 +769,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       if (semonBin?.trim() === "") throw new UsageError("--semon-bin requires a non-empty path");
       await serve(db ?? defaultPlatformDbPath(env), path, hosts, explicitTokensDir ?? defaultT3TokenDirectory(), () => {
         stdout.write(json ? `${JSON.stringify({ socketPath: path })}\n` : `Listening on ${path}\n`);
-      }, githubPollMs, semonBin, factory, env);
+      }, githubPollMs, semonBin, factory, env, optional("connector-listen"));
       return 0;
     }
 

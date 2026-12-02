@@ -912,6 +912,25 @@ async function confirmed(
   return { ...body, confirmationToken };
 }
 
+test("the Unix socket authenticates connector settings with Access and rejects invalid TTL values", async (t) => {
+  const email = "owner@example.test";
+  const access = fixtureAccess();
+  const { socketPath } = await fixture(t, () => new Date(), {
+    ...access.env, OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_OWNER_EMAILS: email,
+  }, access.options.fetchJwks);
+  const path = "/v1/m4/settings";
+  const get = m4Get(socketPath, access.assertion(email));
+  const post = m4Post(socketPath, access.assertion(email));
+  const other = m4Get(socketPath, access.assertion("other@example.test"));
+  const settings = await get<{ credentialTtlDays: number }>(path);
+  assert.equal(settings.credentialTtlDays, 30);
+  await assert.rejects(other(path), { status: 403, code: "owner_identity_required" });
+  await assert.rejects(post(path, await confirmed(post, "credential_ttl_update", { credentialTtlDays: "never" })), { status: 400 });
+  const update = await confirmed(post, "credential_ttl_update", { credentialTtlDays: 45 });
+  assert.equal((await post<{ credentialTtlDays: number }>(path, update)).credentialTtlDays, 45);
+  await assert.rejects(post(path, update), { status: 403, code: "confirmation_required" });
+});
+
 test("M4 socket requires a valid signed Access identity and audits rejected assertions", async (t) => {
   const t3 = await mockT3(t);
   const actor = "fixture-owner@example.test";
