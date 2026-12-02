@@ -72,6 +72,10 @@ export class ConnectorHub {
     return this.clock();
   }
 
+  serverPublicKeySpki(): string {
+    return this.keys.publicKeySpki;
+  }
+
   isConnected(hostId: string): boolean {
     const response = this.streams.get(hostId)?.response;
     return response !== undefined && !response.destroyed && !response.writableEnded;
@@ -350,7 +354,7 @@ export async function startConnectorEdgeServer({
           const userCode = generateUserCode();
           if (store.createConnectorPairing({ ...input, userCode })) {
             return json(response, 201, { requestId, deviceCode, userCode, keyFingerprint, expiresAt, pollIntervalMs: 3000,
-              serverPublicKeySpki: keys.publicKeySpki });
+              serverPublicKeySpki: hub.serverPublicKeySpki() });
           }
         }
         throw new ConnectorError(503, "pairing_unavailable", "could not allocate a connector pairing code");
