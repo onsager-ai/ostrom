@@ -2209,7 +2209,8 @@ export class PlatformStore {
           }
         }
       }
-      // An older export can still list evidence that a later export has already joined.
+      // Unjoined rows represent whole source messages. Joined evidence wins even when the same
+      // export lists another unjoined handback from that message, or an older export is replayed.
       const upsertUnjoined = this.db.prepare(`INSERT INTO pilot_attempt_unjoined
         (host_id, message_id, kind, reason, source_json, fields_json, recorded_at, updated_at)
         SELECT $host, $message, $kind, $reason, $source, $fields, $now, $now WHERE NOT EXISTS (

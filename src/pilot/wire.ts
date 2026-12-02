@@ -30,6 +30,8 @@ export type PilotRecord = { kind: "dispatch"; fields: DispatchFields } |
 
 const prefixes = [["Pilot-Dispatch:", "dispatch"], ["Pilot-Handback:", "handback"], ["Review-Verdict:", "review"]] as const;
 const prefixKind = (line: string) => prefixes.find(([prefix]) => line.startsWith(prefix))?.[1];
+const prStatusLine = /^PR https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9][0-9]*, head [0-9a-f]{40}, checks and reviews \S.*$/;
+const workbenchFooter = /^-- WB_MSG(?:[ \t]|$)/;
 
 function plainLines(text: string): (string | null)[] {
   const lines = text.split(/\r?\n/);
@@ -79,19 +81,30 @@ function plainLines(text: string): (string | null)[] {
   });
 }
 
+/** Recognizes plain tag prefixes for messages that cannot supply pilot evidence. */
+export function pilotRecordKind(text: string): PilotRecord["kind"] | undefined {
+  const kinds = plainLines(text).flatMap((line) => (line === null ? undefined : prefixKind(line)) ?? []);
+  return kinds.length > 1 ? "multiple" : kinds[0];
+}
+
+function hasOnlyOutcomeFooters(lines: (string | null)[], outcomeIndex: number): boolean {
+  return lines.slice(outcomeIndex + 1).every((line) =>
+    line !== null && (line.trim() === "" || prStatusLine.test(line.trimEnd()) || workbenchFooter.test(line)));
+}
+
 export function parsePilotRecord(text: string, expectedKind?: Kind): PilotRecord | null {
-  const lines = plainLines(text.replace(/(?:\r?\n[ \t]*)+$/, ""));
+  const lines = plainLines(text);
   const records = lines.flatMap((line, index) => {
     const kind = line === null ? undefined : prefixKind(line);
     return line !== null && kind !== undefined && (expectedKind === undefined || kind === expectedKind)
-      ? [{ line, index, kind }] : [];
+      ? [{ line: line.trimEnd(), index, kind }] : [];
   });
   if (records.length === 0) return null;
   if (records.length > 1) return { kind: "multiple", invalid: "malformed" };
   const { line, index, kind } = records[0]!;
   const invalid = { kind, invalid: "malformed" } as const;
   const outcomeIndex = lines.findLastIndex((line) => line?.startsWith("Outcome:") === true);
-  const aboveOutcome = outcomeIndex === lines.length - 1 && index === outcomeIndex - 1;
+  const aboveOutcome = index === outcomeIndex - 1 && hasOnlyOutcomeFooters(lines, outcomeIndex);
   if (kind === "review") {
     const match = reviewLine.exec(line);
     return match !== null && (outcomeIndex === -1 || aboveOutcome)
@@ -117,7 +130,7 @@ export function parsePilotRecord(text: string, expectedKind?: Kind): PilotRecord
 
 /** Parses the handback block emitted by one manager turn. */
 export function parsePilotHandbacks(text: string): PilotRecord[] | null {
-  const lines = plainLines(text.replace(/(?:\r?\n[ \t]*)+$/, ""));
+  const lines = plainLines(text);
   const records = lines.flatMap((line, index) => line?.startsWith("Pilot-Handback:") ? [{ line, index }] : []);
   if (records.length === 0) return null;
   const malformed: PilotRecord = { kind: "handback", invalid: "malformed" };
@@ -129,7 +142,7 @@ export function parsePilotHandbacks(text: string): PilotRecord[] | null {
     attemptIds.add(attemptId);
   }
   const outcomeIndex = lines.findLastIndex((line) => line?.startsWith("Outcome:") === true);
-  if (outcomeIndex !== -1 && (outcomeIndex !== lines.length - 1 ||
+  if (outcomeIndex !== -1 && (!hasOnlyOutcomeFooters(lines, outcomeIndex) ||
       records.some(({ index }, i) => index !== outcomeIndex - records.length + i))) return [malformed];
   return records.map(({ line }) => {
     const parsed = parsePilotRecord(line, "handback");
