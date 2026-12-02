@@ -452,6 +452,32 @@ test("finishes a capped reconcile by skipping idle threads read on the prior pas
   }
 });
 
+test("reconciliation records explicit delegation and active awaited children", async () => {
+  const thread = { ...idleThread("worker-thread"), relationshipToParent: "subagent", parentThreadId: "manager-thread",
+    pendingBackgroundTasks: [{ kind: "subagent", childThreadId: "awaited-child", awaited: true },
+      { kind: "subagent", childThreadId: "background-child" }, { kind: "command", awaited: true }] };
+  const fork = { ...idleThread("fork-thread"), relationshipToParent: "fork", parentThreadId: "manager-thread" };
+  const linked = { ...idleThread("linked-thread"), delegatedFrom: { environmentId: "other-env", threadId: "remote-parent" } };
+  const mock = await mockHost("delegation", { threads: [thread, fork, linked] });
+  const store = PlatformStore.open(":memory:");
+  try {
+    const client = new T3McpClient(mock.host, "fixture");
+    await reconcileT3HostOnce(client, store, mock.host);
+    assert.deepEqual(store.listAgents().map(({ label, delegation }) => [label, delegation]), [
+      ["fork-thread", { parentRef: null, awaitedThreadIds: [] }],
+      ["linked-thread", { parentRef: "other-env/remote-parent", awaitedThreadIds: [] }],
+      ["worker-thread", { parentRef: "env-delegation/manager-thread", awaitedThreadIds: ["awaited-child"] }],
+    ]);
+    thread.pendingBackgroundTasks = [];
+    thread.updatedAt = later;
+    await reconcileT3HostOnce(client, store, mock.host);
+    assert.deepEqual(store.listAgents().find(({ label }) => label === "worker-thread")?.delegation?.awaitedThreadIds, []);
+  } finally {
+    store.close();
+    await mock.close();
+  }
+});
+
 for (const failure of ["structured", "text", "transient"] as const) {
   test(`handles ${failure} thread reads on an earlier event`, async () => {
     const mock = await mockHost("deleted");

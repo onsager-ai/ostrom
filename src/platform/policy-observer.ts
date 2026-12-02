@@ -64,7 +64,13 @@ export function readPlatformHealth(store: PlatformStore, {
   const hosts = store.listT3HostStates();
   const agents = store.listAgents();
   const agentById = new Map(agents.map((agent) => [agent.id, agent]));
-  const activeRuns = store.listRuns().filter((run) => liveStatuses.has(run.status));
+  const runs = store.listRuns();
+  const activeRuns = runs.filter((run) => liveStatuses.has(run.status));
+  const latestByAgent = new Map<string, Run>();
+  for (const run of runs) {
+    const previous = latestByAgent.get(run.agentId);
+    if (previous === undefined || runTime(run) > runTime(previous)) latestByAgent.set(run.agentId, run);
+  }
   const stalledRuns = activeRuns.filter((run) => {
     if (run.status === "stalled") return true;
     if (run.status !== "running") return false;
@@ -73,6 +79,9 @@ export function readPlatformHealth(store: PlatformStore, {
       Date.parse(lastSeen ?? (run.connectorKind === "t3" ? run.startedAt ?? run.updatedAt : run.updatedAt)));
     return elapsed >= stallIdleMinutes * 60_000;
   });
+  const stalledIds = new Set(stalledRuns.map(({ id }) => id));
+  const latestRuns = [...latestByAgent.values()].map(({ id, agentId, status, model, startedAt, completedAt, updatedAt }) =>
+    ({ agentId, status: stalledIds.has(id) ? "stalled" : status, model, startedAt, completedAt, updatedAt }));
   const tokenExpiryWarnings = hosts.flatMap((host) => {
     if (host.tokenExpiresAt === null) return [];
     const remainingMs = Date.parse(host.tokenExpiresAt) - timestamp;
@@ -80,7 +89,7 @@ export function readPlatformHealth(store: PlatformStore, {
       ? [{ hostId: host.hostId, expiresAt: host.tokenExpiresAt, remainingMs }] : [];
   });
   return {
-    hosts, agents, activeRuns, stalledRuns, tokenExpiryWarnings,
+    hosts, agents, activeRuns, stalledRuns, latestRuns, tokenExpiryWarnings,
     factory: store.readFactoryMetrics(new Date(now).toISOString()),
     ownerQuestionCardsByDay: ownerQuestionCardsByDay(store, now, 7),
     githubPrs: store.listGitHubPrChecks(),

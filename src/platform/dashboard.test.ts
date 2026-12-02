@@ -830,7 +830,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v4"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v5"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -1537,7 +1537,7 @@ function operationsFixture() {
     }
     assert.fail(`Unexpected API read ${path}`);
   }
-  return { responseFor, occurredAt, expiry, goal, alerts };
+  return { responseFor, occurredAt, expiry, goal, alerts, lane, health };
 }
 
 test("Home leads with pending decisions, then Pulse and Factory, and confirms approve and defer without a form", async () => {
@@ -1788,8 +1788,19 @@ test("Fleet uses scoped sessions, stalled runs and daily spend and opens the sel
   const manager = previewNodes(card).find(({ className }) => className === "fleet-session blocked");
   assert(manager);
   assert.equal(manager.attrs.get("aria-label"), "Z Manager · lane manager · Blocked");
-  assert.equal(manager.href, "#lane/platform/session/manager");
-  browser.navigate(manager.href);
+  assert.equal(manager.tag, "button");
+  assert.equal(manager.attrs.get("aria-haspopup"), "dialog");
+  manager.events.get("click")?.();
+  assert.equal(browser.element("session-inspector").open, true);
+  const inspector = previewText(browser.element("inspector-data"));
+  assert.match(inspector, /Z Manager Role lane manager Status Blocked Lane Platform Host Host 1/);
+  assert.match(inspector, /Stalled run · 2026-11-20 09:00 UTC Latest run stalled · Sol Started 2026-11-20 09:00 UTC/);
+  assert.doesNotMatch(inspector, /manager-thread|East/);
+  const detail = browser.element("inspector-detail");
+  assert.equal(detail.href, "#lane/platform/workers");
+  Reflect.apply(detail.events.get("click")!, null, [{ preventDefault() {} }]);
+  assert.equal(browser.element("session-inspector").open, false);
+  browser.navigate(detail.href);
   await browserTurn();
   assert.equal(browser.element("back-btn").href, "#lanes");
   assert.match(previewText(view), /Assigned Agents.*Z Manager.*Active Runs/);
@@ -1797,6 +1808,51 @@ test("Fleet uses scoped sessions, stalled runs and daily spend and opens the sel
   assert(focused);
   assert.match(previewText(focused), /^Z Manager/);
   assert.equal(previewNodes(view).find(({ textContent }) => textContent === "Workers & Runs")?.attrs.get("aria-pressed"), "true");
+});
+
+test("Fleet Topology keeps unmatched sessions flat and only shows recorded cross-lane links", async () => {
+  const { responseFor, health, lane, occurredAt } = operationsFixture();
+  const release = { id: "release-id", slug: "release", name: "Release", status: "active", ownerAgentId: "release-manager" };
+  const agents = health.agents.map((agent) => ({ ...agent, connectorKind: "t3" }));
+  const manager = { ...agents[1]!, delegation: { parentRef: null, awaitedThreadIds: ["remote-thread"] } };
+  const child = { ...agents[0]!, id: "child", label: "child-thread", externalRef: "env/child-thread", laneId: null,
+    delegation: { parentRef: manager.externalRef, awaitedThreadIds: [] } };
+  const remote = { ...child, id: "release-manager", label: "Release review", role: "manager", externalRef: "other/remote-thread",
+    hostId: "west", laneId: release.id };
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/health/summary") return { ...health, agents: [agents[0], manager, child, remote],
+      latestRuns: [{ agentId: child.id, status: "completed", completedAt: occurredAt }] };
+    if (path === "/v1/lanes") return [lane, release];
+    if (path === "/v1/decisions?status=all") return [
+      { id: "cross", laneId: release.id, requestedBy: child.externalRef, status: "pending", category: "release", createdAt: occurredAt },
+      { id: "unlinked", laneId: lane.id, requestedBy: "Another lane", status: "pending", createdAt: occurredAt },
+    ];
+    return responseFor(path);
+  }, { hash: "#lanes/topology/platform" });
+  await browserTurn();
+  const topology = previewNodes(browser.element("view")).find(({ className }) => className === "fleet fleet-topology");
+  assert(topology);
+  const tree = previewNodes(topology).find(({ className }) => className === "fleet-tree");
+  assert(tree);
+  assert.equal(tree.children.length, 2);
+  assert.match(previewText(tree.children[0]!), /Z Manager .*Untitled session/);
+  assert.match(previewText(tree.children[1]!), /^A Worker/);
+  assert.match(previewText(topology), /Z Manager is waiting for Release review Release/);
+  assert.match(previewText(topology), /Untitled session requested a decision release · 2026-11-20 09:00 UTC Release/);
+  assert.doesNotMatch(previewText(topology), /child-thread|Another lane/);
+  const worker = previewNodes(tree).find(({ attrs }) => attrs.get("aria-label")?.startsWith("Untitled session"));
+  assert(worker);
+  worker.events.get("click")?.();
+  assert.match(previewText(browser.element("inspector-data")), /Latest run completed Completed 2026-11-20 09:00 UTC/);
+  assert.equal(browser.element("inspector-topology").href, "#lanes/topology/platform");
+  browser.element("inspector-close").events.get("click")?.();
+  assert.equal(previewText(browser.element("inspector-data")), "");
+  const picker = topology.querySelector("select");
+  assert(picker);
+  picker.value = "release";
+  picker.events.get("change")?.();
+  assert.match(previewText(topology), /Release review .*No delegation links recorded/);
+  assert.match(previewText(topology), /Z Manager is waiting for Release review Platform/);
 });
 
 test("Fleet distinguishes unavailable spend from recorded zero and handles lanes without sessions", async () => {
@@ -2002,7 +2058,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v4", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v5", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];

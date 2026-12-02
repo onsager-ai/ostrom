@@ -175,6 +175,11 @@ export interface SpendSnapshot {
   observedAt: string;
 }
 
+export type T3Delegation = {
+  parentRef: string | null;
+  awaitedThreadIds: string[];
+};
+
 export interface Agent {
   id: string;
   role: AgentRole;
@@ -185,6 +190,7 @@ export interface Agent {
   label: string;
   status: AgentStatus;
   lastSeenAt: string | null;
+  delegation: T3Delegation | null;
   updatedAt: string;
 }
 

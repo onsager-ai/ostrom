@@ -806,6 +806,9 @@ ${operatorAuditIndexesAndTriggers}
   DROP TABLE operator_audit_log_v27;
   ${operatorAuditIndexesAndTriggers}
   `,
+  `
+  ALTER TABLE agent ADD COLUMN delegation_json TEXT CHECK (delegation_json IS NULL OR json_valid(delegation_json));
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
