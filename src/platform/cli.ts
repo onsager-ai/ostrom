@@ -81,7 +81,8 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
   adoption collect [--products-config <path>] [--tokens-file <path>] [--first-party-file <path>]
                    [--bluesky-config <path>] [--vercel-config <path>] [--vercel-token-file <path>]
                    [--posts-only | --pages-only] [--now <iso>]
-  adoption summary
+  adoption summary${program === "ostrom" ? `
+  connect --help (operator and systemd use only)` : ""}
   status
   digest [--window 01:00Z|13:00Z|weekly]
   daemon status-mcp --public-url <https://...> [--socket <path>] [--port 0] [--state-dir <path>]

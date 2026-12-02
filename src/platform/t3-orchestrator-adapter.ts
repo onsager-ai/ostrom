@@ -52,9 +52,18 @@ export class T3AdapterError extends Error {}
 
 export class T3PairingError extends T3AdapterError {}
 
-class T3ControlClient extends T3McpTransport {
+export class T3ControlClient extends T3McpTransport {
+  private readonly signal: AbortSignal | undefined;
+
+  constructor(target: { mcpUrl: string }, token: string | undefined, headers: Readonly<Record<string, string>>, signal?: AbortSignal) {
+    super(target, token, headers);
+    this.signal = signal;
+  }
+
   call<Result>(name: string, args: object): Promise<Result> {
-    return this.invokeTool<Result>(name, args, AbortSignal.timeout(timeoutMs)).catch(() => {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = this.signal === undefined ? timeout : AbortSignal.any([this.signal, timeout]);
+    return this.invokeTool<Result>(name, args, signal).catch(() => {
       // Remote tool errors may include request text or credentials.
       throw new T3AdapterError(`T3 tool ${name} failed`);
     });
@@ -70,27 +79,15 @@ async function oauth<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
-export class T3OrchestratorAdapter implements OrchestratorAdapter {
-  readonly kind = "t3";
-  readonly capabilities: readonly OrchestratorCapability[] = ["start", ...sessionCapabilities, "pair_oauth", "pair_code", "unlink"];
-  private readonly pending = new Map<string, PendingPairing>();
+type ControlConnection = (hostId: string) => Promise<{ client: T3ControlClient; environmentId: string | undefined }>;
 
-  private readonly options: T3AdapterOptions;
+export class T3SessionOperations {
+  protected readonly connection: ControlConnection;
+  private readonly useThreadPendingState: boolean;
 
-  constructor(options: T3AdapterOptions) {
-    this.options = options;
-  }
-
-  private async connection(hostId: string) {
-    const binding = this.options.binding(hostId);
-    if (binding === null) throw new T3AdapterError("T3 host has no active pairing");
-    const credential = await loadToken(binding.tokenSecretRef, this.options.secretDirectory).catch(() => null);
-    if (credential === null || credential.expiresAt <= Date.now()) throw new T3AdapterError("T3 host token is unavailable");
-    const mcpUrl = new URL("/mcp", binding.endpointUrl).href;
-    // T3 does not accept read-only as a runtime mode. The bearer grant still caps those reads.
-    const ceiling = binding.accessCeiling === "full-access" ? "full-access" : "approval-required";
-    const client = new T3ControlClient({ mcpUrl }, credential.accessToken, { "t3-mode-limit": `${ceiling}/default` });
-    return { client, environmentId: binding.externalEnvironmentId ?? undefined };
+  constructor(connection: ControlConnection, { useThreadPendingState = false } = {}) {
+    this.connection = connection;
+    this.useThreadPendingState = useThreadPendingState;
   }
 
   async listProjects(hostId: string) {
@@ -118,16 +115,13 @@ export class T3OrchestratorAdapter implements OrchestratorAdapter {
     }));
   }
 
-  async listHosts(hostId: string): Promise<T3EnvironmentLinks> {
-    const { client } = await this.connection(hostId);
-    return client.call("t3_environment_links", {});
-  }
-
-  private async session(hostId: string, thread: T3ThreadListItem, providers: T3Provider[]): Promise<OrchestratorSession> {
+  private async session(hostId: string, thread: T3ThreadListItem & { pendingRequestCount?: number; hasPendingQuestion?: boolean }, providers: T3Provider[]): Promise<OrchestratorSession> {
     const driver = providers.find((provider) => provider.providerInstanceId === thread.providerInstanceId)?.driverKind;
     if (!driver) throw new T3AdapterError("Unknown T3 session provider");
-    let hasPendingQuestion = false;
-    if (driver.trim().toLowerCase() === "antigravity") {
+    const pendingFromThread = this.useThreadPendingState &&
+      (typeof thread.hasPendingQuestion === "boolean" || typeof thread.pendingRequestCount === "number");
+    let hasPendingQuestion = pendingFromThread && (thread.hasPendingQuestion === true || (thread.pendingRequestCount ?? 0) > 0);
+    if (!pendingFromThread && driver.trim().toLowerCase() === "antigravity") {
       const { client, environmentId } = await this.connection(hostId);
       const { requestIds } = await client.call<{ requestIds: string[] }>(
         "t3_pending_request", { environmentId, threadId: thread.threadId, action: "list" });
@@ -199,6 +193,34 @@ export class T3OrchestratorAdapter implements OrchestratorAdapter {
   applyLifecycleAction(request: LifecycleActionRequest): Promise<void> {
     if (request.action === "stop") return this.stopSession({ ...request, reason: request.reason ?? "" });
     return this.setSessionLifecycle({ ...request, action: request.action });
+  }
+}
+
+export class T3OrchestratorAdapter extends T3SessionOperations implements OrchestratorAdapter {
+  readonly kind = "t3";
+  readonly capabilities: readonly OrchestratorCapability[] = ["start", ...sessionCapabilities, "pair_oauth", "pair_code", "unlink"];
+  private readonly pending = new Map<string, PendingPairing>();
+
+  private readonly options: T3AdapterOptions;
+
+  constructor(options: T3AdapterOptions) {
+    super(async (hostId) => {
+      const binding = options.binding(hostId);
+      if (binding === null) throw new T3AdapterError("T3 host has no active pairing");
+      const credential = await loadToken(binding.tokenSecretRef, options.secretDirectory).catch(() => null);
+      if (credential === null || credential.expiresAt <= Date.now()) throw new T3AdapterError("T3 host token is unavailable");
+      const mcpUrl = new URL("/mcp", binding.endpointUrl).href;
+      // T3 does not accept read-only as a runtime mode. The bearer grant still caps those reads.
+      const ceiling = binding.accessCeiling === "full-access" ? "full-access" : "approval-required";
+      const client = new T3ControlClient({ mcpUrl }, credential.accessToken, { "t3-mode-limit": `${ceiling}/default` });
+      return { client, environmentId: binding.externalEnvironmentId ?? undefined };
+    });
+    this.options = options;
+  }
+
+  async listHosts(hostId: string): Promise<T3EnvironmentLinks> {
+    const { client } = await this.connection(hostId);
+    return client.call("t3_environment_links", {});
   }
 
   async startPairing(request: PairingStartRequest, access: Access = "approval-required"): Promise<PairingChallenge> {
