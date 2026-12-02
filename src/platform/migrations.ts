@@ -1,4 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
+
+// Fixed at the actions introduced by migration 29.
+const telegramActions = "'telegram_submit', 'telegram_delivery', 'telegram_inbound', 'telegram_resolve', 'telegram_reply_ack'";
 const decisionTable = (name: string, extraStatuses = "") => `
   CREATE TABLE ${name} (
     id TEXT PRIMARY KEY,
@@ -804,6 +807,21 @@ ${operatorAuditIndexesAndTriggers}
     reason, client_request_id, outcome, detail_json
   FROM operator_audit_log_v27;
   DROP TABLE operator_audit_log_v27;
+  ${operatorAuditIndexesAndTriggers}
+  `,
+  `
+  ALTER TABLE operator_audit_log RENAME TO operator_audit_log_v28;
+  ${operatorAuditTable(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))",
+    `, 'lifecycle', 'decision_approve', 'decision_defer', 'decision_resolve', 'connector_pair_approve', 'connector_pair_deny', 'credential_ttl_update', 'decision_reply', 'external_inbox_approve', 'external_inbox_reject', 'external_inbox_quarantine_drop', ${telegramActions}`,
+    "'intent', 'succeeded', 'blocked', 'failed', 'denied'",
+    ` OR action IN ('decision_approve', 'decision_defer', 'decision_reply') OR action IN ('credential_ttl_update', 'connector_pair_approve', 'connector_pair_deny') OR action IN ('external_inbox_approve', 'external_inbox_reject', 'external_inbox_quarantine_drop') OR action IN (${telegramActions})`)}
+  INSERT INTO operator_audit_log
+    (id, occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode,
+      reason, client_request_id, outcome, detail_json)
+  SELECT id, occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode,
+    reason, client_request_id, outcome, detail_json
+  FROM operator_audit_log_v28;
+  DROP TABLE operator_audit_log_v28;
   ${operatorAuditIndexesAndTriggers}
   `,
 ];

@@ -1,6 +1,7 @@
 import { PlatformApiClient } from "./api.ts";
 import type { generateOwnerDigest, DigestWindow } from "./digest.ts";
 import { isOwnerPageAlert, type readPlatformHealth } from "./policy-observer.ts";
+import { mentionsPrivateIdentifier, privateHostAgentIdentifiers, privateTextPatterns } from "./status-mcp-redaction.ts";
 import { decisionAuthorities, decisionCategories, decisionUrgencies, laneStatuses } from "./types.ts";
 import type { AdoptionSummary, Decision, Goal, JsonValue, Lane } from "./types.ts";
 
@@ -36,12 +37,8 @@ function textSanitizer(health: Health, digest: Digest, lanes: Lane[], decisions:
   }
   for (const lane of lanes) add(lane.ownerAgentId);
   for (const lane of digest.sections.lanes) add(lane.ownerAgentId);
-  for (const host of health.hosts) {
-    add(host.hostId, host.label, host.mcpUrl, host.originNamespace, host.environmentId, host.tokenExpiresAt, host.lastError);
-    add(URL.parse(host.mcpUrl)?.hostname);
-    add(host.webUrl, URL.parse(host.webUrl ?? "")?.hostname);
-  }
-  for (const agent of health.agents) add(agent.label, agent.id, agent.externalRef);
+  for (const identifier of privateHostAgentIdentifiers(health.hosts, health.agents)) add(identifier);
+  for (const host of health.hosts) add(host.tokenExpiresAt, host.lastError);
   for (const run of [...health.activeRuns, ...health.stalledRuns]) add(run.externalRunRef, run.semonSessionUid, run.semonIdentity?.nativeSessionId);
   for (const wait of health.waits) add(wait.threadId, wait.requestId);
   for (const pr of digest.sections.prs) add(pr.threadId, pr.repository, pr.headBranch, pr.url, pr.title, pr.lastWakeSummary);
@@ -52,12 +49,8 @@ function textSanitizer(health: Health, digest: Digest, lanes: Lane[], decisions:
   }
   return (value: string): string => {
     if (typeof value !== "string") return "";
-    const lower = value.toLowerCase();
-    for (const secret of denied) if (lower.includes(secret)) return "[redacted]";
-    return value
-      .replace(/\b(?:bearer\s+|(?:token|secret)\s*[:=]\s*)\S+|\b(?:gh[pousr]_|sk-|github_pat_)[\w-]+/gi, "[redacted]")
-      .replace(/\b[A-Za-z0-9_-]{32,}\b|\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/gi, "[redacted]")
-      .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s<>]+|(?:[\w.+-]+@)?(?:[\w-]+\.)+[a-z]{2,}\b|(?:[\w~.-]*\/)+[\w./-]+/gi, "[redacted]");
+    if (mentionsPrivateIdentifier(value, denied)) return "[redacted]";
+    return privateTextPatterns.reduce((text, pattern) => text.replace(pattern, "[redacted]"), value);
   };
 }
 

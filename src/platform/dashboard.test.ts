@@ -143,6 +143,7 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
       assert.equal((await read(url, "/v1/lanes/platform/detail")).status, 401);
       assert.equal((await read(url, "/v1/lanes/platform/detail", headers, "PUT")).status, 405);
       assert.equal((await read(url, "/v1/goals/audit?lane=platform", headers)).status, 404);
+      assert.equal((await read(url, "/v1/operator/telegram/deliveries", headers)).status, 404);
       assert.equal((await read(url, "/", {}, "HEAD")).status, 405);
       assert.equal((await read(url, "/v1/budgets", headers, "PUT")).status, 405);
       assert.equal((await read(url, "/v1/lanes/platform", headers, "PUT")).status, 405);

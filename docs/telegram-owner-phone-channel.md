@@ -9,11 +9,12 @@ Ostrom delivers urgent incidents, owner-action summaries and digest notices to o
 chat. The owner can reply to Chief PM or choose an action on an eligible Ostrom Decision Card.
 The [Decision Inbox](platform.md#4-decision-inbox-contract-m1-top-priority) remains authoritative.
 
-**Chief PM and Sentinel are the only outbound senders.** All other Managers, Workers, cron jobs
+**Chief PM and Fleet Manager are the only outbound senders.** All other Managers, Workers, cron jobs
 and external agents receive HTTP 403 and a non-zero CLI exit. They route escalations through
-Chief PM or Sentinel under team policy §4. Chief PM handles incidents and owner decisions that
-block work today. Sentinel sends incident alerts only. Routine activity stays in Ostrom and
-goes into the existing 01:00Z and 13:00Z digest windows.
+Chief PM or Fleet Manager under team policy §4. Chief PM handles incidents and owner decisions that
+block work today. Fleet Manager took over Sentinel’s outage-sender role (Chief PM activity 1149)
+and sends incident alerts only. Routine activity stays in Ostrom and goes into the existing
+01:00Z and 13:00Z digest windows.
 
 This PR is documentation only. The next PR proves the loop against a mock on `127.0.0.1`.
 Until a separate owner decision routed through Chief PM after that test passes, make zero live
@@ -31,7 +32,7 @@ authority. [api.ts](../src/platform/api.ts) · [connector-protocol.ts](../src/pl
 
 Require exactly one Authorization bearer credential. Pin the SHA-256 digest of a distinct
 32-random-byte base64url credential for each of the two configured principals, `chief_pm`
-and `sentinel`. Hash the presented credential and compare digests in constant time. Derive the
+and `fleet_manager`. Hash the presented credential and compare digests in constant time. Derive the
 principal from the matching configuration. Missing, duplicate, unknown or revoked credentials
 return 403 before payload parsing. Keep the credentials with their designated, isolated local
 caller processes or OS accounts, outside shared agent environments, CLI arguments, prompts
@@ -45,7 +46,7 @@ UUID), `kind`, and the exact fields below. Reject duplicate or unknown fields, i
 | Kind | Sender | Fields |
 | --- | --- | --- |
 | `owner_action` | Chief PM | `decisionId` (an existing card ID, at most 128 ASCII characters), `summary`, optional `offerActions` (boolean, default false). Require a pending owner card with urgency `incident` or `blocking_today` on admission and again before sending. |
-| `incident` | Chief PM or Sentinel | `category` (`outage`, `security`, `data_loss` or `spend_over_cap`) and `summary`. Send promptly, subject to the incident cap. |
+| `incident` | Chief PM or Fleet Manager | `category` (`outage`, `security`, `data_loss` or `spend_over_cap`) and `summary`. Send promptly, subject to the incident cap. |
 | `digest` | Chief PM | `window` (`01:00Z` or `13:00Z`) and `summary`. Use a stable key per dated digest window. |
 
 Summaries are 1–300 Unicode characters of plain text. Send without formatting, previews,
@@ -188,7 +189,7 @@ interruptions at network and commit boundaries. [Telegram Bot API reference](htt
 | Chief PM sends a card. Owner replies and taps Approve. | One mock send. Chief PM reads and acknowledges one reply linked to the message and card. The reply leaves the card pending. The tap records one immutable answer, decision event and success audit, then sends a callback acknowledgment. |
 | Owner taps Reject or Defer on fresh cards. PWA answers another card before its Telegram tap. | Reject and Defer use existing transitions. The PWA answer stays intact and the stale tap is denied. |
 | Chief PM opts a card with a dedicated confirmation flow into buttons. | The delivery has no buttons. An External-Agent Inbox card still requires its own confirmation, and no external action executes. |
-| Sentinel sends an incident. Chief PM sends a digest notice. | Each allowed send arrives once. Sentinel cannot send a card or digest or use the reply inbox. |
+| Fleet Manager sends an incident. Chief PM sends a digest notice. | Each allowed send arrives once. Fleet Manager cannot send a card or digest or use the reply inbox. |
 | Unauthorized Manager, Worker, cron job or external agent submits. A caller forges `sender: "chief_pm"`. | 403 and non-zero exit with no outbox row. An otherwise authorized request with the forged field fails schema validation. |
 | Foreign chat, wrong user, group, missing sender or mismatched callback message. | Refused and audited. No reply or card change. No acknowledgment to a foreign user or chat. |
 | Replay an update after restart, reuse or expire a nonce, race two buttons or submit duplicates concurrently. | No duplicate reply or answer. Identical delivery retries produce one send. A replaced payload for the same key returns 409. |
