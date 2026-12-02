@@ -2337,6 +2337,12 @@ export class PlatformStore {
       ? `SELECT * FROM (${linkedMergesSql}) WHERE merged_at IS NOT NULL` : trackedMergesSql;
   }
 
+  listGitHubMergesToday(now: string): { repository: string; number: number }[] {
+    const dayStart = `${now.slice(0, 10)}T00:00:00.000Z`;
+    return this.all(`SELECT repository, number FROM (${this.factoryMergeSource()})
+      WHERE pr_host = 'github.com' AND merged_at >= ? AND merged_at <= ? ORDER BY repository, number`, dayStart, now);
+  }
+
   private factoryMergeBuckets(from: string, to: string, bucketLength: 10 | 13): FactoryMergeBucket[] {
     return this.all<FactoryMergeBucket>(`WITH merged AS (${this.factoryMergeSource()})
       SELECT substr(merged.merged_at, 1, ?) AS bucket, count(*) AS count,

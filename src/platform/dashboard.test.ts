@@ -836,7 +836,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v8"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v9"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -914,8 +914,8 @@ test("preview gives controls and their groups pill corners and keeps row corners
   for (const [radius, expected] of [
     ["--radius-button", ["button", ".brand", ".nav-btn", ".circle-btn", ".chip", ".link-more", ".back-link", ".subtabs a",
       ".info-btn > span", ".skel-bar.skel-btn"]],
-    ["--radius-row", ["summary", ".ops-row a", "a.row", "a.lane-row", "a.data-row", "a.kpi-cell", ".mrow", ".inbox-item",
-      ".cmd-item", ".fleet-item", ".fleet-lane-title", ".orchestration-session", ".control-list button"]],
+    ["--radius-row", ["summary", ".ops-row a", "a.row", "a.data-row", "a.kpi-cell", ".mrow", ".inbox-item",
+      ".cmd-item", ".fleet-item", ".fleet-lane-title", ".fleet-worker", ".fleet-idle-row", ".orchestration-session", ".control-list button"]],
   ] as const) {
     const shared = css.match(new RegExp(`([^{}]+)\\{\\s*border-radius: var\\(${radius}\\);\\s*\\}`))?.[1];
     assert.ok(shared);
@@ -926,7 +926,7 @@ test("preview gives controls and their groups pill corners and keeps row corners
   assert.match(css, /\.mobile-bar \{[^}]*border-radius: var\(--pill\)/);
   for (const [, selector = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (/^\s*border-radius: var\(--radius-(?:button|row)\);\s*$/.test(body)) continue;
-    if (/\b(?:button|summary)\b|-(?:btn|link)\b|\.(?:btn-[\w-]+|brand|chip|mrow|inbox-item|cmd-item|fleet-item|fleet-session|orchestration-session|inspector-close|cmd-close)\b|a\.(?:row|lane-row|data-row|kpi-cell)\b|\.(?:subtabs|ops-row)\s+a\b|\.(?:lane-switch|adoption-tabs)\b|\.fleet-view\s+\.seg\b/.test(selector)) {
+    if (/\b(?:button|summary)\b|-(?:btn|link)\b|\.(?:btn-[\w-]+|brand|chip|mrow|inbox-item|cmd-item|fleet-item|fleet-action|fleet-worker|fleet-idle-row|orchestration-session|inspector-close|cmd-close)\b|a\.(?:row|data-row|kpi-cell)\b|\.(?:subtabs|ops-row)\s+a\b|\.(?:lane-switch|adoption-tabs|fleet-filter|fleet-sheet-tabs)\b/.test(selector)) {
       assert.doesNotMatch(body, /border-(?:[\w-]+-)?radius\s*:/, selector);
     }
   }
@@ -1785,14 +1785,12 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   const view = browser.element("view");
   const goalLabels = [goal.statement, "Shipped units · 2/4 PRs", "Approved", "Publish the spec", "Merge the follow-up",
     "Next: Land the route swap", "Blocker: Approve cutover"];
-  const list = previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === "List");
-  assert(list);
-  list.events.get("click")?.();
-  // The directory keeps two lines per lane: name, state and ratio, then the blocker ahead of the next step.
-  const row = previewNodes(view).find(({ className }) => className.startsWith("lane-row "));
-  assert(row);
-  assert.match(previewText(row), /^Platform Blocker: Approve cutover (?:At Risk|Waiting) 2\/4/);
-  assert.equal(row.href, "#lane/platform");
+  const open = previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === "Platform");
+  assert(open);
+  open.events.get("click")?.();
+  assert.equal(browser.element("fleet-lane-sheet").open, true);
+  assert.equal(browser.element("fleet-sheet-detail").href, "#lane/platform");
+  assert.match(previewText(browser.element("fleet-sheet-panel")), /Manager blocked · 0 PRs merged today · OKR 50%/);
   for (const label of [goal.statement, "Publish the spec", "Next: Land the route swap"]) assert(!previewText(view).includes(label), label);
   browser.navigate("#lane/platform");
   await browserTurn();
@@ -1826,22 +1824,17 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   assert.equal(browser.element("back-btn").href, "#overview");
 });
 
-test("Fleet uses scoped sessions, stalled runs and daily spend and opens the selected session", async () => {
+test("Fleet pins stalled lanes and opens the blocker in Session Inspector", async () => {
   const { responseFor } = operationsFixture();
-  const browser = await previewFunctions(true, (path) => path === "/v1/spend/summary?period=daily&includeLanes=true"
-    ? { status: "available", preferredUsd: 4, coverage: "partial", lanes: [{ laneId: "platform-id", preferredUsd: 3, coverage: "complete" }] }
-    : responseFor(path), { hash: "#lanes" });
+  const browser = await previewFunctions(true, responseFor, { hash: "#lanes" });
   await browserTurn();
   const view = browser.element("view");
-  assert.match(previewText(view), /Sessions 2\/2 Live \/ tracked Running 1 0 waiting · 0 idle Blocked 1 1 lane flagged Spend today \$4.00 Partial · UTC/);
-  assert.match(previewText(view), /Needs attention Platform Stalled run · Z Manager Highest burn Platform \$3.00/);
-  const card = previewNodes(view).find(({ className }) => className === "fleet-box fleet-card");
+  assert.match(previewText(view), /1 attention · 0 running · 0 idle/);
+  assert.match(previewText(view), /Needs attention Platform Z Manager Stalled run .*Inspect blocker Running now/);
+  const card = previewNodes(view).find(({ className }) => className.includes("fleet-attention"));
   assert(card);
-  assert.match(previewText(card), /Platform 2 sessions M W At Risk \$3.00 today/);
-  const manager = previewNodes(card).find(({ className }) => className === "fleet-session blocked");
+  const manager = previewNodes(card).find(({ tag, textContent }) => tag === "button" && textContent === "Inspect blocker");
   assert(manager);
-  assert.equal(manager.attrs.get("aria-label"), "Z Manager · lane manager · Blocked");
-  assert.equal(manager.tag, "button");
   assert.equal(manager.attrs.get("aria-haspopup"), "dialog");
   manager.events.get("click")?.();
   assert.equal(browser.element("session-inspector").open, true);
@@ -1861,6 +1854,76 @@ test("Fleet uses scoped sessions, stalled runs and daily spend and opens the sel
   assert(focused);
   assert.match(previewText(focused), /^Z Manager/);
   assert.equal(previewNodes(view).find(({ textContent }) => textContent === "Workers & Runs")?.attrs.get("aria-pressed"), "true");
+});
+
+test("Fleet keeps finished and stale sessions out of the overview and pages their lane history", async () => {
+  const { responseFor, health, lane } = operationsFixture();
+  const now = "2026-12-02T12:00:00.000Z";
+  const today = "2026-12-02T10:00:00.000Z";
+  const old = "2026-11-29T12:00:00.000Z";
+  class FixtureDate extends Date {
+    static override now() { return Date.parse(now); }
+  }
+  const worker = health.agents[0]!;
+  const finished = Array.from({ length: 402 }, (_, index) => ({
+    ...worker, id: `finished-${index}`, label: `Finished task ${index}`, externalRef: `fixture/finished-${index}`,
+    status: "idle", lastSeenAt: index < 10 ? today : old,
+  }));
+  const stale = { ...worker, id: "stale", label: "Stale task", externalRef: "fixture/stale", status: "waiting", lastSeenAt: today };
+  const quiet = { id: "quiet", slug: "quiet", name: "Quiet lane", status: "active" };
+  const activeRun = { agentId: worker.id, status: "running", startedAt: today, model: "gpt-6.2-sol" };
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/health/summary") return { ...health, agents: [worker, stale, ...finished], activeRuns: [activeRun], stalledRuns: [],
+      latestRuns: [activeRun, ...finished.map(({ id, lastSeenAt }) => ({ agentId: id, status: "completed", completedAt: lastSeenAt }))],
+      waits: [{ hostId: stale.hostId, threadId: "stale", kind: "approval", occurredAt: old }],
+      mergedPrsToday: [{ repository: "org/platform", number: 7 }, { repository: "org/platform", number: 8 }],
+    };
+    if (path === "/v1/lanes") return [lane, quiet];
+    if (path.startsWith("/v1/decisions?")) return [];
+    if (path === "/v1/prs") return [{ prHost: "github.com", repository: "org/platform", number: 7, state: "merged", mergedAt: today }];
+    return responseFor(path);
+  }, { hash: "#lanes", globals: { Date: FixtureDate } });
+  await browserTurn();
+  const view = browser.element("view");
+  const panel = browser.element("fleet-sheet-panel");
+  const sheet = browser.element("fleet-lane-sheet");
+  const find = (root: PreviewTestElement, label: string) => previewNodes(root).find(({ tag, textContent }) => tag === "button" && textContent === label);
+  assert.match(previewText(view), /0 attention · 1 running · 1 idle .*Platform 1 running .*2 PRs merged today · OKR 50% A Worker Sol .*402 finished · 1 stale/);
+  assert.doesNotMatch(previewText(view), /Finished task|Stale task|Quiet lane/);
+  assert.equal(previewNodes(view).some(({ tag }) => tag === "input" || tag === "form"), false);
+  find(view, "1 idle lane")?.events.get("click")?.();
+  assert.match(previewText(view), /Quiet lane/);
+  find(view, "Hide idle lanes")?.events.get("click")?.();
+  assert.doesNotMatch(previewText(view), /Quiet lane/);
+  find(view, "All lanes")?.events.get("click")?.();
+  assert.match(previewText(view), /Quiet lane/);
+
+  find(view, "402 finished · 1 stale")?.events.get("click")?.();
+  assert.equal(sheet.open, true);
+  const tabs = browser.element("fleet-sheet-tabs");
+  assert.equal(find(tabs, "Finished & Stale (403)")?.attrs.get("aria-selected"), "true");
+  assert.match(previewText(panel), /Finished task 0.*Finished task 5.*1–6 of 402/);
+  assert.doesNotMatch(previewText(panel), /Finished task 6/);
+  assert.equal(find(panel, "Prev")?.disabled, true);
+  find(panel, "Next")?.events.get("click")?.();
+  assert.match(previewText(panel), /Finished task 6.*7–12 of 402/);
+  find(panel, "Stale (1)")?.events.get("click")?.();
+  assert.match(previewText(panel), /Stale task Stale/);
+  const staleRow = previewNodes(panel).find(({ className }) => className === "fleet-worker");
+  assert(staleRow);
+  staleRow.events.get("click")?.();
+  assert.equal(browser.element("session-inspector").open, true);
+  assert.equal(browser.element("inspector-back").hidden, false);
+  assert.match(previewText(browser.element("inspector-data")), /Status Stale .*Stale wait/);
+  browser.element("inspector-back").events.get("click")?.();
+  assert.equal(browser.element("session-inspector").open, false);
+  assert.equal(sheet.open, true);
+  assert.match(previewText(panel), /Stale task Stale/);
+  find(tabs, "Recent (10)")?.events.get("click")?.();
+  assert.match(previewText(panel), /1–6 of 10/);
+  find(tabs, "Live (1)")?.events.get("click")?.();
+  assert.match(previewText(panel), /A Worker Sol/);
+  assert.doesNotMatch(previewText(panel), /Finished task|Stale task/);
 });
 
 test("Fleet Topology keeps unmatched sessions flat and only shows recorded cross-lane links", async () => {
@@ -1922,7 +1985,7 @@ test("Lanes opens Fleet by default and Orchestration filters the tracked T3 sess
   await browserTurn();
   assert.equal(tab("Fleet")?.attrs.get("aria-current"), "page");
   assert.equal(tab("Orchestration")?.href, "#lanes/orchestration");
-  assert.match(previewText(view), /Matrix Topology List/);
+  assert.match(previewText(view), /Active All lanes Needs attention/);
   browser.navigate("#lanes/orchestration");
   await browserTurn();
   assert.equal(tab("Orchestration")?.attrs.get("aria-current"), "page");
@@ -2047,24 +2110,19 @@ test("Orchestration sends Start, Steer and Stop through the existing M4 confirma
   assert.equal(browser.calls.filter(({ options }) => options.method === "POST").length, 6);
 });
 
-test("Fleet distinguishes unavailable spend from recorded zero and handles lanes without sessions", async () => {
-  const { responseFor } = operationsFixture();
-  const spendPath = "/v1/spend/summary?period=daily&includeLanes=true";
-  const run = async (spend: unknown) => {
-    const browser = await previewFunctions(true, (path) => {
-      if (path === spendPath) return spend;
-      if (path === "/v1/health/summary") {
-        return { ...responseFor(path) as object, agents: [], activeRuns: [], stalledRuns: [] };
-      }
-      return responseFor(path);
-    }, { hash: "#lanes" });
-    await browserTurn();
-    return previewText(browser.element("view"));
-  };
-  assert.match(await run({ status: "unavailable", lanes: [] }),
-    /Sessions 0\/0.*Spend today — No spend data.*No lane spend data today.*0 sessions.*Spend unavailable/);
-  assert.match(await run({ status: "available", preferredUsd: 0, lanes: [{ laneId: "platform-id", preferredUsd: 0 }] }),
-    /Spend today \$0.00 UTC.*No positive lane spend recorded today.*0 sessions.*\$0.00 today/);
+test("Fleet shows lanes without sessions under All lanes", async () => {
+  const { responseFor, health } = operationsFixture();
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/health/summary") return { ...health, agents: [], activeRuns: [], stalledRuns: [], waits: [] };
+    if (path.startsWith("/v1/decisions?")) return [];
+    return responseFor(path);
+  }, { hash: "#lanes" });
+  await browserTurn();
+  const view = browser.element("view");
+  assert.match(previewText(view), /0 attention · 0 running · 1 idle.*No open blockers.*No lanes running.*1 idle lane/);
+  assert.doesNotMatch(previewText(view), /Platform/);
+  previewNodes(view).find(({ textContent }) => textContent === "All lanes")?.events.get("click")?.();
+  assert.match(previewText(view), /Platform 0 PRs · OKR 50% Idle/);
 });
 
 test("30-second refresh keeps the last good snapshot on failure and discards older responses", async () => {
@@ -2250,7 +2308,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v8", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v9", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
