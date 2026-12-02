@@ -133,7 +133,7 @@ test("strict JSON detects escaped and nested duplicates within each object", () 
   }
   assert.deepEqual(strictJson(Buffer.from('[{"a":"b:c"},{"a":2,"nested":{"a":"\\"b"}}]')),
     [{ a: "b:c" }, { a: 2, nested: { a: '"b' } }]);
-  assert.throws(() => strictJson(Buffer.from([0xc3, 0x28])), /UTF-8/);
+  assert.throws(() => strictJson(Buffer.from([0xc3, 0x28])), /utf-8/i);
   assert.throws(() => strictJson(Buffer.from('{"a":}')), SyntaxError);
   assert.equal(canonicalJson({ z: 2, a: [false, 0, { y: 3, b: "✓" }] }), '{"a":[false,0,{"b":"✓","y":3}],"z":2}');
   assert.throws(() => canonicalJson("\ud800"), SyntaxError);

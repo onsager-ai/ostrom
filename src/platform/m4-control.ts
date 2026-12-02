@@ -13,7 +13,7 @@ import type { ConnectorOwnerAction, DecisionOperatorAction, ExternalDecisionOper
 import { sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { LifecycleActionRequest, OrchestratorHost, PairingProof } from "./orchestrator-adapter.ts";
 import { OutboundConnectorAdapter, outboundConnectorCapabilities } from "./outbound-connector-adapter.ts";
-import { DecisionStateError, M4AuditWriteError, PlatformNotFoundError, PlatformValidationError, validateHostEndpoint } from "./store.ts";
+import { DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, validateHostEndpoint } from "./store.ts";
 import type { PlatformStore, RecordOperatorAuditInput } from "./store.ts";
 import type { T3OrchestratorAdapter } from "./t3-orchestrator-adapter.ts";
 import { decisionQuickActions } from "./types.ts";
@@ -263,6 +263,7 @@ export class M4Control {
       return this.store.resolveConfirmedDecision(decisionId, resolution, actor, clientRequestId, note);
     } catch (error) {
       const reason = error instanceof DecisionStateError ? "decision_state"
+        : error instanceof PlatformForbiddenError ? "forbidden"
         : error instanceof PlatformNotFoundError ? "decision_not_found" : null;
       this.store.recordOperatorAudit({ ...audit, outcome: reason === null ? "failed" : "denied", reason });
       throw error;

@@ -137,7 +137,7 @@ async function handle(
   try {
     data = strictJson(raw);
   } catch (error) {
-    if (error instanceof SyntaxError || error instanceof TypeError) return fail("json");
+    if (error instanceof SyntaxError || error instanceof TypeError || error instanceof RangeError) return fail("json");
     throw error;
   }
   id = requestId(data);

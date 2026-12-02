@@ -433,7 +433,7 @@ export class ExternalInboxStore {
       const identity = messageIdentity(request.params);
       return identity !== null && identity.messageId === receipt.message_id && identity.messageDigest === receipt.message_digest;
     } catch (error) {
-      if (error instanceof SyntaxError || error instanceof TypeError) return false;
+      if (error instanceof SyntaxError || error instanceof TypeError || error instanceof RangeError) return false;
       throw error;
     }
   }
