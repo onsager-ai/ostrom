@@ -21,8 +21,23 @@ async function purge(keep) {
   const keys = await caches.keys();
   await Promise.all(keys.filter((key) => key.startsWith("ostrom-") && key !== keep).map((key) => caches.delete(key)));
 }
+function deleteSnapshots() {
+  return new Promise((resolve) => {
+    try {
+      if (typeof indexedDB !== "undefined" && typeof indexedDB.deleteDatabase === "function") {
+        const deletion = indexedDB.deleteDatabase("ostrom-pwa-cache-v1");
+        deletion.onsuccess = deletion.onerror = deletion.onblocked = () => resolve();
+        return;
+      }
+    } catch {
+      // Storage can be blocked. The shell purge and client notification still run.
+    }
+    resolve();
+  });
+}
+const purgeSession = () => Promise.all([purge(), deleteSnapshots()]);
 async function endSession() {
-  await purge();
+  await purgeSession();
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   for (const client of windows) client.postMessage({ type: "SESSION_ENDED" });
 }
@@ -61,7 +76,7 @@ self.addEventListener("activate", (event) => event.waitUntil((async () => {
   await self.clients.claim();
 })()));
 self.addEventListener("message", (event) => {
-  if (event.data?.type === "PURGE_CACHE") event.waitUntil(purge());
+  if (event.data?.type === "PURGE_CACHE") event.waitUntil(purgeSession());
 });
 self.addEventListener("fetch", (event) => {
   const { request } = event;

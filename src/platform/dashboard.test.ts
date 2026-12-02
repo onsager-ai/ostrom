@@ -917,7 +917,8 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
     ({ read, decisionsView, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
-      number, percent, hoursText, seriesDefs })`, {
+      number, percent, hoursText, seriesDefs,
+      viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
       createElement: mockPreviewElement,
@@ -934,7 +935,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
       setItem() { if (blockedStorage) throw new Error("Storage blocked"); },
     },
     history: { replaceState(_state: null, _title: string, path: string) { routes.push(path); } },
-    location, URLSearchParams, AbortSignal,
+    location, URL, URLSearchParams, AbortSignal,
     async fetch(path: string, options: RequestInit) {
       calls.push({ path, options });
       const response = respond?.(path, options);
@@ -1641,7 +1642,34 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
   assert(browser.calls.filter(({ path }) => path === "/v1/health/summary").length >= 2, "the switch still revalidates");
 });
 
-test("a cold launch paints the IndexedDB snapshot, and drops expired or other-session entries", async () => {
+test("only allowlisted dashboard GET paths reach IndexedDB", async () => {
+  const storage = fakeIndexedDb();
+  const fixture = operationsFixture();
+  let reading = false;
+  const data = { fixture: true };
+  const browser = await previewFunctions(true, (path) => reading ? data : fixture.responseFor(path), {
+    hash: "#system", globals: { indexedDB: storage.api },
+  });
+  await browserTurn();
+
+  const allowed = [
+    "/v1/adoption", "/v1/adoption/detail?kind=product&key=example", "/v1/decisions?status=all&authority=owner",
+    "/v1/digest?window=13%3A00Z", "/v1/factory?from=2026-11-28&to=2026-12-01&granularity=hour",
+    "/v1/friction?status=open", "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes",
+    "/v1/lanes/platform.2_ops/detail", "/v1/prs?limit=20", "/v1/reminders", "/v1/spend/summary?period=weekly",
+  ];
+  const excluded = [
+    "/v1/future-secret", "/v1/m4/hosts", "/v1/lanes/platform", "/v1/lanes/platform/detail/extra",
+    "/v1/lanes/platform%2Fextra/detail", "/v1/adoption/snapshots", "/v1/adoption/detail/extra",
+  ];
+  reading = true;
+  for (const path of [...allowed, ...excluded]) assert.equal(await browser.functions.read(path), data);
+  await browserTurn();
+  for (const path of allowed) assert.equal(storage.state.records.get(path)?.data, data, path);
+  for (const path of excluded) assert.equal(storage.state.records.has(path), false, path);
+});
+
+test("a cold launch paints the IndexedDB snapshot, and drops expired, future or other-session entries", async () => {
   const fixture = operationsFixture();
   const first = fakeIndexedDb();
   const seed = await previewFunctions(true, fixture.responseFor, { hash: "#system", globals: { indexedDB: first.api } });
@@ -1665,6 +1693,10 @@ test("a cold launch paints the IndexedDB snapshot, and drops expired or other-se
   assert.equal(hasSkeleton(expired.view), true);
   assert.equal(expired.storage.state.records.size, 0);
 
+  const future = await reopen(saved.map((record) => ({ ...record, cachedAt: Date.now() + 60_000 })));
+  assert.equal(hasSkeleton(future.view), true);
+  assert.equal(future.storage.state.records.size, 0);
+
   const foreign = await reopen(saved.map((record) => ({ ...record, scope: "token:0123456789abcdef" })));
   assert.equal(hasSkeleton(foreign.view), true);
   assert.equal(foreign.storage.state.records.size, 0);
@@ -1687,6 +1719,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
     const shellCaches = new Set(["ostrom-shell-v2", "unrelated"]);
+    const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
     class FakeChannel {
@@ -1700,6 +1733,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
       respond: (path) => failing && path.startsWith("/v1/") ? failure : undefined,
       globals: {
         indexedDB: storage.api,
+        sessionStorage: { removeItem(key: string) { sessionItems.delete(key); } },
         BroadcastChannel: FakeChannel,
         caches: { async keys() { return [...shellCaches]; }, async delete(key: string) { return shellCaches.delete(key); } },
         navigator: { platform: "", serviceWorker: { controller: { postMessage(message: unknown) { workerMessages.push(structuredClone(message)); } } } },
@@ -1709,6 +1743,11 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
     const view = browser.element("view");
     assert.match(previewText(view), /East/, label);
     assert(storage.state.records.size > 0, label);
+    const banner = browser.element("snapshot-banner");
+    const toast = browser.element("toast");
+    banner.textContent = "Cached fleet summary";
+    toast.textContent = "Pairing in progress";
+    banner.hidden = toast.hidden = false;
     failing = true;
     browser.timers.get(30_000)?.();
     await browserTurn();
@@ -1721,7 +1760,11 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
     assert.match(text, /Sign in again/, label);
     assert.doesNotMatch(text, /East|Per-Host|Platform/, label);
     assert.equal(browser.element("host-count").textContent, "Signed out", label);
-    assert.equal(browser.element("snapshot-banner").hidden, true, label);
+    assert.deepEqual([...sessionItems], [["unrelated", "keep"]], label);
+    for (const node of [banner, toast]) {
+      assert.equal(node.hidden, true, label);
+      assert.equal(node.textContent, "", label);
+    }
     assert.equal(browser.element("sync-line").hidden, true, label);
     // Later navigation cannot bring cached data back.
     failing = false;
@@ -1745,6 +1788,21 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   assert.match(previewText(browser.element("view")), /Per-Host Diagnostics/);
   assert.equal(listeners.length, 1);
   listeners[0]?.({ data: "ended" });
+  assert.match(previewText(browser.element("view")), /Sign in again/);
+});
+
+test("Home's optional Control hosts read propagates a session-ending error", async () => {
+  const fixture = operationsFixture();
+  let expired = false;
+  const browser = await previewFunctions(true, (path) => path === "/v1/m4/hosts" ? { hosts: [] } : fixture.responseFor(path), {
+    hash: "#overview",
+    respond: (path) => expired && path === "/v1/m4/hosts" ? { ok: false, status: 401 } : undefined,
+  });
+  await browserTurn();
+  const readFleet = browser.functions.viewRequest("stack home-fleet");
+  assert.equal(typeof readFleet, "function");
+  expired = true;
+  await assert.rejects(readFleet(), { status: 401, sessionEnded: true });
   assert.match(previewText(browser.element("view")), /Sign in again/);
 });
 

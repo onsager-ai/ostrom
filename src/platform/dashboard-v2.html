@@ -597,8 +597,23 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   const snapshotTtl = 86_400_000;
   const cacheDatabase = "ostrom-pwa-cache-v1";
   const snapshots = new Map();
-  const cacheable = (path) => path.startsWith("/v1/") && !path.startsWith("/v1/m4/");
-  const fresh = (cachedAt) => Date.now() - cachedAt < snapshotTtl;
+  const snapshotPaths = new Set([
+    "/v1/adoption", "/v1/adoption/detail", "/v1/decisions", "/v1/digest", "/v1/factory", "/v1/friction",
+    "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes", "/v1/prs", "/v1/reminders", "/v1/spend/summary",
+  ]);
+  const laneSlugPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+  function cacheable(path) {
+    if (!path.startsWith("/v1/")) return false;
+    const { pathname } = new URL(path, "https://ostrom.invalid");
+    if (snapshotPaths.has(pathname)) return true;
+    const laneDetailPath = /^\/v1\/lanes\/([^/]+)\/detail$/.exec(pathname);
+    return laneDetailPath !== null && laneSlugPattern.test(laneDetailPath[1]);
+  }
+  function fresh(cachedAt) {
+    if (!Number.isFinite(cachedAt)) return false;
+    const age = Date.now() - cachedAt;
+    return age >= 0 && age < snapshotTtl;
+  }
   let cacheOnly = false;
   let cacheOldest = Infinity;
   let cacheScope = null;
@@ -666,6 +681,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     if (sessionEnded) return;
     sessionEnded = true;
     snapshots.clear();
+    try { sessionStorage.removeItem(pairingStorageKey); } catch {}
     const opened = database;
     database = undefined;
     void opened?.then((db) => db?.close());
@@ -684,7 +700,13 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     for (const id of ["palette", "more-sheet"]) byId(id).close();
     byId("cmd-results").replaceChildren();
     byId("crumbs").replaceChildren(el("span", "Session ended"));
-    for (const id of ["snapshot-banner", "sync-line", "toast"]) byId(id).hidden = true;
+    for (const id of ["snapshot-banner", "toast"]) {
+      const node = byId(id);
+      if (!node) continue;
+      node.textContent = "";
+      node.hidden = true;
+    }
+    byId("sync-line").hidden = true;
     byId("snapshot-age").textContent = moreHint.textContent = "";
     byId("host-count").textContent = "Signed out";
     byId("hosts").className = "pill";
@@ -944,7 +966,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     if (page === "lane" && kind && key === undefined) {
       try {
         const slug = decodeURIComponent(kind);
-        return /^[a-z\d][\w.-]{0,127}$/i.test(slug) ? { page: "lanes", slug } : { page: "lanes" };
+        return laneSlugPattern.test(slug) ? { page: "lanes", slug } : { page: "lanes" };
       } catch { return { page: "lanes" }; }
     }
     if (page === "adoption" && adoptionTabs.some(([value]) => value === kind) && extra === undefined) {
@@ -1451,7 +1473,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     }, "Loading…", clearKpis);
     // Fleet hosts are the telemetry hosts the header counts; Control pairings are a separate, optional read that is
     // never cached, so a cached paint leaves their line out until the network answers.
-    load(fleet, () => Promise.all([read("/v1/hosts"), read("/v1/m4/hosts").catch((error) => error.cacheMiss ? undefined : null)]), ([hosts, control]) => {
+    load(fleet, () => Promise.all([read("/v1/hosts"), read("/v1/m4/hosts").catch((error) => {
+      if (error.sessionEnded) throw error;
+      return error.cacheMiss ? undefined : null;
+    })]), ([hosts, control]) => {
       const connected = hosts.filter(({ connectionState }) => connectionState === "connected").length;
       const paired = control?.hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
       const controlLine = paired === undefined ? note("Control pairings unavailable.")

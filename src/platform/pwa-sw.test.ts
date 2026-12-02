@@ -27,11 +27,16 @@ const shellResponse = (path: string, label = "network") =>
 
 type Network = (input: string | { url: string }, init?: RequestInit) => Promise<FakeResponse>;
 
-async function serviceWorker(network: Network, { immediateTimeout = false } = {}) {
+type DeletionEvent = "onsuccess" | "onerror" | "onblocked";
+
+async function serviceWorker(network: Network, { immediateTimeout = false, deletionEvent = "onsuccess" }: {
+  immediateTimeout?: boolean; deletionEvent?: DeletionEvent | "throw";
+} = {}) {
   const source = await readFile(new URL("./pwa/sw.js", import.meta.url), "utf8");
   const listeners = new Map<string, (event: object) => void>();
   const stores = new Map<string, Map<string, FakeResponse>>();
   const posted: unknown[] = [];
+  const deletedDatabases: string[] = [];
   const fetches: { input: string | { url: string }; init: RequestInit | undefined }[] = [];
   const caches = {
     async keys() { return [...stores.keys()]; },
@@ -56,6 +61,15 @@ async function serviceWorker(network: Network, { immediateTimeout = false } = {}
   };
   runInNewContext(source, {
     self, caches, URL,
+    indexedDB: {
+      deleteDatabase(name: string) {
+        deletedDatabases.push(name);
+        if (deletionEvent === "throw") throw new Error("Storage blocked");
+        const deletion: Partial<Record<DeletionEvent, () => void>> = {};
+        queueMicrotask(() => deletion[deletionEvent]?.());
+        return deletion;
+      },
+    },
     fetch(input: string | { url: string }, init?: RequestInit) {
       fetches.push({ input, init });
       return network(input, init);
@@ -78,7 +92,7 @@ async function serviceWorker(network: Network, { immediateTimeout = false } = {}
   const request = (path: string, { method = "GET", mode = path === "/" ? "navigate" : "no-cors", host = origin } = {}) =>
     ({ request: { url: `${host}${path}`, method, mode } });
   const shell = () => [...(stores.get("ostrom-shell-v2")?.keys() ?? [])].sort();
-  return { stores, posted, fetches, dispatch, request, shell };
+  return { stores, posted, deletedDatabases, fetches, dispatch, request, shell };
 }
 
 test("the service worker precaches only a clean app shell and leaves API, legacy and other requests to the network", async () => {
@@ -138,14 +152,16 @@ test("a page load prefers the network, falls back to the cached shell offline, a
 
   online = true;
   for (const bad of [response("401", { status: 401, contentType: "text/plain" }), response("403", { status: 403, contentType: "text/plain" }),
-    response("login", { type: "opaqueredirect", status: 0 })]) {
+    response("login", { type: "opaqueredirect", status: 0 }), response("redirected", { redirected: true })]) {
     await worker.dispatch("install");
     worker.stores.set("ostrom-shell-v1", new Map());
     worker.posted.length = 0;
+    worker.deletedDatabases.length = 0;
     failure = bad;
     const result = await worker.dispatch("fetch", worker.request("/"));
     assert.equal(result.result, bad, `${bad.label} reaches the browser so Access can show its login page`);
     assert.deepEqual([...worker.stores.keys()], [], bad.label);
+    assert.deepEqual(worker.deletedDatabases, ["ostrom-pwa-cache-v1"], bad.label);
     assert.deepEqual(worker.posted, [{ type: "SESSION_ENDED" }], bad.label);
     failure = undefined;
   }
@@ -168,6 +184,7 @@ test("a slow launch opens the cached shell, and a late 401 still purges it and t
   const { result } = await pending;
   assert.equal(result?.label, "cached");
   assert.deepEqual([...worker.stores.keys()], []);
+  assert.deepEqual(worker.deletedDatabases, ["ostrom-pwa-cache-v1"]);
   assert.deepEqual(worker.posted, [{ type: "SESSION_ENDED" }]);
 });
 
@@ -180,6 +197,21 @@ test("activation drops older Ostrom caches and a PURGE_CACHE message drops them 
   assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v2", "unrelated"]);
   await worker.dispatch("message", { data: { type: "IGNORED" } });
   assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v2", "unrelated"]);
+  assert.deepEqual(worker.deletedDatabases, []);
   await worker.dispatch("message", { data: { type: "PURGE_CACHE" } });
   assert.deepEqual([...worker.stores.keys()], ["unrelated"]);
+  assert.deepEqual(worker.deletedDatabases, ["ostrom-pwa-cache-v1"]);
+});
+
+test("a blocked or failed IndexedDB deletion still purges the shell and tells clients the session ended", async () => {
+  for (const deletionEvent of ["onblocked", "onerror", "throw"] as const) {
+    const expired = response("expired", { status: 401 });
+    const worker = await serviceWorker(async (input) => typeof input === "string" ? shellResponse(input) : expired, { deletionEvent });
+    await worker.dispatch("install");
+    const { result } = await worker.dispatch("fetch", worker.request("/"));
+    assert.equal(result, expired, deletionEvent);
+    assert.deepEqual([...worker.stores.keys()], [], deletionEvent);
+    assert.deepEqual(worker.deletedDatabases, ["ostrom-pwa-cache-v1"], deletionEvent);
+    assert.deepEqual(worker.posted, [{ type: "SESSION_ENDED" }], deletionEvent);
+  }
 });
