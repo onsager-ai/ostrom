@@ -81,7 +81,7 @@ function wire(endpoint: string, options: {
 }
 
 function authWire(
-  trial: Pick<Trial, "bridge" | "audience" | "caller">, request: unknown, timestamp: number,
+  trial: Pick<Trial, "bridge" | "caller"> & { audience: string }, request: unknown, timestamp: number,
   key = trial.caller, nonce?: string,
 ) {
   const body = Buffer.from(JSON.stringify(request));
@@ -403,8 +403,8 @@ test("confirmations are scoped to the verified owner and decision ID", async (t)
   const firstTarget = { action, decisionId: first.id, actionDigest: firstDigest };
   await assert.rejects(control.write(route, firstTarget, unlisted), /verified owner/);
   const proof = await control.write(route, firstTarget, owner);
-  assert(object(proof) && typeof proof["confirmationToken"] === "string");
-  const confirmationToken = proof["confirmationToken"];
+  assert("confirmationToken" in proof && typeof proof.confirmationToken === "string");
+  const { confirmationToken } = proof;
   const firstRoute = `/v1/m4/decisions/${first.id}/resolve`;
   await assert.rejects(control.write(firstRoute, { ...firstTarget, confirmationToken }, other), /valid confirmation token/);
   await assert.rejects(control.write(`/v1/m4/decisions/${second.id}/resolve`, {
