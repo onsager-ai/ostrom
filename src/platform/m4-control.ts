@@ -222,7 +222,7 @@ export class M4Control {
       if (resolution === undefined) throw new PlatformValidationError("invalid decision action");
       action = `decision_${resolution}`;
       if (resolution === "reply") note = text(body.note, "note", 16 * 1024);
-      this.consumeConfirmation(body.confirmationToken, actor, { action, decisionId, hostId: null, sessionId: null, secondStep: false });
+      this.consumeConfirmation(body.confirmationToken, actor, { action, decisionId, hostId: null, sessionId: null, userCode: null, secondStep: false });
     } catch (error) {
       const denial = error instanceof M4WritePolicyError ? error : new M4WritePolicyError("invalid_input", "invalid decision action");
       this.store.recordOperatorDenial(denial, action ?? "decision_resolve", actor, null, null, null, null, decisionId);
