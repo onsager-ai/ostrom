@@ -172,12 +172,17 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
     }
   }
 
+  const parent = thread.delegatedFrom ?? (thread.relationshipToParent === "subagent" && thread.parentThreadId
+    ? { environmentId: context.environmentId, threadId: thread.parentThreadId } : null);
+  const awaitedThreadIds = (thread.archived ? [] : thread.pendingBackgroundTasks ?? [])
+    .flatMap(({ awaited, childThreadId }) => awaited && childThreadId ? [childThreadId] : []);
   return {
     threadId,
     agent: { id, role: thread.relationshipToParent === "subagent" || thread.delegatedFrom ? "worker" : "manager",
       laneId: context.laneId, connectorKind: "t3", hostId: context.host.id,
       externalRef: `${context.environmentId}/${threadId}`, label: thread.title.trim() || threadId,
-      status, lastSeenAt: thread.updatedAt },
+      status, lastSeenAt: thread.updatedAt,
+      delegation: { parentRef: parent === null ? null : `${parent.environmentId}/${parent.threadId}`, awaitedThreadIds } },
     runs,
     waits,
     ...(prs === undefined ? {} : { prs }),
@@ -235,7 +240,7 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
         && thread.pendingRequestCount > 0)) return true;
     const known = knownAgents.get(id);
     if (known === undefined || known.status === "offline") return !thread.settled || thread.latestRunId != null;
-    return known.lastSeenAt !== thread.updatedAt;
+    return known.delegation === null || known.lastSeenAt !== thread.updatedAt;
   };
   const candidates = [...listed.values()].filter(needsDetail).sort((a, b) =>
     Number(active(b)) - Number(active(a)) || Number(changed(b)) - Number(changed(a))

@@ -12,6 +12,7 @@ import { offsetDay } from "./adoption.ts";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import type { generateOwnerDigest } from "./digest.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
+import type { readPlatformHealth } from "./policy-observer.ts";
 import { fixtureAccess, fixtureEnvironment, fixturePairCode, fixtureProject, fixtureProvider, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-policy.ts";
 import type { OrchestratorHost } from "./orchestrator-adapter.ts";
@@ -55,6 +56,28 @@ test("the platform health summary includes Factory metrics", async (t) => {
   assert.equal(factory.ownerInteractionsPerUnit.s5BaselinePerDay, 53);
   assert.match(factory.ownerInteractionsPerUnit.s5BaselineSource, /Brief #17/);
   assert.equal(factory.dailySeries14d.length, 14);
+});
+
+test("the health read includes delegation, latest runs and open lane decision references", async (t) => {
+  const at = "2026-11-30T01:00:00.000Z";
+  const { client, store } = await fixture(t, () => at);
+  const delegation = { parentRef: "fixture-env/manager-thread", awaitedThreadIds: ["child-thread"] };
+  store.upsertAgent({ id: "worker", role: "worker", connectorKind: "t3", hostId: "fixture-host",
+    externalRef: "fixture-env/worker-thread", label: "Worker", status: "idle", delegation });
+  for (const [id, startedAt] of [["z-old", "2026-11-29T01:00:00.000Z"], ["a-new", at]] as const) {
+    store.upsertRun({ id, agentId: "worker", connectorKind: "t3", hostId: "fixture-host", externalRunRef: id,
+      status: "completed", model: "Fixture model", startedAt, completedAt: at });
+  }
+  const lane = store.createLane({ slug: "release", name: "Release" });
+  store.createDecision({ ...entry, id: "open-decision", laneId: lane.id, requestedBy: "worker", authority: "chief_pm" });
+  store.createDecision({ ...entry, id: "closed-decision", laneId: lane.id });
+  store.answerDecision("closed-decision", { status: "approved", answer: "Approved", decidedBy: "fixture-approver" });
+  const health = await client.request<ReturnType<typeof readPlatformHealth>>("GET", "/v1/health/summary");
+  assert.deepEqual(health.agents.map((agent) => agent.delegation), [delegation]);
+  assert.deepEqual(health.activeRuns, []);
+  assert.deepEqual(health.latestRuns, [{ agentId: "worker", status: "completed", model: "Fixture model",
+    startedAt: at, completedAt: at, updatedAt: at }]);
+  assert.deepEqual(health.laneDecisionRefs, [{ laneId: lane.id, requestedBy: "worker", category: "release", createdAt: at }]);
 });
 
 test("the socket serves pairing metadata and gives owners filtered audit entries with secrets redacted", async (t) => {

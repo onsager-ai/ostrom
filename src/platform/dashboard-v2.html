@@ -95,7 +95,7 @@ a { color: inherit; text-decoration: none }
   .row:hover, .mrow:hover, .inbox-item:hover, .lane-row:hover, a.data-row:hover { background-color: var(--hover) }
   .link-more:hover, .back-link:hover, .ops-row a:hover { color: var(--ink) }
   .cmd-item:hover { background-color: var(--wash) }
-  .fleet-session:hover, .fleet-item:hover { background-color: var(--hover) }
+  .fleet-session:hover, .fleet-item:hover, .inspector-close:hover { background-color: var(--hover) }
   .fleet-lane-title:hover h3 { text-decoration: underline }
   summary:hover { color: var(--ink) }
 }
@@ -357,12 +357,16 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
   display: grid; gap: 12px; min-width: 0; font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums;
 }
 .fleet-view { gap: 24px }
-.fleet-view .search { border-radius: 8px }
-.fleet-choice { gap: 4px; padding: 4px; border-radius: 12px }
-.seg.fleet-choice > * { padding: 8px 12px; border-radius: 8px; font-size: 15px; font-weight: 500 }
-.seg.fleet-choice > [aria-pressed="true"] { background: var(--raised); color: var(--ink); font-weight: 500; text-decoration: underline }
-.fleet h2 { font-size: 20px; font-weight: 600; line-height: 1.25 }
-.fleet h3 { font-size: 18px; font-weight: 600; line-height: 1.25 }
+.fleet-view .search { border-color: var(--muted); border-radius: 8px }
+.fleet-view .search::placeholder { color: var(--muted); opacity: 1 }
+.fleet-view .seg { gap: 4px; padding: 4px; border-radius: 12px }
+.fleet-view .seg > * { min-height: 36px; padding: 6px 10px; border-radius: 8px; font-size: 15px; font-weight: 500 }
+.fleet-view .seg > [aria-pressed="true"] { background: var(--raised); color: var(--ink); font-weight: 500; text-decoration: underline }
+@media (max-width: 375px) {
+  .fleet-view .seg { gap: 0 }
+}
+.fleet h2, .fleet-inspector h2 { font-size: 20px; font-weight: 600; line-height: 1.25 }
+.fleet h3, .fleet-inspector h3 { font-size: 18px; font-weight: 600; line-height: 1.25 }
 .fleet-box {
   min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
 }
@@ -392,15 +396,34 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
   min-width: 44px; min-height: 44px; padding: 8px 12px; border: 1px solid currentColor; border-radius: 8px;
   color: var(--muted); font-weight: 500;
 }
-.fleet-session.running { color: var(--accent) }
-.fleet-session.waiting { color: var(--amber) }
-.fleet-session.blocked, .fleet-blocked { color: var(--risk) }
+.fleet-session.running, .fleet-session-state.running { color: var(--accent) }
+.fleet-session.waiting, .fleet-session-state.waiting { color: var(--amber) }
+.fleet-session.blocked, .fleet-session-state.blocked, .fleet-blocked { color: var(--risk) }
 .fleet-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor }
 .fleet-footer {
   display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px;
   border-top: 1px solid var(--line); padding-top: 8px;
 }
 .fleet-focused { outline: 2px solid var(--accent); outline-offset: -2px; scroll-margin-top: 112px }
+.fleet-topology { gap: 24px }
+.fleet-topology .lineup { justify-content: space-between; gap: 12px }
+.fleet-picker { display: grid; gap: 4px; width: min(280px, 100%); font-weight: 500 }
+.fleet-select { position: relative; display: grid }
+.fleet-select select {
+  appearance: none; width: 100%; min-width: 0; min-height: 44px; padding: 8px 40px 8px 12px;
+  border: 1px solid var(--muted); border-radius: 8px; background: var(--surface); text-overflow: ellipsis;
+}
+.fleet-select .icon { position: absolute; inset-inline-end: 12px; top: 50%; transform: translateY(-50%); pointer-events: none }
+.fleet-tree, .fleet-tree ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none }
+.fleet-tree ul { margin-block-start: 8px; padding-inline-start: 12px; border-inline-start: 1px solid var(--border) }
+.fleet-tree ul ul ul ul { padding-inline-start: 0; border-inline-start: 0 }
+.fleet-node { width: 100%; text-align: start; color: var(--ink); border-color: var(--muted) }
+.fleet-node-copy { display: grid; gap: 4px }
+.fleet-node-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px }
+.fleet-node .fleet-session-state { display: inline-flex; align-items: center; gap: 8px }
+.fleet-wait { display: grid; gap: 4px; padding-block-start: 12px; border-top: 1px solid var(--border) }
+.fleet-wait a { justify-self: start; overflow-wrap: anywhere }
+.fleet-text-link { color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 4px }
 @media (min-width: 660px) {
   .fleet-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)) }
   .fleet-summary, .fleet-lanes { grid-template-columns: repeat(2, minmax(0, 1fr)) }
@@ -470,6 +493,27 @@ dialog {
   touch-action: manipulation;
 }
 dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
+body:has(.fleet-inspector[open]) { overflow: hidden }
+dialog.fleet-inspector {
+  position: fixed; inset: auto 0 0; margin: 0; width: 100%; max-width: 100%;
+  max-height: calc(100dvh - max(24px, env(safe-area-inset-top))); overscroll-behavior: contain;
+  border-radius: 16px 16px 0 0; border-color: var(--border);
+  font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums;
+}
+.inspector-content {
+  display: grid; gap: 24px; padding: 16px max(16px, env(safe-area-inset-right))
+    calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.inspector-close { min-height: 44px; padding: 8px 16px; border: 1px solid var(--muted); border-radius: 8px; font-weight: 500 }
+.inspector-data, .inspector-run { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere }
+.inspector-fields { display: grid; grid-template-columns: minmax(92px, auto) minmax(0, 1fr); gap: 8px 16px }
+.inspector-actions { display: grid; border-top: 1px solid var(--border) }
+.inspector-actions a { display: flex; align-items: center; min-height: 44px; padding-block: 8px; justify-self: start }
+@media (min-width: 1024px) {
+  dialog.fleet-inspector { inset: 0 0 0 auto; width: min(480px, 100%); max-height: 100dvh; height: 100dvh; border-radius: 16px 0 0 16px }
+  .inspector-content { padding: 24px }
+}
 .cmd-input-row { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 16px; border-bottom: 1px solid var(--line) }
 .cmd-input { flex: 1; min-width: 0; min-height: 44px; background: none; border: 0 }
 .cmd-close { min-height: 44px; margin-right: -8px; padding: 0 8px; color: var(--accent); font-weight: 600 }
@@ -610,6 +654,19 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   </div>
   <div id="cmd-results" class="cmd-results" role="listbox" aria-label="Commands"></div>
 </dialog>
+<dialog id="session-inspector" class="fleet-inspector" aria-labelledby="inspector-heading">
+  <div class="inspector-content">
+    <div class="inspector-head">
+      <h2 id="inspector-heading">Session Inspector</h2>
+      <button id="inspector-close" class="inspector-close" type="button" autofocus>Close</button>
+    </div>
+    <div id="inspector-data" class="inspector-data"></div>
+    <nav class="inspector-actions" aria-label="Session navigation">
+      <a id="inspector-detail" class="fleet-text-link">View in Lane Detail</a>
+      <a id="inspector-topology" class="fleet-text-link">View Lane Topology</a>
+    </nav>
+  </div>
+</dialog>
 <p id="toast" class="toast" role="status" hidden></p>
 <script type="module">
   if (window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true) {
@@ -660,6 +717,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     more: "M5 12h.01M12 12h.01M19 12h.01",
     refresh: "M20 9a8 8 0 1 0 0 6m0-12v6h-6",
     chev: "m9 6 6 6-6 6",
+    down: "m6 9 6 6 6-6",
     appearance: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18m0 0v18",
     session: "M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3",
   };
@@ -822,6 +880,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     refreshGeneration++;
     byId("palette").close();
     byId("cmd-results").replaceChildren();
+    closeInspector();
+    laneInspectorFocus = undefined;
     setTitle("Session ended");
     for (const id of ["snapshot-banner", "toast"]) {
       const node = byId(id);
@@ -1100,11 +1160,16 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     if (page === "report" || page === "digests") return { page: "overview" };
     if (page === "blog-views") return { page: "adoption", kind: "page" };
     if (page === "control") return { page, tab: controlTabs.some(([value]) => value === kind) ? kind : "threads" };
-    if (page === "lane" && kind && (key === undefined || key === "session" && extra && tail === undefined)) {
+    if (page === "lanes" && kind === "topology" && laneSlugPattern.test(key ?? "") && extra === undefined) {
+      return { page, topologySlug: key };
+    }
+    if (page === "lane" && kind && (key === undefined || key === "workers" && extra === undefined
+      || key === "session" && extra && tail === undefined)) {
       try {
         const slug = decodeURIComponent(kind);
         if (!laneSlugPattern.test(slug)) return { page: "lanes" };
-        return extra ? { page: "lanes", slug, session: decodeURIComponent(extra) } : { page: "lanes", slug };
+        if (extra) return { page: "lanes", slug, session: decodeURIComponent(extra) };
+        return key === "workers" ? { page: "lanes", slug, workers: true } : { page: "lanes", slug };
       } catch { return { page: "lanes" }; }
     }
     if (page === "adoption" && adoptionTabs.some(([value]) => value === kind) && extra === undefined) {
@@ -2321,21 +2386,67 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   const fleetStatuses = { running: "Running", waiting: "Waiting", blocked: "Blocked", idle: "Idle", offline: "Offline", unknown: "Unknown" };
   const fleetRoles = { chief_pm: "M", manager: "M", lane_manager: "M", worker: "W" };
   let laneLayout = "matrix";
+  let topologySlug;
+  let laneInspectorFocus;
   const laneHref = (lane) => `#lane/${encodeURIComponent(lane.slug)}`;
-  const sessionLabel = (agent) => agent.externalRef && agent.label === agentThread(agent) ? "Untitled session" : agent.label;
+  const topologyHref = (lane) => `#lanes/topology/${lane.slug}`;
+  const sessionLabel = (agent) => {
+    const label = agent.label.trim();
+    const thread = agent.externalRef && decodedThread(agentThread(agent));
+    return !label || label === agent.id || decodedThread(label) === thread
+      || thread?.length >= 8 && decodedThread(label).includes(thread) ? "Untitled session" : label;
+  };
+  const sessionStatus = (status) => fleetStatuses[status] ?? words(status);
+  const singleMatch = (matches) => matches.length === 1 ? matches[0] : undefined;
+  const sessionEnvironment = (ref) => ref.split("/", 1)[0];
 
-  function fleetLanes(directory, health) {
+  function fleetScope(lanes, agents) {
+    const byLane = new Map(lanes.map((lane) => [lane.id, lane]));
+    const byOwner = new Map(lanes.filter(({ ownerAgentId }) => ownerAgentId).map((lane) => [lane.ownerAgentId, lane]));
+    const byRef = new Map();
+    for (const agent of agents.filter(({ connectorKind }) => connectorKind === "t3")) {
+      const matches = byRef.get(agent.externalRef) ?? [];
+      matches.push(agent);
+      byRef.set(agent.externalRef, matches);
+    }
+    const parents = new Map();
+    for (const agent of agents) {
+      const ref = agent.delegation?.parentRef;
+      if (!ref) continue;
+      const matches = byRef.get(ref) ?? [];
+      // Same-environment lineage is local to its host. Linked lineage has an explicit environment reference.
+      const parent = sessionEnvironment(ref) === sessionEnvironment(agent.externalRef)
+        ? singleMatch(matches.filter(({ hostId }) => hostId === agent.hostId)) : singleMatch(matches);
+      if (parent && parent.id !== agent.id) parents.set(agent.id, parent);
+    }
+    const laneByAgent = new Map();
+    for (const agent of agents) {
+      const seen = new Set();
+      for (let node = agent; node && !seen.has(node.id); node = parents.get(node.id)) {
+        const lane = byLane.get(node.laneId) ?? byOwner.get(node.id);
+        if (lane) {
+          laneByAgent.set(agent.id, lane);
+          break;
+        }
+        seen.add(node.id);
+      }
+    }
+    return { parents, laneByAgent };
+  }
+
+  function fleetLanes(directory, health, laneByAgent) {
     const byId = new Map(directory.map((entry) => [entry.lane.id, { ...entry, sessions: [] }]));
-    const byOwner = new Map([...byId.values()].filter(({ lane }) => lane.ownerAgentId).map((entry) => [entry.lane.ownerAgentId, entry]));
     const stalled = new Set(health.stalledRuns.map(({ agentId }) => agentId));
     const waiting = new Set(health.activeRuns.filter(({ status }) => status === "waiting_input" || status === "waiting_approval")
       .map(({ agentId }) => agentId));
     const running = new Set(health.activeRuns.filter(({ status }) => status === "running").map(({ agentId }) => agentId));
     for (const agent of health.agents) {
-      const entry = byId.get(agent.laneId) ?? byOwner.get(agent.id);
+      const lane = laneByAgent.get(agent.id);
+      const entry = lane && byId.get(lane.id);
       if (!entry) continue;
+      const hasDependency = agent.status !== "offline" && agent.delegation?.awaitedThreadIds.length > 0;
       const status = stalled.has(agent.id) ? "blocked"
-        : waiting.has(agent.id) || agent.status === "waiting" ? "waiting"
+        : waiting.has(agent.id) || agent.status === "waiting" || hasDependency ? "waiting"
         : running.has(agent.id) || agent.status === "active" ? "running" : agent.status;
       entry.sessions.push({ agent, status });
     }
@@ -2389,17 +2500,26 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       panel("Needs attention", flagged, "No flagged lanes."), panel("Highest burn", burn,
         entries.some(({ spend }) => spend?.preferredUsd === 0) ? "No positive lane spend recorded today." : "No lane spend data today.")));
   }
-  function fleetCard({ lane, state, sessions, spend }) {
+  function fleetDot() {
+    const dot = el("span", "", "fleet-dot");
+    dot.setAttribute("aria-hidden", "true");
+    return dot;
+  }
+  function sessionButton(label, className, { agent, status }, open) {
+    const node = button(label, open, className);
+    node.setAttribute("aria-haspopup", "dialog");
+    node.title = `${sessionLabel(agent)} · ${words(agent.role)} · ${sessionStatus(status)}`;
+    node.setAttribute("aria-label", node.title);
+    return node;
+  }
+  function fleetCard({ lane, state, sessions, spend }, inspect) {
     const href = laneHref(lane);
     const title = link("", href, "fleet-lane-title");
     title.append(el("h3", lane.name), icon("chev"));
-    const tiles = sessions.map(({ agent, status }) => {
-      const tile = link(fleetRoles[agent.role] ?? "·", `${href}/session/${encodeURIComponent(agent.id)}`, `fleet-session ${status}`);
-      tile.title = `${sessionLabel(agent)} · ${words(agent.role)} · ${fleetStatuses[status]}`;
-      tile.setAttribute("aria-label", tile.title);
-      const dot = el("span", "", "fleet-dot");
-      dot.setAttribute("aria-hidden", "true");
-      tile.append(dot);
+    const tiles = sessions.map((session) => {
+      const { agent, status } = session;
+      const tile = sessionButton(fleetRoles[agent.role] ?? "·", `fleet-session ${status}`, session, () => inspect(lane, session));
+      tile.append(fleetDot());
       return tile;
     });
     const amount = spend?.preferredUsd;
@@ -2409,7 +2529,138 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       group("div", "fleet-footer", el("span", laneLabels[state], state === "risk" ? "fleet-blocked" : "fleet-meta"),
         el("span", Number.isFinite(amount) ? `${money(amount)} today${spend.coverage === "partial" ? " · partial" : ""}` : "Spend unavailable", "fleet-meta")));
   }
-  function lanesView(target) {
+
+  function fleetDependencies(entries, decisions, parents, laneByAgent) {
+    const agents = entries.flatMap(({ sessions }) => sessions.map(({ agent }) => agent));
+    const lanes = new Map(entries.map(({ lane }) => [lane.id, lane]));
+    const dependencies = [];
+    for (const agent of agents) {
+      if (agent.status === "offline") continue;
+      const from = laneByAgent.get(agent.id);
+      for (const ref of new Set(agent.delegation?.awaitedThreadIds)) {
+        const target = singleMatch(agents.filter((candidate) => candidate !== agent && candidate.connectorKind === "t3"
+          && agentThread(candidate) === ref && (parents.get(candidate.id)?.id === agent.id
+            || candidate.hostId === agent.hostId && sessionEnvironment(candidate.externalRef) === sessionEnvironment(agent.externalRef))));
+        const to = target && laneByAgent.get(target.id);
+        if (to && to.id !== from.id) dependencies.push({ from, to, summary: `${sessionLabel(agent)} is waiting for ${sessionLabel(target)}` });
+      }
+    }
+    for (const { laneId, requestedBy, category, createdAt } of decisions) {
+      const to = lanes.get(laneId);
+      if (!to || !requestedBy) continue;
+      const requester = singleMatch(agents.filter((agent) => requestedBy === agent.id || requestedBy === agent.externalRef
+        || agent.externalRef && requestedBy === agentThread(agent)));
+      const from = requester && laneByAgent.get(requester.id);
+      if (from && from.id !== to.id) {
+        dependencies.push({ from, to, summary: `${sessionLabel(requester)} requested a decision`,
+          detail: `${category ? `${words(category)} · ` : ""}${timestamp(createdAt)}` });
+      }
+    }
+    return dependencies;
+  }
+  function topologyPanels({ lane, sessions }, parents, dependencies, inspect) {
+    const inLane = new Set(sessions.map(({ agent }) => agent.id));
+    const children = new Map();
+    for (const session of sessions) {
+      const parent = parents.get(session.agent.id);
+      const key = inLane.has(parent?.id) ? parent.id : undefined;
+      const siblings = children.get(key) ?? [];
+      siblings.push(session);
+      children.set(key, siblings);
+    }
+    const shown = new Set();
+    function branch(session) {
+      const { agent, status } = session;
+      shown.add(agent.id);
+      const node = sessionButton("", "fleet-item fleet-node", session, () => inspect(lane, session));
+      node.append(group("span", "fleet-node-copy", el("span", sessionLabel(agent)),
+        group("span", "fleet-node-meta", el("span", words(agent.role), "fleet-meta"),
+          group("span", `fleet-meta fleet-session-state ${status}`, fleetDot(), el("span", sessionStatus(status))))), icon("chev"));
+      const nested = (children.get(agent.id) ?? []).filter(({ agent }) => !shown.has(agent.id)).map(branch);
+      return group("li", "", node, ...(nested.length ? [group("ul", "", ...nested)] : []));
+    }
+    const roots = (children.get(undefined) ?? []).map(branch);
+    for (const session of sessions) if (!shown.has(session.agent.id)) roots.push(branch(session));
+    const waits = dependencies.filter(({ from, to }) => lane.id === from.id || lane.id === to.id).map(({ from, to, summary, detail }) => {
+      const other = lane.id === from.id ? to : from;
+      return group("div", "fleet-wait", el("p", summary), ...(detail ? [el("p", detail, "fleet-meta")] : []),
+        link(other.name, topologyHref(other), "fleet-text-link"));
+    });
+    return group("div", "fleet-summary",
+      group("section", "fleet-box fleet-panel", el("h3", "Delegation"),
+        ...(roots.length ? [group("ul", "fleet-tree", ...roots)] : [el("p", "No sessions recorded for this lane.", "fleet-meta")]),
+        ...(roots.length && roots.length === sessions.length ? [el("p", "No delegation links recorded.", "fleet-meta")] : [])),
+      group("section", "fleet-box fleet-panel", el("h3", "Cross-lane waits"),
+        ...(waits.length ? waits : [el("p", "No cross-lane waits recorded", "fleet-meta")])));
+  }
+
+  const inspector = byId("session-inspector");
+  const inspectorData = byId("inspector-data");
+  const inspectorDetail = byId("inspector-detail");
+  const inspectorTopology = byId("inspector-topology");
+  let inspected;
+  function clearInspector() {
+    inspected = undefined;
+    inspectorData.replaceChildren();
+    inspectorDetail.removeAttribute("href");
+    inspectorTopology.removeAttribute("href");
+  }
+  function closeInspector() {
+    if (inspector.open) inspector.close();
+    clearInspector();
+  }
+  byId("inspector-close").addEventListener("click", closeInspector);
+  inspector.addEventListener("close", () => { if (!inspector.open) clearInspector(); });
+  let pressedBackdrop = false;
+  inspector.addEventListener("pointerdown", (event) => { pressedBackdrop = event.target === inspector; });
+  inspector.addEventListener("click", (event) => { if (pressedBackdrop && event.target === inspector) closeInspector(); });
+  inspectorDetail.addEventListener("click", (event) => {
+    if (!inspected || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    // Keep the private session focus in app state and let the link open the Workers & Runs tab on its own.
+    laneInspectorFocus = inspected;
+    closeInspector();
+    // Closing clears the link, so navigate using its saved destination.
+    location.hash = `${laneHref(laneInspectorFocus.lane)}/workers`;
+  });
+  inspectorTopology.addEventListener("click", (event) => {
+    if (!inspected || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const destination = topologyHref(inspected.lane);
+    closeInspector();
+    location.hash = destination;
+  });
+  function renderInspector(lane, { agent, status }, health) {
+    const host = health.hosts.findIndex(({ hostId }) => hostId === agent.hostId);
+    const stalled = health.stalledRuns.find(({ agentId }) => agentId === agent.id);
+    const latest = (health.latestRuns ?? health.activeRuns).find(({ agentId }) => agentId === agent.id);
+    const waits = (health.waits ?? []).filter(({ threadId, hostId }) => hostId === agent.hostId && agent.externalRef
+      && decodedThread(threadId) === decodedThread(agentThread(agent)));
+    const details = [
+      ...(stalled ? [`Stalled run · ${timestamp(stalled.startedAt ?? stalled.updatedAt)}`] : []),
+      ...waits.map(({ kind, occurredAt }) => `${kind === "approval" ? "Waiting for approval" : "Waiting for user input"} · ${timestamp(occurredAt)}`),
+      ...(agent.status !== "offline" && agent.delegation?.awaitedThreadIds.length ? ["Waiting for a delegated session"] : []),
+    ];
+    const fields = [["Role", words(agent.role)], ["Status", sessionStatus(status)], ["Lane", lane.name],
+      ["Host", host >= 0 ? `Host ${number(host + 1)}` : "Host label hidden"], ["Last seen", timestamp(agent.lastSeenAt)]];
+    const run = latest ? group("div", "inspector-run",
+      el("p", [words(stalled?.id != null && stalled.id === latest.id ? "stalled" : latest.status), latest.model].filter(Boolean).join(" · ")),
+      el("p", latest.completedAt ? `Completed ${timestamp(latest.completedAt)}`
+        : latest.startedAt ? `Started ${timestamp(latest.startedAt)}` : `Updated ${timestamp(latest.updatedAt)}`, "fleet-meta"))
+      : el("p", "No runs recorded.", "fleet-meta");
+    inspectorData.replaceChildren(el("h3", sessionLabel(agent)), group("dl", "inspector-fields",
+      ...fields.flatMap(([key, value]) => [el("dt", key, "fleet-meta"), el("dd", value)])),
+      ...details.map((detail) => el("p", detail, "fleet-meta")),
+      group("section", "inspector-run", el("h3", "Latest run"), run));
+    inspectorDetail.href = `${laneHref(lane)}/workers`;
+    inspectorTopology.href = topologyHref(lane);
+  }
+
+  function lanesView(target, selected) {
+    if (selected.topologySlug) {
+      laneLayout = "topology";
+      topologySlug = selected.topologySlug;
+    }
     const overview = el("section", "", "fleet");
     const search = el("input", "", "search");
     search.type = "search";
@@ -2417,30 +2668,66 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     search.setAttribute("aria-label", "Search lanes");
     const list = el("section", "", "card lane-list");
     const matrix = el("section", "", "fleet fleet-lanes");
+    const topology = el("section", "", "fleet fleet-topology");
+    const laneSelect = el("select");
+    const topologyHead = group("div", "lineup", el("h2", "Lane topology"), group("label", "fleet-picker",
+      el("span", "Lane"), group("span", "fleet-select", laneSelect, icon("down"))));
+    const topologyBody = el("div");
+    topology.append(topologyHead, topologyBody);
     list.hidden = true;
+    topology.hidden = true;
     let filter = "all";
     let directory;
     let entries;
-    const views = segments([["matrix", "Matrix"], ["list", "List"]], laneLayout, (value) => {
+    let health;
+    let parents;
+    let dependencies;
+    const inspect = (lane, session) => {
+      inspected = { lane, sessionId: session.agent.id };
+      pressedBackdrop = false;
+      renderInspector(lane, session, health);
+      inspector.showModal();
+    };
+    const views = segments([["matrix", "Matrix"], ["topology", "Topology"], ["list", "List"]], laneLayout, (value) => {
       laneLayout = value;
+      if (value !== "topology" && route().topologySlug) history.replaceState(null, "", "#lanes");
       if (directory) renderDirectory();
-    }, "Lane layout", "seg fleet-choice");
+    }, "Lane layout");
     const filters = segments([["all", "All"], ...Object.entries(laneLabels).slice(0, 4)], filter, (value) => {
       filter = value;
       if (directory) renderDirectory();
     }, "Lane status");
-    const content = group("div", "stack fleet-view", overview, group("div", "toolbar", search, group("div", "lineup", filters, views)), matrix, list);
+    const content = group("div", "stack fleet-view", overview, group("div", "toolbar", search, group("div", "lineup", filters, views)),
+      matrix, topology, list);
     const body = el("div", "", "stack");
     target.append(body);
     search.addEventListener("input", () => { if (directory) renderDirectory(); });
+    laneSelect.addEventListener("change", () => {
+      topologySlug = laneSelect.value;
+      history.replaceState(null, "", `#lanes/topology/${topologySlug}`);
+      renderDirectory();
+    });
     function renderDirectory() {
       const query = search.value.trim().toLowerCase();
-      const matches = (laneLayout === "matrix" ? entries : directory).filter(({ lane, state, goal }) => (filter === "all" || state === filter)
+      const matches = (laneLayout === "list" ? directory : entries).filter(({ lane, state, goal }) => (filter === "all" || state === filter)
         && [lane.name, lane.slug, goal?.statement].some((value) => value?.toLowerCase().includes(query)));
       matrix.hidden = laneLayout !== "matrix";
       list.hidden = laneLayout !== "list";
+      topology.hidden = laneLayout !== "topology";
       if (laneLayout === "matrix") {
-        matrix.replaceChildren(...(matches.length ? matches.map(fleetCard) : [el("p", "No matching lanes.", "fleet-meta")]));
+        matrix.replaceChildren(...(matches.length ? matches.map((entry) => fleetCard(entry, inspect)) : [el("p", "No matching lanes.", "fleet-meta")]));
+        return;
+      }
+      if (laneLayout === "topology") {
+        const entry = matches.find(({ lane }) => lane.slug === topologySlug) ?? matches[0];
+        laneSelect.replaceChildren(...matches.map(({ lane }) => {
+          const option = el("option", lane.name);
+          option.value = lane.slug;
+          return option;
+        }));
+        laneSelect.disabled = !entry;
+        if (entry) laneSelect.value = entry.lane.slug;
+        topologyBody.replaceChildren(entry ? topologyPanels(entry, parents, dependencies, inspect) : el("p", "No matching lanes.", "fleet-meta"));
         return;
       }
       const rowHeader = group("div", "lane-head", el("span", "Lane"), el("span", "Status"),
@@ -2463,11 +2750,22 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 
     load(body, () => Promise.all([readLaneDirectory(), read(fleetSpendPath)]), ([result, spend]) => {
       directory = result.directory;
+      health = result.health;
+      const scope = fleetScope(directory.map(({ lane }) => lane), health.agents);
+      parents = scope.parents;
       const byLane = new Map((spend.lanes ?? []).map((item) => [item.laneId, item]));
-      entries = fleetLanes(directory, result.health).map((entry) => ({ ...entry, spend: byLane.get(entry.lane.id) }));
+      entries = fleetLanes(directory, health, scope.laneByAgent).map((entry) => ({ ...entry, spend: byLane.get(entry.lane.id) }));
+      const decisionRefs = health.laneDecisionRefs ?? directory.flatMap(({ decisions }) => decisions);
+      dependencies = fleetDependencies(entries, decisionRefs, parents, scope.laneByAgent);
       fleetOverview(overview, entries, spend);
       if (body.children[0] !== content) body.replaceChildren(content);
       renderDirectory();
+      if (inspected && inspector.open) {
+        const entry = entries.find(({ lane }) => lane.id === inspected.lane.id);
+        const session = entry?.sessions.find(({ agent }) => agent.id === inspected.sessionId);
+        if (session) renderInspector(entry.lane, session, health);
+        else closeInspector();
+      }
     });
   }
   function isOwnerAlert({ ruleCode, detail }) {
@@ -2478,7 +2776,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   function githubPr(value) {
     return typeof value === "string" && /^https:\/\/github\.com\/[a-z\d-]+\/(?!\.{1,2}\/)[\w.-]+\/pull\/[1-9]\d*$/i.test(value) ? value : undefined;
   }
-  function laneDetail(target, { slug, origin, session }) {
+  function laneDetail(target, { slug, origin, session, workers }) {
     const back = origin === "overview" ? { href: "#overview", label: routes.overview } : { href: "#lanes", label: routes.lanes };
     setTitle("Lane", back);
     const stateBadge = el("span");
@@ -2486,7 +2784,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const body = el("section", "", "stack");
     body.dataset.skeleton = "bands";
     const panel = el("div", "", "stack");
-    let tab = session ? "workers" : "prs";
+    let tab = session || workers ? "workers" : "prs";
     let focusSession = Boolean(session);
     let panels;
     const tabs = segments([["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]],
@@ -2516,7 +2814,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       const goal = currentWeekGoal ?? lanes.find(({ id }) => id === lane.id)?.goal;
       const decisions = openDecisions([...new Map([...health.pendingOwnerDecisions, ...detail.decisions].map((item) => [item.id, item])).values()], lane);
       const scopedAlerts = laneAlerts(lane, lanes, alerts);
-      const agents = health.agents.filter(({ id, laneId }) => id === lane.ownerAgentId || laneId === lane.id)
+      const { laneByAgent } = fleetScope(lanes, health.agents);
+      const agents = health.agents.filter(({ id, laneId }) => id === lane.ownerAgentId || laneId === lane.id || laneByAgent.get(id)?.id === lane.id)
         .sort((a, b) => Number(b.id === lane.ownerAgentId) - Number(a.id === lane.ownerAgentId) || a.label.localeCompare(b.label));
       const assigned = new Set(agents.map(({ id }) => id));
       const stalledAgents = new Set(health.stalledRuns.map(({ agentId }) => agentId));
@@ -2535,7 +2834,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         prs: () => [opsBand("GitHub PRs", prRows(scopedPrs, `lane:${slug}`), "No linked PRs or merges.")],
         workers: () => [
           opsBand("Assigned Agents", agents.map((agent) => {
-            const row = opsRow(agent.label, labels.get(agent.hostId) ?? agent.hostId,
+            const row = opsRow(sessionLabel(agent), labels.get(agent.hostId) ?? agent.hostId,
               ...(agent.id === lane.ownerAgentId ? [pill("Lane owner")] : []), pill(words(agent.role)), pill(words(agent.status)),
               ...(stalledAgents.has(agent.id) ? [pill("Stalled run", "err")] : []));
             if (agent.id === session) {
@@ -3323,8 +3622,11 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   let laneOrigin;
   function navigate(focus = false) {
     if (sessionEnded) return;
+    closeInspector();
     if (location.hash === "#report" || location.hash === "#digests") history.replaceState(null, "", "#overview");
     const selected = pairingCallback ? { page: "control", tab: "pairing" } : route();
+    if (selected.workers && laneInspectorFocus?.lane.slug === selected.slug) selected.session = laneInspectorFocus.sessionId;
+    laneInspectorFocus = undefined;
     // One active tab: pages reached through More keep More highlighted in the tab bar.
     for (const { page, item, mobile } of navItems) {
       const active = mobile && morePages.includes(selected.page) ? "more" : selected.page;

@@ -64,7 +64,13 @@ export function readPlatformHealth(store: PlatformStore, {
   const hosts = store.listT3HostStates();
   const agents = store.listAgents();
   const agentById = new Map(agents.map((agent) => [agent.id, agent]));
-  const activeRuns = store.listRuns().filter((run) => liveStatuses.has(run.status));
+  const runs = store.listRuns();
+  const activeRuns = runs.filter((run) => liveStatuses.has(run.status));
+  const latestByAgent = new Map<string, Run>();
+  for (const run of runs) {
+    const previous = latestByAgent.get(run.agentId);
+    if (previous === undefined || runTime(run) > runTime(previous)) latestByAgent.set(run.agentId, run);
+  }
   const stalledRuns = activeRuns.filter((run) => {
     if (run.status === "stalled") return true;
     if (run.status !== "running") return false;
@@ -73,14 +79,21 @@ export function readPlatformHealth(store: PlatformStore, {
       Date.parse(lastSeen ?? (run.connectorKind === "t3" ? run.startedAt ?? run.updatedAt : run.updatedAt)));
     return elapsed >= stallIdleMinutes * 60_000;
   });
+  const stalledIds = new Set(stalledRuns.map(({ id }) => id));
+  const latestRuns = [...latestByAgent.values()].map(({ id, agentId, status, model, startedAt, completedAt, updatedAt }) =>
+    ({ agentId, status: stalledIds.has(id) ? "stalled" : status, model, startedAt, completedAt, updatedAt }));
   const tokenExpiryWarnings = hosts.flatMap((host) => {
     if (host.tokenExpiresAt === null) return [];
     const remainingMs = Date.parse(host.tokenExpiresAt) - timestamp;
     return remainingMs > 0 && remainingMs <= tokenWarnDays * 86_400_000
       ? [{ hostId: host.hostId, expiresAt: host.tokenExpiresAt, remainingMs }] : [];
   });
+  const pending = pendingDecisions(store);
+  const laneDecisionRefs = [...pending, ...store.listDecisions({ status: "deferred" })]
+    .filter(({ laneId }) => laneId !== null)
+    .map(({ laneId, requestedBy, category, createdAt }) => ({ laneId, requestedBy, category, createdAt }));
   return {
-    hosts, agents, activeRuns, stalledRuns, tokenExpiryWarnings,
+    hosts, agents, activeRuns, stalledRuns, latestRuns, laneDecisionRefs, tokenExpiryWarnings,
     factory: store.readFactoryMetrics(new Date(now).toISOString()),
     ownerQuestionCardsByDay: ownerQuestionCardsByDay(store, now, 7),
     githubPrs: store.listGitHubPrChecks(),
@@ -88,7 +101,7 @@ export function readPlatformHealth(store: PlatformStore, {
     ...readBudgetsAndSpend(store, now),
     waits: store.listOpenT3Waits(),
     unhealthyHosts: hosts.filter((host) => ["stale", "disconnected", "auth_expired"].includes(host.connectionState)),
-    pendingOwnerDecisions: pendingDecisions(store).filter((decision) => decision.authority === "owner"),
+    pendingOwnerDecisions: pending.filter((decision) => decision.authority === "owner"),
   };
 }
 

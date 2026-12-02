@@ -223,7 +223,7 @@ export type RecordPolicyEventInput = OptionalFields<Omit<PolicyEvent, "createdAt
 export type RecordFrictionInput = OptionalFields<Omit<FrictionEntry, "createdAt">, "id" | "laneId" | "ruleCode" | "status">;
 export type UpsertBudgetInput = OptionalFields<Omit<Budget, "updatedAt">, "id" | "scopeId" | "enabled">;
 export type UpsertSpendSnapshotInput = Pick<SpendSnapshot, "sessionUid" | "source"> & Partial<Omit<SpendSnapshot, "sessionUid" | "source">>;
-export type UpsertAgentInput = OptionalFields<Omit<Agent, "updatedAt">, "laneId" | "lastSeenAt">;
+export type UpsertAgentInput = OptionalFields<Omit<Agent, "updatedAt">, "laneId" | "lastSeenAt" | "delegation">;
 export type UpsertRunInput = OptionalFields<Omit<Run, "updatedAt">,
   "laneId" | "model" | "startedAt" | "completedAt" | "failureCount" | "waitingDetail" | "semonSessionUid" | "semonIdentity">;
 
@@ -489,7 +489,11 @@ const spendRollupColumns = `scope_kind AS scopeKind, nullif(scope_id, '') AS sco
   coverage, snapshot_id AS snapshotId, as_of AS asOf, observed_at AS observedAt`;
 const agentColumns = `id, role, lane_id AS laneId, connector_kind AS connectorKind,
   host_id AS hostId, external_ref AS externalRef, label, status, last_seen_at AS lastSeenAt,
-  updated_at AS updatedAt`;
+  delegation_json AS delegation, updated_at AS updatedAt`;
+type AgentRow = Omit<Agent, "delegation"> & { delegation: string | null };
+function agentFromRow(row: AgentRow): Agent {
+  return { ...row, delegation: row.delegation === null ? null : JSON.parse(row.delegation) as Agent["delegation"] };
+}
 const runColumns = `id, agent_id AS agentId, lane_id AS laneId, connector_kind AS connectorKind,
   host_id AS hostId, external_run_ref AS externalRunRef, status, model, started_at AS startedAt,
   completed_at AS completedAt, failure_count AS failureCount, waiting_detail_json AS waitingDetail,
@@ -2707,21 +2711,25 @@ export class PlatformStore {
     choice(input.connectorKind, connectorKinds, "connectorKind");
     optionalText(input.lastSeenAt, "lastSeenAt");
     this.validateLane(input.laneId);
-    return this.write<Agent>(`INSERT INTO agent (id, role, lane_id, connector_kind, host_id, external_ref, label, status,
-      last_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    const row = this.write<AgentRow>(`INSERT INTO agent (id, role, lane_id, connector_kind, host_id, external_ref, label, status,
+      last_seen_at, delegation_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET role = excluded.role, lane_id = excluded.lane_id,
         connector_kind = excluded.connector_kind, host_id = excluded.host_id, external_ref = excluded.external_ref,
-        label = excluded.label, status = excluded.status, last_seen_at = excluded.last_seen_at, updated_at = excluded.updated_at
+        label = excluded.label, status = excluded.status, last_seen_at = excluded.last_seen_at,
+        delegation_json = excluded.delegation_json, updated_at = excluded.updated_at
       RETURNING ${agentColumns}`, input.id, input.role, input.laneId ?? null, input.connectorKind, input.hostId,
-    input.externalRef, input.label, input.status, input.lastSeenAt ?? null, this.now());
+    input.externalRef, input.label, input.status, input.lastSeenAt ?? null,
+    input.delegation == null ? null : encode(input.delegation, "delegation"), this.now());
+    return agentFromRow(row);
   }
 
   listAgents(): Agent[] {
-    return this.all<Agent>(`SELECT ${agentColumns} FROM agent ORDER BY id`);
+    return this.all<AgentRow>(`SELECT ${agentColumns} FROM agent ORDER BY id`).map(agentFromRow);
   }
 
   getAgent(id: string): Agent | null {
-    return this.get<Agent>(`SELECT ${agentColumns} FROM agent WHERE id = ?`, id);
+    const row = this.get<AgentRow>(`SELECT ${agentColumns} FROM agent WHERE id = ?`, id);
+    return row === null ? null : agentFromRow(row);
   }
 
   upsertRun(input: UpsertRunInput): Run {
