@@ -96,6 +96,7 @@ a { color: inherit; text-decoration: none }
   .link-more:hover, .back-link:hover, .ops-row a:hover { color: var(--ink) }
   .cmd-item:hover { background-color: var(--wash) }
   .fleet-session:hover, .fleet-item:hover, .inspector-close:hover { background-color: var(--hover) }
+  .orchestration-session:hover { background: var(--hover) }
   .fleet-lane-title:hover h3 { text-decoration: underline }
   summary:hover { color: var(--ink) }
 }
@@ -365,6 +366,41 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 @media (max-width: 375px) {
   .fleet-view .seg { gap: 0 }
 }
+.lane-switch { width: fit-content; padding: 4px; border-radius: 12px }
+.subtabs.lane-switch > * { flex: 0 0 auto; min-height: 36px; padding: 6px 12px; border-radius: 8px; font-size: 15px; font-weight: 500 }
+.lane-switch > [aria-current="page"] { background: var(--raised); color: var(--ink); font-weight: 500; text-decoration: underline }
+.orchestration { gap: 24px }
+.orchestration-grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) }
+@media (min-width: 660px) {
+  .orchestration-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .orchestration-grid > :first-child { grid-column: 1 / -1 }
+}
+.orchestration-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px }
+.orchestration-header .fleet-meta { flex: 1 1 260px }
+.orchestration-card { display: grid; align-content: start; gap: 8px }
+.orchestration-section { display: grid; gap: 12px }
+.orchestration-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.orchestration-tools .search { flex: 1 1 220px; width: 100%; min-height: 44px; padding: 8px 16px }
+.orchestration-list { padding: 4px }
+.orchestration-session {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  padding: 12px 16px; text-align: start; width: 100%; min-height: 44px; overflow-wrap: anywhere;
+}
+.orchestration-session > :first-child { display: grid; gap: 4px }
+.orchestration-session > .fleet-meta { text-align: end }
+.orchestration-session + .orchestration-session { border-top: 1px solid var(--border) }
+.orchestration-list > p { padding: 12px }
+.orchestration .fleet-text-link { display: inline-block; padding-block: 8px }
+.orchestration-actions .control-card, .orchestration-actions .control-field { gap: 8px }
+.orchestration-actions .control-card { padding: 0; border: 0; box-shadow: none }
+.orchestration-actions .control-field, .orchestration-actions .muted { font-size: 15px }
+.orchestration-actions .control-field > :first-child { font-weight: 500 }
+.orchestration-actions .control-warning { padding: 8px 16px; font-size: 15px }
+.control.orchestration-actions :is(input, select, textarea) { border-color: var(--muted); border-radius: 8px; padding: 8px 16px }
+.orchestration .btn-primary, .orchestration-actions :is(.btn-primary, .btn-ghost) {
+  padding: 10px 20px; font-size: 15px; font-weight: 500;
+}
+.orchestration-actions .btn-ghost { border: 1px solid var(--muted) }
 .fleet h2, .fleet-inspector h2 { font-size: 20px; font-weight: 600; line-height: 1.25 }
 .fleet h3, .fleet-inspector h3 { font-size: 18px; font-weight: 600; line-height: 1.25 }
 .fleet-box {
@@ -661,10 +697,11 @@ dialog.fleet-inspector {
       <button id="inspector-close" class="inspector-close" type="button" autofocus>Close</button>
     </div>
     <div id="inspector-data" class="inspector-data"></div>
-    <nav class="inspector-actions" aria-label="Session navigation">
+    <nav id="inspector-navigation" class="inspector-actions" aria-label="Session navigation">
       <a id="inspector-detail" class="fleet-text-link">View in Lane Detail</a>
       <a id="inspector-topology" class="fleet-text-link">View Lane Topology</a>
     </nav>
+    <div id="inspector-controls" class="control orchestration-actions" hidden></div>
   </div>
 </dialog>
 <p id="toast" class="toast" role="status" hidden></p>
@@ -1160,6 +1197,7 @@ dialog.fleet-inspector {
     if (page === "report" || page === "digests") return { page: "overview" };
     if (page === "blog-views") return { page: "adoption", kind: "page" };
     if (page === "control") return { page, tab: controlTabs.some(([value]) => value === kind) ? kind : "threads" };
+    if (page === "lanes" && kind === "orchestration" && key === undefined) return { page, orchestration: true };
     if (page === "lanes" && kind === "topology" && laneSlugPattern.test(key ?? "") && extra === undefined) {
       return { page, topologySlug: key };
     }
@@ -2434,21 +2472,24 @@ dialog.fleet-inspector {
     return { parents, laneByAgent };
   }
 
-  function fleetLanes(directory, health, laneByAgent) {
-    const byId = new Map(directory.map((entry) => [entry.lane.id, { ...entry, sessions: [] }]));
+  function fleetSessions(health) {
     const stalled = new Set(health.stalledRuns.map(({ agentId }) => agentId));
     const waiting = new Set(health.activeRuns.filter(({ status }) => status === "waiting_input" || status === "waiting_approval")
       .map(({ agentId }) => agentId));
     const running = new Set(health.activeRuns.filter(({ status }) => status === "running").map(({ agentId }) => agentId));
-    for (const agent of health.agents) {
-      const lane = laneByAgent.get(agent.id);
-      const entry = lane && byId.get(lane.id);
-      if (!entry) continue;
+    return health.agents.map((agent) => {
       const hasDependency = agent.status !== "offline" && agent.delegation?.awaitedThreadIds.length > 0;
       const status = stalled.has(agent.id) ? "blocked"
         : waiting.has(agent.id) || agent.status === "waiting" || hasDependency ? "waiting"
         : running.has(agent.id) || agent.status === "active" ? "running" : agent.status;
-      entry.sessions.push({ agent, status });
+      return { agent, status };
+    });
+  }
+  function fleetLanes(directory, health, laneByAgent) {
+    const byId = new Map(directory.map((entry) => [entry.lane.id, { ...entry, sessions: [] }]));
+    for (const session of fleetSessions(health)) {
+      const lane = laneByAgent.get(session.agent.id);
+      if (lane) byId.get(lane.id)?.sessions.push(session);
     }
     const stalledLanes = new Set(health.stalledRuns.map(({ laneId }) => laneId));
     return [...byId.values()].map((entry) => {
@@ -2596,12 +2637,18 @@ dialog.fleet-inspector {
 
   const inspector = byId("session-inspector");
   const inspectorData = byId("inspector-data");
+  const inspectorControls = byId("inspector-controls");
+  const inspectorNavigation = byId("inspector-navigation");
+  const inspectorHeading = byId("inspector-heading");
   const inspectorDetail = byId("inspector-detail");
   const inspectorTopology = byId("inspector-topology");
   let inspected;
   function clearInspector() {
     inspected = undefined;
     inspectorData.replaceChildren();
+    inspectorControls.replaceChildren();
+    inspectorControls.hidden = true;
+    inspectorHeading.textContent = "Session Inspector";
     inspectorDetail.removeAttribute("href");
     inspectorTopology.removeAttribute("href");
   }
@@ -2615,7 +2662,7 @@ dialog.fleet-inspector {
   inspector.addEventListener("pointerdown", (event) => { pressedBackdrop = event.target === inspector; });
   inspector.addEventListener("click", (event) => { if (pressedBackdrop && event.target === inspector) closeInspector(); });
   inspectorDetail.addEventListener("click", (event) => {
-    if (!inspected || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!inspected?.lane || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     // Keep the private session focus in app state and let the link open the Workers & Runs tab on its own.
     laneInspectorFocus = inspected;
@@ -2624,13 +2671,13 @@ dialog.fleet-inspector {
     location.hash = `${laneHref(laneInspectorFocus.lane)}/workers`;
   });
   inspectorTopology.addEventListener("click", (event) => {
-    if (!inspected || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!inspected?.lane || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const destination = topologyHref(inspected.lane);
     closeInspector();
     location.hash = destination;
   });
-  function renderInspector(lane, { agent, status }, health) {
+  function renderInspector(lane, { agent, status }, health, display = (text) => text) {
     const host = health.hosts.findIndex(({ hostId }) => hostId === agent.hostId);
     const stalled = health.stalledRuns.find(({ agentId }) => agentId === agent.id);
     const latest = (health.latestRuns ?? health.activeRuns).find(({ agentId }) => agentId === agent.id);
@@ -2641,22 +2688,243 @@ dialog.fleet-inspector {
       ...waits.map(({ kind, occurredAt }) => `${kind === "approval" ? "Waiting for approval" : "Waiting for user input"} · ${timestamp(occurredAt)}`),
       ...(agent.status !== "offline" && agent.delegation?.awaitedThreadIds.length ? ["Waiting for a delegated session"] : []),
     ];
-    const fields = [["Role", words(agent.role)], ["Status", sessionStatus(status)], ["Lane", lane.name],
+    const fields = [["Role", words(agent.role)], ["Status", sessionStatus(status)], ["Lane", lane ? display(lane.name) : "No lane recorded"],
       ["Host", host >= 0 ? `Host ${number(host + 1)}` : "Host label hidden"], ["Last seen", timestamp(agent.lastSeenAt)]];
     const run = latest ? group("div", "inspector-run",
-      el("p", [words(stalled?.id != null && stalled.id === latest.id ? "stalled" : latest.status), latest.model].filter(Boolean).join(" · ")),
+      el("p", [words(stalled?.id != null && stalled.id === latest.id ? "stalled" : latest.status), latest.model && display(latest.model)].filter(Boolean).join(" · ")),
       el("p", latest.completedAt ? `Completed ${timestamp(latest.completedAt)}`
         : latest.startedAt ? `Started ${timestamp(latest.startedAt)}` : `Updated ${timestamp(latest.updatedAt)}`, "fleet-meta"))
       : el("p", "No runs recorded.", "fleet-meta");
-    inspectorData.replaceChildren(el("h3", sessionLabel(agent)), group("dl", "inspector-fields",
+    inspectorData.replaceChildren(el("h3", display(sessionLabel(agent))), group("dl", "inspector-fields",
       ...fields.flatMap(([key, value]) => [el("dt", key, "fleet-meta"), el("dd", value)])),
       ...details.map((detail) => el("p", detail, "fleet-meta")),
       group("section", "inspector-run", el("h3", "Latest run"), run));
-    inspectorDetail.href = `${laneHref(lane)}/workers`;
-    inspectorTopology.href = topologyHref(lane);
+    inspectorNavigation.hidden = !lane;
+    if (lane) {
+      inspectorDetail.href = `${laneHref(lane)}/workers`;
+      inspectorTopology.href = topologyHref(lane);
+    }
+  }
+
+  const otherRuntimes = [["Orca", "Desktop runtime"], ["Paseo", "Agent daemon"]];
+  const orchestrationRuntimes = [["all", "All"], ["t3", "T3 Code"], ["orca", "Orca"], ["paseo", "Paseo"]];
+  const pairedT3 = (host) => host.connectorKind === "t3" && !controlUnavailable(host);
+  const startableT3 = (host) => pairedT3(host) && !controlDisabledFor(host) && host.capabilities.includes("start");
+  const pairedT3Guidance = () => group("p", "fleet-meta", link("Pair a T3 Code host in Control to start work", "#control", "fleet-text-link"));
+
+  function orchestrationDisplay(health, hosts) {
+    const hidden = new Map();
+    const hideHost = (alias, values, urls) => {
+      for (const value of urls) {
+        if (value && URL.canParse(value)) values.push(value, new URL(value).hostname);
+      }
+      for (const value of values) {
+        if (value && !hidden.has(value)) hidden.set(value, alias);
+      }
+    };
+    health.hosts.forEach((host, index) => {
+      hideHost(`Host ${number(index + 1)}`, [host.hostId, host.label], [host.mcpUrl, host.webUrl]);
+    });
+    hosts.forEach((host, index) => {
+      hideHost(`Host ${number(health.hosts.length + index + 1)}`, [host.id, host.hostLabel], [host.endpointUrl]);
+    });
+    for (const agent of health.agents) {
+      if (agent.connectorKind === "t3" && agent.externalRef) {
+        for (const value of [agent.id, agent.externalRef, agentThread(agent)]) {
+          if (value) hidden.set(value, "[session]");
+        }
+      }
+    }
+    const escaped = [...hidden.keys()].sort((a, b) => b.length - a.length)
+      .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (!escaped.length) return (text) => text;
+    const pattern = new RegExp("(?<![\\w])(?:" + escaped.join("|") + ")(?![\\w])", "g");
+    return (text) => text.replace(pattern, (value) => hidden.get(value));
+  }
+
+  function inspectorControlForm() {
+    const form = el("div");
+    const confirmation = el("div");
+    confirmation.hidden = true;
+    let action;
+    const { confirm } = controlConfirmation(confirmation, {
+      onShow: () => { action = document.activeElement; form.hidden = true; },
+      onClear: () => { form.hidden = false; action?.focus(); },
+      failureMessage: (error) => error.code === "owner_identity_required" ? errorMessage(error)
+        : error.code === "chief_pm_protected" ? "This session is protected by Control policy."
+        : "Control could not complete the request. Check the host and try again.",
+    });
+    inspectorControls.replaceChildren(form, confirmation);
+    inspectorControls.hidden = false;
+    return { form, confirm };
+  }
+
+  function orchestrationView(target) {
+    const runtimeCards = el("div", "", "orchestration-grid");
+    const search = el("input", "", "search");
+    search.type = "search";
+    search.placeholder = "Find a session or lane";
+    search.setAttribute("aria-label", search.placeholder);
+    const list = el("div", "", "fleet-box orchestration-list");
+    const count = el("p", "", "fleet-meta");
+    count.setAttribute("role", "status");
+    let runtime = "all";
+    let health;
+    let sessions = [];
+    let hosts = [];
+    let pairingAvailable = true;
+    let display;
+    let controlHost;
+    const filters = segments(orchestrationRuntimes, runtime, (value) => {
+      runtime = value;
+      renderStream();
+    }, "Filter by runtime");
+    search.addEventListener("input", renderStream);
+
+    function renderStream() {
+      const query = search.value.trim().toLowerCase();
+      const disconnected = runtime === "orca" || runtime === "paseo";
+      const rows = disconnected ? [] : sessions.filter(({ label, lane, status }) =>
+        [label, lane && display(lane.name), sessionStatus(status)].some((text) => text?.toLowerCase().includes(query)));
+      count.textContent = `${number(rows.length)} ${rows.length === 1 ? "session" : "sessions"}`;
+      const empty = disconnected ? `No ${connectorLabels[runtime]} sessions connected`
+        : query ? "No sessions match your search." : "No T3 Code sessions tracked.";
+      list.replaceChildren(...(rows.length ? rows.map((entry) => {
+        const { label, lane, status } = entry;
+        const row = button("", () => void inspect(entry), "orchestration-session");
+        row.setAttribute("aria-haspopup", "dialog");
+        row.append(group("span", "", el("span", label),
+          el("span", lane ? `T3 Code · ${display(lane.name)}` : "T3 Code · No lane recorded", "fleet-meta")),
+        el("span", sessionStatus(status), "fleet-meta"));
+        return row;
+      }) : [el("p", empty, "fleet-meta")]));
+    }
+
+    async function inspect(entry) {
+      const { agent, lane, label } = entry;
+      const selection = { lane, sessionId: agent.id };
+      inspected = selection;
+      pressedBackdrop = false;
+      controlHost = undefined;
+      renderInspector(lane, entry, health, display);
+      const { form, confirm } = inspectorControlForm();
+      inspector.showModal();
+      const readOnly = (message) => form.replaceChildren(el("p", message, "fleet-meta"));
+      const available = hosts.filter(pairedT3);
+      if (controlAuthRequired) return readOnly(controlAuthRequired);
+      if (!pairingAvailable) return readOnly("Control pairing status is unavailable.");
+      if (!available.length) return readOnly("Pair a T3 Code host in Control to send messages or stop sessions.");
+      if (agent.status === "offline") return readOnly("This session is offline in Fleet.");
+      // OAuth pairings may identify the environment. Outbound pairings expose the native
+      // thread ID in their session catalog. Require a unique match before offering writes.
+      const threadId = agentThread(agent);
+      const candidates = available.filter((host) =>
+        !host.externalEnvironmentId || host.externalEnvironmentId === sessionEnvironment(agent.externalRef));
+      if (!threadId || sessions.filter(({ agent }) => agentThread(agent) === threadId).length !== 1) {
+        return readOnly("Control could not identify this session uniquely.");
+      }
+      readOnly("Checking Control access…");
+      try {
+        const matches = (await Promise.all(candidates.map(async (host) => {
+          const { sessions: catalog } = await read(controlHostPath(host.id) + "/sessions");
+          return catalog.filter((record) => record.hostId === host.id && record.sessionId === threadId)
+            .map((session) => ({ host, session }));
+        }))).flat();
+        if (inspected !== selection || !inspector.open) return;
+        const match = singleMatch(matches);
+        const host = match && hosts.find((host) => host.id === match.host.id && pairedT3(host));
+        if (!host) return readOnly("This session is unavailable in Control.");
+        controlHost = host;
+        form.replaceChildren(controlSessionForm(host, match.session, confirm, closeInspector, { title: label, inspectorMode: true }));
+      } catch (error) {
+        if (inspected === selection && inspector.open) readOnly(error.code === "owner_identity_required" ? errorMessage(error)
+          : "Control could not verify access to this session.");
+      }
+    }
+
+    const start = button("+ Start work", () => {
+      const available = hosts.filter(startableT3);
+      inspectorHeading.textContent = "Start work";
+      inspectorNavigation.hidden = true;
+      pressedBackdrop = false;
+      controlHost = undefined;
+      const { form, confirm } = inspectorControlForm();
+      if (!available.length) {
+        form.append(pairingAvailable && !hosts.some(pairedT3) ? pairedT3Guidance()
+          : group("p", "fleet-meta", link(!pairingAvailable ? "Check pairing status in Control" : controlAuthRequired
+            || "Review Start access in Control", "#control", "fleet-text-link")));
+        inspector.showModal();
+        return;
+      }
+      const catalog = el("div", "", "stack");
+      const entries = available.map((host) => [host, `Host ${number(hosts.indexOf(host) + 1)}`]);
+      const picker = controlSelect(entries.map(([, name], index) => [String(index), name]));
+      form.replaceChildren(...(entries.length > 1 ? [controlField("T3 Code host", picker)] : []), catalog);
+      inspector.showModal();
+      let generation = 0;
+      async function loadCatalog(index) {
+        const [host, hostLabel] = entries[index];
+        controlHost = host;
+        const current = ++generation;
+        catalog.replaceChildren(note("Loading projects and models…"));
+        const path = controlHostPath(host.id);
+        try {
+          const [{ projects }, { providers }] = await Promise.all([read(path + "/projects"), read(path + "/models")]);
+          if (current !== generation || !catalog.isConnected || !inspector.open) return;
+          catalog.replaceChildren(controlStartForm(host, projects, providers, confirm, closeInspector, { hostLabel, display }));
+        } catch (error) {
+          if (current === generation && catalog.isConnected && inspector.open) catalog.replaceChildren(
+            note(error.code === "owner_identity_required" ? errorMessage(error) : "Could not load projects and models from this host."));
+        }
+      }
+      picker.addEventListener("change", () => void loadCatalog(Number(picker.value)));
+      void loadCatalog(0);
+    }, "btn-primary");
+    const header = group("div", "orchestration-header",
+      el("p", "View sessions across tools and act through approved controls.", "fleet-meta"), start);
+    const capabilityCard = (title, observe, control) => group("article", "fleet-box orchestration-card", el("h3", title),
+      el("p", observe), el("p", control, "fleet-meta"));
+    const capabilities = group("section", "orchestration-section", el("h2", "Capabilities by tool"),
+      group("div", "orchestration-grid", capabilityCard("T3 Code", "Observe available", "Start, Steer and Stop via approved M4 Control"),
+        ...otherRuntimes.map(([name]) => capabilityCard(name, "Observe planned", "Control requires approval"))));
+    const content = el("div", "", "fleet fleet-view orchestration");
+    target.append(content);
+    load(content, () => Promise.all([read("/v1/health/summary"), read("/v1/lanes"),
+      read("/v1/m4/hosts").catch((error) => { if (error.sessionEnded) throw error; return null; })]),
+    ([nextHealth, lanes, pairing]) => {
+      health = nextHealth;
+      hosts = pairing?.hosts ?? [];
+      pairingAvailable = Boolean(pairing);
+      display = orchestrationDisplay(health, hosts);
+      const { laneByAgent } = fleetScope(lanes, health.agents);
+      sessions = fleetSessions(health).filter(({ agent }) => agent.connectorKind === "t3")
+        .map((entry) => ({ ...entry, lane: laneByAgent.get(entry.agent.id), label: display(sessionLabel(entry.agent)) }));
+      const connected = health.hosts.filter(({ connectionState }) => connectionState === "connected").length;
+      const paired = hosts.filter(pairedT3).length;
+      runtimeCards.replaceChildren(group("article", "fleet-box orchestration-card", el("h3", "T3 Code"),
+        el("p", `${number(connected)} of ${number(health.hosts.length)} tracked hosts connected`),
+        el("p", `${number(sessions.length)} sessions tracked · ${pairing ? number(paired) + " paired and reachable" : "pairing status unavailable"}`, "fleet-meta")),
+      ...otherRuntimes.map(([name, kind]) => group("article", "fleet-box orchestration-card", el("h3", name),
+        el("p", "Not connected"), el("p", kind, "fleet-meta"), el("p", "Read-only — control requires approval", "fleet-meta"))));
+      if (controlHost && inspector.open && !hosts.some((host) => host.id === controlHost.id && pairedT3(host)
+        && host.accessCeiling === controlHost.accessCeiling && host.fullAccessOptIn === controlHost.fullAccessOptIn)) closeInspector();
+      renderStream();
+      if (content.children[0] !== header) content.replaceChildren(header, runtimeCards,
+        group("section", "orchestration-section", el("h2", "Sessions"), group("div", "orchestration-tools", filters, search), count, list),
+        capabilities);
+    }, "Loading Orchestration…", () => {
+      hosts = [];
+      pairingAvailable = false;
+      if (inspector.open) closeInspector();
+    });
   }
 
   function lanesView(target, selected) {
+    const tabs = group("nav", "subtabs lane-switch", link("Fleet", "#lanes"), link("Orchestration", "#lanes/orchestration"));
+    tabs.setAttribute("aria-label", "Lanes");
+    tabs.children[selected.orchestration ? 1 : 0].setAttribute("aria-current", "page");
+    target.append(tabs);
+    if (selected.orchestration) return orchestrationView(target);
     if (selected.topologySlug) {
       laneLayout = "topology";
       topologySlug = selected.topologySlug;
@@ -2984,45 +3252,12 @@ dialog.fleet-inspector {
   function requestControlConfirmation(target) {
     return read("/v1/m4/confirmations", target);
   }
-  function takePairingCallback() {
-    const params = new URLSearchParams(location.search);
-    if (!params.has("state") || (!params.has("code") && !params.has("error"))) return null;
-    history.replaceState(null, "", location.pathname + "#control/pairing");
-    try {
-      const pending = JSON.parse(sessionStorage.getItem(pairingStorageKey));
-      sessionStorage.removeItem(pairingStorageKey);
-      const code = params.get("code");
-      const state = params.get("state");
-      const issuer = params.get("iss");
-      if (params.has("error") || !pending || !code || state !== pending.state || issuer !== pending.issuer) {
-        return { error: "Browser approval could not be verified. Start a new pairing." };
-      }
-      return { ...pending, proof: { code, state, issuer } };
-    } catch {
-      return { error: "Browser approval could not be recovered. Start a new pairing." };
-    }
-  }
-
-  function controlView(target, { tab }) {
-    const tabs = group("nav", "subtabs control-tabs", ...controlTabs.map(([key, label]) => {
-      const item = link(label, key === "threads" ? "#control" : "#control/" + key);
-      if (key === tab) item.setAttribute("aria-current", "page");
-      return item;
-    }));
-    tabs.setAttribute("aria-label", "Control");
-    const warnings = el("div");
-    warnings.hidden = true;
-    warnings.setAttribute("role", "status");
-    const confirmation = el("div");
-    confirmation.hidden = true;
-    const contents = el("div");
-    const authRequired = proxyAuth ? "" : "Sign in through Cloudflare Access to make changes.";
-    target.append(group("div", "control", tabs, warnings,
-      ...(authRequired ? [note(authRequired)] : []), confirmation, contents));
-
-    let hosts = [];
+  const controlAuthRequired = proxyAuth ? "" : "Sign in through Cloudflare Access to make changes.";
+  function controlConfirmation(confirmation, { hostLabel = () => undefined, onShow, onClear,
+    failureMessage = (error) => error.code === "owner_identity_required" ? errorMessage(error) : error.message } = {}) {
     const clearConfirmation = () => {
       confirmation.hidden = true;
+      onClear?.();
       confirmation.replaceChildren();
     };
     async function confirm(label, path, action, payload, onSuccess,
@@ -3055,24 +3290,26 @@ dialog.fleet-inspector {
           void refreshView();
         } catch (error) {
           issued = null;
-          status.textContent = error.code === "owner_identity_required" ? errorMessage(error) : error.message;
+          status.textContent = failureMessage(error);
           submit.title = "";
           submit.disabled = cancel.disabled = false;
         }
       }, secondStep ? "" : "Requesting confirmation", "btn-primary");
       const cancel = button("Cancel", clearConfirmation, "btn-ghost");
-      const selectedLabel = targetLabel ?? hosts.find(({ id }) => id === hostId)?.hostLabel;
+      const selectedLabel = targetLabel ?? hostLabel(hostId);
       const card = controlCard("Confirm " + label.toLowerCase(),
         ...(selectedLabel ? [note(selectedLabel)] : []),
         ...(keyFingerprint ? [fingerprint(keyFingerprint)] : []),
         ...(secondStep ? [controlField("Reason required", reason)] : [note("Confirm within 2 minutes.")]),
         group("div", "lineup", submit, cancel), status);
       card.className += " control-confirm" + (secondStep ? " destructive" : "");
+      onShow?.();
       confirmation.replaceChildren(card);
       confirmation.hidden = false;
       if (secondStep) {
         reason.focus();
       } else {
+        if (onShow) cancel.focus();
         try {
           issued = await requestControlConfirmation(scope);
           if (!card.isConnected) return;
@@ -3081,12 +3318,118 @@ dialog.fleet-inspector {
           submit.focus();
         } catch (error) {
           issued = null;
-          status.textContent = error.code === "owner_identity_required" ? errorMessage(error) : error.message;
+          status.textContent = failureMessage(error);
           submit.title = "";
           submit.disabled = false;
         }
       }
     }
+    return { confirm, clearConfirmation };
+  }
+
+  function controlUnavailable(host) {
+    if (!isOutbound(host) && host.connectorKind !== "t3") return "This connector is unavailable.";
+    if (host.status !== "reachable" || host.expiryWarning === "expired") return "Pair a reachable host to make changes.";
+    if (isOutbound(host) && !host.connectorConnected) return "The connector is offline.";
+    return "";
+  }
+  const controlDisabledFor = (host) => controlAuthRequired || controlUnavailable(host) ||
+    (host.accessCeiling === "read-only" ? "This host has read-only access." : "");
+  function controlSessionForm(host, session, confirm, reload, { title = session.title, inspectorMode = false } = {}) {
+    const { id: hostId } = host;
+    const { sessionId } = session;
+    const payload = { hostId, sessionId };
+    const queue = session.driver === "antigravity" && session.hasPendingQuestion;
+    const mode = controlSelect(queue ? [["queue", "Queue"]] : [["auto", "Auto"],
+      ...(session.capabilities.includes("queue") ? [["queue", "Queue"]] : []),
+      ...(session.capabilities.includes("steer") ? [["steer", "Steer"]] : [])]);
+    mode.disabled = queue;
+    const message = el("textarea");
+    message.required = true;
+    const blocked = (capability) => controlDisabledFor(host) ||
+      (inspectorMode && session.runtimeCeiling === "full-access" && (host.accessCeiling !== "full-access" || !host.fullAccessOptIn)
+        ? "This session requires full-access approval in Control." : "") ||
+      (!session.capabilities.includes(capability) || inspectorMode && !host.capabilities.includes(capability)
+        ? "This connector does not support " + capability + "." : "");
+    const actions = inspectorMode ? [["Stop", "stop", "stop"]] : [["Settle", "settle", "settle"], ["Unsettle", "unsettle", "settle"],
+      ["Interrupt", "interrupt", "interrupt"], ["Stop", "stop", "stop"], ["Archive", "archive", "archive"]];
+    const send = controlAction("Send message", () => {
+      if (!message.value.trim()) { message.reportValidity(); return; }
+      void confirm("Send message", "/v1/m4/sessions/send", "send", { ...payload, message: message.value, mode: mode.value },
+        () => { message.value = ""; }, { targetLabel: title });
+    }, blocked("send") || (queue && blocked("queue")), "btn-primary");
+    const unsupported = [blocked("send"), ...actions.map(([, , capability]) => blocked(capability))].filter(Boolean);
+    return controlCard(inspectorMode ? "Session controls" : title,
+      ...(!inspectorMode ? [note(session.driver + " · " + session.runtimeCeiling)] : []),
+      ...(queue ? [controlWarning("Antigravity has a pending question. Delivery is locked to Queue.")] : []),
+      controlField("Message", message), controlField("Delivery mode", mode),
+      group("div", "lineup", send, ...actions.map(([label, action, capability]) => {
+        const lifecycle = ["settle", "unsettle", "archive"].includes(action);
+        const secondStep = ["interrupt", "stop", "archive"].includes(action);
+        return controlAction(label, () => confirm(label, "/v1/m4/sessions/" + (lifecycle ? "lifecycle" : action),
+          action, lifecycle ? { ...payload, action } : payload, reload, { secondStep, targetLabel: title }), blocked(capability));
+      })), ...(unsupported.length ? [note([...new Set(unsupported)].join(" "))] : []));
+  }
+  function controlStartForm(host, projects, providers, confirm, onStarted,
+    { hostLabel = host.hostLabel, display = (text) => text } = {}) {
+    const project = controlSelect(projects.map(({ id, title }) => [id, display(title)]));
+    const models = providers.flatMap((provider) => provider.models.map((model) => ({ provider, model })));
+    const model = controlSelect(models.map(({ provider, model }, index) => [String(index),
+      display((model.label ?? model.id) + " · " + (provider.displayName ?? provider.driverKind))]));
+    const prompt = el("textarea");
+    const disabled = controlDisabledFor(host) || (!host.capabilities.includes("start") ? "This connector does not support starting sessions." : "") || (!projects.length ? "No projects on this host." : !models.length ? "No models on this host." : "");
+    return controlCard("Start thread", note(hostLabel), controlField("Project", project), controlField("Model", model),
+      controlField("Initial message (optional)", prompt),
+      controlAction("Start thread", () => {
+        const chosen = models[Number(model.value)];
+        void confirm("Start thread", "/v1/m4/sessions/start", "start", {
+          hostId: host.id, projectId: project.value, driver: chosen.provider.driverKind,
+          providerInstanceId: chosen.provider.providerInstanceId, model: chosen.model.id,
+          ...(prompt.value.trim() ? { prompt: prompt.value } : {}),
+        }, onStarted, { targetLabel: hostLabel });
+      }, disabled, "btn-primary"), ...(disabled ? [note(disabled)] : []));
+  }
+
+  function takePairingCallback() {
+    const params = new URLSearchParams(location.search);
+    if (!params.has("state") || (!params.has("code") && !params.has("error"))) return null;
+    history.replaceState(null, "", location.pathname + "#control/pairing");
+    try {
+      const pending = JSON.parse(sessionStorage.getItem(pairingStorageKey));
+      sessionStorage.removeItem(pairingStorageKey);
+      const code = params.get("code");
+      const state = params.get("state");
+      const issuer = params.get("iss");
+      if (params.has("error") || !pending || !code || state !== pending.state || issuer !== pending.issuer) {
+        return { error: "Browser approval could not be verified. Start a new pairing." };
+      }
+      return { ...pending, proof: { code, state, issuer } };
+    } catch {
+      return { error: "Browser approval could not be recovered. Start a new pairing." };
+    }
+  }
+
+  function controlView(target, { tab }) {
+    const tabs = group("nav", "subtabs control-tabs", ...controlTabs.map(([key, label]) => {
+      const item = link(label, key === "threads" ? "#control" : "#control/" + key);
+      if (key === tab) item.setAttribute("aria-current", "page");
+      return item;
+    }));
+    tabs.setAttribute("aria-label", "Control");
+    const warnings = el("div");
+    warnings.hidden = true;
+    warnings.setAttribute("role", "status");
+    const confirmation = el("div");
+    confirmation.hidden = true;
+    const contents = el("div");
+    const authRequired = controlAuthRequired;
+    target.append(group("div", "control", tabs, warnings,
+      ...(authRequired ? [note(authRequired)] : []), confirmation, contents));
+
+    let hosts = [];
+    const { confirm, clearConfirmation } = controlConfirmation(confirmation, {
+      hostLabel: (id) => hosts.find((host) => host.id === id)?.hostLabel,
+    });
 
     let hostsChanged;
     load(warnings, () => read("/v1/m4/hosts"), (data) => {
@@ -3117,63 +3460,6 @@ dialog.fleet-inspector {
       const live = controlCard("Live sessions", filters, controlField("Host", picker), hostStatus, sessions);
       live.className += " control-live";
       contents.replaceChildren(group("div", "control-grid control-thread-grid", live, sessionPanel, start));
-      const unavailable = (host) => {
-        if (!isOutbound(host) && host.connectorKind !== "t3") return "This connector is unavailable.";
-        if (host.status !== "reachable" || host.expiryWarning === "expired") return "Pair a reachable host to make changes.";
-        if (isOutbound(host) && !host.connectorConnected) return "The connector is offline.";
-        return "";
-      };
-      const disabledFor = (host) => authRequired || unavailable(host) ||
-        (host.accessCeiling === "read-only" ? "This host has read-only access." : "");
-      function editSession(host, session) {
-        const { id: hostId } = host;
-        const { sessionId } = session;
-        const payload = { hostId, sessionId };
-        const queue = session.driver === "antigravity" && session.hasPendingQuestion;
-        const mode = controlSelect(queue ? [["queue", "Queue"]] : [["auto", "Auto"],
-          ...(session.capabilities.includes("queue") ? [["queue", "Queue"]] : []),
-          ...(session.capabilities.includes("steer") ? [["steer", "Steer"]] : [])]);
-        mode.disabled = queue;
-        const message = el("textarea");
-        message.required = true;
-        const blocked = (capability) => disabledFor(host) ||
-          (!session.capabilities.includes(capability) ? "This connector does not support " + capability + "." : "");
-        const actions = [["Settle", "settle", "settle"], ["Unsettle", "unsettle", "settle"],
-          ["Interrupt", "interrupt", "interrupt"], ["Stop", "stop", "stop"], ["Archive", "archive", "archive"]];
-        const send = controlAction("Send message", () => {
-          if (!message.value.trim()) { message.reportValidity(); return; }
-          void confirm("Send message", "/v1/m4/sessions/send", "send", { ...payload, message: message.value, mode: mode.value },
-            () => { message.value = ""; }, { targetLabel: session.title });
-        }, blocked("send") || (queue && blocked("queue")), "btn-primary");
-        const unsupported = [blocked("send"), ...actions.map(([, , capability]) => blocked(capability))].filter(Boolean);
-        return controlCard(session.title, note(session.driver + " · " + session.runtimeCeiling),
-          ...(queue ? [controlWarning("Antigravity has a pending question. Delivery is locked to Queue.")] : []),
-          controlField("Message", message), controlField("Delivery mode", mode),
-          group("div", "lineup", send, ...actions.map(([label, action, capability]) => {
-            const lifecycle = ["settle", "unsettle", "archive"].includes(action);
-            const secondStep = ["interrupt", "stop", "archive"].includes(action);
-            return controlAction(label, () => confirm(label, "/v1/m4/sessions/" + (lifecycle ? "lifecycle" : action),
-              action, lifecycle ? { ...payload, action } : payload, reload, { secondStep, targetLabel: session.title }), blocked(capability));
-          })), ...(unsupported.length ? [note([...new Set(unsupported)].join(" "))] : []));
-      }
-      function startPanel(host, projects, providers) {
-        const project = controlSelect(projects.map(({ id, title }) => [id, title]));
-        const models = providers.flatMap((provider) => provider.models.map((model) => ({ provider, model })));
-        const model = controlSelect(models.map(({ provider, model }, index) => [String(index),
-          (model.label ?? model.id) + " · " + (provider.displayName ?? provider.driverKind)]));
-        const prompt = el("textarea");
-        const disabled = disabledFor(host) || (!host.capabilities.includes("start") ? "This connector does not support starting sessions." : "") || (!projects.length ? "No projects on this host." : !models.length ? "No models on this host." : "");
-        return controlCard("Start thread", note(host.hostLabel), controlField("Project", project), controlField("Model", model),
-          controlField("Initial message (optional)", prompt),
-          controlAction("Start thread", () => {
-            const chosen = models[Number(model.value)];
-            void confirm("Start thread", "/v1/m4/sessions/start", "start", {
-              hostId: host.id, projectId: project.value, driver: chosen.provider.driverKind,
-              providerInstanceId: chosen.provider.providerInstanceId, model: chosen.model.id,
-              ...(prompt.value.trim() ? { prompt: prompt.value } : {}),
-            }, ({ session }) => { selectedSession = session.sessionId; currentSessions = undefined; void reload(); });
-          }, disabled, "btn-primary"), ...(disabled ? [note(disabled)] : []));
-      }
       let currentSessions;
       function redrawSessions(host, records) {
         if (sameData(currentSessions, records)) return;
@@ -3184,7 +3470,7 @@ dialog.fleet-inspector {
           clearConfirmation();
           selectedSession = session.sessionId;
           for (const [index, item] of [...sessions.children].entries()) item.setAttribute("aria-pressed", String(records[index] === session));
-          sessionPanel.replaceChildren(editSession(host, session));
+          sessionPanel.replaceChildren(controlSessionForm(host, session, confirm, reload));
         }
         sessions.replaceChildren(...records.map((record) => {
           const item = button(record.title, () => choose(record), "btn-ghost");
@@ -3192,7 +3478,7 @@ dialog.fleet-inspector {
           return item;
         }));
         if (!records.length) sessions.append(note("No live sessions."));
-        sessionPanel.replaceChildren(...(selected ? [editSession(host, selected)] : []));
+        sessionPanel.replaceChildren(...(selected ? [controlSessionForm(host, selected, confirm, reload)] : []));
       }
       async function reload(reset = false) {
         const host = hosts.find(({ id }) => id === selectedHost);
@@ -3206,8 +3492,8 @@ dialog.fleet-inspector {
           start.replaceChildren();
           catalogGeneration++;
         }
-        if (!host || unavailable(host)) {
-          sessions.replaceChildren(note(host ? unavailable(host) : "No hosts match this filter."));
+        if (!host || controlUnavailable(host)) {
+          sessions.replaceChildren(note(host ? controlUnavailable(host) : "No hosts match this filter."));
           return;
         }
         const path = controlHostPath(host.id);
@@ -3216,7 +3502,8 @@ dialog.fleet-inspector {
           const catalog = catalogGeneration;
           start.replaceChildren(note("Loading projects and models…"));
           void Promise.all([read(path + "/projects"), read(path + "/models")]).then(([{ projects }, { providers }]) => {
-            if (catalog === catalogGeneration && start.isConnected) start.replaceChildren(startPanel(host, projects, providers));
+            if (catalog === catalogGeneration && start.isConnected) start.replaceChildren(controlStartForm(host, projects, providers, confirm,
+              ({ session }) => { selectedSession = session.sessionId; currentSessions = undefined; void reload(); }));
           }).catch((error) => {
             if (catalog === catalogGeneration && start.isConnected) start.replaceChildren(note(errorMessage(error)));
           });
@@ -3233,7 +3520,7 @@ dialog.fleet-inspector {
         }
       }
       let selectedAccess;
-      const hostAccess = (host) => host && [unavailable(host), host.accessCeiling];
+      const hostAccess = (host) => host && [controlUnavailable(host), host.accessCeiling];
       function updatePicker() {
         const options = hosts.filter((host) => !connector || host.connectorKind === connector);
         picker.replaceChildren(...options.map(({ id, hostLabel }) => {
@@ -3633,7 +3920,7 @@ dialog.fleet-inspector {
       if (page === active) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
-    setTitle(routes[selected.page], morePages.includes(selected.page) ? moreBack : undefined);
+    setTitle(selected.orchestration ? "Orchestration" : routes[selected.page], morePages.includes(selected.page) ? moreBack : undefined);
     compactChange = undefined;
     // Lane detail returns to the root tab it was opened from; a cold launch or a palette jump returns to Lanes.
     const origin = laneOrigin;
