@@ -70,6 +70,7 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
   spend summary [--scope team|lane|agent] [--scope-id ID] [--period daily|weekly|monthly] [--source semon|magpie]
   spend query-semon [--semon-bin <path>]
   spend record-rollup --rollup JSON
+  spend record-digest-cost --stdin-json
   spend record-pricing-pilot --stdin-json
   spend pricing-pilot
   factory sync-merges [--tracked-repos-file <path>] [--days N]
@@ -171,6 +172,7 @@ const commands = new Map<string, { operands: number; optionalOperand?: boolean; 
   ["spend summary", { operands: 0, flags: "scope scope-id period source" }],
   ["spend query-semon", { operands: 0, flags: "semon-bin" }],
   ["spend record-rollup", { operands: 0, flags: "rollup" }],
+  ["spend record-digest-cost", { operands: 0, flags: "stdin-json" }],
   ["spend record-pricing-pilot", { operands: 0, flags: "stdin-json" }],
   ["spend pricing-pilot", { operands: 0, flags: "" }],
   ["factory sync-merges", { operands: 0, flags: "tracked-repos-file days" }],
@@ -536,6 +538,9 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       })) };
     case "spend record-rollup":
       return { data: await call("POST", "/v1/spend/rollups", parseJson(required("rollup"), "rollup")) };
+    case "spend record-digest-cost":
+      if (!flags.has("--stdin-json")) throw new UsageError("spend record-digest-cost requires --stdin-json");
+      return { data: await call("POST", "/v1/spend/digest-cost", parseJson(await text(stdin), "stdin-json")) };
     case "spend record-pricing-pilot":
       if (!flags.has("--stdin-json")) throw new UsageError("spend record-pricing-pilot requires --stdin-json");
       return { data: await call("POST", "/v1/spend/pricing-pilot", parseJson(await text(stdin), "stdin-json")) };

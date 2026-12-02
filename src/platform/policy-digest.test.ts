@@ -4,10 +4,84 @@ import { test } from "node:test";
 import { adoptionSnapshot, blueskyPost, blueskyProfile, vercelPageView } from "./adoption.fixture.ts";
 import { generateOwnerDigest } from "./digest.ts";
 import { evaluatePolicyAndHealth, isOwnerPageAlert } from "./policy-observer.ts";
+import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
 
 const now = "2026-11-27T13:00:00.000Z";
 const earlier = "2026-11-27T12:00:00.000Z";
+
+const semonSection = (markdown: string) => markdown.split("### Semon cost readout\n\n")[1]?.split("\n") ?? [];
+
+test("both daily digests render four Semon cost lines and use UTC merges from the canonical repository table", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  store.createLane({ name: "Agent Workbench", slug: "awb" });
+  store.recordSemonDigestCost(semonDigestCost());
+  const repository = "onsager-ai/agent-workbench";
+  store.upsertGitHubMergedPrs([
+    { repository, number: 1, mergedAt: "2026-12-02T00:00:00Z" },
+    { repository: repository.toUpperCase(), number: 1, mergedAt: "2026-12-02T00:00:00Z" },
+    { repository, number: 2, mergedAt: "2026-12-02T00:30:00Z" },
+    { repository, number: 3, mergedAt: "2026-11-25T00:00:00Z" },
+    { repository, number: 4, mergedAt: "2026-12-01T23:59:59Z" },
+    { repository, number: 5, mergedAt: "2026-11-24T23:59:59Z" },
+    { repository, number: 6, mergedAt: "2026-12-02T15:00:00Z" },
+    { repository: "example/agent-workbench", number: 7, mergedAt: "2026-12-02T00:30:00Z" },
+    { repository, number: 8, prHost: "github.example", mergedAt: "2026-12-02T00:30:00Z" },
+  ]);
+
+  for (const window of ["01:00Z", "13:00Z"] as const) {
+    const lines = semonSection(generateOwnerDigest(store, { window, now: `2026-12-02T${window.slice(0, 2)}:00:00Z` }).markdown);
+    assert.equal(lines.length, 4);
+    const [tokens, coverage, units, drivers] = lines as [string, string, string, string];
+    assert.match(tokens, /300 tokens \(190 in \/ 50 out \/ 50 cache read \/ 10 cache write\), \$10\.00 vs 130 tokens, \$5\.00/);
+    assert.match(tokens, /Lanes \(awb/);
+    assert.match(tokens, /antigravity \/ gemini-pro.*claude \/ group\/auto-claude \(cache unknown\).*codex \/ gpt-6.2-sol/);
+    assert.match(tokens, /snapshot fixture-snapshot · fact-step lag 10 min · repo known for 88.46% of step tokens · generated 2026-12-02T00:50:00.123456Z/);
+    assert.match(coverage, /76.67% vs 92.31% prior 7 days/);
+    assert.ok(coverage.includes("cache\\_unknown 30 tokens, antigravity\\_unpriced 40 tokens"));
+    assert.doesNotMatch(coverage, /missing.rate|alias/);
+    assert.ok(units.includes("awb $3.00 (2 merged) vs $7.00 (0.29 merged) · semon n/a (0 merged) vs n/a (0 merged)"));
+    assert.ok(units.includes("unknown lane n/a (repo unattributed)"));
+    assert.ok(drivers.includes("agent-workbench / codex / gpt-6.2-sol · $6.00 · priced"));
+    assert.ok(drivers.includes("semon / codex / gpt-6.2-sol · $4.00 · priced"));
+    assert.ok(drivers.includes("semon / antigravity / gemini-pro · unpriced · antigravity\\_unpriced"));
+  }
+  assert.deepEqual(semonSection(generateOwnerDigest(store, { window: "weekly", now: "2026-12-02T13:00:00Z" }).markdown), []);
+});
+
+test("daily digests date a prior-day Semon fallback and show one status line for missing or stale data", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const lines = (now: string) => semonSection(generateOwnerDigest(store, { window: "01:00Z", now }).markdown);
+  assert.deepEqual(lines("2026-12-02T01:00:00Z"), ["- Semon cost readout unavailable. No snapshot has been recorded for this digest."]);
+  store.recordSemonDigestCost(semonDigestCost("2026-12-01"));
+  store.recordSemonDigestCost(semonDigestCost("2026-12-02", "2026-12-02T12:50:00Z"));
+  store.upsertGitHubMergedPrs([
+    { repository: "onsager-ai/agent-workbench", number: 1, mergedAt: "2026-12-01T15:00:00Z" },
+    { repository: "onsager-ai/agent-workbench", number: 2, mergedAt: "2026-12-02T00:30:00Z" },
+  ]);
+  const fallback = lines("2026-12-02T01:00:00Z");
+  assert.equal(fallback.length, 4);
+  assert.match(fallback[0]!, /2026-12-01 UTC, prior-date snapshot/);
+  assert.match(fallback[2]!, /agent-workbench \$6\.00 \(1 merged\) vs n\/a \(0 merged\)/);
+  assert.match(lines("2026-12-02T13:00:00Z")[0]!, /2026-12-02 UTC vs prior 7-day daily average/);
+  const stale = lines("2026-12-04T01:00:00Z");
+  assert.equal(stale.length, 1);
+  assert.match(stale[0]!, /stale \(over 36 hours old\) · 2026-12-02 UTC · snapshot fixture-snapshot/);
+});
+
+test("the daily digest displays additive estimate views and pricing methods on the same four lines", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  store.recordSemonDigestCost(semonDigestCostWithEstimates());
+  const lines = semonSection(generateOwnerDigest(store, { window: "13:00Z", now: "2026-12-02T13:00:00Z" }).markdown);
+  assert.equal(lines.length, 4);
+  assert.match(lines[0]!, /End-of-day list estimate \$288 at the current rate/);
+  assert.match(lines[0]!, /Antigravity list equivalent \$6\.00 vs \$8\.00 per day.*Plan allocation \(Google AI Ultra\) \$0\.29 so far, \$8\.06 per full day/);
+  assert.match(lines[1]!, /76.67% \(76.67% exact\) vs 92.31% \(92.31% exact\)/);
+  assert.ok(lines[1]!.includes("Prior 7-day unpriced causes (antigravity\\_unpriced 70 tokens)"));
+});
 
 test("pluralizes the counts in the owner digest summary", () => {
   const store = PlatformStore.open(":memory:", { now: () => now });

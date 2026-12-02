@@ -14,6 +14,7 @@ import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { defaultTrackedReposPath, loadTrackedRepos } from "./config.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
+import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore } from "./store.ts";
 import type { Decision, DecisionVerification, FrictionEntry, Goal, GoalAuditEvent, Lane, PolicyRule, SpendRollup } from "./types.ts";
@@ -296,6 +297,26 @@ test("the CLI entry point serves the requested database and shuts down on SIGTER
   const persisted = await cli(["--db", dbPath, "lane", "list", "--json"]);
   assert.equal(persisted.code, 0, persisted.stderr);
   assert.deepEqual(JSON.parse(persisted.stdout), [lane]);
+});
+
+test("ostrom spend record-digest-cost accepts UTF-8 JSON from stdin and fails on input or API errors", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-spend-digest-"));
+  const socket = join(dir, "platform.sock");
+  const store = PlatformStore.open(":memory:");
+  const server = await startPlatformApiServer({ store, socketPath: socket });
+  t.after(async () => { await server.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const command = ["--socket", socket, "--json", "spend", "record-digest-cost"];
+  const base = semonDigestCost();
+  const report = { ...base, freshness: { ...base.freshness, snapshot: "fixture-用途" } };
+  assert.equal((await cli(command, JSON.stringify(report), runOstromCli)).code, 2);
+  const args = [...command, "--stdin-json"];
+  for (const input of ["", "{bad"]) assert.equal((await cli(args, input, runOstromCli)).code, 2);
+  const invalid = await cli(args, JSON.stringify({ ...report, freshness: null }), runOstromCli);
+  assert.notEqual(invalid.code, 0);
+  assert.match(invalid.stderr, /invalid Semon digest cost freshness/);
+  const recorded = await cli(args, JSON.stringify(report), runOstromCli);
+  assert.equal(recorded.code, 0, recorded.stderr);
+  assert.deepEqual(JSON.parse(recorded.stdout), report);
 });
 
 test("owner-interactions collects from a local T3 database and records aggregate JSON through the socket", async (t) => {

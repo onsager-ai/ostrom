@@ -10,6 +10,7 @@ import { adoptionSnapshot, blueskyPost, blueskyProfile, blueskyUri, publicationE
 import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-policy.ts";
 import type { OperatorAction, PolicyErrorCode, VerifiedOwnerActor } from "./m4-write-policy.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport, pilotSha } from "./pilot-attempts.fixture.ts";
+import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
 import { DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
@@ -52,7 +53,7 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
-  db.exec("DROP TABLE adoption_publication_event; DROP TABLE connector_pairing_request; DROP TABLE m4_control_settings; DROP TABLE operator_audit_log; DROP TABLE orchestrator_host_pairing");
+  db.exec("DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DROP TABLE connector_pairing_request; DROP TABLE m4_control_settings; DROP TABLE operator_audit_log; DROP TABLE orchestrator_host_pairing");
   if (fromVersion <= 21) db.exec("DROP TABLE pilot_attempt; DROP TABLE pilot_attempt_unjoined");
   if (fromVersion <= 20) db.exec("DROP TABLE semon_pricing_pilot");
   if (fromVersion <= 19) db.exec("DROP TABLE owner_interaction_hourly");
@@ -87,7 +88,7 @@ function auditTableBeforeDecisionReplies(db: DatabaseSync): string {
 
 function rewindConnectorMigration(db: DatabaseSync): string {
   const table = auditTableBeforeDecisionReplies(db);
-  db.exec("DROP TABLE connector_pairing_request; DROP TABLE m4_control_settings; ALTER TABLE agent DROP COLUMN delegation_json; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 26");
+  db.exec("DROP TABLE connector_pairing_request; DROP TABLE m4_control_settings; ALTER TABLE agent DROP COLUMN delegation_json; DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 26");
   for (const column of ["transport", "connector_public_key_spki", "connector_key_fingerprint", "connector_token_hash",
     "connector_token_issued_at", "connector_last_seen_at"]) {
     db.exec(`ALTER TABLE orchestrator_host_pairing DROP COLUMN ${column}`);
@@ -150,14 +151,45 @@ test("migration 31 adds an empty publication cache and keeps adoption snapshots"
   const { store, db, path } = disk(t);
   const snapshot = adoptionSnapshot();
   store.recordAdoptionSnapshot(snapshot, []);
-  db.exec("DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version = 31");
+  db.exec("DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 31");
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 31);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 32);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'adoption_publication_event'").get()?.["strict"], 1);
   const summary = upgraded.readAdoptionSummary();
   assert.deepEqual(summary.products[0]?.latest, { ...snapshot, historyDays: 0 });
   assert.deepEqual(summary.publications, []);
+});
+
+test("migration 32 adds the strict Semon cache and replays do not replace newer snapshots", (t) => {
+  const { db, path } = disk(t);
+  db.exec("DROP TABLE spend_digest_readout; DELETE FROM platform_schema_version WHERE version = 32");
+  let now = "2026-12-02T01:00:00Z";
+  const store = PlatformStore.open(path, { now: () => now });
+  t.after(() => store.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 32);
+  assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_digest_readout'").get()?.["strict"], 1);
+  const asOf = "2026-12-02T13:00:00.000Z";
+  assert.equal(store.latestSemonDigestCost(asOf), null);
+  const report = semonDigestCost();
+  assert.deepEqual(store.recordSemonDigestCost(report), report);
+  assert.equal(store.latestSemonDigestCost("2026-12-02T00:50:00.123Z"), null);
+  const getRow = () => db.prepare("SELECT * FROM spend_digest_readout WHERE date_utc = ?").get(report.date_utc);
+  const first = getRow();
+  now = "2026-12-02T02:00:00Z";
+  assert.deepEqual(store.recordSemonDigestCost(report), report);
+  assert.deepEqual(store.recordSemonDigestCost({ ...report, generated_at_utc: "2026-12-02T00:50:00.123455Z" }), report);
+  assert.deepEqual(getRow(), first);
+
+  const updated = { ...semonDigestCostWithEstimates(), generated_at_utc: "2026-12-02T02:50:00Z" };
+  now = "2026-12-02T03:00:00Z";
+  assert.deepEqual(store.recordSemonDigestCost(updated), updated);
+  assert.deepEqual(store.recordSemonDigestCost(report), updated);
+  assert.deepEqual(store.latestSemonDigestCost(asOf), updated);
+  assert.equal(getRow()?.["schema_version"], updated.schema);
+  assert.equal(getRow()?.["recorded_at"], "2026-12-02T03:00:00.000Z");
+  assert.deepEqual(JSON.parse(String(getRow()?.["freshness_json"])), updated.freshness);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM spend_digest_readout").get()?.["count"], 1);
 });
 
 test("publication sync upserts by campaign, post and channel and prunes missing rows atomically", (t) => {
@@ -972,13 +1004,13 @@ function assertM4Denial(store: PlatformStore, action: OperatorAction, code: Poli
   return row;
 }
 
-test("migrations 22–30 upgrade schema 21 and enforce pairing and audit constraints", (t) => {
+test("migrations 22–32 upgrade schema 21 and enforce pairing and audit constraints", (t) => {
   const { db, path } = disk(t);
   rewindMigrations(db, 22);
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 31);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 32);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -1028,7 +1060,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 31);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 32);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -1103,7 +1135,7 @@ test("migration 26 preserves inbound credentials and decision audit entries and 
       '2026-12-30T00:00:00.000Z', 'owner@example.test', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run();
   const store = PlatformStore.open(path, { now: () => "2026-12-01T00:00:00.000Z" });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 31);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 32);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
   assert.equal(insert.run("connector_pair_approve").lastInsertRowid, Number(existing.lastInsertRowid) + 1);
   assert.throws(() => insert.run("send"), /CHECK constraint failed/);
@@ -1121,7 +1153,7 @@ test("migration 26 preserves inbound credentials and decision audit entries and 
 test("migration 27 retains decision and connector audits and permits connector-free replies", (t) => {
   const { db, path } = disk(t);
   const v26 = auditTableBeforeDecisionReplies(db);
-  db.exec("DROP TABLE operator_audit_log; ALTER TABLE agent DROP COLUMN delegation_json; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 27");
+  db.exec("DROP TABLE operator_audit_log; ALTER TABLE agent DROP COLUMN delegation_json; DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 27");
   db.exec(v26);
   const insert = db.prepare(`INSERT INTO operator_audit_log (occurred_at, actor, action, outcome, detail_json)
     VALUES ('2026-12-01T00:00:00Z', 'fixture-owner', ?, ?, '{}')`);
@@ -1131,7 +1163,7 @@ test("migration 27 retains decision and connector audits and permits connector-f
   assert.throws(() => insert.run("decision_reply", "intent"), /CHECK constraint failed/);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 31);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 32);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all(), before);
   assert.equal(insert.run("decision_reply", "intent").lastInsertRowid, actions.length + 1);
   for (const action of actions) insert.run(action, "intent");
@@ -1146,7 +1178,7 @@ test("migration 28 preserves prior operator audits and admits only the external 
   const { db, path } = disk(t);
   const current = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'operator_audit_log'").get()?.["sql"];
   assert(typeof current === "string");
-  db.exec("DROP TABLE operator_audit_log; ALTER TABLE agent DROP COLUMN delegation_json; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 28");
+  db.exec("DROP TABLE operator_audit_log; ALTER TABLE agent DROP COLUMN delegation_json; DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 28");
   db.exec(withoutExternalActions(current));
   const insert = db.prepare(`INSERT INTO operator_audit_log (occurred_at, actor, action, outcome, detail_json)
     VALUES ('2026-12-01T00:00:00Z', 'fixture-owner', ?, 'succeeded', '{}')`);
@@ -1166,7 +1198,7 @@ test("migration 29 preserves audit history and accepts the connector-free Telegr
   const { db, path } = disk(t);
   const current = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'operator_audit_log'").get()?.["sql"];
   assert(typeof current === "string");
-  db.exec("DROP TABLE operator_audit_log; ALTER TABLE agent DROP COLUMN delegation_json; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 29");
+  db.exec("DROP TABLE operator_audit_log; ALTER TABLE agent DROP COLUMN delegation_json; DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 29");
   db.exec(withoutTelegramActions(current));
   const insert = db.prepare(`INSERT INTO operator_audit_log (occurred_at, actor, action, outcome, detail_json)
     VALUES ('2026-12-01T00:00:00Z', 'fixture-owner', ?, 'succeeded', '{}')`);

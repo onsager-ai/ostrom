@@ -18,6 +18,7 @@ import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-poli
 import type { OrchestratorHost } from "./orchestrator-adapter.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
+import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { spendWindow } from "./types.ts";
@@ -827,6 +828,41 @@ test("the pricing pilot API keeps all four USD fields separate from spend summar
   await assert.rejects(client.request("POST", route, { ...semonPricingPilot, plain_codex_estimate_label: null }),
     { status: 400, message: "invalid Semon pricing pilot plain_codex_estimate_label" });
   assert.deepEqual(await client.request("GET", route), emptySemonPricingPilot);
+});
+
+test("the private Semon digest route accepts the pinned and additive contracts and rejects bad fields", async (t) => {
+  const { client, socketPath, store } = await fixture(t);
+  const route = "/v1/spend/digest-cost";
+  const report = semonDigestCost();
+  const upgraded = semonDigestCostWithEstimates();
+  const empty = {
+    ...report,
+    freshness: { snapshot: null, fact_step_max_ts_utc: null, fact_step_lag_minutes: null, antigravity_max_ts_utc: null, dim_repo_known_pct: 0 },
+    by_lane: [], by_harness_model: [], top_drivers_today: [],
+    pricing_coverage: { priced_pct: 0, priced_tokens: 0, total_tokens: 0, fact_step_priced_pct: 0,
+      unpriced_by_cause: {}, prev_7d_priced_pct: 0, prev_7d_fact_step_priced_pct: 0 },
+  };
+  assert.deepEqual(await client.request("POST", route, empty), empty);
+  assert.deepEqual(await client.request("POST", route, report), report);
+  assert.deepEqual(await client.request("POST", route, upgraded), upgraded);
+  for (const [payload, field] of [
+    [[], "payload"],
+    [{ ...report, schema: "semon-digest-cost/v2" }, "schema"],
+    [{ ...report, date_utc: "2026-02-30" }, "date_utc"],
+    [{ ...report, generated_at_utc: "2026-12-02" }, "generated_at_utc"],
+    [{ ...report, prev_7d_start_utc: "2026-11-24" }, "prev_7d_start_utc"],
+    [{ ...report, freshness: { ...report.freshness, fact_step_lag_minutes: -1 } }, "fact_step_lag_minutes"],
+    [{ ...report, pricing_coverage: { ...report.pricing_coverage, priced_pct: 101 } }, "priced_pct"],
+    [{ ...report, pricing_coverage: { ...report.pricing_coverage, unpriced_by_cause: { alias: "9" } } }, "unpriced_by_cause"],
+    [{ ...report, by_lane: [{ ...report.by_lane[0], input_tokens: 1.5 }] }, "input_tokens"],
+    [{ ...report, by_harness_model: [{ ...report.by_harness_model[0], cache_unknown: 1 }] }, "cache_unknown"],
+    [{ ...report, top_drivers_today: [{ ...report.top_drivers_today[0], usd_est: "free" }] }, "usd_est"],
+  ] as const) {
+    await assert.rejects(client.request("POST", route, payload), { status: 400, message: new RegExp(field) });
+  }
+  assert.equal((await rawPost(socketPath, route, "{invalid")).status, 400);
+  assert.equal((await rawPost(socketPath, route, "")).status, 400);
+  assert.deepEqual(store.latestSemonDigestCost("2026-12-02T13:00:00.000Z"), upgraded);
 });
 
 test("adoption snapshots are validated on the private socket and available by GET", async (t) => {

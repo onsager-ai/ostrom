@@ -176,6 +176,24 @@ The guarded daily Semon pricing-pilot import is installed from
 `contrib/systemd/ostrom-pricing-pilot-import.{sh,service,timer}`. It reads a two-hour UTC window;
 the thermal gate's exit 75 defers that run without sending a report to Ostrom.
 
+To import a Semon cost snapshot for the daily Owner Digest, run this from the host with the
+installed Semon readout and access to the private Ostrom socket. The producer contract is
+`semon-digest-cost/v1` from [Semon #819](https://github.com/onsager-ai/semon/pull/819).
+
+```bash
+(
+  set -o pipefail
+  agent-workbench ops thermal gate -- nice -n 19 ionice -c3 python3 \
+    "$HOME/.local/share/semon/pricing/digest_cost_readout.py" --semon "$HOME/.local/bin/semon" \
+    | ostrom spend record-digest-cost --stdin-json
+)
+```
+
+Each UTC date keeps its latest snapshot. The 01:00Z and 13:00Z digests use that day's snapshot or
+label a prior-date snapshot within 36 hours. Cost per merged PR uses tracked GitHub merges for
+the snapshot's UTC dates. Semon v1 supplies a total token average for the previous seven days and
+an input, output, and cache breakdown for the snapshot date.
+
 GitHub traffic shows the latest complete Monday-aligned bucket available at collection time, or a
 partial bucket if there is no complete one yet. npm and outside contributions cover the previous
 seven complete UTC days. SQLite keeps daily GitHub traffic beyond the provider's retention window.

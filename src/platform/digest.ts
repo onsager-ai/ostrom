@@ -1,4 +1,5 @@
 import { adoptionValue, pageViewTableRows, publishedPostLines } from "./adoption.ts";
+import { digestCostLines } from "./digest-cost-lines.ts";
 import { isChiefPmTriageAlert, isDigestReminderAlert, isLaneManagerAlert, isOwnerPageAlert,
   ownerQuestionCardsByDay as questionCardsByDay, pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
 import type { PlatformStore } from "./store.ts";
@@ -168,6 +169,7 @@ ${pageViewTableRows(adoption.pageViews, markdownText).map((row) => `| ${row.join
       + `${budget.period} cap USD ${budget.capUsd}${budget.enabled ? "" : " · disabled"} · `
       + (budget.spend.status === "available" ? spendLine(budget.spend) : "Spend unavailable"))),
     spend.status === "available" ? `Team monthly · ${spendLine(spend)}` : "Spend: unavailable.",
+    ...(window === "weekly" ? [] : ["### Semon cost readout", bullets(digestCostLines(store, generatedAt, lanes, markdownText))]),
   ].join("\n\n");
   return { generatedAt, window, summary, markdown, sections };
 }
