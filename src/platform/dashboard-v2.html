@@ -72,7 +72,7 @@ a { color: inherit; text-decoration: none }
 .app.collapsed { grid-template-columns: 50px minmax(0, 1fr) }
 .sidebar {
   position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 16px; overflow: auto;
-  padding: calc(14px + env(safe-area-inset-top)) 10px 14px calc(10px + env(safe-area-inset-left));
+  padding: max(env(safe-area-inset-top, 0px), 14px) 10px 14px calc(10px + env(safe-area-inset-left));
   border-right: 1px solid var(--line); background: var(--canvas);
 }
 .brand, .nav-btn, .copy-btn { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: var(--pill) }
@@ -100,8 +100,7 @@ a { color: inherit; text-decoration: none }
 .app.collapsed .brand, .app.collapsed .nav-btn, .app.collapsed .copy-btn { justify-content: center; padding-inline: 0; width: 100% }
 .topbar {
   position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  min-height: calc(60px + env(safe-area-inset-top));
-  padding: calc(8px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right)) 8px calc(20px + env(safe-area-inset-left));
+  padding: max(env(safe-area-inset-top, 0px), 10px) calc(20px + env(safe-area-inset-right)) 8px calc(20px + env(safe-area-inset-left));
   background: color-mix(in srgb, var(--canvas) 84%, transparent);
   backdrop-filter: saturate(1.6) blur(18px); -webkit-backdrop-filter: saturate(1.6) blur(18px);
 }
@@ -311,9 +310,16 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .inbox-pane > .stack > h2 { font-size: 17px; line-height: 1.3; letter-spacing: -.015em }
 .inbox-back { display: none }
 .metadata { display: grid; grid-template-columns: minmax(96px, 1fr) minmax(0, 3fr); gap: 0 12px; padding: 2px 14px; font-size: 13px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
-.metadata dt, .metadata dd { padding: 9px 0; border-bottom: 1px solid var(--line) }
+.metadata dt, .metadata dd { padding: 6px 0; border-bottom: 1px solid var(--line) }
 .metadata dt:nth-last-child(2), .metadata dd:last-child { border-bottom: 0 }
 .metadata dt { color: var(--muted) }
+.metadata a, .goal-plan a, .requested-time summary { color: var(--accent); text-decoration: underline; text-underline-offset: 2px }
+.requested-time { margin-block: -6px }
+.requested-time summary time { color: inherit }
+.requested-time > div { padding-bottom: 6px }
+.detail-list { display: grid; gap: 4px; padding-inline-start: 16px; margin: 0 }
+.detail-fields { display: grid; gap: 3px }
+.detail-option > strong { margin-inline-end: 6px }
 .action-area { padding: 14px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
 .reply-input, .search, .custom-bar input {
   min-width: 0; min-height: 44px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
@@ -467,6 +473,7 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
 }
 @media (width <= 540px) {
   .page-title { font-size: 22px }
+  .subtabs a, .subtabs button { flex: 1 1 0; min-width: 0; padding-inline: 6px; white-space: normal; text-align: center }
   .lane-head { display: none }
   .lane-row { grid-template-columns: minmax(0, 1fr) 64px 56px; gap: 8px }
   .lane-row > :nth-child(2), .lane-row > :nth-child(5) { display: none }
@@ -616,7 +623,14 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
   const utcDay = (time) => new Date(time).toISOString().slice(0, 10);
   const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
   const timestamp = (value) => value ? `${value.replace("T", " ").slice(0, 16)} UTC` : "—";
-  const dataText = (value) => typeof value === "string" ? value : value == null ? "—" : JSON.stringify(value, null, 2);
+
+  // Keep controls and open confirmations mounted when a background read returns the same data.
+  function sameData(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameData(a[key], b[key]));
+  }
 
   // The last good GET response per API path, so tab switches and cold launches render at once while the network revalidates.
   // Control (/v1/m4/*) reads and every write stay out of it. IndexedDB keeps a copy for at most a day, tagged with the session scope.
@@ -1273,26 +1287,26 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
     const baseline = `${number(s5PerBucket(data))}/${hourly ? "hr" : "day"}`;
     const hourlyReference = hourly ? ` or ${baseline} in hourly chart buckets` : "";
     return group("div", "kpi-grid",
-      kpi("Interactions / Unit", number(i.value), `${number(i.ownerInteractions)} interactions · ${number(i.shippedUnits)} shipped units`, {
+      kpi("Interactions / Unit", number(i.value), `${number(i.ownerInteractions)} interactions · ${number(i.shippedUnits)} units`, {
         unit: "per unit",
         info: "Typed messages + card answers + secret prompts, divided by merged PRs + completed goals. Daily data can have partial coverage. Hourly totals require complete coverage. Unavailable if interactions are unobserved or output is zero.",
       }),
-      kpi("Decision Prompts", number(i.decisionPromptsPerDay), `${number(i.decisionPrompts)} prompts · ${number(i.observedDays)} observed days · S5 ${baseline}`, {
+      kpi("Decision Prompts", number(i.decisionPromptsPerDay), `${number(i.decisionPrompts)} prompts · ${number(i.observedDays)}d · S5 ${baseline}`, {
         unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay, dailyBaseline),
         info: `(Card answers + secret prompts) ÷ observed days. The S5 reference is ${number(dailyBaseline)}/day${hourlyReference}. Hourly totals require complete coverage. Partial daily coverage uses the observed time.`,
       }),
-      kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} goals completed`, {
+      kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} goals done`, {
         info: "Goals completed inside the range ÷ goals scheduled for overlapping UTC weeks on active lanes. The denominator includes goals set before the end of the range. Unavailable when no goals qualify.",
       }),
-      kpi("Goal Cycle Time", hoursText(c.medianHours), `${number(c.sampleSize)} goals with a set timestamp`, {
+      kpi("Goal Cycle Time", hoursText(c.medianHours), `${number(c.sampleSize)} timed goals`, {
         unit: "median",
         info: "Median hours from the first recorded goal-set event to completion. Only goals with a set audit event and a completion inside the range contribute. Unavailable when the sample is empty.",
       }),
-      kpi("CI Failure Rate", percent(f.rate), `${metricRatio(f.failedPrs, f.observedPrs)} failed · ${metricRatio(f.observedPrs, f.totalPrs)} observed · ${number(f.twoFailureStops)} two-failure stops`, {
-        info: "Observed GitHub PRs with a failure rollup or at least one failing head ÷ candidate PRs with a check observation. Candidates include PRs merged, watched open PRs that woke, and qualifying check records updated in the range. Coverage is observed ÷ all candidate PRs.",
+      kpi("CI Failure Rate", percent(f.rate), `${metricRatio(f.failedPrs, f.observedPrs)} failed · ${number(f.twoFailureStops)} stops`, {
+        info: `Observed GitHub PRs with a failure rollup or at least one failing head ÷ candidate PRs with a check observation. Candidates include PRs merged, watched open PRs that woke, and qualifying check records updated in the range. Coverage: ${metricRatio(f.observedPrs, f.totalPrs)} candidate PRs observed. The stop count includes PRs with at least two failing heads.`,
       }),
-      kpi("CI-Verified Merges", percent(m.rate), `${metricRatio(m.verifiedMergedPrs, m.observedMergedPrs)} verified · ${metricRatio(m.observedMergedPrs, m.totalMergedPrs)} observed`, {
-        info: "Merges with successful checks and at least one check ÷ merges with a recorded merged-check observation. Observed merges from repos with zero checks count as unverified. Coverage is observed ÷ all merged PRs.",
+      kpi("CI-Verified Merges", percent(m.rate), `${metricRatio(m.verifiedMergedPrs, m.observedMergedPrs)} verified`, {
+        info: `Merges with successful checks and at least one check ÷ merges with a recorded merged-check observation. Observed merges from repos with zero checks count as unverified. Coverage: ${metricRatio(m.observedMergedPrs, m.totalMergedPrs)} merged PRs observed.`,
       }));
   }
   function rangeArea(target) {
@@ -1438,8 +1452,8 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
     function renderAttention() {
       attentionMore.textContent = pending.length ? `${number(pending.length)} pending ›` : "Inbox ›";
       const shown = pending.slice(0, homeDecisionLimit);
-      const key = JSON.stringify([shown.map(({ id }) => id), pending.length, staleWaits]);
-      if (key === shownKey) return;
+      const key = [shown.map(({ id }) => id), pending.length, staleWaits];
+      if (sameData(key, shownKey)) return;
       shownKey = key;
       const restoreFocus = document.activeElement && attention.contains(document.activeElement);
       // Keep rows that are still pending, so an open confirmation survives a background refresh.
@@ -1802,7 +1816,7 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
         budget.spend));
       const totals = group("div", "stat-row", ...periods.map(([, label], index) => {
         const rollup = rollups[index];
-        return kpi(label, money(spendAmount(rollup)), rollup.status === "unavailable" ? spendUnavailable
+        return kpi(label, money(spendAmount(rollup)), rollup.status === "unavailable" ? "Semon unavailable"
           : spendAmount(rollup) == null ? noPricedSpend(rollup) : `${words(rollup.coverage)} coverage`);
       }));
       const stalledIds = new Set(health.stalledRuns.map(({ id }) => id));
@@ -1818,19 +1832,84 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
     });
   }
 
+  function decodeDetail(value) {
+    while (typeof value === "string" && /^(?:\[|\{|")/.test(value.trim())) {
+      try { value = JSON.parse(value); } catch { break; }
+    }
+    return value;
+  }
+  function detailValue(raw) {
+    const value = decodeDetail(raw);
+    if (Array.isArray(value) && value.length) {
+      return group("ul", "detail-list", ...value.map((item) => group("li", "", detailValue(item))));
+    }
+    if (value && typeof value === "object") {
+      const fields = Object.entries(value);
+      if (fields.length) return group("div", "detail-fields", ...fields.map(([key, item]) => {
+        const label = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ");
+        return group("div", "", el("span", label.charAt(0).toUpperCase() + label.slice(1) + ": "), detailValue(item));
+      }));
+      return el("span", "—");
+    }
+    if (typeof value === "string") {
+      const lines = value.trim().split(/\r?\n/);
+      return group("span", "prewrap", ...lines.flatMap((line, index) => {
+        const text = line.trim();
+        const url = /^https:\/\//i.test(text) && URL.parse(text);
+        let content = el("span", text || (lines.length === 1 ? "—" : ""));
+        if (url?.protocol === "https:" && !url.username && !url.password) {
+          content = link(text, url.href);
+          content.target = "_blank";
+          content.rel = "noopener noreferrer";
+        }
+        return index ? [el("br"), content] : [content];
+      }));
+    }
+    return el("span", typeof value === "boolean" ? value ? "Yes" : "No" : String(value ?? "—"));
+  }
+  function decisionOptions(raw) {
+    const value = decodeDetail(raw);
+    const choices = asList(value);
+    if (!choices.length) return detailValue(value);
+    return group("ul", "detail-list", ...choices.map((rawChoice) => {
+      const choice = decodeDetail(rawChoice);
+      const { label, title, value, description, tradeoff, recommended } = choice ?? {};
+      const name = firstText(label, title, value);
+      if (!name) return group("li", "", detailValue(choice));
+      return group("li", "detail-option", group("strong", "", detailValue(name)),
+        ...(recommended === true ? [pill("Recommended", "good")] : []),
+        ...[description, tradeoff].filter((item) => item != null).map((item) => group("div", "", detailValue(item))));
+    }));
+  }
+  function requestedTime(iso) {
+    const date = Date.parse(iso);
+    const relative = age(iso);
+    if (!Number.isFinite(date)) return relative;
+    const exact = timestamp(new Date(date).toISOString());
+    const summary = group("summary", "", relative);
+    summary.title = exact;
+    relative.title = exact;
+    return group("details", "requested-time", summary, el("div", exact, "muted"));
+  }
   function metadata(fields) {
-    return group("dl", "metadata", ...fields.flatMap(([label, value]) => [el("dt", label), el("dd", dataText(value), "prewrap")]));
+    return group("dl", "metadata", ...fields.flatMap(([label, content]) => [el("dt", label), group("dd", "", content)]));
   }
   function decisionContent(decision, laneName) {
     const header = group("div", "stack", group("div", "lineup", pill(words(decision.status), decision.status === "pending" ? "warn" : ""), pill(words(decision.urgency))),
       el("h2", decision.title));
     const recommendation = group("div", "rec-strip", el("h3", "Recommendation"), el("p", decision.recommendation, "prewrap"));
-    const fields = [["Requested by", decision.requestedBy], ["Requested", timestamp(decision.createdAt)], ["Lane", laneName],
-      ["Authority", words(decision.authority)], ["Category", words(decision.category)], ["Evidence", decision.evidence], ["Options", decision.options]];
-    if (decision.decidedAt) fields.push(["Actor", decision.decidedBy], ["Updated", timestamp(decision.decidedAt)]);
-    if (decision.answer != null) fields.push(["Answer", decision.answer]);
-    if (decision.rationale != null) fields.push(["Rationale", decision.rationale]);
-    if (decision.supersededById != null) fields.push(["Superseded by", decision.supersededById]);
+    const normalizedLane = (value) => value?.trim().toLowerCase().replace(/\s+lane$/, "");
+    const fields = [["Lane", detailValue(laneName)]];
+    if (decision.requestedBy && normalizedLane(decision.requestedBy) !== normalizedLane(laneName)) {
+      fields.push(["Requested by", detailValue(decision.requestedBy)]);
+    }
+    fields.push(["Requested", requestedTime(decision.createdAt)]);
+    if (decision.authority && decision.authority !== "owner") fields.push(["Authority", detailValue(words(decision.authority))]);
+    fields.push(["Category", detailValue(words(decision.category))], ["Evidence", detailValue(decision.evidence)], ["Options", decisionOptions(decision.options)]);
+    if (decision.decidedAt) fields.push(["Actor", detailValue(decision.decidedBy)], ["Updated", detailValue(timestamp(decision.decidedAt))]);
+    if (decision.answer != null) fields.push(["Answer", detailValue(decision.answer)]);
+    if (decision.rationale != null) fields.push(["Rationale", detailValue(decision.rationale)]);
+    if (decision.supersededById != null) fields.push(["Superseded by", detailValue(decision.supersededById)]);
     return [header, recommendation, metadata(fields)];
   }
 
@@ -1922,7 +2001,8 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
       }
       const laneName = lanes.find(({ id }) => id === active.laneId)?.name ?? active.laneId;
       if (reminderTab) {
-        pane.append(el("h2", active.summary), metadata([["Created", timestamp(active.createdAt)], ["Lane", laneName], ["Details", active.detail]]));
+        pane.append(el("h2", active.summary), metadata([["Created", detailValue(timestamp(active.createdAt))],
+          ["Lane", detailValue(laneName)], ["Details", detailValue(active.detail)]]));
       } else {
         // Actions sit under the recommendation they act on; the record details follow.
         const [header, recommendation, details] = decisionContent(active, laneName);
@@ -2074,10 +2154,10 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
       if (hasMetric(goal)) {
         nodes.push(note(`${goal.metricName} · ${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}`));
       }
-      const weeklyPlan = goal.weeklyPlan;
+      const weeklyPlan = decodeDetail(goal.weeklyPlan);
       const items = Array.isArray(weeklyPlan) ? weeklyPlan : weeklyPlan?.items ?? weeklyPlan?.steps ?? weeklyPlan?.tasks;
       if (Array.isArray(items) && items.length) {
-        nodes.push(group("ul", "goal-plan", ...items.map((item) => el("li", planItem(item) ?? JSON.stringify(item)))));
+        nodes.push(group("ul", "goal-plan", ...items.map((item) => group("li", "", detailValue(planItem(item) ?? item)))));
       }
     } else {
       nodes.push(note("No weekly goal."));
@@ -2540,7 +2620,7 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
       }
       let currentSessions;
       function redrawSessions(host, records) {
-        if (JSON.stringify(currentSessions) === JSON.stringify(records)) return;
+        if (sameData(currentSessions, records)) return;
         currentSessions = records;
         const selected = records.find(({ sessionId }) => sessionId === selectedSession) ?? records[0];
         selectedSession = selected?.sessionId;
@@ -2597,7 +2677,7 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
         }
       }
       let selectedAccess;
-      const hostAccess = (host) => host && JSON.stringify([unavailable(host), host.accessCeiling]);
+      const hostAccess = (host) => host && [unavailable(host), host.accessCeiling];
       function updatePicker() {
         const options = hosts.filter((host) => !connector || host.connectorKind === connector);
         picker.replaceChildren(...options.map(({ id, hostLabel }) => {
@@ -2611,7 +2691,7 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
         picker.value = selectedHost ?? "";
         const host = options.find(({ id }) => id === selectedHost);
         const access = hostAccess(host);
-        const reset = previous !== selectedHost || access !== selectedAccess;
+        const reset = previous !== selectedHost || !sameData(access, selectedAccess);
         selectedAccess = access;
         void reload(reset);
       }
@@ -2685,8 +2765,8 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
       loadOwnerCard(pending, connectorPairingsPath, ({ pairings }) => {
         const targets = hosts.filter((host) => isOutbound(host) &&
           (host.status === "unlinked" || host.expiryWarning === "expired"));
-        const key = JSON.stringify([pairings, targets.map(({ id, hostLabel, connectorKind }) => [id, hostLabel, connectorKind])]);
-        if (pendingKey === key) return;
+        const key = [pairings, targets.map(({ id, hostLabel, connectorKind }) => [id, hostLabel, connectorKind])];
+        if (sameData(pendingKey, key)) return;
         pendingKey = key;
         countdowns = [];
         pending.replaceChildren(...pairings.map(({ userCode, hostLabel, connectorKind, detectedTools, keyFingerprint, expiresAt }) => {

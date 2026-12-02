@@ -858,7 +858,8 @@ test("serves installable dashboard assets before loopback bearer authorization",
 test("preview uses the calm shell and the official monochrome mark with no unsafe DOM sinks", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   assert.match(html, /name="viewport" content="[^"]*viewport-fit=cover/);
-  assert.match(html, /\.topbar\s*\{[^}]*env\(safe-area-inset-top\)/);
+  assert.match(html, /\.topbar\s*\{[^}]*padding: max\(env\(safe-area-inset-top, 0px\), 10px\)/);
+  assert.doesNotMatch(html, /\.topbar\s*\{[^}]*calc\([^)]*safe-area-inset-top/);
   assert.match(html, /color-scheme:\s*light dark/);
   assert.match(html, /grid-template-columns: 210px minmax\(0, 1fr\)/);
   assert.match(html, /\.app\.collapsed[^}]*50px minmax\(0, 1fr\)/);
@@ -922,7 +923,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   element("host-count").textContent = "Connecting…";
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
-    ({ read, decisionsView, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
+    ({ read, decisionsView, decisionContent, goalDetails, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
       number, percent, hoursText, seriesDefs,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
@@ -968,6 +969,7 @@ interface PreviewTestElement {
   textContent: string;
   title?: string;
   href?: string;
+  rel?: string;
   value: string | number;
   type?: string;
   min?: number | string;
@@ -1011,6 +1013,61 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     addEventListener(event: string, handler: () => void) { events.set(event, handler); },
   };
 }
+
+test("Inbox presents decision evidence, choices, and request metadata in readable form", async () => {
+  class FixtureDate extends Date {
+    static override now() { return Date.parse("2026-12-02T04:36:00Z"); }
+  }
+  const { functions } = await previewFunctions(true, undefined, { globals: { Date: FixtureDate } });
+  const decision = {
+    ...decisionInput, status: "pending", requestedBy: "rOuTeR Lane",
+    createdAt: "2026-12-02T09:36:00+08:00",
+    evidence: JSON.stringify([
+      "CI passed on three runs",
+      { changeId: 812, review: "https://github.com/example/router/pull/812", trace: "javascript:alert(1)" },
+      { ok: true },
+    ]),
+    options: JSON.stringify([
+      { label: "Merge now", value: "approve", description: "Ship the validated patch", recommended: true },
+      { title: "Defer", tradeoff: "Keeps the flaky check in place" },
+      "Ask for a follow-up",
+      { value: "Hold" },
+    ]),
+  };
+  const [, , metadata]: PreviewTestElement[] = functions.decisionContent(decision, "Router");
+  const labels = metadata.children.filter(({ tag }) => tag === "dt").map(({ textContent }) => textContent);
+  assert.deepEqual(Array.from(labels), ["Lane", "Requested", "Category", "Evidence", "Options"]);
+  const text = previewText(metadata).replace(/\s+/g, " ");
+  for (const value of ["3h ago", "CI passed on three runs", "Change Id: 812", "Ok: Yes",
+    "Merge now", "Recommended", "Ship the validated patch", "Defer", "Keeps the flaky check in place",
+    "Ask for a follow-up", "Hold"]) assert(text.includes(value), value);
+  assert.doesNotMatch(text, /[{}\[\]"]/);
+  const links = metadata.querySelectorAll("a");
+  assert.equal(links.length, 1);
+  assert.equal(links[0]?.href, "https://github.com/example/router/pull/812");
+  assert.equal(links[0]?.rel, "noopener noreferrer");
+  const disclosure = metadata.querySelector("details");
+  assert.equal(disclosure?.querySelector("summary")?.title, "2026-12-02 01:36 UTC");
+  assert.equal(disclosure?.children[1]?.textContent, "2026-12-02 01:36 UTC");
+
+  const [, , other]: PreviewTestElement[] = functions.decisionContent({
+    ...decision, requestedBy: "Release manager", authority: "chief_pm", createdAt: "2026-12-01T04:36:00Z",
+    evidence: { note: "Reviewed" }, options: ["Approve", "Defer"],
+  }, "Router");
+  const otherText = previewText(other).replace(/\s+/g, " ");
+  assert.match(otherText, /Requested by Release manager.*1d ago.*Authority chief pm.*Evidence Note: Reviewed.*Options Approve Defer/);
+  assert.doesNotMatch(otherText, /[{}\[\]"]/);
+});
+
+test("Lane goal renders plan steps with arbitrary fields as readable text", async () => {
+  const { functions } = await previewFunctions(true);
+  const nodes: PreviewTestElement[] = functions.goalDetails({
+    statement: "Ship the follow-up", weekStart: "2026-11-30", weeklyPlan: { steps: [{ expectedChecks: 4 }, "Confirm with release"] },
+  }, [], []);
+  const text = nodes.map(previewText).join(" ").replace(/\s+/g, " ");
+  assert.match(text, /Expected Checks: 4.*Confirm with release/);
+  assert.doesNotMatch(text, /[{}\[\]"]/);
+});
 
 test("Inbox requires explicit confirmation before approving, deferring, or replying", async () => {
   for (const proxy of [false, true]) {
@@ -1160,7 +1217,7 @@ test("preview formats rates, durations and chart series for reading at a glance"
   try {
     const data = store.readFactoryMetricsForRange({ range: "7d" }, "2026-11-28T13:00:00Z");
     const kpis = previewText(functions.factoryKpis({ ...data,
-      weeklyGoalsHit: { ...data.weeklyGoalsHit, rate: 0.81633 }, goalCycleTime: { ...data.goalCycleTime, medianHours: 2.367 },
+      weeklyGoalsHit: { completed: 40, total: 49, rate: 40 / 49 }, goalCycleTime: { ...data.goalCycleTime, medianHours: 2.367 },
       ciFailureRate: { ...data.ciFailureRate, rate: 0.02131 }, ciVerifiedMergeRate: { ...data.ciVerifiedMergeRate, rate: 0.67481 } }));
     for (const expected of ["81.6%", "2h 22m", "median", "2.1%", "67.5%"]) assert(kpis.includes(expected), expected);
     assert.doesNotMatch(kpis, /81\.633|2\.367|hours · median/);
@@ -1234,6 +1291,31 @@ test("preview renders six Factory formulas and distinguishes unobserved buckets 
     assert.match(promptKpi, /S5 reference is 40\/day or 1\.7\/hr/);
     const customHit = flatten(functions.factoryChart(withBaselines)).find((node) => node.tag === "button" && !node.className);
     assert.match(customHit?.attrs.get("aria-label") ?? "", /S5 baseline: 1\.7/);
+  } finally {
+    store.close();
+  }
+});
+
+test("Factory tiles use concise summaries and matching weekly goal counts", async () => {
+  const { functions } = await previewFunctions(true);
+  const store = PlatformStore.open(":memory:");
+  try {
+    const data = store.readFactoryMetricsForRange({ range: "7d" }, "2026-11-28T13:00:00Z");
+    const kpis: PreviewTestElement = functions.factoryKpis({ ...data, s5BaselinePerDay: 5.4, s5BaselinePerBucket: 5.4,
+      ownerInteractionsPerUnit: { ...data.ownerInteractionsPerUnit, ownerInteractions: 52, shippedUnits: 14, decisionPrompts: 22, observedDays: 7 },
+      weeklyGoalsHit: { completed: 4, total: 5, rate: 4 / 5 },
+      goalCycleTime: { ...data.goalCycleTime, medianHours: 2.367, sampleSize: 6 },
+      ciFailureRate: { ...data.ciFailureRate, failedPrs: 1, observedPrs: 47, totalPrs: 48, twoFailureStops: 0 },
+      ciVerifiedMergeRate: { ...data.ciVerifiedMergeRate, verifiedMergedPrs: 30, observedMergedPrs: 31, totalMergedPrs: 32 },
+    });
+    const feet = previewNodes(kpis).filter(({ className }) => className === "kpi-foot");
+    assert.deepEqual(Array.from(feet, ({ textContent }) => textContent), [
+      "52 interactions · 14 units", "22 prompts · 7d · S5 5.4/day", "4/5 goals done",
+      "6 timed goals", "1/47 failed · 0 stops", "30/31 verified",
+    ]);
+    assert.match(previewText(kpis.children[2]!), /80%/);
+    assert.match(previewText(kpis.children[4]!), /47\/48 candidate PRs observed/);
+    assert.match(previewText(kpis.children[5]!), /31\/32 merged PRs observed/);
   } finally {
     store.close();
   }
