@@ -12,6 +12,8 @@ import type { PlatformStore } from "./store.ts";
 
 const handoffTtlMs = 120_000;
 const pairingStartWindowMs = 60_000;
+const pairingStartPerIpLimit = 20;
+const pairingStartGlobalLimit = 60;
 const userCodeAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const edge = "/v1/connector";
 
@@ -267,9 +269,9 @@ export async function startConnectorEdgeServer({
   now?: () => number;
 }): Promise<{ port: number; close(): Promise<void> }> {
   if (host !== "127.0.0.1" && host !== "::1") throw new Error("connector edge must listen on loopback");
-  const hostNonces = new NonceReplayCache();
-  const pairingNonces = new NonceReplayCache();
-  const startsByIp = new Map<string, { expiresAt: number; count: number }>();
+  const hostNonces = new NonceReplayCache({ maxPerScope: 4_096, maxEntries: 65_536 });
+  const pairingNonces = new NonceReplayCache({ maxPerScope: 256, maxEntries: 16_384 });
+  let pairingStarts: { ip: string; at: number }[] = [];
   const hosts = new Set<string>();
   for (const entry of allowedHosts) {
     const hostname = entry.trim().toLowerCase().replace(/:(80|443)$/, "");
@@ -280,16 +282,12 @@ export async function startConnectorEdgeServer({
   }
 
   function rateLimit(ip: string, nowMs: number): void {
-    for (const [key, window] of startsByIp) {
-      if (window.expiresAt > nowMs) break;
-      startsByIp.delete(key);
+    pairingStarts = pairingStarts.filter(({ at }) => at > nowMs - pairingStartWindowMs);
+    if (pairingStarts.length >= pairingStartGlobalLimit ||
+        pairingStarts.filter((start) => start.ip === ip).length >= pairingStartPerIpLimit) {
+      throw new ConnectorError(429, "rate_limited", "too many connector pairing requests");
     }
-    let window = startsByIp.get(ip);
-    if (!window) {
-      window = { expiresAt: nowMs + pairingStartWindowMs, count: 0 };
-      startsByIp.set(ip, window);
-    }
-    if (++window.count > 30) throw new ConnectorError(429, "rate_limited", "too many connector pairing requests");
+    pairingStarts.push({ ip, at: nowMs });
   }
 
   function verifyPop(request: IncomingMessage, bytes: Buffer, nonces: NonceReplayCache, scope: string, publicKeySpki: string, nowMs: number): void {
@@ -323,7 +321,10 @@ export async function startConnectorEdgeServer({
       const post = request.method === "POST" && (path === edge + "/pair/start" || path === edge + "/pair/poll" ||
         path === edge + "/results" || path === edge + "/heartbeat");
       if (!events && !post) throw missingRoute();
-      if (path === edge + "/pair/start") rateLimit(request.socket.remoteAddress ?? "", now());
+      if (path === edge + "/pair/start") {
+        const clientIp = request.headersDistinct["cf-connecting-ip"]?.[0]?.trim();
+        rateLimit(clientIp || (request.socket.remoteAddress ?? ""), now());
+      }
       const bytes = await readBody(request);
       const nowMs = now();
       const timestamp = new Date(nowMs).toISOString();

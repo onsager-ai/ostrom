@@ -23,14 +23,14 @@ export interface InstructionEnvelope {
   action: ConnectorAction;
   sessionId?: string;
   payload: unknown;
-  ownerJwt?: string;
   reason?: string;
   issuedAt: string;
   expiresAt: string;
 }
 
 export interface SignedInstructionEnvelope {
-  envelope: InstructionEnvelope;
+  // Verify the UTF-8 bytes of this JSON string before parsing it.
+  payload: string;
   signatureB64: string;
 }
 
@@ -150,21 +150,26 @@ function verifyBytes(bytes: Buffer, signatureB64: string, publicKeySpki: string)
   }
 }
 
-function envelopeBytes(envelope: InstructionEnvelope): Buffer {
-  return Buffer.from(JSON.stringify(["ostrom-connector-instruction-v1", envelope]));
-}
-
 export function signInstructionEnvelope(envelope: InstructionEnvelope, serverPrivateKeyPem: string): SignedInstructionEnvelope {
-  return { envelope, signatureB64: sign(null, envelopeBytes(envelope), serverPrivateKeyPem).toString("base64") };
+  const payload = JSON.stringify(envelope);
+  return { payload, signatureB64: sign(null, Buffer.from(payload, "utf8"), serverPrivateKeyPem).toString("base64") };
 }
 
 export function verifyInstructionEnvelope(signed: SignedInstructionEnvelope, serverPublicKeySpki: string): boolean {
-  return verifyBytes(envelopeBytes(signed.envelope), signed.signatureB64, serverPublicKeySpki);
+  return typeof signed.payload === "string" &&
+    verifyBytes(Buffer.from(signed.payload, "utf8"), signed.signatureB64, serverPublicKeySpki);
 }
 
 export class NonceReplayCache {
   private readonly entries = new Map<string, { scope: string; expiresAt: number }>();
   private readonly scopeSizes = new Map<string, number>();
+  private readonly maxPerScope: number;
+  private readonly maxEntries: number;
+
+  constructor({ maxPerScope, maxEntries }: { maxPerScope: number; maxEntries: number }) {
+    this.maxPerScope = maxPerScope;
+    this.maxEntries = maxEntries;
+  }
 
   accept(scope: string, nonce: string, nowMs: number): boolean {
     for (const [key, { scope: expiredScope, expiresAt }] of this.entries) {
@@ -177,7 +182,7 @@ export class NonceReplayCache {
     const key = JSON.stringify([scope, nonce]);
     const scopeSize = this.scopeSizes.get(scope) ?? 0;
     // Fail closed at capacity. Eviction of valid entries would allow their replay.
-    if (this.entries.has(key) || scopeSize >= 256 || this.entries.size >= 16_384) return false;
+    if (this.entries.has(key) || scopeSize >= this.maxPerScope || this.entries.size >= this.maxEntries) return false;
     this.entries.set(key, { scope, expiresAt: nowMs + 60_000 });
     this.scopeSizes.set(scope, scopeSize + 1);
     return true;

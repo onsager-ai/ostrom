@@ -1084,6 +1084,15 @@ export class PlatformStore {
   createConnectorPairing(input: Pick<ConnectorPairingRow, "id" | "userCode" | "hostLabel" | "connectorKind" |
     "publicKeySpki" | "keyFingerprint" | "expiresAt" | "createdAt"> & { deviceCodeHash: string; detectedTools: string[] }): boolean {
     return this.transaction(() => {
+      // Expire undelivered credentials before removing their pairing records.
+      this.db.prepare(`UPDATE orchestrator_host_pairing SET status = 'expired',
+        token_expires_at = min(token_expires_at, ?), updated_at = ?
+        WHERE status = 'pending' AND EXISTS (
+          SELECT 1 FROM connector_pairing_request AS pairing
+          WHERE pairing.status = 'approved' AND pairing.expires_at <= ?
+            AND pairing.host_id = orchestrator_host_pairing.id
+            AND pairing.approved_at = orchestrator_host_pairing.connector_token_issued_at
+        )`).run(input.createdAt, input.createdAt, input.createdAt);
       this.db.prepare("DELETE FROM connector_pairing_request WHERE expires_at <= ?").run(input.createdAt);
       const result = this.db.prepare(`INSERT INTO connector_pairing_request
         (id, device_code_hash, user_code, host_label, connector_kind, detected_tools_json, public_key_spki,

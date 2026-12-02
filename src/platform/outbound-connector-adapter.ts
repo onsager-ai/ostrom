@@ -15,11 +15,9 @@ export const outboundConnectorCapabilities = [
 
 export class OutboundConnectorAdapter {
   private readonly hub: ConnectorHub;
-  private readonly ownerJwt: string | undefined;
 
-  constructor(hub: ConnectorHub, ownerJwt?: string) {
+  constructor(hub: ConnectorHub) {
     this.hub = hub;
-    this.ownerJwt = ownerJwt;
   }
 
   async listProjects(hostId: string): Promise<Project[]> {
@@ -70,9 +68,8 @@ export class OutboundConnectorAdapter {
   }
 
   private write(hostId: string, action: ConnectorAction, payload: unknown, sessionId?: string, reason?: string) {
-    if (!this.ownerJwt) throw new ConnectorError(403, "owner_identity_required", "a verified owner assertion is required");
     return this.hub.dispatch(hostId, {
-      action, payload, ownerJwt: this.ownerJwt, ...(sessionId === undefined ? {} : { sessionId }),
+      action, payload, ...(sessionId === undefined ? {} : { sessionId }),
       ...(reason === undefined ? {} : { reason }),
     });
   }

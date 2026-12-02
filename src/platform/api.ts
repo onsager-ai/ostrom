@@ -65,7 +65,7 @@ function objectBody<T extends object>(body: unknown): T {
 
 export async function dispatchPlatformRequest(
   store: PlatformStore, method: string | undefined, path: string, readBody: (allowEmpty?: boolean) => Promise<unknown>,
-  m4?: { control: M4Control; authenticate: () => Promise<string | M4WritePolicyError>; ownerAssertion?: string | undefined },
+  m4?: { control: M4Control; authenticate: () => Promise<string | M4WritePolicyError> },
 ): Promise<{ status: number; body: unknown }> {
   // Split the query before decoding identifiers so dot segments reach store validation.
   const separator = path.indexOf("?");
@@ -82,7 +82,7 @@ export async function dispatchPlatformRequest(
   if (m4 !== undefined && post && isM4WriteRoute(route)) {
     const identity = await m4.authenticate();
     const data = identity instanceof M4WritePolicyError ? {} : await body<Record<string, unknown>>();
-    return ok(await m4.control.write(route, data, identity, typeof identity === "string" ? m4.ownerAssertion : undefined));
+    return ok(await m4.control.write(route, data, identity));
   }
   const hostRead = get ? /^\/v1\/m4\/hosts\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(projects|models|sessions)$/.exec(route) : null;
   const auditRead = get && route === "/v1/m4/audit";
@@ -398,11 +398,9 @@ export async function startPlatformApiServer({
   }), hub);
   const server = createServer(async (request, response) => {
     try {
-      const assertions = request.headersDistinct["cf-access-jwt-assertion"];
       const result = await dispatchPlatformRequest(
         store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty), {
-          control, authenticate: () => authenticate(assertions),
-          ownerAssertion: assertions?.length === 1 ? assertions[0] : undefined,
+          control, authenticate: () => authenticate(request.headersDistinct["cf-access-jwt-assertion"]),
         },
       );
       reply(response, result.status, result.body);

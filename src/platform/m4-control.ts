@@ -125,10 +125,10 @@ export class M4Control {
     return this.store.listPendingConnectorPairings(this.hub ? new Date(this.hub.now()).toISOString() : undefined);
   }
 
-  private sessionAdapter(host: OrchestratorHost, ownerJwt?: string) {
+  private sessionAdapter(host: OrchestratorHost) {
     if (host.transport !== "outbound_connector") return this.adapter;
     if (!this.hub) throw new ConnectorError(503, "host_offline", "connector host is offline");
-    return new OutboundConnectorAdapter(this.hub, ownerJwt);
+    return new OutboundConnectorAdapter(this.hub);
   }
 
   requireOwner(identity: string | M4WritePolicyError): VerifiedOwnerActor {
@@ -277,7 +277,7 @@ export class M4Control {
     }
   }
 
-  async write(route: string, body: Record<string, unknown>, identity: string | M4WritePolicyError, ownerJwt?: string) {
+  async write(route: string, body: Record<string, unknown>, identity: string | M4WritePolicyError) {
     if (route === confirmations) return this.issueConfirmation(body, identity);
     const decisionId = decisionResolveRoute.exec(route)?.[1];
     if (decisionId !== undefined) return this.resolveDecision(decisionId, body, identity);
@@ -444,7 +444,7 @@ export class M4Control {
         if (host.transport === "outbound_connector") this.hub?.revokeHost(hostId);
         return { host: unlinked };
       }
-      const sessionAdapter = this.sessionAdapter(host, ownerJwt);
+      const sessionAdapter = this.sessionAdapter(host);
       if (action === "start") {
         const runtimeCeiling = body.runtimeCeiling === undefined ? "approval-required"
           : oneOf(body.runtimeCeiling, ["approval-required", "full-access"] as const, "runtimeCeiling");
