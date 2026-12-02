@@ -564,6 +564,8 @@ function isoTimestamp(value: unknown, field: string): string {
 }
 
 const pilotCohortPattern = /^[a-z][a-z0-9_-]{0,63}$/;
+const pilotHeadShaPattern = /^[0-9a-f]{40}$/;
+const pilotReviewVerdicts = ["pass", "fail", "blocked"] as const;
 
 function pilotObject(value: unknown, field: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -607,8 +609,8 @@ function pilotDispatch(fields: Record<string, unknown>): DispatchFields {
 
 function pilotReview(fields: Record<string, unknown>) {
   return {
-    verdict: pilotChoice(fields["verdict"], ["pass", "fail", "blocked"], "verdict"),
-    headSha: pilotToken(fields["headSha"], /^[0-9a-f]{40}$/, "headSha"),
+    verdict: pilotChoice(fields["verdict"], pilotReviewVerdicts, "verdict"),
+    headSha: pilotToken(fields["headSha"], pilotHeadShaPattern, "headSha"),
   };
 }
 
@@ -625,7 +627,8 @@ function pilotHandback(fields: Record<string, unknown>): HandbackFields {
     ...pilotDispatch(fields),
     outcome: pilotChoice(outcome, ["accepted", "failed", "early_stop", "blocked"], "outcome"),
     failureReason: failureReason === null ? null : pilotFailureReason(failureReason),
-    ...(verdict === null && headSha === null ? { verdict: null, headSha: null } : pilotReview(fields)),
+    verdict: verdict === null ? null : pilotChoice(verdict, pilotReviewVerdicts, "verdict"),
+    headSha: headSha === null ? null : pilotToken(headSha, pilotHeadShaPattern, "headSha"),
   };
 }
 

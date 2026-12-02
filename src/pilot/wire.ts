@@ -116,15 +116,21 @@ export function parsePilotRecord(text: string, expectedKind?: Kind): PilotRecord
 }
 
 /** Parses the handback block emitted by one manager turn. */
-export function parsePilotHandbacks(text: string): PilotRecord[] | PilotRecord | null {
+export function parsePilotHandbacks(text: string): PilotRecord[] | null {
   const lines = plainLines(text.replace(/(?:\r?\n[ \t]*)+$/, ""));
   const records = lines.flatMap((line, index) => line?.startsWith("Pilot-Handback:") ? [{ line, index }] : []);
   if (records.length === 0) return null;
   const malformed: PilotRecord = { kind: "handback", invalid: "malformed" };
-  if (new Set(records.map(({ line }) => /attempt_id=([^ ·]+)/.exec(line)?.[1])).size !== records.length) return malformed;
+  const attemptIds = new Set<string>();
+  for (const { line } of records) {
+    const attemptId = /attempt_id=([^ ·]+)/.exec(line)?.[1]?.toLowerCase();
+    if (attemptId === undefined) continue;
+    if (attemptIds.has(attemptId)) return [malformed];
+    attemptIds.add(attemptId);
+  }
   const outcomeIndex = lines.findLastIndex((line) => line?.startsWith("Outcome:") === true);
   if (outcomeIndex !== -1 && (outcomeIndex !== lines.length - 1 ||
-      records.some(({ index }, i) => index !== outcomeIndex - records.length + i))) return malformed;
+      records.some(({ index }, i) => index !== outcomeIndex - records.length + i))) return [malformed];
   return records.map(({ line }) => {
     const parsed = parsePilotRecord(line, "handback");
     return parsed ?? malformed;

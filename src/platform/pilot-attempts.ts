@@ -92,13 +92,12 @@ export function readPilotAttempts(db: DatabaseSync, tables: ReadonlySet<unknown>
     const workerReply = row.role === "assistant" && parentThreadId !== null;
     const managerReply = row.role === "assistant" && row.childThread === 0;
     const expectedKind = managerBrief ? "dispatch" : workerReply ? "review" : managerReply ? "handback" : undefined;
-    const parsed = expectedKind === "handback" ? parsePilotHandbacks(row.text)
-      : expectedKind === undefined ? parsePilotRecord(row.text)
-        : parsePilotRecord(row.text, expectedKind) ?? parsePilotRecord(row.text);
-    const records = Array.isArray(parsed) ? parsed : parsed === null ? [] : [parsed];
-    if (records.length === 0) continue;
+    const records = expectedKind === "handback" ? parsePilotHandbacks(row.text)
+      : [expectedKind === undefined ? parsePilotRecord(row.text)
+        : parsePilotRecord(row.text, expectedKind) ?? parsePilotRecord(row.text)];
     const source = sourceOf(row);
-    for (const record of records) {
+    for (const record of records ?? [parsePilotRecord(row.text)]) {
+      if (record === null) continue;
       if ("invalid" in record) {
         reject(source, record.kind, record.invalid);
         continue;
@@ -143,7 +142,7 @@ export function readPilotAttempts(db: DatabaseSync, tables: ReadonlySet<unknown>
       evidence.source.at >= dispatch.source.at && evidence.source.at <= source.at &&
       (earlyStop === undefined || evidence.source.at > earlyStop.at));
     if ((fields.jobKind === "review" && fields.outcome === "accepted" &&
-          (fields.headSha === null || earlyStop !== undefined && review === undefined)) ||
+          (fields.headSha === null || fields.verdict === null || earlyStop !== undefined && review === undefined)) ||
         (review !== undefined && (review.fields.headSha !== fields.headSha || review.fields.verdict !== fields.verdict))) {
       reject(source, "handback", "review_mismatch", fields);
       continue;
