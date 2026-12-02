@@ -6,8 +6,8 @@
 <title>Ostrom</title>
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f7f8">
-<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#09090b">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f6f8">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0d12">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ostrom">
@@ -17,259 +17,322 @@
 <style>
 :root {
   color-scheme: light dark;
-  --canvas: light-dark(#f7f7f8, #09090b);
-  --surface: light-dark(#ffffff, #111214);
-  --raised: light-dark(#efeff1, #1b1c20);
-  --border: light-dark(#dcdce0, #2a2b31);
-  --line: color-mix(in srgb, var(--border) 60%, transparent);
-  --card-border: light-dark(#e4e4e8, #1f2025);
-  --ink: light-dark(#111113, #f3f4f6);
-  --muted: light-dark(#52525b, #9ca3af);
-  --emerald: #4a9d7e;
-  --accent: light-dark(#2f7355, #7ac9a9);
-  --wash: color-mix(in srgb, var(--emerald) 12%, transparent);
-  --hover: color-mix(in srgb, var(--raised) 65%, transparent);
-  --amber: light-dark(#895609, #e5a93c);
-  --amber-wash: color-mix(in srgb, #e5a93c 12%, transparent);
-  --risk: light-dark(#a32f35, #efa09f);
-  --risk-wash: color-mix(in srgb, #e5484d 13%, transparent);
-  --blue: #60a5fa;
+  --canvas: light-dark(#f5f6f8, #0b0d12);
+  --surface: light-dark(#ffffff, #13161e);
+  --raised: light-dark(#eef0f3, #1b1f29);
+  --border: light-dark(#d9dce3, #2b303c);
+  --line: light-dark(rgba(15, 18, 24, .08), rgba(255, 255, 255, .07));
+  --card-border: light-dark(rgba(15, 18, 24, .08), transparent);
+  --ink: light-dark(#0f1218, #eef1f6);
+  --muted: light-dark(#5f6779, #8b93a5);
+  --accent: light-dark(#0b7a84, #5cc8d0);
+  --on-accent: light-dark(#ffffff, #08262a);
+  --emerald: var(--accent);
+  --wash: color-mix(in srgb, var(--accent) 14%, transparent);
+  --hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --amber: light-dark(#94590a, #f2b661);
+  --amber-wash: color-mix(in srgb, #e5a03c 14%, transparent);
+  --risk: light-dark(#b3352f, #f28b82);
+  --risk-wash: color-mix(in srgb, #e5484d 14%, transparent);
+  --glass: light-dark(rgba(255, 255, 255, .74), rgba(26, 30, 40, .68));
+  --glass-line: light-dark(rgba(15, 18, 24, .08), rgba(255, 255, 255, .1));
+  --shadow-color: light-dark(rgba(15, 18, 24, .14), rgba(0, 0, 0, .45));
   /* Okabe-Ito based chart series: distinct hues that stay apart under common colour-vision deficiencies. */
   --series-blue: light-dark(#0b6aa2, #56b4e9);
   --series-orange: light-dark(#a85a00, #e69f00);
   --series-purple: light-dark(#a3407a, #e08ec0);
   --series-baseline: light-dark(#6b6b74, #a1a1aa);
-  --tabbar: 50px;
-  --radius: 6px;
-  --card-radius: 9px;
-  font: 13px/1.4 Inter, system-ui, sans-serif;
+  /* The floating tab pill plus its lift off the bottom edge. */
+  --tabbar: 64px;
+  --card-radius: 14px;
+  --pill: 9999px;
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+  letter-spacing: -.005em;
   font-variant-numeric: tabular-nums;
 }
 :root[data-theme="light"] { color-scheme: light }
 :root[data-theme="dark"] { color-scheme: dark }
 * { box-sizing: border-box }
 [hidden] { display: none !important }
-body { margin: 0; background: var(--canvas); color: var(--ink); -webkit-font-smoothing: antialiased }
+body { margin: 0; background: var(--canvas); color: var(--ink); -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent }
 h1, h2, h3, p, dl, dd { margin: 0 }
-h1 { font-size: 18px; line-height: 1.2; letter-spacing: -.02em }
-h2, h3 { font-size: 14px; line-height: 1.25; letter-spacing: -.01em }
-button, input, textarea { font: inherit; color: inherit }
-button { padding: 0; background: none; border: 0; cursor: pointer }
-button:disabled { cursor: wait; opacity: .55 }
+h1 { font-size: 22.5px; line-height: 1.15; font-weight: 700; letter-spacing: -.025em }
+h2, h3 { font-size: 14px; line-height: 1.25; font-weight: 650; letter-spacing: -.005em }
+button, input, textarea, select { font: inherit; color: inherit }
+/* Every button is a full pill or a circle. */
+button { padding: 0; background: none; border: 0; cursor: pointer; border-radius: var(--pill) }
+button:disabled { cursor: not-allowed; opacity: .45 }
 a { color: inherit; text-decoration: none }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.muted { color: var(--muted); font-size: 12px }
-.kpi-lbl, .kpi-foot, .data-row, .ops-row, .metadata, .inbox-item, .lane-row, .lane-head, .chart-labels, .chart-scale { font-size: 12px }
-.pill, .seg button, .subtabs a, .subtabs button, .legend-btn, .nav-btn, .copy-btn { font-size: 11px }
-.pill { line-height: 18px; padding-inline: 6px }
-.chart-labels, .chart-scale { font-size: 11.5px }
+.muted { color: var(--muted); font-size: 13px }
 .prewrap { white-space: pre-wrap }
-.icon { width: 17px; height: 17px; flex: none; vertical-align: middle }
+.icon { width: 20px; height: 20px; flex: none; vertical-align: middle }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 .app { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 100dvh }
 .app.collapsed { grid-template-columns: 50px minmax(0, 1fr) }
 .sidebar {
-  position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 18px;
-  border-right: 1px solid var(--line); padding: calc(13px + env(safe-area-inset-top)) 10px 13px calc(10px + env(safe-area-inset-left)); overflow: auto; background: var(--surface);
+  position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 16px; overflow: auto;
+  padding: calc(14px + env(safe-area-inset-top)) 10px 14px calc(10px + env(safe-area-inset-left));
+  border-right: 1px solid var(--line); background: var(--canvas);
 }
-.brand, .nav-btn, .copy-btn { display: flex; align-items: center; gap: 9px; padding: 6px 8px }
-.brand { font-weight: 650; letter-spacing: -.015em }
+.brand, .nav-btn, .copy-btn { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: var(--pill) }
+.brand { font-weight: 700; font-size: 15px; letter-spacing: -.02em }
 .brand-mark { width: 22px; height: 22px; flex: none }
 .nav-group { display: grid; gap: 2px }
-.nav-btn, .copy-btn { border-radius: var(--radius); color: var(--muted); text-align: left; min-width: 0 }
+.nav-btn, .copy-btn { color: var(--muted); font-weight: 550; text-align: left; min-width: 0 }
 /* Hover styles stay off touch screens, where a tap can leave the last item highlighted. */
 @media (hover: hover) {
-  .nav-btn:hover, .copy-btn:hover, .crumbs a:hover, .icon-btn:hover { background: var(--hover); color: var(--ink) }
-  .btn-ghost:enabled:hover { background: var(--raised) }
-  .home-lane:hover { color: var(--accent) }
-  .back-link:hover { text-decoration: underline }
+  .nav-btn:hover, .copy-btn:hover, .icon-btn:hover { background-color: var(--hover); color: var(--ink) }
+  .circle-btn:hover, .chip:hover { background-color: color-mix(in srgb, var(--surface) 80%, var(--ink) 8%) }
+  .btn-ghost:enabled:hover { background-color: color-mix(in srgb, var(--raised) 80%, var(--ink) 10%) }
+  .btn-primary:enabled:hover { filter: brightness(1.08) }
+  .seg button:hover, .subtabs a:hover, .subtabs button:hover, .legend-btn:hover { color: var(--ink) }
+  .row:hover, .mrow:hover, .inbox-item:hover, .lane-row:hover, a.data-row:hover { background-color: var(--hover) }
+  .link-more:hover, .back-link:hover, .ops-row a:hover { color: var(--ink) }
+  .cmd-item:hover { background-color: var(--wash) }
   summary:hover { color: var(--ink) }
-  .kpi-grid a.kpi-cell:hover { border-color: var(--border); background: color-mix(in srgb, var(--surface) 70%, var(--raised)) }
-  a.kpi-cell:hover { background: var(--hover) }
-  .seg button:hover { color: var(--ink) }
-  .subtabs a:hover, .subtabs button:hover { color: var(--ink) }
-  .inbox-item:hover, .lane-row:hover, a.data-row:hover { background: var(--hover) }
-  .btn-primary:enabled:hover { background: #28654a }
-  .cmd-item:hover { background: var(--wash) }
 }
-.nav-btn[aria-current="page"] { background: var(--wash); color: var(--ink); font-weight: 600 }
-.nav-btn[aria-current="page"] .icon { color: var(--accent) }
-.nav-badge { margin-left: auto; color: var(--accent) }
+.nav-btn[aria-current="page"] { background: var(--wash); color: var(--accent); font-weight: 650 }
+.nav-badge { margin-left: auto; color: var(--amber); font-size: 13px; font-weight: 650 }
 .sidebar-foot { margin-top: auto }
 .app.collapsed .rail-label, .app.collapsed .nav-badge { display: none }
-.app.collapsed .sidebar { padding-inline: 5px }
+.app.collapsed .sidebar { padding-inline: 3px }
 .app.collapsed .brand, .app.collapsed .nav-btn, .app.collapsed .copy-btn { justify-content: center; padding-inline: 0; width: 100% }
 .topbar {
-  position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--canvas) 88%, transparent); border-bottom: 1px solid var(--line);
-  backdrop-filter: saturate(1.4) blur(10px);
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: calc(8px + env(safe-area-inset-top)) calc(22px + env(safe-area-inset-right)) 8px calc(22px + env(safe-area-inset-left));
-  min-height: calc(47px + env(safe-area-inset-top));
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: calc(60px + env(safe-area-inset-top));
+  padding: calc(8px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right)) 8px calc(20px + env(safe-area-inset-left));
+  background: color-mix(in srgb, var(--canvas) 84%, transparent);
+  backdrop-filter: saturate(1.6) blur(18px); -webkit-backdrop-filter: saturate(1.6) blur(18px);
 }
-.lineup, .topbar-left, .topbar-right, .crumbs { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.lineup, .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .lineup { flex-wrap: wrap }
-.topbar-right { flex: none }
-.topbar-left { flex: 1 1 auto }
-.topbar-title { display: grid; gap: 2px; min-width: 0 }
-.host-pulse { display: flex; align-items: center; gap: 6px; min-width: 0 }
-#snapshot-age { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.crumbs { gap: 4px; color: var(--muted); overflow: hidden }
-.crumbs > * { white-space: nowrap }
-.crumbs > :last-child { overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600 }
-.crumbs a { padding: 3px 4px; border-radius: 4px }
-.icon-btn { width: 30px; height: 30px; flex: none; border-radius: var(--radius); color: var(--muted) }
-.cmd-trigger, .btn-ghost, .btn-primary { padding: 5px 11px; min-height: 28px; border-radius: var(--radius); background: var(--raised) }
-.cmd-trigger, .btn-ghost { border: 1px solid var(--line) }
-.btn-ghost { background: var(--surface); font-weight: 550 }
-.cmd-trigger { color: var(--muted); white-space: nowrap; min-height: 26px; padding-block: 3px }
-kbd { font: inherit; color: var(--muted) }
-.cmd-trigger .icon { display: none }
+.topbar-left { flex: 1 1 auto; gap: 6px }
+.topbar-right { flex: 0 1 auto }
+.page-title:focus { outline: none }
+.page-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.circle-btn, .icon-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--ink) }
+.circle-btn { border: 1px solid var(--glass-line); background-color: var(--glass); backdrop-filter: blur(18px) saturate(1.6); -webkit-backdrop-filter: blur(18px) saturate(1.6) }
+.icon-btn { color: var(--muted) }
+.back-btn { margin-left: -4px }
+/* A 44px hit box around a 28px capsule: transparent block borders, background clipped to the padding box, inset hairline. */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 44px; min-width: 0; max-width: 100%; padding: 0 11px;
+  border: 8px solid transparent; border-inline-width: 0; border-radius: var(--pill); background: var(--surface) padding-box;
+  box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden;
+}
+.chip > span:not(.dot) { overflow: hidden; text-overflow: ellipsis }
+.chip .dot { color: var(--muted) }
+.chip.good .dot { color: var(--accent) }
+.chip.warn .dot { color: var(--amber) }
+.chip.err .dot { color: var(--risk) }
+#snapshot-age:empty { display: none }
+.chip[data-age="stale"] #host-count, .chip[data-age="offline"] #host-count { display: none }
+.chip[data-age="stale"], .chip[data-age="stale"] .dot { color: var(--amber) }
+.chip[data-age="offline"], .chip[data-age="offline"] .dot { color: var(--muted) }
 .load-error { color: var(--risk) }
 .pill {
-  display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; border-radius: 4px; line-height: 18px;
-  color: var(--muted); background: var(--raised); font-weight: 500; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: var(--pill); line-height: 20px;
+  font-size: 13px; font-weight: 550; color: var(--muted); background: var(--raised); white-space: nowrap;
 }
 .pill.good { color: var(--accent); background: var(--wash) }
 .pill.err { color: var(--risk); background: var(--risk-wash) }
 .pill.warn { color: var(--amber); background: var(--amber-wash) }
-.dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none }
 .mobile-bar { display: none }
-#more-sheet { inset: auto 0 0; width: 100%; max-width: none; margin: 0; border-radius: 16px 16px 0 0 }
-.more-panel { display: grid; gap: 8px; padding: 12px calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); font-size: 13px }
-.more-links { display: grid; gap: 4px }
-.more-links .nav-btn { min-height: 34px; font-size: inherit }
-.more-links .more-control { background: var(--wash); color: var(--accent); font-weight: 650 }
-.more-links .nav-btn[aria-current="page"] { box-shadow: inset 3px 0 var(--accent) }
-.more-links .lineup { column-gap: 10px }
-.home-kpis.kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-.home-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
-.home-decision > .band { padding-bottom: 12px; border-color: var(--emerald) }
-.home-decision .rec-strip { margin-block: 2px }
-.home-decision [role="status"]:empty { position: absolute }
-.home-lanes { display: grid }
-.home-lane { min-height: 44px; padding: 6px 0; border-bottom: 1px solid var(--line) }
-.home-lane:last-child { border-bottom: 0 }
-.home-lane-progress { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.home-fleet .pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere }
 @media (display-mode: standalone) {
   /* black-translucent always draws white status-bar text, so keep the inset dark in the light theme. */
   .topbar::before, .sidebar::before {
-    content: ""; position: absolute; inset: 0 0 auto; height: env(safe-area-inset-top); background: light-dark(#18181b, transparent);
+    content: ""; position: absolute; inset: 0 0 auto; height: env(safe-area-inset-top); background: light-dark(#151820, transparent);
   }
 }
-.view { display: grid; align-content: start; gap: 14px; padding: 16px 22px 28px; min-width: 0; overflow-wrap: anywhere }
-.snapshot-banner { padding: 8px 14px; color: var(--risk); background: var(--risk-wash) }
+.view { display: grid; align-content: start; gap: 16px; padding: 4px 20px 32px; min-width: 0; max-width: 1180px; overflow-wrap: anywhere }
+.snapshot-banner { margin: 4px 20px 6px; padding: 10px 14px; border-radius: var(--card-radius); font-size: 13px; color: var(--risk); background: var(--risk-wash) }
 .snapshot-banner.calm { color: var(--muted); background: var(--raised) }
 /* A quiet 2px sweep along the header's bottom edge while a view revalidates; it only shows if the refresh takes a moment. */
 .sync-line { position: absolute; inset: auto 0 -1px; height: 2px; overflow: hidden; pointer-events: none; animation: sync-show .2s .4s both }
 .sync-line::after {
   content: ""; position: absolute; inset: 0 auto 0 0; width: 30%;
-  background: color-mix(in srgb, var(--emerald) 60%, transparent); animation: sync-sweep 1.2s ease-in-out infinite;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: sync-sweep 1.2s ease-in-out infinite;
 }
 @keyframes sync-show { from { opacity: 0 } to { opacity: 1 } }
 @keyframes sync-sweep { from { transform: translateX(-100%) } to { transform: translateX(340%) } }
-.skel { display: grid; gap: 8px; min-width: 0 }
+/* First-load placeholders reuse the real row, card and hero shapes, so data lands without moving the page. */
+.skel { display: grid; gap: 10px; min-width: 0 }
 .skel-bar {
-  display: block; height: 12px; border-radius: 4px;
+  display: block; height: 13px; border-radius: 7px;
   background: linear-gradient(90deg, var(--raised) 30%, color-mix(in srgb, var(--raised) 45%, var(--surface)) 50%, var(--raised) 70%) 0 0 / 300% 100%;
   animation: skel-shimmer 1.6s linear infinite;
 }
 @keyframes skel-shimmer { from { background-position: 100% 0 } to { background-position: 0 0 } }
-.skel-row { height: 32px }
-.skel-rows .skel-row { height: 40px }
-.home-lanes .skel-row { height: 56px }
-.skel-item { height: 52px }
-.skel-line { height: 20px }
+.skel-list, .skel-rows, .skel-inbox, .skel-pulse, .skel-decisions { gap: 0 }
+.skel-dot { width: 8px; height: 8px; border-radius: 50% }
+.skel-t1 { width: 46%; height: 14px; margin-block: 2px }
+.skel-t2 { width: 72%; margin-block: 2px }
+.skel-meta { width: 36px }
+.skel-btn { width: 88px; height: 32px; border-radius: var(--pill) }
+.skel-btn-sm { width: 64px }
+.skel-line { height: 16px }
 .skel-short { width: 60% }
-.skel-title { width: 35%; height: 13px }
-.skel-chart { height: 214px }
-.skel-kpi { display: grid; gap: 6px; align-content: start }
-.skel-label { width: 55% }
+.skel-title { width: 30%; height: 14px; margin-inline: 2px }
+.skel-chart { height: 168px; border-radius: 10px }
+.skel-label { width: 52% }
 .skel-value { width: 40%; height: 24px }
-.skel-foot { width: 80%; height: 28px }
+.skel-foot { width: 78% }
+.skel-kpi { display: grid; gap: 6px; align-content: start }
 @media (prefers-reduced-motion: reduce) {
   .skel-bar { animation: none; background: var(--raised) }
   .sync-line { animation: none }
   .sync-line::after { animation: none; width: 100%; opacity: .5 }
 }
-.ops-row { display: grid; gap: 2px; padding: 7px 0; border-bottom: 1px solid var(--line); min-width: 0 }
-.ops-row:last-child, .band > details:last-child { border-bottom: 0 }
-.ops-row .lineup { gap: 4px 7px }
+/* Cards and grouped sections */
+.card, .band { background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0 }
+.band-group { display: grid; gap: 8px; min-width: 0 }
+.band-title, .sh, .grp-l { margin-inline: 4px }
+.sh { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 20px }
+.link-more { display: inline-flex; align-items: center; min-height: 44px; margin-block: -12px; padding-inline: 4px; margin-inline-end: -4px; font-size: 13px; color: var(--muted); white-space: nowrap }
+.band { display: grid; gap: 10px; padding: 12px 14px }
+.band > .chart { padding-bottom: 2px }
+.list > *, .skel-list > *, .band > .ops-row { position: relative }
+.list > * + *::before, .skel-list > * + *::before {
+  content: ""; position: absolute; top: 0; left: 14px; right: 0; border-top: 1px solid var(--line);
+}
+.list > .mrow + .mrow::before { left: 46px }
+.row { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 14px; min-width: 0 }
+.grow { flex: 1; min-width: 0; display: grid; gap: 1px }
+.t1 { font-size: 14px; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.t2 { font-size: 13px; color: var(--muted); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.r-meta { font-size: 13px; color: var(--muted); white-space: nowrap }
+.empty-row { padding: 14px }
+.link-row { min-height: 44px; font-size: 13px; font-weight: 600; color: var(--accent) }
+.link-row .icon { width: 16px; height: 16px }
+.st-risk { color: var(--risk) }
+.st-waiting { color: var(--amber) }
+.st-active { color: var(--accent) }
+.row > .dot { width: 8px; height: 8px }
+.dec { display: grid; gap: 8px; padding: 12px 14px; min-width: 0 }
+.dec-top { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between }
+.dec .t1, .dec .t2 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
+.age { font-size: 13px; color: var(--muted); white-space: nowrap; line-height: 1.3 }
+.age.late { color: var(--amber); font-weight: 650 }
+.callout {
+  justify-self: start; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 10px 2px 8px;
+  border-radius: var(--pill); color: var(--amber); background: var(--amber-wash); font-size: 13px; font-weight: 600; line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.callout .icon { width: 14px; height: 14px }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: -6px }
+.confirm-strip { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--wash) }
+.dec [role="status"]:empty { display: none }
+.fc { display: grid; gap: 2px; padding: 12px 14px 10px }
+.hero { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap }
+.big { font-size: 21px; font-weight: 700; letter-spacing: -.02em; line-height: 1.15 }
+.unit { font-size: 13px; color: var(--muted) }
+.hero .pill { margin-left: auto; align-self: center }
+.fc .chart { margin-top: 8px }
+.ops-row { display: grid; gap: 3px; padding: 9px 0; border-bottom: 1px solid var(--line); min-width: 0 }
+.band > .ops-row:first-child { padding-top: 0 }
+.ops-row:last-child, .band > details:last-child { border-bottom: 0; padding-bottom: 0 }
+.ops-row .lineup { gap: 4px 8px }
 .ops-row .muted { line-height: 1.35 }
-.ops-row a, .back-link { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: 2px }
-.ops-row a { font-weight: 600 }
-.back-link { margin-left: auto; text-decoration: none }
-.ops-row a, .back-link { display: inline-flex; align-items: center; min-height: 24px }
-summary { cursor: pointer; color: var(--muted); padding: 5px 0; width: fit-content }
-.digest-markdown { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 6px 0 0; padding: 10px 12px; border-radius: var(--radius); background: var(--raised) }
+.ops-row a, .back-link { color: var(--accent); font-weight: 600 }
+.ops-row a { display: inline-flex; align-items: center; min-height: 28px }
+.back-link { display: inline-flex; align-items: center; min-height: 44px }
+summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 600; width: fit-content }
+.digest-markdown { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 6px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--raised) }
 .spend-meter { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 9px; overflow: hidden; background: var(--raised); accent-color: var(--accent) }
 .spend-meter::-webkit-progress-bar { background: var(--raised) }
-.spend-meter::-webkit-progress-value { background: var(--emerald); border-radius: 9px }
-.spend-meter::-moz-progress-bar { background: var(--emerald); border-radius: 9px }
-.lane-goal.stack { gap: 3px; padding: 0 8px 11px 40px; border-bottom: 1px solid var(--line); font-size: 12px }
-.lane-goal > .lineup { gap: 4px 7px }
-.lane-goal > .lineup > strong { font-size: 13px; font-weight: 600 }
+.spend-meter::-webkit-progress-value { background: var(--accent); border-radius: 9px }
+.spend-meter::-moz-progress-bar { background: var(--accent); border-radius: 9px }
+.lane-goal.stack { gap: 3px; padding: 0 14px 12px 48px; font-size: 13px }
+.lane-goal > .lineup { gap: 4px 8px }
+.lane-goal > .lineup > strong { font-size: 14px; font-weight: 600 }
 .goal-plan { margin: 2px 0; padding-inline-start: 16px; color: var(--muted) }
 .goal-plan li::marker { color: var(--border) }
 .view.flush { padding: 0; gap: 0 }
-.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap }
-.stack { display: grid; gap: 10px; min-width: 0 }
-.band { gap: 6px; padding: 12px 14px 6px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
-.band > h2 { font-size: 13px; font-weight: 650 }
-.band > h2 + .muted { margin-top: -4px }
-.band > .stack, .band > .chart, .band > .lineup { padding-bottom: 8px }
+.stack { display: grid; gap: 12px; min-width: 0 }
 .kpi-grid, .stat-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
-.stat-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 18px }
-.kpi-cell { display: grid; align-content: start; gap: 3px; min-width: 0; padding: 7px 8px; margin: -7px -8px; border-radius: 8px }
-.kpi-grid .kpi-cell { margin: 0; padding: 11px 13px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
-.kpi-grid a.kpi-cell { transition: border-color .12s, background-color .12s }
-.kpi-val { font-size: 22px; font-weight: 650; letter-spacing: -.025em; line-height: 1.1; font-variant-numeric: tabular-nums }
-.kpi-lbl { font-weight: 550 }
-.kpi-cell > .lineup:has(> .kpi-val) { align-items: baseline; gap: 5px }
-.kpi-lbl, .kpi-foot { color: var(--muted) }
-.kpi-foot { font-size: 11.5px; line-height: 1.35 }
-.info-btn { width: 24px; height: 24px; border-radius: 50%; background: var(--raised); color: var(--muted); font-weight: 600; font-size: 11px }
-.info-btn[aria-expanded="true"] { background: var(--wash); color: var(--accent) }
-.formula-pop, .rec-strip { padding: 10px 14px; border-left: 2px solid var(--emerald); background: var(--wash); border-radius: 0 6px 6px 0 }
-.rec-strip h3 { color: var(--accent) }
-.seg, .subtabs { display: flex; align-items: center; flex-wrap: wrap; gap: 3px }
-.seg { gap: 2px; width: fit-content; max-width: 100%; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface) }
-.seg button, .subtabs a, .subtabs button { padding: 4px 8px; color: var(--muted) }
-.seg button { min-height: 24px; border-radius: 6px; font-weight: 550; white-space: nowrap }
-.seg button[aria-pressed="true"] { color: var(--ink); background: var(--raised); box-shadow: 0 0 0 1px var(--line) }
-.subtabs { gap: 2px; border-bottom: 1px solid var(--line) }
-.subtabs a, .subtabs button { padding: 7px 8px 8px; margin-bottom: -1px; border-bottom: 2px solid transparent; font-weight: 550 }
-.subtabs [aria-current], .subtabs button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--emerald); background: none }
-.inbox-head { padding: 16px 24px 12px; border-bottom: 1px solid var(--line) }
-.inbox { display: grid; grid-template-columns: minmax(205px, 28%) minmax(0, 1fr); min-height: 460px }
-.inbox-list { border-right: 1px solid var(--line); padding: 8px; display: grid; align-content: start; gap: 2px }
-.inbox-item { padding: 8px 10px; border-radius: var(--radius); text-align: left; display: grid; gap: 4px; border: 1px solid transparent }
-.inbox-item strong { font-weight: 600; line-height: 1.3 }
-.inbox-item .lineup { gap: 6px }
-.inbox-item[aria-current="true"] { background: var(--wash); border-color: color-mix(in srgb, var(--emerald) 25%, transparent) }
-.inbox-pane { padding: 18px 24px; display: grid; align-content: start; gap: 14px; min-width: 0 }
-.inbox-pane > .stack > h2 { font-size: 16px; letter-spacing: -.015em }
+.stat-row { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+.kpi-cell { display: grid; align-content: start; gap: 2px; min-width: 0 }
+.kpi-grid .kpi-cell { padding: 12px 14px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
+.kpi-val, .big { font-variant-numeric: tabular-nums }
+.kpi-val { font-size: 21px; font-weight: 700; letter-spacing: -.02em; line-height: 1.15 }
+.kpi-lbl { font-size: 13px; color: var(--muted); font-weight: 550 }
+.kpi-cell > .lineup { gap: 4px 6px; min-width: 0 }
+.kpi-cell > .lineup:has(> .kpi-val) { align-items: baseline }
+.kpi-foot { font-size: 13px; color: var(--muted); line-height: 1.3 }
+/* A 24px circle inside a 44px hit box. */
+.info-btn {
+  width: 24px; height: 24px; box-sizing: content-box; padding: 10px; margin: -10px -10px -10px auto; border-radius: 50%;
+  background: var(--raised) content-box; color: var(--muted); font-weight: 700; font-size: 13px; line-height: 24px;
+}
+.kpi-cell:has(> .lineup > .info-btn) { position: relative }
+.kpi-cell > .lineup:has(> .info-btn) { padding-right: 26px }
+.kpi-cell .info-btn { position: absolute; top: 0; right: 0; margin: 0 }
+.info-btn[aria-expanded="true"] { background-color: var(--wash); color: var(--accent) }
+.formula-pop, .rec-strip { display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; background: var(--wash); font-size: 13px }
+.rec-strip h2, .rec-strip h3 { color: var(--accent); font-size: 13px }
+.rec-strip p { font-size: 14px }
+.seg, .subtabs {
+  display: flex; align-items: center; gap: 2px; width: fit-content; max-width: 100%; padding: 0 3px;
+  border: 1px solid var(--card-border); border-radius: var(--pill); background: var(--surface);
+}
+.seg.wide, .subtabs { width: 100% }
+.seg button, .subtabs a, .subtabs button {
+  flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 12px;
+  border: 5px solid transparent; border-inline-width: 0; background-clip: padding-box; border-radius: var(--pill);
+  color: var(--muted); font-size: 14px; font-weight: 550; white-space: nowrap;
+}
+.seg button[aria-pressed="true"], .subtabs [aria-current], .subtabs button[aria-pressed="true"] { background-color: var(--wash); color: var(--accent); font-weight: 650 }
+/* Action pills: 44px hit box, 32px visible pill. */
+.btn-primary, .btn-ghost {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 16px;
+  border: 6px solid transparent; border-inline-width: 0; background-clip: padding-box; border-radius: var(--pill);
+  font-size: 14px; font-weight: 600; white-space: nowrap; text-align: center;
+}
+.btn-primary { background-color: var(--accent); color: var(--on-accent) }
+.btn-ghost { background-color: var(--raised); color: var(--ink) }
+.btn-danger { color: var(--risk) }
+.toolbar { display: grid; gap: 10px }
+.inbox-head { padding: 4px 20px 12px }
+.inbox { display: grid; grid-template-columns: minmax(240px, 32%) minmax(0, 1fr); align-items: start; gap: 16px; padding: 0 20px 24px }
+.inbox-list { display: grid; align-content: start; padding: 0; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
+.inbox-list > p { padding: 14px }
+.inbox-item { position: relative; display: grid; gap: 2px; padding: 10px 14px; text-align: left; min-width: 0 }
+.inbox-item + .inbox-item::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; border-top: 1px solid var(--line) }
+/* The selection highlight only means something beside the reading pane. */
+@media (width >= 1024px) {
+  .inbox-item[aria-current="true"] { background-color: var(--wash) }
+}
+.inbox-item .t1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: 13px; color: var(--muted) }
+.meta > * + *::before { content: "·"; margin-right: 6px; color: var(--muted) }
+.inbox-pane { display: grid; align-content: start; gap: 12px; min-width: 0 }
+.inbox-pane > .stack > h2 { font-size: 17px; line-height: 1.3; letter-spacing: -.015em }
 .inbox-back { display: none }
-.metadata { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(0, 3fr); gap: 0 12px }
-.metadata dt, .metadata dd { padding: 5px 0; border-bottom: 1px solid var(--line) }
+.metadata { display: grid; grid-template-columns: minmax(96px, 1fr) minmax(0, 3fr); gap: 0 12px; padding: 2px 14px; font-size: 13px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
+.metadata dt, .metadata dd { padding: 9px 0; border-bottom: 1px solid var(--line) }
+.metadata dt:nth-last-child(2), .metadata dd:last-child { border-bottom: 0 }
 .metadata dt { color: var(--muted) }
-.action-area { padding: 14px; border: 1px solid var(--card-border); border-radius: var(--card-radius); background: var(--surface) }
-.action-area h3 { font-size: 13px }
-.btn-primary { background: #2f7355; color: #ffffff; font-weight: 650; border: 1px solid #2f7355 }
+.action-area { padding: 14px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
 .reply-input, .search, .custom-bar input {
-  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 6px 9px; min-width: 0;
+  min-width: 0; min-height: 44px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
 }
+.search { width: 100%; border-radius: var(--pill); border-color: var(--card-border); padding-inline: 16px }
 .reply-input:focus-visible, .search:focus-visible, .custom-bar input:focus-visible { outline-offset: 0; border-color: var(--accent) }
-.reply-input { width: 100%; min-height: 64px; resize: vertical }
-.search { width: min(100%, 250px); min-height: 30px }
+.reply-input { width: 100%; min-height: 72px; resize: vertical }
+.lane-list { padding: 0; overflow: hidden }
+.lane-list > article + article { border-top: 1px solid var(--line) }
+.lane-list > p { padding: 14px }
 .lane-head, .lane-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) 88px 110px 65px 64px; align-items: center;
-  gap: 10px; padding: 8px; border-radius: var(--radius);
+  display: grid; grid-template-columns: minmax(0, 1fr) 88px 110px 65px 64px; align-items: center; gap: 10px; padding: 8px 14px;
 }
-.lane-head, .data-head { color: var(--muted); font-weight: 600; font-size: 11px; letter-spacing: .02em; text-transform: uppercase }
-.lane-head { padding-block: 4px 6px; border-bottom: 1px solid var(--line); border-radius: 0 }
-.lane-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600 }
+.lane-row { min-height: 52px }
+.lane-head { color: var(--muted); font-weight: 600; font-size: 13px; padding-block: 10px; border-bottom: 1px solid var(--line) }
+.data-head { color: var(--muted); font-weight: 600; font-size: 13px }
+.lane-name { display: flex; align-items: center; gap: 10px; min-width: 0; font-weight: 600 }
 .lane-name > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.st-ico { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; flex: none }
+.st-ico { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none }
 .st-ico .icon { width: 14px; height: 14px }
 .st-ico.active { background: var(--wash); color: var(--accent) }
 .st-ico.waiting { background: var(--amber-wash); color: var(--amber) }
@@ -277,81 +340,88 @@ summary { cursor: pointer; color: var(--muted); padding: 5px 0; width: fit-conte
 .st-ico.paused, .st-ico.archived { background: var(--raised); color: var(--muted) }
 .bar-wrap { position: relative; padding-block: 8px; min-width: 0 }
 .bar-track { height: 4px; border-radius: 9px; background: var(--raised); overflow: hidden }
-.bar-fill { height: 100%; border-radius: inherit; background: var(--emerald) }
+.bar-fill { height: 100%; border-radius: inherit; background: var(--accent) }
 .waiting .bar-fill { background: var(--amber) }
 .risk .bar-fill { background: var(--risk) }
 .paused .bar-fill { background: var(--muted) }
-.chart-tt {
-  position: absolute; z-index: 3; background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 8px 10px; box-shadow: 0 8px 24px #0003;
-}
 .num { text-align: right }
 .ratio-done { display: grid; justify-items: end; gap: 2px }
-.data-row.cols-2 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) }
-.home-more { margin-left: 0; width: fit-content }
-.custom-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 11px; border-radius: var(--card-radius); border: 1px solid var(--card-border); background: var(--surface) }
-.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 10px }
-.legend-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; color: var(--muted) }
+.custom-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-radius: var(--card-radius); border: 1px solid var(--card-border); background: var(--surface) }
+/* Legend toggles keep a 44px hit box around one 20px text line. */
+.legend { display: flex; flex-wrap: wrap; gap: 0 14px; margin: -4px 0 6px }
+.legend-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin-block: -6px; color: var(--muted); font-size: 13px }
 .legend-btn[aria-pressed="false"] { text-decoration: line-through; opacity: .65 }
-.sw { width: 9px; height: 9px; border-radius: 2px; background: var(--series-color) }
+.sw { width: 9px; height: 9px; border-radius: 3px; background: var(--series-color) }
 .sw.line { width: 14px; height: 3px }
 .sw.dash { width: 14px; height: 0; border-top: 2px dashed var(--series-color); border-radius: 0; background: none }
 .chart { position: relative; min-width: 0 }
-.chart-plot { position: relative; height: 182px; margin-left: 39px }
+.chart-plot { position: relative; height: 168px; margin-left: 38px }
 .chart-plot svg, .chart-hit { position: absolute; inset: 0; width: 100%; height: 100% }
 .chart-hit { display: flex }
 .chart-hit button { flex: 1; min-width: 0 }
-.chart-hit button[data-active] { background: var(--hover); box-shadow: inset 0 -2px var(--accent) }
-.chart-tt { top: 5px; max-width: 100%; width: max-content; pointer-events: none }
+.chart-hit button[data-active] { background-color: var(--hover); box-shadow: inset 0 -2px var(--accent) }
+.chart-tt {
+  position: absolute; z-index: 3; top: 4px; max-width: 100%; width: max-content; pointer-events: none; padding: 8px 12px;
+  font-size: 13px; background: var(--raised); border-radius: 12px; box-shadow: 0 10px 30px var(--shadow-color);
+}
 .chart-tt.right { right: 0 }
 .chart-tt.left { left: 0 }
-.chart-scale { position: absolute; inset: -9px auto -9px -39px; display: flex; flex-direction: column; justify-content: space-between; color: var(--muted) }
-.chart-labels { display: flex; justify-content: space-between; gap: 5px; padding-left: 39px; color: var(--muted) }
+.chart-scale, .chart-labels { font-size: 13px; color: var(--muted) }
+.chart-scale { position: absolute; inset: -9px auto -9px -38px; display: flex; flex-direction: column; justify-content: space-between }
+.chart-labels { display: flex; justify-content: space-between; gap: 5px; padding: 4px 0 0 38px }
 .chart-empty { min-height: 40px }
-.data-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; padding: 7px 8px; border-bottom: 1px solid var(--line) }
+.data-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; min-height: 44px; padding: 8px 14px; border-bottom: 1px solid var(--line) }
 .data-row:last-child { border-bottom: 0 }
 .data-row > strong { font-weight: 600 }
 .data-row .num { justify-self: end }
-.data-row.data-head { padding-block: 6px }
-.adoption-list { max-height: 58svh; overflow: auto; padding: 2px 6px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
-.adoption-list .data-head { position: sticky; top: 0; background: var(--surface) }
+.data-row.cols-2 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) }
+.adoption-list { max-height: 62svh; overflow: auto; padding: 0; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
+.adoption-list > p { padding: 14px }
+.adoption-list .data-head { position: sticky; top: 0; z-index: 1; background: var(--surface) }
+.grp-l { color: var(--muted); font-size: 13px; font-weight: 600; margin-bottom: -8px }
+.mrow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 8px 14px; text-align: left; color: var(--ink); border-radius: var(--pill) }
+.mrow .lbl { flex: 1; min-width: 0; font-weight: 550 }
+.mrow .val { min-width: 0; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px }
+.mrow .chev { width: 16px; height: 16px; color: var(--muted) }
+.appear { display: grid; gap: 8px; padding: 10px 14px 12px }
+.appear-h { display: flex; align-items: center; gap: 12px; min-height: 28px; font-weight: 550 }
 dialog {
-  width: min(440px, calc(100% - 28px)); margin: max(7vh, calc(12px + env(safe-area-inset-top))) auto 0; padding: 0; color: var(--ink); background: var(--surface);
-  border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 20px 48px #0006;
+  width: min(460px, calc(100% - 28px)); margin: max(7vh, calc(12px + env(safe-area-inset-top))) auto 0; padding: 0; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--glass-line); border-radius: 20px; box-shadow: 0 20px 48px var(--shadow-color);
 }
 dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
-.cmd-input-row { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line) }
-.cmd-input { flex: 1; min-width: 0; background: none; border: 0 }
+.cmd-input-row { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 16px; border-bottom: 1px solid var(--line) }
+.cmd-input { flex: 1; min-width: 0; min-height: 44px; background: none; border: 0; font-size: 15px }
+kbd { font: inherit; font-size: 13px; color: var(--muted) }
 .cmd-results { max-height: 55vh; overflow-y: auto; display: grid; gap: 2px; padding: 6px }
-.cmd-item { padding: 8px 10px; border-radius: var(--radius); text-align: left; overflow-wrap: anywhere }
-.cmd-item[aria-selected="true"] { background: var(--wash) }
-.toast { position: fixed; z-index: 9; right: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 8px 24px #0003 }
-.control { display: grid; gap: 12px; min-width: 0; font-size: 13px }
-.control :is(.muted, .pill, .seg button, .subtabs a) { font-size: 12px }
-.control h2 { font-size: 13.5px }
-.control-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(324px, 100%), 1fr)); align-items: start }
-.control-card { display: grid; gap: 10px; padding: 13px; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius) }
-.control-field { display: grid; gap: 4px; min-width: 0 }
-.control :is(input, select, textarea) {
-  width: 100%; min-width: 0; padding: 6px 8px; font: inherit; color: var(--ink);
-  background: var(--canvas); border: 1px solid var(--border); border-radius: var(--radius);
+.cmd-item { min-height: 44px; padding: 8px 14px; text-align: left; overflow-wrap: anywhere }
+.cmd-item[aria-selected="true"] { background-color: var(--wash) }
+.toast {
+  position: fixed; z-index: 9; right: 16px; bottom: 16px; max-width: calc(100% - 32px); padding: 10px 16px; font-size: 14px;
+  background: var(--raised); border-radius: var(--pill); box-shadow: 0 10px 30px var(--shadow-color);
 }
-.control textarea { resize: vertical; min-height: 50px }
+.control { display: grid; gap: 14px; min-width: 0 }
+.control-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(324px, 100%), 1fr)); align-items: start }
+.control-card { display: grid; gap: 10px; padding: 14px; min-width: 0; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
+.control-field { display: grid; gap: 4px; min-width: 0; font-size: 13px; color: var(--muted) }
+.control :is(input, select, textarea) {
+  width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; font-size: 14px; color: var(--ink);
+  background: var(--canvas); border: 1px solid var(--border); border-radius: 12px;
+}
+.control textarea { resize: vertical; min-height: 64px }
 .control :is(.muted, .stack):empty { display: none }
-.control button:disabled { cursor: not-allowed }
-.control-tabs { border-bottom: 1px solid var(--border) }
-.control-list { display: grid; gap: 4px; max-height: 230px; overflow-y: auto }
-.control-list button { text-align: left; overflow-wrap: anywhere }
-.control-list button[aria-pressed="true"] { background: var(--wash); color: var(--accent) }
-.control-warning { padding: 8px 11px; border-radius: var(--radius); color: var(--amber); background: var(--amber-wash) }
-.control-confirm { border-color: var(--accent) }
-.control-confirm.destructive { border-color: var(--amber) }
-.control-fingerprint { display: block; padding: 8px 10px; background: var(--canvas); color: var(--ink); border: 1px solid var(--line);
-  border-radius: var(--radius); font-size: inherit; overflow-wrap: anywhere }
-.control .btn-danger { color: var(--risk) }
+.control-list { display: grid; gap: 4px; max-height: 260px; overflow-y: auto }
+.control-list button { justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere }
+.control-list button[aria-pressed="true"] { background-color: var(--wash); color: var(--accent) }
+.control-warning { padding: 10px 14px; border-radius: 12px; font-size: 13px; color: var(--amber); background: var(--amber-wash) }
+.control-confirm { box-shadow: inset 0 0 0 1px var(--accent) }
+.control-confirm.destructive { box-shadow: inset 0 0 0 1px var(--amber) }
+.control-fingerprint { display: block; padding: 10px 12px; background: var(--canvas); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 12px; font-size: 13px; overflow-wrap: anywhere }
 .control-audit { display: grid; gap: 8px }
-.control-audit-row { display: grid; gap: 5px; padding: 10px 0; border-bottom: 1px solid var(--line) }
-.control-audit-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px }
+.control-audit-row { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line) }
+.control-audit-row:last-child { border-bottom: 0 }
+.control-audit-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; font-size: 13px }
 .control-thread-grid { grid-template-areas: "live session" "start session"; grid-template-rows: auto 1fr }
 .control-live { grid-area: live }
 .control-session { grid-area: session }
@@ -360,92 +430,56 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 @media (width < 690px) {
   .control-thread-grid { grid-template-areas: "live" "session" "start"; grid-template-rows: auto }
 }
-@media (width < 960px) {
+@media (width >= 1024px) {
+  .back-btn[data-scope="more"] { display: none }
+}
+@media (width < 1024px) {
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr) }
-  .sidebar, .rail-toggle, .cmd-label { display: none }
+  .sidebar, .rail-toggle, #refresh-view { display: none }
   .mobile-bar {
-    display: grid; position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center;
-    min-height: calc(var(--tabbar) + env(safe-area-inset-bottom));
-    background: var(--canvas); padding: 2px calc(6px + env(safe-area-inset-right)) calc(2px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left)); border-top: 1px solid var(--line);
-    background: color-mix(in srgb, var(--canvas) 90%, transparent); backdrop-filter: saturate(1.4) blur(10px);
+    display: grid; position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto; bottom: calc(14px + env(safe-area-inset-bottom) * .4);
+    width: min(280px, calc(100% - 48px)); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 3px;
+    border-radius: var(--pill); border: 1px solid var(--glass-line); background: var(--glass);
+    backdrop-filter: blur(22px) saturate(1.7); -webkit-backdrop-filter: blur(22px) saturate(1.7); box-shadow: 0 10px 30px var(--shadow-color);
   }
-  .mobile-bar .nav-btn { display: grid; justify-items: center; align-content: center; gap: 1px; padding: 3px 0; font-size: 11px; min-height: 44px }
-  .mobile-bar .nav-btn[aria-current="page"] { color: var(--accent); background: none }
-  .mobile-bar .nav-btn[aria-current="page"] .icon { color: var(--accent) }
-  .mobile-bar .nav-badge { display: none }
-  .topbar { padding-left: calc(12px + env(safe-area-inset-left)); padding-right: calc(12px + env(safe-area-inset-right)) }
-  .view { gap: 8px; padding: 8px 12px 14px; padding-left: calc(12px + env(safe-area-inset-left)); padding-right: calc(12px + env(safe-area-inset-right)) }
-  /* Reserve the fixed tab bar, the home indicator and breathing room so the last row is never hidden. */
+  .mobile-bar .nav-btn { position: relative; display: grid; place-items: center; height: 44px; padding: 0; color: var(--ink); opacity: .82 }
+  .mobile-bar .nav-btn[aria-current="page"] { background: color-mix(in srgb, var(--ink) 11%, transparent); color: var(--accent); opacity: 1 }
+  .mobile-bar .icon { width: 22px; height: 22px }
+  .mobile-bar .tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+  .mobile-bar .nav-badge { position: absolute; top: 9px; right: calc(50% - 16px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); font-size: 0; box-shadow: 0 0 0 2px var(--surface) }
+  .mobile-bar .nav-badge:empty { display: none }
+  .topbar { padding-left: calc(16px + env(safe-area-inset-left)); padding-right: calc(16px + env(safe-area-inset-right)) }
+  .view { padding: 2px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left)) }
+  /* Reserve the floating tab pill, the home indicator and breathing room so the last row is never hidden. */
   .view, .view.flush { padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 24px) }
-  .inbox { grid-template-columns: minmax(0, 1fr); min-height: 0 }
-  .inbox-head, .inbox-pane { padding-inline: 14px }
-  .inbox-list { border: 0 }
+  .snapshot-banner { margin-inline: 14px }
+  .inbox-head { padding-inline: 14px }
+  .inbox { grid-template-columns: minmax(0, 1fr); padding-inline: 14px }
   .inbox:not(.reading) .inbox-pane, .inbox.reading .inbox-list { display: none }
-  .inbox-back { display: flex; justify-self: start }
-  .toast { bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 12px) }
+  .inbox-back { display: inline-flex; justify-self: start }
+  .toast { left: 16px; right: 16px; margin: 0 auto; width: fit-content; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 12px) }
 }
 @media (540px < width <= 1100px) {
-  .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) }
-  .kpi-grid:has(> :nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 }
 @media (width > 1100px) {
-  .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) }
-  .kpi-grid:has(> :nth-child(5)) { grid-template-columns: repeat(6, minmax(0, 1fr)) }
+  .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 }
 @media (width <= 540px) {
-  .kpi-grid { gap: 6px }
-  .kpi-grid .kpi-val { font-size: 18px }
-  .kpi-grid .kpi-foot { line-height: 1.3 }
-  .stat-row { gap: 10px }
-  .stat-row .kpi-val { font-size: 18px }
-  .stat-row .kpi-cell { margin: 0; padding: 0 }
-  .lane-head, .lane-row { grid-template-columns: minmax(0, 1fr) 72px 56px 50px; gap: 6px; padding-inline: 3px }
-  .lane-goal.stack { padding-left: 35px; padding-right: 3px }
-  .band { padding: 8px 10px 4px }
-  .metadata { grid-template-columns: minmax(84px, 1fr) minmax(0, 2.4fr) }
-  .lane-head > span { white-space: nowrap }
+  .page-title { font-size: 22px }
+  .lane-head { display: none }
+  .lane-row { grid-template-columns: minmax(0, 1fr) 64px 56px; gap: 8px }
+  .lane-row > :nth-child(2), .lane-row > :nth-child(5) { display: none }
+  .lane-goal.stack { padding-left: 48px }
+  .metadata { grid-template-columns: minmax(88px, 1fr) minmax(0, 2.4fr) }
   .hide-sm { display: none }
-  .crumbs .adoption-root { display: none }
+  .chart-plot { height: 128px; margin-left: 32px }
+  .chart-scale { left: -32px }
+  .chart-labels { padding-left: 32px }
   .chart-labels .middle { display: none }
-}
-@media (width <= 760px) {
-  h1 { font-size: 15px }
-  h2, h3, .band > h2, .action-area h3 { font-size: 13px }
-  .inbox-pane > .stack > h2 { font-size: 13px }
-  .kpi-grid .kpi-cell { min-width: 0; padding: 7px 9px; overflow-wrap: anywhere }
-  .control-card { padding: 10px; gap: 8px }
-  .kpi-grid .lineup { min-width: 0; flex-wrap: wrap; gap: 3px 5px }
-  .view > .sec-head > h1 { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0 }
-  .view:has(> .sec-head > h1) { gap: 8px }
-  .topbar {
-    gap: 4px; min-height: calc(52px + env(safe-area-inset-top));
-    padding: calc(4px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 4px calc(12px + env(safe-area-inset-left));
-  }
-  .topbar-left, .topbar-right { gap: 4px }
-  .topbar .pill { padding-inline: 5px; white-space: nowrap }
-  .chart-plot { height: 130px; margin-left: 34px }
-  .chart-scale { left: -34px }
-  .chart-labels { padding-left: 34px }
-}
-@media (width < 960px), (pointer: coarse) {
-  .icon-btn, .cmd-trigger { min-width: 34px; min-height: 34px }
-  .cmd-trigger { display: inline-grid; place-items: center; padding: 0 }
-  .cmd-trigger kbd { display: none }
-  .cmd-trigger .icon { display: block }
-  .crumbs a { display: inline-flex; align-items: center; min-height: 28px; padding-inline: 6px }
-  .seg button, .legend-btn { min-height: 28px }
-  .subtabs a, .subtabs button, .back-link, .ops-row a, .cmd-item, .inbox-item, .lane-row, a.data-row { min-height: 32px }
-  .btn-ghost, .btn-primary, .search, .reply-input, .control :is(input, select) { min-height: 34px }
-  .seg button, .subtabs a, .legend-btn { display: inline-flex; align-items: center }
-  .seg button { min-width: 28px; justify-content: center }
-  a.btn-ghost { display: inline-flex; align-items: center }
-  summary { padding-block: 8px }
-  .info-btn { width: 30px; height: 30px; padding: 5px; margin: -5px; background-clip: content-box }
-}
-@media (width <= 540px) {
-  .home-activity .chart-plot { margin-left: 28px }
-  .home-activity .chart-scale { left: -28px }
-  .home-activity .chart-labels { padding-left: 28px }
+  .stat-row { gap: 8px }
+  .stat-row .kpi-val { font-size: 18px }
+  .chip { padding-inline: 10px }
 }
 </style>
 </head>
@@ -468,32 +502,21 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     <header class="topbar">
       <div class="topbar-left">
         <button id="rail-toggle" class="icon-btn rail-toggle" type="button" title="Toggle sidebar" aria-label="Toggle sidebar" aria-controls="sidebar"></button>
-        <div class="topbar-title">
-          <nav id="crumbs" class="crumbs" aria-label="Breadcrumb"></nav>
-          <div class="host-pulse">
-            <span id="hosts" class="pill" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span></span>
-            <span id="snapshot-age" class="muted"></span>
-          </div>
-        </div>
+        <a id="back-btn" class="circle-btn back-btn" href="#more" aria-label="Back" hidden></a>
+        <h1 id="page-title" class="page-title">Home</h1>
       </div>
       <div class="topbar-right">
         <button id="refresh-view" class="icon-btn" type="button" title="Refresh dashboard" aria-label="Refresh dashboard"></button>
-        <button id="theme-toggle" class="icon-btn" type="button"></button>
-        <button id="cmd-open" class="cmd-trigger" type="button" aria-label="Command palette" aria-haspopup="dialog"><span class="cmd-label">Jump </span><kbd id="shortcut">Ctrl+K</kbd></button>
+        <a id="hosts" class="chip" href="#system" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span><span id="snapshot-age"></span></a>
+        <button id="cmd-open" class="circle-btn" type="button" aria-label="Command palette" aria-haspopup="dialog"></button>
       </div>
       <div id="sync-line" class="sync-line" aria-hidden="true" hidden></div>
     </header>
     <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
-    <main id="view" class="view"><h1>Home</h1></main>
+    <main id="view" class="view"></main>
   </div>
   <nav id="mobile-nav" class="mobile-bar" aria-label="Dashboard"></nav>
 </div>
-<dialog id="more-sheet" role="dialog" aria-labelledby="more-title">
-  <div class="more-panel">
-    <header class="sec-head"><h2 id="more-title">More</h2><button id="more-close" class="btn-ghost" type="button">Close</button></header>
-    <nav id="more-links" class="more-links" aria-label="More pages"></nav>
-  </div>
-</dialog>
 <dialog id="palette" aria-label="Command palette">
   <div class="cmd-input-row">
     <input id="cmd-input" class="cmd-input" placeholder="Jump to page, lane, or action…" aria-label="Search commands" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmd-results" autocomplete="off" autofocus>
@@ -544,12 +567,15 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     archived: "M3 4h18v5H3z M5 9v11h14V9m-9 4h4",
     back: "M20 12H5m6-6-6 6 6 6",
     search: "M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14m5 12 4.5 4.5",
-    more: "M4 12h2m5 0h2m5 0h2",
+    more: "M5 12h.01M12 12h.01M19 12h.01",
     refresh: "M20 9a8 8 0 1 0 0 6m0-12v6h-6",
+    chev: "m9 6 6 6-6 6",
+    appearance: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18m0 0v18",
+    session: "M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3",
   };
-  function icon(name) {
-    const node = svg("svg", { class: "icon", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-      "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+  function icon(name, className = "icon") {
+    const node = svg("svg", { class: className, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+      "stroke-width": name === "more" ? "3" : "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
     node.append(svg("path", { d: icons[name] }));
     return node;
   }
@@ -697,9 +723,9 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     if (broadcast) sessionChannel?.postMessage("ended");
     activeView = undefined;
     refreshGeneration++;
-    for (const id of ["palette", "more-sheet"]) byId(id).close();
+    byId("palette").close();
     byId("cmd-results").replaceChildren();
-    byId("crumbs").replaceChildren(el("span", "Session ended"));
+    setTitle("Session ended");
     for (const id of ["snapshot-banner", "toast"]) {
       const node = byId(id);
       if (!node) continue;
@@ -707,15 +733,15 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       node.hidden = true;
     }
     byId("sync-line").hidden = true;
-    byId("snapshot-age").textContent = moreHint.textContent = "";
+    byId("snapshot-age").textContent = moreHint.textContent = systemHint.textContent = "";
     byId("host-count").textContent = "Signed out";
-    byId("hosts").className = "pill";
+    byId("hosts").className = "chip";
     byId("hosts").title = "";
+    byId("hosts").dataset.age = "";
     updateBadge([]);
     const view = byId("view");
     view.classList.remove("flush");
-    view.replaceChildren(heading("Session ended"),
-      note("Sign in again to keep using the dashboard. Data cached on this device was cleared."),
+    view.replaceChildren(note("Sign in again to keep using the dashboard. Data cached on this device was cleared."),
       group("div", "lineup", button("Sign in again", () => location.reload(), "btn-primary")));
   }
   // Cloudflare Access answers an expired session with a redirect to its login page; Ostrom itself never redirects.
@@ -774,16 +800,24 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     () => group("div", "kpi-cell skel-kpi", ...skeletonBars("skel-label", "skel-value", "skel-foot")));
   function skeleton(kind = "rows", label = "Loading…") {
     const bars = skeletonBars;
-    const kpiCells = (count) => group("div", "kpi-grid", ...skeletonKpis(count));
+    const repeat = (count, shape) => Array.from({ length: count }, shape);
+    const listRow = () => group("div", "row", ...bars("skel-dot"), group("div", "grow", ...bars("skel-t1", "skel-t2")), ...bars("skel-meta"));
+    const decisionRow = () => group("div", "dec",
+      group("div", "dec-top", group("div", "grow", ...bars("skel-t1", "skel-t2")), ...bars("skel-meta")),
+      group("div", "acts", ...bars("skel-btn", "skel-btn skel-btn-sm")));
     const shapes = {
-      rows: () => bars("skel-row", "skel-row", "skel-row", "skel-row"),
-      lines: () => bars("skel-line", "skel-line", "skel-line skel-short"),
-      chart: () => bars("skel-chart"),
-      inbox: () => bars("skel-item", "skel-item", "skel-item"),
-      factory: () => [kpiCells(6), group("div", "band stack", ...bars("skel-title", "skel-line skel-short", "skel-chart"))],
-      bands: () => [0, 1].map(() => group("div", "band stack", ...bars("skel-title", "skel-row", "skel-row", "skel-row"))),
+      rows: () => repeat(4, listRow),
+      inbox: () => repeat(3, listRow),
+      pulse: () => repeat(4, listRow),
+      decisions: () => repeat(2, decisionRow),
+      "factory-mini": () => bars("skel-label", "skel-value", "skel-foot", "skel-chart"),
+      factory: () => [group("div", "kpi-grid", ...skeletonKpis(6)),
+        group("div", "band-group", ...bars("skel-title"), group("div", "band", ...bars("skel-line skel-short", "skel-chart")))],
+      bands: () => [0, 1].map(() => group("div", "band-group", ...bars("skel-title"),
+        group("div", "band", ...repeat(3, () => group("div", "grow", ...bars("skel-t1", "skel-t2")))))),
     };
-    const shape = group("div", `skel skel-${kind}`, ...shapes[kind]());
+    const listed = ["rows", "inbox", "pulse", "decisions"].includes(kind);
+    const shape = group("div", `skel skel-${kind}${listed ? " skel-list" : ""}`, ...shapes[kind]());
     shape.setAttribute("role", "status");
     shape.setAttribute("aria-label", label);
     return shape;
@@ -848,10 +882,13 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   function updateSnapshotAge() {
     const updatedAt = activeView?.updatedAt;
     const elapsed = updatedAt == null ? null : Math.max(0, Date.now() - updatedAt);
-    const text = navigator.onLine === false ? elapsed === null ? "Offline" : `Offline · cached ${ago(elapsed)}`
+    const offline = navigator.onLine === false;
+    const text = offline ? elapsed === null ? "Offline" : `Offline · cached ${ago(elapsed)}`
       : elapsed === null || elapsed < 60_000 ? "" : `Updated ${ago(elapsed)}`;
     const age = byId("snapshot-age");
     if (age.textContent !== text) age.textContent = text;
+    // The hosts chip turns into the age readout only when there is something to say.
+    byId("hosts").dataset.age = offline ? "offline" : text ? "stale" : "";
     activeView?.updateCountdowns?.();
   }
   async function refreshView() {
@@ -908,8 +945,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     controls.setAttribute("aria-label", label);
     return controls;
   }
-  const heading = (title, ...items) => group("header", "sec-head", el("h1", title), ...items);
-  const band = (title, ...items) => group("section", "stack band", el("h2", title), ...items);
+  // Grouped iOS-style sections: a quiet title above a rounded card.
+  const band = (title, ...items) => group("section", "band-group", el("h2", title, "band-title"), group("div", "band", ...items));
   function kpi(label, value, foot, { href, unit, info, badge } = {}) {
     const title = group("div", "lineup", el("span", label, "kpi-lbl"));
     const cell = group(href ? "a" : "div", "kpi-cell", title,
@@ -946,14 +983,16 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     return row;
   }
 
+  // One name per page: the sidebar, the tab bar, the large title and the palette all use it.
   const routes = {
-    overview: ["Overview", "Home"],
-    decisions: ["Decisions", "Inbox"],
-    lanes: ["Lanes", "Lanes"],
-    factory: ["Factory", "Factory"],
-    adoption: ["Adoption", "Adopt"],
-    system: ["System", "System"],
-    control: ["Control", "Control"],
+    overview: "Home",
+    decisions: "Inbox",
+    lanes: "Lanes",
+    factory: "Factory",
+    adoption: "Adoption",
+    system: "System",
+    control: "Control",
+    more: "More",
   };
   const controlTabs = [["threads", "Threads"], ["pairing", "Machine Pairing"], ["audit", "Audit Trail"]];
   const adoptionTabs = [["product", "Open-Source"], ["post", "Published Posts"], ["page", "Blog Views"]];
@@ -975,50 +1014,24 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     return { page: Object.hasOwn(routes, page) ? page : "overview" };
   }
   const navItems = [];
-  const mobilePages = ["overview", "decisions", "lanes"];
+  const mobilePages = ["overview", "decisions", "lanes", "more"];
   const morePages = ["control", "factory", "adoption", "system"];
-  const moreSheet = byId("more-sheet");
-  const moreHint = el("span", "", "muted");
-  for (const [id, pages] of [["rail-nav", Object.keys(routes)], ["mobile-nav", mobilePages], ["more-links", morePages]]) {
+  const moreBack = { href: "#more", label: "More", scope: "more" };
+  // Values shown on the More rows; they live outside any one view so status reads can update them.
+  const moreHint = el("span", "", "val");
+  const systemHint = el("span", "", "val");
+  for (const [id, pages] of [["rail-nav", Object.keys(routes)], ["mobile-nav", mobilePages]]) {
     for (const page of pages) {
-      const label = routes[page][id === "mobile-nav" ? 1 : 0];
+      const label = routes[page];
       const item = link("", `#${page}`, "nav-btn");
       const badge = el("span", "", "nav-badge");
       item.title = label;
       item.setAttribute("aria-label", label);
-      item.append(icon(page), el("span", label, id === "rail-nav" ? "rail-label" : ""), badge);
-      if (id === "more-links") {
-        item.addEventListener("click", () => moreSheet.close());
-        if (page === "control") {
-          item.classList.add("more-control");
-          item.setAttribute("aria-describedby", "more-control-hint");
-          moreHint.id = "more-control-hint";
-          const title = item.children[1];
-          item.replaceChildren(icon(page), group("span", "lineup", title, moreHint));
-        }
-      }
+      item.append(icon(page), el("span", label, id === "rail-nav" ? "rail-label" : "tab-label"), badge);
       byId(id).append(item);
-      navItems.push({ page, label, item, badge });
+      navItems.push({ page, label, item, badge, mobile: id === "mobile-nav" });
     }
   }
-  const moreToggle = button("", async () => {
-    moreSheet.showModal();
-    if (!token && !proxyAuth) return;
-    try {
-      const { hosts } = await read("/v1/m4/hosts");
-      const paired = hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
-      moreHint.textContent = `${paired.length} paired${pairingExpiry(paired)}`;
-    } catch {
-      moreHint.textContent = "";
-    }
-  }, "nav-btn");
-  moreToggle.append(icon("more"), el("span", "More"));
-  moreToggle.setAttribute("aria-haspopup", "dialog");
-  moreToggle.setAttribute("aria-controls", "more-sheet");
-  byId("mobile-nav").append(moreToggle);
-  byId("more-close").addEventListener("click", () => moreSheet.close());
-  moreSheet.addEventListener("click", (event) => { if (event.target === moreSheet) moreSheet.close(); });
-  window.addEventListener("resize", () => { if (moreSheet.open && window.innerWidth >= 960) moreSheet.close(); });
   function updateBadge(decisions) {
     const pending = decisions?.filter(({ status }) => status === "pending").length;
     for (const { page, label, item, badge } of navItems) {
@@ -1027,17 +1040,19 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       item.setAttribute("aria-label", pending ? `${label}, ${pending} pending` : label);
     }
   }
-  function breadcrumbs(selected, item) {
-    const { page, slug, kind, key } = selected;
-    const label = page === "overview" || page === "decisions" ? routes[page][1] : routes[page][0];
-    const crumbs = [slug || key ? link(label, `#${page}`, page === "adoption" ? "adoption-root" : "") : el("span", label)];
-    if (kind && key) {
-      const tab = adoptionTabs.find(([value]) => value === kind)[1];
-      crumbs.push(el("span", "/", "adoption-root"), link(tab, `#adoption/${kind}`));
-    }
-    if (slug || key) crumbs.push(el("span", "/"), el("span", item ?? "Detail"));
-    crumbs.at(-1).setAttribute("aria-current", "page");
-    byId("crumbs").replaceChildren(...crumbs);
+  const pageTitle = byId("page-title");
+  const backButton = byId("back-btn");
+  backButton.append(icon("back"));
+  // The large title names the view once; there is no second heading under it.
+  function setTitle(title, back) {
+    pageTitle.textContent = title;
+    document.title = title === "Home" ? "Ostrom" : `${title} · Ostrom`;
+    backButton.hidden = !back;
+    if (!back) return;
+    backButton.href = back.href;
+    backButton.dataset.scope = back.scope ?? "";
+    backButton.title = `Back to ${back.label}`;
+    backButton.setAttribute("aria-label", backButton.title);
   }
   function preference(key) {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -1056,17 +1071,13 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 
   const themes = ["system", "light", "dark"];
   let theme = "system";
+  // Appearance lives in More; the palette can still cycle it.
   function setTheme(value) {
     theme = themes.includes(value) ? value : "system";
     document.documentElement.dataset.theme = theme;
     savePreference("ostrom-preview-theme", theme);
-    const control = byId("theme-toggle");
-    control.replaceChildren(icon(theme));
-    control.title = `Theme: ${theme}. Click to change.`;
-    control.setAttribute("aria-label", control.title);
   }
   const toggleTheme = () => setTheme(themes[(themes.indexOf(theme) + 1) % themes.length]);
-  byId("theme-toggle").addEventListener("click", toggleTheme);
   setTheme(preference("ostrom-preview-theme"));
 
   let toastTimer;
@@ -1097,10 +1108,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   const decisionsPath = "/v1/decisions?status=all&authority=owner";
   function renderStatus([hosts, decisions]) {
     const available = hosts.filter(({ connectionState }) => connectionState === "connected").length;
-    byId("host-count").textContent = `${available}/${hosts.length} hosts`;
+    byId("host-count").textContent = systemHint.textContent = `${available}/${hosts.length} hosts`;
     const indicator = byId("hosts");
     indicator.title = hosts.length ? `${available} connected · ${hosts.length - available} degraded` : "No hosts registered";
-    indicator.className = `pill ${!hosts.length ? "" : available === hosts.length ? "good" : "warn"}`;
+    indicator.className = `chip ${!hosts.length ? "" : available === hosts.length ? "good" : "warn"}`;
     updateBadge(decisions);
   }
 
@@ -1308,8 +1319,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const reload = load(output, () => read(factoryPath(options)), (result) => {
       const graph = factoryChart(result);
       const coverage = result.hourlyAvailable === false ? note("Some hourly interaction buckets are unavailable.") : null;
-      const activity = group("section", "band stack",
-        el("h2", "Factory Activity"), note(`${result.granularity === "hour" ? "Hourly" : "Daily"} · ${timestamp(result.from)} to ${timestamp(result.to)}`),
+      const activity = band("Factory Activity", note(`${result.granularity === "hour" ? "Hourly" : "Daily"} · ${timestamp(result.from)} to ${timestamp(result.to)}`),
         ...(coverage ? [coverage] : []), graph);
       output.replaceChildren(factoryKpis(result), activity);
     }, "Loading Factory activity…");
@@ -1331,21 +1341,29 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         options = { range };
         void reload();
       }
-    }, "Factory time range");
-    target.append(group("header", "sec-head", el("h1", "Factory"), controls), custom, output);
+    }, "Factory time range", "seg wide");
+    target.append(controls, custom, output);
   }
 
-  function homeDecision(decision, onResolved) {
+  const urgencyLabels = { incident: "Incident", blocking_today: "Blocking today" };
+  // One pending decision as a dense row: title, lane and recommendation inline, age at the edge, Approve and Defer pills.
+  function homeDecision(decision, laneName, onResolved) {
     const status = el("p", "", "muted");
     status.setAttribute("role", "status");
-    const confirmation = el("div", "", "rec-strip stack");
+    const confirmation = el("div", "", "confirm-strip");
     confirmation.hidden = true;
-    const approve = button("Approve Rec", () => start("approve", approve), "btn-primary");
+    const approve = button("Approve", () => start("approve", approve), "btn-primary");
     const defer = button("Defer", () => start("defer", defer), "btn-ghost");
-    const choices = group("div", "lineup", approve, defer, link("Open Inbox", "#decisions", "btn-ghost"));
-    const summary = firstText(decision.evidence?.summary, decision.evidence);
-    const card = band("Needs You Now", group("div", "lineup", el("strong", decision.title), pill(words(decision.urgency), "warn")),
-      ...(summary ? [note(summary)] : []), group("div", "rec-strip", el("h3", "Recommendation"), el("p", decision.recommendation, "prewrap")),
+    const choices = group("div", "acts", approve, defer);
+    const waited = Date.now() - Date.parse(decision.createdAt);
+    const late = waited > staleWaitMs;
+    const when = el("time", Number.isFinite(waited) ? duration(Math.max(0, waited)) : "", `age${late ? " late" : ""}`);
+    when.setAttribute("datetime", decision.createdAt ?? "");
+    when.title = decision.createdAt ?? "";
+    const detail = [urgencyLabels[decision.urgency], laneName, firstText(decision.recommendation)].filter(Boolean).join(" · ");
+    const card = group("div", "dec",
+      group("div", "dec-top", group("div", "grow", el("span", decision.title, "t1"), ...(detail ? [el("span", detail, "t2")] : [])), when),
+      ...(late ? [group("div", "callout", icon("waiting"), el("span", `Waiting ${hoursText(waited / 3_600_000)} · past the 24h target`))] : []),
       choices, confirmation, status);
 
     function showChoices(trigger) {
@@ -1382,7 +1400,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
             showError(error, trigger);
           }
         }, "btn-primary");
-        confirmation.replaceChildren(note("Confirm within 2 minutes."), group("div", "lineup", confirm, cancel));
+        confirmation.replaceChildren(note("Confirm within 2 minutes."), group("div", "acts", confirm, cancel));
         choices.hidden = true;
         confirmation.hidden = false;
         status.textContent = "";
@@ -1397,95 +1415,85 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     return card;
   }
 
+  const homeDecisionLimit = 3;
+  const section = (title, more, body) => group("section", "band-group", group("div", "sh", el("h2", title), more), body);
   function overviewView(target) {
-    const title = el("h1", "Home", "home-title");
-    const attention = el("div", "", "home-decision");
-    const kpis = el("div", "", "kpi-grid home-kpis");
-    const pulse = el("div", "", "home-lanes");
-    const fleet = el("div", "", "stack home-fleet");
-    const activity = el("div", "", "stack home-activity");
-    const pulseNote = note("");
-    pulse.dataset.skeleton = "rows";
-    activity.dataset.skeleton = "chart";
-    fleet.dataset.skeleton = "lines";
-    // The KPIs fill in once two loads land; hold their space until then.
-    kpis.append(...skeletonKpis(4));
-    target.append(title, attention, kpis, band("Active Lanes Pulse", pulseNote, pulse),
-      band("Fleet Hosts", fleet), band("Factory Activity · 7 days", activity));
+    const attention = el("div", "", "card list home-decisions");
+    const attentionMore = link("Inbox ›", "#decisions", "link-more");
+    const pulse = el("div", "", "card list home-lanes");
+    const pulseMore = link("Lanes ›", "#lanes", "link-more");
+    const activity = el("div", "", "card fc home-activity");
+    pulse.dataset.skeleton = "pulse";
+    activity.dataset.skeleton = "factory-mini";
+    // Needs you now fills from the lane directory read, so it holds its own placeholder until that lands.
+    attention.replaceChildren(skeleton("decisions"));
+    target.append(section("Needs you now", attentionMore, attention), section("Pulse", pulseMore, pulse),
+      section("Factory", link("7 days ›", "#factory", "link-more"), activity));
 
-    let currentDecision;
-    const renderDecision = (decision) => {
-      if (currentDecision === decision?.id && attention.children.length) return;
+    const rows = new Map();
+    let shownKey;
+    let pending = [];
+    let staleWaits = 0;
+    let laneNames = new Map();
+    function renderAttention() {
+      attentionMore.textContent = pending.length ? `${number(pending.length)} pending ›` : "Inbox ›";
+      const shown = pending.slice(0, homeDecisionLimit);
+      const key = JSON.stringify([shown.map(({ id }) => id), pending.length, staleWaits]);
+      if (key === shownKey) return;
+      shownKey = key;
       const restoreFocus = document.activeElement && attention.contains(document.activeElement);
-      currentDecision = decision?.id;
-      attention.hidden = !decision;
-      attention.replaceChildren(...(decision ? [homeDecision(decision, (id) => {
-        if (id === currentDecision) renderDecision();
-      })] : []));
+      // Keep rows that are still pending, so an open confirmation survives a background refresh.
+      const kept = new Map(shown.map((decision) => [decision.id,
+        rows.get(decision.id) ?? homeDecision(decision, laneNames.get(decision.laneId), resolved)]));
+      rows.clear();
+      for (const [id, row] of kept) rows.set(id, row);
+      const extra = pending.length - shown.length;
+      const waits = link("", "#system", "row link-row st-waiting");
+      waits.append(icon("waiting"), el("span", `${number(staleWaits)} agent ${staleWaits === 1 ? "wait" : "waits"} past 24h`, "grow"),
+        el("span", "System ›", "r-meta"));
+      attention.replaceChildren(...kept.values(),
+        ...(extra > 0 ? [link(`${number(extra)} more in Inbox ›`, "#decisions", "row link-row")] : []),
+        ...(staleWaits ? [waits] : []),
+        ...(!shown.length && !staleWaits ? [el("p", "Nothing needs you right now.", "muted empty-row")] : []));
       if (restoreFocus) {
-        title.tabIndex = -1;
-        title.focus({ preventScroll: true });
+        pageTitle.tabIndex = -1;
+        pageTitle.focus({ preventScroll: true });
       }
-    };
-    attention.hidden = true;
-    load(pulse, readLaneDirectory, ({ directory, decisions }) => {
-      const pending = decisions.filter(({ status }) => status === "pending").sort(priorityDecisionFirst);
-      renderDecision(pending[0]);
-      // Pulse and the KPI count the same set: lanes that are not paused or archived.
+    }
+    function resolved(id) {
+      pending = pending.filter((decision) => decision.id !== id);
+      renderAttention();
+    }
+    load(pulse, readLaneDirectory, ({ directory, decisions, health }) => {
+      laneNames = new Map(directory.map(({ lane }) => [lane.id, lane.name]));
+      pending = decisions.filter(({ status }) => status === "pending").sort(priorityDecisionFirst);
+      staleWaits = health.waits.filter(({ occurredAt }) => Date.now() - Date.parse(occurredAt) > staleWaitMs).length;
+      renderAttention();
+      // Pulse counts lanes that are not paused or archived, most urgent first.
       const rank = { risk: 0, waiting: 1, active: 2 };
       const open = directory.filter(({ state }) => Object.hasOwn(rank, state)).sort((a, b) => rank[a.state] - rank[b.state]);
-      const tally = (state) => open.filter((item) => item.state === state).length;
-      counts = { pending: pending.length, deferred: decisions.filter(({ status }) => status === "deferred").length,
-        active: open.length, risk: tally("risk"), waiting: tally("waiting") };
-      renderKpis();
       const top = open.slice(0, pulseLimit);
+      pulseMore.textContent = open.length > top.length ? `Top ${top.length} of ${number(open.length)} active ›` : `${number(open.length)} active ›`;
       pulse.replaceChildren(...(top.length ? top.map(({ lane, state, goal }) => {
-        const row = link("", `#lane/${encodeURIComponent(lane.slug)}`, "home-lane stack");
-        row.append(group("span", "lineup", el("strong", lane.name), pill(laneLabels[state], state === "active" ? "good" : "warn")),
-          el("span", goal ? `${goal.statement}${goalMetric(goal, " · ")}` : "No weekly goal", "muted home-lane-progress"));
+        const row = link("", `#lane/${encodeURIComponent(lane.slug)}`, "row");
+        const statement = goal?.statement ?? "No weekly goal";
+        row.setAttribute("aria-label", `${lane.name}, ${laneLabels[state]}. ${statement}`);
+        row.append(el("span", "", `dot st-${state}`),
+          group("span", "grow", el("span", lane.name, "t1"), el("span", state === "active" ? statement : `${laneLabels[state]} · ${statement}`, "t2")),
+          el("span", goalMetric(goal) || laneLabels[state], "r-meta"));
         return row;
-      }) : [note("No active lanes.")]), ...(open.length > top.length
-        ? [link(`View all ${number(open.length)} active lanes →`, "#lanes", "back-link home-more")] : []));
-      pulseNote.textContent = open.length > top.length ? `Top ${top.length} of ${number(open.length)} active lanes, most urgent first` : "";
-    }, "Loading…", clearKpis);
-    let counts;
-    let factory;
-    // A failed first load must not leave the KPI placeholders up.
-    function clearKpis() {
-      if (!counts || !factory) kpis.replaceChildren();
-    }
-    function renderKpis() {
-      if (!counts || !factory) return;
-      const i = factory.ownerInteractionsPerUnit;
-      kpis.replaceChildren(
-        kpi("Decisions Inbox", number(counts.pending), `Pending owner decisions${counts.deferred ? ` · ${number(counts.deferred)} deferred` : ""}`,
-          { href: "#decisions" }),
-        kpi("Shipped (7d)", number(i.shippedUnits), `${number(i.mergedPrs)} merged PRs · ${number(i.completedGoals)} completed goals`, { href: "#factory", unit: "units" }),
-        kpi("Active Lanes", number(counts.active), `${number(counts.risk)} at risk · ${number(counts.waiting)} waiting · paused excluded`, { href: "#lanes" }),
-        kpi("Decision Prompts", number(i.decisionPromptsPerDay), "Card answers + secret prompts · last 7 days", {
-          href: "#factory", unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay, s5PerDay(factory)),
-        }));
-    }
+      }) : [el("p", "No active lanes.", "muted empty-row")]));
+    }, "Loading…", () => {
+      if (shownKey === undefined) attention.replaceChildren(loadError(navigator.onLine === false ? "Unavailable offline." : "Unavailable — retrying in 30s."));
+    });
     load(activity, () => read(factoryPath({ range: "7d" })), (result) => {
-      factory = result;
-      renderKpis();
-      activity.replaceChildren(factoryChart(result));
-    }, "Loading…", clearKpis);
-    // Fleet hosts are the telemetry hosts the header counts; Control pairings are a separate, optional read that is
-    // never cached, so a cached paint leaves their line out until the network answers.
-    load(fleet, () => Promise.all([read("/v1/hosts"), read("/v1/m4/hosts").catch((error) => {
-      if (error.sessionEnded) throw error;
-      return error.cacheMiss ? undefined : null;
-    })]), ([hosts, control]) => {
-      const connected = hosts.filter(({ connectionState }) => connectionState === "connected").length;
-      const paired = control?.hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
-      const controlLine = paired === undefined ? note("Control pairings unavailable.")
-        : link(`Control pairings · ${number(paired.length)} paired${pairingExpiry(paired)}`, "#control/pairing", "back-link home-more");
-      fleet.replaceChildren(
-        note(hosts.length ? `${number(connected)} of ${number(hosts.length)} hosts connected` : "No hosts registered."),
-        ...(hosts.length ? [group("div", "lineup", ...hosts.map(({ hostId, label, connectionState }) =>
-          pill(`${label || hostId} · ${words(connectionState)}`, hostTones[connectionState] ?? "")))] : []),
-        ...(control === undefined ? [] : [controlLine]));
+      const i = result.ownerInteractionsPerUnit;
+      const perDay = number(i.decisionPromptsPerDay);
+      const badge = baselineBadge(i.decisionPromptsPerDay, s5PerDay(result));
+      activity.replaceChildren(el("p", "Decision prompts", "kpi-lbl"),
+        group("div", "hero", el("strong", perDay, "big"), ...(perDay === "—" ? [] : [el("span", "/ day", "unit")]), ...(badge ? [badge] : [])),
+        note(`${number(i.shippedUnits)} shipped · ${number(i.mergedPrs)} PRs · ${number(i.completedGoals)} goals`),
+        factoryChart(result));
     });
   }
 
@@ -1725,9 +1733,9 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         opsBand("Open Waits", waitRows(health, digest.sections.lanes), "No open waits."),
         opsBand("Active Runs", runRows(health.activeRuns.filter(({ id }) => !stalledIds.has(id)), health.agents, stalledIds), "No active runs."),
         opsBand("Stalled Runs", runRows(health.stalledRuns, health.agents, stalledIds), "No stalled runs."),
-        opsBand("Global Policy Alerts", alertRows(alerts), "No active alerts."),
-        opsBand("Global Open PRs", prRows(prs, "system"), "No GitHub PRs."),
-        opsBand("Global Open Friction", frictionRows(friction), "No open friction."));
+        opsBand("Policy Alerts", alertRows(alerts), "No active alerts."),
+        opsBand("Open PRs", prRows(prs, "system"), "No GitHub PRs."),
+        opsBand("Open Friction", frictionRows(friction), "No open friction."));
       markdown.textContent = digest.markdown;
       preview.replaceChildren(el("span", `${digest.window === "weekly" ? "Weekly" : digest.window} digest · `),
         ...(digest.generatedAt ? [age(digest.generatedAt, "generated "), el("span", " · ")] : []),
@@ -1740,7 +1748,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         : renderedWindow === digestWindow ? "" : `Showing the ${renderedWindow} digest; ${digestWindow} is unavailable.`;
       copy.disabled = copying || renderedWindow === undefined;
     });
-    target.append(heading("System"), band("Owner Digest", group("div", "lineup", windows, copy, digestStatus), preview, reader), output);
+    target.append(band("Owner Digest", group("div", "lineup", windows, copy, digestStatus), preview, reader), output);
   }
 
   function spendAmount(spend) {
@@ -1857,16 +1865,15 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     let actionError;
     let restoreSelection;
     let lanes = [];
-    const folders = [["pending", "Pending"], ["deferred", "Deferred"], ["resolved", "Resolved"], ["reminders", "Reminders"]];
+    const folders = [["pending", "Pending"], ["deferred", "Deferred"], ["resolved", "History"], ["reminders", "Reminders"]];
     const tabs = segments(folders, tab, (value) => {
       tab = value;
       selected = undefined;
       reading = false;
       confirmation = actionError = undefined;
       renderInbox();
-    }, "Inbox folders");
-    const header = heading("Decisions Inbox", tabs);
-    header.classList.add("inbox-head");
+    }, "Inbox folders", "seg wide");
+    const header = group("div", "inbox-head", tabs);
     target.append(header, inbox);
 
     function renderInbox(focusPane = false) {
@@ -1880,7 +1887,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       inbox.classList.toggle("reading", reading && Boolean(active));
       list.replaceChildren();
       if (!entries?.length) {
-        list.append(note(entries ? `No ${tab} items.` : "Loading…"));
+        list.append(note(entries ? `No ${tab === "resolved" ? "decided" : tab} items.` : "Loading…"));
         pane.replaceChildren(...(confirmation ? [note(confirmation)] : []));
         return;
       }
@@ -1892,9 +1899,12 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
           renderInbox(true);
         }, "inbox-item");
         item.setAttribute("aria-current", String(entry.id === selected));
-        item.append(group("div", "lineup", pill(reminderTab ? "Reminder" : words(entry.status), entry.status === "pending" ? "warn" : ""),
-          age(entry.createdAt, "opened "), ...(entry.status === "deferred" && entry.decidedAt ? [age(entry.decidedAt, "deferred ")] : [])),
-        el("strong", entry.title ?? entry.summary));
+        // Pending and Deferred already name the status; History shows each outcome.
+        const entryLane = lanes.find(({ id }) => id === entry.laneId)?.name;
+        item.append(el("strong", entry.title ?? entry.summary, "t1"), group("span", "meta",
+          ...(tab === "resolved" ? [pill(words(entry.status))] : []), age(entry.createdAt, "opened "),
+          ...(entry.status === "deferred" && entry.decidedAt ? [age(entry.decidedAt, "deferred ")] : []),
+          ...(entryLane ? [el("span", entryLane)] : [])));
         list.append(item);
         if (entry.id === selected) restoreSelection = item;
       }
@@ -1902,7 +1912,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         reading = false;
         inbox.classList.remove("reading");
         restoreSelection?.focus();
-      }, "lineup inbox-back btn-ghost");
+      }, "inbox-back btn-ghost");
       back.prepend(icon("back"));
       pane.replaceChildren(back);
       if (confirmation) {
@@ -1914,8 +1924,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       if (reminderTab) {
         pane.append(el("h2", active.summary), metadata([["Created", timestamp(active.createdAt)], ["Lane", laneName], ["Details", active.detail]]));
       } else {
-        pane.append(...decisionContent(active, laneName));
-        if (active.status === "pending" || active.status === "deferred") pane.append(quickAction(active, back));
+        // Actions sit under the recommendation they act on; the record details follow.
+        const [header, recommendation, details] = decisionContent(active, laneName);
+        const actionable = active.status === "pending" || active.status === "deferred";
+        pane.append(header, recommendation, ...(actionable ? [quickAction(active, back)] : []), details);
       }
       if (focusPane) {
         const title = pane.querySelector("h2");
@@ -1924,7 +1936,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       }
     }
     function quickAction(decision, back) {
-      const section = group("section", "action-area stack", el("h3", "Quick Action"));
+      const section = group("section", "action-area stack");
       const status = note(actionError ?? "");
       status.setAttribute("role", "status");
       const reply = el("textarea", "", "reply-input");
@@ -1932,10 +1944,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       reply.placeholder = "Write a reply…";
       reply.value = drafts.get(decision.id) ?? "";
       reply.addEventListener("input", () => { drafts.set(decision.id, reply.value); });
-      const approve = button("Approve Recommendation", () => start("approve", approve), "btn-primary");
+      const approve = button("Approve", () => start("approve", approve), "btn-primary");
       const defer = button("Defer", () => start("defer", defer), "btn-ghost");
-      const send = button("Send Reply", () => start("reply", send), "btn-ghost");
-      const confirmPanel = el("div", "", "rec-strip stack");
+      const send = button("Reply", () => start("reply", send), "btn-ghost");
+      const confirmPanel = el("div", "", "confirm-strip");
       confirmPanel.hidden = true;
       const controls = [approve, defer, send, reply, back, ...tabs.children, ...list.querySelectorAll("button")];
       function setBusy(value) {
@@ -1975,7 +1987,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
             confirm.disabled = cancel.disabled = true;
             void submit(action, confirmationToken, noteText, trigger);
           }, "btn-primary");
-          confirmPanel.replaceChildren(note("Confirm within 2 minutes."), group("div", "lineup", confirm, cancel));
+          confirmPanel.replaceChildren(note("Confirm within 2 minutes."), group("div", "acts", confirm, cancel));
           confirmPanel.hidden = false;
           status.textContent = "";
           confirm.focus();
@@ -2003,8 +2015,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
           showError(failure, trigger);
         }
       }
-      section.append(group("div", "lineup", approve, ...(decision.status === "pending" ? [defer] : [])), reply,
-        group("div", "lineup", send, status), confirmPanel);
+      section.append(group("div", "acts", approve, ...(decision.status === "pending" ? [defer] : [])), reply,
+        group("div", "acts", send, status), confirmPanel);
       return section;
     }
 
@@ -2096,21 +2108,21 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       const state = laneState(lane, goal, scoped.some(isOwnerAlert), waiting.has(lane.ownerAgentId) || laneDecisions.length > 0);
       return { lane, goal, state, decisions: laneDecisions, alerts: scoped };
     });
-    return { directory, decisions };
+    return { directory, decisions, health };
   }
   function lanesView(target) {
     const search = el("input", "", "search");
     search.type = "search";
     search.placeholder = "Search lanes";
     search.setAttribute("aria-label", "Search lanes");
-    const list = el("section");
+    const list = el("section", "", "card lane-list");
     let filter = "all";
     let directory;
     const filters = segments([["all", "All"], ...Object.entries(laneLabels).slice(0, 4)], filter, (value) => {
       filter = value;
       if (directory) renderDirectory();
     }, "Lane status");
-    target.append(heading("Lanes", search), filters, list);
+    target.append(group("div", "toolbar", search, filters), list);
     search.addEventListener("input", () => { if (directory) renderDirectory(); });
     function renderDirectory() {
       const query = search.value.trim().toLowerCase();
@@ -2144,11 +2156,11 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   function githubPr(value) {
     return typeof value === "string" && /^https:\/\/github\.com\/[a-z\d-]+\/(?!\.{1,2}\/)[\w.-]+\/pull\/[1-9]\d*$/i.test(value) ? value : undefined;
   }
-  function laneDetail(target, { slug, ...selected }) {
-    const title = el("h1", "Lane");
+  function laneDetail(target, { slug }) {
+    const back = { href: "#lanes", label: "Lanes" };
+    setTitle("Lane", back);
     const stateBadge = el("span");
-    const back = link("← Lanes", "#lanes", "back-link");
-    const header = group("header", "sec-head", title, stateBadge, back);
+    const header = group("div", "lineup", stateBadge);
     const body = el("section", "", "stack");
     body.dataset.skeleton = "bands";
     const panel = el("div", "", "stack");
@@ -2171,7 +2183,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     ]);
     load(body, request, ([detail, { health, digest, alerts, friction, prs, stalledIds }]) => {
       if (!detail) {
-        title.textContent = "Lane unavailable";
+        setTitle("Lane unavailable", back);
         stateBadge.textContent = "";
         body.replaceChildren(note("This lane could not be found."));
         return;
@@ -2192,8 +2204,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       const state = laneState(lane, goal, scopedAlerts.length > 0, decisions.length > 0
         || agents.some(({ id, status }) => id === lane.ownerAgentId && status === "waiting"));
 
-      breadcrumbs({ ...selected, slug }, lane.name);
-      title.textContent = lane.name;
+      setTitle(lane.name, back);
       stateBadge.textContent = laneLabels[state];
       stateBadge.className = `pill ${state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : ""}`;
       panels = {
@@ -2238,7 +2249,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     }));
     tabs.setAttribute("aria-label", "Adoption data");
     const panel = el("section", "", "adoption-list");
-    target.append(heading("Adoption"), group("div", "stack", tabs, panel));
+    target.append(group("div", "stack", tabs, panel));
     load(panel, () => read("/v1/adoption"), (summary) => {
       const items = adoptionItems(summary)[kind];
       // GitHub traffic views arrive with a separate sync; until any product has them the column is all dashes.
@@ -2257,15 +2268,16 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
   }
   function adoptionDetail(target, selected) {
     const { kind, key } = selected;
+    const back = { href: `#adoption/${kind}`, label: adoptionTabs.find(([value]) => value === kind)[1] };
+    setTitle("Adoption", back);
     const panel = el("section", "", "stack");
-    target.append(heading("Adoption detail"), panel);
+    target.append(panel);
     load(panel, () => read(`/v1/adoption/detail?${new URLSearchParams({ kind, key })}`), ({ snapshots, dailyTraffic }) => {
       const latest = snapshots.at(-1);
       if (!latest) { panel.replaceChildren(note("No snapshots recorded.")); return; }
       const name = adoptionName(kind, latest);
       const title = kind === "post" && name.length > 100 ? `${name.slice(0, 97)}…` : name;
-      target.querySelector("h1").textContent = title;
-      breadcrumbs(selected, title);
+      setTitle(title, back);
       const labels = kind === "product" ? [["Stars", "stars"], ["Forks", "forks"], ["npm Downloads (7d)", "npmDownloads7d"]]
         : kind === "page" ? [["Views (7d)", "pageviews7d"], ["Visitors (7d)", "visitors7d"], ["Daily views", "pageviewsDay"]]
           : [["Likes", "likeCount"], ["Reposts", "repostCount"], ["Replies", "replyCount"]];
@@ -2369,7 +2381,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     confirmation.hidden = true;
     const contents = el("div");
     const authRequired = proxyAuth ? "" : "Sign in through Cloudflare Access to make changes.";
-    target.append(heading("Control"), group("div", "control", tabs, warnings,
+    target.append(group("div", "control", tabs, warnings,
       ...(authRequired ? [note(authRequired)] : []), confirmation, contents));
 
     let hosts = [];
@@ -2847,18 +2859,48 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 
   let pairingCallback = takePairingCallback();
 
+  // More: grouped rows for the pages outside the tab bar, Appearance, and app actions.
+  function moreView(target) {
+    const pageRow = (page, value) => {
+      const row = link("", `#${page}`, "mrow");
+      row.append(icon(page), el("span", routes[page], "lbl"), ...(value ? [value] : []), icon("chev", "icon chev"));
+      return row;
+    };
+    const actionRow = (name, label, run) => {
+      const row = button("", run, "mrow");
+      row.append(icon(name), el("span", label, "lbl"));
+      return row;
+    };
+    const session = group("div", "mrow", icon("session"), el("span", "Session", "lbl"),
+      el("span", proxyAuth ? "Cloudflare Access" : "Local link", "val"));
+    target.append(
+      el("h2", "Operate", "grp-l"),
+      group("div", "card list", pageRow("control", moreHint), pageRow("factory"), pageRow("adoption"), pageRow("system", systemHint)),
+      el("h2", "Appearance", "grp-l"),
+      group("div", "card appear", group("div", "appear-h", icon("appearance"), el("span", "Theme")),
+        segments([["system", "System"], ["dark", "Dark"], ["light", "Light"]], theme, setTheme, "Theme", "seg wide")),
+      el("h2", "App", "grp-l"),
+      group("div", "card list", actionRow("copy", "Copy digest Markdown", copyDigest), actionRow("refresh", "Refresh now", refreshView), session));
+    if (!token && !proxyAuth) return;
+    // Control pairings are an owner read that is never cached; a lost session still signs out through read().
+    void read("/v1/m4/hosts").then(({ hosts }) => {
+      const paired = hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
+      moreHint.textContent = `${number(paired.length)} paired${pairingExpiry(paired)}`;
+    }).catch(() => { moreHint.textContent = ""; });
+  }
+
   const palette = byId("palette");
   const commandInput = byId("cmd-input");
   const results = byId("cmd-results");
   const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
-  byId("shortcut").textContent = shortcut;
+  byId("cmd-open").title = `Search (${shortcut})`;
   byId("cmd-open").setAttribute("aria-keyshortcuts", "Control+k Meta+k");
-  byId("cmd-open").prepend(icon("search"));
+  byId("cmd-open").append(icon("search"));
   const quickCommands = [
     { label: "Copy Digest MD", run: copyDigest },
     { label: "Toggle Theme", run: toggleTheme },
   ];
-  const pageCommands = Object.entries(routes).map(([page, [label]]) => ({ label, href: `#${page}`, section: "Page" }));
+  const pageCommands = Object.entries(routes).map(([page, label]) => ({ label, href: `#${page}`, section: "Page" }));
   let searchItems = [];
   let commandIndex = 0;
   let visibleCommands = [];
@@ -2938,14 +2980,13 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     if (sessionEnded) return;
     if (location.hash === "#report" || location.hash === "#digests") history.replaceState(null, "", "#overview");
     const selected = pairingCallback ? { page: "control", tab: "pairing" } : route();
-    for (const { page, item } of navItems) {
-      if (page === selected.page) item.setAttribute("aria-current", "page");
+    // One active tab: pages reached through More keep More highlighted in the tab bar.
+    for (const { page, item, mobile } of navItems) {
+      const active = mobile && morePages.includes(selected.page) ? "more" : selected.page;
+      if (page === active) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
-    if (morePages.includes(selected.page)) moreToggle.setAttribute("aria-current", "page");
-    else moreToggle.removeAttribute("aria-current");
-    if (moreSheet.open) moreSheet.close();
-    breadcrumbs(selected);
+    setTitle(routes[selected.page], morePages.includes(selected.page) ? moreBack : undefined);
     view.classList.remove("flush");
     view.replaceChildren();
     refreshGeneration++;
@@ -2953,7 +2994,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     byId("snapshot-banner").hidden = true;
     updateSnapshotAge();
     if (!token && !proxyAuth) {
-      view.append(heading(selected.page === "overview" ? "Home" : routes[selected.page][0]), note("Open the CLI’s dashboard URL with its token fragment."));
+      view.append(note("Open the CLI’s dashboard URL with its token fragment."));
     } else {
       const snapshot = { updatedAt: null, loads: [{
         request: () => Promise.all([read("/v1/hosts"), read("/v1/decisions?status=pending&authority=owner")]),
@@ -2963,16 +3004,15 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       if (selected.slug) laneDetail(view, selected);
       else if (selected.key) adoptionDetail(view, selected);
       else ({ overview: overviewView, decisions: decisionsView, lanes: lanesView, factory: factoryView, adoption: adoptionView, system: systemView,
-        control: controlView })[selected.page](view, selected);
+        control: controlView, more: moreView })[selected.page](view, selected);
       mountingView = undefined;
       renderCached(snapshot);
       void refreshView();
     }
     if (focus) {
       window.scrollTo(0, 0);
-      const title = view.querySelector("h1");
-      title.tabIndex = -1;
-      title.focus({ preventScroll: true });
+      pageTitle.tabIndex = -1;
+      pageTitle.focus({ preventScroll: true });
     }
   }
   window.addEventListener("hashchange", () => navigate(true));
