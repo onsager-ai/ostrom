@@ -98,23 +98,6 @@ export async function readConnectorState(stateDir: string, hostId: string): Prom
   return state;
 }
 
-async function withStateLock<T>(directory: string, action: () => Promise<T>): Promise<T> {
-  const lockPath = join(directory, ".lock");
-  let lock;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try { lock = await open(lockPath, "wx", 0o600); break; }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const info = await lstat(lockPath);
-      if (Date.now() - info.mtimeMs < 60_000) throw new Error("Connector state is locked by another process");
-      await unlink(lockPath);
-    }
-  }
-  if (!lock) throw new Error("Could not lock connector state");
-  try { return await action(); }
-  finally { await lock.close(); await unlink(lockPath).catch(() => {}); }
-}
-
 async function replaceConnectorState(directory: string, path: string, state: ConnectorState): Promise<void> {
   const temp = join(directory, randomUUID() + ".tmp");
   const file = await open(temp, "wx", 0o600);
@@ -135,17 +118,15 @@ async function replaceConnectorState(directory: string, path: string, state: Con
 export async function writeConnectorState(stateDir: string, state: ConnectorState): Promise<string> {
   const path = connectorStatePath(stateDir, state.hostId);
   const directory = await connectorDirectory(stateDir, true);
-  await withStateLock(directory, () => replaceConnectorState(directory, path, state));
+  await replaceConnectorState(directory, path, state);
   return path;
 }
 
 export async function clearConnectorToken(stateDir: string, hostId: string, token: string): Promise<void> {
   const path = connectorStatePath(stateDir, hostId);
   const directory = await connectorDirectory(stateDir);
-  await withStateLock(directory, async () => {
-    const state = await readConnectorState(stateDir, hostId);
-    if (state.hostId !== hostId || state.connectorToken !== token) return;
-    delete state.connectorToken;
-    await replaceConnectorState(directory, path, state);
-  });
+  const state = await readConnectorState(stateDir, hostId);
+  if (state.hostId !== hostId || state.connectorToken !== token) return;
+  delete state.connectorToken;
+  await replaceConnectorState(directory, path, state);
 }

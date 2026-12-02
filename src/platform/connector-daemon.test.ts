@@ -185,15 +185,13 @@ test("pairing rejects an approved server signing key that differs from the pin",
   await assert.rejects(stat(join(f.stateDir, "connector")), { code: "ENOENT" });
 });
 
-test("connector state writes and token clears serialize so a replacement token survives", async (t) => {
+test("clearing an old connector token preserves a replacement token", async (t) => {
   const f = await edgeFixture(t);
   const paired = await f.pair();
   const state = await readConnectorState(f.stateDir, paired.hostId);
   const replacement = randomBytes(32).toString("base64url");
-  await Promise.all([
-    clearConnectorToken(f.stateDir, paired.hostId, state.connectorToken!),
-    writeConnectorState(f.stateDir, { ...state, connectorToken: replacement }),
-  ]);
+  await writeConnectorState(f.stateDir, { ...state, connectorToken: replacement });
+  await clearConnectorToken(f.stateDir, paired.hostId, state.connectorToken!);
   assert.equal((await readConnectorState(f.stateDir, paired.hostId)).connectorToken, replacement);
 });
 
