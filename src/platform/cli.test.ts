@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
+import { createServer, type AddressInfo } from "node:net";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -438,8 +439,18 @@ test("dashboard CLI starts with Cloudflare Access and no token file", async (t) 
 });
 
 test("dashboard CLI uses a requested port", async (t) => {
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const address = probe.address() as AddressInfo;
+  const port = address.port;
+  await new Promise<void>((resolve, reject) => {
+    probe.close((error) => error ? reject(error) : resolve());
+  });
+  assert.ok(port > 0);
+
   const script = fileURLToPath(new URL("./ostrom-cli.ts", import.meta.url));
-  const child = spawn(process.execPath, [script, "daemon", "dashboard", "--port", "4822", "--json"],
+  const child = spawn(process.execPath, [script, "daemon", "dashboard", "--port", String(port), "--json"],
     { stdio: ["ignore", "pipe", "pipe"] });
   const exited = once(child, "exit");
   t.after(async () => {
@@ -455,7 +466,7 @@ test("dashboard CLI uses a requested port", async (t) => {
     exited.then(() => { throw new Error(`dashboard exited before listening: ${stderr}`); }),
   ]);
   const result = JSON.parse(String(ready)) as { url: string };
-  assert.equal(new URL(result.url).port, "4822");
+  assert.equal(new URL(result.url).port, String(port));
   child.kill("SIGTERM");
   assert.deepEqual(await exited, [0, null]);
 });
