@@ -281,7 +281,6 @@ export async function loadAdoptionKirznerConfig(
     return { projectSlug, slug, pathPrefixes: vercelPaths(pathPrefixes, "Vercel pathPrefixes"),
       trackedPaths: vercelPaths(trackedPaths, "Vercel trackedPaths") };
   });
-  if (!actors.length && !uris.length && !projects.length) throw new Error("adoption Kirzner config requires actors, uris, or projects");
   return { baseUrl: url.origin, actors, uris, projects };
 }
 

@@ -515,6 +515,28 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .adoption-list > div { padding: 3px }
 .adoption-list > p { padding: 14px }
 .adoption-list .data-head { position: sticky; top: 0; z-index: 1; background: var(--surface) }
+.adoption-tabs { padding: 4px; border-radius: 12px }
+.subtabs.adoption-tabs > * { flex: 1 1 auto; min-width: min-content; border-radius: 8px; font-size: 15px }
+.adoption-tabs > [aria-current="page"] { background: var(--raised); color: var(--ink); text-decoration: underline }
+.publication-list { padding: 4px; border-radius: 12px; font-size: 15px }
+.publication-list > p { font-size: inherit }
+.publication-row {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 12rem);
+  align-items: start; gap: 12px; position: relative; border-radius: 8px; padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+.publication-row + .publication-row::before {
+  content: ""; position: absolute; top: 0; left: 16px; right: 0; border-top: 1px solid var(--line);
+}
+.publication-head, .publication-meta { color: var(--muted) }
+.publication-title { font-size: inherit; font-weight: 650 }
+.publication-list a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px }
+.publication-time { font-variant-numeric: tabular-nums }
+@media (width <= 540px) {
+  .publication-head { display: none }
+  .publication-head + .publication-row::before { border-top: 0 }
+  .publication-row { grid-template-columns: minmax(0, 1fr); gap: 4px }
+}
 .grp-l { color: var(--muted); font-size: 13px; font-weight: 550; margin-bottom: -8px }
 .mrow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 8px 14px; text-align: left; color: var(--ink) }
 .mrow .lbl { flex: 1; min-width: 0; font-weight: 550 }
@@ -1195,7 +1217,7 @@ dialog.fleet-inspector {
     more: "More",
   };
   const controlTabs = [["threads", "Threads"], ["pairing", "Machine Pairing"], ["audit", "Audit Trail"]];
-  const adoptionTabs = [["product", "Open-Source"], ["post", "Published Posts"], ["page", "Blog Views"]];
+  const adoptionTabs = [["product", "Open-Source"], ["post", "Published Posts"], ["publication", "Publications"], ["page", "Blog Views"]];
   const routeLink = (kind, key) => `#adoption/${kind}/${encodeURIComponent(key)}`;
   function route(hash = location.hash) {
     const [page, kind, key, extra, tail] = hash.slice(1).split("/");
@@ -1216,6 +1238,7 @@ dialog.fleet-inspector {
       } catch { return { page: "lanes" }; }
     }
     if (page === "adoption" && adoptionTabs.some(([value]) => value === kind) && extra === undefined) {
+      if (kind === "publication") return { page, kind };
       try { return { page, kind, key: key ? decodeURIComponent(key) : undefined }; } catch { return { page, kind }; }
     }
     return { page: Object.hasOwn(routes, page) ? page : "overview" };
@@ -1228,7 +1251,7 @@ dialog.fleet-inspector {
     control: "Threads, pairing and audit",
     system: "Hosts, runs and agent waits",
     factory: "Throughput, CI and spend",
-    adoption: "Open-source, posts and blog views",
+    adoption: "Open-source, posts, publications and blog views",
   };
   // Values shown on the More rows; they live outside any one view so status reads can update them.
   const moreHint = el("span", "", "val");
@@ -3153,16 +3176,51 @@ dialog.fleet-inspector {
   function adoptionItems(summary) {
     return { product: summary.products, post: summary.publishedPosts.posts, page: summary.pageViews };
   }
+  function publicationLink(label, value, className) {
+    const url = typeof value === "string" && /^https?:\/\//i.test(value) && !/[\s\\\p{Cc}]/u.test(value) ? URL.parse(value) : null;
+    if (!url || (url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) return null;
+    const node = link(label, url.href, className);
+    node.setAttribute("target", "_blank");
+    node.setAttribute("rel", "noopener noreferrer");
+    return node;
+  }
+  function publicationRows(publications) {
+    if (!publications.length) return [note("No publications recorded yet")];
+    const head = group("header", "publication-row publication-head",
+      ...["Title", "Channel", "Campaign", "Posted"].map((label) => el("span", label)));
+    head.setAttribute("aria-hidden", "true");
+    return [head, ...publications.map(({ title, channel, campaignSlug, postedAt, postedUrl, targetUrl }) => {
+      const target = publicationLink("Target URL", targetUrl);
+      const date = Date.parse(postedAt);
+      let time = el("span", "—", "publication-time");
+      if (Number.isFinite(date)) {
+        const iso = new Date(date).toISOString();
+        time = el("time", timestamp(iso), "publication-time");
+        time.setAttribute("datetime", iso);
+      }
+      return group("article", "publication-row",
+        group("div", "publication-name",
+          group("h2", "publication-title", publicationLink(title, postedUrl) ?? el("span", title)),
+          ...(target ? [target] : [])),
+        group("div", "publication-meta", el("span", "Channel: ", "sr-only"), el("span", channel)),
+        group("div", "publication-meta", el("span", "Campaign: ", "sr-only"), el("span", campaignSlug)),
+        group("div", "publication-meta", el("span", "Posted: ", "sr-only"), time));
+    })];
+  }
   function adoptionView(target, { kind = "product" }) {
-    const tabs = group("nav", "subtabs", ...adoptionTabs.map(([value, name]) => {
+    const tabs = group("nav", "subtabs adoption-tabs", ...adoptionTabs.map(([value, name]) => {
       const tab = link(name, `#adoption/${value}`);
       if (value === kind) tab.setAttribute("aria-current", "page");
       return tab;
     }));
     tabs.setAttribute("aria-label", "Adoption data");
-    const panel = el("section", "", "adoption-list");
+    const panel = el("section", "", kind === "publication" ? "adoption-list publication-list" : "adoption-list");
     target.append(group("div", "stack", tabs, panel));
     load(panel, () => read("/v1/adoption"), (summary) => {
+      if (kind === "publication") {
+        panel.replaceChildren(...publicationRows(summary.publications ?? []));
+        return;
+      }
       const items = adoptionItems(summary)[kind];
       // GitHub traffic views arrive with a separate sync; until any product has them the column is all dashes.
       const views = kind !== "product" || items.some(({ views7d }) => views7d != null);

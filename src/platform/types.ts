@@ -646,6 +646,23 @@ export interface AdoptionPageViewSummary {
   wow: (AdoptionPageViewCounts & { baselineDate: string }) | null;
 }
 
+export interface AdoptionPublicationEvent {
+  externalId: string;
+  campaignId: string;
+  campaignSlug: string;
+  postId: string;
+  postSlug: string;
+  title: string;
+  channel: string;
+  lang: string;
+  mode: string;
+  status: "posted";
+  targetUrl: string | null;
+  postedUrl: string | null;
+  postedAt: string | null;
+  capturedAt: string;
+}
+
 export interface AdoptionSummary {
   observedAt: string;
   products: Array<{
@@ -657,6 +674,7 @@ export interface AdoptionSummary {
     clones7dDelta: number | null;
   }>;
   publishedPosts: { profiles: AdoptionSocialProfileSummary[]; posts: AdoptionPostSummary[] };
+  publications: AdoptionPublicationEvent[];
   pageViews: AdoptionPageViewSummary[];
 }
 

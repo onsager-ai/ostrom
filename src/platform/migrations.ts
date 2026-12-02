@@ -827,6 +827,25 @@ ${operatorAuditIndexesAndTriggers}
   `
   ALTER TABLE agent ADD COLUMN delegation_json TEXT CHECK (delegation_json IS NULL OR json_valid(delegation_json));
   `,
+  `
+  CREATE TABLE adoption_publication_event (
+    external_id TEXT NOT NULL,
+    campaign_id TEXT NOT NULL,
+    campaign_slug TEXT NOT NULL,
+    post_id TEXT NOT NULL,
+    post_slug TEXT NOT NULL,
+    title TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    lang TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status = 'posted'),
+    target_url TEXT,
+    posted_url TEXT,
+    posted_at TEXT,
+    captured_at TEXT NOT NULL,
+    PRIMARY KEY (campaign_id, post_id, channel)
+  ) STRICT;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
