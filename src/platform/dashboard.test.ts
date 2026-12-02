@@ -1702,7 +1702,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
         indexedDB: storage.api,
         BroadcastChannel: FakeChannel,
         caches: { async keys() { return [...shellCaches]; }, async delete(key: string) { return shellCaches.delete(key); } },
-        navigator: { platform: "", serviceWorker: { controller: { postMessage(message: unknown) { workerMessages.push(message); } } } },
+        navigator: { platform: "", serviceWorker: { controller: { postMessage(message: unknown) { workerMessages.push(structuredClone(message)); } } } },
       },
     });
     await browserTurn();

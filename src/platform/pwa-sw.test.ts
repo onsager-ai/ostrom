@@ -51,7 +51,7 @@ async function serviceWorker(network: Network, { immediateTimeout = false } = {}
     async skipWaiting() {},
     clients: {
       async claim() {},
-      async matchAll() { return [{ postMessage(message: unknown) { posted.push(message); } }]; },
+      async matchAll() { return [{ postMessage(message: unknown) { posted.push(structuredClone(message)); } }]; },
     },
   };
   runInNewContext(source, {
