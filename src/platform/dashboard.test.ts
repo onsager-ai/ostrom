@@ -1676,7 +1676,8 @@ test("M4 dashboard-sensitive reads require Access-authenticated owners and write
   assert.equal(approved.status, 200);
   assert.equal(JSON.parse(approved.body).decidedBy, owner);
   assert.equal(JSON.parse(approved.body).status, "approved");
-  assert.deepEqual(store.listOperatorAudit({ action: "decision_approve" }).map(({ outcome }) => outcome), ["succeeded", "intent"]);
+  // The Access-authenticated viewer reaches the API, where the owner check records the denial.
+  assert.deepEqual(store.listOperatorAudit({ action: "decision_approve" }).map(({ outcome }) => outcome), ["succeeded", "intent", "denied"]);
 });
 
 test("a local dashboard bearer without an authenticated owner email cannot write M4", async (t) => {
