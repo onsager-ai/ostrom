@@ -298,6 +298,9 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 .control-warning { padding: 8px 11px; border-radius: var(--radius); color: var(--amber); background: var(--amber-wash) }
 .control-confirm { border-color: var(--accent) }
 .control-confirm.destructive { border-color: var(--amber) }
+.control-fingerprint { display: block; padding: 8px 10px; background: var(--canvas); color: var(--ink); border: 1px solid var(--line);
+  border-radius: var(--radius); font-size: inherit; overflow-wrap: anywhere }
+.control .btn-danger { color: var(--risk) }
 .control-audit { display: grid; gap: 8px }
 .control-audit-row { display: grid; gap: 5px; padding: 10px 0; border-bottom: 1px solid var(--line) }
 .control-audit-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px }
@@ -306,6 +309,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 .control-session { grid-area: session }
 .control-start { grid-area: start }
 .control-warning a { text-decoration: underline }
+@media (width < 960px), (pointer: coarse) {
+  .control :is(button, a) { min-width: 44px }
+  .control-warning a { display: inline-flex; align-items: center; min-height: 44px }
+}
 @media (width < 690px) {
   .control-thread-grid { grid-template-areas: "live" "session" "start"; grid-template-rows: auto }
 }
@@ -540,13 +547,14 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     }
     const response = await fetch(path, request);
     if (!response.ok) {
-      const failure = payload !== undefined && path.startsWith("/v1/m4/") ? await response.json().catch(() => null) : null;
+      const failure = path.startsWith("/v1/m4/") ? await response.json().catch(() => null) : null;
       throw Object.assign(new Error(failure?.error ?? `Platform returned HTTP ${response.status}.`),
         { status: response.status, code: failure?.code });
     }
     return response.json();
   }
   function errorMessage(error) {
+    if (error.code === "owner_identity_required") return "A verified owner sign-in through Cloudflare Access is required.";
     if (error.status === 401) return "Dashboard authorization expired or is missing. Reopen the dashboard and try again.";
     if (error.status === 403) return "Dashboard access was denied.";
     if (error.status === 404) return "This record is unavailable.";
@@ -581,6 +589,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     const updatedAt = activeView?.updatedAt;
     byId("snapshot-age").textContent = updatedAt == null ? ""
       : `Updated ${duration(Math.max(0, Date.now() - updatedAt))} ago`;
+    activeView?.updateCountdowns?.();
   }
   async function refreshView() {
     if (!activeView) return;
@@ -1035,7 +1044,6 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       if (!card.isConnected) return;
       status.classList.add("load-error");
       status.textContent = error.code === "confirmation_required" ? "Confirmation expired or was already used. Start again."
-        : error.status === 403 ? "A verified owner sign-in through Cloudflare Access is required."
         : error.status === 409 ? "This decision changed. Refresh or open Inbox to see its current status."
         : errorMessage(error);
       showChoices(trigger);
@@ -1877,6 +1885,9 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 
   const connectorLabels = { t3: "T3 Code", orca: "Orca", paseo: "Paseo" };
   const controlHostPath = (id) => "/v1/m4/hosts/" + encodeURIComponent(id);
+  const connectorPairingsPath = "/v1/m4/connector-pairings";
+  const controlSettingsPath = "/v1/m4/settings";
+  const isOutbound = (host) => host.transport === "outbound_connector";
   const pairingStorageKey = "ostrom-m4-oauth";
   function controlCard(title, ...contents) {
     return group("section", "control-card", el("h2", title), ...contents);
@@ -1894,6 +1905,20 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
     if (host.expiryWarning === "expired") return pill("Expired — re-pair required", "err");
     if (host.expiryWarning === "expiring_soon") return pill("Expiring in " + host.daysRemaining + "d", "warn");
     return pill(host.daysRemaining == null ? "Expiry unavailable" : host.daysRemaining + "d remaining");
+  }
+  function fingerprint(value) {
+    return group("div", "control-field", el("strong", "Key fingerprint"), el("code", value, "control-fingerprint"));
+  }
+  function controlHostStatus(host) {
+    const outbound = isOutbound(host);
+    const expiry = expiryBadge(host);
+    if (host.tokenExpiresAt) expiry.title = timestamp(host.tokenExpiresAt);
+    const badges = group("div", "lineup", pill(outbound ? "Connector" : "OAuth"),
+      ...(outbound ? [pill(host.connectorConnected ? "Online" : "Offline", host.connectorConnected ? "good" : "warn")] : []),
+      expiry);
+    return group("div", "stack", badges,
+      ...(outbound ? [host.connectorLastSeenAt ? age(host.connectorLastSeenAt, "Last seen ") : note("No connection recorded."),
+        ...(host.keyFingerprint ? [fingerprint(host.keyFingerprint)] : [])] : []));
   }
   function controlAction(label, run, disabled = "", style = "btn-ghost") {
     const item = button(label, run, style);
@@ -1945,8 +1970,10 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       confirmation.hidden = true;
       confirmation.replaceChildren();
     };
-    async function confirm(label, path, action, payload, onSuccess, { hostId = payload.hostId, secondStep = false, targetLabel } = {}) {
+    async function confirm(label, path, action, payload, onSuccess,
+      { hostId = payload.hostId, secondStep = false, targetLabel, keyFingerprint } = {}) {
       const scope = { action, ...(hostId ? { hostId } : {}), ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
+        ...(payload.userCode ? { userCode: payload.userCode } : {}),
         ...(secondStep ? { secondStep } : {}) };
       const reason = el("input");
       reason.required = true;
@@ -1973,7 +2000,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
           void refreshView();
         } catch (error) {
           issued = null;
-          status.textContent = error.message;
+          status.textContent = error.code === "owner_identity_required" ? errorMessage(error) : error.message;
           submit.title = "";
           submit.disabled = cancel.disabled = false;
         }
@@ -1982,6 +2009,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       const selectedLabel = targetLabel ?? hosts.find(({ id }) => id === hostId)?.hostLabel;
       const card = controlCard("Confirm " + label.toLowerCase(),
         ...(selectedLabel ? [note(selectedLabel)] : []),
+        ...(keyFingerprint ? [fingerprint(keyFingerprint)] : []),
         ...(secondStep ? [controlField("Reason required", reason)] : [note("Confirm within 2 minutes.")]),
         group("div", "lineup", submit, cancel), status);
       card.className += " control-confirm" + (secondStep ? " destructive" : "");
@@ -1998,7 +2026,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
           submit.focus();
         } catch (error) {
           issued = null;
-          status.textContent = error.message;
+          status.textContent = error.code === "owner_identity_required" ? errorMessage(error) : error.message;
           submit.title = "";
           submit.disabled = false;
         }
@@ -2022,6 +2050,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       let selectedSession;
       let sessionGeneration = 0;
       const picker = controlSelect([]);
+      const hostStatus = el("div");
       const sessions = el("div", "", "control-list");
       const sessionPanel = el("div", "", "control-session");
       const start = el("div", "", "control-start");
@@ -2030,12 +2059,17 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         connector = value;
         updatePicker();
       }, "Connector");
-      const live = controlCard("Live sessions", filters, controlField("Host", picker), sessions);
+      const live = controlCard("Live sessions", filters, controlField("Host", picker), hostStatus, sessions);
       live.className += " control-live";
       contents.replaceChildren(group("div", "control-grid control-thread-grid", live, sessionPanel, start));
-      const disabledFor = (host) => authRequired || (host.connectorKind !== "t3" ? "This connector is unavailable." :
-        host.status !== "reachable" || host.expiryWarning === "expired" ? "Pair a reachable host to make changes." :
-        host.accessCeiling === "read-only" ? "This host has read-only access." : "");
+      const unavailable = (host) => {
+        if (!isOutbound(host) && host.connectorKind !== "t3") return "This connector is unavailable.";
+        if (host.status !== "reachable" || host.expiryWarning === "expired") return "Pair a reachable host to make changes.";
+        if (isOutbound(host) && !host.connectorConnected) return "The connector is offline.";
+        return "";
+      };
+      const disabledFor = (host) => authRequired || unavailable(host) ||
+        (host.accessCeiling === "read-only" ? "This host has read-only access." : "");
       function editSession(host, session) {
         const { id: hostId } = host;
         const { sessionId } = session;
@@ -2107,6 +2141,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       }
       async function reload(reset = false) {
         const host = hosts.find(({ id }) => id === selectedHost);
+        hostStatus.replaceChildren(...(host ? [controlHostStatus(host)] : []));
         const generation = ++sessionGeneration;
         if (reset === true) {
           clearConfirmation();
@@ -2116,8 +2151,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
           start.replaceChildren();
           catalogGeneration++;
         }
-        if (!host || host.connectorKind !== "t3" || host.status !== "reachable" || host.expiryWarning === "expired") {
-          sessions.replaceChildren(note(host ? disabledFor(host) : "No hosts match this filter."));
+        if (!host || unavailable(host)) {
+          sessions.replaceChildren(note(host ? unavailable(host) : "No hosts match this filter."));
           return;
         }
         const path = controlHostPath(host.id);
@@ -2143,7 +2178,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         }
       }
       let selectedAccess;
-      const hostAccess = (host) => host && JSON.stringify([host.status, host.accessCeiling, host.expiryWarning === "expired"]);
+      const hostAccess = (host) => host && JSON.stringify([unavailable(host), host.accessCeiling]);
       function updatePicker() {
         const options = hosts.filter((host) => !connector || host.connectorKind === connector);
         picker.replaceChildren(...options.map(({ id, hostLabel }) => {
@@ -2169,6 +2204,8 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       });
       hostsChanged = updatePicker;
     } else if (tab === "pairing") {
+      const pending = el("div", "", "stack");
+      const settings = el("div", "", "stack");
       const hostsList = el("div", "", "stack");
       const handoff = el("div", "", "stack");
       const label = el("input");
@@ -2199,10 +2236,110 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
         startPair.disabled = Boolean(authRequired || connector.value !== "t3");
         connectorNote.textContent = connector.value === "t3" ? "" : "Pairing is unavailable for this connector.";
       });
-      contents.replaceChildren(group("div", "control-grid", controlCard("Paired hosts", hostsList),
-        controlCard("Pair new machine", controlField("Label", label), controlField("HTTPS endpoint URL", endpoint),
+      contents.replaceChildren(group("div", "stack",
+        group("div", "control-grid", controlCard("Pending Host Connectors", pending), controlCard("Credential expiry cap", settings)),
+        group("div", "control-grid", controlCard("Paired hosts", hostsList),
+        controlCard("Pair new machine", note("Legacy OAuth pairing (retires Dec 9)"), controlField("Label", label), controlField("HTTPS endpoint URL", endpoint),
           controlField("Connector", connector), controlField("Pairing method", method), note("Access ceiling · approval-required"),
-          startPair, connectorNote, handoff)));
+          startPair, connectorNote, handoff))));
+
+      // These owner-only reads can fail independently of the public host list.
+      function loadOwnerCard(card, path, render, onError) {
+        load(card, () => read(path).catch((error) => ({ error })), ({ error, ...data }) => {
+          if (error) {
+            card.replaceChildren(loadError(errorMessage(error)));
+            onError();
+          } else render(data);
+        });
+      }
+      let pendingKey;
+      let countdowns = [];
+      function updateCountdowns() {
+        const now = Date.now();
+        for (const { deadline, expiry, approve, deny } of countdowns) {
+          const remaining = deadline - now;
+          expiry.textContent = remaining > 0 ? "Expires in " + duration(remaining) : "Pairing request expired";
+          approve.disabled = deny.disabled = Boolean(authRequired) || remaining <= 0;
+        }
+      }
+      if (mountingView) mountingView.updateCountdowns = updateCountdowns;
+      loadOwnerCard(pending, connectorPairingsPath, ({ pairings }) => {
+        const targets = hosts.filter((host) => isOutbound(host) &&
+          (host.status === "unlinked" || host.expiryWarning === "expired"));
+        const key = JSON.stringify([pairings, targets.map(({ id, hostLabel, connectorKind }) => [id, hostLabel, connectorKind])]);
+        if (pendingKey === key) return;
+        pendingKey = key;
+        countdowns = [];
+        pending.replaceChildren(...pairings.map(({ userCode, hostLabel, connectorKind, detectedTools, keyFingerprint, expiresAt }) => {
+          const eligible = targets.filter((host) => host.connectorKind === connectorKind);
+          const rePair = controlSelect([["", "Add a new host"], ...eligible.map(({ id, hostLabel }) => [id, "Re-pair " + hostLabel])]);
+          const expiry = el("time", "", "muted");
+          expiry.setAttribute("datetime", expiresAt);
+          expiry.title = expiresAt;
+          function review(operation, label) {
+            const hostId = operation === "approve" ? rePair.value : "";
+            const target = eligible.find(({ id }) => id === hostId);
+            const targetLabel = userCode + (target ? " · Re-pair " + target.hostLabel : "");
+            return confirm(label, connectorPairingsPath + "/" + operation, "connector_pair_" + operation,
+              { userCode, ...(hostId ? { hostId } : {}) }, undefined, { targetLabel, keyFingerprint });
+          }
+          const approve = controlAction("Approve pairing", () => review("approve", "Approve pairing"), authRequired, "btn-primary");
+          const deny = controlAction("Deny", () => review("deny", "Deny pairing"), authRequired, "btn-ghost btn-danger");
+          countdowns.push({ deadline: Date.parse(expiresAt), expiry, approve, deny });
+          return group("article", "control-audit-row", fingerprint(keyFingerprint),
+            note("Compare this fingerprint with the one shown on the host before approving."),
+            group("div", "lineup", el("strong", userCode), expiry),
+            note("Self-reported label: " + hostLabel),
+            note("Self-reported tools: " + (detectedTools.join(", ") || "None reported")),
+            ...(eligible.length ? [controlField("Pair with", rePair)] : []),
+            group("div", "lineup", approve, deny));
+        }));
+        if (!pairings.length) pending.append(note("No pending host connectors. Run ostrom connect on a machine to pair."));
+        updateCountdowns();
+      }, () => { pendingKey = undefined; countdowns = []; });
+
+      const cap = el("strong");
+      const capAudit = note("");
+      const days = el("input");
+      days.type = "number";
+      days.step = "1";
+      days.required = true;
+      const capError = note("");
+      capError.setAttribute("role", "status");
+      let currentCap;
+      const capForm = group("div", "stack", cap, capAudit,
+        note("Lowering the cap clamps active connector credentials immediately. Raising it applies only to new or re-approved credentials. No never-expire option."),
+        group("div", "lineup", ...[7, 14, 30, 90].map((preset) => controlAction(preset + "d", () => {
+          days.value = String(preset);
+          capError.textContent = "";
+        }, authRequired))),
+        controlField("Credential expiry cap (days)", days), capError,
+        controlAction("Save expiry cap", () => {
+          const credentialTtlDays = Number(days.value);
+          if (!Number.isInteger(credentialTtlDays) || credentialTtlDays < Number(days.min) || credentialTtlDays > Number(days.max)) {
+            capError.textContent = `Enter a whole number from ${days.min} to ${days.max} days.`;
+            days.focus();
+            return;
+          }
+          capError.textContent = "";
+          void confirm("Save expiry cap", controlSettingsPath, "credential_ttl_update", { credentialTtlDays },
+            (data) => {
+              days.value = String(data.credentialTtlDays);
+              renderSettings(data);
+            }, { targetLabel: `Change the global cap from ${currentCap} to ${credentialTtlDays} days.` });
+        }, authRequired, "btn-primary"));
+      days.disabled = Boolean(authRequired);
+      function renderSettings({ credentialTtlDays, minDays, maxDays, updatedBy, updatedAt }) {
+        if (currentCap === undefined || days.value === String(currentCap)) days.value = String(credentialTtlDays);
+        currentCap = credentialTtlDays;
+        days.min = String(minDays);
+        days.max = String(maxDays);
+        cap.textContent = `Current cap · ${credentialTtlDays} days`;
+        capAudit.textContent = updatedBy ? `Updated by ${updatedBy} · ${timestamp(updatedAt)}`
+          : `Default setting · Initialized ${timestamp(updatedAt)}`;
+        if (settings.children[0] !== capForm) settings.replaceChildren(capForm);
+      }
+      loadOwnerCard(settings, controlSettingsPath, renderSettings, () => { currentCap = undefined; });
 
       function finish(pending, proof) {
         const { hostId, action, path, challengeId, enabled } = pending;
@@ -2257,24 +2394,25 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
       }
       hostsChanged = () => {
         hostsList.replaceChildren(...hosts.map((host) => {
+          const outbound = isOutbound(host);
           const buttonLabel = host.fullAccessOptIn ? "Revoke full-access" : "Enable full-access";
           const hostPath = controlHostPath(host.id);
-          const disabled = authRequired || (host.connectorKind !== "t3" ? "This connector is unavailable." : "");
+          const disabled = authRequired || (!outbound && host.connectorKind !== "t3" ? "This connector is unavailable." : "");
           const fullAccessDisabled = disabled || (!host.capabilities.includes("pair_oauth") && !host.capabilities.includes("pair_code")
             ? "This connector does not support changing access." : "") || (host.status !== "reachable" || host.expiryWarning === "expired"
             || host.accessCeiling === "read-only" ? "An active writable pairing is required." : "");
           return group("div", "control-audit-row", el("strong", host.hostLabel),
             note(connectorLabels[host.connectorKind] + " · " + host.status),
-            group("div", "lineup", pill(host.accessCeiling), expiryBadge(host)),
-            group("div", "lineup", controlAction(buttonLabel, () => {
+            controlHostStatus(host), group("div", "lineup", pill(host.accessCeiling)),
+            group("div", "lineup", ...(outbound ? [] : [controlAction(buttonLabel, () => {
               const enabled = !host.fullAccessOptIn;
               void confirm(buttonLabel, hostPath + "/full-access", enabled ? "full_access_enable" : "full_access_revoke",
                 { enabled, method: method.value }, (result) => showChallenge(result, enabled), { hostId: host.id });
-            }, fullAccessDisabled), controlAction("Unlink host", () => confirm("Unlink host", hostPath + "/unlink",
+            }, fullAccessDisabled)]), controlAction("Unlink host", () => confirm("Unlink host", hostPath + "/unlink",
               "unlink", {}, undefined, { hostId: host.id, secondStep: true }),
             disabled || (!host.capabilities.includes("unlink") ? "This connector does not support unlinking." :
               host.status === "unlinked" ? "This host is already unlinked." : ""))),
-            ...(disabled || fullAccessDisabled ? [note(disabled || fullAccessDisabled)] : []));
+            ...(disabled || (!outbound && fullAccessDisabled) ? [note(disabled || fullAccessDisabled)] : []));
         }));
         if (!hosts.length) hostsList.append(note("No paired hosts."));
       };

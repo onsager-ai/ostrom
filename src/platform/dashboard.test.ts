@@ -887,7 +887,7 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
     await readFile(new URL("../../docs/brand/favicon.svg", import.meta.url), "utf8"));
 });
 
-async function previewFunctions(proxy: boolean, responseFor = (_path: string): unknown => ({ status: "approved" }),
+async function previewFunctions(proxy: boolean, responseFor: (path: string, options: RequestInit) => unknown = () => ({ status: "approved" }),
   { hash, blockedStorage = false }: { hash?: string; blockedStorage?: boolean } = {}) {
   const script = await dashboardScript("./dashboard-v2.html");
   const calls: { path: string; options: RequestInit }[] = [];
@@ -927,7 +927,7 @@ async function previewFunctions(proxy: boolean, responseFor = (_path: string): u
       calls.push({ path, options });
       if (path.includes("conflict")) return { ok: false, status: 409 };
       if (path === "/v1/lanes/missing/detail") return { ok: false, status: 404 };
-      return { ok: true, json: () => responseFor(path) };
+      return { ok: true, json: () => responseFor(path, options) };
     },
   });
   return { functions, calls, routes, token, element, timers, clipboard,
@@ -946,7 +946,10 @@ interface PreviewTestElement {
   title?: string;
   href?: string;
   value: string | number;
-  max?: number;
+  type?: string;
+  min?: number | string;
+  max?: number | string;
+  step?: string;
   open?: boolean;
   disabled?: boolean;
   className: string;
@@ -1483,6 +1486,8 @@ test("mobile uses Home, Inbox, Lanes and More, with Control pinned first in the 
       capabilities: ["unlink"], status: "reachable", accessCeiling: "approval-required",
       daysRemaining: 18, expiryWarning: "expiring_soon",
     }] };
+    if (path === "/v1/m4/connector-pairings") return { pairings: [] };
+    if (path === "/v1/m4/settings") return connectorSettingsFixture;
     if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
     return [];
   }, { hash: "#control/pairing" });
@@ -1526,6 +1531,8 @@ test("Control clears the confirmation tooltip after a token request fails and re
   let submissions = 0;
   const browser = await previewFunctions(true, (request) => {
     if (request === "/v1/m4/hosts") return { hosts: [host] };
+    if (request === "/v1/m4/connector-pairings") return { pairings: [] };
+    if (request === "/v1/m4/settings") return connectorSettingsFixture;
     if (request === "/v1/m4/confirmations") {
       if (++confirmations === 1) throw new Error("Confirmation request failed");
       return { confirmationToken: `confirmation-${confirmations}` };
@@ -1553,6 +1560,150 @@ test("Control clears the confirmation tooltip after a token request fails and re
   await submit.events.get("click")?.();
   assert.deepEqual(browser.calls.filter((call) => call.path === path)
     .map(({ options }) => JSON.parse(String(options.body)).confirmationToken), ["confirmation-2", "confirmation-3"]);
+});
+
+const connectorSettingsFixture = {
+  credentialTtlDays: 30, minDays: 1, maxDays: 365, updatedBy: null, updatedAt: "2026-12-01T09:00:00Z",
+};
+
+function controlTestButton(view: PreviewTestElement, label: string) {
+  const button = previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === label);
+  assert(button, label);
+  return button;
+}
+
+function controlTestPosts({ calls }: Awaited<ReturnType<typeof previewFunctions>>) {
+  return calls.filter(({ options }) => options.method === "POST")
+    .map(({ path, options }) => [path, JSON.parse(String(options.body))]);
+}
+
+test("Control shows pending connector fingerprints and self-reported details as plain text", async () => {
+  const expiresAt = new Date(Date.now() + 8 * 60_000).toISOString();
+  const request = {
+    id: "fixture-pairing", userCode: "ABCD-2345", connectorKind: "t3", status: "pending", expiresAt,
+    hostLabel: '<img src=x onerror="alert(1)">', detectedTools: ["<b>Fixture tool</b>"],
+    keyFingerprint: "sha256:" + "a".repeat(64),
+  };
+  const pairsPath = "/v1/m4/connector-pairings";
+  const hostId = "fixture-unlinked";
+  const hosts = [
+    { id: hostId, hostLabel: "Old connector", connectorKind: "t3", transport: "outbound_connector", status: "unlinked", capabilities: ["unlink"] },
+    { id: "fixture-other-kind", hostLabel: "Other connector", connectorKind: "orca", transport: "outbound_connector", status: "unlinked", capabilities: ["unlink"] },
+    { id: "fixture-oauth", hostLabel: "OAuth machine", connectorKind: "t3", transport: "inbound_oauth", status: "unlinked", capabilities: ["unlink"] },
+  ];
+  let pairings = [request, { ...request, id: "fixture-deny", userCode: "EFGH-6789" }];
+  const browser = await previewFunctions(true, (path, options) => {
+    if (path === "/v1/m4/hosts") return { hosts };
+    if (path === "/v1/m4/settings") return connectorSettingsFixture;
+    if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
+    if (path === pairsPath) return { pairings };
+    if (path === pairsPath + "/approve" || path === pairsPath + "/deny") {
+      const { userCode } = JSON.parse(String(options.body));
+      pairings = pairings.filter((item) => item.userCode !== userCode);
+      return path.endsWith("/approve") ? { hostId, expiresAt } : { ok: true };
+    }
+    return [];
+  }, { hash: "#control/pairing" });
+  await browserTurn();
+  const view = browser.element("view");
+  const first = previewNodes(view).find(({ tag }) => tag === "article");
+  assert(first);
+  const nodes = previewNodes(first);
+  assert(nodes.some(({ tag, textContent }) => tag === "code" && textContent === request.keyFingerprint));
+  assert(nodes.some(({ tag, textContent }) => tag === "strong" && textContent === request.userCode));
+  assert(nodes.some(({ tag, textContent }) => tag === "time" && textContent.startsWith("Expires in ")));
+  assert(nodes.some(({ tag, textContent }) => tag === "p" && textContent === "Self-reported label: " + request.hostLabel));
+  assert(nodes.some(({ tag, textContent }) => tag === "p" && textContent === "Self-reported tools: " + request.detectedTools[0]));
+  assert(!nodes.some(({ tag }) => tag === "img" || tag === "b"));
+
+  const picker = nodes.find(({ tag }) => tag === "select");
+  assert(picker);
+  assert.deepEqual(picker.children.map(({ value }) => value), ["", hostId]);
+  picker.value = hostId;
+  await controlTestButton(first, "Approve pairing").events.get("click")?.();
+  let confirmation = previewNodes(view).find(({ className }) => className.includes("control-confirm"));
+  assert(confirmation);
+  assert.match(previewText(confirmation), /ABCD-2345 · Re-pair Old connector/);
+  assert(previewText(confirmation).includes(request.keyFingerprint));
+  assert.equal(controlTestPosts(browser).length, 1);
+  await controlTestButton(confirmation, "Approve pairing").events.get("click")?.();
+  await browserTurn();
+  await controlTestButton(view, "Deny").events.get("click")?.();
+  confirmation = previewNodes(view).find(({ className }) => className.includes("control-confirm"));
+  assert(confirmation);
+  assert.equal(controlTestPosts(browser).length, 3);
+  await controlTestButton(confirmation, "Deny pairing").events.get("click")?.();
+  await browserTurn();
+  assert.deepEqual(controlTestPosts(browser), [
+    ["/v1/m4/confirmations", { action: "connector_pair_approve", userCode: "ABCD-2345", hostId }],
+    [pairsPath + "/approve", { userCode: "ABCD-2345", hostId, confirmationToken: "fixture-confirmation" }],
+    ["/v1/m4/confirmations", { action: "connector_pair_deny", userCode: "EFGH-6789" }],
+    [pairsPath + "/deny", { userCode: "EFGH-6789", confirmationToken: "fixture-confirmation" }],
+  ]);
+  assert.match(previewText(view), /No pending host connectors\. Run ostrom connect on a machine to pair\./);
+});
+
+test("Control validates and confirms changes to the global connector credential expiry cap", async () => {
+  const settingsPath = "/v1/m4/settings";
+  let saved = connectorSettingsFixture.credentialTtlDays;
+  const browser = await previewFunctions(true, (path, options) => {
+    if (path === "/v1/m4/hosts") return { hosts: [{
+      id: "fixture-connector", hostLabel: "Fixture connector", connectorKind: "t3", transport: "outbound_connector",
+      status: "reachable", connectorConnected: true, capabilities: ["unlink"],
+      daysRemaining: saved === 30 ? 29 : 3, expiryWarning: saved === 30 ? "none" : "expiring_soon",
+    }] };
+    if (path === "/v1/m4/connector-pairings") return { pairings: [] };
+    if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
+    if (path === settingsPath) {
+      if (options.method === "POST") saved = JSON.parse(String(options.body)).credentialTtlDays;
+      return { ...connectorSettingsFixture, credentialTtlDays: saved, updatedBy: saved === 30 ? null : "Fixture owner" };
+    }
+    return [];
+  }, { hash: "#control/pairing" });
+  await browserTurn();
+  const view = browser.element("view");
+  const days = previewNodes(view).find(({ type }) => type === "number");
+  assert(days);
+  assert.deepEqual([days.min, days.max, days.step, days.value], ["1", "365", "1", "30"]);
+  assert.match(previewText(view), /Current cap · 30 days/);
+  const save = controlTestButton(view, "Save expiry cap");
+  for (const invalid of ["", "0", "366", "1.5"]) {
+    days.value = invalid;
+    await save.events.get("click")?.();
+    assert.match(previewText(view), /Enter a whole number from 1 to 365 days/);
+  }
+  assert.deepEqual(controlTestPosts(browser), []);
+  controlTestButton(view, "7d").events.get("click")?.();
+  assert.equal(days.value, "7");
+  await save.events.get("click")?.();
+  await browserTurn();
+  assert.deepEqual(controlTestPosts(browser), [["/v1/m4/confirmations", { action: "credential_ttl_update" }]]);
+  const confirmation = previewNodes(view).find(({ className }) => className.includes("control-confirm"));
+  assert(confirmation);
+  assert.match(previewText(confirmation), /Change the global cap from 30 to 7 days/);
+  await controlTestButton(confirmation, "Save expiry cap").events.get("click")?.();
+  await browserTurn();
+  assert.deepEqual(controlTestPosts(browser)[1], [settingsPath, { credentialTtlDays: 7, confirmationToken: "fixture-confirmation" }]);
+  assert.match(previewText(view), /Current cap · 7 days Updated by Fixture owner · 2026-12-01 09:00 UTC/);
+  assert.match(previewText(view), /Expiring in 3d/);
+});
+
+test("Control keeps legacy pairing and host status visible when owner-only reads are denied", async () => {
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/m4/hosts") return { hosts: [{
+      id: "fixture-oauth", hostLabel: "Fixture OAuth machine", connectorKind: "t3", transport: "inbound_oauth",
+      status: "reachable", capabilities: ["pair_oauth", "unlink"],
+    }] };
+    if (path === "/v1/m4/connector-pairings") throw Object.assign(new Error("Denied"), { status: 403, code: "owner_identity_required" });
+    if (path === "/v1/m4/settings") throw Object.assign(new Error("Denied"), { status: 403, code: "policy_unconfigured" });
+    return [];
+  }, { hash: "#control/pairing" });
+  await browserTurn();
+  const content = previewText(browser.element("view"));
+  assert.match(content, /A verified owner sign-in through Cloudflare Access is required/);
+  assert.match(content, /Dashboard access was denied/);
+  assert.match(content, /Fixture OAuth machine T3 Code · reachable OAuth/);
+  assert.match(content, /Pair new machine.*Browser approval.*12-character host code/);
 });
 
 test("M4 dashboard GETs forward the Access assertion only to M4 routes", async (t) => {
