@@ -235,7 +235,7 @@ test("connector check verifies private configuration, endpoints and the systemd 
   for (const [origin, badUrl] of [
     ["https://hub.example.test", "https://hub.example.test/v1/connector"],
     ["https://hub.example.test", "https://hub.example.test?"],
-    ["https://hub.example.test", "https://hub.example.test#"],
+    ["https://hub.example.test", '"https://hub.example.test#"'],
     ["https://auth.example.test", "https://auth.example.test/v1/connector"],
   ] as const) {
     writeFileSync(envFile, encoded.replace(origin, badUrl), { mode: 0o600 });
