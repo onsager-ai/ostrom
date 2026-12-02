@@ -59,7 +59,7 @@ async function handle(store: TelegramStore, authenticate: ReturnType<typeof tele
     try { data = strictJson(raw); } catch { /* invalid JSON and non-UTF-8 use the fixed refusal */ }
   }
   // A recognized but forbidden kind is an authority failure, independent of its other fields.
-  if (caller === "sentinel" && object(data) && (data["kind"] === "owner_action" || data["kind"] === "digest")) {
+  if (caller === "fleet_manager" && object(data) && (data["kind"] === "owner_action" || data["kind"] === "digest")) {
     store.denySubmission(caller, "sender_not_allowed");
     return fail(403, "request_refused");
   }

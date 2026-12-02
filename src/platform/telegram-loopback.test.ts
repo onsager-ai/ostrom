@@ -35,7 +35,7 @@ function callers(path: string) {
     writeFileSync(file, `${token}\n`, { mode: 0o600 });
     return { token, file, pin: sha256(token) };
   };
-  return { chief: fixture("chief"), sentinel: fixture("sentinel"), outsider: fixture("outsider") };
+  return { chief: fixture("chief"), fleetManager: fixture("fleet_manager"), outsider: fixture("outsider") };
 }
 
 function card(store: PlatformStore, overrides: Partial<Parameters<PlatformStore["createDecision"]>[0]> = {}) {
@@ -130,7 +130,7 @@ async function trial(t: TestContext) {
   let store = PlatformStore.open(path, { now: () => new Date(time) });
   const options: TelegramLoopbackOptions = {
     host: trialHost, port: 0, botApiBaseUrl: mock.url, mockBotToken: fixtureBotToken, owner: fixtureOwner,
-    callerPins: { chief_pm: credentials.chief.pin, sentinel: credentials.sentinel.pin }, now, runLoops: false,
+    callerPins: { chief_pm: credentials.chief.pin, fleet_manager: credentials.fleetManager.pin }, now, runLoops: false,
   };
   let hub: Awaited<ReturnType<typeof startTelegramLoopback>> | undefined;
   t.after(async () => {
@@ -174,7 +174,7 @@ test("hub loops deliver an owner card, preserve an inert reply, and commit one e
   const socketPath = join(dir, "hub.sock");
   const server = await startPlatformApiServer({ store, socketPath, env: {}, telegramLoopback: {
     host: trialHost, port: 0, botApiBaseUrl: mock.url, mockBotToken: fixtureBotToken, owner: fixtureOwner,
-    callerPins: { chief_pm: credentials.chief.pin, sentinel: credentials.sentinel.pin },
+    callerPins: { chief_pm: credentials.chief.pin, fleet_manager: credentials.fleetManager.pin },
   } });
   t.after(() => server.close());
   const url = server.telegramUrl;
@@ -265,9 +265,9 @@ test("reject and defer use Decision Card transitions and PWA changes or dedicate
   assert.deepEqual(f.mock.requests.answerCallbackQuery.map((r) => r["text"]), ["Recorded", "Recorded", "Action unavailable"]);
 });
 
-test("only the two pinned senders can submit and Sentinel is restricted to incidents", async (t) => {
+test("only the two pinned senders can submit and Fleet Manager is restricted to incidents", async (t) => {
   const f = await trial(t);
-  const { chief, sentinel, outsider } = f.credentials;
+  const { chief, fleetManager, outsider } = f.credentials;
   const payload = incident();
   const forged = { ...payload, sender: "chief_pm" };
   for (const candidate of [undefined, outsider.token, "broken"]) {
@@ -277,23 +277,26 @@ test("only the two pinned senders can submit and Sentinel is restricted to incid
   assert.equal((await http(f.hub.url, { token: chief.token, payload, headers: ["Authorization", `Bearer ${chief.token}`] })).status, 403);
   assert.equal((await f.submit(forged)).status, 400);
   assert.equal((await f.submit({ ...payload, chat_id: fixtureOwner.chatId })).status, 400);
-  assert.equal((await f.submit(action(card(f.store).id), sentinel.token)).status, 403);
-  assert.equal((await f.submit(digest(), sentinel.token)).status, 403);
-  assert.equal((await http(f.hub.url, { path: telegramRepliesPath, method: "GET", token: sentinel.token })).status, 403);
-  const ackPath = `${telegramRepliesPath}/${randomUUID()}/ack`;
-  assert.equal((await http(f.hub.url, { path: ackPath, token: sentinel.token })).status, 403);
-  assert.equal((await http(f.hub.url, { path: ackPath, token: chief.token })).status, 404);
+  assert.equal((await f.submit(action(card(f.store).id), fleetManager.token)).status, 403);
+  assert.equal((await f.submit(digest(), fleetManager.token)).status, 403);
+  assert.equal((await http(f.hub.url, { path: telegramRepliesPath, method: "GET", token: fleetManager.token })).status, 403);
+  // Node uses chunked framing for a POST with raw headers unless the length is explicit.
+  const ack = { path: `${telegramRepliesPath}/${randomUUID()}/ack`, headers: ["Content-Length", "0"] };
+  assert.equal((await http(f.hub.url, { ...ack, token: fleetManager.token })).status, 403);
+  assert.equal((await http(f.hub.url, { ...ack, token: chief.token })).status, 404);
   assert.deepEqual(f.store.listTelegramDeliveryStatuses(), []);
   const deniedCli = await cli(f.hub.url, outsider.file, ["submit"], forged);
   assert.equal(deniedCli.code, 1);
   assert.match(deniedCli.stderr, /HTTP 403/);
-  assert.equal((await cli(f.hub.url, sentinel.file, ["replies"])).code, 1);
+  assert.equal((await cli(f.hub.url, fleetManager.file, ["replies"])).code, 1);
   assert.equal((await cli(f.hub.url, chief.file, ["submit"], forged)).code, 1);
-  assert.equal((await cli(f.hub.url, chief.file, ["ack", randomUUID()])).code, 1);
+  const unknownReply = await cli(f.hub.url, chief.file, ["ack", randomUUID()]);
+  assert.equal(unknownReply.code, 1);
+  assert.match(unknownReply.stderr, /HTTP 404/);
 
   const notice = digest();
   assert.equal((await f.submit(notice)).status, 202);
-  assert.equal((await f.submit(payload, sentinel.token)).status, 202);
+  assert.equal((await f.submit(payload, fleetManager.token)).status, 202);
   assert(await f.hub.sendOnce());
   assert(await f.hub.sendOnce());
   assert.equal(await f.hub.sendOnce(), false);
@@ -302,12 +305,14 @@ test("only the two pinned senders can submit and Sentinel is restricted to incid
   })));
 
   const revoked = incident();
-  const queued = await f.submit(revoked, sentinel.token);
+  const queued = await f.submit(revoked, fleetManager.token);
   assert.equal(queued.status, 202);
   await f.restart({ callerPins: { chief_pm: chief.pin } });
-  assert.equal((await f.submit(revoked, sentinel.token)).status, 403);
+  assert.equal((await f.submit(revoked, fleetManager.token)).status, 403);
   assert.equal(await f.hub.sendOnce(), false);
-  assert.equal(f.store.listTelegramDeliveryStatuses().find(({ id }) => id === queued.body["id"])?.reason, "sender_revoked");
+  const delivery = f.store.listTelegramDeliveryStatuses().find(({ id }) => id === queued.body["id"]);
+  assert.equal(delivery?.principal, "fleet_manager");
+  assert.equal(delivery?.reason, "sender_revoked");
   assert.equal(f.mock.requests.sendMessage.length, 2);
 });
 
@@ -346,7 +351,7 @@ test("both listeners and the caller reject alternate authorities and symlinked c
   }
   await assert.rejects(startTelegramLoopback(f.store, { ...f.options, mockBotToken: "invalid" }), /synthetic bot token/);
   await assert.rejects(startTelegramLoopback(f.store, { ...f.options, callerPins: {
-    chief_pm: f.credentials.chief.pin, sentinel: f.credentials.chief.pin,
+    chief_pm: f.credentials.chief.pin, fleet_manager: f.credentials.chief.pin,
   } }), /caller pins/);
   const link = join(directory(t), "link");
   symlinkSync(f.credentials.chief.file, link);
@@ -371,10 +376,10 @@ test("concurrent and restarted retries share a delivery, while changed payloads 
   const excess = digest();
   assert.equal((await f.submit(excess)).status, 429);
   assert.equal((await cli(f.hub.url, f.credentials.chief.file, ["submit"], excess)).code, 1);
-  assert.equal((await f.submit(incident(), f.credentials.sentinel.token)).status, 202);
+  assert.equal((await f.submit(incident(), f.credentials.fleetManager.token)).status, 202);
   assert.equal((await f.submit(incident())).status, 202);
   assert.equal((await f.submit(incident())).status, 202);
-  assert.equal((await f.submit(incident(), f.credentials.sentinel.token)).status, 429);
+  assert.equal((await f.submit(incident(), f.credentials.fleetManager.token)).status, 429);
 
   f.advance(hour);
   assert.equal(await f.hub.sendOnce(), false);
@@ -524,7 +529,9 @@ test("reply inbox is bounded, oldest first and private even for unlinked replies
   await f.hub.pollOnce();
   f.advance(7 * day);
   assert.equal(((await f.inbox()).body["replies"] as TelegramReply[]).length, 0);
-  assert.equal((await http(f.hub.url, { path: `${telegramRepliesPath}/${oldest.id}/ack`, token: f.credentials.chief.token })).status, 404);
+  assert.equal((await http(f.hub.url, {
+    path: `${telegramRepliesPath}/${oldest.id}/ack`, token: f.credentials.chief.token, headers: ["Content-Length", "0"],
+  })).status, 404);
 });
 
 test("429 retries honor global pause, use fresh claims and stop at the third attempt", async (t) => {

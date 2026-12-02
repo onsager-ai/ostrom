@@ -4,7 +4,7 @@ import { decodedBase64, digestPattern, fields, object, sha256, uuidPattern } fro
 import { containsPrivateStatusText } from "./status-mcp-redaction.ts";
 import type { Decision } from "./types.ts";
 
-export const telegramPrincipals = ["chief_pm", "sentinel"] as const;
+export const telegramPrincipals = ["chief_pm", "fleet_manager"] as const;
 export type TelegramPrincipal = typeof telegramPrincipals[number];
 export const telegramChoices = ["approve", "reject", "defer"] as const;
 export type TelegramChoice = typeof telegramChoices[number];
@@ -78,7 +78,7 @@ export function telegramUpdateId(update: unknown): number | null {
 
 export function telegramCredentialLookup(pins: Readonly<Partial<Record<TelegramPrincipal, string>>>) {
   if (Object.keys(pins).some((key) => !telegramPrincipals.some((principal) => principal === key))
-    || (pins.chief_pm !== undefined && pins.chief_pm === pins.sentinel)) {
+    || (pins.chief_pm !== undefined && pins.chief_pm === pins.fleet_manager)) {
     throw new Error("Invalid Telegram caller pins");
   }
   const digests = telegramPrincipals.map((principal) => {
