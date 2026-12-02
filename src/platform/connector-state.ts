@@ -98,30 +98,35 @@ export async function readConnectorState(stateDir: string, hostId: string): Prom
   return state;
 }
 
-export async function writeConnectorState(stateDir: string, state: ConnectorState): Promise<string> {
-  const path = connectorStatePath(stateDir, state.hostId);
-  const directory = await connectorDirectory(stateDir, true);
+async function replaceConnectorState(directory: string, path: string, state: ConnectorState): Promise<void> {
   const temp = join(directory, randomUUID() + ".tmp");
   const file = await open(temp, "wx", 0o600);
   try {
-    try {
-      await file.writeFile(JSON.stringify(state) + "\n", "utf8");
-      await file.sync();
-    } finally {
-      await file.close();
-    }
+    await file.writeFile(JSON.stringify(state) + "\n", "utf8");
+    await file.sync();
+    await file.close();
     await rename(temp, path);
+    const dir = await open(directory, constants.O_RDONLY);
+    try { await dir.sync(); } finally { await dir.close(); }
   } catch (error) {
+    await file.close().catch(() => {});
     await unlink(temp).catch(() => {});
     throw error;
   }
+}
+
+export async function writeConnectorState(stateDir: string, state: ConnectorState): Promise<string> {
+  const path = connectorStatePath(stateDir, state.hostId);
+  const directory = await connectorDirectory(stateDir, true);
+  await replaceConnectorState(directory, path, state);
   return path;
 }
 
 export async function clearConnectorToken(stateDir: string, hostId: string, token: string): Promise<void> {
+  const path = connectorStatePath(stateDir, hostId);
+  const directory = await connectorDirectory(stateDir);
   const state = await readConnectorState(stateDir, hostId);
-  // Leave a replacement credential in place if the host has already been paired again.
-  if (state.connectorToken !== token) return;
+  if (state.hostId !== hostId || state.connectorToken !== token) return;
   delete state.connectorToken;
-  await writeConnectorState(stateDir, state);
+  await replaceConnectorState(directory, path, state);
 }

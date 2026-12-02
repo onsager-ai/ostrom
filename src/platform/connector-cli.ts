@@ -96,7 +96,11 @@ export async function runConnectorCli(argv: readonly string[], {
     return 0;
   } catch (error) {
     if (controller.signal.aborted && values.daemon && !(error instanceof ConnectorCredentialError)) return 0;
-    stderr.write(`ostrom connect: ${error instanceof Error ? error.message : "Connector failed"}\n`);
+    const message = error instanceof Error ? error.message : "Connector failed";
+    stderr.write(`ostrom connect: ${message}\n`);
+    if (message.includes("does not match the configured pin") && message.includes("approved")) {
+      stderr.write("ostrom connect: WARNING: pairing was approved; unlink this host in Ostrom Control.\n");
+    }
     // The service uses this exit status to stop restarting on credentials or pairing identity errors.
     return values.daemon && (error instanceof ConnectorCredentialError || error instanceof ConnectorEnvironmentError) ? 3 : 1;
   } finally {
