@@ -830,7 +830,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v2"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v3"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -845,6 +845,9 @@ test("serves installable dashboard assets before loopback bearer authorization",
     '<meta name="mobile-web-app-capable" content="yes">',
   ]) assert(page.body.includes(tag), tag);
   assert(page.body.includes('navigator.serviceWorker.register("/sw.js")'));
+  // A resumed home-screen app checks for a new shell without reloading itself.
+  assert.match(page.body, /document\.addEventListener\("visibilitychange", \(\) => \{\s*if \(document\.visibilityState === "visible"\) registration\.update\(\)\.catch\(\(\) => \{\}\);/);
+  assert.doesNotMatch(page.body, /controllerchange/);
   const legacy = await read(url, "/legacy");
   assert.equal(legacy.status, 200);
   assert.equal(legacy.body, await readFile(new URL("./dashboard.html", import.meta.url), "utf8"));
@@ -1000,8 +1003,8 @@ test("preview prevents Safari gesture zoom only in standalone mode", async () =>
       window: {
         ...(displayMode === undefined ? {} : {
           matchMedia(query: string) {
-            assert.equal(query, "(display-mode: standalone)");
-            return { matches: displayMode };
+            assert(["(display-mode: standalone)", "(width < 1024px)"].includes(query), query);
+            return { matches: query === "(display-mode: standalone)" && displayMode };
           },
         }),
         addEventListener(name: string, handler: GestureHandler, options?: { passive: boolean }) {
@@ -1020,6 +1023,63 @@ test("preview prevents Safari gesture zoom only in standalone mode", async () =>
     }
     assert.equal(prevented, expected ? 2 : 0);
   }
+});
+
+test("a phone Inbox item is a nested screen whose header back button returns to the list", async () => {
+  const pending = { ...decisionInput, id: "fixture-pending", title: "Pending fixture", status: "pending", createdAt: new Date().toISOString() };
+  const queries: string[] = [];
+  const { functions, element } = await previewFunctions(true, (path) => path.startsWith("/v1/decisions?") ? [pending] : [], { globals: {
+    window: {
+      matchMedia(query: string) {
+        queries.push(query);
+        return { matches: query === "(width < 1024px)", addEventListener() {} };
+      },
+      addEventListener() {},
+      scrollTo() {},
+    },
+  } });
+  assert(queries.includes("(width < 1024px)"));
+  const target = mockPreviewElement("div");
+  functions.decisionsView(target);
+  await browserTurn();
+  assert.equal(element("page-title").textContent, "Inbox");
+  assert.equal(element("back-btn").hidden, true);
+  const item = previewNodes(target).find(({ className }) => className === "inbox-item");
+  assert(item);
+  item.events.get("click")?.();
+  assert.equal(element("page-title").textContent, "Decision");
+  assert.equal(element("back-btn").hidden, false);
+  assert.equal(element("back-btn").href, "#decisions");
+  assert.equal(element("back-btn").dataset.scope, "inbox");
+  assert.equal(previewText(element("back-btn")), "Inbox");
+  assert(!previewText(target).includes("Back to list"));
+  let prevented = 0;
+  const back = element("back-btn").events.get("click") as ((event: { preventDefault(): void }) => void) | undefined;
+  back?.({ preventDefault() { prevented++; } });
+  assert.equal(prevented, 1);
+  assert.equal(element("page-title").textContent, "Inbox");
+  assert.equal(element("back-btn").hidden, true);
+});
+
+test("preview labels the floating tab bar, clears iOS safe areas and keeps every nested screen's back path visible", async () => {
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
+  // Tab labels sit under the icons instead of being visually hidden.
+  const label = /\.mobile-bar \.tab-label \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(label, /font-size: 13px/);
+  assert.doesNotMatch(label, /clip-path|position: absolute|width: 1px/);
+  assert.match(css, /\.mobile-bar \.nav-btn \{[^}]*flex-direction: column[^}]*height: 52px/);
+  assert.match(css, /--tabbar: 76px/);
+  assert.match(css, /\.toast \{[^}]*bottom: calc\(var\(--tabbar\) \+ env\(safe-area-inset-bottom\) \+ 12px\)/);
+  // The back button names its target, and only the More and Inbox scopes give way to the desktop sidebar and split view.
+  assert.match(css, /\.circle-btn\.back-btn \{[^}]*width: auto/);
+  assert.match(css, /@media \(width >= 1024px\) \{\s*\.back-btn\[data-scope="more"\], \.back-btn\[data-scope="inbox"\] \{ display: none \}/);
+  assert.doesNotMatch(html, /inbox-back|Back to list/);
+  // Segmented labels such as Reminders break between words, never mid-word.
+  assert.match(css, /\.seg button, \.subtabs a, \.subtabs button \{[^}]*overflow-wrap: normal/);
+  // The palette can be closed by touch, where there is no Esc key.
+  assert.match(html, /<button id="cmd-close" class="cmd-close" type="button">Close<\/button>/);
+  assert.match(html, /byId\("cmd-close"\)\.addEventListener\("click", \(\) => palette\.close\(\)\)/);
 });
 
 interface PreviewTestElement {
@@ -1672,10 +1732,17 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   const view = browser.element("view");
   const goalLabels = [goal.statement, "Shipped units · 2/4 PRs", "Approved", "Publish the spec", "Merge the follow-up",
     "Next: Land the route swap", "Blocker: Approve cutover"];
-  for (const label of goalLabels) assert(previewText(view).includes(label), label);
+  // The directory keeps two lines per lane: name, state and ratio, then the blocker ahead of the next step.
+  const row = previewNodes(view).find(({ className }) => className.startsWith("lane-row "));
+  assert(row);
+  assert.match(previewText(row), /^Platform Blocker: Approve cutover (?:At Risk|Waiting) 2\/4/);
+  assert.equal(row.href, "#lane/platform");
+  for (const label of [goal.statement, "Publish the spec", "Next: Land the route swap"]) assert(!previewText(view).includes(label), label);
   browser.navigate("#lane/platform");
   await browserTurn();
   const detail = previewText(view);
+  assert.equal(browser.element("back-btn").href, "#lanes");
+  assert.equal(previewText(browser.element("back-btn")), "Lanes");
   for (const label of [...goalLabels, "Open Decisions", "Policy Alerts", "Missing CI signal", alerts[3]!.summary,
     "Closed and draft PRs (2)", "2/5 checks failed"]) assert(detail.includes(label), label);
   assert.doesNotMatch(detail, /Other lane friction|Draft CI alert/);
@@ -1690,6 +1757,17 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   assert.equal(browser.element("page-title").textContent, "Lane unavailable");
   assert.equal(browser.element("back-btn").hidden, false);
   assert.equal(browser.element("back-btn").href, "#lanes");
+  // A lane opened from Home goes back to Home, and keeps that origin across a jump to another lane.
+  browser.navigate("#overview");
+  await browserTurn();
+  assert.equal(browser.element("back-btn").hidden, true);
+  browser.navigate("#lane/platform");
+  await browserTurn();
+  assert.equal(browser.element("back-btn").href, "#overview");
+  assert.equal(previewText(browser.element("back-btn")), "Home");
+  browser.navigate("#lane/missing");
+  await browserTurn();
+  assert.equal(browser.element("back-btn").href, "#overview");
 });
 
 test("30-second refresh keeps the last good snapshot on failure and discards older responses", async () => {
@@ -1875,7 +1953,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v2", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v3", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
@@ -1961,7 +2039,7 @@ test("More's Control pairing summary is never cached and a session-ending answer
   });
   await browserTurn();
   const view = browser.element("view");
-  assert.match(previewText(view), /Control 1 paired · Expiring soon/);
+  assert.match(previewText(view), /Control Threads, pairing and audit 1 paired · Expiring soon/);
   assert.equal(storage.state.records.has("/v1/m4/hosts"), false);
   expired = true;
   browser.navigate("#more");
@@ -2076,10 +2154,21 @@ test("mobile uses Home, Inbox, Lanes and More tabs, More subviews keep one activ
   assert.deepEqual(mobile.map((node) => node.attrs.get("aria-current")), [undefined, undefined, undefined, "page"]);
   const view = element("view");
   const more = previewText(view);
-  for (const label of ["Operate", "Control 1 paired · Expiring soon", "Factory", "Adoption", "System", "Appearance", "Theme",
+  for (const label of ["Operate Control Threads, pairing and audit 1 paired · Expiring soon System Hosts, runs and agent waits",
+    "Insights Factory Throughput, CI and spend Adoption Open-source, posts and blog views", "Appearance", "Theme",
     "System Dark Light", "App", "Copy digest Markdown", "Refresh now", "Session Cloudflare Access"]) assert(more.includes(label), label);
   assert.deepEqual(previewNodes(view).filter(({ tag }) => tag === "a").map(({ href }) => href),
-    ["#control", "#factory", "#adoption", "#system"]);
+    ["#control", "#system", "#factory", "#adoption"]);
+  for (const page of ["factory", "adoption", "system"]) {
+    browser.navigate(`#${page}`);
+    await browserTurn();
+    assert.equal(element("back-btn").hidden, false, page);
+    assert.equal(element("back-btn").href, "#more", page);
+    assert.equal(previewText(element("back-btn")), "More", page);
+    assert.equal(element("back-btn").dataset.scope, "more", page);
+  }
+  browser.navigate("#more");
+  await browserTurn();
   const light = previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === "Light");
   assert(light);
   light.events.get("click")?.();
