@@ -14,9 +14,8 @@ import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, isM4WriteRoute } from "./m4-control.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig } from "./m4-write-policy.ts";
+import { adoptionFreshness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
-import { readSourceFreshness } from "./freshness.ts";
-import { semonSourceFreshness } from "./spend-digest-cost.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { SemonDigestCostValidationError } from "./spend-digest-cost.ts";
 import { DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
@@ -155,10 +154,12 @@ export async function dispatchPlatformRequest(
       if (options[key] !== undefined) throw new PlatformValidationError(`duplicate ${key}`);
       options[key] = value;
     }
-    return ok({ ...store.readFactoryMetricsForRange(options), sourceFreshness: readSourceFreshness(store, new Date())
-      .filter(({ group }) => group === "github" || group === "interactions" || group === "semon") });
+    return ok(store.readFactoryMetricsForRange(options));
   }
-  if (get && route === "/v1/adoption") return ok({ ...store.readAdoptionSummary(), sourceFreshness: readSourceFreshness(store, new Date()).filter(({ group }) => group === "adoption") });
+  if (get && route === "/v1/adoption") {
+    const adoption = store.readAdoptionSummary();
+    return ok({ ...adoption, sourceFreshness: [adoptionFreshness(adoption, adoption.observedAt)] });
+  }
   if (get && route === "/v1/adoption/detail") return ok(store.readAdoptionDetail(query.get("kind"), query.get("key")));
   if (post && route === "/v1/adoption/snapshots") {
     const { snapshot, dailyTraffic } = await body<AdoptionCapture>();
@@ -187,19 +188,21 @@ export async function dispatchPlatformRequest(
     } as SpendSummaryFilter;
     const now = new Date();
     const options = { rollupOnly: query.get("rollupOnly") === "true" };
-    const summary = readSpendSummary(store, filter, now, options);
-    const providerFreshness = semonSourceFreshness(store.latestSemonDigestCost(now.toISOString()), now);
-    const rollupFreshness = readSourceFreshness(store, now).filter(({ key }) => key === "semon:rollup");
+    const summary = { ...readSpendSummary(store, filter, now, options), providerFreshness: readSemonFreshness(store, now) };
     if (filter.scopeKind === "team" && query.get("includeLanes") === "true") {
       const lanes = store.listLanes().map(({ id }) => {
         const { preferredUsd, coverage } = readSpendSummary(store, { ...filter, scopeKind: "lane", scopeId: id }, now, options);
         return { laneId: id, preferredUsd, coverage };
       });
-      return ok({ ...summary, lanes, providerFreshness: [...providerFreshness, ...rollupFreshness] });
+      return ok({ ...summary, lanes });
     }
-    return ok({ ...summary, providerFreshness: [...providerFreshness, ...rollupFreshness] });
+    return ok(summary);
   }
-  if (get && route === "/v1/health/summary") return ok(readPlatformHealth(store, { now: new Date() }));
+  if (get && route === "/v1/health/summary") {
+    const now = new Date();
+    return ok({ ...readPlatformHealth(store, { now }), sourceFreshness: readSourceFreshness(store, now),
+      staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000 });
+  }
   if (get && route === "/v1/digest") {
     const window = query.get("window") ?? "01:00Z";
     if (!isDigestWindow(window)) throw new PlatformValidationError("invalid digest window");
@@ -263,8 +266,7 @@ export async function dispatchPlatformRequest(
     }
     const entry = store.getLaneBySlug(slug);
     if (entry === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
-    if (get && laneAction === "detail") return ok({ ...readLaneDetail(store, entry, new Date()),
-      sourceFreshness: readSourceFreshness(store, new Date()).filter(({ group }) => group === "t3" || group === "goals" || group === "github") });
+    if (get && laneAction === "detail") return ok(readLaneDetail(store, entry, new Date()));
     if (get) return ok({ ...entry, goal: store.getLatestGoal(entry.id) });
     if (put) return ok(store.setGoal({ ...await body<Omit<SetGoalInput, "laneId">>(), laneId: entry.id }));
     const payload = await readBody(true);

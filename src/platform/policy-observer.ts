@@ -2,7 +2,6 @@ import { evaluateBudgets, readBudgetsAndSpend } from "./budget-observer.ts";
 import { goalStaleKey } from "./store.ts";
 import type { PlatformStore } from "./store.ts";
 import type { Decision, Lane, PolicyEvent, Run } from "./types.ts";
-import { readSourceFreshness } from "./freshness.ts";
 
 const liveStatuses = new Set(["running", "waiting_input", "waiting_approval", "stalled"]);
 const ownerCategories = new Set<Decision["category"]>([
@@ -103,7 +102,6 @@ export function readPlatformHealth(store: PlatformStore, {
     .map(({ laneId, requestedBy, category, createdAt }) => ({ laneId, requestedBy, category, createdAt }));
   return {
     hosts, agents, activeRuns, stalledRuns, latestRuns, laneDecisionRefs, tokenExpiryWarnings,
-    sourceFreshness: readSourceFreshness(store, now), staleThresholdMinutes: 120,
     factory: store.readFactoryMetrics(new Date(now).toISOString()),
     ownerQuestionCardsByDay: ownerQuestionCardsByDay(store, now, 7),
     githubPrs: store.listGitHubPrChecks(),

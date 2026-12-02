@@ -119,7 +119,7 @@ a { color: inherit; text-decoration: none }
 .lineup, .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .lineup { flex-wrap: wrap }
 .topbar-left { flex: 1 1 auto; gap: 6px }
-.topbar-right { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end }
+.topbar-right { flex: 0 1 auto }
 .page-title:focus { outline: none }
 .page-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .circle-btn, .icon-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; color: var(--ink) }
@@ -142,15 +142,13 @@ a { color: inherit; text-decoration: none }
 .chip.warn .dot { color: var(--amber) }
 .chip.err .dot { color: var(--risk) }
 #snapshot-age:empty { display: none }
-#snapshot-age { background: transparent; border: 0; border-radius: 0; padding: 0; font-size: 13px; white-space: normal; color: var(--muted); }
-#snapshot-age { max-width: min(42vw, 360px); overflow-wrap: anywhere; }
-#snapshot-age[data-state="stale"] { color: var(--amber); }
-.chip[data-age="stale"] #host-count, .chip[data-age="offline"] #host-count { display: none }
-.chip[data-age="stale"], .chip[data-age="stale"] .dot { color: var(--amber) }
-.chip[data-age="offline"], .chip[data-age="offline"] .dot { color: var(--muted) }
+#snapshot-age {
+  background: transparent; border: 0; border-radius: 0; padding: 0; font-size: 13px;
+  min-height: 44px; max-width: min(32vw, 360px); color: var(--muted); text-align: start; overflow-wrap: anywhere;
+}
+#snapshot-age[data-state="stale"], .freshness-source[data-state="stale"] .freshness-status { color: var(--amber) }
+.freshness-source[data-state="error"] .freshness-status { color: var(--risk) }
 .load-error { color: var(--risk) }
-.freshness-line { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; padding: 2px 0; }
-.freshness-line.stale { color: var(--amber); border-inline-start: 2px solid var(--amber); padding-inline-start: 8px; }
 .pill {
   display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: var(--pill); line-height: 20px;
   font-size: 13px; font-weight: 500; color: var(--muted); background: none; box-shadow: inset 0 0 0 1px var(--line); white-space: nowrap;
@@ -562,6 +560,10 @@ dialog.fleet-inspector {
 }
 .inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 12px }
 .inspector-close { min-height: 44px; padding: 8px 16px; border: 1px solid var(--muted); font-weight: 500 }
+.freshness-sources { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none }
+.freshness-source { border-top: 1px solid var(--line); padding-top: 12px; overflow-wrap: anywhere }
+.freshness-source time { display: block }
+.freshness-sheet h2 { font-size: 16px }
 .fleet-sheet-actions { display: flex; flex-wrap: wrap; gap: 8px }
 .fleet-sheet .inspector-content { gap: 16px }
 .fleet-sheet-panel:focus-visible { outline-offset: 0 }
@@ -652,6 +654,8 @@ dialog.fleet-inspector {
 }
 @media (width <= 540px) {
   .page-title { font-size: 22px }
+  .topbar { flex-wrap: wrap; row-gap: 0 }
+  #snapshot-age { flex-basis: 100%; max-width: none }
   .seg.wide button, .subtabs a, .subtabs button { padding-inline: 6px }
   .seg.wide button, .subtabs a, .subtabs button { flex: 1 1 0 }
   .inbox-head .seg.wide button { flex: 1 1 auto; padding-inline: 4px }
@@ -694,9 +698,9 @@ dialog.fleet-inspector {
       <div class="topbar-right">
         <button id="refresh-view" class="icon-btn" type="button" title="Refresh dashboard" aria-label="Refresh dashboard"></button>
         <a id="hosts" class="chip" href="#system" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span></a>
-        <span id="snapshot-age" aria-live="polite"></span>
         <button id="cmd-open" class="circle-btn" type="button" aria-label="Command palette" aria-haspopup="dialog"></button>
       </div>
+      <button type="button" id="snapshot-age" aria-live="polite" aria-haspopup="dialog" aria-controls="freshness-sheet"></button>
       <div id="sync-line" class="sync-line" aria-hidden="true" hidden></div>
     </header>
     <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
@@ -710,6 +714,16 @@ dialog.fleet-inspector {
     <button id="cmd-close" class="cmd-close" type="button">Close</button>
   </div>
   <div id="cmd-results" class="cmd-results" role="listbox" aria-label="Commands"></div>
+</dialog>
+<dialog id="freshness-sheet" class="fleet-inspector freshness-sheet" aria-labelledby="freshness-heading">
+  <div class="inspector-content">
+    <div class="inspector-head">
+      <h2 id="freshness-heading">Source freshness</h2>
+      <button id="freshness-close" class="inspector-close" type="button" autofocus>Close</button>
+    </div>
+    <p id="freshness-empty" class="muted" hidden>No source timestamps available.</p>
+    <ul id="freshness-sources" class="freshness-sources"></ul>
+  </div>
 </dialog>
 <dialog id="fleet-lane-sheet" class="fleet-inspector fleet-sheet" aria-labelledby="fleet-sheet-heading">
   <div class="inspector-content">
@@ -965,11 +979,11 @@ dialog.fleet-inspector {
       node.hidden = true;
     }
     byId("sync-line").hidden = true;
+    clearFreshness();
     byId("snapshot-age").textContent = moreHint.textContent = systemHint.textContent = "";
     byId("host-count").textContent = "Signed out";
     byId("hosts").className = "chip";
     byId("hosts").title = "";
-    byId("hosts").dataset.age = "";
     updateBadge([]);
     const view = byId("view");
     view.classList.remove("flush");
@@ -1102,6 +1116,7 @@ dialog.fleet-inspector {
         snapshot.loads[index].shown = true;
       });
       if (snapshot.loads.some(({ shown }) => shown)) {
+        trackedFreshness = extractFreshness(results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []));
         snapshot.updatedAt = cachedAt;
         updateSnapshotAge();
       }
@@ -1110,23 +1125,87 @@ dialog.fleet-inspector {
   function ago(ms) {
     return ms < 60_000 ? "just now" : `${duration(ms)} ago`;
   }
-  // Quiet while data is under a minute old; the text changes at most once a minute.
-  let trackedFreshness = [];
+  const snapshotAge = byId("snapshot-age");
+  const freshnessSheet = byId("freshness-sheet");
+  const freshnessList = byId("freshness-sources");
+  const freshnessThresholdMs = 2 * 60 * 60 * 1000;
+  let trackedFreshness = new Map();
+  let displayedFreshness = "";
+  function extractFreshness(results) {
+    const found = new Map();
+    for (const result of results.flat(Infinity)) {
+      for (const response of [result, result?.health]) {
+        for (const entries of [response?.sourceFreshness, response?.providerFreshness]) {
+          if (!Array.isArray(entries)) continue;
+          for (const entry of entries) {
+            if (typeof entry?.key === "string" && typeof entry.source === "string" && !found.has(entry.key)) {
+              found.set(entry.key, entry);
+            }
+          }
+        }
+      }
+    }
+    return found;
+  }
+  function clearFreshness() {
+    trackedFreshness.clear();
+    if (freshnessSheet.open) freshnessSheet.close();
+    freshnessList.replaceChildren();
+    displayedFreshness = "";
+  }
+  function sourceAges(now) {
+    return [...trackedFreshness.values()].map((entry) => {
+      const parsed = typeof entry.lastSuccessAt === "string" && entry.lastSuccessAt ? Date.parse(entry.lastSuccessAt) : NaN;
+      const timestamp = Number.isFinite(parsed) ? parsed : null;
+      return { ...entry, timestamp, relative: timestamp === null ? "unknown" : ago(Math.max(0, now - timestamp)),
+        stale: entry.stale || entry.error != null || timestamp === null || now - timestamp > freshnessThresholdMs };
+    }).sort((a, b) => Number(b.stale) - Number(a.stale) ||
+      (a.timestamp === b.timestamp ? 0 : (a.timestamp ?? -Infinity) - (b.timestamp ?? -Infinity)));
+  }
+  function renderFreshnessSheet(sources) {
+    const display = JSON.stringify(sources.map(({ key, source, lastSuccessAt, relative, stale, error }) =>
+      [key, source, lastSuccessAt, relative, stale, error]));
+    if (display === displayedFreshness) return;
+    displayedFreshness = display;
+    byId("freshness-empty").hidden = sources.length > 0;
+    freshnessList.replaceChildren(...sources.map((entry) => {
+      const timestamp = entry.timestamp === null ? el("p", entry.relative, "muted")
+        : el("time", `${entry.relative} · ${entry.lastSuccessAt}`, "muted");
+      if (entry.timestamp !== null) timestamp.setAttribute("datetime", entry.lastSuccessAt);
+      const row = group("li", "freshness-source", el("strong", entry.source), timestamp);
+      if (entry.error != null || entry.stale) {
+        row.dataset.state = entry.error != null ? "error" : "stale";
+        row.append(el("p", entry.error != null ? `Error · ${entry.error}` : "Stale", "freshness-status"));
+      }
+      return row;
+    }));
+  }
+  snapshotAge.addEventListener("click", () => {
+    renderFreshnessSheet(sourceAges(Date.now()));
+    snapshotAge.focus({ preventScroll: true });
+    freshnessSheet.showModal();
+  });
+  byId("freshness-close").addEventListener("click", () => freshnessSheet.close());
+  let pressedFreshnessBackdrop = false;
+  freshnessSheet.addEventListener("pointerdown", (event) => { pressedFreshnessBackdrop = event.target === freshnessSheet; });
+  freshnessSheet.addEventListener("click", (event) => {
+    if (pressedFreshnessBackdrop && event.target === freshnessSheet) freshnessSheet.close();
+  });
   function updateSnapshotAge() {
+    if (sessionEnded) return;
+    const now = Date.now();
     const updatedAt = activeView?.updatedAt;
-    const elapsed = updatedAt == null ? null : Math.max(0, Date.now() - updatedAt);
+    const elapsed = updatedAt == null ? null : Math.max(0, now - updatedAt);
     const offline = navigator.onLine === false;
-    const stale = trackedFreshness.filter((source) => source.stale)
-      .sort((a, b) => (b.ageMinutes ?? Number.POSITIVE_INFINITY) - (a.ageMinutes ?? Number.POSITIVE_INFINITY));
-    const names = stale.slice(0, 2).map((source) => `${source.source.replace(" · ", " ")} (${source.ageMinutes == null ? "never" : ago(source.ageMinutes * 60_000)})`);
+    const sources = sourceAges(now);
+    const stale = sources.filter((source) => source.stale);
+    const names = stale.slice(0, 2).map(({ source, relative }) => `${source} (${relative})`);
     const text = offline ? elapsed === null ? "Offline" : `Offline · cached ${ago(elapsed)}`
       : stale.length ? `Stale · ${names.join(", ")}${stale.length > 2 ? ` +${stale.length - 2}` : ""}`
-        : elapsed === null || elapsed < 60_000 ? "Updated just now" : `Updated ${ago(elapsed)}`;
-    const age = byId("snapshot-age");
-    if (age.textContent !== text) age.textContent = text;
-    age.dataset.state = offline ? "offline" : stale.length ? "stale" : "fresh";
-    age.title = trackedFreshness.filter((source) => source.stale)
-      .map((source) => `${source.source}: ${source.updatedAt ?? "never"}${source.cause ? ` · ${source.cause}` : ""}`).join("\n");
+        : elapsed === null ? "" : `Updated ${ago(elapsed)}`;
+    if (snapshotAge.textContent !== text) snapshotAge.textContent = text;
+    snapshotAge.dataset.state = offline ? "offline" : stale.length ? "stale" : "fresh";
+    if (freshnessSheet.open) renderFreshnessSheet(sources);
     activeView?.updateCountdowns?.();
   }
   async function refreshView() {
@@ -1143,13 +1222,6 @@ dialog.fleet-inspector {
         load.render(results[index]);
         load.shown = true;
       });
-      const extractFreshness = (value, found = []) => {
-        if (!value || typeof value !== "object") return found;
-        if (Array.isArray(value.sourceFreshness)) found.push(...value.sourceFreshness);
-        if (Array.isArray(value.providerFreshness)) found.push(...value.providerFreshness);
-        for (const child of Object.values(value)) if (child && typeof child === "object") extractFreshness(child, found);
-        return found;
-      };
       trackedFreshness = extractFreshness(results);
       snapshot.updatedAt = Date.now();
       banner.hidden = true;
@@ -1756,9 +1828,7 @@ dialog.fleet-inspector {
           group("span", "grow", el("span", lane.name, "t1"), el("span", state === "active" ? statement : `${laneLabels[state]} · ${statement}`, "t2")),
           el("span", goalMetric(goal) || laneLabels[state], "r-meta"));
         return row;
-      }) : [el("p", "No active lanes.", "muted empty-row")]),
-      ...(health.sourceFreshness ?? []).filter(({ group }) => group === "t3" || group === "goals" || group === "semon")
-        .filter(({ stale }) => stale).slice(0, 3).map(freshnessLine));
+      }) : [el("p", "No active lanes.", "muted empty-row")]));
     }, "Loading…", () => {
       if (shownKey === undefined) attention.replaceChildren(loadError(navigator.onLine === false ? "Unavailable offline." : "Unavailable — retrying in 30s."));
     });
@@ -1769,7 +1839,7 @@ dialog.fleet-inspector {
       activity.replaceChildren(el("p", "Decision prompts", "kpi-lbl"),
         group("div", "hero", el("strong", perDay, "big"), ...(perDay === "—" ? [] : [el("span", "/ day", "unit")]), ...(badge ? [badge] : [])),
         note(`${number(i.shippedUnits)} shipped · ${number(i.mergedPrs)} PRs · ${number(i.completedGoals)} goals`),
-        factoryChart(result), ...(result.sourceFreshness ?? []).filter(({ stale }) => stale).slice(0, 2).map(freshnessLine));
+        factoryChart(result));
     });
   }
 
@@ -1788,20 +1858,6 @@ dialog.fleet-inspector {
     time.setAttribute("datetime", iso);
     time.title = iso;
     return time;
-  }
-  function freshnessLine(source) {
-    const updatedAt = source.updatedAt;
-    const label = source.stale ? `Stale · ${source.source} · ${updatedAt ? `updated ${duration(Math.max(0, Date.now() - Date.parse(updatedAt)))} ago` : "never updated"}`
-      : `${source.source} · updated ${duration(Math.max(0, Date.now() - Date.parse(updatedAt)))} ago`;
-    const line = el("div", "", source.stale ? "freshness-line stale" : "freshness-line");
-    if (updatedAt) {
-      const time = el("time", label);
-      time.setAttribute("datetime", updatedAt);
-      time.title = updatedAt;
-      line.append(time);
-    } else line.textContent = label;
-    if (source.cause) line.append(el("span", ` · ${source.cause}`));
-    return line;
   }
   const hostTones = { connected: "good", stale: "warn", auth_expired: "err", disconnected: "err" };
   const checkTones = { success: "good", pending: "warn", failure: "err", error: "err" };
@@ -1830,8 +1886,6 @@ dialog.fleet-inspector {
       const row = opsRow(host.label ?? host.hostId,
         `${number(total)} ${total === 1 ? "session" : "sessions"} tracked · ${number(live)} live${host.serverVersion ? ` · ${/^v/i.test(host.serverVersion) ? host.serverVersion : `v${host.serverVersion}`}` : ""}`,
         pill(words(host.connectionState), hostTones[host.connectionState]), age(host.tokenExpiresAt, "OAuth ", true));
-      const source = health.sourceFreshness?.find(({ key }) => key === `t3:${host.hostId}`);
-      if (source) row.append(freshnessLine(source));
       if (host.partialCoverage) row.append(pill("Partial coverage · reconciliation reached its thread limit", "warn"));
       if (host.lastError) row.append(note(host.lastError));
       return row;
@@ -2021,7 +2075,6 @@ dialog.fleet-inspector {
     output.dataset.skeleton = "bands";
     const reload = load(output, readOperations, ({ health, digest, friction, prs, alerts, stalledIds }) => {
       output.replaceChildren(
-        band("Source Freshness", ...(health.sourceFreshness?.length ? health.sourceFreshness.map(freshnessLine) : [note("No source timestamps available.")])),
         opsBand("Per-Host Diagnostics", hostRows(health), "No hosts tracked."),
         opsBand("Open Waits", waitRows(health, digest.sections.lanes), "No open waits."),
         opsBand("Active Runs", runRows(health.activeRuns.filter(({ id }) => !stalledIds.has(id)), health.agents, stalledIds), "No active runs."),
@@ -2104,7 +2157,6 @@ dialog.fleet-inspector {
         if (!recent.has(run.agentId)) recent.set(run.agentId, run);
       }
       diagnostics.replaceChildren(
-        band("Source Freshness", ...(health.sourceFreshness?.length ? health.sourceFreshness.map(freshnessLine) : [note("No source timestamps available.")])),
         band("Spend & Budgets", totals, monthlySpend(health), spendRow("Team monthly", health.spend),
           ...(budgets.length ? budgets : [note("No budgets configured.")])),
         opsBand("Fleet & Active Runs", [...hostRows(health), ...runRows([...recent.values()], health.agents, stalledIds)], "No hosts or active runs."),
@@ -3189,9 +3241,7 @@ dialog.fleet-inspector {
       if (controlHost && inspector.open && !hosts.some((host) => host.id === controlHost.id && pairedT3(host)
         && host.accessCeiling === controlHost.accessCeiling && host.fullAccessOptIn === controlHost.fullAccessOptIn)) closeInspector();
       renderStream();
-      if (content.children[0] !== header) content.replaceChildren(header,
-        band("Source Freshness", ...(health.sourceFreshness ?? []).filter(({ group }) => group === "t3" || group === "goals")
-          .map(freshnessLine)), runtimeCards,
+      if (content.children[0] !== header) content.replaceChildren(header, runtimeCards,
         group("section", "orchestration-section", el("h2", "Sessions"), group("div", "orchestration-tools", filters, search), count, list),
         capabilities);
     }, "Loading Orchestration…", () => {
@@ -3300,8 +3350,7 @@ dialog.fleet-inspector {
       if (idle.length && (showAll || showQuiet)) {
         quiet.append(group("ul", "fleet-worker-list fleet-box fleet-quiet", ...idle.map((entry) => fleetQuietRow(entry, openSheet))));
       } else if (!idle.length) quiet.append(el("p", "No idle lanes.", "fleet-meta"));
-      catalog.replaceChildren(band("Source Freshness", ...(health.sourceFreshness ?? []).filter(({ group }) => group === "t3" || group === "goals")
-        .map(freshnessLine)), section("Needs attention", attention, "No open blockers."),
+      catalog.replaceChildren(section("Needs attention", attention, "No open blockers."),
         section("Running now", running, "No lanes running."), quiet);
       if (focusQuiet) toggle?.focus({ preventScroll: true });
     }
@@ -3395,11 +3444,7 @@ dialog.fleet-inspector {
         activity: () => [note(`This week · ${money(spendAmount(spend))} · ${spend?.coverage ?? "spend unavailable"}`),
           rows(["Activity", "Kind", "Time"], timeline.map((event) => dataRow(event.summary, words(event.kind), timestamp(event.at))), "No recent activity.")],
       };
-      body.replaceChildren(band("Source Freshness", ...(detail.sourceFreshness ?? []).filter(({ group }) => group === "t3" || group === "goals" || group === "github")
-          .map(freshnessLine)),
-        group("section", "rec-strip stack", el("h2", "Weekly Goal"), goalProgress(goal),
-          ...(goal?.updatedAt ? [freshnessLine({ source: "Lane goal", updatedAt: goal.updatedAt,
-            stale: Date.now() - Date.parse(goal.updatedAt) > 2 * 60 * 60 * 1000, cause: null })] : []), ...goalDetails(goal, decisions, scopedAlerts)),
+      body.replaceChildren(group("section", "rec-strip stack", el("h2", "Weekly Goal"), goalProgress(goal), ...goalDetails(goal, decisions, scopedAlerts)),
         opsBand("Open Decisions", decisions.map((decision) => opsRow(decision.title, decision.recommendation,
           pill(words(decision.urgency)), pill(words(decision.status), "warn"), age(decision.createdAt))), "No open decisions."),
         opsBand("Policy Alerts", alertRows(scopedAlerts), "No active alerts."),
@@ -3468,10 +3513,8 @@ dialog.fleet-inspector {
     const panel = el("section", "", kind === "publication" ? "adoption-list publication-list" : "adoption-list");
     target.append(group("div", "stack", tabs, panel));
     load(panel, () => read("/v1/adoption"), (summary) => {
-      const freshness = band("Source Freshness", ...(summary.sourceFreshness?.length
-        ? summary.sourceFreshness.map(freshnessLine) : [note("No adoption timestamps available.")]));
       if (kind === "publication") {
-        panel.replaceChildren(freshness, ...publicationRows(summary.publications ?? []));
+        panel.replaceChildren(...publicationRows(summary.publications ?? []));
         return;
       }
       const items = adoptionItems(summary)[kind];
@@ -3485,7 +3528,7 @@ dialog.fleet-inspector {
         const [middle, end] = values.map(number);
         return dataRow(adoptionName(kind, latest), middle, end, routeLink(kind, adoptionKey(kind, latest)));
       });
-      panel.replaceChildren(freshness, rows(headers[kind], entries, "No snapshots recorded for this tab."),
+      panel.replaceChildren(rows(headers[kind], entries, "No snapshots recorded for this tab."),
         ...(views || !entries.length ? [] : [note("Views 7d appears once GitHub traffic analytics sync.")]));
     });
   }
@@ -3736,18 +3779,14 @@ dialog.fleet-inspector {
     }));
     tabs.setAttribute("aria-label", "Control");
     const warnings = el("div");
-    const freshness = el("div", "", "stack");
     warnings.hidden = true;
     warnings.setAttribute("role", "status");
     const confirmation = el("div");
     confirmation.hidden = true;
     const contents = el("div");
     const authRequired = controlAuthRequired;
-    target.append(group("div", "control", tabs, freshness, warnings,
+    target.append(group("div", "control", tabs, warnings,
       ...(authRequired ? [note(authRequired)] : []), confirmation, contents));
-    load(freshness, () => read("/v1/health/summary"), (health) => {
-      freshness.replaceChildren(...(health.sourceFreshness ?? []).filter(({ group }) => group === "t3").map(freshnessLine));
-    });
 
     let hosts = [];
     const { confirm, clearConfirmation } = controlConfirmation(confirmation, {
@@ -4252,6 +4291,7 @@ dialog.fleet-inspector {
     view.replaceChildren();
     refreshGeneration++;
     activeView = undefined;
+    clearFreshness();
     byId("snapshot-banner").hidden = true;
     updateSnapshotAge();
     if (!token && !proxyAuth) {

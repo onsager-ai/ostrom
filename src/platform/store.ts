@@ -2718,6 +2718,11 @@ export class PlatformStore {
     filter.scopeKind, filter.scopeId ?? "", filter.period, isoTimestamp(since, "since"), filter.source);
   }
 
+  latestSemonSpendRollupAt(): string | null {
+    return this.get<{ observedAt: string | null }>(
+      "SELECT max(observed_at) AS observedAt FROM spend_rollup WHERE source = 'semon'")?.observedAt ?? null;
+  }
+
   markSemonRefreshFailed(sessionUids: readonly string[]): void {
     this.db.prepare(`UPDATE spend_snapshot SET refresh_failed = 1
       WHERE source = 'semon' AND session_uid IN (SELECT value FROM json_each(?))`)
@@ -3010,6 +3015,10 @@ export class PlatformStore {
       FROM targets ORDER BY targets.backfill, targets.merged_at DESC, targets.repository, targets.number`,
     oneHourAgo, start14d, timestamp, oneHourAgo, maxMergedBackfill)
       .map((row) => ({ ...row, watching: row.watching === 1, isDraft: row.isDraft === 1 }));
+  }
+
+  latestGitHubMergeSyncAt(): string | null {
+    return this.get<{ updatedAt: string | null }>("SELECT max(updated_at) AS updatedAt FROM github_merged_pr")?.updatedAt ?? null;
   }
 
   listGitHubPrChecks(): GitHubPrCheck[] {

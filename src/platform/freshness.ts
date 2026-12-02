@@ -1,45 +1,97 @@
+import { normalizeUtcTimestamp, type SemonDigestCost } from "./spend-digest-cost.ts";
 import type { PlatformStore } from "./store.ts";
-import { readSpendSummary } from "./budget-observer.ts";
-import { semonSourceFreshness, STALE_THRESHOLD_MS, type SourceFreshness } from "./spend-digest-cost.ts";
+import type { AdoptionSummary } from "./types.ts";
 
-export { STALE_THRESHOLD_MS };
-export type { SourceFreshness };
+export const STALE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
 
-function item(key: string, source: string, group: SourceFreshness["group"], value: string | null, now: Date | string,
-  cause: string | null = null): SourceFreshness {
-  const updatedAt = value === null || !Number.isFinite(Date.parse(value)) ? null : new Date(value).toISOString();
-  const ageMinutes = updatedAt === null ? null : Math.max(0, (Date.parse(String(now)) - Date.parse(updatedAt)) / 60_000);
-  return { key, source, group, updatedAt, ageMinutes, stale: updatedAt === null || Date.parse(String(now)) - Date.parse(updatedAt) > STALE_THRESHOLD_MS, cause };
+export type SourceFreshness = {
+  key: string;
+  source: string;
+  group: "t3" | "semon" | "github" | "goals" | "adoption" | "interactions";
+  lastSuccessAt: string | null;
+  stale: boolean;
+  error: string | null;
+};
+
+function maxValidIso(values: readonly (string | null)[]): string | null {
+  let latest = -Infinity;
+  for (const value of values) {
+    if (value === null) continue;
+    const timestamp = Date.parse(value);
+    if (timestamp > latest) latest = timestamp;
+  }
+  return Number.isFinite(latest) ? new Date(latest).toISOString() : null;
+}
+
+export function isOlderThan2h(lastSuccessAt: string | null, now: Date | string): boolean {
+  const timestamp = lastSuccessAt === null ? NaN : Date.parse(lastSuccessAt);
+  return !Number.isFinite(timestamp) || new Date(now).getTime() - timestamp > STALE_THRESHOLD_MS;
+}
+
+function sourceFreshness(key: string, source: string, group: SourceFreshness["group"], lastSuccessAt: string | null,
+  now: Date | string, error: string | null = null): SourceFreshness {
+  return { key, source, group, lastSuccessAt, stale: error !== null || isOlderThan2h(lastSuccessAt, now), error };
+}
+
+const semonLabels = new Map([
+  ["claude", "Claude"], ["codex", "Codex"], ["antigravity", "Antigravity"], ["kiro", "Kiro"], ["t3", "T3"],
+]);
+
+export function semonSourceFreshness(digest: SemonDigestCost | null, now: Date | string): SourceFreshness[] {
+  if (digest === null) return [];
+  const { sources, antigravity_max_ts_utc, fact_step_max_ts_utc } = digest.freshness;
+  if (sources === undefined) {
+    return [
+      sourceFreshness("semon:antigravity", "Semon · Antigravity", "semon", normalizeUtcTimestamp(antigravity_max_ts_utc), now),
+      sourceFreshness("semon:spend-steps", "Semon · Spend steps", "semon", normalizeUtcTimestamp(fact_step_max_ts_utc), now),
+    ];
+  }
+  return Object.entries(sources).map(([key, { last_ingest_utc, status, cause }]) => {
+    const entry = sourceFreshness(`semon:${key}`, `Semon · ${semonLabels.get(key) ?? key}`, "semon",
+      normalizeUtcTimestamp(last_ingest_utc), now, cause ?? (status === "missing" ? "missing" : null));
+    return { ...entry, stale: entry.stale || status === "stale" };
+  });
+}
+
+export function readSemonFreshness(store: PlatformStore, now: Date | string): SourceFreshness[] {
+  const entries = new Map(semonSourceFreshness(store.latestSemonDigestCost(new Date(now).toISOString()), now)
+    .map((entry) => [entry.key, entry]));
+  const rollupAt = store.latestSemonSpendRollupAt();
+  if (rollupAt !== null) {
+    const rollup = sourceFreshness("semon:rollup", "Semon · Spend rollup", "semon", rollupAt, now);
+    entries.set(rollup.key, rollup);
+  }
+  return [...entries.values()];
+}
+
+export function adoptionFreshness(adoption: AdoptionSummary, now: Date | string): SourceFreshness {
+  const { products, publishedPosts: { profiles, posts }, pageViews, publications } = adoption;
+  const lastSuccessAt = maxValidIso([
+    ...[...products, ...profiles, ...posts, ...pageViews].map(({ latest }) => latest.capturedAt),
+    ...publications.map(({ capturedAt }) => capturedAt),
+  ]);
+  return sourceFreshness("adoption", "Adoption", "adoption", lastSuccessAt, now);
 }
 
 export function readSourceFreshness(store: PlatformStore, now: Date | string): SourceFreshness[] {
-  const timestamp = new Date(now).toISOString();
-  const hosts = store.listT3HostStates().map((host) => {
-    const candidates = [host.lastReconciledAt, host.lastEventAt].filter((value): value is string => value !== null && Number.isFinite(Date.parse(value)));
-    const synced = candidates.sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? host.updatedAt;
-    const entry = item(`t3:${host.hostId}`, `T3 · ${host.label || host.hostId}`, "t3", synced, timestamp,
-      host.connectionState === "connected" ? null : host.lastError ? `${host.connectionState}: ${host.lastError}` : host.connectionState);
-    return { ...entry, stale: entry.stale || ["stale", "disconnected", "auth_expired"].includes(host.connectionState) };
-  });
-  const digest = store.latestSemonDigestCost(timestamp);
-  const semon = semonSourceFreshness(digest, timestamp);
-  const rollup = readSpendSummary(store, { scopeKind: "team", scopeId: null, period: "monthly", source: "semon" }, timestamp);
-  const spend = rollup.observedAt ? [item("semon:rollup", "Semon · Spend rollup", "semon", rollup.observedAt, timestamp)] : [];
-  const checks = store.listGitHubPrChecks().flatMap(({ lastCheckedAt, updatedAt }) => [lastCheckedAt, updatedAt]).filter((v): v is string => v !== null);
-  const github = checks.sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
-  const goals = store.listGoals().filter(({ completedAt }) => completedAt === null).map(({ updatedAt }) => updatedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
-  const adoption = store.readAdoptionSummary(timestamp);
-  const latest = (times: string[]) => times.sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
-  const adoptionFeeds = [
-    item("adoption:github-npm", "Adoption · GitHub/npm", "adoption", latest(adoption.products.map(({ latest: product }) => product.capturedAt)), timestamp),
-    item("adoption:bluesky", "Adoption · Bluesky posts", "adoption", latest([
-      ...adoption.publishedPosts.profiles.map(({ latest: profile }) => profile.capturedAt),
-      ...adoption.publishedPosts.posts.map(({ latest: post }) => post.capturedAt),
-    ]), timestamp),
-    item("adoption:blog", "Adoption · Blog views", "adoption", latest(adoption.pageViews.map(({ latest: page }) => page.capturedAt)), timestamp),
-    item("adoption:publications", "Adoption · Publications", "adoption", latest(adoption.publications.map(({ capturedAt }) => capturedAt)), timestamp),
-  ];
-  const interactions = store.readOwnerInteractionSummary().sources.map((source) => item(`interaction:${source.hostId}`, `Interactions · ${source.hostId}`, "interactions", source.lastSyncedAt, timestamp));
-  return [...hosts, ...semon, ...spend, item("github:prs", "GitHub PRs", "github", github, timestamp),
-    item("goals", "Lane goals", "goals", goals, timestamp), ...adoptionFeeds, ...interactions];
+  const hosts = store.listT3HostStates().map((host) => sourceFreshness(
+    `t3:${host.hostId}`, `T3 · ${host.label || host.hostId}`, "t3", maxValidIso([host.lastReconciledAt, host.lastEventAt]), now,
+    host.lastError ?? (host.connectionState === "connected" ? null : host.connectionState),
+  ));
+  const checks = store.listGitHubPrChecks();
+  const errored = ({ lastError, rollupState }: typeof checks[number]) => lastError !== null || rollupState === "error";
+  const githubAt = maxValidIso([
+    store.latestGitHubMergeSyncAt(),
+    ...checks.filter((check) => !errored(check)).map(({ lastCheckedAt }) => lastCheckedAt),
+  ]);
+  const failures = checks.filter(errored).length;
+  const githubError = failures === 0 ? null : `${failures} GitHub PR ${failures === 1 ? "check" : "checks"} unavailable`;
+  const goalsAt = maxValidIso(store.listGoals().map(({ updatedAt }) => updatedAt));
+  const interactions = store.readOwnerInteractionSummary().sources.map(({ hostId, lastSyncedAt }) =>
+    sourceFreshness(`interaction:${hostId}`, `Interactions · ${hostId}`, "interactions", lastSyncedAt, now));
+  const entries = [...hosts, ...readSemonFreshness(store, now),
+    sourceFreshness("github:prs", "GitHub PRs", "github", githubAt, now, githubError),
+    sourceFreshness("goals", "Lane goals", "goals", goalsAt, now),
+    adoptionFreshness(store.readAdoptionSummary(new Date(now).toISOString()), now), ...interactions];
+  return [...new Map(entries.map((entry) => [entry.key, entry])).values()];
 }

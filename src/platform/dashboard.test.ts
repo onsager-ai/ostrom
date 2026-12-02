@@ -12,6 +12,7 @@ import { runInNewContext } from "node:vm";
 import { adoptionSnapshot, publicationEvent } from "./adoption.fixture.ts";
 import { startPlatformApiServer } from "./api.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
+import type { SourceFreshness } from "./freshness.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { PlatformStore } from "./store.ts";
 
@@ -840,8 +841,10 @@ test("serves installable dashboard assets before loopback bearer authorization",
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
-  assert.match(page.body, /id="snapshot-age" aria-live="polite"/);
-  assert.match(page.body, /#snapshot-age \{ background: transparent; border: 0; border-radius: 0; padding: 0; font-size: 13px;/);
+  assert.match(page.body, /<button type="button" id="snapshot-age" aria-live="polite" aria-haspopup="dialog" aria-controls="freshness-sheet"><\/button>/);
+  assert.match(page.body, /#snapshot-age \{\s*background: transparent; border: 0; border-radius: 0; padding: 0; font-size: 13px;\s*min-height: 44px;/);
+  assert.match(page.body, /<dialog id="freshness-sheet"/);
+  assert.doesNotMatch(page.body, /\.chip\[data-age=/);
   for (const tag of [
     '<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">',
     '<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">',
@@ -1548,7 +1551,15 @@ function operationsFixture() {
       spend: { status: "unavailable" } },
   ];
   const stalled = { id: "stalled", agentId: "manager", laneId: lane.id, status: "running", model: "Sol", startedAt: occurredAt };
+  const providerFreshness: SourceFreshness[] = [
+    { key: "semon:claude", source: "Semon · Claude", group: "semon", lastSuccessAt: occurredAt, stale: true, error: null },
+  ];
+  const sourceFreshness: SourceFreshness[] = [
+    ...providerFreshness,
+    { key: "github:prs", source: "GitHub PRs", group: "github", lastSuccessAt: expiry, stale: true, error: null },
+  ];
   const health = {
+    sourceFreshness,
     hosts: [{ hostId: "east", label: "East", connectionState: "auth_expired", serverVersion: "1.2.3", tokenExpiresAt: expiry,
       partialCoverage: true, lastError: "OAuth refresh failed" }, { hostId: "west", label: "West", connectionState: "connected" }],
     agents: [
@@ -1583,7 +1594,7 @@ function operationsFixture() {
       lane, currentWeekGoal: null, prs: linked.slice(0, 1), timeline: [], spend, decisions: [decision],
     };
     if (path.startsWith("/v1/factory?")) return factory;
-    if (path.startsWith("/v1/spend/summary?")) return spend;
+    if (path.startsWith("/v1/spend/summary?")) return { ...spend, providerFreshness };
     if (path.startsWith("/v1/digest?")) {
       const window = new URLSearchParams(path.split("?")[1]).get("window");
       return { window, markdown: `# Digest ${window}\n<script>text</script>`, sections: { lanes: [{ ...lane, goal }], policyAlerts: alerts } };
@@ -2212,7 +2223,9 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
   browser.navigate("#overview");
   await browserTurn();
   browser.navigate("#more");
+  assert.equal(browser.element("snapshot-age").textContent, "", "a tab switch clears the previous tab's sources");
   await browserTurn();
+  assert.equal(browser.element("snapshot-age").textContent, "Updated just now");
   const paths = [...storage.state.records.keys()];
   assert(paths.includes("/v1/health/summary") && paths.includes("/v1/hosts"));
   assert(browser.calls.some(({ path }) => path === "/v1/m4/hosts"));
@@ -2225,11 +2238,12 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
   // The network now hangs: the System view still paints from memory, with only the quiet sync line showing.
   hold = true;
   browser.navigate("#system");
+  assert.equal(browser.element("snapshot-age").textContent, "");
   await browserTurn();
   assert.match(previewText(view), /Per-Host Diagnostics/);
   assert.equal(hasSkeleton(view), false);
   assert.equal(browser.element("sync-line").hidden, false);
-  assert.match(browser.element("snapshot-age").textContent, /^Stale · /);
+  assert.match(browser.element("snapshot-age").textContent, /^Stale · Semon · Claude \(.*\), GitHub PRs \(.*\)$/);
   assert(browser.calls.filter(({ path }) => path === "/v1/health/summary").length >= 2, "the switch still revalidates");
 });
 
@@ -2334,6 +2348,10 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
     const view = browser.element("view");
     assert.match(previewText(view), /East/, label);
     assert(storage.state.records.size > 0, label);
+    const age = browser.element("snapshot-age");
+    age.events.get("click")?.();
+    assert.equal(browser.element("freshness-sheet").open, true, label);
+    assert.equal(browser.element("freshness-sources").children.length, 2, label);
     const banner = browser.element("snapshot-banner");
     const toast = browser.element("toast");
     banner.textContent = "Cached fleet summary";
@@ -2351,6 +2369,10 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
     assert.match(text, /Sign in again/, label);
     assert.doesNotMatch(text, /East|Per-Host|Platform/, label);
     assert.equal(browser.element("host-count").textContent, "Signed out", label);
+    browser.timers.get(1000)?.();
+    assert.equal(age.textContent, "", label);
+    assert.equal(browser.element("freshness-sheet").open, false, label);
+    assert.equal(browser.element("freshness-sources").children.length, 0, label);
     assert.deepEqual([...sessionItems], [["unrelated", "keep"]], label);
     for (const node of [banner, toast]) {
       assert.equal(node.hidden, true, label);
@@ -2403,35 +2425,98 @@ test("More's Control pairing summary is never cached and a session-ending answer
   assert.match(previewText(view), /Sign in again/);
 });
 
-test("the header shows source freshness, snapshot age and offline state", async () => {
+test("the header stays empty before the first load and ages sources and the snapshot from the live clock", async () => {
   const fixture = operationsFixture();
   let now = Date.parse("2026-12-01T09:00:00Z");
-  // The page reads the clock through Date.now() and new Date(); both follow `now`.
-  const FixedDate = Object.assign(function fixedDate(value?: string | number) { return new Date(value ?? now); },
-    { now: () => now, parse: Date.parse, UTC: Date.UTC });
+  class FixedDate extends Date {
+    static override now() { return now; }
+  }
+  const sourceFreshness: SourceFreshness[] = [
+    { key: "semon:claude", source: "Semon · Claude", group: "semon", lastSuccessAt: "2026-12-01T07:00:00Z", stale: false, error: null },
+  ];
+  const pending = Promise.withResolvers<typeof fixture.health>();
   const navigator = { platform: "", onLine: true };
-  const browser = await previewFunctions(true, fixture.responseFor, { hash: "#system", globals: { Date: FixedDate, navigator } });
-  await browserTurn();
+  const browser = await previewFunctions(true, (path) => path === "/v1/health/summary" ? pending.promise : fixture.responseFor(path),
+    { hash: "#system", globals: { Date: FixedDate, navigator } });
   const age = browser.element("snapshot-age");
   const tick = browser.timers.get(1000);
   assert(tick);
   tick();
-  assert.match(age.textContent, /^Stale · /);
-  now += 59_000;
+  assert.equal(age.textContent, "");
+  pending.resolve({ ...fixture.health, sourceFreshness });
+  await browserTurn();
+  assert.equal(age.textContent, "Updated just now");
+  now += 125_000;
   tick();
-  assert.match(age.textContent, /^Stale · /);
-  now += 66_000;
+  assert.equal(age.textContent, "Stale · Semon · Claude (2h ago)");
+  now += 6 * 3_600_000;
   tick();
-  assert.match(age.textContent, /^Stale · /);
+  assert.equal(age.textContent, "Stale · Semon · Claude (8h ago)");
   navigator.onLine = false;
   tick();
-  assert.equal(age.textContent, "Offline · cached 2m ago");
+  assert.equal(age.textContent, "Offline · cached 6h ago");
 
-  // Offline with nothing loaded says so plainly.
   const empty = await previewFunctions(true, () => { throw new Error("Offline"); },
     { hash: "#system", globals: { navigator: { platform: "", onLine: false } } });
   await browserTurn();
   assert.equal(empty.element("snapshot-age").textContent, "Offline");
+});
+
+test("Factory tracks each source once across health and all spend periods", async () => {
+  const fixture = operationsFixture();
+  const browser = await previewFunctions(true, fixture.responseFor, { hash: "#factory" });
+  await browserTurn();
+  const age = browser.element("snapshot-age");
+  assert.match(age.textContent, /^Stale · Semon · Claude \(.*\), GitHub PRs \(.*\)$/);
+  assert.equal(browser.calls.filter(({ path }) => path.startsWith("/v1/spend/summary?")).length, 3);
+  assert.doesNotMatch(previewText(browser.element("view")), /Source Freshness/i);
+  age.events.get("click")?.();
+  assert.deepEqual(browser.element("freshness-sources").children.map(({ children }) => children[0]?.textContent),
+    ["Semon · Claude", "GitHub PRs"]);
+});
+
+test("the freshness sheet lists all sources, guards invalid ages and shows current age and errors", async () => {
+  const fixture = operationsFixture();
+  let now = Date.parse("2026-12-01T09:00:00Z");
+  class FixedDate extends Date {
+    static override now() { return now; }
+  }
+  const outageAt = "2026-12-01T08:59:00.000Z";
+  const sourceFreshness: SourceFreshness[] = [
+    { key: "goals", source: "Lane goals", group: "goals", lastSuccessAt: "2026-12-01T08:58:00.000Z", stale: false, error: null },
+    { key: "t3:alpha", source: "T3 · Host alpha", group: "t3", lastSuccessAt: null, stale: false, error: null },
+    { key: "semon:kiro", source: "Semon · Kiro", group: "semon", lastSuccessAt: "invalid", stale: false, error: null },
+    { key: "adoption", source: "Adoption", group: "adoption", lastSuccessAt: "", stale: false, error: null },
+    { key: "github:prs", source: "GitHub PRs", group: "github", lastSuccessAt: outageAt, stale: false, error: "<fixture failure>" },
+  ];
+  const browser = await previewFunctions(true,
+    (path) => path === "/v1/health/summary" ? { ...fixture.health, sourceFreshness } : fixture.responseFor(path),
+    { hash: "#system", globals: { Date: FixedDate } });
+  await browserTurn();
+  const age = browser.element("snapshot-age");
+  assert.equal(age.textContent, "Stale · T3 · Host alpha (unknown), Semon · Kiro (unknown) +2");
+  const sheet = browser.element("freshness-sheet");
+  const list = browser.element("freshness-sources");
+  let focused = false;
+  age.focus = () => { focused = true; };
+  age.events.get("click")?.();
+  assert.equal(sheet.open, true);
+  assert.equal(focused, true, "the trigger is focused before showModal so native dismissal can restore focus");
+  assert.deepEqual(list.children.map((row) => previewText(row)), [
+    "T3 · Host alpha unknown Stale", "Semon · Kiro unknown Stale", "Adoption unknown Stale",
+    `GitHub PRs 1m ago · ${outageAt} Error · <fixture failure>`,
+    "Lane goals 2m ago · 2026-12-01T08:58:00.000Z",
+  ]);
+  assert.equal(list.children[3]?.querySelector("time")?.attrs.get("datetime"), outageAt);
+  now += 60_000;
+  browser.timers.get(1000)?.();
+  assert.match(previewText(list.children[3]!), /2m ago/);
+  browser.element("freshness-close").events.get("click")?.();
+  assert.equal(sheet.open, false);
+  age.events.get("click")?.();
+  Reflect.apply(sheet.events.get("pointerdown")!, null, [{ target: sheet }]);
+  Reflect.apply(sheet.events.get("click")!, null, [{ target: sheet }]);
+  assert.equal(sheet.open, false);
 });
 
 test("first-load skeletons show only without a snapshot and never outlive an error", async () => {

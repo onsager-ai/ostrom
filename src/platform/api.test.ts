@@ -11,6 +11,7 @@ import { adoptionSnapshot, adoptionTraffic, blueskyPost, blueskyProfile, bluesky
 import { offsetDay } from "./adoption.ts";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import type { generateOwnerDigest } from "./digest.ts";
+import type { SourceFreshness } from "./freshness.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
 import type { readPlatformHealth } from "./policy-observer.ts";
 import { fixtureAccess, fixtureEnvironment, fixturePairCode, fixtureProject, fixtureProvider, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
@@ -57,6 +58,32 @@ test("the platform health summary includes Factory metrics", async (t) => {
   assert.equal(factory.ownerInteractionsPerUnit.s5BaselinePerDay, 53);
   assert.match(factory.ownerInteractionsPerUnit.s5BaselineSource, /Brief #17/);
   assert.equal(factory.dailySeries14d.length, 14);
+});
+
+test("health exposes source freshness, spend exposes Semon freshness, and hosts stay an array", async (t) => {
+  const observedAt = new Date(Date.now() - 60_000).toISOString();
+  const { client, store } = await fixture(t, () => observedAt);
+  const host = store.upsertT3HostState({ hostId: "alpha", label: "Host alpha", mcpUrl: "http://127.0.0.1/mcp",
+    originNamespace: null, connectionState: "connected", lastEventAt: observedAt });
+  const digest = semonDigestCost(observedAt.slice(0, 10), observedAt);
+  store.recordSemonDigestCost({ ...digest, freshness: { ...digest.freshness, sources: {
+    codex: { last_ingest_utc: observedAt, age_minutes: 0, status: "fresh", cause: null },
+  } } });
+
+  const { sourceFreshness, staleThresholdMinutes } = await client.request<{
+    sourceFreshness: SourceFreshness[]; staleThresholdMinutes: number;
+  }>("GET", "/v1/health/summary");
+  assert.equal(staleThresholdMinutes, 120);
+  assert.deepEqual(sourceFreshness.find(({ key }) => key === "t3:alpha"), {
+    key: "t3:alpha", source: "T3 · Host alpha", group: "t3", lastSuccessAt: observedAt, stale: false, error: null,
+  });
+  const codex = { key: "semon:codex", source: "Semon · Codex", group: "semon", lastSuccessAt: observedAt, stale: false, error: null };
+  assert.deepEqual(sourceFreshness.filter(({ group }) => group === "semon"), [codex]);
+  for (const query of ["", "?includeLanes=true"]) {
+    const { providerFreshness } = await client.request<{ providerFreshness: SourceFreshness[] }>("GET", `/v1/spend/summary${query}`);
+    assert.deepEqual(providerFreshness, [codex]);
+  }
+  assert.deepEqual(await client.request("GET", "/v1/hosts"), [host]);
 });
 
 test("the platform health summary includes GitHub merges since UTC midnight", async (t) => {
