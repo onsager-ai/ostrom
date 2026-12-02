@@ -835,7 +835,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v7"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v8"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -873,7 +873,6 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   assert.match(html, /\.mobile-bar \{[^}]*position: fixed[^}]*repeat\(4, minmax\(0, 1fr\)\)/);
   assert.match(html, /\.topbar \{[^}]*position: sticky/);
   // The tab bar floats above the bottom edge and the theme lives in More.
-  assert.match(html, /\.mobile-bar \{[^}]*bottom: calc\(14px \+ env\(safe-area-inset-bottom\) \* \.4\)/);
   assert.doesNotMatch(html, /more-sheet|theme-toggle|control-shortcut|id="crumbs"/);
   assert.match(html, /<h1 id="page-title" class="page-title">/);
   // Secondary text never drops below 13px.
@@ -904,22 +903,29 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
     await readFile(new URL("../../docs/brand/favicon.svg", import.meta.url), "utf8"));
 });
 
-test("preview gives buttons and button-like links one radius", async () => {
+test("preview gives controls and their groups pill corners and keeps row corners", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
-  const shared = css.match(/([^{}]+)\{\s*border-radius: var\(--radius-button\);\s*\}/)?.[1];
-  assert.ok(shared);
-  const selectors = new Set(shared.split(",").map((selector) => selector.trim()));
-  for (const control of ["button", "summary", ".brand", ".nav-btn", ".circle-btn", ".chip", ".link-more",
-    ".back-link", ".ops-row a", ".subtabs a", "a.row", "a.lane-row", "a.data-row", "a.kpi-cell", "a.mrow", ".info-btn > span", ".skel-bar.skel-btn"]) {
-    assert.ok(selectors.has(control), control);
-  }
   assert.equal([...css.matchAll(/--radius-button\s*:/g)].length, 1);
-  assert.match(css, /--radius-button: 10px/);
-  assert.match(css, /\.seg, \.subtabs, \.mobile-bar \{\s*padding: 3px; border-radius: calc\(var\(--radius-button\) \+ 4px\)/);
+  assert.match(css, /--radius-button: var\(--pill\)/);
+  assert.match(css, /--pill: 9999px/);
+  assert.match(css, /--radius-row: 10px/);
+  for (const [radius, expected] of [
+    ["--radius-button", ["button", ".brand", ".nav-btn", ".circle-btn", ".chip", ".link-more", ".back-link", ".subtabs a",
+      ".info-btn > span", ".skel-bar.skel-btn"]],
+    ["--radius-row", ["summary", ".ops-row a", "a.row", "a.lane-row", "a.data-row", "a.kpi-cell", ".mrow", ".inbox-item",
+      ".cmd-item", ".fleet-item", ".fleet-lane-title", ".orchestration-session", ".control-list button"]],
+  ] as const) {
+    const shared = css.match(new RegExp(`([^{}]+)\\{\\s*border-radius: var\\(${radius}\\);\\s*\\}`))?.[1];
+    assert.ok(shared);
+    const selectors = new Set(shared.split(",").map((selector) => selector.trim()));
+    for (const selector of expected) assert.ok(selectors.has(selector), selector);
+  }
+  assert.match(css, /\.seg, \.subtabs \{[^}]*border-radius: var\(--pill\)/);
+  assert.match(css, /\.mobile-bar \{[^}]*border-radius: var\(--pill\)/);
   for (const [, selector = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (selector === shared) continue;
-    if (/\b(?:button|summary)\b|-(?:btn|link)\b|\.(?:btn-[\w-]+|brand|chip|link-more|mrow|inbox-item)\b|a\.(?:row|lane-row|data-row|kpi-cell)\b|\.(?:subtabs|ops-row)\s+a\b/.test(selector)) {
+    if (/^\s*border-radius: var\(--radius-(?:button|row)\);\s*$/.test(body)) continue;
+    if (/\b(?:button|summary)\b|-(?:btn|link)\b|\.(?:btn-[\w-]+|brand|chip|mrow|inbox-item|cmd-item|fleet-item|fleet-session|orchestration-session|inspector-close|cmd-close)\b|a\.(?:row|lane-row|data-row|kpi-cell)\b|\.(?:subtabs|ops-row)\s+a\b|\.(?:lane-switch|adoption-tabs)\b|\.fleet-view\s+\.seg\b/.test(selector)) {
       assert.doesNotMatch(body, /border-(?:[\w-]+-)?radius\s*:/, selector);
     }
   }
@@ -1066,15 +1072,13 @@ test("a phone Inbox item is a nested screen whose header back button returns to 
   assert.equal(element("back-btn").hidden, true);
 });
 
-test("preview labels the floating tab bar, clears iOS safe areas and keeps every nested screen's back path visible", async () => {
+test("preview keeps the icon-only tab bar clear of iOS safe areas and keeps nested back paths visible", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
-  // Tab labels sit under the icons instead of being visually hidden.
-  const label = /\.mobile-bar \.tab-label \{([^}]*)\}/.exec(css)?.[1] ?? "";
-  assert.match(label, /font-size: 13px/);
-  assert.doesNotMatch(label, /clip-path|position: absolute|width: 1px/);
-  assert.match(css, /\.mobile-bar \.nav-btn \{[^}]*flex-direction: column[^}]*height: 52px/);
-  assert.match(css, /--tabbar: 76px/);
+  assert.match(css, /\.mobile-bar \.nav-btn \{[^}]*place-items: center[^}]*height: 48px/);
+  assert.match(css, /\.mobile-bar \.icon \{ width: 24px; height: 24px \}/);
+  assert.match(css, /\.mobile-bar \{[^}]*bottom: calc\(14px \+ env\(safe-area-inset-bottom\)\)/);
+  assert.match(css, /--tabbar: 72px/);
   assert.match(css, /\.toast \{[^}]*bottom: calc\(var\(--tabbar\) \+ env\(safe-area-inset-bottom\) \+ 12px\)/);
   // The back button names its target, and only the More and Inbox scopes give way to the desktop sidebar and split view.
   assert.match(css, /\.circle-btn\.back-btn \{[^}]*width: auto/);
@@ -1701,7 +1705,9 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
     assert.equal(nav.children.some(({ href }) => href === "#control"), id === "rail-nav");
     const active = id === "rail-nav" ? nav.children.find(({ href }) => href === "#system") : nav.children[3];
     assert.equal(active?.attrs.get("aria-current"), "page");
-    assert.equal(nav.children.find(({ href }) => href === "#decisions")?.attrs.get("aria-label"), "Inbox, 1 pending");
+    const inbox = nav.children.find(({ href }) => href === "#decisions");
+    assert.equal(inbox?.attrs.get("aria-label"), "Inbox, 1 pending");
+    assert.equal(inbox?.title, "Inbox");
   }
   assert(browser.functions.pageCommands.some(({ href }: { href: string }) => href === "#system"));
   const system = previewText(view);
@@ -2243,7 +2249,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v7", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v8", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
@@ -2423,6 +2429,14 @@ test("mobile uses Home, Inbox, Lanes and More tabs, More subviews keep one activ
   assert.deepEqual(mobile.map(({ href }) => href), ["#overview", "#decisions", "#lanes", "#more"]);
   assert.deepEqual(mobile.map(({ title }) => title), ["Home", "Inbox", "Lanes", "More"]);
   assert.deepEqual(mobile.map((node) => node.attrs.get("aria-label")), ["Home", "Inbox", "Lanes", "More"]);
+  for (const item of mobile) {
+    assert.deepEqual(item.children.map(({ tag }) => tag), ["svg", "span"]);
+    assert.equal(item.children[1]?.className, "nav-badge");
+    assert.equal(item.children[1]?.attrs.get("aria-hidden"), "true");
+  }
+  for (const item of element("rail-nav").children) {
+    assert.equal(item.children.find(({ className }) => className === "rail-label")?.textContent, item.title);
+  }
   assert.deepEqual(mobile.map((node) => node.attrs.get("aria-current")), [undefined, undefined, undefined, "page"]);
   assert.equal(element("page-title").textContent, "Control");
   assert.equal(element("back-btn").hidden, false);
