@@ -299,6 +299,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
   flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 0; min-height: 44px; padding: 0 12px;
   color: var(--muted); font-size: 14px; font-weight: 550; text-align: center; overflow-wrap: normal;
 }
+.seg:not(.wide) button { min-width: 44px }
 .seg button[aria-pressed="true"], .subtabs [aria-current], .subtabs button[aria-pressed="true"] { background-color: var(--wash); color: var(--accent); font-weight: 650 }
 .btn-primary, .btn-ghost {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; max-width: 100%; padding: 4px 16px;
@@ -518,6 +519,9 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .adoption-list .data-head { position: sticky; top: 0; z-index: 1; background: var(--surface) }
 .adoption-tabs { padding: 4px }
 .subtabs.adoption-tabs > * { flex: 1 1 auto; min-width: min-content; font-size: 15px }
+@media (width <= 540px) {
+  .subtabs.adoption-tabs > * { padding-block: 4px }
+}
 .adoption-tabs > [aria-current="page"] { background: var(--raised); color: var(--ink); text-decoration: underline }
 .publication-list { padding: 4px; border-radius: 12px; font-size: 15px }
 .publication-list > p { font-size: inherit }
@@ -656,7 +660,7 @@ dialog.fleet-inspector {
 }
 @media (width <= 540px) {
   .page-title { font-size: 22px }
-  .seg button, .subtabs a, .subtabs button { padding-inline: 6px }
+  .seg.wide button, .subtabs a, .subtabs button { padding-inline: 6px }
   .seg.wide button, .subtabs a, .subtabs button { flex: 1 1 0 }
   .inbox-head .seg.wide button { flex: 1 1 auto; padding-inline: 4px }
   .lane-head { display: none }
