@@ -1,13 +1,21 @@
 import { evaluateBudgets, readBudgetsAndSpend } from "./budget-observer.ts";
 import { goalStaleKey } from "./store.ts";
 import type { PlatformStore } from "./store.ts";
-import type { Decision, PolicyEvent, Run } from "./types.ts";
+import type { Decision, Lane, PolicyEvent, Run } from "./types.ts";
 
 const liveStatuses = new Set(["running", "waiting_input", "waiting_approval", "stalled"]);
 const ownerCategories = new Set<Decision["category"]>([
   "spending", "credentials", "infra_network", "release", "direction", "policy_exception", "weekly_plan", "owner_action",
 ]);
 const urgencyOrder = { incident: 0, blocking_today: 1, digest: 2 };
+const laneAliases = new Map([
+  ["agent-workbench", "awb"], ["crawlab-pro", "crawlab"], ["crawlab-docs", "crawlab"],
+]);
+
+export function laneForRepositoryName(name: string, lanes: ReadonlyMap<string, Lane>): Lane | undefined {
+  const slug = name.toLowerCase();
+  return lanes.get(slug) ?? lanes.get(laneAliases.get(slug) ?? "");
+}
 
 // Chief PM triage alerts measure a counter lag, not stopped work, so they never page the owner.
 export function isChiefPmTriageAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
@@ -180,10 +188,7 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
   // Merged PR backfills contribute to Factory metrics only.
   const targets = new Map(store.listGitHubPrTargets(now, 0).map((pr) => [`${pr.repository}#${pr.number}`, pr]));
   const lanes = store.listLanes();
-  const laneBySlug = new Map(lanes.map((lane) => [lane.slug.toLocaleLowerCase(), lane]));
-  const laneAliases = new Map<string, string>([
-    ["agent-workbench", "awb"], ["crawlab-pro", "crawlab"], ["crawlab-docs", "crawlab"],
-  ]);
+  const laneBySlug = new Map(lanes.map((lane) => [lane.slug.toLowerCase(), lane]));
   const threadLane = new Map<string, string>();
   const agents = store.listAgents();
   for (const pr of store.listT3ThreadPrs()) {
@@ -207,8 +212,7 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
     if (target === undefined || pr.isDraft || pr.rollupState === "closed" || pr.rollupState === "success") continue;
     const key = `github:${name}`;
     const repositoryName = pr.repository.split("/").at(-1)?.toLocaleLowerCase() ?? "";
-    const lane = laneBySlug.get(repositoryName)
-      ?? laneBySlug.get(laneAliases.get(repositoryName) ?? "")
+    const lane = laneForRepositoryName(repositoryName, laneBySlug)
       ?? lanes.find((candidate) => candidate.id === threadLane.get(`${pr.repository.toLocaleLowerCase()}#${pr.number}`));
     const detail = { ...pr, laneSlug: lane?.slug ?? null };
     const cause = pr.rollupState === "error"

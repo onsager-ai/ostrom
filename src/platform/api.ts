@@ -16,6 +16,7 @@ import { M4BusyError, M4Control, isM4WriteRoute } from "./m4-control.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig } from "./m4-write-policy.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
+import { SemonDigestCostValidationError } from "./spend-digest-cost.ts";
 import { DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
@@ -180,6 +181,7 @@ export async function dispatchPlatformRequest(
     if (get) return ok(store.getSemonPricingPilotReport());
     if (post) return ok(store.recordSemonPricingPilotReport(await readBody()));
   }
+  if (post && route === "/v1/spend/digest-cost") return ok(store.recordSemonDigestCost(await readBody()));
   if (get && route === "/v1/spend/summary") {
     const filter = {
       scopeKind: query.get("scopeKind") ?? "team", scopeId: query.get("scopeId"),
@@ -338,6 +340,7 @@ function apiError(error: unknown): PlatformApiError {
   if (error instanceof T3PairingError) return new PlatformApiError(400, error.message);
   if (error instanceof T3AdapterError) return new PlatformApiError(502, error.message);
   if (error instanceof PlatformValidationError || error instanceof SemonPricingPilotValidationError
+    || error instanceof SemonDigestCostValidationError
     || error instanceof SyntaxError || error instanceof URIError) {
     return new PlatformApiError(400, error.message);
   }

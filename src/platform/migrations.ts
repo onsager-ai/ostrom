@@ -846,6 +846,16 @@ ${operatorAuditIndexesAndTriggers}
     PRIMARY KEY (campaign_id, post_id, channel)
   ) STRICT;
   `,
+  `
+  CREATE TABLE spend_digest_readout (
+    date_utc TEXT PRIMARY KEY,
+    generated_at_utc TEXT NOT NULL,
+    schema_version TEXT NOT NULL,
+    freshness_json TEXT NOT NULL CHECK (json_valid(freshness_json)),
+    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+    recorded_at TEXT NOT NULL
+  ) STRICT;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

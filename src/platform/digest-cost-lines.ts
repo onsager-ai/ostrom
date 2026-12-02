@@ -1,0 +1,135 @@
+import { offsetDay } from "./adoption.ts";
+import { laneForRepositoryName } from "./policy-observer.ts";
+import type { DigestCostUsage, SemonDigestCost } from "./spend-digest-cost.ts";
+import type { PlatformStore } from "./store.ts";
+import type { Lane } from "./types.ts";
+
+const maxAgeMs = 36 * 60 * 60 * 1000;
+const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
+const usd = (cost: number | null) => cost === null ? "unpriced" : currency.format(cost);
+
+function sumEstimates(values: (number | null)[]): number | null {
+  const priced = values.filter((value) => value !== null);
+  return priced.length ? priced.reduce((sum, value) => sum + value, 0) : null;
+}
+
+function usageText(usage: DigestCostUsage[], showTotals = false): string {
+  const sum = (key: "input_tokens" | "output_tokens" | "cache_read_tokens" | "cache_write_tokens" | "total_tokens") =>
+    number.format(usage.reduce((total, row) => total + row[key], 0));
+  const current = `${sum("input_tokens")} in / ${sum("output_tokens")} out / ${sum("cache_read_tokens")} cache read / ${sum("cache_write_tokens")} cache write`;
+  const prior = number.format(usage.reduce((total, row) => total + row.prev_7d_daily_avg.tokens, 0));
+  return `${showTotals ? `${sum("total_tokens")} tokens (` : ""}${current}${showTotals ? ")" : ""}, `
+    + `${usd(sumEstimates(usage.map((row) => row.usd_est)))} vs ${prior} tokens, `
+    + usd(sumEstimates(usage.map((row) => row.prev_7d_daily_avg.usd_est)));
+}
+
+function jsonObject(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function optionalCostViews(report: SemonDigestCost, clean: (text: string) => string): string[] {
+  const { eod_projection: projection, antigravity_views: views } = report;
+  const displayUsd = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? usd(value) : "unavailable";
+  const lines: string[] = [];
+  if (projection != null) {
+    lines.push(typeof projection["note"] === "string" ? clean(projection["note"]) :
+      `End-of-day list estimate ${displayUsd(projection["combined_list_projected_eod_usd_est"])}`);
+  }
+  if (views != null) {
+    const list = jsonObject(views["list_equivalent"]);
+    const plan = jsonObject(views["plan_amortized"]);
+    const name = typeof plan["plan_name"] === "string" ? ` (${clean(plan["plan_name"])})` : "";
+    lines.push(`Antigravity list equivalent ${displayUsd(jsonObject(list["today"])["usd_est"])} vs `
+      + `${displayUsd(jsonObject(list["prev_7d_daily_avg"])["usd_est"])} per day in the prior 7 days · `
+      + `Plan allocation${name} ${displayUsd(plan["today_prorated_usd"])} so far, ${displayUsd(plan["daily_prorated_usd"])} per full day`);
+  }
+  return lines;
+}
+
+function unpricedCauses(causes: Record<string, unknown>, clean: (text: string) => string): string {
+  return Object.entries(causes).flatMap(([cause, tokens]) => typeof tokens === "number" && tokens > 0
+    ? [`${clean(cause)} ${number.format(tokens)} tokens`] : []).join(", ") || "none";
+}
+
+function methodCoverage(value: unknown): string {
+  const coverage = jsonObject(value);
+  const shares = ["exact", "proxy", "range"].flatMap((method) => {
+    const value = coverage[`${method}_pct`];
+    return typeof value === "number" && value > 0 ? [`${number.format(value)}% ${method}`] : [];
+  });
+  return shares.length ? ` (${shares.join(", ")})` : "";
+}
+
+function costPerMerge(estimate: number | null, merges: number): string {
+  if (merges === 0) return "n/a (0 merged)";
+  return `${usd(estimate === null ? null : estimate / merges)} (${number.format(merges)} merged)`;
+}
+
+export function digestCostLines(store: PlatformStore, asOf: string, lanes: Lane[], clean: (text: string) => string): string[] {
+  const report = store.latestSemonDigestCost(asOf);
+  if (report === null) return ["Semon cost readout unavailable. No snapshot has been recorded for this digest."];
+
+  const asOfMs = Date.parse(asOf);
+  const date = report.date_utc;
+  const dayEnd = `${offsetDay(date, 1)}T00:00:00.000Z`;
+  const { snapshot, fact_step_lag_minutes: lag, dim_repo_known_pct: repoKnownPct } = report.freshness;
+  const freshness = `snapshot ${clean(snapshot ?? "unknown")} · fact-step lag ${lag === null ? "unknown" : `${number.format(lag)} min`} · `
+    + `repo known for ${number.format(repoKnownPct)}% of step tokens · generated ${report.generated_at_utc}`;
+  if (asOfMs - Math.min(Date.parse(report.generated_at_utc), Date.parse(dayEnd)) > maxAgeMs) {
+    return [`Semon cost readout stale (over 36 hours old) · ${date} UTC · ${freshness}`];
+  }
+
+  const bySlug = new Map(lanes.map((lane) => [lane.slug.toLowerCase(), lane]));
+  const laneSlug = (name: string) => laneForRepositoryName(name, bySlug)?.slug ?? name.toLowerCase();
+  const usageByLane = new Map<string, DigestCostUsage[]>();
+  for (const row of report.by_lane) {
+    const lane = laneSlug(row.lane);
+    const usage = usageByLane.get(lane) ?? [];
+    usage.push(row);
+    usageByLane.set(lane, usage);
+  }
+  const merges = new Map<string, { today: number; prior: number }>();
+  const time = (day: string) => `${day}T00:00:00.000Z`;
+  const until = asOf < dayEnd ? asOf : dayEnd;
+  for (const { repository, today, prior } of store.countDigestMergedPrsByRepository(time(report.prev_7d_start_utc), time(date), until)) {
+    // Semon assigns repositories outside these GitHub owners to its unattributed bucket.
+    const [owner, repo] = repository.split("/");
+    if (repo === undefined || (owner !== "onsager-ai" && owner !== "tikazyq")) continue;
+    const lane = laneSlug(repo);
+    const counts = merges.get(lane) ?? { today: 0, prior: 0 };
+    counts.today += today;
+    counts.prior += prior;
+    merges.set(lane, counts);
+  }
+
+  const byLane = [...usageByLane].map(([lane, usage]) => `${clean(lane)} ${usageText(usage)}`);
+  const byModel = report.by_harness_model.map((row) =>
+    `${clean(`${row.harness} / ${row.model}${row.cache_unknown ? " (cache unknown)" : ""}`)} ${usageText([row])}`);
+  const unitCosts = [...usageByLane].map(([lane, usage]) => {
+    if (lane === "unknown") return "unknown lane n/a (repo unattributed)";
+    const counts = merges.get(lane) ?? { today: 0, prior: 0 };
+    const today = costPerMerge(sumEstimates(usage.map((row) => row.usd_est)), counts.today);
+    const prior = costPerMerge(sumEstimates(usage.map((row) => row.prev_7d_daily_avg.usd_est)), counts.prior / 7);
+    return `${clean(lane)} ${today} vs ${prior}`;
+  });
+  const coverage = report.pricing_coverage;
+  const priorCoverage = jsonObject(jsonObject(coverage)["prev_7d"]);
+  const priorCauses = priorCoverage["unpriced_by_cause"];
+  const drivers = report.top_drivers_today.map((row) => {
+    const causes = row.cause === "partially_priced" ? `, ${unpricedCauses(row.unpriced_by_cause, clean)}` : "";
+    return `${clean(row.lane)} / ${clean(row.label)} · ${usd(row.usd_est)} · ${clean(row.cause)}${causes}`;
+  });
+  const previousDate = date === asOf.slice(0, 10) ? "" : ", prior-date snapshot";
+  return [
+    [`**Tokens & estimated USD** · ${date} UTC${previousDate} vs prior 7-day daily average · ${usageText(report.by_lane, true)}`,
+      `Lanes (${byLane.join(" · ") || "none"})`, `Harness/model (${byModel.join(" · ") || "none"})`,
+      ...optionalCostViews(report, clean), freshness].join(" · "),
+    `**Priced coverage** · ${number.format(coverage.priced_pct)}%${methodCoverage(coverage)} vs `
+      + `${number.format(coverage.prev_7d_priced_pct)}%${methodCoverage(priorCoverage)} prior 7 days · `
+      + `Unpriced causes (${unpricedCauses(coverage.unpriced_by_cause, clean)})`
+      + (priorCauses === undefined ? "" : ` · Prior 7-day unpriced causes (${unpricedCauses(jsonObject(priorCauses), clean)})`),
+    `**Estimated cost per merged PR** · ${unitCosts.join(" · ") || "No lane usage"}`,
+    `**Top 3 cost drivers** · ${drivers.join(" / ") || "none"}`,
+  ];
+}

@@ -22,6 +22,7 @@ import { migrate } from "./migrations.ts";
 import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, PairingCredential, SendDeliveryMode } from "./orchestrator-adapter.ts";
 import { parseSemonPricingPilotReport } from "./spend.ts";
+import { normalizeDigestCostTime, parseSemonDigestCost, type SemonDigestCost } from "./spend-digest-cost.ts";
 import { privateHostAgentIdentifiers } from "./status-mcp-redaction.ts";
 import { eligibleTelegramCard, positiveId, telegramActionDigest, type TelegramChoice } from "./telegram-protocol.ts";
 import { TelegramStore, type TelegramDeliveryStatus } from "./telegram-store.ts";
@@ -2635,6 +2636,37 @@ export class PlatformStore {
   getSemonPricingPilotReport(): SemonPricingPilotReport | null {
     const row = this.get<{ report_json: string }>("SELECT report_json FROM semon_pricing_pilot WHERE id = 1");
     return row === null ? null : parseSemonPricingPilotReport(JSON.parse(row.report_json));
+  }
+
+  recordSemonDigestCost(input: unknown): SemonDigestCost {
+    const report = parseSemonDigestCost(input);
+    const row = this.db.prepare(`INSERT INTO spend_digest_readout
+      (date_utc, generated_at_utc, schema_version, freshness_json, payload_json, recorded_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (date_utc) DO UPDATE SET generated_at_utc = excluded.generated_at_utc,
+        schema_version = excluded.schema_version, freshness_json = excluded.freshness_json,
+        payload_json = excluded.payload_json, recorded_at = excluded.recorded_at
+      WHERE excluded.generated_at_utc >= spend_digest_readout.generated_at_utc
+        AND excluded.payload_json <> spend_digest_readout.payload_json
+      RETURNING date_utc`).get(report.date_utc, normalizeDigestCostTime(report.generated_at_utc), report.schema,
+      JSON.stringify(report.freshness), JSON.stringify(report), this.now());
+    if (row !== undefined) return report;
+    // A conflict means there is already a row for this UTC day.
+    const saved = this.get<{ payload_json: string }>("SELECT payload_json FROM spend_digest_readout WHERE date_utc = ?", report.date_utc)!;
+    return parseSemonDigestCost(JSON.parse(saved.payload_json));
+  }
+
+  latestSemonDigestCost(asOf: string): SemonDigestCost | null {
+    const row = this.get<{ payload_json: string }>(`SELECT payload_json FROM spend_digest_readout
+      WHERE date_utc <= ? AND generated_at_utc <= ? ORDER BY date_utc DESC LIMIT 1`, asOf.slice(0, 10), normalizeDigestCostTime(asOf));
+    return row === null ? null : parseSemonDigestCost(JSON.parse(row.payload_json));
+  }
+
+  countDigestMergedPrsByRepository(from: string, day: string, until: string) {
+    return this.all<{ repository: string; today: number; prior: number }>(`WITH merged AS (${trackedMergesSql})
+      SELECT repository, count(*) FILTER (WHERE merged_at >= ?) AS today,
+        count(*) FILTER (WHERE merged_at < ?) AS prior
+      FROM merged WHERE pr_host = 'github.com' AND merged_at >= ? AND merged_at < ? GROUP BY repository`, day, day, from, until);
   }
 
   upsertSpendRollup(input: SpendRollup): SpendRollup {
