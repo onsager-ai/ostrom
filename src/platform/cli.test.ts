@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
+import { createServer, type AddressInfo } from "node:net";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -409,6 +410,7 @@ test("dashboard CLI requires the public and Access options in pairs", async () =
     assert.match(result.stderr, error);
   }
   const help = await cli(["--help"]);
+  assert.match(help.stdout, /daemon dashboard \[--socket <path>\] \[--port <port>\].*default 0: pick an available port/);
   assert.match(help.stdout, /dashboard[^\n]*\n\s+\[--public-url .*\[--token-file .*\]\n\s+\[--cf-access-team-domain .* --cf-access-aud /);
 });
 
@@ -432,6 +434,39 @@ test("dashboard CLI starts with Cloudflare Access and no token file", async (t) 
   ]);
   const result = JSON.parse(String(ready)) as { url: string };
   assert.match(result.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+  child.kill("SIGTERM");
+  assert.deepEqual(await exited, [0, null]);
+});
+
+test("dashboard CLI uses a requested port", async (t) => {
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const address = probe.address() as AddressInfo;
+  const port = address.port;
+  await new Promise<void>((resolve, reject) => {
+    probe.close((error) => error ? reject(error) : resolve());
+  });
+  assert.ok(port > 0);
+
+  const script = fileURLToPath(new URL("./ostrom-cli.ts", import.meta.url));
+  const child = spawn(process.execPath, [script, "daemon", "dashboard", "--port", String(port), "--json"],
+    { stdio: ["ignore", "pipe", "pipe"] });
+  const exited = once(child, "exit");
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await exited;
+  });
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => { stderr += chunk; });
+  child.stdout.setEncoding("utf8");
+  const ready: unknown = await Promise.race([
+    once(child.stdout, "data").then(([chunk]) => chunk),
+    exited.then(() => { throw new Error(`dashboard exited before listening: ${stderr}`); }),
+  ]);
+  const result = JSON.parse(String(ready)) as { url: string };
+  assert.equal(new URL(result.url).port, String(port));
   child.kill("SIGTERM");
   assert.deepEqual(await exited, [0, null]);
 });

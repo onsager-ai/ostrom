@@ -90,7 +90,7 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
   digest [--window 01:00Z|13:00Z|weekly]
   daemon status-mcp --public-url <https://...> [--socket <path>] [--port 0] [--state-dir <path>]
   daemon status-mcp-approve [--state-dir <path>] [--ttl-sec 600]
-  daemon dashboard [--socket <path>] [--port 0]
+  daemon dashboard [--socket <path>] [--port <port>]  (default 0: pick an available port)
                    [--public-url <https://...> [--token-file <path>]
                     [--cf-access-team-domain <https://...> --cf-access-aud <audience>]]
   daemon serve [--socket <path>] [--db <path>] [--hosts-config <path>] [--tokens-dir <path>]
