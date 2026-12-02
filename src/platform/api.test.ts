@@ -71,7 +71,7 @@ test("the health read includes delegation, latest runs and open lane decision re
   const lane = store.createLane({ slug: "release", name: "Release" });
   store.createDecision({ ...entry, id: "open-decision", laneId: lane.id, requestedBy: "worker", authority: "chief_pm" });
   store.createDecision({ ...entry, id: "closed-decision", laneId: lane.id });
-  store.answerDecision("closed-decision", { status: "approved", decidedBy: "fixture-approver" });
+  store.answerDecision("closed-decision", { status: "approved", answer: "Approved", decidedBy: "fixture-approver" });
   const health = await client.request<ReturnType<typeof readPlatformHealth>>("GET", "/v1/health/summary");
   assert.deepEqual(health.agents.map((agent) => agent.delegation), [delegation]);
   assert.deepEqual(health.activeRuns, []);

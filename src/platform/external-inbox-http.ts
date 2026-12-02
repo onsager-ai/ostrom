@@ -54,7 +54,7 @@ function reply(response: ServerResponse, status: number, payload: unknown): void
   response.end(JSON.stringify(payload));
 }
 
-function header(request: IncomingMessage, name: string): string | null {
+export function header(request: IncomingMessage, name: string): string | null {
   const values = request.headersDistinct[name];
   return values?.length === 1 ? values[0] ?? null : null;
 }
@@ -68,7 +68,7 @@ function proof(request: IncomingMessage): RequestProof | null {
     ? null : { keyId, timestamp, nonce, signature };
 }
 
-function readBody(request: IncomingMessage, remaining: number): Promise<Buffer | "size" | "deadline" | "json"> {
+export function readBody(request: IncomingMessage, remaining: number, limit = bodyLimit): Promise<Buffer | "size" | "deadline" | "json"> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -83,7 +83,7 @@ function readBody(request: IncomingMessage, remaining: number): Promise<Buffer |
     }
     function data(chunk: Buffer) {
       size += chunk.length;
-      if (size > bodyLimit) {
+      if (size > limit) {
         request.pause();
         finish("size");
         return;

@@ -8,6 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
 import { isM4DecisionResolveRoute, isM4WriteRoute } from "./m4-control.ts";
+import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 
 const pwaFiles = [
   ["/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json; charset=utf-8"],
@@ -146,7 +147,9 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
       outgoing.writeHead(200, { "Content-Type": asset.contentType }).end(asset.body);
       return;
     }
-    if (!path.startsWith("/v1/") || pathname === "/v1/goals/audit") return send(outgoing, 404, "Not found");
+    if (!path.startsWith("/v1/") || pathname === "/v1/goals/audit" || pathname === telegramDeliveryStatusPath) {
+      return send(outgoing, 404, "Not found");
+    }
     if (publicOrigin === undefined && !authorized(authorization)) {
       return send(outgoing, 401, "Unauthorized");
     }

@@ -360,8 +360,8 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-view .search { border-color: var(--muted); border-radius: 8px }
 .fleet-view .search::placeholder { color: var(--muted); opacity: 1 }
 .fleet-view .seg { gap: 4px; padding: 4px; border-radius: 12px }
-.fleet-view .seg button { min-height: 36px; padding: 6px 10px; border-radius: 8px; font-size: 15px; font-weight: 500 }
-.fleet-view .seg button[aria-pressed="true"] { background: var(--raised); color: var(--ink); font-weight: 500; text-decoration: underline }
+.fleet-view .seg > * { min-height: 36px; padding: 6px 10px; border-radius: 8px; font-size: 15px; font-weight: 500 }
+.fleet-view .seg > [aria-pressed="true"] { background: var(--raised); color: var(--ink); font-weight: 500; text-decoration: underline }
 @media (max-width: 375px) {
   .fleet-view .seg { gap: 0 }
 }

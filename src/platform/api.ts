@@ -20,6 +20,8 @@ import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
   RecordFrictionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
 } from "./store.ts";
+import { startTelegramLoopback, type TelegramLoopbackOptions } from "./telegram-loopback.ts";
+import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
 import type {
   AdoptionCapture, AdoptionPageViewSnapshot, AdoptionPublishedPostCapture, FrictionStatus, SpendRollup, SpendSummaryFilter,
@@ -348,12 +350,13 @@ function apiError(error: unknown): PlatformApiError {
 }
 
 export interface PlatformApiServer {
+  telegramUrl?: string;
   close(): Promise<void>;
 }
 
 export async function startPlatformApiServer({
   store, socketPath, env = process.env, fetchAccessJwks, connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
-  connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner,
+  connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback,
 }: {
   store: PlatformStore;
   socketPath: string;
@@ -362,6 +365,7 @@ export async function startPlatformApiServer({
   connectorListen?: string | undefined;
   connectorHost?: string | undefined;
   externalInboxTrialOwner?: string;
+  telegramLoopback?: TelegramLoopbackOptions;
 }): Promise<PlatformApiServer> {
   if (externalInboxTrialOwner !== undefined && (!store.externalInboxTrialEnabled || connectorListen !== undefined)) {
     throw new PlatformValidationError("the test owner is allowed only on a private External-Agent Inbox trial socket");
@@ -413,6 +417,9 @@ export async function startPlatformApiServer({
   }), hub);
   const server = createServer(async (request, response) => {
     try {
+      if (request.method === "GET" && request.url === telegramDeliveryStatusPath) {
+        return reply(response, 200, { deliveries: store.listTelegramDeliveryStatuses() });
+      }
       const result = await dispatchPlatformRequest(
         store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty), {
           control, authenticate: () => authenticate(request.headersDistinct["cf-access-jwt-assertion"]),
@@ -447,12 +454,17 @@ export async function startPlatformApiServer({
       }
     });
   });
-  if (!listener || !hub) return { close };
+  let telegram: Awaited<ReturnType<typeof startTelegramLoopback>> | undefined;
   try {
-    const connector = await startConnectorEdgeServer({ ...listener, store, hub, allowedHosts: connectorHost?.split(",") ?? [] });
-    return { close: async () => { await Promise.all([connector.close(), close()]); } };
+    if (telegramLoopback !== undefined) telegram = await startTelegramLoopback(store, telegramLoopback);
+    const connector = listener === undefined || hub === undefined ? undefined
+      : await startConnectorEdgeServer({ ...listener, store, hub, allowedHosts: connectorHost?.split(",") ?? [] });
+    return {
+      ...(telegram === undefined ? {} : { telegramUrl: telegram.url }),
+      close: async () => { await Promise.all([connector?.close(), telegram?.close(), close()]); },
+    };
   } catch (error) {
-    await close();
+    await Promise.all([telegram?.close(), close()]);
     throw error;
   }
 }

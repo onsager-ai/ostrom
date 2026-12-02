@@ -14,6 +14,7 @@ import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
 import { DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
 import type { CreateDecisionInput, T3HostUpdate, T3PrInput } from "./store.ts";
+import { telegramAuditActions } from "./telegram-protocol.ts";
 import type { SpendRollup, SyncDigestRemindersInput } from "./types.ts";
 
 const request = {
@@ -66,9 +67,14 @@ function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
   db.prepare("DELETE FROM platform_schema_version WHERE version >= ?").run(fromVersion);
 }
 
+function withoutTelegramActions(table: string): string {
+  const actions = telegramAuditActions.map((action) => `'${action}'`).join(", ");
+  return table.replace(`, ${actions}`, "").replace(` OR action IN (${actions})`, "");
+}
+
 function withoutExternalActions(table: string): string {
   const actions = "'external_inbox_approve', 'external_inbox_reject', 'external_inbox_quarantine_drop'";
-  return table.replace(`, ${actions}`, "").replace(` OR action IN (${actions})`, "");
+  return withoutTelegramActions(table).replace(`, ${actions}`, "").replace(` OR action IN (${actions})`, "");
 }
 
 function auditTableBeforeDecisionReplies(db: DatabaseSync): string {
@@ -933,13 +939,13 @@ function assertM4Denial(store: PlatformStore, action: OperatorAction, code: Poli
   return row;
 }
 
-test("migrations 22–27 upgrade schema 21 and enforce pairing and audit constraints", (t) => {
+test("migrations 22–30 upgrade schema 21 and enforce pairing and audit constraints", (t) => {
   const { db, path } = disk(t);
   rewindMigrations(db, 22);
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 29);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 30);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -989,7 +995,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 29);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 30);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -1064,7 +1070,7 @@ test("migration 26 preserves inbound credentials and decision audit entries and 
       '2026-12-30T00:00:00.000Z', 'owner@example.test', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run();
   const store = PlatformStore.open(path, { now: () => "2026-12-01T00:00:00.000Z" });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 29);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 30);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
   assert.equal(insert.run("connector_pair_approve").lastInsertRowid, Number(existing.lastInsertRowid) + 1);
   assert.throws(() => insert.run("send"), /CHECK constraint failed/);
@@ -1092,7 +1098,7 @@ test("migration 27 retains decision and connector audits and permits connector-f
   assert.throws(() => insert.run("decision_reply", "intent"), /CHECK constraint failed/);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 29);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 30);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all(), before);
   assert.equal(insert.run("decision_reply", "intent").lastInsertRowid, actions.length + 1);
   for (const action of actions) insert.run(action, "intent");
@@ -1120,6 +1126,26 @@ test("migration 28 preserves prior operator audits and admits only the external 
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").all(), before);
   for (const [index, action] of actions.entries()) assert.equal(insert.run(action).lastInsertRowid, index + 2);
   assert.throws(() => insert.run("external_inbox_other"), /CHECK constraint failed/);
+  assert.throws(() => db.exec("DELETE FROM operator_audit_log"), /operator_audit_log is append-only/);
+});
+
+test("migration 29 preserves audit history and accepts the connector-free Telegram actions", (t) => {
+  const { db, path } = disk(t);
+  const current = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'operator_audit_log'").get()?.["sql"];
+  assert(typeof current === "string");
+  db.exec("DROP TABLE operator_audit_log; ALTER TABLE agent DROP COLUMN delegation_json; DELETE FROM platform_schema_version WHERE version >= 29");
+  db.exec(withoutTelegramActions(current));
+  const insert = db.prepare(`INSERT INTO operator_audit_log (occurred_at, actor, action, outcome, detail_json)
+    VALUES ('2026-12-01T00:00:00Z', 'fixture-owner', ?, 'succeeded', '{}')`);
+  insert.run("external_inbox_approve");
+  const before = db.prepare("SELECT * FROM operator_audit_log").all();
+  for (const action of telegramAuditActions) assert.throws(() => insert.run(action), /CHECK constraint failed/);
+  const store = PlatformStore.open(path);
+  t.after(() => store.close());
+  assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").all(), before);
+  for (const [index, action] of telegramAuditActions.entries()) assert.equal(insert.run(action).lastInsertRowid, index + 2);
+  assert.throws(() => insert.run("telegram_other"), /CHECK constraint failed/);
+  assert.throws(() => insert.run("send"), /CHECK constraint failed/);
   assert.throws(() => db.exec("DELETE FROM operator_audit_log"), /operator_audit_log is append-only/);
 });
 
