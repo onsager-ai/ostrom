@@ -155,9 +155,14 @@ function pilotFixture(t: TestContext) {
 test("pilot-attempts record accepts the collector CLI output directly over the socket", async (t) => {
   const { path, thread, message, read } = pilotFixture(t);
   thread("manager");
-  thread("child", "manager");
-  message("dispatch", "child", "codex", dispatch(1, "repo-change"), { parent: "manager" });
-  message("handback", "manager", "claude", handback(1, { route: "repo-change" }));
+  thread("child-1", "manager");
+  thread("child-2", "manager");
+  message("dispatch-1", "child-1", "codex", dispatch(1, "repo-change"), { parent: "manager" });
+  message("dispatch-2", "child-2", "codex", dispatch(2, "repo-change"), { parent: "manager" });
+  message("handbacks", "manager", "claude", [
+    handback(1, { route: "repo-change", verdict: "null" }),
+    handback(2, { route: "repo-change", verdict: "pass", sha: "null" }),
+  ].join("\n"));
   let exported = "";
   const failOnStderr = { write: (message: string) => assert.fail(message) };
   assert.equal(await runPlatformCli(["owner-interactions", "collect", "--host", "fixture-host", "--t3-db", path, "--pilot-attempts"], {
@@ -171,13 +176,33 @@ test("pilot-attempts record accepts the collector CLI output directly over the s
   assert.equal(await runPlatformCli(["--socket", socketPath, "--json", "pilot-attempts", "record", "--stdin-json"], {
     stdin: Readable.from([exported]), stdout: { write: (chunk) => { result += chunk; } }, stderr: failOnStderr,
   }), 0);
-  assert.deepEqual(JSON.parse(result), { hostId: "fixture-host", upsertedAttempts: 1, upsertedUnjoined: 0 });
+  assert.deepEqual(JSON.parse(result), { hostId: "fixture-host", upsertedAttempts: 2, upsertedUnjoined: 0 });
   const { attempts } = await new PlatformApiClient(socketPath)
     .request<ReturnType<PlatformStore["listPilotAttempts"]>>("GET", "/v1/pilot-attempts");
-  const [record] = attempts;
-  assert.ok(record);
-  const { fields, dispatch: brief, handback: resultSource, review, earlyStop } = record;
-  assert.deepEqual({ fields, dispatch: brief, handback: resultSource, review, earlyStop }, read().confirmed[0]);
+  // The store lists attempts by dispatch time, newest first.
+  assert.deepEqual(attempts.map(({ fields, dispatch, handback, review, earlyStop }) => ({
+    fields, dispatch, handback, review, earlyStop,
+  })), read().confirmed.toReversed());
+  assert.deepEqual(attempts.map(({ fields }) => [fields.verdict, fields.headSha]), [["pass", null], [null, reviewSha]]);
+});
+
+test("one manager turn joins multiple handbacks to their separate attempts", (t) => {
+  const { thread, message, read } = pilotFixture(t);
+  thread("manager");
+  thread("child", "manager");
+  message("dispatch-1", "child", "codex", dispatch(1, "repo-change"), { parent: "manager" });
+  message("dispatch-2", "child", "codex", dispatch(2, "repo-change"), { parent: "manager" });
+  message("handbacks", "manager", "claude", `${handback(1, { route: "repo-change", verdict: "null", sha: reviewSha })}\n` +
+    `${handback(2, { route: "repo-change", verdict: "pass", sha: "null" })}\nOutcome: completed`);
+  message("dispatch-3", "child", "codex", dispatch(3, "repo-change"), { parent: "manager" });
+  message("dispatch-4", "child", "codex", dispatch(4, "repo-change"), { parent: "manager" });
+  message("handbacks-without-outcome", "manager", "claude", `${handback(3, { route: "repo-change" })}\n${handback(4, { route: "repo-change" })}`);
+  const report = read();
+  assert.deepEqual(report.confirmed.map(({ fields }) => [fields.attemptId, fields.verdict, fields.headSha]), [
+    [attemptId(1), null, reviewSha], [attemptId(2), "pass", null],
+    [attemptId(3), "fail", reviewSha], [attemptId(4), "fail", reviewSha],
+  ]);
+  assert.deepEqual(report.unjoined, []);
 });
 
 test("native T3 pilot attempt evidence joins across each provider with a clean export", (t) => {
@@ -270,19 +295,20 @@ test("finalized wire lines with the wrong T3 role or lineage are visible as unjo
   ].map((id) => [id, "wrong_origin"]));
 });
 
-test("multiple records of the expected kind remain malformed", (t) => {
+test("multiple dispatches, multiple reviews and duplicate handback IDs remain malformed", (t) => {
   const { thread, message, read } = pilotFixture(t);
   thread("manager");
   thread("child", "manager");
   message("two-dispatches", "child", "codex", `${dispatch(1)}\n${dispatch(2)}`, { parent: "manager" });
-  message("two-handbacks", "manager", "codex", `${handback(1)}\n${handback(2)}`);
+  message("duplicate-handbacks", "manager", "codex",
+    `${handback(1)}\n${handback(1).replace(attemptId(1), attemptId(1).toUpperCase())}`);
   message("two-reviews", "child", "codex", `${reviewLine()}\n${review()}`);
   const report = read();
   assert.deepEqual(report.confirmed, []);
   assert.deepEqual(report.provisional, []);
   assert.deepEqual(report.unjoined.map(({ source, kind, reason }) => [source.messageId, kind, reason]), [
     ["two-dispatches", "multiple", "malformed"],
-    ["two-handbacks", "multiple", "malformed"],
+    ["duplicate-handbacks", "handback", "malformed"],
     ["two-reviews", "multiple", "malformed"],
   ]);
 });
@@ -297,7 +323,7 @@ test("early stop stays provisional, and source updates and terminal replays coun
   assert.equal(read().confirmed.length, 0);
   assert.equal(read().provisional[0]?.fields.outcome, "early_stop");
   message("early-replay", "manager", "antigravity", early);
-  message("review", "child", "codex", review(), { ordinal: 2 });
+  message("review", "child", "codex", `Review-Verdict: fail head=${reviewSha}\nOutcome: completed`, { ordinal: 2 });
   message("completion", "manager", "antigravity", handback(1));
   message("completion-replay-1", "manager", "antigravity", handback(1));
   message("completion-replay-2", "manager", "antigravity", handback(1));
@@ -309,6 +335,22 @@ test("early stop stays provisional, and source updates and terminal replays coun
   assert.equal(report.confirmed.length, 1);
   assert.equal(report.confirmed[0]?.earlyStop?.messageId, "early");
   assert.equal(report.confirmed[0]?.handback.messageId, "completion");
+  assert.equal(report.confirmed[0]?.review?.messageId, "review");
+});
+
+test("an accepted review handback with a head SHA and no verdict stays unjoined", (t) => {
+  const { thread, message, read } = pilotFixture(t);
+  thread("manager");
+  thread("child", "manager");
+  message("dispatch", "child", "codex", dispatch(1), { parent: "manager" });
+  message("no-verdict", "manager", "codex", handback(1, { verdict: "null" }));
+  const report = read();
+  assert.deepEqual(report.confirmed, []);
+  assert.deepEqual(report.provisional, []);
+  assert.deepEqual(report.unjoined.map(({ source, reason }) => [source.messageId, reason]), [
+    ["no-verdict", "review_mismatch"],
+    ["dispatch", "missing_handback"],
+  ]);
 });
 
 test("unmatched and malformed rows remain visible outside confirmed attempts", (t) => {

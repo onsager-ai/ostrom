@@ -2,12 +2,13 @@
 const dispatchFields = "attempt_id=([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})" +
   " · job_kind=([a-z][a-z0-9_-]{0,63}) · tier=([a-z][a-z0-9_-]{0,63}) · attempt_n=([1-9][0-9]*)";
 const reviews = "verdict=(pass|fail|blocked) · head_sha=([0-9a-f]{40})";
+const shortReview = "(pass|fail|blocked) head=([0-9a-f]{40})";
 const dispatchLine = new RegExp(`^Pilot-Dispatch: schema=awb-dispatch/v1 · ${dispatchFields}$`);
 const handbackLine = new RegExp(`^Pilot-Handback: schema=awb-handback/v1 · ${dispatchFields}` +
   " · attempt_outcome=(accepted|failed|early_stop|blocked)" +
   " · failure_reason=(review_finding|ci_fail|missed_requirement|early_stop|quota_or_route|null)" +
   " · verdict=(pass|fail|blocked|null) · head_sha=([0-9a-f]{40}|null)$");
-const reviewLine = new RegExp(`^Review-Verdict: ${reviews}$`);
+const reviewLine = new RegExp(`^Review-Verdict: (?:${reviews}|${shortReview})$`);
 
 export type ReviewVerdict = "pass" | "fail" | "blocked";
 export type AttemptOutcome = "accepted" | "failed" | "early_stop" | "blocked";
@@ -94,7 +95,7 @@ export function parsePilotRecord(text: string, expectedKind?: Kind): PilotRecord
   if (kind === "review") {
     const match = reviewLine.exec(line);
     return match !== null && (outcomeIndex === -1 || aboveOutcome)
-      ? { kind, fields: { verdict: match[1] as ReviewVerdict, headSha: match[2]! } }
+      ? { kind, fields: { verdict: (match[1] ?? match[3]) as ReviewVerdict, headSha: match[2] ?? match[4]! } }
       : invalid;
   }
   const match = (kind === "dispatch" ? dispatchLine : handbackLine).exec(line);
@@ -107,9 +108,31 @@ export function parsePilotRecord(text: string, expectedKind?: Kind): PilotRecord
   if (!Number.isSafeInteger(attemptN)) return invalid;
   const fields = { attemptId: match[1]!, jobKind: match[2]!, tier: match[3]!, attemptN };
   if (kind === "dispatch") return { kind, fields };
-  if (outcomeIndex !== -1 && !aboveOutcome || (match[7] === "null") !== (match[8] === "null")) return invalid;
+  if (outcomeIndex !== -1 && !aboveOutcome) return invalid;
   return { kind, fields: {
     ...fields, outcome: match[5] as AttemptOutcome, failureReason: match[6] === "null" ? null : match[6] as FailureReason,
     verdict: match[7] === "null" ? null : match[7] as ReviewVerdict, headSha: match[8] === "null" ? null : match[8]!,
   } };
+}
+
+/** Parses the handback block emitted by one manager turn. */
+export function parsePilotHandbacks(text: string): PilotRecord[] | null {
+  const lines = plainLines(text.replace(/(?:\r?\n[ \t]*)+$/, ""));
+  const records = lines.flatMap((line, index) => line?.startsWith("Pilot-Handback:") ? [{ line, index }] : []);
+  if (records.length === 0) return null;
+  const malformed: PilotRecord = { kind: "handback", invalid: "malformed" };
+  const attemptIds = new Set<string>();
+  for (const { line } of records) {
+    const attemptId = /attempt_id=([^ ·]+)/.exec(line)?.[1]?.toLowerCase();
+    if (attemptId === undefined) continue;
+    if (attemptIds.has(attemptId)) return [malformed];
+    attemptIds.add(attemptId);
+  }
+  const outcomeIndex = lines.findLastIndex((line) => line?.startsWith("Outcome:") === true);
+  if (outcomeIndex !== -1 && (outcomeIndex !== lines.length - 1 ||
+      records.some(({ index }, i) => index !== outcomeIndex - records.length + i))) return [malformed];
+  return records.map(({ line }) => {
+    const parsed = parsePilotRecord(line, "handback");
+    return parsed ?? malformed;
+  });
 }
