@@ -59,6 +59,19 @@ test("the platform health summary includes Factory metrics", async (t) => {
   assert.equal(factory.dailySeries14d.length, 14);
 });
 
+test("the platform health summary includes GitHub merges since UTC midnight", async (t) => {
+  const { client, store } = await fixture(t);
+  const midnight = new Date().setUTCHours(0, 0, 0, 0);
+  store.upsertGitHubMergedPrs([
+    { repository: "Example/Release", number: 2, mergedAt: new Date(midnight).toISOString() },
+    { repository: "example/release", number: 2, mergedAt: new Date(midnight).toISOString() },
+    { repository: "example/release", number: 1, mergedAt: new Date(midnight - 1).toISOString() },
+    { repository: "example/release", number: 3, mergedAt: new Date(midnight + 86_400_000).toISOString() },
+  ]);
+  const health = await client.request<ReturnType<typeof readPlatformHealth>>("GET", "/v1/health/summary");
+  assert.deepEqual(health.mergedPrsToday, [{ repository: "example/release", number: 2 }]);
+});
+
 test("the health read includes delegation, latest runs and open lane decision references", async (t) => {
   const at = "2026-11-30T01:00:00.000Z";
   const { client, store } = await fixture(t, () => at);

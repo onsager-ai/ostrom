@@ -105,6 +105,7 @@ export function readPlatformHealth(store: PlatformStore, {
     factory: store.readFactoryMetrics(new Date(now).toISOString()),
     ownerQuestionCardsByDay: ownerQuestionCardsByDay(store, now, 7),
     githubPrs: store.listGitHubPrChecks(),
+    mergedPrsToday: store.listGitHubMergesToday(new Date(now).toISOString()),
     policyAlerts: store.listOpenPolicyEvents(),
     ...readBudgetsAndSpend(store, now),
     waits: store.listOpenT3Waits(),
