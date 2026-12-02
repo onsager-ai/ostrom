@@ -353,7 +353,7 @@ async function performInstruction(
       return { instructionId, ok: false, errorCode: error.code, errorMessage: error.message };
     }
     if (error instanceof ConnectorEnvironmentError) {
-      return { instructionId, ok: false, errorCode: "t3_environment_mismatch", errorMessage: error.message };
+      throw error;
     }
     if (error instanceof T3ProbeError) {
       return { instructionId, ok: false, errorCode: "t3_unreachable", errorMessage: "Local T3 environment could not be verified because T3 is unreachable" };
@@ -474,7 +474,18 @@ export async function runConnectorDaemon({
                 // The edge no longer wants results for unknown or timed-out instructions.
                 if (!(error instanceof RemoteError && error.status === 404)) throw error;
               }
-            }).catch((error: unknown) => {
+            }).catch(async (error: unknown) => {
+              if (error instanceof ConnectorEnvironmentError) {
+                try {
+                  const receipt = await send("/results", {
+                    instructionId: envelope.instructionId, ok: false,
+                    errorCode: "t3_environment_mismatch", errorMessage: error.message,
+                  });
+                  await receipt.body?.cancel();
+                } catch {
+                  // The environment mismatch remains terminal even if its immediate reply fails.
+                }
+              }
               if (!attemptSignal.aborted) attempt.abort(error);
             });
           }

@@ -10,7 +10,7 @@ import type { TestContext } from "node:test";
 
 import { dispatchPlatformRequest } from "./api.ts";
 import { runConnectorCli } from "./connector-cli.ts";
-import { runConnectorDaemon, runConnectorPair } from "./connector-daemon.ts";
+import { ConnectorEnvironmentError, runConnectorDaemon, runConnectorPair } from "./connector-daemon.ts";
 import { ConnectorHub, startConnectorEdgeServer } from "./connector-edge.ts";
 import {
   CONNECTOR_DAY_MS, CONNECTOR_INSTRUCTION_TTL_MS, computeKeyFingerprint, generateEd25519Keypair,
@@ -286,7 +286,7 @@ async function streamFixture(t: TestContext, env: NodeJS.ProcessEnv, overrides?:
     stateDir: f.stateDir, hostId, localAdapter: local.adapter, now: f.now, fetcher, signal: shutdown.signal, env,
   });
   const stream = await Promise.race([connected.promise, run.then(() => assert.fail("daemon stopped before opening SSE"))]);
-  t.after(async () => { shutdown.abort(); stream.close(); await run; });
+  t.after(async () => { shutdown.abort(); stream.close(); await run.catch(() => undefined); });
 
   function instruction(fields: Partial<InstructionEnvelope> & Pick<InstructionEnvelope, "instructionId">): InstructionEnvelope {
     return {
@@ -314,7 +314,7 @@ async function streamFixture(t: TestContext, env: NodeJS.ProcessEnv, overrides?:
     return (await result)[0] as ConnectorResult;
   }
 
-  return { ...f, ...local, results, instruction, signed, emit, send };
+  return { ...f, ...local, results, instruction, signed, emit, send, run };
 }
 
 test("raw signed bytes, TTL, host identity and replay are checked before T3 access", async (t) => {
@@ -348,7 +348,10 @@ test("instruction execution rechecks local T3 identity and refuses a changed env
   const result = await f.send(f.signed(f.instruction({ instructionId: "changed-environment" })));
   assert.equal(result.ok, false);
   assert.equal(result.errorCode, "t3_environment_mismatch");
+  assert.deepEqual(f.results[0], result);
   assert.equal(f.calls.length, before);
+  await assert.rejects(f.run, ConnectorEnvironmentError);
+  assert.deepEqual(await readConnectorState(f.stateDir, hostId), f.state);
 });
 
 test("a signed instruction older than daemon startup minus clock skew cannot run before it expires", async (t) => {
