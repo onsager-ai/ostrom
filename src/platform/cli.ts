@@ -16,12 +16,12 @@ import {
   defaultPlatformDbPath, defaultPlatformSocketPath, dispatchPlatformRequest,
   PlatformApiClient, startPlatformApiServer,
 } from "./api.ts";
-import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, collectPublishedPosts, collectVercelPageViews,
+import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, collectKirznerAdoption,
   pageViewTableRows, publishedPostLines } from "./adoption.ts";
 import { remoteTransport } from "./cli-transport.ts";
 import type { SshRunner } from "./cli-transport.ts";
-import { defaultHostsConfigPath, loadAdoptionBlueskyConfig, loadAdoptionProducts, loadAdoptionTokens, loadAdoptionVercelConfig,
-  loadAdoptionVercelTokens, loadPlatformHosts, loadTrackedRepos } from "./config.ts";
+import { defaultHostsConfigPath, loadAdoptionKirznerConfig, loadAdoptionKirznerToken, loadAdoptionProducts, loadAdoptionTokens,
+  loadPlatformHosts, loadTrackedRepos } from "./config.ts";
 import type { PlatformT3Host } from "./config.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
 import { pollGitHubPrs, syncTrackedRepoMerges } from "./github-observer.ts";
@@ -79,7 +79,7 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
   friction list [--status STATUS]${program === "ostrom-platform" ? `
   auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]` : ""}
   adoption collect [--products-config <path>] [--tokens-file <path>] [--first-party-file <path>]
-                   [--bluesky-config <path>] [--vercel-config <path>] [--vercel-token-file <path>]
+                   [--kirzner-config <path>] [--kirzner-token-file <path>]
                    [--posts-only | --pages-only] [--now <iso>]
   adoption summary${program === "ostrom" ? `
   connect --help (operator and systemd use only)` : ""}
@@ -181,7 +181,7 @@ const commands = new Map<string, { operands: number; optionalOperand?: boolean; 
   ["friction add", { operands: 0, flags: "kind summary lane rule" }],
   ["friction list", { operands: 0, flags: "status" }],
   ["auth t3", { operands: 1, flags: "pairing-code browser hosts-config tokens-dir" }],
-  ["adoption collect", { operands: 0, flags: "products-config tokens-file first-party-file bluesky-config vercel-config vercel-token-file posts-only pages-only now" }],
+  ["adoption collect", { operands: 0, flags: "products-config tokens-file first-party-file kirzner-config kirzner-token-file posts-only pages-only now" }],
   ["adoption summary", { operands: 0, flags: "" }],
   ["status", { operands: 0, flags: "" }],
   ["digest", { operands: 0, flags: "window" }],
@@ -335,12 +335,6 @@ async function collectAdoption(call: Call, flags: Map<string, string>, env: Node
   const postsOnly = flags.has("--posts-only");
   const pagesOnly = flags.has("--pages-only");
   if (postsOnly && pagesOnly) throw new UsageError("--posts-only and --pages-only are mutually exclusive");
-  const config = pagesOnly ? null : await loadAdoptionBlueskyConfig(optional("bluesky-config"), env);
-  const projects = postsOnly && optional("vercel-config") === undefined ? null
-    : await loadAdoptionVercelConfig(optional("vercel-config"), env);
-  const vercelTokenFile = optional("vercel-token-file");
-  const vercelTokens = projects?.length || vercelTokenFile !== undefined
-    ? await loadAdoptionVercelTokens(vercelTokenFile, env) : new Map<string, string>();
   const recorded: string[] = [];
   const failed: Array<{ slug: string; reason: string }> = [];
   const lines: string[] = [];
@@ -362,57 +356,47 @@ async function collectAdoption(call: Call, flags: Map<string, string>, env: Node
       lines.push(`Recorded ${recorded.length} of ${products.length} products for ${capturedAt.slice(0, 10)}.`,
         ...failed.map(({ slug, reason }) => `${slug}: ${reason}`));
     } catch (error) {
-      if (config === null && !projects?.length) throw error;
       const reason = (error as Error).message;
       failed.push({ slug: "github", reason });
       lines.push(`GitHub adoption: ${reason}`);
     }
   }
   let publishedPosts;
-  if (config !== null) {
-    const { profiles, posts, errors } = await collectPublishedPosts(config, capturedAt, fetcher);
-    let recordedProfiles = 0;
-    let recordedPosts = 0;
-    if (profiles.length || posts.length) {
-      try {
-        await call("POST", "/v1/adoption/published-posts", { profiles, posts });
-        recordedProfiles = profiles.length;
-        recordedPosts = posts.length;
-      } catch (error) {
-        errors.push(`could not record snapshots: ${(error as Error).message}`);
-      }
-    }
-    publishedPosts = { profiles: recordedProfiles, posts: recordedPosts, errors };
-    lines.push(`Recorded ${recordedProfiles} Bluesky profiles and ${recordedPosts} published posts for ${capturedAt.slice(0, 10)}.`,
-      ...errors.map((error) => `Bluesky: ${error}`));
-  } else if (postsOnly) {
-    lines.push("Bluesky collection is unconfigured.");
-  }
   let pageViews;
-  if (!postsOnly && projects?.length) {
-    let snapshots = 0;
-    const recorded: string[] = [];
-    for (const project of projects) {
-      try {
-        const pageViews = await collectVercelPageViews(project, vercelTokens, capturedAt, fetcher);
-        if (pageViews.length) await call("POST", "/v1/adoption/page-views", { pageViews });
-        snapshots += pageViews.length;
-        recorded.push(project.slug);
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : "collection failed";
-        failed.push({ slug: project.slug, reason });
-        lines.push(`Vercel ${project.slug}: ${reason}`);
+  try {
+    const tokenFile = optional("kirzner-token-file");
+    const config = await loadAdoptionKirznerConfig(optional("kirzner-config"), env);
+    const includePosts = !pagesOnly && config !== null && (config.actors.length > 0 || config.uris.length > 0);
+    const includePages = !postsOnly && config !== null && config.projects.length > 0;
+    if (config !== null && (includePosts || includePages)) {
+      const token = await loadAdoptionKirznerToken(tokenFile, env);
+      const { profiles, posts, pageViews: snapshots } = await collectKirznerAdoption({
+        ...config, actors: includePosts ? config.actors : [], uris: includePosts ? config.uris : [],
+        projects: includePages ? config.projects : [],
+      }, token, fetcher);
+      if (includePosts) {
+        if (profiles.length || posts.length) await call("POST", "/v1/adoption/published-posts", { profiles, posts });
+        publishedPosts = { profiles: profiles.length, posts: posts.length, errors: [] };
+        lines.push(`Recorded ${profiles.length} Bluesky profiles and ${posts.length} published posts from Kirzner.`);
       }
+      if (includePages) {
+        if (snapshots.length) await call("POST", "/v1/adoption/page-views", { pageViews: snapshots });
+        const recorded = [...new Set(snapshots.map(({ projectSlug }) => projectSlug))];
+        pageViews = { snapshots: snapshots.length, recorded };
+        lines.push(`Recorded ${snapshots.length} page view snapshots across ${recorded.length} of ${config.projects.length} Vercel projects from Kirzner.`);
+      }
+    } else if (postsOnly || pagesOnly || tokenFile !== undefined) {
+      throw new Error("Kirzner monitoring collection is unconfigured for this command");
     }
-    pageViews = { snapshots, recorded };
-    lines.push(`Recorded ${snapshots} page view snapshots across ${recorded.length} of ${projects.length} Vercel projects for ${capturedAt.slice(0, 10)}.`);
-  } else if (pagesOnly) {
-    lines.push("Vercel collection is unconfigured.");
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "collection failed";
+    failed.push({ slug: "kirzner", reason });
+    lines.push(`Kirzner adoption: ${reason}`);
   }
   return {
     data: { capturedAt, recorded, failed, ...(publishedPosts === undefined ? {} : { publishedPosts }),
       ...(pageViews === undefined ? {} : { pageViews }) },
-    exitCode: failed.length || publishedPosts?.errors.length || (postsOnly && config === null) || (pagesOnly && !projects?.length) ? 1 : 0,
+    exitCode: failed.length ? 1 : 0,
     text: lines.join("\n"),
   };
 }

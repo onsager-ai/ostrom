@@ -1351,8 +1351,8 @@ export class PlatformStore {
 
   private readPageViews(): AdoptionPageViewSummary[] {
     return this.all<AdoptionPageViewSnapshot>(`SELECT ${pageViewColumns} FROM adoption_page_view
-      JOIN (SELECT platform, project_slug, request_path, max(snapshot_date) AS snapshot_date FROM adoption_page_view
-        GROUP BY platform, project_slug, request_path) USING (platform, project_slug, request_path, snapshot_date)
+      JOIN (SELECT platform, project_slug, max(snapshot_date) AS snapshot_date FROM adoption_page_view
+        GROUP BY platform, project_slug) USING (platform, project_slug, snapshot_date)
       ORDER BY pageviews_7d DESC NULLS LAST, project_slug, request_path`).map((latest) => {
       const { platform, projectSlug, requestPath, snapshotDate } = latest;
       const baseline = this.get<AdoptionPageViewSnapshot>(`SELECT ${pageViewColumns} FROM adoption_page_view

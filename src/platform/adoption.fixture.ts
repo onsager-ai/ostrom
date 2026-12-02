@@ -30,7 +30,7 @@ export function vercelPageView(day = "2026-11-30", overrides: Partial<AdoptionPa
 }
 
 export const blueskyDid = "did:plc:exampleactor1234567890ab";
-export const blueskyHandle = "example.bsky.social";
+export const blueskyHandle = "fixture-bluesky.example.test";
 export const blueskyUri = (rkey: string) => `at://${blueskyDid}/app.bsky.feed.post/${rkey}`;
 
 export function blueskyProfile(day = "2026-11-30", overrides: Partial<AdoptionSocialProfileSnapshot> = {}): AdoptionSocialProfileSnapshot {
