@@ -1083,13 +1083,16 @@ export class PlatformStore {
 
   createConnectorPairing(input: Pick<ConnectorPairingRow, "id" | "userCode" | "hostLabel" | "connectorKind" |
     "publicKeySpki" | "keyFingerprint" | "expiresAt" | "createdAt"> & { deviceCodeHash: string; detectedTools: string[] }): boolean {
-    const result = this.db.prepare(`INSERT INTO connector_pairing_request
-      (id, device_code_hash, user_code, host_label, connector_kind, detected_tools_json, public_key_spki,
-        key_fingerprint, status, expires_at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT(user_code) DO NOTHING`)
-      .run(input.id, input.deviceCodeHash, input.userCode, input.hostLabel, input.connectorKind,
-        JSON.stringify(input.detectedTools), input.publicKeySpki, input.keyFingerprint, input.expiresAt, input.createdAt);
-    return Number(result.changes) === 1;
+    return this.transaction(() => {
+      this.db.prepare("DELETE FROM connector_pairing_request WHERE expires_at <= ?").run(input.createdAt);
+      const result = this.db.prepare(`INSERT INTO connector_pairing_request
+        (id, device_code_hash, user_code, host_label, connector_kind, detected_tools_json, public_key_spki,
+          key_fingerprint, status, expires_at, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT(user_code) DO NOTHING`)
+        .run(input.id, input.deviceCodeHash, input.userCode, input.hostLabel, input.connectorKind,
+          JSON.stringify(input.detectedTools), input.publicKeySpki, input.keyFingerprint, input.expiresAt, input.createdAt);
+      return Number(result.changes) === 1;
+    });
   }
 
   getConnectorPairingByDeviceHash(hash: string): ConnectorPairingRow | null {

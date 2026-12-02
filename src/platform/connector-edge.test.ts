@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -85,12 +86,23 @@ test("Ed25519 keys persist privately and signatures bind exact request bytes and
   assert(replay.accept("host-alpha", pop.nonce, epoch + 60_001));
 });
 
-async function fixture(t: TestContext) {
+test("the nonce cache bounds each scope and restores capacity after expiry", () => {
+  const replay = new NonceReplayCache();
+  for (let i = 0; i < 256; i++) assert(replay.accept("pairing-alpha", String(i), epoch));
+  assert.equal(replay.accept("pairing-alpha", "next", epoch), false);
+  assert(replay.accept("pairing-beta", "next", epoch));
+  assert.equal(replay.accept("pairing-alpha", "0", epoch + 60_000), false);
+  assert(replay.accept("pairing-alpha", "next", epoch + 60_001));
+});
+
+const jsonHeaders = { "Content-Type": "application/json" };
+
+async function fixture(t: TestContext, allowedHosts: readonly string[] = []) {
   let clock = epoch;
   const keys = generateEd25519Keypair();
   const store = PlatformStore.open(":memory:", { now: () => new Date(clock) });
   const hub = new ConnectorHub(store, keys, () => clock);
-  const server = await startConnectorEdgeServer({ host: "127.0.0.1", port: 0, store, hub, heartbeatMs: 20 });
+  const server = await startConnectorEdgeServer({ host: "127.0.0.1", port: 0, store, hub, allowedHosts, heartbeatMs: 20 });
   t.after(async () => {
     await server.close();
     store.close();
@@ -123,6 +135,7 @@ async function fixture(t: TestContext) {
     return fetch(origin + address, {
       method, ...(method === "POST" ? { body } : {}),
       headers: {
+        ...(method === "POST" ? jsonHeaders : {}),
         "X-Ostrom-Timestamp": timestamp, "X-Ostrom-Nonce": nonce, "X-Ostrom-Signature": signatureB64,
         ...(credential === undefined ? {} : {
           Authorization: `Bearer ${credential.connectorToken}`, "X-Ostrom-Host": credential.hostId,
@@ -132,7 +145,7 @@ async function fixture(t: TestContext) {
   }
 
   async function start(key: ConnectorKeypair, connectorKind = "t3") {
-    return json<Pairing>(await fetch(origin + edge + "/pair/start", { method: "POST", body: JSON.stringify({
+    return json<Pairing>(await fetch(origin + edge + "/pair/start", { method: "POST", headers: jsonHeaders, body: JSON.stringify({
       hostLabel: "host-alpha", connectorKind, detectedTools: [connectorKind], publicKeySpki: key.publicKeySpki,
     }) }), 201);
   }
@@ -142,8 +155,8 @@ async function fixture(t: TestContext) {
   }
 
   async function approve(pairing: Pairing, key: ConnectorKeypair, hostId?: string) {
-    const target = hostId === undefined ? {} : { hostId };
-    const approval = await confirmed("/connector-pairings/approve", "connector_pair_approve", { userCode: pairing.userCode, ...target }, target);
+    const target = { userCode: pairing.userCode, ...(hostId === undefined ? {} : { hostId }) };
+    const approval = await confirmed("/connector-pairings/approve", "connector_pair_approve", target, target);
     const credential = await json<Credential>(await poll(pairing, key), 200);
     assert.equal(credential.status, "approved");
     assert.deepEqual(approval.body, { hostId: credential.hostId, expiresAt: credential.expiresAt });
@@ -194,13 +207,74 @@ test("the connector edge has dedicated bounded routes and loopback-only configur
   for (const path of ["/", m4 + "/hosts", edge + "/events?extra=1"]) {
     await json(await fetch(f.origin + path), 404);
   }
-  const pairStart = f.origin + edge + "/pair/start";
-  await json(await fetch(pairStart, { method: "POST", body: "x".repeat(CONNECTOR_MAX_BODY_BYTES + 1) }), 413);
+  const pairStart = (body: string) => fetch(f.origin + edge + "/pair/start", { method: "POST", headers: jsonHeaders, body });
+  await json(await pairStart("x".repeat(CONNECTOR_MAX_BODY_BYTES + 1)), 413);
   const invalidKey = JSON.stringify({ hostLabel: "host-alpha", connectorKind: "t3", detectedTools: [], publicKeySpki: f.keys.privateKeyPem });
-  for (let i = 1; i < 30; i++) await json(await fetch(pairStart, { method: "POST", body: invalidKey }), 400);
-  await json(await fetch(pairStart, { method: "POST", body: invalidKey }), 429);
+  for (let i = 1; i < 30; i++) await json(await pairStart(invalidKey), 400);
+  await json(await pairStart(invalidKey), 429);
   f.advance(60_000);
-  await json(await fetch(pairStart, { method: "POST", body: invalidKey }), 400);
+  await json(await pairStart(invalidKey), 400);
+});
+
+test("the edge requires an allowed Host, forbids Origin and accepts only JSON POSTs", async (t) => {
+  const { origin } = await fixture(t, ["connect.example.test"]);
+  const { host, port } = new URL(origin);
+  function events(headers: Record<string, string>) {
+    return new Promise<{ status: number | undefined; code: string }>((resolve, reject) => {
+      const request = httpRequest(origin + edge + "/events", { headers, setHost: false }, (response) => {
+        let body = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => { body += chunk; });
+        response.on("error", reject);
+        response.on("end", () => {
+          try {
+            resolve({ status: response.statusCode, code: (JSON.parse(body) as { code: string }).code });
+          } catch (error) {
+            reject(error);
+          }
+        });
+      });
+      request.on("error", reject);
+      request.end();
+    });
+  }
+
+  assert.deepEqual(await events({}), { status: 403, code: "invalid_host" });
+  for (const Host of ["foreign.example.test", "connect.example.test:8080"]) {
+    assert.deepEqual(await events({ Host }), { status: 403, code: "invalid_host" });
+  }
+  for (const Origin of [origin, "null", ""]) {
+    assert.deepEqual(await events({ Host: host, Origin }), { status: 403, code: "cross_origin_forbidden" });
+  }
+  for (const Host of [host, `localhost:${port}`, `[::1]:${port}`, "CONNECT.EXAMPLE.TEST", "connect.example.test:443", "connect.example.test:80"]) {
+    assert.deepEqual(await events({ Host }), { status: 401, code: "invalid_credential" });
+  }
+
+  const post = (contentType: string) => fetch(origin + edge + "/pair/start", {
+    method: "POST", headers: { "Content-Type": contentType }, body: "{}",
+  });
+  for (const contentType of ["text/plain", "application/jsonp"]) {
+    assert.equal((await json<{ code: string }>(await post(contentType), 415)).code, "unsupported_media_type");
+  }
+  await json(await post("application/json; charset=utf-8"), 400);
+});
+
+test("pairing confirmation tokens bind the normalized user code for approval and denial", async (t) => {
+  const f = await fixture(t);
+  const first = await f.start(f.keys);
+  const second = await f.start(f.keys);
+  const normalizedTarget = { userCode: ` ${first.userCode.toLowerCase()} ` };
+  for (const operation of ["approve", "deny"]) {
+    const route = "/connector-pairings/" + operation;
+    const { body } = await f.api("POST", "/confirmations", {
+      action: "connector_pair_" + operation, ...normalizedTarget,
+    });
+    const { confirmationToken } = body as { confirmationToken: string };
+    await assert.rejects(f.api("POST", route, { userCode: second.userCode, confirmationToken }), { code: "confirmation_required" });
+  }
+  await f.confirmed("/connector-pairings/deny", "connector_pair_deny", { userCode: first.userCode }, normalizedTarget);
+  assert.deepEqual(await json(await f.poll(first, f.keys), 200), { status: "denied" });
+  assert.deepEqual(await json(await f.poll(second, f.keys), 200), { status: "pending" });
 });
 
 test("pairing requires owner approval and PoP, consumes a token once, and expires abandoned handoffs", async (t) => {
@@ -231,10 +305,12 @@ test("pairing requires owner approval and PoP, consumes a token once, and expire
   assert.match(hosts, /"connectorConnected":false/);
 
   const denied = await f.start(key);
-  await f.confirmed("/connector-pairings/deny", "connector_pair_deny", { userCode: denied.userCode });
+  const denyTarget = { userCode: denied.userCode };
+  await f.confirmed("/connector-pairings/deny", "connector_pair_deny", denyTarget, denyTarget);
   assert.deepEqual(await json(await f.poll(denied, key), 200), { status: "denied" });
   const abandoned = await f.start(key);
-  await f.confirmed("/connector-pairings/approve", "connector_pair_approve", { userCode: abandoned.userCode });
+  const abandonTarget = { userCode: abandoned.userCode };
+  await f.confirmed("/connector-pairings/approve", "connector_pair_approve", abandonTarget, abandonTarget);
   f.advance(120_000);
   assert.deepEqual(await json(await f.poll(abandoned, key), 200), { status: "expired" });
   const pending = await f.start(key);
@@ -319,6 +395,31 @@ test("SSE routes live instructions, forwards the owner assertion on writes, and 
   assert.equal(f.store.getOrchestratorHost(hostId)?.keyFingerprint, computeKeyFingerprint(replacementKey.publicKeySpki));
   await f.confirmed(`/hosts/${hostId}/unlink`, "unlink", { reason: "Fixture offline revocation" }, { hostId, secondStep: true });
   assert.equal((await json<{ code: string }>(await f.signedRequest("/heartbeat", replacementKey, {}, replacement), 401)).code, "host_revoked");
+});
+
+test("outbound project and model reads reject malformed connector results", async (t) => {
+  const f = await fixture(t);
+  const key = generateEd25519Keypair();
+  const credential = await f.approve(await f.start(key), key);
+  const stream = await eventStream(await f.signedRequest("/events", key, undefined, credential));
+  const provider = { providerInstanceId: "provider-alpha", driverKind: "codex", displayName: null, models: [{ id: "model-alpha" }] };
+  for (const { resource, action, result } of [
+    { resource: "projects", action: "list_projects", result: { projects: [] } },
+    { resource: "projects", action: "list_projects", result: [{ id: "project-alpha", title: 42 }] },
+    { resource: "models", action: "list_models", result: [{ ...provider, models: {} }] },
+    { resource: "models", action: "list_models", result: [{ ...provider, models: [{ id: "model-alpha", label: null }] }] },
+  ]) {
+    const rejected = assert.rejects(f.api("GET", `/hosts/${credential.hostId}/${resource}`), { status: 502, code: "invalid_connector_result" });
+    const { envelope } = await stream.instruction();
+    assert.equal(envelope.action, action);
+    await json(await f.signedRequest("/results", key, { instructionId: envelope.instructionId, ok: true, result }, credential), 200);
+    await rejected;
+  }
+  const read = f.api("GET", `/hosts/${credential.hostId}/models`);
+  const { envelope } = await stream.instruction();
+  await json(await f.signedRequest("/results", key, { instructionId: envelope.instructionId, ok: true, result: [provider] }, credential), 200);
+  assert.deepEqual((await read).body, { providers: [provider] });
+  await stream.close();
 });
 
 test("only an owner can change the finite credential cap, lowering expires issued credentials and raising leaves them expired", async (t) => {

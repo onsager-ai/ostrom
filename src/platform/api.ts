@@ -345,12 +345,14 @@ export interface PlatformApiServer {
 
 export async function startPlatformApiServer({
   store, socketPath, env = process.env, fetchAccessJwks, connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
+  connectorHost = env["OSTROM_CONNECTOR_HOST"],
 }: {
   store: PlatformStore;
   socketPath: string;
   env?: NodeJS.ProcessEnv;
   fetchAccessJwks?: CloudflareAccessOptions["fetchJwks"];
   connectorListen?: string | undefined;
+  connectorHost?: string | undefined;
 }): Promise<PlatformApiServer> {
   const parent = dirname(socketPath);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -434,7 +436,7 @@ export async function startPlatformApiServer({
   });
   if (!listener || !hub) return { close };
   try {
-    const connector = await startConnectorEdgeServer({ ...listener, store, hub });
+    const connector = await startConnectorEdgeServer({ ...listener, store, hub, allowedHosts: connectorHost?.split(",") ?? [] });
     return { close: async () => { await Promise.all([connector.close(), close()]); } };
   } catch (error) {
     await close();

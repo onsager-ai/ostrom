@@ -82,6 +82,24 @@ function auditTableBeforeDecisions(table: string): string {
     .replace(" OR action IN ('decision_approve', 'decision_defer')", "");
 }
 
+test("creating a connector pairing prunes expired requests and preserves live requests", (t) => {
+  const store = memory(t);
+  const input = {
+    hostLabel: "host-alpha", connectorKind: "t3" as const, detectedTools: ["t3"], publicKeySpki: "fixture-key",
+    keyFingerprint: "fixture-fingerprint", createdAt: "2026-11-27T04:00:00.000Z",
+  };
+  const expiredAt = "2026-11-27T04:01:00.000Z";
+  const liveUntil = "2026-11-27T04:02:00.000Z";
+  assert(store.createConnectorPairing({ ...input, id: "old", userCode: "AAAA-AAAA", deviceCodeHash: "old-hash", expiresAt: expiredAt }));
+  assert(store.createConnectorPairing({ ...input, id: "live", userCode: "BBBB-BBBB", deviceCodeHash: "live-hash", expiresAt: liveUntil }));
+  assert(store.createConnectorPairing({
+    ...input, id: "new", userCode: "AAAA-AAAA", deviceCodeHash: "new-hash", expiresAt: liveUntil, createdAt: expiredAt,
+  }));
+  assert.equal(store.getConnectorPairingByDeviceHash("old-hash"), null);
+  assert.equal(store.getConnectorPairingByDeviceHash("live-hash")?.id, "live");
+  assert.equal(store.getConnectorPairingByDeviceHash("new-hash")?.id, "new");
+});
+
 test("migration 17 seeds the digest reminder rule on an existing database", (t) => {
   const { db, path } = disk(t);
   rewindMigrations(db, 17);

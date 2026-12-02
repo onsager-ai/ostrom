@@ -255,11 +255,14 @@ export function parseConnectorListen(value: string): { host: string; port: numbe
   return { host: match[1] === "[::1]" ? "::1" : "127.0.0.1", port };
 }
 
-export async function startConnectorEdgeServer({ host, port, store, hub, heartbeatMs = CONNECTOR_SSE_HEARTBEAT_MS, now = () => hub.now() }: {
+export async function startConnectorEdgeServer({
+  host, port, store, hub, allowedHosts = [], heartbeatMs = CONNECTOR_SSE_HEARTBEAT_MS, now = () => hub.now(),
+}: {
   host: string;
   port: number;
   store: PlatformStore;
   hub: ConnectorHub;
+  allowedHosts?: readonly string[];
   heartbeatMs?: number;
   now?: () => number;
 }): Promise<{ port: number; close(): Promise<void> }> {
@@ -267,6 +270,14 @@ export async function startConnectorEdgeServer({ host, port, store, hub, heartbe
   const hostNonces = new NonceReplayCache();
   const pairingNonces = new NonceReplayCache();
   const startsByIp = new Map<string, { expiresAt: number; count: number }>();
+  const hosts = new Set<string>();
+  for (const entry of allowedHosts) {
+    const hostname = entry.trim().toLowerCase().replace(/:(80|443)$/, "");
+    if (!hostname) continue;
+    hosts.add(hostname);
+    hosts.add(hostname + ":80");
+    hosts.add(hostname + ":443");
+  }
 
   function rateLimit(ip: string, nowMs: number): void {
     for (const [key, window] of startsByIp) {
@@ -291,9 +302,23 @@ export async function startConnectorEdgeServer({ host, port, store, hub, heartbe
     if (!nonces.accept(scope, nonce, nowMs)) throw new ConnectorError(401, "replayed_nonce", "connector nonce already used or unavailable");
   }
 
-  const server = createServer(async (request, response) => {
+  // Handle missing Host here so it receives the same response as any other disallowed Host.
+  const server = createServer({ requireHostHeader: false }, async (request, response) => {
     try {
+      if (request.headersDistinct["origin"] !== undefined) {
+        throw new ConnectorError(403, "cross_origin_forbidden", "connector requests cannot include Origin");
+      }
+      const requestHost = header(request, "host")?.toLowerCase();
+      if (requestHost === undefined || !hosts.has(requestHost)) {
+        throw new ConnectorError(403, "invalid_host", "connector request host is not allowed");
+      }
       const path = request.url;
+      if (request.method === "POST" && path?.startsWith(edge + "/")) {
+        const mediaType = header(request, "content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+        if (mediaType !== "application/json") {
+          throw new ConnectorError(415, "unsupported_media_type", "connector POST requests require application/json");
+        }
+      }
       const events = path === edge + "/events" && request.method === "GET";
       const post = request.method === "POST" && (path === edge + "/pair/start" || path === edge + "/pair/poll" ||
         path === edge + "/results" || path === edge + "/heartbeat");
@@ -398,8 +423,10 @@ export async function startConnectorEdgeServer({ host, port, store, hub, heartbe
     server.listen(port, host, () => {
       server.off("error", reject);
       const address = server.address();
-      if (typeof address === "object" && address !== null) resolve(address.port);
-      else reject(new Error("connector edge did not bind TCP"));
+      if (typeof address === "object" && address !== null) {
+        for (const loopback of ["127.0.0.1", "[::1]", "localhost"]) hosts.add(`${loopback}:${address.port}`);
+        resolve(address.port);
+      } else reject(new Error("connector edge did not bind TCP"));
     });
   });
   return { port: boundPort, close: () => new Promise((resolve, reject) => {

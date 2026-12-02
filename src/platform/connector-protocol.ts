@@ -163,17 +163,23 @@ export function verifyInstructionEnvelope(signed: SignedInstructionEnvelope, ser
 }
 
 export class NonceReplayCache {
-  private readonly entries = new Map<string, number>();
+  private readonly entries = new Map<string, { scope: string; expiresAt: number }>();
+  private readonly scopeSizes = new Map<string, number>();
 
   accept(scope: string, nonce: string, nowMs: number): boolean {
-    for (const [key, expiresAt] of this.entries) {
+    for (const [key, { scope: expiredScope, expiresAt }] of this.entries) {
       if (expiresAt >= nowMs) break;
       this.entries.delete(key);
+      const remaining = (this.scopeSizes.get(expiredScope) ?? 0) - 1;
+      if (remaining === 0) this.scopeSizes.delete(expiredScope);
+      else this.scopeSizes.set(expiredScope, remaining);
     }
     const key = JSON.stringify([scope, nonce]);
+    const scopeSize = this.scopeSizes.get(scope) ?? 0;
     // Fail closed at capacity. Eviction of valid entries would allow their replay.
-    if (this.entries.has(key) || this.entries.size >= 16_384) return false;
-    this.entries.set(key, nowMs + 60_000);
+    if (this.entries.has(key) || scopeSize >= 256 || this.entries.size >= 16_384) return false;
+    this.entries.set(key, { scope, expiresAt: nowMs + 60_000 });
+    this.scopeSizes.set(scope, scopeSize + 1);
     return true;
   }
 }

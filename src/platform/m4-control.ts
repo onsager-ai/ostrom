@@ -68,11 +68,21 @@ function lifecycleAction(value: unknown) {
   return oneOf(value, lifecycleActions, "lifecycle action");
 }
 
+function pairingUserCode(action: ConfirmationTarget["action"], value: unknown): string | null {
+  if (action !== "connector_pair_approve" && action !== "connector_pair_deny") return null;
+  const code = text(value, "userCode").toUpperCase();
+  if (!/^[2-9A-HJKM-NP-Z]{4}-[2-9A-HJKM-NP-Z]{4}$/.test(code)) {
+    throw new PlatformValidationError("invalid userCode");
+  }
+  return code;
+}
+
 interface ConfirmationTarget {
   action: OperatorAction | ConnectorOwnerAction | DecisionOperatorAction;
   hostId: string | null;
   sessionId: string | null;
   decisionId?: string;
+  userCode: string | null;
   secondStep: boolean;
 }
 
@@ -168,13 +178,14 @@ export class M4Control {
       if (secondStep !== destructiveActions.includes(action)) {
         throw new M4WritePolicyError("confirmation_required", "invalid confirmation step for this action");
       }
+      const userCode = pairingUserCode(action, body.userCode);
       const now = Date.now();
       for (const [key, issued] of this.confirmations) {
         if (issued.expiresAt <= now) this.confirmations.delete(key);
       }
       const confirmationToken = randomBytes(32).toString("base64url");
       this.confirmations.set(confirmationToken, {
-        email: actor.email, action, hostId, sessionId, ...(decisionId === undefined ? {} : { decisionId }),
+        email: actor.email, action, hostId, sessionId, userCode, ...(decisionId === undefined ? {} : { decisionId }),
         secondStep, expiresAt: now + confirmationTtlMs,
       });
       return { confirmationToken };
@@ -189,7 +200,7 @@ export class M4Control {
     const issued = typeof token === "string" ? this.confirmations.get(token) : undefined;
     if (issued === undefined || issued.expiresAt <= Date.now() || issued.email !== actor.email ||
         issued.action !== target.action || issued.hostId !== target.hostId || issued.sessionId !== target.sessionId ||
-        issued.decisionId !== target.decisionId || issued.secondStep !== target.secondStep) {
+        issued.decisionId !== target.decisionId || issued.userCode !== target.userCode || issued.secondStep !== target.secondStep) {
       throw new M4WritePolicyError("confirmation_required", "a valid confirmation token is required");
     }
     this.confirmations.delete(token as string);
@@ -202,7 +213,7 @@ export class M4Control {
       actor = this.requireOwner(identity instanceof M4WritePolicyError && identity.code === "policy_unconfigured"
         ? new M4WritePolicyError("owner_identity_required", "a verified Cloudflare Access email is required") : identity);
       if (action === null) throw new PlatformValidationError("invalid decision action");
-      this.consumeConfirmation(body.confirmationToken, actor, { action, decisionId, hostId: null, sessionId: null, secondStep: false });
+      this.consumeConfirmation(body.confirmationToken, actor, { action, decisionId, hostId: null, sessionId: null, userCode: null, secondStep: false });
     } catch (error) {
       const denial = error instanceof M4WritePolicyError ? error : new M4WritePolicyError("invalid_input", "invalid decision action");
       this.store.recordOperatorDenial(denial, action ?? "decision_resolve", actor, null, null, null, null, decisionId);
@@ -230,19 +241,16 @@ export class M4Control {
     let actor: VerifiedOwnerActor | undefined;
     try {
       actor = this.requireOwner(identity);
-      this.consumeConfirmation(body.confirmationToken, actor, { action, hostId, sessionId: null, secondStep: false });
+      const userCode = pairingUserCode(action, body.userCode);
+      this.consumeConfirmation(body.confirmationToken, actor, { action, hostId, sessionId: null, userCode, secondStep: false });
       const audit = { actor: actor.email, action, connectorKind: null, hostId, clientRequestId };
       this.store.recordOperatorAudit({ ...audit, outcome: "intent" });
       const now = new Date(this.hub?.now() ?? Date.now()).toISOString();
-      if (action === "credential_ttl_update") {
+      if (userCode === null) {
         const { credentialTtlDays } = body;
         const settings = this.store.updateM4CredentialTtlDays({ credentialTtlDays, updatedBy: actor, now, clientRequestId });
         this.hub?.closeExpiredStreams();
         return { ...settings, minDays: CONNECTOR_MIN_TTL_DAYS, maxDays: CONNECTOR_MAX_TTL_DAYS };
-      }
-      const userCode = text(body.userCode, "userCode", 9).toUpperCase();
-      if (!/^[2-9A-HJKM-NP-Z]{4}-[2-9A-HJKM-NP-Z]{4}$/.test(userCode)) {
-        throw new PlatformValidationError("invalid userCode");
       }
       if (action === "connector_pair_deny") {
         this.store.denyConnectorPairing({ userCode, actor, now, clientRequestId });
@@ -310,7 +318,9 @@ export class M4Control {
         throw new M4WritePolicyError("connector_unsupported", "outbound connectors use device-code pairing and approval-required access");
       }
       secondStep = destructiveActions.includes(action);
-      this.consumeConfirmation(body.confirmationToken, actor, { action, hostId: newPairing ? null : hostId, sessionId, secondStep });
+      this.consumeConfirmation(body.confirmationToken, actor, {
+        action, hostId: newPairing ? null : hostId, sessionId, userCode: null, secondStep,
+      });
     } catch (error) {
       if (error instanceof M4WritePolicyError || error instanceof PlatformValidationError) {
         const denial = error instanceof M4WritePolicyError ? error : new M4WritePolicyError("invalid_input", error.message);
