@@ -1,6 +1,8 @@
-import { lstat, readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseEnv, parseArgs } from "node:util";
 
 type Check = { name: string; ok: boolean; message: string };
@@ -19,16 +21,19 @@ function configDir(env: NodeJS.ProcessEnv): string {
 function safeUrl(value: string | undefined, field: string): URL {
   const url = typeof value === "string" ? URL.parse(value) : null;
   const loopback = url?.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-  if (url === null || url.username || url.password || url.search || url.hash ||
+  if (typeof value !== "string" || url === null || url.username || url.password || url.pathname !== "/" || /[?#\s\\]/.test(value) ||
       (url.protocol !== "https:" && !loopback)) throw new Error(`${field} must be an HTTPS or loopback HTTP URL`);
   return url;
 }
 
 async function fetchCheck(fetcher: typeof fetch, url: string, name: string): Promise<Check> {
   try {
-    const response = await fetcher(url, { signal: AbortSignal.timeout(5_000) });
+    const response = await fetcher(url, { redirect: "manual", signal: AbortSignal.timeout(5_000) });
     if (name === "t3_oauth_metadata") {
-      if (response.status !== 200) return { name, ok: false, message: `HTTP ${response.status}` };
+      if (response.status !== 200) {
+        await response.body?.cancel();
+        return { name, ok: false, message: `HTTP ${response.status}` };
+      }
       let body: unknown;
       try { body = await response.json(); } catch { return { name, ok: false, message: "invalid JSON response" }; }
       if (typeof body !== "object" || body === null || Array.isArray(body)) return { name, ok: false, message: "invalid metadata object" };
@@ -40,6 +45,7 @@ async function fetchCheck(fetcher: typeof fetch, url: string, name: string): Pro
       }
       return { name, ok: true, message: "OAuth metadata is reachable and valid" };
     }
+    await response.body?.cancel();
     if ([200, 401, 405].includes(response.status)) return { name, ok: true, message: `HTTP ${response.status}` };
     return { name, ok: false, message: `unexpected HTTP ${response.status}` };
   } catch (error) {
@@ -53,6 +59,10 @@ export async function runConnectorCheckCli(argv: readonly string[], {
   stdout = process.stdout, stderr = process.stderr, env = process.env, fetcher = fetch,
 }: CheckIO = {}): Promise<number> {
   let values;
+  if (argv.length === 1 && argv[0] === "--help") {
+    stdout.write("usage: ostrom connector check [--json] [--env-file PATH] [--unit-file PATH] [--template-file PATH]\n");
+    return 0;
+  }
   try {
     ({ values } = parseArgs({ args: [...argv], options: {
       json: { type: "boolean" }, "env-file": { type: "string" }, "unit-file": { type: "string" }, "template-file": { type: "string" },
@@ -63,15 +73,21 @@ export async function runConnectorCheckCli(argv: readonly string[], {
   }
   const checks: Check[] = [];
   const envPath = resolve(values["env-file"] ?? join(configDir(env), "connector.env"));
-  let settings: NodeJS.ProcessEnv = { ...env };
+  let settings: NodeJS.Dict<string> = {};
   try {
-    const [fileStat, dirStat] = await Promise.all([lstat(envPath), lstat(dirname(envPath))]);
-    if (!fileStat.isFile() || (fileStat.mode & 0o777) !== 0o600) throw new Error("file must be a regular file with mode 0600");
+    const dirStat = await lstat(dirname(envPath));
     if (!dirStat.isDirectory() || (dirStat.mode & 0o777) !== 0o700) throw new Error("parent directory must have mode 0700");
-    let parsed: NodeJS.Dict<string>;
-    try { parsed = parseEnv(await readFile(envPath, "utf8")); }
-    catch { throw new Error("configuration file could not be parsed"); }
-    settings = { ...parsed, ...env };
+    const file = await open(envPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const fileStat = await file.stat();
+      if (!fileStat.isFile() || (process.getuid !== undefined && fileStat.uid !== process.getuid()) || (fileStat.mode & 0o777) !== 0o600) {
+        throw new Error("file must be a regular file with mode 0600 and owned by the current user");
+      }
+      try { settings = parseEnv(await file.readFile("utf8")); }
+      catch { throw new Error("configuration file could not be parsed"); }
+    } finally {
+      await file.close();
+    }
     const required = ["OSTROM_CONNECTOR_SERVER", "OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT", "OSTROM_T3_OAUTH_ORIGIN",
       "OSTROM_M4_CHIEF_PM_SESSION_ID", "OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"] as const;
     for (const key of required) if (typeof settings[key] !== "string" || settings[key]!.trim() === "") throw new Error(`missing required key ${key}`);
@@ -93,8 +109,10 @@ export async function runConnectorCheckCli(argv: readonly string[], {
     checks.push({ name: "hub_reachability", ok: false, message: "skipped because connector_env failed" });
   }
 
-  const unitPath = resolve(values["unit-file"] ?? join(homedir(), ".config/systemd/user/ostrom-connector.service"));
-  const templatePath = resolve(values["template-file"] ?? new URL("../../contrib/systemd/ostrom-connector.service", import.meta.url).pathname);
+  const xdgConfigHome = env.XDG_CONFIG_HOME ?? "";
+  const configHome = isAbsolute(xdgConfigHome) ? xdgConfigHome : join(homedir(), ".config");
+  const unitPath = resolve(values["unit-file"] ?? join(configHome, "systemd/user/ostrom-connector.service"));
+  const templatePath = resolve(values["template-file"] ?? fileURLToPath(new URL("../../contrib/systemd/ostrom-connector.service", import.meta.url)));
   if (process.platform !== "linux" && values["unit-file"] === undefined) {
     checks.push({ name: "systemd_unit", ok: true, message: "skipped on non-Linux platform" });
   } else {
