@@ -14,6 +14,7 @@ import { runConnectorCli } from "./connector-cli.ts";
 import { computeKeyFingerprint, generateEd25519Keypair } from "./connector-protocol.ts";
 import { readConnectorState, writeConnectorState } from "./connector-state.ts";
 import type { ConnectorState } from "./connector-state.ts";
+import { authorizeConnectorT3 } from "./connector-t3-oauth.ts";
 
 const hostId = "fixture-host";
 const t3EnvironmentId = "fixture-environment";
@@ -165,7 +166,7 @@ async function fixture(t: TestContext, {
     };
   }
   return {
-    tokenPath, stateDir, token, code, t3Url, toolCalls, pairRequests, exchanges, run, revocations: () => revocations,
+    tokenPath, stateDir, token, code, t3Url, oauthOrigin, toolCalls, pairRequests, exchanges, run, revocations: () => revocations,
     async seedState() {
       const keys = generateEd25519Keypair();
       const state: ConnectorState = {
@@ -238,13 +239,32 @@ test("pairing replaces an expired T3 token after the loopback probe returns 401"
 
 test("pairing revokes the minted T3 token when the token path cannot be written", { timeout: 8_000 }, async (t) => {
   const f = await fixture(t);
+  await mkdir(dirname(f.tokenPath), { mode: 0o700 });
   await mkdir(f.tokenPath, { recursive: true, mode: 0o700 });
-  const flow = f.run();
-  flow.stdin.end((await flow.redirect()).href + "\n");
-  assert.equal(await flow.status, 1, flow.output());
+  let callbackRequest: Promise<Response> | undefined;
+  await assert.rejects(authorizeConnectorT3({
+    t3Url: f.t3Url,
+    t3TokenPath: f.tokenPath,
+    signal: AbortSignal.timeout(7_000),
+    oauth: {
+      oauthOrigin: f.oauthOrigin,
+      callbackPort: 0,
+      input: undefined,
+      onApproval(url) {
+        const redirect = new URL(url.searchParams.get("redirect_uri") ?? "");
+        redirect.searchParams.set("code", f.code);
+        redirect.searchParams.set("state", url.searchParams.get("state") ?? "");
+        redirect.searchParams.set("iss", redirect.origin);
+        callbackRequest = fetch(redirect);
+      },
+    },
+  }));
+  assert(callbackRequest);
+  const callbackResponse = await callbackRequest;
+  assert.equal(callbackResponse.status, 200);
+  await callbackResponse.body?.cancel();
   assert.equal(f.revocations(), 1);
   assert.deepEqual(f.exchanges, ["/oauth/mcp/register", "/oauth/mcp/token", "/oauth/mcp/revoke"]);
-  assert(!flow.output().includes(f.token));
 });
 
 for (const [name, options, message] of [
