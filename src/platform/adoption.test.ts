@@ -295,7 +295,7 @@ test("keeps history, rejects invalid captures atomically, and uses the closest b
   t.after(() => stored.close());
   assert.equal(stored.prepare("SELECT views FROM adoption_traffic_daily WHERE day = '2026-11-15'").get()?.["views"], 10);
   assert.deepEqual(stored.prepare("SELECT strict FROM pragma_table_list WHERE name LIKE 'adoption_%'").all()
-    .map(({ strict }) => strict), [1, 1, 1, 1, 1]);
+    .map(({ strict }) => strict), [1, 1, 1, 1, 1, 1]);
 });
 
 test("CLI refuses private or unverified repositories and syncs Kirzner posts and publications over the private socket", async (t) => {

@@ -902,7 +902,7 @@ test("the private page views route validates the full batch before writing", asy
     assert.equal((await rawPost(socketPath, path, JSON.stringify(invalid))).status, 400);
   }
   const empty = await client.request<AdoptionSummary>("GET", "/v1/adoption");
-  assert.deepEqual(empty, { observedAt: empty.observedAt, products: [], publishedPosts: { profiles: [], posts: [] }, pageViews: [] });
+  assert.deepEqual(empty, { observedAt: empty.observedAt, products: [], publishedPosts: { profiles: [], posts: [] }, pageViews: [], publications: [] });
   const good = await rawPost(socketPath, path, JSON.stringify({ pageViews: [row] }));
   assert.equal(good.status, 201);
   assert.deepEqual(good.data, { pageViews: 1 });
