@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
-import { parsePilotHandbacks, parsePilotRecord, type DispatchFields, type HandbackFields, type PilotRecord, type ReviewFields } from "../pilot/wire.ts";
+import { parsePilotHandbacks, parsePilotRecord, pilotRecordKind, type DispatchFields, type HandbackFields, type PilotRecord, type ReviewFields } from "../pilot/wire.ts";
 import type { PilotAttemptReport, PilotMessage, PilotUnjoined } from "./types.ts";
 
 const messages = "orchestration_v2_projection_messages";
@@ -92,12 +92,16 @@ export function readPilotAttempts(db: DatabaseSync, tables: ReadonlySet<unknown>
     const workerReply = row.role === "assistant" && parentThreadId !== null;
     const managerReply = row.role === "assistant" && row.childThread === 0;
     const expectedKind = managerBrief ? "dispatch" : workerReply ? "review" : managerReply ? "handback" : undefined;
+    const record = expectedKind === undefined || expectedKind === "handback" ? null : parsePilotRecord(row.text, expectedKind);
     const records = expectedKind === "handback" ? parsePilotHandbacks(row.text)
-      : [expectedKind === undefined ? parsePilotRecord(row.text)
-        : parsePilotRecord(row.text, expectedKind) ?? parsePilotRecord(row.text)];
+      : record === null ? null : [record];
     const source = sourceOf(row);
-    for (const record of records ?? [parsePilotRecord(row.text)]) {
-      if (record === null) continue;
+    if (records === null) {
+      const kind = pilotRecordKind(row.text);
+      if (kind !== undefined) reject(source, kind, "wrong_origin");
+      continue;
+    }
+    for (const record of records) {
       if ("invalid" in record) {
         reject(source, record.kind, record.invalid);
         continue;
@@ -112,8 +116,6 @@ export function readPilotAttempts(db: DatabaseSync, tables: ReadonlySet<unknown>
         const existing = reviews.get(row.threadId) ?? [];
         existing.push({ source, fields: record.fields, used: false });
         reviews.set(row.threadId, existing);
-      } else {
-        reject(source, record.kind, "wrong_origin", record.fields);
       }
     }
   }

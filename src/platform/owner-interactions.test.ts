@@ -225,10 +225,13 @@ test("native T3 pilot attempt evidence joins across each provider with a clean e
     thread(manager);
     thread(worker, manager);
     message(`brief-${n}`, worker, provider,
-      `private brief\n\n${dispatch(n)}\n\nEmit this template:\nReview-Verdict: verdict=<verdict> · head_sha=<sha>`,
+      `private brief\n\n${dispatch(n)}  \r\n\nEmit this template:\nReview-Verdict: verdict=<verdict> · head_sha=<sha>`,
       { parent: manager });
-    message(`review-${n}`, worker, provider, `private review\n\n${review()}`, { runFrom: `brief-${n}` });
-    message(`handback-${n}`, manager, provider, `private handback\n\n${reviewLine()}\n\n${handback(n)}\nOutcome: completed`);
+    const prStatus = `PR https://github.com/fixture/repo/pull/${n}, head ${reviewSha}, checks and reviews pending`;
+    message(`review-${n}`, worker, provider,
+      `private review\n\n${reviewLine()}  \r\nOutcome: completed\n${prStatus}`, { runFrom: `brief-${n}` });
+    message(`handback-${n}`, manager, provider,
+      `private handback\n\n${reviewLine()}\n\n${handback(n)}  \r\nOutcome: completed\n${prStatus}`);
   }
   const report = read();
   assert.equal(report.available, true);
@@ -293,6 +296,30 @@ test("finalized wire lines with the wrong T3 role or lineage are visible as unjo
     "manager-dispatch", "user-dispatch", "orphan-dispatch", "fake-brief", "late-brief",
     "child-handback", "user-handback", "manager-verdict", "user-verdict",
   ].map((id) => [id, "wrong_origin"]));
+});
+
+test("Worker echoes and peer relays are classified by origin before wire validation", (t) => {
+  const { thread, message, read } = pilotFixture(t);
+  thread("manager");
+  thread("child", "manager");
+  const misplaced = "\nIntervening prose\nOutcome: completed";
+  message("worker-echo", "child", "codex", handback(1) + misplaced);
+  message("worker-mixed-echo", "child", "codex", `${dispatch(1)}\n${handback(1)}`);
+  const relay = { role: "user", payload: { senderThreadId: "peer-fixture" } } as const;
+  const footer = "\n-- WB_MSG kind=result re=none";
+  message("relayed-dispatch", "manager", "codex", dispatch(1).replace("awb-dispatch/v1", "awb-dispatch/v2") + footer, relay);
+  message("relayed-handback", "manager", "codex", handback(1) + misplaced + footer, relay);
+  message("relayed-review", "manager", "codex", reviewLine() + misplaced + footer, relay);
+  const report = read();
+  assert.deepEqual(report.confirmed, []);
+  assert.deepEqual(report.provisional, []);
+  assert.deepEqual(report.unjoined.map(({ source, kind, reason, fields }) => [source.messageId, kind, reason, fields]), [
+    ["worker-echo", "handback", "wrong_origin", undefined],
+    ["worker-mixed-echo", "multiple", "wrong_origin", undefined],
+    ["relayed-dispatch", "dispatch", "wrong_origin", undefined],
+    ["relayed-handback", "handback", "wrong_origin", undefined],
+    ["relayed-review", "review", "wrong_origin", undefined],
+  ]);
 });
 
 test("multiple dispatches, multiple reviews and duplicate handback IDs remain malformed", (t) => {

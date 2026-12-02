@@ -988,6 +988,28 @@ test("migration 21 persists pilot evidence and promotes a provisional attempt ac
   });
 });
 
+test("the hub suppresses unjoined handbacks when the same Manager message supplied joined evidence", (t) => {
+  const at = "2026-11-27T01:00:00.000Z";
+  const store = PlatformStore.open(":memory:", { now: () => at });
+  t.after(() => store.close());
+  const joined = pilotAttemptFixture(1, at);
+  const missing = { source: joined.handback, kind: "handback", reason: "missing_dispatch",
+    fields: pilotAttemptFixture(2, at).fields } as const;
+  const separate = { ...missing, source: { ...joined.handback, messageId: "separate-handback" },
+    fields: pilotAttemptFixture(3, at).fields };
+
+  assert.deepEqual(store.recordPilotAttempts(pilotReport({ unjoined: [missing] })),
+    { hostId: pilotHost, upsertedAttempts: 0, upsertedUnjoined: 1 });
+  assert.deepEqual(store.recordPilotAttempts(pilotReport({ confirmed: [joined], unjoined: [missing, separate] })),
+    { hostId: pilotHost, upsertedAttempts: 1, upsertedUnjoined: 1 });
+  assert.deepEqual(store.recordPilotAttempts(pilotReport({ unjoined: [missing] })),
+    { hostId: pilotHost, upsertedAttempts: 0, upsertedUnjoined: 0 });
+
+  const report = store.listPilotAttempts();
+  assert.deepEqual(report.attempts.map(({ fields, handback }) => [fields, handback]), [[joined.fields, joined.handback]]);
+  assert.deepEqual(report.unjoined.map(({ source, kind, reason, fields }) => ({ source, kind, reason, fields })), [separate]);
+});
+
 const ownerEmail = "fixture-owner@example.com";
 const m4Policy = createServerWritePolicyConfig({ chiefPmSessionId: "chief-fixture", ownerEmails: [ownerEmail] });
 const m4Owner = verifyOwnerActor(ownerEmail, m4Policy.ownerEmails);
