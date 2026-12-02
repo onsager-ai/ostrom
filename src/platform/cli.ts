@@ -187,7 +187,7 @@ const commands = new Map<string, { operands: number; optionalOperand?: boolean; 
   ["status-mcp", { operands: 0, flags: "public-url port state-dir" }],
   ["status-mcp-approve", { operands: 0, flags: "state-dir ttl-sec" }],
   ["dashboard", { operands: 0, flags: "port public-url token-file cf-access-team-domain cf-access-aud" }],
-  ["serve", { operands: 0, flags: "hosts-config tokens-dir github-poll-ms semon-bin tracked-repos-file t3-state-db local-host-id repo-merge-poll-ms owner-interaction-poll-ms" }],
+  ["serve", { operands: 0, flags: "hosts-config tokens-dir connector-listen github-poll-ms semon-bin tracked-repos-file t3-state-db local-host-id repo-merge-poll-ms owner-interaction-poll-ms" }],
 ]);
 
 const aliases = new Map([

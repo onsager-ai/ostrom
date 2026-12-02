@@ -65,7 +65,8 @@ export function loadOrCreateServerSigningKey(stateDir: string): ConnectorKeypair
     const privateKeyPem = readFileSync(path, "utf8");
     const key = createPrivateKey(privateKeyPem);
     if (key.asymmetricKeyType !== "ed25519") throw new Error("invalid connector signing key type");
-    return { privateKeyPem, publicKeySpki: createPublicKey(key).export({ type: "spki", format: "pem" }) };
+    const publicKeySpki = createPublicKey(key).export({ type: "spki", format: "pem" }).toString();
+    return { privateKeyPem, publicKeySpki };
   };
   try {
     return load();

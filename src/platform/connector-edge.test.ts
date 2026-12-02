@@ -178,7 +178,7 @@ async function eventStream(response: Response) {
     async instruction() {
       let frame = await next();
       while (frame === ": ping") frame = await next();
-      assert(frame?.startsWith("event: instruction\ndata: "));
+      assert(frame !== null && frame.startsWith("event: instruction\ndata: "));
       return JSON.parse(frame.slice("event: instruction\ndata: ".length)) as SignedInstructionEnvelope;
     },
   };
