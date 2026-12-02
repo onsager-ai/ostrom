@@ -1,6 +1,6 @@
 # Two-way Telegram bot for the Ostrom hub
 
-Status is proposed for M4a.
+Status is superseded for M4a v1 by the [KR4 owner phone channel spec](telegram-owner-phone-channel.md).
 
 ## Scope and non-goals
 
