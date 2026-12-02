@@ -857,7 +857,6 @@ test("serves installable dashboard assets before loopback bearer authorization",
 
 test("preview uses the calm shell and the official monochrome mark with no unsafe DOM sinks", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
-  assert.match(html, /name="viewport" content="[^"]*viewport-fit=cover/);
   assert.match(html, /\.topbar\s*\{[^}]*padding: max\(env\(safe-area-inset-top, 0px\), 10px\)/);
   assert.doesNotMatch(html, /\.topbar\s*\{[^}]*calc\([^)]*safe-area-inset-top/);
   assert.match(html, /color-scheme:\s*light dark/);
@@ -865,15 +864,10 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   assert.match(html, /\.app\.collapsed[^}]*50px minmax\(0, 1fr\)/);
   assert.match(html, /\.mobile-bar \{[^}]*position: fixed[^}]*repeat\(4, minmax\(0, 1fr\)\)/);
   assert.match(html, /\.topbar \{[^}]*position: sticky/);
-  // The tab bar is a floating pill and the theme lives in More, so neither the drawer nor the top-bar toggle remains.
-  assert.match(html, /\.mobile-bar \{[^}]*bottom: calc\(14px \+ env\(safe-area-inset-bottom\) \* \.4\)[^}]*border-radius: var\(--pill\)/);
+  // The tab bar floats above the bottom edge and the theme lives in More.
+  assert.match(html, /\.mobile-bar \{[^}]*bottom: calc\(14px \+ env\(safe-area-inset-bottom\) \* \.4\)/);
   assert.doesNotMatch(html, /more-sheet|theme-toggle|control-shortcut|id="crumbs"/);
   assert.match(html, /<h1 id="page-title" class="page-title">/);
-  // Every button is a full pill or circle; cards keep a rounded rectangle.
-  assert.match(html, /--pill: 9999px/);
-  assert.match(html, /\nbutton \{[^}]*border-radius: var\(--pill\)/);
-  assert.match(html, /\.circle-btn, \.icon-btn \{[^}]*border-radius: 50%/);
-  assert.match(html, /--card-radius: 14px/);
   // Secondary text never drops below 13px.
   for (const [, size] of html.matchAll(/font-size: (\d+(?:\.\d+)?)px/g)) assert(Number(size) >= 13, `font-size ${size}px`);
   for (const label of ["Command palette", "Copy Digest MD", "Host status", "Refresh dashboard"]) {
@@ -900,6 +894,37 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   assert(favicon);
   assert.equal(Buffer.from(favicon, "base64").toString("utf8"),
     await readFile(new URL("../../docs/brand/favicon.svg", import.meta.url), "utf8"));
+});
+
+test("preview gives buttons and button-like links one radius", async () => {
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
+  const shared = css.match(/([^{}]+)\{\s*border-radius: var\(--radius-button\);\s*\}/)?.[1];
+  assert.ok(shared);
+  const selectors = new Set(shared.split(",").map((selector) => selector.trim()));
+  for (const control of ["button", "summary", ".brand", ".nav-btn", ".circle-btn", ".chip", ".link-more",
+    ".back-link", ".ops-row a", ".subtabs a", "a.row", "a.lane-row", "a.data-row", "a.kpi-cell", "a.mrow", ".info-btn > span", ".skel-btn"]) {
+    assert.ok(selectors.has(control), control);
+  }
+  assert.equal([...css.matchAll(/--radius-button\s*:/g)].length, 1);
+  assert.match(css, /--radius-button: 10px/);
+  assert.match(css, /\.seg, \.subtabs, \.mobile-bar \{\s*padding: 3px; border-radius: calc\(var\(--radius-button\) \+ 4px\)/);
+  for (const [, selector = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (selector === shared) continue;
+    if (/\b(?:button|summary)\b|-(?:btn|link)\b|\.(?:btn-[\w-]+|brand|chip|link-more|mrow|inbox-item)\b|a\.(?:row|lane-row|data-row|kpi-cell)\b|\.(?:subtabs|ops-row)\s+a\b/.test(selector)) {
+      assert.doesNotMatch(body, /border-(?:[\w-]+-)?radius\s*:/, selector);
+    }
+  }
+});
+
+test("preview sets the app viewport and keeps form fields above the iOS focus-zoom threshold", async () => {
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"/);
+  const size = html.match(/\ninput, textarea, select \{ font-size: (\d+)px \}/)?.[1];
+  assert(Number(size) >= 16);
+  assert.doesNotMatch(html, /(?:\.cmd-input|\.control :is\(input, select, textarea\)) \{[^}]*font-size:/);
+  assert.match(html, /\.app \{[^}]*touch-action: manipulation/);
+  assert.match(html, /\ndialog \{[^}]*touch-action: manipulation/);
 });
 
 async function previewFunctions(proxy: boolean, responseFor: (path: string, options: RequestInit) => unknown = () => ({ status: "approved" }),
@@ -957,6 +982,37 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   return { functions, calls, routes, token, element, timers, clipboard,
     navigate(hash: string) { location.hash = hash; events.get("hashchange")?.(); } };
 }
+
+test("preview prevents Safari gesture zoom only in standalone mode", async () => {
+  for (const [displayMode, standalone, expected] of [[false, false, false], [true, false, true], [undefined, true, true]] as const) {
+    type GestureHandler = (event: { preventDefault(): void }) => void;
+    const handlers: GestureHandler[] = [];
+    await previewFunctions(true, undefined, { globals: {
+      navigator: { platform: "", standalone },
+      window: {
+        ...(displayMode === undefined ? {} : {
+          matchMedia(query: string) {
+            assert.equal(query, "(display-mode: standalone)");
+            return { matches: displayMode };
+          },
+        }),
+        addEventListener(name: string, handler: GestureHandler, options?: { passive: boolean }) {
+          if (name !== "gesturestart") return;
+          assert.equal(options?.passive, false);
+          handlers.push(handler);
+        },
+      },
+    } });
+    assert.equal(handlers.length, expected ? 1 : 0);
+    let prevented = 0;
+    for (const handler of handlers) {
+      const gesture = { preventDefault() { prevented++; } };
+      handler(gesture);
+      handler(gesture);
+    }
+    assert.equal(prevented, expected ? 2 : 0);
+  }
+});
 
 interface PreviewTestElement {
   tag: string;

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>Ostrom</title>
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
@@ -42,9 +42,10 @@
   --series-orange: light-dark(#a85a00, #e69f00);
   --series-purple: light-dark(#a3407a, #e08ec0);
   --series-baseline: light-dark(#6b6b74, #a1a1aa);
-  /* The floating tab pill plus its lift off the bottom edge. */
+  /* The floating tab bar plus its lift off the bottom edge. */
   --tabbar: 64px;
   --card-radius: 14px;
+  --radius-button: 10px;
   --pill: 9999px;
   font: 14px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
   letter-spacing: -.005em;
@@ -59,8 +60,12 @@ h1, h2, h3, p, dl, dd { margin: 0 }
 h1 { font-size: 22.5px; line-height: 1.15; font-weight: 700; letter-spacing: -.025em }
 h2, h3 { font-size: 14px; line-height: 1.25; font-weight: 650; letter-spacing: -.005em }
 button, input, textarea, select { font: inherit; color: inherit }
-/* Every button is a full pill or a circle. */
-button { padding: 0; background: none; border: 0; cursor: pointer; border-radius: var(--pill) }
+input, textarea, select { font-size: 16px }
+button { padding: 0; background: none; border: 0; cursor: pointer }
+button, summary, .brand, .nav-btn, .circle-btn, .chip, .link-more, .back-link, .ops-row a,
+.subtabs a, a.row, a.lane-row, a.data-row, a.kpi-cell, a.mrow, .info-btn > span, .skel-btn {
+  border-radius: var(--radius-button);
+}
 button:disabled { cursor: not-allowed; opacity: .45 }
 a { color: inherit; text-decoration: none }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
@@ -68,14 +73,14 @@ a { color: inherit; text-decoration: none }
 .prewrap { white-space: pre-wrap }
 .icon { width: 20px; height: 20px; flex: none; vertical-align: middle }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
-.app { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 100dvh }
+.app { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 100dvh; touch-action: manipulation }
 .app.collapsed { grid-template-columns: 50px minmax(0, 1fr) }
 .sidebar {
   position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 16px; overflow: auto;
   padding: max(env(safe-area-inset-top, 0px), 14px) 10px 14px calc(10px + env(safe-area-inset-left));
   border-right: 1px solid var(--line); background: var(--canvas);
 }
-.brand, .nav-btn, .copy-btn { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: var(--pill) }
+.brand, .nav-btn, .copy-btn { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px }
 .brand { font-weight: 700; font-size: 15px; letter-spacing: -.02em }
 .brand-mark { width: 22px; height: 22px; flex: none }
 .nav-group { display: grid; gap: 2px }
@@ -110,15 +115,13 @@ a { color: inherit; text-decoration: none }
 .topbar-right { flex: 0 1 auto }
 .page-title:focus { outline: none }
 .page-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.circle-btn, .icon-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--ink) }
+.circle-btn, .icon-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; color: var(--ink) }
 .circle-btn { border: 1px solid var(--glass-line); background-color: var(--glass); backdrop-filter: blur(18px) saturate(1.6); -webkit-backdrop-filter: blur(18px) saturate(1.6) }
 .icon-btn { color: var(--muted) }
 .back-btn { margin-left: -4px }
-/* A 44px hit box around a 28px capsule: transparent block borders, background clipped to the padding box, inset hairline. */
 .chip {
   display: inline-flex; align-items: center; gap: 6px; height: 44px; min-width: 0; max-width: 100%; padding: 0 11px;
-  border: 8px solid transparent; border-inline-width: 0; border-radius: var(--pill); background: var(--surface) padding-box;
-  box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden;
+  border: 1px solid var(--line); background: var(--surface); font-size: 13px; font-weight: 600; white-space: nowrap;
 }
 .chip > span:not(.dot) { overflow: hidden; text-overflow: ellipsis }
 .chip .dot { color: var(--muted) }
@@ -169,7 +172,7 @@ a { color: inherit; text-decoration: none }
 .skel-t1 { width: 46%; height: 14px; margin-block: 2px }
 .skel-t2 { width: 72%; margin-block: 2px }
 .skel-meta { width: 36px }
-.skel-btn { width: 88px; height: 32px; border-radius: var(--pill) }
+.skel-btn { width: 88px; height: 44px }
 .skel-btn-sm { width: 64px }
 .skel-line { height: 16px }
 .skel-short { width: 60% }
@@ -186,6 +189,7 @@ a { color: inherit; text-decoration: none }
 }
 /* Cards and grouped sections */
 .card, .band { background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0 }
+.card.list, .inbox-list, .lane-list { padding: 3px }
 .band-group { display: grid; gap: 8px; min-width: 0 }
 .band-title, .sh, .grp-l { margin-inline: 4px }
 .sh { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 20px }
@@ -220,7 +224,7 @@ a { color: inherit; text-decoration: none }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .callout .icon { width: 14px; height: 14px }
-.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: -6px }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
 .confirm-strip { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--wash) }
 .dec [role="status"]:empty { display: none }
 .fc { display: grid; gap: 2px; padding: 12px 14px 10px }
@@ -253,41 +257,43 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .kpi-grid, .stat-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
 .stat-row { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 .kpi-cell { display: grid; align-content: start; gap: 2px; min-width: 0 }
-.kpi-grid .kpi-cell { padding: 12px 14px; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
+.kpi-grid .kpi-cell { padding: 12px 14px; background: var(--surface); border: 1px solid var(--card-border) }
+.kpi-grid div.kpi-cell { border-radius: var(--card-radius) }
 .kpi-val, .big { font-variant-numeric: tabular-nums }
 .kpi-val { font-size: 21px; font-weight: 700; letter-spacing: -.02em; line-height: 1.15 }
 .kpi-lbl { font-size: 13px; color: var(--muted); font-weight: 550 }
 .kpi-cell > .lineup { gap: 4px 6px; min-width: 0 }
 .kpi-cell > .lineup:has(> .kpi-val) { align-items: baseline }
 .kpi-foot { font-size: 13px; color: var(--muted); line-height: 1.3 }
-/* A 24px circle inside a 44px hit box. */
+/* A 24px indicator inside a 44px hit box. */
 .info-btn {
-  width: 24px; height: 24px; box-sizing: content-box; padding: 10px; margin: -10px -10px -10px auto; border-radius: 50%;
-  background: var(--raised) content-box; color: var(--muted); font-weight: 700; font-size: 13px; line-height: 24px;
+  display: grid; place-items: center; width: 44px; height: 44px; margin: -10px -10px -10px auto;
+  color: var(--muted); font-weight: 700; font-size: 13px; line-height: 24px;
 }
+.info-btn > span { width: 24px; background: var(--raised) }
 .kpi-cell:has(> .lineup > .info-btn) { position: relative }
 .kpi-cell > .lineup:has(> .info-btn) { padding-right: 26px }
 .kpi-cell .info-btn { position: absolute; top: 0; right: 0; margin: 0 }
-.info-btn[aria-expanded="true"] { background-color: var(--wash); color: var(--accent) }
+.info-btn[aria-expanded="true"] > span { background-color: var(--wash); color: var(--accent) }
 .formula-pop, .rec-strip { display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; background: var(--wash); font-size: 13px }
 .rec-strip h2, .rec-strip h3 { color: var(--accent); font-size: 13px }
 .rec-strip p { font-size: 14px }
+.seg, .subtabs, .mobile-bar {
+  padding: 3px; border-radius: calc(var(--radius-button) + 4px);
+}
 .seg, .subtabs {
-  display: flex; align-items: center; gap: 2px; width: fit-content; max-width: 100%; padding: 0 3px;
-  border: 1px solid var(--card-border); border-radius: var(--pill); background: var(--surface);
+  display: flex; align-items: stretch; gap: 2px; width: fit-content; max-width: 100%;
+  border: 1px solid var(--card-border); background: var(--surface);
 }
 .seg.wide, .subtabs { width: 100% }
 .seg button, .subtabs a, .subtabs button {
-  flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 12px;
-  border: 5px solid transparent; border-inline-width: 0; background-clip: padding-box; border-radius: var(--pill);
-  color: var(--muted); font-size: 14px; font-weight: 550; white-space: nowrap;
+  flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 0; min-height: 44px; padding: 0 12px;
+  color: var(--muted); font-size: 14px; font-weight: 550; text-align: center;
 }
 .seg button[aria-pressed="true"], .subtabs [aria-current], .subtabs button[aria-pressed="true"] { background-color: var(--wash); color: var(--accent); font-weight: 650 }
-/* Action pills: 44px hit box, 32px visible pill. */
 .btn-primary, .btn-ghost {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 16px;
-  border: 6px solid transparent; border-inline-width: 0; background-clip: padding-box; border-radius: var(--pill);
-  font-size: 14px; font-weight: 600; white-space: nowrap; text-align: center;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; max-width: 100%; padding: 4px 16px;
+  font-size: 14px; font-weight: 600; text-align: center; overflow-wrap: anywhere;
 }
 .btn-primary { background-color: var(--accent); color: var(--on-accent) }
 .btn-ghost { background-color: var(--raised); color: var(--ink) }
@@ -295,7 +301,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .toolbar { display: grid; gap: 10px }
 .inbox-head { padding: 4px 20px 12px }
 .inbox { display: grid; grid-template-columns: minmax(240px, 32%) minmax(0, 1fr); align-items: start; gap: 16px; padding: 0 20px 24px }
-.inbox-list { display: grid; align-content: start; padding: 0; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
+.inbox-list { display: grid; align-content: start; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
 .inbox-list > p { padding: 14px }
 .inbox-item { position: relative; display: grid; gap: 2px; padding: 10px 14px; text-align: left; min-width: 0 }
 .inbox-item + .inbox-item::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; border-top: 1px solid var(--line) }
@@ -327,7 +333,6 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .search { width: 100%; border-radius: var(--pill); border-color: var(--card-border); padding-inline: 16px }
 .reply-input:focus-visible, .search:focus-visible, .custom-bar input:focus-visible { outline-offset: 0; border-color: var(--accent) }
 .reply-input { width: 100%; min-height: 72px; resize: vertical }
-.lane-list { padding: 0; overflow: hidden }
 .lane-list > article + article { border-top: 1px solid var(--line) }
 .lane-list > p { padding: 14px }
 .lane-head, .lane-row {
@@ -381,11 +386,12 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .data-row > strong { font-weight: 600 }
 .data-row .num { justify-self: end }
 .data-row.cols-2 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) }
-.adoption-list { max-height: 62svh; overflow: auto; padding: 0; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
+.adoption-list { max-height: 62svh; overflow: auto; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
+.adoption-list > div { padding: 3px }
 .adoption-list > p { padding: 14px }
 .adoption-list .data-head { position: sticky; top: 0; z-index: 1; background: var(--surface) }
 .grp-l { color: var(--muted); font-size: 13px; font-weight: 600; margin-bottom: -8px }
-.mrow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 8px 14px; text-align: left; color: var(--ink); border-radius: var(--pill) }
+.mrow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 8px 14px; text-align: left; color: var(--ink) }
 .mrow .lbl { flex: 1; min-width: 0; font-weight: 550 }
 .mrow .val { min-width: 0; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px }
 .mrow .chev { width: 16px; height: 16px; color: var(--muted) }
@@ -394,10 +400,11 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 dialog {
   width: min(460px, calc(100% - 28px)); margin: max(7vh, calc(12px + env(safe-area-inset-top))) auto 0; padding: 0; color: var(--ink);
   background: var(--surface); border: 1px solid var(--glass-line); border-radius: 20px; box-shadow: 0 20px 48px var(--shadow-color);
+  touch-action: manipulation;
 }
 dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 .cmd-input-row { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 16px; border-bottom: 1px solid var(--line) }
-.cmd-input { flex: 1; min-width: 0; min-height: 44px; background: none; border: 0; font-size: 15px }
+.cmd-input { flex: 1; min-width: 0; min-height: 44px; background: none; border: 0 }
 kbd { font: inherit; font-size: 13px; color: var(--muted) }
 .cmd-results { max-height: 55vh; overflow-y: auto; display: grid; gap: 2px; padding: 6px }
 .cmd-item { min-height: 44px; padding: 8px 14px; text-align: left; overflow-wrap: anywhere }
@@ -411,7 +418,7 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
 .control-card { display: grid; gap: 10px; padding: 14px; min-width: 0; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
 .control-field { display: grid; gap: 4px; min-width: 0; font-size: 13px; color: var(--muted) }
 .control :is(input, select, textarea) {
-  width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; font-size: 14px; color: var(--ink);
+  width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; color: var(--ink);
   background: var(--canvas); border: 1px solid var(--border); border-radius: 12px;
 }
 .control textarea { resize: vertical; min-height: 64px }
@@ -444,8 +451,8 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
   .sidebar, .rail-toggle, #refresh-view { display: none }
   .mobile-bar {
     display: grid; position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto; bottom: calc(14px + env(safe-area-inset-bottom) * .4);
-    width: min(280px, calc(100% - 48px)); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 3px;
-    border-radius: var(--pill); border: 1px solid var(--glass-line); background: var(--glass);
+    width: min(280px, calc(100% - 48px)); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
+    border: 1px solid var(--glass-line); background: var(--glass);
     backdrop-filter: blur(22px) saturate(1.7); -webkit-backdrop-filter: blur(22px) saturate(1.7); box-shadow: 0 10px 30px var(--shadow-color);
   }
   .mobile-bar .nav-btn { position: relative; display: grid; place-items: center; height: 44px; padding: 0; color: var(--ink); opacity: .82 }
@@ -456,7 +463,7 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
   .mobile-bar .nav-badge:empty { display: none }
   .topbar { padding-left: calc(16px + env(safe-area-inset-left)); padding-right: calc(16px + env(safe-area-inset-right)) }
   .view { padding: 2px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left)) }
-  /* Reserve the floating tab pill, the home indicator and breathing room so the last row is never hidden. */
+  /* Reserve the floating tab bar, the home indicator and breathing room so the last row is never hidden. */
   .view, .view.flush { padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 24px) }
   .snapshot-banner { margin-inline: 14px }
   .inbox-head { padding-inline: 14px }
@@ -473,7 +480,8 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
 }
 @media (width <= 540px) {
   .page-title { font-size: 22px }
-  .subtabs a, .subtabs button { flex: 1 1 0; min-width: 0; padding-inline: 6px; white-space: normal; text-align: center }
+  .seg button, .subtabs a, .subtabs button { padding-inline: 6px }
+  .seg.wide button, .subtabs a, .subtabs button { flex: 1 1 0 }
   .lane-head { display: none }
   .lane-row { grid-template-columns: minmax(0, 1fr) 64px 56px; gap: 8px }
   .lane-row > :nth-child(2), .lane-row > :nth-child(5) { display: none }
@@ -533,6 +541,10 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
 </dialog>
 <p id="toast" class="toast" role="status" hidden></p>
 <script type="module">
+  if (window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true) {
+    window.addEventListener("gesturestart", (event) => event.preventDefault(), { passive: false });
+  }
+
   const proxyAuth = document.documentElement.dataset.auth === "proxy";
   const tokenFragment = location.hash.startsWith("#token=");
   const token = !proxyAuth && tokenFragment ? new URLSearchParams(location.hash.slice(1)).get("token") : null;
@@ -972,10 +984,11 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
       const formula = el("p", info, "formula-pop");
       formula.id = `formula-${label.toLowerCase().replace(/[^a-z]+/g, "-")}`;
       formula.hidden = true;
-      const toggle = button("i", () => {
+      const toggle = button("", () => {
         formula.hidden = !formula.hidden;
         toggle.setAttribute("aria-expanded", String(!formula.hidden));
       }, "info-btn");
+      toggle.append(el("span", "i"));
       toggle.setAttribute("aria-label", `How ${label} is calculated`);
       toggle.setAttribute("aria-controls", formula.id);
       toggle.setAttribute("aria-expanded", "false");
@@ -1360,7 +1373,7 @@ kbd { font: inherit; font-size: 13px; color: var(--muted) }
   }
 
   const urgencyLabels = { incident: "Incident", blocking_today: "Blocking today" };
-  // One pending decision as a dense row: title, lane and recommendation inline, age at the edge, Approve and Defer pills.
+  // One pending decision as a dense row: title, lane and recommendation inline, age at the edge, Approve and Defer actions.
   function homeDecision(decision, laneName, onResolved) {
     const status = el("p", "", "muted");
     status.setAttribute("role", "status");
