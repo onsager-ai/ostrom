@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { T3McpTransport } from "../connectors/t3/mcp-client.ts";
+import { T3AuthError, T3McpTransport } from "../connectors/t3/mcp-client.ts";
 import {
   approveWithPairingCode, buildAuthorizationRequest, buildAuthorizeUrl, exchangeAuthorizationCode,
   generatePkcePair, registerOAuthClient, revokeOAuthToken,
@@ -63,7 +63,8 @@ export class T3ControlClient extends T3McpTransport {
   call<Result>(name: string, args: object): Promise<Result> {
     const timeout = AbortSignal.timeout(timeoutMs);
     const signal = this.signal === undefined ? timeout : AbortSignal.any([this.signal, timeout]);
-    return this.invokeTool<Result>(name, args, signal).catch(() => {
+    return this.invokeTool<Result>(name, args, signal).catch((error: unknown) => {
+      if (error instanceof T3AuthError && error.status !== 403) throw error;
       // Remote tool errors may include request text or credentials.
       throw new T3AdapterError(`T3 tool ${name} failed`);
     });

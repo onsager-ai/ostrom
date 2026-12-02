@@ -10,8 +10,12 @@ import {
   clearConnectorToken, connectorTokenPattern, defaultLocalT3Url, readConnectorState, writeConnectorState,
 } from "./connector-state.ts";
 import type { ConnectorState } from "./connector-state.ts";
+import { prepareConnectorT3 } from "./connector-t3-oauth.ts";
+import type { ConnectorT3OAuthOptions } from "./connector-t3-oauth.ts";
 import { resolveSendDeliveryMode } from "./m4-write-policy.ts";
-import { ConnectorInstructionError, loopbackT3Url, parseLocalInstruction, T3LocalAdapter } from "./t3-local-adapter.ts";
+import {
+  ConnectorInstructionError, isLocalT3AuthError, localT3AuthMessage, loopbackT3Url, parseLocalInstruction, T3LocalAdapter,
+} from "./t3-local-adapter.ts";
 import type { LocalConnectorAdapter } from "./t3-local-adapter.ts";
 
 const api = "/v1/connector";
@@ -132,7 +136,7 @@ export interface ConnectorPairingCode {
 }
 
 export async function runConnectorPair({
-  hostLabel, serverUrl, serverKeyFingerprint, stateDir, t3Url = defaultLocalT3Url, t3TokenPath, localAdapter,
+  hostLabel, serverUrl, serverKeyFingerprint, stateDir, t3Url = defaultLocalT3Url, t3TokenPath, t3OAuth, localAdapter,
   chiefPmSessionId, chiefPmEnvironmentId, onCode, signal = new AbortController().signal,
   fetcher = fetch, now = Date.now,
 }: {
@@ -142,6 +146,7 @@ export async function runConnectorPair({
   stateDir: string;
   t3Url?: string;
   t3TokenPath?: string;
+  t3OAuth?: ConnectorT3OAuthOptions;
   localAdapter?: Pick<LocalConnectorAdapter, "getEnvironmentId">;
   chiefPmSessionId?: string;
   chiefPmEnvironmentId?: string;
@@ -154,11 +159,13 @@ export async function runConnectorPair({
     throw new Error("Pairing requires a 64-character lowercase hex server key fingerprint. Set --server-key-fingerprint or OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT.");
   }
   const origin = serverOrigin(serverUrl);
-  const t3 = { t3Url: loopbackT3Url(t3Url), ...(t3TokenPath === undefined ? {} : { t3TokenPath }) };
-  const adapter = localAdapter ?? new T3LocalAdapter(t3);
+  t3Url = loopbackT3Url(t3Url);
+  const tokenFile = t3TokenPath === undefined ? {} : { t3TokenPath };
+  const verifiedT3 = localAdapter === undefined && t3OAuth !== undefined && t3TokenPath !== undefined
+    ? await prepareConnectorT3({ t3Url, t3TokenPath, oauth: t3OAuth, signal })
+    : { ...tokenFile, t3EnvironmentId: await (localAdapter ?? new T3LocalAdapter({ t3Url, ...tokenFile })).getEnvironmentId(signal) };
   const keys = generateEd25519Keypair();
   const keyFingerprint = computeKeyFingerprint(keys.publicKeySpki);
-  const t3EnvironmentId = await adapter.getEnvironmentId(signal);
   const response = await request(origin, api + "/pair/start", fetcher, {
     payload: { hostLabel, connectorKind: "t3", publicKeySpki: keys.publicKeySpki, detectedTools: ["t3"] },
     signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]), now,
@@ -197,8 +204,8 @@ export async function runConnectorPair({
       throw new Error("Connector server key fingerprint does not match the configured pin after approval");
     }
     const statePath = await writeConnectorState(stateDir, {
-      ...keys, ...t3, hostId, hostLabel, connectorKind: "t3", serverUrl: origin, keyFingerprint, connectorToken,
-      expiresAt, serverPublicKeySpki, t3EnvironmentId, runtimeCeiling: "approval-required",
+      ...keys, ...verifiedT3, t3Url, hostId, hostLabel, connectorKind: "t3", serverUrl: origin, keyFingerprint, connectorToken,
+      expiresAt, serverPublicKeySpki, runtimeCeiling: "approval-required",
       ...(chiefPmSessionId === undefined ? {} : { chiefPmSessionId }),
       ...(chiefPmEnvironmentId === undefined ? {} : { chiefPmEnvironmentId }),
     });
@@ -342,7 +349,7 @@ async function performInstruction(
     try {
       environmentId = await adapter.getEnvironmentId(instructionSignal);
     } catch (error) {
-      if (signal.aborted) throw error;
+      if (signal.aborted || isLocalT3AuthError(error)) throw error;
       throw new T3ProbeError(error);
     }
     if (environmentId !== state.t3EnvironmentId) {
@@ -351,6 +358,7 @@ async function performInstruction(
     const result = await adapter.execute(instruction, instructionSignal);
     return { instructionId, ok: true, ...(result === undefined ? {} : { result }) };
   } catch (error) {
+    if (isLocalT3AuthError(error)) throw error;
     signal.throwIfAborted();
     if (error instanceof ConnectorInstructionError) {
       return { instructionId, ok: false, errorCode: error.code, errorMessage: error.message };
@@ -377,12 +385,13 @@ async function wait(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export async function runConnectorDaemon({
-  stateDir, hostId, t3Url, localAdapter, heartbeatMs = 60_000, signal: shutdown, fetcher = fetch, now = Date.now,
+  stateDir, hostId, t3Url, t3TokenPath, localAdapter, heartbeatMs = 60_000, signal: shutdown, fetcher = fetch, now = Date.now,
   env = process.env, startupClockSkewMs = 5_000,
 }: {
   stateDir: string;
   hostId: string;
   t3Url?: string;
+  t3TokenPath?: string;
   localAdapter?: DaemonAdapter;
   heartbeatMs?: number;
   signal?: AbortSignal;
@@ -406,10 +415,12 @@ export async function runConnectorDaemon({
     if (signal.aborted) return;
     const origin = serverOrigin(state.serverUrl);
     const localUrl = loopbackT3Url(t3Url ?? state.t3Url);
-    const adapter = localAdapter ?? new T3LocalAdapter({ ...state, t3Url: localUrl });
+    const adapter = localAdapter ?? new T3LocalAdapter({
+      ...state, t3Url: localUrl, ...(t3TokenPath === undefined ? {} : { t3TokenPath }),
+    });
     const pairedEnvironmentId = state.t3EnvironmentId;
     if (!pairedEnvironmentId?.trim()) throw new ConnectorEnvironmentError("Connector has no paired T3 environment. Pair this host again.");
-    const credentialFailure = Promise.withResolvers<never>();
+    const terminalFailure = Promise.withResolvers<never>();
 
     async function connect(): Promise<void> {
       let backoff = 1_000;
@@ -419,6 +430,7 @@ export async function runConnectorDaemon({
             throw new ConnectorEnvironmentError("Local T3 environment does not match the paired environment. Pair this host again.");
           }
         } catch (error) {
+          if (isLocalT3AuthError(error)) throw error;
           if (signal.aborted) return;
           if (error instanceof ConnectorEnvironmentError) throw error;
           console.warn("Local T3 environment probe failed; retrying connector connection", error);
@@ -438,7 +450,7 @@ export async function runConnectorDaemon({
             return await request(origin, api + path, fetcher, payload === undefined ? options : { ...options, payload });
           } catch (error) {
             // A 401 on any request is terminal even if the event stream ends at the same time.
-            if (error instanceof ConnectorCredentialError) credentialFailure.reject(error);
+            if (error instanceof ConnectorCredentialError) terminalFailure.reject(error);
             throw error;
           }
         }
@@ -478,6 +490,20 @@ export async function runConnectorDaemon({
                 if (!(error instanceof RemoteError && error.status === 404)) throw error;
               }
             }).catch(async (error: unknown) => {
+              if (isLocalT3AuthError(error)) {
+                try {
+                  const receipt = await request(origin, api + "/results", fetcher, {
+                    ...options, payload: {
+                      instructionId: envelope.instructionId, ok: false,
+                      errorCode: "t3_auth_expired", errorMessage: localT3AuthMessage,
+                    },
+                  });
+                  await receipt.body?.cancel();
+                } catch {
+                  // Reporting a T3 failure is best effort, including when the edge has disconnected.
+                }
+                terminalFailure.reject(error);
+              }
               if (error instanceof ConnectorEnvironmentError) {
                 try {
                   const receipt = await send("/results", {
@@ -526,7 +552,7 @@ export async function runConnectorDaemon({
       throw new ConnectorCredentialError("token_expired");
     }
 
-    await Promise.race([credentialFailure.promise, connect(), expire()]);
+    await Promise.race([terminalFailure.promise, connect(), expire()]);
   } catch (error) {
     if (error instanceof ConnectorCredentialError) {
       lifetime.abort();
@@ -537,7 +563,7 @@ export async function runConnectorDaemon({
       }
       throw error;
     }
-    if (!shutdown?.aborted) throw error;
+    if (isLocalT3AuthError(error) || !shutdown?.aborted) throw error;
   } finally {
     lifetime.abort();
   }

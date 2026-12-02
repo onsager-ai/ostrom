@@ -1,3 +1,4 @@
+import { T3AuthError } from "../connectors/t3/mcp-client.ts";
 import { readPrivateConnectorFile } from "./connector-state.ts";
 import type { ConnectorState } from "./connector-state.ts";
 import type { InstructionEnvelope } from "./connector-protocol.ts";
@@ -46,6 +47,31 @@ export function loopbackT3Url(value: string): string {
   return `http://${match[1] === "localhost" ? "127.0.0.1" : match[1]}:${port}`;
 }
 
+export const localT3AuthMessage =
+  "Local T3 MCP token is missing, invalid, or expired; run 'ostrom connect --renew-t3-token' (or 'ostrom connect') to renew it";
+
+export function isLocalT3AuthError(error: unknown): error is T3AuthError {
+  return error instanceof T3AuthError && error.status !== 403;
+}
+
+export async function readLocalT3Token(path: string): Promise<string | undefined> {
+  const text = await readPrivateConnectorFile(path).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (text === undefined) return;
+  const token = text.trim();
+  if (!/^[\x21-\x7e]+$/.test(token)) throw new T3AuthError(localT3AuthMessage);
+  return token;
+}
+
+export function requireApprovalRequiredAccess(mode: unknown): void {
+  if (mode === "approval-required") return;
+  const granted = mode === "read-only" || mode === "auto-accept-edits" || mode === "auto" || mode === "full-access"
+    ? mode : "an unrecognized access level";
+  throw new Error(`Local T3 granted ${granted}. Run authorization again and select approval-required access.`);
+}
+
 export class T3LocalAdapter implements LocalConnectorAdapter {
   private readonly mcpUrl: string;
   private readonly tokenPath: string | undefined;
@@ -59,9 +85,16 @@ export class T3LocalAdapter implements LocalConnectorAdapter {
   }
 
   private async client(signal?: AbortSignal): Promise<T3ControlClient> {
-    const token = this.tokenPath === undefined ? undefined : (await readPrivateConnectorFile(this.tokenPath)).trim();
-    if (token !== undefined && (!token || /\s/.test(token))) throw new Error("Invalid local T3 bearer token");
+    const token = this.tokenPath === undefined ? undefined : await readLocalT3Token(this.tokenPath);
+    if (this.tokenPath !== undefined && token === undefined) throw new T3AuthError(localT3AuthMessage);
     return new T3ControlClient({ mcpUrl: this.mcpUrl }, token, { "t3-mode-limit": `${this.runtimeCeiling}/default` }, signal);
+  }
+
+  private async probe(client: T3ControlClient, signal: AbortSignal): Promise<string> {
+    await client.initialize(signal);
+    const { environmentId } = await client.call<{ environmentId: unknown }>("t3_environment_read", {});
+    if (typeof environmentId !== "string" || !environmentId.trim()) throw new Error("Invalid local T3 environment ID");
+    return environmentId;
   }
 
   async getEnvironmentId(signal?: AbortSignal): Promise<string> {
@@ -69,13 +102,29 @@ export class T3LocalAdapter implements LocalConnectorAdapter {
     const probeSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
     const client = await this.client(probeSignal);
     try {
-      await client.initialize(probeSignal);
-      const { environmentId } = await client.call<{ environmentId: unknown }>("t3_environment_read", {});
-      if (typeof environmentId === "string" && environmentId.trim()) return environmentId;
-    } catch {
+      return await this.probe(client, probeSignal);
+    } catch (error) {
+      if (isLocalT3AuthError(error)) throw new T3AuthError(localT3AuthMessage, error.status);
       // Local transport errors can include request details.
+      throw new Error("Could not verify the local T3 MCP endpoint");
     }
-    throw new Error("Could not verify the local T3 MCP endpoint");
+  }
+
+  async verifyApprovalRequiredToken(token: string, signal: AbortSignal): Promise<string> {
+    const probeSignal = AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
+    // A mode-limit header would mask a bearer with higher access.
+    const client = new T3ControlClient({ mcpUrl: this.mcpUrl }, token, {}, probeSignal);
+    let environmentId: string;
+    let capabilities: { runtimeMode?: unknown } | null;
+    try {
+      environmentId = await this.probe(client, probeSignal);
+      capabilities = await client.call("orchestrator_capabilities", {});
+    } catch (error) {
+      if (isLocalT3AuthError(error)) throw new T3AuthError(localT3AuthMessage, error.status);
+      throw new Error("Could not verify the local T3 MCP token and its access level");
+    }
+    requireApprovalRequiredAccess(capabilities?.runtimeMode);
+    return environmentId;
   }
 
   private async operations(signal: AbortSignal): Promise<T3SessionOperations> {

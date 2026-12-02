@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { constants, readFileSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -17,12 +17,44 @@ function configPath(file: string, env: NodeJS.ProcessEnv): string {
   return join(isAbsolute(config) ? config : join(homedir(), ".config"), "ostrom", file);
 }
 
-export async function loadConnectorServerKeyFingerprint(env: NodeJS.ProcessEnv): Promise<string | undefined> {
+const connectorEnvKeys = [
+  "OSTROM_CONNECTOR_SERVER", "OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT", "OSTROM_T3_TOKEN_PATH", "OSTROM_T3_URL",
+  "OSTROM_T3_OAUTH_ORIGIN", "OSTROM_CONNECTOR_HOST_ID", "OSTROM_CONNECTOR_STATE_DIR",
+  "OSTROM_M4_CHIEF_PM_SESSION_ID", "OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID",
+] as const;
+
+export function defaultConnectorT3TokenPath(env: NodeJS.ProcessEnv): string {
+  return configPath("t3-local-token", env);
+}
+
+export async function loadConnectorEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
+  const path = configPath("connector.env", env);
+  let file;
   try {
-    return parseEnv(await readFile(configPath("connector.env", env), "utf8")).OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT;
+    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return env;
+    throw new Error(`Could not read connector configuration at ${path}`);
+  }
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || (process.getuid !== undefined && stat.uid !== process.getuid()) || (stat.mode & 0o422) !== 0o400) {
+      throw new Error(`Connector configuration at ${path} must be readable and owned by the current user and writable only by its owner`);
+    }
+    let settings: NodeJS.Dict<string>;
+    try {
+      settings = parseEnv(await file.readFile("utf8"));
+    } catch {
+      throw new Error(`Could not read connector configuration at ${path}`);
+    }
+    const merged = { ...env };
+    for (const key of connectorEnvKeys) {
+      const value = settings[key];
+      if (env[key] === undefined && value !== undefined) merged[key] = value;
+    }
+    return merged;
+  } finally {
+    await file.close();
   }
 }
 

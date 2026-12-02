@@ -124,7 +124,10 @@ test("obtains, stores and revokes a read-only token with PKCE", async (t) => {
         case "/oauth/mcp/register":
           assert.equal(request.method, "POST");
           assert.equal(request.headers["content-type"], "application/json");
-          assert.deepEqual(JSON.parse(body), { client_name: "Ostrom test", redirect_uris: [callback.redirectUri] });
+          assert.deepEqual(JSON.parse(body), {
+            client_name: "Ostrom test", redirect_uris: [callback.redirectUri], grant_types: ["authorization_code"],
+            response_types: ["code"], token_endpoint_auth_method: "none",
+          });
           json(201, {
             client_id: clientId,
             client_name: "Ostrom test",

@@ -1,6 +1,8 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 import type { T3Token } from "./tokens.ts";
 
 export interface T3OAuthServerMetadata {
@@ -46,6 +48,7 @@ export interface T3AuthorizeOptions {
   challenge: string;
   state: string;
   resource?: string;
+  scope?: string;
 }
 
 export interface T3OAuthAuthorization {
@@ -56,6 +59,7 @@ export interface T3OAuthAuthorization {
   code_challenge_method: "S256";
   state: string;
   resource?: string;
+  scope?: string;
 }
 
 export type T3OAuthAccess = "read-only" | "approval-required" | "full-access";
@@ -129,11 +133,14 @@ export function registerOAuthClient(
   return oauthJson(registrationEndpoint, "registration", JSON.stringify({
     client_name: clientName,
     redirect_uris: redirectUris,
+    grant_types: ["authorization_code"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
   }));
 }
 
-export function generatePkcePair(): T3PkcePair {
-  const verifier = randomBytes(32).toString("base64url");
+export function generatePkcePair(verifierBytes = 32): T3PkcePair {
+  const verifier = randomBytes(verifierBytes).toString("base64url");
   return {
     verifier,
     challenge: createHash("sha256").update(verifier).digest("base64url"),
@@ -150,6 +157,7 @@ export function buildAuthorizationRequest(options: T3AuthorizeOptions): T3OAuthA
     code_challenge_method: "S256",
     state: options.state,
     ...(options.resource === undefined ? {} : { resource: options.resource }),
+    ...(options.scope === undefined ? {} : { scope: options.scope }),
   };
 }
 
@@ -172,10 +180,10 @@ export function approveWithPairingCode(
   }));
 }
 
-export async function exchangeAuthorizationCode(
+export function requestAuthorizationToken(
   tokenEndpoint: string | URL,
-  options: T3CodeExchangeOptions,
-): Promise<T3Token> {
+  options: Omit<T3CodeExchangeOptions, "access">,
+): Promise<{ access_token: string; token_type: string; expires_in: number; scope?: string }> {
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     code: options.code,
@@ -184,10 +192,12 @@ export async function exchangeAuthorizationCode(
     code_verifier: options.verifier,
   });
   if (options.resource !== undefined) body.set("resource", options.resource);
+  return oauthJson(tokenEndpoint, "token exchange", body);
+}
+
+export async function exchangeAuthorizationCode(tokenEndpoint: string | URL, options: T3CodeExchangeOptions): Promise<T3Token> {
   const now = Date.now();
-  const token = await oauthJson<{ access_token: string; token_type: string; expires_in: number; scope: string }>(
-    tokenEndpoint, "token exchange", body,
-  );
+  const token = await requestAuthorizationToken(tokenEndpoint, options);
   const access = options.access ?? "read-only";
   const scopes = typeof token.scope === "string" ? token.scope.split(/\s+/) : [];
   const expected = accessScopes[access];
@@ -217,57 +227,71 @@ export async function revokeOAuthToken(revocationEndpoint: string | URL, token: 
 interface T3CallbackOptions {
   state: string;
   issuer: string;
+  allowMissingIssuer?: boolean;
+  input?: Readable;
 }
 
 type T3CallbackResult = { code: string } | { error: Error };
 
 export async function waitForLoopbackCallback(
-  { host = "127.0.0.1", timeoutMs = 120_000 }: { host?: "127.0.0.1"; timeoutMs?: number } = {},
+  { host = "127.0.0.1", port = 0, timeoutMs = 120_000 }: { host?: "127.0.0.1"; port?: number; timeoutMs?: number } = {},
 ) {
   if (host !== "127.0.0.1") throw new Error("T3 OAuth callbacks must use IPv4 loopback");
   const result = Promise.withResolvers<T3CallbackResult>();
   let expected: T3CallbackOptions | undefined;
+  let reader: ReturnType<typeof createInterface> | undefined;
   let timer: ReturnType<typeof setTimeout>;
   let finished = false;
 
-  function finish(value: T3CallbackResult) {
+  function finish(value: T3CallbackResult, responding = false) {
     if (finished) return;
     finished = true;
     result.resolve(value);
     clearTimeout(timer);
+    reader?.close();
     server.close();
+    if (!responding) server.closeAllConnections();
+  }
+
+  function readCallback(target: URL): T3CallbackResult | undefined {
+    if (finished || !expected) return;
+    const [state, ...otherStates] = target.searchParams.getAll("state");
+    const issuer = target.searchParams.get("iss");
+    if (!state || otherStates.length > 0 || state.length !== expected.state.length ||
+        Buffer.byteLength(state) !== expected.state.length || !timingSafeEqual(Buffer.from(state), Buffer.from(expected.state)) ||
+        (issuer !== expected.issuer && !(issuer === null && expected.allowMissingIssuer))) return;
+    const [code, ...otherCodes] = target.searchParams.getAll("code");
+    if (target.searchParams.has("error") || !code || otherCodes.length > 0) {
+      return { error: new Error("T3 OAuth authorization failed") };
+    }
+    return { code };
   }
 
   const server = createServer((request, response) => {
     response.setHeader("connection", "close");
     response.setHeader("cache-control", "no-store");
     response.setHeader("content-type", "text/plain; charset=utf-8");
+    response.setHeader("x-content-type-options", "nosniff");
     // Resolve the callback using the bound address, ignoring the request's Host header.
-    if (request.method !== "GET" || !request.url?.startsWith("/")) {
+    if (request.method !== "GET" || request.url?.split("?", 1)[0] !== "/callback") {
       response.writeHead(404).end("Callback path not found.");
       return;
     }
     const target = new URL(`http://${host}${request.url}`);
-    if (target.pathname !== "/callback") {
-      response.writeHead(404).end("Callback path not found.");
-      return;
-    }
-    if (finished || !expected || target.searchParams.get("state") !== expected.state ||
-        target.searchParams.get("iss") !== expected.issuer) {
+    const callback = readCallback(target);
+    if (!callback) {
       response.writeHead(400).end("OAuth state or issuer did not match.");
       return;
     }
-    const code = target.searchParams.get("code");
-    if (target.searchParams.has("error") || !code) {
+    if ("error" in callback) {
       response.writeHead(400).end("T3 authorization failed.");
-      finish({ error: new Error("T3 OAuth authorization failed") });
-      return;
+    } else {
+      response.end("Approved — you may close this tab.");
     }
-    response.end("T3 authorization complete. You can close this tab.");
-    finish({ code });
+    finish(callback, true);
   });
 
-  server.listen(0, host);
+  server.listen(port, host);
   await once(server, "listening");
   const address = server.address();
   if (address === null || typeof address === "string") {
@@ -282,6 +306,22 @@ export async function waitForLoopbackCallback(
     async waitForResult(options: T3CallbackOptions): Promise<{ code: string }> {
       if (expected) throw new Error("T3 OAuth callback already has a waiter");
       expected = { ...options };
+      if (!finished && options.input) {
+        reader = createInterface({
+          input: options.input, crlfDelay: Infinity, historySize: 0,
+          terminal: "isTTY" in options.input && options.input.isTTY === true,
+        });
+        reader.on("SIGINT", () => finish({ error: new Error("T3 OAuth callback cancelled") }));
+        reader.on("error", () => reader?.close());
+        const redirect = new URL(redirectUri);
+        reader.on("line", (line: string) => {
+          const target = URL.parse(line.trim());
+          if (!target || target.origin !== redirect.origin || target.pathname !== redirect.pathname ||
+              target.username || target.password) return;
+          const callback = readCallback(target);
+          if (callback) finish(callback);
+        });
+      }
       const callback = await result.promise;
       if ("error" in callback) throw callback.error;
       return callback;

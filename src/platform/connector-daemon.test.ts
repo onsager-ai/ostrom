@@ -566,12 +566,14 @@ test("only exact loopback T3 origins and private connector files are accepted", 
   await assert.rejects(readConnectorState(f.stateDir, hostId), /mode 0700/);
 });
 
-async function localT3Fixture(t: TestContext) {
+async function localT3Fixture(t: TestContext, rejectAt?: "connect" | "instruction") {
   const dir = await tempDir(t);
-  const token = randomBytes(32).toString("base64url");
+  const claims = Buffer.from(JSON.stringify({ rtc: "approval-required", scopes: ["orchestration:read", "orchestration:operate"] }));
+  const token = `${claims.toString("base64url")}.${randomBytes(32).toString("base64url")}`;
   const tokenPath = join(dir, "local-t3.token");
   await writeFile(tokenPath, token, { mode: 0o600 });
   const calls: { name: string; args: Record<string, unknown> }[] = [];
+  let discoveries = 0;
   const thread = {
     threadId: "session-alpha", title: "Thread alpha", providerInstanceId: "provider-alpha",
     runtimeMode: "approval-required", pendingRequestCount: 1,
@@ -590,7 +592,12 @@ async function localT3Fixture(t: TestContext) {
       };
       assert.equal(request.url, "/mcp");
       assert.equal(request.headers.authorization, `Bearer ${token}`);
-      assert.equal(request.headers["t3-mode-limit"], "approval-required/default");
+      const modeLimit = request.headers["t3-mode-limit"];
+      assert(modeLimit === undefined || modeLimit === "approval-required/default");
+      if ((method === "server/discover" && ++discoveries === 1 && rejectAt === "connect") ||
+          (params.name === "t3_project_list" && rejectAt === "instruction")) {
+        return response.writeHead(401, { "Content-Type": "application/json" }).end('{"error":"invalid_mcp_credential"}');
+      }
       const json = (result: object) => response.writeHead(200, { "Content-Type": "application/json" })
         .end(JSON.stringify({ jsonrpc: "2.0", id, result }));
       if (method === "server/discover") return json({ supportedVersions: ["2026-07-28"], capabilities: {} });
@@ -602,7 +609,7 @@ async function localT3Fixture(t: TestContext) {
       switch (params.name) {
         case "t3_environment_read": return reply({ environmentId: "environment-alpha" });
         case "t3_project_list": return reply({ projects: [project], nextCursor: null });
-        case "orchestrator_capabilities": return reply({ providers: [provider] });
+        case "orchestrator_capabilities": return reply({ providers: [provider], runtimeMode: "approval-required" });
         case "t3_thread_list": return reply({ threads: [thread], nextCursor: null });
         case "t3_thread_read": return reply({ thread });
         case "t3_thread_launch": return reply({ threadId: "session-launched" });
@@ -621,7 +628,7 @@ async function localT3Fixture(t: TestContext) {
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const addr = server.address();
   assert(addr && typeof addr === "object");
-  return { t3Url: `http://${addr.address}:${addr.port}`, tokenPath, calls, thread, provider };
+  return { t3Url: `http://${addr.address}:${addr.port}`, tokenPath, calls, thread, provider, discoveries: () => discoveries };
 }
 
 test("the loopback adapter probes MCP and maps the nine connector actions with a separate local bearer", async (t) => {
@@ -672,7 +679,9 @@ test("the CLI reads the server key pin from the flag, environment, or connector.
   const otherPin = computeKeyFingerprint(generateEd25519Keypair().publicKeySpki);
   const expiresAt = new Date(Date.now() + 60_000).toISOString();
   const fetcher: typeof fetch = async (input, init) => {
-    const path = new URL(String(input)).pathname;
+    const url = new URL(String(input));
+    assert.equal(url.origin, "https://connect.example.test");
+    const path = url.pathname;
     if (path.endsWith("/pair/start")) {
       const { publicKeySpki } = JSON.parse(String(init?.body)) as { publicKeySpki: string };
       return Response.json({
@@ -687,13 +696,22 @@ test("the CLI reads the server key pin from the flag, environment, or connector.
   };
   for (const source of ["file", "environment", "flag"]) {
     const stateDir = join(root, source);
-    const env: NodeJS.ProcessEnv = {
-      XDG_CONFIG_HOME: root, OSTROM_T3_URL: t3Url, OSTROM_T3_TOKEN_PATH: tokenPath,
+    const config = {
+      OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT: pin, OSTROM_T3_URL: t3Url, OSTROM_T3_TOKEN_PATH: tokenPath,
       OSTROM_CONNECTOR_SERVER: "https://connect.example.test", OSTROM_CONNECTOR_STATE_DIR: stateDir,
     };
-    await writeFile(configFile, `OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT="${source === "file" ? pin : otherPin}"\n`);
-    if (source !== "file") env.OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT = source === "environment" ? pin : otherPin;
-    const args = source === "flag" ? ["--server-key-fingerprint", pin] : [];
+    const overridden = {
+      OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT: otherPin, OSTROM_T3_URL: "https://wrong.example.test",
+      OSTROM_T3_TOKEN_PATH: join(root, "missing"), OSTROM_CONNECTOR_SERVER: "https://wrong.example.test",
+      OSTROM_CONNECTOR_STATE_DIR: join(root, "wrong-state"),
+    };
+    const fileSettings = { ...(source === "file" ? config : overridden), OSTROM_M4_CHIEF_PM_SESSION_ID: "chief-session" };
+    await writeFile(configFile, Object.entries(fileSettings).map(([key, value]) => `${key}="${value}"\n`).join(""));
+    const env = { XDG_CONFIG_HOME: root, ...(source === "file" ? {} : source === "environment" ? config : overridden) };
+    const args = source === "flag" ? [
+      "--server-key-fingerprint", pin, "--server", config.OSTROM_CONNECTOR_SERVER,
+      "--t3-url", t3Url, "--t3-token-path", tokenPath, "--state-dir", stateDir,
+    ] : [];
     const errors: string[] = [];
     assert.equal(await runConnectorCli(args, {
       env, fetcher, stdout: { write: () => {} }, stderr: { write: (message) => errors.push(message) },
@@ -701,8 +719,57 @@ test("the CLI reads the server key pin from the flag, environment, or connector.
     const saved = await readConnectorState(stateDir, hostId);
     assert.equal(saved.serverPublicKeySpki, serverPublicKeySpki);
     assert.equal(saved.t3EnvironmentId, "environment-alpha");
+    assert.equal(saved.t3TokenPath, tokenPath);
+    assert.equal(saved.chiefPmSessionId, "chief-session");
   }
+  await chmod(configFile, 0o666);
+  const errors: string[] = [];
+  assert.notEqual(await runConnectorCli([], {
+    env: { XDG_CONFIG_HOME: root }, fetcher: () => assert.fail("used an insecure configuration"),
+    stderr: { write: (message) => errors.push(message) },
+  }), 0);
+  assert.match(errors.join(""), /configuration .* writable only by its owner/);
 });
+
+for (const phase of ["connect", "instruction"] as const) {
+  test(`local T3 401 during ${phase} preserves Ostrom state and exits with status 3`, { timeout: 5_000 }, async (t) => {
+    const local = await localT3Fixture(t, phase);
+    const f = await savedFixture(t);
+    const config = join(await tempDir(t), "ostrom");
+    await mkdir(config);
+    await writeFile(join(config, "connector.env"), [
+      `OSTROM_CONNECTOR_STATE_DIR=${f.stateDir}`, `OSTROM_CONNECTOR_HOST_ID=${hostId}`,
+      `OSTROM_T3_URL=${local.t3Url}`, `OSTROM_T3_TOKEN_PATH=${local.tokenPath}`, "",
+    ].join("\n"), { mode: 0o600 });
+    const paths: string[] = [];
+    const results: ConnectorResult[] = [];
+    const instruction = signInstructionEnvelope({
+      instructionId: "t3-auth-fixture", hostId, action: "list_projects", payload: {},
+      issuedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 10_000).toISOString(),
+    }, f.serverKeys.privateKeyPem);
+    const fetcher: typeof fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      paths.push(path);
+      if (path.endsWith("/events")) {
+        const body = new ReadableStream({
+          start(controller) { controller.enqueue(Buffer.from(`event: instruction\ndata: ${JSON.stringify(instruction)}\n\n`)); },
+        });
+        return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      }
+      results.push(JSON.parse(String(init?.body)) as ConnectorResult);
+      return new Response(null, { status: 204 });
+    };
+    const errors: string[] = [];
+    assert.equal(await runConnectorCli(["--daemon"], {
+      env: { XDG_CONFIG_HOME: dirname(config) }, fetcher, stderr: { write: (message) => errors.push(message) },
+    }), 3);
+    assert.match(errors.join(""), /Local T3 MCP token is missing, invalid, or expired.*--renew-t3-token/);
+    assert.deepEqual(await readConnectorState(f.stateDir, hostId), f.state);
+    assert.equal(local.discoveries(), phase === "connect" ? 1 : 2);
+    assert.deepEqual(paths, phase === "connect" ? [] : ["/v1/connector/events", "/v1/connector/results"]);
+    assert.deepEqual(results.map((result) => result.errorCode), phase === "connect" ? [] : ["t3_auth_expired"]);
+  });
+}
 
 for (const endpoint of ["events", "results"] as const) {
   test(`an unknown ${endpoint} 401 clears the credential and makes the CLI exit with status 3`, async (t) => {
