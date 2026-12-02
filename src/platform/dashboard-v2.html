@@ -381,14 +381,17 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .orchestration-section { display: grid; gap: 12px }
 .orchestration-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
 .orchestration-tools .search { flex: 1 1 220px; width: 100%; min-height: 44px; padding: 8px 16px }
-.orchestration-list { padding: 4px }
+.fleet-box.orchestration-list { padding: 4px }
 .orchestration-session {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  position: relative; border-radius: 8px;
   padding: 12px 16px; text-align: start; width: 100%; min-height: 44px; overflow-wrap: anywhere;
 }
 .orchestration-session > :first-child { display: grid; gap: 4px }
 .orchestration-session > .fleet-meta { text-align: end }
-.orchestration-session + .orchestration-session { border-top: 1px solid var(--border) }
+.orchestration-session + .orchestration-session::before {
+  content: ""; position: absolute; top: 0; left: 16px; right: 0; border-top: 1px solid var(--line);
+}
 .orchestration-list > p { padding: 12px }
 .orchestration .fleet-text-link { display: inline-block; padding-block: 8px }
 .orchestration-actions .control-card, .orchestration-actions .control-field { gap: 8px }
@@ -400,6 +403,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .orchestration .btn-primary, .orchestration-actions :is(.btn-primary, .btn-ghost) {
   padding: 10px 20px; font-size: 15px; font-weight: 500;
 }
+.orchestration .btn-primary, .orchestration-actions .btn-primary { border: 1px solid transparent }
 .orchestration-actions .btn-ghost { border: 1px solid var(--muted) }
 .fleet h2, .fleet-inspector h2 { font-size: 20px; font-weight: 600; line-height: 1.25 }
 .fleet h3, .fleet-inspector h3 { font-size: 18px; font-weight: 600; line-height: 1.25 }
@@ -576,6 +580,7 @@ dialog.fleet-inspector {
 .control-warning { padding: 10px 14px; border-radius: 12px; font-size: 13px; color: var(--amber); background: var(--amber-wash) }
 .control-confirm { box-shadow: inset 0 0 0 1px var(--accent) }
 .control-confirm.destructive { box-shadow: inset 0 0 0 1px var(--amber) }
+.orchestration-actions .control-confirm.destructive { padding: 16px; border-radius: 12px }
 .control-fingerprint { display: block; padding: 10px 12px; background: var(--canvas); color: var(--ink); border: 1px solid var(--line);
   border-radius: 12px; font-size: 13px; overflow-wrap: anywhere }
 .control-audit { display: grid; gap: 8px }
@@ -2714,6 +2719,7 @@ dialog.fleet-inspector {
 
   function orchestrationDisplay(health, hosts) {
     const hidden = new Map();
+    const hostAliases = new Map();
     const hideHost = (alias, values, urls) => {
       for (const value of urls) {
         if (value && URL.canParse(value)) values.push(value, new URL(value).hostname);
@@ -2727,6 +2733,7 @@ dialog.fleet-inspector {
     });
     hosts.forEach((host, index) => {
       hideHost(`Host ${number(health.hosts.length + index + 1)}`, [host.id, host.hostLabel], [host.endpointUrl]);
+      hostAliases.set(host.id, hidden.get(host.id));
     });
     for (const agent of health.agents) {
       if (agent.connectorKind === "t3" && agent.externalRef) {
@@ -2737,9 +2744,9 @@ dialog.fleet-inspector {
     }
     const escaped = [...hidden.keys()].sort((a, b) => b.length - a.length)
       .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    if (!escaped.length) return (text) => text;
-    const pattern = new RegExp("(?<![\\w])(?:" + escaped.join("|") + ")(?![\\w])", "g");
-    return (text) => text.replace(pattern, (value) => hidden.get(value));
+    const pattern = escaped.length ? new RegExp("(?<![\\w])(?:" + escaped.join("|") + ")(?![\\w])", "g") : null;
+    const display = (text) => pattern ? text.replace(pattern, (value) => hidden.get(value)) : text;
+    return { display, hostAliases };
   }
 
   function inspectorControlForm() {
@@ -2774,6 +2781,7 @@ dialog.fleet-inspector {
     let hosts = [];
     let pairingAvailable = true;
     let display;
+    let hostAliases;
     let controlHost;
     const filters = segments(orchestrationRuntimes, runtime, (value) => {
       runtime = value;
@@ -2857,7 +2865,7 @@ dialog.fleet-inspector {
         return;
       }
       const catalog = el("div", "", "stack");
-      const entries = available.map((host) => [host, `Host ${number(hosts.indexOf(host) + 1)}`]);
+      const entries = available.map((host) => [host, hostAliases.get(host.id)]);
       const picker = controlSelect(entries.map(([, name], index) => [String(index), name]));
       form.replaceChildren(...(entries.length > 1 ? [controlField("T3 Code host", picker)] : []), catalog);
       inspector.showModal();
@@ -2895,7 +2903,7 @@ dialog.fleet-inspector {
       health = nextHealth;
       hosts = pairing?.hosts ?? [];
       pairingAvailable = Boolean(pairing);
-      display = orchestrationDisplay(health, hosts);
+      ({ display, hostAliases } = orchestrationDisplay(health, hosts));
       const { laneByAgent } = fleetScope(lanes, health.agents);
       sessions = fleetSessions(health).filter(({ agent }) => agent.connectorKind === "t3")
         .map((entry) => ({ ...entry, lane: laneByAgent.get(entry.agent.id), label: display(sessionLabel(entry.agent)) }));
