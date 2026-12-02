@@ -51,7 +51,7 @@ export const localT3AuthMessage =
   "Local T3 MCP token is missing, invalid, or expired; run 'ostrom connect --renew-t3-token' (or 'ostrom connect') to renew it";
 
 export function isLocalT3AuthError(error: unknown): error is T3AuthError {
-  return error instanceof T3AuthError && error.status !== 403;
+  return error instanceof T3AuthError;
 }
 
 export async function readLocalT3Token(path: string): Promise<string | undefined> {

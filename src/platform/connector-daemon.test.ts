@@ -566,7 +566,7 @@ test("only exact loopback T3 origins and private connector files are accepted", 
   await assert.rejects(readConnectorState(f.stateDir, hostId), /mode 0700/);
 });
 
-async function localT3Fixture(t: TestContext, rejectAt?: "connect" | "instruction") {
+async function localT3Fixture(t: TestContext, rejectAt?: "connect" | "instruction", rejectStatus = 401) {
   const dir = await tempDir(t);
   const claims = Buffer.from(JSON.stringify({ rtc: "approval-required", scopes: ["orchestration:read", "orchestration:operate"] }));
   const token = `${claims.toString("base64url")}.${randomBytes(32).toString("base64url")}`;
@@ -596,7 +596,7 @@ async function localT3Fixture(t: TestContext, rejectAt?: "connect" | "instructio
       assert(modeLimit === undefined || modeLimit === "approval-required/default");
       if ((method === "server/discover" && ++discoveries === 1 && rejectAt === "connect") ||
           (params.name === "t3_project_list" && rejectAt === "instruction")) {
-        return response.writeHead(401, { "Content-Type": "application/json" }).end('{"error":"invalid_mcp_credential"}');
+        return response.writeHead(rejectStatus, { "Content-Type": "application/json" }).end('{"error":"invalid_mcp_credential"}');
       }
       const json = (result: object) => response.writeHead(200, { "Content-Type": "application/json" })
         .end(JSON.stringify({ jsonrpc: "2.0", id, result }));
@@ -770,6 +770,25 @@ for (const phase of ["connect", "instruction"] as const) {
     assert.deepEqual(results.map((result) => result.errorCode), phase === "connect" ? [] : ["t3_auth_expired"]);
   });
 }
+
+test("local T3 403 during connect preserves Ostrom state and exits with status 3 without retrying", { timeout: 5_000 }, async (t) => {
+  const local = await localT3Fixture(t, "connect", 403);
+  const f = await savedFixture(t);
+  const config = join(await tempDir(t), "ostrom");
+  await mkdir(config);
+  await writeFile(join(config, "connector.env"), [
+    `OSTROM_CONNECTOR_STATE_DIR=${f.stateDir}`, `OSTROM_CONNECTOR_HOST_ID=${hostId}`,
+    `OSTROM_T3_URL=${local.t3Url}`, `OSTROM_T3_TOKEN_PATH=${local.tokenPath}`, "",
+  ].join("\n"), { mode: 0o600 });
+  const errors: string[] = [];
+  assert.equal(await runConnectorCli(["--daemon"], {
+    env: { XDG_CONFIG_HOME: dirname(config) }, fetcher: () => assert.fail("403 auth failure retried or reached the connector"),
+    stderr: { write: (message) => errors.push(message) },
+  }), 3);
+  assert.match(errors.join(""), /Local T3 MCP token is missing, invalid, or expired/);
+  assert.deepEqual(await readConnectorState(f.stateDir, hostId), f.state);
+  assert.equal(local.discoveries(), 1);
+});
 
 for (const endpoint of ["events", "results"] as const) {
   test(`an unknown ${endpoint} 401 clears the credential and makes the CLI exit with status 3`, async (t) => {

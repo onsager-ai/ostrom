@@ -64,7 +64,7 @@ export class T3ControlClient extends T3McpTransport {
     const timeout = AbortSignal.timeout(timeoutMs);
     const signal = this.signal === undefined ? timeout : AbortSignal.any([this.signal, timeout]);
     return this.invokeTool<Result>(name, args, signal).catch((error: unknown) => {
-      if (error instanceof T3AuthError && error.status !== 403) throw error;
+      if (error instanceof T3AuthError) throw error;
       // Remote tool errors may include request text or credentials.
       throw new T3AdapterError(`T3 tool ${name} failed`);
     });

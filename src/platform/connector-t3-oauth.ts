@@ -130,11 +130,11 @@ export async function authorizeConnectorT3(
         throw new Error("Local T3 environment does not match the paired environment. Pair this host again.");
       }
       signal.throwIfAborted();
+      await writeConnectorT3Token(t3TokenPath, token);
     } catch (error) {
       await revokeOAuthToken(endpoint("revoke"), token).catch(() => {});
       throw error;
     }
-    await writeConnectorT3Token(t3TokenPath, token);
     return t3EnvironmentId;
   } finally {
     signal.removeEventListener("abort", close);

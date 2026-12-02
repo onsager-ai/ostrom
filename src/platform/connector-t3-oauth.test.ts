@@ -236,6 +236,17 @@ test("pairing replaces an expired T3 token after the loopback probe returns 401"
   assert.deepEqual(f.exchanges, ["/oauth/mcp/register", "/oauth/mcp/token"]);
 });
 
+test("pairing revokes the minted T3 token when the token path cannot be written", { timeout: 8_000 }, async (t) => {
+  const f = await fixture(t);
+  await mkdir(f.tokenPath, { recursive: true, mode: 0o700 });
+  const flow = f.run();
+  flow.stdin.end((await flow.redirect()).href + "\n");
+  assert.equal(await flow.status, 1, flow.output());
+  assert.equal(f.revocations(), 1);
+  assert.deepEqual(f.exchanges, ["/oauth/mcp/register", "/oauth/mcp/token", "/oauth/mcp/revoke"]);
+  assert(!flow.output().includes(f.token));
+});
+
 for (const [name, options, message] of [
   ["auto", { runtimeMode: "auto" }, /granted auto\./],
   ["full-access", { runtimeMode: "full-access" }, /granted full-access/],
