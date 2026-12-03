@@ -278,7 +278,10 @@ test("a wake during delivery drains newly queued decisions immediately", async (
   worker.wake();
   releaseFirst();
   const end = Date.now() + 5_000;
-  while (requestCount < 2 && Date.now() < end) await setTimeout(10);
+  while ((requestCount < 2
+    || store.verifyDecisionAudit(firstAuditId)?.delivery_status !== "delivered"
+    || store.verifyDecisionAudit(secondAuditId)?.delivery_status !== "delivered")
+    && Date.now() < end) await setTimeout(10);
   assert.equal(requestCount, 2);
   assert.equal(store.verifyDecisionAudit(firstAuditId)?.delivery_status, "delivered");
   assert.equal(store.verifyDecisionAudit(secondAuditId)?.delivery_status, "delivered");
