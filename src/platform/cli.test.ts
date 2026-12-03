@@ -258,8 +258,12 @@ test("spend query-semon emits a JSON array through a local Semon binary", async 
 [ "$1" = "query" ] || exit 1
 case "$2" in
   schema) printf '%s\\n' '${JSON.stringify(schema)}' ;;
-  sql) [ "$4" = "--params" ] || exit 1
-       printf '%s\\n' '{"truncated":false,"snapshot":"generation","rows":[[2,4,1,3,2,1.75]]}' ;;
+  sql) if [ "$4" = "--limit" ]; then
+         printf '%s\\n' '{"truncated":false,"rows":[]}'
+       else
+         [ "$4" = "--params" ] || exit 1
+         printf '%s\\n' '{"truncated":false,"snapshot":"generation","rows":[[2,4,1,3,2,1.75]]}'
+       fi ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o700 });
@@ -356,8 +360,8 @@ test("owner-interactions collects from a local T3 database and records aggregate
   const path = join(dir, "statev2.sqlite");
   const socket = join(dir, "platform.sock");
   const db = new DatabaseSync(path);
-  db.exec(`CREATE TABLE orchestration_v2_projection_runtime_requests (kind TEXT, status TEXT, resolved_at TEXT, payload_json TEXT);
-    INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('user_input', 'resolved', '2026-11-27T12:00:00.000Z', '{"answers":{}}')`);
+  db.exec(`CREATE TABLE orchestration_v2_projection_runtime_requests (kind TEXT, status TEXT, created_at TEXT, resolved_at TEXT, payload_json TEXT);
+    INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('user_input', 'resolved', '2026-11-27T12:00:00.000Z', '2026-11-27T12:00:00.000Z', '{"answers":{}}')`);
   db.close();
   const store = PlatformStore.open(":memory:");
   const server = await startPlatformApiServer({ store, socketPath: socket });
@@ -371,10 +375,10 @@ test("owner-interactions collects from a local T3 database and records aggregate
   assert.deepEqual(JSON.parse(pilot.stdout), { hostId: "local", available: false, confirmed: [], provisional: [], unjoined: [] });
   assert.deepEqual(JSON.parse(collect.stdout), { hostId: "local", coverageStartAt: "2026-11-27T12:00:00.000Z",
     latestInteractionAt: "2026-11-27T12:00:00.000Z", days: [
-      { day: "2026-11-27", typedMessages: 0, cardAnswers: 1, secretPrompts: 0, secretSaved: 0 },
+      { day: "2026-11-27", typedMessages: 0, cardAnswers: 1, cardPrompts: 1, secretPrompts: 0, secretSaved: 0 },
     ], hours: [
-      { hourUtc: "2026-11-27T12", typedMessages: 0, cardAnswers: 1, secretPrompts: 0, secretSaved: 0 },
-      { hourUtc: "2026-11-27T13", typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 },
+      { hourUtc: "2026-11-27T12", typedMessages: 0, cardAnswers: 1, cardPrompts: 1, secretPrompts: 0, secretSaved: 0 },
+      { hourUtc: "2026-11-27T13", typedMessages: 0, cardAnswers: 0, cardPrompts: 0, secretPrompts: 0, secretSaved: 0 },
     ] });
   const record = await cli(["--socket", socket, "owner-interactions", "record-rollup", "--stdin-json", "--json"], collect.stdout);
   assert.equal(record.code, 0, record.stderr);

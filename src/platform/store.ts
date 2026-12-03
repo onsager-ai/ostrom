@@ -33,7 +33,7 @@ import {
 } from "./types.ts";
 import type {
   AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
-  FactoryBucket, FactoryDay, FactoryMetrics, FactoryRangeMetrics, FactoryRangeOptions, FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendRollup, SpendSnapshot,
+  FactoryBucket, FactoryDay, FactoryMetrics, FactoryRangeMetrics, FactoryRangeOptions, FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendBucketRollup, SpendRollup, SpendSnapshot,
   GitHubPrCheck, GitHubPrObservation, SemonPricingPilotReport, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
   AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionPublicationEvent, AdoptionSocialProfileSnapshot,
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
@@ -465,8 +465,9 @@ const linkedMergesSql = `SELECT lower(pr_host) AS pr_host, lower(repository) AS 
 const trackedMergesSql = `SELECT lower(pr_host) AS pr_host, lower(repository) AS repository, number,
   min(merged_at) AS merged_at FROM github_merged_pr GROUP BY lower(pr_host), lower(repository), number`;
 const ownerInteractionCountColumns = `typed_messages AS typedMessages, card_answers AS cardAnswers,
-  secret_prompts AS secretPrompts, secret_saved AS secretSaved`;
+  card_prompts AS cardPrompts, secret_prompts AS secretPrompts, secret_saved AS secretSaved`;
 const ownerInteractionSums = `sum(typed_messages) AS typedMessages, sum(card_answers) AS cardAnswers,
+  sum(coalesce(card_prompts, card_answers)) AS cardPrompts,
   sum(secret_prompts) AS secretPrompts, sum(secret_saved) AS secretSaved`;
 const ownerInteractionSourceColumns = `host_id AS hostId, coverage_start_at AS coverageStartAt,
   latest_interaction_at AS latestInteractionAt, last_synced_at AS lastSyncedAt`;
@@ -798,16 +799,17 @@ const emptyOwnerCounts: OwnerInteractionCounts = { typedMessages: 0, cardAnswers
 const hourMs = 3_600_000;
 const dayMs = 24 * hourMs;
 
-function ownerCounts({ typedMessages, cardAnswers, secretPrompts, secretSaved }: OwnerInteractionCounts): OwnerInteractionCounts {
-  if (![typedMessages, cardAnswers, secretPrompts, secretSaved].every(isAdoptionCount)) {
+function ownerCounts({ typedMessages, cardAnswers, cardPrompts, secretPrompts, secretSaved }: OwnerInteractionCounts): OwnerInteractionCounts {
+  if (![typedMessages, cardAnswers, secretPrompts, secretSaved].every(isAdoptionCount)
+    || (cardPrompts != null && !isAdoptionCount(cardPrompts))) {
     throw new PlatformValidationError("owner interaction counts must be non-negative integers");
   }
-  return { typedMessages, cardAnswers, secretPrompts, secretSaved };
+  return { typedMessages, cardAnswers, ...(cardPrompts === undefined ? {} : { cardPrompts }), secretPrompts, secretSaved };
 }
 
 const rangeHours = { "24h": 24, "7d": 7 * 24, "14d": 14 * 24, "30d": 30 * 24 } as const;
 const missingInteractions = {
-  typedMessages: null, cardAnswers: null, secretPrompts: null, secretSaved: null, ownerInteractions: null, decisionPrompts: null,
+  typedMessages: null, cardAnswers: null, cardPrompts: null, secretPrompts: null, secretSaved: null, ownerInteractions: null, decisionPrompts: null,
 };
 
 function factoryBoundary(value: string, field: string): number {
@@ -822,16 +824,17 @@ function factoryBoundary(value: string, field: string): number {
 function factoryWindow(options: FactoryRangeOptions, now: number) {
   const custom = options.from !== undefined || options.to !== undefined;
   const preset = factoryRanges.find((range) => range === (options.range ?? "7d"));
-  if (preset === undefined) throw new PlatformValidationError("range must be 24h, 7d, 14d, or 30d");
-  if (custom && (options.range !== undefined || options.from === undefined || options.to === undefined)) {
+  if (preset === undefined && !(custom && options.range === "custom")) throw new PlatformValidationError("range must be 24h, 7d, 14d, or 30d");
+  if (custom && ((options.range !== undefined && options.range !== "custom") || options.from === undefined || options.to === undefined)) {
     throw new PlatformValidationError("provide either range or both from and to");
   }
+  if (!custom && options.range === "custom") throw new PlatformValidationError("custom range requires from and to");
   const customFrom = options.from === undefined ? 0 : factoryBoundary(options.from, "from");
   const customTo = options.to === undefined ? 0 : factoryBoundary(options.to, "to");
-  const span = custom ? customTo - customFrom : rangeHours[preset] * hourMs;
+  const span = custom ? customTo - customFrom : rangeHours[preset!] * hourMs;
   if (span <= 0 || span > 90 * dayMs) throw new PlatformValidationError("from must precede to by at most 90 days");
 
-  const requested = options.granularity ?? (custom ? span <= 48 * hourMs ? "hour" : "day" : preset === "24h" ? "hour" : "day");
+  const requested = options.granularity ?? (custom ? "day" : preset === "24h" ? "hour" : "day");
   const granularity = factoryGranularities.find((value) => value === requested);
   if (granularity === undefined) throw new PlatformValidationError("granularity must be hour or day");
   const step = granularity === "hour" ? hourMs : dayMs;
@@ -842,7 +845,7 @@ function factoryWindow(options: FactoryRangeOptions, now: number) {
   const bucketCount = Math.ceil((end - firstBucket) / step);
   if (granularity === "hour" && bucketCount > 168) throw new PlatformValidationError("hourly ranges may contain at most 168 buckets");
   return {
-    range: custom ? "custom" as const : preset, from: new Date(start).toISOString(), to: new Date(end).toISOString(),
+    range: custom ? "custom" as const : preset!, from: new Date(start).toISOString(), to: new Date(end).toISOString(),
     granularity, step, bucketCount, firstBucket, start, end,
   };
 }
@@ -861,6 +864,7 @@ function sumFactoryDays(days: FactoryDay[]) {
     ownerInteractions: total.ownerInteractions + day.ownerInteractions,
     typedMessages: total.typedMessages + day.typedMessages,
     cardAnswers: total.cardAnswers + day.cardAnswers,
+    cardPrompts: (total.cardPrompts ?? 0) + (day.cardPrompts ?? day.cardAnswers),
     secretPrompts: total.secretPrompts + day.secretPrompts,
     secretSaved: total.secretSaved + day.secretSaved,
   }), { mergedPrs: 0, completedGoals: 0, shippedUnits: 0, ownerInteractions: 0, ...emptyOwnerCounts });
@@ -2315,18 +2319,20 @@ export class PlatformStore {
         .run(hostId, coverageStart, latestInteraction, now);
       this.db.prepare("DELETE FROM owner_interaction_rollup WHERE host_id = ?").run(hostId);
       const insert = this.db.prepare(`INSERT INTO owner_interaction_rollup
-        (host_id, day, typed_messages, card_answers, secret_prompts, secret_saved, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`);
-      for (const { day, typedMessages, cardAnswers, secretPrompts, secretSaved } of daily) {
-        insert.run(hostId, day, typedMessages, cardAnswers, secretPrompts, secretSaved, now);
+        (host_id, day, typed_messages, card_answers, card_prompts, secret_prompts, secret_saved, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+      for (const { day, typedMessages, cardAnswers, cardPrompts, secretPrompts, secretSaved } of daily) {
+        insert.run(hostId, day, typedMessages, cardAnswers, cardPrompts ?? null, secretPrompts, secretSaved, now);
       }
       if (hourly !== undefined) {
         const upsertHour = this.db.prepare(`INSERT INTO owner_interaction_hourly
-          (host_id, hour_utc, typed_messages, card_answers, secret_prompts, secret_saved, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (host_id, hour_utc) DO UPDATE SET
+          (host_id, hour_utc, typed_messages, card_answers, card_prompts, secret_prompts, secret_saved, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (host_id, hour_utc) DO UPDATE SET
             typed_messages = excluded.typed_messages, card_answers = excluded.card_answers,
+            card_prompts = excluded.card_prompts,
             secret_prompts = excluded.secret_prompts, secret_saved = excluded.secret_saved, updated_at = excluded.updated_at`);
-        for (const { hourUtc, typedMessages, cardAnswers, secretPrompts, secretSaved } of hourly) {
-          upsertHour.run(hostId, hourUtc, typedMessages, cardAnswers, secretPrompts, secretSaved, now);
+        for (const { hourUtc, typedMessages, cardAnswers, cardPrompts, secretPrompts, secretSaved } of hourly) {
+          upsertHour.run(hostId, hourUtc, typedMessages, cardAnswers, cardPrompts ?? null, secretPrompts, secretSaved, now);
         }
       }
       const cutoff = new Date(Date.parse(now) - 45 * dayMs).toISOString().slice(0, 13);
@@ -2607,14 +2613,15 @@ export class PlatformStore {
       const mergedPrs = mergesByDay.get(day) ?? 0;
       const completedGoals = goalsByDay.get(day) ?? 0;
       const counts = interactionsByDay.get(day) ?? emptyOwnerCounts;
-      const decisionPrompts = counts.cardAnswers + counts.secretPrompts;
+      const decisionPrompts = (counts.cardPrompts ?? counts.cardAnswers) + counts.secretPrompts;
       return { day, mergedPrs, completedGoals, shippedUnits: mergedPrs + completedGoals, ...counts,
         decisionPrompts, ownerInteractions: counts.typedMessages + decisionPrompts };
     });
     const { mergedPrs: mergedPrs7d, completedGoals: completedGoals7d, shippedUnits: shippedUnits7d,
       ownerInteractions: ownerInteractions7d, typedMessages: typedMessages7d, cardAnswers: cardAnswers7d,
+      cardPrompts: cardPrompts7d,
       secretPrompts: secretPrompts7d, secretSaved: secretSaved7d } = sumFactoryDays(dailySeries14d.slice(7));
-    const decisionPrompts7d = cardAnswers7d + secretPrompts7d;
+    const decisionPrompts7d = (cardPrompts7d ?? cardAnswers7d) + secretPrompts7d;
     const ownerResponses7d = typedMessages7d + cardAnswers7d + secretSaved7d;
     const observedDays7d = observedDays(start7d, Date.parse(timestamp), coverageStartAt);
     const previous = sumFactoryDays(dailySeries14d.slice(0, 7));
@@ -2682,6 +2689,12 @@ export class PlatformStore {
           FROM t3_pending_wait WHERE kind = 'user_input' AND occurred_at >= ? AND occurred_at < ? GROUP BY bucket`, from, to)
           .map(({ bucket, count }) => ({ bucket, ...emptyOwnerCounts, cardAnswers: count, hosts: hostCount }));
       const interactionsByBucket = new Map(interactions.map((item) => [item.bucket, item]));
+      const spendRows = this.all<SpendBucketRollup>(`SELECT bucket, granularity, source,
+        priced_usd_est AS pricedUsd, priced_steps AS pricedSteps, unpriced_steps AS unpricedSteps,
+        observed_at AS observedAt FROM spend_bucket_rollup
+        WHERE granularity = ? AND source = 'semon' AND bucket >= ? AND bucket <= ?`,
+      granularity, bucketKey(start), bucketKey(end - 1));
+      const spendByBucket = new Map(spendRows.map((item) => [item.bucket, item]));
       let observedMs = 0;
       const series: FactoryBucket[] = Array.from({ length: bucketCount }, (_, index) => {
         const time = firstBucket + index * step;
@@ -2689,7 +2702,12 @@ export class PlatformStore {
         const label = hourly ? `${bucket.slice(5, 10)} ${bucket.slice(11)}:00` : bucket.slice(5);
         const mergedPrs = mergesByBucket.get(bucket) ?? 0;
         const completedGoals = goalsByBucket.get(bucket) ?? 0;
-        const output = { bucket, label, mergedPrs, completedGoals, shippedUnits: mergedPrs + completedGoals };
+        const shippedUnits = mergedPrs + completedGoals;
+        const spend = spendByBucket.get(bucket);
+        const pricedUsd = spend?.pricedSteps ? spend.pricedUsd : null;
+        const output = { bucket, label, mergedPrs, completedGoals, shippedUnits,
+          pricedUsd, pricedSteps: spend?.pricedSteps ?? null, unpricedSteps: spend?.unpricedSteps ?? null,
+          costPerUnit: pricedUsd !== null && shippedUnits > 0 ? pricedUsd / shippedUnits : null };
         const bucketObservedMs = Math.max(0, Math.min(time + step, end, now) - Math.max(time, start, coverageStart ?? start));
         if (!hourly && (coverageStart === null || bucketObservedMs === 0)) return { ...output, ...missingInteractions };
         const stored = interactionsByBucket.get(bucket);
@@ -2702,8 +2720,9 @@ export class PlatformStore {
         if (counts === null) return { ...output, ...missingInteractions };
         observedMs += bucketObservedMs;
         const { typedMessages, cardAnswers, secretPrompts, secretSaved } = counts;
-        const decisionPrompts = cardAnswers + secretPrompts;
-        return { ...output, typedMessages, cardAnswers, secretPrompts, secretSaved,
+        const cardPrompts = counts.cardPrompts ?? cardAnswers;
+        const decisionPrompts = cardPrompts + secretPrompts;
+        return { ...output, typedMessages, cardAnswers, cardPrompts, secretPrompts, secretSaved,
           decisionPrompts, ownerInteractions: typedMessages + decisionPrompts };
       });
       const sum = (field: Exclude<keyof FactoryBucket, "bucket" | "label">) =>
@@ -2711,12 +2730,17 @@ export class PlatformStore {
       const allObserved = series.every((item) => item.ownerInteractions !== null);
       const interactionsAvailable = hourly ? allObserved : observedMs > 0;
       const totals = interactionsAvailable ? {
-        typedMessages: sum("typedMessages"), cardAnswers: sum("cardAnswers"), secretPrompts: sum("secretPrompts"),
+        typedMessages: sum("typedMessages"), cardAnswers: sum("cardAnswers"), cardPrompts: sum("cardPrompts"), secretPrompts: sum("secretPrompts"),
         secretSaved: sum("secretSaved"), decisionPrompts: sum("decisionPrompts"), ownerInteractions: sum("ownerInteractions"),
       } : missingInteractions;
       const mergedPrs = sum("mergedPrs");
       const completedGoals = sum("completedGoals");
       const shippedUnits = mergedPrs + completedGoals;
+      const pricedSteps = sum("pricedSteps");
+      const unpricedSteps = sum("unpricedSteps");
+      const bucketsWithSpend = series.filter((item) => item.pricedSteps !== null).length;
+      const bucketsMissingSpend = series.length - bucketsWithSpend;
+      const pricedUsd = series.some((item) => item.pricedUsd !== null) ? sum("pricedUsd") : null;
       const ownerResponses = interactionsAvailable ? sum("typedMessages") + sum("cardAnswers") + sum("secretSaved") : null;
       const observedDays = round2(observedMs / dayMs);
       const perUnit = (count: number | null, round: (value: number) => number) =>
@@ -2736,6 +2760,9 @@ export class PlatformStore {
       const windowDays = (end - start) / dayMs;
       return {
         range, from, to, granularity, series, s5BaselinePerBucket: hourly ? round1(s5PromptBaselinePerDay / 24) : s5PromptBaselinePerDay,
+        spend: { pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
+          costPerUnit: pricedUsd !== null && shippedUnits > 0 ? pricedUsd / shippedUnits : null,
+          bucketsWithSpend, bucketsMissingSpend, partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0 },
         ...(hourly ? { hourlyAvailable: allObserved } : {}),
         ownerInteractionsPerUnit: { ...totals, mergedPrs, completedGoals, shippedUnits, ownerResponses,
           source, coverageStartAt, hostCount, s5BaselineSource: s5PromptBaselineSource, observedDays,
@@ -2860,6 +2887,10 @@ export class PlatformStore {
   }
 
   upsertSpendRollup(input: SpendRollup): SpendRollup {
+    return this.transaction(() => this.writeSpendRollup(input));
+  }
+
+  private writeSpendRollup(input: SpendRollup): SpendRollup {
     validateSpendFilter(input);
     const { scopeKind, scopeId, period, source, sessionCount, unpricedCount, incompleteCount,
       usdEst, sourceReportedUsd, billedUsd, preferredUsd, coverage, snapshotId, asOf } = input;
@@ -2878,6 +2909,34 @@ export class PlatformStore {
     optionalText(snapshotId, "snapshotId");
     optionalText(asOf, "asOf");
     const dashboardEstimateJson = encodeDashboardEstimate(input, until);
+    if (input.buckets !== undefined) {
+      if (scopeKind !== "team" || source !== "semon" || !Array.isArray(input.buckets)) {
+        throw new PlatformValidationError("buckets require a Semon team rollup");
+      }
+      const seen = new Set<string>();
+      for (const bucket of input.buckets) {
+        if (bucket == null || !factoryGranularities.includes(bucket.granularity)
+          || bucket.source !== source || !new RegExp(bucket.granularity === "day"
+            ? "^\\d{4}-\\d{2}-\\d{2}$" : "^\\d{4}-\\d{2}-\\d{2}T\\d{2}$").test(bucket.bucket)
+          || !isAdoptionDay(bucket.bucket.slice(0, 10)) || seen.has(`${bucket.granularity}:${bucket.bucket}`)) {
+          throw new PlatformValidationError("invalid spend bucket");
+        }
+        seen.add(`${bucket.granularity}:${bucket.bucket}`);
+        number(bucket.pricedSteps, "pricedSteps", { integer: true, min: 0 });
+        number(bucket.unpricedSteps, "unpricedSteps", { integer: true, min: 0 });
+        if (bucket.pricedUsd !== null) number(bucket.pricedUsd, "pricedUsd", { min: 0 });
+        if (bucket.pricedSteps === 0 && bucket.pricedUsd !== null) throw new PlatformValidationError("unpriced bucket cannot have USD");
+        isoTimestamp(bucket.observedAt, "bucket observedAt");
+      }
+      const upsert = this.db.prepare(`INSERT INTO spend_bucket_rollup
+        (granularity, bucket, source, priced_usd_est, priced_steps, unpriced_steps, observed_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (granularity, bucket, source) DO UPDATE SET
+        priced_usd_est = excluded.priced_usd_est, priced_steps = excluded.priced_steps,
+        unpriced_steps = excluded.unpriced_steps, observed_at = excluded.observed_at
+        WHERE excluded.observed_at >= spend_bucket_rollup.observed_at`);
+      for (const bucket of input.buckets) upsert.run(bucket.granularity, bucket.bucket, bucket.source,
+        bucket.pricedUsd, bucket.pricedSteps, bucket.unpricedSteps, bucket.observedAt);
+    }
     const row = this.write<SpendRollupRow>(`INSERT INTO spend_rollup (scope_kind, scope_id, period, since, until, source,
       session_count, unpriced_count, incomplete_count, usd_est, source_reported_usd, billed_usd, preferred_usd,
       coverage, snapshot_id, as_of, observed_at, dashboard_estimate_json)
@@ -2894,7 +2953,7 @@ export class PlatformStore {
     scopeKind, scopeId ?? "", period, since, until, source, sessionCount, unpricedCount,
     incompleteCount, usdEst, sourceReportedUsd, billedUsd, preferredUsd ?? null, coverage ?? null, snapshotId ?? null,
     asOf ?? null, observedAt, dashboardEstimateJson);
-    return spendRollupFromRow(row);
+    return input.buckets === undefined ? spendRollupFromRow(row) : { ...spendRollupFromRow(row), buckets: input.buckets };
   }
 
   upsertSpendRollups(inputs: readonly SpendRollup[]): SpendRollup[] {

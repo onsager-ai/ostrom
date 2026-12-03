@@ -334,9 +334,11 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
     ["", "7d", "day", 7], ["?range=24h", "24h", "hour", 24], ["?range=7d", "7d", "day", 7],
     ["?range=14d", "14d", "day", 14], ["?range=30d", "30d", "day", 30],
     ["?range=24h&granularity=day", "24h", "day", 1], ["?range=7d&granularity=hour", "7d", "hour", 168],
-    ["?from=2026-11-02&to=2026-11-04", "custom", "hour", 48],
+    ["?from=2026-11-02&to=2026-11-04", "custom", "day", 2],
     ["?from=2026-11-02&to=2026-11-05", "custom", "day", 3],
-    ["?from=2026-11-02T10:15%2B08:00&to=2026-11-02T04:30Z", "custom", "hour", 3],
+    ["?range=custom&from=2026-11-02&to=2026-11-05", "custom", "day", 3],
+    ["?from=2026-11-02T10:15%2B08:00&to=2026-11-02T04:30Z&granularity=hour", "custom", "hour", 3],
+    ["?range=custom&from=2026-09-01&to=2026-11-30", "custom", "day", 90],
   ] as const) {
     const result = await get(query);
     assert.equal(result.range, range);
@@ -349,12 +351,12 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
       assert(result.series.every(({ ownerInteractions }) => ownerInteractions === null));
     }
   }
-  const custom = await get("?from=2026-11-02T10:15%2B08:00&to=2026-11-02T04:30Z");
+  const custom = await get("?from=2026-11-02T10:15%2B08:00&to=2026-11-02T04:30Z&granularity=hour");
   assert.equal(custom.from, "2026-11-02T02:15:00.000Z");
   assert.equal(custom.to, "2026-11-02T04:30:00.000Z");
   assert.deepEqual(custom.series.map(({ bucket }) => bucket), ["2026-11-02T02", "2026-11-02T03", "2026-11-02T04"]);
   for (const query of [
-    "?range=5d", "?range=", "?range=7d&granularity=weekly", "?range=14d&granularity=hour",
+    "?range=5d", "?range=", "?range=custom", "?range=7d&granularity=weekly", "?range=14d&granularity=hour",
     "?from=2026-11-02", "?to=2026-11-03", "?range=7d&from=2026-11-02&to=2026-11-03",
     "?from=2026-02-30&to=2026-03-05", "?from=2026-11-02T10:00&to=2026-11-03",
     "?from=2026-11-03&to=2026-11-03", "?from=2026-11-04&to=2026-11-03",
@@ -895,6 +897,15 @@ test("the Unix API upserts individual rollups and applies a batch atomically", a
   assert.equal(store.getSpendRollup(weekly, weekly.since), null);
   assert.deepEqual(await client.request("POST", route, [updated, weekly]), [updated, weekly]);
   assert.deepEqual(store.getSpendRollup(weekly, weekly.since), weekly);
+  const day = now.toISOString().slice(0, 10);
+  const bucket = { granularity: "day" as const, bucket: day, source: "semon" as const,
+    pricedUsd: null, pricedSteps: 0, unpricedSteps: 2, observedAt: now.toISOString() };
+  assert.deepEqual(await client.request("POST", route, { ...rollup, buckets: [bucket] }), { ...rollup, buckets: [bucket] });
+  const factory = await client.request<FactoryRangeMetrics>("GET", `/v1/factory?from=${day}&to=${new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10)}`);
+  assert.equal(factory.series[0]?.pricedUsd, null);
+  assert.equal(factory.spend.unpricedShare, 1);
+  assert.equal(factory.spend.bucketsWithSpend, 1);
+  await assert.rejects(client.request("POST", route, { ...rollup, buckets: [{ ...bucket, pricedUsd: 2 }] }), { status: 400 });
   await assert.rejects(client.request("POST", route, null), { status: 400 });
 });
 

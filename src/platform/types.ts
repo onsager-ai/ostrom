@@ -296,6 +296,7 @@ export interface T3ThreadPr {
 export interface OwnerInteractionCounts {
   typedMessages: number;
   cardAnswers: number;
+  cardPrompts?: number | null;
   secretPrompts: number;
   secretSaved: number;
 }
@@ -417,6 +418,10 @@ type FactoryInteractionTotals = { [K in keyof OwnerInteractionCounts]: number | 
 export type FactoryBucket = FactoryInteractionTotals & Pick<FactoryDay, "mergedPrs" | "completedGoals" | "shippedUnits"> & {
   bucket: string;
   label: string;
+  pricedUsd: number | null;
+  pricedSteps: number | null;
+  unpricedSteps: number | null;
+  costPerUnit: number | null;
 };
 
 export const factoryRanges = ["24h", "7d", "14d", "30d"] as const;
@@ -436,6 +441,8 @@ export interface FactoryRangeMetrics {
   s5BaselinePerBucket: number;
   hourlyAvailable?: boolean;
   series: FactoryBucket[];
+  spend: { pricedUsd: number | null; pricedSteps: number; unpricedSteps: number; unpricedShare: number | null;
+    costPerUnit: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean };
   ownerInteractionsPerUnit: FactoryInteractionTotals & Pick<FactoryDay, "mergedPrs" | "completedGoals" | "shippedUnits">
     & Pick<FactoryMetrics["ownerInteractionsPerUnit"], "value" | "responsesPerUnit" | "coverageStartAt" | "hostCount" | "source" | "s5BaselineSource">
     & { ownerResponses: number | null; observedDays: number; interactionsPerDay: number | null; decisionPromptsPerDay: number | null };
@@ -500,6 +507,17 @@ export interface SpendRollup extends SpendSummaryFilter {
   asOf: string | null;
   observedAt: string;
   dashboardEstimate?: DashboardSpendEstimate;
+  buckets?: SpendBucketRollup[];
+}
+
+export interface SpendBucketRollup {
+  granularity: "day" | "hour";
+  bucket: string;
+  source: SpendSourceKind;
+  pricedUsd: number | null;
+  pricedSteps: number;
+  unpricedSteps: number;
+  observedAt: string;
 }
 
 export const dashboardSpendWindowKeys = ["yesterday", "7d", "30d", "today"] as const;

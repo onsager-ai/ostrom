@@ -56,7 +56,11 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function dropDashboardSpendMigration(db: DatabaseSync): void {
-  db.exec("ALTER TABLE spend_rollup DROP COLUMN dashboard_estimate_json; DELETE FROM platform_schema_version WHERE version >= 35");
+  db.exec(`DROP TABLE spend_bucket_rollup;
+    ALTER TABLE owner_interaction_rollup DROP COLUMN card_prompts;
+    ALTER TABLE owner_interaction_hourly DROP COLUMN card_prompts;
+    ALTER TABLE spend_rollup DROP COLUMN dashboard_estimate_json;
+    DELETE FROM platform_schema_version WHERE version >= 35`);
 }
 
 function dropDecisionWriteMigrations(db: DatabaseSync): void {
@@ -242,7 +246,7 @@ test("migration 31 adds an empty publication cache and keeps adoption snapshots"
   db.exec("DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 31");
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 36);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'adoption_publication_event'").get()?.["strict"], 1);
   const summary = upgraded.readAdoptionSummary();
   assert.deepEqual(summary.products[0]?.latest, { ...snapshot, historyDays: 0 });
@@ -256,7 +260,7 @@ test("migration 32 adds the strict Semon cache and replays do not replace newer 
   let now = "2026-12-02T01:00:00Z";
   const store = PlatformStore.open(path, { now: () => now });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 36);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_digest_readout'").get()?.["strict"], 1);
   const asOf = "2026-12-02T13:00:00.000Z";
   assert.equal(store.latestSemonDigestCost(asOf), null);
@@ -1212,7 +1216,7 @@ test("migrations 22–32 upgrade schema 21 and enforce pairing and audit constra
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 36);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -1262,7 +1266,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 36);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -1337,7 +1341,7 @@ test("migration 26 preserves inbound credentials and decision audit entries and 
       '2026-12-30T00:00:00.000Z', 'owner@example.test', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run();
   const store = PlatformStore.open(path, { now: () => "2026-12-01T00:00:00.000Z" });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 36);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
   assert.equal(insert.run("connector_pair_approve").lastInsertRowid, Number(existing.lastInsertRowid) + 1);
   assert.throws(() => insert.run("send"), /CHECK constraint failed/);
@@ -1366,7 +1370,7 @@ test("migration 27 retains decision and connector audits and permits connector-f
   assert.throws(() => insert.run("decision_reply", "intent"), /CHECK constraint failed/);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 36);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all(), before);
   assert.equal(insert.run("decision_reply", "intent").lastInsertRowid, actions.length + 1);
   for (const action of actions) insert.run(action, "intent");
@@ -1818,7 +1822,7 @@ test("Factory owner interactions use native counts across hosts and time since c
   });
   assert.equal(metrics.ownerEscalationsPerOutput.value, 3.5);
   assert.deepEqual(metrics.dailySeries14d.find((item) => item.day === day.day), {
-    ...day, mergedPrs: 0, completedGoals: 0, shippedUnits: 0, ownerInteractions: 9, decisionPrompts: 6,
+    ...day, cardPrompts: 2, mergedPrs: 0, completedGoals: 0, shippedUnits: 0, ownerInteractions: 9, decisionPrompts: 6,
   });
   store.upsertOwnerInteractionRollup({ ...east, coverageStartAt: now, days: [] });
   store.upsertOwnerInteractionRollup({ hostId: "west", days: [] });
@@ -1878,9 +1882,11 @@ test("windowed Factory KPIs use half-open timestamps and retain hourly source co
   assert.equal(metrics.s5BaselinePerBucket, 2.2);
   assert.deepEqual(metrics.series, [
     { bucket: "2026-11-30T08", label: "11-30 08:00", mergedPrs: 1, completedGoals: 0, shippedUnits: 1,
-      typedMessages: 4, cardAnswers: 2, secretPrompts: 1, secretSaved: 1, decisionPrompts: 3, ownerInteractions: 7 },
+      pricedUsd: null, pricedSteps: null, unpricedSteps: null, costPerUnit: null,
+      typedMessages: 4, cardAnswers: 2, cardPrompts: 2, secretPrompts: 1, secretSaved: 1, decisionPrompts: 3, ownerInteractions: 7 },
     { bucket: "2026-11-30T09", label: "11-30 09:00", mergedPrs: 0, completedGoals: 1, shippedUnits: 1,
-      ...zero, decisionPrompts: 0, ownerInteractions: 0 },
+      pricedUsd: null, pricedSteps: null, unpricedSteps: null, costPerUnit: null,
+      ...zero, cardPrompts: 0, decisionPrompts: 0, ownerInteractions: 0 },
   ]);
   assert.equal(metrics.ownerInteractionsPerUnit.value, 3.5);
   assert.equal(metrics.ownerInteractionsPerUnit.ownerResponses, 7);
@@ -1960,6 +1966,58 @@ test("hourly rollups upsert by host and hour, expire after 45 days and retain da
   assert.deepEqual(store.readFactoryMetricsForRange(history).series.map(({ typedMessages }) => typedMessages), [null, null]);
   assert.equal(store.readFactoryMetricsForRange({ range: "24h" }).series.at(-1)?.typedMessages, 3);
   assert.equal(store.readOwnerInteractionSummary().days[0]?.day, days[0]?.day);
+});
+
+test("migration 37 preserves legacy prompt counts and adds spend buckets", (t) => {
+  const { store, db, path } = disk(t);
+  const day = "2026-11-29";
+  store.upsertOwnerInteractionRollup({ hostId: "local", coverageStartAt: `${day}T00:00:00Z`, days: [
+    { day, typedMessages: 1, cardAnswers: 2, secretPrompts: 1, secretSaved: 0 },
+  ] });
+  db.exec(`DROP TABLE spend_bucket_rollup;
+    ALTER TABLE owner_interaction_rollup DROP COLUMN card_prompts;
+    ALTER TABLE owner_interaction_hourly DROP COLUMN card_prompts;
+    DELETE FROM platform_schema_version WHERE version = 37`);
+  const upgraded = PlatformStore.open(path, { now: () => "2026-11-30T00:00:00Z" });
+  t.after(() => upgraded.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
+  assert.equal(db.prepare("SELECT card_prompts FROM owner_interaction_rollup").get()?.["card_prompts"], null);
+  assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30" }).series[0]?.decisionPrompts, 3);
+  assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_bucket_rollup'").get()?.["strict"], 1);
+  upgraded.upsertOwnerInteractionRollup({ hostId: "local", coverageStartAt: `${day}T00:00:00Z`, days: [
+    { day, typedMessages: 1, cardAnswers: 2, cardPrompts: 5, secretPrompts: 1, secretSaved: 0 },
+  ] });
+  assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30" }).series[0]?.decisionPrompts, 6);
+});
+
+test("Factory spend uses UTC buckets, step coverage and shipped units", (t) => {
+  const now = "2026-12-03T12:00:00Z";
+  const store = memory(t, () => now);
+  const observedAt = now;
+  const rollup: SpendRollup = {
+    scopeKind: "team", scopeId: null, period: "daily", source: "semon", ...spendWindow("daily", now),
+    observedAt, sessionCount: 1, unpricedCount: 3, incompleteCount: 3,
+    usdEst: 8, sourceReportedUsd: null, billedUsd: null, preferredUsd: 8, coverage: "partial", snapshotId: null, asOf: null,
+  };
+  const bucket = (day: string, pricedSteps: number, unpricedSteps: number, pricedUsd: number | null) =>
+    ({ granularity: "day" as const, bucket: day, source: "semon" as const, pricedSteps, unpricedSteps, pricedUsd, observedAt });
+  store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-12-01", 2, 1, 8), bucket("2026-12-02", 0, 2, null)] });
+  store.upsertGitHubMergedPrs([{ repository: "fixture/example", number: 1, mergedAt: "2026-12-01T12:00:00Z" }]);
+  const result = store.readFactoryMetricsForRange({ from: "2026-12-01", to: "2026-12-04" });
+  assert.deepEqual(result.series.map(({ pricedUsd, pricedSteps, unpricedSteps, costPerUnit }) =>
+    [pricedUsd, pricedSteps, unpricedSteps, costPerUnit]), [[8, 2, 1, 8], [null, 0, 2, null], [null, null, null, null]]);
+  assert.deepEqual(result.spend, { pricedUsd: 8, pricedSteps: 2, unpricedSteps: 3, unpricedShare: 3 / 5,
+    costPerUnit: 8, bucketsWithSpend: 2, bucketsMissingSpend: 1, partialBackfill: true });
+  const zeroUnits = store.readFactoryMetricsForRange({ from: "2026-12-02", to: "2026-12-03" });
+  assert.equal(zeroUnits.spend.pricedUsd, null);
+  assert.equal(zeroUnits.spend.costPerUnit, null);
+  assert.equal(zeroUnits.spend.unpricedShare, 1);
+  assert.equal(zeroUnits.spend.partialBackfill, false);
+  store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-12-03", 1, 0, 4)] });
+  const pricedWithoutUnits = store.readFactoryMetricsForRange({ from: "2026-12-03", to: "2026-12-04" });
+  assert.equal(pricedWithoutUnits.series[0]?.pricedUsd, 4);
+  assert.equal(pricedWithoutUnits.series[0]?.costPerUnit, null);
+  assert.equal(pricedWithoutUnits.spend.costPerUnit, null);
 });
 
 test("syncing digest reminders updates open rows and resolves only omitted items from that source", (t) => {
