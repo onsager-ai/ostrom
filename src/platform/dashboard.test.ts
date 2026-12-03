@@ -2604,9 +2604,8 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   const view = browser.element("view");
   const find = (label: string) => previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === label);
   const attention = previewNodes(view).find(({ className }) => className.includes("home-decisions"));
-  assert(attention);
-  assert.match(previewText(attention), /Nothing needs you · Next digest at 13:00 UTC/);
-  assert.doesNotMatch(previewText(attention), /Waiting for input|Waiting on Worker|Waiting on CI/);
+  assert.equal(attention, undefined);
+  assert(!previewNodes(view).some(({ textContent }) => textContent === "Needs attention"));
   const cards = previewNodes(view).filter(({ className }) => className.includes("fleet-card") && !className.includes("fleet-cards"));
   const workerCard = cards.find((node) => /Lane worker Waiting on Worker/.test(previewText(node)));
   assert(workerCard);
@@ -3414,7 +3413,7 @@ test("Home, Fleet, Orchestration and Analytics reopen their IndexedDB snapshots 
   assert([...storage.state.records.keys()].every((path) => !path.startsWith("/v1/m4/")));
 
   for (const [hash, status, label] of [
-    ["#home", 502, "Ship the platform"], ["#lanes", 503, "Inspect session"],
+    ["#home", 502, "1 active lane"], ["#lanes", 503, "Inspect session"],
     ["#lanes/orchestration", 504, "Sessions"], ["#analytics", 0, "CI-Verified Merges"],
   ] as const) {
     let down = true;
@@ -3431,6 +3430,15 @@ test("Home, Fleet, Orchestration and Analytics reopen their IndexedDB snapshots 
     assert.equal(banner.hidden, false, hash);
     assert.match(banner.textContent, /^Offline · data from \d{2}:\d{2} · retrying in 2s\.$/);
     assert.doesNotMatch(previewText(view), /HTTP 50[234]/);
+    if (hash === "#home") {
+      const laneLink: PreviewTestElement | undefined = previewNodes(view).find(({ tag, href, className }) =>
+        tag === "a" && href === "#lanes" && className === "row");
+      assert(laneLink);
+      assert.match(previewText(laneLink), /^1 active lane .*lane alerts live on Lanes$/);
+      const decisionCard: PreviewTestElement | undefined = view.querySelector(".home-decisions")?.querySelector(".dec");
+      assert(decisionCard);
+      assert(previewNodes(decisionCard).some(({ textContent }) => textContent === "Approve cutover"));
+    }
     if (hash === "#analytics") {
       assert.match(previewText(view), /Interactions \/ Unit.*Decision Prompts.*CI-Verified Merges/);
     }
@@ -3922,8 +3930,9 @@ test("Home Lanes freshness uses the newest goal across all active lanes", async 
   const view = browser.element("view");
   const laneLink: PreviewTestElement | undefined = view.querySelector(".home-lanes")?.querySelector("a") ?? undefined;
   assert(laneLink);
-  assert.equal(previewText(laneLink), "5 active lanes 0 running · 5 idle — lane alerts live on Lanes");
-  assert(previewNodes(laneLink).some(({ className }) => className === "dot st-waiting"));
+  // The shared manager's stalled run is attributed to lane-4, the last lane with that owner.
+  assert.equal(previewText(laneLink), "5 active lanes 1 blocked · 0 running · 4 idle — lane alerts live on Lanes");
+  assert(previewNodes(laneLink).some(({ className }) => className === "dot st-risk"));
   const freshness = previewNodes(view).find(({ className, textContent }) =>
     className.includes("card-freshness") && textContent.includes("Ostrom goals"));
   assert.equal(freshness?.textContent, "Updated 5m ago · 3 of 5 lanes updated in 24h · Ostrom goals");
