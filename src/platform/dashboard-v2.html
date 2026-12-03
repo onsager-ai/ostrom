@@ -251,14 +251,14 @@ a { color: inherit; text-decoration: none }
 .dec-recommendation { display: grid; gap: 4px; margin: 0; font-size: 14px; overflow-wrap: anywhere }
 .dec-evidence { display: flex; flex-wrap: wrap; gap: 4px 10px; min-width: 0; font-size: 13px; overflow-wrap: anywhere }
 .dec-evidence a { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; text-decoration: underline; overflow-wrap: anywhere }
-.dec-evidence span { display: inline-flex; align-items: center; min-height: 44px; overflow-wrap: anywhere }
 .decision-options { display: grid; gap: 8px; width: 100%; min-width: 0 }
 .decision-options button { justify-content: flex-start; text-align: start; white-space: normal; min-width: 44px; min-height: 44px; width: 100%; overflow-wrap: anywhere }
 .decision-options .pill { margin-inline-start: auto }
+.decision-options .btn-primary .pill { color: var(--on-contrast); background: color-mix(in srgb, var(--on-contrast) 16%, transparent) }
 .decision-secondary { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line) }
-.decision-defer { background: transparent; color: var(--muted); border: 1px solid var(--line) }
+.decision-controls .decision-defer { background: transparent; color: var(--muted); border: 1px solid var(--line) }
 .decision-reply { display: grid; gap: 8px; min-width: 0 }
-.decision-reply textarea { width: 100%; min-height: 88px; font: inherit; font-size: 15px }
+.decision-reply textarea { min-height: 88px }
 .rec-strip p { overflow-wrap: anywhere }
 .age { font-size: 13px; color: var(--muted); white-space: nowrap; line-height: 1.3 }
 .age.late { color: var(--amber); font-weight: 600 }
@@ -271,6 +271,7 @@ a { color: inherit; text-decoration: none }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
 .decision-controls { overflow-wrap: anywhere }
 .decision-controls button { min-width: 44px; min-height: 44px; font-size: 15px }
+.decision-controls textarea { min-width: 44px }
 .decision-controls .muted { font-size: 15px }
 .confirm-strip { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--raised) }
 .fc { display: grid; gap: 2px; padding: 12px 14px 10px }
@@ -2215,9 +2216,10 @@ dialog.fleet-inspector {
     detailLink.append(group("div", "grow", el("span", decision.title, "t1"),
       ...(detail ? [el("span", detail, "muted description")] : [])), when);
     const controls = decisionControls(decision, onRecorded, true);
+    const evidence = decisionEvidence(decision.evidence);
     return group("article", "dec", detailLink,
       group("div", "dec-recommendation", el("strong", "Recommendation"), el("p", decision.recommendation, "prewrap")),
-      decisionEvidence(decision.evidence),
+      ...(evidence ? [evidence] : []),
       ...(late && decision.status === "pending"
         ? [group("div", "callout", icon("waiting"), el("span", `Waiting ${hoursText(waited / 3_600_000)} · past the 24h target`))] : []),
       ...(controls ? [controls] : []));
@@ -2884,12 +2886,13 @@ dialog.fleet-inspector {
     const value = decodeDetail(raw);
     const entries = value && typeof value === "object" && !Array.isArray(value)
       ? Object.entries(value) : Array.isArray(value) ? value.map((item, index) => [`Evidence ${index + 1}`, item]) : [["Evidence", value]];
-    return group("div", "dec-evidence", ...entries.filter(([, item]) => item != null && item !== "").map(([key, item]) => {
+    const rows = entries.filter(([, item]) => item != null && item !== "").map(([key, item]) => {
       const label = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ");
       const readable = label.charAt(0).toUpperCase() + label.slice(1);
       const target = publicationLink(`${readable}: ${item}`, item, "evidence-link");
-      return target ?? group("span", "", el("span", `${readable}: `), detailValue(item));
-    }));
+      return target ?? group("div", "", el("span", `${readable}: `), detailValue(item));
+    });
+    return rows.length ? group("div", "dec-evidence", ...rows) : null;
   }
   function requestedTime(iso) {
     const date = Date.parse(iso);
@@ -2916,7 +2919,7 @@ dialog.fleet-inspector {
     fields.push(["Requested", requestedTime(decision.createdAt)]);
     if (decision.expiresAt) fields.push(["Expires", detailValue(timestamp(decision.expiresAt))]);
     if (decision.authority && decision.authority !== "owner") fields.push(["Authority", detailValue(words(decision.authority))]);
-    fields.push(["Category", detailValue(words(decision.category))], ["Evidence", decisionEvidence(decision.evidence)],
+    fields.push(["Category", detailValue(words(decision.category))], ["Evidence", decisionEvidence(decision.evidence) ?? detailValue(null)],
       ["Options", decisionOptions(decision.options)]);
     if (decision.decidedAt) fields.push(["Actor", detailValue(decision.decidedBy)], ["Updated", detailValue(timestamp(decision.decidedAt))]);
     if (decision.answer != null) fields.push(["Answer", detailValue(decision.answer)]);
@@ -2940,7 +2943,8 @@ dialog.fleet-inspector {
     return errorMessage(error);
   }
   function decisionConfirmationOpen(container) {
-    return [...container.querySelectorAll("section")].some(({ dataset }) => dataset.confirming === "true");
+    return Boolean(container.querySelector(".decision-reply"))
+      || [...container.querySelectorAll("section")].some(({ dataset }) => dataset.confirming === "true");
   }
   function decisionControls(decision, onRecorded, showRequest = false) {
     const delivery = decisionDeliveryLabels[decision.ownerDeliveryStatus];
@@ -2965,13 +2969,13 @@ dialog.fleet-inspector {
     function close(trigger) {
       panel.hidden = true;
       panel.replaceChildren();
-      section.querySelector(".decision-reply")?.remove();
       setBusy(false);
       trigger.focus();
     }
-    async function start(action, trigger, answer = null, reply = false) {
+    async function start(action, trigger, answer = null) {
       if (section.dataset.confirming === "true") return;
       setBusy(true);
+      section.querySelector(".decision-reply")?.remove();
       setStatus("Requesting confirmation…");
       try {
         const { confirmationToken } = await read("/v1/m4/confirmations",
@@ -2981,7 +2985,6 @@ dialog.fleet-inspector {
         input.placeholder = "Optional note";
         input.setAttribute("aria-label", "Optional note");
         input.maxLength = 2000;
-        if (reply) input.value = answer;
         const cancel = button("Cancel", () => { close(trigger); setStatus(outcome); }, "btn-ghost");
         const confirm = button(decisionConfirmLabels[action], async () => {
           confirm.disabled = cancel.disabled = input.disabled = true;
@@ -3018,7 +3021,8 @@ dialog.fleet-inspector {
       const primary = group("div", "decision-options");
       if (choices.length) {
         for (const choice of choices) {
-          const trigger = button(choice.label, () => start("approve", trigger, choice.label), choice.primary ? "btn-primary" : "btn-ghost");
+          const label = choice.recommended ? choice.label.replace(/\s*\(recommended\)/gi, "").trim() : choice.label;
+          const trigger = button(label, () => start("approve", trigger, choice.label), choice.primary ? "btn-primary" : "btn-ghost");
           if (choice.recommended) trigger.append(pill("Recommended", "good"));
           if (choice.description) trigger.setAttribute("title", choice.description);
           primary.append(trigger);
@@ -3035,10 +3039,9 @@ dialog.fleet-inspector {
         input.placeholder = "Write your answer…";
         input.setAttribute("aria-label", "Reply to decision");
         input.maxLength = 2000;
-        const send = button("Send reply", () => {
-          const answer = input.value.trim();
-          if (answer) start("approve", reply, answer, true);
-        }, "btn-primary");
+        const send = button("Send reply", () => start("approve", reply, input.value.trim()), "btn-primary");
+        send.disabled = true;
+        input.addEventListener("input", () => { send.disabled = !input.value.trim(); });
         const cancel = button("Cancel", () => { replyForm.remove(); reply.disabled = false; reply.focus(); }, "btn-ghost");
         const replyForm = group("div", "decision-reply", input, group("div", "acts", send, cancel));
         panel.before(replyForm);

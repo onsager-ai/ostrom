@@ -1308,6 +1308,8 @@ interface PreviewTestElement {
   append(...nodes: PreviewTestElement[]): void;
   prepend(...nodes: PreviewTestElement[]): void;
   replaceChildren(...nodes: PreviewTestElement[]): void;
+  before(node: PreviewTestElement): void;
+  remove(): void;
   setAttribute(name: string, value: string): void;
   removeAttribute(name: string): void;
   getAttribute(name: string): string | null;
@@ -1321,6 +1323,8 @@ interface PreviewTestElement {
   addEventListener(event: string, handler: () => void): void;
 }
 
+const previewParents = new WeakMap<PreviewTestElement, PreviewTestElement>();
+
 function mockPreviewElement(tag: string): PreviewTestElement {
   const attrs = new Map<string, string>();
   const children: PreviewTestElement[] = [];
@@ -1328,18 +1332,47 @@ function mockPreviewElement(tag: string): PreviewTestElement {
   return {
     tag, attrs, children, events, dataset: {}, style: { setProperty() {} }, classList: { toggle() {}, add() {}, remove() {} },
     textContent: "", value: "", className: "", hidden: false, isConnected: true,
-    append(...nodes: PreviewTestElement[]) { children.push(...nodes); },
-    prepend(...nodes: PreviewTestElement[]) { children.unshift(...nodes); },
-    replaceChildren(...nodes: PreviewTestElement[]) { children.splice(0, children.length, ...nodes); },
+    append(...nodes) {
+      for (const node of nodes) {
+        node.remove();
+        previewParents.set(node, this);
+      }
+      children.push(...nodes);
+    },
+    prepend(...nodes) {
+      for (const node of nodes) {
+        node.remove();
+        previewParents.set(node, this);
+      }
+      children.unshift(...nodes);
+    },
+    replaceChildren(...nodes) {
+      for (const child of children) previewParents.delete(child);
+      children.length = 0;
+      this.append(...nodes);
+    },
+    before(node) {
+      const parent = previewParents.get(this);
+      if (!parent) return;
+      node.remove();
+      parent.children.splice(parent.children.indexOf(this), 0, node);
+      previewParents.set(node, parent);
+    },
+    remove() {
+      const parent = previewParents.get(this);
+      if (!parent) return;
+      parent.children.splice(parent.children.indexOf(this), 1);
+      previewParents.delete(this);
+    },
     setAttribute(name: string, value: string) { attrs.set(name, value); },
     removeAttribute(name: string) { attrs.delete(name); },
     getAttribute(name) { return name === "href" ? this.href ?? null : attrs.get(name) ?? null; },
     contains(node) { return previewNodes(this).includes(node); },
-    querySelector(tag) { return children.flatMap(previewNodes).find((node) => node.tag === tag); },
-    querySelectorAll(tag) {
-      return children.flatMap(previewNodes).filter((node) => tag === ".card-freshness[data-observed-at]"
+    querySelector(selector) { return this.querySelectorAll(selector)[0]; },
+    querySelectorAll(selector) {
+      return children.flatMap(previewNodes).filter((node) => selector === ".card-freshness[data-observed-at]"
         ? node.className.split(" ").includes("card-freshness") && "observedAt" in node.dataset
-        : node.tag === tag);
+        : selector.startsWith(".") ? node.className.split(" ").includes(selector.slice(1)) : node.tag === selector);
     },
     focus() {},
     blur() {},
@@ -1356,10 +1389,10 @@ test("owner cards show full recommendations, safe evidence, options and reply co
     options: ["Request revisions", { label: "Approve all 4 pairs", recommended: true, description: "Ship now" }, "Defer deadline"],
     evidence: { Due: "Friday", PR: "https://github.com/example/repo/pull/1", unsafe: "javascript:alert(1)" },
   };
-  const choices = functions.decisionChoices(decision);
-  assert.deepEqual(Array.from(choices, ({ label }: { label: string }) => label), ["Approve all 4 pairs", "Request revisions", "Defer deadline"]);
-  assert.equal(choices[0].recommended, true);
-  const card = functions.homeDecision(decision, "Release", () => {});
+  const choices: { label: string; recommended: boolean }[] = functions.decisionChoices(decision);
+  assert.deepEqual(Array.from(choices, ({ label }) => label), ["Approve all 4 pairs", "Request revisions", "Defer deadline"]);
+  assert.equal(choices[0]?.recommended, true);
+  const card: PreviewTestElement = functions.homeDecision(decision, "Release", () => {});
   assert.match(previewText(card), /detailed release conditions attached/);
   assert.match(previewText(card), /Due:\s+Friday/);
   const links = card.querySelectorAll("a");
@@ -1368,9 +1401,18 @@ test("owner cards show full recommendations, safe evidence, options and reply co
   const labels = card.querySelectorAll("button").map(({ textContent }) => textContent);
   assert.deepEqual(labels, ["Approve all 4 pairs", "Request revisions", "Defer deadline", "Reply…", "Defer"]);
   assert.doesNotMatch(labels.join(" "), /Retract|Reject/);
-  const fallback = functions.decisionControls({ ...decision, options: [] }, () => {});
-  assert.deepEqual(fallback.querySelectorAll("button").map(({ textContent }: { textContent: string }) => textContent),
+  const fallback: PreviewTestElement = functions.decisionControls({ ...decision, options: [] }, () => {});
+  assert.deepEqual(fallback.querySelectorAll("button").map(({ textContent }) => textContent),
     ["Approve", "Reject", "Reply…", "Defer"]);
+  for (const evidence of [undefined, null, {}, []]) {
+    assert.equal(functions.decisionEvidence(evidence), null);
+    const empty = { ...decision, evidence };
+    const home: PreviewTestElement = functions.homeDecision(empty, "Release", () => {});
+    assert.equal(home.querySelector(".dec-evidence"), undefined);
+    const [, , details]: PreviewTestElement[] = functions.decisionContent(empty, "Release");
+    assert(details);
+    assert.match(previewText(details), /Evidence — Options/);
+  }
 });
 
 test("Inbox presents decision evidence, choices, and request metadata in readable form", async () => {
@@ -1456,7 +1498,7 @@ test("Home and Decision detail require two steps for approve and defer without o
       };
       const writes = () => browser.calls.filter(({ options }) => options.method === "POST");
       assert.equal(target.querySelector("textarea"), undefined);
-      assert(!previewNodes(target).some(({ tag, textContent }) => tag === "button" && textContent === "Reply"));
+      assert(controlTestButton(target, "Reply…"));
       await click(label);
       assert.deepEqual(writes().map(({ path }) => path), ["/v1/m4/confirmations"]);
       assert.match(previewText(target), /Confirm within 2 minutes/);
@@ -1483,6 +1525,77 @@ test("Home and Decision detail require two steps for approve and defer without o
         assert.equal(headers.get("authorization"), null);
       }
     }
+  }
+});
+
+test("decision options, typed replies, and fallback rejection send the expected resolution", async () => {
+  for (const [label, action, answer, confirmLabel] of [
+    ["Ship now", "approve", "Ship now (Recommended)", "Confirm answer"],
+    ["Send reply", "approve", "Please send the details.", "Confirm answer"],
+    ["Reject", "reject", null, "Confirm rejection"],
+  ] as const) {
+    const fixture = operationsFixture();
+    let decision = { ...decisionInput, id: "fixture-decision", status: "pending", createdAt: fixture.occurredAt,
+      options: label === "Reject" ? [] : ["Wait", "Ship now (Recommended)"] };
+    const resolve = `/v1/m4/decisions/${decision.id}/resolve`;
+    const browser = await previewFunctions(true, (path) => {
+      if (path.startsWith("/v1/decisions?")) return [decision];
+      if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
+      if (path === resolve) return { ...decision, status: action === "reject" ? "rejected" : "approved" };
+      return fixture.responseFor(path);
+    }, { hash: "#home" });
+    await browserTurn();
+
+    const view = browser.element("view");
+    const click = async (name: string) => {
+      const button = controlTestButton(view, name);
+      assert(!button.disabled, name);
+      const handler = button.events.get("click");
+      assert(handler, name);
+      await handler();
+      await browserTurn();
+    };
+    if (label === "Ship now") assert.equal(previewText(controlTestButton(view, label)), "Ship now Recommended");
+    await click("Reply…");
+    const form = view.querySelector(".decision-reply");
+    const input = form?.querySelector("textarea");
+    assert(input);
+    const send = controlTestButton(view, "Send reply");
+    const onInput = input.events.get("input");
+    assert(onInput);
+    assert.equal(send.disabled, true);
+    input.value = "  \n ";
+    onInput();
+    assert.equal(send.disabled, true);
+    input.value = label === "Send reply" ? `  ${answer}  ` : "Unsent draft";
+    onInput();
+    assert.equal(send.disabled, false);
+    if (label === "Send reply") {
+      decision = { ...decision, recommendation: "Updated by polling" };
+      const poll = browser.timers.get(30_000);
+      assert(poll);
+      const reads = browser.calls.filter(({ path }) => path.startsWith("/v1/decisions?")).length;
+      poll();
+      await browserTurn();
+      assert(browser.calls.filter(({ path }) => path.startsWith("/v1/decisions?")).length > reads);
+      assert.equal(view.querySelector(".decision-reply")?.querySelector("textarea"), input);
+      assert.equal(input.value, `  ${answer}  `);
+    }
+    assert.deepEqual(controlTestPosts(browser), []);
+    await click(label);
+    assert.equal(view.querySelector(".decision-reply"), undefined);
+    const panel = view.querySelector(".confirm-strip");
+    const note = panel?.querySelector("textarea");
+    assert(panel && note);
+    assert.equal(note.attrs.get("aria-label"), "Optional note");
+    assert.equal(note.value, "");
+    if (answer) assert(panel.children.some(({ textContent }) => textContent === `Answer: ${answer}`));
+    const challenge = ["/v1/m4/confirmations", { action: `decision_${action}`, decisionId: decision.id }];
+    assert.deepEqual(controlTestPosts(browser), [challenge]);
+    await click(confirmLabel);
+    assert.deepEqual(controlTestPosts(browser), [
+      challenge, [resolve, { action, confirmationToken: "fixture-confirmation", ...(answer ? { answer } : {}) }],
+    ]);
   }
 });
 
@@ -1777,7 +1890,7 @@ test("flexible Factory trends round count and USD axes up to readable ticks", as
   ] });
   const plot = previewNodes(chart).find((node) => node.attrs.get("class") === "trend-plot");
   assert(plot);
-  const ticks = previewNodes(plot).filter((node) => node.tag === "text" && node.attrs.get("y") !== "207")
+  const ticks = previewNodes(plot).filter((node) => node.tag === "text" && String(node.attrs.get("y")) !== "207")
     .map((node) => node.textContent);
   assert.deepEqual(ticks, ["0", "$0", "50", "$25", "100", "$50", "150", "$75", "200", "$100"]);
 });
