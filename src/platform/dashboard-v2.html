@@ -25,16 +25,20 @@
   --card-border: light-dark(rgba(0, 0, 0, .08), transparent);
   --ink: light-dark(#1C1C1E, #F2F2F7);
   --muted: light-dark(#5A5A5F, #8E8E93);
-  --accent: light-dark(#08666f, #75d3d9);
-  --on-accent: light-dark(#ffffff, #08262a);
-  --emerald: var(--accent);
+  --contrast: light-dark(#000000, #FFFFFF);
+  --on-contrast: light-dark(#FFFFFF, #000000);
+  --segment-track: light-dark(rgba(120, 120, 128, .14), #2C2C2E);
+  --nav-selection: light-dark(#E5E5EA, #2C2C2E);
+  --ok: light-dark(#1B7A37, #34C759);
   --hover: light-dark(rgba(0, 0, 0, .06), rgba(255, 255, 255, .03));
   --amber: light-dark(#845012, #f3bd73);
   --amber-wash: color-mix(in srgb, #e5a03c 14%, transparent);
   --risk: light-dark(#a02d2c, #ffaaa2);
   --risk-wash: color-mix(in srgb, #e5484d 14%, transparent);
-  --glass: light-dark(rgba(255, 255, 255, .88), rgba(28, 28, 30, .96));
-  --glass-line: light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .1));
+  --header-glass: light-dark(rgba(242, 242, 247, .82), rgba(0, 0, 0, .78));
+  --nav-glass: light-dark(rgba(255, 255, 255, .82), rgba(28, 28, 30, .78));
+  --control-glass: light-dark(rgba(120, 120, 128, .16), rgba(120, 120, 128, .24));
+  --glass-line: light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .14));
   --shadow-color: light-dark(rgba(0, 0, 0, .14), rgba(0, 0, 0, .45));
   /* Okabe-Ito based chart series: distinct hues that stay apart under common colour-vision deficiencies. */
   --series-blue: light-dark(#0b6aa2, #56b4e9);
@@ -62,7 +66,7 @@ h2, h3 { font-size: 14px; line-height: 1.25; font-weight: 650; letter-spacing: -
 button, input, textarea, select { font: inherit; color: inherit }
 input, textarea, select { font-size: 16px }
 button { padding: 0; background: none; border: 0; cursor: pointer }
-button, .brand, .nav-btn, .circle-btn, .chip, .link-more, .back-link, .subtabs a, .info-btn > span, .skel-bar.skel-btn {
+button, .brand, .nav-btn, .circle-btn, .circle-btn::before, .icon-btn::before, .chip, .link-more, .back-link, .subtabs a, .info-btn > span, .skel-bar.skel-btn {
   border-radius: var(--radius-button);
 }
 summary, .ops-row a, a.row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-item,
@@ -71,7 +75,7 @@ summary, .ops-row a, a.row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-ite
 }
 button:disabled { cursor: not-allowed; opacity: .45 }
 a { color: inherit; text-decoration: none }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+:focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px }
 .muted { color: var(--muted); font-size: 13px }
 .description { font-size: 14px }
 .prewrap { white-space: pre-wrap }
@@ -91,20 +95,22 @@ a { color: inherit; text-decoration: none }
 .nav-btn, .copy-btn { color: var(--muted); font-weight: 550; text-align: left; min-width: 0 }
 /* Hover styles stay off touch screens, where a tap can leave the last item highlighted. */
 @media (hover: hover) {
-  .nav-btn:hover, .copy-btn:hover, .icon-btn:hover { background-color: var(--hover); color: var(--ink) }
-  .circle-btn:hover, .chip:hover { background-color: color-mix(in srgb, var(--surface) 80%, var(--ink) 8%) }
+  .nav-btn:hover, .copy-btn:hover { background-color: var(--hover); color: var(--ink) }
+  .circle-btn:hover::before, .icon-btn:hover::before { background-color: color-mix(in srgb, var(--control-glass) 92%, var(--ink)) }
+  .chip:hover { background-color: color-mix(in srgb, var(--surface) 80%, var(--ink) 8%) }
   .btn-ghost:enabled:hover { background-color: color-mix(in srgb, var(--raised) 80%, var(--ink) 10%) }
   .btn-primary:enabled:hover { filter: brightness(1.08) }
-  .seg button:hover, .subtabs a:hover, .subtabs button:hover, .legend-btn:hover { color: var(--ink) }
+  .seg button:not([aria-pressed="true"], [aria-selected="true"]):hover, .subtabs a:not([aria-current]):hover,
+  .subtabs button:not([aria-pressed="true"]):hover, .legend-btn:hover { color: var(--ink) }
   .row:hover, .dec:hover, .mrow:hover, .inbox-item:hover, a.data-row:hover { background-color: var(--hover) }
   .link-more:hover, .back-link:hover, .ops-row a:hover { color: var(--ink) }
   .cmd-item:hover { background-color: var(--raised) }
-  .fleet-worker:hover, .fleet-idle-row:hover, .fleet-item:hover, .inspector-close:hover { background-color: var(--hover) }
+  .fleet-worker:hover, .fleet-idle-row:hover, .fleet-item:hover { background-color: var(--hover) }
   .orchestration-session:hover { background: var(--hover) }
   .fleet-lane-title:hover { text-decoration: underline }
   summary:hover { color: var(--ink) }
 }
-.nav-btn[aria-current="page"] { background: var(--raised); color: var(--accent); font-weight: 650 }
+.nav-btn[aria-current="page"] { background: var(--nav-selection); color: var(--contrast); font-weight: 650 }
 .nav-badge { margin-left: auto; color: var(--amber); font-size: 13px; font-weight: 600 }
 .sidebar-foot { margin-top: auto }
 .app.collapsed .sidebar :is(.rail-label, .nav-badge) { display: none }
@@ -113,7 +119,8 @@ a { color: inherit; text-decoration: none }
 .topbar {
   position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: max(env(safe-area-inset-top, 0px), 10px) calc(20px + env(safe-area-inset-right)) 8px calc(20px + env(safe-area-inset-left));
-  background: var(--canvas); border-bottom: none;
+  background: var(--header-glass); border-bottom: none;
+  backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
 }
 .lineup, .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .lineup { flex-wrap: wrap }
@@ -121,11 +128,16 @@ a { color: inherit; text-decoration: none }
 .topbar-right { flex: 0 1 auto }
 .page-title:focus { outline: none }
 .page-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.circle-btn, .icon-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; color: var(--ink) }
-.circle-btn { border: 1px solid var(--glass-line); background-color: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px) }
-.icon-btn { color: var(--muted) }
+.circle-btn, .icon-btn {
+  position: relative; isolation: isolate; width: 44px; height: 44px; flex: none; display: grid; place-items: center; color: var(--ink);
+}
+.circle-btn::before, .icon-btn::before {
+  content: ""; position: absolute; inset: 5px; z-index: -1; pointer-events: none;
+  border: 1px solid var(--glass-line); background-color: var(--control-glass);
+  backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
+}
+.close-btn { font-size: 22px; line-height: 1 }
 .topbar .brand-mark { display: none }
-.circle-btn.back-btn { width: 44px; height: 44px; color: var(--ink) }
 .back-btn .icon { width: 18px; height: 18px }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; height: 44px; min-width: 0; max-width: 100%; padding: 0 11px;
@@ -133,7 +145,7 @@ a { color: inherit; text-decoration: none }
 }
 .chip > span:not(.dot) { overflow: hidden; text-overflow: ellipsis }
 .chip .dot { color: var(--muted) }
-.chip.good .dot { color: var(--accent) }
+.chip.good .dot { color: var(--ok) }
 .chip.warn .dot { color: var(--amber) }
 .chip.err .dot { color: var(--risk) }
 #snapshot-age:empty { display: none }
@@ -148,8 +160,8 @@ a { color: inherit; text-decoration: none }
   display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: var(--pill); line-height: 20px;
   font-size: 13px; font-weight: 500; color: var(--muted); background: none; box-shadow: inset 0 0 0 1px var(--line); white-space: nowrap;
 }
-/* Informational states stay outlined; only alerts and items waiting on the owner get a tinted fill. */
-.pill.good { color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent) }
+/* Semantic states use a light tint to distinguish status from informational pills. */
+.pill.good { color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, transparent); box-shadow: none }
 .pill.err { color: var(--risk); background: var(--risk-wash); box-shadow: none; font-weight: 550 }
 .pill.warn { color: var(--amber); background: var(--amber-wash); box-shadow: none; font-weight: 550 }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none }
@@ -218,7 +230,7 @@ a { color: inherit; text-decoration: none }
 .link-row .icon { width: 16px; height: 16px }
 .st-risk { color: var(--risk) }
 .st-waiting { color: var(--amber) }
-.st-active { color: var(--accent) }
+.st-active { color: var(--ok) }
 .row > .dot { width: 8px; height: 8px }
 .dec { display: grid; border-radius: var(--radius-row); gap: 8px; padding: 12px 14px; min-width: 0 }
 .dec-top { min-height: 44px; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between }
@@ -252,10 +264,10 @@ a { color: inherit; text-decoration: none }
 .back-link { display: inline-flex; align-items: center; min-height: 44px }
 summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 550; width: fit-content }
 .digest-markdown { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 6px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--raised) }
-.spend-meter { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 9px; overflow: hidden; background: var(--raised); accent-color: var(--accent) }
+.spend-meter { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 9px; overflow: hidden; background: var(--raised); accent-color: var(--ink) }
 .spend-meter::-webkit-progress-bar { background: var(--raised) }
-.spend-meter::-webkit-progress-value { background: var(--accent); border-radius: 9px }
-.spend-meter::-moz-progress-bar { background: var(--accent); border-radius: 9px }
+.spend-meter::-webkit-progress-value { background: var(--ink); border-radius: 9px }
+.spend-meter::-moz-progress-bar { background: var(--ink); border-radius: 9px }
 .goal-plan { margin: 2px 0; padding-inline-start: 16px; color: var(--muted) }
 .goal-plan li::marker { color: var(--border) }
 .view.flush { padding: 0; gap: 0 }
@@ -280,13 +292,13 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .kpi-cell:has(> .lineup > .info-btn) { position: relative }
 .kpi-cell > .lineup:has(> .info-btn) { padding-right: 26px }
 .kpi-cell .info-btn { position: absolute; top: 0; right: 0; margin: 0 }
-.info-btn[aria-expanded="true"] > span { color: var(--accent) }
+.info-btn[aria-expanded="true"] > span { color: var(--contrast) }
 .formula-pop, .rec-strip { display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; background: var(--raised); font-size: 13px }
 .rec-strip h2, .rec-strip h3 { font-size: 13px }
 .rec-strip p { font-size: 14px }
 .seg, .subtabs {
   display: flex; align-items: stretch; gap: 2px; width: fit-content; max-width: 100%; padding: 3px; border-radius: var(--pill);
-  border: 1px solid var(--card-border); background: var(--surface);
+  border: 1px solid var(--card-border); background: var(--segment-track);
 }
 .seg.wide, .subtabs { width: 100% }
 .seg button, .subtabs a, .subtabs button {
@@ -294,12 +306,15 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
   color: var(--muted); font-size: 14px; font-weight: 550; text-align: center; overflow-wrap: normal;
 }
 .seg:not(.wide) button { min-width: 44px }
-.seg button[aria-pressed="true"], .subtabs [aria-current], .subtabs button[aria-pressed="true"] { background-color: var(--raised); color: var(--accent); font-weight: 650 }
+.seg button[aria-pressed="true"], .subtabs [aria-current], .subtabs button[aria-pressed="true"],
+.fleet-sheet-tabs.seg > [aria-selected="true"], .analytics-switch [aria-current] {
+  background-color: var(--on-contrast); color: var(--contrast); font-weight: 650;
+}
 .btn-primary, .btn-ghost {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; max-width: 100%; padding: 4px 16px;
   font-size: 14px; font-weight: 600; text-align: center; overflow-wrap: anywhere;
 }
-.btn-primary { background-color: var(--accent); color: var(--on-accent) }
+.btn-primary { background-color: var(--contrast); color: var(--on-contrast) }
 .btn-ghost { background-color: var(--raised); color: var(--ink) }
 .btn-danger { color: var(--risk) }
 .toolbar { display: grid; gap: 10px }
@@ -334,7 +349,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
   min-width: 0; min-height: 44px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
 }
 .search { width: 100%; border-radius: var(--pill); border-color: var(--card-border); padding-inline: 16px }
-.reply-input:focus-visible, .search:focus-visible, .custom-bar input:focus-visible { outline-offset: 0; border-color: var(--accent) }
+.reply-input:focus-visible, .search:focus-visible, .custom-bar input:focus-visible { outline-offset: 0; border-color: var(--contrast) }
 .reply-input { width: 100%; min-height: 72px; resize: vertical }
 .data-head { color: var(--muted); font-weight: 550; font-size: 13px }
 .fleet {
@@ -343,7 +358,6 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-view { gap: 24px }
 .lane-switch { width: fit-content; padding: 4px }
 .subtabs.lane-switch > * { flex: 0 0 auto; min-height: 44px; padding: 6px 12px; font-size: 15px; font-weight: 500 }
-.lane-switch > [aria-current="page"] { background: var(--raised); color: var(--ink); font-weight: 500; text-decoration: underline }
 .orchestration { gap: 24px }
 .orchestration-grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) }
 @media (min-width: 660px) {
@@ -403,7 +417,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-attention { border-inline-start: 3px solid var(--amber) }
 .fleet-attention-copy { overflow-wrap: anywhere }
 .fleet-warn, .fleet-session-state.waiting { color: var(--amber) }
-.fleet-session-state.running { color: var(--accent) }
+.fleet-session-state.running { color: var(--ok) }
 .fleet-session-state.blocked { color: var(--risk) }
 .fleet .pill, .fleet-sheet .pill { font-size: 15px; line-height: 24px }
 .fleet-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor }
@@ -426,10 +440,8 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 }
 .fleet-action.fleet-warn { border-color: currentColor }
 .fleet-filter.seg > *, .fleet-sheet-tabs.seg > * { min-width: 44px; min-height: 44px; padding: 6px 10px; font-size: 15px; font-weight: 500 }
-.fleet-sheet-tabs.seg { flex-wrap: wrap; border: 0; padding: 0; background: none; gap: 6px }
-.fleet-sheet-tabs.seg > * { background: var(--surface); border: 1px solid var(--border) }
-.fleet-sheet-tabs.seg > [aria-selected="true"] { background: var(--raised); border-color: var(--accent); color: var(--accent); text-decoration: underline }
-.fleet-focused { outline: 2px solid var(--accent); outline-offset: -2px; scroll-margin-top: 112px }
+.fleet-sheet-tabs.seg { flex-wrap: wrap }
+.fleet-focused { outline: 2px solid var(--contrast); outline-offset: -2px; scroll-margin-top: 112px }
 .fleet-topology { gap: 24px }
 .fleet-topology .lineup { justify-content: space-between; gap: 12px }
 .fleet-picker { display: grid; gap: 4px; width: min(280px, 100%); font-weight: 500 }
@@ -457,7 +469,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 }
 .bar-wrap { position: relative; padding-block: 8px; min-width: 0 }
 .bar-track { height: 4px; border-radius: 9px; background: var(--raised); overflow: hidden }
-.bar-fill { height: 100%; border-radius: inherit; background: var(--accent) }
+.bar-fill { height: 100%; border-radius: inherit; background: var(--ink) }
 .waiting .bar-fill { background: var(--amber) }
 .risk .bar-fill { background: var(--risk) }
 .paused .bar-fill { background: var(--muted) }
@@ -475,7 +487,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .chart-plot svg, .chart-selection { position: absolute; inset: 0; width: 100%; height: 100% }
 .chart-selection { display: flex; pointer-events: none }
 .chart-selection span { flex: 1 }
-.chart-selection span[data-active] { background: var(--hover); box-shadow: inset 0 -2px var(--accent) }
+.chart-selection span[data-active] { background: var(--hover); box-shadow: inset 0 -2px var(--contrast) }
 .chart-step {
   display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 8px;
   margin-top: 8px; text-align: center;
@@ -501,7 +513,6 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 @media (width <= 540px) {
   .subtabs.adoption-tabs > * { padding-block: 4px }
 }
-.adoption-tabs > [aria-current="page"] { background: var(--raised); color: var(--ink); text-decoration: underline }
 .publication-list { padding: 4px; border-radius: 12px; font-size: 15px }
 .publication-list > p { font-size: inherit }
 .publication-row {
@@ -550,7 +561,6 @@ dialog.fleet-inspector {
     calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
 .inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 12px }
-.inspector-close { min-height: 44px; padding: 8px 16px; border: 1px solid var(--muted); font-weight: 500 }
 .freshness-sources { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none }
 .freshness-source { border-top: 1px solid var(--line); padding-top: 12px; overflow-wrap: anywhere }
 .freshness-source time { display: block }
@@ -569,15 +579,23 @@ dialog.fleet-inspector {
 .inspector-actions a { display: flex; align-items: center; min-height: 44px; padding-block: 8px; justify-self: start }
 .inspector-actions .btn-primary { justify-self: stretch; justify-content: center }
 .goal-objective {
-  display: block; min-width: 0; width: 100%; min-height: 44px; text-align: start; padding: 8px 12px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  background: var(--raised);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  min-width: 0; width: 100%; min-height: 44px; text-align: start; padding: 4px 0; font-weight: 600;
 }
-.goal-objective[aria-expanded="true"], .goal-chips [aria-expanded="true"] { color: var(--accent) }
-.goal-expanded { display: grid; gap: 8px; overflow-wrap: anywhere }
-.goal-expanded li > strong { display: block }
-.goal-chips { gap: 6px }
-.goal-chips button { min-width: 44px; min-height: 44px }
+.goal-objective[aria-expanded="false"] > span {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.goal-objective .icon { width: 16px; height: 16px; color: var(--muted) }
+.goal-objective[aria-expanded="true"] .icon { transform: rotate(180deg) }
+.goal-summary, .goal-content, .goal-results { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere }
+.goal-results { list-style: none; margin: 0; padding: 0 }
+.goal-result-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: baseline }
+.goal-objective[aria-expanded="false"] + .goal-content .goal-result-title {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.goal-result-score { color: var(--muted); font-variant-numeric: tabular-nums; text-align: end }
+.goal-result-detail { color: var(--muted); margin-bottom: 4px }
+.goal-more { justify-self: start; min-width: 44px; min-height: 44px; padding-inline: 8px; color: var(--muted); text-decoration: underline }
 .attention-wait { padding-inline: 12px }
 .attention-wait summary { min-height: 44px; padding-block: 10px; font-weight: 600 }
 .attention-wait p { padding-bottom: 12px }
@@ -585,10 +603,11 @@ dialog.fleet-inspector {
   --analytics-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 52px);
   position: sticky; top: var(--analytics-top); z-index: 4; display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 4px;
-  border: 1px solid var(--border); border-radius: var(--pill); background: var(--surface);
+  border: 1px solid var(--glass-line); border-radius: var(--pill);
+  background: light-dark(rgba(225, 225, 231, .82), rgba(44, 44, 46, .78));
+  backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
 }
 .analytics-switch button { min-width: 44px; min-height: 44px; font-size: 15px; color: var(--muted) }
-.analytics-switch [aria-current] { background: var(--raised); color: var(--accent); font-weight: 650 }
 .analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 114px) }
 .analytics-section:last-child { min-height: calc(100dvh - 160px); align-content: start }
 .spend-estimates { display: grid; gap: 10px }
@@ -609,7 +628,7 @@ dialog.fleet-inspector {
 }
 .cmd-input-row { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 16px; border-bottom: 1px solid var(--line) }
 .cmd-input { flex: 1; min-width: 0; min-height: 44px; background: none; border: 0 }
-.cmd-close { min-height: 44px; margin-right: -8px; padding: 0 8px; font-weight: 600 }
+.cmd-close { margin-right: -8px }
 .cmd-results { max-height: 55vh; overflow-y: auto; display: grid; gap: 2px; padding: 6px }
 .cmd-item { min-height: 44px; padding: 8px 14px; text-align: left; overflow-wrap: anywhere }
 .cmd-item[aria-selected="true"] { background-color: var(--raised) }
@@ -629,9 +648,9 @@ dialog.fleet-inspector {
 .control :is(.muted, .stack):empty { display: none }
 .control-list { display: grid; gap: 4px; max-height: 260px; overflow-y: auto }
 .control-list button { justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere }
-.control-list button[aria-pressed="true"] { background-color: var(--raised); color: var(--accent) }
+.control-list button[aria-pressed="true"] { background-color: var(--on-contrast); color: var(--contrast) }
 .control-warning { padding: 10px 14px; border-radius: 12px; font-size: 13px; color: var(--amber); background: var(--amber-wash) }
-.control-confirm { box-shadow: inset 0 0 0 1px var(--accent) }
+.control-confirm { box-shadow: inset 0 0 0 1px var(--contrast) }
 .control-confirm.destructive { box-shadow: inset 0 0 0 1px var(--amber) }
 .orchestration-actions .control-confirm.destructive { padding: 16px; border-radius: 12px }
 .control-fingerprint { display: block; padding: 10px 12px; background: var(--canvas); color: var(--ink); border: 1px solid var(--line);
@@ -654,14 +673,14 @@ dialog.fleet-inspector {
   .mobile-bar {
     display: grid; position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto; bottom: calc(14px + env(safe-area-inset-bottom));
     width: min(328px, calc(100% - 40px)); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
-    padding: 4px; border: 1px solid var(--glass-line); border-radius: var(--pill); background: var(--glass);
-    backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px); box-shadow: 0 10px 30px var(--shadow-color);
+    padding: 4px; border: 1px solid var(--glass-line); border-radius: var(--pill); background: var(--nav-glass);
+    backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%); box-shadow: 0 10px 30px var(--shadow-color);
   }
   .mobile-bar .nav-btn {
     position: relative; display: grid; place-items: center;
     height: 48px; padding: 0; color: var(--ink);
   }
-  .mobile-bar .nav-btn[aria-current="page"] { background: var(--raised); color: var(--accent) }
+  .mobile-bar .nav-btn[aria-current="page"] { background: var(--nav-selection); color: var(--contrast) }
   .mobile-bar .icon { width: 24px; height: 24px }
   .mobile-bar .nav-badge { position: absolute; top: calc(50% - 12px); right: calc(50% - 16px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); font-size: 0; box-shadow: 0 0 0 2px var(--surface) }
   .mobile-bar .nav-badge:empty { display: none }
@@ -750,7 +769,7 @@ dialog.fleet-inspector {
 <dialog id="palette" aria-label="Command palette">
   <div class="cmd-input-row">
     <input id="cmd-input" class="cmd-input" placeholder="Jump to page, lane, or action…" aria-label="Search commands" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmd-results" autocomplete="off" autofocus>
-    <button id="cmd-close" class="cmd-close" type="button">Close</button>
+    <button id="cmd-close" class="circle-btn close-btn cmd-close" type="button" aria-label="Close command palette">×</button>
   </div>
   <div id="cmd-results" class="cmd-results" role="listbox" aria-label="Commands"></div>
 </dialog>
@@ -758,7 +777,7 @@ dialog.fleet-inspector {
   <div class="inspector-content">
     <div class="inspector-head">
       <h2 id="freshness-heading">Source freshness</h2>
-      <button id="freshness-close" class="inspector-close" type="button" autofocus>Close</button>
+      <button id="freshness-close" class="circle-btn close-btn" type="button" aria-label="Close source freshness" autofocus>×</button>
     </div>
     <p id="freshness-empty" class="muted" hidden>No source timestamps available.</p>
     <ul id="freshness-sources" class="freshness-sources"></ul>
@@ -768,7 +787,7 @@ dialog.fleet-inspector {
   <div class="inspector-content">
     <div class="inspector-head">
       <h2 id="fleet-sheet-heading"></h2>
-      <button id="fleet-sheet-close" class="inspector-close" type="button" autofocus>Close</button>
+      <button id="fleet-sheet-close" class="circle-btn close-btn" type="button" aria-label="Close lane sessions" autofocus>×</button>
     </div>
     <div id="fleet-sheet-tabs" class="seg fleet-sheet-tabs" role="tablist" aria-label="Lane sessions"></div>
     <section id="fleet-sheet-panel" class="fleet-sheet-panel" role="tabpanel" tabindex="0"></section>
@@ -783,8 +802,8 @@ dialog.fleet-inspector {
     <div class="inspector-head">
       <h2 id="inspector-heading">Session Inspector</h2>
       <div class="fleet-sheet-actions">
-        <button id="inspector-back" class="inspector-close" type="button" hidden>Back</button>
-        <button id="inspector-close" class="inspector-close" type="button" autofocus>Close</button>
+        <button id="inspector-back" class="circle-btn back-btn" type="button" aria-label="Back to lane sessions" hidden></button>
+        <button id="inspector-close" class="circle-btn close-btn" type="button" aria-label="Close Session Inspector" autofocus>×</button>
       </div>
     </div>
     <div id="inspector-data" class="inspector-data"></div>
@@ -836,7 +855,7 @@ dialog.fleet-inspector {
     risk: "M12 3 2 21h20z M12 9v5m0 3h.01",
     paused: "M9 5v14m6-14v14",
     archived: "M3 4h18v5H3z M5 9v11h14V9m-9 4h4",
-    back: "M20 12H5m6-6-6 6 6 6",
+    back: "m15 6-6 6 6 6",
     search: "M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14m5 12 4.5 4.5",
     settings: "m10 3-.7 2.6-1.6.9-2.6-.7-2 3.4 1.9 2v1.6l-1.9 2 2 3.4 2.6-.7 1.6.9.7 2.6h4l.7-2.6 1.6-.9 2.6.7 2-3.4-1.9-2v-1.6l1.9-2-2-3.4-2.6.7-1.6-.9L14 3z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
     refresh: "M20 9a8 8 0 1 0 0 6m0-12v6h-6",
@@ -847,7 +866,7 @@ dialog.fleet-inspector {
   };
   function icon(name, className = "icon") {
     const node = svg("svg", { class: className, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-      "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+      "stroke-width": name === "back" ? "1.5" : "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
     node.append(svg("path", { d: icons[name] }));
     return node;
   }
@@ -2845,64 +2864,78 @@ dialog.fleet-inspector {
       .replace(/^[^:\n]{0,100}\b(?:stretch OKR|(?:weekly )?objective)[^:\n]*:\s*/i, "")
       .replace(/^Portfolio[^\n]*?(?::|\.\s+)\s*/i, "").trim();
     const results = new Map();
-    const addResult = (id, progress, detail) => {
-      if (!/^KR\d+$/i.test(id) || progress == null || !detail || results.has(id.toUpperCase())) return;
-      results.set(id.toUpperCase(), { score: typeof progress === "number" ? number(progress) : String(progress), detail });
+    const addResult = (id, progress, title, detail) => {
+      if (!title || results.has(id)) return;
+      const score = typeof progress === "number" ? number(progress) : String(progress ?? "—");
+      results.set(id, { title, score, detail });
     };
-    const items = asList(Array.isArray(plan) ? plan : plan?.krs ?? plan?.keyResults);
-    for (const item of items) {
-      if (item && typeof item === "object") addResult(item.id ?? "", item.score ?? item.current, item);
+    const items = asList(Array.isArray(plan) ? plan : plan?.krs ?? plan?.keyResults ?? goal.keyResults);
+    for (const [index, item] of items.entries()) {
+      if (item && typeof item === "object") {
+        const { id, score, current, ...fields } = item;
+        const title = firstText(item.title, item.name, item.label, item.summary, item.text, item.step, item.description);
+        const details = Object.fromEntries(Object.entries(fields).filter(([, value]) => value != null && firstText(value) !== title));
+        if (score != null && current != null) details.current = current;
+        addResult(firstText(id)?.toUpperCase() ?? index, score ?? current, title, Object.keys(details).length ? details : null);
+      }
       if (typeof item === "string") {
-        for (const match of item.matchAll(/\b(KR\d+)\s+([\d,.]+(?:\/[\d,.]+|%)?)\s*(?:\([^)]*\))?\s*:\s*(.*?)(?=\s+KR\d+\s|$)/gis)) {
-          addResult(match[1], match[2], match[3]);
+        for (const match of item.matchAll(/\b(KR\d+)\s+([\d,.]+(?:\/[\d,.]+|%)?)\s*(?:\(([^)]*)\))?\s*:\s*(.*?)(?=\s+KR\d+\s|$)/gis)) {
+          addResult(match[1].toUpperCase(), match[2], firstText(match[4]), firstText(match[3]));
         }
       }
     }
     for (const match of statement.matchAll(/([^()]+?)\s*\((KR\d+)\s+([\d.]+)\s*:\s*([^)]*)\)/gi)) {
-      addResult(match[2], Number(match[3]), `${match[1].replace(/^[\s,;&]+/, "")} · ${match[4]}`);
+      addResult(match[2].toUpperCase(), Number(match[3]), firstText(match[1].replace(/^[\s,;&]+/, "")), firstText(match[4]));
     }
     for (const match of statement.matchAll(/\((KR\d+)\)\s*([^]*?)(?=;\s*\(KR\d+\)|$)/gi)) {
       const progress = match[2].match(/\b[\d,.]+(?:\/[\d,.]+|%)/)?.[0];
-      addResult(match[1], progress, match[2]);
+      if (progress) addResult(match[1].toUpperCase(), progress, firstText(match[2]));
     }
     for (const match of statement.matchAll(/\b(KR(\d+))\s+([\d,]+\/[\d,]+)/gi)) {
       const definition = statement.split(`(${match[2]}) `)[1]?.split(/[;,]/, 1)[0];
-      const planned = items.find((item) => firstText(item?.step)?.startsWith(`${match[1]} `));
-      addResult(match[1], match[3], planned?.step ?? definition);
+      const planned = items.find((item) => firstText(item?.step)?.startsWith(`${match[1]} `))?.step;
+      addResult(match[1].toUpperCase(), match[3], firstText(definition, planned?.replace(/^KR\d+\s+(?:[\d,]+\/[\d,]+\s*:?\s*)?/i, "")));
     }
-    const narrative = firstText(plan?.objective) ?? statement;
-    const headline = narrative.replace(/\s*\(KR\d+\s+[\d.]+\s*:[^)]*\)/gi, "")
-      .split(/:\s*\(1\)|;|(?<=[.!?])\s+(?=[A-Z])/)[0]?.trim() || narrative || "Weekly goal";
+    const narrative = firstText(plan?.objective, statement) ?? "Weekly goal";
+    const headline = narrative.replace(/\s*\(KR\d+\s+[\d.]+\s*:[^)]*\)/gi, "").trim() || narrative;
+    const keyResults = [...results.values()];
+    const remaining = keyResults.length - 3;
     const milestones = asList(plan?.milestones);
     const progress = goal.metricTarget > 0 && Number.isFinite(goal.metricCurrent) && /milestones?/i.test(goal.metricUnit ?? "")
-      ? `${metricRatio(goal.metricCurrent, goal.metricTarget)} milestones`
+      ? `${number(goal.metricCurrent)} / ${number(goal.metricTarget)} milestones`
       : milestones.length ? `${number(milestones.length)} milestones` : null;
-    const content = el("div", "", "goal-expanded");
+    const content = el("div", "", "goal-content");
     content.id = `lane-goal-${lane.slug}`;
-    const objective = button(headline, toggle, "goal-objective");
-    const chips = [...results].map(([id, { score }]) => button(`${id} ${score}`, toggle, "fleet-action"));
-    if (!chips.length && progress) chips.push(button(progress, toggle, "fleet-action"));
+    const objective = button("", toggle, "goal-objective");
+    const objectiveText = el("span");
+    objective.append(objectiveText, icon("down"));
+    const more = remaining > 0 ? button("", toggle, "goal-more") : null;
+    const milestoneSummary = !keyResults.length && progress ? button(progress, toggle, "goal-more") : null;
     function setOpen(expanded) {
-      if (expanded) {
-        openGoals.add(lane.slug);
-        content.append(el("p", narrative, "prewrap"));
-        if (results.size) content.append(group("ul", "goal-plan", ...[...results].map(([id, { score, detail }]) =>
-          group("li", "", el("strong", `${id} ${score}`), detailValue(detail)))));
-        if (milestones.length) content.append(group("ul", "goal-plan", ...milestones.map((item) => group("li", "", detailValue(item)))));
-        if (statement && narrative !== statement) content.append(el("p", statement, "prewrap"));
-      } else {
-        openGoals.delete(lane.slug);
-        content.replaceChildren();
+      if (expanded) openGoals.add(lane.slug);
+      else openGoals.delete(lane.slug);
+      objectiveText.textContent = expanded ? narrative : headline;
+      const visible = expanded ? keyResults : keyResults.slice(0, 3);
+      const children = [];
+      if (visible.length) {
+        children.push(group("ul", "goal-results", ...visible.map(({ title, score, detail }) =>
+          group("li", "",
+            group("div", "goal-result-row", el("span", title, "goal-result-title"), el("span", score, "goal-result-score")),
+            ...(expanded && detail ? [group("div", "goal-result-detail", detailValue(detail))] : [])))));
       }
-      content.hidden = !expanded;
-      for (const control of [objective, ...chips]) {
+      if (expanded && milestones.length) children.push(group("ul", "goal-plan", ...milestones.map((item) => group("li", "", detailValue(item)))));
+      if (expanded && statement && narrative !== statement) children.push(el("p", statement, "prewrap"));
+      content.replaceChildren(...children);
+      content.hidden = !children.length;
+      for (const control of [objective, more, milestoneSummary].filter(Boolean)) {
         control.setAttribute("aria-expanded", String(expanded));
         control.setAttribute("aria-controls", content.id);
       }
+      if (more) more.textContent = expanded ? "Show less" : `+${remaining} more`;
     }
-    function toggle() { setOpen(content.hidden); }
+    function toggle() { setOpen(!openGoals.has(lane.slug)); }
     setOpen(openGoals.has(lane.slug));
-    return [objective, ...(chips.length ? [group("div", "lineup goal-chips", ...chips)] : []), content];
+    return [group("div", "goal-summary", objective, content, ...[more, milestoneSummary].filter(Boolean))];
   }
   function fleetCard(entry, sheet, inspect, openGoals) {
     const { lane, goal, live, blocker, manager, workers, history } = entry;
@@ -2997,6 +3030,7 @@ dialog.fleet-inspector {
   const inspectorDetail = byId("inspector-detail");
   const inspectorTopology = byId("inspector-topology");
   const inspectorBack = byId("inspector-back");
+  inspectorBack.append(icon("back"));
   const fleetSheet = byId("fleet-lane-sheet");
   const sheetTabs = byId("fleet-sheet-tabs");
   const sheetPanel = byId("fleet-sheet-panel");
@@ -3066,8 +3100,14 @@ dialog.fleet-inspector {
     const field = (heading, content) => group("section", "inspector-run", el("h3", heading), content);
     const result = el("p", recent);
     const openItems = group("div", "inspector-run", el("p", `${number(active.length)} active ${active.length === 1 ? "run" : "runs"}`));
+    const laneName = lane ? clean(lane.name) : "";
+    const sessionTitle = agent ? clean(sessionLabel(agent)) : "";
+    const prefix = laneName.toLowerCase();
+    const title = sessionTitle.toLowerCase();
+    const subtitle = prefix && (title === prefix || title.startsWith(prefix) && /^[\s·:–—/-]/.test(title.slice(prefix.length)))
+      ? sessionTitle : [laneName, sessionTitle].filter(Boolean).join(" · ");
     inspectorData.replaceChildren(
-      el("p", [lane && clean(lane.name), agent && clean(sessionLabel(agent))].filter(Boolean).join(" · "), "muted"),
+      el("p", subtitle, "muted"),
       field("Status", pill(label, status === "blocked" || status === "waiting" ? "warn" : status === "running" ? "good" : "")),
       field("Doing now", el("p", doing)),
       field("Last result", result),
@@ -3712,7 +3752,7 @@ dialog.fleet-inspector {
         return { label: date.slice(5), tooltipLabel: date, count: recorded.get(date) ?? null };
       });
       const metric = kind === "post" ? "Recorded likes" : "Daily views";
-      const series = [{ field: "count", label: metric, color: "var(--emerald)", shape: "bar" }];
+      const series = [{ field: "count", label: metric, color: "var(--series-blue)", shape: "bar" }];
       const description = kind === "product" ? latest.repository : kind === "page" ? latest.projectName : latest.postText;
       panel.replaceChildren(...(description && description !== title ? [note(description)] : []), adoptionAge(latest.capturedAt), stats,
         band("7-Day Trend", note(`${metric} · UTC`),

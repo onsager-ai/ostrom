@@ -920,10 +920,22 @@ test("preview keeps the approved contrast tokens and chart and evidence touch ta
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   for (const token of [
     "--canvas: light-dark(#F2F2F7, #000000)", "--surface: light-dark(#FFFFFF, #1C1C1E)",
-    "--accent: light-dark(#08666f, #75d3d9)", "--muted: light-dark(#5A5A5F, #8E8E93)",
+    "--muted: light-dark(#5A5A5F, #8E8E93)", "--ok: light-dark(#1B7A37, #34C759)",
+    "--contrast: light-dark(#000000, #FFFFFF)", "--on-contrast: light-dark(#FFFFFF, #000000)",
+    "--segment-track: light-dark(rgba(120, 120, 128, .14), #2C2C2E)", "--nav-selection: light-dark(#E5E5EA, #2C2C2E)",
     "--amber: light-dark(#845012, #f3bd73)", "--risk: light-dark(#a02d2c, #ffaaa2)",
   ]) assert(html.includes(token), token);
-  assert.match(html, /\.topbar \{[^}]*background: var\(--canvas\); border-bottom: none/);
+  assert.doesNotMatch(html, /--(?:on-)?accent\b|#(?:08666f|75d3d9|08262a)\b/i);
+  assert.match(html, /\.seg, \.subtabs \{[^}]*background: var\(--segment-track\)/);
+  for (const selector of [
+    '.seg button[aria-pressed="true"]', '.fleet-sheet-tabs.seg > [aria-selected="true"]', ".analytics-switch [aria-current]",
+  ]) {
+    const rule = html.slice(html.indexOf(selector)).split("}", 1)[0] ?? "";
+    assert.match(rule, /background-color: var\(--on-contrast\); color: var\(--contrast\)/, selector);
+  }
+  assert.match(html, /\.mobile-bar \.nav-btn\[aria-current="page"\] \{ background: var\(--nav-selection\); color: var\(--contrast\)/);
+  assert.match(html, /\.btn-primary \{ background-color: var\(--contrast\); color: var\(--on-contrast\)/);
+  assert.match(html, /\.pill\.good \{ color: var\(--ok\); background: color-mix\(in srgb, var\(--ok\) 8%, transparent\)/);
   assert.match(html, /\.legend-btn \{[^}]*min-height: 44px/);
   assert.doesNotMatch(html, /\.legend-btn[^{}]*\{[^}]*(?:opacity|margin-block):/);
   assert.match(html, /\.chart-step button \{ width: 44px; height: 44px/);
@@ -1170,18 +1182,27 @@ test("preview keeps the icon-only tab bar clear of iOS safe areas and keeps nest
   assert.match(css, /\.mobile-bar \{[^}]*bottom: calc\(14px \+ env\(safe-area-inset-bottom\)\)/);
   assert.match(css, /--tabbar: 72px/);
   assert.match(css, /\.toast \{[^}]*bottom: calc\(var\(--tabbar\) \+ env\(safe-area-inset-bottom\) \+ 12px\)/);
-  assert.match(css, /\.circle-btn\.back-btn \{[^}]*width: 44px; height: 44px/);
+  assert.match(css, /\.circle-btn, \.icon-btn \{[^}]*width: 44px; height: 44px/);
+  assert.match(css, /\.circle-btn::before, \.icon-btn::before \{[^}]*inset: 5px[^}]*border: 1px solid var\(--glass-line\); background-color: var\(--control-glass\)/);
+  assert.match(css, /--control-glass: light-dark\(rgba\(120, 120, 128, \.16\), rgba\(120, 120, 128, \.24\)\)/);
+  assert.match(css, /--glass-line: light-dark\(rgba\(0, 0, 0, \.08\), rgba\(255, 255, 255, \.14\)\)/);
+  assert.match(css, /--header-glass: light-dark\(rgba\(242, 242, 247, \.82\), rgba\(0, 0, 0, \.78\)\)/);
+  assert.match(css, /\.topbar \{[^}]*background: var\(--header-glass\); border-bottom: none/);
+  for (const selector of [/\.topbar/, /\.mobile-bar/, /\.analytics-switch/, /\.circle-btn::before, \.icon-btn::before/]) {
+    assert.match(css, new RegExp(`${selector.source} \\{[^}]*backdrop-filter: blur\\(20px\\) saturate\\(180%\\); -webkit-backdrop-filter: blur\\(20px\\) saturate\\(180%\\)`));
+  }
+  assert.match(html, /"stroke-width": name === "back" \? "1\.5"/);
   assert.match(css, /padding-block: max\(env\(safe-area-inset-top, 0px\), 6px\) 6px/);
   assert.match(css, /#page-title \{ font-size: 18px; line-height: 1\.15; font-weight: 700 \}/);
   assert.match(css, /\.brand-mark \{ width: 22px; height: 22px/);
   assert.match(html, /<div class="topbar-left">[\s\S]*?<svg class="brand-mark"[\s\S]*?<h1 id="page-title"/);
   assert.match(html, /<button type="button" id="snapshot-age"[^>]+aria-controls="freshness-sheet"><\/button>/);
   assert.match(css, /#snapshot-age \{\s*background: transparent; border: 0; border-radius: 0;[^}]*min-height: 44px/);
-  assert.match(css, /\.mobile-bar \{[^}]*width: min\(328px, calc\(100% - 40px\)\)[^}]*blur\(22px\)/s);
+  assert.match(css, /\.mobile-bar \{[^}]*width: min\(328px, calc\(100% - 40px\)\)/);
   // Segmented labels such as Reminders break between words, never mid-word.
   assert.match(css, /\.seg button, \.subtabs a, \.subtabs button \{[^}]*overflow-wrap: normal/);
   // The palette can be closed by touch, where there is no Esc key.
-  assert.match(html, /<button id="cmd-close" class="cmd-close" type="button">Close<\/button>/);
+  assert.match(html, /<button id="cmd-close" class="circle-btn close-btn cmd-close" type="button" aria-label="Close command palette">×<\/button>/);
   assert.match(html, /byId\("cmd-close"\)\.addEventListener\("click", \(\) => palette\.close\(\)\)/);
 });
 
@@ -1930,12 +1951,13 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
 });
 
 test("Fleet pins stalled lanes and opens the blocker in Session Inspector", async () => {
-  const { responseFor } = operationsFixture();
+  const { responseFor, health } = operationsFixture();
+  health.agents.find(({ id }) => id === "manager")!.label = "Platform · Control Plane";
   const browser = await previewFunctions(true, responseFor, { hash: "#lanes" });
   await browserTurn();
   const view = browser.element("view");
   assert.match(previewText(view), /1 attention · 0 running · 0 idle/);
-  assert.match(previewText(view), /Needs attention.*Blocked lanes Platform Idle Ship the platform Z Manager Stalled run .*Inspect session.*Active lanes/);
+  assert.match(previewText(view), /Needs attention.*Blocked lanes Platform Idle Ship the platform Platform · Control Plane Stalled run .*Inspect session.*Active lanes/);
   const card = previewNodes(view).find(({ className }) => className.includes("fleet-attention"));
   assert(card);
   const manager = previewNodes(card).find(({ tag, textContent }) => tag === "button" && textContent === "Inspect session");
@@ -1944,7 +1966,7 @@ test("Fleet pins stalled lanes and opens the blocker in Session Inspector", asyn
   manager.events.get("click")?.();
   assert.equal(browser.element("session-inspector").open, true);
   const inspector = previewText(browser.element("inspector-data"));
-  assert.match(inspector, /Platform · Z Manager Status Blocked Doing now Run stalled Last result No recent result recorded\. Open items 1 active run/);
+  assert.match(inspector, /^Platform · Control Plane Status Blocked Doing now Run stalled Last result No recent result recorded\. Open items 1 active run/);
   assert.doesNotMatch(inspector, /manager-thread|East/);
   await browserTurn();
   assert.match(previewText(browser.element("inspector-data")), /1 open PR.*Route swap/);
@@ -1954,14 +1976,20 @@ test("Fleet pins stalled lanes and opens the blocker in Session Inspector", asyn
   assert.equal(browser.element("session-inspector").open, false);
   await browserTurn();
   assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Lanes");
-  assert.match(previewText(view), /Assigned Agents.*Z Manager.*Active Runs/);
+  assert.match(previewText(view), /Assigned Agents.*Platform · Control Plane.*Active Runs/);
   const focused = previewNodes(view).find(({ className }) => className.includes("fleet-focused"));
   assert(focused);
-  assert.match(previewText(focused), /^Z Manager/);
+  assert.match(previewText(focused), /^Platform · Control Plane/);
   assert.equal(previewNodes(view).find(({ textContent }) => textContent === "Workers & Runs")?.attrs.get("aria-pressed"), "true");
 });
 
 test("Lane goals disclose complete objectives and KR details while waiting states name their cause", async () => {
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /\.goal-objective\[aria-expanded="false"\] > span \{\s*display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden/);
+  assert.match(html, /\.goal-result-row \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto/);
+  assert.match(html, /\.goal-result-title \{\s*overflow: hidden; text-overflow: ellipsis; white-space: nowrap/);
+  assert.match(html, /\.goal-result-score \{[^}]*font-variant-numeric: tabular-nums; text-align: end/);
+  assert.match(html, /\.goal-more \{[^}]*min-height: 44px/);
   const fixture = operationsFixture();
   const now = "2026-12-03T09:00:12.000Z";
   const checked = "2026-12-03T09:00:00.000Z";
@@ -1976,11 +2004,19 @@ test("Lane goals disclose complete objectives and KR details while waiting state
     connectorKind: "t3", label: `Manager ${lane.id}`, role: "manager", externalRef: `fixture/thread-${lane.id}`,
     delegation: { parentRef: null, awaitedThreadIds: [], waitingFor: lane.id === "idle" ? null : lane.id },
   }));
+  const statement = "Finish the release with a complete record of each release check. Keep the evidence for the next review.";
+  const keyResults = [
+    { id: "KR1", title: "Verify each install", score: 0.9, evidence: "All package fixtures recorded" },
+    { id: "KR2", label: "Complete the upgrade guide", score: 0.85 },
+    { name: "Publish the release notes", score: 1 },
+    { id: "KR4", title: "Run the rollback exercise", score: 0.5, notes: "Retest the restore step" },
+    { id: "KR5", title: "Record sign-off", score: 0.1 },
+  ];
   const goals = lanes.map((lane) => ({
     ...fixture.goal, laneId: lane.id, weekStart: "2026-11-30",
-    statement: "Dec 2-6 Stretch OKR: Finish the release with a complete record of each release check.",
+    statement: `Dec 2-6 Stretch OKR: ${statement}`,
     metricUnit: "milestones", metricCurrent: 2, metricTarget: 3,
-    weeklyPlan: lane.id === "worker" ? { krs: [{ id: "KR1", title: "Verify each install", score: 0.9, evidence: "All package fixtures recorded" }] } : null,
+    weeklyPlan: lane.id === "worker" ? { keyResults } : null,
   }));
   const open = { hostId: "east", threadId: "thread-input", kind: "user_input",
     questions: [{ question: "Approve the fixture?" }], occurredAt: checked };
@@ -2005,25 +2041,36 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   assert(workerCard);
   assert(cards.some((node) => /Lane ci Waiting on CI/.test(previewText(node))));
   const controls = previewNodes(workerCard).filter(({ tag }) => tag === "button");
-  const objective = controls.find(({ textContent }) => textContent === "Finish the release with a complete record of each release check.");
-  const kr = controls.find(({ textContent }) => textContent === "KR1 0.9");
+  const objective = controls.find(({ className }) => className === "goal-objective");
+  const more = controls.find(({ textContent }) => textContent === "+2 more");
   assert(objective);
-  assert(kr);
-  for (const [openControl, closeControl] of [[kr, objective], [objective, kr]] as const) {
-    assert.equal(objective.attrs.get("aria-expanded"), "false");
-    assert.equal(kr.attrs.get("aria-expanded"), "false");
-    assert.doesNotMatch(previewText(workerCard), /Verify each install|All package fixtures recorded/);
+  assert(more);
+  assert.equal(objective.attrs.get("aria-controls"), more.attrs.get("aria-controls"));
+  const rows = () => previewNodes(workerCard).filter(({ className }) => className === "goal-result-row")
+    .map((row) => row.children.map(({ textContent }) => textContent));
+  const firstThree = [["Verify each install", "0.9"], ["Complete the upgrade guide", "0.85"], ["Publish the release notes", "1"]];
+  function assertCollapsed() {
+    assert.equal(objective!.attrs.get("aria-expanded"), "false");
+    assert.equal(more!.attrs.get("aria-expanded"), "false");
+    assert.equal(more!.textContent, "+2 more");
+    assert.deepEqual(rows(), firstThree);
+    assert.doesNotMatch(previewText(workerCard!), /Run the rollback exercise|Record sign-off|Retest the restore step|All package fixtures recorded|KR1 0\.9/);
+  }
+  assertCollapsed();
+  for (const [openControl, closeControl] of [[more, objective], [objective, more]] as const) {
     openControl.events.get("click")?.();
     assert.equal(objective.attrs.get("aria-expanded"), "true");
-    assert.equal(kr.attrs.get("aria-expanded"), "true");
+    assert.equal(more.attrs.get("aria-expanded"), "true");
+    assert.equal(more.textContent, "Show less");
+    assert.equal(previewText(objective), statement);
+    assert.deepEqual(rows(), [...firstThree, ["Run the rollback exercise", "0.5"], ["Record sign-off", "0.1"]]);
     assert.match(previewText(workerCard), /Verify each install.*All package fixtures recorded/);
+    assert.match(previewText(workerCard), /Run the rollback exercise.*Retest the restore step/);
     closeControl.events.get("click")?.();
-    assert.equal(objective.attrs.get("aria-expanded"), "false");
-    assert.equal(kr.attrs.get("aria-expanded"), "false");
-    assert.doesNotMatch(previewText(workerCard), /Verify each install|All package fixtures recorded/);
+    assertCollapsed();
   }
   find("All lanes")?.events.get("click")?.();
-  assert(find("2/3 milestones"));
+  assert(find("2 / 3 milestones"));
   waits = [];
   browser.timers.get(30_000)?.();
   await browserTurn();
