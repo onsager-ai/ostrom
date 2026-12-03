@@ -45,8 +45,8 @@
   --series-orange: light-dark(#a85a00, #e69f00);
   --series-purple: light-dark(#a3407a, #e08ec0);
   --series-baseline: light-dark(#6b6b74, #a1a1aa);
-  /* The floating tab bar (48px tabs, 8px padding, 2px border) plus its 14px lift. */
-  --tabbar: 72px;
+  --tabbar: 58px;
+  --tabbar-offset: 14px;
   --card-radius: 14px;
   --radius-row: 10px;
   --pill: 9999px;
@@ -76,6 +76,7 @@ summary, .ops-row a, a.row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-ite
 button:disabled { cursor: not-allowed; opacity: .45 }
 a { color: inherit; text-decoration: none }
 :focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px }
+:focus:not(:focus-visible) { outline: none }
 .muted { color: var(--muted); font-size: 13px }
 .description { font-size: 14px }
 .prewrap { white-space: pre-wrap }
@@ -442,7 +443,13 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 }
 .fleet-action.fleet-warn { border-color: currentColor }
 .fleet-filter.seg > *, .fleet-sheet-tabs.seg > * { min-width: 44px; min-height: 44px; padding: 6px 10px; font-size: 15px; font-weight: 500 }
-.fleet-sheet-tabs.seg { flex-wrap: wrap }
+.fleet-sheet-tabs.seg { flex-wrap: nowrap }
+.fleet-sheet-tabs.seg > button { white-space: nowrap }
+@media (width <= 390px) {
+  .fleet-sheet-tabs.seg > button { padding-inline: 6px }
+}
+.fleet-sheet .inspector-head h2:focus { outline: none }
+.fleet-sheet .close-btn:focus-visible::before { border-color: transparent }
 .fleet-focused { outline: 2px solid var(--contrast); outline-offset: -2px; scroll-margin-top: 112px }
 .fleet-topology { gap: 24px }
 .fleet-topology .lineup { justify-content: space-between; gap: 12px }
@@ -603,9 +610,9 @@ dialog.fleet-inspector {
 .goal-summary a, .weekly-goal .goal-plan a {
   display: inline-block; min-width: 44px; min-height: 44px; align-content: center; overflow-wrap: anywhere;
 }
-.attention-wait { padding-inline: 12px }
-.attention-wait summary { min-height: 44px; padding-block: 10px; font-weight: 600 }
-.attention-wait p { padding-bottom: 12px }
+.attention-row { display: grid; gap: 8px; padding: 12px 14px }
+.attention-row .link-row { display: inline-flex; align-items: center; justify-self: start }
+.home-lanes .t2 { white-space: normal }
 .analytics-switch {
   --analytics-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 52px);
   position: sticky; top: var(--analytics-top); z-index: 4; display: grid;
@@ -614,7 +621,7 @@ dialog.fleet-inspector {
   background: light-dark(rgba(225, 225, 231, .82), rgba(44, 44, 46, .78));
   backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
 }
-.analytics-switch button { min-width: 44px; min-height: 44px; font-size: 15px; color: var(--muted) }
+.analytics-switch button { min-width: 44px; min-height: 44px; font-size: 15px; color: var(--muted); white-space: nowrap }
 .analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 114px) }
 .analytics-section:last-child { min-height: calc(100dvh - 160px); align-content: start }
 .spend-estimates { display: grid; gap: 10px }
@@ -678,9 +685,9 @@ dialog.fleet-inspector {
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr) }
   .sidebar, .rail-toggle, .topbar-right { display: none }
   .mobile-bar {
-    display: grid; position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto; bottom: calc(14px + env(safe-area-inset-bottom));
+    display: grid; position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto; bottom: calc(var(--tabbar-offset) + env(safe-area-inset-bottom));
     width: min(328px, calc(100% - 40px)); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
-    padding: 4px; border: 1px solid var(--glass-line); border-radius: var(--pill); background: var(--nav-glass);
+    height: var(--tabbar); padding: 4px; border: 1px solid var(--glass-line); border-radius: var(--pill); background: var(--nav-glass);
     backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%); box-shadow: 0 10px 30px var(--shadow-color);
   }
   .mobile-bar .nav-btn {
@@ -704,12 +711,12 @@ dialog.fleet-inspector {
   #snapshot-age { flex: none; max-width: 52%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   .view { padding: 2px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left)) }
   /* Reserve the floating tab bar, the home indicator and breathing room so the last row is never hidden. */
-  .view, .view.flush { padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 24px) }
+  .view, .view.flush { padding-bottom: calc(var(--tabbar) + var(--tabbar-offset) + env(safe-area-inset-bottom) + 32px) }
   .snapshot-banner { margin-inline: 14px }
   .inbox-head { padding-inline: 14px }
   .inbox { grid-template-columns: minmax(0, 1fr); padding-inline: 14px }
   .inbox:not(.reading) .inbox-pane, .inbox.reading .inbox-list, .inbox-head:has(+ .inbox.reading) { display: none }
-  .toast { left: 16px; right: 16px; margin: 0 auto; width: fit-content; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 12px) }
+  .toast { left: 16px; right: 16px; margin: 0 auto; width: fit-content; bottom: calc(var(--tabbar) + var(--tabbar-offset) + env(safe-area-inset-bottom) + 12px) }
 }
 @media (540px < width <= 1100px) {
   .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
@@ -718,8 +725,9 @@ dialog.fleet-inspector {
   .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 }
 @media (width <= 540px) {
-  .seg.wide button, .subtabs a, .subtabs button { padding-inline: 6px }
-  .seg.wide button, .subtabs a, .subtabs button { flex: 1 1 0 }
+  .seg.wide button, .subtabs a, .subtabs button { padding-inline: 8px }
+  .analytics-switch button { flex: 1 1 auto; white-space: nowrap }
+  .analytics-switch button { font-size: 13px }
   .inbox-head .seg.wide button { flex: 1 1 auto; padding-inline: 4px }
   .metadata { grid-template-columns: minmax(88px, 1fr) minmax(0, 2.4fr) }
   .chart-plot { height: 128px; margin-left: 32px }
@@ -794,8 +802,8 @@ dialog.fleet-inspector {
 <dialog id="fleet-lane-sheet" class="fleet-inspector fleet-sheet" aria-labelledby="fleet-sheet-heading">
   <div class="inspector-content">
     <div class="inspector-head">
-      <h2 id="fleet-sheet-heading"></h2>
-      <button id="fleet-sheet-close" class="circle-btn close-btn" type="button" aria-label="Close lane sessions" autofocus>×</button>
+      <h2 id="fleet-sheet-heading" tabindex="-1" autofocus></h2>
+      <button id="fleet-sheet-close" class="circle-btn close-btn" type="button" aria-label="Close lane sessions">×</button>
     </div>
     <div id="fleet-sheet-tabs" class="seg fleet-sheet-tabs" role="tablist" aria-label="Lane sessions"></div>
     <section id="fleet-sheet-panel" class="fleet-sheet-panel" role="tabpanel" tabindex="0"></section>
@@ -878,10 +886,17 @@ dialog.fleet-inspector {
     node.append(svg("path", { d: icons[name] }));
     return node;
   }
+  function blurPointerControl(control, event) {
+    if (pointerActivation(event) && document.activeElement === control) control.blur();
+  }
+  const pointerActivation = (event) => event?.detail > 0 || event?.pointerType === "touch";
   function button(label, onClick, className = "") {
     const node = el("button", label, className);
     node.type = "button";
-    node.addEventListener("click", onClick);
+    node.addEventListener("click", (event) => {
+      blurPointerControl(node, event);
+      return onClick(event);
+    });
     return node;
   }
   function link(label, hash, className = "") {
@@ -907,7 +922,7 @@ dialog.fleet-inspector {
   function baselineBadge(promptsPerDay, baselinePerDay) {
     if (promptsPerDay == null || baselinePerDay === 0) return undefined;
     const delta = Math.round((promptsPerDay / baselinePerDay - 1) * 100);
-    return pill(`${delta > 0 ? "+" : ""}${delta}% vs S5`, delta > 0 ? "warn" : "good");
+    return pill(`${delta > 0 ? "+" : ""}${delta}% vs Nov`, delta > 0 ? "warn" : "good");
   }
   const money = (value) => Number.isFinite(value) ? usd.format(value) : "—";
   const words = (value) => (value ?? "—").replaceAll("_", " ");
@@ -924,7 +939,7 @@ dialog.fleet-inspector {
     return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameData(a[key], b[key]));
   }
 
-  // The last good GET response per API path, so tab switches and cold launches render at once while the network revalidates.
+  // The last good GET response per API path, so views can reopen during an outage.
   // Control (/v1/m4/*) reads and every write stay out of it. IndexedDB keeps a copy for at most a day, tagged with the session scope.
   const snapshotTtl = 86_400_000;
   const cacheDatabase = "ostrom-pwa-cache-v1";
@@ -933,6 +948,16 @@ dialog.fleet-inspector {
     "/v1/adoption", "/v1/adoption/detail", "/v1/decisions", "/v1/digest", "/v1/factory", "/v1/friction",
     "/v1/dashboard", "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes", "/v1/prs", "/v1/reminders", "/v1/spend/summary",
   ]);
+  const decisionsPath = "/v1/decisions?status=all&authority=owner";
+  const pendingDecisionsPath = "/v1/decisions?status=pending&authority=owner";
+  const accessScopePattern = /^[0-9a-f]{24}$/;
+  // Remove copies left by versions that used localStorage. UI preferences share this storage.
+  try {
+    for (let index = localStorage.length - 1; index >= 0; index--) {
+      const key = localStorage.key(index);
+      if (key?.startsWith("ostrom-snapshot-v1:")) localStorage.removeItem(key);
+    }
+  } catch { /* Storage is unavailable. */ }
   const laneSlugPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
   function cacheable(path) {
     if (!path.startsWith("/v1/")) return false;
@@ -949,16 +974,20 @@ dialog.fleet-inspector {
   let cacheOnly = false;
   let cacheOldest = Infinity;
   let cacheScope = null;
+  let scopeConfirmed = false;
+  let scopeVersion = 0;
   let database;
+  let hydrated;
   let sessionEnded = false;
   const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("ostrom-session") : null;
-  sessionChannel?.addEventListener("message", ({ data }) => { if (data === "ended") endSession(false); });
-  function settled(operation) {
-    return new Promise((resolve, reject) => {
-      operation.onsuccess = () => resolve(operation.result);
-      operation.onerror = () => reject(operation.error);
-    });
-  }
+  sessionChannel?.addEventListener("message", ({ data }) => {
+    if (data === "ended") endSession(false);
+    else if (proxyAuth && data?.type === "scope-changed") {
+      void (hydrated ?? Promise.resolve()).then(() => {
+        if (!sessionEnded && cacheScope !== data.scope) changeCacheScope(data.scope);
+      });
+    }
+  });
   function openDatabase() {
     return new Promise((resolve) => {
       try {
@@ -975,37 +1004,71 @@ dialog.fleet-inspector {
     });
   }
   const snapshotStore = (db, mode) => db.transaction("snapshots", mode).objectStore("snapshots");
-  // A non-identifying scope: Access mode, or a truncated hash of the loopback token. Ostrom has no principal read to key on.
+  // The loopback token stays in memory. Only its truncated hash scopes the device cache.
   async function sessionScope() {
-    if (proxyAuth) return "proxy";
     if (!token || !globalThis.crypto?.subtle) return null;
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
     return `token:${[...digest.slice(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
   }
   async function hydrateSnapshots() {
-    cacheScope = await sessionScope();
-    if (cacheScope === null || sessionEnded) return;
+    if (!proxyAuth) cacheScope = await sessionScope();
+    if (sessionEnded) return;
+    if (!globalThis.indexedDB) return;
     database = openDatabase();
     const db = await database;
     if (!db || sessionEnded) return;
-    const records = await settled(snapshotStore(db, "readonly").getAll());
-    if (sessionEnded) return;
     const store = snapshotStore(db, "readwrite");
-    if (records.some(({ scope }) => scope !== cacheScope)) {
-      store.clear();
-      return;
-    }
-    for (const { path, cachedAt, data } of records) {
-      if (!fresh(cachedAt) || !cacheable(path)) store.delete(path);
-      else if (!snapshots.has(path)) snapshots.set(path, { data, cachedAt });
+    await new Promise((resolve) => {
+      const request = store.getAll();
+      request.onerror = resolve;
+      request.onsuccess = () => {
+        if (!sessionEnded) {
+          const records = request.result;
+          const savedScope = records[0]?.scope;
+          if (proxyAuth && accessScopePattern.test(savedScope ?? "")) cacheScope = savedScope;
+          if (records.some(({ scope }) => scope === null || scope !== cacheScope)) {
+            store.clear();
+          } else {
+            for (const { path, cachedAt, data } of records) {
+              if (!fresh(cachedAt) || !cacheable(path)) store.delete(path);
+              else if ((snapshots.get(path)?.cachedAt ?? 0) < cachedAt) snapshots.set(path, { data, cachedAt });
+            }
+          }
+        }
+        resolve();
+      };
+    });
+  }
+  function changeCacheScope(scope) {
+    const hadSession = cacheScope !== null || scopeConfirmed;
+    cacheScope = scope;
+    scopeConfirmed = false;
+    scopeVersion++;
+    snapshots.clear();
+    if (hadSession && started) {
+      try { sessionStorage.removeItem(pairingStorageKey); } catch {}
+      pairingCallback = null;
+      palette.close();
+      results.replaceChildren();
+      searchItems = [];
+      byId("toast").hidden = true;
+      byId("toast").textContent = "";
+      moreHint.textContent = systemHint.textContent = "";
+      updateBadge([]);
+      byId("host-count").textContent = "Connecting…";
+      byId("hosts").className = "chip";
+      byId("hosts").title = "";
+      renderPage();
     }
   }
   function remember(path, data) {
     if (sessionEnded || !cacheable(path)) return;
     const cachedAt = Date.now();
     snapshots.set(path, { data, cachedAt });
+    const scope = cacheScope;
+    if (scope === null) return;
     void database?.then((db) => {
-      if (db && !sessionEnded) snapshotStore(db, "readwrite").put({ path, scope: cacheScope, cachedAt, data });
+      if (db && !sessionEnded && cacheScope === scope) snapshotStore(db, "readwrite").put({ path, scope, cachedAt, data });
     }).catch(() => {});
   }
   // Wipes every cached copy in this tab, the device store, the shell cache and other open tabs, then leaves no private data on screen.
@@ -1060,7 +1123,7 @@ dialog.fleet-inspector {
   // A JSON 403 is an M4 policy answer for this owner, and a write's plain 403 is a proxy check, not a lost session.
   function sessionExpired(response, write) {
     const type = () => response.headers.get("content-type") ?? "";
-    return response.type === "opaqueredirect" || response.status === 401
+    return response.type === "opaqueredirect" || response.redirected || response.status === 401
       || (response.status === 403 && !write && !type().includes("json")) || (response.ok && type().startsWith("text/html"));
   }
   async function read(path, payload, decisionWrite = false) {
@@ -1071,6 +1134,7 @@ dialog.fleet-inspector {
       return hit.data;
     }
     const headers = proxyAuth ? {} : { Authorization: `Bearer ${token}` };
+    const version = scopeVersion;
     const timeout = path.startsWith("/v1/m4/") ? 65_000 : 10_000;
     const request = { headers, cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(timeout) };
     if (payload !== undefined) {
@@ -1081,10 +1145,34 @@ dialog.fleet-inspector {
       request.referrerPolicy = "same-origin";
       request.body = JSON.stringify(payload);
     }
-    const response = await fetch(path, request);
+    let response;
+    try {
+      response = await fetch(path, request);
+    } catch (error) {
+      throw Object.assign(new Error("Could not reach the platform.", { cause: error }), { offline: true });
+    }
     if (sessionExpired(response, payload !== undefined)) {
       endSession();
       throw Object.assign(new Error("Your session ended. Sign in again."), { status: response.status || 401, sessionEnded: true });
+    }
+    const header = proxyAuth ? response.headers?.get("X-Ostrom-Cache-Scope") : null;
+    const scope = accessScopePattern.test(header ?? "") ? header : null;
+    const checkScope = () => {
+      if (sessionEnded || (version !== scopeVersion && scope !== cacheScope)) {
+        throw Object.assign(new Error("The dashboard session changed."), { sessionEnded: true });
+      }
+    };
+    if (proxyAuth && (scope !== null || response.ok)) {
+      if (hydrated) await hydrated;
+      checkScope();
+      if (scope !== cacheScope) {
+        // Queue the clear before any writes for this identity can reach the database.
+        void database?.then((db) => { if (db) snapshotStore(db, "readwrite").clear(); }).catch(() => {});
+        const previousScope = cacheScope;
+        changeCacheScope(scope);
+        if (previousScope !== null) sessionChannel?.postMessage({ type: "scope-changed", scope });
+      }
+      scopeConfirmed = true;
     }
     if (!response.ok) {
       const failure = path.startsWith("/v1/m4/") ? await response.json().catch(() => null) : null;
@@ -1092,6 +1180,7 @@ dialog.fleet-inspector {
         { status: response.status, code: failure?.code });
     }
     const data = await response.json();
+    checkScope();
     if (payload === undefined) remember(path, data);
     return data;
   }
@@ -1170,6 +1259,8 @@ dialog.fleet-inspector {
   // Paints a view from the snapshot cache before the network answers. Every request issues its reads up front,
   // so the cache-only window closes before this returns and the renders land in microtasks, ahead of the first paint.
   function renderCached(snapshot) {
+    // A cold Access launch waits for the live identity unless the network is unavailable.
+    if (proxyAuth && !scopeConfirmed && !snapshot.offline && navigator.onLine !== false) return;
     if (!snapshots.size) return;
     cacheOnly = true;
     cacheOldest = Infinity;
@@ -1182,7 +1273,7 @@ dialog.fleet-inspector {
       cacheOnly = false;
     }
     const cachedAt = cacheOldest;
-    void Promise.allSettled(pending).then((results) => {
+    return Promise.allSettled(pending).then((results) => {
       if (snapshot !== activeView || snapshot.updatedAt != null || sessionEnded) return;
       results.forEach((result, index) => {
         if (result.status !== "fulfilled") return;
@@ -1192,6 +1283,7 @@ dialog.fleet-inspector {
       if (snapshot.loads.some(({ shown }) => shown)) {
         trackedFreshness = extractFreshness(results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []));
         snapshot.updatedAt = cachedAt;
+        if (snapshot.retry) showRefreshFailure(snapshot, ...snapshot.retry);
         updateSnapshotAge();
         restorePage(snapshot, false);
       }
@@ -1292,7 +1384,7 @@ dialog.fleet-inspector {
     const now = Date.now();
     const updatedAt = activeView?.updatedAt;
     const elapsed = updatedAt == null ? null : Math.max(0, now - updatedAt);
-    const offline = navigator.onLine === false;
+    const offline = activeView?.offline || navigator.onLine === false;
     const sources = sourceAges(now);
     const stale = sources.filter((source) => source.stale);
     const names = stale.slice(0, 2).map(({ source, relative }) => `${source} (${relative})`);
@@ -1309,6 +1401,19 @@ dialog.fleet-inspector {
     snapshotAge.dataset.state = offline ? "offline" : stale.length ? "stale" : "fresh";
     if (freshnessSheet.open) renderFreshnessSheet(sources);
     activeView?.updateCountdowns?.();
+  }
+  function showRefreshFailure(snapshot, error, delay) {
+    const banner = byId("snapshot-banner");
+    const cached = snapshot.updatedAt != null;
+    snapshot.offline = navigator.onLine === false || error.offline || !error.status || [502, 503, 504].includes(error.status);
+    const retryIn = `retrying in ${delay / 1000}s.`;
+    const failure = !error.status || error.status >= 500 ? "Could not reach the platform." : errorMessage(error);
+    const savedTime = cached && new Date(snapshot.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    banner.textContent = snapshot.offline && cached
+      ? `Offline · data from ${savedTime} · ${retryIn}`
+      : `${cached ? "Stale data" : "Dashboard unavailable"} — ${retryIn} ${failure}`;
+    banner.classList.toggle("calm", cached);
+    banner.hidden = false;
   }
   async function refreshView() {
     if (!activeView || sessionEnded) return;
@@ -1328,6 +1433,8 @@ dialog.fleet-inspector {
       });
       trackedFreshness = extractFreshness(results);
       snapshot.updatedAt = Date.now();
+      snapshot.retry = undefined;
+      snapshot.offline = false;
       retryIndex = 0;
       banner.hidden = true;
       updateSnapshotAge();
@@ -1335,25 +1442,17 @@ dialog.fleet-inspector {
       else if (focused?.isConnected === false) restoreAnchor(anchorFor(focused));
     } catch (error) {
       if (generation !== refreshGeneration || error.sessionEnded) return;
-      const offline = navigator.onLine === false;
-      const cached = snapshot.updatedAt != null;
       const delay = retryDelays[retryIndex];
       retryIndex = Math.min(retryIndex + 1, retryDelays.length - 1);
       scheduleRefresh(delay);
-      const retryIn = `retrying in ${delay / 1000}s.`;
-      const failure = !error.status || error.status >= 500 ? "Could not reach the platform." : errorMessage(error);
-      banner.textContent = offline
-        ? `You are offline — ${cached ? "showing the last loaded data" : "nothing loaded yet"}. Refreshes when you reconnect.`
-        : `${cached ? "Stale data" : "Dashboard unavailable"} — ${retryIn} ${failure}`;
-      banner.classList.toggle("calm", cached);
-      // Offline with data on screen, the header's "Offline · cached" line says enough.
-      banner.hidden = offline && cached;
-      const unavailable = offline ? "Unavailable offline." : `Unavailable — ${retryIn}`;
-      for (const { fail } of snapshot.loads) fail?.(error, unavailable);
-      // Replace placeholders that never got data, so a failed view does not look like it is still loading.
-      for (const { target, shown } of snapshot.loads) {
+      snapshot.retry = [error, delay];
+      showRefreshFailure(snapshot, error, delay);
+      const unavailable = snapshot.offline ? "Unavailable offline." : `Unavailable — retrying in ${delay / 1000}s.`;
+      for (const { target, shown, fail } of snapshot.loads) {
+        fail?.(error, unavailable, shown);
         if (!shown) target?.replaceChildren(loadError(unavailable));
       }
+      if (snapshot.offline && snapshot.updatedAt == null) void renderCached(snapshot);
       updateSnapshotAge();
     } finally {
       if (generation === refreshGeneration) {
@@ -1381,13 +1480,14 @@ dialog.fleet-inspector {
   }
   // Grouped iOS-style sections: a quiet title above a rounded card.
   const band = (title, ...items) => group("section", "band-group", el("h2", title, "band-title"), group("div", "band", ...items));
-  function kpi(label, value, foot, { href, unit, info, badge } = {}) {
+  function kpi(label, value, foot, { href, unit, info, badge, description } = {}) {
     const title = group("div", "lineup", el("span", label, "kpi-lbl"));
     const cell = group(href ? "a" : "div", "kpi-cell", title,
       group("div", "lineup", el("strong", value, "kpi-val"), ...(unit && value !== "—" ? [el("span", unit, "muted")] : [])));
     if (href) cell.href = href;
     if (badge) title.append(badge);
     if (foot) cell.append(el("p", foot, "kpi-foot"));
+    if (description) cell.append(el("p", description, "kpi-foot"));
     if (info) {
       const formula = el("p", info, "formula-pop");
       formula.id = `formula-${label.toLowerCase().replace(/[^a-z]+/g, "-")}`;
@@ -1559,7 +1659,6 @@ dialog.fleet-inspector {
   byId("copy-digest").prepend(icon("copy"));
   byId("copy-digest").addEventListener("click", copyDigest);
 
-  const decisionsPath = "/v1/decisions?status=all&authority=owner";
   function renderStatus([hosts, decisions]) {
     const available = hosts.filter(({ connectionState }) => connectionState === "connected").length;
     byId("host-count").textContent = systemHint.textContent = `${available}/${hosts.length} hosts`;
@@ -1573,7 +1672,7 @@ dialog.fleet-inspector {
     { field: "shippedUnits", label: "Shipped units", color: "var(--series-blue)", shape: "bar" },
     { field: "ownerInteractions", label: "Total interactions", color: "var(--series-orange)", shape: "line" },
     { field: "decisionPrompts", label: "Decision prompts", color: "var(--series-purple)", shape: "line" },
-    { field: "baseline", label: "S5 baseline", color: "var(--series-baseline)", shape: "dash" },
+    { field: "baseline", label: "Nov baseline", color: "var(--series-baseline)", shape: "dash" },
   ];
   function chart(buckets, definitions, label, interval = "day") {
     const section = el("div", "", "chart");
@@ -1617,7 +1716,10 @@ dialog.fleet-inspector {
           if (!Number.isFinite(value)) { contiguous = false; return; }
           const x = index * 10 + 5;
           if (shape === "bar") {
-            graphic.append(svg("rect", { x: x - 3, y: y(value), width: 6, height: 180 - y(value), fill: color }));
+            const height = Math.max(bucket.partial ? 4 : 0, 180 - y(value));
+            graphic.append(svg("rect", { x: x - 3, y: 180 - height, width: 6, height,
+              ...(bucket.partial ? { fill: "none", stroke: color, "stroke-width": 2, "stroke-dasharray": "4 2",
+                "vector-effect": "non-scaling-stroke" } : { fill: color }) }));
           } else {
             path += `${contiguous ? "L" : "M"}${x} ${y(value)} `;
             if (shape === "line") {
@@ -1682,15 +1784,36 @@ dialog.fleet-inspector {
   function factoryChart(data) {
     const hourly = data.granularity === "hour";
     const baseline = s5PerBucket(data);
-    return chart(data.series.map((bucket) => ({ ...bucket, baseline,
-      tooltipLabel: hourly ? `${bucket.bucket.replace("T", " ")}:00 UTC` : `${bucket.bucket} UTC` })),
+    const today = utcDay(Date.now());
+    return chart(data.series.map((bucket) => {
+      const partial = !hourly && bucket.bucket === today;
+      return { ...bucket, baseline, partial, label: partial ? "Today (partial)" : bucket.label,
+        tooltipLabel: partial ? `Today (partial) · ${bucket.bucket} UTC`
+          : hourly ? `${bucket.bucket.replace("T", " ")}:00 UTC` : `${bucket.bucket} UTC` };
+    }),
     seriesDefs, `Factory Activity, ${hourly ? "hourly" : "daily"} UTC buckets`, hourly ? "hour" : "day");
   }
   const metricRatio = (a, b) => `${number(a)}/${number(b)}`;
   const pulseLimit = 4;
   const hasMetric = (goal) => typeof goal?.metricName === "string" && goal.metricName.trim() !== "" && goal.metricName.trim().toLowerCase() !== "unknown";
-  const goalMetric = (goal, prefix = "") => hasMetric(goal) && goal.metricCurrent != null
-    ? `${prefix}${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}` : "";
+  function goalMetric(goal, withName = false) {
+    if (!hasMetric(goal) || !Number.isFinite(goal.metricCurrent)) return "";
+    const { metricCurrent: current, metricTarget: target, metricUnit: unit, metricName: name } = goal;
+    if (unit?.trim() === "%") {
+      const percentCurrent = percent(current / 100);
+      if (target === 100) return current >= 70 ? `${percentCurrent} · on track` : percentCurrent;
+      return `${percentCurrent} · target ${percent(target / 100)}`;
+    }
+    if (/\b0\s*[-–−…]\s*1\b/.test(unit ?? "") || (target > 0 && target <= 1
+      && current >= 0 && current <= 1 && (!Number.isInteger(target) || !Number.isInteger(current)))) {
+      return `${percent(current)} · target ${percent(target)}`;
+    }
+    return `${withName ? `${name} · ` : ""}${metricRatio(current, target)}${unit ? ` ${unit}` : ""}`;
+  }
+  function goalAge(goal) {
+    const elapsed = Date.now() - Date.parse(goal?.updatedAt);
+    return elapsed > dayMs ? pill(`Updated ${ago(elapsed)} · stale`, "warn") : null;
+  }
   const pairingExpiry = (paired) => paired.some(({ expiryWarning }) => expiryWarning === "expired") ? " · Pairing expired"
     : paired.some(({ expiryWarning }) => expiryWarning === "expiring_soon") ? " · Expiring soon" : "";
   function factoryKpis(data, section = "all") {
@@ -1702,11 +1825,13 @@ dialog.fleet-inspector {
     const metrics = [
       kpi("Interactions / Unit", number(i.value), `${number(i.ownerInteractions)} interactions · ${number(i.shippedUnits)} units`, {
         unit: "per unit",
+        description: "Owner messages and prompts per merged PR or completed goal. Lower means less owner involvement.",
         info: "Typed messages + card answers + secret prompts, divided by merged PRs + completed goals. Daily data can have partial coverage. Hourly totals require complete coverage. Unavailable if interactions are unobserved or output is zero.",
       }),
-      kpi("Decision Prompts", number(i.decisionPromptsPerDay), `${number(i.decisionPrompts)} prompts · ${number(i.observedDays)}d · S5 ${baseline}`, {
+      kpi("Decision Prompts", number(i.decisionPromptsPerDay), `${number(i.decisionPrompts)} prompts · ${number(i.observedDays)}d · Nov baseline ${baseline}`, {
         unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay, dailyBaseline),
-        info: `(Card answers + secret prompts) ÷ observed days. The S5 reference is ${number(dailyBaseline)}/day${hourlyReference}. Hourly totals require complete coverage. Partial daily coverage uses the observed time.`,
+        description: "Decision cards answered and secret prompts per day. Lower means fewer owner interruptions.",
+        info: `(Card answers + secret prompts) ÷ observed days. The Nov baseline is ${number(dailyBaseline)}/day${hourlyReference}. Hourly totals require complete coverage. Partial daily coverage uses the observed time.`,
       }),
       kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} goals done`, {
         info: "Goals completed inside the range ÷ goals scheduled for overlapping UTC weeks on active lanes. The denominator includes goals set before the end of the range. Unavailable when no goals qualify.",
@@ -1752,7 +1877,9 @@ dialog.fleet-inspector {
         ...(coverage ? [coverage] : []), graph);
       output.replaceChildren(...(quality ? [activity, factoryKpis(result, "throughput")] : [factoryKpis(result), activity]));
       quality?.replaceChildren(factoryKpis(result, "quality"));
-    }, "Loading Factory activity…", (error) => quality?.replaceChildren(loadError(errorMessage(error))));
+    }, "Loading Factory activity…", (error, _message, shown) => {
+      if (!shown) quality?.replaceChildren(loadError(errorMessage(error)));
+    });
     custom.addEventListener("submit", (event) => {
       event.preventDefault();
       const days = (Date.parse(to.value) - Date.parse(from.value)) / dayMs + 1;
@@ -1794,7 +1921,16 @@ dialog.fleet-inspector {
   }
 
   const homeDecisionLimit = 3;
-  const section = (title, more, body) => group("section", "band-group", group("div", "sh", el("h2", title), ...(more ? [more] : [])), body);
+  const section = (title, more, body) => group("section", "band-group",
+    group("div", "sh", el("h2", title, "section-heading"), ...(more ? [more] : [])), body);
+  function attentionItem(title, detail, at, lane, agent, health, wait) {
+    const action = lane ? link("Open lane ›", laneHref(lane), "link-row")
+      : agent ? fleetOpener("Inspect session", () => showSessionInspector(undefined, {
+        agent, status: wait ? "waiting" : agent.status, wait,
+      }, health), "link-row")
+        : link("Open System ›", "#system", "link-row");
+    return group("article", "attention-row", el("strong", title), ...(detail ? [note(detail)] : []), age(at, "Opened "), action);
+  }
   function mountAttention(target) {
     const attention = el("div", "", "card list home-decisions");
     const attentionMore = link("Inbox ›", "#decisions", "link-more");
@@ -1807,6 +1943,7 @@ dialog.fleet-inspector {
     let pending = [];
     let recent = [];
     let waits = [];
+    let alerts = [];
     let checkedAt;
     let laneNames = new Map();
     function renderAttention() {
@@ -1815,7 +1952,8 @@ dialog.fleet-inspector {
       const empty = attention.querySelector(".attention-empty") ?? el("p", "", "muted empty-row attention-empty");
       empty.dataset.attentionCheckedAt = checkedAt;
       updateAttentionAge(empty);
-      const key = [shown, recent, waits, [...laneNames], pending.length];
+      const key = [shown, recent, waits.map(({ health, ...item }) => item), alerts.map(({ health, ...item }) => item),
+        [...laneNames], pending.length];
       if (sameData(key, shownKey) || decisionConfirmationOpen(attention) || decisionConfirmationOpen(outcomes)) return;
       shownKey = key;
       const extra = pending.length - shown.length;
@@ -1828,13 +1966,15 @@ dialog.fleet-inspector {
       });
       attention.replaceChildren(...shown.map(card),
         ...(extra > 0 ? [link(`${number(extra)} more in Inbox ›`, "#decisions", "row link-row")] : []),
-        ...waits.map(({ wait, title, lane }) => {
-          const question = asList(wait.questions).map((item) => firstText(item?.question, item)).find(Boolean);
-          const details = [lane, question].filter(Boolean).join(" · ");
-          return group("details", "attention-wait", el("summary", `${title} · Waiting for input`),
-            el("p", details || (wait.kind === "approval" ? "Approval requested." : "Input requested."), "muted"));
+        ...waits.map(({ wait, title, lane, agent, health }) => {
+          const label = wait.kind === "approval" ? "Waiting for approval" : "Waiting for input";
+          const detail = [lane?.name, waitQuestion(wait)].filter(Boolean).join(" · ");
+          return attentionItem(`${title} · ${label}`, detail, wait.occurredAt, lane, agent, health, wait);
         }),
-        ...(!shown.length && !waits.length ? [empty] : []));
+        ...alerts.map(({ alert, lane, agent, health }) => attentionItem(
+          lane?.name ?? (agent ? sessionLabel(agent) : firstText(alert.detail?.repository) ?? "Fleet"),
+          alert.summary, alert.createdAt, lane, agent, health)),
+        ...(!shown.length && !waits.length && !alerts.length ? [empty] : []));
       history.hidden = !recent.length;
       outcomes.replaceChildren(...recent.map(card));
     }
@@ -1846,7 +1986,17 @@ dialog.fleet-inspector {
       recent = decisions.filter(({ id, ownerDeliveryStatus }) => ownerDeliveryStatus &&
         (ownerDeliveryStatus !== "delivered" || recentDecisionIds.has(id)))
         .sort((a, b) => b.decidedAt.localeCompare(a.decidedAt)).slice(0, homeDecisionLimit);
-      waits = dashboard.waits.map((wait) => ({ wait, ...waitOwner(wait, health, lanes) }));
+      const { laneByAgent } = fleetScope(lanes, health.agents);
+      waits = dashboard.waits.map((wait) => {
+        const { title, agent, laneId } = waitOwner(wait, health, lanes);
+        const lane = laneByAgent.get(agent?.id) ?? lanes.find(({ id }) => id === laneId);
+        return { wait, title, lane, agent, health };
+      });
+      alerts = policyAlerts(dashboard.policyAlerts ?? [], health.githubPrs).filter(isOwnerAlert).map((alert) => {
+        const agent = health.agents.find(({ id }) => id === alert.detail?.agentId);
+        const lane = alertLane(alert, lanes) ?? laneByAgent.get(agent?.id);
+        return { alert, lane, agent, health };
+      });
       checkedAt = dashboard.generatedAt;
       renderAttention();
     });
@@ -1864,23 +2014,24 @@ dialog.fleet-inspector {
     activity.dataset.skeleton = "factory-mini";
     target.append(section("Pulse", pulseMore, pulse), section("Factory", link("7 days ›", "#factory", "link-more"), activity));
 
-    load(pulse, readLaneDirectory, ({ directory }) => {
-      // Pulse counts lanes that are not paused or archived, most urgent first.
+    load(pulse, readLaneDirectory, ({ entries }) => {
       const rank = { risk: 0, waiting: 1, active: 2 };
-      const open = directory.filter(({ state }) => Object.hasOwn(rank, state)).sort((a, b) => rank[a.state] - rank[b.state]);
+      const open = activeLaneEntries(entries).sort((a, b) => rank[a.state] - rank[b.state]);
       const top = open.slice(0, pulseLimit);
       pulseMore.textContent = open.length > top.length ? `Top ${top.length} of ${number(open.length)} active ›` : `${number(open.length)} active ›`;
-      pulse.replaceChildren(...(top.length ? top.map(({ lane, state, goal }) => {
-        const row = link("", `#lane/${encodeURIComponent(lane.slug)}`, "row");
-        const statement = goal?.statement ?? "No weekly goal";
-        row.setAttribute("aria-label", `${lane.name}, ${laneLabels[state]}. ${statement}`);
+      pulse.replaceChildren(...(top.length ? top.map(({ lane, state, goal, waiting }) => {
+        const row = link("", laneHref(lane), "row");
+        const statement = cleanGoalStatement(goal?.statement) || "No weekly goal";
+        const stale = goalAge(goal);
+        const waitDetail = waiting ? [waiting.label, waiting.detail].filter(Boolean).join(" · ") : "";
+        const progress = goalMetric(goal) || (!waitDetail && state === "active" ? laneLabels.active : "");
         row.append(el("span", "", `dot st-${state}`),
-          group("span", "grow", el("span", lane.name, "t1"), el("span", state === "active" ? statement : `${laneLabels[state]} · ${statement}`, "t2")),
-          el("span", goalMetric(goal) || laneLabels[state], "r-meta"));
+          group("span", "grow", el("span", lane.name, "t1"), el("span", statement, "t2"),
+            ...(waitDetail ? [el("span", waitDetail, "t2")] : state === "risk" ? [el("span", laneLabels.risk, "t2")] : []),
+            ...(stale ? [group("span", "lineup", stale)] : [])),
+          ...(progress ? [el("span", progress, "r-meta")] : []));
         return row;
       }) : [el("p", "No active lanes.", "muted empty-row")]));
-    }, "Loading…", (error, unavailable = errorMessage(error)) => {
-      if (shownKey === undefined) attention.replaceChildren(loadError(unavailable));
     });
     load(activity, () => read(factoryPath({ range: "7d" })), (result) => {
       const i = result.ownerInteractionsPerUnit;
@@ -1949,10 +2100,11 @@ dialog.fleet-inspector {
     return text.replace(/^thread:/, "");
   }
   const agentThread = (agent) => agent.externalRef.slice(agent.externalRef.indexOf("/") + 1);
+  const waitQuestion = (wait) => asList(wait?.questions).map((item) => firstText(item?.question, item)).find(Boolean);
   // Name a wait by its thread title and lane, never by the raw (often URL-encoded) thread ID.
   function waitOwner(wait, health, lanes) {
     const threadId = decodedThread(wait.threadId);
-    const onHost = health.agents.filter(({ hostId }) => hostId === wait.hostId);
+    const onHost = health.agents.filter(({ hostId, externalRef }) => hostId === wait.hostId && externalRef);
     const agent = onHost.find((item) => [wait.threadId, threadId].includes(decodedThread(agentThread(item))));
     const delegated = threadId.startsWith("delegated-task:");
     const parent = delegated ? onHost.find((item) => item !== agent && agentThread(item).length > 8
@@ -1961,7 +2113,7 @@ dialog.fleet-inspector {
     const lane = owner && (lanes.find(({ id }) => id === owner.laneId) ?? lanes.find(({ ownerAgentId }) => ownerAgentId === owner.id));
     const titled = agent && ![wait.threadId, threadId].includes(agent.label) ? agent.label : undefined;
     const title = titled ?? (delegated ? parent ? `Delegated task from ${parent.label}` : "Delegated task" : "Untitled thread");
-    return { title, lane: lane?.name, laneId: lane?.id, delegated };
+    return { title, lane: lane?.name, laneId: lane?.id, agent, delegated };
   }
   function waitRows(health, lanes = []) {
     const labels = hostLabels(health);
@@ -2070,15 +2222,12 @@ dialog.fleet-inspector {
     return lanes.find(({ slug }) => slug.toLowerCase() === basename)
       ?? lanes.find(({ slug }) => slug.toLowerCase() === aliases[basename]);
   }
-  function laneAlerts(lane, lanes, alerts) {
-    return alerts.filter((alert) => {
-      const ownerId = alert.detail?.agentId;
-      const match = lanes.find(({ id }) => id === alert.laneId)
-        ?? (ownerId ? lanes.find(({ ownerAgentId }) => ownerAgentId === ownerId) : undefined)
-        ?? repositoryLane(alert.detail?.repository, lanes);
-      return match?.id === lane.id;
-    });
+  function alertLane(alert, lanes) {
+    return lanes.find(({ id }) => id === alert.laneId)
+      ?? lanes.find(({ ownerAgentId }) => ownerAgentId && ownerAgentId === alert.detail?.agentId)
+      ?? repositoryLane(alert.detail?.repository, lanes);
   }
+  const laneAlerts = (lane, lanes, alerts) => alerts.filter((alert) => alertLane(alert, lanes)?.id === lane.id);
   async function readOperations() {
     const [health, digest, friction, linkedPrs] = await Promise.all([
       read("/v1/health/summary"), readDigest(), read("/v1/friction?status=open"), read("/v1/prs"),
@@ -2586,6 +2735,7 @@ dialog.fleet-inspector {
     return decisions.filter(({ laneId, status }) => laneId === lane.id && ["pending", "deferred"].includes(status))
       .sort(priorityDecisionFirst);
   }
+  const activeLaneEntries = (entries) => entries.filter(({ lane }) => lane.status === "active");
   function laneState(lane, goal, alerts, waiting) {
     if (lane.status === "paused" || lane.status === "archived") return lane.status;
     const plan = planFor(goal);
@@ -2605,11 +2755,12 @@ dialog.fleet-inspector {
     const nodes = [];
     if (goal) {
       // Approval is only worth a badge when present; a missing approval is the normal state and was noise on every goal.
+      const stale = goalAge(goal);
       nodes.push(group("div", "lineup", pill(`Week of ${goal.weekStart}`),
-        ...(goal.approvedDecisionId ? [pill("Approved", "good")] : []), ...(goal.completedAt ? [pill("Done", "good")] : [])));
-      if (hasMetric(goal)) {
-        nodes.push(note(`${goal.metricName} · ${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}`));
-      }
+        ...(goal.approvedDecisionId ? [pill("Approved", "good")] : []), ...(goal.completedAt ? [pill("Done", "good")] : []),
+        ...(stale ? [stale] : [])));
+      const progress = goalMetric(goal, true);
+      if (progress) nodes.push(note(progress));
       nodes.push(...laneGoalContent(goal, lane, openGoals, true));
     } else {
       nodes.push(note("No weekly goal."));
@@ -2633,26 +2784,24 @@ dialog.fleet-inspector {
     return typeof due === "string" && due.trim() ? due.slice(0, 10) : undefined;
   }
   async function readLaneDirectory() {
-    const [lanes, goals, health, digest, linkedPrs, decisions] = await Promise.all([
-      read("/v1/lanes"), read("/v1/goals"), read("/v1/health/summary"), readDigest(), read("/v1/prs"), read(decisionsPath),
+    const [lanes, goals, health, linkedPrs, decisions] = await Promise.all([
+      read("/v1/lanes"), read("/v1/goals"), read("/v1/health/summary"), read("/v1/prs"), read(decisionsPath),
     ]);
     const now = Date.now();
     const week = utcDay(now - ((new Date(now).getUTCDay() + 6) % 7) * dayMs);
     const current = new Map();
+    const latest = new Map();
     for (const goal of goals) {
       if (goal.weekStart === week && !current.has(goal.laneId)) current.set(goal.laneId, goal);
+      // /v1/goals is ordered by week. As in the digest, favor the latest unfinished goal as the fallback.
+      const previous = latest.get(goal.laneId);
+      if (!previous || previous.completedAt && !goal.completedAt) latest.set(goal.laneId, goal);
     }
-    const latest = new Map(digest.sections.lanes.map((lane) => [lane.id, lane.goal]));
-    const alerts = policyAlerts(digest.sections.policyAlerts, githubPrs(health.githubPrs, linkedPrs));
-    const waiting = new Set(health.agents.filter(({ status }) => status === "waiting").map(({ id }) => id));
-    const directory = lanes.map((lane) => {
-      const goal = current.get(lane.id) ?? latest.get(lane.id);
-      const laneDecisions = openDecisions(decisions, lane);
-      const scoped = laneAlerts(lane, lanes, alerts);
-      const state = laneState(lane, goal, scoped.some(isOwnerAlert), waiting.has(lane.ownerAgentId) || laneDecisions.length > 0);
-      return { lane, goal, state, decisions: laneDecisions, alerts: scoped };
-    });
-    return { directory, decisions, health, linkedPrs, now };
+    const alerts = policyAlerts(health.policyAlerts ?? [], githubPrs(health.githubPrs, linkedPrs));
+    const directory = lanes.map((lane) => ({ lane, goal: current.get(lane.id) ?? latest.get(lane.id),
+      decisions: openDecisions(decisions, lane), alerts: laneAlerts(lane, lanes, alerts) }));
+    const { laneByAgent } = fleetScope(lanes, health.agents);
+    return { directory, health, entries: fleetFocus(directory, health, linkedPrs, laneByAgent, now) };
   }
   const fleetStatuses = {
     running: "Running", waiting: "Waiting", blocked: "Blocked", idle: "Idle",
@@ -2672,7 +2821,7 @@ dialog.fleet-inspector {
       const reason = agent?.delegation?.waitingFor;
       if (reason === "input" || wait) return "Waiting for input";
       if (reason === "ci") return "Waiting on CI";
-      if (reason === "worker" || (reason === undefined && agent?.delegation?.awaitedThreadIds.length)) return "Waiting on Worker";
+      if (reason === "worker" || (reason == null && agent?.delegation?.awaitedThreadIds.length)) return "Waiting on Worker";
     }
     return fleetStatuses[status] ?? words(status);
   }
@@ -2739,9 +2888,11 @@ dialog.fleet-inspector {
       || agent.delegation?.waitingFor !== undefined && agent.delegation.waitingFor !== "input"
       || agent.delegation?.waitingFor !== "input" && timeValue(supersededAt) >= timeValue(wait.occurredAt))) wait = undefined;
     const waitAt = wait?.occurredAt ?? agent.lastSeenAt ?? run?.startedAt;
-    const waiting = Boolean(wait) || observed === "waiting";
-    const stale = Boolean(wait) && agent.delegation?.waitingFor !== "input" && !stall && pastWaitWindow(waitAt, now);
-    let status = observed;
+    const runWaiting = run?.status === "waiting_input" || run?.status === "waiting_approval";
+    const waiting = Boolean(wait) || observed === "waiting" && (
+      runWaiting || agent.delegation?.waitingFor || agent.delegation?.awaitedThreadIds.length);
+    const stale = Boolean(wait) && !runWaiting && agent.delegation?.waitingFor !== "input" && !stall && pastWaitWindow(waitAt, now);
+    let status = observed === "waiting" && !waiting ? run?.status === "running" ? "running" : "idle" : observed;
     let at = agent.lastSeenAt;
     if (agent.status === "offline") {
       status = finishedRun(run) && !wait ? "finished" : "stale";
@@ -2755,7 +2906,7 @@ dialog.fleet-inspector {
     } else if (waiting) {
       status = "waiting";
       at = waitAt;
-    } else if (observed === "running") {
+    } else if (status === "running") {
       at = run?.startedAt ?? at;
     } else if (finishedRun(run)) {
       status = "finished";
@@ -2764,48 +2915,73 @@ dialog.fleet-inspector {
     return { agent, status, at, run, wait };
   }
 
+  const inputWait = ({ wait, agent, run }) => wait || agent.delegation?.waitingFor === "input"
+    || run?.status === "waiting_input" || run?.status === "waiting_approval";
+  const inputWaitLabel = (wait, run) => wait?.kind === "approval" || run?.status === "waiting_approval"
+    ? "Waiting for approval" : "Waiting for input";
+  function laneWaiting(decisions, manager, live, unmatchedWait) {
+    const decision = decisions.find(({ status }) => status === "pending");
+    if (decision) return { label: "Waiting for decision", detail: decision.title };
+    const input = live.find((session) => session.status === "waiting" && inputWait(session));
+    const wait = input?.wait ?? unmatchedWait;
+    if (input || wait) return { label: inputWaitLabel(wait, input?.run), detail: waitQuestion(wait) };
+    if (manager?.status !== "waiting") return;
+    return { label: sessionStatus(manager.status, manager.agent, manager.wait) };
+  }
+
   function focusBlocker(live, stall, unmatchedWait, decisions) {
     const blocked = live.find(({ status }) => status === "blocked");
     if (blocked || stall) return {
       summary: blocked ? sessionLabel(blocked.agent) : "A lane run has stalled", label: "Stalled run", rank: 3,
       at: blocked?.at ?? stall?.startedAt ?? stall?.updatedAt, session: blocked,
     };
-    const waiting = live.filter(({ status }) => status === "waiting");
-    const session = waiting.find(({ wait, agent }) => wait || agent.delegation?.waitingFor === "input");
+    const session = live.find((item) => item.status === "waiting" && inputWait(item));
     const wait = session?.wait ?? unmatchedWait;
     if (session || wait) {
-      const approval = wait?.kind === "approval" || session?.run?.status === "waiting_approval";
-      const label = approval ? "Waiting for approval" : "Waiting for input";
-      const question = asList(wait?.questions).map((item) => firstText(item?.question, item)).find(Boolean);
+      const label = inputWaitLabel(wait, session?.run);
+      const question = waitQuestion(wait);
       return { summary: question ?? (session ? sessionLabel(session.agent) : "Delegated session"),
         label, at: wait?.occurredAt ?? session?.at, session, rank: 2 };
     }
-    const decision = decisions.find(({ urgency }) => urgency === "incident" || urgency === "blocking_today");
+    const decision = decisions.find(({ status, urgency }) => status === "pending" && (urgency === "incident" || urgency === "blocking_today"));
     return decision && { summary: decision.title, label: "Blocking decision", at: decision.createdAt, rank: 1 };
   }
 
-  function fleetFocus(directory, health, linkedPrs, laneByAgent, now) {
-    const lanes = directory.map(({ lane }) => lane);
-    const entries = new Map(directory.map((entry) => [entry.lane.id, { ...entry, sessions: [], merged: new Set() }]));
+  function trackFleetSessions(health, now) {
     const byThread = new Map(health.agents.filter(({ externalRef }) => externalRef)
       .map((agent) => [threadKey(agent.hostId, agentThread(agent)), agent]));
     const latest = new Map((health.latestRuns ?? health.activeRuns).map((run) => [run.agentId, run]));
     const stalled = new Map(health.stalledRuns.map((run) => [run.agentId, run]));
     const waits = new Map();
-    const unmatched = new Map();
+    const unmatched = [];
     for (const wait of [...health.waits].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))) {
+      if (wait.resolvedAt) continue;
       const agent = byThread.get(threadKey(wait.hostId, wait.threadId));
       if (agent) {
         if (!waits.has(agent.id)) waits.set(agent.id, wait);
       } else if (!pastWaitWindow(wait.occurredAt, now)) {
-        const { laneId } = waitOwner(wait, health, lanes);
-        if (laneId && !unmatched.has(laneId)) unmatched.set(laneId, wait);
+        unmatched.push(wait);
       }
     }
-    for (const session of fleetSessions(health)) {
-      const id = session.agent.id;
-      const entry = entries.get(laneByAgent.get(id)?.id);
-      if (entry) entry.sessions.push(focusSession(session, latest.get(id), stalled.get(id), waits.get(id), now));
+    const sessions = fleetSessions(health).map((session) => {
+      const { id } = session.agent;
+      return focusSession(session, latest.get(id), stalled.get(id), waits.get(id), now);
+    });
+    return { byThread, sessions, unmatched };
+  }
+
+  function fleetFocus(directory, health, linkedPrs, laneByAgent, now) {
+    const lanes = directory.map(({ lane }) => lane);
+    const entries = new Map(directory.map((entry) => [entry.lane.id, { ...entry, sessions: [], merged: new Set() }]));
+    const totals = new Map((health.laneAgentCounts ?? []).map((count) => [count.laneId, count]));
+    const { byThread, sessions: tracked, unmatched } = trackFleetSessions(health, now);
+    const unmatchedByLane = new Map();
+    for (const wait of unmatched) {
+      const { laneId } = waitOwner(wait, health, lanes);
+      if (laneId && !unmatchedByLane.has(laneId)) unmatchedByLane.set(laneId, wait);
+    }
+    for (const session of tracked) {
+      entries.get(laneByAgent.get(session.agent.id)?.id)?.sessions.push(session);
     }
 
     const dayStart = Date.parse(utcDay(now));
@@ -2830,12 +3006,18 @@ dialog.fleet-inspector {
       const live = sessions.filter(liveFleetSession);
       const workers = live.filter(({ agent, status }) => agent.role === "worker" && agent.id !== lane.ownerAgentId && status !== "blocked");
       const history = sessions.filter(({ status }) => status === "finished" || status === "stale");
-      const recent = history.filter(({ at }) => timeValue(at) >= now - dayMs);
-      const stale = history.filter(({ status }) => status === "stale").length;
-      const running = live.filter(({ status }) => status === "running").length;
+      const recent = history.filter(({ status, run }) => status === "finished"
+        && timeValue(run.completedAt) >= now - dayMs && timeValue(run.completedAt) <= now);
+      const staleRows = history.filter(({ status }) => status === "stale").length;
+      const counts = totals.get(lane.id);
+      const historyTotal = Math.max(history.length, (counts?.finished ?? 0) + (counts?.stale ?? 0));
       const stall = health.stalledRuns.find((run) => run.laneId === lane.id && !laneByAgent.has(run.agentId));
-      const blocker = focusBlocker(live, stall, unmatched.get(lane.id), decisions);
-      return { ...entry, manager, live, workers, history, recent, finished: history.length - stale, stale, running, blocker };
+      const wait = unmatchedByLane.get(lane.id);
+      const blocker = focusBlocker(live, stall, wait, decisions);
+      const waiting = laneWaiting(decisions, manager, live, wait);
+      const state = laneState(lane, entry.goal, entry.alerts.some(isOwnerAlert), waiting);
+      return { ...entry, manager, live, workers, history, historyTotal, recent, finished: history.length - staleRows,
+        stale: staleRows, blocker, waiting, state };
     });
   }
   function fleetDot() {
@@ -2851,13 +3033,14 @@ dialog.fleet-inspector {
     return node;
   }
   function fleetWork({ goal, merged }) {
-    const score = goal?.metricTarget > 0 && Number.isFinite(goal.metricCurrent) ? percent(goal.metricCurrent / goal.metricTarget) : "";
+    const progress = goalMetric(goal);
     const prs = `${number(merged.size)} ${merged.size === 1 ? "PR" : "PRs"}`;
-    return `${prs} merged today${score ? ` · OKR ${score}` : ""}`;
+    return `${prs} merged today${progress ? ` · ${progress}` : ""}`;
   }
-  const fleetHistoryLabel = ({ finished, stale }) => `${number(finished)} finished · ${number(stale)} stale`;
+  const fleetHistoryLabel = ({ history, historyTotal, finished, stale }) => historyTotal > history.length
+    ? `History (${number(historyTotal)})` : `${number(finished)} finished · ${number(stale)} stale`;
   function fleetAction(label, press, className = "fleet-action", glyph = "chev") {
-    const action = button(label, () => press(action), className);
+    const action = button(label, (event) => press(action, event), className);
     if (glyph) action.append(icon(glyph));
     return action;
   }
@@ -2890,17 +3073,20 @@ dialog.fleet-inspector {
     return group("div", "fleet-attention-copy", el("p", summary),
       group("p", "fleet-warn lineup", el("span", label), ...(at ? [age(at)] : [])));
   }
+  function cleanGoalStatement(statement) {
+    return (statement ?? "").trim()
+      .replace(/^(?:\[[^\]\n]+\]\s*|[^:\n]{0,100}\b(?:stretch OKR|(?:weekly )?objective)[^:\n]*:\s*|Portfolio[^\n]*?(?::|\.\s+)\s*)+/i, "")
+      .trim();
+  }
   function laneGoalContent(goal, lane, openGoals, showPlan = false) {
     if (!goal) return [el("p", "No weekly goal.", "fleet-meta")];
     const plan = decodeDetail(goal.weeklyPlan);
-    const statement = (goal.statement ?? "").replace(/^\[[^\]]+\]\s*/, "")
-      .replace(/^[^:\n]{0,100}\b(?:stretch OKR|(?:weekly )?objective)[^:\n]*:\s*/i, "")
-      .replace(/^Portfolio[^\n]*?(?::|\.\s+)\s*/i, "").trim();
+    const statement = cleanGoalStatement(goal.statement);
     const results = new Map();
     const addResult = (id, progress, title, detail) => {
       if (!title || results.has(id)) return;
       const score = typeof progress === "number" ? number(progress) : String(progress ?? "—");
-      results.set(id, { title, score, detail });
+      results.set(id, { title: title.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase()), score, detail });
     };
     const items = asList(Array.isArray(plan) ? plan : plan?.krs ?? plan?.keyResults ?? goal.keyResults);
     for (const [index, item] of items.entries()) {
@@ -2929,7 +3115,7 @@ dialog.fleet-inspector {
       const planned = items.find((item) => firstText(item?.step)?.startsWith(`${match[1]} `))?.step;
       addResult(match[1].toUpperCase(), match[3], firstText(definition, planned?.replace(/^KR\d+\s+(?:[\d,]+\/[\d,]+\s*:?\s*)?/i, "")));
     }
-    const narrative = firstText(plan?.objective, statement) ?? "Weekly goal";
+    const narrative = cleanGoalStatement(firstText(plan?.objective)) || statement || "Weekly goal";
     const headline = narrative.replace(/\s*\(KR\d+\s+[\d.]+\s*:[^)]*\)/gi, "").trim() || narrative;
     const keyResults = [...results.values()];
     const remaining = keyResults.length - 3;
@@ -2975,13 +3161,13 @@ dialog.fleet-inspector {
       ? [group("ul", "goal-plan", ...planItems.map((item) => group("li", "", detailValue(planItem(item) ?? item))))] : [])];
   }
   function fleetCard(entry, sheet, inspect, openGoals) {
-    const { lane, goal, live, blocker, manager, workers, history } = entry;
-    const title = group("h3", "", fleetOpener(lane.name, (trigger) => sheet(entry, "live", trigger), "fleet-lane-title"));
-    const input = live.find(({ agent, wait }) => wait || agent.delegation?.waitingFor === "input");
+    const { lane, goal, live, blocker, manager, workers, historyTotal } = entry;
+    const title = group("h3", "", fleetOpener(lane.name, () => sheet(entry, "live"), "fleet-lane-title"));
+    const input = live.find((session) => session.status === "waiting" && inputWait(session));
     const current = input ?? (live.includes(manager) ? manager : undefined) ?? live.find(({ status }) => status === "running")
       ?? live.find(({ status }) => status === "waiting") ?? manager ?? live[0];
     const status = current?.status === "running" ? "Running" : current?.status === "waiting"
-      ? sessionStatus(current.status, current.agent, current.wait) : "Idle";
+      ? input ? inputWaitLabel(input.wait, input.run) : sessionStatus(current.status, current.agent, current.wait) : "Idle";
     const visible = workers.slice(0, 3);
     const open = (session, trigger) => inspect(entry, session, trigger);
     return group("article", `fleet-box fleet-card${blocker ? " fleet-attention" : ""}`,
@@ -2991,9 +3177,9 @@ dialog.fleet-inspector {
       fleetOpener("Inspect session", (trigger) => inspect(entry, blocker?.session ?? current, trigger), "fleet-action"),
       ...(visible.length ? [fleetSessionList(visible, open)] : []),
       ...(visible.length < workers.length ? [fleetOpener(`View all ${number(workers.length)} live Workers`,
-        (trigger) => sheet(entry, "live", trigger), "fleet-action")] : []),
-      ...(history.length ? [group("div", "fleet-history", fleetOpener(fleetHistoryLabel(entry),
-        (trigger) => sheet(entry, "history", trigger), "fleet-action"))] : []));
+        () => sheet(entry, "live"), "fleet-action")] : []),
+      ...(historyTotal ? [group("div", "fleet-history", fleetOpener(fleetHistoryLabel(entry),
+        () => sheet(entry, "history"), "fleet-action"))] : []));
   }
   function fleetDependencies(entries, decisions, parents, laneByAgent) {
     const agents = entries.flatMap(({ sessions }) => sessions.map(({ agent }) => agent));
@@ -3119,6 +3305,13 @@ dialog.fleet-inspector {
     closeFleetDialogs();
     openRoute(destination);
   });
+  function showSessionInspector(lane, session, health, fromSheet = false) {
+    inspected = { lane, sessionId: session?.agent.id };
+    inspectorBack.hidden = !fromSheet;
+    pressedBackdrop = false;
+    renderInspector(lane, session, health);
+    inspector.showModal();
+  }
   function renderInspector(lane, session, health, display = orchestrationDisplay(health, []).display) {
     const selection = inspected;
     const { agent, status, wait } = session ?? { status: "idle" };
@@ -3128,7 +3321,9 @@ dialog.fleet-inspector {
       .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s<>]+|(?:[\w.+-]+@)?(?:[\w-]+\.)+[a-z]{2,}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b/gi, "[redacted]");
     const active = health.activeRuns.filter(({ agentId, completedAt }) => agentId === agent?.id && !completedAt);
     const latest = (health.latestRuns ?? health.activeRuns).find(({ agentId }) => agentId === agent?.id);
-    const label = sessionStatus(status, agent, wait);
+    const label = status === "waiting" && inputWait({ agent, wait, run: latest })
+      ? inputWaitLabel(wait, latest) : sessionStatus(status, agent, wait);
+    const question = waitQuestion(wait);
     const running = active.find(({ status }) => status === "running");
     const doing = status === "blocked" ? "Run stalled" : status === "stale" ? "Stale wait"
       : status === "waiting" ? label : running?.startedAt ? `${words(agent.role)} run started ${timestamp(running.startedAt)}`
@@ -3146,7 +3341,7 @@ dialog.fleet-inspector {
     inspectorData.replaceChildren(
       el("p", subtitle, "muted"),
       field("Status", pill(label, status === "blocked" || status === "waiting" ? "warn" : status === "running" ? "good" : "")),
-      field("Doing now", el("p", doing)),
+      field("Doing now", el("p", question && status === "waiting" ? `${doing} · ${clean(question)}` : doing)),
       field("Last result", result),
       field("Open items", openItems));
     inspectorNavigation.hidden = !lane;
@@ -3171,9 +3366,9 @@ dialog.fleet-inspector {
     });
   }
 
-  function openFleetSheet(entry, initialTab, trigger, inspect) {
-    const { lane, live, recent, history, finished, stale, blocker, manager } = entry;
-    const options = [["live", "Live", live.length], ["recent", "Recent", recent.length], ["history", "Finished & Stale", history.length]];
+  function openFleetSheet(entry, initialTab, inspect) {
+    const { lane, live, recent, history, historyTotal, finished, stale, blocker, manager } = entry;
+    const options = [["live", "Live", live.length], ["recent", "Recent", recent.length], ["history", "History", historyTotal]];
     const pageSize = 6;
     let selected;
     let scope = finished ? "finished" : "stale";
@@ -3215,7 +3410,7 @@ dialog.fleet-inspector {
       const paged = selected !== "live";
       const start = page * pageSize;
       const visible = paged ? rows.slice(start, start + pageSize) : rows;
-      const empty = selected === "live" ? "No live sessions." : selected === "recent" ? "No sessions settled in the last 24 hours."
+      const empty = selected === "live" ? "No live sessions." : selected === "recent" ? "No finished sessions in the last 24 hours."
         : selected === "history" && !history.length ? "No finished or stale sessions."
           : scope === "finished" ? "No finished sessions." : "No stale sessions.";
       const content = [];
@@ -3224,7 +3419,13 @@ dialog.fleet-inspector {
         content.push(el("p", `Manager ${managerState} · ${fleetWork(entry)}`, "fleet-meta"));
         if (blocker) content.push(group("div", "fleet-box fleet-attention", fleetBlocker(blocker)));
       }
-      if (selected === "history" && stale) content.push(historyFilters);
+      if (selected === "history") {
+        content.push(el("p", "Includes worker sub-sessions", "fleet-meta"));
+        if (historyTotal > history.length) {
+          content.push(el("p", `Showing latest ${number(history.length)} of ${number(historyTotal)}`, "fleet-meta"));
+        }
+        if (stale && finished) content.push(historyFilters);
+      }
       content.push(visible.length ? fleetSessionList(visible, (session, opener) => inspect(entry, session, opener, undefined, true))
         : el("p", empty, "fleet-meta"));
       if (paged && rows.length > pageSize) {
@@ -3245,13 +3446,14 @@ dialog.fleet-inspector {
     }
     const prev = fleetAction("Prev", () => paginate(-1), "fleet-action", null);
     const next = fleetAction("Next", () => paginate(1), "fleet-action", null);
-    byId("fleet-sheet-heading").textContent = lane.name;
+    const heading = byId("fleet-sheet-heading");
+    heading.textContent = lane.name;
     sheetDetail.href = laneHref(lane);
     sheetTopology.href = topologyHref(lane);
     sheetTabs.replaceChildren(...tabs);
     select(initialTab);
-    trigger.focus({ preventScroll: true });
     fleetSheet.showModal();
+    heading.focus({ preventScroll: true });
     fleetSheet.scrollTop = 0;
   }
 
@@ -3480,13 +3682,8 @@ dialog.fleet-inspector {
     const body = el("div", "", "stack");
     target.append(body);
     let health;
-    function inspect(lane, session, trigger, _blocker, fromSheet) {
-      inspected = { lane, sessionId: session?.agent.id };
-      inspectorBack.hidden = !fromSheet;
-      pressedBackdrop = false;
-      renderInspector(lane, session, health);
-      trigger?.focus({ preventScroll: true });
-      inspector.showModal();
+    function inspect(lane, session, _trigger, _blocker, fromSheet) {
+      showSessionInspector(lane, session, health, fromSheet);
     }
     if (selected.topologySlug) {
       const laneSelect = el("select");
@@ -3542,20 +3739,21 @@ dialog.fleet-inspector {
     let showQuiet = false;
     let entries;
     const inspectSession = (entry, ...args) => inspect(entry.lane, ...args);
-    const openSheet = (entry, tab, trigger) => openFleetSheet(entry, tab, trigger, inspectSession);
+    const openSheet = (entry, tab) => openFleetSheet(entry, tab, inspectSession);
     const filters = segments([["active", "Active"], ["all", "All lanes"]], "active", (value) => {
       showAll = value === "all";
       showQuiet = false;
       render();
     }, "Lane filter", "seg fleet-filter");
-    overview.append(el("h2", "Lane goals"), group("div", "fleet-strip", status, filters), catalog);
-    body.append(overview);
+    overview.append(group("div", "fleet-strip", status, filters), catalog);
+    body.append(section("Lane goals", null, overview));
 
     function render(focusQuiet = false) {
-      const attention = entries.filter(({ blocker }) => blocker).sort((a, b) => b.blocker.rank - a.blocker.rank);
-      const working = entries.filter((entry) => !entry.blocker && entry.live.length);
-      const idle = entries.filter((entry) => !entry.blocker && !entry.live.length);
-      const running = working.filter((entry) => entry.running);
+      const active = activeLaneEntries(entries);
+      const attention = active.filter(({ blocker }) => blocker).sort((a, b) => b.blocker.rank - a.blocker.rank);
+      const running = active.filter((entry) => !entry.blocker && entry.live.length);
+      const idle = active.filter((entry) => !entry.blocker && !entry.live.length);
+      const inactive = showAll ? entries.filter(({ lane }) => lane.status !== "active") : [];
       status.textContent = `${number(attention.length)} attention · ${number(running.length)} running · ${number(idle.length)} idle`;
       const section = (title, lanes, empty) => group("section", "fleet-section", el("h2", title),
         lanes.length ? group("div", "fleet-cards", ...lanes.map((entry) => fleetCard(entry, openSheet, inspectSession, openGoals)))
@@ -3564,9 +3762,9 @@ dialog.fleet-inspector {
       const quiet = group("section", "fleet-section", el("h2", "Quiet / idle"));
       let toggle;
       if (idle.length && !showAll) {
-        toggle = fleetAction(showQuiet ? "Hide idle lanes" : quietLabel, () => {
+        toggle = fleetAction(showQuiet ? "Hide idle lanes" : quietLabel, (_trigger, event) => {
           showQuiet = !showQuiet;
-          render(true);
+          render(!pointerActivation(event));
         }, "fleet-action", showQuiet ? "down" : "chev");
         toggle.setAttribute("aria-expanded", String(showQuiet));
         quiet.append(toggle);
@@ -3575,13 +3773,13 @@ dialog.fleet-inspector {
         quiet.append(group("div", "fleet-cards", ...idle.map((entry) => fleetCard(entry, openSheet, inspectSession, openGoals))));
       } else if (!idle.length) quiet.append(el("p", "No idle lanes.", "fleet-meta"));
       catalog.replaceChildren(...(attention.length ? [section("Blocked lanes", attention, "")] : []),
-        section("Active lanes", working, "No active lanes."), quiet);
+        section("Active lanes", running, "No active lanes."), quiet,
+        ...(inactive.length ? [section("Paused and archived", inactive, "")] : []));
       if (focusQuiet) toggle?.focus({ preventScroll: true });
     }
     load(catalog, readLaneDirectory, (result) => {
       health = result.health;
-      const { laneByAgent } = fleetScope(result.directory.map(({ lane }) => lane), health.agents);
-      entries = fleetFocus(result.directory, health, result.linkedPrs, laneByAgent, result.now);
+      entries = result.entries;
 
       // Keep modal openers connected so native dialog focus return works even during refresh.
       if (!fleetSheet.open && !inspector.open) render();
@@ -3642,11 +3840,16 @@ dialog.fleet-inspector {
       const labels = hostLabels(health);
       const linked = new Set(detail.prs.map(githubPrKey));
       const scopedPrs = prs.filter((pr) => linked.has(githubPrKey(pr)) || repositoryLane(pr.repository, lanes)?.id === lane.id);
-      const state = laneState(lane, goal, scopedAlerts.length > 0, decisions.length > 0
-        || agents.some(({ id, status }) => id === lane.ownerAgentId && status === "waiting"));
+      const { sessions, unmatched } = trackFleetSessions(health, Date.now());
+      const tracked = sessions.filter(({ agent }) => assigned.has(agent.id));
+      const manager = tracked.find(({ agent }) => agent.id === lane.ownerAgentId)
+        ?? tracked.find(({ agent }) => ["chief_pm", "manager", "lane_manager"].includes(agent.role));
+      const wait = unmatched.find((item) => waitOwner(item, health, lanes).laneId === lane.id);
+      const waiting = laneWaiting(decisions, manager, tracked, wait);
+      const state = laneState(lane, goal, scopedAlerts.some(isOwnerAlert), waiting);
 
       setTitle(lane.name);
-      stateBadge.textContent = laneLabels[state];
+      stateBadge.textContent = state === "waiting" ? waiting.label : laneLabels[state];
       stateBadge.className = `pill ${state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : ""}`;
       let selectedAgentRow;
       panels = {
@@ -3669,6 +3872,7 @@ dialog.fleet-inspector {
           rows(["Activity", "Kind", "Time"], timeline.map((event) => dataRow(event.summary, words(event.kind), timestamp(event.at))), "No recent activity.")],
       };
       body.replaceChildren(group("section", "band weekly-goal", el("h2", "Weekly Goal"), goalProgress(goal),
+        ...(waiting?.detail ? [note(`${waiting.label} · ${waiting.detail}`)] : []),
         ...goalDetails(goal, lane, openGoals, decisions, scopedAlerts)),
         opsBand("Open Decisions", decisions.map((decision) => opsRow(decision.title, decision.recommendation,
           pill(words(decision.urgency)), pill(words(decision.status), "warn"), age(decision.createdAt))), "No open decisions."),
@@ -4540,12 +4744,13 @@ dialog.fleet-inspector {
     const href = node?.getAttribute?.("href");
     return href?.startsWith("#") ? href : undefined;
   }
-  function rememberPage(trigger) {
+  function rememberPage(trigger, pointer = false) {
     const entry = currentPage();
     entry.y = window.scrollY ?? 0;
     entry.title = pageTitle.textContent;
     const source = trigger ?? document.activeElement;
-    if (source && (view.contains(source) || source === byId("hosts"))) entry.anchor = anchorFor(source) ?? entry.anchor;
+    if (pointer) entry.anchor = undefined;
+    else if (source && (view.contains(source) || source === byId("hosts"))) entry.anchor = anchorFor(source) ?? entry.anchor;
   }
   function restoreAnchor(anchor) {
     if (!anchor) return false;
@@ -4571,13 +4776,13 @@ dialog.fleet-inspector {
     writeRoute("replaceState");
     renderPage(true);
   }
-  function openRoute(hash, trigger, fromHashChange = false) {
+  function openRoute(hash, trigger, fromHashChange = false, pointer = false) {
     if (!started || sessionEnded) return;
     const [root, ...children] = routeChain(hash, activeTab);
     const tab = root.slice(1);
     const leaf = children.at(-1) ?? root;
     if (tab === activeTab && leaf === currentPage().hash && !fromHashChange) return;
-    rememberPage(trigger);
+    rememberPage(trigger, pointer);
     if (fromHashChange) historyIndex++;
     const switched = tab !== activeTab;
     activeTab = tab;
@@ -4586,7 +4791,7 @@ dialog.fleet-inspector {
     if (ancestor >= 0) {
       stack.length = ancestor + 1;
       writeRoute("replaceState");
-      renderPage(true, true);
+      renderPage(true, !pointer);
       return;
     }
     if (switched) {
@@ -4605,7 +4810,7 @@ dialog.fleet-inspector {
       const parentIndex = stack.findIndex(({ hash }) => hash === parent);
       if (parentIndex >= 0) stack.length = parentIndex + 1;
       else {
-        stack.push({ ...pageEntry(parent), anchor: leaf });
+        stack.push({ ...pageEntry(parent), anchor: pointer ? undefined : leaf });
         writeRoute(fromHashChange ? "replaceState" : "pushState");
         fromHashChange = false;
       }
@@ -4656,7 +4861,7 @@ dialog.fleet-inspector {
       view.append(note("Open the CLI’s dashboard URL with its token fragment."));
     } else {
       const snapshot = { updatedAt: null, restore: focus ? { entry, anchor: opener } : undefined, loads: [{
-        request: () => Promise.all([read("/v1/hosts"), read("/v1/decisions?status=pending&authority=owner")]),
+        request: () => Promise.all([read("/v1/hosts"), read(pendingDecisionsPath)]),
         render: renderStatus,
       }] };
       activeView = mountingView = snapshot;
@@ -4696,8 +4901,9 @@ dialog.fleet-inspector {
     if (!hash) return;
     event.preventDefault();
     if (trigger.getAttribute("aria-disabled") === "true") return;
+    blurPointerControl(trigger, event);
     if (trigger.dataset.tab) switchTab(trigger.dataset.tab);
-    else openRoute(hash, trigger);
+    else openRoute(hash, trigger, false, pointerActivation(event));
   });
   window.addEventListener("popstate", (event) => {
     if (!started || sessionEnded || !Number.isInteger(event.state?.ostrom)) return;
@@ -4717,8 +4923,8 @@ dialog.fleet-inspector {
   window.addEventListener("hashchange", () => {
     if (!returningToRoot && location.hash !== currentPage().hash) openRoute(location.hash, undefined, true);
   });
-  const hydrated = (token || proxyAuth) && globalThis.indexedDB ? hydrateSnapshots().catch(() => {}) : undefined;
-  if (hydrated) {
+  hydrated = (token || proxyAuth) ? hydrateSnapshots().catch(() => {}) : undefined;
+  if (hydrated && (globalThis.indexedDB || !proxyAuth && globalThis.crypto?.subtle)) {
     // Give the device cache a moment so a cold launch opens on the last snapshot rather than placeholders.
     void Promise.race([hydrated, new Promise((resolve) => setTimeout(resolve, 150))]).then(() => {
       startNavigation();

@@ -1,5 +1,5 @@
 // Caches only the static app shell. API data (/v1/*), /legacy and every other path stay on the network.
-const shellCache = "ostrom-shell-v15";
+const shellCache = "ostrom-shell-v17";
 const shellTypes = new Map([
   ["/", "text/html"],
   ["/manifest.webmanifest", "application/manifest+json"],
@@ -57,7 +57,10 @@ async function respond(event, path) {
     const timeout = new Promise((resolve) => { timer = setTimeout(resolve, navigationTimeout); });
     try {
       const response = await Promise.race([network, timeout]);
-      if (response) return response;
+      if (response) {
+        if (authFailure(response) || response.status < 500) return response;
+        return (await cached) ?? response;
+      }
     } catch {
       // Offline: fall back to the cached shell below.
     } finally {

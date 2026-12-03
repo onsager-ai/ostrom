@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
 const origin = "https://dashboard.example";
+const shellCache = "ostrom-shell-v17";
 const shellPaths = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-512-maskable.png",
   "/apple-touch-icon.png"];
 const contentTypes: Record<string, string> = { "/": "text/html; charset=utf-8", "/manifest.webmanifest": "application/manifest+json; charset=utf-8" };
@@ -29,8 +30,8 @@ type Network = (input: string | { url: string }, init?: RequestInit) => Promise<
 
 type DeletionEvent = "onsuccess" | "onerror" | "onblocked";
 
-async function serviceWorker(network: Network, { immediateTimeout = false, deletionEvent = "onsuccess" }: {
-  immediateTimeout?: boolean; deletionEvent?: DeletionEvent | "throw";
+async function serviceWorker(network: Network, { immediateTimeout = false, deletionEvent = "onsuccess", hasWindow = true }: {
+  immediateTimeout?: boolean; deletionEvent?: DeletionEvent | "throw"; hasWindow?: boolean;
 } = {}) {
   const source = await readFile(new URL("./pwa/sw.js", import.meta.url), "utf8");
   const listeners = new Map<string, (event: object) => void>();
@@ -60,6 +61,7 @@ async function serviceWorker(network: Network, { immediateTimeout = false, delet
       async claim() { claimed = true; },
       async matchAll(options: unknown) {
         clientQueries.push({ claimed, options: structuredClone(options) });
+        if (!hasWindow) return [];
         const client = { postMessage(message: unknown) { posted.push(structuredClone(message)); } };
         return claimed ? [client, client] : [client];
       },
@@ -97,7 +99,7 @@ async function serviceWorker(network: Network, { immediateTimeout = false, delet
   }
   const request = (path: string, { method = "GET", mode = path === "/" ? "navigate" : "no-cors", host = origin } = {}) =>
     ({ request: { url: `${host}${path}`, method, mode } });
-  const shell = () => [...(stores.get("ostrom-shell-v15")?.keys() ?? [])].sort();
+  const shell = () => [...(stores.get(shellCache)?.keys() ?? [])].sort();
   return { stores, posted, clientQueries, deletedDatabases, fetches, dispatch, request, shell };
 }
 
@@ -138,7 +140,7 @@ test("the service worker never stores a redirected, opaque, failed, or wrong-typ
   }
 });
 
-test("a page load prefers the network, falls back to the cached shell offline, and purges on 401, 403 or a login redirect", async () => {
+test("a page load falls back to the shell offline or during gateway errors and purges on authentication failure", async () => {
   let online = true;
   let failure: FakeResponse | undefined;
   const worker = await serviceWorker(async (input) => {
@@ -157,8 +159,19 @@ test("a page load prefers the network, falls back to the cached shell offline, a
   assert.equal(icon.result?.label, "fresh");
 
   online = true;
+  for (const status of [502, 503, 504]) {
+    failure = response("gateway error", { status });
+    const result = await worker.dispatch("fetch", worker.request("/"));
+    assert.equal(result.result?.label, "fresh", `HTTP ${status} falls back to the shell`);
+    assert.deepEqual(worker.deletedDatabases, []);
+  }
+  worker.stores.delete(shellCache);
+  const uncached = await worker.dispatch("fetch", worker.request("/"));
+  assert.equal(uncached.result, failure, "a first visit still receives the gateway response");
+  failure = undefined;
+
   for (const bad of [response("401", { status: 401, contentType: "text/plain" }), response("403", { status: 403, contentType: "text/plain" }),
-    response("login", { type: "opaqueredirect", status: 0 }), response("redirected", { redirected: true })]) {
+    response("login", { type: "opaqueredirect", status: 0 }), response("redirected", { redirected: true, status: 502 })]) {
     await worker.dispatch("install");
     worker.stores.set("ostrom-shell-v1", new Map());
     worker.posted.length = 0;
@@ -171,6 +184,17 @@ test("a page load prefers the network, falls back to the cached shell offline, a
     assert.deepEqual(worker.posted, [{ type: "SESSION_ENDED" }], bad.label);
     failure = undefined;
   }
+});
+
+test("an authentication failure purges IndexedDB without an open window", async () => {
+  const expired = response("expired", { status: 403 });
+  const worker = await serviceWorker(async (input) => typeof input === "string" ? shellResponse(input) : expired, { hasWindow: false });
+  await worker.dispatch("install");
+  const { result } = await worker.dispatch("fetch", worker.request("/"));
+  assert.equal(result, expired);
+  assert.deepEqual([...worker.stores.keys()], []);
+  assert.deepEqual(worker.deletedDatabases, ["ostrom-pwa-cache-v1"]);
+  assert.deepEqual(worker.posted, []);
 });
 
 test("a slow launch opens the cached shell, and a late 401 still purges it and tells every window", async () => {
@@ -198,17 +222,17 @@ test("activation drops older Ostrom caches and announces the new shell to window
   const worker = await serviceWorker(async (input) => shellResponse(String(input)));
   await worker.dispatch("install");
   worker.stores.set("ostrom-shell-v1", new Map());
-  worker.stores.set("ostrom-shell-v14", new Map());
+  worker.stores.set("ostrom-shell-v16", new Map());
   worker.stores.set("unrelated", new Map());
   await worker.dispatch("activate");
-  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v15", "unrelated"]);
+  assert.deepEqual([...worker.stores.keys()].sort(), [shellCache, "unrelated"]);
   assert.deepEqual(worker.clientQueries, [{ claimed: true, options: { type: "window" } }]);
   assert.deepEqual(worker.posted, [
-    { type: "ostrom-shell-updated", version: "ostrom-shell-v15" },
-    { type: "ostrom-shell-updated", version: "ostrom-shell-v15" },
+    { type: "ostrom-shell-updated", version: shellCache },
+    { type: "ostrom-shell-updated", version: shellCache },
   ]);
   await worker.dispatch("message", { data: { type: "IGNORED" } });
-  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v15", "unrelated"]);
+  assert.deepEqual([...worker.stores.keys()].sort(), [shellCache, "unrelated"]);
   assert.deepEqual(worker.deletedDatabases, []);
   await worker.dispatch("message", { data: { type: "PURGE_CACHE" } });
   assert.deepEqual([...worker.stores.keys()], ["unrelated"]);
