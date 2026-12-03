@@ -25,7 +25,7 @@ PWA_GATE_PORT=0 node scripts/pwa-gate-preview.ts >"$work/address" 2>"$output/pre
 preview_pid=$!
 ready=0
 for ((attempt = 0; attempt < 60; attempt++)); do
-  kill -0 "$preview_pid"
+  if ! kill -0 "$preview_pid" 2>/dev/null; then break; fi
   if IFS= read -r origin <"$work/address" &&
     curl --silent --fail --max-time 1 "$origin/v1/health" | jq -e '.ok == true' >/dev/null; then
     ready=1

@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 
@@ -51,42 +53,51 @@ function verifyChecks(repo, sha) {
   if (refused.length) throw new Error(refused.join(". "));
 }
 
-function readTargets() {
-  const path = process.env.OSTROM_PROMOTION_CONFIG;
-  if (!path) throw new Error("Set OSTROM_PROMOTION_CONFIG to the two-host deployment configuration");
-  const config = JSON.parse(readFileSync(path, "utf8"));
-  return ["platform", "worker"].map((role) => {
-    const { ssh, checkout, database, units } = config[role] ?? {};
-    const systemdUnit = role === "platform" ? /^ostrom-(platform|dashboard)\.service$/
-      : /^(?:ostrom-connector|ostromd(?:@[\w.-]+)?)\.service$/;
-    if (typeof ssh !== "string" || !/^(?:[\w.-]+@)?[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(ssh) ||
-        typeof checkout !== "string" || !checkout.startsWith("/") ||
-        typeof database !== "string" || !database.startsWith("/") ||
-        !Array.isArray(units) || !units.length || units.some((unit) => typeof unit !== "string" || !systemdUnit.test(unit))) {
-      throw new Error(`Invalid ${role} deployment target`);
-    }
-    return { role, ssh, checkout, database, units };
-  });
+const platformUnits = ["ostrom-platform.service", "ostrom-dashboard.service", "ostrom-status-mcp.service"];
+const shellQuote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+
+function platformCommand(ssh, args) {
+  const input = readFileSync(deployment);
+  const bound = { input, encoding: "utf8", stdio: ["pipe", "pipe", "inherit"] };
+  if (!ssh) return execFileSync("bash", ["-s", "--", ...args], bound).trim();
+  const command = "bash -s -- " + args.map(shellQuote).join(" ");
+  return execFileSync("ssh", ["-o", "BatchMode=yes", "--", ssh, command], bound).trim();
 }
 
-const shellQuote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
-function hostCommand(target, mode, sha, previous = "") {
-  const args = [mode, sha, previous, target.checkout, target.database, ...target.units];
-  const input = readFileSync(deployment);
-  if (target.ssh === "local") {
-    return execFileSync("bash", ["-s", "--", ...args], { input, encoding: "utf8", stdio: ["pipe", "pipe", "inherit"] }).trim();
+function rollout(values, sha) {
+  // An explicit disposable target defaults to local even if the operator has an SSH target set.
+  const ssh = values["target-dir"] ? undefined : process.env.OSTROM_DEPLOY_SSH;
+  if (ssh && !/^(?:[\w.-]+@)?[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(ssh)) throw new Error("Invalid OSTROM_DEPLOY_SSH");
+  const units = values.units?.split(",") ?? platformUnits;
+  if (units.some((unit) => !platformUnits.includes(unit))) throw new Error("--units must name Ostrom platform units");
+  if (values["restart-cmd"] && (!values["target-dir"] || !values["db-path"] || !values["restart-cmd"].startsWith("/"))) {
+    throw new Error("--restart-cmd requires a local --target-dir, --db-path and an absolute executable path");
   }
-  const command = "bash -s -- " + args.map(shellQuote).join(" ");
-  return execFileSync("ssh", ["-o", "BatchMode=yes", "--", target.ssh, command], {
-    input, encoding: "utf8", stdio: ["pipe", "pipe", "inherit"],
-  }).trim();
+
+  const args = [sha, values["target-dir"] ?? "", values["db-path"] ?? "", values["restart-cmd"] ?? "", ...units];
+  const [backup, previous] = platformCommand(ssh, ["backup", "", ...args]).split("\n");
+  if (!shaPattern.test(previous ?? "") || !backup) throw new Error("Platform did not report the rollback SHA and SQLite backup");
+  console.log(`Platform rollback SHA ${previous}, SQLite backup ${backup}`);
+  const status = platformCommand(ssh, ["deploy", previous, ...args]);
+  console.log(`Platform deployed ${sha}\n${status}`);
+
+  const defaultCliDir = join(homedir(), ".local/share/ostrom/ostrom-cli");
+  const cliDir = values["cli-dir"] ?? (!values["target-dir"] && existsSync(defaultCliDir) ? defaultCliDir : undefined);
+  if (cliDir) {
+    const status = platformCommand(undefined, ["cli", "", sha, cliDir, "", ""]);
+    console.log(`CLI checkout updated to ${sha}\n${status}`);
+  }
 }
 
 let sha;
 let rolloutStarted = false;
 try {
   const { values } = parseArgs({
-    options: { sha: { type: "string" }, repo: { type: "string", default: repository }, "dry-run": { type: "boolean" } },
+    options: {
+      sha: { type: "string" }, repo: { type: "string", default: repository }, "dry-run": { type: "boolean" },
+      "target-dir": { type: "string" }, "db-path": { type: "string" }, units: { type: "string" },
+      "restart-cmd": { type: "string" }, "cli-dir": { type: "string" },
+    },
   });
   if (values.repo !== repository) throw new Error(`--repo must be ${repository}`);
   sha = values.sha?.toLowerCase() ?? github(`repos/${values.repo}/git/ref/heads/main`).object?.sha;
@@ -95,18 +106,8 @@ try {
   if (values["dry-run"]) {
     console.log(`Dry run passed for ${sha}`);
   } else {
-    const targets = readTargets();
     rolloutStarted = true;
-    const backups = targets.map((target) => {
-      const [previous, backup] = hostCommand(target, "backup", sha).split("\n");
-      if (!shaPattern.test(previous ?? "") || !backup) throw new Error(`${target.role} did not report a rollback SHA and backup`);
-      console.log(`${target.role} rollback SHA ${previous}, SQLite backup ${backup}`);
-      return { target, previous };
-    });
-    for (const { target, previous } of backups) {
-      const status = hostCommand(target, "deploy", sha, previous);
-      console.log(`${target.role} deployed ${sha}\n${status}`);
-    }
+    rollout(values, sha);
   }
 } catch (error) {
   console.error(`${rolloutStarted ? "Promotion stopped" : "Promotion refused"} for ${sha ?? "unresolved SHA"}: ${error.message}`);

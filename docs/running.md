@@ -110,35 +110,24 @@ same `.github/workflows/ci.yml` run. The dry run prints the check statuses and e
 loading deploy configuration. The PWA gate's `ostrom-pwa-gate` Actions artifact contains the
 Duhem verdict, accessibility audit and captured screenshots.
 
-For a rollout, keep the host-specific configuration in a local JSON file and point
-`OSTROM_PROMOTION_CONFIG` at it. Fill in the platform and Worker host's SSH destination,
-existing service checkout, SQLite database and Ostrom systemd user units. Use `"local"` as
-the SSH destination for a service on the operator's current machine. The two checkouts must
-be clean and have access to GitHub. Both hosts need `sqlite3`.
+For an approved rollout, run the same command without `--dry-run`. Set `OSTROM_DEPLOY_SSH`
+to the platform host's SSH alias when running remotely. The platform checkout defaults to
+`~/github.com/onsager-ai/ostrom` and its database to `~/.local/state/ostrom/platform.sqlite`.
+The host needs Python 3 with its standard SQLite module. Promotion prints the previous commit
+SHA and verifies the mode-`0600` database backup at `platform.sqlite.pre-<short-sha>.bak`
+with SQLite's `quick_check` before switching the checkout or restarting any service.
 
-```json
-{
-  "platform": {
-    "ssh": "operator@platform.example.test",
-    "checkout": "/absolute/path/to/platform/checkout",
-    "database": "/absolute/path/to/platform.sqlite",
-    "units": ["ostrom-platform.service", "ostrom-dashboard.service"]
-  },
-  "worker": {
-    "ssh": "local",
-    "checkout": "/absolute/path/to/worker/checkout",
-    "database": "/absolute/path/to/worker.sqlite",
-    "units": ["ostromd.service"]
-  }
-}
-```
+The default user units are `ostrom-platform.service`, `ostrom-dashboard.service`, and
+`ostrom-status-mcp.service`. Pass a comma-separated subset with `--units` when appropriate.
+The optional CLI checkout is fast-forwarded independently, with no service restart. Its
+default path is `~/.local/share/ostrom/ostrom-cli` when present. Use `--cli-dir` to specify
+a different local checkout.
 
-Run the same command without `--dry-run` for an approved deployment. It backs up both databases
-into their respective `promotion-backups` directories with mode `0600` and prints each previous
-SHA before switching either checkout. It checks out the verified commit on both hosts, refreshes
-runtime dependencies when the package files changed, and restarts the configured Ostrom units.
-If a step fails after a checkout moved, use the printed SHA and database backup to roll back that
-host. Stop its Ostrom units before restoring a database.
+For a disposable rollout, pass `--target-dir`, `--db-path`, and the absolute path to an
+executable `--restart-cmd`. This uses the local checkout and database and runs the supplied
+script after switching to the verified SHA. If a real rollout fails after changing a
+checkout, use the printed rollback SHA and database backup. Stop the platform units before
+restoring the database.
 
 ## Dashboard decision delivery
 

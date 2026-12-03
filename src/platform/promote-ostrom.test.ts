@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
@@ -17,17 +17,19 @@ function green(name: "check" | "pwa-gate") {
     app: { slug: "github-actions" }, check_suite: { id: 7 } };
 }
 
-function run(t: TestContext, checks: object[][], { dryRun = false, runStatus = workflow.status, explicitSha = true } = {}) {
+function run(t: TestContext, checks: object[][], { dryRun = false, runStatus = workflow.status, explicitSha = true, local = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "promote-ostrom-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const deployed = join(dir, "deployed");
   const requests = join(dir, "requests");
-  const config = join(dir, "config.json");
-  const target = { checkout: "/fixture/checkout", database: "/fixture/platform.sqlite" };
-  writeFileSync(config, JSON.stringify({
-    platform: { ...target, ssh: "platform.example.test", units: ["ostrom-platform.service"] },
-    worker: { ...target, ssh: "worker.example.test", units: ["ostromd.service"] },
-  }));
+  const database = join(dir, "fixture.sqlite");
+  const restartScript = join(dir, "restart");
+  const invocation = join(dir, "invocation");
+  const checkoutHead = join(dir, "checkout-head");
+  writeFileSync(database, "original database");
+  writeFileSync(checkoutHead, previous);
+  writeFileSync(restartScript, '#!/bin/sh\necho restarted >> "$FIXTURE_INVOCATION"\n', { mode: 0o700 });
+  writeFileSync(requests, "");
   writeFileSync(join(dir, "gh"), `#!/usr/bin/env node
 const fs = require("node:fs");
 const [command, endpoint, ...flags] = process.argv.slice(2);
@@ -43,20 +45,25 @@ else process.exit(2);
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.FIXTURE_DEPLOYED, args.slice(-2).join(" ") + "\\n");
-if (args.at(-1).includes("'backup'")) console.log("${previous}\\n/fixture/backup.sqlite");
+if (args.at(-1).includes("'backup'")) console.log("/fixture/backup.sqlite\\n${previous}");
 `, { mode: 0o700 });
   writeFileSync(deployed, "");
+  // Any local rollout invocation is observable, even before its restart command runs.
+  writeFileSync(join(dir, "bash"), '#!/bin/sh\necho local >> "$FIXTURE_DEPLOYED"\nexit 2\n', { mode: 0o700 });
   const args = ["--repo", "onsager-ai/ostrom"];
+  if (local) args.push("--target-dir", dir, "--db-path", database, "--restart-cmd", restartScript);
   if (explicitSha) args.push("--sha", candidate);
   if (dryRun) args.push("--dry-run");
   const result = spawnSync(process.execPath, [entry, ...args], {
     encoding: "utf8",
-    env: { ...process.env, PATH: dir + delimiter + process.env.PATH, OSTROM_PROMOTION_CONFIG: config,
+    env: { ...process.env, PATH: dir + delimiter + process.env.PATH, OSTROM_DEPLOY_SSH: "platform.example.test", FIXTURE_INVOCATION: invocation,
       FIXTURE_DEPLOYED: deployed, FIXTURE_REQUESTS: requests,
       FIXTURE_RUNS: JSON.stringify([{ workflow_runs: [{ ...workflow, status: runStatus }] }]),
       FIXTURE_CHECKS: JSON.stringify(checks.map((check_runs) => ({ check_runs }))) },
   });
-  return { ...result, deployed: readFileSync(deployed, "utf8"), requests: readFileSync(requests, "utf8") };
+  return { ...result, deployed: readFileSync(deployed, "utf8"), requests: readFileSync(requests, "utf8"),
+    head: readFileSync(checkoutHead, "utf8"), invocation: existsSync(invocation),
+    backups: readdirSync(dir).filter((name) => name.endsWith(".bak")) };
 }
 
 test("promotion refuses incomplete and non-success check runs before any host command", (t) => {
@@ -81,10 +88,13 @@ test("missing, wrong-workflow and stale-SHA checks refuse promotion", (t) => {
     [[green("check"), { ...green("pwa-gate"), check_suite: { id: 8 } }], /missing from the ci workflow suite/],
     [[green("check"), { ...green("pwa-gate"), head_sha: previous }], /stale check on/],
   ] as const) {
-    const result = run(t, [[...checks]]);
+    const result = run(t, [[...checks]], { local: true });
     assert.equal(result.status, 1);
     assert.match(result.stderr, reason);
     assert.equal(result.deployed, "");
+    assert.equal(result.head, previous);
+    assert.equal(result.invocation, false);
+    assert.deepEqual(result.backups, []);
   }
 });
 
@@ -103,14 +113,13 @@ test("a queued workflow rerun blocks old green checks", (t) => {
   assert.equal(result.deployed, "");
 });
 
-test("green promotion backs up both hosts before sending the exact candidate to either deploy", (t) => {
+test("green promotion requests a platform backup before sending the exact candidate to deploy", (t) => {
   const result = run(t, [[green("check"), green("pwa-gate")]]);
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.deployed.trim().split("\n").map((line) => line.split(" ").slice(0, 6)), [
-    ["platform.example.test", "bash", "-s", "--", "'backup'", `'${candidate}'`],
-    ["worker.example.test", "bash", "-s", "--", "'backup'", `'${candidate}'`],
-    ["platform.example.test", "bash", "-s", "--", "'deploy'", `'${candidate}'`],
-    ["worker.example.test", "bash", "-s", "--", "'deploy'", `'${candidate}'`],
+  assert.deepEqual(result.deployed.trim().split("\n").map((line) => line.split(" ").slice(0, 7)), [
+    ["platform.example.test", "bash", "-s", "--", "'backup'", "''", `'${candidate}'`],
+    ["platform.example.test", "bash", "-s", "--", "'deploy'", `'${previous}'`, `'${candidate}'`],
   ]);
+  assert.match(result.deployed, /ostrom-platform[.]service.*ostrom-dashboard[.]service.*ostrom-status-mcp[.]service/);
   assert.match(result.stdout, new RegExp(`rollback SHA ${previous}`));
 });

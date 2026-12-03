@@ -19,7 +19,7 @@ export function seedPreview(store: PlatformStore, now: Date) {
     { slug: "maintenance", name: "Maintenance", idle: true },
   ].entries()) {
     const threadId = `${slug}-manager`;
-    store.createLane({ id: slug, slug, name, ownerAgentId: threadId, priorityRank: i });
+    store.createLane({ id: slug, slug, name, priorityRank: i });
     const statement = slug === "release" ? "Ship the mobile release" : `Complete the ${name} review`;
     store.setGoal({
       laneId: slug, statement,
@@ -70,6 +70,9 @@ export function seedPreview(store: PlatformStore, now: Date) {
     });
   }
   store.reconcileT3Host(host, snapshots, { observedAt });
+  for (const { agent } of snapshots) {
+    if (agent.role === "manager" && agent.laneId) store.updateLane(agent.laneId, { ownerAgentId: agent.id });
+  }
   store.createDecision({ id: "mobile-release", title: "Approve the mobile release", laneId: "release",
     authority: "owner", category: "release", urgency: "digest", requestedBy: "release-manager",
     recommendation: "Roll out the mobile candidate after the browser checks pass." });
