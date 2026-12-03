@@ -37,9 +37,9 @@ test("pairing approval accepts exactly 31 days and rejects one millisecond more"
 
 test("write target guard matches protected session IDs after trimming and case folding", () => {
   const config = createServerWritePolicyConfig({
-    chiefPmSessionId: " Chief-Fixture ", protectedSessionIds: [" PROTECTED-FIXTURE "], ownerEmails: [],
+    chiefPmSessionId: " Thread-MixedCase-123 ", protectedSessionIds: [" PROTECTED-FIXTURE "], ownerEmails: [],
   });
-  for (const sessionId of ["Chief-Fixture", "  chief-fixture ", "protected-fixture"]) {
+  for (const sessionId of ["Thread-MixedCase-123", "  thread-mixedcase-123 ", "THREAD-MIXEDCASE-123", "protected-fixture"]) {
     assert.throws(() => assertWriteTargetAllowed("send", { sessionId }, config), { code: "chief_pm_protected" });
   }
   assert.doesNotThrow(() => assertWriteTargetAllowed("send", { sessionId: "ordinary-fixture" }, config));

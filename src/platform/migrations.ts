@@ -856,6 +856,70 @@ ${operatorAuditIndexesAndTriggers}
     recorded_at TEXT NOT NULL
   ) STRICT;
   `,
+  `
+  ALTER TABLE decision ADD COLUMN expires_at TEXT;
+  CREATE TRIGGER decision_request_is_immutable BEFORE UPDATE ON decision
+  WHEN NEW.lane_id IS NOT OLD.lane_id OR NEW.authority IS NOT OLD.authority
+    OR NEW.category IS NOT OLD.category OR NEW.urgency IS NOT OLD.urgency
+    OR NEW.title IS NOT OLD.title OR NEW.evidence_json IS NOT OLD.evidence_json
+    OR NEW.recommendation IS NOT OLD.recommendation OR NEW.options_json IS NOT OLD.options_json
+    OR NEW.requested_by IS NOT OLD.requested_by OR NEW.created_at IS NOT OLD.created_at
+    OR NEW.expires_at IS NOT OLD.expires_at
+  BEGIN SELECT RAISE(ABORT, 'decision is immutable'); END;
+
+  CREATE TABLE decision_challenge (
+    id TEXT PRIMARY KEY,
+    token_digest TEXT NOT NULL UNIQUE,
+    decision_id TEXT NOT NULL REFERENCES decision(id),
+    action TEXT NOT NULL CHECK (action IN ('approve', 'defer', 'retract')),
+    actor_sub TEXT NOT NULL,
+    event_id INTEGER NOT NULL REFERENCES decision_event(id),
+    expires_at TEXT NOT NULL
+  ) STRICT;
+
+  CREATE TABLE decision_audit (
+    audit_id TEXT PRIMARY KEY,
+    decision_id TEXT NOT NULL REFERENCES decision(id),
+    actor_sub TEXT NOT NULL,
+    actor_email TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('approved', 'deferred', 'retracted')),
+    note TEXT,
+    challenge_id TEXT NOT NULL UNIQUE REFERENCES decision_challenge(id),
+    decision_sha256 TEXT NOT NULL,
+    confirmed_at TEXT NOT NULL,
+    client_origin TEXT NOT NULL,
+    retracts_audit_id TEXT UNIQUE REFERENCES decision_audit(audit_id),
+    CHECK ((action = 'retracted') = (retracts_audit_id IS NOT NULL))
+  ) STRICT;
+  CREATE UNIQUE INDEX decision_audit_one_resolution ON decision_audit(decision_id) WHERE action <> 'retracted';
+  CREATE TRIGGER decision_audit_no_update BEFORE UPDATE ON decision_audit
+    BEGIN SELECT RAISE(ABORT, 'decision_audit is append-only'); END;
+  CREATE TRIGGER decision_audit_no_delete BEFORE DELETE ON decision_audit
+    BEGIN SELECT RAISE(ABORT, 'decision_audit is append-only'); END;
+  CREATE TRIGGER decision_audit_no_replace BEFORE INSERT ON decision_audit
+    WHEN EXISTS (SELECT 1 FROM decision_audit WHERE audit_id = NEW.audit_id OR challenge_id = NEW.challenge_id
+      OR (decision_id = NEW.decision_id AND (action = 'retracted') = (NEW.action = 'retracted')))
+    BEGIN SELECT RAISE(ABORT, 'decision_audit is append-only'); END;
+
+  CREATE TABLE decision_outbox (
+    audit_id TEXT PRIMARY KEY REFERENCES decision_audit(audit_id),
+    client_request_id TEXT NOT NULL UNIQUE,
+    wb_msg_id TEXT NOT NULL UNIQUE,
+    delivery_status TEXT NOT NULL DEFAULT 'pending' CHECK (delivery_status IN ('pending', 'pending_retry', 'delivered')),
+    delivered_at TEXT,
+    CHECK ((delivery_status = 'delivered') = (delivered_at IS NOT NULL))
+  ) STRICT;
+
+  CREATE VIEW decision_read AS
+    SELECT d.id, d.lane_id, d.authority, d.category, d.urgency, d.title, d.evidence_json, d.recommendation,
+      d.options_json, CASE WHEN r.audit_id IS NULL THEN d.status ELSE 'retracted' END AS status, d.requested_by,
+      d.decided_by, d.answer_json, d.rationale, d.superseded_by_id, d.created_at, d.decided_at, d.expires_at,
+      o.delivery_status
+    FROM decision d
+    LEFT JOIN decision_audit a ON a.decision_id = d.id AND a.action <> 'retracted'
+    LEFT JOIN decision_audit r ON r.retracts_audit_id = a.audit_id
+    LEFT JOIN decision_outbox o ON o.audit_id = coalesce(r.audit_id, a.audit_id);
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

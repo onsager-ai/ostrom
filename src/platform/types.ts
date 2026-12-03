@@ -3,7 +3,7 @@ import type { DispatchFields, HandbackFields, ReviewFields } from "../pilot/wire
 export const decisionAuthorities = ["owner", "chief_pm"] as const;
 export const decisionCategories = ["spending", "credentials", "infra_network", "release", "direction", "policy_exception", "weekly_plan", "owner_action", "routine"] as const;
 export const decisionUrgencies = ["incident", "blocking_today", "digest"] as const;
-export const decisionStatuses = ["pending", "approved", "rejected", "superseded", "expired", "resolved", "deferred"] as const;
+export const decisionStatuses = ["pending", "approved", "rejected", "superseded", "expired", "resolved", "deferred", "retracted"] as const;
 export const decisionQuickActions = ["approve", "defer", "reply"] as const;
 export const policyRuleModes = ["observe", "gate"] as const;
 export const frictionKinds = ["correction", "repeated_ask", "owner_intervention", "gate_block", "policy_break"] as const;
@@ -89,6 +89,26 @@ export interface Decision {
   supersededById: string | null;
   createdAt: string;
   decidedAt: string | null;
+  expiresAt?: string;
+  ownerDeliveryStatus?: DecisionDeliveryStatus;
+}
+
+export type DecisionDeliveryStatus = "pending" | "pending_retry" | "delivered";
+export type OwnerDecisionAction = "approve" | "defer" | "retract";
+export type DecisionAuditAction = "approved" | "deferred" | "retracted";
+
+export interface DecisionAudit {
+  audit_id: string;
+  decision_id: string;
+  action: DecisionAuditAction;
+  actor: { sub: string; email: string };
+  decision_sha256: string;
+  confirmed_at: string;
+  retracted_at: string | null;
+  retracted_audit_id: string | null;
+  active: boolean;
+  delivery_status: DecisionDeliveryStatus;
+  wb_msg_id: string;
 }
 
 export interface DecisionEvent {

@@ -9,6 +9,7 @@ import type { TestContext } from "node:test";
 
 import { adoptionSnapshot, adoptionTraffic, blueskyPost, blueskyProfile, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
 import { offsetDay } from "./adoption.ts";
+import { runOstromCli } from "./ostrom-cli.ts";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import type { generateOwnerDigest } from "./digest.ts";
 import type { SourceFreshness } from "./freshness.ts";
@@ -23,7 +24,7 @@ import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-co
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { spendWindow } from "./types.ts";
-import type { AdoptionDetail, AdoptionSummary, Decision, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, Goal, GoalAuditEvent, Lane, SpendRollup } from "./types.ts";
+import type { AdoptionDetail, AdoptionSummary, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, Goal, GoalAuditEvent, Lane, SpendRollup } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -38,7 +39,7 @@ async function fixture(
   const socketPath = join(directory, "api.sock");
   const store = PlatformStore.open(":memory:", { now });
   const server = await startPlatformApiServer({ store, socketPath, fetchAccessJwks,
-    ...(env === undefined ? {} : { env: { XDG_STATE_HOME: directory, ...env } }) });
+    ...(env === undefined ? {} : { env: { XDG_STATE_HOME: directory, XDG_CONFIG_HOME: directory, ...env } }) });
   t.after(async () => {
     try {
       await server.close();
@@ -381,61 +382,34 @@ test("the Unix server rejects public and symlinked socket parents before it bind
   assert.equal(existsSync(join(directory, "api.sock")), false);
 });
 
-test("confirmed decision actions are discoverable and reflected in the digest", async (t) => {
-  const access = fixtureAccess();
-  const owner = "fixture-owner@example.test";
-  const { client, socketPath, store } = await fixture(t, () => new Date(), {
-    ...access.env, OSTROM_M4_OWNER_EMAILS: owner, OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief",
-  }, access.options.fetchJwks);
-  const post = m4Post(socketPath, access.assertion(owner));
+test("owner decision outcomes and notes are discoverable in the digest", async (t) => {
+  const { store, client, post } = await decisionWriteFixture(t);
   const deferred = store.createDecision({ ...entry, id: "defer" });
-  const reply = store.createDecision({ ...entry, id: "reply" });
   const approved = store.createDecision({ ...entry, id: "approve" });
-  const resolve = async (id: string, action: "approve" | "defer" | "reply", note?: unknown) => {
+  const resolve = async (id: string, action: "approve" | "defer", note?: string) => {
     const { confirmationToken } = await post<{ confirmationToken: string }>("/v1/m4/confirmations", {
       action: `decision_${action}`, decisionId: id,
     });
     return post<Decision>(`/v1/m4/decisions/${id}/resolve`, { action, note, confirmationToken });
   };
-  for (const note of [undefined, " ", 5]) await assert.rejects(resolve(reply.id, "reply", note), { status: 400 });
-  assert.deepEqual(store.listOperatorAudit({ action: "decision_reply" }).map(({ outcome }) => outcome),
-    ["denied", "denied", "denied"]);
   await assert.rejects(resolve("missing", "defer"), { status: 404 });
-  assert.equal(store.listDecisionEvents(reply.id).length, 1);
-  const deferredResult = await resolve(deferred.id, "defer");
+  const deferredResult = await resolve(deferred.id, "defer", "  Release next week  ");
   assert.equal(deferredResult.status, "deferred");
-  assert.equal(deferredResult.rationale, null);
-  await assert.rejects(resolve(deferred.id, "defer"), { status: 409 });
-  assert.deepEqual(await client.request("GET", "/v1/decisions?status=deferred"), [deferredResult]);
-
+  assert.equal(deferredResult.rationale, "Release next week");
+  await assert.rejects(resolve(deferred.id, "approve"), { status: 409 });
   const approvedResult = await resolve(approved.id, "approve");
   assert.equal(approvedResult.status, "approved");
   assert.equal(approvedResult.answer, entry.recommendation);
   assert.equal(approvedResult.rationale, null);
-  assert.equal(approvedResult.decidedBy, owner);
-  assert(approvedResult.decidedAt);
-  assert.deepEqual(store.listDecisionEvents(approved.id).at(-1), {
-    id: store.listDecisionEvents(approved.id).at(-1)?.id, decisionId: approved.id, kind: "answered", actor: owner,
-    createdAt: approvedResult.decidedAt,
-    detail: { action: "approve", status: "approved", source: "dashboard_v2", resolution: entry.recommendation, note: null },
-  });
-  const replied = await resolve(reply.id, "reply", "  Release next week  ");
-  assert.equal(replied.status, "resolved");
-  assert.equal(replied.answer, "Release next week");
-  assert.equal((await client.request<DecisionVerification>("GET", `/v1/decisions/${reply.id}/verify`)).valid, false);
-  await assert.rejects(resolve(reply.id, "approve"), { status: 409 });
-  assert.deepEqual(new Set((await client.request<Decision[]>("GET", "/v1/decisions?status=all")).map(({ status }) => status)),
-    new Set(["deferred", "approved", "resolved"]));
-  const later = await resolve(deferred.id, "approve");
-  assert.equal(later.status, "approved");
-  assert.equal(store.listDecisionEvents(deferred.id).length, 3);
+  assert.equal(approvedResult.decidedBy, decisionOwner.email);
+  assert.deepEqual(store.listDecisionEvents(approved.id).at(-1)?.detail,
+    { action: "approve", status: "approved", source: "dashboard_v2", resolution: entry.recommendation, note: null });
 
   const digest = await client.request<ReturnType<typeof generateOwnerDigest>>("GET", "/v1/digest");
   assert.deepEqual(digest.sections.decisions, []);
-  assert.equal(digest.sections.decisionActions.length, 4);
+  assert.equal(digest.sections.decisionActions.length, 2);
   assert.match(digest.markdown, /Recent dashboard decisions/);
-  assert.match(digest.markdown, /deferred/);
-  assert.match(digest.markdown, /replied · Release next week/);
+  assert.match(digest.markdown, /deferred · Release next week/);
 });
 
 test("invalid JSON, values, and oversized bodies return JSON errors", async (t) => {
@@ -1418,111 +1392,193 @@ test("M4 confirmation tokens bind actor, action, host and session and expire aft
   assert.equal(t3.calls.filter(({ name }) => name === "t3_thread_send").length, 1);
 });
 
-test("M4 owner decision actions bind confirmations to actor, action and decision and append audit rows", async (t) => {
+const decisionOwner = { email: "fixture-owner@example.test", sub: "fixture-owner-subject" };
+const decisionOrigin = "https://dashboard.example.test";
+const decisionWriteHeaders = {
+  host: new URL(decisionOrigin).host, origin: decisionOrigin, "sec-fetch-site": "same-origin",
+  "content-type": "application/json", "x-ostrom-decision": "1", "x-ostrom-dashboard-origin": decisionOrigin,
+};
+
+async function decisionWriteFixture(t: TestContext, now: () => string | Date = () => new Date(),
+  overrides: NodeJS.ProcessEnv = {}) {
   const access = fixtureAccess();
-  const owner = "fixture-owner@example.test";
-  const other = "second-owner@example.test";
-  const { socketPath, store } = await fixture(t, () => new Date(), {
-    ...access.env, OSTROM_M4_OWNER_EMAILS: [owner, other].join(","), OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief",
+  const { store, client, socketPath } = await fixture(t, now, {
+    ...access.env, OSTROM_M4_OWNER_EMAILS: decisionOwner.email, OSTROM_M4_OWNER_SUB: decisionOwner.sub,
+    OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID: "fixture-environment", ...overrides,
   }, access.options.fetchJwks);
-  const post = m4Post(socketPath, access.assertion(owner));
-  const approvals = store.createDecision({ ...entry, id: "fixture-approval" });
-  const deferrals = store.createDecision({ ...entry, id: "fixture-deferral" });
-  const resolve = (id: string) => `/v1/m4/decisions/${id}/resolve`;
-  const issue = (action: "approve" | "defer", decisionId: string) => post<{ confirmationToken: string }>(
-    "/v1/m4/confirmations", { action: `decision_${action}`, decisionId });
-  const denied = async (request: Promise<unknown>, decisionId: string, action: string, reason = "confirmation_required") => {
-    await assert.rejects(request, { status: 403, code: reason });
-    const [audit] = store.listOperatorAudit({ limit: 1 });
-    assert(audit);
-    assert.equal(audit.action, action);
-    assert.equal(audit.outcome, "denied");
-    assert.equal(audit.connectorKind, null);
-    assert.equal(audit.reason, reason);
-    assert.deepEqual(audit.detail, { policyDenial: reason, decisionId });
-  };
+  const assertion = access.assertion(decisionOwner.email, { sub: decisionOwner.sub });
+  const wire = (path: string, data: object, headers: OutgoingHttpHeaders = {}) =>
+    rawPost(socketPath, path, JSON.stringify(data), undefined, {
+      ...decisionWriteHeaders, "cf-access-jwt-assertion": assertion, ...headers,
+    });
+  const post = async <T = unknown>(path: string, data: object) => m4Response<T>(await wire(path, data));
+  const issue = (decisionId: string, action: "approve" | "defer" | "retract") =>
+    post<{ confirmationToken: string }>("/v1/m4/confirmations", { decisionId, action: `decision_${action}` });
+  return { access, store, client, socketPath, wire, post, issue };
+}
 
-  const approvalPath = resolve(approvals.id);
-  const deferralPath = resolve(deferrals.id);
-  await denied(m4Post(socketPath)(approvalPath, { action: "approve", actor: owner }),
-    approvals.id, "decision_resolve", "owner_identity_required");
-  assert.equal(store.listOperatorAudit({ limit: 1 })[0]?.actor, "unverified");
-  await denied(post(approvalPath, { action: "approve" }), approvals.id, "decision_approve");
-
-  const approval = { action: "approve", ...await issue("approve", approvals.id) };
-  await denied(m4Post(socketPath, access.assertion(other))(approvalPath, approval), approvals.id, "decision_approve");
-  await denied(post(approvalPath, { ...approval, action: "defer" }), approvals.id, "decision_defer");
-  await denied(post(deferralPath, approval), deferrals.id, "decision_approve");
-  assert.equal(store.getDecision(approvals.id)?.status, "pending");
-  assert.equal(store.getDecision(deferrals.id)?.status, "pending");
-
-  const assertSuccess = (id: string, action: string) => {
-    const [done, intent] = store.listOperatorAudit({ action, limit: 2 });
-    assert(done && intent);
-    assert.equal(intent.outcome, "intent");
-    assert.equal(done.outcome, "succeeded");
-    assert(done.id > intent.id);
-    assert(intent.clientRequestId);
-    assert.equal(done.clientRequestId, intent.clientRequestId);
-    for (const audit of [done, intent]) {
-      assert.equal(audit.actor, owner);
-      assert.equal(audit.connectorKind, null);
-      assert.deepEqual(audit.detail, { decisionId: id });
+test("owner decision confirmations and writes require signed subject, email and the dashboard headers", async (t) => {
+  const { store, access, wire, issue } = await decisionWriteFixture(t);
+  const decision = store.createDecision(entry);
+  const prepare = "/v1/m4/confirmations";
+  const route = `/v1/m4/decisions/${decision.id}/resolve`;
+  const action = { action: "decision_approve", decisionId: decision.id };
+  const payload = { action: "approve", ...await issue(decision.id, "approve") };
+  for (const [path, body] of [[prepare, action], [route, payload]] as const) {
+    for (const [assertion, status] of [
+      ["", 401], [access.assertion(decisionOwner.email), 401],
+      [access.assertion("", { sub: decisionOwner.sub }), 401],
+      [access.assertion(decisionOwner.email, { sub: "different-subject" }), 403],
+      [access.assertion("not-owner@example.test", { sub: decisionOwner.sub }), 403],
+    ] as const) {
+      assert.equal((await wire(path, body, { "cf-access-jwt-assertion": assertion })).status, status);
     }
-  };
-  const approved = await post<Decision>(approvalPath, { ...approval, actor: other, note: "Ignored" });
-  assert.equal(approved.status, "approved");
-  assert.equal(approved.decidedBy, owner);
-  assert.equal(approved.answer, approvals.recommendation);
-  assert.equal(approved.rationale, null);
-  assertSuccess(approvals.id, "decision_approve");
-  await denied(post(approvalPath, approval), approvals.id, "decision_approve");
-
-  const deferred = await post<Decision>(deferralPath, { action: "defer", ...await issue("defer", deferrals.id) });
-  assert.equal(deferred.status, "deferred");
-  assert.equal(deferred.decidedBy, owner);
-  assertSuccess(deferrals.id, "decision_defer");
-
-  await assert.rejects(post(approvalPath, { action: "defer", ...await issue("defer", approvals.id) }), { status: 409 });
-  const [conflict, conflictIntent] = store.listOperatorAudit({ action: "decision_defer", limit: 2 });
-  assert.equal(conflict?.outcome, "denied");
-  assert.equal(conflict?.reason, "decision_state");
-  assert.equal(conflictIntent?.outcome, "intent");
-  assert.equal(conflict?.clientRequestId, conflictIntent?.clientRequestId);
-
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  try {
-    const expired = await issue("approve", deferrals.id);
-    t.mock.timers.tick(120_000);
-    await denied(post(deferralPath, { action: "approve", ...expired }), deferrals.id, "decision_approve");
-    assert.equal(store.getDecision(deferrals.id)?.status, "deferred");
-  } finally {
-    t.mock.timers.reset();
+    for (const headers of [
+      { host: "other.example.test" }, { origin: "null" }, { origin: "" }, { "sec-fetch-site": "same-site" },
+      { "sec-fetch-site": "" }, { "content-type": "text/plain" }, { "x-ostrom-decision": "2" }, { "x-ostrom-decision": "" },
+      { "x-ostrom-dashboard-origin": "" },
+    ]) assert.equal((await wire(path, body, headers)).status, 403);
   }
+  assert.equal(store.getDecision(decision.id)?.status, "pending");
+  assert.equal((await wire(route, { ...payload, action: "defer" })).status, 403);
+  assert.equal((await wire(`/v1/m4/decisions/${store.createDecision(entry).id}/resolve`, payload)).status, 403);
+  const chiefPmDecision = store.createDecision({ ...entry, authority: "chief_pm" });
+  await assert.rejects(issue(chiefPmDecision.id, "approve"), { status: 403 });
+
+  const other = await decisionWriteFixture(t, undefined, { OSTROM_M4_OWNER_EMAILS: decisionOwner.email + ",second@example.test" });
+  const secondDecision = other.store.createDecision(entry);
+  await assert.rejects(other.issue(secondDecision.id, "approve"), { status: 403, code: "policy_unconfigured" });
 });
 
-test("M4 rolls back a decision reply if the success audit cannot be written", async (t) => {
-  const access = fixtureAccess();
-  const owner = "fixture-owner@example.test";
-  const { socketPath, store } = await fixture(t, () => new Date(), {
-    ...access.env, OSTROM_M4_OWNER_EMAILS: owner, OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief",
-  }, access.options.fetchJwks);
-  const post = m4Post(socketPath, access.assertion(owner));
+test("resolving consumes one persistent challenge and retraction revokes the approval used for goal links", async (t) => {
+  let now = "2026-12-02T12:00:00.000Z";
+  const { client, socketPath, store, wire, post, issue } = await decisionWriteFixture(t, () => now);
+  const lane = store.createLane({ slug: "fixture-lane", name: "Fixture lane" });
+  const decision = store.createDecision({ ...entry, category: "weekly_plan", laneId: lane.id });
+  const resolve = `/v1/m4/decisions/${decision.id}/resolve`;
+  const retract = `/v1/m4/decisions/${decision.id}/retract`;
+  const decisionPath = `/v1/decisions/${decision.id}`;
+  const auditPath = "/v1/decisions/audit";
+  const readAudit = (id: string) => client.request<DecisionAudit>("GET", `${auditPath}/${id}`);
+  await assert.rejects(issue(decision.id, "retract"), { status: 409 });
+
+  const approved = { action: "approve", ...await issue(decision.id, "approve"), note: "Reviewed" };
+  const deferred = { action: "defer", ...await issue(decision.id, "defer") };
+  const responses = await Promise.all([wire(resolve, approved), wire(resolve, approved)]);
+  assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 409]);
+  const replay = responses.find(({ status }) => status === 409)?.data as {
+    code: string; outcome: string; audit_id: string; delivery_status: string;
+  };
+  assert.equal(replay.code, "confirmation_consumed");
+  assert.equal(replay.outcome, "approved");
+  assert.match(replay.audit_id, /^audit_/);
+  assert.equal((await wire(resolve, deferred)).status, 409);
+  assert.equal(store.listDecisionEvents(decision.id).length, 2);
+  const audit = await readAudit(replay.audit_id);
+  assert.equal(audit.active, true);
+  assert.deepEqual(audit.actor, decisionOwner);
+  assert.equal(audit.confirmed_at, now);
+  assert.match(audit.decision_sha256, /^[0-9a-f]{64}$/);
+  const goal = { weekStart: "2026-11-30", statement: "Ship", metricName: "PRs", metricTarget: 1, approvedDecisionId: decision.id };
+  assert.equal(store.setGoal({ ...goal, laneId: lane.id }).approvedDecisionId, decision.id);
+
+  const approvalForRetract = { action: "retract", ...await issue(decision.id, "retract") };
+  now = "2026-12-02T12:01:00.000Z";
+  assert.equal((await post<Decision>(retract, approvalForRetract)).status, "retracted");
+  const retraction = (await wire(retract, approvalForRetract)).data as { outcome: string; audit_id: string };
+  assert.equal(retraction.outcome, "retracted");
+  await assert.rejects(issue(decision.id, "retract"), { status: 409 });
+  assert.equal((await client.request<Decision>("GET", decisionPath)).answer, decision.recommendation);
+  assert.equal((await client.request<DecisionVerification>("GET", `${decisionPath}/verify`)).valid, false);
+  assert.throws(() => store.setGoal({ ...goal, laneId: lane.id }), /must be approved/);
+  const withdrawn = await readAudit(audit.audit_id);
+  assert.equal(withdrawn.active, false);
+  assert.equal(withdrawn.retracted_at, now);
+  assert.equal(withdrawn.retracted_audit_id, retraction.audit_id);
+  assert.equal((await readAudit(retraction.audit_id)).decision_sha256, audit.decision_sha256);
+
+  const verifyCli = async (id: string) => {
+    let stdout = "", stderr = "";
+    const exit = await runOstromCli(["--socket", socketPath, "--json", "decision", "verify", id], {
+      stdout: { write: (value) => { stdout += value; } }, stderr: { write: (value) => { stderr += value; } },
+    });
+    return { exit, stdout, stderr };
+  };
+  const verified = await verifyCli(audit.audit_id);
+  assert.equal(verified.exit, 0);
+  assert.deepEqual(JSON.parse(verified.stdout), await readAudit(audit.audit_id));
+  const missing = "audit_missing";
+  assert.equal((await verifyCli(missing)).exit, 1);
+  await assert.rejects(readAudit(missing), { status: 404 });
+  await assert.rejects(client.request("POST", `${auditPath}/${audit.audit_id}`, {}), { status: 404 });
+});
+
+test("decision expiry and the 120-second challenge deadline return 410", async (t) => {
+  let now = "2026-12-02T12:00:00.000Z";
+  const { issue, store, wire } = await decisionWriteFixture(t, () => now);
+  const current = store.createDecision(entry);
+  const expiring = store.createDecision({ ...entry, expiresAt: "2026-12-02T12:01:00Z" });
+  const currentToken = await issue(current.id, "approve");
+  const expiringToken = await issue(expiring.id, "approve");
+  now = "2026-12-02T12:01:00.001Z";
+  assert.equal((await wire(`/v1/m4/decisions/${expiring.id}/resolve`, { action: "approve", ...expiringToken })).status, 410);
+  await assert.rejects(issue(expiring.id, "defer"), { status: 410 });
+  now = "2026-12-02T12:02:00.001Z";
+  assert.equal((await wire(`/v1/m4/decisions/${current.id}/resolve`, { action: "approve", ...currentToken })).status, 410);
+  assert.equal(store.getDecision(current.id)?.status, "pending");
+  assert.equal(store.getDecision(expiring.id)?.status, "pending");
+});
+
+test("retraction remains available after decision expiry while pending decisions stay non-retractable", async (t) => {
+  let now = "2026-12-02T12:00:00.000Z";
+  const { client, store, wire, issue } = await decisionWriteFixture(t, () => now);
+  const expiring = store.createDecision({ ...entry, expiresAt: "2026-12-02T12:01:00.000Z" });
+  const resolve = `/v1/m4/decisions/${expiring.id}/resolve`;
+  const retract = `/v1/m4/decisions/${expiring.id}/retract`;
+  const approval = { action: "approve", ...await issue(expiring.id, "approve") };
+  const approvalResult = await wire(resolve, approval);
+  assert.equal(approvalResult.status, 200);
+  const approvalReplay = await wire(resolve, approval);
+  assert.equal(approvalReplay.status, 409);
+  const approvalAuditId = (approvalReplay.data as { audit_id: string }).audit_id;
+  const retractPayload = { action: "retract", ...await issue(expiring.id, "retract") };
+  now = "2026-12-02T12:01:00.001Z";
+  const result = await wire(retract, retractPayload);
+  assert.equal(result.status, 200);
+  const retractReplay = await wire(retract, retractPayload);
+  assert.equal(retractReplay.status, 409);
+  const retractionAuditId = (retractReplay.data as { audit_id: string }).audit_id;
+  const withdrawn = await client.request<DecisionAudit>("GET", `/v1/decisions/audit/${approvalAuditId}`);
+  assert.equal(withdrawn.active, false);
+  assert.equal(withdrawn.retracted_audit_id, retractionAuditId);
+  assert.equal((await client.request<DecisionAudit>("GET", `/v1/decisions/audit/${retractionAuditId}`)).active, false);
+
+  const pending = store.createDecision({ ...entry, expiresAt: "2026-12-02T12:02:00.000Z" });
+  const pendingApproval = await issue(pending.id, "approve");
+  const pendingDefer = await issue(pending.id, "defer");
+  now = "2026-12-02T12:02:00.001Z";
+  const retractError = await issue(pending.id, "retract").catch((error: { status?: number }) => error);
+  assert.equal("status" in retractError ? retractError.status : undefined, 409);
+  assert.equal((await wire(`/v1/m4/decisions/${pending.id}/resolve`, { action: "approve", ...pendingApproval })).status, 410);
+  assert.equal((await wire(`/v1/m4/decisions/${pending.id}/resolve`, { action: "defer", ...pendingDefer })).status, 410);
+});
+
+test("an audit write failure rolls back the decision, outbox and consumption", async (t) => {
+  const { store, issue, wire } = await decisionWriteFixture(t);
   const decision = store.createDecision(entry);
   const record = store.recordOperatorAudit.bind(store);
-  t.mock.method(store, "recordOperatorAudit", (input: Parameters<typeof record>[0]) => {
+  const mock = t.mock.method(store, "recordOperatorAudit", (input: Parameters<typeof record>[0]) => {
     if (input.outcome === "succeeded") throw new Error("Fixture audit write failed");
     return record(input);
   });
-  const { confirmationToken } = await post<{ confirmationToken: string }>("/v1/m4/confirmations", {
-    action: "decision_reply", decisionId: decision.id,
-  });
-  await assert.rejects(post(`/v1/m4/decisions/${decision.id}/resolve`, {
-    action: "reply", note: "Wait for the review", confirmationToken,
-  }), { status: 500 });
+  const payload = { action: "approve", ...await issue(decision.id, "approve") };
+  const resolve = `/v1/m4/decisions/${decision.id}/resolve`;
+  assert.equal((await wire(resolve, payload)).status, 500);
   assert.equal(store.getDecision(decision.id)?.status, "pending");
   assert.deepEqual(store.listDecisionEvents(decision.id).map(({ kind }) => kind), ["created"]);
-  assert.deepEqual(store.listOperatorAudit({ action: "decision_reply" }).map(({ outcome }) => outcome), ["failed", "intent"]);
+  assert.deepEqual(store.pendingDecisionDeliveries(), []);
+  mock.mock.restore();
+  assert.equal((await wire(resolve, payload)).status, 200);
 });
 
 test("malformed Cloudflare Access configuration leaves reads running and denies M4 writes", async (t) => {

@@ -6,9 +6,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
+import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
+import { createServerWritePolicyConfig, verifyDecisionOwner } from "./m4-write-policy.ts";
 import { startStatusMcp } from "./status-mcp.ts";
 import { mintStatusApproval, statusPublicOrigin } from "./status-mcp-oauth.ts";
+import { PlatformStore } from "./store.ts";
 
 const publicUrl = "https://status.example.com";
 const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
@@ -155,11 +158,38 @@ test("status MCP OAuth, transport and tool discovery", async () => {
     const { result } = await json<{ result: { tools: { name: string; annotations: unknown }[] } }>(
       await rpc(token, "tools/list"));
     assert.deepEqual(result.tools.map(({ name }: { name: string }) => name),
-      ["status_summary", "list_lanes", "list_open_decisions", "read_latest_digest"]);
+      ["status_summary", "list_lanes", "list_open_decisions", "decision_verify", "read_latest_digest"]);
     for (const tool of result.tools) {
       assert.deepEqual(tool.annotations, {
         readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
       });
+    }
+    assert.equal(await rpcError("tools/call", { name: "decision_verify" }), -32602);
+    const store = PlatformStore.open(":memory:");
+    try {
+      const api = await startPlatformApiServer({ store, socketPath: config.socketPath, env: {} });
+      try {
+        const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
+        const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
+        const decision = store.createDecision({
+          authority: "owner", category: "release", urgency: "digest", title: "Review release",
+          recommendation: "Wait for review", requestedBy: "fixture-team",
+        });
+        const { confirmationToken } = store.issueOwnerDecisionChallenge(decision.id, "defer", owner);
+        store.recordOwnerDecision(decision.id, "defer", owner, confirmationToken, null, "https://dashboard.example.test");
+        const { audit_id } = store.pendingDecisionDeliveries()[0]!;
+        const client = new PlatformApiClient(config.socketPath);
+        const verify = async (id: string) => (await json<{ result: { isError?: boolean; content: [{ text: string }] } }>(
+          await rpc(token, "tools/call", { name: "decision_verify", arguments: { audit_id: id } }))).result;
+        const found = await verify(audit_id);
+        assert.equal(found.isError, undefined);
+        assert.deepEqual(JSON.parse(found.content[0].text), await client.request("GET", `/v1/decisions/audit/${audit_id}`));
+        assert.equal((await verify("audit_missing")).isError, true);
+      } finally {
+        await api.close();
+      }
+    } finally {
+      store.close();
     }
     let response: Response;
     do {

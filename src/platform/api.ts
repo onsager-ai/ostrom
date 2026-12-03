@@ -10,15 +10,18 @@ import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
 import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeServer } from "./connector-edge.ts";
 import { loadOrCreateServerSigningKey } from "./connector-protocol.ts";
+import { defaultConnectorT3TokenPath } from "./config.ts";
+import { defaultLocalT3Url } from "./connector-state.ts";
+import { startDecisionOutbox } from "./decision-outbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { readLaneDetail } from "./lane-detail.ts";
-import { M4BusyError, M4Control, isM4WriteRoute } from "./m4-control.ts";
-import { M4WritePolicyError, createServerWritePolicyConfig } from "./m4-write-policy.ts";
+import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
+import { M4WritePolicyError, createServerWritePolicyConfig, type OwnerIdentity } from "./m4-write-policy.ts";
 import { adoptionFreshness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
-import { DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
+import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
   RecordFrictionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
@@ -71,7 +74,12 @@ function objectBody<T extends object>(body: unknown): T {
 
 export async function dispatchPlatformRequest(
   store: PlatformStore, method: string | undefined, path: string, readBody: (allowEmpty?: boolean) => Promise<unknown>,
-  m4?: { control: M4Control; authenticate: () => Promise<string | M4WritePolicyError> },
+  m4?: {
+    control: M4Control;
+    authenticate: (decisionWrite?: boolean) => Promise<string | OwnerIdentity | M4WritePolicyError>;
+    headers?: IncomingMessage["headersDistinct"];
+    decisionRecorded?: () => void;
+  },
 ): Promise<{ status: number; body: unknown }> {
   // Split the query before decoding identifiers so dot segments reach store validation.
   const separator = path.indexOf("?");
@@ -86,9 +94,19 @@ export async function dispatchPlatformRequest(
 
   if (get && route === "/v1/health") return ok({ ok: true });
   if (m4 !== undefined && post && isM4WriteRoute(route)) {
+    const data = await body<Record<string, unknown>>();
+    if (isOwnerDecisionWrite(route, data.action)) {
+      const identity = await m4.authenticate(true);
+      const headers = m4.headers ?? {};
+      const dashboardOrigin = headers[dashboardOriginHeader];
+      const origin = decisionRequestOrigin(headers, dashboardOrigin?.length === 1 ? dashboardOrigin[0] : undefined);
+      if (origin === null) throw new PlatformForbiddenError("decision requires a same-origin dashboard request");
+      const record = await m4.control.write(route, data, identity, origin);
+      if (route !== "/v1/m4/confirmations") m4.decisionRecorded?.();
+      return ok(record);
+    }
     const identity = await m4.authenticate();
-    const data = identity instanceof M4WritePolicyError ? {} : await body<Record<string, unknown>>();
-    return ok(await m4.control.write(route, data, identity));
+    return ok(await m4.control.write(route, identity instanceof M4WritePolicyError ? { action: data.action } : data, identity));
   }
   const hostRead = get ? /^\/v1\/m4\/hosts\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(projects|models|sessions)$/.exec(route) : null;
   const auditRead = get && route === "/v1/m4/audit";
@@ -215,6 +233,12 @@ export async function dispatchPlatformRequest(
   if (route === "/v1/decisions") {
     if (get) return ok(store.listDecisions(Object.fromEntries(query) as DecisionFilter));
     if (post) return created(store.createDecision(await body<CreateDecisionInput>()));
+  }
+  const auditId = get ? /^\/v1\/decisions\/audit\/([^/]+)$/.exec(route)?.[1] : undefined;
+  if (auditId !== undefined) {
+    const audit = store.verifyDecisionAudit(decodeURIComponent(auditId));
+    if (audit === null) throw new PlatformNotFoundError("decision audit not found");
+    return ok(audit);
   }
   const decision = /^\/v1\/decisions\/([^/]+)(?:\/(verify|answer|decide|supersede))?$/.exec(route);
   if (decision?.[1] !== undefined) {
@@ -353,6 +377,7 @@ function apiError(error: unknown): PlatformApiError {
   }
   if (error instanceof PlatformNotFoundError) return new PlatformApiError(404, error.message);
   if (error instanceof PlatformForbiddenError) return new PlatformApiError(403, error.message);
+  if (error instanceof DecisionExpiredError) return new PlatformApiError(410, error.message, "decision_expired");
   if (error instanceof DecisionStateError) return new PlatformApiError(409, error.message);
   if (error instanceof Error) {
     const status = sqliteStatus(error);
@@ -403,7 +428,14 @@ export async function startPlatformApiServer({
   } catch (error) {
     console.error("M4 owner routes disabled due to invalid Cloudflare Access configuration.", (error as Error).message);
   }
-  async function authenticate(assertions: string[] | undefined): Promise<string | M4WritePolicyError> {
+  async function authenticate(assertions: string[] | undefined, decisionWrite = false): Promise<string | OwnerIdentity | M4WritePolicyError> {
+    if (decisionWrite) {
+      const claims = externalInboxTrialOwner === undefined ? await verifyAccess?.(assertions) : undefined;
+      if (!claims || !claims.sub || !claims.email?.trim()) {
+        throw new PlatformApiError(401, "a verified Cloudflare Access subject and email are required", "owner_identity_required");
+      }
+      return { email: claims.email, sub: claims.sub };
+    }
     if (externalInboxTrialOwner !== undefined) return externalInboxTrialOwner;
     if (verifyAccess === undefined) {
       return new M4WritePolicyError("policy_unconfigured", "configure the Cloudflare Access team domain and audience");
@@ -412,22 +444,25 @@ export async function startPlatformApiServer({
     if (!claims || !claims.email?.trim()) {
       return new M4WritePolicyError("owner_identity_required", "a verified Cloudflare Access email is required");
     }
-    return claims.email;
+    return { email: claims.email, ...(claims.sub === undefined ? {} : { sub: claims.sub }) };
   }
   const listener = connectorListen === undefined ? undefined : parseConnectorListen(connectorListen);
   const hub = listener === undefined ? undefined
     : new ConnectorHub(store, loadOrCreateServerSigningKey(join(stateDirectory(env), "connector")));
+  const policy = createServerWritePolicyConfig({
+    chiefPmSessionId: externalInboxTrialOwner === undefined ? env["OSTROM_M4_CHIEF_PM_SESSION_ID"] : "trial-owner",
+    chiefPmEnvironmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"],
+    ownerSub: env["OSTROM_M4_OWNER_SUB"],
+    ownerEmails: externalInboxTrialOwner === undefined
+      ? (env["OSTROM_M4_OWNER_EMAILS"] ?? "").split(",").filter((email) => email.trim() !== "")
+      : [externalInboxTrialOwner],
+  });
   const control = new M4Control(store, new T3OrchestratorAdapter({
     secretDirectory: join(stateDirectory(env), "t3-host-secrets"),
     redirectUri: env["OSTROM_M4_OAUTH_REDIRECT_URI"],
     binding: (id, includeInactive) => store.getOrchestratorHostBinding(id, includeInactive),
-  }), createServerWritePolicyConfig({
-    chiefPmSessionId: externalInboxTrialOwner === undefined ? env["OSTROM_M4_CHIEF_PM_SESSION_ID"] : "trial-owner",
-    chiefPmEnvironmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"],
-    ownerEmails: externalInboxTrialOwner === undefined
-      ? (env["OSTROM_M4_OWNER_EMAILS"] ?? "").split(",").filter((email) => email.trim() !== "")
-      : [externalInboxTrialOwner],
-  }), hub);
+  }), policy, hub);
+  let decisionOutbox: ReturnType<typeof startDecisionOutbox> | undefined;
   const server = createServer(async (request, response) => {
     try {
       if (request.method === "GET" && request.url === telegramDeliveryStatusPath) {
@@ -451,11 +486,16 @@ export async function startPlatformApiServer({
       }
       const result = await dispatchPlatformRequest(
         store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty), {
-          control, authenticate: () => authenticate(request.headersDistinct["cf-access-jwt-assertion"]),
+          control, authenticate: (decisionWrite) => authenticate(request.headersDistinct["cf-access-jwt-assertion"], decisionWrite),
+          headers: request.headersDistinct, decisionRecorded: () => decisionOutbox?.wake(),
         },
       );
       reply(response, result.status, result.body);
     } catch (error) {
+      if (error instanceof DecisionReplayError) {
+        return reply(response, 409, { error: error.message, code: "confirmation_consumed",
+          outcome: error.audit.action, audit_id: error.audit.audit_id, delivery_status: error.audit.delivery_status });
+      }
       const failure = apiError(error);
       if (failure.status === 413) {
         response.setHeader("connection", "close");
@@ -488,9 +528,20 @@ export async function startPlatformApiServer({
     if (telegramLoopback !== undefined) telegram = await startTelegramLoopback(store, telegramLoopback);
     const connector = listener === undefined || hub === undefined ? undefined
       : await startConnectorEdgeServer({ ...listener, store, hub, allowedHosts: connectorHost?.split(",") ?? [] });
+    if (externalInboxTrialOwner === undefined && policy.ownerSub && policy.chiefPmSessionId && policy.chiefPmEnvironmentId) {
+      decisionOutbox = startDecisionOutbox(store, {
+        threadId: env["OSTROM_M4_CHIEF_PM_SESSION_ID"]!.trim(),
+        environmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"]!.trim(),
+        t3Url: env["OSTROM_T3_URL"] ?? defaultLocalT3Url,
+        tokenPath: env["OSTROM_T3_TOKEN_PATH"] ?? defaultConnectorT3TokenPath(env),
+      });
+    }
     return {
       ...(telegram === undefined ? {} : { telegramUrl: telegram.url }),
-      close: async () => { await Promise.all([connector?.close(), telegram?.close(), close()]); },
+      close: async () => {
+        await Promise.all([connector?.close(), telegram?.close(), close()]);
+        await decisionOutbox?.close();
+      },
     };
   } catch (error) {
     await Promise.all([telegram?.close(), close()]);

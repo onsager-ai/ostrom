@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -7,8 +7,8 @@ import { isDeepStrictEqual } from "node:util";
 import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
-import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS } from "./connector-protocol.ts";
-import { externalDecisionDigest, isExternalDecisionEvidence } from "./external-inbox-protocol.ts";
+import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
+import { canonicalJson, externalDecisionDigest, isExternalDecisionEvidence } from "./external-inbox-protocol.ts";
 import type { ExternalChoice } from "./external-inbox-protocol.ts";
 import { ExternalInboxStore, externalInboxSchema } from "./external-inbox-store.ts";
 import type { TrialPrincipal } from "./external-inbox-store.ts";
@@ -17,7 +17,7 @@ import {
   isVerifiedOwnerActor, operatorAuditActions, pendingQuestionGuard, policyErrorCodes, resolveSendDeliveryMode,
   sanitizeClientRequestId, validateConfirmation, validatePairingTokenExpiry,
 } from "./m4-write-policy.ts";
-import type { OperatorAction, OperatorAuditAction, OperatorConfirmation, PolicyErrorCode, ServerWritePolicyConfig, VerifiedOwnerActor } from "./m4-write-policy.ts";
+import type { OperatorAction, OperatorAuditAction, OperatorConfirmation, PolicyErrorCode, ServerWritePolicyConfig, VerifiedDecisionOwner, VerifiedOwnerActor } from "./m4-write-policy.ts";
 import { migrate } from "./migrations.ts";
 import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, PairingCredential, SendDeliveryMode } from "./orchestrator-adapter.ts";
@@ -38,6 +38,7 @@ import type {
   AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionPublicationEvent, AdoptionSocialProfileSnapshot,
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
   OwnerInteractionSummary, PilotAttemptReport, PilotMessage, PilotUnjoined, SyncDigestRemindersInput,
+  DecisionAudit, DecisionAuditAction, DecisionDeliveryStatus, OwnerDecisionAction,
 } from "./types.ts";
 
 export class PlatformValidationError extends Error {}
@@ -82,6 +83,26 @@ export class DecisionStateError extends Error {
     this.name = "DecisionStateError";
   }
 }
+
+export class DecisionExpiredError extends Error {}
+
+export class DecisionReplayError extends Error {
+  readonly audit: DecisionAudit;
+  constructor(audit: DecisionAudit) {
+    super("This confirmation already recorded a decision");
+    this.audit = audit;
+  }
+}
+
+const decisionConfirmationTtlMs = 120_000;
+
+type DecisionChallenge = { id: string; event_id: number; expires_at: string };
+type DecisionAuditRow = Omit<DecisionAudit, "actor" | "active"> & { actor_sub: string; actor_email: string };
+export type DecisionDelivery = {
+  audit_id: string; client_request_id: string; wb_msg_id: string; decision_id: string; action: DecisionAuditAction;
+  actor_sub: string; actor_email: string; confirmed_at: string; note: string | null; decision_sha256: string;
+  retracted_audit_id: string | null; original_wb_msg_id: string | null;
+};
 
 type OptionalFields<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
 
@@ -198,7 +219,7 @@ export interface CompleteGoalOptions {
 type GoalLaneReference = { laneId?: string; laneSlug?: string };
 
 export type CreateDecisionInput = Pick<Decision, "authority" | "category" | "urgency" | "title" | "recommendation" | "requestedBy">
-  & Partial<Pick<Decision, "id" | "laneId" | "evidence" | "options">>;
+  & Partial<Pick<Decision, "id" | "laneId" | "evidence" | "options" | "expiresAt">>;
 export type DecisionFilter = Partial<Pick<Decision, "authority" | "urgency" | "laneId">> & { status?: DecisionStatus | "all" };
 export interface AnswerDecisionInput {
   status: "approved" | "rejected";
@@ -473,7 +494,7 @@ const goalAuditColumns = `id, lane_id AS laneId, goal_id AS goalId, action, call
 const decisionColumns = `id, lane_id AS laneId, authority, category, urgency, title,
   evidence_json AS evidence, recommendation, options_json AS options, status, requested_by AS requestedBy,
   decided_by AS decidedBy, answer_json AS answer, rationale, superseded_by_id AS supersededById,
-  created_at AS createdAt, decided_at AS decidedAt`;
+  created_at AS createdAt, decided_at AS decidedAt, expires_at AS expiresAt`;
 const policyEventColumns = `id, rule_code AS ruleCode, lane_id AS laneId, summary,
   detail_json AS detail, created_at AS createdAt`;
 const frictionColumns = `id, kind, summary, status, lane_id AS laneId, rule_code AS ruleCode,
@@ -501,7 +522,8 @@ const runColumns = `id, agent_id AS agentId, lane_id AS laneId, connector_kind A
   semon_session_uid AS semonSessionUid, semon_identity_json AS semonIdentity, updated_at AS updatedAt`;
 
 type JsonColumns<T, K extends keyof T> = Omit<T, K> & Record<K, string>;
-type DecisionRow = JsonColumns<Decision, "evidence" | "options" | "answer">;
+type DecisionRow = JsonColumns<Omit<Decision, "expiresAt" | "ownerDeliveryStatus">, "evidence" | "options" | "answer">
+  & { expiresAt: string | null; ownerDeliveryStatus?: DecisionDeliveryStatus | null };
 type GoalRow = JsonColumns<Goal, "weeklyPlan">;
 type GoalAuditRow = JsonColumns<GoalAuditEvent, "detail">;
 type DecisionEventRow = JsonColumns<DecisionEvent, "detail">;
@@ -707,7 +729,14 @@ function decode(value: string): JsonValue {
 }
 
 function decisionFromRow(row: DecisionRow): Decision {
-  return { ...row, evidence: decode(row.evidence), options: decode(row.options), answer: decode(row.answer) };
+  const { expiresAt, ownerDeliveryStatus, ...decision } = row;
+  return { ...decision, evidence: decode(row.evidence), options: decode(row.options), answer: decode(row.answer),
+    ...(expiresAt === null ? {} : { expiresAt }),
+    ...(ownerDeliveryStatus == null ? {} : { ownerDeliveryStatus }) };
+}
+
+function decisionDigest({ title, recommendation, options }: Decision): string {
+  return sha256Hex(canonicalJson({ title, recommendation, options }));
 }
 
 function goalFromRow(row: GoalRow): Goal {
@@ -922,6 +951,9 @@ export class PlatformStore {
   private assertGenericDecisionWrite(decision: Decision): void {
     if (isExternalDecisionEvidence(decision.evidence)) {
       throw new PlatformForbiddenError("external action requires digest-bound owner resolution");
+    }
+    if (decision.ownerDeliveryStatus !== undefined) {
+      throw new PlatformForbiddenError("a recorded owner answer can only be retracted by the owner");
     }
   }
 
@@ -1700,16 +1732,17 @@ export class PlatformStore {
     choice(input.urgency, decisionUrgencies, "urgency");
     const id = input.id === undefined ? newId("dec") : input.id;
     pathIdentifier(id, "decision ID");
+    const expiresAt = input.expiresAt === undefined ? null : isoTimestamp(input.expiresAt, "expiresAt");
     const time = this.now();
     return this.transaction(() => {
       this.validateLane(input.laneId);
       const row = this.write<DecisionRow>(`INSERT INTO decision (
         id, lane_id, authority, category, urgency, title, evidence_json, recommendation,
-        options_json, status, requested_by, answer_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'null', ?) RETURNING ${decisionColumns}`,
+        options_json, status, requested_by, answer_json, created_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'null', ?, ?) RETURNING ${decisionColumns}`,
       id, input.laneId ?? null, input.authority, input.category, input.urgency, input.title,
       encode(input.evidence ?? null, "evidence"), input.recommendation,
-      encode(input.options === undefined ? [] : input.options, "options"), input.requestedBy, time);
+      encode(input.options === undefined ? [] : input.options, "options"), input.requestedBy, time, expiresAt);
       this.appendDecisionEvent(id, "created", input.requestedBy, null, time);
       return decisionFromRow(row);
     });
@@ -1746,19 +1779,109 @@ export class PlatformStore {
     });
   }
 
-  resolveConfirmedDecision(
-    id: string, action: ResolveDecisionInput["action"], actor: VerifiedOwnerActor, clientRequestId: string, note?: string,
-  ): Decision {
+  issueOwnerDecisionChallenge(id: string, action: OwnerDecisionAction, actor: VerifiedDecisionOwner) {
     assertVerifiedOwnerActor(actor);
     return this.transaction(() => {
-      const decision = this.resolveDecision(id, { action, actor: actor.email, ...(note === undefined ? {} : { note }) });
-      // Commit the resolution and its success row together.
-      this.recordOperatorAudit({
-        actor: actor.email, action: `decision_${action}`,
-        connectorKind: null, clientRequestId, detail: { decisionId: id }, outcome: "succeeded",
-      });
-      return decision;
+      const now = this.now();
+      this.requireOwnerDecision(id, action, now);
+      const confirmationToken = randomBytes(32).toString("base64url");
+      this.db.prepare(`INSERT INTO decision_challenge (id, token_digest, decision_id, action, actor_sub, event_id, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(randomUUID(), sha256Hex(confirmationToken), id, action, actor.sub,
+        this.latestDecisionEvent(id), new Date(Date.parse(now) + decisionConfirmationTtlMs).toISOString());
+      return { confirmationToken };
     });
+  }
+
+  private latestDecisionEvent(id: string): number {
+    return this.write<{ id: number }>("SELECT id FROM decision_event WHERE decision_id = ? ORDER BY id DESC LIMIT 1", id).id;
+  }
+
+  private requireOwnerDecision(id: string, action: OwnerDecisionAction, now: string): Decision {
+    const decision = this.getDecision(id);
+    if (decision === null) throw new PlatformNotFoundError(`decision ${id} not found`);
+    if (decision.authority !== "owner" || isExternalDecisionEvidence(decision.evidence)) {
+      throw new PlatformForbiddenError("decision requires a different approval path");
+    }
+    if (decision.status === "expired" || (action !== "retract" && decision.expiresAt !== undefined && decision.expiresAt <= now)) {
+      throw new DecisionExpiredError("Decision expired");
+    }
+    const allowed = action === "retract"
+      ? (decision.status === "approved" || decision.status === "deferred") && decision.ownerDeliveryStatus !== undefined
+      : decision.status === "pending";
+    if (!allowed) throw new DecisionStateError(id, decision.status, action);
+    return decision;
+  }
+
+  recordOwnerDecision(id: string, action: OwnerDecisionAction, actor: VerifiedDecisionOwner,
+    token: string, note: string | null, clientOrigin: string): Decision {
+    assertVerifiedOwnerActor(actor);
+    return this.transaction(() => {
+      const now = this.now();
+      const challenge = this.get<DecisionChallenge>(`SELECT id, event_id, expires_at FROM decision_challenge
+        WHERE token_digest = ? AND decision_id = ? AND action = ? AND actor_sub = ?`, sha256Hex(token), id, action, actor.sub);
+      if (challenge === null) throw new M4WritePolicyError("confirmation_required", "a valid confirmation token is required");
+      // The unique audit link consumes the challenge in the same transaction as its outcome and delivery.
+      const consumed = this.get<{ audit_id: string }>("SELECT audit_id FROM decision_audit WHERE challenge_id = ?", challenge.id);
+      if (consumed !== null) throw new DecisionReplayError(this.verifyDecisionAudit(consumed.audit_id)!);
+      if (challenge.expires_at <= now) throw new DecisionExpiredError("Confirmation expired");
+      const decision = this.requireOwnerDecision(id, action, now);
+      if (challenge.event_id !== this.latestDecisionEvent(id)) throw new DecisionStateError(id, decision.status, "confirm");
+      const status: DecisionAuditAction = ({ approve: "approved", defer: "deferred", retract: "retracted" } as const)[action];
+      const auditId = `audit_${randomUUID()}`;
+      const verb = action === "retract" ? "retract" : "resolve";
+      const clientRequestId = `decision:${id}:${verb}:${auditId}`;
+      let retracts: string | null = null;
+      const answer = action === "approve" ? decision.recommendation : null;
+      if (action === "retract") {
+        retracts = this.write<{ audit_id: string }>("SELECT audit_id FROM decision_audit WHERE decision_id = ? AND action <> 'retracted'", id).audit_id;
+      } else {
+        const result = this.db.prepare(`UPDATE decision SET status = ?, decided_by = ?, decided_at = ?, answer_json = ?, rationale = ?
+          WHERE id = ? AND status = 'pending'`).run(status, actor.email, now, encode(answer, "answer"), note, id);
+        if (result.changes !== 1) throw new DecisionStateError(id, decision.status, action);
+      }
+      this.appendDecisionEvent(id, "answered", actor.email, { action, status, source: "dashboard_v2", resolution: answer, note }, now);
+      this.db.prepare(`INSERT INTO decision_audit (audit_id, decision_id, actor_sub, actor_email, action, note,
+        challenge_id, decision_sha256, confirmed_at, client_origin, retracts_audit_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(auditId, id, actor.sub, actor.email, status, note,
+        challenge.id, decisionDigest(decision), now, clientOrigin, retracts);
+      this.db.prepare("INSERT INTO decision_outbox (audit_id, client_request_id, wb_msg_id) VALUES (?, ?, ?)")
+        .run(auditId, clientRequestId, randomUUID());
+      // Keep approvals and deferrals visible in the existing M4 audit. The decision audit records all three actions.
+      if (action !== "retract") {
+        this.recordOperatorAudit({
+          actor: actor.email, action: `decision_${action}`,
+          connectorKind: null, clientRequestId, detail: { decisionId: id, deliveryId: auditId }, outcome: "succeeded",
+        });
+      }
+      return this.getDecision(id)!;
+    });
+  }
+
+  verifyDecisionAudit(auditId: string): DecisionAudit | null {
+    const row = this.get<DecisionAuditRow>(`SELECT a.audit_id, a.decision_id, a.action, a.actor_sub, a.actor_email,
+      a.decision_sha256, a.confirmed_at, r.confirmed_at AS retracted_at, r.audit_id AS retracted_audit_id,
+      o.delivery_status, o.wb_msg_id
+      FROM decision_audit a JOIN decision_outbox o USING (audit_id)
+      LEFT JOIN decision_audit r ON r.retracts_audit_id = a.audit_id WHERE a.audit_id = ?`, auditId);
+    if (row === null) return null;
+    const { actor_sub: sub, actor_email: email, ...audit } = row;
+    return { ...audit, actor: { sub, email }, active: audit.action !== "retracted" && audit.retracted_at === null };
+  }
+
+  pendingDecisionDeliveries(): DecisionDelivery[] {
+    return this.all<DecisionDelivery>(`SELECT a.audit_id, o.client_request_id, o.wb_msg_id, a.decision_id, a.action,
+      a.actor_sub, a.actor_email, a.confirmed_at, a.note, a.decision_sha256, a.retracts_audit_id AS retracted_audit_id,
+      original.wb_msg_id AS original_wb_msg_id
+      FROM decision_outbox o JOIN decision_audit a USING (audit_id)
+      LEFT JOIN decision_outbox original ON original.audit_id = a.retracts_audit_id
+      WHERE o.delivery_status <> 'delivered' AND (original.audit_id IS NULL OR original.delivery_status = 'delivered')
+      ORDER BY o.rowid`);
+  }
+
+  recordDecisionDelivery(auditId: string, accepted: boolean): void {
+    this.db.prepare(`UPDATE decision_outbox SET delivery_status = ?, delivered_at = ?
+      WHERE audit_id = ? AND delivery_status <> 'delivered'`)
+      .run(accepted ? "delivered" : "pending_retry", accepted ? this.now() : null, auditId);
   }
 
   private recordDecisionAnswer(id: string, input: Omit<AnswerDecisionInput, "status"> & {
@@ -1795,7 +1918,8 @@ export class PlatformStore {
     nonEmpty(input.actor, "actor");
     optionalText(input.rationale, "rationale");
     return this.transaction(() => {
-      this.requireDecisionState(id, ["pending", "deferred"], "expire");
+      const decision = this.requireDecisionState(id, ["pending", "deferred"], "expire");
+      if (decision.ownerDeliveryStatus !== undefined) throw new DecisionStateError(id, decision.status, "expire");
       const row = this.write<DecisionRow>(`UPDATE decision SET status = 'expired'
         WHERE id = ? RETURNING ${decisionColumns}`, id);
       this.appendDecisionEvent(id, "expired", input.actor, { rationale: input.rationale ?? null }, this.now());
@@ -1812,7 +1936,7 @@ export class PlatformStore {
 
   getDecision(id: string): Decision | null {
     pathIdentifier(id, "decision ID");
-    const row = this.get<DecisionRow>(`SELECT ${decisionColumns} FROM decision WHERE id = ?`, id);
+    const row = this.get<DecisionRow>(`SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus FROM decision_read WHERE id = ?`, id);
     return row === null ? null : decisionFromRow(row);
   }
 
@@ -1822,7 +1946,7 @@ export class PlatformStore {
     if (authority !== undefined) choice(authority, decisionAuthorities, "authority");
     if (urgency !== undefined) choice(urgency, decisionUrgencies, "urgency");
     optionalText(laneId, "laneId");
-    return this.all<DecisionRow>(`SELECT ${decisionColumns} FROM decision
+    return this.all<DecisionRow>(`SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus FROM decision_read
       WHERE status = coalesce(?, status) AND authority = coalesce(?, authority)
         AND urgency = coalesce(?, urgency) AND (? = 0 OR lane_id IS ?)
       ORDER BY created_at DESC, id`, status === "all" ? null : status ?? null, authority ?? null, urgency ?? null,
@@ -1839,7 +1963,7 @@ export class PlatformStore {
   listDashboardDecisionActions(since: string, until: string) {
     return this.all<{
       decisionId: string; title: string; actor: string; createdAt: string;
-      action: ResolveDecisionInput["action"]; resolution: string | null; note: string | null;
+      action: ResolveDecisionInput["action"] | "retract"; resolution: string | null; note: string | null;
     }>(`SELECT decision.id AS decisionId, decision.title, event.actor, event.created_at AS createdAt,
       json_extract(event.detail_json, '$.action') AS action, json_extract(event.detail_json, '$.resolution') AS resolution,
       json_extract(event.detail_json, '$.note') AS note

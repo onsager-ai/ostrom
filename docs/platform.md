@@ -87,6 +87,14 @@ The Decision Inbox eliminates informal relay errors where approvals live only in
 3. **Answer:** The authorized decider records the answer once (`ostrom decision answer <id>` / `POST /v1/decisions/:id/decide`), stamping `decided_by`, `decided_at`, `answer`, and `rationale`. The SQLite trigger blocks any later edit to those fields. **M1 trust boundary:** the write Unix socket (bound inside a `0700` directory with `0600` socket permissions) and direct SQLite database are restricted to the trusted operator/Chief PM OS account; `decided_by` is an operator attestation rather than an authenticated multi-tenant identity. Multi-principal write access requires derived caller identity before granting Managers write access to `/answer`.
 4. **Verify:** Before executing gated work, any Manager or automation runs `ostrom decision verify <id> --json` (or `GET /v1/decisions/:id`). Exit code `0` means `status === "approved"`; any other state (`pending`, `rejected`, `superseded`, `expired`, or not found) exits non-zero (Repository Rule 4: a refusal is not a success). Weekly-plan approvals (`goal.approved_decision_id`) must reference an `approved` `weekly_plan` decision for that lane (or team-wide) and are cleared whenever a plan is modified without a new approval.
 
+### Owner answers from the dashboard
+
+Configure the platform daemon with the existing Cloudflare Access team domain and audience, a single address in `OSTROM_M4_OWNER_EMAILS`, and that owner's verified Cloudflare Access subject in `OSTROM_M4_OWNER_SUB`. Use `OSTROM_M4_CHIEF_PM_SESSION_ID` and `OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID` for the fixed recipient. The daemon sends through the loopback T3 MCP origin (`OSTROM_T3_URL`) and the mode-0600 credential file (`OSTROM_T3_TOKEN_PATH`). Their defaults match the local connector.
+
+Approve, Defer, and Retract require two steps. A confirmation lasts two minutes. Requests may also set an earlier answer deadline with `ostrom decision create --expires-at <ISO timestamp>`. Ostrom records the answer, actor, audit, and outgoing message together before delivery. A retraction supersedes the original audit and invalidates it for new goal links. Generic thread sends remain blocked from the same recipient.
+
+Use `ostrom decision verify <audit_id> --json` or the read-only status MCP tool `decision_verify` with `audit_id` to verify a message. The underlying audit route is `GET /v1/decisions/audit/:auditId` on the private socket. For an approval, check `action`, `active`, and the other audit fields against the message. An audit lookup succeeds for any matching record, including a retracted approval, so check `active` before relying on it. The SHA-256 covers canonical JSON containing `title`, `recommendation`, and `options`.
+
 ## 5. Spend adapter boundary (Semon PM contract)
 
 Agreed against `onsager-ai/semon@4dd600fc/docs/design/asi-store.md`:
