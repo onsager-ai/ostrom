@@ -920,7 +920,7 @@ test("preview keeps the approved contrast tokens and chart and evidence touch ta
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   for (const token of [
     "--canvas: light-dark(#F2F2F7, #000000)", "--surface: light-dark(#FFFFFF, #1C1C1E)",
-    "--muted: light-dark(#5A5A5F, #8E8E93)", "--ok: light-dark(#1B7A37, #34C759)",
+    "--muted: light-dark(#5A5A5F, #8E8E93)", "--ok: light-dark(#15682D, #34C759)",
     "--contrast: light-dark(#000000, #FFFFFF)", "--on-contrast: light-dark(#FFFFFF, #000000)",
     "--segment-track: light-dark(rgba(120, 120, 128, .14), #2C2C2E)", "--nav-selection: light-dark(#E5E5EA, #2C2C2E)",
     "--amber: light-dark(#845012, #f3bd73)", "--risk: light-dark(#a02d2c, #ffaaa2)",
