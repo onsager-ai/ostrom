@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { estimateDashboardSpend, parseDashboardRates, spendMethodShares } from "./dashboard-spend.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import {
   parseSemonPricingPilotReport, querySemonTeamRollups, refreshSpendSnapshots, SemonCliSpendSource, SemonPricingPilotValidationError,
@@ -93,6 +94,107 @@ WHERE epoch_ms(ts) >= ? AND epoch_ms(ts) < ?`;
   })));
 });
 
+const dashboardSchema = schema(
+  ["fact_step", [...stepColumns, ...factColumns, "date_key", "model_key", "cache_unknown", "prompt_size_tokens"]],
+  ["dim_session", ["session_uid", "harness_key"]],
+  ["fact_turn", ["session_uid", "started_at", "run_id", "executed_model", "selected_model", "input_tokens",
+    "output_tokens", "cached_input_tokens", "cache_creation_tokens", "usd_est"]],
+  ["dim_price", ["provider", "model", "rate_kind", "threshold_tokens", "unit", "usd_per_unit", "valid_from",
+    "valid_to", "speed", "service_tier"]],
+);
+
+test("the dashboard loads Semon rates alongside unchanged calendar rollups", async () => {
+  const now = "2026-12-03T03:39:00.000Z";
+  const at = Date.parse("2026-12-03T02:00:00Z");
+  const rateStart = Date.parse("2026-11-01T00:00:00Z");
+  const rateChange = Date.parse("2026-11-30T00:00:00Z");
+  const historical = Date.parse("2026-11-15T02:00:00Z");
+  const rollups = await querySemonTeamRollups("semon", now, async (_bin, args) => {
+    if (args[1] === "schema") return JSON.stringify(dashboardSchema);
+    if (args[2]?.includes("FROM dim_price")) {
+      assert.deepEqual(args.slice(3), ["--limit", "10000", "--params", JSON.stringify(["2026-11-03T00:00:00.000Z", now])]);
+      assert.match(args[2], /speed IS NULL/);
+      return JSON.stringify({ truncated: false, rows: [
+        ["fixture", "metered-model", "input", null, "mtok", 2, rateStart, null],
+        ["fixture", "metered-model", "input", 200000, "mtok", 4, rateStart, null],
+        ["fixture", "metered-model", "output", null, "mtok", 10, rateStart, null],
+        ["fixture", "metered-model", "output", 200000, "mtok", 15, rateStart, null],
+        ["fixture", "metered-model", "cache_read", null, "mtok", 0.1, rateStart, null],
+        ["fixture", "turn-model", "input", null, "mtok", 2, rateStart, null],
+        ["fixture", "turn-model", "output", null, "mtok", 10, rateStart, rateChange],
+        ["fixture", "turn-model", "output", null, "mtok", 30, rateChange, null],
+      ] });
+    }
+    if (args[3] === "--params") return JSON.stringify({ truncated: false, rows: [[1, 1, 1, 0, 0, 3]] });
+    assert.deepEqual(args.slice(3), ["--limit", "10000", "--params",
+      JSON.stringify([20261103, 20261203, now, "2026-11-03T00:00:00.000Z", now])]);
+    assert.match(args[2]!, /usage_owner = 'exclusive'/);
+    assert.match(args[2]!, /t.run_id IS NOT NULL/);
+    assert.match(args[2]!, /prompt_size_tokens > 200000/);
+    const yesterday = at - 86_400_000;
+    const earlier = at - 172_800_000;
+    return JSON.stringify({ truncated: false, rows: [
+      ["step", 20261202, "catalog-model", false, 0, true, 1_000_000, 0, 0, 0, 0, 4, yesterday, yesterday, 1_000_000],
+      ["step", 20261202, "onsager/codex/metered-model", false, 200000, true,
+        1_000_000, 1_000_000, 0, 0, 0, null, yesterday, yesterday, 2_000_000],
+      ["step", 20261201, "metered-model", true, 0, true, 1_000_000, 1_000_000, 0, 0, 0, null, earlier, earlier, 2_000_000],
+      ["antigravity", 20261115, "turn-model", false, 0, false, 1_000_000, 1_000_000, 0, 0, 0, null, historical, historical, 2_000_000],
+      ["antigravity", 20261203, "executed-unknown", false, 0, false, 1_000_000, 0, 0, 0, 0, 2, at + 1, at + 1, 1_000_000],
+      ["step", 20261203, "catalog-model", false, 0, true, 1_000_000, 0, 0, 0, 0, 5, at, at, 1_000_000],
+    ] });
+  });
+  assert.deepEqual(rollups.map(({ usdEst }) => usdEst), [3, 3, 3]);
+  const estimate = rollups.find(({ period }) => period === "daily")?.dashboardEstimate;
+  assert(estimate);
+  assert.deepEqual(estimate.windows.map(({ key, usdEst, since, until }) => [key, usdEst, since, until]), [
+    ["yesterday", 23, "2026-12-02T00:00:00.000Z", "2026-12-03T00:00:00.000Z"],
+    ["7d", 34.05, "2026-11-26T00:00:00.000Z", "2026-12-03T00:00:00.000Z"],
+    ["30d", 46.05, "2026-11-03T00:00:00.000Z", "2026-12-03T00:00:00.000Z"],
+    ["today", 7, "2026-12-03T00:00:00.000Z", now],
+  ]);
+  assert.deepEqual(estimate.windows[1]?.methodTokens, { exact: 1_000_000, proxy: 2_000_000, range: 2_000_000 });
+  assert.deepEqual(estimate.windows[2]?.methodTokens, { exact: 1_000_000, proxy: 4_000_000, range: 2_000_000 });
+});
+
+test("the dashboard withholds estimates for token cohorts without rates and rounds shares by largest remainder", () => {
+  const now = "2026-12-03T02:00:00.000Z";
+  const at = Date.parse(now);
+  const rates = parseDashboardRates([
+    ["fixture", "metered-model", "input", null, "mtok", 2, 0, null],
+  ]);
+  const { windows } = estimateDashboardSpend(now, [
+    ["step", 20261202, "new-model", false, 0, true, 100, 0, 0, 0, 0, null, at - 86_400_000, at - 86_400_000, 100],
+    ["step", 20261203, "metered-model", false, 0, true, 100, 10, 0, 0, 0, null, at, at, 110],
+  ], rates);
+  assert.deepEqual(windows.map(({ usdEst }) => usdEst), [null, null, null, null]);
+  assert(windows.every(({ methodTokens }) => spendMethodShares(methodTokens) === null));
+  assert.deepEqual(spendMethodShares({ exact: 1, proxy: 1, range: 1 }), { exact: 33.34, proxy: 33.33, range: 33.33 });
+  assert.deepEqual(spendMethodShares({ exact: 0, proxy: 1, range: 0 }), { exact: 0, proxy: 100, range: 0 });
+});
+
+test("an optional dashboard query failure preserves all standard Semon rollups", async (t) => {
+  const now = "2026-12-03T03:39:00.000Z";
+  const warn = t.mock.method(console, "warn", (..._args: unknown[]) => {});
+  for (const failure of ["sql", "cap", "malformed", "schema"]) {
+    const rollups = await querySemonTeamRollups("semon", now, async (_bin, args) => {
+      if (args[1] === "schema") return JSON.stringify(failure === "schema"
+        ? { tables: dashboardSchema.tables.filter(({ name }) => name !== "dim_price") } : dashboardSchema);
+      if (args[3] === "--params") return JSON.stringify({ truncated: false, rows: [[1, 1, 1, 0, 0, 3]] });
+      if (args[2]?.includes("FROM dim_price")) return JSON.stringify({ truncated: false, rows: [] });
+      if (failure === "sql") throw new Error("raw CLI diagnostic");
+      return JSON.stringify(failure === "cap" ? { truncated: true, rows: [] } : { truncated: false, rows: [[1]] });
+    });
+    assert.deepEqual(rollups.map(({ period, usdEst, dashboardEstimate }) => [period, usdEst, dashboardEstimate]),
+      [["daily", 3, undefined], ["weekly", 3, undefined], ["monthly", 3, undefined]]);
+  }
+  assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args[0]), [
+    "Dashboard spend estimate unavailable: Semon dashboard usage query failed",
+    "Dashboard spend estimate unavailable: Semon query exceeded its row limit",
+    "Dashboard spend estimate unavailable: invalid Semon dashboard spend group",
+    "Dashboard spend estimate unavailable: unsupported Semon schema",
+  ]);
+});
+
 test("Semon rollups reject an unsupported schema or truncated result", async () => {
   const now = "2026-11-27T13:00:00Z";
   await assert.rejects(querySemonTeamRollups("semon", now, async (_bin, args) => {
@@ -101,7 +203,7 @@ test("Semon rollups reject an unsupported schema or truncated result", async () 
   }), /unsupported Semon schema/);
   await assert.rejects(querySemonTeamRollups("semon", now, async (_bin, args) => JSON.stringify(args[1] === "schema"
     ? schema(["fact_step", stepColumns])
-    : { truncated: true, rows: [[2, 4, 1, 3, 2, 1.75]] })), /invalid Semon query result/);
+    : { truncated: true, rows: [[2, 4, 1, 3, 2, 1.75]] })), /Semon query exceeded its row limit/);
 });
 
 test("Semon validates schema, resolves exact native identity and loads only the session aggregate", async () => {

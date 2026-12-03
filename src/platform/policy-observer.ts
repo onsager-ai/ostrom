@@ -80,9 +80,13 @@ export function readPlatformHealth(store: PlatformStore, {
     if (previous === undefined || runTime(run) > runTime(previous)) latestByAgent.set(run.agentId, run);
   }
   const stalledRuns = activeRuns.filter((run) => {
+    const agent = agentById.get(run.agentId);
+    const reason = agent?.delegation?.waitingFor;
+    if (agent?.status === "waiting" && (reason === "worker" || reason === "ci")
+      && latestByAgent.get(agent.id)?.id === run.id) return false;
     if (run.status === "stalled") return true;
     if (run.status !== "running") return false;
-    const lastSeen = agentById.get(run.agentId)?.lastSeenAt;
+    const lastSeen = agent?.lastSeenAt;
     const elapsed = timestamp - Math.max(Date.parse(run.startedAt ?? run.updatedAt),
       Date.parse(lastSeen ?? (run.connectorKind === "t3" ? run.startedAt ?? run.updatedAt : run.updatedAt)));
     return elapsed >= stallIdleMinutes * 60_000;

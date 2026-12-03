@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+import { dashboardSpendSql, estimateDashboardSpend, parseDashboardRates, spendDateKey } from "./dashboard-spend.ts";
 import type { PlatformStore } from "./store.ts";
-import { budgetPeriods, isSemonKey, spendWindow } from "./types.ts";
+import { budgetPeriods, dashboardSpendWindows, isSemonKey, spendWindow } from "./types.ts";
 import type { SemonPricingPilotReport, SemonSessionIdentity, SpendRollup, SpendSnapshot } from "./types.ts";
 
 export class SemonPricingPilotValidationError extends Error {}
@@ -148,9 +149,16 @@ function requireSemonFields(schema: Map<string, Set<string>>, table: string, req
   return fields;
 }
 
-async function readSemonQuery(bin: string, run: SemonRunner, sql: string, params: string[] = []): Promise<SemonQuery> {
-  const result = JSON.parse(await run(bin, ["query", "sql", sql, ...params])) as SemonQuery;
-  if (result.truncated !== false || !Array.isArray(result.rows) || result.rows.length > 2
+async function readSemonQuery(bin: string, run: SemonRunner, sql: string, params: string[] = [], limit = 2): Promise<SemonQuery> {
+  const stdout = await run(bin, ["query", "sql", sql, ...params]);
+  let result: SemonQuery;
+  try {
+    result = JSON.parse(stdout) as SemonQuery;
+  } catch {
+    throw new Error("invalid Semon query JSON");
+  }
+  if (result?.truncated === true || (result?.rows?.length ?? 0) > limit) throw new Error("Semon query exceeded its row limit");
+  if (result?.truncated !== false || !Array.isArray(result.rows)
     || !result.rows.every(Array.isArray)) throw new Error("invalid Semon query result");
   return result;
 }
@@ -165,8 +173,19 @@ const rollupSql = `SELECT
 FROM fact_step
 WHERE epoch_ms(ts) >= ? AND epoch_ms(ts) < ?`;
 
+const priceFields = ["provider", "model", "rate_kind", "threshold_tokens", "unit", "usd_per_unit",
+  "valid_from", "valid_to", "speed", "service_tier"] as const;
+const dashboardPriceSql = `SELECT provider, model, rate_kind, threshold_tokens, unit, usd_per_unit,
+  epoch_ms(valid_from), epoch_ms(valid_to)
+FROM dim_price
+WHERE unit = 'mtok' AND rate_kind IN ('input', 'output', 'cache_read', 'cache_write_5m', 'cache_write_1h')
+  AND speed IS NULL AND (service_tier IS NULL OR service_tier = 'standard')
+  AND (valid_to IS NULL OR valid_to > CAST(? AS TIMESTAMPTZ)) AND valid_from < CAST(? AS TIMESTAMPTZ)
+GROUP BY ALL`;
+
 export async function querySemonTeamRollups(bin: string, now: Date | string, run: SemonRunner = runSemon): Promise<SpendRollup[]> {
-  requireSemonFields(await readSemonSchema(bin, run), "fact_step", [
+  const schema = await readSemonSchema(bin, run);
+  requireSemonFields(schema, "fact_step", [
     "session_uid", "ts", "usage_owner", "price_status", "usd_est", "price_version",
   ]);
   const rollups: SpendRollup[] = [];
@@ -187,6 +206,36 @@ export async function querySemonTeamRollups(bin: string, now: Date | string, run
       coverage: "partial", snapshotId: metadata(result.snapshot_id ?? result.snapshot),
       asOf: metadata(result.as_of), observedAt: until,
     });
+  }
+  const fullEstimateFields = [
+    ["fact_step", ["date_key", "model_key", "cache_unknown", "prompt_size_tokens", ...factFields.slice(0, 5)]],
+    ["dim_session", ["session_uid", "harness_key"]],
+    ["fact_turn", ["session_uid", "started_at", "run_id", "executed_model", "selected_model", "input_tokens",
+      "output_tokens", "cached_input_tokens", "cache_creation_tokens", "usd_est"]],
+    ["dim_price", priceFields],
+  ] as const;
+  try {
+    for (const [table, fields] of fullEstimateFields) {
+      requireSemonFields(schema, table, fields);
+    }
+    const observedAt = new Date(now).toISOString();
+    const start = dashboardSpendWindows(observedAt).find(({ key }) => key === "30d")!.since;
+    const limit = 10_000;
+    // A CLI error can include raw SQL output. Keep it out of logs.
+    const query = (label: string, sql: string, params: string) => readSemonQuery(bin, async (bin, args) => {
+      try {
+        return await run(bin, args);
+      } catch {
+        throw new Error(`Semon ${label} query failed`);
+      }
+    }, sql, ["--limit", String(limit), "--params", params], limit);
+    const prices = await query("dashboard price", dashboardPriceSql, JSON.stringify([start, observedAt]));
+    const rates = parseDashboardRates(prices.rows);
+    const params = JSON.stringify([spendDateKey(start), spendDateKey(observedAt), observedAt, start, observedAt]);
+    const result = await query("dashboard usage", dashboardSpendSql(rates), params);
+    rollups.find(({ period }) => period === "daily")!.dashboardEstimate = estimateDashboardSpend(observedAt, result.rows, rates);
+  } catch (error) {
+    console.warn(`Dashboard spend estimate unavailable: ${error instanceof Error ? error.message : "unknown error"}`);
   }
   return rollups;
 }

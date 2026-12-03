@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ostrom</title>
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
-<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f6f8">
-<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0d12">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<meta id="theme-color-light" name="theme-color" media="(prefers-color-scheme: light)" content="#F2F2F7">
+<meta id="theme-color-dark" name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Ostrom">
 <meta name="mobile-web-app-capable" content="yes">
 <!-- Embedded from docs/brand/favicon.svg to keep the dashboard self-contained. -->
@@ -17,26 +17,29 @@
 <style>
 :root {
   color-scheme: light dark;
-  --canvas: light-dark(#f5f6f8, #0b0d12);
-  --surface: light-dark(#ffffff, #13161e);
-  --raised: light-dark(#eef0f3, #1b1f29);
-  --border: light-dark(#d9dce3, #2b303c);
-  --line: light-dark(rgba(15, 18, 24, .08), rgba(255, 255, 255, .07));
-  --card-border: light-dark(rgba(15, 18, 24, .08), transparent);
-  --ink: light-dark(#0f1218, #eef1f6);
-  --muted: light-dark(#505c6e, #a6afc1);
-  --accent: light-dark(#08666f, #75d3d9);
-  --on-accent: light-dark(#ffffff, #08262a);
-  --emerald: var(--accent);
-  --wash: light-dark(#e2eeef, #1c343c);
-  --hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --canvas: light-dark(#F2F2F7, #000000);
+  --surface: light-dark(#FFFFFF, #1C1C1E);
+  --raised: light-dark(#E5E5EA, #202022);
+  --border: light-dark(#D1D1D6, #38383A);
+  --line: light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .07));
+  --card-border: light-dark(rgba(0, 0, 0, .08), transparent);
+  --ink: light-dark(#1C1C1E, #F2F2F7);
+  --muted: light-dark(#5A5A5F, #8E8E93);
+  --contrast: light-dark(#000000, #FFFFFF);
+  --on-contrast: light-dark(#FFFFFF, #000000);
+  --segment-track: light-dark(rgba(120, 120, 128, .14), #2C2C2E);
+  --nav-selection: light-dark(#E5E5EA, #2C2C2E);
+  --ok: light-dark(#15682D, #34C759);
+  --hover: light-dark(rgba(0, 0, 0, .06), rgba(255, 255, 255, .03));
   --amber: light-dark(#845012, #f3bd73);
   --amber-wash: color-mix(in srgb, #e5a03c 14%, transparent);
   --risk: light-dark(#a02d2c, #ffaaa2);
   --risk-wash: color-mix(in srgb, #e5484d 14%, transparent);
-  --glass: light-dark(rgba(255, 255, 255, .74), rgba(26, 30, 40, .68));
-  --glass-line: light-dark(rgba(15, 18, 24, .08), rgba(255, 255, 255, .1));
-  --shadow-color: light-dark(rgba(15, 18, 24, .14), rgba(0, 0, 0, .45));
+  --header-glass: light-dark(rgba(242, 242, 247, .82), rgba(0, 0, 0, .78));
+  --nav-glass: light-dark(rgba(255, 255, 255, .82), rgba(28, 28, 30, .78));
+  --control-glass: light-dark(rgba(120, 120, 128, .16), rgba(120, 120, 128, .24));
+  --glass-line: light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .14));
+  --shadow-color: light-dark(rgba(0, 0, 0, .14), rgba(0, 0, 0, .45));
   /* Okabe-Ito based chart series: distinct hues that stay apart under common colour-vision deficiencies. */
   --series-blue: light-dark(#0b6aa2, #56b4e9);
   --series-orange: light-dark(#a85a00, #e69f00);
@@ -63,7 +66,7 @@ h2, h3 { font-size: 14px; line-height: 1.25; font-weight: 650; letter-spacing: -
 button, input, textarea, select { font: inherit; color: inherit }
 input, textarea, select { font-size: 16px }
 button { padding: 0; background: none; border: 0; cursor: pointer }
-button, .brand, .nav-btn, .circle-btn, .chip, .link-more, .back-link, .subtabs a, .info-btn > span, .skel-bar.skel-btn {
+button, .brand, .nav-btn, .circle-btn, .circle-btn::before, .icon-btn::before, .chip, .link-more, .back-link, .subtabs a, .info-btn > span, .skel-bar.skel-btn {
   border-radius: var(--radius-button);
 }
 summary, .ops-row a, a.row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-item,
@@ -72,7 +75,7 @@ summary, .ops-row a, a.row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-ite
 }
 button:disabled { cursor: not-allowed; opacity: .45 }
 a { color: inherit; text-decoration: none }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+:focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px }
 .muted { color: var(--muted); font-size: 13px }
 .description { font-size: 14px }
 .prewrap { white-space: pre-wrap }
@@ -92,20 +95,22 @@ a { color: inherit; text-decoration: none }
 .nav-btn, .copy-btn { color: var(--muted); font-weight: 550; text-align: left; min-width: 0 }
 /* Hover styles stay off touch screens, where a tap can leave the last item highlighted. */
 @media (hover: hover) {
-  .nav-btn:hover, .copy-btn:hover, .icon-btn:hover { background-color: var(--hover); color: var(--ink) }
-  .circle-btn:hover, .chip:hover { background-color: color-mix(in srgb, var(--surface) 80%, var(--ink) 8%) }
+  .nav-btn:hover, .copy-btn:hover { background-color: var(--hover); color: var(--ink) }
+  .circle-btn:hover::before, .icon-btn:hover::before { background-color: color-mix(in srgb, var(--control-glass) 92%, var(--ink)) }
+  .chip:hover { background-color: color-mix(in srgb, var(--surface) 80%, var(--ink) 8%) }
   .btn-ghost:enabled:hover { background-color: color-mix(in srgb, var(--raised) 80%, var(--ink) 10%) }
   .btn-primary:enabled:hover { filter: brightness(1.08) }
-  .seg button:hover, .subtabs a:hover, .subtabs button:hover, .legend-btn:hover { color: var(--ink) }
+  .seg button:not([aria-pressed="true"], [aria-selected="true"]):hover, .subtabs a:not([aria-current]):hover,
+  .subtabs button:not([aria-pressed="true"]):hover, .legend-btn:hover { color: var(--ink) }
   .row:hover, .dec:hover, .mrow:hover, .inbox-item:hover, a.data-row:hover { background-color: var(--hover) }
   .link-more:hover, .back-link:hover, .ops-row a:hover { color: var(--ink) }
-  .cmd-item:hover { background-color: var(--wash) }
-  .fleet-worker:hover, .fleet-idle-row:hover, .fleet-item:hover, .inspector-close:hover { background-color: var(--hover) }
+  .cmd-item:hover { background-color: var(--raised) }
+  .fleet-worker:hover, .fleet-idle-row:hover, .fleet-item:hover { background-color: var(--hover) }
   .orchestration-session:hover { background: var(--hover) }
   .fleet-lane-title:hover { text-decoration: underline }
   summary:hover { color: var(--ink) }
 }
-.nav-btn[aria-current="page"] { background: var(--wash); color: var(--accent); font-weight: 650 }
+.nav-btn[aria-current="page"] { background: var(--nav-selection); color: var(--contrast); font-weight: 650 }
 .nav-badge { margin-left: auto; color: var(--amber); font-size: 13px; font-weight: 600 }
 .sidebar-foot { margin-top: auto }
 .app.collapsed .sidebar :is(.rail-label, .nav-badge) { display: none }
@@ -114,8 +119,8 @@ a { color: inherit; text-decoration: none }
 .topbar {
   position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: max(env(safe-area-inset-top, 0px), 10px) calc(20px + env(safe-area-inset-right)) 8px calc(20px + env(safe-area-inset-left));
-  background: color-mix(in srgb, var(--canvas) 84%, transparent);
-  backdrop-filter: saturate(1.6) blur(18px); -webkit-backdrop-filter: saturate(1.6) blur(18px);
+  background: var(--header-glass); border-bottom: none;
+  backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
 }
 .lineup, .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .lineup { flex-wrap: wrap }
@@ -123,11 +128,16 @@ a { color: inherit; text-decoration: none }
 .topbar-right { flex: 0 1 auto }
 .page-title:focus { outline: none }
 .page-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.circle-btn, .icon-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; color: var(--ink) }
-.circle-btn { border: 1px solid var(--glass-line); background-color: var(--glass); backdrop-filter: blur(18px) saturate(1.6); -webkit-backdrop-filter: blur(18px) saturate(1.6) }
-.icon-btn { color: var(--muted) }
+.circle-btn, .icon-btn {
+  position: relative; isolation: isolate; width: 44px; height: 44px; flex: none; display: grid; place-items: center; color: var(--ink);
+}
+.circle-btn::before, .icon-btn::before {
+  content: ""; position: absolute; inset: 5px; z-index: -1; pointer-events: none;
+  border: 1px solid var(--glass-line); background-color: var(--control-glass);
+  backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
+}
+.close-btn { font-size: 22px; line-height: 1 }
 .topbar .brand-mark { display: none }
-.circle-btn.back-btn { width: 44px; height: 44px; color: var(--accent) }
 .back-btn .icon { width: 18px; height: 18px }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; height: 44px; min-width: 0; max-width: 100%; padding: 0 11px;
@@ -135,7 +145,7 @@ a { color: inherit; text-decoration: none }
 }
 .chip > span:not(.dot) { overflow: hidden; text-overflow: ellipsis }
 .chip .dot { color: var(--muted) }
-.chip.good .dot { color: var(--accent) }
+.chip.good .dot { color: var(--ok) }
 .chip.warn .dot { color: var(--amber) }
 .chip.err .dot { color: var(--risk) }
 #snapshot-age:empty { display: none }
@@ -150,18 +160,12 @@ a { color: inherit; text-decoration: none }
   display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: var(--pill); line-height: 20px;
   font-size: 13px; font-weight: 500; color: var(--muted); background: none; box-shadow: inset 0 0 0 1px var(--line); white-space: nowrap;
 }
-/* Informational states stay outlined; only alerts and items waiting on the owner get a tinted fill. */
-.pill.good { color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent) }
+/* Semantic states use a light tint to distinguish status from informational pills. */
+.pill.good { color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, transparent); box-shadow: none }
 .pill.err { color: var(--risk); background: var(--risk-wash); box-shadow: none; font-weight: 550 }
 .pill.warn { color: var(--amber); background: var(--amber-wash); box-shadow: none; font-weight: 550 }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none }
 .mobile-bar { display: none }
-@media (display-mode: standalone) {
-  /* black-translucent always draws white status-bar text, so keep the inset dark in the light theme. */
-  .topbar::before, .sidebar::before {
-    content: ""; position: absolute; inset: 0 0 auto; height: env(safe-area-inset-top); background: light-dark(#151820, transparent);
-  }
-}
 .view { display: grid; align-content: start; gap: 16px; padding: 4px 20px 32px; min-width: 0; max-width: 1180px; overflow-wrap: anywhere }
 .snapshot-banner { margin: 4px 20px 6px; padding: 10px 14px; border-radius: var(--card-radius); font-size: 13px; color: var(--risk); background: var(--risk-wash) }
 .snapshot-banner.calm { color: var(--muted); background: var(--raised) }
@@ -169,7 +173,7 @@ a { color: inherit; text-decoration: none }
 .sync-line { position: absolute; inset: auto 0 -1px; height: 2px; overflow: hidden; pointer-events: none; animation: sync-show .2s .4s both }
 .sync-line::after {
   content: ""; position: absolute; inset: 0 auto 0 0; width: 30%;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: sync-sweep 1.2s ease-in-out infinite;
+  background: linear-gradient(90deg, transparent, var(--muted), transparent); animation: sync-sweep 1.2s ease-in-out infinite;
 }
 @keyframes sync-show { from { opacity: 0 } to { opacity: 1 } }
 @keyframes sync-sweep { from { transform: translateX(-100%) } to { transform: translateX(340%) } }
@@ -222,11 +226,11 @@ a { color: inherit; text-decoration: none }
 .t2 { font-size: 13px; color: var(--muted); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .r-meta { font-size: 13px; color: var(--muted); white-space: nowrap }
 .empty-row { padding: 14px }
-.link-row { min-height: 44px; font-size: 13px; font-weight: 600; color: var(--accent) }
+.link-row { min-height: 44px; font-size: 13px; font-weight: 600; text-decoration: underline }
 .link-row .icon { width: 16px; height: 16px }
 .st-risk { color: var(--risk) }
 .st-waiting { color: var(--amber) }
-.st-active { color: var(--accent) }
+.st-active { color: var(--ok) }
 .row > .dot { width: 8px; height: 8px }
 .dec { display: grid; border-radius: var(--radius-row); gap: 8px; padding: 12px 14px; min-width: 0 }
 .dec-top { min-height: 44px; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between }
@@ -243,7 +247,7 @@ a { color: inherit; text-decoration: none }
 .decision-controls { overflow-wrap: anywhere }
 .decision-controls button { min-width: 44px; min-height: 44px; font-size: 15px }
 .decision-controls .muted { font-size: 15px }
-.confirm-strip { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--wash) }
+.confirm-strip { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--raised) }
 .fc { display: grid; gap: 2px; padding: 12px 14px 10px }
 .hero { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap }
 .big { font-size: 21px; font-weight: 700; letter-spacing: -.02em; line-height: 1.15 }
@@ -255,15 +259,15 @@ a { color: inherit; text-decoration: none }
 .ops-row:last-child, .band > details:last-child { border-bottom: 0; padding-bottom: 0 }
 .ops-row .lineup { gap: 4px 8px }
 .ops-row .muted { line-height: 1.35 }
-.ops-row a, .back-link { color: var(--accent); font-weight: 600 }
+.ops-row a, .back-link { font-weight: 600; text-decoration: underline }
 .ops-row a { display: inline-flex; align-items: center; min-height: 44px }
 .back-link { display: inline-flex; align-items: center; min-height: 44px }
 summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 550; width: fit-content }
 .digest-markdown { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 6px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--raised) }
-.spend-meter { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 9px; overflow: hidden; background: var(--raised); accent-color: var(--accent) }
+.spend-meter { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 9px; overflow: hidden; background: var(--raised); accent-color: var(--ink) }
 .spend-meter::-webkit-progress-bar { background: var(--raised) }
-.spend-meter::-webkit-progress-value { background: var(--accent); border-radius: 9px }
-.spend-meter::-moz-progress-bar { background: var(--accent); border-radius: 9px }
+.spend-meter::-webkit-progress-value { background: var(--ink); border-radius: 9px }
+.spend-meter::-moz-progress-bar { background: var(--ink); border-radius: 9px }
 .goal-plan { margin: 2px 0; padding-inline-start: 16px; color: var(--muted) }
 .goal-plan li::marker { color: var(--border) }
 .view.flush { padding: 0; gap: 0 }
@@ -288,26 +292,29 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .kpi-cell:has(> .lineup > .info-btn) { position: relative }
 .kpi-cell > .lineup:has(> .info-btn) { padding-right: 26px }
 .kpi-cell .info-btn { position: absolute; top: 0; right: 0; margin: 0 }
-.info-btn[aria-expanded="true"] > span { background-color: var(--wash); color: var(--accent) }
-.formula-pop, .rec-strip { display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; background: var(--wash); font-size: 13px }
-.rec-strip h2, .rec-strip h3 { color: var(--accent); font-size: 13px }
+.info-btn[aria-expanded="true"] > span { color: var(--contrast) }
+.formula-pop, .rec-strip { display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; background: var(--raised); font-size: 13px }
+.rec-strip h2, .rec-strip h3 { font-size: 13px }
 .rec-strip p { font-size: 14px }
 .seg, .subtabs {
   display: flex; align-items: stretch; gap: 2px; width: fit-content; max-width: 100%; padding: 3px; border-radius: var(--pill);
-  border: 1px solid var(--card-border); background: var(--surface);
+  border: 1px solid var(--card-border); background: var(--segment-track);
 }
 .seg.wide, .subtabs { width: 100% }
 .seg button, .subtabs a, .subtabs button {
   flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 0; min-height: 44px; padding: 0 12px;
-  color: var(--muted); font-size: 14px; font-weight: 550; text-align: center; overflow-wrap: normal;
+  color: light-dark(#48484A, #AEAEB2); font-size: 14px; font-weight: 550; text-align: center; overflow-wrap: normal;
 }
 .seg:not(.wide) button { min-width: 44px }
-.seg button[aria-pressed="true"], .subtabs [aria-current], .subtabs button[aria-pressed="true"] { background-color: var(--wash); color: var(--accent); font-weight: 650 }
+.seg button[aria-pressed="true"], .subtabs [aria-current], .subtabs button[aria-pressed="true"],
+.fleet-sheet-tabs.seg > [aria-selected="true"], .analytics-switch [aria-current] {
+  background-color: var(--on-contrast); color: var(--contrast); font-weight: 650;
+}
 .btn-primary, .btn-ghost {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; max-width: 100%; padding: 4px 16px;
   font-size: 14px; font-weight: 600; text-align: center; overflow-wrap: anywhere;
 }
-.btn-primary { background-color: var(--accent); color: var(--on-accent) }
+.btn-primary { background-color: var(--contrast); color: var(--on-contrast) }
 .btn-ghost { background-color: var(--raised); color: var(--ink) }
 .btn-danger { color: var(--risk) }
 .toolbar { display: grid; gap: 10px }
@@ -319,7 +326,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .inbox-item + .inbox-item::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; border-top: 1px solid var(--line) }
 /* The selection highlight only means something beside the reading pane. */
 @media (width >= 1024px) {
-  .inbox-item[aria-current="true"] { background-color: var(--wash) }
+  .inbox-item[aria-current="true"] { background-color: var(--raised) }
 }
 .inbox-item .t1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: 13px; color: var(--muted) }
@@ -330,7 +337,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .metadata dt, .metadata dd { padding: 6px 0; border-bottom: 1px solid var(--line) }
 .metadata dt:nth-last-child(2), .metadata dd:last-child { border-bottom: 0 }
 .metadata dt { color: var(--muted) }
-.metadata a, .goal-plan a, .requested-time summary { color: var(--accent); text-decoration: underline; text-underline-offset: 2px }
+.metadata a, .goal-plan a, .requested-time summary { text-decoration: underline; text-underline-offset: 2px }
 .requested-time { margin-block: -6px }
 .requested-time summary time { color: inherit }
 .requested-time > div { padding-bottom: 6px }
@@ -342,7 +349,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
   min-width: 0; min-height: 44px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
 }
 .search { width: 100%; border-radius: var(--pill); border-color: var(--card-border); padding-inline: 16px }
-.reply-input:focus-visible, .search:focus-visible, .custom-bar input:focus-visible { outline-offset: 0; border-color: var(--accent) }
+.reply-input:focus-visible, .search:focus-visible, .custom-bar input:focus-visible { outline-offset: 0; border-color: var(--contrast) }
 .reply-input { width: 100%; min-height: 72px; resize: vertical }
 .data-head { color: var(--muted); font-weight: 550; font-size: 13px }
 .fleet {
@@ -351,7 +358,6 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-view { gap: 24px }
 .lane-switch { width: fit-content; padding: 4px }
 .subtabs.lane-switch > * { flex: 0 0 auto; min-height: 44px; padding: 6px 12px; font-size: 15px; font-weight: 500 }
-.lane-switch > [aria-current="page"] { background: var(--raised); color: var(--ink); font-weight: 500; text-decoration: underline }
 .orchestration { gap: 24px }
 .orchestration-grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) }
 @media (min-width: 660px) {
@@ -408,10 +414,10 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-lane-title { min-width: 44px; min-height: 44px; text-align: start }
 .fleet-card { gap: 8px; padding-block: 12px }
 .fleet-card-head > h3 { min-width: 0 }
-.fleet-attention { border-inline-start: 3px solid var(--amber); background: color-mix(in srgb, var(--surface), var(--amber-wash)) }
+.fleet-attention { border-inline-start: 3px solid var(--amber) }
 .fleet-attention-copy { overflow-wrap: anywhere }
 .fleet-warn, .fleet-session-state.waiting { color: var(--amber) }
-.fleet-session-state.running { color: var(--accent) }
+.fleet-session-state.running { color: var(--ok) }
 .fleet-session-state.blocked { color: var(--risk) }
 .fleet .pill, .fleet-sheet .pill { font-size: 15px; line-height: 24px }
 .fleet-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor }
@@ -434,10 +440,8 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 }
 .fleet-action.fleet-warn { border-color: currentColor }
 .fleet-filter.seg > *, .fleet-sheet-tabs.seg > * { min-width: 44px; min-height: 44px; padding: 6px 10px; font-size: 15px; font-weight: 500 }
-.fleet-sheet-tabs.seg { flex-wrap: wrap; border: 0; padding: 0; background: none; gap: 6px }
-.fleet-sheet-tabs.seg > * { background: var(--surface); border: 1px solid var(--border) }
-.fleet-sheet-tabs.seg > [aria-selected="true"] { background: var(--wash); border-color: var(--accent); color: var(--accent); text-decoration: underline }
-.fleet-focused { outline: 2px solid var(--accent); outline-offset: -2px; scroll-margin-top: 112px }
+.fleet-sheet-tabs.seg { flex-wrap: wrap }
+.fleet-focused { outline: 2px solid var(--contrast); outline-offset: -2px; scroll-margin-top: 112px }
 .fleet-topology { gap: 24px }
 .fleet-topology .lineup { justify-content: space-between; gap: 12px }
 .fleet-picker { display: grid; gap: 4px; width: min(280px, 100%); font-weight: 500 }
@@ -456,7 +460,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-node .fleet-session-state { display: inline-flex; align-items: center; gap: 8px }
 .fleet-wait { display: grid; gap: 4px; padding-block-start: 12px; border-top: 1px solid var(--border) }
 .fleet-wait a { justify-self: start; overflow-wrap: anywhere }
-.fleet-text-link { color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 4px }
+.fleet-text-link { font-weight: 500; text-decoration: underline; text-underline-offset: 4px }
 @media (min-width: 660px) {
   .fleet-summary { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
@@ -465,7 +469,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 }
 .bar-wrap { position: relative; padding-block: 8px; min-width: 0 }
 .bar-track { height: 4px; border-radius: 9px; background: var(--raised); overflow: hidden }
-.bar-fill { height: 100%; border-radius: inherit; background: var(--accent) }
+.bar-fill { height: 100%; border-radius: inherit; background: var(--ink) }
 .waiting .bar-fill { background: var(--amber) }
 .risk .bar-fill { background: var(--risk) }
 .paused .bar-fill { background: var(--muted) }
@@ -483,12 +487,12 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .chart-plot svg, .chart-selection { position: absolute; inset: 0; width: 100%; height: 100% }
 .chart-selection { display: flex; pointer-events: none }
 .chart-selection span { flex: 1 }
-.chart-selection span[data-active] { background: var(--hover); box-shadow: inset 0 -2px var(--accent) }
+.chart-selection span[data-active] { background: var(--hover); box-shadow: inset 0 -2px var(--contrast) }
 .chart-step {
   display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 8px;
   margin-top: 8px; text-align: center;
 }
-.chart-step button { width: 44px; height: 44px; background: var(--wash); color: var(--accent) }
+.chart-step button { width: 44px; height: 44px; background: var(--raised) }
 .chart-step button[aria-disabled="true"] { background: var(--raised); color: var(--muted); cursor: default }
 .chart-readout { font-size: 13px; color: var(--muted) }
 .chart-scale, .chart-labels { font-size: 13px; color: var(--muted) }
@@ -509,7 +513,6 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 @media (width <= 540px) {
   .subtabs.adoption-tabs > * { padding-block: 4px }
 }
-.adoption-tabs > [aria-current="page"] { background: var(--raised); color: var(--ink); text-decoration: underline }
 .publication-list { padding: 4px; border-radius: 12px; font-size: 15px }
 .publication-list > p { font-size: inherit }
 .publication-row {
@@ -522,7 +525,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 }
 .publication-head, .publication-meta { color: var(--muted) }
 .publication-title { font-size: inherit; font-weight: 650 }
-.publication-list a, .metadata a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px }
+.publication-list a, .metadata a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; text-underline-offset: 3px }
 .publication-time { font-variant-numeric: tabular-nums }
 @media (width <= 540px) {
   .publication-head { display: none }
@@ -535,7 +538,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .mrow.page { min-height: 60px }
 .mrow .grow > .t1 { font-weight: 600 }
 .mrow.page .val { max-width: 40% }
-.tile { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 9px; color: var(--accent); background: var(--wash) }
+.tile { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 9px; background: var(--raised) }
 .tile .icon { width: 18px; height: 18px }
 .mrow .val { min-width: 0; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px }
 .mrow .chev { width: 16px; height: 16px; color: var(--muted) }
@@ -558,7 +561,6 @@ dialog.fleet-inspector {
     calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
 .inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 12px }
-.inspector-close { min-height: 44px; padding: 8px 16px; border: 1px solid var(--muted); font-weight: 500 }
 .freshness-sources { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none }
 .freshness-source { border-top: 1px solid var(--line); padding-top: 12px; overflow-wrap: anywhere }
 .freshness-source time { display: block }
@@ -567,19 +569,69 @@ dialog.fleet-inspector {
 .fleet-sheet .inspector-content { gap: 16px }
 .fleet-sheet-panel:focus-visible { outline-offset: 0 }
 .inspector-data, .inspector-run { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere }
-.inspector-fields { display: grid; grid-template-columns: minmax(92px, auto) minmax(0, 1fr); gap: 8px 16px }
-.inspector-actions { display: grid; border-top: 1px solid var(--border) }
+.inspector-data { gap: 12px }
+.inspector-data .inspector-run > h3 { font-size: 15px }
+.inspector-data .inspector-run { border: 1px solid var(--border); border-radius: 12px; padding: 12px }
+.inspector-run .pill { justify-self: start }
+.inspector-prs { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none }
+.inspector-prs a { display: inline-flex; align-items: center; min-height: 44px }
+.inspector-actions { display: grid; gap: 8px }
 .inspector-actions a { display: flex; align-items: center; min-height: 44px; padding-block: 8px; justify-self: start }
+.inspector-actions .btn-primary { justify-self: stretch; justify-content: center }
+.goal-objective {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  min-width: 0; width: 100%; min-height: 44px; text-align: start; padding: 4px 0; font-weight: 600;
+}
+.goal-objective[aria-expanded="false"] > span {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.goal-objective .icon { width: 16px; height: 16px; color: var(--muted) }
+.goal-objective[aria-expanded="true"] .icon { transform: rotate(180deg) }
+.goal-summary, .goal-content, .goal-results { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere }
+.goal-results { list-style: none; margin: 0; padding: 0 }
+.goal-result-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: baseline }
+.goal-objective[aria-expanded="false"] + .goal-content .goal-result-title {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.goal-result-score { color: var(--muted); font-variant-numeric: tabular-nums; text-align: end }
+.goal-result-detail { color: var(--muted); margin-bottom: 4px }
+.goal-more { justify-self: start; min-width: 44px; min-height: 44px; padding-inline: 8px; color: var(--muted); text-decoration: underline }
+.attention-wait { padding-inline: 12px }
+.attention-wait summary { min-height: 44px; padding-block: 10px; font-weight: 600 }
+.attention-wait p { padding-bottom: 12px }
+.analytics-switch {
+  --analytics-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 52px);
+  position: sticky; top: var(--analytics-top); z-index: 4; display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 4px;
+  border: 1px solid var(--glass-line); border-radius: var(--pill);
+  background: light-dark(rgba(225, 225, 231, .82), rgba(44, 44, 46, .78));
+  backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
+}
+.analytics-switch button { min-width: 44px; min-height: 44px; font-size: 15px; color: var(--muted) }
+.analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 114px) }
+.analytics-section:last-child { min-height: calc(100dvh - 160px); align-content: start }
+.spend-estimates { display: grid; gap: 10px }
+.spend-period { display: grid; gap: 2px; border-top: 1px solid var(--line); padding-top: 10px }
+.spend-period h3, .spend-plan h3 { font-size: 15px }
+.spend-period .muted, .spend-plan .muted { font-size: 15px }
+.spend-hero { border-top: 0; padding-top: 0 }
+.spend-amount { font-size: 20px; font-variant-numeric: tabular-nums }
+.spend-hero .spend-amount { font-size: clamp(28px, 9vw, 42px); line-height: 1.2 }
+.data-health { padding-inline: 12px }
+.data-health summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px }
+.data-health summary::-webkit-details-marker { display: none }
+.data-health[open] { padding-bottom: 12px }
+.data-health[open] summary .icon { transform: rotate(90deg) }
 @media (min-width: 1024px) {
   dialog.fleet-inspector { inset: 0 0 0 auto; width: min(480px, 100%); max-height: 100dvh; height: 100dvh; border-radius: 16px 0 0 16px }
   .inspector-content { padding: 24px }
 }
 .cmd-input-row { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 16px; border-bottom: 1px solid var(--line) }
 .cmd-input { flex: 1; min-width: 0; min-height: 44px; background: none; border: 0 }
-.cmd-close { min-height: 44px; margin-right: -8px; padding: 0 8px; color: var(--accent); font-weight: 600 }
+.cmd-close { margin-right: -8px }
 .cmd-results { max-height: 55vh; overflow-y: auto; display: grid; gap: 2px; padding: 6px }
 .cmd-item { min-height: 44px; padding: 8px 14px; text-align: left; overflow-wrap: anywhere }
-.cmd-item[aria-selected="true"] { background-color: var(--wash) }
+.cmd-item[aria-selected="true"] { background-color: var(--raised) }
 .toast {
   position: fixed; z-index: 9; right: 16px; bottom: 16px; max-width: calc(100% - 32px); padding: 10px 16px; font-size: 14px;
   background: var(--raised); border-radius: var(--pill); box-shadow: 0 10px 30px var(--shadow-color);
@@ -596,9 +648,9 @@ dialog.fleet-inspector {
 .control :is(.muted, .stack):empty { display: none }
 .control-list { display: grid; gap: 4px; max-height: 260px; overflow-y: auto }
 .control-list button { justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere }
-.control-list button[aria-pressed="true"] { background-color: var(--wash); color: var(--accent) }
+.control-list button[aria-pressed="true"] { background-color: var(--on-contrast); color: var(--contrast) }
 .control-warning { padding: 10px 14px; border-radius: 12px; font-size: 13px; color: var(--amber); background: var(--amber-wash) }
-.control-confirm { box-shadow: inset 0 0 0 1px var(--accent) }
+.control-confirm { box-shadow: inset 0 0 0 1px var(--contrast) }
 .control-confirm.destructive { box-shadow: inset 0 0 0 1px var(--amber) }
 .orchestration-actions .control-confirm.destructive { padding: 16px; border-radius: 12px }
 .control-fingerprint { display: block; padding: 10px 12px; background: var(--canvas); color: var(--ink); border: 1px solid var(--line);
@@ -621,14 +673,14 @@ dialog.fleet-inspector {
   .mobile-bar {
     display: grid; position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto; bottom: calc(14px + env(safe-area-inset-bottom));
     width: min(328px, calc(100% - 40px)); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
-    padding: 4px; border: 1px solid var(--glass-line); border-radius: var(--pill); background: var(--glass);
-    backdrop-filter: blur(22px) saturate(1.7); -webkit-backdrop-filter: blur(22px) saturate(1.7); box-shadow: 0 10px 30px var(--shadow-color);
+    padding: 4px; border: 1px solid var(--glass-line); border-radius: var(--pill); background: var(--nav-glass);
+    backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%); box-shadow: 0 10px 30px var(--shadow-color);
   }
   .mobile-bar .nav-btn {
     position: relative; display: grid; place-items: center;
     height: 48px; padding: 0; color: var(--ink);
   }
-  .mobile-bar .nav-btn[aria-current="page"] { background: var(--wash); color: var(--accent) }
+  .mobile-bar .nav-btn[aria-current="page"] { background: var(--nav-selection); color: var(--contrast) }
   .mobile-bar .icon { width: 24px; height: 24px }
   .mobile-bar .nav-badge { position: absolute; top: calc(50% - 12px); right: calc(50% - 16px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); font-size: 0; box-shadow: 0 0 0 2px var(--surface) }
   .mobile-bar .nav-badge:empty { display: none }
@@ -637,6 +689,9 @@ dialog.fleet-inspector {
     padding-block: max(env(safe-area-inset-top, 0px), 6px) 6px;
   }
   .topbar-left { min-height: 44px }
+  .analytics-switch { --analytics-top: calc(max(env(safe-area-inset-top, 0px), 6px) + 50px) }
+  .analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 6px) + 112px) }
+  .analytics-section:last-child { min-height: calc(100dvh - var(--tabbar) - 142px) }
   .topbar .brand-mark { display: block }
   #page-title { font-size: 18px; line-height: 1.15; font-weight: 700 }
   #snapshot-age { flex: none; max-width: 52%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
@@ -714,7 +769,7 @@ dialog.fleet-inspector {
 <dialog id="palette" aria-label="Command palette">
   <div class="cmd-input-row">
     <input id="cmd-input" class="cmd-input" placeholder="Jump to page, lane, or action…" aria-label="Search commands" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmd-results" autocomplete="off" autofocus>
-    <button id="cmd-close" class="cmd-close" type="button">Close</button>
+    <button id="cmd-close" class="circle-btn close-btn cmd-close" type="button" aria-label="Close command palette">×</button>
   </div>
   <div id="cmd-results" class="cmd-results" role="listbox" aria-label="Commands"></div>
 </dialog>
@@ -722,7 +777,7 @@ dialog.fleet-inspector {
   <div class="inspector-content">
     <div class="inspector-head">
       <h2 id="freshness-heading">Source freshness</h2>
-      <button id="freshness-close" class="inspector-close" type="button" autofocus>Close</button>
+      <button id="freshness-close" class="circle-btn close-btn" type="button" aria-label="Close source freshness" autofocus>×</button>
     </div>
     <p id="freshness-empty" class="muted" hidden>No source timestamps available.</p>
     <ul id="freshness-sources" class="freshness-sources"></ul>
@@ -732,7 +787,7 @@ dialog.fleet-inspector {
   <div class="inspector-content">
     <div class="inspector-head">
       <h2 id="fleet-sheet-heading"></h2>
-      <button id="fleet-sheet-close" class="inspector-close" type="button" autofocus>Close</button>
+      <button id="fleet-sheet-close" class="circle-btn close-btn" type="button" aria-label="Close lane sessions" autofocus>×</button>
     </div>
     <div id="fleet-sheet-tabs" class="seg fleet-sheet-tabs" role="tablist" aria-label="Lane sessions"></div>
     <section id="fleet-sheet-panel" class="fleet-sheet-panel" role="tabpanel" tabindex="0"></section>
@@ -747,13 +802,13 @@ dialog.fleet-inspector {
     <div class="inspector-head">
       <h2 id="inspector-heading">Session Inspector</h2>
       <div class="fleet-sheet-actions">
-        <button id="inspector-back" class="inspector-close" type="button" hidden>Back</button>
-        <button id="inspector-close" class="inspector-close" type="button" autofocus>Close</button>
+        <button id="inspector-back" class="circle-btn back-btn" type="button" aria-label="Back to lane sessions" hidden></button>
+        <button id="inspector-close" class="circle-btn close-btn" type="button" aria-label="Close Session Inspector" autofocus>×</button>
       </div>
     </div>
     <div id="inspector-data" class="inspector-data"></div>
     <nav id="inspector-navigation" class="inspector-actions" aria-label="Session navigation">
-      <a id="inspector-detail" class="fleet-text-link">View in Lane Detail</a>
+      <a id="inspector-detail" class="btn-primary">Open lane →</a>
       <a id="inspector-topology" class="fleet-text-link">View Lane Topology</a>
     </nav>
     <div id="inspector-controls" class="control orchestration-actions" hidden></div>
@@ -800,7 +855,7 @@ dialog.fleet-inspector {
     risk: "M12 3 2 21h20z M12 9v5m0 3h.01",
     paused: "M9 5v14m6-14v14",
     archived: "M3 4h18v5H3z M5 9v11h14V9m-9 4h4",
-    back: "M20 12H5m6-6-6 6 6 6",
+    back: "m15 6-6 6 6 6",
     search: "M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14m5 12 4.5 4.5",
     settings: "m10 3-.7 2.6-1.6.9-2.6-.7-2 3.4 1.9 2v1.6l-1.9 2 2 3.4 2.6-.7 1.6.9.7 2.6h4l.7-2.6 1.6-.9 2.6.7 2-3.4-1.9-2v-1.6l1.9-2-2-3.4-2.6.7-1.6-.9L14 3z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
     refresh: "M20 9a8 8 0 1 0 0 6m0-12v6h-6",
@@ -811,7 +866,7 @@ dialog.fleet-inspector {
   };
   function icon(name, className = "icon") {
     const node = svg("svg", { class: className, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-      "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+      "stroke-width": name === "back" ? "1.5" : "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
     node.append(svg("path", { d: icons[name] }));
     return node;
   }
@@ -868,7 +923,7 @@ dialog.fleet-inspector {
   const snapshots = new Map();
   const snapshotPaths = new Set([
     "/v1/adoption", "/v1/adoption/detail", "/v1/decisions", "/v1/digest", "/v1/factory", "/v1/friction",
-    "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes", "/v1/prs", "/v1/reminders", "/v1/spend/summary",
+    "/v1/dashboard", "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes", "/v1/prs", "/v1/reminders", "/v1/spend/summary",
   ]);
   const laneSlugPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
   function cacheable(path) {
@@ -986,6 +1041,7 @@ dialog.fleet-inspector {
     byId("hosts").title = "";
     updateBadge([]);
     const view = byId("view");
+    syncAnalyticsSection = undefined;
     view.classList.remove("flush");
     view.replaceChildren(note("Sign in again to keep using the dashboard. Data cached on this device was cleared."),
       group("div", "lineup", button("Sign in again", () => location.reload(), "btn-primary")));
@@ -1439,11 +1495,15 @@ dialog.fleet-inspector {
   toggleRail(preference("ostrom-preview-sidebar") === "collapsed");
 
   const themes = ["system", "light", "dark"];
+  const themeColors = { light: "#F2F2F7", dark: "#000000" };
   let theme = "system";
-  // Appearance lives in More; the palette can still cycle it.
+  // Keep browser chrome in sync with the Settings preference, regardless of the system scheme.
   function setTheme(value) {
     theme = themes.includes(value) ? value : "system";
     document.documentElement.dataset.theme = theme;
+    for (const scheme of Object.keys(themeColors)) {
+      byId(`theme-color-${scheme}`).setAttribute("content", themeColors[theme === "system" ? scheme : theme]);
+    }
     savePreference("ostrom-preview-theme", theme);
   }
   const toggleTheme = () => setTheme(themes[(themes.indexOf(theme) + 1) % themes.length]);
@@ -1608,13 +1668,13 @@ dialog.fleet-inspector {
     ? `${prefix}${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}` : "";
   const pairingExpiry = (paired) => paired.some(({ expiryWarning }) => expiryWarning === "expired") ? " · Pairing expired"
     : paired.some(({ expiryWarning }) => expiryWarning === "expiring_soon") ? " · Expiring soon" : "";
-  function factoryKpis(data) {
+  function factoryKpis(data, section = "all") {
     const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c, ciFailureRate: f, ciVerifiedMergeRate: m } = data;
     const dailyBaseline = s5PerDay(data);
     const hourly = data.granularity === "hour";
     const baseline = `${number(s5PerBucket(data))}/${hourly ? "hr" : "day"}`;
     const hourlyReference = hourly ? ` or ${baseline} in hourly chart buckets` : "";
-    return group("div", "kpi-grid",
+    const metrics = [
       kpi("Interactions / Unit", number(i.value), `${number(i.ownerInteractions)} interactions · ${number(i.shippedUnits)} units`, {
         unit: "per unit",
         info: "Typed messages + card answers + secret prompts, divided by merged PRs + completed goals. Daily data can have partial coverage. Hourly totals require complete coverage. Unavailable if interactions are unobserved or output is zero.",
@@ -1635,9 +1695,11 @@ dialog.fleet-inspector {
       }),
       kpi("CI-Verified Merges", percent(m.rate), `${metricRatio(m.verifiedMergedPrs, m.observedMergedPrs)} verified`, {
         info: `Merges with successful checks and at least one check ÷ merges with a recorded merged-check observation. Observed merges from repos with zero checks count as unverified. Coverage: ${metricRatio(m.observedMergedPrs, m.totalMergedPrs)} merged PRs observed.`,
-      }));
+      })];
+    return group("div", "kpi-grid", ...(section === "throughput" ? metrics.slice(0, 4)
+      : section === "quality" ? metrics.slice(4) : metrics));
   }
-  function rangeArea(target) {
+  function rangeArea(target, quality) {
     const output = el("div", "", "stack");
     output.dataset.skeleton = "factory";
     const custom = group("form", "custom-bar");
@@ -1663,8 +1725,9 @@ dialog.fleet-inspector {
       const coverage = result.hourlyAvailable === false ? note("Some hourly interaction buckets are unavailable.") : null;
       const activity = band("Factory Activity", note(`${result.granularity === "hour" ? "Hourly" : "Daily"} · ${timestamp(result.from)} to ${timestamp(result.to)}`),
         ...(coverage ? [coverage] : []), graph);
-      output.replaceChildren(factoryKpis(result), activity);
-    }, "Loading Factory activity…");
+      output.replaceChildren(...(quality ? [activity, factoryKpis(result, "throughput")] : [factoryKpis(result), activity]));
+      quality?.replaceChildren(factoryKpis(result, "quality"));
+    }, "Loading Factory activity…", (error) => quality?.replaceChildren(loadError(errorMessage(error))));
     custom.addEventListener("submit", (event) => {
       event.preventDefault();
       const days = (Date.parse(to.value) - Date.parse(from.value)) / dayMs + 1;
@@ -1707,54 +1770,76 @@ dialog.fleet-inspector {
 
   const homeDecisionLimit = 3;
   const section = (title, more, body) => group("section", "band-group", group("div", "sh", el("h2", title), ...(more ? [more] : [])), body);
-  function overviewView(target) {
+  function mountAttention(target) {
     const attention = el("div", "", "card list home-decisions");
     const attentionMore = link("Inbox ›", "#decisions", "link-more");
+    const outcomes = el("div", "", "card list");
+    const history = section("Decision updates", null, outcomes);
+    history.hidden = true;
+    attention.dataset.skeleton = "decisions";
+    target.append(section("Needs attention", attentionMore, attention), history);
+    let shownKey;
+    let pending = [];
+    let recent = [];
+    let waits = [];
+    let checkedAt;
+    let laneNames = new Map();
+    function renderAttention() {
+      attentionMore.textContent = pending.length ? `${number(pending.length)} pending ›` : "Inbox ›";
+      const shown = pending.slice(0, homeDecisionLimit);
+      const empty = attention.querySelector(".attention-empty") ?? el("p", "", "muted empty-row attention-empty");
+      empty.dataset.attentionCheckedAt = checkedAt;
+      updateAttentionAge(empty);
+      const key = [shown, recent, waits, [...laneNames], pending.length];
+      if (sameData(key, shownKey) || decisionConfirmationOpen(attention) || decisionConfirmationOpen(outcomes)) return;
+      shownKey = key;
+      const extra = pending.length - shown.length;
+      const card = (decision) => homeDecision(decision, laneNames.get(decision.laneId), (record) => {
+        pending = pending.filter(({ id }) => id !== record.id);
+        recent = [record, ...recent.filter(({ id }) => id !== record.id)].slice(0, homeDecisionLimit);
+        updateBadge(pending);
+        renderAttention();
+        outcomes.querySelector("button")?.focus();
+      });
+      attention.replaceChildren(...shown.map(card),
+        ...(extra > 0 ? [link(`${number(extra)} more in Inbox ›`, "#decisions", "row link-row")] : []),
+        ...waits.map(({ wait, title, lane }) => {
+          const question = asList(wait.questions).map((item) => firstText(item?.question, item)).find(Boolean);
+          const details = [lane, question].filter(Boolean).join(" · ");
+          return group("details", "attention-wait", el("summary", `${title} · Waiting for input`),
+            el("p", details || (wait.kind === "approval" ? "Approval requested." : "Input requested."), "muted"));
+        }),
+        ...(!shown.length && !waits.length ? [empty] : []));
+      history.hidden = !recent.length;
+      outcomes.replaceChildren(...recent.map(card));
+    }
+    load(attention, () => Promise.all([
+      read("/v1/dashboard"), read(decisionsPath), read("/v1/lanes"), read("/v1/health/summary"),
+    ]), ([dashboard, decisions, lanes, health]) => {
+      laneNames = new Map(lanes.map((lane) => [lane.id, lane.name]));
+      pending = decisions.filter(({ status }) => status === "pending").sort(priorityDecisionFirst);
+      recent = decisions.filter(({ id, ownerDeliveryStatus }) => ownerDeliveryStatus &&
+        (ownerDeliveryStatus !== "delivered" || recentDecisionIds.has(id)))
+        .sort((a, b) => b.decidedAt.localeCompare(a.decidedAt)).slice(0, homeDecisionLimit);
+      waits = dashboard.waits.map((wait) => ({ wait, ...waitOwner(wait, health, lanes) }));
+      checkedAt = dashboard.generatedAt;
+      renderAttention();
+    });
+  }
+  function updateAttentionAge(node) {
+    const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(node.dataset.attentionCheckedAt)) / 1000));
+    node.textContent = Number.isFinite(seconds) ? `Nothing needs you · checked ${seconds}s ago` : "Nothing needs you";
+  }
+  function overviewView(target) {
+    mountAttention(target);
     const pulse = el("div", "", "card list home-lanes");
     const pulseMore = link("Lanes ›", "#lanes", "link-more");
     const activity = el("div", "", "card fc home-activity");
     pulse.dataset.skeleton = "pulse";
     activity.dataset.skeleton = "factory-mini";
-    // Needs you now fills from the lane directory read, so it holds its own placeholder until that lands.
-    attention.replaceChildren(skeleton("decisions"));
-    target.append(section("Needs you now", attentionMore, attention), section("Pulse", pulseMore, pulse),
-      section("Factory", link("7 days ›", "#factory", "link-more"), activity));
+    target.append(section("Pulse", pulseMore, pulse), section("Factory", link("7 days ›", "#factory", "link-more"), activity));
 
-    let shownKey;
-    let pending = [];
-    let recent = [];
-    let staleWaits = 0;
-    let laneNames = new Map();
-    function renderAttention() {
-      attentionMore.textContent = pending.length ? `${number(pending.length)} pending ›` : "Inbox ›";
-      const shown = pending.slice(0, homeDecisionLimit);
-      const answered = recent.slice(0, homeDecisionLimit);
-      const key = [shown, answered, [...laneNames], pending.length, staleWaits];
-      if (sameData(key, shownKey) || decisionConfirmationOpen(attention)) return;
-      shownKey = key;
-      const extra = pending.length - shown.length;
-      const waits = link("", "#system", "row link-row st-waiting");
-      waits.append(icon("waiting"), el("span", `${number(staleWaits)} agent ${staleWaits === 1 ? "wait" : "waits"} past 24h`, "grow"),
-        el("span", "System ›", "r-meta"));
-      const card = (decision) => homeDecision(decision, laneNames.get(decision.laneId), (record) => {
-        pending = pending.filter(({ id }) => id !== record.id);
-        recent = [record, ...recent.filter(({ id }) => id !== record.id)];
-        updateBadge(pending);
-        renderAttention();
-        attention.querySelector("a")?.focus();
-      });
-      attention.replaceChildren(...shown.map(card), ...answered.map(card),
-        ...(extra > 0 ? [link(`${number(extra)} more in Inbox ›`, "#decisions", "row link-row")] : []),
-        ...(staleWaits ? [waits] : []),
-        ...(!shown.length && !answered.length && !staleWaits ? [el("p", "Nothing needs you right now.", "muted empty-row")] : []));
-    }
-    load(pulse, readLaneDirectory, ({ directory, decisions, health }) => {
-      laneNames = new Map(directory.map(({ lane }) => [lane.id, lane.name]));
-      pending = decisions.filter(({ status }) => status === "pending").sort(priorityDecisionFirst);
-      recent = decisions.filter(({ id, ownerDeliveryStatus }) => ownerDeliveryStatus &&
-        (ownerDeliveryStatus !== "delivered" || recentDecisionIds.has(id))).sort((a, b) => b.decidedAt.localeCompare(a.decidedAt));
-      staleWaits = health.waits.filter(({ occurredAt }) => Date.now() - Date.parse(occurredAt) > staleWaitMs).length;
-      renderAttention();
+    load(pulse, readLaneDirectory, ({ directory }) => {
       // Pulse counts lanes that are not paused or archived, most urgent first.
       const rank = { risk: 0, waiting: 1, active: 2 };
       const open = directory.filter(({ state }) => Object.hasOwn(rank, state)).sort((a, b) => rank[a.state] - rank[b.state]);
@@ -2074,29 +2159,78 @@ dialog.fleet-inspector {
   }
   const spendSummaryPath = (period) => `/v1/spend/summary?period=${period}&source=semon&rollupOnly=true`;
   const spendPeriods = [["daily", "Today"], ["weekly", "This Week"], ["monthly", "Month"]];
+  const spendDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+  function spendWindowLabel({ key, since, until }, asOf) {
+    const first = spendDay.format(new Date(since));
+    if (key === "yesterday") return `Yesterday (${first}, final)`;
+    if (key === "today") return `Today (${first} UTC, partial)${asOf ? ` · as of ${asOf.slice(11, 16)}Z` : ""}`;
+    return `${key} (${first}–${spendDay.format(new Date(Date.parse(until) - dayMs))})`;
+  }
+  let syncAnalyticsSection;
   function analyticsView(target) {
-    const spend = el("div", "", "band");
+    const spend = el("div", "", "stack");
     const throughput = el("div", "", "stack");
+    const quality = el("div", "", "stack");
     const adoption = el("div", "", "card list");
-    target.append(section("Today’s Spend", el("span", "list price · hp-code-2 only", "muted"), spend),
-      section("Factory Throughput", link("Diagnostics ›", "#factory", "link-more"), throughput),
-      section("Adoption", null, adoption));
-    spend.dataset.skeleton = "spend";
-    load(spend, () => Promise.all(spendPeriods.map(([period]) => read(spendSummaryPath(period)))), (rollups) => {
-      const daily = rollups[0];
-      const plan = daily.planSpend;
-      const providers = (daily.providerFreshness ?? []).filter(({ key }) => key !== "semon:rollup");
-      spend.replaceChildren(group("div", "stat-row", ...spendPeriods.map(([, label], index) => {
-        const rollup = rollups[index];
-        return kpi(label, money(rollup.usdEst), rollup.status === "unavailable" ? "Semon unavailable"
-          : rollup.usdEst == null ? noPricedSpend(rollup) : `${words(rollup.coverage)} coverage`);
-      })),
-      group("details", "", el("summary", plan ? `${plan.name} · plan allocation` : "Google AI Ultra · plan allocation"),
-        note(plan ? `${money(plan.todayUsd)} today · ${money(plan.dailyUsd)} per full day` : "Plan allocation unavailable for today.")),
-      ...(providers.length ? [group("ul", "freshness-sources", ...providers.map((entry) =>
-        freshnessRow(freshnessAge(entry, Date.now()), entry.source.replace(/^Semon · /, ""))))] : []));
+    const regions = [section("Spend", null, spend),
+      section("Throughput", link("Diagnostics ›", "#factory", "link-more"), throughput),
+      section("Quality", null, quality), section("Adoption", null, adoption)];
+    const switcher = el("nav", "", "analytics-switch");
+    switcher.setAttribute("aria-label", "Analytics sections");
+    const select = (active) => {
+      for (const [index, tab] of [...switcher.children].entries()) {
+        if (index === active) tab.setAttribute("aria-current", "location");
+        else tab.removeAttribute("aria-current");
+      }
+    };
+    ["Spend", "Throughput", "Quality", "Adoption"].forEach((label, index) => {
+      const region = regions[index];
+      region.id = `analytics-${label.toLowerCase()}`;
+      region.classList.add("analytics-section");
+      const tab = button(label, () => {
+        select(index);
+        region.scrollIntoView?.({ behavior: globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+      });
+      tab.setAttribute("aria-controls", region.id);
+      switcher.append(tab);
     });
-    rangeArea(throughput);
+    select(0);
+    syncAnalyticsSection = () => {
+      const threshold = switcher.getBoundingClientRect().bottom + 20;
+      const last = regions.findLastIndex((region) => region.getBoundingClientRect().top <= threshold);
+      select(Math.max(last, 0));
+    };
+    target.append(switcher, ...regions);
+    spend.dataset.skeleton = "spend";
+    quality.replaceChildren(skeleton(undefined, "Loading quality…"));
+    load(spend, () => read("/v1/dashboard"), ({ spend: { windows, planSpend, asOf, observedAt }, sourceFreshness }) => {
+      const now = Date.now();
+      const estimateAt = [asOf, observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
+      const estimateTime = estimateAt === undefined ? null : new Date(estimateAt).toISOString();
+      const sources = sourceFreshness.map((entry) => freshnessAge(entry, now));
+      const issues = sources.filter(({ status }) => status !== "fresh" && status !== "quiet").length;
+      const healthTitle = issues ? `Data health · ${number(issues)} ${issues === 1 ? "source" : "sources"}`
+        : sources.length ? "Data health · sources current" : "Data health · unavailable";
+      const details = group("details", "card data-health", group("summary", "", el("span", healthTitle), icon("chev")),
+        group("ul", "freshness-sources", ...sources.map((entry) => freshnessRow(entry, entry.source, true))));
+      details.open = spend.querySelector("details")?.open ?? false;
+      spend.replaceChildren(
+        el("p", "Estimated USD · hp-code-2 only", "muted"),
+        group("div", "band spend-estimates", ...windows.map((window) => {
+          const { key, usdEst, methodShares } = window;
+          const mix = methodShares ? ["exact", "proxy", "range"].map((method) =>
+            `${method} ${methodShares[method].toFixed(2)}%`).join(" · ")
+            : usdEst === null ? "Full estimate unavailable" : "No metered tokens";
+          return group("div", `spend-period${key === "yesterday" ? " spend-hero" : ""}`,
+            el("h3", spendWindowLabel(window, estimateTime)),
+            el("strong", usdEst === null && estimateTime ? "unpriced" : money(usdEst), "spend-amount"), el("p", mix, "muted"));
+        })),
+        el("p", "Method shares are by token.", "muted"),
+        ...(planSpend ? [group("div", "band spend-plan", el("h3", `${planSpend.name} · plan allocation`),
+          el("p", `${money(planSpend.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(planSpend.dailyUsd)}/day · ${money(planSpend.todayUsd)} today`,
+            "muted"))] : []), details);
+    });
+    rangeArea(throughput, quality);
     load(adoption, () => read("/v1/adoption"), (summary) => {
       const items = adoptionItems(summary);
       adoption.replaceChildren(...adoptionTabs.map(([kind, name]) => {
@@ -2503,7 +2637,15 @@ dialog.fleet-inspector {
     return !label || label === agent.id || decodedThread(label) === thread
       || thread?.length >= 8 && decodedThread(label).includes(thread) ? "Untitled session" : label;
   };
-  const sessionStatus = (status) => fleetStatuses[status] ?? words(status);
+  function sessionStatus(status, agent, wait) {
+    if (status === "waiting") {
+      const reason = agent?.delegation?.waitingFor;
+      if (reason === "input" || wait) return "Waiting for input";
+      if (reason === "ci") return "Waiting on CI";
+      if (reason === "worker" || (reason === undefined && agent?.delegation?.awaitedThreadIds.length)) return "Waiting on Worker";
+    }
+    return fleetStatuses[status] ?? words(status);
+  }
   const singleMatch = (matches) => matches.length === 1 ? matches[0] : undefined;
   const sessionEnvironment = (ref) => ref.split("/", 1)[0];
 
@@ -2563,10 +2705,12 @@ dialog.fleet-inspector {
   function focusSession({ agent, status: observed }, run, stall, wait, now) {
     // A newer run can coexist with an old, unreconciled wait record.
     const supersededAt = finishedRun(run) ? run.completedAt : run?.status === "running" ? run.startedAt : undefined;
-    if (wait && timeValue(supersededAt) > timeValue(wait.occurredAt)) wait = undefined;
+    if (wait && (wait.resolvedAt || agent.status === "offline"
+      || agent.delegation?.waitingFor !== undefined && agent.delegation.waitingFor !== "input"
+      || agent.delegation?.waitingFor !== "input" && timeValue(supersededAt) >= timeValue(wait.occurredAt))) wait = undefined;
     const waitAt = wait?.occurredAt ?? agent.lastSeenAt ?? run?.startedAt;
     const waiting = Boolean(wait) || observed === "waiting";
-    const stale = waiting && (!stall || wait) && pastWaitWindow(waitAt, now);
+    const stale = Boolean(wait) && agent.delegation?.waitingFor !== "input" && !stall && pastWaitWindow(waitAt, now);
     let status = observed;
     let at = agent.lastSeenAt;
     if (agent.status === "offline") {
@@ -2590,20 +2734,18 @@ dialog.fleet-inspector {
     return { agent, status, at, run, wait };
   }
 
-  function focusBlocker(live, running, stall, unmatchedWait, decisions) {
+  function focusBlocker(live, stall, unmatchedWait, decisions) {
     const blocked = live.find(({ status }) => status === "blocked");
     if (blocked || stall) return {
       summary: blocked ? sessionLabel(blocked.agent) : "A lane run has stalled", label: "Stalled run", rank: 3,
       at: blocked?.at ?? stall?.startedAt ?? stall?.updatedAt, session: blocked,
     };
     const waiting = live.filter(({ status }) => status === "waiting");
-    const session = waiting.find(({ wait, run }) => wait || ["waiting_input", "waiting_approval"].includes(run?.status))
-      ?? (!unmatchedWait && !running ? waiting[0] : undefined);
+    const session = waiting.find(({ wait, agent }) => wait || agent.delegation?.waitingFor === "input");
     const wait = session?.wait ?? unmatchedWait;
     if (session || wait) {
       const approval = wait?.kind === "approval" || session?.run?.status === "waiting_approval";
-      const delegated = !wait && session?.agent.delegation?.awaitedThreadIds.length;
-      const label = approval ? "Waiting for approval" : delegated ? "Waiting for a delegated session" : "Waiting for input";
+      const label = approval ? "Waiting for approval" : "Waiting for input";
       const question = asList(wait?.questions).map((item) => firstText(item?.question, item)).find(Boolean);
       return { summary: question ?? (session ? sessionLabel(session.agent) : "Delegated session"),
         label, at: wait?.occurredAt ?? session?.at, session, rank: 2 };
@@ -2662,9 +2804,8 @@ dialog.fleet-inspector {
       const stale = history.filter(({ status }) => status === "stale").length;
       const running = live.filter(({ status }) => status === "running").length;
       const stall = health.stalledRuns.find((run) => run.laneId === lane.id && !laneByAgent.has(run.agentId));
-      const blocker = focusBlocker(live, running, stall, unmatched.get(lane.id), decisions);
-      const lastActive = sessions.reduce((latest, session) => timeValue(session.at) > timeValue(latest) ? session.at : latest, null);
-      return { ...entry, manager, live, workers, history, recent, finished: history.length - stale, stale, running, blocker, lastActive };
+      const blocker = focusBlocker(live, stall, unmatched.get(lane.id), decisions);
+      return { ...entry, manager, live, workers, history, recent, finished: history.length - stale, stale, running, blocker };
     });
   }
   function fleetDot() {
@@ -2672,17 +2813,17 @@ dialog.fleet-inspector {
     dot.setAttribute("aria-hidden", "true");
     return dot;
   }
-  function sessionButton(label, className, { agent, status }, open) {
+  function sessionButton(label, className, { agent, status, wait }, open) {
     const node = button(label, open, className);
     node.setAttribute("aria-haspopup", "dialog");
-    node.title = `${sessionLabel(agent)} · ${words(agent.role)} · ${sessionStatus(status)}`;
+    node.title = `${sessionLabel(agent)} · ${words(agent.role)} · ${sessionStatus(status, agent, wait)}`;
     node.setAttribute("aria-label", node.title);
     return node;
   }
-  function fleetWork({ goal, merged }, short = false) {
+  function fleetWork({ goal, merged }) {
     const score = goal?.metricTarget > 0 && Number.isFinite(goal.metricCurrent) ? percent(goal.metricCurrent / goal.metricTarget) : "";
     const prs = `${number(merged.size)} ${merged.size === 1 ? "PR" : "PRs"}`;
-    return `${prs}${short ? "" : " merged today"}${score ? ` · OKR ${score}` : ""}`;
+    return `${prs} merged today${score ? ` · OKR ${score}` : ""}`;
   }
   const fleetHistoryLabel = ({ finished, stale }) => `${number(finished)} finished · ${number(stale)} stale`;
   function fleetAction(label, press, className = "fleet-action", glyph = "chev") {
@@ -2696,13 +2837,13 @@ dialog.fleet-inspector {
     return action;
   }
   function fleetWorker(session, inspect) {
-    const { agent, status, at, run } = session;
+    const { agent, status, at, run, wait } = session;
     const row = fleetOpener("", (trigger) => inspect(session, trigger), "fleet-worker", null);
     const model = run?.model?.trim();
     const matchedTier = model?.match(/\b(luna|sol|astra|terra|haiku|sonnet|opus|hydrogen|neon|carbon)\b/i)?.[1];
     const tier = matchedTier ? matchedTier[0].toUpperCase() + matchedTier.slice(1).toLowerCase() : model;
     const label = sessionLabel(agent);
-    const statusText = status === "finished" ? words(run.status) : sessionStatus(status);
+    const statusText = status === "finished" ? words(run.status) : sessionStatus(status, agent, wait);
     const elapsed = at ? age(at) : el("span");
     row.title = [label, statusText, model, elapsed.textContent].filter(Boolean).join(" · ");
     row.setAttribute("aria-label", row.title);
@@ -2719,34 +2860,106 @@ dialog.fleet-inspector {
     return group("div", "fleet-attention-copy", el("p", summary),
       group("p", "fleet-warn lineup", el("span", label), ...(at ? [age(at)] : [])));
   }
-  function fleetCard(entry, sheet, inspect) {
-    const { lane, running, blocker, manager, workers, history } = entry;
-    const title = group("h3", "", fleetOpener(lane.name, (trigger) => sheet(entry, "live", trigger), "fleet-lane-title"));
-    if (blocker) {
-      const action = fleetOpener("Inspect blocker", (trigger) => blocker.session
-        ? inspect(entry, blocker.session, trigger, blocker) : sheet(entry, "live", trigger), "fleet-action fleet-warn");
-      return group("article", "fleet-box fleet-card fleet-attention", title, fleetBlocker(blocker), action);
+  function laneGoalContent(goal, lane, openGoals) {
+    if (!goal) return [el("p", "No weekly goal.", "fleet-meta")];
+    const plan = decodeDetail(goal.weeklyPlan);
+    const statement = (goal.statement ?? "").replace(/^\[[^\]]+\]\s*/, "")
+      .replace(/^[^:\n]{0,100}\b(?:stretch OKR|(?:weekly )?objective)[^:\n]*:\s*/i, "")
+      .replace(/^Portfolio[^\n]*?(?::|\.\s+)\s*/i, "").trim();
+    const results = new Map();
+    const addResult = (id, progress, title, detail) => {
+      if (!title || results.has(id)) return;
+      const score = typeof progress === "number" ? number(progress) : String(progress ?? "—");
+      results.set(id, { title, score, detail });
+    };
+    const items = asList(Array.isArray(plan) ? plan : plan?.krs ?? plan?.keyResults ?? goal.keyResults);
+    for (const [index, item] of items.entries()) {
+      if (item && typeof item === "object") {
+        const { id, score, current, ...fields } = item;
+        const title = firstText(item.title, item.name, item.label, item.summary, item.text, item.step, item.description);
+        const details = Object.fromEntries(Object.entries(fields).filter(([, value]) => value != null && firstText(value) !== title));
+        if (score != null && current != null) details.current = current;
+        addResult(firstText(id)?.toUpperCase() ?? index, score ?? current, title, Object.keys(details).length ? details : null);
+      }
+      if (typeof item === "string") {
+        for (const match of item.matchAll(/\b(KR\d+)\s+([\d,.]+(?:\/[\d,.]+|%)?)\s*(?:\(([^)]*)\))?\s*:\s*(.*?)(?=\s+KR\d+\s|$)/gis)) {
+          addResult(match[1].toUpperCase(), match[2], firstText(match[4]), firstText(match[3]));
+        }
+      }
     }
+    for (const match of statement.matchAll(/([^()]+?)\s*\((KR\d+)\s+([\d.]+)\s*:\s*([^)]*)\)/gi)) {
+      addResult(match[2].toUpperCase(), Number(match[3]), firstText(match[1].replace(/^[\s,;&]+/, "")), firstText(match[4]));
+    }
+    for (const match of statement.matchAll(/\((KR\d+)\)\s*([^]*?)(?=;\s*\(KR\d+\)|$)/gi)) {
+      const progress = match[2].match(/\b[\d,.]+(?:\/[\d,.]+|%)/)?.[0];
+      if (progress) addResult(match[1].toUpperCase(), progress, firstText(match[2]));
+    }
+    for (const match of statement.matchAll(/\b(KR(\d+))\s+([\d,]+\/[\d,]+)/gi)) {
+      const definition = statement.split(`(${match[2]}) `)[1]?.split(/[;,]/, 1)[0];
+      const planned = items.find((item) => firstText(item?.step)?.startsWith(`${match[1]} `))?.step;
+      addResult(match[1].toUpperCase(), match[3], firstText(definition, planned?.replace(/^KR\d+\s+(?:[\d,]+\/[\d,]+\s*:?\s*)?/i, "")));
+    }
+    const narrative = firstText(plan?.objective, statement) ?? "Weekly goal";
+    const headline = narrative.replace(/\s*\(KR\d+\s+[\d.]+\s*:[^)]*\)/gi, "").trim() || narrative;
+    const keyResults = [...results.values()];
+    const remaining = keyResults.length - 3;
+    const milestones = asList(plan?.milestones);
+    const progress = goal.metricTarget > 0 && Number.isFinite(goal.metricCurrent) && /milestones?/i.test(goal.metricUnit ?? "")
+      ? `${number(goal.metricCurrent)} / ${number(goal.metricTarget)} milestones`
+      : milestones.length ? `${number(milestones.length)} milestones` : null;
+    const content = el("div", "", "goal-content");
+    content.id = `lane-goal-${lane.slug}`;
+    const objective = button("", toggle, "goal-objective");
+    const objectiveText = el("span");
+    objective.append(objectiveText, icon("down"));
+    const more = remaining > 0 ? button("", toggle, "goal-more") : null;
+    const milestoneSummary = !keyResults.length && progress ? button(progress, toggle, "goal-more") : null;
+    function setOpen(expanded) {
+      if (expanded) openGoals.add(lane.slug);
+      else openGoals.delete(lane.slug);
+      objectiveText.textContent = expanded ? narrative : headline;
+      const visible = expanded ? keyResults : keyResults.slice(0, 3);
+      const children = [];
+      if (visible.length) {
+        children.push(group("ul", "goal-results", ...visible.map(({ title, score, detail }) =>
+          group("li", "",
+            group("div", "goal-result-row", el("span", title, "goal-result-title"), el("span", score, "goal-result-score")),
+            ...(expanded && detail ? [group("div", "goal-result-detail", detailValue(detail))] : [])))));
+      }
+      if (expanded && milestones.length) children.push(group("ul", "goal-plan", ...milestones.map((item) => group("li", "", detailValue(item)))));
+      if (expanded && statement && narrative !== statement) children.push(el("p", statement, "prewrap"));
+      content.replaceChildren(...children);
+      content.hidden = !children.length;
+      for (const control of [objective, more, milestoneSummary].filter(Boolean)) {
+        control.setAttribute("aria-expanded", String(expanded));
+        control.setAttribute("aria-controls", content.id);
+      }
+      if (more) more.textContent = expanded ? "Show less" : `+${remaining} more`;
+    }
+    function toggle() { setOpen(!openGoals.has(lane.slug)); }
+    setOpen(openGoals.has(lane.slug));
+    return [group("div", "goal-summary", objective, content, ...[more, milestoneSummary].filter(Boolean))];
+  }
+  function fleetCard(entry, sheet, inspect, openGoals) {
+    const { lane, goal, live, blocker, manager, workers, history } = entry;
+    const title = group("h3", "", fleetOpener(lane.name, (trigger) => sheet(entry, "live", trigger), "fleet-lane-title"));
+    const input = live.find(({ agent, wait }) => wait || agent.delegation?.waitingFor === "input");
+    const current = input ?? (live.includes(manager) ? manager : undefined) ?? live.find(({ status }) => status === "running")
+      ?? live.find(({ status }) => status === "waiting") ?? manager ?? live[0];
+    const status = current?.status === "running" ? "Running" : current?.status === "waiting"
+      ? sessionStatus(current.status, current.agent, current.wait) : "Idle";
     const visible = workers.slice(0, 3);
     const open = (session, trigger) => inspect(entry, session, trigger);
-    const managerState = manager ? sessionStatus(manager.status).toLowerCase() : "untracked";
-    return group("article", "fleet-box fleet-card",
-      group("div", "fleet-card-head", title, pill(`${number(running)} running`, "good")),
-      el("p", `Manager ${managerState} · ${fleetWork(entry)}`, "fleet-meta"),
+    return group("article", `fleet-box fleet-card${blocker ? " fleet-attention" : ""}`,
+      group("div", "fleet-card-head", title, pill(status, input ? "warn" : status === "Running" ? "good" : "")),
+      ...laneGoalContent(goal, lane, openGoals),
+      ...(blocker && blocker.label !== "Waiting for input" ? [fleetBlocker(blocker)] : []),
+      fleetOpener("Inspect session", (trigger) => inspect(entry, blocker?.session ?? current, trigger), "fleet-action"),
       ...(visible.length ? [fleetSessionList(visible, open)] : []),
       ...(visible.length < workers.length ? [fleetOpener(`View all ${number(workers.length)} live Workers`,
         (trigger) => sheet(entry, "live", trigger), "fleet-action")] : []),
       ...(history.length ? [group("div", "fleet-history", fleetOpener(fleetHistoryLabel(entry),
         (trigger) => sheet(entry, "history", trigger), "fleet-action"))] : []));
-  }
-  function fleetQuietRow(entry, sheet) {
-    const { lane, lastActive } = entry;
-    const row = fleetOpener("", (trigger) => sheet(entry, "live", trigger), "fleet-idle-row", null);
-    const state = lane.status === "active" ? lastActive ? age(lastActive) : el("span", "Idle", "fleet-meta") : el("span", laneLabels[lane.status], "fleet-meta");
-    const work = fleetWork(entry, true);
-    row.setAttribute("aria-label", `${lane.name}, ${fleetWork(entry)}, ${state.textContent}`);
-    row.append(el("span", lane.name, "fleet-idle-name"), el("span", work, "fleet-meta"), state, icon("chev"));
-    return group("li", "", row);
   }
   function fleetDependencies(entries, decisions, parents, laneByAgent) {
     const agents = entries.flatMap(({ sessions }) => sessions.map(({ agent }) => agent));
@@ -2793,7 +3006,7 @@ dialog.fleet-inspector {
       const node = sessionButton("", "fleet-item fleet-node", session, () => inspect(lane, session));
       node.append(group("span", "fleet-node-copy", el("span", sessionLabel(agent)),
         group("span", "fleet-node-meta", el("span", words(agent.role), "fleet-meta"),
-          group("span", `fleet-meta fleet-session-state ${status}`, fleetDot(), el("span", sessionStatus(status))))), icon("chev"));
+          group("span", `fleet-meta fleet-session-state ${status}`, fleetDot(), el("span", sessionStatus(status, agent))))), icon("chev"));
       const nested = (children.get(agent.id) ?? []).filter(({ agent }) => !shown.has(agent.id)).map(branch);
       return group("li", "", node, ...(nested.length ? [group("ul", "", ...nested)] : []));
     }
@@ -2820,6 +3033,7 @@ dialog.fleet-inspector {
   const inspectorDetail = byId("inspector-detail");
   const inspectorTopology = byId("inspector-topology");
   const inspectorBack = byId("inspector-back");
+  inspectorBack.append(icon("back"));
   const fleetSheet = byId("fleet-lane-sheet");
   const sheetTabs = byId("fleet-sheet-tabs");
   const sheetPanel = byId("fleet-sheet-panel");
@@ -2871,33 +3085,56 @@ dialog.fleet-inspector {
     closeFleetDialogs();
     openRoute(destination);
   });
-  function renderInspector(lane, { agent, status }, health, display = (text) => text) {
-    const host = health.hosts.findIndex(({ hostId }) => hostId === agent.hostId);
-    const stalled = health.stalledRuns.find(({ agentId }) => agentId === agent.id);
-    const latest = (health.latestRuns ?? health.activeRuns).find(({ agentId }) => agentId === agent.id);
-    const waits = (health.waits ?? []).filter(({ threadId, hostId }) => hostId === agent.hostId && agent.externalRef
-      && decodedThread(threadId) === decodedThread(agentThread(agent)));
-    const details = [
-      ...(stalled ? [`Stalled run · ${timestamp(stalled.startedAt ?? stalled.updatedAt)}`] : []),
-      ...waits.map(({ kind, occurredAt }) => `${status === "stale" ? "Stale wait" : kind === "approval" ? "Waiting for approval" : "Waiting for user input"} · ${timestamp(occurredAt)}`),
-      ...(agent.status !== "offline" && agent.delegation?.awaitedThreadIds.length ? ["Waiting for a delegated session"] : []),
-    ];
-    const fields = [["Role", words(agent.role)], ["Status", sessionStatus(status)], ["Lane", lane ? display(lane.name) : "No lane recorded"],
-      ["Host", host >= 0 ? `Host ${number(host + 1)}` : "Host label hidden"], ["Last seen", timestamp(agent.lastSeenAt)]];
-    const run = latest ? group("div", "inspector-run",
-      el("p", [words(stalled?.id != null && stalled.id === latest.id ? "stalled" : latest.status), latest.model && display(latest.model)].filter(Boolean).join(" · ")),
-      el("p", latest.completedAt ? `Completed ${timestamp(latest.completedAt)}`
-        : latest.startedAt ? `Started ${timestamp(latest.startedAt)}` : `Updated ${timestamp(latest.updatedAt)}`, "fleet-meta"))
-      : el("p", "No runs recorded.", "fleet-meta");
-    inspectorData.replaceChildren(el("h3", display(sessionLabel(agent))), group("dl", "inspector-fields",
-      ...fields.flatMap(([key, value]) => [el("dt", key, "fleet-meta"), el("dd", value)])),
-      ...details.map((detail) => el("p", detail, "fleet-meta")),
-      group("section", "inspector-run", el("h3", "Latest run"), run));
+  function renderInspector(lane, session, health, display = orchestrationDisplay(health, []).display) {
+    const selection = inspected;
+    const { agent, status, wait } = session ?? { status: "idle" };
+    const clean = (value) => display(value)
+      .replace(/\b(?:bearer\s+|(?:token|secret|password)\s*[:=]\s*)\S+|\b(?:gh[pousr]_|sk-|github_pat_)[\w-]+/gi, "[redacted]")
+      .replace(/\b[A-Za-z0-9_-]{32,}\b|\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/gi, "[redacted]")
+      .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s<>]+|(?:[\w.+-]+@)?(?:[\w-]+\.)+[a-z]{2,}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b/gi, "[redacted]");
+    const active = health.activeRuns.filter(({ agentId, completedAt }) => agentId === agent?.id && !completedAt);
+    const latest = (health.latestRuns ?? health.activeRuns).find(({ agentId }) => agentId === agent?.id);
+    const label = sessionStatus(status, agent, wait);
+    const running = active.find(({ status }) => status === "running");
+    const doing = status === "blocked" ? "Run stalled" : status === "stale" ? "Stale wait"
+      : status === "waiting" ? label : running?.startedAt ? `${words(agent.role)} run started ${timestamp(running.startedAt)}`
+        : label === "Running" ? "Run starting" : "No active run";
+    const recent = finishedRun(latest) ? `${words(latest.status)} · ${timestamp(latest.completedAt)}` : "No recent result recorded.";
+    const field = (heading, content) => group("section", "inspector-run", el("h3", heading), content);
+    const result = el("p", recent);
+    const openItems = group("div", "inspector-run", el("p", `${number(active.length)} active ${active.length === 1 ? "run" : "runs"}`));
+    const laneName = lane ? clean(lane.name) : "";
+    const sessionTitle = agent ? clean(sessionLabel(agent)) : "";
+    const prefix = laneName.toLowerCase();
+    const title = sessionTitle.toLowerCase();
+    const subtitle = prefix && (title === prefix || title.startsWith(prefix) && /^[\s·:–—/-]/.test(title.slice(prefix.length)))
+      ? sessionTitle : [laneName, sessionTitle].filter(Boolean).join(" · ");
+    inspectorData.replaceChildren(
+      el("p", subtitle, "muted"),
+      field("Status", pill(label, status === "blocked" || status === "waiting" ? "warn" : status === "running" ? "good" : "")),
+      field("Doing now", el("p", doing)),
+      field("Last result", result),
+      field("Open items", openItems));
     inspectorNavigation.hidden = !lane;
-    if (lane) {
-      inspectorDetail.href = `${laneHref(lane)}/workers`;
-      inspectorTopology.href = topologyHref(lane);
-    }
+    if (!lane) return;
+    inspectorDetail.href = `${laneHref(lane)}/workers`;
+    inspectorTopology.href = topologyHref(lane);
+    const prCount = el("p", "Loading open PRs…", "muted");
+    openItems.append(prCount);
+    void read(`/v1/lanes/${encodeURIComponent(lane.slug)}/detail`).then(({ prs, timeline }) => {
+      if (inspected !== selection || !inspector.open) return;
+      const merged = timeline.find(({ kind }) => kind === "pr_merged");
+      if (merged) result.textContent = clean(merged.summary);
+      const open = prs.filter(({ state }) => state === "open");
+      prCount.textContent = `${number(open.length)} open ${open.length === 1 ? "PR" : "PRs"}`;
+      if (open.length) openItems.append(group("ul", "inspector-prs", ...open.slice(0, 3).map(({ title, url, number }) => {
+        const href = githubPr(url);
+        const text = `#${number}${title ? ` · ${clean(title)}` : ""}`;
+        return group("li", "", href ? link(text, href, "fleet-text-link") : el("span", text));
+      })));
+    }).catch(() => {
+      if (inspected === selection && inspector.open) prCount.textContent = "Open PRs unavailable.";
+    });
   }
 
   function openFleetSheet(entry, initialTab, trigger, inspect) {
@@ -2949,7 +3186,7 @@ dialog.fleet-inspector {
           : scope === "finished" ? "No finished sessions." : "No stale sessions.";
       const content = [];
       if (selected === "live") {
-        const managerState = manager ? sessionStatus(manager.status).toLowerCase() : "untracked";
+        const managerState = manager ? sessionStatus(manager.status, manager.agent, manager.wait).toLowerCase() : "untracked";
         content.push(el("p", `Manager ${managerState} · ${fleetWork(entry)}`, "fleet-meta"));
         if (blocker) content.push(group("div", "fleet-box fleet-attention", fleetBlocker(blocker)));
       }
@@ -3065,18 +3302,18 @@ dialog.fleet-inspector {
     function renderStream() {
       const query = search.value.trim().toLowerCase();
       const disconnected = runtime === "orca" || runtime === "paseo";
-      const rows = disconnected ? [] : sessions.filter(({ label, lane, status }) =>
-        [label, lane && display(lane.name), sessionStatus(status)].some((text) => text?.toLowerCase().includes(query)));
+      const rows = disconnected ? [] : sessions.filter(({ agent, label, lane, status }) =>
+        [label, lane && display(lane.name), sessionStatus(status, agent)].some((text) => text?.toLowerCase().includes(query)));
       count.textContent = `${number(rows.length)} ${rows.length === 1 ? "session" : "sessions"}`;
       const empty = disconnected ? `No ${connectorLabels[runtime]} sessions connected`
         : query ? "No sessions match your search." : "No T3 Code sessions tracked.";
       list.replaceChildren(...(rows.length ? rows.map((entry) => {
-        const { label, lane, status } = entry;
+        const { agent, label, lane, status } = entry;
         const row = button("", () => void inspect(entry), "orchestration-session");
         row.setAttribute("aria-haspopup", "dialog");
         row.append(group("span", "", el("span", label),
           el("span", lane ? `T3 Code · ${display(lane.name)}` : "T3 Code · No lane recorded", "fleet-meta")),
-        el("span", sessionStatus(status), "fleet-meta"));
+        el("span", sessionStatus(status, agent), "fleet-meta"));
         return row;
       }) : [el("p", empty, "fleet-meta")]));
     }
@@ -3209,12 +3446,11 @@ dialog.fleet-inspector {
     const body = el("div", "", "stack");
     target.append(body);
     let health;
-    function inspect(lane, session, trigger, blocker, fromSheet) {
-      inspected = { lane, sessionId: session.agent.id };
+    function inspect(lane, session, trigger, _blocker, fromSheet) {
+      inspected = { lane, sessionId: session?.agent.id };
       inspectorBack.hidden = !fromSheet;
       pressedBackdrop = false;
       renderInspector(lane, session, health);
-      if (blocker) inspectorData.append(group("div", "fleet-box fleet-attention", fleetBlocker(blocker)));
       trigger?.focus({ preventScroll: true });
       inspector.showModal();
     }
@@ -3263,9 +3499,11 @@ dialog.fleet-inspector {
       return;
     }
 
+    mountAttention(body);
     const overview = el("div", "", "fleet fleet-view");
     const status = el("p", "", "fleet-meta");
     const catalog = el("div", "", "fleet fleet-view");
+    const openGoals = new Set();
     let showAll = false;
     let showQuiet = false;
     let entries;
@@ -3276,15 +3514,17 @@ dialog.fleet-inspector {
       showQuiet = false;
       render();
     }, "Lane filter", "seg fleet-filter");
-    overview.append(group("div", "fleet-strip", status, filters), catalog);
+    overview.append(el("h2", "Lane goals"), group("div", "fleet-strip", status, filters), catalog);
+    body.append(overview);
 
     function render(focusQuiet = false) {
       const attention = entries.filter(({ blocker }) => blocker).sort((a, b) => b.blocker.rank - a.blocker.rank);
-      const running = entries.filter((entry) => !entry.blocker && entry.running);
-      const idle = entries.filter((entry) => !entry.blocker && !entry.running);
+      const working = entries.filter((entry) => !entry.blocker && entry.live.length);
+      const idle = entries.filter((entry) => !entry.blocker && !entry.live.length);
+      const running = working.filter((entry) => entry.running);
       status.textContent = `${number(attention.length)} attention · ${number(running.length)} running · ${number(idle.length)} idle`;
       const section = (title, lanes, empty) => group("section", "fleet-section", el("h2", title),
-        lanes.length ? group("div", "fleet-cards", ...lanes.map((entry) => fleetCard(entry, openSheet, inspectSession)))
+        lanes.length ? group("div", "fleet-cards", ...lanes.map((entry) => fleetCard(entry, openSheet, inspectSession, openGoals)))
           : el("p", empty, "fleet-meta"));
       const quietLabel = `${number(idle.length)} idle ${idle.length === 1 ? "lane" : "lanes"}`;
       const quiet = group("section", "fleet-section", el("h2", "Quiet / idle"));
@@ -3298,17 +3538,17 @@ dialog.fleet-inspector {
         quiet.append(toggle);
       }
       if (idle.length && (showAll || showQuiet)) {
-        quiet.append(group("ul", "fleet-worker-list fleet-box fleet-quiet", ...idle.map((entry) => fleetQuietRow(entry, openSheet))));
+        quiet.append(group("div", "fleet-cards", ...idle.map((entry) => fleetCard(entry, openSheet, inspectSession, openGoals))));
       } else if (!idle.length) quiet.append(el("p", "No idle lanes.", "fleet-meta"));
-      catalog.replaceChildren(section("Needs attention", attention, "No open blockers."),
-        section("Running now", running, "No lanes running."), quiet);
+      catalog.replaceChildren(...(attention.length ? [section("Blocked lanes", attention, "")] : []),
+        section("Active lanes", working, "No active lanes."), quiet);
       if (focusQuiet) toggle?.focus({ preventScroll: true });
     }
-    load(body, readLaneDirectory, (result) => {
+    load(catalog, readLaneDirectory, (result) => {
       health = result.health;
       const { laneByAgent } = fleetScope(result.directory.map(({ lane }) => lane), health.agents);
       entries = fleetFocus(result.directory, health, result.linkedPrs, laneByAgent, result.now);
-      if (body.children[0] !== overview) body.replaceChildren(overview);
+
       // Keep modal openers connected so native dialog focus return works even during refresh.
       if (!fleetSheet.open && !inspector.open) render();
     });
@@ -3515,7 +3755,7 @@ dialog.fleet-inspector {
         return { label: date.slice(5), tooltipLabel: date, count: recorded.get(date) ?? null };
       });
       const metric = kind === "post" ? "Recorded likes" : "Daily views";
-      const series = [{ field: "count", label: metric, color: "var(--emerald)", shape: "bar" }];
+      const series = [{ field: "count", label: metric, color: "var(--series-blue)", shape: "bar" }];
       const description = kind === "product" ? latest.repository : kind === "page" ? latest.projectName : latest.postText;
       panel.replaceChildren(...(description && description !== title ? [note(description)] : []), adoptionAge(latest.capturedAt), stats,
         band("7-Day Trend", note(`${metric} · UTC`),
@@ -4368,6 +4608,7 @@ dialog.fleet-inspector {
       backButton.setAttribute("aria-label", backButton.title);
     }
 
+    syncAnalyticsSection = undefined;
     view.classList.remove("flush");
     view.replaceChildren();
     refreshGeneration++;
@@ -4411,6 +4652,7 @@ dialog.fleet-inspector {
     started = true;
     renderPage();
   }
+  window.addEventListener("scroll", () => syncAnalyticsSection?.(), { passive: true });
   window.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const trigger = event.target.closest?.("a");
@@ -4449,7 +4691,10 @@ dialog.fleet-inspector {
   } else startNavigation();
   if (token || proxyAuth) {
     setInterval(refreshView, refreshInterval);
-    setInterval(updateSnapshotAge, 1000);
+    setInterval(() => {
+      updateSnapshotAge();
+      for (const node of view.querySelectorAll("[data-attention-checked-at]")) updateAttentionAge(node);
+    }, 1000);
     // Coming back to the app revalidates at once, so an expired sign-in is caught before stale data lingers.
     const revalidate = () => {
       if (document.visibilityState !== "hidden" && Date.now() - lastRefresh > 5_000) void refreshView();

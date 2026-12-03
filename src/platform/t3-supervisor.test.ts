@@ -12,7 +12,7 @@ import { loadToken, saveToken, T3McpClient } from "../connectors/t3/index.ts";
 import type { T3MilestoneEvent, T3MilestoneName } from "../connectors/t3/index.ts";
 import { runPlatformCli } from "./cli.ts";
 import { loadPlatformHosts } from "./config.ts";
-import { evaluatePolicyAndHealth } from "./policy-observer.ts";
+import { evaluatePolicyAndHealth, readPlatformHealth } from "./policy-observer.ts";
 import { PlatformStore } from "./store.ts";
 import { reconcileT3HostOnce, T3HostSupervisor } from "./t3-supervisor.ts";
 
@@ -139,8 +139,10 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
             if (options.threads !== undefined) {
               const listed = options.threads.find(({ threadId }) => threadId === args.threadId);
               assert(listed, "unexpected thread detail read");
+              const waiting = listed.status === "waiting";
               data = { thread: listed, recentRuns: listed.latestRunId === null ? [] : [{
-                runId: listed.latestRunId, status: "completed", startedAt: time, completedAt: listed.updatedAt, model: "test",
+                runId: listed.latestRunId, status: waiting ? "waiting" : "completed",
+                startedAt: time, completedAt: waiting ? null : listed.updatedAt, model: "test",
               }] };
               break;
             }
@@ -276,6 +278,7 @@ test("reconciles separate hosts, projects live milestones, and rebuilds after bo
     east.setStatus("completed");
     east.emit({ ...envelope("settled"), type: "thread.run_settled", runId: "run", outcome: "completed" });
     await eventually(() => store.listRuns().find((item) => item.id === run.id)?.status === "completed");
+    assert.deepEqual(store.listOpenT3Waits("east"), []);
     east.emit({ ...envelope("woke"), type: "pr.watch_wake", pullRequests: [prKey],
       outcome: "completed", summary: "Checks passed", watchEnded: true });
     await eventually(() => store.listT3ThreadPrs("east").some((pr) => pr.lastWakeSummary === "Checks passed"));
@@ -464,14 +467,89 @@ test("reconciliation records explicit delegation and active awaited children", a
     const client = new T3McpClient(mock.host, "fixture");
     await reconcileT3HostOnce(client, store, mock.host);
     assert.deepEqual(store.listAgents().map(({ label, delegation }) => [label, delegation]), [
-      ["fork-thread", { parentRef: null, awaitedThreadIds: [] }],
-      ["linked-thread", { parentRef: "other-env/remote-parent", awaitedThreadIds: [] }],
-      ["worker-thread", { parentRef: "env-delegation/manager-thread", awaitedThreadIds: ["awaited-child"] }],
+      ["fork-thread", { parentRef: null, awaitedThreadIds: [], waitingFor: null }],
+      ["linked-thread", { parentRef: "other-env/remote-parent", awaitedThreadIds: [], waitingFor: null }],
+      ["worker-thread", { parentRef: "env-delegation/manager-thread", awaitedThreadIds: ["awaited-child"], waitingFor: "worker" }],
     ]);
     thread.pendingBackgroundTasks = [];
     thread.updatedAt = later;
     await reconcileT3HostOnce(client, store, mock.host);
     assert.deepEqual(store.listAgents().find(({ label }) => label === "worker-thread")?.delegation?.awaitedThreadIds, []);
+  } finally {
+    store.close();
+    await mock.close();
+  }
+});
+
+test("reconcile clears stale requests on finished, archived, removed, and background-wait threads", async () => {
+  const earlier = "2026-11-27T00:59:00.000Z";
+  const finished = ["completed", "cancelled", "failed", "interrupted"].map((status) => ({
+    ...idleThread(status), status, pendingRequestCount: 1,
+  }));
+  const archived = { ...idleThread("archived"), status: "waiting", archived: true, pendingRequestCount: 1 };
+  const watch = { ...idleThread("watch"), status: "waiting", pendingRequestCount: 0,
+    pendingBackgroundTasks: [{ kind: "monitor", description: "PR watch" }] };
+  const worker = { ...idleThread("worker"), status: "waiting", pendingRequestCount: 0,
+    pendingBackgroundTasks: [{ kind: "subagent" }] };
+  const active = { ...idleThread("active"), status: "waiting", pendingRequestCount: 1 };
+  const mock = await mockHost("cleanup", { threads: [...finished, archived, watch, worker, active] });
+  const store = PlatformStore.open(":memory:");
+  try {
+    const client = new T3McpClient(mock.host, "fixture");
+    store.upsertT3HostState({ hostId: mock.host.id, label: "Fixture", mcpUrl: mock.host.mcpUrl,
+      originNamespace: null, connectionState: "connected" });
+    for (const threadId of [...finished.map(({ threadId }) => threadId), "archived", "watch", "worker", "removed"]) {
+      store.recordT3Wait({ hostId: mock.host.id, threadId, requestId: "stale", kind: "user_input",
+        questions: [{ question: "Continue?" }], occurredAt: earlier });
+    }
+    mock.pending.set("live", "user_input");
+    await reconcileT3HostOnce(client, store, mock.host);
+    assert.deepEqual(store.listOpenT3Waits().map(({ threadId, requestId }) => [threadId, requestId]), [["active", "live"]]);
+    const reasons = new Map(store.listAgents().map(({ label, status, delegation }) => [label, [status, delegation?.waitingFor]]));
+    assert.deepEqual(reasons.get("active"), ["waiting", "input"]);
+    assert.deepEqual(reasons.get("worker"), ["waiting", "worker"]);
+    assert.deepEqual(reasons.get("watch"), ["waiting", "ci"]);
+    for (const { title } of finished) assert.deepEqual(reasons.get(title), ["idle", null]);
+    assert.deepEqual(reasons.get("archived"), ["offline", null]);
+  } finally {
+    store.close();
+    await mock.close();
+  }
+});
+
+test("background waits keep their runs live until completion, archive, or removal", async () => {
+  const worker = { ...idleThread("worker"), status: "waiting", pendingBackgroundTasks: [{ kind: "subagent" }] };
+  const ci = { ...idleThread("ci"), status: "waiting", archived: false,
+    pendingBackgroundTasks: [{ kind: "monitor", description: "PR watch" }] };
+  const removed = { ...worker, threadId: "removed", title: "removed" };
+  const threads = [worker, ci, removed];
+  const mock = await mockHost("background", { threads });
+  const store = PlatformStore.open(":memory:");
+  try {
+    const client = new T3McpClient(mock.host, "fixture");
+    const reconcile = () => reconcileT3HostOnce(client, store, mock.host);
+    await reconcile();
+    const health = readPlatformHealth(store, { now: "2026-11-27T03:00:00Z" });
+    assert.deepEqual(health.stalledRuns, []);
+    const labels = new Map(health.agents.map(({ id, label }) => [id, label]));
+    assert.deepEqual(health.agents.map(({ label, status, delegation }) => [label, status, delegation?.waitingFor]),
+      [["ci", "waiting", "ci"], ["removed", "waiting", "worker"], ["worker", "waiting", "worker"]]);
+    assert.deepEqual(health.activeRuns.map(({ agentId, status, completedAt }) => [labels.get(agentId), status, completedAt]).sort(),
+      [["ci", "running", null], ["removed", "running", null], ["worker", "running", null]]);
+
+    worker.status = "completed";
+    worker.updatedAt = later;
+    ci.archived = true;
+    ci.updatedAt = later;
+    threads.pop();
+    await reconcile();
+    const runs = new Map(store.listRuns().map((run) => [labels.get(run.agentId), run]));
+    assert.equal(runs.get("worker")?.status, "completed");
+    assert.equal(runs.get("ci")?.status, "interrupted");
+    assert.equal(runs.get("removed")?.status, "interrupted");
+    assert([...runs.values()].every(({ completedAt }) => completedAt !== null));
+    assert.deepEqual(store.listAgents().map(({ label, status }) => [label, status]),
+      [["ci", "offline"], ["removed", "offline"], ["worker", "idle"]]);
   } finally {
     store.close();
     await mock.close();

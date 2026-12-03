@@ -193,11 +193,22 @@ export function parseSemonDigestCost(value: unknown) {
 
 export type SemonDigestCost = ReturnType<typeof parseSemonDigestCost>;
 
-export function semonPlanSpend(report: SemonDigestCost | null, day: string) {
+function planSpendForDay(report: SemonDigestCost | null, day: string) {
   if (report?.date_utc !== day) return null;
   const plan = report.antigravity_views?.["plan_amortized"];
   if (plan === null || typeof plan !== "object" || Array.isArray(plan)) return null;
-  const { plan_name, today_prorated_usd, daily_prorated_usd } = plan as Record<string, unknown>;
+  const { plan_name, today_prorated_usd, daily_prorated_usd, monthly_plan_usd } = plan as Record<string, unknown>;
   if (!text(plan_name) || !amount(today_prorated_usd) || !amount(daily_prorated_usd)) return null;
-  return { name: plan_name, todayUsd: today_prorated_usd, dailyUsd: daily_prorated_usd };
+  return { name: plan_name, todayUsd: today_prorated_usd, dailyUsd: daily_prorated_usd,
+    monthlyUsd: amount(monthly_plan_usd) ? monthly_plan_usd : null };
+}
+
+export function semonPlanSpend(report: SemonDigestCost | null, day: string) {
+  const plan = planSpendForDay(report, day);
+  return plan === null ? null : { name: plan.name, todayUsd: plan.todayUsd, dailyUsd: plan.dailyUsd };
+}
+
+export function semonDashboardPlanSpend(report: SemonDigestCost | null, day: string) {
+  const plan = planSpendForDay(report, day);
+  return plan?.monthlyUsd == null ? null : { ...plan, monthlyUsd: plan.monthlyUsd };
 }

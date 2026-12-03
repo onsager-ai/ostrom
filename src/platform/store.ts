@@ -29,7 +29,7 @@ import { TelegramStore, type TelegramDeliveryStatus } from "./telegram-store.ts"
 import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
   decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
-  isSemonKey, laneStatuses, runStatuses, spendSources, spendWindow,
+  dashboardSpendWindows, isSemonKey, laneStatuses, runStatuses, spendSources, spendWindow,
 } from "./types.ts";
 import type {
   AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
@@ -38,7 +38,7 @@ import type {
   AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionPublicationEvent, AdoptionSocialProfileSnapshot,
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
   OwnerInteractionSummary, PilotAttemptReport, PilotMessage, PilotUnjoined, SyncDigestRemindersInput,
-  DecisionAudit, DecisionAuditAction, DecisionDeliveryStatus, OwnerDecisionAction,
+  DashboardSpendEstimate, DecisionAudit, DecisionAuditAction, DecisionDeliveryStatus, OwnerDecisionAction,
 } from "./types.ts";
 
 export class PlatformValidationError extends Error {}
@@ -509,6 +509,13 @@ const spendRollupColumns = `scope_kind AS scopeKind, nullif(scope_id, '') AS sco
   session_count AS sessionCount, unpriced_count AS unpricedCount, incomplete_count AS incompleteCount,
   usd_est AS usdEst, source_reported_usd AS sourceReportedUsd, billed_usd AS billedUsd, preferred_usd AS preferredUsd,
   coverage, snapshot_id AS snapshotId, as_of AS asOf, observed_at AS observedAt`;
+type SpendRollupRow = SpendRollup & { dashboardEstimateJson: string | null };
+function spendRollupFromRow(row: SpendRollupRow): SpendRollup {
+  const { dashboardEstimateJson, ...rollup } = row;
+  if (dashboardEstimateJson === null) return rollup;
+  const { windows } = JSON.parse(dashboardEstimateJson) as DashboardSpendEstimate;
+  return { ...rollup, dashboardEstimate: { windows } };
+}
 const agentColumns = `id, role, lane_id AS laneId, connector_kind AS connectorKind,
   host_id AS hostId, external_ref AS externalRef, label, status, last_seen_at AS lastSeenAt,
   delegation_json AS delegation, updated_at AS updatedAt`;
@@ -598,6 +605,30 @@ function isoTimestamp(value: unknown, field: string): string {
   const normalized = new Date(value).toJSON();
   if (normalized === null) throw new PlatformValidationError(`invalid ${field}: expected an ISO timestamp`);
   return normalized;
+}
+
+function encodeDashboardEstimate(input: SpendRollup, until: string): string | null {
+  const estimate = input.dashboardEstimate;
+  if (estimate === undefined) return null;
+  if (input.scopeKind !== "team" || input.period !== "daily" || input.source !== "semon"
+    || !Array.isArray(estimate?.windows) || estimate.windows.length !== 4) {
+    throw new PlatformValidationError("invalid dashboardEstimate");
+  }
+  const windows = dashboardSpendWindows(until).map((bounds, index) => {
+    const window = estimate.windows[index];
+    if (window?.key !== bounds.key || isoTimestamp(window.since, "window.since") !== bounds.since
+      || isoTimestamp(window.until, "window.until") !== bounds.until) {
+      throw new PlatformValidationError("invalid dashboardEstimate window");
+    }
+    const { usdEst, methodTokens } = window;
+    if (usdEst === null && methodTokens === null) return bounds;
+    if (!methodTokens) throw new PlatformValidationError("invalid dashboardEstimate method tokens");
+    const { exact, proxy, range } = methodTokens;
+    number(usdEst, "window.usdEst", { min: 0 });
+    for (const count of [exact, proxy, range]) number(count, "window.methodTokens", { integer: true, min: 0 });
+    return { ...bounds, usdEst, methodTokens: { exact, proxy, range } };
+  });
+  return JSON.stringify({ windows });
 }
 
 const pilotCohortPattern = /^[a-z][a-z0-9_-]{0,63}$/;
@@ -2839,17 +2870,24 @@ export class PlatformStore {
     optionalText(coverage, "coverage");
     optionalText(snapshotId, "snapshotId");
     optionalText(asOf, "asOf");
-    return this.write<SpendRollup>(`INSERT INTO spend_rollup (scope_kind, scope_id, period, since, until, source,
+    const dashboardEstimateJson = encodeDashboardEstimate(input, until);
+    const row = this.write<SpendRollupRow>(`INSERT INTO spend_rollup (scope_kind, scope_id, period, since, until, source,
       session_count, unpriced_count, incomplete_count, usd_est, source_reported_usd, billed_usd, preferred_usd,
-      coverage, snapshot_id, as_of, observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      coverage, snapshot_id, as_of, observed_at, dashboard_estimate_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (scope_kind, scope_id, period, since, source) DO UPDATE SET until = excluded.until,
         session_count = excluded.session_count, unpriced_count = excluded.unpriced_count,
         incomplete_count = excluded.incomplete_count, usd_est = excluded.usd_est, source_reported_usd = excluded.source_reported_usd,
         billed_usd = excluded.billed_usd, preferred_usd = excluded.preferred_usd, coverage = excluded.coverage,
-        snapshot_id = excluded.snapshot_id, as_of = excluded.as_of, observed_at = excluded.observed_at
-      RETURNING ${spendRollupColumns}`, scopeKind, scopeId ?? "", period, since, until, source, sessionCount, unpricedCount,
+        snapshot_id = excluded.snapshot_id, as_of = excluded.as_of, observed_at = excluded.observed_at,
+        dashboard_estimate_json = CASE WHEN excluded.dashboard_estimate_json IS NOT NULL
+          AND excluded.until >= coalesce(json_extract(spend_rollup.dashboard_estimate_json, '$.windows[3].until'), '')
+          THEN excluded.dashboard_estimate_json ELSE spend_rollup.dashboard_estimate_json END
+      RETURNING ${spendRollupColumns}, dashboard_estimate_json AS dashboardEstimateJson`,
+    scopeKind, scopeId ?? "", period, since, until, source, sessionCount, unpricedCount,
     incompleteCount, usdEst, sourceReportedUsd, billedUsd, preferredUsd ?? null, coverage ?? null, snapshotId ?? null,
-    asOf ?? null, observedAt);
+    asOf ?? null, observedAt, dashboardEstimateJson);
+    return spendRollupFromRow(row);
   }
 
   upsertSpendRollups(inputs: readonly SpendRollup[]): SpendRollup[] {
@@ -2858,9 +2896,10 @@ export class PlatformStore {
 
   getSpendRollup(filter: SpendSummaryFilter, since: string): SpendRollup | null {
     validateSpendFilter(filter);
-    return this.get<SpendRollup>(`SELECT ${spendRollupColumns} FROM spend_rollup
+    const row = this.get<SpendRollupRow>(`SELECT ${spendRollupColumns}, dashboard_estimate_json AS dashboardEstimateJson FROM spend_rollup
       WHERE scope_kind = ? AND scope_id = ? AND period = ? AND since = ? AND source = ?`,
     filter.scopeKind, filter.scopeId ?? "", filter.period, isoTimestamp(since, "since"), filter.source);
+    return row === null ? null : spendRollupFromRow(row);
   }
 
   latestSemonSpendRollupAt(): string | null {
@@ -3095,6 +3134,23 @@ export class PlatformStore {
       .map((row) => ({ ...row, questions: decode(row.questions) }));
   }
 
+  listDashboardT3Waits(): T3PendingWait[] {
+    return this.all<JsonColumns<T3PendingWait, "questions">>(`SELECT ${t3WaitColumns} FROM t3_pending_wait AS wait
+      WHERE resolved_at IS NULL AND EXISTS (
+        SELECT 1 FROM agent WHERE agent.connector_kind = 't3' AND agent.host_id = wait.host_id
+          AND substr(agent.external_ref, instr(agent.external_ref, '/') + 1) = wait.thread_id
+          AND agent.status = 'waiting' AND (
+            json_extract(agent.delegation_json, '$.waitingFor') = 'input'
+            OR (json_type(agent.delegation_json, '$.waitingFor') IS NULL AND NOT EXISTS (
+              SELECT 1 FROM run WHERE run.agent_id = agent.id
+                AND run.status IN ('completed', 'cancelled', 'failed', 'interrupted')
+                AND julianday(run.completed_at) >= julianday(wait.occurred_at)
+            ))
+          )
+      ) ORDER BY occurred_at DESC, host_id, thread_id, request_id`)
+      .map((row) => ({ ...row, questions: decode(row.questions) }));
+  }
+
   setThreadPrMergedAt(prHost: string, repository: string, number: number, mergedAt: string): void {
     this.db.prepare(`UPDATE t3_thread_pr SET merged_at = ?
       WHERE lower(pr_host) = ? AND lower(repository) = ? AND number = ?`)
@@ -3243,7 +3299,9 @@ export class PlatformStore {
   }
 
   private applyT3Thread(snapshot: T3ThreadSnapshot, observedAt: string): void {
-    const { agent, runs, threadId, waits, prs } = snapshot;
+    const { agent, runs, threadId, prs } = snapshot;
+    const reason = agent.delegation?.waitingFor;
+    const waits = agent.status !== "waiting" || (reason !== undefined && reason !== "input") ? [] : snapshot.waits;
     this.upsertAgent(agent);
     for (const run of runs) this.upsertRun(run);
     // If a previous active run has fallen outside T3's bounded history, stop counting it as live.
@@ -3269,6 +3327,7 @@ export class PlatformStore {
     observedAt: string;
     listedAgentIds?: string[];
     listedThreadIds?: string[];
+    removedThreads?: { threadId: string; agentId: string }[];
     anchors?: ReadonlyMap<string, string | null>;
     resetCursors?: boolean;
   }): T3HostState {
@@ -3281,6 +3340,7 @@ export class PlatformStore {
         else this.setT3Cursor(host.hostId, name, cursor);
       }
       for (const snapshot of snapshots) this.applyT3Thread(snapshot, opts.observedAt);
+      for (const { threadId, agentId } of opts.removedThreads ?? []) this.markT3ThreadRemoved(host.hostId, threadId, agentId);
       if (opts.listedAgentIds !== undefined) {
         const listed = JSON.stringify(opts.listedAgentIds);
         this.db.prepare(`UPDATE agent SET status = 'offline', updated_at = ?
