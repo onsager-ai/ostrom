@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "Ostrom",
+    "slug": "ostrom",
+    "scheme": "ostrom",
+    "version": "1.0.0",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "ai.onsager.ostrom"
+    }
+  }
+}
