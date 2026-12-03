@@ -334,7 +334,8 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
     ["", "7d", "day", 7], ["?range=24h", "24h", "hour", 24], ["?range=7d", "7d", "day", 7],
     ["?range=14d", "14d", "day", 14], ["?range=30d", "30d", "day", 30],
     ["?range=24h&granularity=day", "24h", "day", 1], ["?range=7d&granularity=hour", "7d", "hour", 168],
-    ["?from=2026-11-02&to=2026-11-04", "custom", "day", 2],
+    ["?from=2026-11-02&to=2026-11-04", "custom", "hour", 48],
+    ["?from=2026-11-02&to=2026-11-04&granularity=day", "custom", "day", 2],
     ["?from=2026-11-02&to=2026-11-05", "custom", "day", 3],
     ["?range=custom&from=2026-11-02&to=2026-11-05", "custom", "day", 3],
     ["?from=2026-11-02T10:15%2B08:00&to=2026-11-02T04:30Z&granularity=hour", "custom", "hour", 3],
@@ -901,7 +902,7 @@ test("the Unix API upserts individual rollups and applies a batch atomically", a
   const bucket = { granularity: "day" as const, bucket: day, source: "semon" as const,
     pricedUsd: null, pricedSteps: 0, unpricedSteps: 2, observedAt: now.toISOString() };
   assert.deepEqual(await client.request("POST", route, { ...rollup, buckets: [bucket] }), { ...rollup, buckets: [bucket] });
-  const factory = await client.request<FactoryRangeMetrics>("GET", `/v1/factory?from=${day}&to=${new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10)}`);
+  const factory = await client.request<FactoryRangeMetrics>("GET", `/v1/factory?from=${day}&to=${new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10)}&granularity=day`);
   assert.equal(factory.series[0]?.pricedUsd, null);
   assert.equal(factory.spend.unpricedShare, 1);
   assert.equal(factory.spend.bucketsWithSpend, 1);

@@ -1982,12 +1982,12 @@ test("migration 37 preserves legacy prompt counts and adds spend buckets", (t) =
   t.after(() => upgraded.close());
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
   assert.equal(db.prepare("SELECT card_prompts FROM owner_interaction_rollup").get()?.["card_prompts"], null);
-  assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30" }).series[0]?.decisionPrompts, 3);
+  assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30", granularity: "day" }).series[0]?.decisionPrompts, 3);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_bucket_rollup'").get()?.["strict"], 1);
   upgraded.upsertOwnerInteractionRollup({ hostId: "local", coverageStartAt: `${day}T00:00:00Z`, days: [
     { day, typedMessages: 1, cardAnswers: 2, cardPrompts: 5, secretPrompts: 1, secretSaved: 0 },
   ] });
-  assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30" }).series[0]?.decisionPrompts, 6);
+  assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30", granularity: "day" }).series[0]?.decisionPrompts, 6);
 });
 
 test("Factory spend uses UTC buckets, step coverage and shipped units", (t) => {
@@ -2008,13 +2008,13 @@ test("Factory spend uses UTC buckets, step coverage and shipped units", (t) => {
     [pricedUsd, pricedSteps, unpricedSteps, costPerUnit]), [[8, 2, 1, 8], [null, 0, 2, null], [null, null, null, null]]);
   assert.deepEqual(result.spend, { pricedUsd: 8, pricedSteps: 2, unpricedSteps: 3, unpricedShare: 3 / 5,
     costPerUnit: 8, bucketsWithSpend: 2, bucketsMissingSpend: 1, partialBackfill: true });
-  const zeroUnits = store.readFactoryMetricsForRange({ from: "2026-12-02", to: "2026-12-03" });
+  const zeroUnits = store.readFactoryMetricsForRange({ from: "2026-12-02", to: "2026-12-03", granularity: "day" });
   assert.equal(zeroUnits.spend.pricedUsd, null);
   assert.equal(zeroUnits.spend.costPerUnit, null);
   assert.equal(zeroUnits.spend.unpricedShare, 1);
   assert.equal(zeroUnits.spend.partialBackfill, false);
   store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-12-03", 1, 0, 4)] });
-  const pricedWithoutUnits = store.readFactoryMetricsForRange({ from: "2026-12-03", to: "2026-12-04" });
+  const pricedWithoutUnits = store.readFactoryMetricsForRange({ from: "2026-12-03", to: "2026-12-04", granularity: "day" });
   assert.equal(pricedWithoutUnits.series[0]?.pricedUsd, 4);
   assert.equal(pricedWithoutUnits.series[0]?.costPerUnit, null);
   assert.equal(pricedWithoutUnits.spend.costPerUnit, null);

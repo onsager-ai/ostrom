@@ -2909,12 +2909,13 @@ export class PlatformStore {
     optionalText(snapshotId, "snapshotId");
     optionalText(asOf, "asOf");
     const dashboardEstimateJson = encodeDashboardEstimate(input, until);
+    let normalizedBuckets: SpendBucketRollup[] | undefined;
     if (input.buckets !== undefined) {
       if (scopeKind !== "team" || source !== "semon" || !Array.isArray(input.buckets)) {
         throw new PlatformValidationError("buckets require a Semon team rollup");
       }
       const seen = new Set<string>();
-      const normalizedBuckets: SpendBucketRollup[] = [];
+      normalizedBuckets = [];
       for (const bucket of input.buckets) {
         if (bucket == null || !factoryGranularities.includes(bucket.granularity)
           || bucket.source !== source || !new RegExp(bucket.granularity === "day"
@@ -2954,7 +2955,7 @@ export class PlatformStore {
     scopeKind, scopeId ?? "", period, since, until, source, sessionCount, unpricedCount,
     incompleteCount, usdEst, sourceReportedUsd, billedUsd, preferredUsd ?? null, coverage ?? null, snapshotId ?? null,
     asOf ?? null, observedAt, dashboardEstimateJson);
-    return input.buckets === undefined ? spendRollupFromRow(row) : { ...spendRollupFromRow(row), buckets: input.buckets };
+    return normalizedBuckets === undefined ? spendRollupFromRow(row) : { ...spendRollupFromRow(row), buckets: normalizedBuckets };
   }
 
   upsertSpendRollups(inputs: readonly SpendRollup[]): SpendRollup[] {
