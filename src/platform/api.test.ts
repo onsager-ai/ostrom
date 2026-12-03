@@ -24,7 +24,7 @@ import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-co
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
-import type { AdoptionDetail, AdoptionSummary, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, SpendMethodTokens, SpendRollup, T3PendingWait } from "./types.ts";
+import type { AdoptionDetail, AdoptionSummary, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -821,7 +821,7 @@ test("dashboard serves the recorded full spend estimate and only live T3 request
   type PlanSpend = { name: string; monthlyUsd: number; dailyUsd: number; todayUsd: number };
   const getDashboard = () => client.request<{
     generatedAt: string;
-    spend: { windows: (Omit<DashboardSpendWindow, "methodTokens"> & { methodShares: SpendMethodTokens | null })[];
+    spend: { windows: (Omit<DashboardSpendWindow, "methodTokens"> & { methodShares: SpendMethodShares | null })[];
       planSpend: PlanSpend | null; observedAt?: string };
     waits: T3PendingWait[];
     sourceFreshness: SourceFreshness[];
@@ -849,8 +849,11 @@ test("dashboard serves the recorded full spend estimate and only live T3 request
   assert.deepEqual((await getHealth()).planSpend, planSpend);
 
   await client.request("POST", "/v1/spend/rollups", [{ ...rollup, dashboardEstimate: {
-    windows: dashboardSpendWindows(generatedAt).map((window, index) => index === 2 ? window
-      : { ...window, usdEst: 12 + index, methodTokens: { exact: 1, proxy: 1, range: 1 } }),
+    windows: dashboardSpendWindows(generatedAt).map((window, index) => {
+      if (index === 2) return { ...window, unpricedTokens: 4, methodTokens: { exact: 0, proxy: 0, range: 0 } };
+      return { ...window, usdEst: 12 + index, methodTokens: { exact: 1, proxy: 1, range: 1 },
+        ...(index === 1 ? { unpricedTokens: 1 } : {}) };
+    }),
     planSpend: { monthlyUsd: 250, dailyUsd: 8, todayUsd: 1 },
   } }]);
   await client.request("POST", "/v1/spend/rollups", {
@@ -873,8 +876,11 @@ test("dashboard serves the recorded full spend estimate and only live T3 request
 
   const dashboard = await getDashboard();
   assert.deepEqual(dashboard.spend.windows.map(({ usdEst }) => usdEst), [12, 13, null, 15]);
-  assert.equal(dashboard.spend.windows[2]?.methodShares, null);
   assert.deepEqual(dashboard.spend.windows[0]?.methodShares, { exact: 33.34, proxy: 33.33, range: 33.33 });
+  assert.deepEqual(dashboard.spend.windows[1]?.methodShares, { exact: 25, proxy: 25, range: 25, unpriced: 25 });
+  assert.equal(dashboard.spend.windows[1]?.unpricedTokens, 1);
+  assert.deepEqual(dashboard.spend.windows[2]?.methodShares, { exact: 0, proxy: 0, range: 0, unpriced: 100 });
+  assert.equal(dashboard.spend.windows[2]?.unpricedTokens, 4);
   assert.deepEqual(dashboard.spend.planSpend, planSpend);
   assert.equal(dashboard.spend.observedAt, generatedAt);
   assert.deepEqual(dashboard.waits.map(({ threadId }) => threadId), ["live"]);

@@ -1,5 +1,5 @@
 import { dashboardSpendWindows } from "./types.ts";
-import type { DashboardSpendEstimate, SpendMethodTokens } from "./types.ts";
+import type { DashboardSpendEstimate, SpendMethodShares, SpendMethodTokens } from "./types.ts";
 
 // The digest prices each day, model, context band and cache treatment independently.
 export function dashboardSpendSql(rates: DashboardRate[]): string {
@@ -128,34 +128,44 @@ export function estimateDashboardSpend(now: string, rows: unknown[][], rates: Da
       const since = spendDateKey(window.since);
       const methodTokens: SpendMethodTokens = { exact: 0, proxy: 0, range: 0 };
       let usdEst = 0;
+      let unpricedTokens = 0;
       for (const row of usage) {
         if (row.day < since || (row.day === today) !== (window.key === "today")) continue;
-        if (row.method === null || row.usd === null) {
-          if (row.tokens) return window;
+        if (row.method === null) {
+          unpricedTokens += row.tokens;
           continue;
         }
         methodTokens[row.method] += row.tokens;
         usdEst += row.usd;
       }
-      if (!isUsd(usdEst) || !Object.values(methodTokens).every(count)) {
+      if (!isUsd(usdEst) || ![...Object.values(methodTokens), unpricedTokens].every(count)) {
         throw new Error("invalid Semon dashboard spend total");
       }
-      return { ...window, usdEst, methodTokens };
+      const pricedTokens = methodTokens.exact + methodTokens.proxy + methodTokens.range;
+      return {
+        ...window,
+        usdEst: pricedTokens > 0 ? usdEst : unpricedTokens > 0 ? null : 0,
+        methodTokens,
+        unpricedTokens,
+      };
     }),
   };
 }
 
-export function spendMethodShares(tokens: SpendMethodTokens | null): SpendMethodTokens | null {
+export function spendMethodShares(tokens: SpendMethodTokens | null, unpricedTokens = 0): SpendMethodShares | null {
   if (tokens === null) return null;
-  const total = methods.reduce((sum, method) => sum + BigInt(tokens[method]), 0n);
+  const categories = [...methods, "unpriced"] as const;
+  const counts = { ...tokens, unpriced: unpricedTokens };
+  const total = categories.reduce((sum, category) => sum + BigInt(counts[category]), 0n);
   if (total === 0n) return null;
-  const shares = { exact: 0, proxy: 0, range: 0 };
-  const remainders = methods.map((method) => {
-    const scaled = BigInt(tokens[method]) * 10_000n;
-    shares[method] = Number(scaled / total);
-    return { method, remainder: scaled % total };
+  const shares = { exact: 0, proxy: 0, range: 0, unpriced: 0 };
+  const remainders = categories.map((category) => {
+    const scaled = BigInt(counts[category]) * 10_000n;
+    shares[category] = Number(scaled / total);
+    return { category, remainder: scaled % total };
   }).sort((a, b) => a.remainder > b.remainder ? -1 : a.remainder < b.remainder ? 1 : 0);
-  const remaining = 10_000 - shares.exact - shares.proxy - shares.range;
-  for (const { method } of remainders.slice(0, remaining)) shares[method]++;
-  return { exact: shares.exact / 100, proxy: shares.proxy / 100, range: shares.range / 100 };
+  const remaining = 10_000 - shares.exact - shares.proxy - shares.range - shares.unpriced;
+  for (const { category } of remainders.slice(0, remaining)) shares[category]++;
+  return { exact: shares.exact / 100, proxy: shares.proxy / 100, range: shares.range / 100,
+    ...(unpricedTokens > 0 ? { unpriced: shares.unpriced / 100 } : {}) };
 }

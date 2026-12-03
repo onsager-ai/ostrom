@@ -169,6 +169,8 @@ a { color: inherit; text-decoration: none }
 .view { display: grid; align-content: start; gap: 16px; padding: 4px 20px 32px; min-width: 0; max-width: 1180px; overflow-wrap: anywhere }
 .snapshot-banner { margin: 4px 20px 6px; padding: 10px 14px; border-radius: var(--card-radius); font-size: 13px; color: var(--risk); background: var(--risk-wash) }
 .snapshot-banner.calm { color: var(--muted); background: var(--raised) }
+.shell-reload { margin: 4px clamp(14px, 3vw, 20px) 6px; padding: 0 16px; min-height: 44px; font-size: 15px;
+  color: var(--ink); background: var(--raised) }
 /* A quiet 2px sweep along the header's bottom edge while a view revalidates; it only shows if the refresh takes a moment. */
 .sync-line { position: absolute; inset: auto 0 -1px; height: 2px; overflow: hidden; pointer-events: none; animation: sync-show .2s .4s both }
 .sync-line::after {
@@ -767,6 +769,7 @@ dialog.fleet-inspector {
       <div id="sync-line" class="sync-line" aria-hidden="true" hidden></div>
     </header>
     <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
+    <button id="shell-reload" class="shell-reload" type="button" hidden>Updated · reload</button>
     <main id="view" class="view"></main>
   </div>
   <nav id="mobile-nav" class="mobile-bar" aria-label="Dashboard"></nav>
@@ -1026,6 +1029,8 @@ dialog.fleet-inspector {
     if (broadcast) sessionChannel?.postMessage("ended");
     activeView = undefined;
     refreshGeneration++;
+    clearTimeout(refreshTimer);
+    byId("shell-reload").hidden = true;
     byId("palette").close();
     byId("cmd-results").replaceChildren();
     closeFleetDialogs();
@@ -1102,6 +1107,13 @@ dialog.fleet-inspector {
   let refreshGeneration = 0;
   let lastRefresh = 0;
   const refreshInterval = 30_000;
+  const retryDelays = [2_000, 5_000, 10_000, refreshInterval];
+  let retryIndex = 0;
+  let refreshTimer;
+  function scheduleRefresh(delay) {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(refreshView, delay);
+  }
   // First-load placeholders shaped like the content they stand in for, so it drops in without moving the page.
   const skeletonBars = (...names) => names.map((name) => el("span", "", `skel-bar ${name}`));
   const skeletonKpis = (count) => Array.from({ length: count },
@@ -1304,6 +1316,7 @@ dialog.fleet-inspector {
     const generation = ++refreshGeneration;
     const banner = byId("snapshot-banner");
     lastRefresh = Date.now();
+    scheduleRefresh(refreshInterval);
     byId("sync-line").hidden = false;
     try {
       const results = await Promise.all(snapshot.loads.map(({ request }) => request()));
@@ -1315,6 +1328,7 @@ dialog.fleet-inspector {
       });
       trackedFreshness = extractFreshness(results);
       snapshot.updatedAt = Date.now();
+      retryIndex = 0;
       banner.hidden = true;
       updateSnapshotAge();
       if (snapshot.restore) restorePage(snapshot, true);
@@ -1323,16 +1337,22 @@ dialog.fleet-inspector {
       if (generation !== refreshGeneration || error.sessionEnded) return;
       const offline = navigator.onLine === false;
       const cached = snapshot.updatedAt != null;
+      const delay = retryDelays[retryIndex];
+      retryIndex = Math.min(retryIndex + 1, retryDelays.length - 1);
+      scheduleRefresh(delay);
+      const retryIn = `retrying in ${delay / 1000}s.`;
+      const failure = !error.status || error.status >= 500 ? "Could not reach the platform." : errorMessage(error);
       banner.textContent = offline
         ? `You are offline — ${cached ? "showing the last loaded data" : "nothing loaded yet"}. Refreshes when you reconnect.`
-        : `${cached ? "Stale data" : "Dashboard unavailable"} — retrying in 30s. ${errorMessage(error)}`;
+        : `${cached ? "Stale data" : "Dashboard unavailable"} — ${retryIn} ${failure}`;
       banner.classList.toggle("calm", cached);
       // Offline with data on screen, the header's "Offline · cached" line says enough.
       banner.hidden = offline && cached;
-      for (const { fail } of snapshot.loads) fail?.(error);
+      const unavailable = offline ? "Unavailable offline." : `Unavailable — ${retryIn}`;
+      for (const { fail } of snapshot.loads) fail?.(error, unavailable);
       // Replace placeholders that never got data, so a failed view does not look like it is still loading.
       for (const { target, shown } of snapshot.loads) {
-        if (!shown) target?.replaceChildren(loadError(offline ? "Unavailable offline." : "Unavailable — retrying in 30s."));
+        if (!shown) target?.replaceChildren(loadError(unavailable));
       }
       updateSnapshotAge();
     } finally {
@@ -1859,8 +1879,8 @@ dialog.fleet-inspector {
           el("span", goalMetric(goal) || laneLabels[state], "r-meta"));
         return row;
       }) : [el("p", "No active lanes.", "muted empty-row")]));
-    }, "Loading…", () => {
-      if (shownKey === undefined) attention.replaceChildren(loadError(navigator.onLine === false ? "Unavailable offline." : "Unavailable — retrying in 30s."));
+    }, "Loading…", (error, unavailable = errorMessage(error)) => {
+      if (shownKey === undefined) attention.replaceChildren(loadError(unavailable));
     });
     load(activity, () => read(factoryPath({ range: "7d" })), (result) => {
       const i = result.ownerInteractionsPerUnit;
@@ -2228,12 +2248,16 @@ dialog.fleet-inspector {
         el("p", "Estimated USD · hp-code-2 only", "muted"),
         group("div", "band spend-estimates", ...windows.map((window) => {
           const { key, usdEst, methodShares } = window;
-          const mix = methodShares ? ["exact", "proxy", "range"].map((method) =>
-            `${method} ${methodShares[method].toFixed(2)}%`).join(" · ")
+          const mix = methodShares ? [
+            ...["exact", "proxy", "range"].map((method) => `${method} ${methodShares[method].toFixed(2)}%`),
+            ...(methodShares.unpriced === undefined ? [] :
+              [`${methodShares.unpriced.toLocaleString("en-US", { maximumFractionDigits: 2 })}% unpriced`]),
+          ].join(" · ")
             : usdEst === null ? "Full estimate unavailable" : "No metered tokens";
           return group("div", `spend-period${key === "yesterday" ? " spend-hero" : ""}`,
             el("h3", spendWindowLabel(window, estimateAt, now)),
-            el("strong", usdEst === null && estimateAt !== undefined ? "unpriced" : money(usdEst), "spend-amount"), el("p", mix, "muted"));
+            el("strong", usdEst === null && (window.unpricedTokens > 0 || estimateAt !== undefined) ? "unpriced" : money(usdEst), "spend-amount"),
+            el("p", mix, "muted"));
         })),
         el("p", "Method shares are by token.", "muted"),
         ...(planSpend ? [group("div", "band spend-plan", el("h3", `${planSpend.name} · plan allocation`),
@@ -4702,7 +4726,6 @@ dialog.fleet-inspector {
     });
   } else startNavigation();
   if (token || proxyAuth) {
-    setInterval(refreshView, refreshInterval);
     setInterval(() => {
       updateSnapshotAge();
       for (const node of view.querySelectorAll("[data-attention-checked-at]")) updateAttentionAge(node);
@@ -4716,7 +4739,33 @@ dialog.fleet-inspector {
   }
   try {
     if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
-      navigator.serviceWorker.addEventListener("message", ({ data }) => { if (data?.type === "SESSION_ENDED") endSession(); });
+      const reload = byId("shell-reload");
+      const worker = navigator.serviceWorker;
+      let controller = worker.controller;
+      const controlledOnLoad = Boolean(controller);
+      let reloading = false;
+      const promptReload = () => { if (!sessionEnded && !reloading) reload.hidden = false; };
+      const reloadShell = () => {
+        if (reload.hidden || reloading) return;
+        reloading = true;
+        reload.hidden = true;
+        if (token) history.replaceState(null, "", location.pathname + location.search + "#token=" + encodeURIComponent(token));
+        location.reload();
+      };
+      reload.addEventListener("click", reloadShell);
+      worker.addEventListener("message", ({ data }) => {
+        if (data?.type === "SESSION_ENDED") endSession();
+        else if (data?.type === "ostrom-shell-updated" && controlledOnLoad) promptReload();
+      });
+      worker.addEventListener("controllerchange", () => {
+        const previous = controller;
+        controller = worker.controller;
+        if (previous && controller && controller !== previous) promptReload();
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && !reload.hidden && !decisionConfirmationOpen(view)
+          && !document.querySelector("dialog[open], .control-confirm")) reloadShell();
+      });
       navigator.serviceWorker.register("/sw.js").then((registration) => {
         // An installed app resumes rather than reloads, so check for a new shell whenever it comes back to the foreground.
         document.addEventListener("visibilitychange", () => {

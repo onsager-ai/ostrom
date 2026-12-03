@@ -240,7 +240,7 @@ export async function dispatchPlatformRequest(
       generatedAt,
       spend: {
         windows: (estimate?.windows ?? dashboardSpendWindows(now)).map(({ methodTokens, ...window }) =>
-          ({ ...window, methodShares: spendMethodShares(methodTokens) })),
+          ({ ...window, methodShares: spendMethodShares(methodTokens, window.unpricedTokens) })),
         ...(estimate ? { observedAt: estimate.windows.find(({ key }) => key === "today")?.until } : {}),
         planSpend: semonDashboardPlanSpend(store.latestSemonDigestCost(generatedAt), since.slice(0, 10)),
       },
