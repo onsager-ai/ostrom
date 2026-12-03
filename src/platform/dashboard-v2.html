@@ -621,7 +621,7 @@ dialog.fleet-inspector {
   background: light-dark(rgba(225, 225, 231, .82), rgba(44, 44, 46, .78));
   backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
 }
-.analytics-switch button { min-width: 44px; min-height: 44px; font-size: 15px; color: var(--muted) }
+.analytics-switch button { min-width: 44px; min-height: 44px; font-size: 15px; color: var(--muted); white-space: nowrap }
 .analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 114px) }
 .analytics-section:last-child { min-height: calc(100dvh - 160px); align-content: start }
 .spend-estimates { display: grid; gap: 10px }
@@ -725,8 +725,9 @@ dialog.fleet-inspector {
   .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 }
 @media (width <= 540px) {
-  .seg.wide button, .subtabs a, .subtabs button { padding-inline: 6px }
-  .seg.wide button, .subtabs a, .subtabs button { flex: 1 1 0 }
+  .seg.wide button, .subtabs a, .subtabs button { padding-inline: 8px }
+  .seg.wide button, .subtabs a, .subtabs button { flex: 1 1 auto; white-space: nowrap }
+  .analytics-switch button { font-size: 13px }
   .inbox-head .seg.wide button { flex: 1 1 auto; padding-inline: 4px }
   .metadata { grid-template-columns: minmax(88px, 1fr) minmax(0, 2.4fr) }
   .chart-plot { height: 128px; margin-left: 32px }
