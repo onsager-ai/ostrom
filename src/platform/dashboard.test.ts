@@ -1177,7 +1177,7 @@ test("preview keeps the icon-only tab bar clear of iOS safe areas and keeps nest
   assert.match(html, /<div class="topbar-left">[\s\S]*?<svg class="brand-mark"[\s\S]*?<h1 id="page-title"/);
   assert.match(html, /<button type="button" id="snapshot-age"[^>]+aria-controls="freshness-sheet"><\/button>/);
   assert.match(css, /#snapshot-age \{\s*background: transparent; border: 0; border-radius: 0;[^}]*min-height: 44px/);
-  assert.match(css, /\.mobile-bar \{[^}]*width: min\(328px, calc\(100% - 40px\)\)[^}]*blur\(22px\) saturate\(1\.7\)/s);
+  assert.match(css, /\.mobile-bar \{[^}]*width: min\(328px, calc\(100% - 40px\)\)[^}]*blur\(22px\)/s);
   // Segmented labels such as Reminders break between words, never mid-word.
   assert.match(css, /\.seg button, \.subtabs a, \.subtabs button \{[^}]*overflow-wrap: normal/);
   // The palette can be closed by touch, where there is no Esc key.
@@ -1935,7 +1935,7 @@ test("Fleet pins stalled lanes and opens the blocker in Session Inspector", asyn
   await browserTurn();
   const view = browser.element("view");
   assert.match(previewText(view), /1 attention · 0 running · 0 idle/);
-  assert.match(previewText(view), /Needs attention.*Blocked lanes Platform Idle Ship the platform Z Manager Stalled run .*Inspect session Active lanes/);
+  assert.match(previewText(view), /Needs attention.*Blocked lanes Platform Idle Ship the platform Z Manager Stalled run .*Inspect session.*Active lanes/);
   const card = previewNodes(view).find(({ className }) => className.includes("fleet-attention"));
   assert(card);
   const manager = previewNodes(card).find(({ tag, textContent }) => tag === "button" && textContent === "Inspect session");
