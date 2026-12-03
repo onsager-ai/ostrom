@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, mkdirSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
@@ -11,12 +11,12 @@ import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
 import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeServer } from "./connector-edge.ts";
 import { loadOrCreateServerSigningKey } from "./connector-protocol.ts";
 import { defaultConnectorT3TokenPath } from "./config.ts";
-import { defaultLocalT3Url } from "./connector-state.ts";
+import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.ts";
 import { startDecisionOutbox } from "./decision-outbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
-import { M4WritePolicyError, createServerWritePolicyConfig, type OwnerIdentity } from "./m4-write-policy.ts";
+import { M4WritePolicyError, createServerWritePolicyConfig, verifyOwnerActor, type OwnerIdentity } from "./m4-write-policy.ts";
 import { adoptionFreshness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
@@ -36,6 +36,7 @@ import type {
 
 const bodyLimit = 1024 * 1024;
 type Method = "GET" | "POST" | "PUT";
+type AccessClaims = Awaited<ReturnType<ReturnType<typeof cloudflareAccessVerifier>>>;
 export const collectKirznerSocketPath = "/internal/adoption/collect-kirzner";
 
 export class PlatformApiError extends Error {
@@ -53,6 +54,12 @@ export class PlatformApiError extends Error {
 function stateDirectory(env: NodeJS.ProcessEnv): string {
   const state = env["XDG_STATE_HOME"] ?? "";
   return join(isAbsolute(state) ? state : join(homedir(), ".local", "state"), "ostrom");
+}
+
+async function readOwnerSubPin(path: string): Promise<string> {
+  const sub = (await readPrivateConnectorFile(path)).trim();
+  if (!sub) throw new Error("Owner subject pin must be non-empty");
+  return sub;
 }
 
 export function defaultPlatformDbPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -220,7 +227,7 @@ export async function dispatchPlatformRequest(
     }
     return ok(summary);
   }
-  if (get && route === "/v1/health/summary") {
+  if (get && (route === "/v1/health/summary" || route === "/v1/dashboard")) {
     const now = new Date();
     return ok({ ...readPlatformHealth(store, { now }), sourceFreshness: readSourceFreshness(store, now),
       staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000 });
@@ -394,6 +401,7 @@ export interface PlatformApiServer {
 export async function startPlatformApiServer({
   store, socketPath, env = process.env, fetchAccessJwks, connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
   connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback, kirznerFetch = fetch,
+  ownerSubPinPath = env["OSTROM_M4_OWNER_SUB_FILE"] ?? join(stateDirectory(env), "owner-sub.pin"),
 }: {
   store: PlatformStore;
   socketPath: string;
@@ -404,6 +412,7 @@ export async function startPlatformApiServer({
   externalInboxTrialOwner?: string;
   telegramLoopback?: TelegramLoopbackOptions;
   kirznerFetch?: typeof fetch;
+  ownerSubPinPath?: string;
 }): Promise<PlatformApiServer> {
   if (externalInboxTrialOwner !== undefined && (!store.externalInboxTrialEnabled || connectorListen !== undefined)) {
     throw new PlatformValidationError("the test owner is allowed only on a private External-Agent Inbox trial socket");
@@ -428,9 +437,8 @@ export async function startPlatformApiServer({
   } catch (error) {
     console.error("M4 owner routes disabled due to invalid Cloudflare Access configuration.", (error as Error).message);
   }
-  async function authenticate(assertions: string[] | undefined, decisionWrite = false): Promise<string | OwnerIdentity | M4WritePolicyError> {
+  function authenticate(claims: AccessClaims | undefined, decisionWrite = false): string | OwnerIdentity | M4WritePolicyError {
     if (decisionWrite) {
-      const claims = externalInboxTrialOwner === undefined ? await verifyAccess?.(assertions) : undefined;
       if (!claims || !claims.sub || !claims.email?.trim()) {
         throw new PlatformApiError(401, "a verified Cloudflare Access subject and email are required", "owner_identity_required");
       }
@@ -440,7 +448,6 @@ export async function startPlatformApiServer({
     if (verifyAccess === undefined) {
       return new M4WritePolicyError("policy_unconfigured", "configure the Cloudflare Access team domain and audience");
     }
-    const claims = await verifyAccess(assertions);
     if (!claims || !claims.email?.trim()) {
       return new M4WritePolicyError("owner_identity_required", "a verified Cloudflare Access email is required");
     }
@@ -449,10 +456,20 @@ export async function startPlatformApiServer({
   const listener = connectorListen === undefined ? undefined : parseConnectorListen(connectorListen);
   const hub = listener === undefined ? undefined
     : new ConnectorHub(store, loadOrCreateServerSigningKey(join(stateDirectory(env), "connector")));
+  const configuredOwnerSub = env["OSTROM_M4_OWNER_SUB"];
+  const useOwnerSubPin = configuredOwnerSub === undefined && externalInboxTrialOwner === undefined;
+  let ownerSub = configuredOwnerSub;
+  if (useOwnerSubPin) {
+    try {
+      ownerSub = await readOwnerSubPin(ownerSubPinPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
   const policy = createServerWritePolicyConfig({
     chiefPmSessionId: externalInboxTrialOwner === undefined ? env["OSTROM_M4_CHIEF_PM_SESSION_ID"] : "trial-owner",
     chiefPmEnvironmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"],
-    ownerSub: env["OSTROM_M4_OWNER_SUB"],
+    ownerSub: () => ownerSub,
     ownerEmails: externalInboxTrialOwner === undefined
       ? (env["OSTROM_M4_OWNER_EMAILS"] ?? "").split(",").filter((email) => email.trim() !== "")
       : [externalInboxTrialOwner],
@@ -463,8 +480,50 @@ export async function startPlatformApiServer({
     binding: (id, includeInactive) => store.getOrchestratorHostBinding(id, includeInactive),
   }), policy, hub);
   let decisionOutbox: ReturnType<typeof startDecisionOutbox> | undefined;
+  function startOutbox() {
+    if (decisionOutbox === undefined && externalInboxTrialOwner === undefined
+      && policy.ownerSub && policy.chiefPmSessionId && policy.chiefPmEnvironmentId) {
+      decisionOutbox = startDecisionOutbox(store, {
+        threadId: env["OSTROM_M4_CHIEF_PM_SESSION_ID"]!.trim(),
+        environmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"]!.trim(),
+        t3Url: env["OSTROM_T3_URL"] ?? defaultLocalT3Url,
+        tokenPath: env["OSTROM_T3_TOKEN_PATH"] ?? defaultConnectorT3TokenPath(env),
+      });
+    }
+  }
+
+  async function pinOwnerSub(claims: AccessClaims | undefined) {
+    if (ownerSub !== undefined || !claims || !claims.email || !claims.sub || claims.sub !== claims.sub.trim()) return;
+    try {
+      verifyOwnerActor({ email: claims.email }, policy.ownerEmails);
+    } catch (error) {
+      if (error instanceof M4WritePolicyError) return;
+      throw error;
+    }
+    const directory = dirname(ownerSubPinPath);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const stat = lstatSync(directory);
+    if (!stat.isDirectory() || (stat.mode & 0o077) !== 0 || (uid !== undefined && stat.uid !== uid)) {
+      throw new Error("Owner subject pin directory must be private and owned by the current user");
+    }
+    try {
+      writeFileSync(ownerSubPinPath, claims.sub + "\n", { flag: "wx", mode: 0o600 });
+      ownerSub = claims.sub;
+      console.log("sub pinned");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      ownerSub = await readOwnerSubPin(ownerSubPinPath);
+    }
+    startOutbox();
+  }
+
   const server = createServer(async (request, response) => {
     try {
+      const assertions = request.headersDistinct["cf-access-jwt-assertion"];
+      let access: Promise<AccessClaims> | undefined;
+      const requestAccess = () => externalInboxTrialOwner === undefined ? (access ??= verifyAccess?.(assertions)) : undefined;
+      if (useOwnerSubPin && ownerSub === undefined && assertions !== undefined) await pinOwnerSub(await requestAccess());
+
       if (request.method === "GET" && request.url === telegramDeliveryStatusPath) {
         return reply(response, 200, { deliveries: store.listTelegramDeliveryStatuses() });
       }
@@ -486,7 +545,7 @@ export async function startPlatformApiServer({
       }
       const result = await dispatchPlatformRequest(
         store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty), {
-          control, authenticate: (decisionWrite) => authenticate(request.headersDistinct["cf-access-jwt-assertion"], decisionWrite),
+          control, authenticate: async (decisionWrite) => authenticate(await requestAccess(), decisionWrite),
           headers: request.headersDistinct, decisionRecorded: () => decisionOutbox?.wake(),
         },
       );
@@ -528,14 +587,7 @@ export async function startPlatformApiServer({
     if (telegramLoopback !== undefined) telegram = await startTelegramLoopback(store, telegramLoopback);
     const connector = listener === undefined || hub === undefined ? undefined
       : await startConnectorEdgeServer({ ...listener, store, hub, allowedHosts: connectorHost?.split(",") ?? [] });
-    if (externalInboxTrialOwner === undefined && policy.ownerSub && policy.chiefPmSessionId && policy.chiefPmEnvironmentId) {
-      decisionOutbox = startDecisionOutbox(store, {
-        threadId: env["OSTROM_M4_CHIEF_PM_SESSION_ID"]!.trim(),
-        environmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"]!.trim(),
-        t3Url: env["OSTROM_T3_URL"] ?? defaultLocalT3Url,
-        tokenPath: env["OSTROM_T3_TOKEN_PATH"] ?? defaultConnectorT3TokenPath(env),
-      });
-    }
+    startOutbox();
     return {
       ...(telegram === undefined ? {} : { telegramUrl: telegram.url }),
       close: async () => {
@@ -545,6 +597,7 @@ export async function startPlatformApiServer({
     };
   } catch (error) {
     await Promise.all([telegram?.close(), close()]);
+    await decisionOutbox?.close();
     throw error;
   }
 }

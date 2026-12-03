@@ -1,3 +1,4 @@
+import { unlink } from "node:fs/promises";
 import type { Readable } from "node:stream";
 
 import {
@@ -7,6 +8,7 @@ import { writeConnectorT3Token } from "./connector-state.ts";
 import { isLocalT3AuthError, loopbackT3Url, readLocalT3Token, requireApprovalRequiredAccess, T3LocalAdapter } from "./t3-local-adapter.ts";
 
 const connectorScopes = ["orchestration:read", "orchestration:operate"];
+export const defaultT3OAuthTimeoutMs = 120_000;
 
 export interface ConnectorT3OAuthOptions {
   oauthOrigin: string | undefined;
@@ -15,7 +17,7 @@ export interface ConnectorT3OAuthOptions {
   onApproval: (url: URL) => void;
 }
 
-function oauthOrigin(value: string): string {
+function validateOAuthOrigin(value: string): string {
   const url = URL.parse(value);
   if (url && !url.username && !url.password && url.pathname === "/" && !/[?#\s\\]/.test(value) &&
       (url.protocol === "https:" || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/?$/.test(value))) {
@@ -85,20 +87,22 @@ export async function prepareConnectorT3(options: ConnectorT3Options): Promise<{
 }
 
 export async function authorizeConnectorT3(
-  { t3Url, t3TokenPath, oauth, signal }: ConnectorT3Options, pairedEnvironmentId?: string,
+  { t3Url, t3TokenPath, oauth, signal, clientName = "Ostrom host connector", timeoutMs = defaultT3OAuthTimeoutMs }:
+    ConnectorT3Options & { clientName?: string; timeoutMs?: number },
+  pairedEnvironmentId?: string,
 ): Promise<string> {
   signal.throwIfAborted();
-  const origin = oauthOrigin(oauth.oauthOrigin ?? loopbackT3Url(t3Url));
+  const origin = validateOAuthOrigin(oauth.oauthOrigin ?? loopbackT3Url(t3Url));
   const endpoint = (name: string) => new URL(`/oauth/mcp/${name}`, origin);
   const resource = new URL("/mcp", origin).href;
-  const callback = await waitForLoopbackCallback({ port: oauth.callbackPort });
+  const callback = await waitForLoopbackCallback({ port: oauth.callbackPort, timeoutMs });
   const close = () => callback.close();
   signal.addEventListener("abort", close, { once: true });
   const { redirectUri } = callback;
   try {
     signal.throwIfAborted();
     const { client_id: clientId } = await registerOAuthClient(endpoint("register"), {
-      clientName: "Ostrom host connector", redirectUris: [redirectUri],
+      clientName, redirectUris: [redirectUri],
     });
     signal.throwIfAborted();
     if (typeof clientId !== "string" || !clientId) throw new Error("T3 OAuth registration returned no client ID");
@@ -140,4 +144,24 @@ export async function authorizeConnectorT3(
     signal.removeEventListener("abort", close);
     close();
   }
+}
+
+export async function revokeConnectorT3Token({ t3Url, t3TokenPath, oauthOrigin, signal }: {
+  t3Url: string;
+  t3TokenPath: string;
+  oauthOrigin?: string | undefined;
+  signal: AbortSignal;
+}): Promise<boolean> {
+  signal.throwIfAborted();
+  const token = await readLocalT3Token(t3TokenPath);
+  if (token === undefined) return false;
+  const endpoint = new URL("/oauth/mcp/revoke", validateOAuthOrigin(oauthOrigin ?? loopbackT3Url(t3Url)));
+  signal.throwIfAborted();
+  await unlink(t3TokenPath);
+  try {
+    await revokeOAuthToken(endpoint, token, signal);
+  } catch {
+    throw new Error("Removed the local token, but T3 revocation failed. Revoke the client in T3 Code.");
+  }
+  return true;
 }

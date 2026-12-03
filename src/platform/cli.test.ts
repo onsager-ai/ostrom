@@ -32,6 +32,25 @@ async function cli(argv: string[], input?: string, run = runPlatformCli) {
   return { code, stdout, stderr };
 }
 
+test("decision outbox commands validate their own options without connecting to the platform", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-outbox-cli-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const run: typeof runOstromCli = (args, io) => runOstromCli(args, {
+    ...io, env: { XDG_CONFIG_HOME: directory }, ssh: () => assert.fail("outbox commands must run locally"),
+  });
+  for (const [option, value] of [["--callback-port", "65536"], ["--timeout-sec", "0"], ["--t3-token-path", ""]] as const) {
+    const result = await cli(["decision", "outbox-auth", option, value], undefined, run);
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, new RegExp(option));
+    assert.equal(result.stdout, "");
+  }
+  const result = await cli(["decision", "outbox-revoke", "--json"], undefined, run);
+  assert.equal(result.code, 0);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(JSON.parse(result.stdout), { revoked: false });
+  assert.equal(existsSync(join(directory, "ostrom")), false);
+});
+
 for (const transport of ["db", "socket"]) {
   test(`CLI uses --${transport} for the complete decision and registry flow`, async (t) => {
     const directory = mkdtempSync(join(tmpdir(), "ostrom-cli-"));

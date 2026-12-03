@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import type { OutgoingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
@@ -3010,7 +3010,7 @@ test("Control keeps legacy pairing and host status visible when owner-only reads
   assert.match(content, /Pair new machine.*Browser approval.*12-character host code/);
 });
 
-test("M4 dashboard GETs forward the Access assertion only to M4 routes", async (t) => {
+test("the dashboard forwards Access assertions on dashboard summaries and M4 reads", async (t) => {
   const { socketPath, publicUrl } = await publicOptions(t);
   const access = fixtureAccess();
   const assertion = access.assertion("fixture-owner@example.test");
@@ -3027,7 +3027,7 @@ test("M4 dashboard GETs forward the Access assertion only to M4 routes", async (
   t.after(() => dashboard.close());
   const base = new URL(dashboard.url);
   const headers = { host: new URL(publicUrl).host, "cf-access-jwt-assertion": assertion };
-  for (const path of ["/v1/m4/hosts/fixture-host/projects", "/v1/m4/hosts/fixture-host/models",
+  for (const path of ["/v1/dashboard", "/v1/health/summary", "/v1/m4/hosts/fixture-host/projects", "/v1/m4/hosts/fixture-host/models",
     "/v1/m4/hosts/fixture-host/sessions", "/v1/m4/audit?limit=1"]) {
     const response = await read(base, path, headers);
     assert.equal(response.status, 200);
@@ -3047,6 +3047,7 @@ test("M4 dashboard-sensitive reads require Access-authenticated owners and write
   const subject = "fixture-owner-subject";
   const access = (email: string) => ({ "cf-access-jwt-assertion": accessFixture.assertion(email, { sub: subject }) });
   const options = await publicOptions(t);
+  const pin = join(dirname(options.socketPath), "ostrom", "owner-sub.pin");
   const store = PlatformStore.open(":memory:");
   const api = await startPlatformApiServer({
     store, socketPath: options.socketPath, fetchAccessJwks: accessFixture.options.fetchJwks, env: {
@@ -3054,7 +3055,6 @@ test("M4 dashboard-sensitive reads require Access-authenticated owners and write
       XDG_STATE_HOME: dirname(options.socketPath),
       OSTROM_M4_CHIEF_PM_SESSION_ID: chief,
       OSTROM_M4_OWNER_EMAILS: owner,
-      OSTROM_M4_OWNER_SUB: subject,
       OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID: "fixture-environment",
       XDG_CONFIG_HOME: dirname(options.socketPath),
       OSTROM_M4_OAUTH_REDIRECT_URI: t3.redirectUri,
@@ -3074,6 +3074,11 @@ test("M4 dashboard-sensitive reads require Access-authenticated owners and write
     host: new URL(options.publicUrl).host, origin: options.publicUrl,
     "content-type": "application/json", "sec-fetch-site": "same-origin", "x-ostrom-decision": "1",
   };
+  assert.equal((await read(base, "/v1/dashboard", { ...headers, ...access(other) })).status, 200);
+  await assert.rejects(stat(pin), { code: "ENOENT" });
+  assert.equal((await read(base, "/v1/dashboard", { ...headers, ...access(owner) })).status, 200);
+  assert.equal(await readFile(pin, "utf8"), subject + "\n");
+  assert.equal((await stat(pin)).mode & 0o777, 0o600);
   const pairing = {
     actor: owner, confirmed: true, hostLabel: "Fixture host", endpointUrl: t3.endpoint, method: "code",
   };
