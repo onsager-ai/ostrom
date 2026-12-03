@@ -4314,8 +4314,9 @@ dialog.fleet-inspector {
     const here = route(currentPage().hash);
     const next = route(leaf);
     // Subtabs and changes of lane within the same detail stay at the same depth.
-    const sibling = here.slug && next.slug || here.page === next.page &&
-      (here.page === "control" || here.page === "adoption" && !here.key && !next.key);
+    const topLevel = (tab === "analytics" || tab === "settings") && children.length === 1 && stack.length > 1;
+    if (topLevel) stack.length = 2;
+    const sibling = topLevel || here.slug && next.slug;
     const parent = children.at(-2);
     if (parent && currentPage().hash !== parent &&
         !(parent === "#adoption/product" && currentPage().hash === "#adoption")) {

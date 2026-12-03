@@ -1427,7 +1427,8 @@ test("preview Adoption renders publication data as text and only links absolute 
   assert.equal(articles.length, 2);
   const [first, second] = articles;
   assert.match(previewText(first!), /Release notes.*bluesky.*winter-launch.*2026-11-30 04:05 UTC/s);
-  assert.equal(first?.querySelector("time")?.attrs.get("datetime"), "2026-11-30T04:05:00.000Z");
+  assert.deepEqual(first?.querySelectorAll("time").map((node) => node.attrs.get("datetime")),
+    ["2026-11-30T04:10:00.000Z", "2026-11-30T04:05:00.000Z"]);
   assert.deepEqual(first?.querySelectorAll("a").map(({ href, attrs }) => [href, attrs.get("target"), attrs.get("rel")]),
     [[safe.postedUrl, "_blank", "noopener noreferrer"], [safe.targetUrl, "_blank", "noopener noreferrer"]]);
   assert.equal(second?.querySelectorAll("a").length, 0);
@@ -1544,9 +1545,16 @@ test("preview renders six Factory formulas and distinguishes unobserved buckets 
     assert.equal(buttons[5]?.attrs.get("aria-expanded"), "true");
     assert.equal(formulas[5]?.hidden, false);
     assert.match(formulas[5]?.textContent ?? "", /zero checks count as unverified/);
-    const hits = flatten(plot).filter((node) => node.tag === "button" && !node.className);
-    assert.equal(hits.length, 24);
-    assert.match(hits[0]?.attrs.get("aria-label") ?? "", /Shipped units: 0\. Total interactions: Unavailable\. Decision prompts: Unavailable\. S5 baseline: 2.2/);
+    const selection = flatten(plot).find(({ className }) => className === "chart-selection");
+    assert.equal(selection?.children.length, 24);
+    const inspection = flatten(plot).find(({ className }) => className === "chart-step");
+    assert(inspection);
+    const [previous, readout, next] = inspection.children;
+    assert.equal(previous?.attrs.get("aria-label"), "Previous hour");
+    assert.equal(next?.attrs.get("aria-label"), "Next hour");
+    for (let i = 0; i < 23; i++) previous?.events.get("click")?.();
+    assert.equal(previous?.attrs.get("aria-disabled"), "true");
+    assert.match(previewText(readout!), /Shipped units · 0 Total interactions · Unavailable Decision prompts · Unavailable S5 baseline · 2.2/);
 
     const withBaselines = { ...data, s5BaselinePerDay: 40, s5BaselinePerBucket: 1.7,
       ownerInteractionsPerUnit: { ...data.ownerInteractionsPerUnit, decisionPromptsPerDay: 20 } };
@@ -1767,6 +1775,7 @@ test("Decision detail surfaces owner authentication and confirmation expiry inli
   assert.match(previewText(view), /verified owner sign-in through Cloudflare Access is required/);
   await click("Approve");
   await click("Confirm approval");
+  await browserTurn();
   assert.match(previewText(view), /Confirmation expired or was already used/);
   assert.match(previewText(view), /Approve cutover/);
   assert.equal(browser.calls.filter(({ path }) => path === "/v1/m4/confirmations").length, 2);
@@ -1783,13 +1792,10 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   assert.match(browser.element("snapshot-age").textContent, /^Stale · /);
   for (const id of ["rail-nav", "mobile-nav"]) {
     const nav = browser.element(id);
-    assert.equal(nav.children.length, id === "rail-nav" ? 8 : 4);
-    assert.equal(nav.children.some(({ href }) => href === "#control"), id === "rail-nav");
-    const active = id === "rail-nav" ? nav.children.find(({ href }) => href === "#system") : nav.children[3];
-    assert.equal(active?.attrs.get("aria-current"), "page");
-    const inbox = nav.children.find(({ href }) => href === "#decisions");
-    assert.equal(inbox?.attrs.get("aria-label"), "Inbox, 1 pending");
-    assert.equal(inbox?.title, "Inbox");
+    assert.deepEqual(nav.children.map(({ href }) => href), ["#home", "#lanes", "#analytics", "#settings"]);
+    assert.equal(nav.children.find((item) => item.attrs.get("aria-current") === "page")?.title, "Settings");
+    const home = nav.children.find(({ href }) => href === "#home");
+    assert.equal(home?.attrs.get("aria-label"), "Home, 1 pending");
   }
   assert(browser.functions.pageCommands.some(({ href }: { href: string }) => href === "#system"));
   const system = previewText(view);
@@ -2470,7 +2476,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   assert.match(previewText(browser.element("view")), /Sign in again/);
 });
 
-test("More's Control pairing summary is never cached and a session-ending answer signs out", async () => {
+test("Settings’ Control pairing summary is never cached and a session-ending answer signs out", async () => {
   const fixture = operationsFixture();
   const storage = fakeIndexedDb();
   let expired = false;
@@ -2486,6 +2492,8 @@ test("More's Control pairing summary is never cached and a session-ending answer
   assert.match(previewText(view), /Control Threads, pairing and audit 1 paired · Expiring soon/);
   assert.equal(storage.state.records.has("/v1/m4/hosts"), false);
   expired = true;
+  browser.navigate("#home");
+  await browserTurn();
   browser.navigate("#more");
   await browserTurn();
   assert.match(previewText(view), /Sign in again/);
