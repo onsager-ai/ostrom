@@ -105,6 +105,77 @@ Decision categories: ${decisionCategories.join(", ")}`;
 type Call = (method: "GET" | "POST" | "PUT", path: string, body?: unknown) => Promise<unknown>;
 type Result = { data: unknown; exitCode?: number; text?: string };
 
+const pilotAttemptBatchLimit = 512 * 1024;
+
+function pilotAttemptBatches(payload: unknown): unknown[] {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return [payload];
+  const envelope = payload as Record<string, unknown>;
+  const wrapped = typeof envelope["pilotAttempts"] === "object" && envelope["pilotAttempts"] !== null
+    && !Array.isArray(envelope["pilotAttempts"]);
+  const report = (wrapped ? envelope["pilotAttempts"] : payload) as Record<string, unknown>;
+  const fields = ["confirmed", "provisional", "unjoined"] as const;
+  if (!fields.every((field) => Array.isArray(report[field]))) return [payload];
+  const serializedBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+  if (serializedBytes(payload) <= pilotAttemptBatchLimit) return [payload];
+
+  const makePayload = (arrays: Record<string, unknown[]>) => wrapped
+    ? { ...envelope, pilotAttempts: { ...report, ...arrays } }
+    : { ...report, ...arrays };
+  const emptyArrays = () => Object.fromEntries(fields.map((field) => [field, []])) as Record<string, unknown[]>;
+  const batches: unknown[] = [];
+  let arrays = emptyArrays();
+  let hasEntries = false;
+  for (const field of fields) {
+    for (const entry of report[field] as unknown[]) {
+      arrays[field]!.push(entry);
+      if (serializedBytes(makePayload(arrays)) <= pilotAttemptBatchLimit) {
+        hasEntries = true;
+        continue;
+      }
+      arrays[field]!.pop();
+      if (!hasEntries) throw new UsageError("a pilot-attempt record exceeds the 512 KiB request batch limit");
+      batches.push(makePayload(arrays));
+      arrays = emptyArrays();
+      arrays[field]!.push(entry);
+      if (serializedBytes(makePayload(arrays)) > pilotAttemptBatchLimit) {
+        throw new UsageError("a pilot-attempt record exceeds the 512 KiB request batch limit");
+      }
+      hasEntries = true;
+    }
+  }
+  if (!hasEntries) throw new UsageError("pilot-attempt report metadata exceeds the 512 KiB request batch limit");
+  batches.push(makePayload(arrays));
+  return batches;
+}
+
+function aggregatePilotAttemptResults(results: unknown[]): unknown {
+  if (results.length === 1) return results[0];
+  let hostId: unknown;
+  let upsertedAttempts = 0;
+  let upsertedUnjoined = 0;
+  for (const result of results) {
+    if (typeof result !== "object" || result === null || Array.isArray(result)) {
+      throw new Error("invalid pilot-attempt record response");
+    }
+    const response = result as Record<string, unknown>;
+    if (typeof response["hostId"] !== "string" || typeof response["upsertedAttempts"] !== "number"
+      || typeof response["upsertedUnjoined"] !== "number") {
+      throw new Error("invalid pilot-attempt record response");
+    }
+    hostId = response["hostId"];
+    upsertedAttempts += response["upsertedAttempts"];
+    upsertedUnjoined += response["upsertedUnjoined"];
+  }
+  return { hostId, upsertedAttempts, upsertedUnjoined };
+}
+
+async function recordPilotAttempts(call: Call, payload: unknown): Promise<unknown> {
+  const batches = pilotAttemptBatches(payload);
+  const results: unknown[] = [];
+  for (const batch of batches) results.push(await call("POST", "/v1/pilot-attempts", batch));
+  return aggregatePilotAttemptResults(results);
+}
+
 interface CliIO {
   stdin?: Readable;
   fetcher?: typeof fetch;
@@ -559,7 +630,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       return { data: await call("POST", "/v1/owner-interactions/rollups", parseJson(await text(stdin), "stdin-json")) };
     case "pilot-attempts record":
       if (!flags.has("--stdin-json")) throw new UsageError("pilot-attempts record requires --stdin-json");
-      return { data: await call("POST", "/v1/pilot-attempts", parseJson(await text(stdin), "stdin-json")) };
+      return { data: await recordPilotAttempts(call, parseJson(await text(stdin), "stdin-json")) };
     case "policy list":
       return { data: await call("GET", "/v1/policy/rules") };
     case "reminder sync":

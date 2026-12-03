@@ -186,6 +186,49 @@ test("pilot-attempts record accepts the collector CLI output directly over the s
   assert.deepEqual(attempts.map(({ fields }) => [fields.verdict, fields.headSha]), [["pass", null], [null, reviewSha]]);
 });
 
+test("pilot-attempts record batches large reports and aggregates upsert counts", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-pilot-batches-"));
+  const socketPath = join(dir, "platform.sock");
+  const store = PlatformStore.open(":memory:", { now: () => "2026-11-29T12:00:00Z" });
+  const api = await startPlatformApiServer({ store, socketPath });
+  t.after(async () => { await api.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  const report = {
+    hostId: "fixture-host", available: true, confirmed: [], provisional: [], metadata: "kept",
+    unjoined: Array.from({ length: 1_600 }, (_, index) => ({
+      source: {
+        provider: "codex", threadId: "fixture-thread", runId: "fixture-run",
+        messageId: `${String(index).padStart(12, "0")}${"x".repeat(500)}`, at: "2026-11-29T12:00:00.000Z",
+      }, kind: "multiple", reason: "malformed",
+    })),
+  };
+  const input = JSON.stringify(report);
+  assert.ok(Buffer.byteLength(input, "utf8") > 512 * 1024);
+  assert.ok(Buffer.byteLength(input, "utf8") > 1024 * 1024);
+  let output = "";
+  let stderr = "";
+  assert.equal(await runPlatformCli(["--socket", socketPath, "--json", "pilot-attempts", "record", "--stdin-json"], {
+    stdin: Readable.from([input]), stdout: { write: (chunk) => { output += chunk; } },
+    stderr: { write: (chunk) => { stderr += chunk; } },
+  }), 0, stderr);
+  assert.deepEqual(JSON.parse(output), { hostId: "fixture-host", upsertedAttempts: 0, upsertedUnjoined: 1_600 });
+  assert.equal(store.listPilotAttempts().unjoined.length, 1_600);
+});
+
+test("pilot-attempts record rejects one oversized item before sending", async () => {
+  let stderr = "";
+  const report = {
+    hostId: "fixture-host", available: true, confirmed: [], provisional: [],
+    unjoined: [{ source: { provider: "codex", threadId: "thread", runId: "run", messageId: "message",
+      at: "2026-11-29T12:00:00.000Z" }, kind: "multiple", reason: "malformed", extra: "x".repeat(512 * 1024) }],
+  };
+  assert.equal(await runPlatformCli(["--socket", "/does/not/exist", "pilot-attempts", "record", "--stdin-json"], {
+    stdin: Readable.from([JSON.stringify(report)]), stdout: { write: () => undefined },
+    stderr: { write: (chunk) => { stderr += chunk; } },
+  }), 2);
+  assert.match(stderr, /pilot-attempt record exceeds the 512 KiB request batch limit/);
+});
+
 test("one manager turn joins multiple handbacks to their separate attempts", (t) => {
   const { thread, message, read } = pilotFixture(t);
   thread("manager");
