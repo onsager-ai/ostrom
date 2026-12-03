@@ -1708,6 +1708,39 @@ test("flexible Factory trends select eight series, retain exact values and persi
   assert.equal(previewNodes(restored).find((node) => node.textContent === "Normalized")?.attrs.get("aria-pressed"), "true");
 });
 
+test("flexible Factory trends scale the Nov baseline and sub-dollar USD without a Count axis", async () => {
+  const data = { granularity: "day", s5BaselinePerBucket: 53, series: [
+    { bucket: "2026-11-27", label: "Nov 27", decisionPrompts: 1, pricedUsd: .25 },
+    { bucket: "2026-11-28", label: "Nov 28", decisionPrompts: 2, pricedUsd: .5 },
+  ] };
+  const prompts = await previewFunctions(true, undefined, { storage: new Map([
+    ["ostrom-preview-trends-series", '["decisionPrompts"]'],
+  ]) });
+  const promptChart: PreviewTestElement = prompts.functions.flexibleFactoryChart(data);
+  const promptPlot = previewNodes(promptChart).find((node) => node.attrs.get("class") === "trend-plot");
+  assert(promptPlot);
+  assert.match(previewText(promptChart), /Nov baseline/);
+  assert.equal(previewNodes(promptPlot).find((node) => node.attrs.get("stroke-dasharray") === "4 3")?.attrs.get("y1"), 12);
+  assert(previewNodes(promptPlot).some((node) => node.tag === "text" && node.textContent === "53"));
+  const usd = await previewFunctions(true, undefined, { storage: new Map([
+    ["ostrom-preview-trends-series", '["pricedUsd"]'],
+  ]) });
+  const usdChart: PreviewTestElement = usd.functions.flexibleFactoryChart(data);
+  const usdPlot = previewNodes(usdChart).find((node) => node.attrs.get("class") === "trend-plot");
+  assert(usdPlot);
+  const usdLabels = previewNodes(usdPlot).filter((node) => node.tag === "text" && node.attrs.get("y") !== "207");
+  assert.equal(usdLabels.length, 5);
+  assert(usdLabels.every((node) => node.textContent.startsWith("$")));
+  assert.equal(usdLabels[4]?.textContent, "$0.5");
+  const hourly = await previewFunctions(true);
+  const hourlyChart: PreviewTestElement = hourly.functions.flexibleFactoryChart({ granularity: "hour", series: [
+    { bucket: "2026-11-28T09", label: "09:00", shippedUnits: 1 },
+  ] });
+  const hourlyReadout = previewNodes(hourlyChart).find((node) => node.className === "trend-readout");
+  assert(hourlyReadout);
+  assert.match(previewText(hourlyReadout), /2026-11-28 09:00 UTC/);
+});
+
 test("preview Factory ignores superseded and detached range responses", async () => {
   const initial = Promise.withResolvers<unknown>();
   const detached = Promise.withResolvers<unknown>();
@@ -3351,11 +3384,16 @@ test("Analytics shows four full estimates, plan allocation, section navigation, 
   assert.equal(browser.element("back-btn").hidden, true);
   const [switcher, spend, chart, quality, adoption] = view.children;
   assert(switcher && spend && chart && quality && adoption);
-  assert.deepEqual(switcher.children.map(({ textContent }) => textContent), ["Spend", "Throughput", "Quality", "Adoption"]);
+  const tabs = switcher.children.slice(0, 4);
+  assert.deepEqual(tabs.map((tab) => tab.attrs.get("aria-label")), ["Spend", "Throughput", "Quality", "Adoption"]);
+  const more = switcher.children[4]?.children[0];
+  assert.equal(more?.attrs.get("aria-label"), "More analytics sections");
+  assert.equal(more?.attrs.get("aria-expanded"), "false");
   assert.equal(switcher.children[0]?.attrs.get("aria-current"), "location");
   switcher.children[2]?.events.get("click")?.();
   assert.equal(switcher.children[0]?.attrs.get("aria-current"), undefined);
   assert.equal(switcher.children[2]?.attrs.get("aria-current"), "location");
+  assert.equal(more?.dataset.active, "true");
   assert.match(previewText(spend), /^Spend Updated 6m ago · Semon Estimated USD · hp-code-2 only Yesterday \(Nov 30, final\) \$14\.00/);
   assert.match(previewText(spend), /7d \(Nov 24–Nov 30\) \$15\.00.*30d \(Nov 1–Nov 30\) unpriced.*Today \(Dec 1 UTC, partial\) · as of 08:54Z \$17\.00/);
   assert.match(previewText(spend), /\$15\.00 exact 20\.00% · proxy 20\.00% · range 20\.00% · 40% unpriced/);
@@ -3384,22 +3422,22 @@ test("Analytics shows four full estimates, plan allocation, section navigation, 
   browser.element("freshness-close").events.get("click")?.();
 
   assert.match(previewText(chart), /^Throughput/);
-  const step = previewNodes(chart).find(({ className }) => className === "chart-step");
-  assert(step);
-  const [previous, readout, next] = step.children;
-  assert.equal(previous?.attrs.get("aria-label"), "Previous day");
-  assert.equal(next?.attrs.get("aria-label"), "Next day");
-  assert.equal(next?.attrs.get("aria-disabled"), "true");
-  const latest = previewText(readout!);
+  const previous = previewNodes(chart).find((node) => node.attrs.get("aria-label") === "Previous bucket");
+  const next = previewNodes(chart).find((node) => node.attrs.get("aria-label") === "Next bucket");
+  const series = previewNodes(chart).find((node) => node.tag === "button" && node.textContent?.startsWith("Series ("));
+  const normalized = previewNodes(chart).find((node) => node.tag === "button" && node.textContent === "Normalized");
+  const readout = previewNodes(chart).find(({ className }) => className === "trend-readout");
+  assert(previous && next && series && normalized && readout);
+  assert.equal(next.disabled, true);
+  assert.equal(normalized.attrs.get("aria-pressed"), "false");
+  const latest = previewText(readout);
   previous?.events.get("click")?.();
-  assert.notEqual(previewText(readout!), latest);
-  assert.equal(next?.attrs.get("aria-disabled"), "false");
+  assert.notEqual(previewText(readout), latest);
+  assert.equal(next.disabled, false);
   next?.events.get("click")?.();
-  assert.equal(previewText(readout!), latest);
-  const legend = chart.querySelectorAll("button").find(({ className }) => className === "legend-btn");
-  assert(legend);
-  legend.events.get("click")?.();
-  assert.equal(legend.attrs.get("aria-pressed"), "false");
+  assert.equal(previewText(readout), latest);
+  series.events.get("click")?.();
+  assert.equal(series.attrs.get("aria-expanded"), "true");
 
   assert.match(previewText(adoption), /Adoption Updated 6m ago · Adoption collectors Open-Source Updated 6m ago Published Posts Stale · Updated 5h ago/);
   assert.doesNotMatch(previewText(adoption), /capturedAt|2026-12-01/);

@@ -645,18 +645,20 @@ dialog.fleet-inspector {
 .analytics-switch > .analytics-tab { display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1 1 44px; padding-inline: 6px }
 .analytics-tab svg, .analytics-more svg { width: 18px; height: 18px; flex: none }
 .analytics-tab .tab-label { display: none }
-.analytics-tab[aria-current] { flex-grow: 2; color: var(--ink) }
+.analytics-tab[aria-current] { flex-grow: 2 }
 .analytics-tab[aria-current] .tab-label { display: inline }
-.analytics-more { display: none; position: relative }
-.analytics-more-wrap { position: relative }
+.analytics-more { display: inline-flex; align-items: center; justify-content: center; gap: 6px; position: relative }
+.analytics-more[data-active="true"] { background: var(--nav-selection); color: var(--contrast); font-weight: 650 }
+.analytics-more-wrap { display: none; position: relative }
 .analytics-more-menu { position: absolute; right: 0; top: 100%; z-index: 6; width: 190px; padding: 4px; border: 1px solid var(--border); border-radius: var(--card-radius); background: var(--surface); box-shadow: 0 8px 24px var(--shadow-color) }
 .analytics-more-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; text-align: left }
-@media (width < 360px) { .analytics-switch > .analytics-tab:nth-child(n+3) { display: none } .analytics-more { display: block } }
+@media (width < 360px) { .analytics-switch > .analytics-tab:nth-child(n+3) { display: none } .analytics-more-wrap { display: flex } }
 .trend-controls, .trend-picker, .trend-legend, .trend-inspect-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }
-.trend-controls button, .trend-picker button, .trend-inspect-nav button { min-height: 44px; padding: 6px 12px; border: 1px solid var(--border) }
+.trend-controls button, .trend-picker button, .trend-inspect-nav button { min-width: 44px; min-height: 44px; padding: 6px 12px; border: 1px solid var(--border) }
 .trend-controls button[aria-pressed="true"], .trend-picker button[aria-pressed="true"] { background: var(--raised); color: var(--ink); font-weight: 650 }
 .trend-picker { padding: 8px 0 }
 .trend-dot { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: var(--trend-color) }
+.trend-baseline { display: inline-block; width: 16px; margin-right: 6px; border-top: 2px dashed var(--series-baseline) }
 .trend-axis { margin-left: 6px; color: var(--muted); font-size: 13px }
 .trend-plot { display: block; width: 100%; height: auto; max-height: 250px; overflow: visible }
 .trend-plot .trend-grid { stroke: var(--border); stroke-width: 1 }
@@ -667,6 +669,7 @@ dialog.fleet-inspector {
 .trend-readout strong { grid-column: 1 / -1 }
 .trend-partial { color: var(--amber); font-weight: 650 }
 .analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 114px) }
+.analytics-section .seg button { min-width: 44px }
 .analytics-section:last-child { min-height: calc(100dvh - 160px); align-content: start }
 .spend-estimates { display: grid; gap: 10px }
 .spend-period { display: grid; gap: 2px; border-top: 1px solid var(--line); padding-top: 10px }
@@ -740,7 +743,7 @@ dialog.fleet-inspector {
   }
   .mobile-bar .nav-btn[aria-current="page"] { background: var(--nav-selection); color: var(--contrast) }
   .mobile-bar .icon { width: 24px; height: 24px }
-  .mobile-bar .nav-badge { position: absolute; top: calc(50% - 12px); right: calc(50% - 16px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); font-size: 0; box-shadow: 0 0 0 2px var(--surface) }
+  .mobile-bar .nav-badge { position: absolute; top: calc(50% - 12px); right: calc(50% - 16px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); color: transparent; overflow: hidden; box-shadow: 0 0 0 2px var(--surface) }
   .mobile-bar .nav-badge:empty { display: none }
   .topbar {
     padding-inline: calc(16px + env(safe-area-inset-left)) calc(16px + env(safe-area-inset-right));
@@ -1960,35 +1963,49 @@ dialog.fleet-inspector {
         const item = group("span", "", el("i", "", "trend-dot"), el("span", series.label));
         item.style.setProperty("--trend-color", series.color);
         return item;
-      }));
+      }), ...(trendSelection.has("decisionPrompts") && !trendNormalized && Number.isFinite(s5PerBucket(data))
+        ? [group("span", "", el("i", "", "trend-baseline"), el("span", "Nov baseline"))] : []));
       const rows = data.series;
-      const width = 320, left = 35, right = 285, top = 12, bottom = 181;
+      const hasCount = active.some((series) => series.axis === "Count");
+      const hasUsd = active.some((series) => series.axis === "USD");
+      const left = hasCount || trendNormalized ? 44 : 10;
+      const right = hasUsd && !trendNormalized ? 268 : 310, top = 12, bottom = 181;
       const x = (index) => left + (right - left) * (index + .5) / Math.max(rows.length, 1);
       const values = (series) => rows.map((row) => Number.isFinite(row[series.key]) ? row[series.key] : null);
       const maxima = new Map(active.map((series) => [series.key, Math.max(0, ...values(series).filter((value) => value != null))]));
-      const axisMax = (axis) => Math.max(1, ...active.filter((series) => series.axis === axis).map((series) => maxima.get(series.key)));
-      const countMax = axisMax("Count"), usdMax = axisMax("USD");
-      const hasUsd = active.some((series) => series.axis === "USD");
+      const baseline = trendSelection.has("decisionPrompts") && !trendNormalized ? s5PerBucket(data) : null;
+      const axisMax = (axis) => {
+        const max = Math.max(0, ...active.filter((series) => series.axis === axis).map((series) => maxima.get(series.key)));
+        return max > 0 ? max : 1;
+      };
+      const countMax = Math.max(axisMax("Count"), Number.isFinite(baseline) ? baseline : 0);
+      const usdMax = axisMax("USD");
       const y = (value, series) => bottom - (bottom - top) * (trendNormalized
         ? value / (maxima.get(series.key) || 1) : value / (series.axis === "USD" ? usdMax : countMax));
       const nodes = [];
       for (let tick = 0; tick <= 4; tick++) {
         const level = tick / 4, at = bottom - (bottom - top) * level;
         nodes.push(svg("line", { x1: left, x2: right, y1: at, y2: at, class: "trend-grid" }));
-        const countLabel = svg("text", { x: "0", y: at + 4 });
-        countLabel.textContent = trendNormalized ? `${Math.round(level * 100)}%` : number(countMax * level);
-        nodes.push(countLabel);
+        if (hasCount || trendNormalized) {
+          const countLabel = svg("text", { x: left - 6, y: at + 4, "text-anchor": "end" });
+          countLabel.textContent = trendNormalized ? `${Math.round(level * 100)}%` : number(countMax * level);
+          nodes.push(countLabel);
+        }
         if (hasUsd && !trendNormalized) {
-          const usdLabel = svg("text", { x: "318", y: at + 4, "text-anchor": "end" });
+          const usdLabel = svg("text", { x: right + 6, y: at + 4, "text-anchor": "start" });
           usdLabel.textContent = `$${number(usdMax * level)}`;
           nodes.push(usdLabel);
         }
       }
-      if (trendSelection.has("decisionPrompts") && !trendNormalized) {
-        const baseline = s5PerBucket(data);
-        if (baseline <= countMax) nodes.push(svg("line", { x1: left, x2: right,
-          y1: y(baseline, trendSeries[4]), y2: y(baseline, trendSeries[4]),
-          stroke: "var(--series-baseline)", "stroke-width": "1.5", "stroke-dasharray": "4 3" }));
+      if (Number.isFinite(baseline)) nodes.push(svg("line", { x1: left, x2: right,
+        y1: y(baseline, trendSeries[4]), y2: y(baseline, trendSeries[4]),
+        stroke: "var(--series-baseline)", "stroke-width": "1.5", "stroke-dasharray": "4 3" }));
+      if (rows.length) {
+        const first = svg("text", { x: left, y: 207 });
+        first.textContent = rows[0].label ?? rows[0].bucket;
+        const last = svg("text", { x: right, y: 207, "text-anchor": "end" });
+        last.textContent = rows[rows.length - 1].label ?? rows[rows.length - 1].bucket;
+        nodes.push(first, last);
       }
       for (const series of active) {
         let points = [];
@@ -2019,9 +2036,8 @@ dialog.fleet-inspector {
       rows.forEach((row, index) => {
         const hit = svg("rect", { x: x(index) - (right - left) / Math.max(rows.length, 1) / 2,
           y: top, width: (right - left) / Math.max(rows.length, 1), height: bottom - top,
-          class: "trend-hit", tabindex: "0", role: "button", "aria-label": `Inspect ${row.bucket} UTC` });
+          class: "trend-hit" });
         hit.addEventListener("click", () => { selected = index; draw(); });
-        hit.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { selected = index; draw(); } });
         nodes.push(hit);
       });
       plot.replaceChildren(...nodes);
@@ -2030,7 +2046,7 @@ dialog.fleet-inspector {
       const row = rows[selected];
       if (!row) { readout.replaceChildren(note("No activity in this range.")); return; }
       const partial = row.bucket === (data.granularity === "hour" ? new Date(Date.now()).toISOString().slice(0, 13) : utcDay(Date.now()));
-      readout.replaceChildren(el("strong", `${row.bucket} UTC${partial ? " · partial" : ""}`, partial ? "trend-partial" : ""),
+      readout.replaceChildren(el("strong", `${data.granularity === "hour" ? `${row.bucket.replace("T", " ")}:00` : row.bucket} UTC${partial ? " · partial" : ""}`, partial ? "trend-partial" : ""),
         ...active.map((series) => el("span", `${series.label}: ${row[series.key] == null ? "Unavailable" : series.axis === "USD" ? money(row[series.key]) : number(row[series.key])}`)));
     }
     draw();
@@ -2633,6 +2649,8 @@ dialog.fleet-inspector {
         if (index === active) tab.setAttribute("aria-current", "location");
         else tab.removeAttribute("aria-current");
       }
+      more.dataset.active = String(active >= 2);
+      more.title = active >= 2 ? `${["Quality", "Adoption"][active - 2]} · More` : "More";
     };
     ["Spend", "Throughput", "Quality", "Adoption"].forEach((label, index) => {
       const region = regions[index];
@@ -2670,6 +2688,19 @@ dialog.fleet-inspector {
       menu.append(item);
     }
     switcher.append(group("div", "analytics-more-wrap", more, menu));
+    document.addEventListener("click", (event) => {
+      if (!menu.hidden && !switcher.contains(event.target)) {
+        menu.hidden = true;
+        more.setAttribute("aria-expanded", "false");
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !menu.hidden) {
+        menu.hidden = true;
+        more.setAttribute("aria-expanded", "false");
+        more.focus();
+      }
+    });
     select(0);
     syncAnalyticsSection = () => {
       const threshold = switcher.getBoundingClientRect().bottom + 20;
