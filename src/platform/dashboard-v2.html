@@ -245,8 +245,21 @@ a { color: inherit; text-decoration: none }
 .st-active { color: var(--ok) }
 .row > .dot { width: 8px; height: 8px }
 .dec { display: grid; border-radius: var(--radius-row); gap: 8px; padding: 12px 14px; min-width: 0 }
-.dec-top { min-height: 44px; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between }
-.dec .t1, .dec .description { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere }
+.dec-top { min-width: 44px; min-height: 44px; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between }
+.dec .t1 { white-space: normal; overflow-wrap: anywhere }
+.dec .description { white-space: normal; overflow-wrap: anywhere }
+.dec-recommendation { display: grid; gap: 4px; margin: 0; font-size: 14px; overflow-wrap: anywhere }
+.dec-evidence { display: flex; flex-wrap: wrap; gap: 4px 10px; min-width: 0; font-size: 13px; overflow-wrap: anywhere }
+.dec-evidence a { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; text-decoration: underline; overflow-wrap: anywhere }
+.decision-options { display: grid; gap: 8px; width: 100%; min-width: 0 }
+.decision-options button { justify-content: flex-start; text-align: start; white-space: normal; min-width: 44px; min-height: 44px; width: 100%; overflow-wrap: anywhere }
+.decision-options .pill { margin-inline-start: auto }
+.decision-options .btn-primary .pill { color: var(--on-contrast); background: color-mix(in srgb, var(--on-contrast) 16%, transparent) }
+.decision-secondary { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line) }
+.decision-controls .decision-defer { background: transparent; color: var(--muted); border: 1px solid var(--line) }
+.decision-reply { display: grid; gap: 8px; min-width: 0 }
+.decision-reply textarea { min-height: 88px }
+.rec-strip p { overflow-wrap: anywhere }
 .age { font-size: 13px; color: var(--muted); white-space: nowrap; line-height: 1.3 }
 .age.late { color: var(--amber); font-weight: 600 }
 .callout {
@@ -258,6 +271,7 @@ a { color: inherit; text-decoration: none }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
 .decision-controls { overflow-wrap: anywhere }
 .decision-controls button { min-width: 44px; min-height: 44px; font-size: 15px }
+.decision-controls textarea { min-width: 44px }
 .decision-controls .muted { font-size: 15px }
 .confirm-strip { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--raised) }
 .fc { display: grid; gap: 2px; padding: 12px 14px 10px }
@@ -632,16 +646,17 @@ dialog.fleet-inspector {
   justify-self: start; margin: -6px 0 4px 24px; min-width: 44px; min-height: 44px;
   padding-inline: 8px; color: var(--muted); font-size: 13px; text-decoration: underline;
 }
-.analytics-switch {
+.analytics-switch-sticky {
   --analytics-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 52px);
-  position: sticky; top: var(--analytics-top); z-index: 4; display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 4px;
+  position: sticky; top: var(--analytics-top); z-index: 4; background: var(--canvas);
+  margin-inline: -20px; padding: 6px 20px;
+}
+.analytics-switch {
+  display: flex; justify-content: space-around; min-width: 0; gap: 2px; padding: 4px;
   border: 1px solid var(--glass-line); border-radius: var(--pill);
-  background: light-dark(rgba(225, 225, 231, .82), rgba(44, 44, 46, .78));
-  backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: light-dark(#e3e3e9, #2c2c2e);
 }
 .analytics-switch button { min-width: 44px; min-height: 44px; font-size: 15px; color: var(--muted); white-space: nowrap }
-.analytics-switch { display: flex; justify-content: space-around; min-width: 0 }
 .analytics-switch > .analytics-tab { display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1 1 44px; padding-inline: 6px }
 .analytics-tab svg, .analytics-more svg { width: 18px; height: 18px; flex: none }
 .analytics-tab .tab-label { display: none }
@@ -668,7 +683,7 @@ dialog.fleet-inspector {
 .trend-readout { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 4px 12px; padding: 10px; border-radius: var(--radius-row); background: var(--raised) }
 .trend-readout strong { grid-column: 1 / -1 }
 .trend-partial { color: var(--amber); font-weight: 650 }
-.analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 114px) }
+.analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 120px) }
 .analytics-section .seg button { min-width: 44px }
 .analytics-section:last-child { min-height: calc(100dvh - 160px); align-content: start }
 .spend-estimates { display: grid; gap: 10px }
@@ -750,15 +765,20 @@ dialog.fleet-inspector {
     padding-block: max(env(safe-area-inset-top, 0px), 6px) 6px;
   }
   .topbar-left { min-height: 44px }
-  .analytics-switch { --analytics-top: calc(max(env(safe-area-inset-top, 0px), 6px) + 50px) }
-  .analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 6px) + 112px) }
+  .analytics-switch-sticky {
+    --analytics-top: calc(max(env(safe-area-inset-top, 0px), 6px) + 50px);
+    margin-inline: calc(-14px - env(safe-area-inset-left)) calc(-14px - env(safe-area-inset-right));
+    padding-inline: calc(14px + env(safe-area-inset-left)) calc(14px + env(safe-area-inset-right));
+  }
+  .analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 6px) + 118px) }
   .analytics-section:last-child { min-height: calc(100dvh - var(--tabbar) - 142px) }
   .topbar .brand-mark { display: block }
   #page-title { font-size: 18px; line-height: 1.15; font-weight: 700 }
   #snapshot-age { flex: none; max-width: 52%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   .view { padding: 2px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left)) }
   /* Reserve the floating tab bar, the home indicator and breathing room so the last row is never hidden. */
-  .view, .view.flush { padding-bottom: calc(var(--tabbar) + var(--tabbar-offset) + env(safe-area-inset-bottom) + 32px) }
+  .view, .view.flush { padding-bottom: calc(var(--tabbar) + var(--tabbar-offset) + env(safe-area-inset-bottom) + 40px) }
+  html { scroll-padding-bottom: calc(var(--tabbar) + var(--tabbar-offset) + env(safe-area-inset-bottom) + 24px) }
   .snapshot-banner { margin-inline: 14px }
   .inbox-head { padding-inline: 14px }
   .inbox { grid-template-columns: minmax(0, 1fr); padding-inline: 14px }
@@ -775,6 +795,8 @@ dialog.fleet-inspector {
   .seg.wide button, .subtabs a, .subtabs button { padding-inline: 8px }
   .analytics-switch button { flex: 1 1 auto; white-space: nowrap }
   .analytics-switch button { font-size: 13px }
+  .trend-card { gap: 8px }
+  .trend-plot { max-height: 215px }
   .inbox-head .seg.wide button { flex: 1 1 auto; padding-inline: 4px }
   .metadata { grid-template-columns: minmax(88px, 1fr) minmax(0, 2.4fr) }
   .chart-plot { height: 128px; margin-left: 32px }
@@ -1909,6 +1931,13 @@ dialog.fleet-inspector {
   }
   const trendSelection = selectedTrendSeries();
   let trendNormalized = preference(trendNormalizedKey) === "true";
+  function niceAxisMax(rawMax) {
+    const rawStep = rawMax / 4;
+    const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+    const normalized = Number((rawStep / magnitude).toPrecision(15));
+    const step = [1, 2, 2.5, 5, 10].find((candidate) => candidate >= normalized);
+    return Number((step * magnitude * 4).toPrecision(15));
+  }
   function flexibleFactoryChart(data) {
     const root = group("div", "stack trend-card");
     const picker = group("div", "trend-picker");
@@ -1978,8 +2007,8 @@ dialog.fleet-inspector {
         const max = Math.max(0, ...active.filter((series) => series.axis === axis).map((series) => maxima.get(series.key)));
         return max > 0 ? max : 1;
       };
-      const countMax = Math.max(axisMax("Count"), Number.isFinite(baseline) ? baseline : 0);
-      const usdMax = axisMax("USD");
+      const countMax = niceAxisMax(Math.max(axisMax("Count"), Number.isFinite(baseline) ? baseline : 0));
+      const usdMax = niceAxisMax(axisMax("USD"));
       const y = (value, series) => bottom - (bottom - top) * (trendNormalized
         ? value / (maxima.get(series.key) || 1) : value / (series.axis === "USD" ? usdMax : countMax));
       const nodes = [];
@@ -2182,12 +2211,15 @@ dialog.fleet-inspector {
     const late = waited > staleWaitMs;
     const when = el("time", Number.isFinite(waited) ? duration(Math.max(0, waited)) : "", `age${late ? " late" : ""}`);
     when.setAttribute("datetime", decision.createdAt ?? "");
-    const detail = [urgencyLabels[decision.urgency], laneName, firstText(decision.recommendation)].filter(Boolean).join(" · ");
+    const detail = [urgencyLabels[decision.urgency], laneName].filter(Boolean).join(" · ");
     const detailLink = link("", decisionHref("decision", decision.id), "dec-top");
     detailLink.append(group("div", "grow", el("span", decision.title, "t1"),
       ...(detail ? [el("span", detail, "muted description")] : [])), when);
     const controls = decisionControls(decision, onRecorded, true);
+    const evidence = decisionEvidence(decision.evidence);
     return group("article", "dec", detailLink,
+      group("div", "dec-recommendation", el("strong", "Recommendation"), el("p", decision.recommendation, "prewrap")),
+      ...(evidence ? [evidence] : []),
       ...(late && decision.status === "pending"
         ? [group("div", "callout", icon("waiting"), el("span", `Waiting ${hoursText(waited / 3_600_000)} · past the 24h target`))] : []),
       ...(controls ? [controls] : []));
@@ -2707,7 +2739,7 @@ dialog.fleet-inspector {
       const last = regions.findLastIndex((region) => region.getBoundingClientRect().top <= threshold);
       select(Math.max(last, 0));
     };
-    target.append(switcher, ...regions);
+    target.append(group("div", "analytics-switch-sticky", switcher), ...regions);
     spend.dataset.skeleton = "spend";
     quality.replaceChildren(skeleton(undefined, "Loading quality…"));
     load(spend, () => read("/v1/dashboard"), ({ spend: estimate, sourceFreshness }) => {
@@ -2837,6 +2869,31 @@ dialog.fleet-inspector {
         ...[description, tradeoff].filter((item) => item != null).map((item) => group("div", "", detailValue(item))));
     }));
   }
+  function decisionChoices(decision) {
+    const raw = decodeDetail(decision.options);
+    const choices = Array.isArray(raw) ? raw.map((item) => {
+      const value = decodeDetail(item);
+      return typeof value === "string" ? { label: value.trim() }
+        : value && typeof value === "object" ? { label: firstText(value.label, value.title, value.value),
+          description: firstText(value.description, value.tradeoff), recommended: value.recommended === true } : null;
+    }).filter((item) => item?.label) : [];
+    const recommended = choices.findIndex(({ label, recommended }) => recommended || /\(recommended\)/i.test(label)
+      || label.trim().toLowerCase() === decision.recommendation?.trim().toLowerCase());
+    if (recommended > 0) choices.unshift(...choices.splice(recommended, 1));
+    return choices.map((item, index) => ({ ...item, primary: index === 0, recommended: index === 0 && recommended >= 0 }));
+  }
+  function decisionEvidence(raw) {
+    const value = decodeDetail(raw);
+    const entries = value && typeof value === "object" && !Array.isArray(value)
+      ? Object.entries(value) : Array.isArray(value) ? value.map((item, index) => [`Evidence ${index + 1}`, item]) : [["Evidence", value]];
+    const rows = entries.filter(([, item]) => item != null && item !== "").map(([key, item]) => {
+      const label = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ");
+      const readable = label.charAt(0).toUpperCase() + label.slice(1);
+      const target = publicationLink(`${readable}: ${item}`, item, "evidence-link");
+      return target ?? group("div", "", el("span", `${readable}: `), detailValue(item));
+    });
+    return rows.length ? group("div", "dec-evidence", ...rows) : null;
+  }
   function requestedTime(iso) {
     const date = Date.parse(iso);
     const relative = age(iso);
@@ -2862,7 +2919,8 @@ dialog.fleet-inspector {
     fields.push(["Requested", requestedTime(decision.createdAt)]);
     if (decision.expiresAt) fields.push(["Expires", detailValue(timestamp(decision.expiresAt))]);
     if (decision.authority && decision.authority !== "owner") fields.push(["Authority", detailValue(words(decision.authority))]);
-    fields.push(["Category", detailValue(words(decision.category))], ["Evidence", detailValue(decision.evidence)], ["Options", decisionOptions(decision.options)]);
+    fields.push(["Category", detailValue(words(decision.category))], ["Evidence", decisionEvidence(decision.evidence) ?? detailValue(null)],
+      ["Options", decisionOptions(decision.options)]);
     if (decision.decidedAt) fields.push(["Actor", detailValue(decision.decidedBy)], ["Updated", detailValue(timestamp(decision.decidedAt))]);
     if (decision.answer != null) fields.push(["Answer", detailValue(decision.answer)]);
     if (decision.rationale != null) fields.push(["Rationale", detailValue(decision.rationale)]);
@@ -2871,7 +2929,7 @@ dialog.fleet-inspector {
   }
 
   const recentDecisionIds = new Set();
-  const decisionConfirmLabels = { approve: "Confirm approval", defer: "Confirm defer", retract: "Confirm retraction" };
+  const decisionConfirmLabels = { approve: "Confirm answer", defer: "Confirm defer", reject: "Confirm rejection" };
   const decisionDeliveryLabels = {
     pending: "Delivery pending", pending_retry: "Delivery pending retry", delivered: "Delivered to Chief of Staff",
   };
@@ -2885,14 +2943,13 @@ dialog.fleet-inspector {
     return errorMessage(error);
   }
   function decisionConfirmationOpen(container) {
-    return [...container.querySelectorAll("section")].some(({ dataset }) => dataset.confirming === "true");
+    return Boolean(container.querySelector(".decision-reply"))
+      || [...container.querySelectorAll("section")].some(({ dataset }) => dataset.confirming === "true");
   }
   function decisionControls(decision, onRecorded, showRequest = false) {
     const delivery = decisionDeliveryLabels[decision.ownerDeliveryStatus];
-    const actions = !proxyAuth || decision.authority !== "owner" ? [] : decision.status === "pending"
-      ? [["approve", "Approve"], ["defer", "Defer"]]
-      : delivery && ["approved", "deferred"].includes(decision.status) ? [["retract", "Retract"]] : [];
-    if (!actions.length && !delivery) return null;
+    const pending = proxyAuth && decision.authority === "owner" && decision.status === "pending";
+    if (!pending && !delivery) return null;
     const controls = el("div", "", "acts");
     const panel = el("div", "", "confirm-strip");
     const outcome = delivery ? `${decision.status[0].toUpperCase()}${decision.status.slice(1)} · ${delivery}` : "";
@@ -2907,7 +2964,7 @@ dialog.fleet-inspector {
     }
     function setBusy(busy) {
       section.dataset.confirming = String(busy);
-      for (const control of controls.children) control.disabled = busy;
+      for (const control of controls.querySelectorAll("button")) control.disabled = busy;
     }
     function close(trigger) {
       panel.hidden = true;
@@ -2915,9 +2972,10 @@ dialog.fleet-inspector {
       setBusy(false);
       trigger.focus();
     }
-    async function start(action, trigger) {
+    async function start(action, trigger, answer = null) {
       if (section.dataset.confirming === "true") return;
       setBusy(true);
+      section.querySelector(".decision-reply")?.remove();
       setStatus("Requesting confirmation…");
       try {
         const { confirmationToken } = await read("/v1/m4/confirmations",
@@ -2926,15 +2984,15 @@ dialog.fleet-inspector {
         const input = el("textarea", "", "reply-input");
         input.placeholder = "Optional note";
         input.setAttribute("aria-label", "Optional note");
-        input.maxLength = 500;
+        input.maxLength = 2000;
         const cancel = button("Cancel", () => { close(trigger); setStatus(outcome); }, "btn-ghost");
         const confirm = button(decisionConfirmLabels[action], async () => {
           confirm.disabled = cancel.disabled = input.disabled = true;
           setStatus("Saving decision…");
-          const verb = action === "retract" ? "retract" : "resolve";
           try {
-            const record = await read(`/v1/m4/decisions/${encodeURIComponent(decision.id)}/${verb}`,
-              { action, confirmationToken, ...(input.value.trim() ? { note: input.value.trim() } : {}) }, true);
+            const record = await read(`/v1/m4/decisions/${encodeURIComponent(decision.id)}/resolve`,
+              { action, confirmationToken, ...(answer ? { answer } : {}),
+                ...(input.value.trim() ? { note: input.value.trim() } : {}) }, true);
             recentDecisionIds.add(record.id);
             refreshGeneration++;
             if (section.isConnected) {
@@ -2947,7 +3005,8 @@ dialog.fleet-inspector {
           }
         }, "btn-primary");
         panel.replaceChildren(
-          ...(showRequest ? [el("strong", decision.title), el("p", decision.recommendation, "prewrap"), decisionOptions(decision.options)] : []),
+          ...(showRequest ? [el("strong", decision.title), el("p", decision.recommendation, "prewrap")] : []),
+          ...(answer ? [el("p", `Answer: ${answer}`, "prewrap")] : []),
           note("Confirm within 2 minutes."), input, group("div", "acts", confirm, cancel));
         panel.hidden = false;
         setStatus("");
@@ -2957,9 +3016,41 @@ dialog.fleet-inspector {
         setStatus(decisionError(error));
       }
     }
-    for (const [action, label] of actions) {
-      const trigger = button(label, () => start(action, trigger), action === "approve" ? "btn-primary" : "btn-ghost");
-      controls.append(trigger);
+    if (pending) {
+      const choices = decisionChoices(decision);
+      const primary = group("div", "decision-options");
+      if (choices.length) {
+        for (const choice of choices) {
+          const label = choice.recommended ? choice.label.replace(/\s*\(recommended\)/gi, "").trim() : choice.label;
+          const trigger = button(label, () => start("approve", trigger, choice.label), choice.primary ? "btn-primary" : "btn-ghost");
+          if (choice.recommended) trigger.append(pill("Recommended", "good"));
+          if (choice.description) trigger.setAttribute("title", choice.description);
+          primary.append(trigger);
+        }
+      } else {
+        const approve = button("Approve", () => start("approve", approve), "btn-primary");
+        const reject = button("Reject", () => start("reject", reject), "btn-ghost");
+        primary.append(approve, reject);
+      }
+      const secondary = group("div", "acts decision-secondary");
+      const reply = button("Reply…", () => {
+        if (section.dataset.confirming === "true") return;
+        const input = el("textarea", "", "reply-input");
+        input.placeholder = "Write your answer…";
+        input.setAttribute("aria-label", "Reply to decision");
+        input.maxLength = 2000;
+        const send = button("Send reply", () => start("approve", reply, input.value.trim()), "btn-primary");
+        send.disabled = true;
+        input.addEventListener("input", () => { send.disabled = !input.value.trim(); });
+        const cancel = button("Cancel", () => { replyForm.remove(); reply.disabled = false; reply.focus(); }, "btn-ghost");
+        const replyForm = group("div", "decision-reply", input, group("div", "acts", send, cancel));
+        panel.before(replyForm);
+        reply.disabled = true;
+        input.focus();
+      }, "btn-ghost");
+      const defer = button("Defer", () => start("defer", defer), "btn-ghost decision-defer");
+      secondary.append(reply, defer);
+      controls.append(primary, secondary);
     }
     return section;
   }

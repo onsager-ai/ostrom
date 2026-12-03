@@ -877,7 +877,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v21"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v22"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -912,7 +912,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
 
 test("preview uses the calm shell and the official monochrome mark with no unsafe DOM sinks", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
-  assert.match(html, /\.dec \.t1, \.dec \.description \{[^}]*-webkit-line-clamp: 2; overflow: hidden/);
+  assert.match(html, /\.dec-recommendation \{[^}]*overflow-wrap: anywhere/);
   assert.match(html, /\.topbar\s*\{[^}]*padding: max\(env\(safe-area-inset-top, 0px\), 10px\)/);
   assert.doesNotMatch(html, /\.topbar\s*\{[^}]*calc\([^)]*safe-area-inset-top/);
   assert.match(html, /color-scheme:\s*light dark/);
@@ -928,10 +928,11 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   for (const label of ["Command palette", "Copy Digest MD", "Host status", "Refresh dashboard"]) {
     assert.ok(html.includes(`aria-label="${label}"`));
   }
-  for (const label of ["Pending", "History", "Reminders", "Approve", "Defer", "Retract", "Needs attention", "Pulse", "Appearance",
+  for (const label of ["Pending", "History", "Reminders", "Approve", "Reject", "Reply…", "Defer", "Needs attention", "Pulse", "Appearance",
     "PRs & Merges", "Workers & Runs", "Activity & Spend", "Open-Source", "Published Posts", "Publications", "Blog Views", "7-Day Trend"]) {
     assert.ok(html.includes(label));
   }
+  assert.doesNotMatch(/function decisionControls[\s\S]*?\/\/ Below 1024px/.exec(html)?.[0] ?? "", /Retract/);
   assert.doesNotMatch(html, /Needs Attention|Priority Lanes|data-style|\?style=/);
   // Touch screens keep :hover on the last tapped spot, which highlighted a second tab, so hover styles need a hover device.
   const hoverRules = html.match(/^[^@\n]*:hover[^{]*\{/gm) ?? [];
@@ -939,7 +940,8 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   const hoverBlock = /@media \(hover: hover\) \{\n((?:  .*\n)+)\}/.exec(html)?.[1] ?? "";
   for (const rule of hoverRules) assert(hoverBlock.includes(rule), rule);
   // The fixed tab bar, the home indicator and breathing room are reserved below every view.
-  assert.match(html, /\.view, \.view\.flush \{ padding-bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-offset\) \+ env\(safe-area-inset-bottom\) \+ 32px\) \}/);
+  assert.match(html, /\.view, \.view\.flush \{ padding-bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-offset\) \+ env\(safe-area-inset-bottom\) \+ 40px\) \}/);
+  assert.match(html, /html \{ scroll-padding-bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-offset\) \+ env\(safe-area-inset-bottom\) \+ 24px\) \}/);
   assert.doesNotMatch(html, /t3-thread:\/\/|\.ts\.net|Open in T3/i);
   assert.doesNotMatch(html, /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b|\bdocument\s*\.\s*write(?:ln)?\b|<[^>]+\son[a-z]+\s*=/i);
   const brand = await readFile(new URL("../../docs/brand/ostrom-mark.svg", import.meta.url), "utf8");
@@ -1093,7 +1095,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   element("shell-reload").hidden = true;
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
-    ({ read, decisionsView, decisionContent, goalDetails, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, flexibleFactoryChart, analyticsView, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
+    ({ read, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, homeDecision, goalDetails, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, flexibleFactoryChart, analyticsView, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
       number, percent, hoursText, seriesDefs, nextDigestText,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
@@ -1256,7 +1258,7 @@ test("preview keeps the icon-only tab bar clear of iOS safe areas and keeps nest
   assert.match(css, /--glass-line: light-dark\(rgba\(0, 0, 0, \.08\), rgba\(255, 255, 255, \.14\)\)/);
   assert.match(css, /--header-glass: light-dark\(rgba\(242, 242, 247, \.82\), rgba\(0, 0, 0, \.78\)\)/);
   assert.match(css, /\.topbar \{[^}]*background: var\(--header-glass\); border-bottom: none/);
-  for (const selector of [/\.topbar/, /\.mobile-bar/, /\.analytics-switch/, /\.circle-btn::before, \.icon-btn::before/]) {
+  for (const selector of [/\.topbar/, /\.mobile-bar/, /\.circle-btn::before, \.icon-btn::before/]) {
     assert.match(css, new RegExp(`${selector.source} \\{[^}]*backdrop-filter: blur\\(20px\\) saturate\\(180%\\); -webkit-backdrop-filter: blur\\(20px\\) saturate\\(180%\\)`));
   }
   assert.match(html, /"stroke-width": name === "back" \? "1\.5"/);
@@ -1306,6 +1308,8 @@ interface PreviewTestElement {
   append(...nodes: PreviewTestElement[]): void;
   prepend(...nodes: PreviewTestElement[]): void;
   replaceChildren(...nodes: PreviewTestElement[]): void;
+  before(node: PreviewTestElement): void;
+  remove(): void;
   setAttribute(name: string, value: string): void;
   removeAttribute(name: string): void;
   getAttribute(name: string): string | null;
@@ -1319,6 +1323,8 @@ interface PreviewTestElement {
   addEventListener(event: string, handler: () => void): void;
 }
 
+const previewParents = new WeakMap<PreviewTestElement, PreviewTestElement>();
+
 function mockPreviewElement(tag: string): PreviewTestElement {
   const attrs = new Map<string, string>();
   const children: PreviewTestElement[] = [];
@@ -1326,18 +1332,47 @@ function mockPreviewElement(tag: string): PreviewTestElement {
   return {
     tag, attrs, children, events, dataset: {}, style: { setProperty() {} }, classList: { toggle() {}, add() {}, remove() {} },
     textContent: "", value: "", className: "", hidden: false, isConnected: true,
-    append(...nodes: PreviewTestElement[]) { children.push(...nodes); },
-    prepend(...nodes: PreviewTestElement[]) { children.unshift(...nodes); },
-    replaceChildren(...nodes: PreviewTestElement[]) { children.splice(0, children.length, ...nodes); },
+    append(...nodes) {
+      for (const node of nodes) {
+        node.remove();
+        previewParents.set(node, this);
+      }
+      children.push(...nodes);
+    },
+    prepend(...nodes) {
+      for (const node of nodes) {
+        node.remove();
+        previewParents.set(node, this);
+      }
+      children.unshift(...nodes);
+    },
+    replaceChildren(...nodes) {
+      for (const child of children) previewParents.delete(child);
+      children.length = 0;
+      this.append(...nodes);
+    },
+    before(node) {
+      const parent = previewParents.get(this);
+      if (!parent) return;
+      node.remove();
+      parent.children.splice(parent.children.indexOf(this), 0, node);
+      previewParents.set(node, parent);
+    },
+    remove() {
+      const parent = previewParents.get(this);
+      if (!parent) return;
+      parent.children.splice(parent.children.indexOf(this), 1);
+      previewParents.delete(this);
+    },
     setAttribute(name: string, value: string) { attrs.set(name, value); },
     removeAttribute(name: string) { attrs.delete(name); },
     getAttribute(name) { return name === "href" ? this.href ?? null : attrs.get(name) ?? null; },
     contains(node) { return previewNodes(this).includes(node); },
-    querySelector(tag) { return children.flatMap(previewNodes).find((node) => node.tag === tag); },
-    querySelectorAll(tag) {
-      return children.flatMap(previewNodes).filter((node) => tag === ".card-freshness[data-observed-at]"
+    querySelector(selector) { return this.querySelectorAll(selector)[0]; },
+    querySelectorAll(selector) {
+      return children.flatMap(previewNodes).filter((node) => selector === ".card-freshness[data-observed-at]"
         ? node.className.split(" ").includes("card-freshness") && "observedAt" in node.dataset
-        : node.tag === tag);
+        : selector.startsWith(".") ? node.className.split(" ").includes(selector.slice(1)) : node.tag === selector);
     },
     focus() {},
     blur() {},
@@ -1346,6 +1381,39 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     addEventListener(event: string, handler: () => void) { events.set(event, handler); },
   };
 }
+
+test("owner cards show full recommendations, safe evidence, options and reply controls", async () => {
+  const { functions } = await previewFunctions(true);
+  const decision = { ...decisionInput, id: "decision-options", status: "pending", createdAt: new Date().toISOString(),
+    recommendation: "Approve all 4 pairs after the completed review, with the detailed release conditions attached.",
+    options: ["Request revisions", { label: "Approve all 4 pairs", recommended: true, description: "Ship now" }, "Defer deadline"],
+    evidence: { Due: "Friday", PR: "https://github.com/example/repo/pull/1", unsafe: "javascript:alert(1)" },
+  };
+  const choices: { label: string; recommended: boolean }[] = functions.decisionChoices(decision);
+  assert.deepEqual(Array.from(choices, ({ label }) => label), ["Approve all 4 pairs", "Request revisions", "Defer deadline"]);
+  assert.equal(choices[0]?.recommended, true);
+  const card: PreviewTestElement = functions.homeDecision(decision, "Release", () => {});
+  assert.match(previewText(card), /detailed release conditions attached/);
+  assert.match(previewText(card), /Due:\s+Friday/);
+  const links = card.querySelectorAll("a");
+  assert(links.some(({ href, attrs }) => href === decision.evidence.PR && attrs.get("rel") === "noopener noreferrer"));
+  assert(!links.some(({ href }) => href?.startsWith("javascript:")));
+  const labels = card.querySelectorAll("button").map(({ textContent }) => textContent);
+  assert.deepEqual(labels, ["Approve all 4 pairs", "Request revisions", "Defer deadline", "Reply…", "Defer"]);
+  assert.doesNotMatch(labels.join(" "), /Retract|Reject/);
+  const fallback: PreviewTestElement = functions.decisionControls({ ...decision, options: [] }, () => {});
+  assert.deepEqual(fallback.querySelectorAll("button").map(({ textContent }) => textContent),
+    ["Approve", "Reject", "Reply…", "Defer"]);
+  for (const evidence of [undefined, null, {}, []]) {
+    assert.equal(functions.decisionEvidence(evidence), null);
+    const empty = { ...decision, evidence };
+    const home: PreviewTestElement = functions.homeDecision(empty, "Release", () => {});
+    assert.equal(home.querySelector(".dec-evidence"), undefined);
+    const [, , details]: PreviewTestElement[] = functions.decisionContent(empty, "Release");
+    assert(details);
+    assert.match(previewText(details), /Evidence — Options/);
+  }
+});
 
 test("Inbox presents decision evidence, choices, and request metadata in readable form", async () => {
   class FixtureDate extends Date {
@@ -1404,22 +1472,20 @@ test("Lane goal renders plan steps with arbitrary fields as readable text", asyn
   assert.doesNotMatch(text, /[{}\[\]"]/);
 });
 
-test("Home and Decision detail require two steps for approve, defer and retract", async () => {
+test("Home and Decision detail require two steps for approve and defer without owner retract", async () => {
   for (const view of ["#home", "#decisions/decision/fixture-decision"]) {
     for (const [action, label, confirmLabel, outcome] of [
-      ["approve", "Approve", "Confirm approval", "approved"], ["defer", "Defer", "Confirm defer", "deferred"],
+      ["approve", "Approve", "Confirm answer", "approved"], ["defer", "Defer", "Confirm defer", "deferred"],
     ] as const) {
       const fixture = operationsFixture();
       let decision = { ...decisionInput, id: "fixture-decision", status: "pending",
         createdAt: fixture.occurredAt, decidedAt: null as string | null, ownerDeliveryStatus: undefined as string | undefined };
       const resolve = `/v1/m4/decisions/${decision.id}/resolve`;
-      const retract = `/v1/m4/decisions/${decision.id}/retract`;
       const browser = await previewFunctions(true, (path) => {
         if (path.startsWith("/v1/decisions?")) return [decision];
         if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
         if (path === resolve) return decision = { ...decision, status: outcome,
           decidedAt: fixture.occurredAt, ownerDeliveryStatus: "pending_retry" };
-        if (path === retract) return decision = { ...decision, status: "retracted", ownerDeliveryStatus: "delivered" };
         return fixture.responseFor(path);
       }, { hash: view });
       await browserTurn();
@@ -1432,7 +1498,7 @@ test("Home and Decision detail require two steps for approve, defer and retract"
       };
       const writes = () => browser.calls.filter(({ options }) => options.method === "POST");
       assert.equal(target.querySelector("textarea"), undefined);
-      assert(!previewNodes(target).some(({ tag, textContent }) => tag === "button" && textContent === "Reply"));
+      assert(controlTestButton(target, "Reply…"));
       await click(label);
       assert.deepEqual(writes().map(({ path }) => path), ["/v1/m4/confirmations"]);
       assert.match(previewText(target), /Confirm within 2 minutes/);
@@ -1444,16 +1510,11 @@ test("Home and Decision detail require two steps for approve, defer and retract"
       note.value = "Reviewed the fixture";
       await click(confirmLabel);
       assert.match(previewText(target), /Delivery pending retry/);
-      await click("Retract");
-      assert.deepEqual(writes().map(({ path }) => path), ["/v1/m4/confirmations", "/v1/m4/confirmations", resolve, "/v1/m4/confirmations"]);
-      await click("Confirm retraction");
-      assert.match(previewText(target), /Retracted · Delivered to Chief of Staff/);
+      assert.deepEqual(writes().map(({ path }) => path), ["/v1/m4/confirmations", "/v1/m4/confirmations", resolve]);
       assert(!previewNodes(target).some(({ tag, textContent }) => tag === "button" && textContent === "Retract"));
       const issue = ["/v1/m4/confirmations", { action: `decision_${action}`, decisionId: decision.id }];
       assert.deepEqual(writes().map(({ path, options }) => [path, JSON.parse(String(options.body))]), [
         issue, issue, [resolve, { action, confirmationToken: "fixture-confirmation", note: note.value }],
-        ["/v1/m4/confirmations", { action: "decision_retract", decisionId: decision.id }],
-        [retract, { action: "retract", confirmationToken: "fixture-confirmation" }],
       ]);
       for (const { options } of writes()) {
         assert.equal(options.redirect, "manual");
@@ -1464,6 +1525,77 @@ test("Home and Decision detail require two steps for approve, defer and retract"
         assert.equal(headers.get("authorization"), null);
       }
     }
+  }
+});
+
+test("decision options, typed replies, and fallback rejection send the expected resolution", async () => {
+  for (const [label, action, answer, confirmLabel] of [
+    ["Ship now", "approve", "Ship now (Recommended)", "Confirm answer"],
+    ["Send reply", "approve", "Please send the details.", "Confirm answer"],
+    ["Reject", "reject", null, "Confirm rejection"],
+  ] as const) {
+    const fixture = operationsFixture();
+    let decision = { ...decisionInput, id: "fixture-decision", status: "pending", createdAt: fixture.occurredAt,
+      recommendation: decisionInput.recommendation as string, options: label === "Reject" ? [] : ["Wait", "Ship now (Recommended)"] };
+    const resolve = `/v1/m4/decisions/${decision.id}/resolve`;
+    const browser = await previewFunctions(true, (path) => {
+      if (path.startsWith("/v1/decisions?")) return [decision];
+      if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
+      if (path === resolve) return { ...decision, status: action === "reject" ? "rejected" : "approved" };
+      return fixture.responseFor(path);
+    }, { hash: "#home" });
+    await browserTurn();
+
+    const view = browser.element("view");
+    const click = async (name: string) => {
+      const button = controlTestButton(view, name);
+      assert(!button.disabled, name);
+      const handler = button.events.get("click");
+      assert(handler, name);
+      await handler();
+      await browserTurn();
+    };
+    if (label === "Ship now") assert.equal(previewText(controlTestButton(view, label)), "Ship now Recommended");
+    await click("Reply…");
+    const form = view.querySelector(".decision-reply");
+    const input = form?.querySelector("textarea");
+    assert(input);
+    const send = controlTestButton(view, "Send reply");
+    const onInput = input.events.get("input");
+    assert(onInput);
+    assert.equal(send.disabled, true);
+    input.value = "  \n ";
+    onInput();
+    assert.equal(send.disabled, true);
+    input.value = label === "Send reply" ? `  ${answer}  ` : "Unsent draft";
+    onInput();
+    assert.equal(send.disabled, false);
+    if (label === "Send reply") {
+      decision = { ...decision, recommendation: "Updated by polling" };
+      const poll = browser.timers.get(30_000);
+      assert(poll);
+      const reads = browser.calls.filter(({ path }) => path.startsWith("/v1/decisions?")).length;
+      poll();
+      await browserTurn();
+      assert(browser.calls.filter(({ path }) => path.startsWith("/v1/decisions?")).length > reads);
+      assert.equal(view.querySelector(".decision-reply")?.querySelector("textarea"), input);
+      assert.equal(input.value, `  ${answer}  `);
+    }
+    assert.deepEqual(controlTestPosts(browser), []);
+    await click(label);
+    assert.equal(view.querySelector(".decision-reply"), undefined);
+    const panel = view.querySelector(".confirm-strip");
+    const note = panel?.querySelector("textarea");
+    assert(panel && note);
+    assert.equal(note.attrs.get("aria-label"), "Optional note");
+    assert.equal(note.value, "");
+    if (answer) assert(panel.children.some(({ textContent }) => textContent === `Answer: ${answer}`));
+    const challenge = ["/v1/m4/confirmations", { action: `decision_${action}`, decisionId: decision.id }];
+    assert.deepEqual(controlTestPosts(browser), [challenge]);
+    await click(confirmLabel);
+    assert.deepEqual(controlTestPosts(browser), [
+      challenge, [resolve, { action, confirmationToken: "fixture-confirmation", ...(answer ? { answer } : {}) }],
+    ]);
   }
 });
 
@@ -1642,7 +1774,12 @@ test("Analytics tabs use accessible line icons and show only the active label", 
   const { functions } = await previewFunctions(true, operationsFixture().responseFor);
   const target = mockPreviewElement("div");
   functions.analyticsView(target);
-  const tabs = target.children[0]?.children.slice(0, 4) ?? [];
+  const wrapper = target.children[0];
+  const switcher = wrapper?.children[0];
+  assert.equal(wrapper?.className, "analytics-switch-sticky");
+  assert.equal(switcher?.className, "analytics-switch");
+  assert.equal(switcher?.attrs.get("aria-label"), "Analytics sections");
+  const tabs = switcher?.children.slice(0, 4) ?? [];
   assert.deepEqual(tabs.map((tab) => tab.attrs.get("aria-label")), ["Spend", "Throughput", "Quality", "Adoption"]);
   for (const tab of tabs) {
     assert.equal(tab.title, tab.attrs.get("aria-label"));
@@ -1657,6 +1794,10 @@ test("Analytics tabs use accessible line icons and show only the active label", 
   assert.equal(tabs[0]?.attrs.has("aria-current"), false);
   assert.equal(tabs[2]?.attrs.get("aria-current"), "location");
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /\.analytics-switch-sticky \{[^}]*position: sticky; top: var\(--analytics-top\); z-index: 4; background: var\(--canvas\)/);
+  const pillRule = /\.analytics-switch \{[^}]*\}/.exec(html)?.[0] ?? "";
+  assert.match(pillRule, /background: light-dark\(#e3e3e9, #2c2c2e\)/);
+  assert.doesNotMatch(pillRule, /position: sticky|backdrop-filter/);
   assert.match(html, /\.analytics-tab \.tab-label \{ display: none \}/);
   assert.match(html, /\.analytics-tab\[aria-current\] \.tab-label \{ display: inline \}/);
   assert.match(html, /aria-label", "More analytics sections"/);
@@ -1720,8 +1861,9 @@ test("flexible Factory trends scale the Nov baseline and sub-dollar USD without 
   const promptPlot = previewNodes(promptChart).find((node) => node.attrs.get("class") === "trend-plot");
   assert(promptPlot);
   assert.match(previewText(promptChart), /Nov baseline/);
-  assert.equal(Number(previewNodes(promptPlot).find((node) => node.attrs.get("stroke-dasharray") === "4 3")?.attrs.get("y1")), 12);
-  assert(previewNodes(promptPlot).some((node) => node.tag === "text" && node.textContent === "53"));
+  const baselineY = Number(previewNodes(promptPlot).find((node) => node.attrs.get("stroke-dasharray") === "4 3")?.attrs.get("y1"));
+  assert.equal(baselineY, 181 - (181 - 12) * (53 / 80));
+  assert(previewNodes(promptPlot).some((node) => node.tag === "text" && node.textContent === "80"));
   const usd = await previewFunctions(true, undefined, { storage: new Map([
     ["ostrom-preview-trends-series", '["pricedUsd"]'],
   ]) });
@@ -1729,9 +1871,7 @@ test("flexible Factory trends scale the Nov baseline and sub-dollar USD without 
   const usdPlot = previewNodes(usdChart).find((node) => node.attrs.get("class") === "trend-plot");
   assert(usdPlot);
   const usdLabels = previewNodes(usdPlot).filter((node) => node.tag === "text" && String(node.attrs.get("y")) !== "207");
-  assert.equal(usdLabels.length, 5);
-  assert(usdLabels.every((node) => node.textContent.startsWith("$")));
-  assert.equal(usdLabels[4]?.textContent, "$0.5");
+  assert.deepEqual(usdLabels.map((node) => node.textContent), ["$0", "$0.2", "$0.4", "$0.6", "$0.8"]);
   const hourly = await previewFunctions(true);
   const hourlyChart: PreviewTestElement = hourly.functions.flexibleFactoryChart({ granularity: "hour", series: [
     { bucket: "2026-11-28T09", label: "09:00", shippedUnits: 1 },
@@ -1739,6 +1879,20 @@ test("flexible Factory trends scale the Nov baseline and sub-dollar USD without 
   const hourlyReadout = previewNodes(hourlyChart).find((node) => node.className === "trend-readout");
   assert(hourlyReadout);
   assert.match(previewText(hourlyReadout), /2026-11-28 09:00 UTC/);
+});
+
+test("flexible Factory trends round count and USD axes up to readable ticks", async () => {
+  const { functions } = await previewFunctions(true, undefined, { storage: new Map([
+    ["ostrom-preview-trends-series", '["shippedUnits","pricedUsd"]'],
+  ]) });
+  const chart: PreviewTestElement = functions.flexibleFactoryChart({ granularity: "day", series: [
+    { bucket: "2026-12-03", shippedUnits: 198, pricedUsd: 81.25 },
+  ] });
+  const plot = previewNodes(chart).find((node) => node.attrs.get("class") === "trend-plot");
+  assert(plot);
+  const ticks = previewNodes(plot).filter((node) => node.tag === "text" && String(node.attrs.get("y")) !== "207")
+    .map((node) => node.textContent);
+  assert.deepEqual(ticks, ["0", "$0", "50", "$25", "100", "$50", "150", "$75", "200", "$100"]);
 });
 
 test("preview Factory ignores superseded and detached range responses", async () => {
@@ -1977,7 +2131,7 @@ test("Home prioritizes owner decisions and keeps the Inbox and detail in its sta
   assert(attention);
   assert.equal(browser.element("page-title").textContent, "Home");
   const labels = previewText(view);
-  for (const label of ["Needs attention", "2 pending ›", first.title, "Incident · <fixture recommendation>", followUp.title,
+  for (const label of ["Needs attention", "2 pending ›", first.title, "<fixture recommendation>", followUp.title,
     "Waiting", "past the 24h target", "Pulse", "1 active ›", "Platform", "Ship the platform",
     "2/4 PRs", "Factory", "7 days ›", "Decision prompts"]) assert(labels.includes(label), label);
   // Only the header chip carries host status; Home has no fleet band and no KPI tiles repeating the sections.
@@ -1995,8 +2149,8 @@ test("Home prioritizes owner decisions and keeps the Inbox and detail in its sta
   assert(previewNodes(view).some(({ className, textContent }) => className.includes("card-freshness") &&
     textContent.includes("Ostrom decisions")));
   assert.deepEqual(previewNodes(attention).filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
-    ["Approve", "Defer", "Approve", "Defer"]);
-  assert.doesNotMatch(previewText(attention), /Confirm approval/);
+    ["Approve", "Reject", "Reply…", "Defer", "Approve", "Reject", "Reply…", "Defer"]);
+  assert.doesNotMatch(previewText(attention), /Confirm answer/);
   const detail = previewNodes(attention).find(({ href }) => href === `#decisions/decision/${first.id}`);
   assert(detail);
   browser.click(detail);
@@ -2049,7 +2203,7 @@ test("Decision detail surfaces owner authentication and confirmation expiry inli
   await click("Approve");
   assert.match(previewText(view), /verified owner sign-in through Cloudflare Access is required/);
   await click("Approve");
-  await click("Confirm approval");
+  await click("Confirm answer");
   await browserTurn();
   assert.match(previewText(view), /Confirmation expired/);
   assert.match(previewText(view), /Approve cutover/);
@@ -3145,7 +3299,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v21", "ostrom-shell-v18", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v22", "ostrom-shell-v18", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"],
       ["ostrom-preview-theme", "system"], ["ostrom-preview-trends-series", '["shippedUnits"]'],
@@ -3382,7 +3536,8 @@ test("Analytics shows four full estimates, plan allocation, section navigation, 
   await browserTurn();
   const view = browser.element("view");
   assert.equal(browser.element("back-btn").hidden, true);
-  const [switcher, spend, chart, quality, adoption] = view.children;
+  const [switcherWrap, spend, chart, quality, adoption] = view.children;
+  const switcher = switcherWrap?.children[0];
   assert(switcher && spend && chart && quality && adoption);
   const tabs = switcher.children.slice(0, 4);
   assert.deepEqual(tabs.map((tab) => tab.attrs.get("aria-label")), ["Spend", "Throughput", "Quality", "Adoption"]);

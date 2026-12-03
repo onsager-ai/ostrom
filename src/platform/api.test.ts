@@ -1579,10 +1579,30 @@ async function decisionWriteFixture(t: TestContext, now: () => string | Date = (
       ...decisionWriteHeaders, "cf-access-jwt-assertion": assertion, ...headers,
     });
   const post = async <T = unknown>(path: string, data: object) => m4Response<T>(await wire(path, data));
-  const issue = (decisionId: string, action: "approve" | "defer" | "retract") =>
+  const issue = (decisionId: string, action: "approve" | "defer" | "reject" | "retract") =>
     post<{ confirmationToken: string }>("/v1/m4/confirmations", { decisionId, action: `decision_${action}` });
   return { access, store, client, socketPath, wire, post, issue };
 }
+
+test("owner decision API stores selected options and replies, validates answers, and rejects", async (t) => {
+  const { store, wire, issue } = await decisionWriteFixture(t);
+  for (const [id, answer] of [["chosen-option", "Request revisions"], ["typed-reply", "Please send details."]] as const) {
+    const decision = store.createDecision({ ...entry, id, options: ["Approve all 4 pairs", "Request revisions"] });
+    const token = await issue(id, "approve");
+    const route = `/v1/m4/decisions/${id}/resolve`;
+    for (const invalid of [42, "x".repeat(2001)]) {
+      assert.equal((await wire(route, { action: "approve", ...token, answer: invalid })).status, 400);
+    }
+    const result = await wire(route, { action: "approve", ...token, answer: `  ${answer}  `, note: answer });
+    assert.equal(result.status, 200);
+    assert.equal(store.getDecision(decision.id)?.answer, answer);
+  }
+  const rejected = store.createDecision({ ...entry, id: "rejected-option", options: [] });
+  assert.equal((await wire(`/v1/m4/decisions/${rejected.id}/resolve`,
+    { action: "reject", ...await issue(rejected.id, "reject") })).status, 200);
+  assert.equal(store.getDecision(rejected.id)?.status, "rejected");
+  assert.equal(store.getDecision(rejected.id)?.answer, "Rejected");
+});
 
 test("only a verified allowlisted Access subject can pin the owner and start the decision outbox", async (t) => {
   const log = t.mock.method(console, "log", () => {});

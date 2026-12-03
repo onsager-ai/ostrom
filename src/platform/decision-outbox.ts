@@ -4,11 +4,11 @@ import type { DecisionDelivery, PlatformStore } from "./store.ts";
 
 function decisionMessage(delivery: DecisionDelivery): string {
   const {
-    audit_id, decision_id, action, actor_sub, actor_email, confirmed_at, note, decision_sha256,
+    audit_id, decision_id, action, actor_sub, actor_email, confirmed_at, note, decision_sha256, title, answer,
     wb_msg_id, retracted_audit_id, original_wb_msg_id,
   } = delivery;
   const record = {
-    decision_id, action, actor: { sub: actor_sub, email: actor_email }, confirmed_at,
+    decision_id, action, title, ...(answer ? { answer } : {}), actor: { sub: actor_sub, email: actor_email }, confirmed_at,
     ...(note === null ? {} : { note }),
     audit_id, decision_sha256, wb_msg_id,
     ...(retracted_audit_id === null ? {} : { retracted_audit_id, original_wb_msg_id }),

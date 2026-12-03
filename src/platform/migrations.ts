@@ -977,6 +977,52 @@ ${operatorAuditIndexesAndTriggers}
   ) STRICT;
   `);
   },
+  `
+  DROP VIEW decision_read;
+  CREATE TEMP TABLE saved_decision_challenge AS SELECT * FROM decision_challenge;
+  CREATE TEMP TABLE saved_decision_audit AS SELECT * FROM decision_audit;
+  DROP TABLE decision_audit;
+  DROP TABLE decision_challenge;
+
+  CREATE TABLE decision_challenge (
+    id TEXT PRIMARY KEY,
+    token_digest TEXT NOT NULL UNIQUE,
+    decision_id TEXT NOT NULL REFERENCES decision(id),
+    action TEXT NOT NULL CHECK (action IN ('approve', 'defer', 'reject', 'retract')),
+    actor_sub TEXT NOT NULL,
+    event_id INTEGER NOT NULL REFERENCES decision_event(id),
+    expires_at TEXT NOT NULL
+  ) STRICT;
+  INSERT INTO decision_challenge SELECT * FROM saved_decision_challenge;
+  DROP TABLE saved_decision_challenge;
+
+  CREATE TABLE decision_audit (
+    audit_id TEXT PRIMARY KEY,
+    decision_id TEXT NOT NULL REFERENCES decision(id),
+    actor_sub TEXT NOT NULL,
+    actor_email TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('approved', 'deferred', 'rejected', 'retracted')),
+    note TEXT,
+    challenge_id TEXT NOT NULL UNIQUE REFERENCES decision_challenge(id),
+    decision_sha256 TEXT NOT NULL,
+    confirmed_at TEXT NOT NULL,
+    client_origin TEXT NOT NULL,
+    retracts_audit_id TEXT UNIQUE REFERENCES decision_audit(audit_id),
+    CHECK ((action = 'retracted') = (retracts_audit_id IS NOT NULL))
+  ) STRICT;
+  INSERT INTO decision_audit SELECT * FROM saved_decision_audit;
+  DROP TABLE saved_decision_audit;
+  CREATE UNIQUE INDEX decision_audit_one_resolution ON decision_audit(decision_id) WHERE action <> 'retracted';
+  CREATE TRIGGER decision_audit_no_update BEFORE UPDATE ON decision_audit
+    BEGIN SELECT RAISE(ABORT, 'decision_audit is append-only'); END;
+  CREATE TRIGGER decision_audit_no_delete BEFORE DELETE ON decision_audit
+    BEGIN SELECT RAISE(ABORT, 'decision_audit is append-only'); END;
+  CREATE TRIGGER decision_audit_no_replace BEFORE INSERT ON decision_audit
+    WHEN EXISTS (SELECT 1 FROM decision_audit WHERE audit_id = NEW.audit_id OR challenge_id = NEW.challenge_id
+      OR (decision_id = NEW.decision_id AND (action = 'retracted') = (NEW.action = 'retracted')))
+    BEGIN SELECT RAISE(ABORT, 'decision_audit is append-only'); END;
+  ${decisionReadView}
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
