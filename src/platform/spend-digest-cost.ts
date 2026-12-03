@@ -210,5 +210,5 @@ export function semonPlanSpend(report: SemonDigestCost | null, day: string) {
 
 export function semonDashboardPlanSpend(report: SemonDigestCost | null, day: string) {
   const plan = planSpendForDay(report, day);
-  return plan?.monthlyUsd == null ? null : { monthlyUsd: plan.monthlyUsd, dailyUsd: plan.dailyUsd, todayUsd: plan.todayUsd };
+  return plan?.monthlyUsd == null ? null : { ...plan, monthlyUsd: plan.monthlyUsd };
 }

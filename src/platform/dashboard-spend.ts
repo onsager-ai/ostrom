@@ -2,10 +2,14 @@ import { dashboardSpendWindows } from "./types.ts";
 import type { DashboardSpendEstimate, SpendMethodTokens } from "./types.ts";
 
 // The digest prices each day, model, context band and cache treatment independently.
-export const dashboardSpendSql = `WITH steps AS (
+export function dashboardSpendSql(rates: DashboardRate[]): string {
+  const thresholds = [...new Set(rates.map(({ threshold }) => threshold).filter((threshold) => threshold > 0))]
+    .sort((a, b) => b - a);
+  const contextBand = thresholds.length === 0 ? "0" : `CASE ${thresholds.map((threshold) =>
+    `WHEN f.prompt_size_tokens > ${threshold} THEN ${threshold}`).join(" ")} ELSE 0 END`;
+  return `WITH steps AS (
   SELECT f.date_key, f.ts, f.model_key, f.cache_unknown, f.usd_est,
-    CASE WHEN f.prompt_size_tokens > 272000 THEN 272000
-         WHEN f.prompt_size_tokens > 100000 THEN 100000 ELSE 0 END AS context_threshold,
+    ${contextBand} AS context_threshold,
     f.input_tokens, f.output_tokens, f.cache_read_tokens, f.cache_write_5m_tokens, f.cache_write_1h_tokens
   FROM fact_step f JOIN dim_session s USING (session_uid)
   WHERE f.usage_owner = 'exclusive' AND s.harness_key IN ('claude', 'codex')
@@ -27,75 +31,98 @@ export const dashboardSpendSql = `WITH steps AS (
 SELECT 'step', date_key, model_key, coalesce(cache_unknown, false), context_threshold, true,
   sum(coalesce(input_tokens, 0)), sum(coalesce(output_tokens, 0)),
   sum(coalesce(cache_read_tokens, 0)), sum(coalesce(cache_write_5m_tokens, 0)),
-  sum(coalesce(cache_write_1h_tokens, 0)), sum(usd_est), epoch_ms(max(ts)),
-  coalesce(sum(input_tokens + output_tokens + cache_read_tokens + cache_write_5m_tokens + cache_write_1h_tokens), 0)
+  sum(coalesce(cache_write_1h_tokens, 0)), sum(usd_est), epoch_ms(min(ts)), epoch_ms(max(ts)),
+  sum(coalesce(input_tokens, 0) + coalesce(output_tokens, 0) + coalesce(cache_read_tokens, 0)
+    + coalesce(cache_write_5m_tokens, 0) + coalesce(cache_write_1h_tokens, 0))
 FROM steps GROUP BY date_key, model_key, cache_unknown, context_threshold, usd_est IS NOT NULL
 UNION ALL
 SELECT 'antigravity', date_key, model_key, false, 0, has_executed_model,
-  sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), 0, 0, sum(usd_est), epoch_ms(max(started_at)),
+  sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), 0, 0, sum(usd_est), epoch_ms(min(started_at)), epoch_ms(max(started_at)),
   sum(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens)
 FROM turns GROUP BY date_key, model_key, has_executed_model, usd_est IS NOT NULL`;
+}
 
-// Semon digest_cost_readout.py uses models.dev a12a641a9ac6d05316962d69b8e034e93af7e650
-// and dated Gemini list rates. Rates are USD per million (input, read, 5m, 1h, output).
-type Rates = readonly [number, number, number, number, number];
-const rates = new Map<string, Rates>([
-  ["claude-haiku-5-5", [0.10, 0.01, 0.125, 0.20, 0.50]],
-  ["claude-haiku-5-5>100000", [0.50, 0.05, 0.625, 1, 2.50]],
-  ["claude-opus-5-5", [4, 0.20, 5, 8, 20]],
-  ["claude-sonnet-5-5", [2, 0.10, 2.50, 4, 10]],
-  ["gpt-5.6-terra", [2, 0.20, 0, 0, 12]],
-  ["gpt-6-luna", [0.10, 0.01, 0, 0, 0.50]],
-  ["gpt-6.1-sol", [2, 0.10, 0, 0, 10]],
-  ["gpt-6.1-terra", [1, 0.05, 0, 0, 5]],
-  ["gpt-6.2-sol", [2, 0.10, 0, 0, 10]],
-  ["gpt-6.2-astra", [8, 0.40, 0, 0, 40]],
-  ["gemini-4-neon", [3, 0.15, 0, 0, 15]],
-  ["gemini-4-hydrogen", [1.50, 0.075, 0, 0, 7.50]],
-  ["gemini-4-argon-promo", [2, 0.10, 0, 0, 10]],
-  ["gemini-4-argon", [4, 0.20, 0, 0, 20]],
-]);
+const rateKinds = ["input", "output", "cache_read", "cache_write_5m", "cache_write_1h"] as const;
+type RateKind = typeof rateKinds[number];
+interface DashboardRate {
+  provider: string;
+  model: string;
+  kind: RateKind;
+  threshold: number;
+  usd: number;
+  from: number;
+  to: number;
+}
 const methods = ["exact", "proxy", "range"] as const;
 
 export const spendDateKey = (iso: string) => Number(iso.slice(0, 10).replaceAll("-", ""));
 const count = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const isRateKind = (value: unknown): value is RateKind => rateKinds.some((kind) => kind === value);
+const isUsd = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 
-function priceRow(row: unknown[]) {
-  const [kind, day, rawModel, cacheUnknown, context, executed, input, output, read, write5m, write1h, usd, at, tokens] = row;
-  if (row.length !== 14 || (kind !== "antigravity" && kind !== "step") || !count(day) || typeof rawModel !== "string"
-    || typeof cacheUnknown !== "boolean" || !count(context) || typeof executed !== "boolean"
-    || !count(input) || !count(output) || !count(read) || !count(write5m) || !count(write1h) || !count(at) || !count(tokens)
-    || (usd !== null && (typeof usd !== "number" || !Number.isFinite(usd) || usd < 0))) {
-    throw new Error("invalid Semon dashboard spend group");
-  }
-  const usage = { kind, day, at, tokens };
-  if (usd !== null) return { ...usage, usd, method: executed ? "exact" as const : "proxy" as const };
-  const model = rawModel.replace(/^(?:onsager\/codex\/|onsager\/auto\/|group\/auto-|codex\/)/, "");
-  const rateKey = model === "gemini-4-argon" && day <= 20261130 ? "gemini-4-argon-promo"
-    : model === "claude-haiku-5-5" && context >= 100000 ? "claude-haiku-5-5>100000" : model;
-  const rate = rates.get(rateKey);
-  if (!rate || !tokens) return { ...usage, usd: null, method: null };
-  const [fresh, cached, shortWrite, longWrite, generated] = rate;
-  const longCodex = model.startsWith("gpt-") && context >= 272000;
-  const inputRate = fresh * (longCodex ? 2 : 1);
-  const readRate = cached * (longCodex ? 2 : 1);
-  const outputUsd = output * generated * (longCodex ? 1.5 : 1);
-  const usdPerMillion = cacheUnknown ? input * (readRate + inputRate) / 2 + outputUsd
-    : input * inputRate + read * readRate + write5m * shortWrite + write1h * longWrite + outputUsd;
-  return { ...usage, usd: usdPerMillion / 1_000_000, method: cacheUnknown ? "range" as const : "proxy" as const };
+export function parseDashboardRates(rows: unknown[][]): DashboardRate[] {
+  return rows.map((row) => {
+    const [provider, model, kind, threshold, unit, usd, from, to] = row;
+    if (row.length !== 8 || typeof provider !== "string" || !provider || typeof model !== "string" || !model
+      || !isRateKind(kind) || (threshold !== null && !count(threshold)) || unit !== "mtok" || !isUsd(usd)
+      || !count(from) || (to !== null && (!count(to) || to <= from))) {
+      throw new Error("invalid Semon dashboard price row");
+    }
+    return { provider, model, kind, threshold: threshold ?? 0, usd, from, to: to ?? Infinity };
+  });
 }
 
-export function estimateDashboardSpend(now: string, rows: unknown[][]): DashboardSpendEstimate {
-  const usage = rows.map(priceRow);
+function rateFor(rates: DashboardRate[], kind: RateKind, firstAt: number, lastAt: number): number | null {
+  const relevant = rates.filter((rate) => rate.kind === kind);
+  const active = relevant.filter((rate) => rate.from <= firstAt);
+  const best = active.sort((a, b) => b.threshold - a.threshold || b.from - a.from || b.to - a.to)[0];
+  if (!best || best.to <= lastAt) return null;
+  // A grouped cohort that crosses a rate change cannot be priced at a single rate.
+  if (relevant.some((rate) => rate.usd !== best.usd && (rate.threshold > best.threshold
+    || (rate.threshold === best.threshold && rate.from >= best.from)))) return null;
+  return best.usd;
+}
+
+function priceRow(row: unknown[], ratesByModel: Map<string, DashboardRate[]>) {
+  const [kind, day, rawModel, cacheUnknown, context, executed,
+    input, output, read, write5m, write1h, usd, firstAt, lastAt, tokens] = row;
+  if (row.length !== 15 || (kind !== "antigravity" && kind !== "step") || !count(day) || typeof rawModel !== "string"
+    || typeof cacheUnknown !== "boolean" || !count(context) || typeof executed !== "boolean"
+    || !count(input) || !count(output) || !count(read) || !count(write5m) || !count(write1h)
+    || !count(firstAt) || !count(lastAt) || lastAt < firstAt || !count(tokens) || (usd !== null && !isUsd(usd))) {
+    throw new Error("invalid Semon dashboard spend group");
+  }
+  const usage = { day, tokens };
+  if (usd !== null) return { ...usage, usd, method: executed ? "exact" as const : "proxy" as const };
+  const unpriced = { ...usage, usd: null, method: null };
+  // Antigravity reports cache creation without the TTL needed to choose the write rate.
+  if (!tokens || tokens > input + output + read + write5m + write1h) return unpriced;
+  const model = rawModel.replace(/^(?:onsager\/codex\/|onsager\/auto\/|group\/auto-|codex\/)/, "");
+  const rates = (ratesByModel.get(model) ?? []).filter((rate) =>
+    rate.threshold <= context && rate.to > firstAt && rate.from <= lastAt);
+  if (new Set(rates.map(({ provider }) => provider)).size !== 1) return unpriced;
+  const weights = [cacheUnknown ? input / 2 : input, output, read + (cacheUnknown ? input / 2 : 0), write5m, write1h];
+  let total = 0;
+  for (const [index, rateKind] of rateKinds.entries()) {
+    const weight = weights[index]!;
+    if (!weight) continue;
+    const rate = rateFor(rates, rateKind, firstAt, lastAt);
+    if (rate === null) return unpriced;
+    total += weight / 1_000_000 * rate;
+  }
+  return { ...usage, usd: total, method: cacheUnknown ? "range" as const : "proxy" as const };
+}
+
+export function estimateDashboardSpend(now: string, rows: unknown[][], rates: DashboardRate[]): DashboardSpendEstimate {
+  const ratesByModel = new Map<string, DashboardRate[]>();
+  for (const rate of rates) {
+    const modelRates = ratesByModel.get(rate.model);
+    if (modelRates) modelRates.push(rate);
+    else ratesByModel.set(rate.model, [rate]);
+  }
+  const usage = rows.map((row) => priceRow(row, ratesByModel));
   const today = spendDateKey(now);
-  const midnight = Date.parse(now.slice(0, 10));
-  const factAt = usage.reduce((at, row) => row.day === today && row.kind === "step" ? Math.max(at, row.at) : at, 0);
-  const turnAt = usage.reduce((at, row) => row.day === today && row.kind === "antigravity" ? Math.max(at, row.at) : at, 0);
-  const elapsed = (factAt || turnAt) - midnight;
-  const day = new Date(now);
-  const monthlyUsd = 250;
-  const dailyUsd = monthlyUsd / new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + 1, 0)).getUTCDate();
   return {
     windows: dashboardSpendWindows(now).map((window) => {
       const since = spendDateKey(window.since);
@@ -110,9 +137,11 @@ export function estimateDashboardSpend(now: string, rows: unknown[][]): Dashboar
         methodTokens[row.method] += row.tokens;
         usdEst += row.usd;
       }
+      if (!isUsd(usdEst) || !Object.values(methodTokens).every(count)) {
+        throw new Error("invalid Semon dashboard spend total");
+      }
       return { ...window, usdEst, methodTokens };
     }),
-    planSpend: { monthlyUsd, dailyUsd, todayUsd: elapsed >= 600_000 ? dailyUsd * elapsed / 86_400_000 : null },
   };
 }
 

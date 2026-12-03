@@ -2160,10 +2160,10 @@ dialog.fleet-inspector {
   const spendSummaryPath = (period) => `/v1/spend/summary?period=${period}&source=semon&rollupOnly=true`;
   const spendPeriods = [["daily", "Today"], ["weekly", "This Week"], ["monthly", "Month"]];
   const spendDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
-  function spendWindowLabel({ key, since, until }) {
+  function spendWindowLabel({ key, since, until }, asOf) {
     const first = spendDay.format(new Date(since));
     if (key === "yesterday") return `Yesterday (${first}, final)`;
-    if (key === "today") return `Today (${first} UTC, partial)`;
+    if (key === "today") return `Today (${first} UTC, partial)${asOf ? ` · as of ${asOf.slice(11, 16)}Z` : ""}`;
     return `${key} (${first}–${spendDay.format(new Date(Date.parse(until) - dayMs))})`;
   }
   let syncAnalyticsSection;
@@ -2203,8 +2203,10 @@ dialog.fleet-inspector {
     target.append(switcher, ...regions);
     spend.dataset.skeleton = "spend";
     quality.replaceChildren(skeleton(undefined, "Loading quality…"));
-    load(spend, () => read("/v1/dashboard"), ({ spend: { windows, planSpend }, sourceFreshness }) => {
+    load(spend, () => read("/v1/dashboard"), ({ spend: { windows, planSpend, asOf, observedAt }, sourceFreshness }) => {
       const now = Date.now();
+      const estimateAt = [asOf, observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
+      const estimateTime = estimateAt === undefined ? null : new Date(estimateAt).toISOString();
       const sources = sourceFreshness.map((entry) => freshnessAge(entry, now));
       const issues = sources.filter(({ status }) => status !== "fresh" && status !== "quiet").length;
       const healthTitle = issues ? `Data health · ${number(issues)} ${issues === 1 ? "source" : "sources"}`
@@ -2220,12 +2222,13 @@ dialog.fleet-inspector {
             `${method} ${methodShares[method].toFixed(2)}%`).join(" · ")
             : usdEst === null ? "Full estimate unavailable" : "No metered tokens";
           return group("div", `spend-period${key === "yesterday" ? " spend-hero" : ""}`,
-            el("h3", spendWindowLabel(window)), el("strong", money(usdEst), "spend-amount"), el("p", mix, "muted"));
+            el("h3", spendWindowLabel(window, estimateTime)),
+            el("strong", usdEst === null && estimateTime ? "unpriced" : money(usdEst), "spend-amount"), el("p", mix, "muted"));
         })),
         el("p", "Method shares are by token.", "muted"),
-        group("div", "band spend-plan", el("h3", "Google AI Ultra · plan allocation"),
-          el("p", planSpend ? `${money(planSpend.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(planSpend.dailyUsd)}/day · ${money(planSpend.todayUsd)} today`
-            : "Plan allocation unavailable for today.", "muted")), details);
+        ...(planSpend ? [group("div", "band spend-plan", el("h3", `${planSpend.name} · plan allocation`),
+          el("p", `${money(planSpend.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(planSpend.dailyUsd)}/day · ${money(planSpend.todayUsd)} today`,
+            "muted"))] : []), details);
     });
     rangeArea(throughput, quality);
     load(adoption, () => read("/v1/adoption"), (summary) => {

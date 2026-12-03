@@ -944,7 +944,6 @@ test("migration 35 preserves previous spend records and keeps a newer estimate o
     windows: dashboardSpendWindows(at).map((window) => ({
       ...window, usdEst: 12, methodTokens: { exact: 1000, proxy: 1000, range: 1000 },
     })),
-    planSpend: { monthlyUsd: 250, dailyUsd: 8, todayUsd: 1 },
   });
   const dashboardEstimate = estimate(until);
   upgraded.upsertSpendRollup({ ...rollup, dashboardEstimate });

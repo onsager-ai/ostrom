@@ -512,8 +512,9 @@ const spendRollupColumns = `scope_kind AS scopeKind, nullif(scope_id, '') AS sco
 type SpendRollupRow = SpendRollup & { dashboardEstimateJson: string | null };
 function spendRollupFromRow(row: SpendRollupRow): SpendRollup {
   const { dashboardEstimateJson, ...rollup } = row;
-  return dashboardEstimateJson === null ? rollup
-    : { ...rollup, dashboardEstimate: JSON.parse(dashboardEstimateJson) as DashboardSpendEstimate };
+  if (dashboardEstimateJson === null) return rollup;
+  const { windows } = JSON.parse(dashboardEstimateJson) as DashboardSpendEstimate;
+  return { ...rollup, dashboardEstimate: { windows } };
 }
 const agentColumns = `id, role, lane_id AS laneId, connector_kind AS connectorKind,
   host_id AS hostId, external_ref AS externalRef, label, status, last_seen_at AS lastSeenAt,
@@ -627,14 +628,7 @@ function encodeDashboardEstimate(input: SpendRollup, until: string): string | nu
     for (const count of [exact, proxy, range]) number(count, "window.methodTokens", { integer: true, min: 0 });
     return { ...bounds, usdEst, methodTokens: { exact, proxy, range } };
   });
-  const plan = estimate.planSpend;
-  if (plan === null) return JSON.stringify({ windows, planSpend: null });
-  if (!plan || typeof plan !== "object") throw new PlatformValidationError("invalid dashboardEstimate plan");
-  const { monthlyUsd, dailyUsd, todayUsd } = plan;
-  number(monthlyUsd, "planSpend.monthlyUsd", { min: 0 });
-  number(dailyUsd, "planSpend.dailyUsd", { min: 0, max: monthlyUsd });
-  if (todayUsd !== null) number(todayUsd, "planSpend.todayUsd", { min: 0, max: dailyUsd });
-  return JSON.stringify({ windows, planSpend: { monthlyUsd, dailyUsd, todayUsd } });
+  return JSON.stringify({ windows });
 }
 
 const pilotCohortPattern = /^[a-z][a-z0-9_-]{0,63}$/;

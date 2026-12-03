@@ -818,10 +818,11 @@ test("the Unix API upserts individual rollups and applies a batch atomically", a
 
 test("dashboard serves the recorded full spend estimate and only live T3 requests", async (t) => {
   const { store, client } = await fixture(t);
+  type PlanSpend = { name: string; monthlyUsd: number; dailyUsd: number; todayUsd: number };
   const getDashboard = () => client.request<{
     generatedAt: string;
     spend: { windows: (Omit<DashboardSpendWindow, "methodTokens"> & { methodShares: SpendMethodTokens | null })[];
-      planSpend: { monthlyUsd: number; dailyUsd: number; todayUsd: number } | null };
+      planSpend: PlanSpend | null; observedAt?: string };
     waits: T3PendingWait[];
     sourceFreshness: SourceFreshness[];
   }>("GET", "/v1/dashboard");
@@ -836,19 +837,25 @@ test("dashboard serves the recorded full spend estimate and only live T3 request
   assert.deepEqual(legacy.spend.windows.map(({ key, usdEst, methodShares }) => [key, usdEst, methodShares]),
     [["yesterday", null, null], ["7d", null, null], ["30d", null, null], ["today", null, null]]);
   assert.equal(legacy.spend.planSpend, null);
+  const getHealth = () => client.request<{ planSpend: PlanSpend | null }>("GET", "/v1/health/summary");
+  assert.equal((await getHealth()).planSpend, null);
   store.recordSemonDigestCost({
     ...semonDigestCost(generatedAt.slice(0, 10), generatedAt),
-    antigravity_views: { plan_amortized: { plan_name: "Google AI Ultra", monthly_plan_usd: 250,
-      daily_prorated_usd: 8, today_prorated_usd: 0.5 } },
+    antigravity_views: { plan_amortized: { plan_name: "Fixture plan", monthly_plan_usd: 300,
+      daily_prorated_usd: 10, today_prorated_usd: 0.5 } },
   });
-  assert.deepEqual((await getDashboard()).spend.planSpend, { monthlyUsd: 250, dailyUsd: 8, todayUsd: 0.5 });
+  const planSpend = { name: "Fixture plan", monthlyUsd: 300, dailyUsd: 10, todayUsd: 0.5 };
+  assert.deepEqual((await getDashboard()).spend.planSpend, planSpend);
+  assert.deepEqual((await getHealth()).planSpend, planSpend);
 
-  const planSpend = { monthlyUsd: 250, dailyUsd: 8, todayUsd: 1 };
   await client.request("POST", "/v1/spend/rollups", [{ ...rollup, dashboardEstimate: {
-    windows: dashboardSpendWindows(generatedAt).map((window, index) =>
-      ({ ...window, usdEst: 12 + index, methodTokens: { exact: 1, proxy: 1, range: 1 } })),
-    planSpend,
+    windows: dashboardSpendWindows(generatedAt).map((window, index) => index === 2 ? window
+      : { ...window, usdEst: 12 + index, methodTokens: { exact: 1, proxy: 1, range: 1 } }),
+    planSpend: { monthlyUsd: 250, dailyUsd: 8, todayUsd: 1 },
   } }]);
+  await client.request("POST", "/v1/spend/rollups", {
+    ...rollup, observedAt: new Date(Date.parse(generatedAt) + 60_000).toISOString(),
+  });
   store.upsertT3HostState({ hostId: "fixture-host", label: "Fixture host", mcpUrl: "http://127.0.0.1/mcp",
     originNamespace: null, connectionState: "connected" });
   for (const [threadId, status] of [["live", "waiting"], ["finished", "waiting"], ["archived", "offline"],
@@ -865,9 +872,11 @@ test("dashboard serves the recorded full spend estimate and only live T3 request
   }
 
   const dashboard = await getDashboard();
-  assert.deepEqual(dashboard.spend.windows.map(({ usdEst }) => usdEst), [12, 13, 14, 15]);
+  assert.deepEqual(dashboard.spend.windows.map(({ usdEst }) => usdEst), [12, 13, null, 15]);
+  assert.equal(dashboard.spend.windows[2]?.methodShares, null);
   assert.deepEqual(dashboard.spend.windows[0]?.methodShares, { exact: 33.34, proxy: 33.33, range: 33.33 });
   assert.deepEqual(dashboard.spend.planSpend, planSpend);
+  assert.equal(dashboard.spend.observedAt, generatedAt);
   assert.deepEqual(dashboard.waits.map(({ threadId }) => threadId), ["live"]);
   assert.equal(store.listOpenT3Waits().length, 5, "the dashboard filter is read-only");
   const summary = await client.request<{ usdEst: number }>("GET", "/v1/spend/summary?period=daily&rollupOnly=true");

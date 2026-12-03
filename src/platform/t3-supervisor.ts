@@ -140,7 +140,7 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
   const prs = details || event?.type === "pr.watch_wake"
     ? await readPrs(client, context, threadId, signal) : undefined;
 
-  const backgroundTasks = thread.archived ? [] : thread.pendingBackgroundTasks ?? [];
+  const backgroundTasks = thread.archived || finished ? [] : thread.pendingBackgroundTasks ?? [];
   const worker = backgroundTasks.some((task) => task.kind === "subagent" || task.childThreadId);
   const ci = backgroundTasks.some((task) => /\b(?:ci|pull[ _-]request|pr[ _-]watch|checks)\b/i.test(task.description ?? ""))
     || (backgroundTasks.length > 0 && (prs ?? thread.pullRequests)?.some((pr) => pr.watching));
@@ -152,14 +152,15 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
     : isRunning(thread.status) ? "active" : "idle";
   const id = agentId(context.host.id, context.environmentId, threadId);
   const runs: T3ThreadSnapshot["runs"] = recentRuns.map((run) => {
-    const runStatus: RunStatus = run.status === "waiting" ? waitingForInput ? waitingStatus : "interrupted"
+    const runStatus: RunStatus = run.status === "waiting"
+      ? waitingFor === null ? "interrupted" : waitingFor === "input" ? waitingStatus : "running"
       : isRunning(run.status) ? "running"
       : run.status === "rolled_back" ? "interrupted" : run.status;
     return {
       id: runId(id, run.runId), agentId: id, laneId: context.laneId, connectorKind: "t3", hostId: context.host.id,
       externalRunRef: run.runId, model: run.executedModel ?? run.model,
       status: runStatus, startedAt: run.startedAt ?? run.requestedAt,
-      completedAt: run.status === "waiting" && !waitingForInput ? run.completedAt ?? thread.updatedAt : run.completedAt,
+      completedAt: run.status === "waiting" && waitingFor === null ? run.completedAt ?? thread.updatedAt : run.completedAt,
       failureCount: runStatus === "failed" ? 1 : 0,
     };
   });

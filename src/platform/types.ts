@@ -516,7 +516,6 @@ export interface DashboardSpendWindow {
 
 export interface DashboardSpendEstimate {
   windows: DashboardSpendWindow[];
-  planSpend: { monthlyUsd: number; dailyUsd: number; todayUsd: number | null } | null;
 }
 
 export function dashboardSpendWindows(now: Date | string): DashboardSpendWindow[] {

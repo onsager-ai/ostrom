@@ -241,7 +241,8 @@ export async function dispatchPlatformRequest(
       spend: {
         windows: (estimate?.windows ?? dashboardSpendWindows(now)).map(({ methodTokens, ...window }) =>
           ({ ...window, methodShares: spendMethodShares(methodTokens) })),
-        planSpend: estimate?.planSpend ?? semonDashboardPlanSpend(store.latestSemonDigestCost(generatedAt), since.slice(0, 10)),
+        ...(estimate ? { observedAt: estimate.windows.find(({ key }) => key === "today")?.until } : {}),
+        planSpend: semonDashboardPlanSpend(store.latestSemonDigestCost(generatedAt), since.slice(0, 10)),
       },
       waits: store.listDashboardT3Waits(),
       sourceFreshness: readSourceFreshness(store, now),
@@ -250,7 +251,9 @@ export async function dispatchPlatformRequest(
   }
   if (get && route === "/v1/health/summary") {
     const now = new Date();
+    const generatedAt = now.toISOString();
     return ok({ ...readPlatformHealth(store, { now }), sourceFreshness: readSourceFreshness(store, now),
+      planSpend: semonDashboardPlanSpend(store.latestSemonDigestCost(generatedAt), generatedAt.slice(0, 10)),
       staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000 });
   }
   if (get && route === "/v1/digest") {

@@ -2020,13 +2020,16 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   }));
   const open = { hostId: "east", threadId: "thread-input", kind: "user_input",
     questions: [{ question: "Approve the fixture?" }], occurredAt: checked };
+  const activeRuns = agents.filter(({ laneId }) => laneId === "worker" || laneId === "ci")
+    .map(({ id, laneId }) => ({ id: `run-${laneId}`, agentId: id, laneId, status: "running",
+      startedAt: checked, updatedAt: checked, completedAt: null }));
   let waits = [open];
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/lanes") return lanes;
     if (path === "/v1/goals") return goals;
     if (path.startsWith("/v1/decisions?")) return [];
     if (path === "/v1/dashboard") return { generatedAt: checked, waits, sourceFreshness: [] };
-    if (path === "/v1/health/summary") return { ...fixture.health, agents, waits, activeRuns: [], stalledRuns: [] };
+    if (path === "/v1/health/summary") return { ...fixture.health, agents, waits, activeRuns, stalledRuns: [] };
     return fixture.responseFor(path);
   }, { hash: "#lanes", globals: { Date: FixedDate } });
   await browserTurn();
@@ -2707,9 +2710,10 @@ test("Analytics shows four full estimates, plan allocation, section navigation, 
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/dashboard") return {
       generatedAt: new Date(now).toISOString(), waits: [], sourceFreshness: providerFreshness,
-      spend: { windows: dashboardSpendWindows(new Date(now)).map((window, index) => ({
+      spend: { observedAt: recentCapture, windows: dashboardSpendWindows(new Date(now)).map((window, index) => ({
         ...window, usdEst: 14 + index, methodShares: { exact: 33.34, proxy: 33.33, range: 33.33 },
-      })), planSpend: { monthlyUsd: 250, todayUsd: 0.29, dailyUsd: 8.06 } },
+      })).map((window) => window.key === "30d" ? { ...window, usdEst: null, methodShares: null } : window),
+      planSpend: { name: "Fixture plan", monthlyUsd: 300, todayUsd: 0.29, dailyUsd: 8.06 } },
     };
     if (path === "/v1/adoption") return {
       products: [{ latest: { name: "Fixture product", slug: "fixture", capturedAt: recentCapture, stars: 12 } }],
@@ -2733,15 +2737,15 @@ test("Analytics shows four full estimates, plan allocation, section navigation, 
   assert.equal(switcher.children[0]?.attrs.get("aria-current"), undefined);
   assert.equal(switcher.children[2]?.attrs.get("aria-current"), "location");
   assert.match(previewText(spend), /^Spend Estimated USD · hp-code-2 only Yesterday \(Nov 30, final\) \$14\.00/);
-  assert.match(previewText(spend), /7d \(Nov 24–Nov 30\) \$15\.00.*30d \(Nov 1–Nov 30\) \$16\.00.*Today \(Dec 1 UTC, partial\) \$17\.00/);
-  assert.equal(previewText(spend).match(/exact 33\.34% · proxy 33\.33% · range 33\.33%/g)?.length, 4);
+  assert.match(previewText(spend), /7d \(Nov 24–Nov 30\) \$15\.00.*30d \(Nov 1–Nov 30\) unpriced.*Today \(Dec 1 UTC, partial\) · as of 08:54Z \$17\.00/);
+  assert.equal(previewText(spend).match(/exact 33\.34% · proxy 33\.33% · range 33\.33%/g)?.length, 3);
   assert.match(previewText(spend), /Method shares are by token/);
   assert.match(previewText(quality), /Quality.*CI Failure Rate.*CI-Verified Merges/);
   const health = spend.querySelector("details");
   assert(health && !health.open);
   assert.match(previewText(health), /^Data health · 2 sources/);
   health.open = true;
-  assert.match(previewText(spend), /Google AI Ultra · plan allocation \$250\/mo · \$8\.06\/day · \$0\.29 today/);
+  assert.match(previewText(spend), /Fixture plan · plan allocation \$300\/mo · \$8\.06\/day · \$0\.29 today/);
   assert.match(previewText(health), /Semon · Claude Coverage unknown · Fixture coverage unverified Updated 5h ago/);
   assert.match(previewText(health), /Semon · Kiro Coverage unknown · Fixture route unverified/);
   assert.match(previewText(health), /Semon · Codex Updated 6m ago/);
