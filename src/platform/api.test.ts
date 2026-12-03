@@ -1475,6 +1475,17 @@ test("resolving consumes one persistent challenge and retraction revokes the app
   assert.equal((await wire(resolve, deferred)).status, 409);
   assert.equal(store.listDecisionEvents(decision.id).length, 2);
   const audit = await readAudit(replay.audit_id);
+  const verifyCli = async (...args: string[]) => {
+    let stdout = "";
+    const exit = await runOstromCli(["--socket", socketPath, "decision", "verify", ...args], {
+      stdout: { write: (value) => { stdout += value; } }, stderr: { write: (value) => assert.fail(value) },
+    });
+    return { exit, stdout };
+  };
+  const verified = await verifyCli(audit.audit_id, "--json");
+  assert.equal(verified.exit, 0);
+  assert.deepEqual(JSON.parse(verified.stdout), audit);
+  assert.equal((await verifyCli(decision.id)).exit, 0);
   assert.equal(audit.active, true);
   assert.deepEqual(audit.actor, decisionOwner);
   assert.equal(audit.confirmed_at, now);
@@ -1497,19 +1508,33 @@ test("resolving consumes one persistent challenge and retraction revokes the app
   assert.equal(withdrawn.retracted_audit_id, retraction.audit_id);
   assert.equal((await readAudit(retraction.audit_id)).decision_sha256, audit.decision_sha256);
 
-  const verifyCli = async (id: string) => {
-    let stdout = "", stderr = "";
-    const exit = await runOstromCli(["--socket", socketPath, "--json", "decision", "verify", id], {
-      stdout: { write: (value) => { stdout += value; } }, stderr: { write: (value) => { stderr += value; } },
-    });
-    return { exit, stdout, stderr };
-  };
-  const verified = await verifyCli(audit.audit_id);
-  assert.equal(verified.exit, 0);
-  assert.deepEqual(JSON.parse(verified.stdout), await readAudit(audit.audit_id));
-  const missing = "audit_missing";
-  assert.equal((await verifyCli(missing)).exit, 1);
+  const inactive = await verifyCli(audit.audit_id, "--json");
+  assert.equal(inactive.exit, 1);
+  assert.deepEqual(JSON.parse(inactive.stdout), { ...withdrawn, reason: "Decision audit is inactive (retracted)" });
+
+  const postponed = store.createDecision(entry);
+  const defer = { action: "defer", ...await issue(postponed.id, "defer") };
+  const postponePath = `/v1/m4/decisions/${postponed.id}/resolve`;
+  assert.equal((await wire(postponePath, defer)).status, 200);
+  const { audit_id: deferredAuditId } = (await wire(postponePath, defer)).data as { audit_id: string };
+  assert.deepEqual(await verifyCli(deferredAuditId), {
+    exit: 1, stdout: "Decision audit action is 'deferred', expected 'approved'\n",
+  });
+  const confirmedDeferred = await verifyCli("--audit", deferredAuditId, "--action", "deferred", "--json");
+  assert.equal(confirmedDeferred.exit, 0);
+  assert.deepEqual(JSON.parse(confirmedDeferred.stdout), await readAudit(deferredAuditId));
+
+  const missing = "audit_00000000-0000-4000-8000-000000000000";
   await assert.rejects(readAudit(missing), { status: 404 });
+  const missingAudit = await verifyCli(missing, "--json");
+  assert.equal(missingAudit.exit, 1);
+  assert.deepEqual(JSON.parse(missingAudit.stdout), { audit_id: missing, reason: "Decision audit not found" });
+
+  const looseId = "audit_not_a_real_id";
+  const looseDecision = await verifyCli(looseId, "--json");
+  assert.equal(looseDecision.exit, 1);
+  assert.equal(JSON.parse(looseDecision.stdout).status, "not_found");
+  assert.deepEqual(await verifyCli("--audit", looseId), { exit: 1, stdout: "Decision audit not found\n" });
   await assert.rejects(client.request("POST", `${auditPath}/${audit.audit_id}`, {}), { status: 404 });
 });
 

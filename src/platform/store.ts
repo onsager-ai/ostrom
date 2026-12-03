@@ -1874,14 +1874,35 @@ export class PlatformStore {
       original.wb_msg_id AS original_wb_msg_id
       FROM decision_outbox o JOIN decision_audit a USING (audit_id)
       LEFT JOIN decision_outbox original ON original.audit_id = a.retracts_audit_id
-      WHERE o.delivery_status <> 'delivered' AND (original.audit_id IS NULL OR original.delivery_status = 'delivered')
+      WHERE o.delivery_status IN ('pending', 'pending_retry')
+        AND (original.audit_id IS NULL OR original.delivery_status = 'delivered')
       ORDER BY o.rowid`);
   }
 
   recordDecisionDelivery(auditId: string, accepted: boolean): void {
     this.db.prepare(`UPDATE decision_outbox SET delivery_status = ?, delivered_at = ?
-      WHERE audit_id = ? AND delivery_status <> 'delivered'`)
+      WHERE audit_id = ? AND delivery_status IN ('pending', 'pending_retry')`)
       .run(accepted ? "delivered" : "pending_retry", accepted ? this.now() : null, auditId);
+  }
+
+  recordDecisionDeliveryMismatch({ decision_id, audit_id }: Pick<DecisionDelivery, "decision_id" | "audit_id">,
+    maxMismatchRetries: number): string | undefined {
+    return this.transaction(() => {
+      const delivery = this.get<{ delivery_status: DecisionDeliveryStatus; thread_mismatches: number }>(`UPDATE decision_outbox
+        SET thread_mismatches = thread_mismatches + 1,
+          delivery_status = CASE WHEN thread_mismatches + 1 >= ? THEN 'failed' ELSE 'pending_retry' END
+        WHERE audit_id = ? AND delivery_status IN ('pending', 'pending_retry')
+        RETURNING delivery_status, thread_mismatches`, maxMismatchRetries, audit_id);
+      if (delivery?.delivery_status !== "failed") return undefined;
+      const mismatches = delivery.thread_mismatches;
+      const summary = `Decision ${decision_id} audit ${audit_id} delivery failed after ${mismatches} wrong-thread responses from T3`;
+      this.recordPolicyEvent({
+        ruleCode: "decision_delivery_failed",
+        summary,
+        detail: { decisionId: decision_id, auditId: audit_id, mismatches },
+      });
+      return summary;
+    });
   }
 
   private recordDecisionAnswer(id: string, input: Omit<AnswerDecisionInput, "status"> & {

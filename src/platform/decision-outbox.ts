@@ -17,37 +17,45 @@ function decisionMessage(delivery: DecisionDelivery): string {
     + `${JSON.stringify(record)}\n\n-- WB_MSG kind=decision from=native:ostrom:decision-outbox id=${wb_msg_id} re=${original_wb_msg_id ?? "none"}`;
 }
 
-export function startDecisionOutbox(store: PlatformStore, { threadId, environmentId, t3Url, tokenPath }: {
+export function startDecisionOutbox(store: PlatformStore, { threadId, environmentId, t3Url, tokenPath, maxMismatchRetries = 3 }: {
   threadId: string;
   environmentId: string;
   t3Url: string;
   tokenPath: string;
+  maxMismatchRetries?: number;
 }, retryMs = 30_000) {
   const shutdown = new AbortController();
   let running: Promise<void> | undefined;
   let dirty = false;
 
-  async function deliver(row: DecisionDelivery): Promise<boolean> {
+  async function deliver(row: DecisionDelivery): Promise<"delivered" | "retry" | "thread_mismatch"> {
     try {
       const token = await readLocalT3Token(tokenPath);
-      if (token === undefined || shutdown.signal.aborted) return false;
+      if (token === undefined || shutdown.signal.aborted) return "retry";
       const client = new T3ControlClient({ mcpUrl: new URL("/mcp", loopbackT3Url(t3Url)).href },
         token, { "t3-mode-limit": "approval-required/default" }, shutdown.signal);
       const result = await client.call<{ threadId?: string; messageId?: string; delivery?: string }>("t3_thread_send", {
         environmentId, threadId, message: decisionMessage(row), mode: "queue", clientRequestId: row.client_request_id,
       });
-      return result.threadId === threadId && typeof result.messageId === "string" && result.messageId.length > 0
-        && (result.delivery === "queued" || result.delivery === "started");
+      if (result.threadId !== threadId) return "thread_mismatch";
+      return typeof result.messageId === "string" && result.messageId.length > 0
+        && (result.delivery === "queued" || result.delivery === "started") ? "delivered" : "retry";
     } catch {
       // The next attempt uses the same request ID, including after an ambiguous T3 response.
-      return false;
+      return "retry";
     }
   }
 
   async function drain(): Promise<void> {
     for (const row of store.pendingDecisionDeliveries()) {
       if (shutdown.signal.aborted) return;
-      store.recordDecisionDelivery(row.audit_id, await deliver(row));
+      const outcome = await deliver(row);
+      if (outcome === "thread_mismatch") {
+        const alert = store.recordDecisionDeliveryMismatch(row, maxMismatchRetries);
+        if (alert !== undefined) console.error(alert);
+      } else {
+        store.recordDecisionDelivery(row.audit_id, outcome === "delivered");
+      }
     }
   }
 

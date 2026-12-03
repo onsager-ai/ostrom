@@ -93,7 +93,7 @@ export interface Decision {
   ownerDeliveryStatus?: DecisionDeliveryStatus;
 }
 
-export type DecisionDeliveryStatus = "pending" | "pending_retry" | "delivered";
+export type DecisionDeliveryStatus = "pending" | "pending_retry" | "delivered" | "failed";
 export type OwnerDecisionAction = "approve" | "defer" | "retract";
 export type DecisionAuditAction = "approved" | "deferred" | "retracted";
 
