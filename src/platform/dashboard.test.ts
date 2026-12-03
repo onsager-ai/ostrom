@@ -1562,9 +1562,8 @@ test("preview renders six Factory formulas and distinguishes unobserved buckets 
     assert.match(promptKpi, /-50% vs S5/);
     assert.match(promptKpi, /S5 1\.7\/hr/);
     assert.match(promptKpi, /S5 reference is 40\/day or 1\.7\/hr/);
-    const customInspection = flatten(functions.factoryChart(withBaselines)).find(({ className }) => className === "chart-step");
-    assert(customInspection);
-    assert.match(previewText(customInspection.children[1]!), /S5 baseline · 1\.7/);
+    const customHit = flatten(functions.factoryChart(withBaselines)).find((node) => node.tag === "button" && !node.className);
+    assert.match(previewText(customHit!), /S5 baseline: 1\.7/);
   } finally {
     store.close();
   }
@@ -2682,6 +2681,31 @@ test("the freshness sheet lists all sources, guards invalid ages and shows curre
   Reflect.apply(sheet.events.get("pointerdown")!, null, [{ target: sheet }]);
   Reflect.apply(sheet.events.get("click")!, null, [{ target: sheet }]);
   assert.equal(sheet.open, false);
+});
+
+test("compact stale snapshot labels name the first source and keep the full accessible label", async () => {
+  const fixture = operationsFixture();
+  let now = Date.parse("2026-12-01T09:00:00Z");
+  class FixedDate extends Date {
+    static override now() { return now; }
+  }
+  const sourceFreshness: SourceFreshness[] = [
+    { key: "semon:codex", source: "Semon · Codex", group: "semon", lastSuccessAt: "2026-12-01T03:00:00Z", stale: true, error: null, status: "stale", cause: null },
+    { key: "semon:kiro", source: "Semon · Kiro", group: "semon", lastSuccessAt: "2026-12-01T08:00:00Z", stale: true, error: null, status: "stale", cause: null },
+    { key: "github:prs", source: "GitHub PRs", group: "github", lastSuccessAt: "2026-12-01T07:00:00Z", stale: true, error: null, status: "stale", cause: null },
+  ];
+  const navigator = { platform: "", onLine: true };
+  const browser = await previewFunctions(true,
+    (path) => path === "/v1/health/summary" ? { ...fixture.health, sourceFreshness } : fixture.responseFor(path),
+    { hash: "#system", mobile: true, globals: { Date: FixedDate, navigator } });
+  await browserTurn();
+  const age = browser.element("snapshot-age");
+  assert.equal(age.textContent, "Stale · Codex (6h) +2");
+  assert.equal(age.attrs.get("aria-label"), "Stale · Semon · Codex (6h ago), Semon · Kiro (1h ago) +1");
+  now += 60 * 60_000;
+  browser.timers.get(1000)?.();
+  assert.equal(age.textContent, "Stale · Codex (7h) +2");
+  assert.equal(age.attrs.get("aria-label"), "Stale · Semon · Codex (7h ago), Semon · Kiro (2h ago) +1");
 });
 
 test("first-load skeletons show only without a snapshot and never outlive an error", async () => {

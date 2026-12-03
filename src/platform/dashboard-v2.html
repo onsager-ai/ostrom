@@ -1222,8 +1222,11 @@ dialog.fleet-inspector {
     const text = offline ? elapsed === null ? "Offline" : `Offline · cached ${ago(elapsed)}`
       : stale.length ? `Stale · ${names.join(", ")}${stale.length > 2 ? ` +${stale.length - 2}` : ""}`
         : elapsed === null ? "" : `Updated ${ago(elapsed)}`;
+    const shortName = (label) => String(label || "").replace(/^Semon\s*·\s*/i, "");
+    const shortAge = (rel) => String(rel || "").replace(/\s+ago$/i, "");
     const concise = compactQuery?.matches && stale.length && !offline
-      ? `Stale · ${stale.length} ${stale.length === 1 ? "source" : "sources"}` : text;
+      ? `Stale · ${shortName(stale[0].source)} (${shortAge(stale[0].relative)})${stale.length > 1 ? ` +${stale.length - 1}` : ""}`
+      : text;
     if (snapshotAge.textContent !== concise) snapshotAge.textContent = concise;
     if (snapshotAge.getAttribute("aria-label") !== text) snapshotAge.setAttribute("aria-label", text);
     snapshotAge.dataset.state = offline ? "offline" : stale.length ? "stale" : "fresh";
