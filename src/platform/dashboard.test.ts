@@ -877,7 +877,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v19"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v20"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -912,6 +912,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
 
 test("preview uses the calm shell and the official monochrome mark with no unsafe DOM sinks", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /\.dec \.t1, \.dec \.description \{[^}]*-webkit-line-clamp: 2; overflow: hidden/);
   assert.match(html, /\.topbar\s*\{[^}]*padding: max\(env\(safe-area-inset-top, 0px\), 10px\)/);
   assert.doesNotMatch(html, /\.topbar\s*\{[^}]*calc\([^)]*safe-area-inset-top/);
   assert.match(html, /color-scheme:\s*light dark/);
@@ -1092,7 +1093,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
     ({ read, decisionsView, decisionContent, goalDetails, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
-      number, percent, hoursText, seriesDefs,
+      number, percent, hoursText, seriesDefs, nextDigestText,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
@@ -1851,11 +1852,17 @@ test("Home prioritizes owner decisions and keeps the Inbox and detail in its sta
     createdAt: fixture.expiry, recommendation: "Revisit this next week" };
   const first = { id: "fixture-urgent", authority: "owner", title: "<urgent fixture decision>", status: "pending", urgency: "incident",
     createdAt: fixture.occurredAt, evidence: { summary: "<fixture evidence>" }, recommendation: "<fixture recommendation>" };
-  const decisions = [followUp, first];
+  const chiefOnly = { ...followUp, id: "chief-only", authority: "chief_pm", title: "Chief PM decision" };
+  const decisions = [followUp, first, chiefOnly];
   const deferred = { ...followUp, id: "fixture-deferred", title: "Deferred fixture", status: "deferred" };
   const browser = await previewFunctions(true, (path) => {
     if (path.startsWith("/v1/decisions?status=pending")) return decisions;
     if (path.startsWith("/v1/decisions?")) return [...decisions, deferred];
+    if (path === "/v1/dashboard") return { generatedAt: fixture.expiry,
+      waits: [{ hostId: "east", threadId: "mcp:launch:one", kind: "user_input", occurredAt: fixture.occurredAt,
+        questions: [{ question: "T3 wait must stay off Home" }] }],
+      policyAlerts: [{ laneId: fixture.lane.id, ruleCode: "pr_green_ci", summary: "CI failure must stay off Home",
+        createdAt: fixture.occurredAt }] };
     if (path === "/v1/hosts") return [{ hostId: "north", label: "Fixture north", connectionState: "connected" },
       { hostId: "south", label: "Fixture south", connectionState: "disconnected" }];
     return fixture.responseFor(path);
@@ -1876,9 +1883,13 @@ test("Home prioritizes owner decisions and keeps the Inbox and detail in its sta
   assert(labels.indexOf(first.title) < labels.indexOf(followUp.title));
   assert(!previewNodes(view).some(({ tag, href }) => ["form", "input", "textarea"].includes(tag) || href === "#control"));
   assert(previewNodes(view).some(({ href, textContent }) => href === "#decisions" && textContent === "2 pending ›"));
+  assert(browser.element("mobile-nav").children.some(({ attrs }) => attrs.get("aria-label") === "Home, 2 pending"));
   assert(previewNodes(view).some(({ href }) => href === "#lane/platform"));
   assert(previewNodes(view).some(({ href, textContent }) => href === "#lanes" && textContent === "1 active ›"));
   assert.doesNotMatch(previewText(attention), /agent waits|Ship it/);
+  assert.doesNotMatch(previewText(attention), /Chief PM decision|T3 wait must stay off Home|CI failure must stay off Home/);
+  assert(previewNodes(view).some(({ className, textContent }) => className.includes("card-freshness") &&
+    textContent.includes("Ostrom decisions")));
   assert.deepEqual(previewNodes(attention).filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
     ["Approve", "Defer", "Approve", "Defer"]);
   assert.doesNotMatch(previewText(attention), /Confirm approval/);
@@ -1898,6 +1909,16 @@ test("Home prioritizes owner decisions and keeps the Inbox and detail in its sta
   await browserTurn();
   assert.equal(browser.element("page-title").textContent, "Home");
   assert.equal(browser.focused.href, detail.href);
+});
+
+test("Home empty attention names the next UTC digest window", async () => {
+  const { functions } = await previewFunctions(true);
+  const nextDigestText = functions.nextDigestText as (nowMs: number) => string;
+  assert.equal(nextDigestText(Date.parse("2026-12-03T00:15:00Z")), "Next digest at 01:00 UTC (in 45m)");
+  assert.equal(nextDigestText(Date.parse("2026-12-03T10:45:00Z")), "Next digest at 13:00 UTC (in 2h 15m)");
+  assert.equal(nextDigestText(Date.parse("2026-12-03T23:15:00Z")), "Next digest at 01:00 UTC (in 1h 45m)");
+  assert.equal(nextDigestText(Date.parse("2026-12-03T12:59:30Z")), "Next digest at 13:00 UTC (in <1m)");
+  assert.equal(nextDigestText(Date.parse("2026-12-03T13:00:00Z")), "Next digest at 01:00 UTC (in 12h 0m)");
 });
 
 test("Decision detail surfaces owner authentication and confirmation expiry inline", async () => {
@@ -2075,7 +2096,7 @@ test("Fleet pins stalled lanes and opens the blocker in Session Inspector", asyn
   await browserTurn();
   const view = browser.element("view");
   assert.match(previewText(view), /1 attention · 0 running · 0 idle/);
-  assert.match(previewText(view), /Needs attention.*Blocked lanes Platform Idle Ship the platform Platform · Control Plane Stalled run .*Inspect session.*Active lanes/);
+  assert.match(previewText(view), /Needs attention.*Blocked lanes Platform Idle 3 alerts Ship the platform Platform · Control Plane Stalled run .*Inspect session.*Active lanes/);
   const card = previewNodes(view).find(({ className }) => className.includes("fleet-attention"));
   assert(card);
   const manager = previewNodes(card).find(({ tag, textContent }) => tag === "button" && textContent === "Inspect session");
@@ -2162,8 +2183,8 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   const find = (label: string) => previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === label);
   const attention = previewNodes(view).find(({ className }) => className.includes("home-decisions"));
   assert(attention);
-  assert.match(previewText(attention), /Manager input · Waiting for input/);
-  assert.doesNotMatch(previewText(attention), /Waiting on Worker|Waiting on CI/);
+  assert.match(previewText(attention), /Nothing needs you · Next digest at 13:00 UTC/);
+  assert.doesNotMatch(previewText(attention), /Waiting for input|Waiting on Worker|Waiting on CI/);
   const cards = previewNodes(view).filter(({ className }) => className.includes("fleet-card") && !className.includes("fleet-cards"));
   const workerCard = cards.find((node) => /Lane worker Waiting on Worker/.test(previewText(node)));
   assert(workerCard);
@@ -2206,7 +2227,7 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   waits = [];
   browser.timers.get(30_000)?.();
   await browserTurn();
-  assert.match(previewText(attention), /Nothing needs you · checked 12s ago/);
+  assert.match(previewText(attention), /Nothing needs you · Next digest at 13:00 UTC/);
 
   browser.navigate("#lane/worker");
   await browserTurn();
@@ -2312,6 +2333,8 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
   ].map((wait) => ({ ...wait, hostId: "east", occurredAt: old }));
   const alerts = [
     { laneId: "score", ruleCode: "budget_warning", summary: "Weekly spend reached the warning threshold", createdAt: old },
+    { laneId: "score", ruleCode: "pr_green_ci", summary: "Score lane CI failed", detail: { repository: "org/score", number: 7 }, createdAt: old },
+    { laneId: "review", ruleCode: "pr_green_ci", summary: "Review lane CI failed", detail: { repository: "org/review", number: 8 }, createdAt: old },
     { laneId: "paused", ruleCode: "two_failure_stop", summary: "Parked Sentinel failed twice", detail: { agentId: "manager-paused" }, createdAt: old },
   ];
   const health = { ...fixture.health, agents, waits: [waits[1], { ...waits[0], occurredAt: now }], activeRuns: [], stalledRuns: [],
@@ -2321,6 +2344,7 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
     if (path === "/v1/health/summary") return health;
     if (path === "/v1/lanes") return lanes;
     if (path === "/v1/goals") return goals;
+    if (path.startsWith("/v1/digest?")) return { window: "13:00Z", markdown: "", sections: { lanes, policyAlerts: alerts } };
     if (path.startsWith("/v1/decisions?")) return [];
     if (path === "/v1/lanes/score/detail") return { lane: lanes[1], currentWeekGoal: goals[1], prs: [], decisions: [], timeline: [] };
     return fixture.responseFor(path);
@@ -2352,33 +2376,18 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
   assert.equal(previewNodes(shortPulseRow).some(({ tag, textContent }) => tag === "button" && textContent === "More"), false);
   assert.doesNotMatch(previewText(pulse), /Obj 3|Stretch OKR|Weekly objective|Portfolio|81\/100|score \(0-1\)|Paused lane|Archived lane/);
 
-  const attention = previewNodes(view).filter(({ className }) => className === "attention-row");
-  assert.match(previewText(attention[0]!), /Review lane manager.*Which review should proceed\?.*Opened 2d ago/);
-  assert.equal(attention[0]?.children.at(-1)?.href, "#lane/review");
-  assert.match(previewText(attention[1]!), /Independent session · Waiting for approval.*Approve the replay\?.*Opened 2d ago/);
-  attention[1]?.children.at(-1)?.events.get("click")?.();
-  assert.equal(browser.element("session-inspector").open, true);
-  assert.match(previewText(browser.element("inspector-data")), /Waiting for approval.*Approve the replay\?/);
-  assert.equal(attention.length, 4, "parked wait and policy alert are filtered from Home");
-  assert(attention.every((node) => !/Parked thread|Parked Sentinel/.test(previewText(node))));
-  const longWait = attention[2]!;
-  const budgetAlert = attention[3]!;
-  assert.match(previewText(budgetAlert), /Score lane Weekly spend reached the warning threshold Opened 2d ago/);
-  assert(budgetAlert.children.some(({ href }) => href === "#lane/score"));
-  const detailToggle = previewNodes(longWait).find(({ tag, textContent }) => tag === "button" && textContent === "More");
-  assert(detailToggle);
-  assert.equal(detailToggle.attrs.get("aria-expanded"), "false");
-  assert.doesNotMatch(previewText(longWait), /line 10/);
-  detailToggle.events.get("click")?.();
-  assert.equal(detailToggle.attrs.get("aria-expanded"), "true");
-  assert.equal(detailToggle.textContent, "Less");
-  assert.match(previewText(longWait), /line 10/);
-  detailToggle.events.get("click")?.();
-  assert.equal(detailToggle.attrs.get("aria-expanded"), "false");
+  const attention = previewNodes(view).find(({ className }) => className.includes("home-decisions"));
+  assert(attention);
+  assert.match(previewText(attention), /Nothing needs you · Next digest at 13:00 UTC/);
+  assert.doesNotMatch(previewText(attention), /Which review should proceed|Approve the replay|Weekly spend reached|Parked thread/);
 
   browser.navigate("#lanes");
   await browserTurn();
   assert.match(previewText(view), /1 attention · 1 running · 3 idle/);
+  const reviewCard = previewNodes(view).find((node) => node.className.includes("fleet-card") &&
+    !node.className.includes("fleet-cards") && /Review lane/.test(previewText(node)));
+  assert(reviewCard);
+  assert(previewNodes(reviewCard).some(({ className, textContent }) => className.includes("pill") && textContent === "1 alert"));
   const headings = previewNodes(view).filter(({ textContent }) => ["Lane goals", "Needs attention"].includes(textContent));
   assert.equal(headings.length, 2);
   assert(headings.every(({ tag, className }) => tag === "h2" && className === "section-heading"));
@@ -2386,6 +2395,10 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
   previewNodes(view).find(({ textContent }) => textContent === "All lanes")?.events.get("click")?.();
   assert.match(previewText(view), /Paused and archived.*Paused lane.*Archived lane/);
   assert.match(previewText(view), /1 attention · 1 running · 3 idle/);
+  const scoreCard = previewNodes(view).find((node) => node.className.includes("fleet-card") &&
+    !node.className.includes("fleet-cards") && /Score lane/.test(previewText(node)));
+  assert(scoreCard);
+  assert(previewNodes(scoreCard).some(({ className, textContent }) => className.includes("pill") && textContent === "2 alerts"));
 
   const orchestration = previewNodes(view).find(({ href }) => href === "#lanes/orchestration");
   assert(orchestration);
@@ -2395,6 +2408,7 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
 
   browser.navigate("#lane/score");
   await browserTurn();
+  assert.match(previewText(view), /Policy Alerts.*Weekly spend reached the warning threshold.*Score lane CI failed/);
   assert.match(previewText(view), /Updated 2d ago · stale.*73% · target 70%.*Data foundation/);
   assert.doesNotMatch(previewText(view), /0\.73\/0\.7|OKR score|Weekly objective|Portfolio|data foundation/);
 });
@@ -2432,7 +2446,7 @@ test("Fleet keeps finished and stale sessions out of the overview and pages thei
   const panel = browser.element("fleet-sheet-panel");
   const sheet = browser.element("fleet-lane-sheet");
   const find = (root: PreviewTestElement, label: string) => previewNodes(root).find(({ tag, textContent }) => tag === "button" && textContent === label);
-  assert.match(previewText(view), /0 attention · 1 running · 1 idle .*Platform Running Ship the platform Inspect session A Worker Sol .*History \(403\)/);
+  assert.match(previewText(view), /0 attention · 1 running · 1 idle .*Platform Running 3 alerts Ship the platform Inspect session A Worker Sol .*History \(403\)/);
   assert.doesNotMatch(previewText(view), /Finished task|Stale task|Quiet lane/);
   assert.equal(previewNodes(view).some(({ tag }) => tag === "input" || tag === "form"), false);
   find(view, "1 idle lane")?.events.get("click")?.();
@@ -2676,7 +2690,7 @@ test("Fleet shows lanes without sessions under All lanes", async () => {
   assert.match(previewText(view), /0 attention · 0 running · 1 idle.*No active lanes.*1 idle lane/);
   assert.doesNotMatch(previewText(view), /Platform/);
   previewNodes(view).find(({ textContent }) => textContent === "All lanes")?.events.get("click")?.();
-  assert.match(previewText(view), /Platform Idle Ship the platform Inspect session/);
+  assert.match(previewText(view), /Platform Idle 3 alerts Ship the platform Inspect session/);
 });
 
 test("refresh backs off through 2, 5, 10 and 30 seconds, keeps stale data, and resets on recovery", async () => {
@@ -3027,7 +3041,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v19", "ostrom-shell-v18", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v20", "ostrom-shell-v18", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"], ["ostrom-preview-theme", "system"]];
     const localItems = new Map([...preferences, ["ostrom-snapshot-v1:/v1/health/summary", "legacy snapshot"]]);
@@ -3468,6 +3482,29 @@ test("Settings shows its observed SLO, probe freshness and running build", async
   assert.match(previewText(view), /Availability \(SLO\) 99\.9% · 30d/);
 });
 
+test("Pulse freshness uses the newest goal across all active lanes", async () => {
+  const fixture = operationsFixture();
+  const now = Date.parse("2026-12-03T08:00:00Z");
+  class FixedDate extends Date {
+    static override now() { return now; }
+  }
+  const lanes = Array.from({ length: 5 }, (_, index) => ({ ...fixture.lane,
+    id: `lane-${index}`, slug: `lane-${index}`, name: `Lane ${index}` }));
+  const updated = [30, 40, 2 * 24 * 60, 3 * 24 * 60, 5];
+  const goals = lanes.map((lane, index) => ({ ...fixture.goal, laneId: lane.id,
+    updatedAt: new Date(now - updated[index]! * 60_000).toISOString() }));
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/lanes") return lanes;
+    if (path === "/v1/goals") return goals;
+    if (path.startsWith("/v1/decisions?")) return [];
+    return fixture.responseFor(path);
+  }, { hash: "#home", globals: { Date: FixedDate } });
+  await browserTurn();
+  const freshness = previewNodes(browser.element("view")).find(({ className, textContent }) =>
+    className.includes("card-freshness") && textContent.includes("Ostrom goals"));
+  assert.equal(freshness?.textContent, "Updated 5m ago · 3 of 5 lanes updated in 24h · Ostrom goals");
+});
+
 test("Home and Analytics cards each name the data source and age independently", async () => {
   const fixture = operationsFixture();
   const now = Date.parse("2026-12-03T08:00:00Z");
@@ -3495,7 +3532,7 @@ test("Home and Analytics cards each name the data source and age independently",
     .map(({ textContent }) => textContent);
   await browserTurn();
   assert.deepEqual(metadata(), [
-    "Updated 2m ago · Ostrom", "Updated 3h ago · Ostrom goals", "Updated 5h ago · stale · GitHub",
+    "Updated 2m ago · Ostrom decisions", "Updated 3h ago · 1 of 1 lanes updated in 24h · Ostrom goals", "Updated 5h ago · stale · GitHub",
   ]);
   browser.navigate("#analytics");
   await browserTurn();

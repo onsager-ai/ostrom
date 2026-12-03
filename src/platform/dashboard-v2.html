@@ -239,7 +239,7 @@ a { color: inherit; text-decoration: none }
 .row > .dot { width: 8px; height: 8px }
 .dec { display: grid; border-radius: var(--radius-row); gap: 8px; padding: 12px 14px; min-width: 0 }
 .dec-top { min-height: 44px; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between }
-.dec .t1, .dec .description { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
+.dec .t1, .dec .description { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere }
 .age { font-size: 13px; color: var(--muted); white-space: nowrap; line-height: 1.3 }
 .age.late { color: var(--amber); font-weight: 600 }
 .callout {
@@ -333,7 +333,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 @media (width >= 1024px) {
   .inbox-item[aria-current="true"] { background-color: var(--raised) }
 }
-.inbox-item .t1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
+.inbox-item .t1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: 13px; color: var(--muted) }
 .meta > * + *::before { content: "·"; margin-right: 6px; color: var(--muted) }
 .inbox-pane { display: grid; align-content: start; gap: 12px; min-width: 0 }
@@ -419,6 +419,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-lane-title { min-width: 44px; min-height: 44px; text-align: start }
 .fleet-card { gap: 8px; padding-block: 12px }
 .fleet-card-head > h3 { min-width: 0 }
+.fleet-card-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
 .fleet-attention { border-inline-start: 3px solid var(--amber) }
 .fleet-attention-copy { overflow-wrap: anywhere }
 .fleet-warn, .fleet-session-state.waiting { color: var(--amber) }
@@ -615,10 +616,6 @@ dialog.fleet-inspector {
 .goal-summary a, .weekly-goal .goal-plan a {
   display: inline-block; min-width: 44px; min-height: 44px; align-content: center; overflow-wrap: anywhere;
 }
-.attention-row { display: grid; gap: 8px; padding: 12px 14px }
-.attention-row .link-row { display: inline-flex; align-items: center; justify-self: start }
-.attention-row .description { overflow-wrap: anywhere }
-.attention-detail-toggle { min-height: 44px; text-decoration: underline }
 .home-lanes .t2 { white-space: normal }
 .pulse-row { display: grid; gap: 0; padding: 0 }
 .pulse-row > a { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 52px; padding: 8px 14px }
@@ -1646,7 +1643,7 @@ dialog.fleet-inspector {
     }
   }
   function updateBadge(decisions) {
-    const pending = decisions?.filter(({ status }) => status === "pending").length;
+    const pending = decisions?.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm").length;
     for (const { page, label, item, badge } of navItems) {
       if (page !== "home") continue;
       badge.textContent = pending ? number(pending) : "";
@@ -1982,23 +1979,6 @@ dialog.fleet-inspector {
   const homeDecisionLimit = 3;
   const section = (title, more, body, ...metadata) => group("section", "band-group",
     group("div", "sh", el("h2", title, "section-heading"), ...(more ? [more] : [])), ...metadata, body);
-  function attentionDetail(detail) {
-    const full = String(detail);
-    const maximum = 135;
-    if (full.length <= maximum) return note(full);
-    const prefix = full.slice(0, maximum).replace(/\s+\S*$/, "").trimEnd();
-    const content = el("span", `${prefix}…`);
-    const summary = note("");
-    const toggle = button("More", () => {
-      const expanded = toggle.getAttribute("aria-expanded") === "true";
-      toggle.setAttribute("aria-expanded", String(!expanded));
-      toggle.textContent = expanded ? "More" : "Less";
-      content.textContent = expanded ? `${prefix}…` : full;
-    }, "attention-detail-toggle");
-    toggle.setAttribute("aria-expanded", "false");
-    summary.append(content, el("span", " "), toggle);
-    return summary;
-  }
   function pulseGoalDetail(detail) {
     const full = String(detail);
     const maximum = 100;
@@ -2016,17 +1996,6 @@ dialog.fleet-inspector {
     toggle.setAttribute("aria-expanded", "false");
     return { content, toggle };
   }
-  const isParkedAttentionItem = (lane, agent) => Boolean(
-    lane && (lane.status === "paused" || lane.status === "archived" || /\bparked\b/i.test(lane.name))
-    || agent && /\bparked\b/i.test(agent.label ?? agent.displayName ?? agent.title ?? ""));
-  function attentionItem(title, detail, at, lane, agent, health, wait) {
-    const action = lane ? link("Open lane ›", laneHref(lane), "link-row")
-      : agent ? fleetOpener("Inspect session", () => showSessionInspector(undefined, {
-        agent, status: wait ? "waiting" : agent.status, wait,
-      }, health), "link-row")
-        : link("Open System ›", "#system", "link-row");
-    return group("article", "attention-row", el("strong", title), ...(detail ? [attentionDetail(detail)] : []), age(at, "Opened "), action);
-  }
   function mountAttention(target) {
     const attention = el("div", "", "card list home-decisions");
     const metadata = cardFreshness();
@@ -2039,18 +2008,14 @@ dialog.fleet-inspector {
     let shownKey;
     let pending = [];
     let recent = [];
-    let waits = [];
-    let alerts = [];
-    let checkedAt;
     let laneNames = new Map();
     function renderAttention() {
       attentionMore.textContent = pending.length ? `${number(pending.length)} pending ›` : "Inbox ›";
       const shown = pending.slice(0, homeDecisionLimit);
       const empty = attention.querySelector(".attention-empty") ?? el("p", "", "muted empty-row attention-empty");
-      empty.dataset.attentionCheckedAt = checkedAt;
+      empty.dataset.nextDigest = "";
       updateAttentionAge(empty);
-      const key = [shown, recent, waits.map(({ health, ...item }) => item), alerts.map(({ health, ...item }) => item),
-        [...laneNames], pending.length];
+      const key = [shown, recent, [...laneNames], pending.length];
       if (sameData(key, shownKey) || decisionConfirmationOpen(attention) || decisionConfirmationOpen(outcomes)) return;
       shownKey = key;
       const extra = pending.length - shown.length;
@@ -2063,47 +2028,37 @@ dialog.fleet-inspector {
       });
       attention.replaceChildren(...shown.map(card),
         ...(extra > 0 ? [link(`${number(extra)} more in Inbox ›`, "#decisions", "row link-row")] : []),
-        ...waits.map(({ wait, title, lane, agent, health }) => {
-          const label = wait.kind === "approval" ? "Waiting for approval" : "Waiting for input";
-          const detail = [lane?.name, waitQuestion(wait)].filter(Boolean).join(" · ");
-          return attentionItem(`${title} · ${label}`, detail, wait.occurredAt, lane, agent, health, wait);
-        }),
-        ...alerts.map(({ alert, lane, agent, health }) => attentionItem(
-          lane?.name ?? (agent ? sessionLabel(agent) : firstText(alert.detail?.repository) ?? "Fleet"),
-          alert.summary, alert.createdAt, lane, agent, health)),
-        ...(!shown.length && !waits.length && !alerts.length ? [empty] : []));
+        ...(!shown.length ? [empty] : []));
       history.hidden = !recent.length;
       outcomes.replaceChildren(...recent.map(card));
     }
     load(attention, () => Promise.all([
-      read("/v1/dashboard"), read(decisionsPath), read("/v1/lanes"), read("/v1/health/summary"),
-    ]), ([dashboard, decisions, lanes, health]) => {
+      read("/v1/dashboard"), read(decisionsPath), read("/v1/lanes"),
+    ]), ([dashboard, decisions, lanes]) => {
       laneNames = new Map(lanes.map((lane) => [lane.id, lane.name]));
-      pending = decisions.filter(({ status }) => status === "pending").sort(priorityDecisionFirst);
+      pending = decisions.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm")
+        .sort(priorityDecisionFirst);
       recent = decisions.filter(({ id, ownerDeliveryStatus }) => ownerDeliveryStatus &&
         (ownerDeliveryStatus !== "delivered" || recentDecisionIds.has(id)))
         .sort((a, b) => b.decidedAt.localeCompare(a.decidedAt)).slice(0, homeDecisionLimit);
-      const { laneByAgent } = fleetScope(lanes, health.agents);
-      waits = dashboard.waits.map((wait) => {
-        const { title, agent, laneId } = waitOwner(wait, health, lanes);
-        const lane = laneByAgent.get(agent?.id) ?? lanes.find(({ id }) => id === laneId);
-        return { wait, title, lane, agent, health };
-      }).filter(({ lane, agent }) => !isParkedAttentionItem(lane, agent));
-      alerts = policyAlerts(dashboard.policyAlerts ?? [], health.githubPrs).filter(isOwnerAlert).map((alert) => {
-        const agent = health.agents.find(({ id }) => id === alert.detail?.agentId);
-        const lane = alertLane(alert, lanes) ?? laneByAgent.get(agent?.id);
-        return { alert, lane, agent, health };
-      }).filter(({ lane, agent }) => !isParkedAttentionItem(lane, agent));
-      checkedAt = dashboard.generatedAt;
-      const t3 = cardSource(health.sourceFreshness, "t3");
-      showCardFreshness(metadata, t3?.stale ? "T3" : "Ostrom", t3?.stale ? t3.lastSuccessAt : checkedAt,
-        freshnessThresholdMs, t3?.stale ? t3.status : undefined);
+      updateBadge(pending);
+      showCardFreshness(metadata, "Ostrom decisions", dashboard.generatedAt);
       renderAttention();
     });
   }
+  function nextDigestText(nowMs = Date.now()) {
+    const today = Math.floor(nowMs / dayMs) * dayMs;
+    const next = [today + 60 * 60_000, today + 13 * 60 * 60_000, today + dayMs + 60 * 60_000]
+      .find((at) => at > nowMs);
+    const remaining = next - nowMs;
+    const minutes = Math.ceil(remaining / 60_000);
+    const wait = remaining < 60_000 ? "<1m" : minutes < 60 ? `${minutes}m`
+      : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+    const hour = new Date(next).getUTCHours();
+    return `Next digest at ${String(hour).padStart(2, "0")}:00 UTC (in ${wait})`;
+  }
   function updateAttentionAge(node) {
-    const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(node.dataset.attentionCheckedAt)) / 1000));
-    node.textContent = Number.isFinite(seconds) ? `Nothing needs you · checked ${seconds}s ago` : "Nothing needs you";
+    node.textContent = `Nothing needs you · ${nextDigestText()}`;
   }
   function overviewView(target) {
     mountAttention(target);
@@ -2121,9 +2076,13 @@ dialog.fleet-inspector {
       const rank = { risk: 0, waiting: 1, active: 2 };
       const open = activeLaneEntries(entries).sort((a, b) => rank[a.state] - rank[b.state]);
       const top = open.slice(0, pulseLimit);
-      const oldestGoal = Math.min(...top.map(({ goal }) => Date.parse(goal?.updatedAt)).filter(Number.isFinite));
-      showCardFreshness(pulseAge, Number.isFinite(oldestGoal) ? "Ostrom goals" : "Ostrom",
-        Number.isFinite(oldestGoal) ? oldestGoal : health.generatedAt, Number.isFinite(oldestGoal) ? dayMs : freshnessThresholdMs);
+      const now = Date.now();
+      const goalTimes = open.map(({ goal }) => Date.parse(goal?.updatedAt)).filter(Number.isFinite);
+      const newestGoal = goalTimes.length ? Math.max(...goalTimes) : NaN;
+      const updatedIn24h = goalTimes.filter((ts) => now - ts <= dayMs).length;
+      const pulseSource = open.length ? `${number(updatedIn24h)} of ${number(open.length)} lanes updated in 24h · Ostrom goals` : "Ostrom goals";
+      showCardFreshness(pulseAge, Number.isFinite(newestGoal) ? pulseSource : "Ostrom",
+        Number.isFinite(newestGoal) ? newestGoal : health.generatedAt, Number.isFinite(newestGoal) ? dayMs : freshnessThresholdMs);
       pulseMore.textContent = open.length > top.length ? `Top ${top.length} of ${number(open.length)} active ›` : `${number(open.length)} active ›`;
       pulse.replaceChildren(...(top.length ? top.map(({ lane, state, goal, waiting }) => {
         const row = group("div", "row pulse-row");
@@ -3292,10 +3251,13 @@ dialog.fleet-inspector {
       ?? live.find(({ status }) => status === "waiting") ?? manager ?? live[0];
     const status = current?.status === "running" ? "Running" : current?.status === "waiting"
       ? input ? inputWaitLabel(input.wait, input.run) : sessionStatus(current.status, current.agent, current.wait) : "Idle";
+    const alertCount = entry.alerts?.length ?? 0;
     const visible = workers.slice(0, 3);
     const open = (session, trigger) => inspect(entry, session, trigger);
     return group("article", `fleet-box fleet-card${blocker ? " fleet-attention" : ""}`,
-      group("div", "fleet-card-head", title, pill(status, input ? "warn" : status === "Running" ? "good" : "")),
+      group("div", "fleet-card-head", title, group("span", "fleet-card-badges",
+        pill(status, input ? "warn" : status === "Running" ? "good" : ""),
+        ...(alertCount ? [pill(`${number(alertCount)} ${alertCount === 1 ? "alert" : "alerts"}`, "warn")] : []))),
       ...laneGoalContent(goal, lane, openGoals),
       ...(blocker && blocker.label !== "Waiting for input" ? [fleetBlocker(blocker)] : []),
       fleetOpener("Inspect session", (trigger) => inspect(entry, blocker?.session ?? current, trigger), "fleet-action"),
@@ -5089,7 +5051,7 @@ dialog.fleet-inspector {
   if (token || proxyAuth) {
     setInterval(() => {
       updateSnapshotAge();
-      for (const node of view.querySelectorAll("[data-attention-checked-at]")) updateAttentionAge(node);
+      for (const node of view.querySelectorAll("[data-next-digest]")) updateAttentionAge(node);
       const now = Date.now();
       for (const node of view.querySelectorAll(".card-freshness[data-observed-at]")) updateCardFreshness(node, now);
     }, 1000);
