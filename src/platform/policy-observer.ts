@@ -70,15 +70,10 @@ export function readPlatformHealth(store: PlatformStore, {
 }: HealthOptions) {
   const timestamp = new Date(now).getTime();
   const hosts = store.listT3HostStates();
-  const agents = store.listAgents();
+  const activeRuns = store.listLiveRuns();
+  const agents = store.listHealthAgents(new Date(timestamp - 86_400_000).toISOString(), activeRuns.map(({ agentId }) => agentId));
   const agentById = new Map(agents.map((agent) => [agent.id, agent]));
-  const runs = store.listRuns();
-  const activeRuns = runs.filter((run) => liveStatuses.has(run.status));
-  const latestByAgent = new Map<string, Run>();
-  for (const run of runs) {
-    const previous = latestByAgent.get(run.agentId);
-    if (previous === undefined || runTime(run) > runTime(previous)) latestByAgent.set(run.agentId, run);
-  }
+  const latestByAgent = new Map(store.listLatestHealthRuns(agents.map(({ id }) => id)).map((run) => [run.agentId, run]));
   const stalledRuns = activeRuns.filter((run) => {
     const agent = agentById.get(run.agentId);
     const reason = agent?.delegation?.waitingFor;
@@ -106,6 +101,7 @@ export function readPlatformHealth(store: PlatformStore, {
     .map(({ laneId, requestedBy, category, createdAt }) => ({ laneId, requestedBy, category, createdAt }));
   return {
     hosts, agents, activeRuns, stalledRuns, latestRuns, laneDecisionRefs, tokenExpiryWarnings,
+    laneAgentCounts: store.countLaneAgentHistory(),
     factory: store.readFactoryMetrics(new Date(now).toISOString()),
     ownerQuestionCardsByDay: ownerQuestionCardsByDay(store, now, 7),
     githubPrs: store.listGitHubPrChecks(),

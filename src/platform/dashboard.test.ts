@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
+import { createGunzip } from "node:zlib";
 
 import { adoptionSnapshot, publicationEvent } from "./adoption.fixture.ts";
 import { startPlatformApiServer } from "./api.ts";
@@ -43,9 +44,11 @@ function read(base: URL, path: string, headers: OutgoingHttpHeaders = {}, method
   return new Promise<{ status: number | undefined; headers: OutgoingHttpHeaders; body: string }>((resolve, reject) => {
     const req = request(base, { path, headers, method }, (response) => {
       let body = "";
-      response.setEncoding("utf8").on("data", (chunk: string) => { body += chunk; });
       response.on("error", reject);
-      response.on("end", () => resolve({ status: response.statusCode, headers: response.headers, body }));
+      const stream = response.headers["content-encoding"] === "gzip" ? response.pipe(createGunzip()) : response;
+      stream.setEncoding("utf8").on("data", (chunk: string) => { body += chunk; });
+      stream.on("error", reject);
+      stream.on("end", () => resolve({ status: response.statusCode, headers: response.headers, body }));
     });
     req.on("connect", (response, socket) => {
       socket.destroy();
@@ -111,6 +114,17 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
       }
 
       assert.equal((await read(url, "/?style=b")).status, 404);
+      for (const [path, expected] of [["/", previewHtml], ["/v1/health", '{"ok":true}\n']] as const) {
+        const compressed = await read(url, path, { ...headers, "accept-encoding": "br, gzip" });
+        assert.equal(compressed.status, 200);
+        assert.equal(compressed.headers["content-encoding"], "gzip");
+        assert.equal(compressed.headers.vary, "Accept-Encoding");
+        assert.equal(compressed.body, expected);
+        const plain = await read(url, path, { ...headers, "accept-encoding": "gzip;q=0" });
+        assert.equal(plain.headers["content-encoding"], undefined);
+        assert.equal(plain.headers.vary, "Accept-Encoding");
+        assert.equal(plain.body, expected);
+      }
       assert.equal((await read(url, "/previews?style=b")).status, 404);
       assert.equal((await read(url, "/v1/hosts")).status, 401);
       assert.equal((await read(url, "/v1/unknown")).status, 401);
@@ -3313,6 +3327,49 @@ test("Control keeps legacy pairing and host status visible when owner-only reads
   assert.match(content, /Dashboard access was denied/);
   assert.match(content, /Fixture OAuth machine T3 Code · reachable OAuth/);
   assert.match(content, /Pair new machine.*Browser approval.*12-character host code/);
+});
+
+test("the dashboard logs upstream timeouts, connection failures and 502 responses", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ostrom-proxy-test-"));
+  const socketPath = join(directory, "api.sock");
+  const upstream = createServer((incoming, outgoing) => {
+    if (incoming.url === "/v1/dashboard") return;
+    if (incoming.url?.startsWith("/v1/health/summary")) {
+      incoming.socket.destroy();
+      return;
+    }
+    outgoing.writeHead(502).end('{"error":"upstream unavailable"}');
+  });
+  await new Promise<void>((resolve, reject) => {
+    upstream.once("error", reject);
+    upstream.listen(socketPath, resolve);
+  });
+  t.after(async () => {
+    upstream.closeAllConnections();
+    await new Promise<void>((resolve, reject) => upstream.close((error) => error ? reject(error) : resolve()));
+    await rm(directory, { recursive: true, force: true });
+  });
+  const dashboard = await startPlatformDashboard({ socketPath });
+  t.after(() => dashboard.close());
+  const url = new URL(dashboard.url);
+  const authorization = "Bearer " + new URLSearchParams(url.hash.slice(1)).get("token");
+  const log = t.mock.method(console, "error", (..._args: unknown[]) => {});
+
+  for (const [path, pathname, reason] of [
+    ["/v1/dashboard", "/v1/dashboard", "ETIMEDOUT"],
+    ["/v1/health/summary?private=fixture-query", "/v1/health/summary", "ECONNRESET"],
+    ["/v1/lanes/fixture-identifier", "/v1/lanes/[redacted]", "Upstream HTTP 502"],
+  ] as const) {
+    const result = await read(url, path, { authorization });
+    assert.equal(result.status, 502);
+    const call = log.mock.calls.at(-1);
+    assert(call);
+    const { elapsedMs } = call.arguments[1] as { elapsedMs: number };
+    assert.deepEqual(call.arguments, ["Platform API proxy failure", { method: "GET", pathname, elapsedMs, reason }]);
+    assert(Number.isInteger(elapsedMs) && elapsedMs >= 0);
+    if (reason === "ETIMEDOUT") assert(elapsedMs >= 4_900);
+  }
+  assert.equal(log.mock.callCount(), 3);
 });
 
 test("the dashboard forwards Access assertions on dashboard summaries and M4 reads", async (t) => {

@@ -520,6 +520,7 @@ const agentColumns = `id, role, lane_id AS laneId, connector_kind AS connectorKi
   host_id AS hostId, external_ref AS externalRef, label, status, last_seen_at AS lastSeenAt,
   delegation_json AS delegation, updated_at AS updatedAt`;
 type AgentRow = Omit<Agent, "delegation"> & { delegation: string | null };
+const liveRunStatuses = "'running', 'waiting_input', 'waiting_approval', 'stalled'";
 function agentFromRow(row: AgentRow): Agent {
   return { ...row, delegation: row.delegation === null ? null : JSON.parse(row.delegation) as Agent["delegation"] };
 }
@@ -2983,6 +2984,40 @@ export class PlatformStore {
     return this.all<AgentRow>(`SELECT ${agentColumns} FROM agent ORDER BY id`).map(agentFromRow);
   }
 
+  listHealthAgents(recentSince: string, liveAgentIds: readonly string[]): Agent[] {
+    return this.all<AgentRow>(`WITH required AS MATERIALIZED (
+      SELECT id FROM agent
+      WHERE role IN ('manager', 'chief_pm', 'sentinel') OR status IN ('active', 'waiting')
+        OR id IN (SELECT owner_agent_id FROM lane WHERE owner_agent_id IS NOT NULL)
+        OR id IN (SELECT value FROM json_each(?))
+        OR (connector_kind = 't3' AND EXISTS (
+          SELECT 1 FROM t3_pending_wait AS wait
+          WHERE wait.host_id = agent.host_id AND wait.resolved_at IS NULL
+            AND wait.thread_id = substr(agent.external_ref, instr(agent.external_ref, '/') + 1)
+        ))
+    ), recent AS (
+      SELECT id FROM agent WHERE updated_at >= ? AND id NOT IN (SELECT id FROM required)
+        AND id IN (SELECT agent_id FROM run WHERE status IN ('completed', 'failed', 'interrupted', 'cancelled'))
+      ORDER BY updated_at DESC, id LIMIT 50
+    )
+    SELECT ${agentColumns} FROM agent WHERE id IN (SELECT id FROM required UNION ALL SELECT id FROM recent)
+    ORDER BY id`, JSON.stringify(liveAgentIds), recentSince).map(agentFromRow);
+  }
+
+  countLaneAgentHistory(): { laneId: string; finished: number; stale: number }[] {
+    // Count inactive agents with settled runs, and offline agents without any run.
+    return this.all(`WITH run_presence AS (
+      SELECT agent_id, max(status IN (${liveRunStatuses})) AS live FROM run GROUP BY agent_id
+    )
+    SELECT coalesce(agent.lane_id, owner_lane.id) AS laneId,
+      count(*) FILTER (WHERE run_presence.live = 0) AS finished,
+      count(*) FILTER (WHERE run_presence.live IS NULL AND agent.status = 'offline') AS stale
+    FROM agent LEFT JOIN run_presence ON run_presence.agent_id = agent.id
+    LEFT JOIN lane AS owner_lane ON agent.lane_id IS NULL AND owner_lane.owner_agent_id = agent.id
+    WHERE coalesce(agent.lane_id, owner_lane.id) IS NOT NULL AND agent.status NOT IN ('active', 'waiting')
+    GROUP BY laneId ORDER BY laneId`);
+  }
+
   getAgent(id: string): Agent | null {
     const row = this.get<AgentRow>(`SELECT ${agentColumns} FROM agent WHERE id = ?`, id);
     return row === null ? null : agentFromRow(row);
@@ -3037,6 +3072,21 @@ export class PlatformStore {
 
   listRuns(): Run[] {
     return this.all<RunRow>(`SELECT ${runColumns} FROM run ORDER BY id`).map(runFromRow);
+  }
+
+  listLiveRuns(): Run[] {
+    return this.all<RunRow>(`SELECT ${runColumns} FROM run WHERE status IN (${liveRunStatuses}) ORDER BY id`).map(runFromRow);
+  }
+
+  listLatestHealthRuns(agentIds: readonly string[]): Pick<Run, "id" | "agentId" | "status" | "model" | "startedAt" | "completedAt" | "updatedAt">[] {
+    return this.all(`WITH ranked AS (
+      SELECT id, agent_id, status, model, started_at, completed_at, updated_at,
+        row_number() OVER (PARTITION BY agent_id ORDER BY coalesce(started_at, completed_at, updated_at) DESC, id) AS rank,
+        min(id) OVER (PARTITION BY agent_id) AS first_id
+      FROM run WHERE agent_id IN (SELECT value FROM json_each(?))
+    )
+    SELECT id, agent_id AS agentId, status, model, started_at AS startedAt, completed_at AS completedAt, updated_at AS updatedAt
+    FROM ranked WHERE rank = 1 ORDER BY first_id`, JSON.stringify(agentIds));
   }
 
   listT3LatestRunRefs(hostId: string): Map<string, string> {
