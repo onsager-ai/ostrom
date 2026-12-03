@@ -1551,7 +1551,8 @@ test("retraction remains available after decision expiry while pending decisions
   const pendingApproval = await issue(pending.id, "approve");
   const pendingDefer = await issue(pending.id, "defer");
   now = "2026-12-02T12:02:00.001Z";
-  assert.equal((await issue(pending.id, "retract").catch((error: { status?: number }) => error)).status, 409);
+  const retractError = await issue(pending.id, "retract").catch((error: { status?: number }) => error);
+  assert.equal("status" in retractError ? retractError.status : undefined, 409);
   assert.equal((await wire(`/v1/m4/decisions/${pending.id}/resolve`, { action: "approve", ...pendingApproval })).status, 410);
   assert.equal((await wire(`/v1/m4/decisions/${pending.id}/resolve`, { action: "defer", ...pendingDefer })).status, 410);
 });
