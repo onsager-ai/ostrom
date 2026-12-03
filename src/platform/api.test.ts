@@ -75,9 +75,9 @@ test("health exposes source freshness, spend exposes Semon freshness, and hosts 
   }>("GET", "/v1/health/summary");
   assert.equal(staleThresholdMinutes, 120);
   assert.deepEqual(sourceFreshness.find(({ key }) => key === "t3:alpha"), {
-    key: "t3:alpha", source: "T3 · Host alpha", group: "t3", lastSuccessAt: observedAt, stale: false, error: null,
+    key: "t3:alpha", source: "T3 · Host alpha", group: "t3", lastSuccessAt: observedAt, stale: false, error: null, status: "fresh", cause: null,
   });
-  const codex = { key: "semon:codex", source: "Semon · Codex", group: "semon", lastSuccessAt: observedAt, stale: false, error: null };
+  const codex = { key: "semon:codex", source: "Semon · Codex", group: "semon", lastSuccessAt: observedAt, stale: false, error: null, status: "fresh", cause: null };
   assert.deepEqual(sourceFreshness.filter(({ group }) => group === "semon"), [codex]);
   for (const query of ["", "?includeLanes=true"]) {
     const { providerFreshness } = await client.request<{ providerFreshness: SourceFreshness[] }>("GET", `/v1/spend/summary${query}`);

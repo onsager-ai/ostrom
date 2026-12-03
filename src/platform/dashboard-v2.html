@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ostrom</title>
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
@@ -24,15 +24,15 @@
   --line: light-dark(rgba(15, 18, 24, .08), rgba(255, 255, 255, .07));
   --card-border: light-dark(rgba(15, 18, 24, .08), transparent);
   --ink: light-dark(#0f1218, #eef1f6);
-  --muted: light-dark(#5f6779, #8b93a5);
-  --accent: light-dark(#0b7a84, #5cc8d0);
+  --muted: light-dark(#505c6e, #a6afc1);
+  --accent: light-dark(#08666f, #75d3d9);
   --on-accent: light-dark(#ffffff, #08262a);
   --emerald: var(--accent);
-  --wash: color-mix(in srgb, var(--accent) 14%, transparent);
+  --wash: light-dark(#e2eeef, #1c343c);
   --hover: color-mix(in srgb, var(--ink) 6%, transparent);
-  --amber: light-dark(#94590a, #f2b661);
+  --amber: light-dark(#845012, #f3bd73);
   --amber-wash: color-mix(in srgb, #e5a03c 14%, transparent);
-  --risk: light-dark(#b3352f, #f28b82);
+  --risk: light-dark(#a02d2c, #ffaaa2);
   --risk-wash: color-mix(in srgb, #e5484d 14%, transparent);
   --glass: light-dark(rgba(255, 255, 255, .74), rgba(26, 30, 40, .68));
   --glass-line: light-dark(rgba(15, 18, 24, .08), rgba(255, 255, 255, .1));
@@ -74,10 +74,11 @@ button:disabled { cursor: not-allowed; opacity: .45 }
 a { color: inherit; text-decoration: none }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .muted { color: var(--muted); font-size: 13px }
+.description { font-size: 14px }
 .prewrap { white-space: pre-wrap }
 .icon { width: 20px; height: 20px; flex: none; vertical-align: middle }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
-.app { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 100dvh; touch-action: manipulation }
+.app { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 100dvh }
 .app.collapsed { grid-template-columns: 50px minmax(0, 1fr) }
 .sidebar {
   position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 16px; overflow: auto;
@@ -96,7 +97,7 @@ a { color: inherit; text-decoration: none }
   .btn-ghost:enabled:hover { background-color: color-mix(in srgb, var(--raised) 80%, var(--ink) 10%) }
   .btn-primary:enabled:hover { filter: brightness(1.08) }
   .seg button:hover, .subtabs a:hover, .subtabs button:hover, .legend-btn:hover { color: var(--ink) }
-  .row:hover, .mrow:hover, .inbox-item:hover, a.data-row:hover { background-color: var(--hover) }
+  .row:hover, .dec:hover, .mrow:hover, .inbox-item:hover, a.data-row:hover { background-color: var(--hover) }
   .link-more:hover, .back-link:hover, .ops-row a:hover { color: var(--ink) }
   .cmd-item:hover { background-color: var(--wash) }
   .fleet-worker:hover, .fleet-idle-row:hover, .fleet-item:hover, .inspector-close:hover { background-color: var(--hover) }
@@ -125,13 +126,9 @@ a { color: inherit; text-decoration: none }
 .circle-btn, .icon-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; color: var(--ink) }
 .circle-btn { border: 1px solid var(--glass-line); background-color: var(--glass); backdrop-filter: blur(18px) saturate(1.6); -webkit-backdrop-filter: blur(18px) saturate(1.6) }
 .icon-btn { color: var(--muted) }
-/* Standalone iOS has no browser back or edge swipe, so every nested screen names where its back button goes. */
-.circle-btn.back-btn {
-  display: inline-flex; gap: 2px; width: auto; min-width: 44px; max-width: 42%; margin-left: -4px; padding: 0 12px 0 7px;
-  font-size: 14px; font-weight: 600; color: var(--accent); white-space: nowrap;
-}
+.topbar .brand-mark { display: none }
+.circle-btn.back-btn { width: 44px; height: 44px; color: var(--accent) }
 .back-btn .icon { width: 18px; height: 18px }
-.back-label { min-width: 0; overflow: hidden; text-overflow: ellipsis }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; height: 44px; min-width: 0; max-width: 100%; padding: 0 11px;
   border: 1px solid var(--line); background: var(--surface); font-size: 13px; font-weight: 550; white-space: nowrap;
@@ -144,7 +141,7 @@ a { color: inherit; text-decoration: none }
 #snapshot-age:empty { display: none }
 #snapshot-age {
   background: transparent; border: 0; border-radius: 0; padding: 0; font-size: 13px;
-  min-height: 44px; max-width: min(32vw, 360px); color: var(--muted); text-align: start; overflow-wrap: anywhere;
+  min-height: 44px; max-width: min(32vw, 360px); color: var(--muted); text-align: end; overflow-wrap: anywhere;
 }
 #snapshot-age[data-state="stale"], .freshness-source[data-state="stale"] .freshness-status { color: var(--amber) }
 .freshness-source[data-state="error"] .freshness-status { color: var(--risk) }
@@ -231,9 +228,9 @@ a { color: inherit; text-decoration: none }
 .st-waiting { color: var(--amber) }
 .st-active { color: var(--accent) }
 .row > .dot { width: 8px; height: 8px }
-.dec { display: grid; gap: 8px; padding: 12px 14px; min-width: 0 }
+.dec { display: grid; border-radius: var(--radius-row); gap: 8px; padding: 12px 14px; min-width: 0 }
 .dec-top { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between }
-.dec .t1, .dec .t2 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
+.dec .t1, .dec .description { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
 .age { font-size: 13px; color: var(--muted); white-space: nowrap; line-height: 1.3 }
 .age.late { color: var(--amber); font-weight: 600 }
 .callout {
@@ -244,7 +241,6 @@ a { color: inherit; text-decoration: none }
 .callout .icon { width: 14px; height: 14px }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
 .confirm-strip { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--wash) }
-.dec [role="status"]:empty { display: none }
 .fc { display: grid; gap: 2px; padding: 12px 14px 10px }
 .hero { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap }
 .big { font-size: 21px; font-weight: 700; letter-spacing: -.02em; line-height: 1.15 }
@@ -257,7 +253,7 @@ a { color: inherit; text-decoration: none }
 .ops-row .lineup { gap: 4px 8px }
 .ops-row .muted { line-height: 1.35 }
 .ops-row a, .back-link { color: var(--accent); font-weight: 600 }
-.ops-row a { display: inline-flex; align-items: center; min-height: 28px }
+.ops-row a { display: inline-flex; align-items: center; min-height: 44px }
 .back-link { display: inline-flex; align-items: center; min-height: 44px }
 summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 550; width: fit-content }
 .digest-markdown { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 6px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--raised) }
@@ -316,7 +312,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .inbox { display: grid; grid-template-columns: minmax(240px, 32%) minmax(0, 1fr); align-items: start; gap: 16px; padding: 0 20px 24px }
 .inbox-list { display: grid; align-content: start; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
 .inbox-list > p { padding: 14px }
-.inbox-item { position: relative; display: grid; gap: 2px; padding: 10px 14px; text-align: left; min-width: 0 }
+.inbox-item { position: relative; display: grid; min-height: 44px; gap: 2px; padding: 10px 14px; text-align: left; min-width: 0 }
 .inbox-item + .inbox-item::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; border-top: 1px solid var(--line) }
 /* The selection highlight only means something beside the reading pane. */
 @media (width >= 1024px) {
@@ -474,30 +470,31 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .custom-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-radius: var(--card-radius); border: 1px solid var(--card-border); background: var(--surface) }
 /* Legend toggles keep a 44px hit box around one 20px text line. */
 .legend { display: flex; flex-wrap: wrap; gap: 0 14px; margin: -4px 0 6px }
-.legend-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin-block: -6px; color: var(--muted); font-size: 13px }
-.legend-btn[aria-pressed="false"] { text-decoration: line-through; opacity: .65 }
+.legend-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--muted); font-size: 13px }
+.legend-btn[aria-pressed="false"] { text-decoration: line-through }
 .sw { width: 9px; height: 9px; border-radius: 3px; background: var(--series-color) }
 .sw.line { width: 14px; height: 3px }
 .sw.dash { width: 14px; height: 0; border-top: 2px dashed var(--series-color); border-radius: 0; background: none }
 .chart { position: relative; min-width: 0 }
 .chart-plot { position: relative; height: 168px; margin-left: 38px }
-.chart-plot svg, .chart-hit { position: absolute; inset: 0; width: 100%; height: 100% }
-.chart-hit { display: flex }
-.chart-hit button { flex: 1; min-width: 0 }
-.chart-hit button[data-active] { background-color: var(--hover); box-shadow: inset 0 -2px var(--accent) }
-.chart-tt {
-  position: absolute; z-index: 3; top: 4px; max-width: 100%; width: max-content; pointer-events: none; padding: 8px 12px;
-  font-size: 13px; background: var(--raised); border-radius: 12px; box-shadow: 0 10px 30px var(--shadow-color);
+.chart-plot svg, .chart-selection { position: absolute; inset: 0; width: 100%; height: 100% }
+.chart-selection { display: flex; pointer-events: none }
+.chart-selection span { flex: 1 }
+.chart-selection span[data-active] { background: var(--hover); box-shadow: inset 0 -2px var(--accent) }
+.chart-step {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 8px;
+  margin-top: 8px; text-align: center;
 }
-.chart-tt.right { right: 0 }
-.chart-tt.left { left: 0 }
+.chart-step button { width: 44px; height: 44px; background: var(--wash); color: var(--accent) }
+.chart-step button[aria-disabled="true"] { background: var(--raised); color: var(--muted); cursor: default }
+.chart-readout { font-size: 13px; color: var(--muted) }
 .chart-scale, .chart-labels { font-size: 13px; color: var(--muted) }
 .chart-scale { position: absolute; inset: -9px auto -9px -38px; display: flex; flex-direction: column; justify-content: space-between }
 .chart-labels { display: flex; justify-content: space-between; gap: 5px; padding: 4px 0 0 38px }
 .chart-empty { min-height: 40px }
 .data-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; min-height: 44px; padding: 8px 14px; border-bottom: 1px solid var(--line) }
 .data-row:last-child { border-bottom: 0 }
-.data-row > strong { font-weight: 600 }
+.data-row strong { font-weight: 600 }
 .data-row .num { justify-self: end }
 .data-row.cols-2 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) }
 .adoption-list { max-height: 62svh; overflow: auto; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
@@ -522,7 +519,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 }
 .publication-head, .publication-meta { color: var(--muted) }
 .publication-title { font-size: inherit; font-weight: 650 }
-.publication-list a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px }
+.publication-list a, .metadata a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px }
 .publication-time { font-variant-numeric: tabular-nums }
 @media (width <= 540px) {
   .publication-head { display: none }
@@ -544,7 +541,6 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 dialog {
   width: min(460px, calc(100% - 28px)); margin: max(7vh, calc(12px + env(safe-area-inset-top))) auto 0; padding: 0; color: var(--ink);
   background: var(--surface); border: 1px solid var(--glass-line); border-radius: 20px; box-shadow: 0 20px 48px var(--shadow-color);
-  touch-action: manipulation;
 }
 dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
 body:has(.fleet-inspector[open]) { overflow: hidden }
@@ -616,12 +612,9 @@ dialog.fleet-inspector {
 @media (width < 690px) {
   .control-thread-grid { grid-template-areas: "live" "session" "start"; grid-template-rows: auto }
 }
-@media (width >= 1024px) {
-  .back-btn[data-scope="more"], .back-btn[data-scope="inbox"] { display: none }
-}
 @media (width < 1024px) {
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr) }
-  .sidebar, .rail-toggle, #refresh-view { display: none }
+  .sidebar, .rail-toggle, .topbar-right { display: none }
   .mobile-bar {
     display: grid; position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto; bottom: calc(14px + env(safe-area-inset-bottom));
     width: min(328px, calc(100% - 40px)); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
@@ -632,18 +625,25 @@ dialog.fleet-inspector {
     position: relative; display: grid; place-items: center;
     height: 48px; padding: 0; color: var(--ink);
   }
-  .mobile-bar .nav-btn[aria-current="page"] { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--accent) }
+  .mobile-bar .nav-btn[aria-current="page"] { background: var(--wash); color: var(--accent) }
   .mobile-bar .icon { width: 24px; height: 24px }
   .mobile-bar .nav-badge { position: absolute; top: calc(50% - 12px); right: calc(50% - 16px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); font-size: 0; box-shadow: 0 0 0 2px var(--surface) }
   .mobile-bar .nav-badge:empty { display: none }
-  .topbar { padding-left: calc(16px + env(safe-area-inset-left)); padding-right: calc(16px + env(safe-area-inset-right)) }
+  .topbar {
+    padding-inline: calc(16px + env(safe-area-inset-left)) calc(16px + env(safe-area-inset-right));
+    padding-block: max(env(safe-area-inset-top, 0px), 6px) 6px;
+  }
+  .topbar-left { min-height: 44px }
+  .topbar .brand-mark { display: block }
+  #page-title { font-size: 18px; line-height: 1.15; font-weight: 700 }
+  #snapshot-age { flex: none; max-width: 52%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   .view { padding: 2px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left)) }
   /* Reserve the floating tab bar, the home indicator and breathing room so the last row is never hidden. */
   .view, .view.flush { padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 24px) }
   .snapshot-banner { margin-inline: 14px }
   .inbox-head { padding-inline: 14px }
   .inbox { grid-template-columns: minmax(0, 1fr); padding-inline: 14px }
-  .inbox:not(.reading) .inbox-pane, .inbox.reading .inbox-list { display: none }
+  .inbox:not(.reading) .inbox-pane, .inbox.reading .inbox-list, .inbox-head:has(+ .inbox.reading) { display: none }
   .toast { left: 16px; right: 16px; margin: 0 auto; width: fit-content; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 12px) }
 }
 @media (540px < width <= 1100px) {
@@ -653,9 +653,6 @@ dialog.fleet-inspector {
   .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 }
 @media (width <= 540px) {
-  .page-title { font-size: 22px }
-  .topbar { flex-wrap: wrap; row-gap: 0 }
-  #snapshot-age { flex-basis: 100%; max-width: none }
   .seg.wide button, .subtabs a, .subtabs button { padding-inline: 6px }
   .seg.wide button, .subtabs a, .subtabs button { flex: 1 1 0 }
   .inbox-head .seg.wide button { flex: 1 1 auto; padding-inline: 4px }
@@ -666,17 +663,13 @@ dialog.fleet-inspector {
   .chart-labels .middle { display: none }
   .stat-row { gap: 8px }
   .stat-row .kpi-val { font-size: 18px }
-  .chip { padding-inline: 10px }
-  /* On a nested phone screen the back button needs the room, so the hosts chip keeps only its status dot. */
-  .topbar:has(> .topbar-left > .back-btn:not([hidden])) .chip { flex: none; justify-content: center; width: 44px; padding: 0 }
-  .topbar:has(> .topbar-left > .back-btn:not([hidden])) .chip > span:not(.dot) { display: none }
 }
 </style>
 </head>
 <body>
 <div id="app" class="app">
   <aside id="sidebar" class="sidebar">
-    <a href="#overview" class="brand" aria-label="Ostrom overview">
+    <a href="#home" class="brand" aria-label="Ostrom Home">
       <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
         <rect x="11" y="2" width="10" height="4"/>
         <rect x="26" y="11" width="4" height="10"/>
@@ -692,7 +685,14 @@ dialog.fleet-inspector {
     <header class="topbar">
       <div class="topbar-left">
         <button id="rail-toggle" class="icon-btn rail-toggle" type="button" title="Toggle sidebar" aria-label="Toggle sidebar" aria-controls="sidebar"></button>
-        <a id="back-btn" class="circle-btn back-btn" href="#more" aria-label="Back" hidden></a>
+        <button id="back-btn" class="circle-btn back-btn" type="button" aria-label="Back" hidden></button>
+        <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+          <rect x="11" y="2" width="10" height="4"/>
+          <rect x="26" y="11" width="4" height="10"/>
+          <rect x="11" y="26" width="10" height="4"/>
+          <rect x="2" y="11" width="4" height="10"/>
+          <rect x="11" y="11" width="10" height="10"/>
+        </svg>
         <h1 id="page-title" class="page-title">Home</h1>
       </div>
       <div class="topbar-right">
@@ -758,10 +758,6 @@ dialog.fleet-inspector {
 </dialog>
 <p id="toast" class="toast" role="status" hidden></p>
 <script type="module">
-  if (window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true) {
-    window.addEventListener("gesturestart", (event) => event.preventDefault(), { passive: false });
-  }
-
   const proxyAuth = document.documentElement.dataset.auth === "proxy";
   const tokenFragment = location.hash.startsWith("#token=");
   const token = !proxyAuth && tokenFragment ? new URLSearchParams(location.hash.slice(1)).get("token") : null;
@@ -785,7 +781,7 @@ dialog.fleet-inspector {
     return node;
   }
   const icons = {
-    overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    home: "m3 11 9-8 9 8M5 10v10h5v-6h4v6h5V10",
     decisions: "M3 5h18v14H3z M3 7l9 6 9-6",
     lanes: "M3 6h18M3 12h18M3 18h18",
     factory: "M4 20v-7m5 7V6m6 14v-9m5 9V3",
@@ -803,7 +799,7 @@ dialog.fleet-inspector {
     archived: "M3 4h18v5H3z M5 9v11h14V9m-9 4h4",
     back: "M20 12H5m6-6-6 6 6 6",
     search: "M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14m5 12 4.5 4.5",
-    more: "M5 12h.01M12 12h.01M19 12h.01",
+    settings: "m10 3-.7 2.6-1.6.9-2.6-.7-2 3.4 1.9 2v1.6l-1.9 2 2 3.4 2.6-.7 1.6.9.7 2.6h4l.7-2.6 1.6-.9 2.6.7 2-3.4-1.9-2v-1.6l1.9-2-2-3.4-2.6.7-1.6-.9L14 3z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
     refresh: "M20 9a8 8 0 1 0 0 6m0-12v6h-6",
     chev: "m9 6 6 6-6 6",
     down: "m6 9 6 6 6-6",
@@ -812,7 +808,7 @@ dialog.fleet-inspector {
   };
   function icon(name, className = "icon") {
     const node = svg("svg", { class: className, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-      "stroke-width": name === "more" ? "3" : "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+      "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
     node.append(svg("path", { d: icons[name] }));
     return node;
   }
@@ -827,7 +823,7 @@ dialog.fleet-inspector {
     node.href = hash;
     return node;
   }
-  const note = (text) => el("p", text, "muted");
+  const note = (text) => el("p", text, "muted description");
   const loadError = (text) => el("p", text, "muted load-error");
   const pill = (text, tone = "") => el("span", text, `pill ${tone}`);
   // One decimal is enough for rates and per-day figures; small fractions keep a second digit so they do not read as zero.
@@ -972,6 +968,7 @@ dialog.fleet-inspector {
     closeFleetDialogs();
     laneInspectorFocus = undefined;
     setTitle("Session ended");
+    backButton.hidden = true;
     for (const id of ["snapshot-banner", "toast"]) {
       const node = byId(id);
       if (!node) continue;
@@ -1049,13 +1046,13 @@ dialog.fleet-inspector {
     const repeat = (count, shape) => Array.from({ length: count }, shape);
     const listRow = () => group("div", "row", ...bars("skel-dot"), group("div", "grow", ...bars("skel-t1", "skel-t2")), ...bars("skel-meta"));
     const decisionRow = () => group("div", "dec",
-      group("div", "dec-top", group("div", "grow", ...bars("skel-t1", "skel-t2")), ...bars("skel-meta")),
-      group("div", "acts", ...bars("skel-btn", "skel-btn skel-btn-sm")));
+      group("div", "dec-top", group("div", "grow", ...bars("skel-t1", "skel-t2")), ...bars("skel-meta")));
     const shapes = {
       rows: () => repeat(4, listRow),
       inbox: () => repeat(3, listRow),
       pulse: () => repeat(4, listRow),
       decisions: () => repeat(2, decisionRow),
+      spend: () => [group("div", "stat-row", ...skeletonKpis(3))],
       "factory-mini": () => bars("skel-label", "skel-value", "skel-foot", "skel-chart"),
       factory: () => [group("div", "kpi-grid", ...skeletonKpis(6)),
         group("div", "band-group", ...bars("skel-title"), group("div", "band", ...bars("skel-line skel-short", "skel-chart")))],
@@ -1119,6 +1116,7 @@ dialog.fleet-inspector {
         trackedFreshness = extractFreshness(results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []));
         snapshot.updatedAt = cachedAt;
         updateSnapshotAge();
+        restorePage(snapshot, false);
       }
     });
   }
@@ -1128,6 +1126,8 @@ dialog.fleet-inspector {
   const snapshotAge = byId("snapshot-age");
   const freshnessSheet = byId("freshness-sheet");
   const freshnessList = byId("freshness-sources");
+  const compactQuery = window.matchMedia?.("(width < 1024px)");
+  compactQuery?.addEventListener?.("change", updateSnapshotAge);
   const freshnessThresholdMs = 2 * 60 * 60 * 1000;
   let trackedFreshness = new Map();
   let displayedFreshness = "";
@@ -1153,32 +1153,51 @@ dialog.fleet-inspector {
     freshnessList.replaceChildren();
     displayedFreshness = "";
   }
+  function observedAge(iso, now = Date.now()) {
+    const parsed = typeof iso === "number" ? iso : Date.parse(iso);
+    const timestamp = Number.isFinite(parsed) ? parsed : null;
+    return { timestamp, relative: timestamp === null ? "unknown" : ago(Math.max(0, now - timestamp)) };
+  }
+  function freshnessAge(entry, now) {
+    const { timestamp, relative } = observedAge(entry.lastSuccessAt, now);
+    // Previously cached API responses have only stale/error. Fresh records can also age on the device.
+    const status = entry.status === "coverage_unknown" || entry.status === "quiet" ? entry.status
+      : entry.status === "error" || entry.error != null ? "error"
+      : timestamp === null || entry.status === "missing" ? "missing"
+      : entry.stale || entry.status === "stale" || now - timestamp > freshnessThresholdMs ? "stale" : "fresh";
+    return { ...entry, timestamp, relative, status, stale: ["stale", "error", "missing"].includes(status) };
+  }
   function sourceAges(now) {
-    return [...trackedFreshness.values()].map((entry) => {
-      const parsed = typeof entry.lastSuccessAt === "string" && entry.lastSuccessAt ? Date.parse(entry.lastSuccessAt) : NaN;
-      const timestamp = Number.isFinite(parsed) ? parsed : null;
-      return { ...entry, timestamp, relative: timestamp === null ? "unknown" : ago(Math.max(0, now - timestamp)),
-        stale: entry.stale || entry.error != null || timestamp === null || now - timestamp > freshnessThresholdMs };
-    }).sort((a, b) => Number(b.stale) - Number(a.stale) ||
-      (a.timestamp === b.timestamp ? 0 : (a.timestamp ?? -Infinity) - (b.timestamp ?? -Infinity)));
+    return [...trackedFreshness.values()].map((entry) => freshnessAge(entry, now))
+      .sort((a, b) => Number(b.stale) - Number(a.stale) ||
+        (a.timestamp === b.timestamp ? 0 : (a.timestamp ?? -Infinity) - (b.timestamp ?? -Infinity)));
+  }
+  const freshnessLabels = { coverage_unknown: "Coverage unknown", quiet: "Quiet", error: "Error", missing: "Missing", stale: "Stale" };
+  function freshnessRow(entry, name, showExact = false) {
+    const row = group("li", "freshness-source", el("strong", name));
+    row.dataset.state = entry.status;
+    const label = freshnessLabels[entry.status];
+    const cause = entry.cause ?? entry.error;
+    const staleReadout = !showExact && entry.status === "stale" && entry.timestamp !== null;
+    if (label) {
+      const state = staleReadout ? `${label} · ${entry.relative}` : label;
+      const detail = cause?.startsWith(label) ? cause : [state, cause].filter(Boolean).join(" · ");
+      row.append(el("p", detail, "freshness-status"));
+    }
+    if (entry.timestamp !== null && !staleReadout) {
+      const updated = entry.relative === "just now" ? "Updated just now" : `Updated ${entry.relative}`;
+      const time = el("time", showExact ? `${updated} · ${entry.lastSuccessAt}` : updated, "muted");
+      time.setAttribute("datetime", entry.lastSuccessAt);
+      row.append(time);
+    }
+    return row;
   }
   function renderFreshnessSheet(sources) {
-    const display = JSON.stringify(sources.map(({ key, source, lastSuccessAt, relative, stale, error }) =>
-      [key, source, lastSuccessAt, relative, stale, error]));
+    const display = JSON.stringify(sources);
     if (display === displayedFreshness) return;
     displayedFreshness = display;
     byId("freshness-empty").hidden = sources.length > 0;
-    freshnessList.replaceChildren(...sources.map((entry) => {
-      const timestamp = entry.timestamp === null ? el("p", entry.relative, "muted")
-        : el("time", `${entry.relative} · ${entry.lastSuccessAt}`, "muted");
-      if (entry.timestamp !== null) timestamp.setAttribute("datetime", entry.lastSuccessAt);
-      const row = group("li", "freshness-source", el("strong", entry.source), timestamp);
-      if (entry.error != null || entry.stale) {
-        row.dataset.state = entry.error != null ? "error" : "stale";
-        row.append(el("p", entry.error != null ? `Error · ${entry.error}` : "Stale", "freshness-status"));
-      }
-      return row;
-    }));
+    freshnessList.replaceChildren(...sources.map((entry) => freshnessRow(entry, entry.source, true)));
   }
   snapshotAge.addEventListener("click", () => {
     renderFreshnessSheet(sourceAges(Date.now()));
@@ -1203,7 +1222,10 @@ dialog.fleet-inspector {
     const text = offline ? elapsed === null ? "Offline" : `Offline · cached ${ago(elapsed)}`
       : stale.length ? `Stale · ${names.join(", ")}${stale.length > 2 ? ` +${stale.length - 2}` : ""}`
         : elapsed === null ? "" : `Updated ${ago(elapsed)}`;
-    if (snapshotAge.textContent !== text) snapshotAge.textContent = text;
+    const concise = compactQuery?.matches && stale.length && !offline
+      ? `Stale · ${stale.length} ${stale.length === 1 ? "source" : "sources"}` : text;
+    if (snapshotAge.textContent !== concise) snapshotAge.textContent = concise;
+    if (snapshotAge.getAttribute("aria-label") !== text) snapshotAge.setAttribute("aria-label", text);
     snapshotAge.dataset.state = offline ? "offline" : stale.length ? "stale" : "fresh";
     if (freshnessSheet.open) renderFreshnessSheet(sources);
     activeView?.updateCountdowns?.();
@@ -1218,6 +1240,7 @@ dialog.fleet-inspector {
     try {
       const results = await Promise.all(snapshot.loads.map(({ request }) => request()));
       if (generation !== refreshGeneration) return;
+      const focused = document.activeElement;
       snapshot.loads.forEach((load, index) => {
         load.render(results[index]);
         load.shown = true;
@@ -1226,6 +1249,8 @@ dialog.fleet-inspector {
       snapshot.updatedAt = Date.now();
       banner.hidden = true;
       updateSnapshotAge();
+      if (snapshot.restore) restorePage(snapshot, true);
+      else if (focused?.isConnected === false) restoreAnchor(anchorFor(focused));
     } catch (error) {
       if (generation !== refreshGeneration || error.sessionEnded) return;
       const offline = navigator.onLine === false;
@@ -1243,7 +1268,10 @@ dialog.fleet-inspector {
       }
       updateSnapshotAge();
     } finally {
-      if (generation === refreshGeneration) byId("sync-line").hidden = true;
+      if (generation === refreshGeneration) {
+        byId("sync-line").hidden = true;
+        if (snapshot.restore) restorePage(snapshot, true);
+      }
     }
   }
   window.addEventListener("offline", () => void refreshView());
@@ -1295,30 +1323,37 @@ dialog.fleet-inspector {
       ...headers.map((item, index) => el("span", item, index ? "num" : "")));
     return group("div", "", head, ...entries);
   }
-  function dataRow(label, middle, end, href) {
+  function dataRow(label, middle, end, href, freshness) {
     const values = end === undefined ? [el("span", middle, "num")] : [el("span", middle, "num muted"), el("span", end, "num")];
-    const row = group(href ? "a" : "div", `data-row${end === undefined ? " cols-2" : ""}`, el("strong", label), ...values);
+    const name = group("span", "grow", el("strong", label), ...(freshness ? [freshness] : []));
+    const row = group(href ? "a" : "div", `data-row${end === undefined ? " cols-2" : ""}`, name, ...values);
     if (href) row.href = href;
     return row;
   }
 
   // One name per page: the sidebar, the tab bar, the large title and the palette all use it.
   const routes = {
-    overview: "Home",
-    decisions: "Inbox",
+    home: "Home",
     lanes: "Lanes",
-    factory: "Factory",
+    analytics: "Analytics",
+    settings: "Settings",
+    decisions: "Inbox",
+    factory: "Factory Throughput",
     adoption: "Adoption",
-    system: "System",
+    system: "System & Source Health",
     control: "Control",
-    more: "More",
   };
+  const tabPages = ["home", "lanes", "analytics", "settings"];
   const controlTabs = [["threads", "Threads"], ["pairing", "Machine Pairing"], ["audit", "Audit Trail"]];
   const adoptionTabs = [["product", "Open-Source"], ["post", "Published Posts"], ["publication", "Publications"], ["page", "Blog Views"]];
   const routeLink = (kind, key) => `#adoption/${kind}/${encodeURIComponent(key)}`;
   function route(hash = location.hash) {
     const [page, kind, key, extra, tail] = hash.slice(1).split("/");
-    if (page === "report" || page === "digests") return { page: "overview" };
+    if (["overview", "report", "digests"].includes(page)) return { page: "home" };
+    if (page === "more") return { page: "settings" };
+    if (page === "decisions" && ["decision", "reminder"].includes(kind) && key && extra === undefined) {
+      try { return { page, itemKind: kind, itemId: decodeURIComponent(key) }; } catch { return { page }; }
+    }
     if (page === "blog-views") return { page: "adoption", kind: "page" };
     if (page === "control") return { page, tab: controlTabs.some(([value]) => value === kind) ? kind : "threads" };
     if (page === "lanes" && kind === "orchestration" && key === undefined) return { page, orchestration: true };
@@ -1338,67 +1373,48 @@ dialog.fleet-inspector {
       if (kind === "publication") return { page, kind };
       try { return { page, kind, key: key ? decodeURIComponent(key) : undefined }; } catch { return { page, kind }; }
     }
-    return { page: Object.hasOwn(routes, page) ? page : "overview" };
+    return { page: Object.hasOwn(routes, page) ? page : "home" };
   }
   const navItems = [];
-  const mobilePages = ["overview", "decisions", "lanes", "more"];
-  const morePages = ["control", "factory", "adoption", "system"];
-  const moreBack = { href: "#more", label: "More", scope: "more" };
-  const moreSummaries = {
+  const settingsSummaries = {
     control: "Threads, pairing and audit",
-    system: "Hosts, runs and agent waits",
-    factory: "Throughput, CI and spend",
-    adoption: "Open-source, posts, publications and blog views",
+    system: "Hosts, runs, source freshness and agent waits",
   };
-  // Values shown on the More rows; they live outside any one view so status reads can update them.
   const moreHint = el("span", "", "val");
   const systemHint = el("span", "", "val");
-  for (const [id, pages] of [["rail-nav", Object.keys(routes)], ["mobile-nav", mobilePages]]) {
-    for (const page of pages) {
+  for (const id of ["rail-nav", "mobile-nav"]) {
+    for (const page of tabPages) {
       const label = routes[page];
       const item = link("", `#${page}`, "nav-btn");
       const badge = el("span", "", "nav-badge");
       item.title = label;
       item.setAttribute("aria-label", label);
-      badge.setAttribute("aria-hidden", "true");
-      item.append(icon(page));
+      item.dataset.tab = page;
+      item.append(icon(page === "analytics" ? "factory" : page));
       if (id === "rail-nav") item.append(el("span", label, "rail-label"));
-      item.append(badge);
+      if (page === "home") {
+        badge.setAttribute("aria-hidden", "true");
+        item.append(badge);
+      }
       byId(id).append(item);
-      navItems.push({ page, label, item, badge, mobile: id === "mobile-nav" });
+      navItems.push({ page, label, item, badge });
     }
   }
   function updateBadge(decisions) {
     const pending = decisions?.filter(({ status }) => status === "pending").length;
     for (const { page, label, item, badge } of navItems) {
-      if (page !== "decisions") continue;
+      if (page !== "home") continue;
       badge.textContent = pending ? number(pending) : "";
       item.setAttribute("aria-label", pending ? `${label}, ${pending} pending` : label);
     }
   }
   const pageTitle = byId("page-title");
   const backButton = byId("back-btn");
-  const backLabel = el("span", "", "back-label");
-  backButton.append(icon("back"), backLabel);
-  // A back target can close an in-page reading pane instead of changing the route.
-  let backAction;
-  backButton.addEventListener("click", (event) => {
-    if (!backAction) return;
-    event.preventDefault();
-    backAction();
-  });
-  // The large title names the view once; there is no second heading under it.
-  function setTitle(title, back) {
+  backButton.append(icon("back"));
+  backButton.addEventListener("click", goBack);
+  function setTitle(title) {
     pageTitle.textContent = title;
     document.title = title === "Home" ? "Ostrom" : `${title} · Ostrom`;
-    backButton.hidden = !back;
-    backAction = back?.run;
-    if (!back) return;
-    backButton.href = back.href;
-    backButton.dataset.scope = back.scope ?? "";
-    backLabel.textContent = back.label;
-    backButton.title = `Back to ${back.label}`;
-    backButton.setAttribute("aria-label", backButton.title);
   }
   function preference(key) {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -1467,17 +1483,10 @@ dialog.fleet-inspector {
     { field: "decisionPrompts", label: "Decision prompts", color: "var(--series-purple)", shape: "line" },
     { field: "baseline", label: "S5 baseline", color: "var(--series-baseline)", shape: "dash" },
   ];
-  // One chart tooltip is open at a time; touch has no pointer leave, so dismiss it on any outside tap, scroll or blur.
-  let openTooltip;
-  function dismissTooltip(event) {
-    if (openTooltip && !(event?.target && openTooltip.hit.contains(event.target))) openTooltip.clear();
-  }
-  window.addEventListener("pointerdown", dismissTooltip, true);
-  window.addEventListener("scroll", () => dismissTooltip(), { passive: true });
-  window.addEventListener("blur", () => dismissTooltip());
-  function chart(buckets, definitions, label) {
+  function chart(buckets, definitions, label, interval = "day") {
     const section = el("div", "", "chart");
     const active = new Set(definitions);
+    let selected = buckets.length - 1;
     const legend = group("div", "legend", ...definitions.map((definition) => {
       const toggle = button("", () => {
         if (!active.delete(definition)) active.add(definition);
@@ -1498,7 +1507,6 @@ dialog.fleet-inspector {
         graph.replaceChildren(el("p", "Select a series to display.", "muted chart-empty"));
         return;
       }
-      dismissTooltip();
       const count = buckets.length;
       const maximum = Math.max(0, ...[...active].flatMap(({ field }) => buckets.map((bucket) => bucket[field]).filter(Number.isFinite)));
       const step = Math.max(1, Math.ceil(maximum / 3));
@@ -1531,63 +1539,44 @@ dialog.fleet-inspector {
         if (path) graphic.append(svg("path", { d: path, fill: "none", stroke: color, "stroke-width": 1.7,
           "stroke-dasharray": shape === "dash" ? "5 4" : "none", "vector-effect": "non-scaling-stroke" }));
       }
-      const tooltip = el("div", "", "chart-tt");
-      tooltip.hidden = true;
-      const hit = el("div", "", "chart-hit");
-      let selected = 0;
-      let shown = false;
-      const controls = buckets.map((bucket, index) => {
-        const details = [...active].map(({ field, label }) => `${label}: ${bucket[field] == null ? "Unavailable" : number(bucket[field])}`);
-        const show = () => {
-          for (const [i, control] of controls.entries()) {
-            control.toggleAttribute("data-active", i === index);
-            control.tabIndex = i === index ? 0 : -1;
-          }
-          selected = index;
-          tooltip.className = `chart-tt ${index < count / 2 ? "right" : "left"}`;
-          tooltip.replaceChildren(el("strong", bucket.tooltipLabel ?? bucket.label), ...details.map((line) => el("p", line)));
-          tooltip.hidden = false;
-          shown = true;
-          openTooltip = { hit, clear };
-        };
-        // A second tap on the same bar closes its tooltip. Focus can open it between pointerdown and click, so
-        // remember whether it was already open when the tap started.
-        let openAtPress = false;
-        const control = button("", (event) => {
-          if (event?.pointerType && event.pointerType !== "mouse" && openAtPress) clear();
-          else show();
-          openAtPress = false;
+      const selection = group("div", "chart-selection", ...buckets.map(() => el("span")));
+      selection.setAttribute("aria-hidden", "true");
+      plot.setAttribute("aria-hidden", "true");
+      plot.append(graphic, group("div", "chart-scale", ...[top, step * 2, step, 0].map((n) => el("span", number(n)))), selection);
+      const readout = el("div", "", "chart-readout");
+      readout.setAttribute("aria-live", "polite");
+      const stepButton = (direction, glyph, title) => {
+        const control = button("", () => {
+          const next = selected + direction;
+          if (next < 0 || next >= count) return;
+          selected = next;
+          updateSelection();
         });
-        control.addEventListener("pointerdown", () => { openAtPress = shown && selected === index; });
-        control.tabIndex = index === selected ? 0 : -1;
-        control.setAttribute("aria-label", [bucket.tooltipLabel ?? bucket.label, ...details].join(". "));
-        control.addEventListener("pointerenter", (event) => { if (event.pointerType === "mouse") show(); });
-        control.addEventListener("focus", show);
-        control.addEventListener("keydown", (event) => {
-          if (event.key === "Escape") { clear(); return; }
-          const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: count - 1 }[event.key];
-          if (!Number.isInteger(next)) return;
-          event.preventDefault();
-          controls[Math.max(0, Math.min(count - 1, next))].focus();
-        });
+        control.setAttribute("aria-label", title);
+        control.append(icon(glyph));
         return control;
-      });
-      function clear() {
-        tooltip.hidden = true;
-        shown = false;
-        controls[selected].removeAttribute("data-active");
-        if (openTooltip?.hit === hit) openTooltip = undefined;
+      };
+      const previous = stepButton(-1, "back", `Previous ${interval}`);
+      const next = stepButton(1, "chev", `Next ${interval}`);
+      const inspection = group("div", "chart-step", previous, readout, next);
+      inspection.setAttribute("role", "group");
+      inspection.setAttribute("aria-label", label);
+      function updateSelection() {
+        for (const [index, segment] of [...selection.children].entries()) {
+          if (index === selected) segment.setAttribute("data-active", "");
+          else segment.removeAttribute("data-active");
+        }
+        const bucket = buckets[selected];
+        readout.replaceChildren(el("strong", bucket.tooltipLabel ?? bucket.label), ...[...active].map(({ field, label }) =>
+          el("p", `${label} · ${bucket[field] == null ? "Unavailable" : number(bucket[field])}`)));
+        previous.setAttribute("aria-disabled", String(selected === 0));
+        next.setAttribute("aria-disabled", String(selected === count - 1));
       }
-      hit.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse" && !hit.contains(document.activeElement)) clear(); });
-      hit.addEventListener("focusout", (event) => { if (!hit.contains(event.relatedTarget)) clear(); });
-      hit.setAttribute("role", "group");
-      hit.setAttribute("aria-label", label);
-      hit.append(...controls);
-      plot.append(graphic, group("div", "chart-scale", ...[top, step * 2, step, 0].map((n) => el("span", number(n)))), hit, tooltip);
+      updateSelection();
       const labels = group("div", "chart-labels", el("span", buckets[0].label),
         ...(count > 2 ? [el("span", buckets[Math.floor(count / 2)].label, "middle")] : []),
         ...(count > 1 ? [el("span", buckets.at(-1).label)] : []));
-      graph.replaceChildren(plot, labels);
+      graph.replaceChildren(plot, labels, inspection);
     }
     if (buckets.length) draw();
     else graph.replaceChildren(note("No snapshots recorded."));
@@ -1603,7 +1592,7 @@ dialog.fleet-inspector {
     const baseline = s5PerBucket(data);
     return chart(data.series.map((bucket) => ({ ...bucket, baseline,
       tooltipLabel: hourly ? `${bucket.bucket.replace("T", " ")}:00 UTC` : `${bucket.bucket} UTC` })),
-    seriesDefs, `Factory Activity, ${hourly ? "hourly" : "daily"} UTC buckets`);
+    seriesDefs, `Factory Activity, ${hourly ? "hourly" : "daily"} UTC buckets`, hourly ? "hour" : "day");
   }
   const metricRatio = (a, b) => `${number(a)}/${number(b)}`;
   const pulseLimit = 4;
@@ -1692,77 +1681,23 @@ dialog.fleet-inspector {
   }
 
   const urgencyLabels = { incident: "Incident", blocking_today: "Blocking today" };
-  // One pending decision as a dense row: title, lane and recommendation inline, age at the edge, Approve and Defer actions.
-  function homeDecision(decision, laneName, onResolved) {
-    const status = el("p", "", "muted");
-    status.setAttribute("role", "status");
-    const confirmation = el("div", "", "confirm-strip");
-    confirmation.hidden = true;
-    const approve = button("Approve", () => start("approve", approve), "btn-primary");
-    const defer = button("Defer", () => start("defer", defer), "btn-ghost");
-    const choices = group("div", "acts", approve, defer);
+  const decisionHref = (kind, id) => `#decisions/${kind}/${encodeURIComponent(id)}`;
+  function homeDecision(decision, laneName) {
     const waited = Date.now() - Date.parse(decision.createdAt);
     const late = waited > staleWaitMs;
     const when = el("time", Number.isFinite(waited) ? duration(Math.max(0, waited)) : "", `age${late ? " late" : ""}`);
     when.setAttribute("datetime", decision.createdAt ?? "");
-    when.title = decision.createdAt ?? "";
     const detail = [urgencyLabels[decision.urgency], laneName, firstText(decision.recommendation)].filter(Boolean).join(" · ");
-    const card = group("div", "dec",
-      group("div", "dec-top", group("div", "grow", el("span", decision.title, "t1"), ...(detail ? [el("span", detail, "t2")] : [])), when),
-      ...(late ? [group("div", "callout", icon("waiting"), el("span", `Waiting ${hoursText(waited / 3_600_000)} · past the 24h target`))] : []),
-      choices, confirmation, status);
-
-    function showChoices(trigger) {
-      confirmation.hidden = true;
-      confirmation.replaceChildren();
-      choices.hidden = false;
-      trigger.focus();
-    }
-    function showError(error, trigger) {
-      if (!card.isConnected) return;
-      status.classList.add("load-error");
-      status.textContent = error.code === "confirmation_required" ? "Confirmation expired or was already used. Start again."
-        : error.status === 409 ? "This decision changed. Refresh or open Inbox to see its current status."
-        : errorMessage(error);
-      showChoices(trigger);
-    }
-    async function start(action, trigger) {
-      status.classList.remove("load-error");
-      status.textContent = "Requesting confirmation…";
-      approve.disabled = defer.disabled = true;
-      try {
-        const { confirmationToken } = await requestDecisionConfirmation(decision.id, action);
-        if (!card.isConnected) return;
-        const cancel = button("Cancel", () => showChoices(trigger), "btn-ghost");
-        const confirm = button(decisionConfirmLabels[action], async () => {
-          confirm.disabled = cancel.disabled = true;
-          status.textContent = "Submitting…";
-          try {
-            await resolveDecision(decision.id, action, confirmationToken);
-            onResolved(decision.id);
-            toast(action === "approve" ? "Recommendation approved." : "Decision deferred.");
-            void refreshView();
-          } catch (error) {
-            showError(error, trigger);
-          }
-        }, "btn-primary");
-        confirmation.replaceChildren(note("Confirm within 2 minutes."), group("div", "acts", confirm, cancel));
-        choices.hidden = true;
-        confirmation.hidden = false;
-        status.textContent = "";
-        confirm.focus();
-      } catch (error) {
-        showError(error, trigger);
-      } finally {
-        approve.disabled = defer.disabled = false;
-        if (card.isConnected && confirmation.hidden && status.textContent) trigger.focus();
-      }
-    }
+    const card = link("", decisionHref("decision", decision.id), "dec");
+    card.append(
+      group("div", "dec-top", group("div", "grow", el("span", decision.title, "t1"),
+        ...(detail ? [el("span", detail, "muted description")] : [])), when),
+      ...(late ? [group("div", "callout", icon("waiting"), el("span", `Waiting ${hoursText(waited / 3_600_000)} · past the 24h target`))] : []));
     return card;
   }
 
   const homeDecisionLimit = 3;
-  const section = (title, more, body) => group("section", "band-group", group("div", "sh", el("h2", title), more), body);
+  const section = (title, more, body) => group("section", "band-group", group("div", "sh", el("h2", title), ...(more ? [more] : [])), body);
   function overviewView(target) {
     const attention = el("div", "", "card list home-decisions");
     const attentionMore = link("Inbox ›", "#decisions", "link-more");
@@ -1776,7 +1711,6 @@ dialog.fleet-inspector {
     target.append(section("Needs you now", attentionMore, attention), section("Pulse", pulseMore, pulse),
       section("Factory", link("7 days ›", "#factory", "link-more"), activity));
 
-    const rows = new Map();
     let shownKey;
     let pending = [];
     let staleWaits = 0;
@@ -1784,31 +1718,17 @@ dialog.fleet-inspector {
     function renderAttention() {
       attentionMore.textContent = pending.length ? `${number(pending.length)} pending ›` : "Inbox ›";
       const shown = pending.slice(0, homeDecisionLimit);
-      const key = [shown.map(({ id }) => id), pending.length, staleWaits];
+      const key = [shown, [...laneNames], pending.length, staleWaits];
       if (sameData(key, shownKey)) return;
       shownKey = key;
-      const restoreFocus = document.activeElement && attention.contains(document.activeElement);
-      // Keep rows that are still pending, so an open confirmation survives a background refresh.
-      const kept = new Map(shown.map((decision) => [decision.id,
-        rows.get(decision.id) ?? homeDecision(decision, laneNames.get(decision.laneId), resolved)]));
-      rows.clear();
-      for (const [id, row] of kept) rows.set(id, row);
       const extra = pending.length - shown.length;
       const waits = link("", "#system", "row link-row st-waiting");
       waits.append(icon("waiting"), el("span", `${number(staleWaits)} agent ${staleWaits === 1 ? "wait" : "waits"} past 24h`, "grow"),
         el("span", "System ›", "r-meta"));
-      attention.replaceChildren(...kept.values(),
+      attention.replaceChildren(...shown.map((decision) => homeDecision(decision, laneNames.get(decision.laneId))),
         ...(extra > 0 ? [link(`${number(extra)} more in Inbox ›`, "#decisions", "row link-row")] : []),
         ...(staleWaits ? [waits] : []),
         ...(!shown.length && !staleWaits ? [el("p", "Nothing needs you right now.", "muted empty-row")] : []));
-      if (restoreFocus) {
-        pageTitle.tabIndex = -1;
-        pageTitle.focus({ preventScroll: true });
-      }
-    }
-    function resolved(id) {
-      pending = pending.filter((decision) => decision.id !== id);
-      renderAttention();
     }
     load(pulse, readLaneDirectory, ({ directory, decisions, health }) => {
       laneNames = new Map(directory.map(({ lane }) => [lane.id, lane.name]));
@@ -2132,21 +2052,57 @@ dialog.fleet-inspector {
     }
     return result;
   }
+  const spendSummaryPath = (period) => `/v1/spend/summary?period=${period}&source=semon&rollupOnly=true`;
+  const spendPeriods = [["daily", "Today"], ["weekly", "This Week"], ["monthly", "Month"]];
+  function analyticsView(target) {
+    const spend = el("div", "", "band");
+    const throughput = el("div", "", "stack");
+    const adoption = el("div", "", "card list");
+    target.append(section("Today’s Spend", el("span", "list price · hp-code-2 only", "muted"), spend),
+      section("Factory Throughput", link("Diagnostics ›", "#factory", "link-more"), throughput),
+      section("Adoption", null, adoption));
+    spend.dataset.skeleton = "spend";
+    load(spend, () => Promise.all(spendPeriods.map(([period]) => read(spendSummaryPath(period)))), (rollups) => {
+      const daily = rollups[0];
+      const plan = daily.planSpend;
+      const providers = (daily.providerFreshness ?? []).filter(({ key }) => key !== "semon:rollup");
+      spend.replaceChildren(group("div", "stat-row", ...spendPeriods.map(([, label], index) => {
+        const rollup = rollups[index];
+        return kpi(label, money(rollup.usdEst), rollup.status === "unavailable" ? "Semon unavailable"
+          : rollup.usdEst == null ? noPricedSpend(rollup) : `${words(rollup.coverage)} coverage`);
+      })),
+      group("details", "", el("summary", plan ? `${plan.name} · plan allocation` : "Google AI Ultra · plan allocation"),
+        note(plan ? `${money(plan.todayUsd)} today · ${money(plan.dailyUsd)} per full day` : "Plan allocation unavailable for today.")),
+      ...(providers.length ? [group("ul", "freshness-sources", ...providers.map((entry) =>
+        freshnessRow(freshnessAge(entry, Date.now()), entry.source.replace(/^Semon · /, ""))))] : []));
+    });
+    rangeArea(throughput);
+    load(adoption, () => read("/v1/adoption"), (summary) => {
+      const items = adoptionItems(summary);
+      adoption.replaceChildren(...adoptionTabs.map(([kind, name]) => {
+        const timestamps = kind === "publication" ? (summary.publications ?? []).map(({ capturedAt }) => capturedAt)
+          : items[kind].map(({ latest }) => latest.capturedAt);
+        const latest = Math.max(...timestamps.map((value) => Date.parse(value)).filter(Number.isFinite));
+        const row = link("", `#adoption/${kind}`, "row");
+        row.append(group("span", "grow", el("span", name, "t1"), adoptionAge(latest)), icon("chev"));
+        return row;
+      }));
+    });
+  }
   function factoryView(target) {
     const range = el("section", "", "stack");
     const diagnostics = el("div", "", "stack");
     diagnostics.dataset.skeleton = "bands";
     target.append(range, diagnostics);
     rangeArea(range);
-    const periods = [["daily", "Today"], ["weekly", "This Week"], ["monthly", "Month"]];
     load(diagnostics, () => Promise.all([
       read("/v1/health/summary"), read("/v1/friction?status=open"),
-      ...periods.map(([period]) => read(`/v1/spend/summary?period=${period}&source=semon&rollupOnly=true`)),
+      ...spendPeriods.map(([period]) => read(spendSummaryPath(period))),
     ]), ([health, friction, ...rollups]) => {
       const budgets = health.budgets.map((budget) => spendRow(
         `${budget.scopeKind}${budget.scopeId ? ` · ${budget.scopeId}` : ""} · ${budget.id} · ${budget.period} cap USD ${money(budget.capUsd)}${budget.enabled ? "" : " · disabled"}`,
         budget.spend));
-      const totals = group("div", "stat-row", ...periods.map(([, label], index) => {
+      const totals = group("div", "stat-row", ...spendPeriods.map(([, label], index) => {
         const rollup = rollups[index];
         return kpi(label, money(spendAmount(rollup)), rollup.status === "unavailable" ? "Semon unavailable"
           : spendAmount(rollup) == null ? noPricedSpend(rollup) : `${words(rollup.coverage)} coverage`);
@@ -2262,49 +2218,36 @@ dialog.fleet-inspector {
       { action, confirmationToken, ...(action === "reply" ? { note } : {}) });
   }
   // Below 1024px the Inbox shows either the list or one item, so an open item is a nested screen with a header back button.
-  const compactQuery = window.matchMedia?.("(width < 1024px)");
-  let compactChange;
-  compactQuery?.addEventListener?.("change", () => compactChange?.());
-  function decisionsView(target) {
+  function decisionsView(target, { itemId, itemKind, entry } = {}) {
     target.classList.add("flush");
     const list = el("div", "", "inbox-list");
     const pane = el("section", "", "inbox-pane");
     const inbox = group("div", "inbox", list, pane);
-    let tab = "pending";
-    let selected;
-    let reading = false;
+    const reading = itemId !== undefined;
+    let tab = itemKind === "reminder" ? "reminders" : entry?.folder ?? "pending";
+    let selected = itemId;
     let decisions;
     let reminders;
     let busy = false;
     let confirmation;
     let actionError;
-    let restoreSelection;
-    let readingShown = false;
     let lanes = [];
     const folders = [["pending", "Pending"], ["deferred", "Deferred"], ["resolved", "History"], ["reminders", "Reminders"]];
     const tabs = segments(folders, tab, (value) => {
+      if (reading) {
+        stacks[activeTab].at(-2).folder = value;
+        goBack();
+        return;
+      }
+      if (entry) entry.folder = value;
       tab = value;
       selected = undefined;
-      reading = false;
       confirmation = actionError = undefined;
       renderInbox();
     }, "Inbox folders", "seg wide");
     const header = group("div", "inbox-head", tabs);
     target.append(header, inbox);
-    function syncHeader() {
-      if (readingShown && compactQuery?.matches) {
-        setTitle(tab === "reminders" ? "Reminder" : "Decision", { href: "#decisions", label: routes.decisions, scope: "inbox", run: closeReading });
-      } else setTitle(routes.decisions);
-    }
-    compactChange = syncHeader;
-    function closeReading() {
-      if (busy) return;
-      reading = readingShown = false;
-      inbox.classList.remove("reading");
-      syncHeader();
-      window.scrollTo?.(0, 0);
-      restoreSelection?.focus();
-    }
+    inbox.classList.toggle("reading", reading);
 
     function renderInbox(focusPane = false) {
       const reminderTab = tab === "reminders";
@@ -2312,35 +2255,26 @@ dialog.fleet-inspector {
       // Pending matches the Home and badge count exactly; deferred decisions wait in their own folder.
       const entries = reminderTab ? source : source?.filter(({ status }) => tab === "pending" || tab === "deferred"
         ? status === tab : status !== "pending" && status !== "deferred");
-      const active = entries?.find(({ id }) => id === selected) ?? entries?.[0];
+      const active = reading ? source?.find(({ id }) => id === itemId) : entries?.find(({ id }) => id === selected) ?? entries?.[0];
       selected = active?.id;
-      readingShown = reading && Boolean(active);
-      inbox.classList.toggle("reading", readingShown);
-      syncHeader();
       list.replaceChildren();
-      if (!entries?.length) {
-        list.append(note(entries ? `No ${tab === "resolved" ? "decided" : tab} items.` : "Loading…"));
-        pane.replaceChildren(...(confirmation ? [note(confirmation)] : []));
-        return;
-      }
-      for (const entry of entries) {
-        const item = button("", () => {
-          selected = entry.id;
-          reading = true;
-          actionError = undefined;
-          renderInbox(true);
-        }, "inbox-item");
-        item.setAttribute("aria-current", String(entry.id === selected));
+      if (!entries?.length) list.append(note(entries ? `No ${tab === "resolved" ? "decided" : tab} items.` : "Loading…"));
+      for (const record of entries ?? []) {
+        const item = link("", decisionHref(reminderTab ? "reminder" : "decision", record.id), "inbox-item");
+        item.setAttribute("aria-current", String(record.id === selected));
         // Pending and Deferred already name the status; History shows each outcome.
-        const entryLane = lanes.find(({ id }) => id === entry.laneId)?.name;
-        item.append(el("strong", entry.title ?? entry.summary, "t1"), group("span", "meta",
-          ...(tab === "resolved" ? [pill(words(entry.status))] : []), age(entry.createdAt, "opened "),
-          ...(entry.status === "deferred" && entry.decidedAt ? [age(entry.decidedAt, "deferred ")] : []),
+        const entryLane = lanes.find(({ id }) => id === record.laneId)?.name;
+        item.append(el("strong", record.title ?? record.summary, "t1"), group("span", "meta",
+          ...(tab === "resolved" ? [pill(words(record.status))] : []), age(record.createdAt, "opened "),
+          ...(record.status === "deferred" && record.decidedAt ? [age(record.decidedAt, "deferred ")] : []),
           ...(entryLane ? [el("span", entryLane)] : [])));
         list.append(item);
-        if (entry.id === selected) restoreSelection = item;
       }
       pane.replaceChildren();
+      if (!active) {
+        if (reading) pane.append(note(source ? "This Inbox item could not be found." : "Loading…"));
+        return;
+      }
       if (confirmation) {
         const status = note(confirmation);
         status.setAttribute("role", "status");
@@ -2376,10 +2310,14 @@ dialog.fleet-inspector {
       const send = button("Reply", () => start("reply", send), "btn-ghost");
       const confirmPanel = el("div", "", "confirm-strip");
       confirmPanel.hidden = true;
-      const controls = [approve, defer, send, reply, ...tabs.children, ...list.querySelectorAll("button")];
+      const controls = [approve, defer, send, reply, ...tabs.children];
       function setBusy(value) {
         busy = value;
         controls.forEach((control) => { control.disabled = value; });
+        for (const item of list.querySelectorAll("a")) {
+          item.setAttribute("aria-disabled", String(value));
+          item.tabIndex = value ? -1 : 0;
+        }
       }
       function closeConfirmation() {
         confirmPanel.hidden = true;
@@ -2452,6 +2390,11 @@ dialog.fleet-inspector {
     load(list, () => Promise.all([read("/v1/lanes"), read("/v1/reminders"), read(decisionsPath)]), (data) => {
       if (busy) return;
       [lanes, reminders, decisions] = data;
+      if (itemKind === "decision") {
+        const active = decisions.find(({ id }) => id === itemId);
+        if (active) tab = active.status === "pending" || active.status === "deferred" ? active.status : "resolved";
+        for (const [index, control] of [...tabs.children].entries()) control.setAttribute("aria-pressed", String(folders[index][0] === tab));
+      }
       // Keep a focused reply in place, including its cursor and draft.
       if (document.activeElement?.tagName !== "TEXTAREA" || !pane.contains(document.activeElement)) renderInbox();
     });
@@ -2913,14 +2856,14 @@ dialog.fleet-inspector {
     laneInspectorFocus = inspected;
     closeFleetDialogs();
     // Closing clears the link, so navigate using its saved destination.
-    location.hash = `${laneHref(laneInspectorFocus.lane)}/workers`;
+    openRoute(`${laneHref(laneInspectorFocus.lane)}/workers`);
   });
   inspectorTopology.addEventListener("click", (event) => {
     if (!inspected?.lane || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const destination = topologyHref(inspected.lane);
     closeFleetDialogs();
-    location.hash = destination;
+    openRoute(destination);
   });
   function renderInspector(lane, { agent, status }, health, display = (text) => text) {
     const host = health.hosts.findIndex(({ hostId }) => hostId === agent.hostId);
@@ -3279,7 +3222,8 @@ dialog.fleet-inspector {
       let render;
       laneSelect.addEventListener("change", () => {
         slug = laneSelect.value;
-        history.replaceState(null, "", `#lanes/topology/${slug}`);
+        currentPage().hash = `#lanes/topology/${slug}`;
+        writeRoute("replaceState");
         render();
       });
       load(body, readLaneDirectory, (result) => {
@@ -3371,9 +3315,8 @@ dialog.fleet-inspector {
   function githubPr(value) {
     return typeof value === "string" && /^https:\/\/github\.com\/[a-z\d-]+\/(?!\.{1,2}\/)[\w.-]+\/pull\/[1-9]\d*$/i.test(value) ? value : undefined;
   }
-  function laneDetail(target, { slug, origin, session, workers }) {
-    const back = origin === "overview" ? { href: "#overview", label: routes.overview } : { href: "#lanes", label: routes.lanes };
-    setTitle("Lane", back);
+  function laneDetail(target, { slug, session, workers }) {
+    setTitle("Lane");
     const stateBadge = el("span");
     const header = group("div", "lineup", stateBadge);
     const body = el("section", "", "stack");
@@ -3399,7 +3342,7 @@ dialog.fleet-inspector {
     ]);
     load(body, request, ([detail, { health, digest, alerts, friction, prs, stalledIds }]) => {
       if (!detail) {
-        setTitle("Lane unavailable", back);
+        setTitle("Lane unavailable");
         stateBadge.textContent = "";
         body.replaceChildren(note("This lane could not be found."));
         return;
@@ -3421,7 +3364,7 @@ dialog.fleet-inspector {
       const state = laneState(lane, goal, scopedAlerts.length > 0, decisions.length > 0
         || agents.some(({ id, status }) => id === lane.ownerAgentId && status === "waiting"));
 
-      setTitle(lane.name, back);
+      setTitle(lane.name);
       stateBadge.textContent = laneLabels[state];
       stateBadge.className = `pill ${state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : ""}`;
       let selectedAgentRow;
@@ -3459,6 +3402,15 @@ dialog.fleet-inspector {
     });
   }
 
+  function adoptionAge(capturedAt) {
+    const now = Date.now();
+    const { timestamp, relative } = observedAge(capturedAt, now);
+    if (timestamp === null) return el("span", "Update time unavailable", "muted");
+    const stale = now - timestamp > freshnessThresholdMs;
+    const time = el("time", `${stale ? "Stale · " : ""}Updated ${relative}`, stale ? "age late" : "muted");
+    time.setAttribute("datetime", new Date(timestamp).toISOString());
+    return time;
+  }
   function adoptionName(kind, record) {
     if (kind === "product") return record.name;
     if (kind === "page") return record.requestPath;
@@ -3485,7 +3437,7 @@ dialog.fleet-inspector {
     const head = group("header", "publication-row publication-head",
       ...["Title", "Channel", "Campaign", "Posted"].map((label) => el("span", label)));
     head.setAttribute("aria-hidden", "true");
-    return [head, ...publications.map(({ title, channel, campaignSlug, postedAt, postedUrl, targetUrl }) => {
+    return [head, ...publications.map(({ title, channel, campaignSlug, postedAt, postedUrl, targetUrl, capturedAt }) => {
       const target = publicationLink("Target URL", targetUrl);
       const date = Date.parse(postedAt);
       let time = el("span", "—", "publication-time");
@@ -3497,7 +3449,7 @@ dialog.fleet-inspector {
       return group("article", "publication-row",
         group("div", "publication-name",
           group("h2", "publication-title", publicationLink(title, postedUrl) ?? el("span", title)),
-          ...(target ? [target] : [])),
+          ...(target ? [target] : []), adoptionAge(capturedAt)),
         group("div", "publication-meta", el("span", "Channel: ", "sr-only"), el("span", channel)),
         group("div", "publication-meta", el("span", "Campaign: ", "sr-only"), el("span", campaignSlug)),
         group("div", "publication-meta", el("span", "Posted: ", "sr-only"), time));
@@ -3526,7 +3478,7 @@ dialog.fleet-inspector {
         const values = kind === "product" ? [latest.stars, ...(views ? [views7d] : [])]
           : kind === "page" ? [latest.pageviews7d, latest.visitors7d] : [latest.likeCount, latest.repostCount];
         const [middle, end] = values.map(number);
-        return dataRow(adoptionName(kind, latest), middle, end, routeLink(kind, adoptionKey(kind, latest)));
+        return dataRow(adoptionName(kind, latest), middle, end, routeLink(kind, adoptionKey(kind, latest)), adoptionAge(latest.capturedAt));
       });
       panel.replaceChildren(rows(headers[kind], entries, "No snapshots recorded for this tab."),
         ...(views || !entries.length ? [] : [note("Views 7d appears once GitHub traffic analytics sync.")]));
@@ -3534,8 +3486,7 @@ dialog.fleet-inspector {
   }
   function adoptionDetail(target, selected) {
     const { kind, key } = selected;
-    const back = { href: `#adoption/${kind}`, label: adoptionTabs.find(([value]) => value === kind)[1] };
-    setTitle("Adoption", back);
+    setTitle("Adoption");
     const panel = el("section", "", "stack");
     target.append(panel);
     load(panel, () => read(`/v1/adoption/detail?${new URLSearchParams({ kind, key })}`), ({ snapshots, dailyTraffic }) => {
@@ -3543,7 +3494,7 @@ dialog.fleet-inspector {
       if (!latest) { panel.replaceChildren(note("No snapshots recorded.")); return; }
       const name = adoptionName(kind, latest);
       const title = kind === "post" && name.length > 100 ? `${name.slice(0, 97)}…` : name;
-      setTitle(title, back);
+      setTitle(title);
       const labels = kind === "product" ? [["Stars", "stars"], ["Forks", "forks"], ["npm Downloads (7d)", "npmDownloads7d"]]
         : kind === "page" ? [["Views (7d)", "pageviews7d"], ["Visitors (7d)", "visitors7d"], ["Daily views", "pageviewsDay"]]
           : [["Likes", "likeCount"], ["Reposts", "repostCount"], ["Replies", "replyCount"]];
@@ -3560,7 +3511,7 @@ dialog.fleet-inspector {
       const metric = kind === "post" ? "Recorded likes" : "Daily views";
       const series = [{ field: "count", label: metric, color: "var(--emerald)", shape: "bar" }];
       const description = kind === "product" ? latest.repository : kind === "page" ? latest.projectName : latest.postText;
-      panel.replaceChildren(...(description && description !== title ? [note(description)] : []), stats,
+      panel.replaceChildren(...(description && description !== title ? [note(description)] : []), adoptionAge(latest.capturedAt), stats,
         band("7-Day Trend", note(`${metric} · UTC`),
           ...(trend.every(({ count }) => count === null) ? [note("No observations in these seven days.")] : []),
           chart(trend, series, `${metric} by snapshot date`)));
@@ -4145,11 +4096,10 @@ dialog.fleet-inspector {
   let pairingCallback = takePairingCallback();
 
   // More: grouped rows for the pages outside the tab bar, Appearance, and app actions.
-  function moreView(target) {
-    // Each page row names what lives there, so Control and the rest read at a glance.
+  function settingsView(target) {
     const pageRow = (page, value) => {
       const row = link("", `#${page}`, "mrow page");
-      row.append(group("span", "tile", icon(page)), group("span", "grow", el("span", routes[page], "t1"), el("span", moreSummaries[page], "t2")),
+      row.append(group("span", "tile", icon(page)), group("span", "grow", el("span", routes[page], "t1"), el("span", settingsSummaries[page], "t2")),
         ...(value ? [value] : []), icon("chev", "icon chev"));
       return row;
     };
@@ -4161,15 +4111,15 @@ dialog.fleet-inspector {
     const session = group("div", "mrow", icon("session"), el("span", "Session", "lbl"),
       el("span", proxyAuth ? "Cloudflare Access" : "Local link", "val"));
     target.append(
-      el("h2", "Operate", "grp-l"),
       group("div", "card list", pageRow("control", moreHint), pageRow("system", systemHint)),
-      el("h2", "Insights", "grp-l"),
-      group("div", "card list", pageRow("factory"), pageRow("adoption")),
       el("h2", "Appearance", "grp-l"),
       group("div", "card appear", group("div", "appear-h", icon("appearance"), el("span", "Theme")),
         segments([["system", "System"], ["dark", "Dark"], ["light", "Light"]], theme, setTheme, "Theme", "seg wide")),
-      el("h2", "App", "grp-l"),
-      group("div", "card list", actionRow("copy", "Copy digest Markdown", copyDigest), actionRow("refresh", "Refresh now", refreshView), session));
+      el("h2", "Session & Legacy", "grp-l"),
+      group("div", "card list", session, actionRow("search", "Command palette", openPalette),
+        actionRow("copy", "Copy digest Markdown", copyDigest), actionRow("refresh", "Refresh now", refreshView),
+        proxyAuth ? link("Open Legacy dashboard", "/legacy", "mrow")
+          : actionRow("home", "Open Legacy dashboard", () => location.assign(`/legacy#token=${encodeURIComponent(token)}`))));
     if (!token && !proxyAuth) return;
     // Control pairings are an owner read that is never cached; a lost session still signs out through read().
     void read("/v1/m4/hosts").then(({ hosts }) => {
@@ -4196,7 +4146,7 @@ dialog.fleet-inspector {
   let paletteRequest = 0;
   function pickCommand(command) {
     palette.close();
-    if (command.href) location.hash = command.href;
+    if (command.href) openRoute(command.href);
     else void command.run();
   }
   function highlightCommand(index) {
@@ -4268,25 +4218,149 @@ dialog.fleet-inspector {
   });
 
   const view = byId("view");
-  let laneOrigin;
-  function navigate(focus = false) {
-    if (sessionEnded) return;
+  const pageEntry = (hash) => ({ hash, y: 0 });
+  const stacks = Object.fromEntries(tabPages.map((page) => [page, [pageEntry(`#${page}`)]]));
+  let activeTab = "home";
+  let historyIndex = 0;
+  let started = false;
+  let returningToRoot = false;
+  const currentPage = () => stacks[activeTab].at(-1);
+
+  function routeChain(hash, fromTab) {
+    const selected = route(hash);
+    const { page, slug, workers, session, orchestration, topologySlug, kind, key, tab, itemKind, itemId } = selected;
+    if (slug) {
+      const lane = `#lane/${encodeURIComponent(slug)}`;
+      const leaf = workers ? `${lane}/workers` : session ? `${lane}/session/${encodeURIComponent(session)}` : lane;
+      return [fromTab === "home" ? "#home" : "#lanes", leaf];
+    }
+    if (orchestration) return ["#lanes", "#lanes/orchestration"];
+    if (topologySlug) return ["#lanes", `#lanes/topology/${topologySlug}`];
+    if (page === "decisions") return ["#home", "#decisions", ...(itemId ? [decisionHref(itemKind, itemId)] : [])];
+    if (page === "adoption") {
+      const parent = kind ? `#adoption/${kind}` : "#adoption";
+      return ["#analytics", parent, ...(key ? [routeLink(kind, key)] : [])];
+    }
+    if (page === "factory") return ["#analytics", "#factory"];
+    if (page === "control") return ["#settings", tab === "threads" ? "#control" : `#control/${tab}`];
+    if (page === "system") return ["#settings", "#system"];
+    return [`#${page}`];
+  }
+  function titleFor(hash) {
+    const { page, slug, orchestration, topologySlug, itemKind } = route(hash);
+    if (itemKind) return itemKind === "reminder" ? "Reminder" : "Decision";
+    if (slug) return "Lane";
+    if (orchestration) return "Orchestration";
+    if (topologySlug) return "Lane topology";
+    return routes[page];
+  }
+  function anchorFor(node) {
+    const href = node?.getAttribute?.("href");
+    return href?.startsWith("#") ? href : undefined;
+  }
+  function rememberPage(trigger) {
+    const entry = currentPage();
+    entry.y = window.scrollY ?? 0;
+    entry.title = pageTitle.textContent;
+    const source = trigger ?? document.activeElement;
+    if (source && (view.contains(source) || source === byId("hosts"))) entry.anchor = anchorFor(source) ?? entry.anchor;
+  }
+  function restoreAnchor(anchor) {
+    if (!anchor) return false;
+    const destination = [...view.querySelectorAll("a"), byId("hosts")].find((link) => anchorFor(link) === anchor);
+    destination?.focus({ preventScroll: true });
+    return Boolean(destination);
+  }
+  function restorePage(snapshot, done) {
+    const { entry, anchor } = snapshot.restore ?? {};
+    if (!entry) return;
+    window.scrollTo(0, entry.y);
+    if (anchor && (document.activeElement === pageTitle || document.activeElement === document.body)) restoreAnchor(anchor);
+    if (done) snapshot.restore = undefined;
+  }
+  function writeRoute(method) {
+    if (method === "pushState") historyIndex++;
+    history[method]({ ostrom: historyIndex }, "", currentPage().hash);
+  }
+  function switchTab(tab) {
+    if (sessionEnded || tab === activeTab) return;
+    rememberPage();
+    activeTab = tab;
+    writeRoute("replaceState");
+    renderPage(true);
+  }
+  function openRoute(hash, trigger, fromHashChange = false) {
+    if (!started || sessionEnded) return;
+    const [root, ...children] = routeChain(hash, activeTab);
+    const tab = root.slice(1);
+    const leaf = children.at(-1) ?? root;
+    if (tab === activeTab && leaf === currentPage().hash && !fromHashChange) return;
+    rememberPage(trigger);
+    if (fromHashChange) historyIndex++;
+    const switched = tab !== activeTab;
+    activeTab = tab;
+    const stack = stacks[tab];
+    const ancestor = stack.findIndex(({ hash }) => hash === leaf);
+    if (ancestor >= 0) {
+      stack.length = ancestor + 1;
+      writeRoute("replaceState");
+      renderPage(true, true);
+      return;
+    }
+    if (switched) {
+      stack.length = 1;
+      if (!fromHashChange) writeRoute("replaceState");
+    }
+    const here = route(currentPage().hash);
+    const next = route(leaf);
+    // Subtabs and changes of lane within the same detail stay at the same depth.
+    const sibling = here.slug && next.slug || here.page === next.page &&
+      (here.page === "control" || here.page === "adoption" && !here.key && !next.key);
+    const parent = children.at(-2);
+    if (parent && currentPage().hash !== parent &&
+        !(parent === "#adoption/product" && currentPage().hash === "#adoption")) {
+      const parentIndex = stack.findIndex(({ hash }) => hash === parent);
+      if (parentIndex >= 0) stack.length = parentIndex + 1;
+      else {
+        stack.push({ ...pageEntry(parent), anchor: leaf });
+        writeRoute(fromHashChange ? "replaceState" : "pushState");
+        fromHashChange = false;
+      }
+    }
+    if (sibling) stack.pop();
+    stack.push(pageEntry(leaf));
+    writeRoute(sibling || fromHashChange ? "replaceState" : "pushState");
+    renderPage(true);
+  }
+  function goBack() {
+    if (sessionEnded || stacks[activeTab].length === 1) return;
+    if (historyIndex > 0) history.back();
+    else {
+      stacks[activeTab].pop();
+      writeRoute("replaceState");
+      renderPage(true, true);
+    }
+  }
+
+  function renderPage(focus = false, restoreFocus = false) {
     closeFleetDialogs();
-    if (location.hash === "#report" || location.hash === "#digests") history.replaceState(null, "", "#overview");
-    const selected = pairingCallback ? { page: "control", tab: "pairing" } : route();
+    const entry = currentPage();
+    const selected = route(entry.hash);
+    const parent = stacks[activeTab].at(-2);
+    const opener = restoreFocus ? entry.anchor : undefined;
     if (selected.workers && laneInspectorFocus?.lane.slug === selected.slug) selected.session = laneInspectorFocus.sessionId;
     laneInspectorFocus = undefined;
-    // One active tab: pages reached through More keep More highlighted in the tab bar.
-    for (const { page, item, mobile } of navItems) {
-      const active = mobile && morePages.includes(selected.page) ? "more" : selected.page;
-      if (page === active) item.setAttribute("aria-current", "page");
+    for (const { page, item } of navItems) {
+      if (page === activeTab) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
-    setTitle(selected.orchestration ? "Orchestration" : routes[selected.page], morePages.includes(selected.page) ? moreBack : undefined);
-    compactChange = undefined;
-    // Lane detail returns to the root tab it was opened from; a cold launch or a palette jump returns to Lanes.
-    const origin = laneOrigin;
-    if (!selected.slug) laneOrigin = selected.page;
+    setTitle(entry.title ?? titleFor(entry.hash));
+    backButton.hidden = !parent;
+    if (parent) {
+      backButton.title = `Back to ${parent.title ?? titleFor(parent.hash)}`;
+      backButton.setAttribute("aria-label", backButton.title);
+    }
+
     view.classList.remove("flush");
     view.replaceChildren();
     refreshGeneration++;
@@ -4297,34 +4371,75 @@ dialog.fleet-inspector {
     if (!token && !proxyAuth) {
       view.append(note("Open the CLI’s dashboard URL with its token fragment."));
     } else {
-      const snapshot = { updatedAt: null, loads: [{
+      const snapshot = { updatedAt: null, restore: focus ? { entry, anchor: opener } : undefined, loads: [{
         request: () => Promise.all([read("/v1/hosts"), read("/v1/decisions?status=pending&authority=owner")]),
         render: renderStatus,
       }] };
       activeView = mountingView = snapshot;
-      if (selected.slug) laneDetail(view, { ...selected, origin });
+      if (selected.slug) laneDetail(view, selected);
       else if (selected.key) adoptionDetail(view, selected);
-      else ({ overview: overviewView, decisions: decisionsView, lanes: lanesView, factory: factoryView, adoption: adoptionView, system: systemView,
-        control: controlView, more: moreView })[selected.page](view, selected);
+      else ({ home: overviewView, decisions: decisionsView, lanes: lanesView, analytics: analyticsView,
+        factory: factoryView, adoption: adoptionView, system: systemView, control: controlView, settings: settingsView
+      })[selected.page](view, { ...selected, entry });
       mountingView = undefined;
       renderCached(snapshot);
       void refreshView();
     }
     if (focus) {
-      window.scrollTo(0, 0);
+      window.scrollTo(0, entry.y);
       pageTitle.tabIndex = -1;
-      pageTitle.focus({ preventScroll: true });
+      if (!restoreAnchor(opener)) pageTitle.focus({ preventScroll: true });
     }
   }
-  window.addEventListener("hashchange", () => navigate(true));
+  function startNavigation() {
+    if (started || sessionEnded) return;
+    const [root, ...children] = routeChain(pairingCallback ? "#control/pairing" : location.hash);
+    activeTab = root.slice(1);
+    history.scrollRestoration = "manual";
+    writeRoute("replaceState");
+    for (const hash of children) {
+      stacks[activeTab].push(pageEntry(hash));
+      writeRoute("pushState");
+    }
+    started = true;
+    renderPage();
+  }
+  window.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const trigger = event.target.closest?.("a");
+    const hash = anchorFor(trigger);
+    if (!hash) return;
+    event.preventDefault();
+    if (trigger.getAttribute("aria-disabled") === "true") return;
+    if (trigger.dataset.tab) switchTab(trigger.dataset.tab);
+    else openRoute(hash, trigger);
+  });
+  window.addEventListener("popstate", (event) => {
+    if (!started || sessionEnded || !Number.isInteger(event.state?.ostrom)) return;
+    const previousIndex = historyIndex;
+    historyIndex = event.state.ostrom;
+    returningToRoot = false;
+    if (historyIndex < previousIndex && stacks[activeTab].length > 1) {
+      stacks[activeTab].pop();
+      writeRoute("replaceState");
+      renderPage(true, true);
+    } else if (historyIndex < previousIndex && Object.values(stacks).some((stack) => stack.length > historyIndex + 1)) {
+      // Keep enough earlier entries for a saved tab to handle browser Back all the way to its root.
+      returningToRoot = true;
+      history.forward();
+    } else writeRoute("replaceState");
+  });
+  window.addEventListener("hashchange", () => {
+    if (!returningToRoot && location.hash !== currentPage().hash) openRoute(location.hash, undefined, true);
+  });
   const hydrated = (token || proxyAuth) && globalThis.indexedDB ? hydrateSnapshots().catch(() => {}) : undefined;
   if (hydrated) {
     // Give the device cache a moment so a cold launch opens on the last snapshot rather than placeholders.
     void Promise.race([hydrated, new Promise((resolve) => setTimeout(resolve, 150))]).then(() => {
-      navigate();
+      startNavigation();
       void hydrated.then(() => { if (activeView && activeView.updatedAt == null) renderCached(activeView); });
     });
-  } else navigate();
+  } else startNavigation();
   if (token || proxyAuth) {
     setInterval(refreshView, refreshInterval);
     setInterval(updateSnapshotAge, 1000);

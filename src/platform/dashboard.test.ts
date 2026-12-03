@@ -837,7 +837,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v10"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v11"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -878,7 +878,7 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   assert.match(html, /\.app\.collapsed[^}]*50px minmax\(0, 1fr\)/);
   assert.match(html, /\.mobile-bar \{[^}]*position: fixed[^}]*repeat\(4, minmax\(0, 1fr\)\)/);
   assert.match(html, /\.topbar \{[^}]*position: sticky/);
-  // The tab bar floats above the bottom edge and the theme lives in More.
+  // The tab bar floats above the bottom edge and the theme lives in Settings.
   assert.doesNotMatch(html, /more-sheet|theme-toggle|control-shortcut|id="crumbs"/);
   assert.match(html, /<h1 id="page-title" class="page-title">/);
   // Secondary text never drops below 13px.
@@ -907,6 +907,20 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   assert(favicon);
   assert.equal(Buffer.from(favicon, "base64").toString("utf8"),
     await readFile(new URL("../../docs/brand/favicon.svg", import.meta.url), "utf8"));
+});
+
+test("preview keeps the approved contrast tokens and chart and evidence touch targets", async () => {
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  for (const token of [
+    "--accent: light-dark(#08666f, #75d3d9)", "--muted: light-dark(#505c6e, #a6afc1)",
+    "--amber: light-dark(#845012, #f3bd73)", "--risk: light-dark(#a02d2c, #ffaaa2)", "--wash: light-dark(#e2eeef, #1c343c)",
+  ]) assert(html.includes(token), token);
+  assert.match(html, /\.legend-btn \{[^}]*min-height: 44px/);
+  assert.doesNotMatch(html, /\.legend-btn[^{}]*\{[^}]*(?:opacity|margin-block):/);
+  assert.match(html, /\.chart-step button \{ width: 44px; height: 44px/);
+  assert.match(html, /\.ops-row a \{[^}]*min-height: 44px/);
+  assert.match(html, /\.publication-list a, \.metadata a \{[^}]*min-height: 44px/);
+  assert.match(html, /\.description \{ font-size: 14px/);
 });
 
 test("preview gives controls and their groups pill corners and keeps row corners", async () => {
@@ -939,7 +953,7 @@ test("preview gives controls and their groups pill corners and keeps row corners
 
 test("preview sets the app viewport and keeps form fields above the iOS focus-zoom threshold", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
-  assert.match(html, /name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"/);
+  assert.match(html, /name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/);
   const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
   const size = css.match(/\ninput, textarea, select \{ font-size: (\d+)px \}/)?.[1];
   assert(Number(size) >= 16);
@@ -951,13 +965,12 @@ test("preview sets the app viewport and keeps form fields above the iOS focus-zo
       assert(Number(amount) >= (unit?.toLowerCase() === "rem" ? 1 : 16), `${selector.trim()}: font-size: ${value.trim()}`);
     }
   }
-  assert.match(html, /\.app \{[^}]*touch-action: manipulation/);
-  assert.match(html, /\ndialog \{[^}]*touch-action: manipulation/);
+  assert.doesNotMatch(html, /maximum-scale|user-scalable|gesturestart|touch-action/);
 });
 
 async function previewFunctions(proxy: boolean, responseFor: (path: string, options: RequestInit) => unknown = () => ({ status: "approved" }),
-  { hash, blockedStorage = false, globals = {}, respond }: {
-    hash?: string; blockedStorage?: boolean; globals?: Record<string, unknown>;
+  { hash, blockedStorage = false, mobile = false, globals = {}, respond }: {
+    hash?: string; blockedStorage?: boolean; mobile?: boolean; globals?: Record<string, unknown>;
     respond?: (path: string, options: RequestInit) => object | undefined;
   } = {}) {
   const script = await dashboardScript("./dashboard-v2.html");
@@ -969,9 +982,48 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   const events = new Map<string, () => void>();
   const timers = new Map<number, () => void>();
   const clipboard: string[] = [];
+  const body = mockPreviewElement("body");
+  let focused = body;
+  let y = 0;
+  const createElement = (tag: string) => {
+    const node = mockPreviewElement(tag);
+    node.focus = () => { focused = node; };
+    return node;
+  };
   const element = (id: string) => {
-    if (!ids.has(id)) ids.set(id, mockPreviewElement("div"));
+    if (!ids.has(id)) ids.set(id, createElement("div"));
     return ids.get(id)!;
+  };
+  const entries = [{ hash: location.hash, state: null as unknown }];
+  let cursor = 0;
+  const applyPath = (path: string) => {
+    location.hash = path.includes("#") ? path.slice(path.indexOf("#")) : "";
+    return location.hash;
+  };
+  const fire = (event: string, input: object) => {
+    const handler = events.get(event);
+    if (handler) Reflect.apply(handler, null, [input]);
+  };
+  const traverse = (target: number) => {
+    const entry = entries[target];
+    if (!entry) return;
+    const oldHash = location.hash;
+    cursor = target;
+    location.hash = entry.hash;
+    fire("popstate", { state: entry.state });
+    if (oldHash !== location.hash) fire("hashchange", {});
+  };
+  const history = {
+    replaceState(state: unknown, _title: string, path: string) {
+      routes.push(path);
+      entries[cursor] = { hash: applyPath(path), state };
+    },
+    pushState(state: unknown, _title: string, path: string) {
+      routes.push(path);
+      entries.splice(++cursor, Infinity, { hash: applyPath(path), state });
+    },
+    back() { traverse(cursor - 1); },
+    forward() { traverse(cursor + 1); },
   };
   element("host-count").textContent = "Connecting…";
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
@@ -981,12 +1033,18 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
-      createElement: mockPreviewElement,
-      createElementNS: (_namespace: string, tag: string) => mockPreviewElement(tag),
+      body, get activeElement() { return focused; },
+      createElement,
+      createElementNS: (_namespace: string, tag: string) => createElement(tag),
       getElementById: element,
     },
     navigator: { platform: "", clipboard: { async writeText(text: string) { clipboard.push(text); } } },
-    window: { addEventListener(name: string, handler: () => void) { events.set(name, handler); }, scrollTo() {} },
+    window: {
+      addEventListener(name: string, handler: () => void) { events.set(name, handler); },
+      get scrollY() { return y; },
+      scrollTo(_x: number, position: number) { y = position; },
+      matchMedia: () => ({ matches: mobile, addEventListener() {} }),
+    },
     setInterval(handler: () => void, delay: number) { timers.set(delay, handler); },
     setTimeout() {},
     clearTimeout() {},
@@ -994,7 +1052,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
       getItem() { if (blockedStorage) throw new Error("Storage blocked"); return null; },
       setItem() { if (blockedStorage) throw new Error("Storage blocked"); },
     },
-    history: { replaceState(_state: null, _title: string, path: string) { routes.push(path); } },
+    history,
     location, URL, URLSearchParams, AbortSignal,
     async fetch(path: string, options: RequestInit) {
       calls.push({ path, options });
@@ -1007,75 +1065,92 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
     },
     ...globals,
   });
-  return { functions, calls, routes, token, element, timers, clipboard,
-    navigate(hash: string) { location.hash = hash; events.get("hashchange")?.(); } };
+  const click = (trigger: PreviewTestElement) => {
+    trigger.focus();
+    fire("click", { button: 0, target: { closest: () => trigger }, preventDefault() {} });
+  };
+  return { functions, calls, routes, token, element, timers, clipboard, click, back: history.back,
+    get historyLength() { return entries.length; },
+    get hash() { return location.hash; },
+    get focused() { return focused; },
+    get scrollY() { return y; },
+    scrollTo(position: number) { y = position; },
+    navigate(hash: string) {
+      const link = createElement("a");
+      link.href = hash;
+      click(link);
+    } };
 }
 
-test("preview prevents Safari gesture zoom only in standalone mode", async () => {
-  for (const [displayMode, standalone, expected] of [[false, false, false], [true, false, true], [undefined, true, true]] as const) {
-    type GestureHandler = (event: { preventDefault(): void }) => void;
-    const handlers: GestureHandler[] = [];
-    await previewFunctions(true, undefined, { globals: {
-      navigator: { platform: "", standalone },
-      window: {
-        ...(displayMode === undefined ? {} : {
-          matchMedia(query: string) {
-            assert(["(display-mode: standalone)", "(width < 1024px)"].includes(query), query);
-            return { matches: query === "(display-mode: standalone)" && displayMode };
-          },
-        }),
-        addEventListener(name: string, handler: GestureHandler, options?: { passive: boolean }) {
-          if (name !== "gesturestart") return;
-          assert.equal(options?.passive, false);
-          handlers.push(handler);
-        },
-      },
-    } });
-    assert.equal(handlers.length, expected ? 1 : 0);
-    let prevented = 0;
-    for (const handler of handlers) {
-      const gesture = { preventDefault() { prevented++; } };
-      handler(gesture);
-      handler(gesture);
-    }
-    assert.equal(prevented, expected ? 2 : 0);
-  }
-});
-
-test("a phone Inbox item is a nested screen whose header back button returns to the list", async () => {
-  const pending = { ...decisionInput, id: "fixture-pending", title: "Pending fixture", status: "pending", createdAt: new Date().toISOString() };
-  const queries: string[] = [];
-  const { functions, element } = await previewFunctions(true, (path) => path.startsWith("/v1/decisions?") ? [pending] : [], { globals: {
-    window: {
-      matchMedia(query: string) {
-        queries.push(query);
-        return { matches: query === "(width < 1024px)", addEventListener() {} };
-      },
-      addEventListener() {},
-      scrollTo() {},
-    },
-  } });
-  assert(queries.includes("(width < 1024px)"));
-  const target = mockPreviewElement("div");
-  functions.decisionsView(target);
+test("phone tabs keep independent histories and restore scroll and focus on Back", async () => {
+  const fixture = operationsFixture();
+  const browser = await previewFunctions(true, fixture.responseFor, { hash: "#home", mobile: true });
+  const { element } = browser;
+  const view = element("view");
+  const back = element("back-btn");
+  const [home, lanes] = element("mobile-nav").children;
+  const activeTab = () => element("mobile-nav").children.find((item) => item.attrs.get("aria-current") === "page")?.title;
+  assert.equal(back.hidden, true);
   await browserTurn();
-  assert.equal(element("page-title").textContent, "Inbox");
-  assert.equal(element("back-btn").hidden, true);
-  const item = previewNodes(target).find(({ className }) => className === "inbox-item");
-  assert(item);
-  item.events.get("click")?.();
+  const inboxLink = view.querySelectorAll("a").find(({ href }) => href === "#decisions");
+  assert(inboxLink);
+  browser.scrollTo(240);
+  browser.click(inboxLink);
+  await browserTurn();
+  assert.equal(activeTab(), "Home");
+  assert.equal(back.attrs.get("aria-label"), "Back to Home");
+  assert.equal(previewText(back), "");
+  assert.equal(browser.historyLength, 2);
+  browser.scrollTo(120);
+  const decision = view.querySelectorAll("a").find(({ className }) => className === "inbox-item");
+  assert(decision);
+  browser.click(decision);
+  await browserTurn();
   assert.equal(element("page-title").textContent, "Decision");
-  assert.equal(element("back-btn").hidden, false);
-  assert.equal(element("back-btn").href, "#decisions");
-  assert.equal(element("back-btn").dataset.scope, "inbox");
-  assert.equal(previewText(element("back-btn")), "Inbox");
-  assert(!previewText(target).includes("Back to list"));
-  let prevented = 0;
-  const back = element("back-btn").events.get("click") as ((event: { preventDefault(): void }) => void) | undefined;
-  back?.({ preventDefault() { prevented++; } });
-  assert.equal(prevented, 1);
-  assert.equal(element("page-title").textContent, "Inbox");
-  assert.equal(element("back-btn").hidden, true);
+  assert.equal(back.attrs.get("aria-label"), "Back to Inbox");
+  assert.equal(browser.historyLength, 3);
+  browser.scrollTo(60);
+
+  browser.click(lanes!);
+  await browserTurn();
+  assert.equal(activeTab(), "Lanes");
+  assert.equal(back.hidden, true);
+  assert.equal(browser.historyLength, 3);
+  browser.scrollTo(410);
+  browser.navigate("#lane/platform");
+  await browserTurn();
+  assert.equal(browser.historyLength, 4);
+  assert.equal(back.attrs.get("aria-label"), "Back to Lanes");
+
+  browser.click(home!);
+  await browserTurn();
+  assert.equal(browser.historyLength, 4);
+  assert.equal(browser.hash, decision.href);
+  assert.equal(browser.scrollY, 60);
+  browser.back();
+  await browserTurn();
+  assert.equal(browser.hash, "#decisions");
+  assert.equal(activeTab(), "Home");
+  assert.equal(browser.scrollY, 120);
+  assert.equal(browser.focused.href, decision.href);
+
+  back.events.get("click")?.();
+  await browserTurn();
+  assert.equal(activeTab(), "Home");
+  assert.equal(browser.hash, "#home");
+  assert.equal(back.hidden, true);
+  assert.equal(browser.scrollY, 240);
+  assert.equal(browser.focused.href, "#decisions");
+  browser.click(lanes!);
+  await browserTurn();
+  assert.equal(browser.historyLength, 4);
+  assert.equal(browser.hash, "#lane/platform");
+  back.events.get("click")?.();
+  await browserTurn();
+  assert.equal(activeTab(), "Lanes");
+  assert.equal(browser.hash, "#lanes");
+  assert.equal(back.hidden, true);
+  assert.equal(browser.scrollY, 410);
 });
 
 test("preview keeps the icon-only tab bar clear of iOS safe areas and keeps nested back paths visible", async () => {
@@ -1086,10 +1161,14 @@ test("preview keeps the icon-only tab bar clear of iOS safe areas and keeps nest
   assert.match(css, /\.mobile-bar \{[^}]*bottom: calc\(14px \+ env\(safe-area-inset-bottom\)\)/);
   assert.match(css, /--tabbar: 72px/);
   assert.match(css, /\.toast \{[^}]*bottom: calc\(var\(--tabbar\) \+ env\(safe-area-inset-bottom\) \+ 12px\)/);
-  // The back button names its target, and only the More and Inbox scopes give way to the desktop sidebar and split view.
-  assert.match(css, /\.circle-btn\.back-btn \{[^}]*width: auto/);
-  assert.match(css, /@media \(width >= 1024px\) \{\s*\.back-btn\[data-scope="more"\], \.back-btn\[data-scope="inbox"\] \{ display: none \}/);
-  assert.doesNotMatch(html, /inbox-back|Back to list/);
+  assert.match(css, /\.circle-btn\.back-btn \{[^}]*width: 44px; height: 44px/);
+  assert.match(css, /padding-block: max\(env\(safe-area-inset-top, 0px\), 6px\) 6px/);
+  assert.match(css, /#page-title \{ font-size: 18px; line-height: 1\.15; font-weight: 700 \}/);
+  assert.match(css, /\.brand-mark \{ width: 22px; height: 22px/);
+  assert.match(html, /<div class="topbar-left">[\s\S]*?<svg class="brand-mark"[\s\S]*?<h1 id="page-title"/);
+  assert.match(html, /<button type="button" id="snapshot-age"[^>]+aria-controls="freshness-sheet"><\/button>/);
+  assert.match(css, /#snapshot-age \{\s*background: transparent; border: 0; border-radius: 0;[^}]*min-height: 44px/);
+  assert.match(css, /\.mobile-bar \{[^}]*width: min\(328px, calc\(100% - 40px\)\)[^}]*blur\(22px\) saturate\(1\.7\)/s);
   // Segmented labels such as Reminders break between words, never mid-word.
   assert.match(css, /\.seg button, \.subtabs a, \.subtabs button \{[^}]*overflow-wrap: normal/);
   // The palette can be closed by touch, where there is no Esc key.
@@ -1124,6 +1203,8 @@ interface PreviewTestElement {
   replaceChildren(...nodes: PreviewTestElement[]): void;
   setAttribute(name: string, value: string): void;
   removeAttribute(name: string): void;
+  getAttribute(name: string): string | null;
+  contains(node: PreviewTestElement): boolean;
   querySelector(tag: string): PreviewTestElement | undefined;
   querySelectorAll(tag: string): PreviewTestElement[];
   focus(): void;
@@ -1144,6 +1225,8 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     replaceChildren(...nodes: PreviewTestElement[]) { children.splice(0, children.length, ...nodes); },
     setAttribute(name: string, value: string) { attrs.set(name, value); },
     removeAttribute(name: string) { attrs.delete(name); },
+    getAttribute(name) { return name === "href" ? this.href ?? null : attrs.get(name) ?? null; },
+    contains(node) { return previewNodes(this).includes(node); },
     querySelector(tag) { return children.flatMap(previewNodes).find((node) => node.tag === tag); },
     querySelectorAll(tag) { return children.flatMap(previewNodes).filter((node) => node.tag === tag); },
     focus() {},
@@ -1278,8 +1361,8 @@ test("preview routes preserve adoption keys and legacy bookmarks and only accept
   assert.equal(functions.route("#system").page, "system");
   assert.equal(functions.route("#lane/example").slug, "example");
   assert.equal(functions.route("#lane/..").slug, undefined);
-  assert.equal(functions.route("#report").page, "overview");
-  assert.equal(functions.route("#digests").page, "overview");
+  assert.equal(functions.route("#report").page, "home");
+  assert.equal(functions.route("#digests").page, "home");
   assert.equal(functions.route("#blog-views").kind, "page");
   assert.equal(functions.factoryPath({ range: "24h" }), "/v1/factory?range=24h");
   assert.equal(functions.factoryPath({ from: "2026-11-28", to: "2026-12-01", granularity: "hour" }),
@@ -1552,11 +1635,11 @@ function operationsFixture() {
   ];
   const stalled = { id: "stalled", agentId: "manager", laneId: lane.id, status: "running", model: "Sol", startedAt: occurredAt };
   const providerFreshness: SourceFreshness[] = [
-    { key: "semon:claude", source: "Semon · Claude", group: "semon", lastSuccessAt: occurredAt, stale: true, error: null },
+    { key: "semon:claude", source: "Semon · Claude", group: "semon", lastSuccessAt: occurredAt, stale: true, error: null, status: "stale", cause: null },
   ];
   const sourceFreshness: SourceFreshness[] = [
     ...providerFreshness,
-    { key: "github:prs", source: "GitHub PRs", group: "github", lastSuccessAt: expiry, stale: true, error: null },
+    { key: "github:prs", source: "GitHub PRs", group: "github", lastSuccessAt: expiry, stale: true, error: null, status: "stale", cause: null },
   ];
   const health = {
     sourceFreshness,
@@ -1583,7 +1666,8 @@ function operationsFixture() {
   const factory = store.readFactoryMetricsForRange({ range: "7d" }, "2026-11-28T13:00:00Z");
   store.close();
   function responseFor(path: string): unknown {
-    if (path === "/v1/hosts") return [];
+    if (path === "/v1/hosts" || path === "/v1/reminders") return [];
+    if (path === "/v1/adoption") return { products: [], publishedPosts: { posts: [] }, pageViews: [], publications: [] };
     if (path.startsWith("/v1/decisions?")) return [decision];
     if (path === "/v1/health/summary") return health;
     if (path === "/v1/prs") return linked;
@@ -1604,25 +1688,19 @@ function operationsFixture() {
   return { responseFor, occurredAt, expiry, goal, alerts, lane, health };
 }
 
-test("Home leads with pending decisions, then Pulse and Factory, and confirms approve and defer without a form", async () => {
+test("Home leads with read-only priority decisions that link to the Inbox and decision detail", async () => {
   const fixture = operationsFixture();
   const followUp = { id: "fixture-follow-up", title: "Routine fixture follow-up", status: "pending", urgency: "digest",
     createdAt: fixture.expiry, recommendation: "Revisit this next week" };
   const first = { id: "fixture-urgent", title: "<urgent fixture decision>", status: "pending", urgency: "incident",
     createdAt: fixture.occurredAt, evidence: { summary: "<fixture evidence>" }, recommendation: "<fixture recommendation>" };
-  let decisions = [followUp, first];
+  const decisions = [followUp, first];
   const deferred = { ...followUp, id: "fixture-deferred", title: "Deferred fixture", status: "deferred" };
   const browser = await previewFunctions(true, (path) => {
     if (path.startsWith("/v1/decisions?status=pending")) return decisions;
     if (path.startsWith("/v1/decisions?")) return [...decisions, deferred];
     if (path === "/v1/hosts") return [{ hostId: "north", label: "Fixture north", connectionState: "connected" },
       { hostId: "south", label: "Fixture south", connectionState: "disconnected" }];
-    if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
-    if (path.startsWith("/v1/m4/decisions/")) {
-      const id = path.split("/")[4];
-      decisions = decisions.filter((decision) => decision.id !== id);
-      return { id, status: id === first.id ? "approved" : "deferred" };
-    }
     return fixture.responseFor(path);
   }, { hash: "#overview" });
   await browserTurn();
@@ -1644,36 +1722,27 @@ test("Home leads with pending decisions, then Pulse and Factory, and confirms ap
   assert(previewNodes(view).some(({ href }) => href === "#lane/platform"));
   assert(previewNodes(view).some(({ href, textContent }) => href === "#lanes" && textContent === "1 active ›"));
   assert(previewNodes(view).some(({ href }) => href === "#system"));
-  const row = (title: string) => previewNodes(attention).find((node) => node.className === "dec" && previewText(node).includes(title));
-  const button = (title: string, label: string) => previewNodes(row(title)!).find(({ tag, textContent }) => tag === "button" && textContent === label);
-  const writes = () => browser.calls.filter(({ options }) => options.method === "POST").map(({ path, options }) =>
-    [path, JSON.parse(String(options.body))]);
-
-  await button(first.title, "Approve")?.events.get("click")?.();
-  assert.match(previewText(row(first.title)!), /Confirm within 2 minutes/);
-  assert.deepEqual(writes(), [["/v1/m4/confirmations", { action: "decision_approve", decisionId: first.id }]]);
-  browser.element("refresh-view").events.get("click")?.();
+  assert.equal(previewNodes(attention).filter(({ tag }) => tag === "button").length, 0);
+  assert.doesNotMatch(previewText(attention), /\bDefer\b|Confirm approval/);
+  const detail = previewNodes(attention).find(({ href }) => href === `#decisions/decision/${first.id}`);
+  assert(detail);
+  browser.click(detail);
   await browserTurn();
-  // A background refresh keeps the open confirmation.
-  assert.match(previewText(row(first.title)!), /Confirm within 2 minutes/);
-  await button(first.title, "Confirm approval")?.events.get("click")?.();
+  assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Inbox");
+  assert.match(previewText(view), /<fixture evidence>/);
+  assert(previewNodes(view).some(({ tag, textContent }) => tag === "button" && textContent === "Approve"));
+  assert.equal(browser.calls.filter(({ options }) => options.method === "POST").length, 0);
+  browser.back();
   await browserTurn();
-  assert.equal(row(first.title), undefined);
-  assert.match(previewText(attention), /Routine fixture follow-up/);
-  await button(followUp.title, "Defer")?.events.get("click")?.();
-  await button(followUp.title, "Confirm defer")?.events.get("click")?.();
+  assert.equal(browser.element("page-title").textContent, "Inbox");
+  assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Home");
+  browser.back();
   await browserTurn();
-  assert.match(previewText(attention), /3 agent waits past 24h/);
-  assert.doesNotMatch(previewText(attention), /Routine fixture follow-up/);
-  assert.deepEqual(writes(), [
-    ["/v1/m4/confirmations", { action: "decision_approve", decisionId: first.id }],
-    [`/v1/m4/decisions/${first.id}/resolve`, { action: "approve", confirmationToken: "fixture-confirmation" }],
-    ["/v1/m4/confirmations", { action: "decision_defer", decisionId: followUp.id }],
-    [`/v1/m4/decisions/${followUp.id}/resolve`, { action: "defer", confirmationToken: "fixture-confirmation" }],
-  ]);
+  assert.equal(browser.element("page-title").textContent, "Home");
+  assert.equal(browser.focused.href, detail.href);
 });
 
-test("Home surfaces owner authentication and confirmation expiry inline", async () => {
+test("Decision detail surfaces owner authentication and confirmation expiry inline", async () => {
   const fixture = operationsFixture();
   let issuance = 0;
   const browser = await previewFunctions(true, (path) => {
@@ -1686,7 +1755,7 @@ test("Home surfaces owner authentication and confirmation expiry inline", async 
       throw Object.assign(new Error("Expired"), { status: 403, code: "confirmation_required" });
     }
     return fixture.responseFor(path);
-  }, { hash: "#overview" });
+  }, { hash: "#decisions/decision/decision" });
   await browserTurn();
   const view = browser.element("view");
   const click = async (label: string) => {
@@ -1807,8 +1876,7 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   browser.navigate("#lane/platform");
   await browserTurn();
   const detail = previewText(view);
-  assert.equal(browser.element("back-btn").href, "#lanes");
-  assert.equal(previewText(browser.element("back-btn")), "Lanes");
+  assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Lanes");
   for (const label of [...goalLabels, "Open Decisions", "Policy Alerts", "Missing CI signal", alerts[3]!.summary,
     "Closed and draft PRs (2)", "2/5 checks failed"]) assert(detail.includes(label), label);
   assert.doesNotMatch(detail, /Other lane friction|Draft CI alert/);
@@ -1822,18 +1890,17 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   await browserTurn();
   assert.equal(browser.element("page-title").textContent, "Lane unavailable");
   assert.equal(browser.element("back-btn").hidden, false);
-  assert.equal(browser.element("back-btn").href, "#lanes");
+  assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Lanes");
   // A lane opened from Home goes back to Home, and keeps that origin across a jump to another lane.
   browser.navigate("#overview");
   await browserTurn();
   assert.equal(browser.element("back-btn").hidden, true);
   browser.navigate("#lane/platform");
   await browserTurn();
-  assert.equal(browser.element("back-btn").href, "#overview");
-  assert.equal(previewText(browser.element("back-btn")), "Home");
+  assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Home");
   browser.navigate("#lane/missing");
   await browserTurn();
-  assert.equal(browser.element("back-btn").href, "#overview");
+  assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Home");
 });
 
 test("Fleet pins stalled lanes and opens the blocker in Session Inspector", async () => {
@@ -1858,9 +1925,8 @@ test("Fleet pins stalled lanes and opens the blocker in Session Inspector", asyn
   assert.equal(detail.href, "#lane/platform/workers");
   Reflect.apply(detail.events.get("click")!, null, [{ preventDefault() {} }]);
   assert.equal(browser.element("session-inspector").open, false);
-  browser.navigate(detail.href);
   await browserTurn();
-  assert.equal(browser.element("back-btn").href, "#lanes");
+  assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Lanes");
   assert.match(previewText(view), /Assigned Agents.*Z Manager.*Active Runs/);
   const focused = previewNodes(view).find(({ className }) => className.includes("fleet-focused"));
   assert(focused);
@@ -2042,7 +2108,7 @@ test("Lanes opens Fleet by default and Orchestration filters the tracked T3 sess
     await browserTurn();
     assert.match(previewText(view), expected, hash);
   }
-  assert.equal(browser.element("back-btn").href, "#lanes");
+  assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Lane topology");
 });
 
 test("Orchestration sends Start, Steer and Stop through the existing M4 confirmations and session routes", async () => {
@@ -2323,7 +2389,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v10", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v11", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
@@ -2432,7 +2498,7 @@ test("the header stays empty before the first load and ages sources and the snap
     static override now() { return now; }
   }
   const sourceFreshness: SourceFreshness[] = [
-    { key: "semon:claude", source: "Semon · Claude", group: "semon", lastSuccessAt: "2026-12-01T07:00:00Z", stale: false, error: null },
+    { key: "semon:claude", source: "Semon · Claude", group: "semon", lastSuccessAt: "2026-12-01T07:00:00Z", stale: false, error: null, status: "fresh", cause: null },
   ];
   const pending = Promise.withResolvers<typeof fixture.health>();
   const navigator = { platform: "", onLine: true };
@@ -2475,6 +2541,96 @@ test("Factory tracks each source once across health and all spend periods", asyn
     ["Semon · Claude", "GitHub PRs"]);
 });
 
+test("Analytics leads with scoped list-price spend, a plan view, ingest ages, and chart date controls", async () => {
+  const fixture = operationsFixture();
+  const now = Date.parse("2026-12-01T09:00:00Z");
+  class FixedDate extends Date {
+    static override now() { return now; }
+  }
+  const source = (name: string, lastSuccessAt: string | null, status: SourceFreshness["status"], cause: string | null = null) => ({
+    key: `semon:${name.toLowerCase()}`, source: `Semon · ${name}`, group: "semon",
+    lastSuccessAt, status, cause, stale: status === "stale", error: null,
+  });
+  const oldCapture = "2026-12-01T04:00:00Z";
+  const recentCapture = "2026-12-01T08:54:00Z";
+  const providerFreshness = [
+    source("Claude", oldCapture, "coverage_unknown", "Fixture coverage unverified"),
+    source("Kiro", null, "coverage_unknown", "Fixture route unverified"),
+    source("Codex", recentCapture, "fresh"),
+    source("T3", oldCapture, "quiet", "Fixture idle provider"),
+  ];
+  const browser = await previewFunctions(true, (path) => {
+    if (path.startsWith("/v1/spend/summary?")) return {
+      status: "available", usdEst: 14, coverage: "partial", providerFreshness,
+      planSpend: { name: "Google AI Ultra", todayUsd: 0.29, dailyUsd: 8.06 },
+    };
+    if (path === "/v1/adoption") return {
+      products: [{ latest: { name: "Fixture product", slug: "fixture", capturedAt: recentCapture, stars: 12 } }],
+      publishedPosts: { posts: [{ latest: { label: "Fixture post", uri: "at://fixture", capturedAt: oldCapture } }] },
+      pageViews: [], publications: [],
+    };
+    if (path.startsWith("/v1/adoption/detail?")) return {
+      snapshots: [{ name: "Fixture product", slug: "fixture", capturedAt: recentCapture, snapshotDate: "2026-12-01", stars: 12 }],
+      dailyTraffic: [],
+    };
+    return fixture.responseFor(path);
+  }, { hash: "#analytics", mobile: true, globals: { Date: FixedDate } });
+  await browserTurn();
+  const view = browser.element("view");
+  assert.equal(browser.element("back-btn").hidden, true);
+  assert.match(previewText(view.children[0]!), /^Today’s Spend list price · hp-code-2 only Today \$14\.00/);
+  assert.match(previewText(view.children[0]!), /Google AI Ultra · plan allocation \$0\.29 today · \$8\.06 per full day/);
+  assert.match(previewText(view.children[0]!), /Claude Coverage unknown · Fixture coverage unverified Updated 5h ago/);
+  assert.match(previewText(view.children[0]!), /Kiro Coverage unknown · Fixture route unverified/);
+  assert.match(previewText(view.children[0]!), /Codex Updated 6m ago/);
+  assert.match(previewText(view.children[0]!), /T3 Quiet · Fixture idle provider Updated 5h ago/);
+  const snapshot = browser.element("snapshot-age");
+  assert.equal(snapshot.textContent, "Updated just now");
+  snapshot.events.get("click")?.();
+  const sources = browser.element("freshness-sources");
+  for (const name of ["Claude", "Kiro"]) {
+    const row = sources.children.find(({ children }) => children[0]?.textContent === `Semon · ${name}`);
+    assert.equal(row?.dataset.state, "coverage_unknown");
+    assert.match(previewText(row!), /Coverage unknown/);
+  }
+  browser.element("freshness-close").events.get("click")?.();
+
+  const chart = view.children[1]!;
+  assert.match(previewText(chart), /^Factory Throughput/);
+  const step = previewNodes(chart).find(({ className }) => className === "chart-step");
+  assert(step);
+  const [previous, readout, next] = step.children;
+  assert.equal(previous?.attrs.get("aria-label"), "Previous day");
+  assert.equal(next?.attrs.get("aria-label"), "Next day");
+  assert.equal(next?.attrs.get("aria-disabled"), "true");
+  const latest = previewText(readout!);
+  previous?.events.get("click")?.();
+  assert.notEqual(previewText(readout!), latest);
+  assert.equal(next?.attrs.get("aria-disabled"), "false");
+  next?.events.get("click")?.();
+  assert.equal(previewText(readout!), latest);
+  const legend = chart.querySelectorAll("button").find(({ className }) => className === "legend-btn");
+  assert(legend);
+  legend.events.get("click")?.();
+  assert.equal(legend.attrs.get("aria-pressed"), "false");
+
+  const adoption = view.children[2]!;
+  assert.match(previewText(adoption), /Adoption Open-Source Updated 6m ago Published Posts Stale · Updated 5h ago/);
+  assert.doesNotMatch(previewText(adoption), /capturedAt|2026-12-01/);
+  const products = adoption.querySelectorAll("a").find(({ href }) => href === "#adoption/product");
+  assert(products);
+  browser.click(products);
+  await browserTurn();
+  const detail = view.querySelectorAll("a").find(({ href }) => href === "#adoption/product/fixture");
+  assert(detail);
+  browser.click(detail);
+  await browserTurn();
+  assert.equal(browser.element("page-title").textContent, "Fixture product");
+  assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Adoption");
+  assert.match(previewText(view), /Updated 6m ago/);
+  assert.doesNotMatch(previewText(view), /capturedAt|T08:54/);
+});
+
 test("the freshness sheet lists all sources, guards invalid ages and shows current age and errors", async () => {
   const fixture = operationsFixture();
   let now = Date.parse("2026-12-01T09:00:00Z");
@@ -2483,11 +2639,11 @@ test("the freshness sheet lists all sources, guards invalid ages and shows curre
   }
   const outageAt = "2026-12-01T08:59:00.000Z";
   const sourceFreshness: SourceFreshness[] = [
-    { key: "goals", source: "Lane goals", group: "goals", lastSuccessAt: "2026-12-01T08:58:00.000Z", stale: false, error: null },
-    { key: "t3:alpha", source: "T3 · Host alpha", group: "t3", lastSuccessAt: null, stale: false, error: null },
-    { key: "semon:kiro", source: "Semon · Kiro", group: "semon", lastSuccessAt: "invalid", stale: false, error: null },
-    { key: "adoption", source: "Adoption", group: "adoption", lastSuccessAt: "", stale: false, error: null },
-    { key: "github:prs", source: "GitHub PRs", group: "github", lastSuccessAt: outageAt, stale: false, error: "<fixture failure>" },
+    { key: "goals", source: "Lane goals", group: "goals", lastSuccessAt: "2026-12-01T08:58:00.000Z", stale: false, error: null, status: "fresh", cause: null },
+    { key: "t3:alpha", source: "T3 · Host alpha", group: "t3", lastSuccessAt: null, stale: false, error: null, status: "fresh", cause: null },
+    { key: "semon:kiro", source: "Semon · Kiro", group: "semon", lastSuccessAt: "invalid", stale: false, error: null, status: "fresh", cause: null },
+    { key: "adoption", source: "Adoption", group: "adoption", lastSuccessAt: "", stale: false, error: null, status: "fresh", cause: null },
+    { key: "github:prs", source: "GitHub PRs", group: "github", lastSuccessAt: outageAt, stale: true, error: "<fixture failure>", status: "error", cause: "<fixture failure>" },
   ];
   const browser = await previewFunctions(true,
     (path) => path === "/v1/health/summary" ? { ...fixture.health, sourceFreshness } : fixture.responseFor(path),
@@ -2503,9 +2659,9 @@ test("the freshness sheet lists all sources, guards invalid ages and shows curre
   assert.equal(sheet.open, true);
   assert.equal(focused, true, "the trigger is focused before showModal so native dismissal can restore focus");
   assert.deepEqual(list.children.map((row) => previewText(row)), [
-    "T3 · Host alpha unknown Stale", "Semon · Kiro unknown Stale", "Adoption unknown Stale",
-    `GitHub PRs 1m ago · ${outageAt} Error · <fixture failure>`,
-    "Lane goals 2m ago · 2026-12-01T08:58:00.000Z",
+    "T3 · Host alpha Missing", "Semon · Kiro Missing", "Adoption Missing",
+    `GitHub PRs Error · <fixture failure> Updated 1m ago · ${outageAt}`,
+    "Lane goals Updated 2m ago · 2026-12-01T08:58:00.000Z",
   ]);
   assert.equal(list.children[3]?.querySelector("time")?.attrs.get("datetime"), outageAt);
   now += 60_000;
@@ -2550,7 +2706,7 @@ test("first-load skeletons show only without a snapshot and never outlive an err
   assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.skel-bar \{ animation: none/);
 });
 
-test("mobile uses Home, Inbox, Lanes and More tabs, More subviews keep one active tab, and Appearance lives in More", async () => {
+test("mobile and desktop share the four tabs and older Settings links still work", async () => {
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/m4/hosts") return { hosts: [{
       id: "fixture-host", hostLabel: "Fixture machine", connectorKind: "t3",
@@ -2567,25 +2723,24 @@ test("mobile uses Home, Inbox, Lanes and More tabs, More subviews keep one activ
   assert.equal(functions.route("#control").tab, "threads");
   assert.equal(functions.route("#control/audit").tab, "audit");
   assert.equal(functions.route("#control/pairing").tab, "pairing");
-  assert.equal(functions.route("#more").page, "more");
-  assert(element("rail-nav").children.some(({ href }) => href === "#control"));
+  assert.equal(functions.route("#more").page, "settings");
+  assert.deepEqual(element("rail-nav").children.map(({ href }) => href), ["#home", "#lanes", "#analytics", "#settings"]);
   assert(functions.pageCommands.some(({ href }: { href: string }) => href === "#control"));
   const mobile = element("mobile-nav").children;
-  assert.deepEqual(mobile.map(({ href }) => href), ["#overview", "#decisions", "#lanes", "#more"]);
-  assert.deepEqual(mobile.map(({ title }) => title), ["Home", "Inbox", "Lanes", "More"]);
-  assert.deepEqual(mobile.map((node) => node.attrs.get("aria-label")), ["Home", "Inbox", "Lanes", "More"]);
-  for (const item of mobile) {
-    assert.deepEqual(item.children.map(({ tag }) => tag), ["svg", "span"]);
-    assert.equal(item.children[1]?.className, "nav-badge");
-    assert.equal(item.children[1]?.attrs.get("aria-hidden"), "true");
-  }
+  assert.deepEqual(mobile.map(({ href }) => href), ["#home", "#lanes", "#analytics", "#settings"]);
+  assert.deepEqual(mobile.map(({ title }) => title), ["Home", "Lanes", "Analytics", "Settings"]);
+  assert.deepEqual(mobile.map((node) => node.attrs.get("aria-label")), ["Home", "Lanes", "Analytics", "Settings"]);
+  assert.deepEqual(mobile.map((item) => item.children.map(({ tag }) => tag)), [["svg", "span"], ["svg"], ["svg"], ["svg"]]);
+  assert.equal(mobile[0]?.children[1]?.className, "nav-badge");
+  assert.equal(mobile[0]?.children[1]?.attrs.get("aria-hidden"), "true");
+  assert(mobile.every((item) => previewText(item) === ""));
   for (const item of element("rail-nav").children) {
     assert.equal(item.children.find(({ className }) => className === "rail-label")?.textContent, item.title);
   }
   assert.deepEqual(mobile.map((node) => node.attrs.get("aria-current")), [undefined, undefined, undefined, "page"]);
   assert.equal(element("page-title").textContent, "Control");
   assert.equal(element("back-btn").hidden, false);
-  assert.equal(element("back-btn").href, "#more");
+  assert.equal(element("back-btn").attrs.get("aria-label"), "Back to Settings");
   const labels = previewNodes(element("view")).map(({ textContent }) => textContent);
   for (const label of ["Threads", "Machine Pairing", "Audit Trail", "Fixture machine", "Expiring in 18d", "Pair new machine"]) {
     assert(labels.includes(label), label);
@@ -2598,23 +2753,24 @@ test("mobile uses Home, Inbox, Lanes and More tabs, More subviews keep one activ
 
   browser.navigate("#more");
   await browserTurn();
-  assert.equal(element("page-title").textContent, "More");
+  assert.equal(element("page-title").textContent, "Settings");
   assert.equal(element("back-btn").hidden, true);
   assert.deepEqual(mobile.map((node) => node.attrs.get("aria-current")), [undefined, undefined, undefined, "page"]);
   const view = element("view");
-  const more = previewText(view);
-  for (const label of ["Operate Control Threads, pairing and audit 1 paired · Expiring soon System Hosts, runs and agent waits",
-    "Insights Factory Throughput, CI and spend Adoption Open-source, posts, publications and blog views", "Appearance", "Theme",
-    "System Dark Light", "App", "Copy digest Markdown", "Refresh now", "Session Cloudflare Access"]) assert(more.includes(label), label);
-  assert.deepEqual(previewNodes(view).filter(({ tag }) => tag === "a").map(({ href }) => href),
-    ["#control", "#system", "#factory", "#adoption"]);
-  for (const page of ["factory", "adoption", "system"]) {
-    browser.navigate(`#${page}`);
+  const settings = previewText(view);
+  for (const label of ["Control Threads, pairing and audit 1 paired · Expiring soon", "System & Source Health", "Appearance", "Theme",
+    "System Dark Light", "Session & Legacy", "Copy digest Markdown", "Refresh now", "Session Cloudflare Access"]) {
+    assert(settings.includes(label), label);
+  }
+  assert.deepEqual(previewNodes(view).filter(({ tag }) => tag === "a").map(({ href }) => href), ["#control", "#system", "/legacy"]);
+  for (const [hash, title, activeIndex] of [
+    ["#factory", "Back to Analytics", 2], ["#adoption", "Back to Analytics", 2], ["#system", "Back to Settings", 3],
+  ] as const) {
+    browser.navigate(hash);
     await browserTurn();
-    assert.equal(element("back-btn").hidden, false, page);
-    assert.equal(element("back-btn").href, "#more", page);
-    assert.equal(previewText(element("back-btn")), "More", page);
-    assert.equal(element("back-btn").dataset.scope, "more", page);
+    assert.equal(element("back-btn").hidden, false, hash);
+    assert.equal(element("back-btn").attrs.get("aria-label"), title);
+    assert.equal(mobile.findIndex((item) => item.attrs.get("aria-current") === "page"), activeIndex);
   }
   browser.navigate("#more");
   await browserTurn();
