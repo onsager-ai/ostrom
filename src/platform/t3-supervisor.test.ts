@@ -456,7 +456,8 @@ test("finishes a capped reconcile by skipping idle threads read on the prior pas
 });
 
 test("reconciliation records explicit delegation and active awaited children", async () => {
-  const thread = { ...idleThread("worker-thread"), relationshipToParent: "subagent", parentThreadId: "manager-thread",
+  const thread = { ...idleThread("worker-thread"), status: "waiting",
+    relationshipToParent: "subagent", parentThreadId: "manager-thread",
     pendingBackgroundTasks: [{ kind: "subagent", childThreadId: "awaited-child", awaited: true },
       { kind: "subagent", childThreadId: "background-child" }, { kind: "command", awaited: true }] };
   const fork = { ...idleThread("fork-thread"), relationshipToParent: "fork", parentThreadId: "manager-thread" };
@@ -475,6 +476,36 @@ test("reconciliation records explicit delegation and active awaited children", a
     thread.updatedAt = later;
     await reconcileT3HostOnce(client, store, mock.host);
     assert.deepEqual(store.listAgents().find(({ label }) => label === "worker-thread")?.delegation?.awaitedThreadIds, []);
+  } finally {
+    store.close();
+    await mock.close();
+  }
+});
+
+test("only waiting threads report a wait on their background tasks", async () => {
+  const taskTypes = [
+    ["worker", { kind: "subagent", childThreadId: "fixture-child", awaited: true }, ["fixture-child"]],
+    ["ci", { kind: "monitor", description: "PR watch" }, []],
+  ] as const;
+  const statuses = ["running", "starting", "preparing", "queued", "waiting"] as const;
+  const threads = statuses.flatMap((status) => taskTypes.map(([reason, task]) => ({
+    ...idleThread(`${status}-${reason}`), status, pendingBackgroundTasks: [task],
+  })));
+  const mock = await mockHost("background-status", { threads });
+  const store = PlatformStore.open(":memory:");
+  try {
+    await reconcileT3HostOnce(new T3McpClient(mock.host, "fixture"), store, mock.host);
+    const agents = new Map(store.listAgents().map((agent) => [agent.label, agent]));
+    for (const status of statuses) {
+      for (const [reason, , awaitedThreadIds] of taskTypes) {
+        const agent = agents.get(`${status}-${reason}`);
+        assert(agent);
+        assert.equal(agent.status, status === "waiting" ? "waiting" : "active");
+        assert.deepEqual(agent.delegation, {
+          parentRef: null, awaitedThreadIds, waitingFor: status === "waiting" ? reason : null,
+        });
+      }
+    }
   } finally {
     store.close();
     await mock.close();

@@ -141,9 +141,10 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
     ? await readPrs(client, context, threadId, signal) : undefined;
 
   const backgroundTasks = thread.archived || finished ? [] : thread.pendingBackgroundTasks ?? [];
-  const worker = backgroundTasks.some((task) => task.kind === "subagent" || task.childThreadId);
-  const ci = backgroundTasks.some((task) => /\b(?:ci|pull[ _-]request|pr[ _-]watch|checks)\b/i.test(task.description ?? ""))
-    || (backgroundTasks.length > 0 && (prs ?? thread.pullRequests)?.some((pr) => pr.watching));
+  const pendingWaits = thread.status === "waiting" ? backgroundTasks : [];
+  const worker = pendingWaits.some((task) => task.kind === "subagent" || task.childThreadId);
+  const ci = pendingWaits.some((task) => /\b(?:ci|pull[ _-]request|pr[ _-]watch|checks)\b/i.test(task.description ?? ""))
+    || (pendingWaits.length > 0 && (prs ?? thread.pullRequests)?.some((pr) => pr.watching));
   const waitingFor = waitingForInput ? "input" : worker ? "worker" : ci ? "ci" : null;
   const waitingForApproval = waits.some((wait) => wait.kind === "approval");
   const waitingStatus = waitingForApproval ? "waiting_approval" : "waiting_input";

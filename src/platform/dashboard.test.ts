@@ -1317,7 +1317,7 @@ test("Lane goal renders plan steps with arbitrary fields as readable text", asyn
   const { functions } = await previewFunctions(true);
   const nodes: PreviewTestElement[] = functions.goalDetails({
     statement: "Ship the follow-up", weekStart: "2026-11-30", weeklyPlan: { steps: [{ expectedChecks: 4 }, "Confirm with release"] },
-  }, [], []);
+  }, { slug: "fixture" }, new Set(), [], []);
   const text = nodes.map(previewText).join(" ").replace(/\s+/g, " ");
   assert.match(text, /Expected Checks: 4.*Confirm with release/);
   assert.doesNotMatch(text, /[{}\[\]"]/);
@@ -1909,7 +1909,7 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   const browser = await previewFunctions(true, responseFor, { hash: "#lanes" });
   await browserTurn();
   const view = browser.element("view");
-  const goalLabels = [goal.statement, "Shipped units · 2/4 PRs", "Approved", "Publish the spec", "Merge the follow-up",
+  const goalLabels = ["Weekly Goal", "Week of 2026-11-16", goal.statement, "Shipped units · 2/4 PRs", "Approved", "Publish the spec", "Merge the follow-up",
     "Next: Land the route swap", "Blocker: Approve cutover"];
   const open = previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === "Platform");
   assert(open);
@@ -2016,7 +2016,8 @@ test("Lane goals disclose complete objectives and KR details while waiting state
     ...fixture.goal, laneId: lane.id, weekStart: "2026-11-30",
     statement: `Dec 2-6 Stretch OKR: ${statement}`,
     metricUnit: "milestones", metricCurrent: 2, metricTarget: 3,
-    weeklyPlan: lane.id === "worker" ? { keyResults } : null,
+    ...(lane.id === "worker" ? { metricName: "OKR score", metricUnit: "%", metricCurrent: 66, metricTarget: 100 } : {}),
+    weeklyPlan: lane.id === "worker" ? { keyResults } : { milestones: ["Publish the verification report"] },
   }));
   const open = { hostId: "east", threadId: "thread-input", kind: "user_input",
     questions: [{ question: "Approve the fixture?" }], occurredAt: checked };
@@ -2027,6 +2028,12 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/lanes") return lanes;
     if (path === "/v1/goals") return goals;
+    if (path.startsWith("/v1/lanes/") && path.endsWith("/detail")) {
+      const lane = lanes.find(({ slug }) => path === `/v1/lanes/${slug}/detail`);
+      assert(lane);
+      return { lane, currentWeekGoal: goals.find(({ laneId }) => laneId === lane.id), prs: [], decisions: [],
+        timeline: [], spend: fixture.health.spend };
+    }
     if (path.startsWith("/v1/decisions?")) return [];
     if (path === "/v1/dashboard") return { generatedAt: checked, waits, sourceFreshness: [] };
     if (path === "/v1/health/summary") return { ...fixture.health, agents, waits, activeRuns, stalledRuns: [] };
@@ -2043,41 +2050,63 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   const workerCard = cards.find((node) => /Lane worker Waiting on Worker/.test(previewText(node)));
   assert(workerCard);
   assert(cards.some((node) => /Lane ci Waiting on CI/.test(previewText(node))));
-  const controls = previewNodes(workerCard).filter(({ tag }) => tag === "button");
-  const objective = controls.find(({ className }) => className === "goal-objective");
-  const more = controls.find(({ textContent }) => textContent === "+2 more");
-  assert(objective);
-  assert(more);
-  assert.equal(objective.attrs.get("aria-controls"), more.attrs.get("aria-controls"));
-  const rows = () => previewNodes(workerCard).filter(({ className }) => className === "goal-result-row")
-    .map((row) => row.children.map(({ textContent }) => textContent));
-  const firstThree = [["Verify each install", "0.9"], ["Complete the upgrade guide", "0.85"], ["Publish the release notes", "1"]];
-  function assertCollapsed() {
-    assert.equal(objective!.attrs.get("aria-expanded"), "false");
-    assert.equal(more!.attrs.get("aria-expanded"), "false");
-    assert.equal(more!.textContent, "+2 more");
-    assert.deepEqual(rows(), firstThree);
-    assert.doesNotMatch(previewText(workerCard!), /Run the rollback exercise|Record sign-off|Retest the restore step|All package fixtures recorded|KR1 0\.9/);
-  }
-  assertCollapsed();
-  for (const [openControl, closeControl] of [[more, objective], [objective, more]] as const) {
-    openControl.events.get("click")?.();
-    assert.equal(objective.attrs.get("aria-expanded"), "true");
-    assert.equal(more.attrs.get("aria-expanded"), "true");
-    assert.equal(more.textContent, "Show less");
-    assert.equal(previewText(objective), statement);
-    assert.deepEqual(rows(), [...firstThree, ["Run the rollback exercise", "0.5"], ["Record sign-off", "0.1"]]);
-    assert.match(previewText(workerCard), /Verify each install.*All package fixtures recorded/);
-    assert.match(previewText(workerCard), /Run the rollback exercise.*Retest the restore step/);
-    closeControl.events.get("click")?.();
+  function assertGoalDisclosure(card: PreviewTestElement) {
+    const controls = previewNodes(card).filter(({ tag }) => tag === "button");
+    const objective = controls.find(({ className }) => className === "goal-objective")!;
+    const more = controls.find(({ textContent }) => textContent === "+2 more")!;
+    assert(objective && more);
+    assert.equal(objective.attrs.get("aria-controls"), more.attrs.get("aria-controls"));
+    const rows = () => previewNodes(card).filter(({ className }) => className === "goal-result-row")
+      .map((row) => row.children.map(({ textContent }) => textContent));
+    const firstThree = [["Verify each install", "0.9"], ["Complete the upgrade guide", "0.85"], ["Publish the release notes", "1"]];
+    function assertCollapsed() {
+      assert.equal(objective.attrs.get("aria-expanded"), "false");
+      assert.equal(more.attrs.get("aria-expanded"), "false");
+      assert.equal(more.textContent, "+2 more");
+      assert.equal(previewText(objective), statement);
+      assert.equal(previewText(card).split(statement).length, 2);
+      assert.deepEqual(rows(), firstThree);
+      assert.doesNotMatch(previewText(card), /Stretch OKR|Run the rollback exercise|Record sign-off|Retest the restore step|All package fixtures recorded|KR1 0\.9/);
+    }
     assertCollapsed();
+    for (const [openControl, closeControl] of [[more, objective], [objective, more]] as const) {
+      openControl.events.get("click")?.();
+      assert.equal(objective.attrs.get("aria-expanded"), "true");
+      assert.equal(more.attrs.get("aria-expanded"), "true");
+      assert.equal(more.textContent, "Show less");
+      assert.equal(previewText(objective), statement);
+      assert.deepEqual(rows(), [...firstThree, ["Run the rollback exercise", "0.5"], ["Record sign-off", "0.1"]]);
+      assert.match(previewText(card), /Verify each install.*All package fixtures recorded/);
+      assert.match(previewText(card), /Run the rollback exercise.*Retest the restore step/);
+      closeControl.events.get("click")?.();
+      assertCollapsed();
+    }
   }
+  assertGoalDisclosure(workerCard);
   find("All lanes")?.events.get("click")?.();
   assert(find("2 / 3 milestones"));
   waits = [];
   browser.timers.get(30_000)?.();
   await browserTurn();
   assert.match(previewText(attention), /Nothing needs you · checked 12s ago/);
+
+  browser.navigate("#lane/worker");
+  await browserTurn();
+  const goalCard = previewNodes(view).find(({ className }) => className.includes("weekly-goal"));
+  assert(goalCard);
+  assert.match(previewText(goalCard), /^Weekly Goal Week of 2026-11-30 Approved OKR score · 66\/100 %/);
+  assert(previewNodes(goalCard).some(({ className }) => className === "bar-fill"));
+  assertGoalDisclosure(goalCard);
+
+  browser.navigate("#lane/ci");
+  await browserTurn();
+  assert.doesNotMatch(previewText(view), /Publish the verification report/);
+  const milestones = find("2 / 3 milestones");
+  assert(milestones);
+  milestones.events.get("click")?.();
+  assert.match(previewText(view), /Publish the verification report/);
+  milestones.events.get("click")?.();
+  assert.doesNotMatch(previewText(view), /Publish the verification report/);
 });
 
 test("Fleet keeps finished and stale sessions out of the overview and pages their lane history", async () => {
@@ -2687,6 +2716,30 @@ test("Factory tracks each source once across health and all spend periods", asyn
   age.events.get("click")?.();
   assert.deepEqual(browser.element("freshness-sources").children.map(({ children }) => children[0]?.textContent),
     ["Semon · Claude", "GitHub PRs"]);
+});
+
+test("Analytics flags today's spend estimate only when its asOf is over six hours old", async () => {
+  const { responseFor } = operationsFixture();
+  const now = "2026-12-03T09:00:00.000Z";
+  class FixedDate extends Date {
+    static override now() { return Date.parse(now); }
+  }
+  const windows = dashboardSpendWindows(now).map((window) => ({ ...window, usdEst: 12, methodShares: null }));
+  for (const [asOf, label] of [
+    ["2026-12-03T03:00:00.000Z", "Today (Dec 3 UTC, partial) · as of 03:00Z"],
+    ["2026-12-03T02:59:59.999Z", "Today (Dec 3 UTC, partial) · as of 02:59Z · stale"],
+  ] as const) {
+    const browser = await previewFunctions(true, (path) => path === "/v1/dashboard"
+      ? { generatedAt: now, waits: [], sourceFreshness: [], spend: { asOf, observedAt: now, windows } }
+      : responseFor(path), { hash: "#analytics", globals: { Date: FixedDate } });
+    await browserTurn();
+    const spend = browser.element("view").children[1];
+    assert(spend);
+    const headings = previewNodes(spend)
+      .filter(({ tag }) => tag === "h3").map(({ textContent }) => textContent);
+    assert.equal(headings.find((heading) => heading.startsWith("Today")), label);
+    assert.equal(headings.filter((heading) => heading.endsWith(" · stale")).length, label.endsWith(" · stale") ? 1 : 0);
+  }
 });
 
 test("Analytics shows four full estimates, plan allocation, section navigation, and collapsed freshness", async () => {
