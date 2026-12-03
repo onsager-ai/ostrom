@@ -1339,7 +1339,7 @@ dialog.fleet-inspector {
     const { timestamp, relative } = observedAge(entry.lastSuccessAt, now);
     const threshold = entry.group === "adoption" ? adoptionFreshnessThresholdMs
       : entry.group === "goals" ? dayMs : freshnessThresholdMs;
-    const reportedStale = entry.group === "adoption" ? false : entry.stale || entry.status === "stale";
+    const reportedStale = entry.group === "adoption" || entry.group === "goals" ? false : entry.stale || entry.status === "stale";
     // Previously cached API responses have only stale/error. Fresh records can also age on the device.
     const status = entry.status === "coverage_unknown" || entry.status === "quiet" ? entry.status
       : entry.status === "error" || entry.error != null ? "error"

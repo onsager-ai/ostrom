@@ -2293,7 +2293,7 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
   assert.match(previewText(attention[2]!), /Score lane Weekly spend reached the warning threshold Opened 2d ago/);
   assert(attention[2]?.children.some(({ href }) => href === "#lane/score"));
   assert.equal(attention.length, 4, "parked wait and policy alert are filtered from Home");
-  assert.doesNotMatch(previewText(attention), /Parked thread|Parked Sentinel/);
+  assert(attention.every((node) => !/Parked thread|Parked Sentinel/.test(previewText(node))));
   const detailToggle = previewNodes(attention[3]!).find(({ tag, textContent }) => tag === "button" && textContent === "More");
   assert(detailToggle);
   assert.equal(detailToggle.attrs.get("aria-expanded"), "false");

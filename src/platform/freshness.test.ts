@@ -3,6 +3,7 @@ import test from "node:test";
 import { adoptionFreshness, isOlderThan2h, readSourceFreshness, semonSourceFreshness, STALE_THRESHOLD_MS, ADOPTION_STALE_THRESHOLD_MS } from "./freshness.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
+import { publicationEvent } from "./adoption.fixture.ts";
 
 test("the stale threshold is strict at two hours and unknown timestamps are stale", () => {
   const now = "2026-12-02T12:00:00.000Z";
@@ -17,8 +18,8 @@ test("daily adoption stays fresh for 26 hours and becomes stale after that grace
   const now = "2026-12-02T12:00:00.000Z";
   const adoption = { observedAt: now, products: [], publishedPosts: { profiles: [], posts: [] }, pageViews: [], publications: [] } as const;
   assert.equal(ADOPTION_STALE_THRESHOLD_MS, 26 * 60 * 60 * 1000);
-  assert.equal(adoptionFreshness({ ...adoption, publications: [{ capturedAt: "2026-12-02T07:00:00.000Z" }] }, now).status, "fresh");
-  assert.equal(adoptionFreshness({ ...adoption, publications: [{ capturedAt: "2026-12-01T09:59:59.000Z" }] }, now).status, "stale");
+  assert.equal(adoptionFreshness({ ...adoption, publications: [publicationEvent({ capturedAt: "2026-12-02T07:00:00.000Z" })] }, now).status, "fresh");
+  assert.equal(adoptionFreshness({ ...adoption, publications: [publicationEvent({ capturedAt: "2026-12-01T09:59:59.000Z" })] }, now).status, "stale");
 });
 
 test("host freshness uses the latest successful reconcile or event, including when the host has an error", (t) => {
