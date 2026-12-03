@@ -1701,6 +1701,13 @@ test("resolving consumes one persistent challenge and retraction revokes the app
   const decisionPath = `/v1/decisions/${decision.id}`;
   const auditPath = "/v1/decisions/audit";
   const readAudit = (id: string) => client.request<DecisionAudit>("GET", `${auditPath}/${id}`);
+  const waitForDeliveryAttempt = async (auditId: string) => {
+    const end = Date.now() + 5_000;
+    while (store.verifyDecisionAudit(auditId)?.delivery_status === "pending" && Date.now() < end) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.notEqual(store.verifyDecisionAudit(auditId)?.delivery_status, "pending");
+  };
   await assert.rejects(issue(decision.id, "retract"), { status: 409 });
 
   const approved = { action: "approve", ...await issue(decision.id, "approve"), note: "Reviewed" };
@@ -1715,6 +1722,7 @@ test("resolving consumes one persistent challenge and retraction revokes the app
   assert.match(replay.audit_id, /^audit_/);
   assert.equal((await wire(resolve, deferred)).status, 409);
   assert.equal(store.listDecisionEvents(decision.id).length, 2);
+  await waitForDeliveryAttempt(replay.audit_id);
   const audit = await readAudit(replay.audit_id);
   const verifyCli = async (...args: string[]) => {
     let stdout = "";
@@ -1758,6 +1766,7 @@ test("resolving consumes one persistent challenge and retraction revokes the app
   const postponePath = `/v1/m4/decisions/${postponed.id}/resolve`;
   assert.equal((await wire(postponePath, defer)).status, 200);
   const { audit_id: deferredAuditId } = (await wire(postponePath, defer)).data as { audit_id: string };
+  await waitForDeliveryAttempt(deferredAuditId);
   assert.deepEqual(await verifyCli(deferredAuditId), {
     exit: 1, stdout: "Decision audit action is 'deferred', expected 'approved'\n",
   });
