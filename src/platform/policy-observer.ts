@@ -104,7 +104,7 @@ export function readPlatformHealth(store: PlatformStore, {
     laneAgentCounts: store.countLaneAgentHistory(),
     factory: store.readFactoryMetrics(new Date(now).toISOString()),
     ownerQuestionCardsByDay: ownerQuestionCardsByDay(store, now, 7),
-    githubPrs: store.listGitHubPrChecks(),
+    githubPrs: store.listHealthGitHubPrChecks(new Date(timestamp - 7 * 86_400_000).toISOString()),
     mergedPrsToday: store.listGitHubMergesToday(new Date(now).toISOString()),
     policyAlerts: store.listOpenPolicyEvents(),
     ...readBudgetsAndSpend(store, now),
