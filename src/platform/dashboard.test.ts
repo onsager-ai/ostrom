@@ -877,7 +877,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v15"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v17"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);

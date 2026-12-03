@@ -976,12 +976,13 @@ dialog.fleet-inspector {
   let scopeConfirmed = false;
   let scopeVersion = 0;
   let database;
+  let hydrated;
   let sessionEnded = false;
   const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("ostrom-session") : null;
   sessionChannel?.addEventListener("message", ({ data }) => {
     if (data === "ended") endSession(false);
     else if (proxyAuth && data?.type === "scope-changed") {
-      void hydrated.then(() => {
+      void (hydrated ?? Promise.resolve()).then(() => {
         if (!sessionEnded && cacheScope !== data.scope) changeCacheScope(data.scope);
       });
     }
@@ -1161,7 +1162,7 @@ dialog.fleet-inspector {
       }
     };
     if (proxyAuth && (scope !== null || response.ok)) {
-      await hydrated;
+      if (hydrated) await hydrated;
       checkScope();
       if (scope !== cacheScope) {
         // Queue the clear before any writes for this identity can reach the database.
@@ -4921,7 +4922,7 @@ dialog.fleet-inspector {
   window.addEventListener("hashchange", () => {
     if (!returningToRoot && location.hash !== currentPage().hash) openRoute(location.hash, undefined, true);
   });
-  const hydrated = (token || proxyAuth) ? hydrateSnapshots().catch(() => {}) : undefined;
+  hydrated = (token || proxyAuth) ? hydrateSnapshots().catch(() => {}) : undefined;
   if (hydrated && (globalThis.indexedDB || !proxyAuth && globalThis.crypto?.subtle)) {
     // Give the device cache a moment so a cold launch opens on the last snapshot rather than placeholders.
     void Promise.race([hydrated, new Promise((resolve) => setTimeout(resolve, 150))]).then(() => {
