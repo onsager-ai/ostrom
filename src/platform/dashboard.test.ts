@@ -1536,7 +1536,7 @@ test("decision options, typed replies, and fallback rejection send the expected 
   ] as const) {
     const fixture = operationsFixture();
     let decision = { ...decisionInput, id: "fixture-decision", status: "pending", createdAt: fixture.occurredAt,
-      options: label === "Reject" ? [] : ["Wait", "Ship now (Recommended)"] };
+      recommendation: decisionInput.recommendation as string, options: label === "Reject" ? [] : ["Wait", "Ship now (Recommended)"] };
     const resolve = `/v1/m4/decisions/${decision.id}/resolve`;
     const browser = await previewFunctions(true, (path) => {
       if (path.startsWith("/v1/decisions?")) return [decision];
