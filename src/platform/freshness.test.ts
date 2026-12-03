@@ -16,7 +16,7 @@ test("the stale threshold is strict at two hours and unknown timestamps are stal
 
 test("daily adoption stays fresh for 26 hours and becomes stale after that grace period", () => {
   const now = "2026-12-02T12:00:00.000Z";
-  const adoption = { observedAt: now, products: [], publishedPosts: { profiles: [], posts: [] }, pageViews: [], publications: [] } as const;
+  const adoption = { observedAt: now, products: [], publishedPosts: { profiles: [], posts: [] }, pageViews: [], publications: [] };
   assert.equal(ADOPTION_STALE_THRESHOLD_MS, 26 * 60 * 60 * 1000);
   assert.equal(adoptionFreshness({ ...adoption, publications: [publicationEvent({ capturedAt: "2026-12-02T07:00:00.000Z" })] }, now).status, "fresh");
   assert.equal(adoptionFreshness({ ...adoption, publications: [publicationEvent({ capturedAt: "2026-12-01T09:59:59.000Z" })] }, now).status, "stale");
