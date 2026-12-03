@@ -69,7 +69,7 @@ button { padding: 0; background: none; border: 0; cursor: pointer }
 button, .brand, .nav-btn, .circle-btn, .circle-btn::before, .icon-btn::before, .chip, .link-more, .back-link, .subtabs a, .info-btn > span, .skel-bar.skel-btn {
   border-radius: var(--radius-button);
 }
-summary, .ops-row a, a.row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-item,
+summary, .ops-row a, a.row, .pulse-row, .pulse-row > a, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-item,
 .fleet-item, .fleet-lane-title, .fleet-worker, .fleet-idle-row, .orchestration-session, .control-list button {
   border-radius: var(--radius-row);
 }
@@ -2904,8 +2904,18 @@ dialog.fleet-inspector {
     const now = Date.now();
     const unfinished = new Map();
     const completed = new Map();
-    const newerGoal = (goal, previous) => !previous || goal.weekStart > previous.weekStart
-      || goal.weekStart === previous.weekStart && Date.parse(goal.updatedAt) > Date.parse(previous.updatedAt);
+    const goalWeek = (goal) => typeof goal?.weekStart === "string" ? goal.weekStart : "";
+    const goalUpdatedAt = (goal) => {
+      const ts = Date.parse(goal?.updatedAt);
+      return Number.isFinite(ts) ? ts : -Infinity;
+    };
+    const newerGoal = (goal, previous) => {
+      if (!previous) return true;
+      const week = goalWeek(goal);
+      const previousWeek = goalWeek(previous);
+      if (week !== previousWeek) return week > previousWeek;
+      return goalUpdatedAt(goal) > goalUpdatedAt(previous);
+    };
     for (const goal of goals) {
       const goalsByStatus = goal.completedAt == null ? unfinished : completed;
       const previous = goalsByStatus.get(goal.laneId);

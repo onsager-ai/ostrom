@@ -988,7 +988,7 @@ test("preview gives controls and their groups pill corners and keeps row corners
   for (const [radius, expected] of [
     ["--radius-button", ["button", ".brand", ".nav-btn", ".circle-btn", ".chip", ".link-more", ".back-link", ".subtabs a",
       ".info-btn > span", ".skel-bar.skel-btn"]],
-    ["--radius-row", ["summary", ".ops-row a", "a.row", "a.data-row", "a.kpi-cell", ".mrow", ".inbox-item",
+    ["--radius-row", ["summary", ".ops-row a", "a.row", ".pulse-row", ".pulse-row > a", "a.data-row", "a.kpi-cell", ".mrow", ".inbox-item",
       ".cmd-item", ".fleet-item", ".fleet-lane-title", ".fleet-worker", ".fleet-idle-row", ".orchestration-session", ".control-list button"]],
   ] as const) {
     const shared = css.match(new RegExp(`([^{}]+)\\{\\s*border-radius: var\\(${radius}\\);\\s*\\}`))?.[1];
@@ -2230,17 +2230,37 @@ test("Lane goals disclose complete objectives and KR details while waiting state
 
 test("Home Pulse prefers the newest unfinished goal over older unfinished and completed goals", async () => {
   const fixture = operationsFixture();
-  const lane = { id: "pulse", slug: "pulse", name: "Pulse lane", status: "active", ownerAgentId: "manager-pulse" };
+  const lanes = [
+    { id: "pulse", slug: "pulse", name: "Pulse lane", status: "active", ownerAgentId: "manager-pulse" },
+    { id: "ties", slug: "ties", name: "Tie lane", status: "active", ownerAgentId: "manager-ties" },
+    { id: "completed", slug: "completed", name: "Completed lane", status: "active", ownerAgentId: "manager-completed" },
+  ];
   const goals = [
-    { ...fixture.goal, laneId: lane.id, weekStart: "2026-11-30", updatedAt: "2026-11-30T10:00:00Z",
-      completedAt: "2026-12-01T10:00:00Z", statement: "Older completed goal" },
-    { ...fixture.goal, laneId: lane.id, weekStart: "2026-11-30", updatedAt: "2026-12-01T10:00:00Z",
-      completedAt: null, statement: "Older unfinished goal" },
-    { ...fixture.goal, laneId: lane.id, weekStart: "2026-12-07", updatedAt: "2026-12-02T10:00:00Z",
+    { ...fixture.goal, laneId: "pulse", weekStart: undefined, updatedAt: "2026-12-02T10:00:00Z",
+      completedAt: null, statement: "Missing week unfinished goal" },
+    { ...fixture.goal, laneId: "pulse", weekStart: "2026-12-07", updatedAt: "invalid",
+      completedAt: null, statement: "Invalid update unfinished goal" },
+    { ...fixture.goal, laneId: "pulse", weekStart: "2026-12-07",
+      completedAt: null, statement: "Missing update unfinished goal" },
+    { ...fixture.goal, laneId: "pulse", weekStart: "2026-12-07", updatedAt: "2026-12-02T10:00:00Z",
       completedAt: null, statement: "Newest unfinished goal" },
+    { ...fixture.goal, laneId: "pulse", weekStart: "2026-11-30", updatedAt: "2026-11-30T10:00:00Z",
+      completedAt: "2026-12-01T10:00:00Z", statement: "Older completed goal" },
+    { ...fixture.goal, laneId: "pulse", weekStart: "2026-11-30", updatedAt: "2026-12-01T10:00:00Z",
+      completedAt: null, statement: "Older unfinished goal" },
+    { ...fixture.goal, laneId: "pulse", weekStart: null, updatedAt: "2026-12-03T10:00:00Z",
+      completedAt: null, statement: "Null week unfinished goal" },
+    { ...fixture.goal, laneId: "ties", weekStart: "2026-12-07", updatedAt: "2026-12-01T10:00:00Z",
+      completedAt: null, statement: "Older tie update" },
+    { ...fixture.goal, laneId: "ties", weekStart: "2026-12-07", updatedAt: "2026-12-02T10:00:00Z",
+      completedAt: null, statement: "Newer tie update" },
+    { ...fixture.goal, laneId: "completed", weekStart: "2026-11-30", updatedAt: "2026-12-01T10:00:00Z",
+      completedAt: "2026-12-01T11:00:00Z", statement: "Older completed fallback" },
+    { ...fixture.goal, laneId: "completed", weekStart: "2026-12-07", updatedAt: "2026-12-02T10:00:00Z",
+      completedAt: "2026-12-02T11:00:00Z", statement: "Newest completed fallback" },
   ];
   const browser = await previewFunctions(true, (path) => {
-    if (path === "/v1/lanes") return [lane];
+    if (path === "/v1/lanes") return lanes;
     if (path === "/v1/goals") return goals;
     if (path.startsWith("/v1/decisions?")) return [];
     return fixture.responseFor(path);
@@ -2249,7 +2269,9 @@ test("Home Pulse prefers the newest unfinished goal over older unfinished and co
   const pulse = previewNodes(browser.element("view")).find(({ className }) => className.includes("home-lanes"));
   assert(pulse);
   assert.match(previewText(pulse), /Newest unfinished goal/);
-  assert.doesNotMatch(previewText(pulse), /Older completed goal|Older unfinished goal/);
+  assert.match(previewText(pulse), /Newer tie update/);
+  assert.match(previewText(pulse), /Newest completed fallback/);
+  assert.doesNotMatch(previewText(pulse), /Missing week unfinished goal|Null week unfinished goal|Invalid update unfinished goal|Missing update unfinished goal|Older completed goal|Older unfinished goal|Older tie update|Older completed fallback/);
 });
 
 test("Pulse and Fleet count the same active lanes and explain stale goals, waits and alerts", async () => {
