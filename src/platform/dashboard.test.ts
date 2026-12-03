@@ -2648,7 +2648,7 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   waits = [];
   browser.timers.get(30_000)?.();
   await browserTurn();
-  assert.match(previewText(attention), /Nothing needs you · Next digest at 13:00 UTC/);
+  assert.equal(previewNodes(view).find(({ className }) => className.includes("home-decisions")), undefined);
 
   browser.navigate("#lane/worker");
   await browserTurn();
