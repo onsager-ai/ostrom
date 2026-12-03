@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -146,6 +146,10 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     const assertions = incoming.headersDistinct["cf-access-jwt-assertion"];
     const access = await verifyAccess?.(assertions);
     if (access === false && !writeM4) return send(outgoing, 403, "Forbidden");
+    if (access && access.sub !== undefined) {
+      const scope = createHash("sha256").update(`ostrom-cache-scope-v1:${access.sub}`).digest("hex").slice(0, 24);
+      outgoing.setHeader("X-Ostrom-Cache-Scope", scope);
+    }
     if (writeM4) {
       if (access === undefined && !authorized(authorization)) return send(outgoing, 401, "Unauthorized");
       const fetchSite = incoming.headers["sec-fetch-site"];

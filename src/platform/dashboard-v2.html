@@ -894,7 +894,7 @@ dialog.fleet-inspector {
     node.type = "button";
     node.addEventListener("click", (event) => {
       blurPointerControl(node, event);
-      onClick(event);
+      return onClick(event);
     });
     return node;
   }
@@ -938,7 +938,7 @@ dialog.fleet-inspector {
     return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameData(a[key], b[key]));
   }
 
-  // The last good GET response per API path, so tab switches and cold launches render at once while the network revalidates.
+  // The last good GET response per API path, so views can reopen during an outage.
   // Control (/v1/m4/*) reads and every write stay out of it. IndexedDB keeps a copy for at most a day, tagged with the session scope.
   const snapshotTtl = 86_400_000;
   const cacheDatabase = "ostrom-pwa-cache-v1";
@@ -949,15 +949,14 @@ dialog.fleet-inspector {
   ]);
   const decisionsPath = "/v1/decisions?status=all&authority=owner";
   const pendingDecisionsPath = "/v1/decisions?status=pending&authority=owner";
-  // A fixed set of keys with per-response limits keeps the synchronous store small.
-  // Use the same scope, expiry and sign-out purge as IndexedDB. Control reads stay live.
-  const localSnapshotLimits = new Map([
-    ["/v1/dashboard", 512_000], ["/v1/health/summary", 512_000],
-    ...["/v1/lanes", "/v1/goals", "/v1/prs", "/v1/hosts", decisionsPath, pendingDecisionsPath,
-      "/v1/adoption", ...["24h", "7d", "14d", "30d"].map((range) => `/v1/factory?range=${range}`)]
-      .map((path) => [path, 96_000]),
-  ]);
-  const localSnapshotKey = (path) => `ostrom-snapshot-v1:${path}`;
+  const accessScopePattern = /^[0-9a-f]{24}$/;
+  // Remove copies left by versions that used localStorage. UI preferences share this storage.
+  try {
+    for (let index = localStorage.length - 1; index >= 0; index--) {
+      const key = localStorage.key(index);
+      if (key?.startsWith("ostrom-snapshot-v1:")) localStorage.removeItem(key);
+    }
+  } catch { /* Storage is unavailable. */ }
   const laneSlugPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
   function cacheable(path) {
     if (!path.startsWith("/v1/")) return false;
@@ -974,16 +973,19 @@ dialog.fleet-inspector {
   let cacheOnly = false;
   let cacheOldest = Infinity;
   let cacheScope = null;
+  let scopeConfirmed = false;
+  let scopeVersion = 0;
   let database;
   let sessionEnded = false;
   const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("ostrom-session") : null;
-  sessionChannel?.addEventListener("message", ({ data }) => { if (data === "ended") endSession(false); });
-  function settled(operation) {
-    return new Promise((resolve, reject) => {
-      operation.onsuccess = () => resolve(operation.result);
-      operation.onerror = () => reject(operation.error);
-    });
-  }
+  sessionChannel?.addEventListener("message", ({ data }) => {
+    if (data === "ended") endSession(false);
+    else if (proxyAuth && data?.type === "scope-changed") {
+      void hydrated.then(() => {
+        if (!sessionEnded && cacheScope !== data.scope) changeCacheScope(data.scope);
+      });
+    }
+  });
   function openDatabase() {
     return new Promise((resolve) => {
       try {
@@ -1000,57 +1002,71 @@ dialog.fleet-inspector {
     });
   }
   const snapshotStore = (db, mode) => db.transaction("snapshots", mode).objectStore("snapshots");
-  // A non-identifying scope: Access mode, or a truncated hash of the loopback token. Ostrom has no principal read to key on.
+  // The loopback token stays in memory. Only its truncated hash scopes the device cache.
   async function sessionScope() {
     if (!token || !globalThis.crypto?.subtle) return null;
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
     return `token:${[...digest.slice(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
   }
   async function hydrateSnapshots() {
-    cacheScope = proxyAuth ? "proxy" : await sessionScope();
-    if (cacheScope === null || sessionEnded) return;
-    for (const [path, limit] of localSnapshotLimits) {
-      try {
-        const key = localSnapshotKey(path);
-        const raw = localStorage.getItem(key);
-        if (raw === null) continue;
-        const record = raw.length <= limit ? JSON.parse(raw) : null;
-        if (record?.scope === cacheScope && fresh(record.savedAt)) {
-          snapshots.set(path, { data: record.data, cachedAt: record.savedAt });
-        } else {
-          localStorage.removeItem(key);
-        }
-      } catch { /* Storage is unavailable or this record could not be read. */ }
-    }
+    if (!proxyAuth) cacheScope = await sessionScope();
+    if (sessionEnded) return;
     if (!globalThis.indexedDB) return;
     database = openDatabase();
     const db = await database;
     if (!db || sessionEnded) return;
-    const records = await settled(snapshotStore(db, "readonly").getAll());
-    if (sessionEnded) return;
     const store = snapshotStore(db, "readwrite");
-    if (records.some(({ scope }) => scope !== cacheScope)) {
-      store.clear();
-      return;
-    }
-    for (const { path, cachedAt, data } of records) {
-      if (!fresh(cachedAt) || !cacheable(path)) store.delete(path);
-      else if ((snapshots.get(path)?.cachedAt ?? 0) < cachedAt) snapshots.set(path, { data, cachedAt });
+    await new Promise((resolve) => {
+      const request = store.getAll();
+      request.onerror = resolve;
+      request.onsuccess = () => {
+        if (!sessionEnded) {
+          const records = request.result;
+          const savedScope = records[0]?.scope;
+          if (proxyAuth && accessScopePattern.test(savedScope ?? "")) cacheScope = savedScope;
+          if (records.some(({ scope }) => scope === null || scope !== cacheScope)) {
+            store.clear();
+          } else {
+            for (const { path, cachedAt, data } of records) {
+              if (!fresh(cachedAt) || !cacheable(path)) store.delete(path);
+              else if ((snapshots.get(path)?.cachedAt ?? 0) < cachedAt) snapshots.set(path, { data, cachedAt });
+            }
+          }
+        }
+        resolve();
+      };
+    });
+  }
+  function changeCacheScope(scope) {
+    const hadSession = cacheScope !== null || scopeConfirmed;
+    cacheScope = scope;
+    scopeConfirmed = false;
+    scopeVersion++;
+    snapshots.clear();
+    if (hadSession && started) {
+      try { sessionStorage.removeItem(pairingStorageKey); } catch {}
+      pairingCallback = null;
+      palette.close();
+      results.replaceChildren();
+      searchItems = [];
+      byId("toast").hidden = true;
+      byId("toast").textContent = "";
+      moreHint.textContent = systemHint.textContent = "";
+      updateBadge([]);
+      byId("host-count").textContent = "Connecting…";
+      byId("hosts").className = "chip";
+      byId("hosts").title = "";
+      renderPage();
     }
   }
   function remember(path, data) {
     if (sessionEnded || !cacheable(path)) return;
     const cachedAt = Date.now();
     snapshots.set(path, { data, cachedAt });
-    const limit = localSnapshotLimits.get(path);
-    if (cacheScope !== null && limit) {
-      try {
-        const record = JSON.stringify({ scope: cacheScope, savedAt: cachedAt, data });
-        if (record.length <= limit) localStorage.setItem(localSnapshotKey(path), record);
-      } catch { /* Keep the in-memory and IndexedDB copies if storage is blocked or full. */ }
-    }
+    const scope = cacheScope;
+    if (scope === null) return;
     void database?.then((db) => {
-      if (db && !sessionEnded) snapshotStore(db, "readwrite").put({ path, scope: cacheScope, cachedAt, data });
+      if (db && !sessionEnded && cacheScope === scope) snapshotStore(db, "readwrite").put({ path, scope, cachedAt, data });
     }).catch(() => {});
   }
   // Wipes every cached copy in this tab, the device store, the shell cache and other open tabs, then leaves no private data on screen.
@@ -1058,7 +1074,6 @@ dialog.fleet-inspector {
     if (sessionEnded) return;
     sessionEnded = true;
     snapshots.clear();
-    try { for (const path of localSnapshotLimits.keys()) localStorage.removeItem(localSnapshotKey(path)); } catch {}
     try { sessionStorage.removeItem(pairingStorageKey); } catch {}
     const opened = database;
     database = undefined;
@@ -1106,7 +1121,7 @@ dialog.fleet-inspector {
   // A JSON 403 is an M4 policy answer for this owner, and a write's plain 403 is a proxy check, not a lost session.
   function sessionExpired(response, write) {
     const type = () => response.headers.get("content-type") ?? "";
-    return response.type === "opaqueredirect" || response.status === 401
+    return response.type === "opaqueredirect" || response.redirected || response.status === 401
       || (response.status === 403 && !write && !type().includes("json")) || (response.ok && type().startsWith("text/html"));
   }
   async function read(path, payload, decisionWrite = false) {
@@ -1117,6 +1132,7 @@ dialog.fleet-inspector {
       return hit.data;
     }
     const headers = proxyAuth ? {} : { Authorization: `Bearer ${token}` };
+    const version = scopeVersion;
     const timeout = path.startsWith("/v1/m4/") ? 65_000 : 10_000;
     const request = { headers, cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(timeout) };
     if (payload !== undefined) {
@@ -1137,12 +1153,32 @@ dialog.fleet-inspector {
       endSession();
       throw Object.assign(new Error("Your session ended. Sign in again."), { status: response.status || 401, sessionEnded: true });
     }
+    const header = proxyAuth ? response.headers?.get("X-Ostrom-Cache-Scope") : null;
+    const scope = accessScopePattern.test(header ?? "") ? header : null;
+    const checkScope = () => {
+      if (sessionEnded || (version !== scopeVersion && scope !== cacheScope)) {
+        throw Object.assign(new Error("The dashboard session changed."), { sessionEnded: true });
+      }
+    };
+    if (proxyAuth && (scope !== null || response.ok)) {
+      await hydrated;
+      checkScope();
+      if (scope !== cacheScope) {
+        // Queue the clear before any writes for this identity can reach the database.
+        void database?.then((db) => { if (db) snapshotStore(db, "readwrite").clear(); }).catch(() => {});
+        const previousScope = cacheScope;
+        changeCacheScope(scope);
+        if (previousScope !== null) sessionChannel?.postMessage({ type: "scope-changed", scope });
+      }
+      scopeConfirmed = true;
+    }
     if (!response.ok) {
       const failure = path.startsWith("/v1/m4/") ? await response.json().catch(() => null) : null;
       throw Object.assign(new Error(failure?.error ?? `Platform returned HTTP ${response.status}.`),
         { status: response.status, code: failure?.code });
     }
     const data = await response.json();
+    checkScope();
     if (payload === undefined) remember(path, data);
     return data;
   }
@@ -1221,6 +1257,8 @@ dialog.fleet-inspector {
   // Paints a view from the snapshot cache before the network answers. Every request issues its reads up front,
   // so the cache-only window closes before this returns and the renders land in microtasks, ahead of the first paint.
   function renderCached(snapshot) {
+    // A cold Access launch waits for the live identity unless the network is unavailable.
+    if (proxyAuth && !scopeConfirmed && !snapshot.offline && navigator.onLine !== false) return;
     if (!snapshots.size) return;
     cacheOnly = true;
     cacheOldest = Infinity;
@@ -1365,7 +1403,7 @@ dialog.fleet-inspector {
   function showRefreshFailure(snapshot, error, delay) {
     const banner = byId("snapshot-banner");
     const cached = snapshot.updatedAt != null;
-    snapshot.offline = navigator.onLine === false || error.offline || [502, 503, 504].includes(error.status);
+    snapshot.offline = navigator.onLine === false || error.offline || !error.status || [502, 503, 504].includes(error.status);
     const retryIn = `retrying in ${delay / 1000}s.`;
     const failure = !error.status || error.status >= 500 ? "Could not reach the platform." : errorMessage(error);
     const savedTime = cached && new Date(snapshot.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -1412,6 +1450,7 @@ dialog.fleet-inspector {
         fail?.(error, unavailable, shown);
         if (!shown) target?.replaceChildren(loadError(unavailable));
       }
+      if (snapshot.offline && snapshot.updatedAt == null) void renderCached(snapshot);
       updateSnapshotAge();
     } finally {
       if (generation === refreshGeneration) {
@@ -1760,7 +1799,8 @@ dialog.fleet-inspector {
     const { metricCurrent: current, metricTarget: target, metricUnit: unit, metricName: name } = goal;
     if (unit?.trim() === "%") {
       const percentCurrent = percent(current / 100);
-      return target === 100 ? percentCurrent : `${percentCurrent} · target ${percent(target / 100)}`;
+      if (target === 100) return current >= 70 ? `${percentCurrent} · on track` : percentCurrent;
+      return `${percentCurrent} · target ${percent(target / 100)}`;
     }
     if (/\b0\s*[-–−…]\s*1\b/.test(unit ?? "") || (target > 0 && target <= 1
       && current >= 0 && current <= 1 && (!Number.isInteger(target) || !Number.isInteger(current)))) {

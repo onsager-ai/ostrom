@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import type { OutgoingHttpHeaders } from "node:http";
@@ -250,8 +250,13 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   const nowSec = Date.now() / 1000;
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const email = "owner@example.test";
-  const input = `${encode({ alg: "RS256", kid: "dashboard" })}.${encode({ iss: teamDomain, aud, email, exp: nowSec + 3600 })}`;
-  const assertion = `${input}.${sign("RSA-SHA256", Buffer.from(input), keyPair.privateKey).toString("base64url")}`;
+  const signAssertion = (claims: { email: string; sub?: string }) => {
+    const input = `${encode({ alg: "RS256", kid: "dashboard" })}.${encode({ iss: teamDomain, aud, ...claims, exp: nowSec + 3600 })}`;
+    return `${input}.${sign("RSA-SHA256", Buffer.from(input), keyPair.privateKey).toString("base64url")}`;
+  };
+  const subject = "access-account-1";
+  const scopeHeader = "x-ostrom-cache-scope";
+  const scope = createHash("sha256").update(`ostrom-cache-scope-v1:${subject}`).digest("hex").slice(0, 24);
   const options = await publicOptions(t);
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());
@@ -265,15 +270,18 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   t.after(() => dashboard.close());
   assert.match(dashboard.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   const url = new URL(dashboard.url);
-  const headers = { host: "dashboard.example", "cf-access-jwt-assertion": assertion };
+  const headers = { host: "dashboard.example", "cf-access-jwt-assertion": signAssertion({ email, sub: subject }) };
   for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/legacy", "/legacy/", "/dashboard.html", ...pwaPaths,
     "/v1/hosts", "/v1/m4/hosts", "/v1/m4/audit"]) {
     assert.equal((await read(url, path, { host: headers.host })).status, 403);
-    assert.equal((await read(url, path, { ...headers, "cf-access-jwt-assertion": "invalid" })).status, 403);
+    const invalid = await read(url, path, { ...headers, "cf-access-jwt-assertion": "invalid", [scopeHeader]: scope });
+    assert.equal(invalid.status, 403);
+    assert.equal(invalid.headers[scopeHeader], undefined);
   }
   const page = await read(url, "/", headers);
   assert.equal(page.status, 200);
   assert.match(page.body, /<html lang="en" data-auth="proxy">/);
+  assert.equal(page.headers[scopeHeader], scope);
   for (const path of pwaPaths) {
     assert.equal((await read(url, path, { ...headers, origin: publicUrl })).status, 200, path);
   }
@@ -298,6 +306,17 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   const hosts = await read(url, "/v1/hosts", headers);
   assert.equal(hosts.status, 200);
   assert.deepEqual(JSON.parse(hosts.body), []);
+  assert.equal(hosts.headers[scopeHeader], scope);
+  const scopedHosts = (claims: Parameters<typeof signAssertion>[0]) => read(url, "/v1/hosts", {
+    ...headers, "cf-access-jwt-assertion": signAssertion(claims),
+  });
+  assert.equal((await scopedHosts({ email: "renamed@example.test", sub: subject })).headers[scopeHeader], scope);
+  const otherScope = (await scopedHosts({ email, sub: "access-account-2" })).headers[scopeHeader];
+  assert.match(String(otherScope), /^[0-9a-f]{24}$/);
+  assert.notEqual(otherScope, scope);
+  const noSubject = await scopedHosts({ email });
+  assert.equal(noSubject.status, 200);
+  assert.equal(noSubject.headers[scopeHeader], undefined);
   assert.equal((await read(url, "/", { ...headers, host: url.host })).status, 403);
   assert.equal((await read(url, "/", { ...headers, origin: `${publicUrl}/` })).status, 403);
   assert.equal((await read(url, "/v1/hosts", headers, "POST")).status, 405);
@@ -1004,6 +1023,8 @@ test("preview sets the app viewport and keeps form fields above the iOS focus-zo
   assert.doesNotMatch(html, /maximum-scale|user-scalable|gesturestart|touch-action/);
 });
 
+const accessCacheScope = "a".repeat(24);
+
 async function previewFunctions(proxy: boolean, responseFor: (path: string, options: RequestInit) => unknown = () => ({ status: "approved" }),
   { hash, blockedStorage = false, mobile = false, globals = {}, respond }: {
     hash?: string; blockedStorage?: boolean; mobile?: boolean; globals?: Record<string, unknown>;
@@ -1118,7 +1139,9 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
       if (response) return response;
       if (path.includes("conflict")) return { ok: false, status: 409 };
       if (path === "/v1/lanes/missing/detail") return { ok: false, status: 404 };
-      return { ok: true, status: 200, type: "basic", headers: new Headers({ "content-type": "application/json; charset=utf-8" }),
+      const headers = new Headers({ "content-type": "application/json; charset=utf-8" });
+      if (proxy) headers.set("x-ostrom-cache-scope", accessCacheScope);
+      return { ok: true, status: 200, type: "basic", headers,
         json: () => responseFor(path, options) };
     },
     ...globals,
@@ -2179,6 +2202,7 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   const goalCard = previewNodes(view).find(({ className }) => className.includes("weekly-goal"));
   assert(goalCard);
   assert.match(previewText(goalCard), /^Weekly Goal Week of 2026-11-30 Approved 66%/);
+  assert.doesNotMatch(previewText(goalCard), /on track/);
   assert(previewNodes(goalCard).some(({ className }) => className === "bar-fill"));
   assertGoalDisclosure(goalCard);
 
@@ -2241,7 +2265,7 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
   const pulse = previewNodes(view).find(({ className }) => className.includes("home-lanes"));
   assert(pulse);
   assert.match(previewText(view), /Top 4 of 5 active/);
-  assert.match(previewText(pulse), /Ship the updates 81%/);
+  assert.match(previewText(pulse), /Ship the updates 81% · on track/);
   assert.match(previewText(pulse), /Collect the data.*Updated 2d ago · stale.*73% · target 70%/);
   assert.match(previewText(pulse), /Waiting for input · Which review should proceed\? 3\/3 PRs/);
   assert.match(previewText(pulse), /Target met Close the cases 30\/30 cases/);
@@ -2722,7 +2746,7 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
   assert(browser.calls.some(({ path }) => path === "/v1/m4/hosts"));
   assert.equal(paths.some((path) => path.startsWith("/v1/m4/")), false, "Control reads never reach IndexedDB");
   for (const record of storage.state.records.values()) {
-    assert.equal(record.scope, "proxy");
+    assert.equal(record.scope, accessCacheScope);
     assert(Date.now() - record.cachedAt < 60_000);
   }
 
@@ -2776,7 +2800,9 @@ test("a cold launch paints the IndexedDB snapshot, and drops expired, future or 
 
   const reopen = async (records: typeof saved) => {
     const storage = fakeIndexedDb(new Map(records.map((record) => [record.path, record])));
-    const browser = await previewFunctions(true, hang, { hash: "#system", globals: { indexedDB: storage.api } });
+    const browser = await previewFunctions(true, hang, {
+      hash: "#system", globals: { indexedDB: storage.api, navigator: { platform: "", onLine: false } },
+    });
     await browserTurn();
     return { browser, storage, view: browser.element("view") };
   };
@@ -2803,24 +2829,69 @@ test("a cold launch paints the IndexedDB snapshot, and drops expired, future or 
   assert.match(previewText(memoryOnly.element("view")), /Per-Host Diagnostics/);
 });
 
-test("Home, Fleet, Orchestration and Analytics reopen their local snapshots during outages", async () => {
+test("a verified Access account switch clears old snapshots before saving new reads", async () => {
   const fixture = operationsFixture();
-  const records = new Map<string, string>();
-  const localStorage = {
-    getItem: (key: string) => records.get(key) ?? null,
-    setItem: (key: string, value: string) => records.set(key, value),
-    removeItem: (key: string) => records.delete(key),
-  };
+  const oldPath = "/v1/lanes/old-account/detail";
+  const latePath = "/v1/lanes/late-old-response/detail";
+  const nextScope = "b".repeat(24);
+  const storage = fakeIndexedDb(new Map([[oldPath, {
+    path: oldPath, scope: accessCacheScope, cachedAt: Date.now(), data: { private: "old account" },
+  }]]));
+  const late = Promise.withResolvers<unknown>();
+  let account = accessCacheScope;
+  const browser = await previewFunctions(true, fixture.responseFor, {
+    hash: "#system", globals: { indexedDB: storage.api },
+    respond: (path) => ({ ok: true, status: 200, type: "basic",
+      headers: new Headers({ "content-type": "application/json", "x-ostrom-cache-scope": account }),
+      json: () => path === latePath ? late.promise : fixture.responseFor(path),
+    }),
+  });
+  await browserTurn();
+  assert(storage.state.records.has(oldPath));
+  const pending = assert.rejects(browser.functions.read(latePath), { sessionEnded: true });
+  await browserTurn();
+
+  account = nextScope;
+  await browser.functions.read("/v1/hosts");
+  late.resolve({ private: "late old account" });
+  await pending;
+  await browserTurn();
+  assert.equal(storage.state.records.has(oldPath), false);
+  assert.equal(storage.state.records.has(latePath), false);
+  assert.equal(storage.state.records.get("/v1/hosts")?.scope, nextScope);
+  for (const { scope } of storage.state.records.values()) assert.equal(scope, nextScope);
+  assert.match(previewText(browser.element("view")), /Per-Host Diagnostics/);
+
+  const network = Promise.withResolvers<void>();
+  const noScope = await previewFunctions(true, fixture.responseFor, {
+    hash: "#system", globals: { indexedDB: storage.api },
+    respond: async (path) => {
+      await network.promise;
+      return { ok: true, status: 200, type: "basic", headers: new Headers({ "content-type": "application/json" }),
+        json: () => fixture.responseFor(path) };
+    },
+  });
+  await browserTurn();
+  assert.equal(hasSkeleton(noScope.element("view")), true);
+  assert.doesNotMatch(previewText(noScope.element("view")), /Per-Host Diagnostics/);
+  network.resolve();
+  await browserTurn();
+  assert.equal(storage.state.records.size, 0);
+  assert.match(previewText(noScope.element("view")), /Per-Host Diagnostics/);
+});
+
+test("Home, Fleet, Orchestration and Analytics reopen their IndexedDB snapshots during outages", async () => {
+  const fixture = operationsFixture();
+  const storage = fakeIndexedDb();
   const responseFor = (path: string) => path === "/v1/m4/hosts" ? { hosts: [] } : fixture.responseFor(path);
-  const seed = await previewFunctions(true, responseFor, { hash: "#home", globals: { localStorage } });
+  const seed = await previewFunctions(true, responseFor, { hash: "#home", globals: { indexedDB: storage.api } });
   await browserTurn();
   for (const hash of ["#analytics", "#lanes/orchestration"]) {
     seed.navigate(hash);
     await browserTurn();
   }
-  assert(records.size > 0);
-  assert([...records.keys()].every((key) => !key.includes("/v1/m4")));
-  assert([...records.values()].every((raw) => JSON.parse(raw).savedAt > 0));
+  assert(storage.state.records.has("/v1/dashboard"));
+  assert([...storage.state.records.keys()].every((path) => !path.startsWith("/v1/m4/")));
 
   for (const [hash, status, label] of [
     ["#home", 502, "Ship the platform"], ["#lanes", 503, "Inspect session"],
@@ -2830,7 +2901,7 @@ test("Home, Fleet, Orchestration and Analytics reopen their local snapshots duri
     const browser = await previewFunctions(true, (path) => {
       if (down && !status) throw new Error("Network unavailable");
       return responseFor(path);
-    }, { hash, globals: { localStorage },
+    }, { hash, globals: { indexedDB: storage.api },
       respond: () => down && status ? { ok: false, status } : undefined });
     await browserTurn();
     const view = browser.element("view");
@@ -2848,18 +2919,6 @@ test("Home, Fleet, Orchestration and Analytics reopen their local snapshots duri
     await browserTurn();
     assert.equal(banner.hidden, true, hash);
   }
-
-  const healthKey = "ostrom-snapshot-v1:/v1/health/summary";
-  const before = records.get(healthKey);
-  assert(before);
-  assert(records.has("ostrom-snapshot-v1:/v1/dashboard"));
-  const large = await previewFunctions(true,
-    (path) => path === "/v1/health/summary" ? { ...fixture.health, padding: "x".repeat(512_001) } : responseFor(path), {
-      hash: "#lanes/orchestration", globals: { localStorage },
-    });
-  await browserTurn();
-  assert.equal(records.get(healthKey), before);
-  assert.match(previewText(large.element("view")), /Capabilities by tool/);
 });
 
 test("a 401, 403 or login redirect wipes every cached copy, other tabs and the screen", async () => {
@@ -2873,9 +2932,10 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v16", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v17", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
-    const localItems = new Map([["unrelated", "keep"]]);
+    const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"], ["ostrom-preview-theme", "system"]];
+    const localItems = new Map([...preferences, ["ostrom-snapshot-v1:/v1/health/summary", "legacy snapshot"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
     class FakeChannel {
@@ -2890,6 +2950,8 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
       globals: {
         indexedDB: storage.api,
         localStorage: {
+          get length() { return localItems.size; },
+          key: (index: number) => [...localItems.keys()][index] ?? null,
           getItem: (key: string) => localItems.get(key) ?? null,
           setItem: (key: string, value: string) => localItems.set(key, value),
           removeItem: (key: string) => localItems.delete(key),
@@ -2901,7 +2963,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
       },
     });
     await browserTurn();
-    assert(localItems.has("ostrom-snapshot-v1:/v1/health/summary"));
+    assert.deepEqual([...localItems], preferences, label);
     const view = browser.element("view");
     assert.match(previewText(view), /East/, label);
     assert(storage.state.records.size > 0, label);
@@ -2917,7 +2979,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
     failing = true;
     browser.timers.get(30_000)?.();
     await browserTurn();
-    assert.deepEqual([...localItems], [["unrelated", "keep"]]);
+    assert.deepEqual([...localItems], preferences, label);
     assert.equal(storage.state.deletes, 1, label);
     assert.equal(storage.state.records.size, 0, label);
     assert.deepEqual([...shellCaches], ["unrelated"], label);
