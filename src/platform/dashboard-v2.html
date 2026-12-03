@@ -612,6 +612,8 @@ dialog.fleet-inspector {
 }
 .attention-row { display: grid; gap: 8px; padding: 12px 14px }
 .attention-row .link-row { display: inline-flex; align-items: center; justify-self: start }
+.attention-row .description { overflow-wrap: anywhere }
+.attention-detail-toggle { min-height: 44px; text-decoration: underline }
 .home-lanes .t2 { white-space: normal }
 .analytics-switch {
   --analytics-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 52px);
@@ -1298,6 +1300,7 @@ dialog.fleet-inspector {
   const compactQuery = window.matchMedia?.("(width < 1024px)");
   compactQuery?.addEventListener?.("change", updateSnapshotAge);
   const freshnessThresholdMs = 2 * 60 * 60 * 1000;
+  const adoptionFreshnessThresholdMs = 26 * 60 * 60 * 1000;
   let trackedFreshness = new Map();
   let displayedFreshness = "";
   function extractFreshness(results) {
@@ -1329,11 +1332,13 @@ dialog.fleet-inspector {
   }
   function freshnessAge(entry, now) {
     const { timestamp, relative } = observedAge(entry.lastSuccessAt, now);
+    const threshold = entry.group === "adoption" ? adoptionFreshnessThresholdMs : freshnessThresholdMs;
+    const reportedStale = entry.group === "adoption" ? false : entry.stale || entry.status === "stale";
     // Previously cached API responses have only stale/error. Fresh records can also age on the device.
     const status = entry.status === "coverage_unknown" || entry.status === "quiet" ? entry.status
       : entry.status === "error" || entry.error != null ? "error"
       : timestamp === null || entry.status === "missing" ? "missing"
-      : entry.stale || entry.status === "stale" || now - timestamp > freshnessThresholdMs ? "stale" : "fresh";
+      : reportedStale || now - timestamp > threshold ? "stale" : "fresh";
     return { ...entry, timestamp, relative, status, stale: ["stale", "error", "missing"].includes(status) };
   }
   function sourceAges(now) {
@@ -1342,6 +1347,11 @@ dialog.fleet-inspector {
         (a.timestamp === b.timestamp ? 0 : (a.timestamp ?? -Infinity) - (b.timestamp ?? -Infinity)));
   }
   const freshnessLabels = { coverage_unknown: "Coverage unknown", quiet: "Quiet", error: "Error", missing: "Missing", stale: "Stale" };
+  function freshnessReason(entry) {
+    if (entry.key === "adoption") return `Daily GitHub/npm sync last ran ${entry.relative} (expected every 24h)`;
+    if (entry.key === "semon:rollup") return `Semon spend rollup last ran ${entry.relative} (expected hourly)`;
+    return `${String(entry.source).replace(/^Semon\s*·\s*/i, "")} data last updated ${entry.relative}`;
+  }
   function freshnessRow(entry, name, showExact = false) {
     const row = group("li", "freshness-source", el("strong", name));
     row.dataset.state = entry.status;
@@ -1349,7 +1359,7 @@ dialog.fleet-inspector {
     const cause = entry.cause ?? entry.error;
     const staleReadout = !showExact && entry.status === "stale" && entry.timestamp !== null;
     if (label) {
-      const state = staleReadout ? `${label} · ${entry.relative}` : label;
+      const state = entry.status === "stale" ? freshnessReason(entry) : label;
       const detail = cause?.startsWith(label) ? cause : [state, cause].filter(Boolean).join(" · ");
       row.append(el("p", detail, "freshness-status"));
     }
@@ -1387,14 +1397,15 @@ dialog.fleet-inspector {
     const offline = activeView?.offline || navigator.onLine === false;
     const sources = sourceAges(now);
     const stale = sources.filter((source) => source.stale);
-    const names = stale.slice(0, 2).map(({ source, relative }) => `${source} (${relative})`);
+    const staleName = ({ source, relative }) => `${String(source).replace(/^Semon\s*·\s*/i, "")} ${String(relative).replace(/\s+ago$/i, "")} old`;
+    const names = stale.slice(0, 2).map(staleName);
     const text = offline ? elapsed === null ? "Offline" : `Offline · cached ${ago(elapsed)}`
-      : stale.length ? `Stale · ${names.join(", ")}${stale.length > 2 ? ` +${stale.length - 2}` : ""}`
+      : stale.length ? `${names.join(", ")}${stale.length > 2 ? ` +${stale.length - 2}` : ""}`
         : elapsed === null ? "" : `Updated ${ago(elapsed)}`;
     const shortName = (label) => String(label || "").replace(/^Semon\s*·\s*/i, "");
     const shortAge = (rel) => String(rel || "").replace(/\s+ago$/i, "");
     const concise = compactQuery?.matches && stale.length && !offline
-      ? `Stale · ${shortName(stale[0].source)} (${shortAge(stale[0].relative)})${stale.length > 1 ? ` +${stale.length - 1}` : ""}`
+      ? `${shortName(stale[0].source)} ${shortAge(stale[0].relative)} old${stale.length > 1 ? ` +${stale.length - 1}` : ""}`
       : text;
     if (snapshotAge.textContent !== concise) snapshotAge.textContent = concise;
     if (snapshotAge.getAttribute("aria-label") !== text) snapshotAge.setAttribute("aria-label", text);
@@ -1923,13 +1934,33 @@ dialog.fleet-inspector {
   const homeDecisionLimit = 3;
   const section = (title, more, body) => group("section", "band-group",
     group("div", "sh", el("h2", title, "section-heading"), ...(more ? [more] : [])), body);
+  function attentionDetail(detail) {
+    const full = String(detail);
+    const maximum = 135;
+    if (full.length <= maximum) return note(full);
+    const prefix = full.slice(0, maximum).replace(/\s+\S*$/, "").trimEnd();
+    const content = el("span", `${prefix}…`);
+    const summary = note("");
+    const toggle = button("More", () => {
+      const expanded = toggle.getAttribute("aria-expanded") === "true";
+      toggle.setAttribute("aria-expanded", String(!expanded));
+      toggle.textContent = expanded ? "More" : "Less";
+      content.textContent = expanded ? `${prefix}…` : full;
+    }, "attention-detail-toggle");
+    toggle.setAttribute("aria-expanded", "false");
+    summary.append(content, " ", toggle);
+    return summary;
+  }
+  const isParkedAttentionItem = (lane, agent) => Boolean(
+    lane && (lane.status === "paused" || lane.status === "archived" || /\bparked\b/i.test(lane.name))
+    || agent && /\bparked\b/i.test(agent.label ?? agent.displayName ?? agent.title ?? ""));
   function attentionItem(title, detail, at, lane, agent, health, wait) {
     const action = lane ? link("Open lane ›", laneHref(lane), "link-row")
       : agent ? fleetOpener("Inspect session", () => showSessionInspector(undefined, {
         agent, status: wait ? "waiting" : agent.status, wait,
       }, health), "link-row")
         : link("Open System ›", "#system", "link-row");
-    return group("article", "attention-row", el("strong", title), ...(detail ? [note(detail)] : []), age(at, "Opened "), action);
+    return group("article", "attention-row", el("strong", title), ...(detail ? [attentionDetail(detail)] : []), age(at, "Opened "), action);
   }
   function mountAttention(target) {
     const attention = el("div", "", "card list home-decisions");
@@ -1991,12 +2022,12 @@ dialog.fleet-inspector {
         const { title, agent, laneId } = waitOwner(wait, health, lanes);
         const lane = laneByAgent.get(agent?.id) ?? lanes.find(({ id }) => id === laneId);
         return { wait, title, lane, agent, health };
-      });
+      }).filter(({ lane, agent }) => !isParkedAttentionItem(lane, agent));
       alerts = policyAlerts(dashboard.policyAlerts ?? [], health.githubPrs).filter(isOwnerAlert).map((alert) => {
         const agent = health.agents.find(({ id }) => id === alert.detail?.agentId);
         const lane = alertLane(alert, lanes) ?? laneByAgent.get(agent?.id);
         return { alert, lane, agent, health };
-      });
+      }).filter(({ lane, agent }) => !isParkedAttentionItem(lane, agent));
       checkedAt = dashboard.generatedAt;
       renderAttention();
     });
