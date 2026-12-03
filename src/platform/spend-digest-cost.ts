@@ -245,7 +245,7 @@ export function analyticsSpendDigest(report: SemonDigestCost): AnalyticsSpendDig
     antigravityQuota: quota === null ? null : {
       quotaPct: numericField(quota["ag_quota_pct"], percent),
       limitHits24h: numericField(quota["ag_limit_hits_24h"], count),
-      nextWeeklyResetUtc: generatedTime(reset) ? reset : null,
+      nextWeeklyResetUtc: normalizeUtcTimestamp(typeof reset === "string" ? reset : null),
     },
   };
 }

@@ -1899,10 +1899,13 @@ test("Analytics compares complete daily buckets at matching indices and ranks tr
   ] });
   const bucket = (day: string, pricedUsd: number): SpendBucketRollup => ({ bucket: day, granularity: "day", source: "semon",
     pricedUsd, pricedSteps: 1, unpricedSteps: 0, observedAt: now });
-  store.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "weekly", source: "semon", since: "2026-11-28T00:00:00Z",
+  const rollup: SpendRollup = {
+    scopeKind: "team", scopeId: null, period: "weekly", source: "semon", since: "2026-11-28T00:00:00Z",
     until: now, observedAt: now, sessionCount: 0, unpricedCount: 0, incompleteCount: 0, usdEst: 20,
-    sourceReportedUsd: null, billedUsd: null,
-    buckets: [bucket("2026-11-21", 8), bucket("2026-11-27", 500), bucket("2026-11-28", 12), bucket("2026-12-04", 500)] });
+    sourceReportedUsd: null, billedUsd: null, coverage: "partial", snapshotId: null, asOf: null,
+    buckets: [bucket("2026-11-21", 8), bucket("2026-11-27", 500), bucket("2026-11-28", 12), bucket("2026-12-04", 500)],
+  };
+  store.upsertSpendRollup(rollup);
 
   const { delivery } = store.readAnalyticsSummary();
   assert.equal(delivery.priorRange?.from, "2026-11-21T00:00:00.000Z");
@@ -1942,7 +1945,7 @@ test("Analytics projects the latest stored Semon digest and omits unusable optio
   assert.deepEqual(old?.byRoute, []);
 
   const latest = semonDigestCost("2026-12-03");
-  const reset = "2026-12-06T01:30:00Z";
+  const reset = "2026-12-06 01:30:00+00";
   store.recordSemonDigestCost({
     ...latest,
     pricing_coverage: { ...latest.pricing_coverage, exact_pct: 55, proxy_pct: 20, range_pct: "unknown", unpriced_pct: 25 },
@@ -1967,7 +1970,7 @@ test("Analytics projects the latest stored Semon digest and omits unusable optio
   assert.deepEqual(digest.byModel, [{ harness: "codex", model: "gpt-6.2-sol", todayUsd: 10, prev7dDailyAvgUsd: 5 }]);
   assert.deepEqual(digest.byRoute, [{ route: "magpie:example", access: "api", calls: 2, todayUsd: 5 },
     { route: "google_ultra", access: "subscription", calls: 5, todayUsd: 2 }]);
-  assert.deepEqual(digest.antigravityQuota, { quotaPct: 70, limitHits24h: 0, nextWeeklyResetUtc: reset });
+  assert.deepEqual(digest.antigravityQuota, { quotaPct: 70, limitHits24h: 0, nextWeeklyResetUtc: "2026-12-06T01:30:00.000Z" });
 });
 
 test("Analytics windows quality records and summarizes open friction and recent adoption", (t): void => {
