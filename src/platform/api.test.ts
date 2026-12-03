@@ -1538,14 +1538,19 @@ test("retraction remains available after decision expiry while pending decisions
   const approval = { action: "approve", ...await issue(expiring.id, "approve") };
   const approvalResult = await wire(resolve, approval);
   assert.equal(approvalResult.status, 200);
-  const audit = await client.request<DecisionAudit>("GET", `/v1/decisions/audit/${(approvalResult.data as { audit_id: string }).audit_id}`);
+  const approvalAuditId = store.pendingDecisionDeliveries().find(({ decision_id, action }) =>
+    decision_id === expiring.id && action === "approved")?.audit_id;
+  assert.ok(approvalAuditId);
+  const audit = await client.request<DecisionAudit>("GET", `/v1/decisions/audit/${approvalAuditId}`);
   const retractPayload = { action: "retract", ...await issue(expiring.id, "retract") };
   now = "2026-12-02T12:01:00.001Z";
   const result = await wire(retract, retractPayload);
   assert.equal(result.status, 200);
-  const retracted = result.data as { audit_id: string };
+  const retractionAuditId = store.pendingDecisionDeliveries().find(({ decision_id, action }) =>
+    decision_id === expiring.id && action === "retracted")?.audit_id;
+  assert.ok(retractionAuditId);
   assert.equal((await client.request<DecisionAudit>("GET", `/v1/decisions/audit/${audit.audit_id}`)).active, false);
-  assert.equal((await client.request<DecisionAudit>("GET", `/v1/decisions/audit/${retracted.audit_id}`)).active, false);
+  assert.equal((await client.request<DecisionAudit>("GET", `/v1/decisions/audit/${retractionAuditId}`)).active, false);
 
   const pending = store.createDecision({ ...entry, expiresAt: "2026-12-02T12:02:00.000Z" });
   const pendingApproval = await issue(pending.id, "approve");
