@@ -271,7 +271,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .spend-meter::-webkit-progress-value { background: var(--ink); border-radius: 9px }
 .spend-meter::-moz-progress-bar { background: var(--ink); border-radius: 9px }
 .goal-plan { margin: 2px 0; padding-inline-start: 16px; color: var(--muted) }
-.goal-plan li::marker { color: var(--border) }
+.goal-plan li::marker { color: var(--muted) }
 .view.flush { padding: 0; gap: 0 }
 .stack { display: grid; gap: 12px; min-width: 0 }
 .kpi-grid, .stat-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
@@ -598,6 +598,11 @@ dialog.fleet-inspector {
 .goal-result-score { color: var(--muted); font-variant-numeric: tabular-nums; text-align: end }
 .goal-result-detail { color: var(--muted); margin-bottom: 4px }
 .goal-more { justify-self: start; min-width: 44px; min-height: 44px; padding-inline: 8px; color: var(--muted); text-decoration: underline }
+.weekly-goal .bar-track { background: var(--muted) }
+.weekly-goal .bar-fill { background: var(--contrast) }
+.goal-summary a, .weekly-goal .goal-plan a {
+  display: inline-block; min-width: 44px; min-height: 44px; align-content: center; overflow-wrap: anywhere;
+}
 .attention-wait { padding-inline: 12px }
 .attention-wait summary { min-height: 44px; padding-block: 10px; font-weight: 600 }
 .attention-wait p { padding-bottom: 12px }
@@ -2180,10 +2185,15 @@ dialog.fleet-inspector {
   const spendSummaryPath = (period) => `/v1/spend/summary?period=${period}&source=semon&rollupOnly=true`;
   const spendPeriods = [["daily", "Today"], ["weekly", "This Week"], ["monthly", "Month"]];
   const spendDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
-  function spendWindowLabel({ key, since, until }, asOf) {
+  function spendWindowLabel({ key, since, until }, estimateAt, now) {
     const first = spendDay.format(new Date(since));
     if (key === "yesterday") return `Yesterday (${first}, final)`;
-    if (key === "today") return `Today (${first} UTC, partial)${asOf ? ` · as of ${asOf.slice(11, 16)}Z` : ""}`;
+    if (key === "today") {
+      const label = `Today (${first} UTC, partial)`;
+      if (estimateAt === undefined) return label;
+      const time = new Date(estimateAt).toISOString().slice(11, 16);
+      return `${label} · as of ${time}Z${now - estimateAt > 6 * 60 * 60 * 1000 ? " · stale" : ""}`;
+    }
     return `${key} (${first}–${spendDay.format(new Date(Date.parse(until) - dayMs))})`;
   }
   let syncAnalyticsSection;
@@ -2223,10 +2233,10 @@ dialog.fleet-inspector {
     target.append(switcher, ...regions);
     spend.dataset.skeleton = "spend";
     quality.replaceChildren(skeleton(undefined, "Loading quality…"));
-    load(spend, () => read("/v1/dashboard"), ({ spend: { windows, planSpend, asOf, observedAt }, sourceFreshness }) => {
+    load(spend, () => read("/v1/dashboard"), ({ spend: estimate, sourceFreshness }) => {
       const now = Date.now();
-      const estimateAt = [asOf, observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
-      const estimateTime = estimateAt === undefined ? null : new Date(estimateAt).toISOString();
+      const { windows, planSpend } = estimate;
+      const estimateAt = [estimate.asOf, estimate.observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
       const sources = sourceFreshness.map((entry) => freshnessAge(entry, now));
       const issues = sources.filter(({ status }) => status !== "fresh" && status !== "quiet").length;
       const healthTitle = issues ? `Data health · ${number(issues)} ${issues === 1 ? "source" : "sources"}`
@@ -2245,8 +2255,8 @@ dialog.fleet-inspector {
           ].join(" · ")
             : usdEst === null ? "Full estimate unavailable" : "No metered tokens";
           return group("div", `spend-period${key === "yesterday" ? " spend-hero" : ""}`,
-            el("h3", spendWindowLabel(window, estimateTime)),
-            el("strong", usdEst === null && (window.unpricedTokens > 0 || estimateTime) ? "unpriced" : money(usdEst), "spend-amount"),
+            el("h3", spendWindowLabel(window, estimateAt, now)),
+            el("strong", usdEst === null && (window.unpricedTokens > 0 || estimateAt !== undefined) ? "unpriced" : money(usdEst), "spend-amount"),
             el("p", mix, "muted"));
         })),
         el("p", "Method shares are by token.", "muted"),
@@ -2591,20 +2601,16 @@ dialog.fleet-inspector {
     track.setAttribute("aria-hidden", "true");
     return group("div", "bar-wrap", track);
   }
-  function goalDetails(goal, decisions, alerts) {
+  function goalDetails(goal, lane, openGoals, decisions, alerts) {
     const nodes = [];
     if (goal) {
       // Approval is only worth a badge when present; a missing approval is the normal state and was noise on every goal.
-      nodes.push(group("div", "lineup", el("strong", goal.statement), pill(`Week of ${goal.weekStart}`),
+      nodes.push(group("div", "lineup", pill(`Week of ${goal.weekStart}`),
         ...(goal.approvedDecisionId ? [pill("Approved", "good")] : []), ...(goal.completedAt ? [pill("Done", "good")] : [])));
       if (hasMetric(goal)) {
         nodes.push(note(`${goal.metricName} · ${metricRatio(goal.metricCurrent, goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}`));
       }
-      const weeklyPlan = decodeDetail(goal.weeklyPlan);
-      const items = Array.isArray(weeklyPlan) ? weeklyPlan : weeklyPlan?.items ?? weeklyPlan?.steps ?? weeklyPlan?.tasks;
-      if (Array.isArray(items) && items.length) {
-        nodes.push(group("ul", "goal-plan", ...items.map((item) => group("li", "", detailValue(planItem(item) ?? item)))));
-      }
+      nodes.push(...laneGoalContent(goal, lane, openGoals, true));
     } else {
       nodes.push(note("No weekly goal."));
     }
@@ -2884,7 +2890,7 @@ dialog.fleet-inspector {
     return group("div", "fleet-attention-copy", el("p", summary),
       group("p", "fleet-warn lineup", el("span", label), ...(at ? [age(at)] : [])));
   }
-  function laneGoalContent(goal, lane, openGoals) {
+  function laneGoalContent(goal, lane, openGoals, showPlan = false) {
     if (!goal) return [el("p", "No weekly goal.", "fleet-meta")];
     const plan = decodeDetail(goal.weeklyPlan);
     const statement = (goal.statement ?? "").replace(/^\[[^\]]+\]\s*/, "")
@@ -2962,7 +2968,11 @@ dialog.fleet-inspector {
     }
     function toggle() { setOpen(!openGoals.has(lane.slug)); }
     setOpen(openGoals.has(lane.slug));
-    return [group("div", "goal-summary", objective, content, ...[more, milestoneSummary].filter(Boolean))];
+    const summary = group("div", "goal-summary", objective, content, ...[more, milestoneSummary].filter(Boolean));
+    if (!showPlan || keyResults.length) return [summary];
+    const planItems = Array.isArray(plan) ? plan : plan?.items ?? plan?.steps ?? plan?.tasks;
+    return [summary, ...(Array.isArray(planItems) && planItems.length
+      ? [group("ul", "goal-plan", ...planItems.map((item) => group("li", "", detailValue(planItem(item) ?? item))))] : [])];
   }
   function fleetCard(entry, sheet, inspect, openGoals) {
     const { lane, goal, live, blocker, manager, workers, history } = entry;
@@ -3592,6 +3602,7 @@ dialog.fleet-inspector {
     const body = el("section", "", "stack");
     body.dataset.skeleton = "bands";
     const panel = el("div", "", "stack");
+    const openGoals = new Set();
     let tab = session || workers ? "workers" : "prs";
     let focusSession = Boolean(session);
     let panels;
@@ -3657,7 +3668,8 @@ dialog.fleet-inspector {
         activity: () => [note(`This week · ${money(spendAmount(spend))} · ${spend?.coverage ?? "spend unavailable"}`),
           rows(["Activity", "Kind", "Time"], timeline.map((event) => dataRow(event.summary, words(event.kind), timestamp(event.at))), "No recent activity.")],
       };
-      body.replaceChildren(group("section", "rec-strip stack", el("h2", "Weekly Goal"), goalProgress(goal), ...goalDetails(goal, decisions, scopedAlerts)),
+      body.replaceChildren(group("section", "band weekly-goal", el("h2", "Weekly Goal"), goalProgress(goal),
+        ...goalDetails(goal, lane, openGoals, decisions, scopedAlerts)),
         opsBand("Open Decisions", decisions.map((decision) => opsRow(decision.title, decision.recommendation,
           pill(words(decision.urgency)), pill(words(decision.status), "warn"), age(decision.createdAt))), "No open decisions."),
         opsBand("Policy Alerts", alertRows(scopedAlerts), "No active alerts."),
