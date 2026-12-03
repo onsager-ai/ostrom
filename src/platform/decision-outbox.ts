@@ -34,10 +34,15 @@ export function startDecisionOutbox(store: PlatformStore, { threadId, environmen
       if (token === undefined || shutdown.signal.aborted) return "retry";
       const client = new T3ControlClient({ mcpUrl: new URL("/mcp", loopbackT3Url(t3Url)).href },
         token, { "t3-mode-limit": "approval-required/default" }, shutdown.signal);
-      const result = await client.call<{ threadId?: string; messageId?: string; delivery?: string }>("t3_thread_send", {
+      const result = await client.call<{ threadId?: string | null; messageId?: string; delivery?: string }>("t3_thread_send", {
         environmentId, threadId, message: decisionMessage(row), mode: "queue", clientRequestId: row.client_request_id,
       });
-      if (result.threadId !== threadId) return "thread_mismatch";
+      if (typeof result.threadId === "string" && result.threadId.length > 0 && result.threadId !== threadId) {
+        return "thread_mismatch";
+      }
+      if (result.threadId === undefined || result.threadId === null || result.threadId === "") {
+        console.warn(`Decision delivery response omitted threadId for decision ${row.decision_id}, audit ${row.audit_id}`);
+      }
       return typeof result.messageId === "string" && result.messageId.length > 0
         && (result.delivery === "queued" || result.delivery === "started") ? "delivered" : "retry";
     } catch {

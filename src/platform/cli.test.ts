@@ -15,6 +15,7 @@ import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { defaultTrackedReposPath, loadTrackedRepos } from "./config.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
+import { createServerWritePolicyConfig, verifyDecisionOwner } from "./m4-write-policy.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore } from "./store.ts";
@@ -118,6 +119,16 @@ for (const transport of ["db", "socket"]) {
     await verify(ownerAction.id, "pending", 1);
     await call<Decision>("decision", "answer", ownerAction.id, "--status", "approved", "--by", "owner", "--answer", "Proceed");
     await verify(ownerAction.id, "approved", 0);
+    const ownerActor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
+    const decisionOwner = verifyDecisionOwner(ownerActor,
+      createServerWritePolicyConfig({ ownerSub: ownerActor.sub, ownerEmails: [ownerActor.email] }));
+    const retractedDecision = store.createDecision({ title: "Retracted decision", authority: "owner", category: "release",
+      urgency: "digest", recommendation: "Proceed", requestedBy: "fixture-team" });
+    const approveToken = store.issueOwnerDecisionChallenge(retractedDecision.id, "approve", decisionOwner).confirmationToken;
+    store.recordOwnerDecision(retractedDecision.id, "approve", decisionOwner, approveToken, null, "https://dashboard.example.test");
+    const retractToken = store.issueOwnerDecisionChallenge(retractedDecision.id, "retract", decisionOwner).confirmationToken;
+    store.recordOwnerDecision(retractedDecision.id, "retract", decisionOwner, retractToken, null, "https://dashboard.example.test");
+    await verify(retractedDecision.id, "retracted", 1);
 
     assert.equal((await call<PolicyRule[]>("policy", "list")).length, 9);
     const budget = await call("budget", "set", "--scope", "lane", "--scope-id", lane.id,

@@ -676,6 +676,7 @@ test("decisions are answered once and verification allows only an active approva
   const original = store.createDecision(decisionInput("dec_original"));
   const replacement = store.createDecision(decisionInput("dec_replacement"));
   const expires = store.createDecision(decisionInput("dec_expires"));
+  const retracted = store.createDecision(decisionInput("dec_retracted"));
   assert.deepEqual(store.verifyDecision(original.id), {
     valid: false, status: "pending", reason: "decision dec_original is pending", decision: original,
   });
@@ -690,6 +691,15 @@ test("decisions are answered once and verification allows only an active approva
   assert.deepEqual(answered.answer, approval.answer);
   assert.equal(answered.rationale, approval.rationale);
   assert.equal(store.verifyDecision(original.id).valid, true);
+  const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
+  const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
+  const approve = store.issueOwnerDecisionChallenge(retracted.id, "approve", owner).confirmationToken;
+  store.recordOwnerDecision(retracted.id, "approve", owner, approve, null, "https://dashboard.example.test");
+  const retract = store.issueOwnerDecisionChallenge(retracted.id, "retract", owner).confirmationToken;
+  assert.equal(store.recordOwnerDecision(retracted.id, "retract", owner, retract, null, "https://dashboard.example.test").status, "retracted");
+  assert.deepEqual(store.verifyDecision(retracted.id), {
+    valid: false, status: "retracted", reason: `decision ${retracted.id} is retracted`, decision: store.getDecision(retracted.id),
+  });
   assert.throws(() => store.answerDecision(original.id, approval), DecisionStateError);
   assert.throws(() => store.expireDecision(original.id, { actor: "owner" }), DecisionStateError);
 

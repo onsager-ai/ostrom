@@ -1875,7 +1875,7 @@ export class PlatformStore {
       FROM decision_outbox o JOIN decision_audit a USING (audit_id)
       LEFT JOIN decision_outbox original ON original.audit_id = a.retracts_audit_id
       WHERE o.delivery_status IN ('pending', 'pending_retry')
-        AND (original.audit_id IS NULL OR original.delivery_status = 'delivered')
+        AND (original.audit_id IS NULL OR original.delivery_status IN ('delivered', 'failed'))
       ORDER BY o.rowid`);
   }
 
