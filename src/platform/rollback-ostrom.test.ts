@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const command = fileURLToPath(new URL("../../scripts/rollback-ostrom.mjs", import.meta.url));
+const expectedOrigin = "https://github.com/onsager-ai/ostrom.git";
+
+function readDatabase(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.equal(db.prepare("PRAGMA quick_check").get()?.["quick_check"], "ok");
+    return db.prepare("SELECT value FROM marker").get()?.["value"];
+  } finally {
+    db.close();
+  }
+}
+
+function writeDatabase(path: string, value: string) {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS marker(value TEXT); DELETE FROM marker");
+    db.prepare("INSERT INTO marker VALUES (?)").run(value);
+  } finally {
+    db.close();
+  }
+}
+
+function fixture(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-rollback-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checkout = join(dir, "platform checkout");
+  const cli = join(dir, "cli checkout");
+  const remote = join(dir, "origin.git");
+  const bin = join(dir, "bin");
+  const database = join(dir, "platform.sqlite");
+  const restart = join(bin, "restart service");
+  const restarted = join(dir, "restarted");
+  const failRestart = join(dir, "fail-restart");
+  mkdirSync(checkout);
+  mkdirSync(bin);
+
+  const gitBinary = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+  const gitAt = (cwd: string, ...args: string[]) => execFileSync(gitBinary, args, { cwd, env: gitEnv, encoding: "utf8" }).trim();
+  const git = (...args: string[]) => gitAt(checkout, ...args);
+  git("init", "--bare", "--initial-branch=main", remote);
+  git("init", "--initial-branch=main");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture");
+  git("remote", "add", "origin", expectedOrigin);
+  git("commit", "--allow-empty", "-m", "known-good");
+  const head = () => git("rev-parse", "HEAD");
+  const target = head();
+  git("commit", "--allow-empty", "-m", "current-release");
+  const current = head();
+  git("push", remote, "HEAD:refs/heads/main");
+
+  writeDatabase(database, "current state");
+  writeFileSync(restart, `#!/bin/sh
+printf 'restarted\\n' >> "$FIXTURE_RESTARTED"
+test ! -e "$FIXTURE_FAIL_RESTART"
+`, { mode: 0o700 });
+  writeFileSync(join(bin, "git"), `#!/bin/sh
+if [ "$1" = fetch ]; then
+  exec "$FIXTURE_GIT" -c "url.file://$FIXTURE_REMOTE.insteadOf=${expectedOrigin}" "$@"
+fi
+exec "$FIXTURE_GIT" "$@"
+`, { mode: 0o700 });
+
+  const env = {
+    ...gitEnv, PATH: bin + delimiter + process.env.PATH, FIXTURE_GIT: gitBinary, FIXTURE_REMOTE: remote,
+    OSTROM_DEPLOY_SSH: "disposable.invalid", FIXTURE_RESTARTED: restarted, FIXTURE_FAIL_RESTART: failRestart,
+  };
+  const run = (sha = target, ...options: string[]) => spawnSync(process.execPath, [
+    command, "--sha", sha, "--target-dir", checkout, "--db-path", database, "--restart-cmd", restart, ...options,
+  ], { encoding: "utf8", env });
+  const snapshots = () => readdirSync(dir).filter((name) => name.endsWith(".bak")).map((name) => join(dir, name));
+  function prepareCli() {
+    git("clone", "--branch", "main", remote, cli);
+    gitAt(cli, "remote", "set-url", "origin", expectedOrigin);
+  }
+  return { dir, checkout, cli, database, restarted, failRestart, target, current, head, git, gitAt, run, snapshots, prepareCli };
+}
+
+test("rollback resets the platform and optional CLI and reports its elapsed time", (t) => {
+  const { cli, database, gitAt, head, prepareCli, restarted, run, snapshots, target } = fixture(t);
+  prepareCli();
+  const result = run(target, "--cli-dir", cli);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(head(), target);
+  assert.equal(gitAt(cli, "rev-parse", "HEAD"), target);
+  assert(existsSync(restarted));
+  assert.equal(readDatabase(database), "current state");
+  const [snapshot] = snapshots();
+  assert(snapshot);
+  assert.equal(statSync(snapshot).mode & 0o777, 0o600);
+  assert.equal(readDatabase(snapshot), "current state");
+  assert.match(result.stdout, /Platform at [a-f0-9]{40}; health check passed/);
+  const elapsed = /Elapsed (\d+\.\d{2}) seconds/.exec(result.stdout)?.[1];
+  assert(elapsed !== undefined && Number(elapsed) <= 120, result.stdout);
+});
+
+test("rollback restores a checked backup and preserves previous safety snapshots on repeat", (t) => {
+  const { current, database, dir, git, head, run, snapshots, target } = fixture(t);
+  const backup = join(dir, "release's database.sqlite");
+  writeDatabase(backup, "pre-release state");
+  const first = run(target, "--backup", backup);
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(head(), target);
+  assert.equal(readDatabase(database), "pre-release state");
+  assert.equal(statSync(database).mode & 0o777, 0o600);
+  const [original] = snapshots();
+  assert(original);
+
+  git("reset", "--hard", current);
+  writeDatabase(database, "state before retry");
+  const retry = run(target, "--backup", backup);
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.equal(snapshots().length, 2);
+  assert.equal(readDatabase(original), "current state");
+  const newer = snapshots().find((path) => path !== original);
+  assert(newer);
+  assert.equal(statSync(newer).mode & 0o777, 0o600);
+  assert.equal(readDatabase(newer), "state before retry");
+});
+
+test("rollback refuses a dirty checkout, wrong branch, and malformed, unknown or untrusted SHAs", (t) => {
+  const { checkout, current, git, head, restarted, run, snapshots, target } = fixture(t);
+  function refuses(result: ReturnType<typeof run>, reason: RegExp) {
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, reason);
+    assert.equal(existsSync(restarted), false);
+    assert.deepEqual(snapshots(), []);
+  }
+  const untracked = join(checkout, "untracked");
+  writeFileSync(untracked, "keep me");
+  refuses(run(), /checkout has local changes/);
+  rmSync(untracked);
+  git("switch", "-c", "other");
+  refuses(run(), /must be on branch main/);
+  git("commit", "--allow-empty", "-m", "untrusted");
+  const untrusted = head();
+  git("switch", "main");
+  refuses(run("invalid"), /requires a 40-hex/);
+  refuses(run("0".repeat(40)), /not a commit in origin\/main history/);
+  refuses(run(untrusted), /not a commit in origin\/main history/);
+  assert.equal(head(), current);
+  assert.notEqual(head(), target);
+});
+
+test("corrupt backup fails before mutation and a failed restart returns nonzero after resetting", (t) => {
+  const { current, database, dir, failRestart, head, restarted, run, snapshots, target } = fixture(t);
+  const corrupt = join(dir, "corrupt.sqlite");
+  writeFileSync(corrupt, "not a database");
+  const invalid = run(target, "--backup", corrupt);
+  assert.equal(invalid.status, 1, invalid.stderr);
+  assert.match(invalid.stderr, /SQLite .*failed/);
+  assert.equal(head(), current);
+  assert.equal(existsSync(restarted), false);
+  assert.deepEqual(snapshots(), []);
+  assert.equal(readDatabase(database), "current state");
+
+  writeFileSync(failRestart, "");
+  const failed = run();
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /restart or health check failed/);
+  assert.doesNotMatch(failed.stdout, /health check passed/);
+  assert.match(failed.stdout, /Elapsed \d+\.\d{2} seconds/);
+  assert.equal(head(), target);
+  assert.equal(snapshots().length, 1);
+});

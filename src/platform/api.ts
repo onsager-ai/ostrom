@@ -5,7 +5,9 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
 import { syncKirznerAdoption } from "./adoption.ts";
+import { availabilityReader } from "./availability.ts";
 import { readSpendSummary } from "./budget-observer.ts";
+import { readPlatformBuild, unknownBuild, type PlatformBuild } from "./build.ts";
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
 import { spendMethodShares } from "./dashboard-spend.ts";
@@ -18,7 +20,7 @@ import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyOwnerActor, type OwnerIdentity } from "./m4-write-policy.ts";
-import { adoptionFreshness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
+import { adoptionFreshness, readFactoryFreshness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
@@ -37,6 +39,8 @@ import type {
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
+const defaultReadouts = { build: unknownBuild, readAvailability: availabilityReader() };
+type Readouts = { build: PlatformBuild; readAvailability: ReturnType<typeof availabilityReader> };
 type Method = "GET" | "POST" | "PUT";
 type AccessClaims = Awaited<ReturnType<ReturnType<typeof cloudflareAccessVerifier>>>;
 export const collectKirznerSocketPath = "/internal/adoption/collect-kirzner";
@@ -89,6 +93,7 @@ export async function dispatchPlatformRequest(
     headers?: IncomingMessage["headersDistinct"];
     decisionRecorded?: () => void;
   },
+  readouts: Readouts = defaultReadouts,
 ): Promise<{ status: number; body: unknown }> {
   // Split the query before decoding identifiers so dot segments reach store validation.
   const separator = path.indexOf("?");
@@ -181,7 +186,9 @@ export async function dispatchPlatformRequest(
       if (options[key] !== undefined) throw new PlatformValidationError(`duplicate ${key}`);
       options[key] = value;
     }
-    return ok(store.readFactoryMetricsForRange(options));
+    const now = new Date();
+    const metrics = store.readFactoryMetricsForRange(options);
+    return ok({ ...metrics, sourceFreshness: readFactoryFreshness(store, now, metrics.ownerInteractionsPerUnit.source) });
   }
   if (get && route === "/v1/adoption") {
     const adoption = store.readAdoptionSummary();
@@ -238,6 +245,8 @@ export async function dispatchPlatformRequest(
     return ok({
       ...readPlatformHealth(store, { now }),
       generatedAt,
+      availability: await readouts.readAvailability(now),
+      build: readouts.build,
       spend: {
         windows: (estimate?.windows ?? dashboardSpendWindows(now)).map(({ methodTokens, ...window }) =>
           ({ ...window, methodShares: spendMethodShares(methodTokens, window.unpricedTokens) })),
@@ -252,7 +261,8 @@ export async function dispatchPlatformRequest(
   if (get && route === "/v1/health/summary") {
     const now = new Date();
     const generatedAt = now.toISOString();
-    return ok({ ...readPlatformHealth(store, { now }), sourceFreshness: readSourceFreshness(store, now),
+    return ok({ ...readPlatformHealth(store, { now }), generatedAt, sourceFreshness: readSourceFreshness(store, now),
+      availability: await readouts.readAvailability(now), build: readouts.build,
       planSpend: semonDashboardPlanSpend(store.latestSemonDigestCost(generatedAt), generatedAt.slice(0, 10)),
       staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000 });
   }
@@ -541,6 +551,9 @@ export async function startPlatformApiServer({
     startOutbox();
   }
 
+  const readouts = { build: readPlatformBuild(), readAvailability: availabilityReader(env) };
+  // Warm the bounded tail before serving requests. Later reads process newly appended lines.
+  await readouts.readAvailability();
   const server = createServer(async (request, response) => {
     try {
       const assertions = request.headersDistinct["cf-access-jwt-assertion"];
@@ -571,7 +584,7 @@ export async function startPlatformApiServer({
         store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty), {
           control, authenticate: async (decisionWrite) => authenticate(await requestAccess(), decisionWrite),
           headers: request.headersDistinct, decisionRecorded: () => decisionOutbox?.wake(),
-        },
+        }, readouts,
       );
       reply(response, result.status, result.body);
     } catch (error) {
