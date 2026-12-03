@@ -2343,6 +2343,7 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
     if (path === "/v1/health/summary") return health;
     if (path === "/v1/lanes") return lanes;
     if (path === "/v1/goals") return goals;
+    if (path.startsWith("/v1/digest?")) return { window: "13:00Z", markdown: "", sections: { lanes, policyAlerts: alerts } };
     if (path.startsWith("/v1/decisions?")) return [];
     if (path === "/v1/lanes/score/detail") return { lane: lanes[1], currentWeekGoal: goals[1], prs: [], decisions: [], timeline: [] };
     return fixture.responseFor(path);
