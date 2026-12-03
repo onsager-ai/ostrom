@@ -1,7 +1,7 @@
 import { evaluateBudgets, readBudgetsAndSpend } from "./budget-observer.ts";
 import { goalStaleKey } from "./store.ts";
 import type { PlatformStore } from "./store.ts";
-import type { Decision, Lane, PolicyEvent, Run } from "./types.ts";
+import type { Agent, Decision, Lane, PolicyEvent, Run } from "./types.ts";
 
 const liveStatuses = new Set(["running", "waiting_input", "waiting_approval", "stalled"]);
 const ownerCategories = new Set<Decision["category"]>([
@@ -15,6 +15,13 @@ const laneAliases = new Map([
 export function laneForRepositoryName(name: string, lanes: ReadonlyMap<string, Lane>): Lane | undefined {
   const slug = name.toLowerCase();
   return lanes.get(slug) ?? lanes.get(laneAliases.get(slug) ?? "");
+}
+
+function isParkedAgent(agent: Agent, lanes: readonly Lane[]): boolean {
+  if (/\bparked\b/i.test(agent.label)) return true;
+  const lane = lanes.find(({ id }) => id === agent.laneId)
+    ?? lanes.find(({ ownerAgentId }) => ownerAgentId === agent.id);
+  return lane !== undefined && (lane.status === "paused" || lane.status === "archived" || /\bparked\b/i.test(lane.name));
 }
 
 // Chief PM triage alerts measure a counter lag, not stopped work, so they never page the owner.
@@ -129,6 +136,9 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
   const ciKeys: string[] = [];
   const goalKeys: string[] = [];
   const events = [];
+  const lanes = store.listLanes();
+  const agents = store.listAgents();
+  const parkedAgentIds = new Set(agents.filter((agent) => isParkedAgent(agent, lanes)).map(({ id }) => id));
 
   if (enabled.has(failureRule)) {
     const currentRuns: Run[] = [];
@@ -141,7 +151,8 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
         settledByAgent.get(run.agentId)!.push(run);
       }
     }
-    for (const agent of store.listAgents()) {
+    for (const agent of agents) {
+      if (parkedAgentIds.has(agent.id)) continue;
       const settled = settledByAgent.get(agent.id);
       if (!settled?.length) continue;
       settled.sort((a, b) => runTime(a).localeCompare(runTime(b))
@@ -160,6 +171,7 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
       if (event !== null) events.push(event);
     }
     for (const run of currentRuns) {
+      if (parkedAgentIds.has(run.agentId)) continue;
       if (run.failureCount < 2) continue;
       const key = `run:${run.id}`;
       failureKeys.push(key);
@@ -188,10 +200,8 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
   const ciRule = "pr_green_ci";
   // Merged PR backfills contribute to Factory metrics only.
   const targets = new Map(store.listGitHubPrTargets(now, 0).map((pr) => [`${pr.repository}#${pr.number}`, pr]));
-  const lanes = store.listLanes();
   const laneBySlug = new Map(lanes.map((lane) => [lane.slug.toLowerCase(), lane]));
   const threadLane = new Map<string, string>();
-  const agents = store.listAgents();
   for (const pr of store.listT3ThreadPrs()) {
     if (pr.prHost.toLocaleLowerCase() !== "github.com") continue;
     const prKey = `${pr.repository.toLocaleLowerCase()}#${pr.number}`;
@@ -215,6 +225,8 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
     const repositoryName = pr.repository.split("/").at(-1)?.toLocaleLowerCase() ?? "";
     const lane = laneForRepositoryName(repositoryName, laneBySlug)
       ?? lanes.find((candidate) => candidate.id === threadLane.get(`${pr.repository.toLocaleLowerCase()}#${pr.number}`));
+    if ((lane !== undefined && (lane.status === "paused" || lane.status === "archived" || /\bparked\b/i.test(lane.name)))
+      || agents.some((agent) => agent.id === lane?.ownerAgentId && parkedAgentIds.has(agent.id))) continue;
     const detail = { ...pr, laneSlug: lane?.slug ?? null };
     const cause = pr.rollupState === "error"
       ? (pr.lastError ? `CI error: ${pr.lastError}` : "CI could not be checked")
@@ -254,7 +266,8 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
     const staleHours = options.goalStaleHours ?? (typeof policyHours === "number" && Number.isFinite(policyHours) && policyHours > 0
       ? policyHours : 24);
     for (const lane of store.listLanes()) {
-      if (lane.status !== "active") continue;
+      if (lane.status !== "active" || /\bparked\b/i.test(lane.name)
+        || (lane.ownerAgentId !== null && parkedAgentIds.has(lane.ownerAgentId))) continue;
       const goal = store.getLatestGoal(lane.id);
       if (goal === null || goal.completedAt !== null || (goal.metricTarget > 0 && goal.metricCurrent !== null
         && goal.metricCurrent >= goal.metricTarget)) continue;
@@ -278,6 +291,7 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
   events.push(...evaluateBudgets(store, now, enabled.has("budget_cap")));
   store.resolveInactivePolicyEvents(failureRule, failureKeys, now);
   store.resolveInactivePolicyEvents(authorityRule, authorityKeys, now);
+  store.resolvePolicyEventsForAgents([...parkedAgentIds], now);
   const health = readPlatformHealth(store, options);
   if (options.markStalled) for (const run of health.stalledRuns) store.markRunStalled(run.id);
   return { ...health, events };

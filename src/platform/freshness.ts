@@ -3,6 +3,7 @@ import type { PlatformStore } from "./store.ts";
 import type { AdoptionSummary, FactoryRangeMetrics } from "./types.ts";
 
 export const STALE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
+export const ADOPTION_STALE_THRESHOLD_MS = 26 * 60 * 60 * 1000;
 const goalStaleThresholdMs = 24 * 60 * 60 * 1000;
 
 export type SourceFreshness = {
@@ -33,9 +34,10 @@ export function isOlderThan2h(lastSuccessAt: string | null, now: Date | string):
 
 function sourceFreshness(key: string, source: string, group: SourceFreshness["group"], lastSuccessAt: string | null,
   now: Date | string, error: string | null = null): SourceFreshness {
-  const ageLimit = group === "goals" ? goalStaleThresholdMs : STALE_THRESHOLD_MS;
+  const threshold = group === "adoption" ? ADOPTION_STALE_THRESHOLD_MS
+    : group === "goals" ? goalStaleThresholdMs : STALE_THRESHOLD_MS;
   const status = error !== null ? "error" : lastSuccessAt === null ? "missing"
-    : new Date(now).getTime() - Date.parse(lastSuccessAt) > ageLimit ? "stale" : "fresh";
+    : !Number.isFinite(Date.parse(lastSuccessAt)) || new Date(now).getTime() - Date.parse(lastSuccessAt) > threshold ? "stale" : "fresh";
   return { key, source, group, lastSuccessAt, status, cause: error, stale: status !== "fresh", error };
 }
 

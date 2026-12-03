@@ -3593,6 +3593,22 @@ export class PlatformStore {
     });
   }
 
+  resolvePolicyEventsForAgents(agentIds: readonly string[], at: string): void {
+    if (agentIds.length === 0) return;
+    const ids = this.listOpenPolicyEvents().filter(({ detail }) => detail !== null && typeof detail === "object"
+      && !Array.isArray(detail) && typeof detail.agentId === "string" && agentIds.includes(detail.agentId)).map(({ id }) => id);
+    if (ids.length === 0) return;
+    this.transaction(() => {
+      this.db.prepare(`UPDATE policy_event SET resolved_at = ? WHERE id IN (SELECT value FROM json_each(?))`)
+        .run(at, JSON.stringify(ids));
+      this.db.prepare(`UPDATE friction_entry SET status = 'kept'
+        WHERE kind = 'policy_break' AND status = 'open' AND NOT EXISTS (
+          SELECT 1 FROM policy_event
+          WHERE rule_code = friction_entry.rule_code AND summary = friction_entry.summary AND resolved_at IS NULL
+        )`).run();
+    });
+  }
+
   listOpenPolicyEvents(): PolicyEvent[] {
     return this.all<PolicyEventRow>(`SELECT ${policyEventColumns} FROM policy_event WHERE resolved_at IS NULL
       ORDER BY created_at DESC, rowid DESC`).map((row) => ({ ...row, detail: decode(row.detail) }));

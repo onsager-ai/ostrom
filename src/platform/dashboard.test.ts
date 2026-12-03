@@ -1933,13 +1933,17 @@ test("Decision detail surfaces owner authentication and confirmation expiry inli
 
 test("System renders Classic operations, folds draft and closed PRs, and switches digest windows", async () => {
   const { responseFor, occurredAt, expiry } = operationsFixture();
-  const browser = await previewFunctions(true, responseFor, { hash: "#system", blockedStorage: true });
+  class FixtureDate extends Date {
+    static override now() { return Date.parse("2026-11-23T12:00:00Z"); }
+  }
+  const browser = await previewFunctions(true, responseFor, { hash: "#system", blockedStorage: true, globals: { Date: FixtureDate } });
   await browserTurn();
   const view = browser.element("view");
   const find = (tag: string, label?: string) => previewNodes(view).find((node) => node.tag === tag && (label === undefined || node.textContent === label));
   assert.equal(browser.element("snapshot-banner").hidden, true);
   assert.equal(browser.element("host-count").textContent, "0/0 hosts");
-  assert.match(browser.element("snapshot-age").textContent, /^Stale · /);
+  const snapshotAge = browser.element("snapshot-age");
+  assert.equal(snapshotAge.textContent, "Claude 3d old, GitHub PRs 3d old");
   for (const id of ["rail-nav", "mobile-nav"]) {
     const nav = browser.element(id);
     assert.deepEqual(nav.children.map(({ href }) => href), ["#home", "#lanes", "#analytics", "#settings"]);
@@ -1958,7 +1962,10 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   assert(system.indexOf("Newer failure stop") < system.indexOf("Real failure stop"));
   assert(system.indexOf("Real failure stop") < system.indexOf("Budget warning"));
   assert.doesNotMatch(system, /Draft CI alert|Draft failure stop|Foreign PR|mcp:launch|delegated-task|%3A|agents/);
-  assert(previewNodes(view).some(({ textContent }) => /^Stale · \d+d$/.test(textContent)));
+  snapshotAge.events.get("click")?.();
+  const freshness = previewNodes(browser.element("freshness-sources"));
+  assert(freshness.some(({ className, textContent }) => className === "freshness-status" && textContent === "Claude 3d old"));
+  browser.element("freshness-close").events.get("click")?.();
   const staleWaits = previewNodes(view).find((node) => node.tag === "details" && node.children[0]?.textContent?.startsWith("Stale delegated"));
   assert.equal(staleWaits?.open, false);
   assert.match(previewText(view), /(?:01|13):00Z digest · +Summary unavailable/);
@@ -2247,12 +2254,20 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
       externalRef: `env/${lane.id}`, status: lane.id === "percent" ? "active" : "waiting",
     })),
     { ...fixture.health.agents[0], id: "solo", laneId: null, externalRef: "env/solo", label: "Independent session", status: "waiting" },
+    { ...fixture.health.agents[0], id: "manager-paused", laneId: "paused", externalRef: "env/paused",
+      label: "Sentinel PM (parked 2026-11-30)", status: "waiting" },
   ];
+  const longQuestion = Array.from({ length: 10 }, (_, index) => `This is line ${index + 1} of a long pending question that needs a clear answer.`).join("\n");
   const waits = [
     { threadId: "review", kind: "user_input", questions: [{ question: "Which review should proceed?" }] },
     { threadId: "solo", kind: "approval", questions: [{ question: "Approve the replay?" }] },
+    { threadId: "review", kind: "user_input", questions: [{ question: longQuestion }] },
+    { threadId: "paused", kind: "user_input", questions: [{ question: "Parked thread needs no attention" }] },
   ].map((wait) => ({ ...wait, hostId: "east", occurredAt: old }));
-  const alerts = [{ laneId: "score", ruleCode: "budget_warning", summary: "Weekly spend reached the warning threshold", createdAt: old }];
+  const alerts = [
+    { laneId: "score", ruleCode: "budget_warning", summary: "Weekly spend reached the warning threshold", createdAt: old },
+    { laneId: "paused", ruleCode: "two_failure_stop", summary: "Parked Sentinel failed twice", detail: { agentId: "manager-paused" }, createdAt: old },
+  ];
   const health = { ...fixture.health, agents, waits: [waits[1], { ...waits[0], occurredAt: now }], activeRuns: [], stalledRuns: [],
     policyAlerts: alerts, pendingOwnerDecisions: [] };
   const browser = await previewFunctions(true, (path) => {
@@ -2282,8 +2297,22 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
   attention[1]?.children.at(-1)?.events.get("click")?.();
   assert.equal(browser.element("session-inspector").open, true);
   assert.match(previewText(browser.element("inspector-data")), /Waiting for approval.*Approve the replay\?/);
-  assert.match(previewText(attention[2]!), /Score lane Weekly spend reached the warning threshold Opened 2d ago/);
-  assert(attention[2]?.children.some(({ href }) => href === "#lane/score"));
+  assert.equal(attention.length, 4, "parked wait and policy alert are filtered from Home");
+  assert(attention.every((node) => !/Parked thread|Parked Sentinel/.test(previewText(node))));
+  const longWait = attention[2]!;
+  const budgetAlert = attention[3]!;
+  assert.match(previewText(budgetAlert), /Score lane Weekly spend reached the warning threshold Opened 2d ago/);
+  assert(budgetAlert.children.some(({ href }) => href === "#lane/score"));
+  const detailToggle = previewNodes(longWait).find(({ tag, textContent }) => tag === "button" && textContent === "More");
+  assert(detailToggle);
+  assert.equal(detailToggle.attrs.get("aria-expanded"), "false");
+  assert.doesNotMatch(previewText(longWait), /line 10/);
+  detailToggle.events.get("click")?.();
+  assert.equal(detailToggle.attrs.get("aria-expanded"), "true");
+  assert.equal(detailToggle.textContent, "Less");
+  assert.match(previewText(longWait), /line 10/);
+  detailToggle.events.get("click")?.();
+  assert.equal(detailToggle.attrs.get("aria-expanded"), "false");
 
   browser.navigate("#lanes");
   await browserTurn();
@@ -2744,7 +2773,7 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
   browser.navigate("#more");
   assert.equal(browser.element("snapshot-age").textContent, "", "a tab switch clears the previous tab's sources");
   await browserTurn();
-  assert.match(browser.element("snapshot-age").textContent, /^Stale · Semon · Claude \(.*\), GitHub PRs \(.*\)$/);
+  assert.match(browser.element("snapshot-age").textContent, /^Claude .* old, GitHub PRs .* old$/);
   const paths = [...storage.state.records.keys()];
   assert(paths.includes("/v1/health/summary") && paths.includes("/v1/hosts"));
   assert(browser.calls.some(({ path }) => path === "/v1/m4/hosts"));
@@ -2762,7 +2791,7 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
   assert.match(previewText(view), /Per-Host Diagnostics/);
   assert.equal(hasSkeleton(view), false);
   assert.equal(browser.element("sync-line").hidden, false);
-  assert.match(browser.element("snapshot-age").textContent, /^Stale · Semon · Claude \(.*\), GitHub PRs \(.*\)$/);
+  assert.match(browser.element("snapshot-age").textContent, /^Claude .* old, GitHub PRs .* old$/);
   assert(browser.calls.filter(({ path }) => path === "/v1/health/summary").length >= 2, "the switch still revalidates");
 });
 
@@ -3074,10 +3103,10 @@ test("the header stays empty before the first load and ages sources and the snap
   assert.equal(age.textContent, "Updated just now");
   now += 125_000;
   tick();
-  assert.equal(age.textContent, "Stale · Semon · Claude (2h ago)");
+  assert.equal(age.textContent, "Claude 2h old");
   now += 6 * 3_600_000;
   tick();
-  assert.equal(age.textContent, "Stale · Semon · Claude (8h ago)");
+  assert.equal(age.textContent, "Claude 8h old");
   navigator.onLine = false;
   tick();
   assert.equal(age.textContent, "Offline · cached 6h ago");
@@ -3093,7 +3122,7 @@ test("Factory tracks each source once across health and all spend periods", asyn
   const browser = await previewFunctions(true, fixture.responseFor, { hash: "#factory" });
   await browserTurn();
   const age = browser.element("snapshot-age");
-  assert.match(age.textContent, /^Stale · Semon · Claude \(.*\), GitHub PRs \(.*\)$/);
+  assert.match(age.textContent, /^Claude .* old, GitHub PRs .* old$/);
   assert.equal(browser.calls.filter(({ path }) => path.startsWith("/v1/spend/summary?")).length, 3);
   assert.doesNotMatch(previewText(browser.element("view")), /Source Freshness/i);
   age.events.get("click")?.();
@@ -3258,7 +3287,7 @@ test("the freshness sheet lists all sources, guards invalid ages and shows curre
     { hash: "#system", globals: { Date: FixedDate } });
   await browserTurn();
   const age = browser.element("snapshot-age");
-  assert.equal(age.textContent, "Stale · T3 · Host alpha (unknown), Semon · Kiro (unknown) +2");
+  assert.equal(age.textContent, "T3 · Host alpha unknown old, Kiro unknown old +2");
   const sheet = browser.element("freshness-sheet");
   const list = browser.element("freshness-sources");
   let focused = false;
@@ -3290,6 +3319,7 @@ test("compact stale snapshot labels name the first source and keep the full acce
     static override now() { return now; }
   }
   const sourceFreshness: SourceFreshness[] = [
+    { key: "adoption", source: "Adoption", group: "adoption", lastSuccessAt: "2026-12-01T05:00:00Z", stale: true, error: null, status: "stale", cause: null },
     { key: "semon:codex", source: "Semon · Codex", group: "semon", lastSuccessAt: "2026-12-01T03:00:00Z", stale: true, error: null, status: "stale", cause: null },
     { key: "semon:kiro", source: "Semon · Kiro", group: "semon", lastSuccessAt: "2026-12-01T05:00:00Z", stale: true, error: null, status: "stale", cause: null },
     { key: "github:prs", source: "GitHub PRs", group: "github", lastSuccessAt: "2026-12-01T06:00:00Z", stale: true, error: null, status: "stale", cause: null },
@@ -3300,12 +3330,18 @@ test("compact stale snapshot labels name the first source and keep the full acce
     { hash: "#system", mobile: true, globals: { Date: FixedDate, navigator } });
   await browserTurn();
   const age = browser.element("snapshot-age");
-  assert.equal(age.textContent, "Stale · Codex (6h) +2");
-  assert.equal(age.attrs.get("aria-label"), "Stale · Semon · Codex (6h ago), Semon · Kiro (4h ago) +1");
+  assert.equal(age.textContent, "Codex 6h old +2");
+  assert.equal(age.attrs.get("aria-label"), "Codex 6h old, Kiro 4h old +1");
+  assert.doesNotMatch(age.textContent, /Adoption/);
   now += 60 * 60_000;
   browser.timers.get(1000)?.();
-  assert.equal(age.textContent, "Stale · Codex (7h) +2");
-  assert.equal(age.attrs.get("aria-label"), "Stale · Semon · Codex (7h ago), Semon · Kiro (5h ago) +1");
+  assert.equal(age.textContent, "Codex 7h old +2");
+  assert.equal(age.attrs.get("aria-label"), "Codex 7h old, Kiro 5h old +1");
+  age.events.get("click")?.();
+  const freshnessRows = browser.element("freshness-sources").children;
+  assert.match(previewText(freshnessRows.find((row) => previewText(row).startsWith("Semon · Codex"))!),
+    /Codex 7h old/);
+  assert.match(previewText(freshnessRows.find((row) => previewText(row).startsWith("Adoption"))!), /Updated 5h ago/);
 });
 
 test("first-load skeletons show only without a snapshot and never outlive an error", async () => {

@@ -55,6 +55,37 @@ test("keeps only the trailing failure streak open", () => {
   }
 });
 
+test("parked agents do not create failure alerts and existing alerts resolve when an agent is parked", (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  const paused = store.createLane({ slug: "paused-sentinel", name: "Sentinel", status: "paused" });
+  const parked = store.upsertAgent({ id: "parked", label: "Semon PM (parked 2026-11-30)", role: "manager",
+    connectorKind: "t3", hostId: "east", externalRef: "environment/parked", status: "idle" });
+  const pausedAgent = store.upsertAgent({ id: "paused-agent", label: "Sentinel PM", role: "manager", laneId: paused.id,
+    connectorKind: "t3", hostId: "east", externalRef: "environment/paused", status: "idle" });
+  const record = (agentId: string, id: string, minute: number) => {
+    const startedAt = new Date(Date.parse("2026-11-27T12:00:00.000Z") + minute * 60_000).toISOString();
+    store.upsertRun({ id, agentId, connectorKind: "t3", hostId: "east", externalRunRef: id, status: "failed", startedAt });
+  };
+  record(parked.id, "parked-f1", 1);
+  record(parked.id, "parked-f2", 2);
+  record(pausedAgent.id, "paused-f1", 3);
+  record(pausedAgent.id, "paused-f2", 4);
+  assert.deepEqual(evaluatePolicyAndHealth(store, { now }).policyAlerts, []);
+
+  const active = store.upsertAgent({ id: "active", label: "Sentinel PM", role: "manager", connectorKind: "t3",
+    hostId: "east", externalRef: "environment/active", status: "idle" });
+  record(active.id, "active-f1", 5);
+  record(active.id, "active-f2", 6);
+  assert.equal(evaluatePolicyAndHealth(store, { now }).policyAlerts.length, 1);
+  store.upsertAgent({ ...active, label: "Sentinel PM (parked 2026-11-30)" });
+  store.recordDedupedPolicyEvent({ ruleCode: "host_limits", laneId: null, summary: "Existing parked-agent alert",
+    detail: { agentId: active.id } }, "fixture:parked", now);
+  assert(store.hasOpenPolicyEvent("host_limits", "fixture:parked"));
+  assert.deepEqual(evaluatePolicyAndHealth(store, { now }).policyAlerts, []);
+  assert(!store.hasOpenPolicyEvent("host_limits", "fixture:parked"));
+});
+
 test("alerts once for stale open goals and resolves when progress or lane status changes", (t) => {
   let clock = "2026-11-26T12:00:00.000Z";
   const store = PlatformStore.open(":memory:", { now: () => clock });
