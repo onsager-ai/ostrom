@@ -1529,6 +1529,33 @@ test("decision expiry and the 120-second challenge deadline return 410", async (
   assert.equal(store.getDecision(expiring.id)?.status, "pending");
 });
 
+test("retraction remains available after decision expiry while pending decisions stay non-retractable", async (t) => {
+  let now = "2026-12-02T12:00:00.000Z";
+  const { client, store, wire, issue } = await decisionWriteFixture(t, () => now);
+  const expiring = store.createDecision({ ...entry, expiresAt: "2026-12-02T12:01:00.000Z" });
+  const resolve = `/v1/m4/decisions/${expiring.id}/resolve`;
+  const retract = `/v1/m4/decisions/${expiring.id}/retract`;
+  const approval = { action: "approve", ...await issue(expiring.id, "approve") };
+  const approvalResult = await wire(resolve, approval);
+  assert.equal(approvalResult.status, 200);
+  const audit = await client.request<DecisionAudit>("GET", `/v1/decisions/audit/${(approvalResult.data as { audit_id: string }).audit_id}`);
+  const retractPayload = { action: "retract", ...await issue(expiring.id, "retract") };
+  now = "2026-12-02T12:01:00.001Z";
+  const result = await wire(retract, retractPayload);
+  assert.equal(result.status, 200);
+  const retracted = result.data as { audit_id: string };
+  assert.equal((await client.request<DecisionAudit>("GET", `/v1/decisions/audit/${audit.audit_id}`)).active, false);
+  assert.equal((await client.request<DecisionAudit>("GET", `/v1/decisions/audit/${retracted.audit_id}`)).active, false);
+
+  const pending = store.createDecision({ ...entry, expiresAt: "2026-12-02T12:02:00.000Z" });
+  const pendingApproval = await issue(pending.id, "approve");
+  const pendingDefer = await issue(pending.id, "defer");
+  now = "2026-12-02T12:02:00.001Z";
+  assert.equal((await issue(pending.id, "retract").catch((error: { status?: number }) => error)).status, 409);
+  assert.equal((await wire(`/v1/m4/decisions/${pending.id}/resolve`, { action: "approve", ...pendingApproval })).status, 410);
+  assert.equal((await wire(`/v1/m4/decisions/${pending.id}/resolve`, { action: "defer", ...pendingDefer })).status, 410);
+});
+
 test("an audit write failure rolls back the decision, outbox and consumption", async (t) => {
   const { store, issue, wire } = await decisionWriteFixture(t);
   const decision = store.createDecision(entry);

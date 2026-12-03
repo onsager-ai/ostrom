@@ -1802,7 +1802,7 @@ export class PlatformStore {
     if (decision.authority !== "owner" || isExternalDecisionEvidence(decision.evidence)) {
       throw new PlatformForbiddenError("decision requires a different approval path");
     }
-    if (decision.status === "expired" || (decision.expiresAt !== undefined && decision.expiresAt <= now)) {
+    if (decision.status === "expired" || (action !== "retract" && decision.expiresAt !== undefined && decision.expiresAt <= now)) {
       throw new DecisionExpiredError("Decision expired");
     }
     const allowed = action === "retract"

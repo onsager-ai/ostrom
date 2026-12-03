@@ -25,6 +25,7 @@ export function startDecisionOutbox(store: PlatformStore, { threadId, environmen
 }, retryMs = 30_000) {
   const shutdown = new AbortController();
   let running: Promise<void> | undefined;
+  let dirty = false;
 
   async function deliver(row: DecisionDelivery): Promise<boolean> {
     try {
@@ -51,10 +52,20 @@ export function startDecisionOutbox(store: PlatformStore, { threadId, environmen
   }
 
   function wake(): void {
-    if (running !== undefined || shutdown.signal.aborted) return;
+    if (shutdown.signal.aborted) return;
+    if (running !== undefined) {
+      dirty = true;
+      return;
+    }
     running = drain().catch(() => {
       console.error("Could not update the decision outbox");
-    }).finally(() => { running = undefined; });
+    }).finally(() => {
+      running = undefined;
+      if (dirty && !shutdown.signal.aborted) {
+        dirty = false;
+        wake();
+      }
+    });
   }
 
   const timer = setInterval(wake, retryMs);

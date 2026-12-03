@@ -18,8 +18,8 @@ test("the decision outbox queues only to the fixed T3 recipient, retries, and de
   const token = randomUUID();
   const tokenPath = join(directory, "local-token");
   writeFileSync(tokenPath, token, { mode: 0o600 });
-  const threadId = "fixture-chief";
-  const environmentId = "fixture-environment";
+  const threadId = "Thread-MixedCase-123";
+  const environmentId = "Env-MixedCase-456";
   const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
   const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
   const origin = "https://dashboard.example.test";
@@ -95,4 +95,67 @@ test("the decision outbox queues only to the fixed T3 recipient, retries, and de
   assert.equal(last.retracted_audit_id, originalId);
   assert.equal(last.original_wb_msg_id, original.wb_msg_id);
   assert.equal(calls.at(-1)?.args.clientRequestId, `decision:${decision.id}:retract:${original.retracted_audit_id}`);
+});
+
+test("a wake during delivery drains newly queued decisions immediately", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-decision-outbox-wakeup-"));
+  const path = join(directory, "platform.sqlite");
+  const token = randomUUID();
+  const tokenPath = join(directory, "local-token");
+  writeFileSync(tokenPath, token, { mode: 0o600 });
+  const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
+  const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
+  const origin = "https://dashboard.example.test";
+  const store = PlatformStore.open(path);
+  let requestCount = 0;
+  let releaseFirst!: () => void;
+  let markFirstStarted!: () => void;
+  const firstStarted = new Promise<void>((resolve) => { markFirstStarted = resolve; });
+  const firstResponse = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  const server = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const { id, params } = JSON.parse(body);
+    requestCount += 1;
+    if (requestCount === 1) {
+      markFirstStarted();
+      await firstResponse;
+    }
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id,
+      result: { structuredContent: { delivery: "queued", messageId: randomUUID(), threadId: params.arguments.threadId } } }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address === "object");
+  const createApproved = (title: string) => {
+    const decision = store.createDecision({ title, authority: "owner", category: "release", urgency: "digest",
+      recommendation: "Approve", requestedBy: "fixture-team" });
+    const confirmation = store.issueOwnerDecisionChallenge(decision.id, "approve", owner).confirmationToken;
+    store.recordOwnerDecision(decision.id, "approve", owner, confirmation, null, origin);
+    return decision.id;
+  };
+  const firstId = createApproved("First decision");
+  const firstAuditId = store.pendingDecisionDeliveries().find(({ decision_id }) => decision_id === firstId)!.audit_id;
+  const worker = startDecisionOutbox(store, {
+    threadId: "Thread-MixedCase-123", environmentId: "Env-MixedCase-456", tokenPath,
+    t3Url: `http://127.0.0.1:${address.port}`,
+  }, 30_000);
+  t.after(async () => {
+    releaseFirst();
+    await worker.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  await firstStarted;
+  const secondId = createApproved("Second decision");
+  const secondAuditId = store.pendingDecisionDeliveries().find(({ decision_id }) => decision_id === secondId)!.audit_id;
+  worker.wake();
+  releaseFirst();
+  const end = Date.now() + 5_000;
+  while (requestCount < 2 && Date.now() < end) await setTimeout(10);
+  assert.equal(requestCount, 2);
+  assert.equal(store.verifyDecisionAudit(firstAuditId)?.delivery_status, "delivered");
+  assert.equal(store.verifyDecisionAudit(secondAuditId)?.delivery_status, "delivered");
 });

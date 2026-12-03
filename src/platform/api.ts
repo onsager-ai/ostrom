@@ -530,7 +530,8 @@ export async function startPlatformApiServer({
       : await startConnectorEdgeServer({ ...listener, store, hub, allowedHosts: connectorHost?.split(",") ?? [] });
     if (externalInboxTrialOwner === undefined && policy.ownerSub && policy.chiefPmSessionId && policy.chiefPmEnvironmentId) {
       decisionOutbox = startDecisionOutbox(store, {
-        threadId: policy.chiefPmSessionId, environmentId: policy.chiefPmEnvironmentId,
+        threadId: env["OSTROM_M4_CHIEF_PM_SESSION_ID"]!.trim(),
+        environmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"]!.trim(),
         t3Url: env["OSTROM_T3_URL"] ?? defaultLocalT3Url,
         tokenPath: env["OSTROM_T3_TOKEN_PATH"] ?? defaultConnectorT3TokenPath(env),
       });
