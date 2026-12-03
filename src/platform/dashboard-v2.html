@@ -239,7 +239,7 @@ a { color: inherit; text-decoration: none }
 .row > .dot { width: 8px; height: 8px }
 .dec { display: grid; border-radius: var(--radius-row); gap: 8px; padding: 12px 14px; min-width: 0 }
 .dec-top { min-height: 44px; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between }
-.dec .t1, .dec .description { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
+.dec .t1, .dec .description { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere }
 .age { font-size: 13px; color: var(--muted); white-space: nowrap; line-height: 1.3 }
 .age.late { color: var(--amber); font-weight: 600 }
 .callout {
@@ -333,7 +333,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 @media (width >= 1024px) {
   .inbox-item[aria-current="true"] { background-color: var(--raised) }
 }
-.inbox-item .t1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
+.inbox-item .t1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: 13px; color: var(--muted) }
 .meta > * + *::before { content: "·"; margin-right: 6px; color: var(--muted) }
 .inbox-pane { display: grid; align-content: start; gap: 12px; min-width: 0 }

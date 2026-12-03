@@ -912,6 +912,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
 
 test("preview uses the calm shell and the official monochrome mark with no unsafe DOM sinks", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /\.dec \.t1, \.dec \.description \{[^}]*-webkit-line-clamp: 2; overflow: hidden/);
   assert.match(html, /\.topbar\s*\{[^}]*padding: max\(env\(safe-area-inset-top, 0px\), 10px\)/);
   assert.doesNotMatch(html, /\.topbar\s*\{[^}]*calc\([^)]*safe-area-inset-top/);
   assert.match(html, /color-scheme:\s*light dark/);
