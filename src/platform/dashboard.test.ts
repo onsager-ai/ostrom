@@ -877,7 +877,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v17"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v18"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -1332,7 +1332,11 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     getAttribute(name) { return name === "href" ? this.href ?? null : attrs.get(name) ?? null; },
     contains(node) { return previewNodes(this).includes(node); },
     querySelector(tag) { return children.flatMap(previewNodes).find((node) => node.tag === tag); },
-    querySelectorAll(tag) { return children.flatMap(previewNodes).filter((node) => node.tag === tag); },
+    querySelectorAll(tag) {
+      return children.flatMap(previewNodes).filter((node) => tag === ".card-freshness[data-observed-at]"
+        ? node.className.split(" ").includes("card-freshness") && "observedAt" in node.dataset
+        : node.tag === tag);
+    },
     focus() {},
     blur() {},
     showModal() { this.open = true; },
@@ -2932,7 +2936,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v17", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v18", "ostrom-shell-v17", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"], ["ostrom-preview-theme", "system"]];
     const localItems = new Map([...preferences, ["ostrom-snapshot-v1:/v1/health/summary", "legacy snapshot"]]);
@@ -3331,6 +3335,74 @@ test("first-load skeletons show only without a snapshot and never outlive an err
   assert.match(browser.element("snapshot-banner").textContent, /^Offline · data from/);
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.skel-bar \{ animation: none/);
+});
+
+test("Settings shows its observed SLO, probe freshness and running build", async () => {
+  let now = Date.parse("2026-12-03T08:00:00Z");
+  class FixedDate extends Date {
+    static override now() { return now; }
+  }
+  const sha = "07a13fb" + "a".repeat(33);
+  const latest = { ts: "2026-12-03T07:54:00Z", ok: true, latencyMs: 14 };
+  const window = { uptimePct: 99.9 };
+  let observedHours = 4;
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/m4/hosts") return { hosts: [] };
+    if (path === "/v1/health/summary") return {
+      availability: { latest, observedHours, targetPct: 99.5, window24h: window, window7d: window, window30d: window },
+      build: { sha, shortSha: sha.slice(0, 7), committedAt: "2026-12-03T07:00:00Z" },
+    };
+    return [];
+  }, { hash: "#settings", mobile: true, globals: { Date: FixedDate } });
+  await browserTurn();
+  const view = browser.element("view");
+  assert.match(previewText(view), /Availability \(SLO\) Collecting · 4h observed 99\.5% target 24h 99\.9% 7d 99\.9% 30d 99\.9% Probe passed · 14 ms Updated 6m ago · Fleet probe/);
+  assert.match(previewText(view), /Version 07a13fb · Dec 3/);
+  assert.equal(previewNodes(view).find((node) => node.textContent === "07a13fb")?.title, sha);
+  now++;
+  browser.timers.get(1000)?.();
+  assert.match(previewText(view), /Updated 6m ago · stale · Fleet probe/);
+  observedHours = 720;
+  browser.timers.get(30_000)?.();
+  await browserTurn();
+  assert.match(previewText(view), /Availability \(SLO\) 99\.9% · 30d/);
+});
+
+test("Home and Analytics cards each name the data source and age independently", async () => {
+  const fixture = operationsFixture();
+  const now = Date.parse("2026-12-03T08:00:00Z");
+  class FixedDate extends Date {
+    static override now() { return now; }
+  }
+  const timestamp = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  const source = (group: SourceFreshness["group"], label: string, minutes: number): SourceFreshness => ({
+    key: group, source: label, group, lastSuccessAt: timestamp(minutes), status: "fresh", stale: false, error: null, cause: null,
+  });
+  const t3 = source("interactions", "T3 fixtures", 18);
+  const github = source("github", "GitHub PRs", 300);
+  const adoption = source("adoption", "Adoption", 12);
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/dashboard") return {
+      generatedAt: timestamp(2), spend: { observedAt: timestamp(19), windows: [], planSpend: null }, waits: [], sourceFreshness: [],
+    };
+    if (path === "/v1/health/summary") return { ...fixture.health, generatedAt: timestamp(2), sourceFreshness: [] };
+    if (path === "/v1/goals") return [{ ...fixture.goal, updatedAt: timestamp(3 * 60) }];
+    if (path.startsWith("/v1/factory?")) return { ...Object(fixture.responseFor(path)), sourceFreshness: [t3, github] };
+    if (path === "/v1/adoption") return { ...Object(fixture.responseFor(path)), sourceFreshness: [adoption] };
+    return fixture.responseFor(path);
+  }, { hash: "#home", mobile: true, globals: { Date: FixedDate } });
+  const metadata = () => previewNodes(browser.element("view")).filter(({ className }) => className.includes("card-freshness"))
+    .map(({ textContent }) => textContent);
+  await browserTurn();
+  assert.deepEqual(metadata(), [
+    "Updated 2m ago · Ostrom", "Updated 3h ago · Ostrom goals", "Updated 5h ago · stale · GitHub",
+  ]);
+  browser.navigate("#analytics");
+  await browserTurn();
+  assert.deepEqual(metadata(), [
+    "Updated 19m ago · Semon", "Updated 5h ago · stale · GitHub", "Updated 5h ago · stale · GitHub",
+    "Updated 12m ago · Adoption collectors",
+  ]);
 });
 
 test("mobile and desktop share the four tabs and older Settings links still work", async () => {

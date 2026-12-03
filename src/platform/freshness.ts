@@ -1,8 +1,9 @@
 import { normalizeUtcTimestamp, type SemonDigestCost } from "./spend-digest-cost.ts";
 import type { PlatformStore } from "./store.ts";
-import type { AdoptionSummary } from "./types.ts";
+import type { AdoptionSummary, FactoryRangeMetrics } from "./types.ts";
 
 export const STALE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
+const goalStaleThresholdMs = 24 * 60 * 60 * 1000;
 
 export type SourceFreshness = {
   key: string;
@@ -32,8 +33,9 @@ export function isOlderThan2h(lastSuccessAt: string | null, now: Date | string):
 
 function sourceFreshness(key: string, source: string, group: SourceFreshness["group"], lastSuccessAt: string | null,
   now: Date | string, error: string | null = null): SourceFreshness {
+  const ageLimit = group === "goals" ? goalStaleThresholdMs : STALE_THRESHOLD_MS;
   const status = error !== null ? "error" : lastSuccessAt === null ? "missing"
-    : isOlderThan2h(lastSuccessAt, now) ? "stale" : "fresh";
+    : new Date(now).getTime() - Date.parse(lastSuccessAt) > ageLimit ? "stale" : "fresh";
   return { key, source, group, lastSuccessAt, status, cause: error, stale: status !== "fresh", error };
 }
 
@@ -84,25 +86,37 @@ export function adoptionFreshness(adoption: AdoptionSummary, now: Date | string)
   return sourceFreshness("adoption", "Adoption", "adoption", lastSuccessAt, now);
 }
 
-export function readSourceFreshness(store: PlatformStore, now: Date | string): SourceFreshness[] {
-  const hosts = store.listT3HostStates().map((host) => sourceFreshness(
+function hostFreshness(store: PlatformStore, now: Date | string): SourceFreshness[] {
+  return store.listT3HostStates().map((host) => sourceFreshness(
     `t3:${host.hostId}`, `T3 · ${host.label || host.hostId}`, "t3", maxValidIso([host.lastReconciledAt, host.lastEventAt]), now,
     host.lastError ?? (host.connectionState === "connected" ? null : host.connectionState),
   ));
-  const checks = store.listGitHubPrChecks();
-  const errored = ({ lastError, rollupState }: typeof checks[number]) => lastError !== null || rollupState === "error";
-  const githubAt = maxValidIso([
-    store.latestGitHubMergeSyncAt(),
-    ...checks.filter((check) => !errored(check)).map(({ lastCheckedAt }) => lastCheckedAt),
-  ]);
-  const failures = checks.filter(errored).length;
-  const githubError = failures === 0 ? null : `${failures} GitHub PR ${failures === 1 ? "check" : "checks"} unavailable`;
-  const goalsAt = maxValidIso(store.listGoals().map(({ updatedAt }) => updatedAt));
-  const interactions = store.readOwnerInteractionSummary().sources.map(({ hostId, lastSyncedAt }) =>
+}
+
+function githubFreshness(store: PlatformStore, now: Date | string): SourceFreshness {
+  const { lastSuccessAt, failures } = store.readGitHubPrCheckFreshness();
+  const at = maxValidIso([store.latestGitHubMergeSyncAt(), lastSuccessAt]);
+  const error = failures === 0 ? null : `${failures} GitHub PR ${failures === 1 ? "check" : "checks"} unavailable`;
+  return sourceFreshness("github:prs", "GitHub PRs", "github", at, now, error);
+}
+
+function interactionFreshness(store: PlatformStore, now: Date | string): SourceFreshness[] {
+  return store.readOwnerInteractionSources().map(({ hostId, lastSyncedAt }) =>
     sourceFreshness(`interaction:${hostId}`, `Interactions · ${hostId}`, "interactions", lastSyncedAt, now));
-  const entries = [...hosts, ...readSemonFreshness(store, now),
-    sourceFreshness("github:prs", "GitHub PRs", "github", githubAt, now, githubError),
+}
+
+export function readFactoryFreshness(store: PlatformStore, now: Date | string,
+  source: FactoryRangeMetrics["ownerInteractionsPerUnit"]["source"]): SourceFreshness[] {
+  return [
+    ...(source === "native_t3" ? interactionFreshness(store, now) : hostFreshness(store, now)),
+    githubFreshness(store, now),
+  ];
+}
+
+export function readSourceFreshness(store: PlatformStore, now: Date | string): SourceFreshness[] {
+  const goalsAt = maxValidIso(store.listGoals().map(({ updatedAt }) => updatedAt));
+  const entries = [...hostFreshness(store, now), ...readSemonFreshness(store, now), githubFreshness(store, now),
     sourceFreshness("goals", "Lane goals", "goals", goalsAt, now),
-    adoptionFreshness(store.readAdoptionSummary(new Date(now).toISOString()), now), ...interactions];
+    adoptionFreshness(store.readAdoptionSummary(new Date(now).toISOString()), now), ...interactionFreshness(store, now)];
   return [...new Map(entries.map((entry) => [entry.key, entry])).values()];
 }
