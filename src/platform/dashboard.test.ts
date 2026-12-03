@@ -877,7 +877,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v22"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v23"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -1290,7 +1290,7 @@ interface PreviewTestElement {
   events: Map<string, () => void>;
   dataset: Record<string, string>;
   style: { setProperty(): void };
-  classList: { toggle(): void; add(): void; remove(): void };
+  classList: { toggle(name: string, force?: boolean): boolean; add(): void; remove(): void };
   textContent: string;
   title?: string;
   href?: string;
@@ -1329,8 +1329,20 @@ function mockPreviewElement(tag: string): PreviewTestElement {
   const attrs = new Map<string, string>();
   const children: PreviewTestElement[] = [];
   const events = new Map<string, () => void>();
-  return {
-    tag, attrs, children, events, dataset: {}, style: { setProperty() {} }, classList: { toggle() {}, add() {}, remove() {} },
+  const element: PreviewTestElement = {
+    tag, attrs, children, events, dataset: {}, style: { setProperty() {} },
+    classList: {
+      toggle(name, force): boolean {
+        const classes = new Set(element.className.split(/\s+/).filter(Boolean));
+        const enabled = force ?? !classes.has(name);
+        if (enabled) classes.add(name);
+        else classes.delete(name);
+        element.className = [...classes].join(" ");
+        return enabled;
+      },
+      add() {},
+      remove() {},
+    },
     textContent: "", value: "", className: "", hidden: false, isConnected: true,
     append(...nodes) {
       for (const node of nodes) {
@@ -1380,6 +1392,7 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     close() { this.open = false; },
     addEventListener(event: string, handler: () => void) { events.set(event, handler); },
   };
+  return element;
 }
 
 test("owner cards show full recommendations, safe evidence, options and reply controls", async () => {
@@ -1597,6 +1610,156 @@ test("decision options, typed replies, and fallback rejection send the expected 
       challenge, [resolve, { action, confirmationToken: "fixture-confirmation", ...(answer ? { answer } : {}) }],
     ]);
   }
+});
+
+async function clickDecisionButton(root: PreviewTestElement, label: string): Promise<void> {
+  const button = controlTestButton(root, label);
+  assert(!button.disabled, label);
+  const click = button.events.get("click");
+  assert(click, label);
+  await click();
+}
+
+function assertDecisionControlsRestored(controls: PreviewTestElement, panel: PreviewTestElement): void {
+  assert.equal(panel.hidden, true);
+  assert.equal(controls.hidden, false);
+  for (const button of controls.querySelectorAll("button")) assert.equal(button.disabled, false, button.textContent);
+}
+
+test("Home confirmation replaces its options in place and restores them on cancel or expiry", async () => {
+  const fixture = operationsFixture();
+  const decision = { ...decisionInput, id: "decision", status: "pending", createdAt: fixture.occurredAt,
+    options: ["Ship now", "Wait"] };
+  const browser = await previewFunctions(true, (path) => {
+    if (path.startsWith("/v1/decisions?")) return [decision];
+    if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
+    return fixture.responseFor(path);
+  }, { hash: "#home", mobile: true });
+  await browserTurn();
+
+  const card = browser.element("view").querySelector(".home-decisions")?.querySelector("article");
+  assert(card);
+  const controls = card.querySelector(".acts");
+  const panel = card.querySelector(".confirm-strip");
+  assert(controls && panel);
+  await clickDecisionButton(card, "Ship now");
+  assert.equal(controls.hidden, true);
+  assert.equal(panel.hidden, false);
+  assert(!previewText(panel).includes(decision.title));
+  assert(!previewText(panel).includes(decision.recommendation));
+  assert(panel.children.some(({ textContent }) => textContent === "Answer: Ship now"));
+  assert.equal(browser.focused, controlTestButton(panel, "Confirm answer"));
+  assert(browser.timers.has(120_000));
+
+  await clickDecisionButton(panel, "Cancel");
+  assertDecisionControlsRestored(controls, panel);
+  assert.equal(browser.focused, controlTestButton(controls, "Ship now"));
+  assert(!browser.timers.has(120_000));
+
+  await clickDecisionButton(card, "Wait");
+  const expire = browser.timers.get(120_000);
+  assert(expire);
+  expire();
+  assertDecisionControlsRestored(controls, panel);
+  const alert = card.querySelector(".decision-error");
+  assert.equal(alert?.getAttribute("role"), "alert");
+  assert.equal(alert?.textContent, "Confirmation expired. Tap an option to try again.");
+});
+
+test("decision write failures surface actionable errors and allow retry", async (t) => {
+  const challenge = "/v1/m4/confirmations";
+  const resolve = "/v1/m4/decisions/decision/resolve";
+  const timeoutMessage = "Request timed out. Check your connection and try again.";
+  const networkMessage = "Could not reach the platform. Try again.";
+  for (const [path, failure, message] of [
+    [challenge, "network", networkMessage],
+    [challenge, "TimeoutError", timeoutMessage],
+    [challenge, 500, "Platform returned HTTP 500."],
+    [resolve, "network", networkMessage],
+    [resolve, "TimeoutError", timeoutMessage],
+    [resolve, 409, "This decision changed. Refresh to see its current status."],
+    [resolve, 410, "Confirmation expired on the platform."],
+  ] as const) {
+    await t.test(`${path} (${failure})`, async () => {
+      const fixture = operationsFixture();
+      const decision = { ...decisionInput, id: "decision", status: "pending", createdAt: fixture.occurredAt,
+        options: ["Ship now", "Wait"] };
+      let failOnce: boolean = true;
+      const timeouts = new Map<AbortSignal, number>();
+      const browser = await previewFunctions(true, (requestPath) => {
+        if (requestPath.startsWith("/v1/decisions?")) return [decision];
+        if (requestPath === challenge) return { confirmationToken: "fixture-confirmation" };
+        if (requestPath === resolve) return { ...decision, status: "approved", ownerDeliveryStatus: "pending" };
+        return fixture.responseFor(requestPath);
+      }, {
+        hash: "#home", mobile: true,
+        globals: { AbortSignal: { timeout(ms: number): AbortSignal {
+          const signal = AbortSignal.timeout(ms);
+          timeouts.set(signal, ms);
+          return signal;
+        } } },
+        respond(requestPath): object | undefined {
+          if (requestPath !== path || !failOnce) return undefined;
+          failOnce = false;
+          if (failure === "network") throw new TypeError("Failed to fetch");
+          if (failure === "TimeoutError") throw Object.assign(new Error("Aborted"), { name: failure });
+          return { ok: false, status: failure,
+            json: async (): Promise<{ error?: string }> => failure === 410 ? { error: message } : {} };
+        },
+      });
+      await browserTurn();
+
+      const view = browser.element("view");
+      const section = view.querySelector(".home-decisions")?.querySelector(".decision-controls");
+      assert(section);
+      const [status, controls, panel] = section.children;
+      assert(status && controls && panel);
+      await clickDecisionButton(section, "Ship now");
+      if (path === resolve) await clickDecisionButton(panel, "Confirm answer");
+      assertDecisionControlsRestored(controls, panel);
+      assert(!browser.timers.has(120_000));
+      assert.equal(section.querySelector(".decision-error"), status);
+      assert.equal(status.hidden, false);
+      assert.equal(status.getAttribute("role"), "alert");
+      assert.equal(status.textContent, message);
+
+      await clickDecisionButton(section, "Ship now");
+      assert.equal(status.getAttribute("role"), "status");
+      assert.equal(section.querySelector(".decision-error"), undefined);
+      await clickDecisionButton(panel, "Confirm answer");
+      assert.match(previewText(view), /Approved · Delivery pending/);
+      assert(!browser.timers.has(120_000));
+      for (const { options } of browser.calls.filter(({ options }) => options.method === "POST")) {
+        assert(options.signal);
+        assert.equal(timeouts.get(options.signal), 15_000);
+      }
+    });
+  }
+});
+
+test("Home shows one card per decision ID across pending decisions and delivery updates", async () => {
+  const fixture = operationsFixture();
+  const pending = { ...decisionInput, id: "pending", status: "pending", title: "Priority decision",
+    urgency: "incident", createdAt: fixture.occurredAt, ownerDeliveryStatus: "pending" };
+  const updated = { ...pending, id: "updated", title: "Latest delivery state", status: "approved", decidedAt: fixture.expiry };
+  const decisions = [
+    { ...pending, title: "Lower priority duplicate", urgency: "digest", createdAt: fixture.expiry },
+    pending,
+    { ...updated, id: pending.id, title: "Resolved copy of pending decision" },
+    { ...pending, id: "chief-only", title: "Chief of Staff decision", authority: "chief_pm" },
+    { ...updated, title: "Older delivery state", decidedAt: fixture.occurredAt },
+    updated,
+  ];
+  const browser = await previewFunctions(true, (path) => path.startsWith("/v1/decisions?")
+    ? decisions : fixture.responseFor(path), { hash: "#home" });
+  await browserTurn();
+
+  const view = browser.element("view");
+  const renderedDecisions = view.querySelectorAll("a").filter(({ href }) => href?.startsWith("#decisions/decision/"));
+  assert.deepEqual(renderedDecisions.map(({ href }) => href), ["#decisions/decision/pending", "#decisions/decision/updated"]);
+  assert.match(previewText(view), /1 pending ›/);
+  assert.match(previewText(view), /Priority decision/);
+  assert.match(previewText(view), /Latest delivery state/);
 });
 
 test("preview routes preserve adoption keys and legacy bookmarks and only accept GitHub PR links", async () => {
@@ -3299,7 +3462,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v22", "ostrom-shell-v18", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v23", "ostrom-shell-v18", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"],
       ["ostrom-preview-theme", "system"], ["ostrom-preview-trends-series", '["shippedUnits"]'],

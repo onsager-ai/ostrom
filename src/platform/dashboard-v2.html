@@ -273,7 +273,8 @@ a { color: inherit; text-decoration: none }
 .decision-controls button { min-width: 44px; min-height: 44px; font-size: 15px }
 .decision-controls textarea { min-width: 44px }
 .decision-controls .muted { font-size: 15px }
-.confirm-strip { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--raised) }
+.decision-controls .decision-error { color: var(--risk); background: var(--risk-wash); padding: 8px 10px; border-radius: 10px; font-weight: 500 }
+.confirm-strip { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--raised) }
 .fc { display: grid; gap: 2px; padding: 12px 14px 10px }
 .hero { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap }
 .big { font-size: 21px; font-weight: 700; letter-spacing: -.02em; line-height: 1.15 }
@@ -1218,7 +1219,7 @@ dialog.fleet-inspector {
     }
     const headers = proxyAuth ? {} : { Authorization: `Bearer ${token}` };
     const version = scopeVersion;
-    const timeout = path.startsWith("/v1/m4/") ? 65_000 : 10_000;
+    const timeout = decisionWrite ? 15_000 : path.startsWith("/v1/m4/") ? 65_000 : 10_000;
     const request = { headers, cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(timeout) };
     if (payload !== undefined) {
       headers["Content-Type"] = "application/json";
@@ -1232,7 +1233,9 @@ dialog.fleet-inspector {
     try {
       response = await fetch(path, request);
     } catch (error) {
-      throw Object.assign(new Error("Could not reach the platform.", { cause: error }), { offline: true });
+      const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
+      throw Object.assign(new Error(timedOut ? "Request timed out. Check your connection and try again."
+        : "Could not reach the platform.", { cause: error }), { offline: !timedOut, timedOut });
     }
     if (sessionExpired(response, payload !== undefined)) {
       endSession();
@@ -1272,6 +1275,7 @@ dialog.fleet-inspector {
     if (error.status === 401) return "Dashboard authorization expired or is missing. Reopen the dashboard and try again.";
     if (error.status === 403) return "Dashboard access was denied.";
     if (error.status === 404) return "This record is unavailable.";
+    if (error.timedOut) return error.message;
     return error.status ? error.message : "Could not reach the platform. Try again.";
   }
   let mountingView;
@@ -2215,7 +2219,7 @@ dialog.fleet-inspector {
     const detailLink = link("", decisionHref("decision", decision.id), "dec-top");
     detailLink.append(group("div", "grow", el("span", decision.title, "t1"),
       ...(detail ? [el("span", detail, "muted description")] : [])), when);
-    const controls = decisionControls(decision, onRecorded, true);
+    const controls = decisionControls(decision, onRecorded);
     const evidence = decisionEvidence(decision.evidence);
     return group("article", "dec", detailLink,
       group("div", "dec-recommendation", el("strong", "Recommendation"), el("p", decision.recommendation, "prewrap")),
@@ -2285,11 +2289,21 @@ dialog.fleet-inspector {
       read("/v1/dashboard"), read(decisionsPath), read("/v1/lanes"),
     ]), ([dashboard, decisions, lanes]) => {
       laneNames = new Map(lanes.map((lane) => [lane.id, lane.name]));
+      const pendingIds = new Set();
       pending = decisions.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm")
-        .sort(priorityDecisionFirst);
-      recent = decisions.filter(({ id, ownerDeliveryStatus }) => ownerDeliveryStatus &&
+        .sort(priorityDecisionFirst).filter(({ id }) => {
+          if (pendingIds.has(id)) return false;
+          pendingIds.add(id);
+          return true;
+        });
+      const recentIds = new Set();
+      recent = decisions.filter(({ id, status, ownerDeliveryStatus }) => status !== "pending" && !pendingIds.has(id) && ownerDeliveryStatus &&
         (ownerDeliveryStatus !== "delivered" || recentDecisionIds.has(id)))
-        .sort((a, b) => b.decidedAt.localeCompare(a.decidedAt)).slice(0, homeDecisionLimit);
+        .sort((a, b) => b.decidedAt.localeCompare(a.decidedAt)).filter(({ id }) => {
+          if (recentIds.has(id)) return false;
+          recentIds.add(id);
+          return true;
+        }).slice(0, homeDecisionLimit);
       updateBadge(pending);
       showCardFreshness(metadata, "Ostrom decisions", dashboard.generatedAt);
       renderAttention();
@@ -2946,7 +2960,7 @@ dialog.fleet-inspector {
     return Boolean(container.querySelector(".decision-reply"))
       || [...container.querySelectorAll("section")].some(({ dataset }) => dataset.confirming === "true");
   }
-  function decisionControls(decision, onRecorded, showRequest = false) {
+  function decisionControls(decision, onRecorded) {
     const delivery = decisionDeliveryLabels[decision.ownerDeliveryStatus];
     const pending = proxyAuth && decision.authority === "owner" && decision.status === "pending";
     if (!pending && !delivery) return null;
@@ -2957,20 +2971,36 @@ dialog.fleet-inspector {
     status.setAttribute("role", "status");
     status.hidden = !delivery;
     panel.hidden = true;
-    const section = group("section", "decision-controls stack", controls, status, panel);
-    function setStatus(message) {
+    const section = group("section", "decision-controls stack", status, controls, panel);
+    let expiryTimer;
+    function setStatus(message, isError = false) {
       status.textContent = message;
       status.hidden = !message;
+      status.classList.toggle("decision-error", Boolean(message && isError));
+      status.setAttribute("role", message && isError ? "alert" : "status");
+      if (message && isError) status.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     }
     function setBusy(busy) {
       section.dataset.confirming = String(busy);
       for (const control of controls.querySelectorAll("button")) control.disabled = busy;
     }
     function close(trigger) {
+      clearTimeout(expiryTimer);
+      expiryTimer = undefined;
       panel.hidden = true;
       panel.replaceChildren();
+      controls.hidden = false;
       setBusy(false);
-      trigger.focus();
+      if (section.isConnected && trigger.isConnected) trigger.focus();
+    }
+    function showError(error, trigger) {
+      if (error?.sessionEnded || !section.isConnected) {
+        clearTimeout(expiryTimer);
+        expiryTimer = undefined;
+        return;
+      }
+      close(trigger);
+      setStatus(decisionError(error), true);
     }
     async function start(action, trigger, answer = null) {
       if (section.dataset.confirming === "true") return;
@@ -2982,11 +3012,14 @@ dialog.fleet-inspector {
           { action: `decision_${action}`, decisionId: decision.id }, true);
         if (!section.isConnected) return;
         const input = el("textarea", "", "reply-input");
+        input.rows = 2;
         input.placeholder = "Optional note";
         input.setAttribute("aria-label", "Optional note");
         input.maxLength = 2000;
         const cancel = button("Cancel", () => { close(trigger); setStatus(outcome); }, "btn-ghost");
         const confirm = button(decisionConfirmLabels[action], async () => {
+          clearTimeout(expiryTimer);
+          expiryTimer = undefined;
           confirm.disabled = cancel.disabled = input.disabled = true;
           setStatus("Saving decision…");
           try {
@@ -3000,20 +3033,25 @@ dialog.fleet-inspector {
               onRecorded(record);
             } else void refreshView();
           } catch (error) {
-            close(trigger);
-            setStatus(decisionError(error));
+            showError(error, trigger);
           }
         }, "btn-primary");
         panel.replaceChildren(
-          ...(showRequest ? [el("strong", decision.title), el("p", decision.recommendation, "prewrap")] : []),
+          el("strong", decisionConfirmLabels[action]),
           ...(answer ? [el("p", `Answer: ${answer}`, "prewrap")] : []),
           note("Confirm within 2 minutes."), input, group("div", "acts", confirm, cancel));
-        panel.hidden = false;
         setStatus("");
+        controls.hidden = true;
+        panel.hidden = false;
+        expiryTimer = setTimeout(() => {
+          if (!section.isConnected || panel.hidden) return;
+          close(trigger);
+          setStatus("Confirmation expired. Tap an option to try again.", true);
+        }, 120_000);
+        panel.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
         confirm.focus();
       } catch (error) {
-        close(trigger);
-        setStatus(decisionError(error));
+        showError(error, trigger);
       }
     }
     if (pending) {
