@@ -691,6 +691,8 @@ dialog.fleet-inspector {
 @media (width < 1024px) {
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr) }
   .sidebar, .rail-toggle, .topbar-right { display: none }
+  /* controlled-duhem-refusal-proof: revert immediately after red refusal capture */
+  body { min-width: 520px; }
   .mobile-bar {
     display: grid; position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto; bottom: calc(var(--tabbar-offset) + env(safe-area-inset-bottom));
     width: min(328px, calc(100% - 40px)); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
