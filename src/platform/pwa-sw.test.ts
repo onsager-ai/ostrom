@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
 const origin = "https://dashboard.example";
-const shellCache = "ostrom-shell-v17";
+const shellCache = "ostrom-shell-v18";
 const shellPaths = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-512-maskable.png",
   "/apple-touch-icon.png"];
 const contentTypes: Record<string, string> = { "/": "text/html; charset=utf-8", "/manifest.webmanifest": "application/manifest+json; charset=utf-8" };
@@ -222,7 +222,7 @@ test("activation drops older Ostrom caches and announces the new shell to window
   const worker = await serviceWorker(async (input) => shellResponse(String(input)));
   await worker.dispatch("install");
   worker.stores.set("ostrom-shell-v1", new Map());
-  worker.stores.set("ostrom-shell-v16", new Map());
+  worker.stores.set("ostrom-shell-v17", new Map());
   worker.stores.set("unrelated", new Map());
   await worker.dispatch("activate");
   assert.deepEqual([...worker.stores.keys()].sort(), [shellCache, "unrelated"]);

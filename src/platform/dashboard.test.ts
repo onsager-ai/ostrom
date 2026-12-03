@@ -2744,7 +2744,7 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
   browser.navigate("#more");
   assert.equal(browser.element("snapshot-age").textContent, "", "a tab switch clears the previous tab's sources");
   await browserTurn();
-  assert.equal(browser.element("snapshot-age").textContent, "Updated just now");
+  assert.match(browser.element("snapshot-age").textContent, /^Stale · Semon · Claude \(.*\), GitHub PRs \(.*\)$/);
   const paths = [...storage.state.records.keys()];
   assert(paths.includes("/v1/health/summary") && paths.includes("/v1/hosts"));
   assert(browser.calls.some(({ path }) => path === "/v1/m4/hosts"));
@@ -3158,7 +3158,9 @@ test("Analytics shows four full estimates, plan allocation, section navigation, 
     if (path === "/v1/adoption") return {
       products: [{ latest: { name: "Fixture product", slug: "fixture", capturedAt: recentCapture, stars: 12 } }],
       publishedPosts: { posts: [{ latest: { label: "Fixture post", uri: "at://fixture", capturedAt: oldCapture } }] },
-      pageViews: [], publications: [],
+      pageViews: [], publications: [], sourceFreshness: [
+        { key: "adoption", source: "Adoption", group: "adoption", lastSuccessAt: recentCapture, status: "fresh", stale: false },
+      ],
     };
     if (path.startsWith("/v1/adoption/detail?")) return {
       snapshots: [{ name: "Fixture product", slug: "fixture", capturedAt: recentCapture, snapshotDate: "2026-12-01", stars: 12 }],
@@ -3176,7 +3178,7 @@ test("Analytics shows four full estimates, plan allocation, section navigation, 
   switcher.children[2]?.events.get("click")?.();
   assert.equal(switcher.children[0]?.attrs.get("aria-current"), undefined);
   assert.equal(switcher.children[2]?.attrs.get("aria-current"), "location");
-  assert.match(previewText(spend), /^Spend Estimated USD · hp-code-2 only Yesterday \(Nov 30, final\) \$14\.00/);
+  assert.match(previewText(spend), /^Spend Updated 6m ago · Semon Estimated USD · hp-code-2 only Yesterday \(Nov 30, final\) \$14\.00/);
   assert.match(previewText(spend), /7d \(Nov 24–Nov 30\) \$15\.00.*30d \(Nov 1–Nov 30\) unpriced.*Today \(Dec 1 UTC, partial\) · as of 08:54Z \$17\.00/);
   assert.match(previewText(spend), /\$15\.00 exact 20\.00% · proxy 20\.00% · range 20\.00% · 40% unpriced/);
   assert.match(previewText(spend), /unpriced exact 0\.00% · proxy 0\.00% · range 0\.00% · 100% unpriced/);
@@ -3221,7 +3223,7 @@ test("Analytics shows four full estimates, plan allocation, section navigation, 
   legend.events.get("click")?.();
   assert.equal(legend.attrs.get("aria-pressed"), "false");
 
-  assert.match(previewText(adoption), /Adoption Open-Source Updated 6m ago Published Posts Stale · Updated 5h ago/);
+  assert.match(previewText(adoption), /Adoption Updated 6m ago · Adoption collectors Open-Source Updated 6m ago Published Posts Stale · Updated 5h ago/);
   assert.doesNotMatch(previewText(adoption), /capturedAt|2026-12-01/);
   const products = adoption.querySelectorAll("a").find(({ href }) => href === "#adoption/product");
   assert(products);
