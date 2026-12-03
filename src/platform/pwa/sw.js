@@ -1,12 +1,12 @@
 // Caches only the static app shell. API data (/v1/*), /legacy and every other path stay on the network.
-const shellCache = "ostrom-shell-v13";
+const shellCache = "ostrom-shell-v14";
 const shellTypes = new Map([
   ["/", "text/html"],
   ["/manifest.webmanifest", "application/manifest+json"],
   ["/icons/icon-192.png", "image/png"],
   ["/icons/icon-512.png", "image/png"],
   ["/icons/icon-512-maskable.png", "image/png"],
-  ["/icons/apple-touch-icon.png", "image/png"],
+  ["/apple-touch-icon.png", "image/png"],
 ]);
 // A launch waits this long for the network, so an expired Access session reaches its login page; then the cached shell opens.
 const navigationTimeout = 2500;

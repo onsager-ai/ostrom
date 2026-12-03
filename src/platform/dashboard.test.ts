@@ -23,8 +23,8 @@ const pwaManifest = {
   display: "standalone",
   start_url: "/",
   scope: "/",
-  theme_color: "#09090b",
-  background_color: "#09090b",
+  theme_color: "#000000",
+  background_color: "#000000",
   icons: [
     { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
     { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
@@ -844,7 +844,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v13"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v14"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -854,11 +854,11 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.doesNotMatch(page.body, /\.chip\[data-age=/);
   for (const tag of [
     '<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">',
-    '<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">',
-    '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f6f8">',
-    '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0d12">',
+    '<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">',
+    '<meta id="theme-color-light" name="theme-color" media="(prefers-color-scheme: light)" content="#F2F2F7">',
+    '<meta id="theme-color-dark" name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">',
     '<meta name="apple-mobile-web-app-capable" content="yes">',
-    '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
+    '<meta name="apple-mobile-web-app-status-bar-style" content="default">',
     '<meta name="apple-mobile-web-app-title" content="Ostrom">',
     '<meta name="mobile-web-app-capable" content="yes">',
   ]) assert(page.body.includes(tag), tag);
@@ -919,9 +919,11 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
 test("preview keeps the approved contrast tokens and chart and evidence touch targets", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   for (const token of [
-    "--accent: light-dark(#08666f, #75d3d9)", "--muted: light-dark(#505c6e, #a6afc1)",
-    "--amber: light-dark(#845012, #f3bd73)", "--risk: light-dark(#a02d2c, #ffaaa2)", "--wash: light-dark(#e2eeef, #1c343c)",
+    "--canvas: light-dark(#F2F2F7, #000000)", "--surface: light-dark(#FFFFFF, #1C1C1E)",
+    "--accent: light-dark(#08666f, #75d3d9)", "--muted: light-dark(#5A5A5F, #8E8E93)",
+    "--amber: light-dark(#845012, #f3bd73)", "--risk: light-dark(#a02d2c, #ffaaa2)",
   ]) assert(html.includes(token), token);
+  assert.match(html, /\.topbar \{[^}]*background: var\(--canvas\); border-bottom: none/);
   assert.match(html, /\.legend-btn \{[^}]*min-height: 44px/);
   assert.doesNotMatch(html, /\.legend-btn[^{}]*\{[^}]*(?:opacity|margin-block):/);
   assert.match(html, /\.chart-step button \{ width: 44px; height: 44px/);
@@ -1894,7 +1896,9 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   assert.equal(browser.element("fleet-lane-sheet").open, true);
   assert.equal(browser.element("fleet-sheet-detail").href, "#lane/platform");
   assert.match(previewText(browser.element("fleet-sheet-panel")), /Manager blocked · 0 PRs merged today · OKR 50%/);
-  for (const label of [goal.statement, "Publish the spec", "Next: Land the route swap"]) assert(!previewText(view).includes(label), label);
+  const directory = previewText(view);
+  assert(directory.includes(goal.statement));
+  for (const label of ["Publish the spec", "Next: Land the route swap"]) assert(!directory.includes(label), label);
   browser.navigate("#lane/platform");
   await browserTurn();
   const detail = previewText(view);
@@ -1997,16 +2001,27 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   assert.match(previewText(attention), /Manager input · Waiting for input/);
   assert.doesNotMatch(previewText(attention), /Waiting on Worker|Waiting on CI/);
   const cards = previewNodes(view).filter(({ className }) => className.includes("fleet-card") && !className.includes("fleet-cards"));
-  assert(cards.some((node) => /Lane worker Waiting on Worker/.test(previewText(node))));
+  const workerCard = cards.find((node) => /Lane worker Waiting on Worker/.test(previewText(node)));
+  assert(workerCard);
   assert(cards.some((node) => /Lane ci Waiting on CI/.test(previewText(node))));
-  const objective = find("Finish the release with a complete record of each release check.");
+  const controls = previewNodes(workerCard).filter(({ tag }) => tag === "button");
+  const objective = controls.find(({ textContent }) => textContent === "Finish the release with a complete record of each release check.");
+  const kr = controls.find(({ textContent }) => textContent === "KR1 0.9");
   assert(objective);
-  assert.equal(objective.attrs.get("aria-expanded"), "false");
-  find("KR1 0.9")?.events.get("click")?.();
-  assert.equal(objective.attrs.get("aria-expanded"), "true");
-  assert.match(previewText(view), /Verify each install.*All package fixtures recorded/);
-  objective.events.get("click")?.();
-  assert.equal(objective.attrs.get("aria-expanded"), "false");
+  assert(kr);
+  for (const [openControl, closeControl] of [[kr, objective], [objective, kr]] as const) {
+    assert.equal(objective.attrs.get("aria-expanded"), "false");
+    assert.equal(kr.attrs.get("aria-expanded"), "false");
+    assert.doesNotMatch(previewText(workerCard), /Verify each install|All package fixtures recorded/);
+    openControl.events.get("click")?.();
+    assert.equal(objective.attrs.get("aria-expanded"), "true");
+    assert.equal(kr.attrs.get("aria-expanded"), "true");
+    assert.match(previewText(workerCard), /Verify each install.*All package fixtures recorded/);
+    closeControl.events.get("click")?.();
+    assert.equal(objective.attrs.get("aria-expanded"), "false");
+    assert.equal(kr.attrs.get("aria-expanded"), "false");
+    assert.doesNotMatch(previewText(workerCard), /Verify each install|All package fixtures recorded/);
+  }
   find("All lanes")?.events.get("click")?.();
   assert(find("2/3 milestones"));
   waits = [];
@@ -2470,7 +2485,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v13", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v14", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
@@ -2897,10 +2912,17 @@ test("mobile and desktop share the four tabs and older Settings links still work
   }
   browser.navigate("#more");
   await browserTurn();
-  const light = previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === "Light");
-  assert(light);
-  light.events.get("click")?.();
-  assert.equal(light.attrs.get("aria-pressed"), "true");
+  const themeControls = previewNodes(view).filter(({ tag }) => tag === "button");
+  for (const [label, light, dark] of [
+    ["Light", "#F2F2F7", "#F2F2F7"], ["Dark", "#000000", "#000000"], ["System", "#F2F2F7", "#000000"],
+  ]) {
+    const control = themeControls.find(({ textContent }) => textContent === label);
+    assert(control);
+    control.events.get("click")?.();
+    assert.equal(control.attrs.get("aria-pressed"), "true");
+    assert.equal(element("theme-color-light").attrs.get("content"), light);
+    assert.equal(element("theme-color-dark").attrs.get("content"), dark);
+  }
 });
 
 test("Control clears the confirmation tooltip after a token request fails and retries with fresh tokens", async () => {
