@@ -1,5 +1,5 @@
 // Caches only the static app shell. API data (/v1/*), /legacy and every other path stay on the network.
-const shellCache = "ostrom-shell-v14";
+const shellCache = "ostrom-shell-v15";
 const shellTypes = new Map([
   ["/", "text/html"],
   ["/manifest.webmanifest", "application/manifest+json"],
@@ -74,6 +74,8 @@ self.addEventListener("install", (event) => event.waitUntil((async () => {
 self.addEventListener("activate", (event) => event.waitUntil((async () => {
   await purge(shellCache);
   await self.clients.claim();
+  const windows = await self.clients.matchAll({ type: "window" });
+  for (const client of windows) client.postMessage({ type: "ostrom-shell-updated", version: shellCache });
 })()));
 self.addEventListener("message", (event) => {
   if (event.data?.type === "PURGE_CACHE") event.waitUntil(purgeSession());

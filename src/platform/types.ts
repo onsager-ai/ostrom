@@ -505,6 +505,7 @@ export interface SpendRollup extends SpendSummaryFilter {
 export const dashboardSpendWindowKeys = ["yesterday", "7d", "30d", "today"] as const;
 export type DashboardSpendWindowKey = typeof dashboardSpendWindowKeys[number];
 export type SpendMethodTokens = { exact: number; proxy: number; range: number };
+export type SpendMethodShares = SpendMethodTokens & { unpriced?: number };
 
 export interface DashboardSpendWindow {
   key: DashboardSpendWindowKey;
@@ -512,6 +513,7 @@ export interface DashboardSpendWindow {
   until: string;
   usdEst: number | null;
   methodTokens: SpendMethodTokens | null;
+  unpricedTokens?: number;
 }
 
 export interface DashboardSpendEstimate {

@@ -844,7 +844,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v14"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v15"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -863,9 +863,10 @@ test("serves installable dashboard assets before loopback bearer authorization",
     '<meta name="mobile-web-app-capable" content="yes">',
   ]) assert(page.body.includes(tag), tag);
   assert(page.body.includes('navigator.serviceWorker.register("/sw.js")'));
-  // A resumed home-screen app checks for a new shell without reloading itself.
+  // A resumed home-screen app still checks for a new shell.
   assert.match(page.body, /document\.addEventListener\("visibilitychange", \(\) => \{\s*if \(document\.visibilityState === "visible"\) registration\.update\(\)\.catch\(\(\) => \{\}\);/);
-  assert.doesNotMatch(page.body, /controllerchange/);
+  assert.match(page.body, /\.shell-reload \{[^}]*min-height: 44px[^}]*color: var\(--ink\); background: var\(--raised\)/);
+  assert.match(page.body, /<button id="shell-reload"[^>]*hidden>Updated · reload<\/button>/);
   const legacy = await read(url, "/legacy");
   assert.equal(legacy.status, 200);
   assert.equal(legacy.body, await readFile(new URL("./dashboard.html", import.meta.url), "utf8"));
@@ -998,10 +999,14 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   const calls: { path: string; options: RequestInit }[] = [];
   const routes: string[] = [];
   const token = "b".repeat(64);
-  const location = { hash: hash ?? (proxy ? "#factory" : `#token=${token}`), pathname: "/preview", search: "" };
+  let reloads = 0;
+  const location = { hash: hash ?? (proxy ? "#factory" : `#token=${token}`), pathname: "/preview", search: "",
+    reload() { reloads++; } };
   const ids = new Map<string, PreviewTestElement>();
   const events = new Map<string, () => void>();
   const timers = new Map<number, () => void>();
+  const documentEvents = new Map<string, (() => void)[]>();
+  let visibilityState = "visible";
   const clipboard: string[] = [];
   const body = mockPreviewElement("body");
   let focused = body;
@@ -1047,6 +1052,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
     forward() { traverse(cursor + 1); },
   };
   element("host-count").textContent = "Connecting…";
+  element("shell-reload").hidden = true;
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
     ({ read, decisionsView, decisionContent, goalDetails, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
@@ -1055,6 +1061,16 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
       body, get activeElement() { return focused; },
+      get visibilityState() { return visibilityState; },
+      addEventListener(name: string, handler: () => void) {
+        documentEvents.set(name, [...(documentEvents.get(name) ?? []), handler]);
+      },
+      querySelector(selector: string) {
+        if (selector === "dialog[open], .control-confirm") {
+          return ["palette", "freshness-sheet", "fleet-lane-sheet", "session-inspector"].map(element).find((node) => node.open);
+        }
+        return undefined;
+      },
       createElement,
       createElementNS: (_namespace: string, tag: string) => createElement(tag),
       getElementById: element,
@@ -1067,8 +1083,14 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
       matchMedia: () => ({ matches: mobile, addEventListener() {} }),
     },
     setInterval(handler: () => void, delay: number) { timers.set(delay, handler); },
-    setTimeout() {},
-    clearTimeout() {},
+    setTimeout(handler: () => void, delay: number) {
+      const fire = () => { timers.delete(delay); handler(); };
+      timers.set(delay, fire);
+      return { delay, fire };
+    },
+    clearTimeout(timer?: { delay: number; fire: () => void }) {
+      if (timer && timers.get(timer.delay) === timer.fire) timers.delete(timer.delay);
+    },
     localStorage: {
       getItem() { if (blockedStorage) throw new Error("Storage blocked"); return null; },
       setItem() { if (blockedStorage) throw new Error("Storage blocked"); },
@@ -1091,6 +1113,11 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
     fire("click", { button: 0, target: { closest: () => trigger }, preventDefault() {} });
   };
   return { functions, calls, routes, token, element, timers, clipboard, click, back: history.back,
+    get reloads() { return reloads; },
+    setVisibility(state: "hidden" | "visible") {
+      visibilityState = state;
+      for (const handler of documentEvents.get("visibilitychange") ?? []) handler();
+    },
     get historyLength() { return entries.length; },
     get hash() { return location.hash; },
     get focused() { return focused; },
@@ -2349,31 +2376,36 @@ test("Fleet shows lanes without sessions under All lanes", async () => {
   assert.match(previewText(view), /Platform Idle Ship the platform Inspect session/);
 });
 
-test("30-second refresh keeps the last good snapshot on failure and discards older responses", async () => {
+test("refresh backs off through 2, 5, 10 and 30 seconds, keeps stale data, and resets on recovery", async () => {
   const fixture = operationsFixture();
   let healthResponse: () => unknown = () => fixture.responseFor("/v1/health/summary");
   const browser = await previewFunctions(true, (path) => path === "/v1/health/summary" ? healthResponse() : fixture.responseFor(path),
     { hash: "#system" });
   await browserTurn();
-  const refresh = browser.timers.get(30_000);
-  assert(refresh);
+  const tick = (delay: number) => {
+    const timer = browser.timers.get(delay);
+    assert(timer, `expected a ${delay}ms refresh timer`);
+    timer();
+  };
   const view = browser.element("view");
   const before = previewText(view);
   const banner = browser.element("snapshot-banner");
   healthResponse = () => { throw new Error("Host disconnected"); };
-  refresh();
-  await browserTurn();
-  assert.equal(previewText(view), before);
-  assert.equal(banner.hidden, false);
-  assert.match(banner.textContent, /^Stale data — retrying in 30s/);
+  for (const [current, next] of [[30, 2], [2, 5], [5, 10], [10, 30], [30, 30]] as const) {
+    tick(current * 1000);
+    await browserTurn();
+    assert.equal(previewText(view), before);
+    assert.equal(banner.hidden, false);
+    assert.equal(banner.textContent, `Stale data — retrying in ${next}s. Could not reach the platform.`);
+  }
 
   const older = Promise.withResolvers<unknown>();
   healthResponse = () => older.promise;
-  refresh();
+  tick(30_000);
   const health = fixture.responseFor("/v1/health/summary") as { hosts: object[] };
   healthResponse = () => ({ ...health, hosts: [{ hostId: "new", label: "New fleet", connectionState: "connected" }] });
   const callStart = browser.calls.length;
-  refresh();
+  browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
   assert(browser.calls.slice(callStart).some(({ path }) => path === "/v1/hosts"));
   assert(browser.calls.slice(callStart).some(({ path }) => path === "/v1/decisions?status=pending&authority=owner"));
@@ -2382,11 +2414,74 @@ test("30-second refresh keeps the last good snapshot on failure and discards old
   older.resolve(health);
   await browserTurn();
   assert.match(previewText(view), /New fleet/);
+  healthResponse = () => { throw new Error("Host disconnected again"); };
+  tick(30_000);
+  await browserTurn();
+  assert.match(banner.textContent, /retrying in 2s/);
+  assert(browser.timers.has(2000));
 
   const unavailable = await previewFunctions(true, () => { throw new Error("Offline"); }, { hash: "#system" });
   await browserTurn();
   assert.match(unavailable.element("snapshot-banner").textContent, /^Dashboard unavailable/);
   assert.equal(unavailable.element("host-count").textContent, "Connecting…");
+});
+
+test("a shell update can be reloaded by tapping or on visibility after open confirmations close", async () => {
+  const fixture = operationsFixture();
+  const setup = async (controlled: boolean) => {
+    const listeners = new Map<string, (event?: object) => void>();
+    const worker = {
+      controller: controlled ? {} : null,
+      addEventListener(name: string, handler: (event?: object) => void) { listeners.set(name, handler); },
+      async register() { return { async update() {} }; },
+    };
+    const browser = await previewFunctions(true, (path) =>
+      path === "/v1/m4/confirmations" ? { confirmationToken: "fixture" } : fixture.responseFor(path), {
+      hash: "#decisions/decision/decision", globals: { navigator: { platform: "", serviceWorker: worker } },
+    });
+    await browserTurn();
+    return {
+      browser, reload: browser.element("shell-reload"),
+      announce() { listeners.get("message")?.({ data: { type: "ostrom-shell-updated", version: "ostrom-shell-v15" } }); },
+      changeController() { worker.controller = {}; listeners.get("controllerchange")?.(); },
+    };
+  };
+  const first = await setup(false);
+  first.changeController();
+  first.announce();
+  assert.equal(first.reload.hidden, true, "the initial claim does not prompt a reload");
+  first.changeController();
+  assert.equal(first.reload.hidden, false, "a replacement controller prompts a reload");
+  first.reload.events.get("click")?.();
+  assert.equal(first.browser.reloads, 1);
+
+  const { browser, reload, announce } = await setup(true);
+  const clickDecision = async (label: string) => {
+    const button = previewNodes(browser.element("view")).find(({ tag, textContent }) => tag === "button" && textContent === label);
+    assert(button);
+    await button.events.get("click")?.();
+  };
+  await clickDecision("Approve");
+  announce();
+  assert.equal(reload.hidden, false, "the broadcast prompts a reload");
+  browser.setVisibility("hidden");
+  browser.setVisibility("visible");
+  assert.equal(browser.reloads, 0, "an open decision confirmation protects the tab");
+  await clickDecision("Cancel");
+  const modal = browser.element("palette");
+  modal.showModal();
+  browser.setVisibility("hidden");
+  browser.setVisibility("visible");
+  assert.equal(browser.reloads, 0, "an open dialog protects the tab");
+  modal.close();
+  browser.setVisibility("hidden");
+  assert.equal(browser.reloads, 0);
+  browser.setVisibility("visible");
+  assert.equal(browser.reloads, 1);
+  announce();
+  browser.setVisibility("hidden");
+  browser.setVisibility("visible");
+  assert.equal(browser.reloads, 1, "duplicate update events do not reload the tab again");
 });
 
 // A minimal IndexedDB stand-in: one object store keyed by path, answering in microtasks like the real one.
@@ -2535,7 +2630,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v14", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v15", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
@@ -2712,7 +2807,11 @@ test("Analytics shows four full estimates, plan allocation, section navigation, 
       generatedAt: new Date(now).toISOString(), waits: [], sourceFreshness: providerFreshness,
       spend: { observedAt: recentCapture, windows: dashboardSpendWindows(new Date(now)).map((window, index) => ({
         ...window, usdEst: 14 + index, methodShares: { exact: 33.34, proxy: 33.33, range: 33.33 },
-      })).map((window) => window.key === "30d" ? { ...window, usdEst: null, methodShares: null } : window),
+      })).map((window) => {
+        if (window.key === "7d") return { ...window, unpricedTokens: 2, methodShares: { exact: 20, proxy: 20, range: 20, unpriced: 40 } };
+        if (window.key === "30d") return { ...window, usdEst: null, unpricedTokens: 2, methodShares: { exact: 0, proxy: 0, range: 0, unpriced: 100 } };
+        return window;
+      }),
       planSpend: { name: "Fixture plan", monthlyUsd: 300, todayUsd: 0.29, dailyUsd: 8.06 } },
     };
     if (path === "/v1/adoption") return {
@@ -2738,7 +2837,9 @@ test("Analytics shows four full estimates, plan allocation, section navigation, 
   assert.equal(switcher.children[2]?.attrs.get("aria-current"), "location");
   assert.match(previewText(spend), /^Spend Estimated USD · hp-code-2 only Yesterday \(Nov 30, final\) \$14\.00/);
   assert.match(previewText(spend), /7d \(Nov 24–Nov 30\) \$15\.00.*30d \(Nov 1–Nov 30\) unpriced.*Today \(Dec 1 UTC, partial\) · as of 08:54Z \$17\.00/);
-  assert.equal(previewText(spend).match(/exact 33\.34% · proxy 33\.33% · range 33\.33%/g)?.length, 3);
+  assert.match(previewText(spend), /\$15\.00 exact 20\.00% · proxy 20\.00% · range 20\.00% · 40% unpriced/);
+  assert.match(previewText(spend), /unpriced exact 0\.00% · proxy 0\.00% · range 0\.00% · 100% unpriced/);
+  assert.equal(previewText(spend).match(/exact 33\.34% · proxy 33\.33% · range 33\.33%(?! ·)/g)?.length, 2);
   assert.match(previewText(spend), /Method shares are by token/);
   assert.match(previewText(quality), /Quality.*CI Failure Rate.*CI-Verified Merges/);
   const health = spend.querySelector("details");
@@ -2876,7 +2977,7 @@ test("first-load skeletons show only without a snapshot and never outlive an err
   const failed = await previewFunctions(true, () => { throw new Error("Down"); }, { hash: "#system" });
   await browserTurn();
   assert.equal(hasSkeleton(failed.element("view")), false);
-  assert.match(previewText(failed.element("view")), /Unavailable — retrying in 30s/);
+  assert.match(previewText(failed.element("view")), /Unavailable — retrying in 2s/);
 
   // With data on screen, a failed refresh keeps it and shows a calm notice instead of an alarm.
   const browser = await previewFunctions(true, (path) => {
