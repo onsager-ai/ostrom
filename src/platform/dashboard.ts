@@ -4,6 +4,8 @@ import type { Stats } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { performance } from "node:perf_hooks";
+import { createGzip, gzipSync } from "node:zlib";
 
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
@@ -61,14 +63,22 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
       return [path, { body, contentType }] as const;
     })),
   ]);
+  const classicGzip = gzipSync(classic);
+  const dashboardGzip = gzipSync(dashboard);
   const pwaAssets = new Map<string, { body: Buffer; contentType: string }>(assets);
   const csp = "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'";
   const dashboardCsp = `${csp}; manifest-src 'self'; img-src 'self' data:; worker-src 'self'`;
   let authority = "";
   const trusted = (host: string | undefined, origin: string | undefined) =>
     host === (publicOrigin?.host ?? authority) && (origin === undefined || origin === (publicOrigin?.origin ?? `http://${authority}`));
-  function proxy(outgoing: ServerResponse, path: string, body?: string, assertion?: string, decisionOrigin?: string) {
-    const upstream = request({ socketPath, method: body === undefined ? "GET" : "POST", path,
+  function proxy(outgoing: ServerResponse, path: string, gzip: boolean, body?: string, assertion?: string, decisionOrigin?: string) {
+    const started = performance.now();
+    const method = body === undefined ? "GET" : "POST";
+    const pathname = proxyLogPath(path.split("?", 1)[0]!);
+    const logError = (reason: string) => {
+      console.error("Platform API proxy failure", { method, pathname, elapsedMs: Math.round(performance.now() - started), reason });
+    };
+    const upstream = request({ socketPath, method, path,
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(body) }),
         ...(assertion === undefined ? {} : { "cf-access-jwt-assertion": assertion }),
@@ -79,12 +89,32 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
         }),
       },
     }, (response) => {
-      outgoing.writeHead(response.statusCode ?? 502, { "Content-Type": "application/json; charset=utf-8" });
-      response.once("error", () => outgoing.destroy());
-      response.pipe(outgoing);
+      const status = response.statusCode ?? 502;
+      if (status === 502) logError("Upstream HTTP 502");
+      outgoing.setHeader("Vary", "Accept-Encoding");
+      const compress = gzip && status !== 204 && status !== 304;
+      if (compress) outgoing.setHeader("Content-Encoding", "gzip");
+      outgoing.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+      response.once("error", (error: NodeJS.ErrnoException) => {
+        logError(error.code ?? "Upstream response failed");
+        outgoing.destroy();
+      });
+      if (compress) {
+        const encoder = createGzip();
+        encoder.once("error", () => {
+          logError("Response compression failed");
+          outgoing.destroy();
+        });
+        outgoing.once("close", () => encoder.destroy());
+        response.pipe(encoder).pipe(outgoing);
+      } else {
+        response.pipe(outgoing);
+      }
     });
-    upstream.setTimeout(path.startsWith("/v1/m4/") ? 65_000 : 5_000, () => upstream.destroy(new Error("Platform API timed out")));
-    upstream.once("error", () => {
+    upstream.setTimeout(path.startsWith("/v1/m4/") ? 65_000 : 5_000, () =>
+      upstream.destroy(Object.assign(new Error("Platform API timed out"), { code: "ETIMEDOUT" })));
+    upstream.once("error", (error: NodeJS.ErrnoException) => {
+      logError(error.code ?? "Upstream request failed");
       if (outgoing.headersSent) outgoing.destroy();
       else send(outgoing, 502, "Platform API unavailable");
     });
@@ -99,6 +129,7 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     const { host, origin, authorization } = incoming.headers;
     const path = incoming.url ?? "/";
     const pathname = path.split("?", 1)[0]!;
+    const gzip = acceptsGzip(incoming.headers["accept-encoding"]);
     const writeM4 = incoming.method === "POST" && isM4WriteRoute(pathname);
     if (incoming.method === "POST" && /^\/v1\/decisions\/[^/]+\/resolve$/.test(pathname)) {
       return send(outgoing, 404, "Not found");
@@ -137,18 +168,18 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
           return send(outgoing, 403, "Forbidden");
         }
         const assertion = access !== false && assertions?.length === 1 ? assertions[0] : undefined;
-        return proxy(outgoing, pathname, JSON.stringify(body), assertion, decisionOrigin ?? undefined);
+        return proxy(outgoing, pathname, gzip, JSON.stringify(body), assertion, decisionOrigin ?? undefined);
       } catch {
         return send(outgoing, 400, "Invalid M4 request");
       }
     }
     if (path === "/dashboard.html" || path === "/legacy" || path === "/legacy/") {
-      outgoing.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(classic);
+      sendHtml(outgoing, gzip, classic, classicGzip);
       return;
     }
     if (path === "/" || pathname === "/preview" || pathname === "/preview/") {
       outgoing.setHeader("Content-Security-Policy", dashboardCsp);
-      outgoing.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(dashboard);
+      sendHtml(outgoing, gzip, dashboard, dashboardGzip);
       return;
     }
     const asset = pwaAssets.get(pathname === "/apple-touch-icon.png" ? "/icons/apple-touch-icon.png" : pathname);
@@ -165,7 +196,7 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
       return send(outgoing, 401, "Unauthorized");
     }
     const forwardAccess = pathname === "/v1/dashboard" || pathname === "/v1/health/summary" || pathname.startsWith("/v1/m4/");
-    proxy(outgoing, path, undefined, forwardAccess && assertions?.length === 1 ? assertions[0] : undefined);
+    proxy(outgoing, path, gzip, undefined, forwardAccess && assertions?.length === 1 ? assertions[0] : undefined);
   });
   // Node delivers CONNECT outside the ordinary request handler.
   server.on("connect", (_incoming, socket) => {
@@ -185,6 +216,28 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     url: publicOrigin === undefined ? `http://${authority}/#token=${token}` : `http://${authority}/`,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
   };
+}
+
+function acceptsGzip(header: string | undefined): boolean {
+  return header?.split(",").some((coding) => {
+    const [name, ...parameters] = coding.toLowerCase().split(";").map((part) => part.trim());
+    return name === "gzip" && !parameters.some((parameter) => /^q\s*=\s*0(?:\.0*)?$/.test(parameter));
+  }) ?? false;
+}
+
+function sendHtml(response: ServerResponse, gzip: boolean, plain: Buffer, compressed: Buffer): void {
+  response.setHeader("Vary", "Accept-Encoding");
+  if (gzip) response.setHeader("Content-Encoding", "gzip");
+  response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(gzip ? compressed : plain);
+}
+
+function proxyLogPath(pathname: string): string {
+  // Log known route names only. Path parameters and URLs supplied by clients may contain credentials or identities.
+  if (/^\/v1\/(?:health(?:\/summary)?|dashboard|hosts|waits|prs|github\/prs|owner-interactions|pilot-attempts|factory|adoption(?:\/detail)?|spend\/(?:summary|pricing-pilot)|digest|decisions|lanes|goals|policy\/(?:rules|events)|reminders|friction|budgets|agents|runs|m4\/(?:audit|settings|connector-pairings|hosts))$/.test(pathname)) {
+    return pathname;
+  }
+  const collection = /^\/v1\/(lanes|decisions|runs|m4)\//.exec(pathname)?.[1];
+  return collection === undefined ? "/v1/[redacted]" : `/v1/${collection}/[redacted]`;
 }
 
 async function readWriteBody(incoming: IncomingMessage): Promise<string | null> {

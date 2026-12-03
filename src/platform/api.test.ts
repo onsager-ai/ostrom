@@ -101,12 +101,13 @@ test("the platform health summary includes GitHub merges since UTC midnight", as
 });
 
 test("the health read includes delegation, latest runs and open lane decision references", async (t) => {
-  const at = "2026-11-30T01:00:00.000Z";
+  const at = new Date().toISOString();
+  const earlier = new Date(Date.parse(at) - 86_400_000).toISOString();
   const { client, store } = await fixture(t, () => at);
   const delegation = { parentRef: "fixture-env/manager-thread", awaitedThreadIds: ["child-thread"] };
   store.upsertAgent({ id: "worker", role: "worker", connectorKind: "t3", hostId: "fixture-host",
     externalRef: "fixture-env/worker-thread", label: "Worker", status: "idle", delegation });
-  for (const [id, startedAt] of [["z-old", "2026-11-29T01:00:00.000Z"], ["a-new", at]] as const) {
+  for (const [id, startedAt] of [["z-old", earlier], ["a-new", at]] as const) {
     store.upsertRun({ id, agentId: "worker", connectorKind: "t3", hostId: "fixture-host", externalRunRef: id,
       status: "completed", model: "Fixture model", startedAt, completedAt: at });
   }
@@ -120,6 +121,66 @@ test("the health read includes delegation, latest runs and open lane decision re
   assert.deepEqual(health.latestRuns, [{ agentId: "worker", status: "completed", model: "Fixture model",
     startedAt: at, completedAt: at, updatedAt: at }]);
   assert.deepEqual(health.laneDecisionRefs, [{ laneId: lane.id, requestedBy: "worker", category: "release", createdAt: at }]);
+});
+
+test("health and dashboard retain live work and cap recent agents across a large run history", async (t) => {
+  const now = Date.now();
+  const old = new Date(now - 2 * 86_400_000).toISOString();
+  const recent = new Date(now - 60_000).toISOString();
+  let clock = old;
+  const { client, store } = await fixture(t, () => clock);
+  const lanes = ["first", "second", "third"].map((slug) => store.createLane({ id: slug, slug, name: slug }));
+  const connector = { connectorKind: "t3", hostId: "fixture-host" } as const;
+  const addAgent = (id: string, laneId: string, status: Parameters<typeof store.upsertAgent>[0]["status"] = "idle",
+    role: Parameters<typeof store.upsertAgent>[0]["role"] = "worker") =>
+    store.upsertAgent({ ...connector, id, laneId, status, role, externalRef: `fixture-env/${id}`, label: id });
+  const required = [
+    addAgent("owner", "first"), addAgent("manager", "first", "offline", "manager"),
+    addAgent("chief", "second", "idle", "chief_pm"), addAgent("sentinel", "third", "idle", "sentinel"),
+    addAgent("active", "first", "active"), addAgent("waiting", "second", "waiting"), addAgent("open-wait", "third"),
+  ];
+  store.updateLane("first", { ownerAgentId: "owner" });
+  store.recordT3Wait({ hostId: connector.hostId, threadId: "open-wait", requestId: "fixture-wait",
+    kind: "user_input", questions: null, occurredAt: old });
+  const liveStatuses = ["running", "waiting_input", "waiting_approval", "stalled"] as const;
+  for (const status of liveStatuses) {
+    const id = `live-${status}`;
+    required.push(addAgent(id, "first"));
+    store.upsertRun({ ...connector, id, agentId: id, laneId: "first", externalRunRef: id, status, startedAt: recent });
+  }
+  for (let index = 0; index < 660; index++) {
+    const { id: laneId } = lanes[index % lanes.length]!;
+    if (index === 570) clock = recent;
+    if (index === 659) clock = new Date(Date.parse(recent) + 1).toISOString();
+    const agentId = `worker-${index}`;
+    store.upsertAgent({ ...connector, id: agentId, role: "worker", laneId, status: "idle",
+      externalRef: `fixture-env/${agentId}`, label: `Historical worker ${index} ${"a".repeat(200)}` });
+    for (let runIndex = 0; runIndex < 3; runIndex++) {
+      const id = `${agentId}-${runIndex}`;
+      store.upsertRun({ ...connector, id, agentId, laneId, externalRunRef: id, status: "completed",
+        completedAt: clock, model: "Fixture model" });
+    }
+  }
+
+  for (const path of ["/v1/health/summary", "/v1/dashboard"]) {
+    const summary = await client.request<ReturnType<typeof readPlatformHealth>>("GET", path);
+    const agentIds = new Set(summary.agents.map(({ id }) => id));
+    for (const { id } of required) assert(agentIds.has(id), `${path} omitted ${id}`);
+    assert.deepEqual(summary.activeRuns.map(({ status }) => status).sort(), [...liveStatuses].sort());
+    assert.deepEqual(summary.stalledRuns.map(({ id }) => id), ["live-stalled"]);
+    assert.equal(summary.latestRuns.length, 54);
+    assert(summary.latestRuns.every(({ agentId }) => agentIds.has(agentId)));
+    assert.equal(summary.agents.length, required.length + 50);
+    assert(!agentIds.has("worker-0"));
+    assert(agentIds.has("worker-659"));
+    assert.deepEqual(summary.laneAgentCounts, lanes.map(({ id: laneId }) =>
+      ({ laneId, finished: 220, stale: laneId === "first" ? 1 : 0 })));
+    const bytes = Buffer.byteLength(JSON.stringify(summary), "utf8");
+    assert(bytes <= 256 * 1024, `${path} exceeded 256 KiB (${bytes} bytes)`);
+    assert(bytes < 100 * 1024, `${path} exceeded 100 KiB (${bytes} bytes)`);
+  }
+  assert.equal((await client.request<unknown[]>("GET", "/v1/agents")).length, 660 + required.length);
+  assert.equal((await client.request<unknown[]>("GET", "/v1/runs")).length, 660 * 3 + liveStatuses.length);
 });
 
 test("the socket serves pairing metadata and gives owners filtered audit entries with secrets redacted", async (t) => {
