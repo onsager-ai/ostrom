@@ -3536,7 +3536,8 @@ test("Analytics shows four full estimates, plan allocation, section navigation, 
   await browserTurn();
   const view = browser.element("view");
   assert.equal(browser.element("back-btn").hidden, true);
-  const [switcher, spend, chart, quality, adoption] = view.children;
+  const [switcherWrap, spend, chart, quality, adoption] = view.children;
+  const switcher = switcherWrap?.children[0];
   assert(switcher && spend && chart && quality && adoption);
   const tabs = switcher.children.slice(0, 4);
   assert.deepEqual(tabs.map((tab) => tab.attrs.get("aria-label")), ["Spend", "Throughput", "Quality", "Adoption"]);
