@@ -1720,7 +1720,7 @@ test("flexible Factory trends scale the Nov baseline and sub-dollar USD without 
   const promptPlot = previewNodes(promptChart).find((node) => node.attrs.get("class") === "trend-plot");
   assert(promptPlot);
   assert.match(previewText(promptChart), /Nov baseline/);
-  assert.equal(previewNodes(promptPlot).find((node) => node.attrs.get("stroke-dasharray") === "4 3")?.attrs.get("y1"), 12);
+  assert.equal(Number(previewNodes(promptPlot).find((node) => node.attrs.get("stroke-dasharray") === "4 3")?.attrs.get("y1")), 12);
   assert(previewNodes(promptPlot).some((node) => node.tag === "text" && node.textContent === "53"));
   const usd = await previewFunctions(true, undefined, { storage: new Map([
     ["ostrom-preview-trends-series", '["pricedUsd"]'],
@@ -1728,7 +1728,7 @@ test("flexible Factory trends scale the Nov baseline and sub-dollar USD without 
   const usdChart: PreviewTestElement = usd.functions.flexibleFactoryChart(data);
   const usdPlot = previewNodes(usdChart).find((node) => node.attrs.get("class") === "trend-plot");
   assert(usdPlot);
-  const usdLabels = previewNodes(usdPlot).filter((node) => node.tag === "text" && node.attrs.get("y") !== "207");
+  const usdLabels = previewNodes(usdPlot).filter((node) => node.tag === "text" && String(node.attrs.get("y")) !== "207");
   assert.equal(usdLabels.length, 5);
   assert(usdLabels.every((node) => node.textContent.startsWith("$")));
   assert.equal(usdLabels[4]?.textContent, "$0.5");
