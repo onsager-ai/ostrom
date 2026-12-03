@@ -1,0 +1,407 @@
+verification: Ostrom PWA populated mobile release
+inputs:
+  home_url: { type: string }
+  lanes_url: { type: string }
+  analytics_url: { type: string }
+  detail_url: { type: string }
+flows:
+  home:
+    steps:
+      - uses: ui/assert-element
+        with: { locator: { css: '#view h2:text-is("Needs attention")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .home-decisions .t1:text-is("Approve the mobile release")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view h2:text-is("Pulse")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .row:has-text("Release Engineering")' }, expected: visible }
+  lanes:
+    steps:
+      - uses: ui/assert-element
+        with: { locator: { css: '#view h2:text-is("Active lanes")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .pill:text-is("Running")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .fleet-card-head .pill:text-is("Waiting on Worker")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .fleet-card-head .pill:text-is("Waiting on CI")' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '#view button:text-is("All lanes")' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .fleet-lane-title:text-is("Maintenance")' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) button:text-is("+2 more")' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-result-title:text-is("Verify narrow screens")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-result-title:text-is("Review release notes")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-result-title:text-is("Validate the backup")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-result-title:text-is("Confirm the rollback")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-result-title:text-is("Publish the candidate")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-plan li .prewrap > span:text-is("Complete mobile QA")' }, expected: visible }
+  analytics:
+    steps:
+      - uses: ui/assert-element
+        with: { locator: { css: '#view h2:text-is("Spend")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-spend .spend-period:has(h3:text-matches("^Yesterday ")):has(.spend-amount:text-is("$81.25")):has(p:text-is("exact 57.00% · proxy 32.00% · range 11.00%"))' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-spend .spend-period:has(h3:text-matches("^7d ")):has(.spend-amount:text-is("$542.85")):has(p:text-is("exact 57.00% · proxy 32.00% · range 11.00%"))' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-spend .spend-period:has(h3:text-matches("^30d ")):has(.spend-amount:text-is("$2,208.70")):has(p:text-is("exact 57.00% · proxy 32.00% · range 11.00%"))' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-spend .spend-period:has(h3:text-matches("^Today ")):has(.spend-amount:text-is("$52.65")):has(p:text-is("exact 57.00% · proxy 32.00% · range 11.00%"))' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-spend h3:text-is("Google AI Ultra · plan allocation")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-spend details.data-health:not([open]) summary' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view h2:text-is("Throughput")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-throughput h2:text-is("Factory Activity")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view h2:text-is("Quality")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-quality .kpi-lbl:text-is("CI-Verified Merges")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view h2:text-is("Adoption")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-adoption a:has-text("Open-Source")' }, expected: visible }
+  lane_detail:
+    steps:
+      - uses: ui/assert-element
+        with: { locator: { css: '#view h2:text-is("Weekly Goal")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .weekly-goal button.goal-objective > span:text-is("Ship the mobile release")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view a:has-text("Prepare mobile release")' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '#view button:text-is("Workers & Runs")' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view h2:text-is("Assigned Agents")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .band-group:has(h2:text-is("Assigned Agents")) .ops-row:has-text("Mobile QA Worker")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view h2:text-is("Active Runs")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .band-group:has(h2:text-is("Active Runs")) .ops-row:has-text("Mobile QA Worker"):has-text("gpt-6.2-sol")' }, expected: visible }
+  session_inspector:
+    steps:
+      - uses: ui/click
+        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .fleet-action:text-is("Inspect session")' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#session-inspector[open] h2:text-is("Session Inspector")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#session-inspector p.muted:text-is("Release Engineering Manager")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#session-inspector p:has-text("Manager run started")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#session-inspector .inspector-prs a:has-text("Prepare mobile release")' }, expected: visible }
+criteria:
+  - id: AC-1
+    description: Home loads the populated candidate at both mobile widths and color schemes.
+    checks:
+      - id: AC-1.1
+        description: Home at 360×800 in light mode.
+        steps:
+          - &small_light
+            id: emulated
+            uses: ui/emulate
+            with: {viewport: { width: 360, height: 800 }, color_scheme: light}
+          - &load_home
+            id: load
+            uses: ui/navigate
+            with: { url: $inputs.home_url }
+          - call: home
+          - &settled
+            id: settled
+            uses: ui/assert-element
+            with: { locator: { css: '#view .load-error' }, expected: not_exists }
+          - &width
+            id: width
+            uses: ui/extract
+            with: { locator: { css: html }, property: clientWidth }
+          - &theme
+            id: theme
+            uses: ui/extract
+            with: { locator: { css: body }, style: background-color }
+          - &console
+            id: console
+            uses: ui/observe-console
+            with: { window: { from_step: load, edge: start, duration: 8s } }
+        assertions: &assert_small_light
+          - $steps.emulated.outputs.viewport.width == 360
+          - $steps.emulated.outputs.viewport.height == 800
+          - $steps.emulated.outputs.color_scheme == 'light'
+          - $steps.width.outputs.value == 360
+          - $steps.theme.outputs.value == 'rgb(242, 242, 247)'
+          - $steps.console.outputs.complete == true
+          - $steps.console.outputs.page_error_count == 0
+          - $steps.console.outputs.console_error_count == 0
+      - id: AC-1.2
+        description: Home at 360×800 in dark mode.
+        steps:
+          - &small_dark
+            id: emulated
+            uses: ui/emulate
+            with: {viewport: { width: 360, height: 800 }, color_scheme: dark}
+          - *load_home
+          - call: home
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: &assert_small_dark
+          - $steps.emulated.outputs.viewport.width == 360
+          - $steps.emulated.outputs.viewport.height == 800
+          - $steps.emulated.outputs.color_scheme == 'dark'
+          - $steps.width.outputs.value == 360
+          - $steps.theme.outputs.value == 'rgb(0, 0, 0)'
+          - $steps.console.outputs.complete == true
+          - $steps.console.outputs.page_error_count == 0
+          - $steps.console.outputs.console_error_count == 0
+      - id: AC-1.3
+        description: Home at 390×844 in light mode.
+        steps:
+          - &large_light
+            id: emulated
+            uses: ui/emulate
+            with: {viewport: { width: 390, height: 844 }, color_scheme: light}
+          - *load_home
+          - call: home
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: &assert_large_light
+          - $steps.emulated.outputs.viewport.width == 390
+          - $steps.emulated.outputs.viewport.height == 844
+          - $steps.emulated.outputs.color_scheme == 'light'
+          - $steps.width.outputs.value == 390
+          - $steps.theme.outputs.value == 'rgb(242, 242, 247)'
+          - $steps.console.outputs.complete == true
+          - $steps.console.outputs.page_error_count == 0
+          - $steps.console.outputs.console_error_count == 0
+      - id: AC-1.4
+        description: Home at 390×844 in dark mode.
+        steps:
+          - &large_dark
+            id: emulated
+            uses: ui/emulate
+            with: {viewport: { width: 390, height: 844 }, color_scheme: dark}
+          - *load_home
+          - call: home
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: &assert_large_dark
+          - $steps.emulated.outputs.viewport.width == 390
+          - $steps.emulated.outputs.viewport.height == 844
+          - $steps.emulated.outputs.color_scheme == 'dark'
+          - $steps.width.outputs.value == 390
+          - $steps.theme.outputs.value == 'rgb(0, 0, 0)'
+          - $steps.console.outputs.complete == true
+          - $steps.console.outputs.page_error_count == 0
+          - $steps.console.outputs.console_error_count == 0
+  - id: AC-2
+    description: Lanes loads the populated candidate at both mobile widths and color schemes.
+    checks:
+      - id: AC-2.1
+        description: Lanes at 360×800 in light mode.
+        steps:
+          - *small_light
+          - &load_lanes
+            id: load
+            uses: ui/navigate
+            with: { url: $inputs.lanes_url }
+          - call: lanes
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_small_light
+      - id: AC-2.2
+        description: Lanes at 360×800 in dark mode.
+        steps:
+          - *small_dark
+          - *load_lanes
+          - call: lanes
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_small_dark
+      - id: AC-2.3
+        description: Lanes at 390×844 in light mode.
+        steps:
+          - *large_light
+          - *load_lanes
+          - call: lanes
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_large_light
+      - id: AC-2.4
+        description: Lanes at 390×844 in dark mode.
+        steps:
+          - *large_dark
+          - *load_lanes
+          - call: lanes
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_large_dark
+  - id: AC-3
+    description: Analytics loads the populated candidate at both mobile widths and color schemes.
+    checks:
+      - id: AC-3.1
+        description: Analytics at 360×800 in light mode.
+        steps:
+          - *small_light
+          - &load_analytics
+            id: load
+            uses: ui/navigate
+            with: { url: $inputs.analytics_url }
+          - call: analytics
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_small_light
+      - id: AC-3.2
+        description: Analytics at 360×800 in dark mode.
+        steps:
+          - *small_dark
+          - *load_analytics
+          - call: analytics
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_small_dark
+      - id: AC-3.3
+        description: Analytics at 390×844 in light mode.
+        steps:
+          - *large_light
+          - *load_analytics
+          - call: analytics
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_large_light
+      - id: AC-3.4
+        description: Analytics at 390×844 in dark mode.
+        steps:
+          - *large_dark
+          - *load_analytics
+          - call: analytics
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_large_dark
+  - id: AC-4
+    description: Lane Detail loads the populated candidate at both mobile widths and color schemes.
+    checks:
+      - id: AC-4.1
+        description: Lane Detail at 360×800 in light mode.
+        steps:
+          - *small_light
+          - &load_detail
+            id: load
+            uses: ui/navigate
+            with: { url: $inputs.detail_url }
+          - call: lane_detail
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_small_light
+      - id: AC-4.2
+        description: Lane Detail at 360×800 in dark mode.
+        steps:
+          - *small_dark
+          - *load_detail
+          - call: lane_detail
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_small_dark
+      - id: AC-4.3
+        description: Lane Detail at 390×844 in light mode.
+        steps:
+          - *large_light
+          - *load_detail
+          - call: lane_detail
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_large_light
+      - id: AC-4.4
+        description: Lane Detail at 390×844 in dark mode.
+        steps:
+          - *large_dark
+          - *load_detail
+          - call: lane_detail
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_large_dark
+  - id: AC-5
+    description: Session Inspector loads the populated candidate at both mobile widths and color schemes.
+    checks:
+      - id: AC-5.1
+        description: Session Inspector at 360×800 in light mode.
+        steps:
+          - *small_light
+          - *load_lanes
+          - call: session_inspector
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_small_light
+      - id: AC-5.2
+        description: Session Inspector at 360×800 in dark mode.
+        steps:
+          - *small_dark
+          - *load_lanes
+          - call: session_inspector
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_small_dark
+      - id: AC-5.3
+        description: Session Inspector at 390×844 in light mode.
+        steps:
+          - *large_light
+          - *load_lanes
+          - call: session_inspector
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_large_light
+      - id: AC-5.4
+        description: Session Inspector at 390×844 in dark mode.
+        steps:
+          - *large_dark
+          - *load_lanes
+          - call: session_inspector
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_large_dark

@@ -3283,6 +3283,26 @@ export class PlatformStore {
       FROM github_pr_check ORDER BY repository, number`).map((row) => ({ ...row, isDraft: row.isDraft === 1 }));
   }
 
+  listHealthGitHubPrChecks(recentSince: string, recentLimit = 50): GitHubPrCheck[] {
+    return this.all<Omit<GitHubPrCheck, "isDraft"> & { isDraft: number }>(`WITH recent_closed AS (
+      SELECT repository, number FROM github_pr_check
+      WHERE (rollup_state = 'closed' OR merged_checked_at IS NOT NULL) AND updated_at >= ?
+      ORDER BY updated_at DESC, repository, number LIMIT ?
+    )
+    SELECT repository, number, head_sha AS headSha, is_draft AS isDraft, rollup_state AS rollupState,
+      total_checks AS totalChecks, failed_checks AS failedChecks, consecutive_failures AS consecutiveFailures,
+      failure_streak AS failureStreak, last_checked_at AS lastCheckedAt, merged_checked_at AS mergedCheckedAt,
+      last_error AS lastError, updated_at AS updatedAt
+    FROM github_pr_check AS ci
+    WHERE (rollup_state != 'closed' AND merged_checked_at IS NULL)
+      OR EXISTS (SELECT 1 FROM t3_thread_pr AS pr WHERE lower(pr.pr_host) = 'github.com'
+        AND lower(pr.repository) = ci.repository AND pr.number = ci.number
+        AND (pr.state = 'open' OR (pr.state IS NULL AND pr.watching = 1)))
+      OR EXISTS (SELECT 1 FROM recent_closed WHERE recent_closed.repository = ci.repository AND recent_closed.number = ci.number)
+    ORDER BY repository, number`, recentSince, recentLimit)
+      .map((row) => ({ ...row, isDraft: row.isDraft === 1 }));
+  }
+
   recordGitHubPrCheck(repository: string, number: number, check: GitHubPrObservation): void {
     repository = repository.toLowerCase();
     this.transaction(() => {
