@@ -36,7 +36,7 @@ test("decision outbox commands validate their own options without connecting to 
   const directory = mkdtempSync(join(tmpdir(), "ostrom-outbox-cli-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const run: typeof runOstromCli = (args, io) => runOstromCli(args, {
-    ...io, env: { XDG_CONFIG_HOME: directory }, ssh: async () => assert.fail("outbox commands must run locally"),
+    ...io, env: { XDG_CONFIG_HOME: directory }, ssh: () => assert.fail("outbox commands must run locally"),
   });
   for (const [option, value] of [["--callback-port", "65536"], ["--timeout-sec", "0"], ["--t3-token-path", ""]] as const) {
     const result = await cli(["decision", "outbox-auth", option, value], undefined, run);
