@@ -877,7 +877,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v20"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v21"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -1027,9 +1027,10 @@ test("preview sets the app viewport and keeps form fields above the iOS focus-zo
 const accessCacheScope = "a".repeat(24);
 
 async function previewFunctions(proxy: boolean, responseFor: (path: string, options: RequestInit) => unknown = () => ({ status: "approved" }),
-  { hash, blockedStorage = false, mobile = false, globals = {}, respond }: {
+  { hash, blockedStorage = false, mobile = false, globals = {}, respond, storage = new Map<string, string>() }: {
     hash?: string; blockedStorage?: boolean; mobile?: boolean; globals?: Record<string, unknown>;
     respond?: (path: string, options: RequestInit) => object | undefined;
+    storage?: Map<string, string>;
   } = {}) {
   const script = await dashboardScript("./dashboard-v2.html");
   const calls: { path: string; options: RequestInit }[] = [];
@@ -1092,7 +1093,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   element("shell-reload").hidden = true;
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
-    ({ read, decisionsView, decisionContent, goalDetails, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
+    ({ read, decisionsView, decisionContent, goalDetails, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, flexibleFactoryChart, analyticsView, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
       number, percent, hoursText, seriesDefs, nextDigestText,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
@@ -1129,8 +1130,8 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
       if (timer && timers.get(timer.delay) === timer.fire) timers.delete(timer.delay);
     },
     localStorage: {
-      getItem() { if (blockedStorage) throw new Error("Storage blocked"); return null; },
-      setItem() { if (blockedStorage) throw new Error("Storage blocked"); },
+      getItem(key: string) { if (blockedStorage) throw new Error("Storage blocked"); return storage.get(key) ?? null; },
+      setItem(key: string, value: string) { if (blockedStorage) throw new Error("Storage blocked"); storage.set(key, value); },
     },
     history,
     location, URL, URLSearchParams, AbortSignal,
@@ -1635,6 +1636,76 @@ test("daily activity labels the latest UTC day as partial and gives completed ba
   } finally {
     store.close();
   }
+});
+
+test("Analytics tabs use accessible line icons and show only the active label", async () => {
+  const { functions } = await previewFunctions(true, operationsFixture().responseFor);
+  const target = mockPreviewElement("div");
+  functions.analyticsView(target);
+  const tabs = target.children[0]?.children.slice(0, 4) ?? [];
+  assert.deepEqual(tabs.map((tab) => tab.attrs.get("aria-label")), ["Spend", "Throughput", "Quality", "Adoption"]);
+  for (const tab of tabs) {
+    assert.equal(tab.title, tab.attrs.get("aria-label"));
+    const icon = tab.children[0];
+    assert.equal(icon?.tag, "svg");
+    assert.equal(icon.attrs.get("width"), "18");
+    assert.equal(icon.attrs.get("stroke-width"), "1.75");
+    assert.equal(tab.children[1]?.className, "tab-label");
+  }
+  assert.equal(tabs[0]?.attrs.get("aria-current"), "location");
+  tabs[2]?.events.get("click")?.();
+  assert.equal(tabs[0]?.attrs.has("aria-current"), false);
+  assert.equal(tabs[2]?.attrs.get("aria-current"), "location");
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /\.analytics-tab \.tab-label \{ display: none \}/);
+  assert.match(html, /\.analytics-tab\[aria-current\] \.tab-label \{ display: inline \}/);
+  assert.match(html, /aria-label", "More analytics sections"/);
+  assert.doesNotMatch(html.slice(html.indexOf("const analyticsIcons"), html.indexOf("function blurPointerControl")), /[\u{1f300}-\u{1faff}]/u);
+});
+
+test("flexible Factory trends select eight series, retain exact values and persist only preferences", async () => {
+  const storage = new Map<string, string>();
+  const { functions } = await previewFunctions(true, undefined, { storage });
+  const data = { granularity: "day", s5BaselinePerBucket: 2, spend: { unpricedShare: .2, partialBackfill: true },
+    series: [
+      { bucket: "2026-11-27", shippedUnits: 2, mergedPrs: 1, completedGoals: 1, typedMessages: 4,
+        decisionPrompts: 2, ownerInteractions: 6, pricedUsd: 12.5, costPerUnit: 6.25 },
+      { bucket: "2026-11-28", shippedUnits: 3, mergedPrs: 2, completedGoals: 1, typedMessages: 2,
+        decisionPrompts: 1, ownerInteractions: 3, pricedUsd: null, costPerUnit: null },
+    ] };
+  const chart: PreviewTestElement = functions.flexibleFactoryChart(data);
+  const pickerButton = previewNodes(chart).find((node) => node.tag === "button" && node.textContent === "Series (3)");
+  assert(pickerButton);
+  pickerButton.events.get("click")?.();
+  const toggles = chart.children[1]?.children ?? [];
+  assert.equal(toggles.length, 8);
+  assert.deepEqual(toggles.filter((node) => node.attrs.get("aria-pressed") === "true").map((node) => node.attrs.get("aria-label")),
+    ["Shipped", "Decision prompts", "Total interactions"]);
+  assert.match(previewText(chart), /20% of recorded steps unpriced/);
+  assert.match(previewText(chart), /Partial spend history/);
+  toggles[6]?.events.get("click")?.();
+  toggles[7]?.events.get("click")?.();
+  assert.match(previewText(chart.children[5]!), /\$[\d.]+/, "the USD axis appears for dollar series");
+  const normalized = previewNodes(chart).find((node) => node.tag === "button" && node.textContent === "Normalized");
+  normalized?.events.get("click")?.();
+  assert.equal(normalized?.attrs.get("aria-pressed"), "true");
+  assert.match(previewText(chart), /100%/);
+  const spendPoints = previewNodes(chart.children[5]!).filter((node) => node.tag === "circle" && node.attrs.get("stroke") === "var(--trend-spend)");
+  assert.equal(spendPoints.length, 1, "unavailable spend leaves a gap");
+  chart.children[6]?.children[0]?.events.get("click")?.();
+  assert.match(previewText(chart), /Spend: \$12\.50/);
+  assert.match(previewText(chart), /Cost \/ unit: \$6\.25/);
+  assert.equal(storage.get("ostrom-preview-trends-normalized"), "true");
+  assert.deepEqual(JSON.parse(storage.get("ostrom-preview-trends-series") ?? "[]"),
+    ["shippedUnits", "decisionPrompts", "ownerInteractions", "pricedUsd", "costPerUnit"]);
+  assert(![...storage.keys()].some((key) => key.includes("snapshot") || key.includes("factory")));
+  const rerender: PreviewTestElement = functions.flexibleFactoryChart(data);
+  assert.match(previewText(rerender), /Series \(5\)/);
+  assert.equal(previewNodes(rerender).find((node) => node.textContent === "Normalized")?.attrs.get("aria-pressed"), "true");
+  const reloaded = await previewFunctions(true, undefined, { storage });
+  const restored: PreviewTestElement = reloaded.functions.flexibleFactoryChart(data);
+  assert.match(previewText(restored), /Series \(5\)/);
+  assert.equal(previewNodes(restored).find((node) => node.textContent === "Normalized")?.attrs.get("aria-pressed"), "true");
 });
 
 test("preview Factory ignores superseded and detached range responses", async () => {
@@ -3041,9 +3112,11 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v20", "ostrom-shell-v18", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v21", "ostrom-shell-v18", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
-    const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"], ["ostrom-preview-theme", "system"]];
+    const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"],
+      ["ostrom-preview-theme", "system"], ["ostrom-preview-trends-series", '["shippedUnits"]'],
+      ["ostrom-preview-trends-normalized", "true"]];
     const localItems = new Map([...preferences, ["ostrom-snapshot-v1:/v1/health/summary", "legacy snapshot"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];

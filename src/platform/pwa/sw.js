@@ -1,5 +1,5 @@
 // Caches only the static app shell. API data (/v1/*), /legacy and every other path stay on the network.
-const shellCache = "ostrom-shell-v20";
+const shellCache = "ostrom-shell-v21";
 const shellTypes = new Map([
   ["/", "text/html"],
   ["/manifest.webmanifest", "application/manifest+json"],
