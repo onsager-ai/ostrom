@@ -1846,10 +1846,13 @@ export class PlatformStore {
         challenge.id, decisionDigest(decision), now, clientOrigin, retracts);
       this.db.prepare("INSERT INTO decision_outbox (audit_id, client_request_id, wb_msg_id) VALUES (?, ?, ?)")
         .run(auditId, clientRequestId, randomUUID());
-      this.recordOperatorAudit({
-        actor: actor.email, action: action === "retract" ? "decision_resolve" : `decision_${action}`,
-        connectorKind: null, clientRequestId, detail: { decisionId: id, deliveryId: auditId }, outcome: "succeeded",
-      });
+      // Keep approvals and deferrals visible in the existing M4 audit. The decision audit records all three actions.
+      if (action !== "retract") {
+        this.recordOperatorAudit({
+          actor: actor.email, action: `decision_${action}`,
+          connectorKind: null, clientRequestId, detail: { decisionId: id, deliveryId: auditId }, outcome: "succeeded",
+        });
+      }
       return this.getDecision(id)!;
     });
   }

@@ -1126,7 +1126,6 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   const table = rewindConnectorMigration(db);
   const v22 = auditTableBeforeDecisions(table).replace(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))", "");
   assert.notEqual(v22, table);
-  dropDecisionWriteMigration(db);
   db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version >= 23");
   db.exec(v22);
   const insert = (mode: string | null) => db.prepare(`INSERT INTO operator_audit_log
@@ -1153,7 +1152,6 @@ test("migration 24 preserves existing audit rows and appends intents", (t) => {
   const table = rewindConnectorMigration(db);
   const v23 = auditTableBeforeDecisions(table).replace("'intent', ", "");
   assert.notEqual(v23, table);
-  dropDecisionWriteMigration(db);
   db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version >= 24");
   db.exec(v23);
   const insert = db.prepare(`INSERT INTO operator_audit_log
@@ -1181,7 +1179,6 @@ test("migration 25 keeps version 24 audit entries and permits connector-free dec
   const table = rewindConnectorMigration(db);
   const v24 = auditTableBeforeDecisions(table);
   assert.notEqual(v24, table);
-  dropDecisionWriteMigration(db);
   db.exec("DROP TABLE operator_audit_log; DELETE FROM platform_schema_version WHERE version >= 25");
   db.exec(v24);
   const insert = db.prepare(`INSERT INTO operator_audit_log (occurred_at, actor, connector_kind, action, outcome, detail_json)
