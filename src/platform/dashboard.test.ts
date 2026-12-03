@@ -2267,6 +2267,30 @@ function operationsFixture() {
   return { responseFor, occurredAt, expiry, goal, alerts, lane, health };
 }
 
+test("view readiness follows navigation and clears when the session ends", async () => {
+  let expired = false;
+  const browser = await previewFunctions(true, operationsFixture().responseFor, {
+    hash: "#home",
+    respond: () => expired ? { ok: false, status: 401 } : undefined,
+  });
+  const { dataset } = browser.element("view");
+  await browserTurn();
+  assert.equal(dataset.viewReady, "home");
+
+  for (const [hash, viewKey] of [["#lanes", "lanes"], ["#analytics", "analytics"], ["#lane/platform", "lane-detail"]] as const) {
+    browser.navigate(hash);
+    assert.equal(Object.hasOwn(dataset, "viewReady"), false);
+    await browserTurn();
+    assert.equal(dataset.viewReady, viewKey);
+  }
+
+  expired = true;
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.equal(browser.element("page-title").textContent, "Session ended");
+  assert.equal(Object.hasOwn(dataset, "viewReady"), false);
+});
+
 test("Home prioritizes owner decisions and keeps the Inbox and detail in its stack", async () => {
   const fixture = operationsFixture();
   const followUp = { id: "fixture-follow-up", authority: "owner", title: "Routine fixture follow-up", status: "pending", urgency: "digest",

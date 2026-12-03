@@ -7,7 +7,7 @@ const releaseCard = '.fleet-card:has(.fleet-lane-title:text-is("Release Engineer
 const flows = [
   ["home", "#home", async (page) => {
     await page.locator('.home-decisions .t1:text-is("Approve the mobile release")').waitFor();
-    await page.locator('#view .home-lanes a[href="#lanes"]').waitFor();
+    await page.locator('#view .home-lanes .row').waitFor();
   }],
   ["lanes", "#lanes", async (page) => {
     await page.getByText("Waiting on Worker", { exact: true }).waitFor();

@@ -1192,6 +1192,7 @@ dialog.fleet-inspector {
     const view = byId("view");
     syncAnalyticsSection = undefined;
     view.classList.remove("flush");
+    delete view.dataset.viewReady;
     view.replaceChildren(note("Sign in again to keep using the dashboard. Data cached on this device was cleared."),
       group("div", "lineup", button("Sign in again", () => location.reload(), "btn-primary")));
   }
@@ -1360,6 +1361,7 @@ dialog.fleet-inspector {
         snapshot.loads[index].shown = true;
       });
       if (snapshot.loads.some(({ shown }) => shown)) {
+        if (snapshot.loads.some(({ target, shown }) => target && shown)) byId("view").dataset.viewReady = snapshot.viewKey;
         trackedFreshness = extractFreshness(results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []));
         snapshot.updatedAt = cachedAt;
         if (snapshot.retry) showRefreshFailure(snapshot, ...snapshot.retry);
@@ -1552,6 +1554,7 @@ dialog.fleet-inspector {
         load.render(results[index]);
         load.shown = true;
       });
+      byId("view").dataset.viewReady = snapshot.viewKey;
       trackedFreshness = extractFreshness(results);
       snapshot.updatedAt = Date.now();
       snapshot.retry = undefined;
@@ -5320,6 +5323,7 @@ dialog.fleet-inspector {
 
     syncAnalyticsSection = undefined;
     view.classList.remove("flush");
+    delete view.dataset.viewReady;
     view.replaceChildren();
     refreshGeneration++;
     activeView = undefined;
@@ -5329,7 +5333,8 @@ dialog.fleet-inspector {
     if (!token && !proxyAuth) {
       view.append(note("Open the CLI’s dashboard URL with its token fragment."));
     } else {
-      const snapshot = { updatedAt: null, restore: focus ? { entry, anchor: opener } : undefined, loads: [{
+      const viewKey = selected.slug ? "lane-detail" : selected.key ? "adoption-detail" : selected.page;
+      const snapshot = { viewKey, updatedAt: null, restore: focus ? { entry, anchor: opener } : undefined, loads: [{
         request: () => Promise.all([read("/v1/hosts"), read(pendingDecisionsPath)]),
         render: renderStatus,
       }] };
