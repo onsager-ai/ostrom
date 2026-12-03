@@ -3288,18 +3288,27 @@ export class PlatformStore {
       SELECT repository, number FROM github_pr_check
       WHERE (rollup_state = 'closed' OR merged_checked_at IS NOT NULL) AND updated_at >= ?
       ORDER BY updated_at DESC, repository, number LIMIT ?
+    ), selected AS (
+      SELECT repository, number, head_sha, is_draft, rollup_state, total_checks, failed_checks, consecutive_failures,
+        failure_streak, last_checked_at, merged_checked_at, last_error, updated_at
+      FROM github_pr_check
+      WHERE rollup_state != 'closed' AND merged_checked_at IS NULL
+      UNION
+      SELECT ci.repository, ci.number, ci.head_sha, ci.is_draft, ci.rollup_state, ci.total_checks, ci.failed_checks,
+        ci.consecutive_failures, ci.failure_streak, ci.last_checked_at, ci.merged_checked_at, ci.last_error, ci.updated_at
+      FROM github_pr_check AS ci JOIN t3_thread_pr AS pr
+        ON lower(pr.pr_host) = 'github.com' AND lower(pr.repository) = ci.repository AND pr.number = ci.number
+      WHERE pr.state = 'open' OR pr.state IS NULL
+      UNION
+      SELECT ci.repository, ci.number, ci.head_sha, ci.is_draft, ci.rollup_state, ci.total_checks, ci.failed_checks,
+        ci.consecutive_failures, ci.failure_streak, ci.last_checked_at, ci.merged_checked_at, ci.last_error, ci.updated_at
+      FROM recent_closed AS recent JOIN github_pr_check AS ci USING (repository, number)
     )
     SELECT repository, number, head_sha AS headSha, is_draft AS isDraft, rollup_state AS rollupState,
       total_checks AS totalChecks, failed_checks AS failedChecks, consecutive_failures AS consecutiveFailures,
       failure_streak AS failureStreak, last_checked_at AS lastCheckedAt, merged_checked_at AS mergedCheckedAt,
       last_error AS lastError, updated_at AS updatedAt
-    FROM github_pr_check AS ci
-    WHERE (rollup_state != 'closed' AND merged_checked_at IS NULL)
-      OR EXISTS (SELECT 1 FROM t3_thread_pr AS pr WHERE lower(pr.pr_host) = 'github.com'
-        AND lower(pr.repository) = ci.repository AND pr.number = ci.number
-        AND (pr.state = 'open' OR (pr.state IS NULL AND pr.watching = 1)))
-      OR EXISTS (SELECT 1 FROM recent_closed WHERE recent_closed.repository = ci.repository AND recent_closed.number = ci.number)
-    ORDER BY repository, number`, recentSince, recentLimit)
+    FROM selected ORDER BY repository, number`, recentSince, recentLimit)
       .map((row) => ({ ...row, isDraft: row.isDraft === 1 }));
   }
 

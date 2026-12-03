@@ -947,6 +947,16 @@ ${operatorAuditIndexesAndTriggers}
     VALUES ('decision_delivery_failed', 'decision_delivery_failed', 'decision outbox', '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
   `,
   `ALTER TABLE spend_rollup ADD COLUMN dashboard_estimate_json TEXT;`,
+  `
+  CREATE INDEX IF NOT EXISTS idx_t3_thread_pr_lookup
+    ON t3_thread_pr(lower(pr_host), lower(repository), number);
+  CREATE INDEX IF NOT EXISTS idx_github_pr_check_recent_closed
+    ON github_pr_check(updated_at DESC, repository, number)
+    WHERE rollup_state = 'closed' OR merged_checked_at IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_github_pr_check_open
+    ON github_pr_check(repository, number)
+    WHERE rollup_state != 'closed' AND merged_checked_at IS NULL;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
