@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
+import { startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "./m4-write-policy.ts";
 import { startStatusMcp } from "./status-mcp.ts";
@@ -171,19 +171,33 @@ test("status MCP OAuth, transport and tool discovery", async () => {
       try {
         const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
         const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
-        const decision = store.createDecision({
+        const input = {
           authority: "owner", category: "release", urgency: "digest", title: "Review release",
           recommendation: "Wait for review", requestedBy: "fixture-team",
-        });
+        } as const;
+        const decision = store.createDecision(input);
         const { confirmationToken } = store.issueOwnerDecisionChallenge(decision.id, "defer", owner);
-        store.recordOwnerDecision(decision.id, "defer", owner, confirmationToken, null, "https://dashboard.example.test");
-        const { audit_id } = store.pendingDecisionDeliveries()[0]!;
-        const client = new PlatformApiClient(config.socketPath);
+        const note = "Fixture owner note";
+        const origin = "https://dashboard.example.test";
+        store.recordOwnerDecision(decision.id, "defer", owner, confirmationToken, note, origin);
+        const { audit_id, confirmed_at, decision_sha256 } = store.pendingDecisionDeliveries()[0]!;
         const verify = async (id: string) => (await json<{ result: { isError?: boolean; content: [{ text: string }] } }>(
           await rpc(token, "tools/call", { name: "decision_verify", arguments: { audit_id: id } }))).result;
         const found = await verify(audit_id);
         assert.equal(found.isError, undefined);
-        assert.deepEqual(JSON.parse(found.content[0].text), await client.request("GET", `/v1/decisions/audit/${audit_id}`));
+        assert.deepEqual(JSON.parse(found.content[0].text), {
+          audit_id, decision_id: decision.id, action: "deferred", active: true, decision_sha256, created_at: confirmed_at,
+        });
+        const serialized = JSON.stringify(found);
+        for (const value of ["actor", "sub", "email", "note", "client_origin", actor.sub, actor.email, note, origin]) {
+          assert(!serialized.includes(value), `decision_verify exposed ${value}`);
+        }
+        const custom = store.createDecision({ ...input, id: `decision-${actor.sub}` });
+        const prepared = store.issueOwnerDecisionChallenge(custom.id, "defer", owner);
+        store.recordOwnerDecision(custom.id, "defer", owner, prepared.confirmationToken, null, origin);
+        const customAudit = store.pendingDecisionDeliveries().find(({ decision_id }) => decision_id === custom.id)!;
+        assert.equal(JSON.parse((await verify(customAudit.audit_id)).content[0].text).decision_id, null);
+
         assert.equal((await verify("audit_missing")).isError, true);
       } finally {
         await api.close();

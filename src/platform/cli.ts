@@ -15,7 +15,7 @@ import {
 
 import {
   collectKirznerSocketPath, defaultPlatformDbPath, defaultPlatformSocketPath, dispatchPlatformRequest,
-  PlatformApiClient, startPlatformApiServer,
+  PlatformApiClient, PlatformApiError, startPlatformApiServer,
 } from "./api.ts";
 import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, pageViewTableRows, publishedPostLines, syncKirznerAdoption } from "./adoption.ts";
 import type { KirznerCollectionOptions } from "./adoption.ts";
@@ -32,10 +32,10 @@ import { isDigestWindow } from "./digest.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
 import { startStatusMcp } from "./status-mcp.ts";
 import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from "./status-mcp-oauth.ts";
-import { PlatformStore } from "./store.ts";
+import { PlatformNotFoundError, PlatformStore } from "./store.ts";
 import { T3HostSupervisor } from "./t3-supervisor.ts";
 import { decisionCategories } from "./types.ts";
-import type { AdoptionSummary, DecisionVerification, Goal, Lane } from "./types.ts";
+import type { AdoptionSummary, DecisionAudit, DecisionVerification, Goal, Lane } from "./types.ts";
 
 function usage(program: "ostrom" | "ostrom-platform"): string {
   return `usage: ${program} [--db <path> | --socket <path>] [--json] <command>
@@ -46,7 +46,9 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
   decision show <id>
   decision answer <id> --status approved|rejected --by ACTOR --answer TEXT_OR_JSON [--rationale TEXT]
   decision supersede <id> --by-decision ID --by ACTOR [--rationale TEXT]
-  decision verify <audit-id|decision-id>
+  decision verify <decision-id>
+  decision verify <audit-id> [--action approved|deferred]
+  decision verify --audit <audit-id> [--action approved|deferred]
   lane create --slug SLUG --name NAME [--priority N] [--owner-agent ID]
   lane list
   lane show <slug>
@@ -106,6 +108,7 @@ type Call = (method: "GET" | "POST" | "PUT", path: string, body?: unknown) => Pr
 type Result = { data: unknown; exitCode?: number; text?: string };
 
 const pilotAttemptBatchLimit = 512 * 1024;
+const decisionAuditIdPattern = /^audit_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function pilotAttemptBatches(payload: unknown): unknown[] {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return [payload];
@@ -225,7 +228,7 @@ const commands = new Map<string, { operands: number; optionalOperand?: boolean; 
   ["decision show", { operands: 1, flags: "" }],
   ["decision answer", { operands: 1, flags: "status by answer rationale" }],
   ["decision supersede", { operands: 1, flags: "by-decision by rationale" }],
-  ["decision verify", { operands: 1, flags: "" }],
+  ["decision verify", { operands: 1, optionalOperand: true, flags: "audit action" }],
   ["lane create", { operands: 0, flags: "slug name priority owner-agent" }],
   ["lane list", { operands: 0, flags: "" }],
   ["lane show", { operands: 1, flags: "" }],
@@ -548,7 +551,26 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         supersededById: required("by-decision"), actor: required("by"), rationale: optional("rationale"),
       }) };
     case "decision verify": {
-      if (operand.startsWith("audit_")) return { data: await call("GET", `/v1/decisions/audit/${id}`) };
+      const explicitAuditId = flags.has("--audit") ? required("audit") : undefined;
+      if (explicitAuditId !== undefined && operand !== "") throw new UsageError("provide only one ID for decision verify");
+      if (explicitAuditId === undefined && operand === "") throw new UsageError("decision verify requires an ID");
+      const auditId = explicitAuditId ?? (decisionAuditIdPattern.test(operand) ? operand : undefined);
+      const expectedAction = optional("action");
+      if (auditId !== undefined) {
+        const action = expectedAction ?? "approved";
+        if (action !== "approved" && action !== "deferred") throw new UsageError("--action must be approved or deferred");
+        try {
+          const audit = await call("GET", `/v1/decisions/audit/${encodeURIComponent(auditId)}`) as DecisionAudit;
+          const reason = audit.active !== true ? "Decision audit is inactive (retracted)"
+            : audit.action !== action ? `Decision audit action is '${audit.action}', expected '${action}'` : undefined;
+          return reason === undefined ? { data: audit } : { data: { ...audit, reason }, exitCode: 1, text: reason };
+        } catch (error) {
+          if (!(error instanceof PlatformNotFoundError || (error instanceof PlatformApiError && error.status === 404))) throw error;
+          const reason = "Decision audit not found";
+          return { data: { audit_id: auditId, reason }, exitCode: 1, text: reason };
+        }
+      }
+      if (expectedAction !== undefined) throw new UsageError("--action requires an audit ID");
       const result = await call("GET", `/v1/decisions/${id}/verify`) as DecisionVerification;
       return { data: result, exitCode: result.valid ? 0 : 1, text: result.reason };
     }

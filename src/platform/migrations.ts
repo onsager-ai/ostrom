@@ -97,6 +97,18 @@ const operatorAuditIndexesAndTriggers = `
     BEGIN SELECT RAISE(ABORT, 'operator_audit_log is append-only'); END;
 `;
 
+const decisionReadView = `
+  CREATE VIEW decision_read AS
+    SELECT d.id, d.lane_id, d.authority, d.category, d.urgency, d.title, d.evidence_json, d.recommendation,
+      d.options_json, CASE WHEN r.audit_id IS NULL THEN d.status ELSE 'retracted' END AS status, d.requested_by,
+      d.decided_by, d.answer_json, d.rationale, d.superseded_by_id, d.created_at, d.decided_at, d.expires_at,
+      o.delivery_status
+    FROM decision d
+    LEFT JOIN decision_audit a ON a.decision_id = d.id AND a.action <> 'retracted'
+    LEFT JOIN decision_audit r ON r.retracts_audit_id = a.audit_id
+    LEFT JOIN decision_outbox o ON o.audit_id = coalesce(r.audit_id, a.audit_id);
+`;
+
 const migrations = [
   `
   CREATE TABLE lane (
@@ -910,15 +922,29 @@ ${operatorAuditIndexesAndTriggers}
     CHECK ((delivery_status = 'delivered') = (delivered_at IS NOT NULL))
   ) STRICT;
 
-  CREATE VIEW decision_read AS
-    SELECT d.id, d.lane_id, d.authority, d.category, d.urgency, d.title, d.evidence_json, d.recommendation,
-      d.options_json, CASE WHEN r.audit_id IS NULL THEN d.status ELSE 'retracted' END AS status, d.requested_by,
-      d.decided_by, d.answer_json, d.rationale, d.superseded_by_id, d.created_at, d.decided_at, d.expires_at,
-      o.delivery_status
-    FROM decision d
-    LEFT JOIN decision_audit a ON a.decision_id = d.id AND a.action <> 'retracted'
-    LEFT JOIN decision_audit r ON r.retracts_audit_id = a.audit_id
-    LEFT JOIN decision_outbox o ON o.audit_id = coalesce(r.audit_id, a.audit_id);
+  ${decisionReadView}
+  `,
+  `
+  DROP VIEW decision_read;
+
+  CREATE TABLE decision_outbox_next (
+    audit_id TEXT PRIMARY KEY REFERENCES decision_audit(audit_id),
+    client_request_id TEXT NOT NULL UNIQUE,
+    wb_msg_id TEXT NOT NULL UNIQUE,
+    delivery_status TEXT NOT NULL DEFAULT 'pending' CHECK (delivery_status IN ('pending', 'pending_retry', 'delivered', 'failed')),
+    delivered_at TEXT,
+    thread_mismatches INTEGER NOT NULL DEFAULT 0 CHECK (thread_mismatches >= 0),
+    CHECK ((delivery_status = 'delivered') = (delivered_at IS NOT NULL))
+  ) STRICT;
+  INSERT INTO decision_outbox_next (rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at)
+    SELECT rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at FROM decision_outbox;
+  DROP TABLE decision_outbox;
+  ALTER TABLE decision_outbox_next RENAME TO decision_outbox;
+
+  ${decisionReadView}
+
+  INSERT INTO policy_rule (id, code, source_ref, params_json, enabled, updated_at)
+    VALUES ('decision_delivery_failed', 'decision_delivery_failed', 'decision outbox', '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
   `,
 ];
 

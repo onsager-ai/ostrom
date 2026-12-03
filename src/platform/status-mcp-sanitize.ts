@@ -1,7 +1,7 @@
 import { PlatformApiClient } from "./api.ts";
 import type { generateOwnerDigest, DigestWindow } from "./digest.ts";
 import { isOwnerPageAlert, type readPlatformHealth } from "./policy-observer.ts";
-import { mentionsPrivateIdentifier, privateHostAgentIdentifiers, privateTextPatterns } from "./status-mcp-redaction.ts";
+import { containsPrivateStatusText, mentionsPrivateIdentifier, privateHostAgentIdentifiers, privateTextPatterns } from "./status-mcp-redaction.ts";
 import { decisionAuthorities, decisionCategories, decisionUrgencies, laneStatuses } from "./types.ts";
 import type { AdoptionSummary, Decision, DecisionAudit, Goal, JsonValue, Lane } from "./types.ts";
 
@@ -146,7 +146,15 @@ export function createStatusReader(socketPath: string) {
       return (await readDetails("01:00Z")).decisions;
     },
     async decisionVerify(auditId: string) {
-      return get<DecisionAudit>(`/v1/decisions/audit/${encodeURIComponent(auditId)}`);
+      const audit = await get<DecisionAudit>(`/v1/decisions/audit/${encodeURIComponent(auditId)}`);
+      return {
+        audit_id: audit.audit_id,
+        decision_id: containsPrivateStatusText(audit.decision_id, [audit.actor.sub, audit.actor.email]) ? null : audit.decision_id,
+        action: audit.action,
+        active: audit.active,
+        decision_sha256: audit.decision_sha256,
+        created_at: audit.confirmed_at,
+      };
     },
     async readLatestDigest(window: DigestWindow) {
       const [{ snapshot, adoption, lanes, decisions }, spendSnapshot] = await Promise.all([readDetails(window), spend()]);

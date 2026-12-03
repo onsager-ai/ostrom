@@ -16,7 +16,7 @@ const tools = [
   { name: "status_summary", description: "Read aggregate platform health, adoption counts, and spend availability." },
   { name: "list_lanes", description: "List lanes and their current goals." },
   { name: "list_open_decisions", description: "List pending decisions and their options." },
-  { name: "decision_verify", description: "Verify a recorded owner decision by audit ID, including any retraction and delivery status." },
+  { name: "decision_verify", description: "Read a recorded owner decision's action and whether it is still active, by audit ID." },
   { name: "read_latest_digest", description: "Read a sanitized digest for the requested window." },
 ].map((tool) => ({
   ...tool,
