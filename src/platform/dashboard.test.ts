@@ -940,7 +940,8 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   const hoverBlock = /@media \(hover: hover\) \{\n((?:  .*\n)+)\}/.exec(html)?.[1] ?? "";
   for (const rule of hoverRules) assert(hoverBlock.includes(rule), rule);
   // The fixed tab bar, the home indicator and breathing room are reserved below every view.
-  assert.match(html, /\.view, \.view\.flush \{ padding-bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-offset\) \+ env\(safe-area-inset-bottom\) \+ 32px\) \}/);
+  assert.match(html, /\.view, \.view\.flush \{ padding-bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-offset\) \+ env\(safe-area-inset-bottom\) \+ 40px\) \}/);
+  assert.match(html, /html \{ scroll-padding-bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-offset\) \+ env\(safe-area-inset-bottom\) \+ 24px\) \}/);
   assert.doesNotMatch(html, /t3-thread:\/\/|\.ts\.net|Open in T3/i);
   assert.doesNotMatch(html, /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b|\bdocument\s*\.\s*write(?:ln)?\b|<[^>]+\son[a-z]+\s*=/i);
   const brand = await readFile(new URL("../../docs/brand/ostrom-mark.svg", import.meta.url), "utf8");
@@ -1257,7 +1258,7 @@ test("preview keeps the icon-only tab bar clear of iOS safe areas and keeps nest
   assert.match(css, /--glass-line: light-dark\(rgba\(0, 0, 0, \.08\), rgba\(255, 255, 255, \.14\)\)/);
   assert.match(css, /--header-glass: light-dark\(rgba\(242, 242, 247, \.82\), rgba\(0, 0, 0, \.78\)\)/);
   assert.match(css, /\.topbar \{[^}]*background: var\(--header-glass\); border-bottom: none/);
-  for (const selector of [/\.topbar/, /\.mobile-bar/, /\.analytics-switch/, /\.circle-btn::before, \.icon-btn::before/]) {
+  for (const selector of [/\.topbar/, /\.mobile-bar/, /\.circle-btn::before, \.icon-btn::before/]) {
     assert.match(css, new RegExp(`${selector.source} \\{[^}]*backdrop-filter: blur\\(20px\\) saturate\\(180%\\); -webkit-backdrop-filter: blur\\(20px\\) saturate\\(180%\\)`));
   }
   assert.match(html, /"stroke-width": name === "back" \? "1\.5"/);
@@ -1353,13 +1354,14 @@ test("owner cards show full recommendations, safe evidence, options and reply co
   const decision = { ...decisionInput, id: "decision-options", status: "pending", createdAt: new Date().toISOString(),
     recommendation: "Approve all 4 pairs after the completed review, with the detailed release conditions attached.",
     options: ["Request revisions", { label: "Approve all 4 pairs", recommended: true, description: "Ship now" }, "Defer deadline"],
-    evidence: { Due: "Friday", PR: "https://github.com/example/repo/pull/1", unsafe: "javascript:alert(1)" };
+    evidence: { Due: "Friday", PR: "https://github.com/example/repo/pull/1", unsafe: "javascript:alert(1)" },
+  };
   const choices = functions.decisionChoices(decision);
   assert.deepEqual(Array.from(choices, ({ label }: { label: string }) => label), ["Approve all 4 pairs", "Request revisions", "Defer deadline"]);
   assert.equal(choices[0].recommended, true);
   const card = functions.homeDecision(decision, "Release", () => {});
   assert.match(previewText(card), /detailed release conditions attached/);
-  assert.match(previewText(card), /Due: Friday/);
+  assert.match(previewText(card), /Due:\s+Friday/);
   const links = card.querySelectorAll("a");
   assert(links.some(({ href, attrs }) => href === decision.evidence.PR && attrs.get("rel") === "noopener noreferrer"));
   assert(!links.some(({ href }) => href?.startsWith("javascript:")));
@@ -1659,7 +1661,12 @@ test("Analytics tabs use accessible line icons and show only the active label", 
   const { functions } = await previewFunctions(true, operationsFixture().responseFor);
   const target = mockPreviewElement("div");
   functions.analyticsView(target);
-  const tabs = target.children[0]?.children.slice(0, 4) ?? [];
+  const wrapper = target.children[0];
+  const switcher = wrapper?.children[0];
+  assert.equal(wrapper?.className, "analytics-switch-sticky");
+  assert.equal(switcher?.className, "analytics-switch");
+  assert.equal(switcher?.attrs.get("aria-label"), "Analytics sections");
+  const tabs = switcher?.children.slice(0, 4) ?? [];
   assert.deepEqual(tabs.map((tab) => tab.attrs.get("aria-label")), ["Spend", "Throughput", "Quality", "Adoption"]);
   for (const tab of tabs) {
     assert.equal(tab.title, tab.attrs.get("aria-label"));
@@ -1674,6 +1681,10 @@ test("Analytics tabs use accessible line icons and show only the active label", 
   assert.equal(tabs[0]?.attrs.has("aria-current"), false);
   assert.equal(tabs[2]?.attrs.get("aria-current"), "location");
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /\.analytics-switch-sticky \{[^}]*position: sticky; top: var\(--analytics-top\); z-index: 4; background: var\(--canvas\)/);
+  const pillRule = /\.analytics-switch \{[^}]*\}/.exec(html)?.[0] ?? "";
+  assert.match(pillRule, /background: light-dark\(#e3e3e9, #2c2c2e\)/);
+  assert.doesNotMatch(pillRule, /position: sticky|backdrop-filter/);
   assert.match(html, /\.analytics-tab \.tab-label \{ display: none \}/);
   assert.match(html, /\.analytics-tab\[aria-current\] \.tab-label \{ display: inline \}/);
   assert.match(html, /aria-label", "More analytics sections"/);
@@ -1737,8 +1748,9 @@ test("flexible Factory trends scale the Nov baseline and sub-dollar USD without 
   const promptPlot = previewNodes(promptChart).find((node) => node.attrs.get("class") === "trend-plot");
   assert(promptPlot);
   assert.match(previewText(promptChart), /Nov baseline/);
-  assert.equal(Number(previewNodes(promptPlot).find((node) => node.attrs.get("stroke-dasharray") === "4 3")?.attrs.get("y1")), 12);
-  assert(previewNodes(promptPlot).some((node) => node.tag === "text" && node.textContent === "53"));
+  const baselineY = Number(previewNodes(promptPlot).find((node) => node.attrs.get("stroke-dasharray") === "4 3")?.attrs.get("y1"));
+  assert.equal(baselineY, 181 - (181 - 12) * (53 / 80));
+  assert(previewNodes(promptPlot).some((node) => node.tag === "text" && node.textContent === "80"));
   const usd = await previewFunctions(true, undefined, { storage: new Map([
     ["ostrom-preview-trends-series", '["pricedUsd"]'],
   ]) });
@@ -1746,9 +1758,7 @@ test("flexible Factory trends scale the Nov baseline and sub-dollar USD without 
   const usdPlot = previewNodes(usdChart).find((node) => node.attrs.get("class") === "trend-plot");
   assert(usdPlot);
   const usdLabels = previewNodes(usdPlot).filter((node) => node.tag === "text" && String(node.attrs.get("y")) !== "207");
-  assert.equal(usdLabels.length, 5);
-  assert(usdLabels.every((node) => node.textContent.startsWith("$")));
-  assert.equal(usdLabels[4]?.textContent, "$0.5");
+  assert.deepEqual(usdLabels.map((node) => node.textContent), ["$0", "$0.2", "$0.4", "$0.6", "$0.8"]);
   const hourly = await previewFunctions(true);
   const hourlyChart: PreviewTestElement = hourly.functions.flexibleFactoryChart({ granularity: "hour", series: [
     { bucket: "2026-11-28T09", label: "09:00", shippedUnits: 1 },
@@ -1756,6 +1766,20 @@ test("flexible Factory trends scale the Nov baseline and sub-dollar USD without 
   const hourlyReadout = previewNodes(hourlyChart).find((node) => node.className === "trend-readout");
   assert(hourlyReadout);
   assert.match(previewText(hourlyReadout), /2026-11-28 09:00 UTC/);
+});
+
+test("flexible Factory trends round count and USD axes up to readable ticks", async () => {
+  const { functions } = await previewFunctions(true, undefined, { storage: new Map([
+    ["ostrom-preview-trends-series", '["shippedUnits","pricedUsd"]'],
+  ]) });
+  const chart: PreviewTestElement = functions.flexibleFactoryChart({ granularity: "day", series: [
+    { bucket: "2026-12-03", shippedUnits: 198, pricedUsd: 81.25 },
+  ] });
+  const plot = previewNodes(chart).find((node) => node.attrs.get("class") === "trend-plot");
+  assert(plot);
+  const ticks = previewNodes(plot).filter((node) => node.tag === "text" && node.attrs.get("y") !== "207")
+    .map((node) => node.textContent);
+  assert.deepEqual(ticks, ["0", "$0", "50", "$25", "100", "$50", "150", "$75", "200", "$100"]);
 });
 
 test("preview Factory ignores superseded and detached range responses", async () => {

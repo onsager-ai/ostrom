@@ -645,16 +645,17 @@ dialog.fleet-inspector {
   justify-self: start; margin: -6px 0 4px 24px; min-width: 44px; min-height: 44px;
   padding-inline: 8px; color: var(--muted); font-size: 13px; text-decoration: underline;
 }
-.analytics-switch {
+.analytics-switch-sticky {
   --analytics-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 52px);
-  position: sticky; top: var(--analytics-top); z-index: 4; display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 4px;
+  position: sticky; top: var(--analytics-top); z-index: 4; background: var(--canvas);
+  margin-inline: -20px; padding: 6px 20px;
+}
+.analytics-switch {
+  display: flex; justify-content: space-around; min-width: 0; gap: 2px; padding: 4px;
   border: 1px solid var(--glass-line); border-radius: var(--pill);
-  background: light-dark(rgba(225, 225, 231, .82), rgba(44, 44, 46, .78));
-  backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: light-dark(#e3e3e9, #2c2c2e);
 }
 .analytics-switch button { min-width: 44px; min-height: 44px; font-size: 15px; color: var(--muted); white-space: nowrap }
-.analytics-switch { display: flex; justify-content: space-around; min-width: 0 }
 .analytics-switch > .analytics-tab { display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1 1 44px; padding-inline: 6px }
 .analytics-tab svg, .analytics-more svg { width: 18px; height: 18px; flex: none }
 .analytics-tab .tab-label { display: none }
@@ -681,7 +682,7 @@ dialog.fleet-inspector {
 .trend-readout { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 4px 12px; padding: 10px; border-radius: var(--radius-row); background: var(--raised) }
 .trend-readout strong { grid-column: 1 / -1 }
 .trend-partial { color: var(--amber); font-weight: 650 }
-.analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 114px) }
+.analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 120px) }
 .analytics-section .seg button { min-width: 44px }
 .analytics-section:last-child { min-height: calc(100dvh - 160px); align-content: start }
 .spend-estimates { display: grid; gap: 10px }
@@ -763,15 +764,20 @@ dialog.fleet-inspector {
     padding-block: max(env(safe-area-inset-top, 0px), 6px) 6px;
   }
   .topbar-left { min-height: 44px }
-  .analytics-switch { --analytics-top: calc(max(env(safe-area-inset-top, 0px), 6px) + 50px) }
-  .analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 6px) + 112px) }
+  .analytics-switch-sticky {
+    --analytics-top: calc(max(env(safe-area-inset-top, 0px), 6px) + 50px);
+    margin-inline: calc(-14px - env(safe-area-inset-left)) calc(-14px - env(safe-area-inset-right));
+    padding-inline: calc(14px + env(safe-area-inset-left)) calc(14px + env(safe-area-inset-right));
+  }
+  .analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 6px) + 118px) }
   .analytics-section:last-child { min-height: calc(100dvh - var(--tabbar) - 142px) }
   .topbar .brand-mark { display: block }
   #page-title { font-size: 18px; line-height: 1.15; font-weight: 700 }
   #snapshot-age { flex: none; max-width: 52%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   .view { padding: 2px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left)) }
   /* Reserve the floating tab bar, the home indicator and breathing room so the last row is never hidden. */
-  .view, .view.flush { padding-bottom: calc(var(--tabbar) + var(--tabbar-offset) + env(safe-area-inset-bottom) + 32px) }
+  .view, .view.flush { padding-bottom: calc(var(--tabbar) + var(--tabbar-offset) + env(safe-area-inset-bottom) + 40px) }
+  html { scroll-padding-bottom: calc(var(--tabbar) + var(--tabbar-offset) + env(safe-area-inset-bottom) + 24px) }
   .snapshot-banner { margin-inline: 14px }
   .inbox-head { padding-inline: 14px }
   .inbox { grid-template-columns: minmax(0, 1fr); padding-inline: 14px }
@@ -788,6 +794,8 @@ dialog.fleet-inspector {
   .seg.wide button, .subtabs a, .subtabs button { padding-inline: 8px }
   .analytics-switch button { flex: 1 1 auto; white-space: nowrap }
   .analytics-switch button { font-size: 13px }
+  .trend-card { gap: 8px }
+  .trend-plot { max-height: 215px }
   .inbox-head .seg.wide button { flex: 1 1 auto; padding-inline: 4px }
   .metadata { grid-template-columns: minmax(88px, 1fr) minmax(0, 2.4fr) }
   .chart-plot { height: 128px; margin-left: 32px }
@@ -1922,6 +1930,13 @@ dialog.fleet-inspector {
   }
   const trendSelection = selectedTrendSeries();
   let trendNormalized = preference(trendNormalizedKey) === "true";
+  function niceAxisMax(rawMax) {
+    const rawStep = rawMax / 4;
+    const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+    const normalized = Number((rawStep / magnitude).toPrecision(15));
+    const step = [1, 2, 2.5, 5, 10].find((candidate) => candidate >= normalized);
+    return Number((step * magnitude * 4).toPrecision(15));
+  }
   function flexibleFactoryChart(data) {
     const root = group("div", "stack trend-card");
     const picker = group("div", "trend-picker");
@@ -1991,8 +2006,8 @@ dialog.fleet-inspector {
         const max = Math.max(0, ...active.filter((series) => series.axis === axis).map((series) => maxima.get(series.key)));
         return max > 0 ? max : 1;
       };
-      const countMax = Math.max(axisMax("Count"), Number.isFinite(baseline) ? baseline : 0);
-      const usdMax = axisMax("USD");
+      const countMax = niceAxisMax(Math.max(axisMax("Count"), Number.isFinite(baseline) ? baseline : 0));
+      const usdMax = niceAxisMax(axisMax("USD"));
       const y = (value, series) => bottom - (bottom - top) * (trendNormalized
         ? value / (maxima.get(series.key) || 1) : value / (series.axis === "USD" ? usdMax : countMax));
       const nodes = [];
@@ -2722,7 +2737,7 @@ dialog.fleet-inspector {
       const last = regions.findLastIndex((region) => region.getBoundingClientRect().top <= threshold);
       select(Math.max(last, 0));
     };
-    target.append(switcher, ...regions);
+    target.append(group("div", "analytics-switch-sticky", switcher), ...regions);
     spend.dataset.skeleton = "spend";
     quality.replaceChildren(skeleton(undefined, "Loading quality…"));
     load(spend, () => read("/v1/dashboard"), ({ spend: estimate, sourceFreshness }) => {
