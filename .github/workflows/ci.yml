@@ -23,3 +23,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Install the iPhone preview dependencies
+        working-directory: apps/ios
+        run: npm install --no-package-lock
+      - name: Typecheck the iPhone preview
+        working-directory: apps/ios
+        run: npm run typecheck
