@@ -2095,7 +2095,7 @@ test("Fleet pins stalled lanes and opens the blocker in Session Inspector", asyn
   await browserTurn();
   const view = browser.element("view");
   assert.match(previewText(view), /1 attention · 0 running · 0 idle/);
-  assert.match(previewText(view), /Needs attention.*Blocked lanes Platform Idle Ship the platform Platform · Control Plane Stalled run .*Inspect session.*Active lanes/);
+  assert.match(previewText(view), /Needs attention.*Blocked lanes Platform Idle 3 alerts Ship the platform Platform · Control Plane Stalled run .*Inspect session.*Active lanes/);
   const card = previewNodes(view).find(({ className }) => className.includes("fleet-attention"));
   assert(card);
   const manager = previewNodes(card).find(({ tag, textContent }) => tag === "button" && textContent === "Inspect session");
@@ -2382,10 +2382,6 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
   browser.navigate("#lanes");
   await browserTurn();
   assert.match(previewText(view), /1 attention · 1 running · 3 idle/);
-  const scoreCard = previewNodes(view).find((node) => node.className.includes("fleet-card") &&
-    !node.className.includes("fleet-cards") && /Score lane/.test(previewText(node)));
-  assert(scoreCard);
-  assert(previewNodes(scoreCard).some(({ className, textContent }) => className.includes("pill") && textContent === "2 alerts"));
   const reviewCard = previewNodes(view).find((node) => node.className.includes("fleet-card") &&
     !node.className.includes("fleet-cards") && /Review lane/.test(previewText(node)));
   assert(reviewCard);
@@ -2397,6 +2393,10 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
   previewNodes(view).find(({ textContent }) => textContent === "All lanes")?.events.get("click")?.();
   assert.match(previewText(view), /Paused and archived.*Paused lane.*Archived lane/);
   assert.match(previewText(view), /1 attention · 1 running · 3 idle/);
+  const scoreCard = previewNodes(view).find((node) => node.className.includes("fleet-card") &&
+    !node.className.includes("fleet-cards") && /Score lane/.test(previewText(node)));
+  assert(scoreCard);
+  assert(previewNodes(scoreCard).some(({ className, textContent }) => className.includes("pill") && textContent === "2 alerts"));
 
   const orchestration = previewNodes(view).find(({ href }) => href === "#lanes/orchestration");
   assert(orchestration);
@@ -2444,7 +2444,7 @@ test("Fleet keeps finished and stale sessions out of the overview and pages thei
   const panel = browser.element("fleet-sheet-panel");
   const sheet = browser.element("fleet-lane-sheet");
   const find = (root: PreviewTestElement, label: string) => previewNodes(root).find(({ tag, textContent }) => tag === "button" && textContent === label);
-  assert.match(previewText(view), /0 attention · 1 running · 1 idle .*Platform Running Ship the platform Inspect session A Worker Sol .*History \(403\)/);
+  assert.match(previewText(view), /0 attention · 1 running · 1 idle .*Platform Running 3 alerts Ship the platform Inspect session A Worker Sol .*History \(403\)/);
   assert.doesNotMatch(previewText(view), /Finished task|Stale task|Quiet lane/);
   assert.equal(previewNodes(view).some(({ tag }) => tag === "input" || tag === "form"), false);
   find(view, "1 idle lane")?.events.get("click")?.();
@@ -2688,7 +2688,7 @@ test("Fleet shows lanes without sessions under All lanes", async () => {
   assert.match(previewText(view), /0 attention · 0 running · 1 idle.*No active lanes.*1 idle lane/);
   assert.doesNotMatch(previewText(view), /Platform/);
   previewNodes(view).find(({ textContent }) => textContent === "All lanes")?.events.get("click")?.();
-  assert.match(previewText(view), /Platform Idle Ship the platform Inspect session/);
+  assert.match(previewText(view), /Platform Idle 3 alerts Ship the platform Inspect session/);
 });
 
 test("refresh backs off through 2, 5, 10 and 30 seconds, keeps stale data, and resets on recovery", async () => {
@@ -3530,7 +3530,7 @@ test("Home and Analytics cards each name the data source and age independently",
     .map(({ textContent }) => textContent);
   await browserTurn();
   assert.deepEqual(metadata(), [
-    "Updated 2m ago · Ostrom decisions", "Updated 3h ago · 0 of 1 lanes updated in 24h · Ostrom goals", "Updated 5h ago · stale · GitHub",
+    "Updated 2m ago · Ostrom decisions", "Updated 3h ago · 1 of 1 lanes updated in 24h · Ostrom goals", "Updated 5h ago · stale · GitHub",
   ]);
   browser.navigate("#analytics");
   await browserTurn();

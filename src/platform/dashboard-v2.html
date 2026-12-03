@@ -616,10 +616,6 @@ dialog.fleet-inspector {
 .goal-summary a, .weekly-goal .goal-plan a {
   display: inline-block; min-width: 44px; min-height: 44px; align-content: center; overflow-wrap: anywhere;
 }
-.attention-row { display: grid; gap: 8px; padding: 12px 14px }
-.attention-row .link-row { display: inline-flex; align-items: center; justify-self: start }
-.attention-row .description { overflow-wrap: anywhere }
-.attention-detail-toggle { min-height: 44px; text-decoration: underline }
 .home-lanes .t2 { white-space: normal }
 .pulse-row { display: grid; gap: 0; padding: 0 }
 .pulse-row > a { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 52px; padding: 8px 14px }
@@ -1647,7 +1643,7 @@ dialog.fleet-inspector {
     }
   }
   function updateBadge(decisions) {
-    const pending = decisions?.filter(({ status }) => status === "pending").length;
+    const pending = decisions?.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm").length;
     for (const { page, label, item, badge } of navItems) {
       if (page !== "home") continue;
       badge.textContent = pending ? number(pending) : "";
