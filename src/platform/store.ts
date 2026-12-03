@@ -620,13 +620,15 @@ function encodeDashboardEstimate(input: SpendRollup, until: string): string | nu
       || isoTimestamp(window.until, "window.until") !== bounds.until) {
       throw new PlatformValidationError("invalid dashboardEstimate window");
     }
-    const { usdEst, methodTokens } = window;
-    if (usdEst === null && methodTokens === null) return bounds;
+    const { usdEst, methodTokens, unpricedTokens } = window;
+    if (unpricedTokens !== undefined) number(unpricedTokens, "window.unpricedTokens", { integer: true, min: 0, max: Number.MAX_SAFE_INTEGER });
+    if (usdEst === null && methodTokens === null && !unpricedTokens) return bounds;
     if (!methodTokens) throw new PlatformValidationError("invalid dashboardEstimate method tokens");
     const { exact, proxy, range } = methodTokens;
-    number(usdEst, "window.usdEst", { min: 0 });
     for (const count of [exact, proxy, range]) number(count, "window.methodTokens", { integer: true, min: 0 });
-    return { ...bounds, usdEst, methodTokens: { exact, proxy, range } };
+    if (usdEst !== null || !unpricedTokens || exact || proxy || range) number(usdEst, "window.usdEst", { min: 0 });
+    return { ...bounds, usdEst, methodTokens: { exact, proxy, range },
+      ...(unpricedTokens === undefined ? {} : { unpricedTokens }) };
   });
   return JSON.stringify({ windows });
 }

@@ -156,20 +156,29 @@ test("the dashboard loads Semon rates alongside unchanged calendar rollups", asy
   assert.deepEqual(estimate.windows[2]?.methodTokens, { exact: 1_000_000, proxy: 4_000_000, range: 2_000_000 });
 });
 
-test("the dashboard withholds estimates for token cohorts without rates and rounds shares by largest remainder", () => {
+test("spend windows retain priced totals and round method shares across all tokens", () => {
   const now = "2026-12-03T02:00:00.000Z";
   const at = Date.parse(now);
+  const yesterday = at - 86_400_000;
   const rates = parseDashboardRates([
     ["fixture", "metered-model", "input", null, "mtok", 2, 0, null],
   ]);
   const { windows } = estimateDashboardSpend(now, [
-    ["step", 20261202, "new-model", false, 0, true, 100, 0, 0, 0, 0, null, at - 86_400_000, at - 86_400_000, 100],
+    ["step", 20261202, "new-model", false, 0, true, 100, 0, 0, 0, 0, null, yesterday, yesterday, 100],
+    ["step", 20261202, "catalog-model", false, 0, true, 100, 0, 0, 0, 0, 4, yesterday, yesterday, 100],
+    ["step", 20261202, "onsager/codex/metered-model", false, 0, true, 100, 0, 0, 0, 0, null, yesterday, yesterday, 100],
     ["step", 20261203, "metered-model", false, 0, true, 100, 10, 0, 0, 0, null, at, at, 110],
   ], rates);
-  assert.deepEqual(windows.map(({ usdEst }) => usdEst), [null, null, null, null]);
-  assert(windows.every(({ methodTokens }) => spendMethodShares(methodTokens) === null));
+  assert.deepEqual(windows.map(({ usdEst }) => usdEst), [4.0002, 4.0002, 4.0002, null]);
+  assert.deepEqual(windows.map(({ unpricedTokens }) => unpricedTokens), [100, 100, 100, 110]);
+  assert.deepEqual(windows.map(({ methodTokens, unpricedTokens }) => spendMethodShares(methodTokens, unpricedTokens)), [
+    ...Array.from({ length: 3 }, () => ({ exact: 33.34, proxy: 33.33, range: 0, unpriced: 33.33 })),
+    { exact: 0, proxy: 0, range: 0, unpriced: 100 },
+  ]);
   assert.deepEqual(spendMethodShares({ exact: 1, proxy: 1, range: 1 }), { exact: 33.34, proxy: 33.33, range: 33.33 });
-  assert.deepEqual(spendMethodShares({ exact: 0, proxy: 1, range: 0 }), { exact: 0, proxy: 100, range: 0 });
+  assert.deepEqual(spendMethodShares({ exact: 0, proxy: 1, range: 0 }, 0), { exact: 0, proxy: 100, range: 0 });
+  assert(estimateDashboardSpend(now, [], rates).windows.every(({ usdEst, methodTokens, unpricedTokens }) =>
+    usdEst === 0 && unpricedTokens === 0 && spendMethodShares(methodTokens, unpricedTokens) === null));
 });
 
 test("an optional dashboard query failure preserves all standard Semon rollups", async (t) => {

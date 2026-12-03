@@ -36,6 +36,8 @@ async function serviceWorker(network: Network, { immediateTimeout = false, delet
   const listeners = new Map<string, (event: object) => void>();
   const stores = new Map<string, Map<string, FakeResponse>>();
   const posted: unknown[] = [];
+  let claimed = false;
+  const clientQueries: { claimed: boolean; options: unknown }[] = [];
   const deletedDatabases: string[] = [];
   const fetches: { input: string | { url: string }; init: RequestInit | undefined }[] = [];
   const caches = {
@@ -55,8 +57,12 @@ async function serviceWorker(network: Network, { immediateTimeout = false, delet
     addEventListener(type: string, listener: (event: object) => void) { listeners.set(type, listener); },
     async skipWaiting() {},
     clients: {
-      async claim() {},
-      async matchAll() { return [{ postMessage(message: unknown) { posted.push(structuredClone(message)); } }]; },
+      async claim() { claimed = true; },
+      async matchAll(options: unknown) {
+        clientQueries.push({ claimed, options: structuredClone(options) });
+        const client = { postMessage(message: unknown) { posted.push(structuredClone(message)); } };
+        return claimed ? [client, client] : [client];
+      },
     },
   };
   runInNewContext(source, {
@@ -91,8 +97,8 @@ async function serviceWorker(network: Network, { immediateTimeout = false, delet
   }
   const request = (path: string, { method = "GET", mode = path === "/" ? "navigate" : "no-cors", host = origin } = {}) =>
     ({ request: { url: `${host}${path}`, method, mode } });
-  const shell = () => [...(stores.get("ostrom-shell-v14")?.keys() ?? [])].sort();
-  return { stores, posted, deletedDatabases, fetches, dispatch, request, shell };
+  const shell = () => [...(stores.get("ostrom-shell-v15")?.keys() ?? [])].sort();
+  return { stores, posted, clientQueries, deletedDatabases, fetches, dispatch, request, shell };
 }
 
 test("the service worker precaches only a clean app shell and leaves API, legacy and other requests to the network", async () => {
@@ -188,16 +194,21 @@ test("a slow launch opens the cached shell, and a late 401 still purges it and t
   assert.deepEqual(worker.posted, [{ type: "SESSION_ENDED" }]);
 });
 
-test("activation drops older Ostrom caches and a PURGE_CACHE message drops them all", async () => {
+test("activation drops older Ostrom caches and announces the new shell to windows after claiming them", async () => {
   const worker = await serviceWorker(async (input) => shellResponse(String(input)));
   await worker.dispatch("install");
   worker.stores.set("ostrom-shell-v1", new Map());
-  worker.stores.set("ostrom-shell-v10", new Map());
+  worker.stores.set("ostrom-shell-v14", new Map());
   worker.stores.set("unrelated", new Map());
   await worker.dispatch("activate");
-  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v14", "unrelated"]);
+  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v15", "unrelated"]);
+  assert.deepEqual(worker.clientQueries, [{ claimed: true, options: { type: "window" } }]);
+  assert.deepEqual(worker.posted, [
+    { type: "ostrom-shell-updated", version: "ostrom-shell-v15" },
+    { type: "ostrom-shell-updated", version: "ostrom-shell-v15" },
+  ]);
   await worker.dispatch("message", { data: { type: "IGNORED" } });
-  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v14", "unrelated"]);
+  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v15", "unrelated"]);
   assert.deepEqual(worker.deletedDatabases, []);
   await worker.dispatch("message", { data: { type: "PURGE_CACHE" } });
   assert.deepEqual([...worker.stores.keys()], ["unrelated"]);
