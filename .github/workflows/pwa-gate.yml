@@ -39,7 +39,7 @@ jobs:
           sidecar=$(sed -n 's/^Sidecar: //p' browser-install.log)
           test -f "$sidecar/node_modules/playwright/index.mjs"
           printf 'DUHEM_SIDECAR_DIR=%s\n' "$sidecar" >> "$GITHUB_ENV"
-      - name: Verify the populated mobile dashboard
+      - name: Verify the populated mobile and desktop dashboard
         env:
           PWA_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: bash scripts/pwa-gate/run.sh

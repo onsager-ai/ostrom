@@ -163,7 +163,7 @@ if (!candidateUrl || !output || !candidateSha || !baseSha || !process.env.DUHEM_
 }
 
 const states = flows.flatMap(([flow, hash, settle]) =>
-  [[360, 800], [390, 844]].flatMap(([width, height]) =>
+  [[360, 800], [390, 844], [1280, 900]].flatMap(([width, height]) =>
     ["light", "dark"].map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme }))));
 
 async function capture(browser, label, url) {
