@@ -1,4 +1,4 @@
-verification: Ostrom PWA populated mobile release
+verification: Ostrom PWA populated mobile and desktop release
 inputs:
   home_url: { type: string }
   lanes_url: { type: string }
@@ -103,7 +103,7 @@ flows:
         with: { locator: { css: '#session-inspector .inspector-prs a:has-text("Prepare mobile release")' }, expected: visible }
 criteria:
   - id: AC-1
-    description: Home loads the populated candidate at both mobile widths and color schemes.
+    description: Home loads the populated candidate at 360×800 and 390×844 (mobile) and 1280×900 (desktop), in light and dark mode.
     checks:
       - id: AC-1.1
         description: Home at 360×800 in light mode.
@@ -208,8 +208,52 @@ criteria:
           - $steps.console.outputs.complete == true
           - $steps.console.outputs.page_error_count == 0
           - $steps.console.outputs.console_error_count == 0
+      - id: AC-1.5
+        description: Home at 1280×900 in light mode.
+        steps:
+          - &desktop_light
+            id: emulated
+            uses: ui/emulate
+            with: {viewport: { width: 1280, height: 900 }, color_scheme: light}
+          - *load_home
+          - call: home
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: &assert_desktop_light
+          - $steps.emulated.outputs.viewport.width == 1280
+          - $steps.emulated.outputs.viewport.height == 900
+          - $steps.emulated.outputs.color_scheme == 'light'
+          - $steps.width.outputs.value == 1280
+          - $steps.theme.outputs.value == 'rgb(242, 242, 247)'
+          - $steps.console.outputs.complete == true
+          - $steps.console.outputs.page_error_count == 0
+          - $steps.console.outputs.console_error_count == 0
+      - id: AC-1.6
+        description: Home at 1280×900 in dark mode.
+        steps:
+          - &desktop_dark
+            id: emulated
+            uses: ui/emulate
+            with: {viewport: { width: 1280, height: 900 }, color_scheme: dark}
+          - *load_home
+          - call: home
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: &assert_desktop_dark
+          - $steps.emulated.outputs.viewport.width == 1280
+          - $steps.emulated.outputs.viewport.height == 900
+          - $steps.emulated.outputs.color_scheme == 'dark'
+          - $steps.width.outputs.value == 1280
+          - $steps.theme.outputs.value == 'rgb(0, 0, 0)'
+          - $steps.console.outputs.complete == true
+          - $steps.console.outputs.page_error_count == 0
+          - $steps.console.outputs.console_error_count == 0
   - id: AC-2
-    description: Lanes loads the populated candidate at both mobile widths and color schemes.
+    description: Lanes loads the populated candidate at 360×800 and 390×844 (mobile) and 1280×900 (desktop), in light and dark mode.
     checks:
       - id: AC-2.1
         description: Lanes at 360×800 in light mode.
@@ -258,8 +302,30 @@ criteria:
           - *theme
           - *console
         assertions: *assert_large_dark
+      - id: AC-2.5
+        description: Lanes at 1280×900 in light mode.
+        steps:
+          - *desktop_light
+          - *load_lanes
+          - call: lanes
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_desktop_light
+      - id: AC-2.6
+        description: Lanes at 1280×900 in dark mode.
+        steps:
+          - *desktop_dark
+          - *load_lanes
+          - call: lanes
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_desktop_dark
   - id: AC-3
-    description: Analytics loads the populated candidate at both mobile widths and color schemes.
+    description: Analytics loads the populated candidate at 360×800 and 390×844 (mobile) and 1280×900 (desktop), in light and dark mode.
     checks:
       - id: AC-3.1
         description: Analytics at 360×800 in light mode.
@@ -308,8 +374,30 @@ criteria:
           - *theme
           - *console
         assertions: *assert_large_dark
+      - id: AC-3.5
+        description: Analytics at 1280×900 in light mode.
+        steps:
+          - *desktop_light
+          - *load_analytics
+          - call: analytics
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_desktop_light
+      - id: AC-3.6
+        description: Analytics at 1280×900 in dark mode.
+        steps:
+          - *desktop_dark
+          - *load_analytics
+          - call: analytics
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_desktop_dark
   - id: AC-4
-    description: Lane Detail loads the populated candidate at both mobile widths and color schemes.
+    description: Lane Detail loads the populated candidate at 360×800 and 390×844 (mobile) and 1280×900 (desktop), in light and dark mode.
     checks:
       - id: AC-4.1
         description: Lane Detail at 360×800 in light mode.
@@ -358,8 +446,30 @@ criteria:
           - *theme
           - *console
         assertions: *assert_large_dark
+      - id: AC-4.5
+        description: Lane Detail at 1280×900 in light mode.
+        steps:
+          - *desktop_light
+          - *load_detail
+          - call: lane_detail
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_desktop_light
+      - id: AC-4.6
+        description: Lane Detail at 1280×900 in dark mode.
+        steps:
+          - *desktop_dark
+          - *load_detail
+          - call: lane_detail
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_desktop_dark
   - id: AC-5
-    description: Session Inspector loads the populated candidate at both mobile widths and color schemes.
+    description: Session Inspector loads the populated candidate at 360×800 and 390×844 (mobile) and 1280×900 (desktop), in light and dark mode.
     checks:
       - id: AC-5.1
         description: Session Inspector at 360×800 in light mode.
@@ -405,3 +515,25 @@ criteria:
           - *theme
           - *console
         assertions: *assert_large_dark
+      - id: AC-5.5
+        description: Session Inspector at 1280×900 in light mode.
+        steps:
+          - *desktop_light
+          - *load_lanes
+          - call: session_inspector
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_desktop_light
+      - id: AC-5.6
+        description: Session Inspector at 1280×900 in dark mode.
+        steps:
+          - *desktop_dark
+          - *load_lanes
+          - call: session_inspector
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_desktop_dark
