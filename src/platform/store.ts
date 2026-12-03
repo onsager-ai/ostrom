@@ -3286,10 +3286,7 @@ export class PlatformStore {
   listHealthGitHubPrChecks(recentSince: string, recentLimit = 50): GitHubPrCheck[] {
     return this.all<Omit<GitHubPrCheck, "isDraft"> & { isDraft: number }>(`WITH recent_closed AS (
       SELECT repository, number FROM github_pr_check
-      WHERE rollup_state = 'closed' AND updated_at >= ?
-        AND NOT EXISTS (SELECT 1 FROM t3_thread_pr AS pr WHERE lower(pr.pr_host) = 'github.com'
-          AND lower(pr.repository) = github_pr_check.repository AND pr.number = github_pr_check.number
-          AND (pr.state = 'open' OR (pr.state IS NULL AND pr.watching = 1)))
+      WHERE (rollup_state = 'closed' OR merged_checked_at IS NOT NULL) AND updated_at >= ?
       ORDER BY updated_at DESC, repository, number LIMIT ?
     )
     SELECT repository, number, head_sha AS headSha, is_draft AS isDraft, rollup_state AS rollupState,
@@ -3297,7 +3294,7 @@ export class PlatformStore {
       failure_streak AS failureStreak, last_checked_at AS lastCheckedAt, merged_checked_at AS mergedCheckedAt,
       last_error AS lastError, updated_at AS updatedAt
     FROM github_pr_check AS ci
-    WHERE rollup_state != 'closed'
+    WHERE (rollup_state != 'closed' AND merged_checked_at IS NULL)
       OR EXISTS (SELECT 1 FROM t3_thread_pr AS pr WHERE lower(pr.pr_host) = 'github.com'
         AND lower(pr.repository) = ci.repository AND pr.number = ci.number
         AND (pr.state = 'open' OR (pr.state IS NULL AND pr.watching = 1)))

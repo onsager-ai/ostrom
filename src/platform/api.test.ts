@@ -166,9 +166,12 @@ test("health and dashboard retain live work and cap recent agents across a large
 
   clock = new Date(now - 30 * 86_400_000).toISOString();
   const closedCheck = { headSha: null, isDraft: false, rollupState: "closed" as const, totalChecks: 0, failedChecks: 0 };
-  for (let index = 0; index < 1_200; index++) store.recordGitHubPrCheck("example/history", index + 1, closedCheck);
+  const mergedCheck = { ...closedCheck, rollupState: "success" as const, mergedChecked: true };
+  for (let index = 0; index < 900; index++) store.recordGitHubPrCheck("example/old-merged", index + 1, mergedCheck);
+  for (let index = 0; index < 300; index++) store.recordGitHubPrCheck("example/old-closed", index + 1, closedCheck);
   clock = recent;
-  for (let index = 0; index < 55; index++) store.recordGitHubPrCheck("example/recent", index + 1, closedCheck);
+  for (let index = 0; index < 28; index++) store.recordGitHubPrCheck("example/recent-merged", index + 1, mergedCheck);
+  for (let index = 0; index < 27; index++) store.recordGitHubPrCheck("example/recent-closed", index + 1, closedCheck);
   for (let index = 0; index < 3; index++) store.recordGitHubPrCheck("example/open", index + 1, {
     headSha: null, isDraft: false, rollupState: "pending", totalChecks: 1, failedChecks: 0,
   });
@@ -188,8 +191,11 @@ test("health and dashboard retain live work and cap recent agents across a large
       ({ laneId, finished: 220, stale: laneId === "first" ? 1 : 0 })));
     assert.equal(summary.githubPrs.length, 53);
     assert.equal(summary.githubPrs.filter(({ repository }) => repository === "example/open").length, 3);
-    assert.equal(summary.githubPrs.filter(({ repository }) => repository === "example/recent").length, 50);
-    assert(!summary.githubPrs.some(({ repository }) => repository === "example/history"));
+    assert.equal(summary.githubPrs.filter(({ repository }) => repository.startsWith("example/recent-")).length, 50);
+    assert(summary.githubPrs.some(({ repository }) => repository === "example/recent-merged"));
+    assert(summary.githubPrs.some(({ repository }) => repository === "example/recent-closed"));
+    assert(!summary.githubPrs.some(({ repository }) => repository === "example/old-merged"));
+    assert(!summary.githubPrs.some(({ repository }) => repository === "example/old-closed"));
     const bytes = Buffer.byteLength(JSON.stringify(summary), "utf8");
     assert(bytes <= 256 * 1024, `${path} exceeded 256 KiB (${bytes} bytes)`);
     assert(bytes < 100 * 1024, `${path} exceeded 100 KiB (${bytes} bytes)`);
