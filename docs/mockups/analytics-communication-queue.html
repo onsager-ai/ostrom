@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ostrom · Communication</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --canvas: light-dark(#F2F2F7, #000000);
+  --surface: light-dark(#FFFFFF, #1C1C1E);
+  --raised: light-dark(#E5E5EA, #202022);
+  --ink: light-dark(#1C1C1E, #F2F2F7);
+  --muted: light-dark(#5A5A5F, #A1A1A6);
+  --contrast: light-dark(#000000, #FFFFFF);
+  --on-contrast: light-dark(#FFFFFF, #000000);
+  --line: light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .07));
+  --glass-line: light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .14));
+  --header-glass: light-dark(rgba(242, 242, 247, .82), rgba(0, 0, 0, .78));
+  --nav-glass: light-dark(rgba(255, 255, 255, .82), rgba(28, 28, 30, .78));
+  --track: light-dark(rgba(225, 225, 231, .82), rgba(44, 44, 46, .78));
+  --nav-selection: light-dark(#E5E5EA, #2C2C2E);
+  --control-glass: light-dark(rgba(120, 120, 128, .16), rgba(120, 120, 128, .24));
+  --amber: light-dark(#845012, #F3BD73);
+  --amber-wash: color-mix(in srgb, #E5A03C 14%, transparent);
+  --auto: light-dark(#333337, #E4E4E7);
+  --queue: light-dark(#6C6C72, #95959C);
+  --steer: light-dark(#845012, #F3BD73);
+  --restart: light-dark(#A0A0A8, #65656D);
+  --tabbar: 58px;
+  --tabbar-offset: 14px;
+  --safe-top: max(6px, env(safe-area-inset-top));
+  --page-width: 728px;
+  --pill: 9999px;
+  font: 15px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+  letter-spacing: -.005em;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme="light"] { color-scheme: light }
+:root[data-theme="dark"] { color-scheme: dark }
+*, *::before, *::after { box-sizing: border-box }
+body { margin: 0; background: var(--canvas); color: var(--ink); -webkit-font-smoothing: antialiased }
+h1, h2, h3, p, dl, dd { margin: 0 }
+h1 { font: inherit; font-size: 18px; font-weight: 700; letter-spacing: -.025em }
+h2 { font: inherit; font-size: 17px; font-weight: 700; letter-spacing: -.015em }
+h3 { font: inherit; font-weight: 650 }
+button, select { font: inherit; color: inherit }
+button { padding: 0; background: none; border: 0; border-radius: var(--pill); cursor: pointer }
+button:disabled { cursor: default }
+:focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px }
+.icon { width: 20px; height: 20px; flex: none; vertical-align: middle }
+.muted, .freshness { color: var(--muted) }
+.freshness { margin-top: 2px }
+.topbar {
+  position: sticky; z-index: 5; top: 0;
+  background: var(--header-glass); backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+}
+.topbar-inner {
+  max-width: var(--page-width); margin-inline: auto;
+  display: flex; align-items: center; gap: 8px;
+  padding: var(--safe-top) max(16px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left));
+}
+.brand-mark { width: 22px; height: 22px; flex: none }
+.topbar .muted { margin-inline: auto 0; white-space: nowrap }
+.header-button { position: relative; isolation: isolate; display: grid; place-items: center; width: 44px; height: 44px; flex: none }
+.header-button::before {
+  content: ""; position: absolute; z-index: -1; inset: 5px; border-radius: inherit;
+  border: 1px solid var(--glass-line); background: var(--control-glass);
+}
+main {
+  max-width: var(--page-width); margin-inline: auto; display: grid; gap: 14px;
+  padding: 2px max(14px, env(safe-area-inset-right))
+    calc(var(--tabbar) + var(--tabbar-offset) + env(safe-area-inset-bottom) + 32px)
+    max(14px, env(safe-area-inset-left));
+}
+.analytics-switch, .range {
+  display: flex; align-items: stretch; gap: 2px; border: 1px solid var(--glass-line);
+  border-radius: var(--pill); background: var(--track);
+}
+.analytics-switch {
+  position: sticky; z-index: 4; top: calc(var(--safe-top) + 50px); padding: 4px;
+  backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
+}
+.analytics-switch button, .range button {
+  min-width: 44px; min-height: 44px; white-space: nowrap; color: var(--muted);
+}
+.analytics-switch button { flex: 1 1 auto; padding-inline: 3px }
+.analytics-switch [aria-current], .range [aria-pressed="true"] {
+  background: var(--on-contrast); color: var(--contrast); font-weight: 650;
+}
+.toolbar, .card-heading, .range-line, .pair-summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+.toolbar { gap: 4px }
+.toolbar > div:first-child { display: flex; align-items: center; gap: 1px }
+.range { padding: 3px }
+.info { width: 44px; height: 44px; display: grid; place-items: center; color: var(--muted) }
+.info span { width: 24px; line-height: 24px; border-radius: var(--pill); background: var(--raised); font-weight: 700 }
+.guide {
+  position: fixed; inset: auto max(14px, calc((100vw - var(--page-width)) / 2 + 14px)) auto auto;
+  top: calc(var(--safe-top) + 106px); width: min(calc(100vw - 28px), 420px);
+  max-height: calc(100dvh - var(--safe-top) - 188px); margin: 0; overflow: auto;
+  padding: 8px 14px 14px; border: 1px solid var(--glass-line); border-radius: 14px;
+  background: var(--surface); color: var(--ink); box-shadow: 0 10px 30px #0005;
+}
+.guide dl { display: grid; gap: 10px }
+.guide dt { font-weight: 650 }
+.guide dd { color: var(--muted) }
+.card {
+  min-width: 0; padding: 14px; border: 1px solid light-dark(var(--line), transparent);
+  border-radius: 14px; background: var(--surface);
+}
+.attention-list { list-style: none; padding: 0; margin: 10px 0 0 }
+.attention-list > li + li { border-top: 1px solid var(--line) }
+.attention-row { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; padding-block: 8px }
+.attention-row > .icon { color: var(--amber); margin-top: 1px }
+.attention-row:last-child { padding-bottom: 0 }
+.range-line { align-items: baseline }
+.age { color: var(--amber); font-weight: 650; text-align: right; white-space: nowrap }
+.warning {
+  display: flex; align-items: start; gap: 8px; border-radius: 10px; padding: 8px 10px;
+  color: var(--amber); background: var(--amber-wash);
+}
+.warning strong { display: block; font-weight: 650 }
+.attention-list .warning { margin-top: 8px; border-top: 0 }
+.timing-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px }
+.timing-stats > div:first-child { padding-right: 10px }
+.timing-stats > div + div { padding-left: 12px; border-left: 1px solid var(--line) }
+.timing-stats dl { margin-top: 4px }
+.timing-stats dd { font-size: 18px; font-weight: 700; letter-spacing: -.025em; white-space: nowrap }
+.timing-stats dt { color: var(--muted) }
+.live-queue {
+  display: grid; gap: 2px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line);
+}
+.live-queue strong { font-weight: 650 }
+.bottom-grid { display: grid; gap: 14px; align-items: start }
+@media (min-width: 680px) {
+  .bottom-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+.pair-filter {
+  width: 100%; min-height: 44px; padding: 4px 10px; margin-top: 10px;
+  font-size: 16px; background: var(--surface); border: 1px solid var(--glass-line); border-radius: 10px;
+}
+.pairs { margin-top: 4px }
+.pair + .pair { border-top: 1px solid var(--line) }
+.pair-summary { min-height: 44px; cursor: pointer; border-radius: 10px; list-style: none }
+.pair-summary::-webkit-details-marker { display: none }
+.pair-count { display: flex; align-items: center; gap: 2px; color: var(--muted); white-space: nowrap }
+.chevron { display: grid; width: 16px; height: 16px; place-items: center }
+.chevron::before {
+  content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+.pair[open] .chevron { transform: rotate(90deg) }
+.kind-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 8px; padding-bottom: 10px }
+.kind-list > div { display: flex; justify-content: space-between; gap: 3px; min-width: 0; color: var(--muted) }
+.kind-list dd { color: var(--ink); font-weight: 650 }
+.mix-bar { display: flex; gap: 2px; height: 10px; margin-block: 12px 6px; border-radius: var(--pill); overflow: hidden }
+.mix-bar > span { min-width: 0; background: var(--swatch) }
+.auto { --swatch: var(--auto) }
+.queue { --swatch: var(--queue) }
+.steer { --swatch: var(--steer) }
+.restart { --swatch: var(--restart) }
+.mix-legend { margin-bottom: 10px }
+.mix-legend > div { display: grid; grid-template-columns: minmax(0, 1fr) 4ch 5ch; gap: 8px; padding-block: 5px; align-items: baseline }
+.mix-legend > div + div { border-top: 1px solid var(--line) }
+.mix-legend dt { display: flex; align-items: center; gap: 7px }
+.mix-legend dd { text-align: right }
+.mix-legend dd:last-child { color: var(--muted) }
+.swatch { width: 8px; height: 8px; border-radius: 50%; background: var(--swatch); flex: none }
+.mobile-bar {
+  display: grid; position: fixed; z-index: 6; inset-inline: 0; margin-inline: auto;
+  bottom: calc(var(--tabbar-offset) + env(safe-area-inset-bottom));
+  width: min(328px, calc(100% - 40px)); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
+  height: var(--tabbar); padding: 4px; border: 1px solid var(--glass-line); border-radius: var(--pill);
+  background: var(--nav-glass); backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: 0 10px 30px light-dark(#0002, #0007);
+}
+.mobile-bar button { display: grid; place-items: center; min-height: 44px; color: var(--ink) }
+.mobile-bar .icon { width: 24px; height: 24px }
+.mobile-bar [aria-current="page"] { background: var(--nav-selection); color: var(--contrast) }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+      <rect x="11" y="2" width="10" height="4"/><rect x="26" y="11" width="4" height="10"/>
+      <rect x="11" y="26" width="10" height="4"/><rect x="2" y="11" width="4" height="10"/>
+      <rect x="11" y="11" width="10" height="10"/>
+    </svg>
+    <h1>Analytics</h1>
+    <span class="muted">Example data</span>
+    <button class="header-button" type="button" id="theme" aria-label="Switch to dark theme">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <path d="M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18m0 0v18"/>
+      </svg>
+    </button>
+  </div>
+</header>
+<main>
+  <nav class="analytics-switch" aria-label="Analytics sections">
+    <button type="button" disabled>Spend</button>
+    <button type="button" disabled>Throughput</button>
+    <button type="button" disabled>Quality</button>
+    <button type="button" aria-label="Communication" aria-current="location">Comm</button>
+    <button type="button" disabled>Adoption</button>
+  </nav>
+  <div class="toolbar">
+    <div>
+      <h2>Communication</h2>
+      <button type="button" class="info" aria-label="What these metrics mean" popovertarget="guide"><span aria-hidden="true">i</span></button>
+    </div>
+    <div class="range" role="group" aria-label="Date range">
+      <button type="button" data-days="7" aria-pressed="true">7d</button>
+      <button type="button" data-days="14" aria-pressed="false">14d</button>
+      <button type="button" data-days="30" aria-pressed="false">30d</button>
+    </div>
+  </div>
+
+  <section class="card" aria-labelledby="attention-title">
+    <h2 id="attention-title">Needs attention</h2>
+    <p class="freshness">Updated 3m ago · Ostrom + T3</p>
+    <ul class="attention-list">
+      <li class="attention-row">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 5h18v14H3z M3 7l9 6 9-6"/>
+        </svg>
+        <div>
+          <h3>Unanswered over 1h</h3>
+          <div class="range-line"><span>Release → QA · request</span><span class="age">1h 24m</span></div>
+        </div>
+      </li>
+      <li class="attention-row">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 7v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"/>
+        </svg>
+        <div>
+          <h3>Queued over 30m</h3>
+          <div class="range-line"><span>Release · #1 of 4</span><span class="age">47m</span></div>
+          <div class="range-line"><span>Release · #2 of 4</span><span class="age">38m</span></div>
+        </div>
+      </li>
+      <li class="warning">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3 2 21h20z M12 9v5m0 3h.01"/>
+        </svg>
+        <div><strong>Antigravity delivery rerouted</strong>Steer was queued to preserve an open question.</div>
+      </li>
+    </ul>
+  </section>
+
+  <section class="card" aria-labelledby="timing-title">
+    <div class="card-heading"><h2 id="timing-title">Reply time &amp; queue wait</h2><span class="muted" id="timing-range">Last 7 days</span></div>
+    <p class="freshness">Updated 3m ago · Ostrom + T3</p>
+    <div class="timing-stats" aria-live="polite">
+      <div>
+        <h3>Reply time</h3>
+        <dl>
+          <div class="range-line"><dt>Median</dt><dd id="reply-median">18m</dd></div>
+          <div class="range-line"><dt>p90</dt><dd id="reply-p90">54m</dd></div>
+        </dl>
+      </div>
+      <div>
+        <h3>Queue wait</h3>
+        <dl>
+          <div class="range-line"><dt>Median</dt><dd id="wait-median">7m</dd></div>
+          <div class="range-line"><dt>p90</dt><dd id="wait-p90">32m</dd></div>
+        </dl>
+      </div>
+    </div>
+    <div class="live-queue">
+      <p class="range-line"><strong>Live queue</strong><strong>4 waiting</strong></p>
+      <p class="range-line muted"><span>Oldest · Release · #1 of 4</span><span>47m</span></p>
+    </div>
+  </section>
+
+  <div class="bottom-grid">
+    <section class="card" aria-labelledby="volume-title">
+      <div class="card-heading">
+        <h2 id="volume-title">Lane-to-lane volume</h2>
+        <span id="volume-total" aria-live="polite"></span>
+      </div>
+      <p class="freshness">Updated 3m ago · T3</p>
+      <select class="pair-filter" id="pair-filter" aria-label="Filter by lane pair">
+        <option value="">All lane pairs</option>
+        <option value="0">Release → QA</option>
+        <option value="1">QA → Release</option>
+        <option value="2">Docs → Release</option>
+      </select>
+      <div id="pair-rows" class="pairs"></div>
+    </section>
+
+    <section class="card" aria-labelledby="delivery-title">
+      <div class="card-heading">
+        <h2 id="delivery-title">Delivery mix</h2>
+        <span id="delivery-total" aria-live="polite"></span>
+      </div>
+      <p class="freshness">Updated 3m ago · Ostrom</p>
+      <div class="mix-bar" id="mix-bar" aria-hidden="true"></div>
+      <dl class="mix-legend" id="mix-legend"></dl>
+      <p class="warning"><span><strong>1 steer request rerouted to queue</strong>Antigravity was waiting for an answer.</span></p>
+    </section>
+  </div>
+</main>
+<nav class="mobile-bar" aria-label="Dashboard">
+  <button type="button" aria-label="Home" disabled>
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="m3 11 9-8 9 8M5 10v10h5v-6h4v6h5V10"/>
+    </svg>
+  </button>
+  <button type="button" aria-label="Lanes" disabled>
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <path d="M3 6h18M3 12h18M3 18h18"/>
+    </svg>
+  </button>
+  <button type="button" aria-label="Analytics" aria-current="page">
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <path d="M4 20v-7m5 7V6m6 14v-9m5 9V3"/>
+    </svg>
+  </button>
+  <button type="button" aria-label="Settings" disabled>
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="m10 3-.7 2.6-1.6.9-2.6-.7-2 3.4 1.9 2v1.6l-1.9 2 2 3.4 2.6-.7 1.6.9.7 2.6h4l.7-2.6 1.6-.9 2.6.7 2-3.4-1.9-2v-1.6l1.9-2-2-3.4-2.6.7-1.6-.9L14 3z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/>
+    </svg>
+  </button>
+</nav>
+
+<div id="guide" class="guide" popover="auto" role="dialog" aria-labelledby="guide-title">
+  <div class="card-heading">
+    <h2 id="guide-title">How to read this</h2>
+    <button class="header-button" type="button" aria-label="Close metric definitions" popovertarget="guide" popovertargetaction="hide">×</button>
+  </div>
+  <dl>
+    <div><dt>Unanswered</dt><dd>A request has waited more than 1 hour without a linked answer. The age starts when it was sent.</dd></div>
+    <div><dt>Live queue</dt><dd>Turns still waiting to start. The age starts when they joined the queue. #2 of 4 means one waiting turn is ahead in the same queue. Needs attention shows turns waiting more than 30 minutes.</dd></div>
+    <div><dt>Reply time</dt><dd>Time from sending a message to its first linked answer in the selected period.</dd></div>
+    <div><dt>Queue wait</dt><dd>Time from joining the queue to starting. The selected period counts turns that started during it.</dd></div>
+    <div><dt>Median and p90</dt><dd>Half of the observed waits are at or below the median. Nine out of ten are at or below p90.</dd></div>
+    <div><dt>Lane-to-lane volume</dt><dd>Messages sent from one lane to another in the selected period. The arrow points to the recipient. A decision records a choice, a request asks for work, a result reports an outcome, a reply answers a message, blocked marks work that cannot proceed, and info shares an update.</dd></div>
+    <div><dt>Delivery mix</dt><dd>Share of successful dashboard sends by delivery mode. Auto lets T3 choose. Queue waits for a new turn. Steer updates the current turn. Restart stops it and starts again.</dd></div>
+    <div><dt>Antigravity warning</dt><dd>Steering can close a question that is waiting for an answer. The dashboard queues the send to preserve the question. That send counts under queue.</dd></div>
+    <div><dt>Updated</dt><dd>When the named source was last read. The date range changes historical totals. Current waits stay visible across ranges.</dd></div>
+  </dl>
+</div>
+
+<script>
+const kinds = ["decision", "request", "result", "reply", "blocked", "info"];
+const modes = ["auto", "queue", "steer", "restart"];
+const fixture = {
+  7: {
+    reply: ["18m", "54m"], wait: ["7m", "32m"],
+    volume: [[3, 8, 7, 6, 2, 4], [2, 5, 6, 9, 3, 3], [1, 3, 2, 4, 0, 5]],
+    delivery: [42, 30, 6, 2],
+  },
+  14: {
+    reply: ["21m", "1h 08m"], wait: ["9m", "38m"],
+    volume: [[6, 17, 15, 13, 4, 8], [5, 12, 13, 18, 6, 7], [2, 7, 5, 9, 1, 12]],
+    delivery: [83, 67, 13, 4],
+  },
+  30: {
+    reply: ["24m", "1h 16m"], wait: ["11m", "44m"],
+    volume: [[14, 35, 32, 30, 8, 20], [11, 25, 29, 38, 11, 18], [6, 15, 12, 22, 3, 25]],
+    delivery: [180, 141, 23, 9],
+  },
+};
+const byId = (id) => document.getElementById(id);
+const sum = (counts) => counts.reduce((total, count) => total + count, 0);
+const filter = byId("pair-filter");
+const pairRows = byId("pair-rows");
+const make = (tag, content, className) => {
+  const element = document.createElement(tag);
+  if (content !== undefined) element.textContent = content;
+  if (className) element.className = className;
+  return element;
+};
+let days = 7;
+const pairs = Array.from(filter.options).slice(1).map((option, index) => {
+  const row = make("details", undefined, "pair");
+  const summary = make("summary", undefined, "pair-summary");
+  const count = make("span");
+  const chevron = make("span", undefined, "chevron");
+  chevron.setAttribute("aria-hidden", "true");
+  const adornment = make("span", undefined, "pair-count");
+  adornment.append(count, chevron);
+  summary.append(make("strong", option.textContent), adornment);
+  const breakdown = make("dl", undefined, "kind-list");
+  const values = kinds.map((kind) => {
+    const cell = make("div");
+    const value = make("dd");
+    cell.append(make("dt", kind), value);
+    breakdown.append(cell);
+    return value;
+  });
+  row.append(summary, breakdown);
+  row.open = index === 0;
+  pairRows.append(row);
+  return { row, count, values };
+});
+
+function renderVolume() {
+  let total = 0;
+  pairs.forEach(({ row, count, values }, index) => {
+    const counts = fixture[days].volume[index];
+    const messages = sum(counts);
+    const visible = filter.value === "" || Number(filter.value) === index;
+    row.hidden = !visible;
+    if (visible) total += messages;
+    count.textContent = messages + " messages";
+    values.forEach((value, item) => { value.textContent = counts[item]; });
+  });
+  byId("volume-total").textContent = total + " messages";
+}
+
+function renderRange() {
+  const { reply, wait, delivery } = fixture[days];
+  byId("timing-range").textContent = "Last " + days + " days";
+  byId("reply-median").textContent = reply[0];
+  byId("reply-p90").textContent = reply[1];
+  byId("wait-median").textContent = wait[0];
+  byId("wait-p90").textContent = wait[1];
+  renderVolume();
+
+  const total = sum(delivery);
+  byId("delivery-total").textContent = total + " sends";
+  const bar = byId("mix-bar");
+  const legend = byId("mix-legend");
+  bar.replaceChildren();
+  legend.replaceChildren();
+  modes.forEach((mode, index) => {
+    const count = delivery[index];
+    const segment = make("span", undefined, mode);
+    segment.style.flexGrow = count;
+    bar.append(segment);
+    const row = make("div");
+    const label = make("dt");
+    const swatch = make("span", undefined, "swatch " + mode);
+    swatch.setAttribute("aria-hidden", "true");
+    label.append(swatch, mode);
+    row.append(label, make("dd", count), make("dd", (count / total).toLocaleString("en-US", {
+      style: "percent", maximumFractionDigits: 1,
+    })));
+    legend.append(row);
+  });
+}
+
+const range = [...document.querySelectorAll(".range button")];
+range.forEach((button) => {
+  button.addEventListener("click", () => {
+    days = Number(button.dataset.days);
+    range.forEach((item) => item.setAttribute("aria-pressed", item === button));
+    renderRange();
+  });
+});
+filter.addEventListener("change", () => {
+  if (filter.value !== "") pairs[Number(filter.value)].row.open = true;
+  renderVolume();
+});
+
+const theme = byId("theme");
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+const isDark = () => (document.documentElement.dataset.theme ?? (systemTheme.matches ? "dark" : "light")) === "dark";
+const updateThemeLabel = () => {
+  theme.setAttribute("aria-label", "Switch to " + (isDark() ? "light" : "dark") + " theme");
+};
+theme.addEventListener("click", () => {
+  document.documentElement.dataset.theme = isDark() ? "light" : "dark";
+  updateThemeLabel();
+});
+systemTheme.addEventListener("change", updateThemeLabel);
+document.querySelectorAll("[aria-current]").forEach((button) => {
+  button.addEventListener("click", () => window.scrollTo(0, 0));
+});
+updateThemeLabel();
+renderRange();
+</script>
+</body>
+</html>
