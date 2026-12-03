@@ -60,7 +60,7 @@ function firstText(...values: unknown[]): string | null {
   return values.find((value): value is string => typeof value === "string" && value.trim() !== "")?.trim() ?? null;
 }
 
-const recommendedSuffix = /\s*\(recommended\)\s*$/i;
+const recommendedMarker = /\(recommended\)/i;
 
 function decisionOptions(raw: unknown, recommendation: string): DecisionOption[] {
   const list = decodeDetail(raw);
@@ -74,9 +74,9 @@ function decisionOptions(raw: unknown, recommendation: string): DecisionOption[]
     const entry = value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
     const label = firstText(value, entry["label"], entry["title"], entry["value"]);
     if (label === null) return [];
-    const cleaned = label.replace(recommendedSuffix, "").trim();
+    const cleaned = label.replace(/\s*\(recommended\)/gi, "").trim();
     if (cleaned.toLowerCase() === "retract") return [];
-    const recommended = entry["recommended"] === true || recommendedSuffix.test(label)
+    const recommended = entry["recommended"] === true || recommendedMarker.test(label)
       || cleaned.toLowerCase() === recommendation.trim().toLowerCase();
     return [{ label: cleaned || label, detail: firstText(entry["description"], entry["tradeoff"]), recommended, kind: "option" }];
   });
@@ -104,7 +104,9 @@ function evidenceLinks(raw: unknown): { label: string; url: string }[] {
 }
 
 function currentWeek(context: Context): string {
-  const date = new Date(context.savedAt ?? context.now);
+  const parsed = context.savedAt ? Date.parse(context.savedAt) : Number.NaN;
+  const baseMs = Number.isFinite(parsed) ? parsed : context.now;
+  const date = new Date(baseMs);
   date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
   return date.toISOString().slice(0, 10);
 }
@@ -173,7 +175,7 @@ const rate = (amount?: number | null): string => amount == null ? "Unavailable" 
 export function buildAnalyticsViewModel({ lanes, spend, factory, adoption }: AnalyticsInput, context: Context) {
   const laneNames = new Map(lanes.map(({ id, name }) => [id, name]));
   const factorySubtitle = sourceSubtitle(context, "Factory metrics", factory?.to ?? null);
-  const spendSubtitle = sourceSubtitle(context, "Semon spend", spend?.observedAt);
+  const spendSubtitle = sourceSubtitle(context, "Semon spend", spend?.observedAt ?? null);
   const sections: Record<AnalyticsTab, AnalyticsCard[]> = {
     spend: [
       { title: "Spend", subtitle: spendSubtitle, metrics: [
