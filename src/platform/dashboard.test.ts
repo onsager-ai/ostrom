@@ -1562,8 +1562,9 @@ test("preview renders six Factory formulas and distinguishes unobserved buckets 
     assert.match(promptKpi, /-50% vs S5/);
     assert.match(promptKpi, /S5 1\.7\/hr/);
     assert.match(promptKpi, /S5 reference is 40\/day or 1\.7\/hr/);
-    const customHit = flatten(functions.factoryChart(withBaselines)).find((node) => node.tag === "button" && !node.className);
-    assert.match(previewText(customHit!), /S5 baseline: 1\.7/);
+    const customInspection = flatten(functions.factoryChart(withBaselines)).find(({ className }) => className === "chart-step");
+    assert(customInspection);
+    assert.match(previewText(customInspection.children[1]!), /S5 baseline · 1\.7/);
   } finally {
     store.close();
   }
@@ -2691,8 +2692,8 @@ test("compact stale snapshot labels name the first source and keep the full acce
   }
   const sourceFreshness: SourceFreshness[] = [
     { key: "semon:codex", source: "Semon · Codex", group: "semon", lastSuccessAt: "2026-12-01T03:00:00Z", stale: true, error: null, status: "stale", cause: null },
-    { key: "semon:kiro", source: "Semon · Kiro", group: "semon", lastSuccessAt: "2026-12-01T08:00:00Z", stale: true, error: null, status: "stale", cause: null },
-    { key: "github:prs", source: "GitHub PRs", group: "github", lastSuccessAt: "2026-12-01T07:00:00Z", stale: true, error: null, status: "stale", cause: null },
+    { key: "semon:kiro", source: "Semon · Kiro", group: "semon", lastSuccessAt: "2026-12-01T05:00:00Z", stale: true, error: null, status: "stale", cause: null },
+    { key: "github:prs", source: "GitHub PRs", group: "github", lastSuccessAt: "2026-12-01T06:00:00Z", stale: true, error: null, status: "stale", cause: null },
   ];
   const navigator = { platform: "", onLine: true };
   const browser = await previewFunctions(true,
@@ -2701,11 +2702,11 @@ test("compact stale snapshot labels name the first source and keep the full acce
   await browserTurn();
   const age = browser.element("snapshot-age");
   assert.equal(age.textContent, "Stale · Codex (6h) +2");
-  assert.equal(age.attrs.get("aria-label"), "Stale · Semon · Codex (6h ago), Semon · Kiro (1h ago) +1");
+  assert.equal(age.attrs.get("aria-label"), "Stale · Semon · Codex (6h ago), Semon · Kiro (4h ago) +1");
   now += 60 * 60_000;
   browser.timers.get(1000)?.();
   assert.equal(age.textContent, "Stale · Codex (7h) +2");
-  assert.equal(age.attrs.get("aria-label"), "Stale · Semon · Codex (7h ago), Semon · Kiro (2h ago) +1");
+  assert.equal(age.attrs.get("aria-label"), "Stale · Semon · Codex (7h ago), Semon · Kiro (5h ago) +1");
 });
 
 test("first-load skeletons show only without a snapshot and never outlive an error", async () => {
