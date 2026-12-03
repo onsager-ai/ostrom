@@ -56,7 +56,7 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
 }
 
 function dropDashboardSpendMigration(db: DatabaseSync): void {
-  db.exec("ALTER TABLE spend_rollup DROP COLUMN dashboard_estimate_json; DELETE FROM platform_schema_version WHERE version = 35");
+  db.exec("ALTER TABLE spend_rollup DROP COLUMN dashboard_estimate_json; DELETE FROM platform_schema_version WHERE version >= 35");
 }
 
 function dropDecisionWriteMigrations(db: DatabaseSync): void {
@@ -69,6 +69,7 @@ function dropDecisionWriteMigrations(db: DatabaseSync): void {
 
 function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
   dropDecisionWriteMigrations(db);
+  db.exec("DROP INDEX IF EXISTS idx_t3_thread_pr_lookup; DROP INDEX IF EXISTS idx_github_pr_check_recent_closed; DROP INDEX IF EXISTS idx_github_pr_check_open");
   db.exec("DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DROP TABLE connector_pairing_request; DROP TABLE m4_control_settings; DROP TABLE operator_audit_log; DROP TABLE orchestrator_host_pairing");
   if (fromVersion <= 21) db.exec("DROP TABLE pilot_attempt; DROP TABLE pilot_attempt_unjoined");
   if (fromVersion <= 20) db.exec("DROP TABLE semon_pricing_pilot");
@@ -241,7 +242,7 @@ test("migration 31 adds an empty publication cache and keeps adoption snapshots"
   db.exec("DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 31");
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 35);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 36);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'adoption_publication_event'").get()?.["strict"], 1);
   const summary = upgraded.readAdoptionSummary();
   assert.deepEqual(summary.products[0]?.latest, { ...snapshot, historyDays: 0 });
@@ -255,7 +256,7 @@ test("migration 32 adds the strict Semon cache and replays do not replace newer 
   let now = "2026-12-02T01:00:00Z";
   const store = PlatformStore.open(path, { now: () => now });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 35);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 36);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_digest_readout'").get()?.["strict"], 1);
   const asOf = "2026-12-02T13:00:00.000Z";
   assert.equal(store.latestSemonDigestCost(asOf), null);
@@ -987,6 +988,56 @@ function reconcileFactoryPr(store: PlatformStore, hostId: string, threadId: stri
     connectorKind: "t3", hostId, externalRef: threadId, label: "Worker", status: "active" }, runs: [], prs: [pr] }], { observedAt });
 }
 
+test("health PR checks use indexed tracked-PR lookups and omit historical linked PRs", (t) => {
+  const { store, db } = disk(t);
+  const repository = "example/project";
+  const old = "2026-11-01T00:00:00.000Z";
+  const recent = "2026-12-02T00:00:00.000Z";
+  const closed = { headSha: null, isDraft: false, rollupState: "closed" as const, totalChecks: 0, failedChecks: 0 };
+  const success = { headSha: "a", isDraft: false, rollupState: "success" as const, totalChecks: 1, failedChecks: 0 };
+  for (const number of [1, 2, 3, 4]) store.recordGitHubPrCheck(repository, number, closed);
+  store.recordGitHubPrCheck(repository, 5, success);
+  store.recordGitHubPrCheck(repository, 6, { ...success, rollupState: "pending" });
+  db.prepare("UPDATE github_pr_check SET updated_at = ?").run(old);
+  db.prepare("UPDATE github_pr_check SET updated_at = ? WHERE number = 4").run(recent);
+  db.prepare("UPDATE github_pr_check SET merged_checked_at = ? WHERE number = 5").run(old);
+
+  reconcileFactoryPr(store, "east", "historical-merged", 1, old, { repository, state: "merged" });
+  reconcileFactoryPr(store, "east", "historical-closed", 2, old, { repository, state: "closed" });
+  reconcileFactoryPr(store, "east", "active-open", 3, old, { repository, state: "open" });
+  reconcileFactoryPr(store, "east", "active-merged-check", 5, old, { repository, state: "open" });
+
+  const checks = store.listHealthGitHubPrChecks("2026-12-01T00:00:00.000Z", 1);
+  assert.deepEqual(checks.map(({ number }) => number), [3, 4, 5, 6]);
+  const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map(({ name }) => name);
+  assert(indexes.includes("idx_t3_thread_pr_lookup"));
+  assert(indexes.includes("idx_github_pr_check_recent_closed"));
+  assert(indexes.includes("idx_github_pr_check_open"));
+
+  const plan = db.prepare(`EXPLAIN QUERY PLAN WITH recent_closed AS (
+      SELECT repository, number FROM github_pr_check
+      WHERE (rollup_state = 'closed' OR merged_checked_at IS NOT NULL) AND updated_at >= ?
+      ORDER BY updated_at DESC, repository, number LIMIT ?
+    ), selected AS (
+      SELECT repository, number, head_sha, is_draft, rollup_state, total_checks, failed_checks, consecutive_failures,
+        failure_streak, last_checked_at, merged_checked_at, last_error, updated_at
+      FROM github_pr_check WHERE rollup_state != 'closed' AND merged_checked_at IS NULL
+      UNION
+      SELECT ci.repository, ci.number, ci.head_sha, ci.is_draft, ci.rollup_state, ci.total_checks, ci.failed_checks,
+        ci.consecutive_failures, ci.failure_streak, ci.last_checked_at, ci.merged_checked_at, ci.last_error, ci.updated_at
+      FROM github_pr_check AS ci JOIN t3_thread_pr AS pr
+        ON lower(pr.pr_host) = 'github.com' AND lower(pr.repository) = ci.repository AND pr.number = ci.number
+      WHERE pr.state = 'open' OR pr.state IS NULL
+      UNION
+      SELECT ci.repository, ci.number, ci.head_sha, ci.is_draft, ci.rollup_state, ci.total_checks, ci.failed_checks,
+        ci.consecutive_failures, ci.failure_streak, ci.last_checked_at, ci.merged_checked_at, ci.last_error, ci.updated_at
+      FROM recent_closed AS recent JOIN github_pr_check AS ci USING (repository, number)
+    ) SELECT repository, number FROM selected ORDER BY repository, number`).all("2026-12-01T00:00:00.000Z", 1)
+    .map(({ detail }) => detail).join("\n");
+  assert.match(plan, /idx_t3_thread_pr_lookup/);
+  assert.doesNotMatch(plan, /CORRELATED/);
+});
+
 test("migration 18 clears T3 observation times and never counts a legacy PR wake as a merge", (t) => {
   const { store, db, path } = disk(t);
   const wake = "2026-11-21T08:00:00.000Z";
@@ -1161,7 +1212,7 @@ test("migrations 22–32 upgrade schema 21 and enforce pairing and audit constra
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 35);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 36);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -1211,7 +1262,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 35);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 36);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -1286,7 +1337,7 @@ test("migration 26 preserves inbound credentials and decision audit entries and 
       '2026-12-30T00:00:00.000Z', 'owner@example.test', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run();
   const store = PlatformStore.open(path, { now: () => "2026-12-01T00:00:00.000Z" });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 35);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 36);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
   assert.equal(insert.run("connector_pair_approve").lastInsertRowid, Number(existing.lastInsertRowid) + 1);
   assert.throws(() => insert.run("send"), /CHECK constraint failed/);
@@ -1315,7 +1366,7 @@ test("migration 27 retains decision and connector audits and permits connector-f
   assert.throws(() => insert.run("decision_reply", "intent"), /CHECK constraint failed/);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 35);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 36);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all(), before);
   assert.equal(insert.run("decision_reply", "intent").lastInsertRowid, actions.length + 1);
   for (const action of actions) insert.run(action, "intent");
