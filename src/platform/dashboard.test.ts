@@ -1563,7 +1563,7 @@ test("preview renders six Factory formulas and distinguishes unobserved buckets 
     assert.match(promptKpi, /S5 1\.7\/hr/);
     assert.match(promptKpi, /S5 reference is 40\/day or 1\.7\/hr/);
     const customHit = flatten(functions.factoryChart(withBaselines)).find((node) => node.tag === "button" && !node.className);
-    assert.match(customHit?.attrs.get("aria-label") ?? "", /S5 baseline: 1\.7/);
+    assert.match(previewText(customHit!), /S5 baseline: 1\.7/);
   } finally {
     store.close();
   }
