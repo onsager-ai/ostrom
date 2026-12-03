@@ -17,7 +17,7 @@ test("native T3 owner interaction collection returns daily history and the lates
   const db = new DatabaseSync(path);
   t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
   db.exec(`CREATE TABLE orchestration_v2_projection_messages (role TEXT, created_at TEXT, payload_json TEXT);
-    CREATE TABLE orchestration_v2_projection_runtime_requests (kind TEXT, status TEXT, resolved_at TEXT, payload_json TEXT);
+    CREATE TABLE orchestration_v2_projection_runtime_requests (kind TEXT, status TEXT, created_at TEXT, resolved_at TEXT, payload_json TEXT);
     CREATE TABLE orchestration_v2_projection_turn_items (type TEXT, payload_json TEXT)`);
   const old = "2026-10-20T00:00:00.000Z";
   const early = "2026-11-26T00:00:00.000Z";
@@ -36,13 +36,16 @@ test("native T3 owner interaction collection returns daily history and the lates
   ] as const) message.run(role, early, JSON.stringify(payload));
   message.run("user", null, JSON.stringify(typed));
 
-  const request = db.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?, ?)");
-  request.run("user_input", "resolved", second, '{"answers":{"choice":"fixture"}}');
-  request.run("approval", "resolved", early, '{"answers":{}}');
-  request.run("user_input", "pending", early, '{"answers":{}}');
-  request.run("user_input", "resolved", early, '{"answers":[]}');
-  request.run("user_input", "resolved", early, '{}');
-  request.run("user_input", "resolved", null, '{"answers":{}}');
+  const request = db.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?, ?, ?)");
+  request.run("user_input", "resolved", first, second, '{"answers":{"choice":"fixture"}}');
+  request.run("command", "resolved", early, second, '{}');
+  request.run("file-read", "pending", second, null, '{}');
+  request.run("file-change", "cancelled", second, last, '{}');
+  request.run("user_input", "pending", early, null, '{}');
+  request.run("user_input", "cancelled", early, null, '{}');
+  request.run("user_input", "resolved", early, early, '{"answers":[]}');
+  request.run("user_input", "resolved", early, early, '{}');
+  request.run("approval", "resolved", early, early, '{"answers":{}}');
 
   const item = db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?)");
   item.run("secret_request", JSON.stringify({ startedAt: first, completedAt: last, secretStatus: "saved", value: "placeholder" }));
@@ -52,21 +55,23 @@ test("native T3 owner interaction collection returns daily history and the lates
   const { hours, ...rollup } = readNativeT3OwnerInteractions(path, "local", new Date("2026-11-29T01:10:00Z"));
   assert.deepEqual(rollup, {
     hostId: "local", coverageStartAt: old, latestInteractionAt: last, days: [
-      { day: "2026-10-20", typedMessages: 1, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 },
-      { day: "2026-11-27", typedMessages: 1, cardAnswers: 0, secretPrompts: 1, secretSaved: 0 },
-      { day: "2026-11-28", typedMessages: 3, cardAnswers: 1, secretPrompts: 2, secretSaved: 0 },
-      { day: "2026-11-29", typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 1 },
+      { day: "2026-10-20", typedMessages: 1, cardAnswers: 0, cardPrompts: 0, secretPrompts: 0, secretSaved: 0 },
+      { day: "2026-11-26", typedMessages: 0, cardAnswers: 0, cardPrompts: 5, secretPrompts: 0, secretSaved: 0 },
+      { day: "2026-11-27", typedMessages: 1, cardAnswers: 0, cardPrompts: 1, secretPrompts: 1, secretSaved: 0 },
+      { day: "2026-11-28", typedMessages: 3, cardAnswers: 1, cardPrompts: 2, secretPrompts: 2, secretSaved: 0 },
+      { day: "2026-11-29", typedMessages: 0, cardAnswers: 0, cardPrompts: 0, secretPrompts: 0, secretSaved: 1 },
     ],
   });
   assert(hours);
   assert.equal(hours.length, 35 * 24);
   assert.equal(hours[0]?.hourUtc, "2026-10-25T02");
-  assert.deepEqual(hours.at(-1), { hourUtc: "2026-11-29T01", typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 });
-  assert.deepEqual(hours.filter(({ typedMessages, cardAnswers, secretPrompts, secretSaved }) => typedMessages + cardAnswers + secretPrompts + secretSaved), [
-    { hourUtc: "2026-11-27T12", typedMessages: 1, cardAnswers: 0, secretPrompts: 1, secretSaved: 0 },
-    { hourUtc: "2026-11-28T08", typedMessages: 2, cardAnswers: 1, secretPrompts: 2, secretSaved: 0 },
-    { hourUtc: "2026-11-28T15", typedMessages: 1, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 },
-    { hourUtc: "2026-11-29T00", typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 1 },
+  assert.deepEqual(hours.at(-1), { hourUtc: "2026-11-29T01", typedMessages: 0, cardAnswers: 0, cardPrompts: 0, secretPrompts: 0, secretSaved: 0 });
+  assert.deepEqual(hours.filter(({ typedMessages, cardAnswers, cardPrompts, secretPrompts, secretSaved }) => typedMessages + cardAnswers + (cardPrompts ?? 0) + secretPrompts + secretSaved), [
+    { hourUtc: "2026-11-26T00", typedMessages: 0, cardAnswers: 0, cardPrompts: 5, secretPrompts: 0, secretSaved: 0 },
+    { hourUtc: "2026-11-27T12", typedMessages: 1, cardAnswers: 0, cardPrompts: 1, secretPrompts: 1, secretSaved: 0 },
+    { hourUtc: "2026-11-28T08", typedMessages: 2, cardAnswers: 1, cardPrompts: 2, secretPrompts: 2, secretSaved: 0 },
+    { hourUtc: "2026-11-28T15", typedMessages: 1, cardAnswers: 0, cardPrompts: 0, secretPrompts: 0, secretSaved: 0 },
+    { hourUtc: "2026-11-29T00", typedMessages: 0, cardAnswers: 0, cardPrompts: 0, secretPrompts: 0, secretSaved: 1 },
   ]);
   assert.doesNotMatch(JSON.stringify({ rollup, hours }), /message fixture|choice|placeholder/);
 });
@@ -258,7 +263,7 @@ test("native T3 pilot attempt evidence joins across each provider with a clean e
     });
   }
   const before = readNativeT3OwnerInteractions(path, "fixture-host", now);
-  const counts = { typedMessages: 2, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+  const counts = { typedMessages: 2, cardAnswers: 0, cardPrompts: 0, secretPrompts: 0, secretSaved: 0 };
   assert.deepEqual(before.days, [{ day: "2026-11-29", ...counts }]);
   assert.deepEqual(before.hours, [{ hourUtc: "2026-11-29T00", ...counts }]);
   for (const [index, provider] of ["antigravity", "claude", "codex"].entries()) {

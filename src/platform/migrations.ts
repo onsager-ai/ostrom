@@ -957,6 +957,26 @@ ${operatorAuditIndexesAndTriggers}
     ON github_pr_check(repository, number)
     WHERE rollup_state != 'closed' AND merged_checked_at IS NULL;
   `,
+  (db: DatabaseSync) => {
+    for (const table of ["owner_interaction_rollup", "owner_interaction_hourly"]) {
+      const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+      if (!columns.some((row) => row["name"] === "card_prompts")) {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN card_prompts INTEGER CHECK (card_prompts >= 0)`);
+      }
+    }
+    db.exec(`CREATE TABLE IF NOT EXISTS spend_bucket_rollup (
+    granularity TEXT NOT NULL CHECK (granularity IN ('day', 'hour')),
+    bucket TEXT NOT NULL,
+    source TEXT NOT NULL,
+    priced_usd_est REAL,
+    priced_steps INTEGER NOT NULL DEFAULT 0,
+    unpriced_steps INTEGER NOT NULL DEFAULT 0,
+    observed_at TEXT NOT NULL,
+    CHECK (priced_steps >= 0 AND unpriced_steps >= 0 AND (priced_usd_est IS NULL OR priced_usd_est >= 0)),
+    PRIMARY KEY (granularity, bucket, source)
+  ) STRICT;
+  `);
+  },
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

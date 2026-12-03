@@ -79,19 +79,45 @@ WHERE epoch_ms(ts) >= ? AND epoch_ms(ts) < ?`;
     assert.equal(bin, "/path/with spaces/semon");
     calls.push(args);
     if (args[1] === "schema") return JSON.stringify(schema(["fact_step", stepColumns]));
+    if (args[2]?.includes("GROUP BY bucket")) {
+      assert.match(args[2], /usage_owner = 'exclusive'/);
+      assert.match(args[2], args[2].includes("%H") ? /strftime\(ts, '%Y-%m-%dT%H'\)/ : /strftime\(ts, '%Y-%m-%d'\)/);
+      assert.deepEqual(args.slice(3, 5), ["--limit", args[2].includes("%H") ? "60" : "100"]);
+      return JSON.stringify({ truncated: false, rows: args[2].includes("%H")
+        ? [["2026-12-02T19", 0, 2, null]] : [["2026-12-02", 1, 2, 1.75]] });
+    }
     const index = calls.length - 2;
     assert.deepEqual(args, ["query", "sql", sql, "--params", JSON.stringify([Date.parse(starts[index]!), Date.parse(until)])]);
     return JSON.stringify({ truncated: false, snapshot: `generation-${index}`, coverage: "complete",
       rows: [[2, 4, index === 0 ? 0 : 1, 3, 2, index === 0 ? null : 1.75]] });
   });
   assert.deepEqual(calls[0], ["query", "schema"]);
-  assert.equal(calls.length, 4);
-  assert.deepEqual(rollups, ["daily", "weekly", "monthly"].map((period, index) => ({
+  assert.equal(calls.length, 6);
+  const buckets = rollups[0]?.buckets;
+  assert.deepEqual(buckets?.map(({ granularity, bucket, pricedSteps, unpricedSteps, pricedUsd }) =>
+    [granularity, bucket, pricedSteps, unpricedSteps, pricedUsd]), [
+    ["day", "2026-12-02", 1, 2, 1.75], ["hour", "2026-12-02T19", 0, 2, null],
+  ]);
+  assert.deepEqual(rollups.map(({ buckets: _buckets, ...rollup }) => rollup), ["daily", "weekly", "monthly"].map((period, index) => ({
     scopeKind: "team", scopeId: null, period, source: "semon", since: starts[index], until, observedAt: until,
     sessionCount: 2, unpricedCount: 3, incompleteCount: 5, usdEst: index === 0 ? null : 1.75,
     preferredUsd: index === 0 ? null : 1.75, sourceReportedUsd: null, billedUsd: null,
     coverage: "partial", snapshotId: `generation-${index}`, asOf: null,
   })));
+});
+
+test("Semon bucket query failures do not expose raw SQL", async () => {
+  const rawSql = "CLI failed on SELECT secret_sql FROM fact_step";
+  await assert.rejects(querySemonTeamRollups("semon", "2026-12-03T00:00:00Z", async (_bin, args) => {
+    if (args[1] === "schema") return JSON.stringify(schema(["fact_step", stepColumns]));
+    if (args[2]?.includes("GROUP BY bucket")) throw new Error(rawSql);
+    return JSON.stringify({ truncated: false, rows: [[0, 0, 0, 0, 0, null]] });
+  }), (error: unknown) => {
+    assert(error instanceof Error);
+    assert.equal(error.message, "Semon spend bucket query failed");
+    assert(!error.message.includes(rawSql));
+    return true;
+  });
 });
 
 const dashboardSchema = schema(
@@ -111,6 +137,7 @@ test("the dashboard loads Semon rates alongside unchanged calendar rollups", asy
   const historical = Date.parse("2026-11-15T02:00:00Z");
   const rollups = await querySemonTeamRollups("semon", now, async (_bin, args) => {
     if (args[1] === "schema") return JSON.stringify(dashboardSchema);
+    if (args[2]?.includes("GROUP BY bucket")) return JSON.stringify({ truncated: false, rows: [] });
     if (args[2]?.includes("FROM dim_price")) {
       assert.deepEqual(args.slice(3), ["--limit", "10000", "--params", JSON.stringify(["2026-11-03T00:00:00.000Z", now])]);
       assert.match(args[2], /speed IS NULL/);
@@ -188,6 +215,7 @@ test("an optional dashboard query failure preserves all standard Semon rollups",
     const rollups = await querySemonTeamRollups("semon", now, async (_bin, args) => {
       if (args[1] === "schema") return JSON.stringify(failure === "schema"
         ? { tables: dashboardSchema.tables.filter(({ name }) => name !== "dim_price") } : dashboardSchema);
+      if (args[2]?.includes("GROUP BY bucket")) return JSON.stringify({ truncated: false, rows: [] });
       if (args[3] === "--params") return JSON.stringify({ truncated: false, rows: [[1, 1, 1, 0, 0, 3]] });
       if (args[2]?.includes("FROM dim_price")) return JSON.stringify({ truncated: false, rows: [] });
       if (failure === "sql") throw new Error("raw CLI diagnostic");

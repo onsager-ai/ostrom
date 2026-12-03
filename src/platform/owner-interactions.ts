@@ -20,13 +20,14 @@ const aggregates = [
     AND json_type(payload_json, '$.notification') IS NULL`],
   ["cardAnswers", requests, "resolved_at", `kind = 'user_input' AND status = 'resolved'
     AND json_type(payload_json, '$.answers') = 'object'`],
+  ["cardPrompts", requests, "created_at", "kind IN ('user_input', 'command', 'file-read', 'file-change')"],
   ["secretPrompts", items, "json_extract(payload_json, '$.startedAt')", "type = 'secret_request'"],
   ["secretSaved", items, "json_extract(payload_json, '$.completedAt')", `type = 'secret_request'
     AND json_extract(payload_json, '$.secretStatus') = 'saved'`],
 ] as const satisfies readonly (readonly [keyof OwnerInteractionCounts, string, string, string])[];
 
 const hourMs = 3_600_000;
-const emptyCounts: OwnerInteractionCounts = { typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+const emptyCounts: OwnerInteractionCounts = { typedMessages: 0, cardAnswers: 0, cardPrompts: 0, secretPrompts: 0, secretSaved: 0 };
 
 export function readNativeT3OwnerInteractions(dbPath: string, hostId: string, now?: Date): OwnerInteractionRollupInput;
 export function readNativeT3OwnerInteractions(dbPath: string, hostId: string, now: Date | undefined, report: "pilot"): PilotAttemptReport;
@@ -62,7 +63,7 @@ export function readNativeT3OwnerInteractions(dbPath: string, hostId: string, no
         const { bucket, count, min_ts: min, max_ts: max } = row as { bucket: string; count: number; min_ts: string; max_ts: string };
         const day = bucket.slice(0, 10);
         const totals = days.get(day) ?? { day, ...emptyCounts };
-        totals[metric] += count;
+        totals[metric] = (totals[metric] ?? 0) + count;
         days.set(day, totals);
         if (bucket.length === 13) {
           const hourly = hours.get(bucket) ?? { hourUtc: bucket, ...emptyCounts };

@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { dashboardSpendSql, estimateDashboardSpend, parseDashboardRates, spendDateKey } from "./dashboard-spend.ts";
 import type { PlatformStore } from "./store.ts";
 import { budgetPeriods, dashboardSpendWindows, isSemonKey, spendWindow } from "./types.ts";
-import type { SemonPricingPilotReport, SemonSessionIdentity, SpendRollup, SpendSnapshot } from "./types.ts";
+import type { SemonPricingPilotReport, SemonSessionIdentity, SpendBucketRollup, SpendRollup, SpendSnapshot } from "./types.ts";
 
 export class SemonPricingPilotValidationError extends Error {}
 
@@ -173,6 +173,14 @@ const rollupSql = `SELECT
 FROM fact_step
 WHERE epoch_ms(ts) >= ? AND epoch_ms(ts) < ?`;
 
+const bucketSql = (granularity: "day" | "hour") => `SELECT
+  strftime(ts, '${granularity === "day" ? "%Y-%m-%d" : "%Y-%m-%dT%H"}') AS bucket,
+  count(*) FILTER (WHERE price_status = 'priced') AS priced_steps,
+  count(*) FILTER (WHERE price_status = 'unpriced') AS unpriced_steps,
+  sum(usd_est) FILTER (WHERE price_status = 'priced') AS priced_usd_est
+FROM fact_step WHERE usage_owner = 'exclusive' AND epoch_ms(ts) >= ? AND epoch_ms(ts) < ?
+GROUP BY bucket ORDER BY bucket`;
+
 const priceFields = ["provider", "model", "rate_kind", "threshold_tokens", "unit", "usd_per_unit",
   "valid_from", "valid_to", "speed", "service_tier"] as const;
 const dashboardPriceSql = `SELECT provider, model, rate_kind, threshold_tokens, unit, usd_per_unit,
@@ -207,6 +215,34 @@ export async function querySemonTeamRollups(bin: string, now: Date | string, run
       asOf: metadata(result.as_of), observedAt: until,
     });
   }
+  const observedAt = new Date(now).toISOString();
+  const buckets: SpendBucketRollup[] = [];
+  for (const [granularity, limit] of [["day", 100], ["hour", 60]] as const) {
+    const since = granularity === "day"
+      ? Date.parse(`${observedAt.slice(0, 10)}T00:00:00Z`) - (90 - 1) * 86_400_000
+      : Math.floor(Date.parse(observedAt) / 3_600_000) * 3_600_000 - (48 - 1) * 3_600_000;
+    const until = granularity === "day"
+      ? Date.parse(`${observedAt.slice(0, 10)}T00:00:00Z`) + 86_400_000
+      : Math.floor(Date.parse(observedAt) / 3_600_000) * 3_600_000 + 3_600_000;
+    const result = await readSemonQuery(bin, async (bin, args) => {
+      try {
+        return await run(bin, args);
+      } catch {
+        throw new Error("Semon spend bucket query failed");
+      }
+    }, bucketSql(granularity),
+      ["--limit", String(limit), "--params", JSON.stringify([since, until])], limit);
+    for (const row of result.rows) {
+      if (row.length !== 4 || typeof row[0] !== "string"
+        || !new RegExp(granularity === "day" ? "^\\d{4}-\\d{2}-\\d{2}$" : "^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d|2[0-3])$").test(row[0])) {
+        throw new Error("invalid Semon spend bucket result");
+      }
+      const pricedSteps = rollupCount(row[1]);
+      buckets.push({ granularity, bucket: row[0], source: "semon", pricedSteps,
+        unpricedSteps: rollupCount(row[2]), pricedUsd: pricedSteps === 0 ? null : money(row[3], 0), observedAt });
+    }
+  }
+  rollups.find(({ period }) => period === "daily")!.buckets = buckets;
   const fullEstimateFields = [
     ["fact_step", ["date_key", "model_key", "cache_unknown", "prompt_size_tokens", ...factFields.slice(0, 5)]],
     ["dim_session", ["session_uid", "harness_key"]],
