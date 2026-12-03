@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { estimateDashboardSpend, spendMethodShares } from "./dashboard-spend.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import {
   parseSemonPricingPilotReport, querySemonTeamRollups, refreshSpendSnapshots, SemonCliSpendSource, SemonPricingPilotValidationError,
@@ -91,6 +92,56 @@ WHERE epoch_ms(ts) >= ? AND epoch_ms(ts) < ?`;
     preferredUsd: index === 0 ? null : 1.75, sourceReportedUsd: null, billedUsd: null,
     coverage: "partial", snapshotId: `generation-${index}`, asOf: null,
   })));
+});
+
+test("the dashboard prices four UTC windows alongside unchanged calendar rollups", async () => {
+  const now = "2026-12-03T03:39:00.000Z";
+  const at = Date.parse("2026-12-03T02:00:00Z");
+  const rollups = await querySemonTeamRollups("semon", now, async (_bin, args) => {
+    if (args[1] === "schema") return JSON.stringify(schema(
+      ["fact_step", [...stepColumns, ...factColumns, "date_key", "model_key", "cache_unknown", "prompt_size_tokens"]],
+      ["dim_session", ["session_uid", "harness_key"]],
+      ["fact_turn", ["session_uid", "started_at", "run_id", "executed_model", "selected_model", "input_tokens",
+        "output_tokens", "cached_input_tokens", "cache_creation_tokens", "usd_est"]],
+    ));
+    if (args[3] === "--params") return JSON.stringify({ truncated: false, rows: [[1, 1, 1, 0, 0, 3]] });
+    assert.deepEqual(args.slice(3), ["--limit", "10000", "--params",
+      JSON.stringify([20261103, 20261203, now, "2026-11-03T00:00:00.000Z", now])]);
+    assert.match(args[2]!, /usage_owner = 'exclusive'/);
+    assert.match(args[2]!, /t.run_id IS NOT NULL/);
+    return JSON.stringify({ truncated: false, rows: [
+      ["step", 20261202, "catalog-model", false, 0, true, 1_000_000, 0, 0, 0, 0, 4, at - 86_400_000, 1_000_000],
+      ["step", 20261202, "onsager/codex/gpt-6.2-sol", false, 272000, true, 1_000_000, 1_000_000, 0, 0, 0, null, at - 86_400_000, 2_000_000],
+      ["step", 20261201, "gpt-6.2-sol", true, 0, true, 1_000_000, 1_000_000, 0, 0, 0, null, at - 172_800_000, 2_000_000],
+      ["antigravity", 20261115, "gemini-4-argon", false, 0, false, 1_000_000, 1_000_000, 0, 0, 0, null, at, 2_000_000],
+      ["antigravity", 20261203, "gemini-4-neon", false, 0, false, 1_000_000, 0, 0, 0, 0, 2, at + 1, 1_000_000],
+      ["step", 20261203, "catalog-model", false, 0, true, 1_000_000, 0, 0, 0, 0, 5, at, 1_000_000],
+    ] });
+  });
+  assert.deepEqual(rollups.map(({ usdEst }) => usdEst), [3, 3, 3]);
+  const estimate = rollups.find(({ period }) => period === "daily")?.dashboardEstimate;
+  assert(estimate);
+  assert.deepEqual(estimate.windows.map(({ key, usdEst, since, until }) => [key, usdEst, since, until]), [
+    ["yesterday", 23, "2026-12-02T00:00:00.000Z", "2026-12-03T00:00:00.000Z"],
+    ["7d", 34.05, "2026-11-26T00:00:00.000Z", "2026-12-03T00:00:00.000Z"],
+    ["30d", 46.05, "2026-11-03T00:00:00.000Z", "2026-12-03T00:00:00.000Z"],
+    ["today", 7, "2026-12-03T00:00:00.000Z", now],
+  ]);
+  assert.deepEqual(estimate.windows[1]?.methodTokens, { exact: 1_000_000, proxy: 2_000_000, range: 2_000_000 });
+  assert.deepEqual(estimate.windows[2]?.methodTokens, { exact: 1_000_000, proxy: 4_000_000, range: 2_000_000 });
+  assert.equal(estimate.planSpend?.dailyUsd, 250 / 31);
+  assert.equal(estimate.planSpend?.todayUsd?.toFixed(2), "0.67");
+});
+
+test("the dashboard withholds estimates for token cohorts without rates and rounds shares by largest remainder", () => {
+  const now = "2026-12-03T02:00:00.000Z";
+  const { windows } = estimateDashboardSpend(now, [
+    ["step", 20261202, "new-model", false, 0, true, 100, 10, 0, 0, 0, null, Date.parse(now) - 86_400_000, 110],
+  ]);
+  assert.deepEqual(windows.map(({ usdEst }) => usdEst), [null, null, null, 0]);
+  assert(windows.every(({ methodTokens }) => spendMethodShares(methodTokens) === null));
+  assert.deepEqual(spendMethodShares({ exact: 1, proxy: 1, range: 1 }), { exact: 33.34, proxy: 33.33, range: 33.33 });
+  assert.deepEqual(spendMethodShares({ exact: 0, proxy: 1, range: 0 }), { exact: 0, proxy: 100, range: 0 });
 });
 
 test("Semon rollups reject an unsupported schema or truncated result", async () => {

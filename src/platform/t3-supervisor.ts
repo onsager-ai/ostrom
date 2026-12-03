@@ -133,26 +133,33 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
     });
   if (result === null) return null;
   const { thread, recentRuns } = result;
-  const relevant = !thread.settled || thread.pendingRequestCount > 0 || thread.activeRunId !== null;
-  const waits = (details && relevant) || thread.pendingRequestCount > 0
+  const finished = ["completed", "cancelled", "failed", "interrupted", "rolled_back"].includes(thread.status);
+  const waitingForInput = !thread.archived && !finished && thread.pendingRequestCount > 0;
+  const waits = waitingForInput
     ? await readWaits(client, store, context, threadId, thread.updatedAt, thread.pendingRequestCount, event, signal) : [];
   const prs = details || event?.type === "pr.watch_wake"
     ? await readPrs(client, context, threadId, signal) : undefined;
 
+  const backgroundTasks = thread.archived ? [] : thread.pendingBackgroundTasks ?? [];
+  const worker = backgroundTasks.some((task) => task.kind === "subagent" || task.childThreadId);
+  const ci = backgroundTasks.some((task) => /\b(?:ci|pull[ _-]request|pr[ _-]watch|checks)\b/i.test(task.description ?? ""))
+    || (backgroundTasks.length > 0 && (prs ?? thread.pullRequests)?.some((pr) => pr.watching));
+  const waitingFor = waitingForInput ? "input" : worker ? "worker" : ci ? "ci" : null;
   const waitingForApproval = waits.some((wait) => wait.kind === "approval");
   const waitingStatus = waitingForApproval ? "waiting_approval" : "waiting_input";
   const status: AgentStatus = thread.archived ? "offline"
-    : thread.status === "waiting" || waits.length > 0 ? "waiting"
+    : waitingFor !== null ? "waiting"
     : isRunning(thread.status) ? "active" : "idle";
   const id = agentId(context.host.id, context.environmentId, threadId);
   const runs: T3ThreadSnapshot["runs"] = recentRuns.map((run) => {
-    const runStatus: RunStatus = run.status === "waiting" ? waitingStatus
+    const runStatus: RunStatus = run.status === "waiting" ? waitingForInput ? waitingStatus : "interrupted"
       : isRunning(run.status) ? "running"
       : run.status === "rolled_back" ? "interrupted" : run.status;
     return {
       id: runId(id, run.runId), agentId: id, laneId: context.laneId, connectorKind: "t3", hostId: context.host.id,
       externalRunRef: run.runId, model: run.executedModel ?? run.model,
-      status: runStatus, startedAt: run.startedAt ?? run.requestedAt, completedAt: run.completedAt,
+      status: runStatus, startedAt: run.startedAt ?? run.requestedAt,
+      completedAt: run.status === "waiting" && !waitingForInput ? run.completedAt ?? thread.updatedAt : run.completedAt,
       failureCount: runStatus === "failed" ? 1 : 0,
     };
   });
@@ -174,7 +181,7 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
 
   const parent = thread.delegatedFrom ?? (thread.relationshipToParent === "subagent" && thread.parentThreadId
     ? { environmentId: context.environmentId, threadId: thread.parentThreadId } : null);
-  const awaitedThreadIds = (thread.archived ? [] : thread.pendingBackgroundTasks ?? [])
+  const awaitedThreadIds = backgroundTasks
     .flatMap(({ awaited, childThreadId }) => awaited && childThreadId ? [childThreadId] : []);
   return {
     threadId,
@@ -182,7 +189,7 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
       laneId: context.laneId, connectorKind: "t3", hostId: context.host.id,
       externalRef: `${context.environmentId}/${threadId}`, label: thread.title.trim() || threadId,
       status, lastSeenAt: thread.updatedAt,
-      delegation: { parentRef: parent === null ? null : `${parent.environmentId}/${parent.threadId}`, awaitedThreadIds } },
+      delegation: { parentRef: parent === null ? null : `${parent.environmentId}/${parent.threadId}`, awaitedThreadIds, waitingFor } },
     runs,
     waits,
     ...(prs === undefined ? {} : { prs }),
@@ -248,6 +255,7 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
   const selected = candidates.slice(0, threadLimit);
   const partialCoverage = coverageCursor !== null || selected.length < candidates.length;
   const snapshots: T3ThreadSnapshot[] = [];
+  const removedThreadIds: string[] = [];
   // Small batches keep in-flight calls bounded and wait for outstanding requests on failure.
   for (let index = 0; index < selected.length; index += concurrency) {
     const batch = await Promise.allSettled(selected.slice(index, index + concurrency).map(async ({ threadId }) => ({
@@ -259,7 +267,10 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
     for (const result of batch) {
       if (result.status !== "fulfilled") continue;
       const { threadId, snapshot } = result.value;
-      if (snapshot === null) listed.delete(threadId);
+      if (snapshot === null) {
+        listed.delete(threadId);
+        removedThreadIds.push(threadId);
+      }
       else snapshots.push(snapshot);
     }
   }
@@ -270,6 +281,7 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
     ...(!opts.activeOnly || partialCoverage ? { partialCoverage } : {}),
   }, snapshots, {
     observedAt: (opts.now?.() ?? new Date()).toISOString(),
+    removedThreads: removedThreadIds.map((threadId) => ({ threadId, agentId: idFor(threadId) })),
     ...(!opts.activeOnly && fullCursor === null ? {
       listedAgentIds: [...listed.keys()].map(idFor),
       listedThreadIds: [...listed.keys()],

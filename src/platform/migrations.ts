@@ -946,6 +946,7 @@ ${operatorAuditIndexesAndTriggers}
   INSERT INTO policy_rule (id, code, source_ref, params_json, enabled, updated_at)
     VALUES ('decision_delivery_failed', 'decision_delivery_failed', 'decision outbox', '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
   `,
+  `ALTER TABLE spend_rollup ADD COLUMN dashboard_estimate_json TEXT;`,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

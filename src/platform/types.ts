@@ -198,6 +198,7 @@ export interface SpendSnapshot {
 export type T3Delegation = {
   parentRef: string | null;
   awaitedThreadIds: string[];
+  waitingFor?: "input" | "worker" | "ci" | null;
 };
 
 export interface Agent {
@@ -498,6 +499,36 @@ export interface SpendRollup extends SpendSummaryFilter {
   snapshotId: string | null;
   asOf: string | null;
   observedAt: string;
+  dashboardEstimate?: DashboardSpendEstimate;
+}
+
+export const dashboardSpendWindowKeys = ["yesterday", "7d", "30d", "today"] as const;
+export type DashboardSpendWindowKey = typeof dashboardSpendWindowKeys[number];
+export type SpendMethodTokens = { exact: number; proxy: number; range: number };
+
+export interface DashboardSpendWindow {
+  key: DashboardSpendWindowKey;
+  since: string;
+  until: string;
+  usdEst: number | null;
+  methodTokens: SpendMethodTokens | null;
+}
+
+export interface DashboardSpendEstimate {
+  windows: DashboardSpendWindow[];
+  planSpend: { monthlyUsd: number; dailyUsd: number; todayUsd: number | null } | null;
+}
+
+export function dashboardSpendWindows(now: Date | string): DashboardSpendWindow[] {
+  const until = new Date(now).toISOString();
+  const midnight = Date.parse(until.slice(0, 10));
+  return dashboardSpendWindowKeys.map((key, index) => ({
+    key,
+    since: new Date(midnight - [1, 7, 30, 0][index]! * 86_400_000).toISOString(),
+    until: key === "today" ? until : new Date(midnight).toISOString(),
+    usdEst: null,
+    methodTokens: null,
+  }));
 }
 
 // Wire format from onsager-ai/semon@9b4d1240fcc325cbcaf15f49d1b9f97aba1cfb29.

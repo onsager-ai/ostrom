@@ -91,7 +91,7 @@ async function serviceWorker(network: Network, { immediateTimeout = false, delet
   }
   const request = (path: string, { method = "GET", mode = path === "/" ? "navigate" : "no-cors", host = origin } = {}) =>
     ({ request: { url: `${host}${path}`, method, mode } });
-  const shell = () => [...(stores.get("ostrom-shell-v12")?.keys() ?? [])].sort();
+  const shell = () => [...(stores.get("ostrom-shell-v13")?.keys() ?? [])].sort();
   return { stores, posted, deletedDatabases, fetches, dispatch, request, shell };
 }
 
@@ -195,9 +195,9 @@ test("activation drops older Ostrom caches and a PURGE_CACHE message drops them 
   worker.stores.set("ostrom-shell-v10", new Map());
   worker.stores.set("unrelated", new Map());
   await worker.dispatch("activate");
-  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v12", "unrelated"]);
+  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v13", "unrelated"]);
   await worker.dispatch("message", { data: { type: "IGNORED" } });
-  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v12", "unrelated"]);
+  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v13", "unrelated"]);
   assert.deepEqual(worker.deletedDatabases, []);
   await worker.dispatch("message", { data: { type: "PURGE_CACHE" } });
   assert.deepEqual([...worker.stores.keys()], ["unrelated"]);

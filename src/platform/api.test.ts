@@ -23,8 +23,8 @@ import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
-import { spendWindow } from "./types.ts";
-import type { AdoptionDetail, AdoptionSummary, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, Goal, GoalAuditEvent, Lane, SpendRollup } from "./types.ts";
+import { dashboardSpendWindows, spendWindow } from "./types.ts";
+import type { AdoptionDetail, AdoptionSummary, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, SpendMethodTokens, SpendRollup, T3PendingWait } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -814,6 +814,64 @@ test("the Unix API upserts individual rollups and applies a batch atomically", a
   assert.deepEqual(await client.request("POST", route, [updated, weekly]), [updated, weekly]);
   assert.deepEqual(store.getSpendRollup(weekly, weekly.since), weekly);
   await assert.rejects(client.request("POST", route, null), { status: 400 });
+});
+
+test("dashboard serves the recorded full spend estimate and only live T3 requests", async (t) => {
+  const { store, client } = await fixture(t);
+  const getDashboard = () => client.request<{
+    generatedAt: string;
+    spend: { windows: (Omit<DashboardSpendWindow, "methodTokens"> & { methodShares: SpendMethodTokens | null })[];
+      planSpend: { monthlyUsd: number; dailyUsd: number; todayUsd: number } | null };
+    waits: T3PendingWait[];
+    sourceFreshness: SourceFreshness[];
+  }>("GET", "/v1/dashboard");
+  const { generatedAt } = await getDashboard();
+  const rollup: SpendRollup = {
+    scopeKind: "team", scopeId: null, period: "daily", source: "semon", ...spendWindow("daily", generatedAt),
+    observedAt: generatedAt, sessionCount: 1, unpricedCount: 2, incompleteCount: 2,
+    usdEst: 8, sourceReportedUsd: null, billedUsd: null, preferredUsd: 8, coverage: "partial", snapshotId: null, asOf: null,
+  };
+  await client.request("POST", "/v1/spend/rollups", rollup);
+  const legacy = await getDashboard();
+  assert.deepEqual(legacy.spend.windows.map(({ key, usdEst, methodShares }) => [key, usdEst, methodShares]),
+    [["yesterday", null, null], ["7d", null, null], ["30d", null, null], ["today", null, null]]);
+  assert.equal(legacy.spend.planSpend, null);
+  store.recordSemonDigestCost({
+    ...semonDigestCost(generatedAt.slice(0, 10), generatedAt),
+    antigravity_views: { plan_amortized: { plan_name: "Google AI Ultra", monthly_plan_usd: 250,
+      daily_prorated_usd: 8, today_prorated_usd: 0.5 } },
+  });
+  assert.deepEqual((await getDashboard()).spend.planSpend, { monthlyUsd: 250, dailyUsd: 8, todayUsd: 0.5 });
+
+  const planSpend = { monthlyUsd: 250, dailyUsd: 8, todayUsd: 1 };
+  await client.request("POST", "/v1/spend/rollups", [{ ...rollup, dashboardEstimate: {
+    windows: dashboardSpendWindows(generatedAt).map((window, index) =>
+      ({ ...window, usdEst: 12 + index, methodTokens: { exact: 1, proxy: 1, range: 1 } })),
+    planSpend,
+  } }]);
+  store.upsertT3HostState({ hostId: "fixture-host", label: "Fixture host", mcpUrl: "http://127.0.0.1/mcp",
+    originNamespace: null, connectionState: "connected" });
+  for (const [threadId, status] of [["live", "waiting"], ["finished", "waiting"], ["archived", "offline"],
+    ["cancelled", "idle"], ["background", "waiting"]] as const) {
+    const agent = store.upsertAgent({ id: threadId, hostId: "fixture-host", connectorKind: "t3",
+      externalRef: `fixture/${threadId}`, role: "worker", label: threadId, status,
+      ...(threadId === "background" ? { delegation: { parentRef: null, awaitedThreadIds: [], waitingFor: "ci" } } : {}) });
+    store.recordT3Wait({ hostId: "fixture-host", threadId, requestId: `request-${threadId}`, kind: "user_input",
+      questions: [{ question: "Continue?" }], occurredAt: generatedAt });
+    if (threadId === "finished") {
+      store.upsertRun({ id: "fixture-run", agentId: agent.id, hostId: agent.hostId, connectorKind: "t3",
+        externalRunRef: "fixture-run", status: "completed", completedAt: generatedAt });
+    }
+  }
+
+  const dashboard = await getDashboard();
+  assert.deepEqual(dashboard.spend.windows.map(({ usdEst }) => usdEst), [12, 13, 14, 15]);
+  assert.deepEqual(dashboard.spend.windows[0]?.methodShares, { exact: 33.34, proxy: 33.33, range: 33.33 });
+  assert.deepEqual(dashboard.spend.planSpend, planSpend);
+  assert.deepEqual(dashboard.waits.map(({ threadId }) => threadId), ["live"]);
+  assert.equal(store.listOpenT3Waits().length, 5, "the dashboard filter is read-only");
+  const summary = await client.request<{ usdEst: number }>("GET", "/v1/spend/summary?period=daily&rollupOnly=true");
+  assert.equal(summary.usdEst, 8);
 });
 
 test("the pricing pilot API keeps all four USD fields separate from spend summaries", async (t) => {

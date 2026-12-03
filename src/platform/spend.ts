@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+import { dashboardSpendSql, estimateDashboardSpend, spendDateKey } from "./dashboard-spend.ts";
 import type { PlatformStore } from "./store.ts";
-import { budgetPeriods, isSemonKey, spendWindow } from "./types.ts";
+import { budgetPeriods, dashboardSpendWindows, isSemonKey, spendWindow } from "./types.ts";
 import type { SemonPricingPilotReport, SemonSessionIdentity, SpendRollup, SpendSnapshot } from "./types.ts";
 
 export class SemonPricingPilotValidationError extends Error {}
@@ -148,9 +149,9 @@ function requireSemonFields(schema: Map<string, Set<string>>, table: string, req
   return fields;
 }
 
-async function readSemonQuery(bin: string, run: SemonRunner, sql: string, params: string[] = []): Promise<SemonQuery> {
+async function readSemonQuery(bin: string, run: SemonRunner, sql: string, params: string[] = [], limit = 2): Promise<SemonQuery> {
   const result = JSON.parse(await run(bin, ["query", "sql", sql, ...params])) as SemonQuery;
-  if (result.truncated !== false || !Array.isArray(result.rows) || result.rows.length > 2
+  if (result.truncated !== false || !Array.isArray(result.rows) || result.rows.length > limit
     || !result.rows.every(Array.isArray)) throw new Error("invalid Semon query result");
   return result;
 }
@@ -166,7 +167,8 @@ FROM fact_step
 WHERE epoch_ms(ts) >= ? AND epoch_ms(ts) < ?`;
 
 export async function querySemonTeamRollups(bin: string, now: Date | string, run: SemonRunner = runSemon): Promise<SpendRollup[]> {
-  requireSemonFields(await readSemonSchema(bin, run), "fact_step", [
+  const schema = await readSemonSchema(bin, run);
+  requireSemonFields(schema, "fact_step", [
     "session_uid", "ts", "usage_owner", "price_status", "usd_est", "price_version",
   ]);
   const rollups: SpendRollup[] = [];
@@ -187,6 +189,20 @@ export async function querySemonTeamRollups(bin: string, now: Date | string, run
       coverage: "partial", snapshotId: metadata(result.snapshot_id ?? result.snapshot),
       asOf: metadata(result.as_of), observedAt: until,
     });
+  }
+  const fullEstimateFields = [
+    ["fact_step", ["date_key", "model_key", "cache_unknown", "prompt_size_tokens", ...factFields.slice(0, 5)]],
+    ["dim_session", ["session_uid", "harness_key"]],
+    ["fact_turn", ["session_uid", "started_at", "run_id", "executed_model", "selected_model", "input_tokens",
+      "output_tokens", "cached_input_tokens", "cache_creation_tokens", "usd_est"]],
+  ] as const;
+  if (fullEstimateFields.every(([table, fields]) => fields.every((field) => schema.get(table)?.has(field)))) {
+    const observedAt = new Date(now).toISOString();
+    const start = dashboardSpendWindows(observedAt).find(({ key }) => key === "30d")!.since;
+    const limit = 10_000;
+    const params = JSON.stringify([spendDateKey(start), spendDateKey(observedAt), observedAt, start, observedAt]);
+    const result = await readSemonQuery(bin, run, dashboardSpendSql, ["--limit", String(limit), "--params", params], limit);
+    rollups.find(({ period }) => period === "daily")!.dashboardEstimate = estimateDashboardSpend(observedAt, result.rows);
   }
   return rollups;
 }

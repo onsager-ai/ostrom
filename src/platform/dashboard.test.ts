@@ -12,6 +12,7 @@ import { runInNewContext } from "node:vm";
 import { adoptionSnapshot, publicationEvent } from "./adoption.fixture.ts";
 import { startPlatformApiServer } from "./api.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
+import { dashboardSpendWindows } from "./types.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { PlatformStore } from "./store.ts";
@@ -843,7 +844,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v12"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v13"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -892,7 +893,7 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   for (const label of ["Command palette", "Copy Digest MD", "Host status", "Refresh dashboard"]) {
     assert.ok(html.includes(`aria-label="${label}"`));
   }
-  for (const label of ["Pending", "History", "Reminders", "Approve", "Defer", "Retract", "Needs you now", "Pulse", "Appearance",
+  for (const label of ["Pending", "History", "Reminders", "Approve", "Defer", "Retract", "Needs attention", "Pulse", "Appearance",
     "PRs & Merges", "Workers & Runs", "Activity & Spend", "Open-Source", "Published Posts", "Publications", "Blog Views", "7-Day Trend"]) {
     assert.ok(html.includes(label));
   }
@@ -1689,6 +1690,9 @@ function operationsFixture() {
     if (path === "/v1/adoption") return { products: [], publishedPosts: { posts: [] }, pageViews: [], publications: [] };
     if (path.startsWith("/v1/decisions?")) return [decision];
     if (path === "/v1/health/summary") return health;
+    if (path === "/v1/dashboard") return {
+      generatedAt: new Date().toISOString(), spend: { windows: [], planSpend: null }, waits: [], sourceFreshness,
+    };
     if (path === "/v1/prs") return linked;
     if (path === "/v1/friction?status=open") return friction;
     if (path === "/v1/lanes") return [lane];
@@ -1728,19 +1732,19 @@ test("Home prioritizes owner decisions and keeps the Inbox and detail in its sta
   assert(attention);
   assert.equal(browser.element("page-title").textContent, "Home");
   const labels = previewText(view);
-  for (const label of ["Needs you now", "2 pending ›", first.title, "Incident · <fixture recommendation>", followUp.title,
-    "Waiting", "past the 24h target", "3 agent waits past 24h", "Pulse", "1 active ›", "Platform", "At Risk · Ship the platform",
+  for (const label of ["Needs attention", "2 pending ›", first.title, "Incident · <fixture recommendation>", followUp.title,
+    "Waiting", "past the 24h target", "Pulse", "1 active ›", "Platform", "At Risk · Ship the platform",
     "2/4 PRs", "Factory", "7 days ›", "Decision prompts"]) assert(labels.includes(label), label);
   // Only the header chip carries host status; Home has no fleet band and no KPI tiles repeating the sections.
   assert.equal(browser.element("host-count").textContent, "1/2 hosts");
   assert.doesNotMatch(labels, /Fixture north|Control pairings|Fleet Hosts|Decisions Inbox|Active Lanes/);
-  assert(labels.indexOf("Needs you now") < labels.indexOf("Pulse") && labels.indexOf("Pulse") < labels.indexOf("Decision prompts"));
+  assert(labels.indexOf("Needs attention") < labels.indexOf("Pulse") && labels.indexOf("Pulse") < labels.indexOf("Decision prompts"));
   assert(labels.indexOf(first.title) < labels.indexOf(followUp.title));
   assert(!previewNodes(view).some(({ tag, href }) => ["form", "input", "textarea"].includes(tag) || href === "#control"));
   assert(previewNodes(view).some(({ href, textContent }) => href === "#decisions" && textContent === "2 pending ›"));
   assert(previewNodes(view).some(({ href }) => href === "#lane/platform"));
   assert(previewNodes(view).some(({ href, textContent }) => href === "#lanes" && textContent === "1 active ›"));
-  assert(previewNodes(view).some(({ href }) => href === "#system"));
+  assert.doesNotMatch(previewText(attention), /agent waits|Ship it/);
   assert.deepEqual(previewNodes(attention).filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
     ["Approve", "Defer", "Approve", "Defer"]);
   assert.doesNotMatch(previewText(attention), /Confirm approval/);
@@ -1927,18 +1931,19 @@ test("Fleet pins stalled lanes and opens the blocker in Session Inspector", asyn
   await browserTurn();
   const view = browser.element("view");
   assert.match(previewText(view), /1 attention · 0 running · 0 idle/);
-  assert.match(previewText(view), /Needs attention Platform Z Manager Stalled run .*Inspect blocker Running now/);
+  assert.match(previewText(view), /Needs attention.*Blocked lanes Platform Idle Ship the platform Z Manager Stalled run .*Inspect session Active lanes/);
   const card = previewNodes(view).find(({ className }) => className.includes("fleet-attention"));
   assert(card);
-  const manager = previewNodes(card).find(({ tag, textContent }) => tag === "button" && textContent === "Inspect blocker");
+  const manager = previewNodes(card).find(({ tag, textContent }) => tag === "button" && textContent === "Inspect session");
   assert(manager);
   assert.equal(manager.attrs.get("aria-haspopup"), "dialog");
   manager.events.get("click")?.();
   assert.equal(browser.element("session-inspector").open, true);
   const inspector = previewText(browser.element("inspector-data"));
-  assert.match(inspector, /Z Manager Role lane manager Status Blocked Lane Platform Host Host 1/);
-  assert.match(inspector, /Stalled run · 2026-11-20 09:00 UTC Latest run stalled · Sol Started 2026-11-20 09:00 UTC/);
+  assert.match(inspector, /Platform · Z Manager Status Blocked Doing now Run stalled Last result No recent result recorded\. Open items 1 active run/);
   assert.doesNotMatch(inspector, /manager-thread|East/);
+  await browserTurn();
+  assert.match(previewText(browser.element("inspector-data")), /1 open PR.*Route swap/);
   const detail = browser.element("inspector-detail");
   assert.equal(detail.href, "#lane/platform/workers");
   Reflect.apply(detail.events.get("click")!, null, [{ preventDefault() {} }]);
@@ -1950,6 +1955,64 @@ test("Fleet pins stalled lanes and opens the blocker in Session Inspector", asyn
   assert(focused);
   assert.match(previewText(focused), /^Z Manager/);
   assert.equal(previewNodes(view).find(({ textContent }) => textContent === "Workers & Runs")?.attrs.get("aria-pressed"), "true");
+});
+
+test("Lane goals disclose complete objectives and KR details while waiting states name their cause", async () => {
+  const fixture = operationsFixture();
+  const now = "2026-12-03T09:00:12.000Z";
+  const checked = "2026-12-03T09:00:00.000Z";
+  class FixedDate extends Date {
+    static override now() { return Date.parse(now); }
+  }
+  const lanes = ["worker", "ci", "input", "idle"].map((key) => ({
+    id: key, slug: key, name: `Lane ${key}`, ownerAgentId: `agent-${key}`, status: "active",
+  }));
+  const agents = lanes.map((lane) => ({
+    ...fixture.health.agents[0], id: lane.ownerAgentId, laneId: lane.id, status: lane.id === "idle" ? "idle" : "waiting",
+    connectorKind: "t3", label: `Manager ${lane.id}`, role: "manager", externalRef: `fixture/thread-${lane.id}`,
+    delegation: { parentRef: null, awaitedThreadIds: [], waitingFor: lane.id === "idle" ? null : lane.id },
+  }));
+  const goals = lanes.map((lane) => ({
+    ...fixture.goal, laneId: lane.id, weekStart: "2026-11-30",
+    statement: "Dec 2-6 Stretch OKR: Finish the release with a complete record of each release check.",
+    metricUnit: "milestones", metricCurrent: 2, metricTarget: 3,
+    weeklyPlan: lane.id === "worker" ? { krs: [{ id: "KR1", title: "Verify each install", score: 0.9, evidence: "All package fixtures recorded" }] } : null,
+  }));
+  const open = { hostId: "east", threadId: "thread-input", kind: "user_input",
+    questions: [{ question: "Approve the fixture?" }], occurredAt: checked };
+  let waits = [open];
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/lanes") return lanes;
+    if (path === "/v1/goals") return goals;
+    if (path.startsWith("/v1/decisions?")) return [];
+    if (path === "/v1/dashboard") return { generatedAt: checked, waits, sourceFreshness: [] };
+    if (path === "/v1/health/summary") return { ...fixture.health, agents, waits, activeRuns: [], stalledRuns: [] };
+    return fixture.responseFor(path);
+  }, { hash: "#lanes", globals: { Date: FixedDate } });
+  await browserTurn();
+  const view = browser.element("view");
+  const find = (label: string) => previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === label);
+  const attention = previewNodes(view).find(({ className }) => className.includes("home-decisions"));
+  assert(attention);
+  assert.match(previewText(attention), /Manager input · Waiting for input/);
+  assert.doesNotMatch(previewText(attention), /Waiting on Worker|Waiting on CI/);
+  const cards = previewNodes(view).filter(({ className }) => className.includes("fleet-card") && !className.includes("fleet-cards"));
+  assert(cards.some((node) => /Lane worker Waiting on Worker/.test(previewText(node))));
+  assert(cards.some((node) => /Lane ci Waiting on CI/.test(previewText(node))));
+  const objective = find("Finish the release with a complete record of each release check.");
+  assert(objective);
+  assert.equal(objective.attrs.get("aria-expanded"), "false");
+  find("KR1 0.9")?.events.get("click")?.();
+  assert.equal(objective.attrs.get("aria-expanded"), "true");
+  assert.match(previewText(view), /Verify each install.*All package fixtures recorded/);
+  objective.events.get("click")?.();
+  assert.equal(objective.attrs.get("aria-expanded"), "false");
+  find("All lanes")?.events.get("click")?.();
+  assert(find("2/3 milestones"));
+  waits = [];
+  browser.timers.get(30_000)?.();
+  await browserTurn();
+  assert.match(previewText(attention), /Nothing needs you · checked 12s ago/);
 });
 
 test("Fleet keeps finished and stale sessions out of the overview and pages their lane history", async () => {
@@ -1984,7 +2047,7 @@ test("Fleet keeps finished and stale sessions out of the overview and pages thei
   const panel = browser.element("fleet-sheet-panel");
   const sheet = browser.element("fleet-lane-sheet");
   const find = (root: PreviewTestElement, label: string) => previewNodes(root).find(({ tag, textContent }) => tag === "button" && textContent === label);
-  assert.match(previewText(view), /0 attention · 1 running · 1 idle .*Platform 1 running .*2 PRs merged today · OKR 50% A Worker Sol .*402 finished · 1 stale/);
+  assert.match(previewText(view), /0 attention · 1 running · 1 idle .*Platform Running Ship the platform Inspect session A Worker Sol .*402 finished · 1 stale/);
   assert.doesNotMatch(previewText(view), /Finished task|Stale task|Quiet lane/);
   assert.equal(previewNodes(view).some(({ tag }) => tag === "input" || tag === "form"), false);
   find(view, "1 idle lane")?.events.get("click")?.();
@@ -2054,7 +2117,7 @@ test("Fleet Topology keeps unmatched sessions flat and only shows recorded cross
   const worker = previewNodes(tree).find(({ attrs }) => attrs.get("aria-label")?.startsWith("Untitled session"));
   assert(worker);
   worker.events.get("click")?.();
-  assert.match(previewText(browser.element("inspector-data")), /Latest run completed Completed 2026-11-20 09:00 UTC/);
+  assert.match(previewText(browser.element("inspector-data")), /Last result completed · 2026-11-20 09:00 UTC/);
   assert.equal(browser.element("inspector-topology").href, "#lanes/topology/platform");
   browser.element("inspector-close").events.get("click")?.();
   assert.equal(previewText(browser.element("inspector-data")), "");
@@ -2081,7 +2144,7 @@ test("Lanes opens Fleet by default and Orchestration filters the tracked T3 sess
   await browserTurn();
   assert.equal(tab("Fleet")?.attrs.get("aria-current"), "page");
   assert.equal(tab("Orchestration")?.href, "#lanes/orchestration");
-  assert.match(previewText(view), /Active All lanes Needs attention/);
+  assert.match(previewText(view), /Needs attention .*Lane goals .*Active All lanes/);
   browser.navigate("#lanes/orchestration");
   await browserTurn();
   assert.equal(tab("Orchestration")?.attrs.get("aria-current"), "page");
@@ -2215,10 +2278,10 @@ test("Fleet shows lanes without sessions under All lanes", async () => {
   }, { hash: "#lanes" });
   await browserTurn();
   const view = browser.element("view");
-  assert.match(previewText(view), /0 attention · 0 running · 1 idle.*No open blockers.*No lanes running.*1 idle lane/);
+  assert.match(previewText(view), /0 attention · 0 running · 1 idle.*No active lanes.*1 idle lane/);
   assert.doesNotMatch(previewText(view), /Platform/);
   previewNodes(view).find(({ textContent }) => textContent === "All lanes")?.events.get("click")?.();
-  assert.match(previewText(view), /Platform 0 PRs · OKR 50% Idle/);
+  assert.match(previewText(view), /Platform Idle Ship the platform Inspect session/);
 });
 
 test("30-second refresh keeps the last good snapshot on failure and discards older responses", async () => {
@@ -2407,7 +2470,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v12", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v13", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
@@ -2561,7 +2624,7 @@ test("Factory tracks each source once across health and all spend periods", asyn
     ["Semon · Claude", "GitHub PRs"]);
 });
 
-test("Analytics leads with scoped list-price spend, a plan view, ingest ages, and chart date controls", async () => {
+test("Analytics shows four full estimates, plan allocation, section navigation, and collapsed freshness", async () => {
   const fixture = operationsFixture();
   const now = Date.parse("2026-12-01T09:00:00Z");
   class FixedDate extends Date {
@@ -2580,9 +2643,11 @@ test("Analytics leads with scoped list-price spend, a plan view, ingest ages, an
     source("T3", oldCapture, "quiet", "Fixture idle provider"),
   ];
   const browser = await previewFunctions(true, (path) => {
-    if (path.startsWith("/v1/spend/summary?")) return {
-      status: "available", usdEst: 14, coverage: "partial", providerFreshness,
-      planSpend: { name: "Google AI Ultra", todayUsd: 0.29, dailyUsd: 8.06 },
+    if (path === "/v1/dashboard") return {
+      generatedAt: new Date(now).toISOString(), waits: [], sourceFreshness: providerFreshness,
+      spend: { windows: dashboardSpendWindows(new Date(now)).map((window, index) => ({
+        ...window, usdEst: 14 + index, methodShares: { exact: 33.34, proxy: 33.33, range: 33.33 },
+      })), planSpend: { monthlyUsd: 250, todayUsd: 0.29, dailyUsd: 8.06 } },
     };
     if (path === "/v1/adoption") return {
       products: [{ latest: { name: "Fixture product", slug: "fixture", capturedAt: recentCapture, stars: 12 } }],
@@ -2598,12 +2663,27 @@ test("Analytics leads with scoped list-price spend, a plan view, ingest ages, an
   await browserTurn();
   const view = browser.element("view");
   assert.equal(browser.element("back-btn").hidden, true);
-  assert.match(previewText(view.children[0]!), /^Today’s Spend list price · hp-code-2 only Today \$14\.00/);
-  assert.match(previewText(view.children[0]!), /Google AI Ultra · plan allocation \$0\.29 today · \$8\.06 per full day/);
-  assert.match(previewText(view.children[0]!), /Claude Coverage unknown · Fixture coverage unverified Updated 5h ago/);
-  assert.match(previewText(view.children[0]!), /Kiro Coverage unknown · Fixture route unverified/);
-  assert.match(previewText(view.children[0]!), /Codex Updated 6m ago/);
-  assert.match(previewText(view.children[0]!), /T3 Quiet · Fixture idle provider Updated 5h ago/);
+  const [switcher, spend, chart, quality, adoption] = view.children;
+  assert(switcher && spend && chart && quality && adoption);
+  assert.deepEqual(switcher.children.map(({ textContent }) => textContent), ["Spend", "Throughput", "Quality", "Adoption"]);
+  assert.equal(switcher.children[0]?.attrs.get("aria-current"), "location");
+  switcher.children[2]?.events.get("click")?.();
+  assert.equal(switcher.children[0]?.attrs.get("aria-current"), undefined);
+  assert.equal(switcher.children[2]?.attrs.get("aria-current"), "location");
+  assert.match(previewText(spend), /^Spend Estimated USD · hp-code-2 only Yesterday \(Nov 30, final\) \$14\.00/);
+  assert.match(previewText(spend), /7d \(Nov 24–Nov 30\) \$15\.00.*30d \(Nov 1–Nov 30\) \$16\.00.*Today \(Dec 1 UTC, partial\) \$17\.00/);
+  assert.equal(previewText(spend).match(/exact 33\.34% · proxy 33\.33% · range 33\.33%/g)?.length, 4);
+  assert.match(previewText(spend), /Method shares are by token/);
+  assert.match(previewText(quality), /Quality.*CI Failure Rate.*CI-Verified Merges/);
+  const health = spend.querySelector("details");
+  assert(health && !health.open);
+  assert.match(previewText(health), /^Data health · 2 sources/);
+  health.open = true;
+  assert.match(previewText(spend), /Google AI Ultra · plan allocation \$250\/mo · \$8\.06\/day · \$0\.29 today/);
+  assert.match(previewText(health), /Semon · Claude Coverage unknown · Fixture coverage unverified Updated 5h ago/);
+  assert.match(previewText(health), /Semon · Kiro Coverage unknown · Fixture route unverified/);
+  assert.match(previewText(health), /Semon · Codex Updated 6m ago/);
+  assert.match(previewText(health), /Semon · T3 Quiet · Fixture idle provider Updated 5h ago/);
   const snapshot = browser.element("snapshot-age");
   assert.equal(snapshot.textContent, "Updated just now");
   snapshot.events.get("click")?.();
@@ -2615,8 +2695,7 @@ test("Analytics leads with scoped list-price spend, a plan view, ingest ages, an
   }
   browser.element("freshness-close").events.get("click")?.();
 
-  const chart = view.children[1]!;
-  assert.match(previewText(chart), /^Factory Throughput/);
+  assert.match(previewText(chart), /^Throughput/);
   const step = previewNodes(chart).find(({ className }) => className === "chart-step");
   assert(step);
   const [previous, readout, next] = step.children;
@@ -2634,7 +2713,6 @@ test("Analytics leads with scoped list-price spend, a plan view, ingest ages, an
   legend.events.get("click")?.();
   assert.equal(legend.attrs.get("aria-pressed"), "false");
 
-  const adoption = view.children[2]!;
   assert.match(previewText(adoption), /Adoption Open-Source Updated 6m ago Published Posts Stale · Updated 5h ago/);
   assert.doesNotMatch(previewText(adoption), /capturedAt|2026-12-01/);
   const products = adoption.querySelectorAll("a").find(({ href }) => href === "#adoption/product");

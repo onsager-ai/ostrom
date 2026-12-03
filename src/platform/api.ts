@@ -8,6 +8,7 @@ import { syncKirznerAdoption } from "./adoption.ts";
 import { readSpendSummary } from "./budget-observer.ts";
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
+import { spendMethodShares } from "./dashboard-spend.ts";
 import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeServer } from "./connector-edge.ts";
 import { loadOrCreateServerSigningKey } from "./connector-protocol.ts";
 import { defaultConnectorT3TokenPath } from "./config.ts";
@@ -20,7 +21,7 @@ import { M4WritePolicyError, createServerWritePolicyConfig, type OwnerIdentity }
 import { adoptionFreshness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
-import { semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
+import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
 import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
@@ -29,6 +30,7 @@ import type {
 import { startTelegramLoopback, type TelegramLoopbackOptions } from "./telegram-loopback.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
+import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import type {
   AdoptionCapture, AdoptionPublishedPostCapture, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput,
@@ -219,6 +221,23 @@ export async function dispatchPlatformRequest(
       return ok({ ...summary, lanes });
     }
     return ok(summary);
+  }
+  if (get && route === "/v1/dashboard") {
+    const now = new Date();
+    const generatedAt = now.toISOString();
+    const { since } = spendWindow("daily", now);
+    const rollup = store.getSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon" }, since);
+    const estimate = rollup?.dashboardEstimate;
+    return ok({
+      generatedAt,
+      spend: {
+        windows: (estimate?.windows ?? dashboardSpendWindows(now)).map(({ methodTokens, ...window }) =>
+          ({ ...window, methodShares: spendMethodShares(methodTokens) })),
+        planSpend: estimate?.planSpend ?? semonDashboardPlanSpend(store.latestSemonDigestCost(generatedAt), since.slice(0, 10)),
+      },
+      waits: store.listDashboardT3Waits(),
+      sourceFreshness: readSourceFreshness(store, now),
+    });
   }
   if (get && route === "/v1/health/summary") {
     const now = new Date();
