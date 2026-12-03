@@ -620,6 +620,10 @@ dialog.fleet-inspector {
 .attention-row .description { overflow-wrap: anywhere }
 .attention-detail-toggle { min-height: 44px; text-decoration: underline }
 .home-lanes .t2 { white-space: normal }
+.pulse-row { display: flex; gap: 0; padding: 0 4px 0 0 }
+.pulse-row > a { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 52px; padding: 8px 10px 8px 14px }
+.pulse-goal { overflow-wrap: anywhere }
+.pulse-goal-toggle { flex: 0 0 auto; min-height: 44px; padding-inline: 8px; color: var(--muted); font-size: 12px; text-decoration: underline }
 .analytics-switch {
   --analytics-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 52px);
   position: sticky; top: var(--analytics-top); z-index: 4; display: grid;
@@ -1991,6 +1995,23 @@ dialog.fleet-inspector {
     summary.append(content, el("span", " "), toggle);
     return summary;
   }
+  function pulseGoalDetail(detail) {
+    const full = String(detail);
+    const maximum = 100;
+    const content = el("span", full, "t2 pulse-goal");
+    if (full.length <= maximum) return { content, toggle: null };
+    const prefix = full.slice(0, maximum).replace(/\s+\S*$/, "").trimEnd();
+    content.textContent = `${prefix}…`;
+    const toggle = button("More", (event) => {
+      event.stopPropagation();
+      const expanded = toggle.getAttribute("aria-expanded") === "true";
+      toggle.setAttribute("aria-expanded", String(!expanded));
+      toggle.textContent = expanded ? "More" : "Less";
+      content.textContent = expanded ? `${prefix}…` : full;
+    }, "pulse-goal-toggle");
+    toggle.setAttribute("aria-expanded", "false");
+    return { content, toggle };
+  }
   const isParkedAttentionItem = (lane, agent) => Boolean(
     lane && (lane.status === "paused" || lane.status === "archived" || /\bparked\b/i.test(lane.name))
     || agent && /\bparked\b/i.test(agent.label ?? agent.displayName ?? agent.title ?? ""));
@@ -2101,16 +2122,19 @@ dialog.fleet-inspector {
         Number.isFinite(oldestGoal) ? oldestGoal : health.generatedAt, Number.isFinite(oldestGoal) ? dayMs : freshnessThresholdMs);
       pulseMore.textContent = open.length > top.length ? `Top ${top.length} of ${number(open.length)} active ›` : `${number(open.length)} active ›`;
       pulse.replaceChildren(...(top.length ? top.map(({ lane, state, goal, waiting }) => {
-        const row = link("", laneHref(lane), "row");
+        const row = group("div", "row pulse-row");
+        const laneLink = link("", laneHref(lane), "pulse-row-link");
         const statement = cleanGoalStatement(goal?.statement) || "No weekly goal";
+        const goalDetail = pulseGoalDetail(statement);
         const stale = goalAge(goal);
         const waitDetail = waiting ? [waiting.label, waiting.detail].filter(Boolean).join(" · ") : "";
         const progress = goalMetric(goal) || (!waitDetail && state === "active" ? laneLabels.active : "");
-        row.append(el("span", "", `dot st-${state}`),
-          group("span", "grow", el("span", lane.name, "t1"), el("span", statement, "t2"),
+        laneLink.append(el("span", "", `dot st-${state}`),
+          group("span", "grow", el("span", lane.name, "t1"), goalDetail.content,
             ...(waitDetail ? [el("span", waitDetail, "t2")] : state === "risk" ? [el("span", laneLabels.risk, "t2")] : []),
             ...(stale ? [group("span", "lineup", stale)] : [])),
           ...(progress ? [el("span", progress, "r-meta")] : []));
+        row.append(laneLink, ...(goalDetail.toggle ? [goalDetail.toggle] : []));
         return row;
       }) : [el("p", "No active lanes.", "muted empty-row")]));
     });

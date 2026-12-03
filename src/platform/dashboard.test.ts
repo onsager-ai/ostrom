@@ -877,7 +877,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v18"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v19"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -2242,7 +2242,7 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
     ["archived", "Archived lane", "archived"],
   ].map(([id, name, status]) => ({ id, slug: id, name, status, ownerAgentId: `manager-${id}` }));
   const goals = [
-    { laneId: "percent", statement: "[Obj 3, 1] Dec 2-6 Stretch OKR: Ship the updates", metricUnit: "%", metricCurrent: 81, metricTarget: 100 },
+    { laneId: "percent", statement: `[Obj 3, 1] Dec 2-6 Stretch OKR: ${Array.from({ length: 12 }, (_, index) => `Pulse goal detail line ${index + 1} explains the next measurable key result`).join(" ")}`, metricUnit: "%", metricCurrent: 81, metricTarget: 100 },
     { laneId: "score", statement: "Weekly objective: Portfolio Dec: Collect the data", metricUnit: "score (0-1)", metricCurrent: 0.73, metricTarget: 0.7 },
     { laneId: "met", statement: "Weekly objective: Close the cases", metricUnit: "cases", metricCurrent: 30, metricTarget: 30 },
     { laneId: "review", statement: "Weekly objective: Land the change", metricUnit: "PRs", metricCurrent: 3, metricTarget: 3 },
@@ -2284,10 +2284,26 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
   const pulse = previewNodes(view).find(({ className }) => className.includes("home-lanes"));
   assert(pulse);
   assert.match(previewText(view), /Top 4 of 5 active/);
-  assert.match(previewText(pulse), /Ship the updates 81% · on track/);
+  const longPulseRow = previewNodes(pulse).find((node) => node.className.includes("pulse-row") && /Pulse goal detail line 1/.test(previewText(node)));
+  assert(longPulseRow);
+  const pulseToggle = previewNodes(longPulseRow).find(({ tag, textContent }) => tag === "button" && textContent === "More");
+  assert(pulseToggle);
+  const fullPulseGoal = Array.from({ length: 12 }, (_, index) => `Pulse goal detail line ${index + 1} explains the next measurable key result`).join(" ");
+  assert.equal(pulseToggle.attrs.get("aria-expanded"), "false");
+  assert.match(previewText(longPulseRow), /Pulse goal detail line 1 explains the next measurable key result.*…/);
+  assert.doesNotMatch(previewText(longPulseRow), /Pulse goal detail line 12/);
+  pulseToggle.events.get("click")?.();
+  assert.equal(pulseToggle.attrs.get("aria-expanded"), "true");
+  assert.equal(pulseToggle.textContent, "Less");
+  assert.match(previewText(longPulseRow), new RegExp(fullPulseGoal));
+  pulseToggle.events.get("click")?.();
+  assert.equal(pulseToggle.attrs.get("aria-expanded"), "false");
   assert.match(previewText(pulse), /Collect the data.*Updated 2d ago · stale.*73% · target 70%/);
   assert.match(previewText(pulse), /Waiting for input · Which review should proceed\? 3\/3 PRs/);
   assert.match(previewText(pulse), /Target met Close the cases 30\/30 cases/);
+  const shortPulseRow = previewNodes(pulse).find((node) => node.className.includes("pulse-row") && /Collect the data/.test(previewText(node)));
+  assert(shortPulseRow);
+  assert.equal(previewNodes(shortPulseRow).some(({ tag, textContent }) => tag === "button" && textContent === "More"), false);
   assert.doesNotMatch(previewText(pulse), /Obj 3|Stretch OKR|Weekly objective|Portfolio|81\/100|score \(0-1\)|Paused lane|Archived lane/);
 
   const attention = previewNodes(view).filter(({ className }) => className === "attention-row");
@@ -2965,7 +2981,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v18", "ostrom-shell-v17", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v19", "ostrom-shell-v18", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"], ["ostrom-preview-theme", "system"]];
     const localItems = new Map([...preferences, ["ostrom-snapshot-v1:/v1/health/summary", "legacy snapshot"]]);
