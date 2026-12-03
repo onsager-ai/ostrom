@@ -174,7 +174,7 @@ FROM fact_step
 WHERE epoch_ms(ts) >= ? AND epoch_ms(ts) < ?`;
 
 const bucketSql = (granularity: "day" | "hour") => `SELECT
-  strftime(ts AT TIME ZONE 'UTC', '${granularity === "day" ? "%Y-%m-%d" : "%Y-%m-%dT%H"}') AS bucket,
+  strftime(ts, '${granularity === "day" ? "%Y-%m-%d" : "%Y-%m-%dT%H"}') AS bucket,
   count(*) FILTER (WHERE price_status = 'priced') AS priced_steps,
   count(*) FILTER (WHERE price_status = 'unpriced') AS unpriced_steps,
   sum(usd_est) FILTER (WHERE price_status = 'priced') AS priced_usd_est
@@ -224,11 +224,17 @@ export async function querySemonTeamRollups(bin: string, now: Date | string, run
     const until = granularity === "day"
       ? Date.parse(`${observedAt.slice(0, 10)}T00:00:00Z`) + 86_400_000
       : Math.floor(Date.parse(observedAt) / 3_600_000) * 3_600_000 + 3_600_000;
-    const result = await readSemonQuery(bin, run, bucketSql(granularity),
+    const result = await readSemonQuery(bin, async (bin, args) => {
+      try {
+        return await run(bin, args);
+      } catch {
+        throw new Error("Semon spend bucket query failed");
+      }
+    }, bucketSql(granularity),
       ["--limit", String(limit), "--params", JSON.stringify([since, until])], limit);
     for (const row of result.rows) {
       if (row.length !== 4 || typeof row[0] !== "string"
-        || !new RegExp(granularity === "day" ? "^\\d{4}-\\d{2}-\\d{2}$" : "^\\d{4}-\\d{2}-\\d{2}T\\d{2}$").test(row[0])) {
+        || !new RegExp(granularity === "day" ? "^\\d{4}-\\d{2}-\\d{2}$" : "^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d|2[0-3])$").test(row[0])) {
         throw new Error("invalid Semon spend bucket result");
       }
       const pricedSteps = rollupCount(row[1]);

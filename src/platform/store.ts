@@ -834,7 +834,7 @@ function factoryWindow(options: FactoryRangeOptions, now: number) {
   const span = custom ? customTo - customFrom : rangeHours[preset!] * hourMs;
   if (span <= 0 || span > 90 * dayMs) throw new PlatformValidationError("from must precede to by at most 90 days");
 
-  const requested = options.granularity ?? (custom ? "day" : preset === "24h" ? "hour" : "day");
+  const requested = options.granularity ?? (custom ? (span <= 48 * hourMs ? "hour" : "day") : preset === "24h" ? "hour" : "day");
   const granularity = factoryGranularities.find((value) => value === requested);
   if (granularity === undefined) throw new PlatformValidationError("granularity must be hour or day");
   const step = granularity === "hour" ? hourMs : dayMs;
@@ -2914,10 +2914,11 @@ export class PlatformStore {
         throw new PlatformValidationError("buckets require a Semon team rollup");
       }
       const seen = new Set<string>();
+      const normalizedBuckets: SpendBucketRollup[] = [];
       for (const bucket of input.buckets) {
         if (bucket == null || !factoryGranularities.includes(bucket.granularity)
           || bucket.source !== source || !new RegExp(bucket.granularity === "day"
-            ? "^\\d{4}-\\d{2}-\\d{2}$" : "^\\d{4}-\\d{2}-\\d{2}T\\d{2}$").test(bucket.bucket)
+            ? "^\\d{4}-\\d{2}-\\d{2}$" : "^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d|2[0-3])$").test(bucket.bucket)
           || !isAdoptionDay(bucket.bucket.slice(0, 10)) || seen.has(`${bucket.granularity}:${bucket.bucket}`)) {
           throw new PlatformValidationError("invalid spend bucket");
         }
@@ -2926,7 +2927,7 @@ export class PlatformStore {
         number(bucket.unpricedSteps, "unpricedSteps", { integer: true, min: 0 });
         if (bucket.pricedUsd !== null) number(bucket.pricedUsd, "pricedUsd", { min: 0 });
         if (bucket.pricedSteps === 0 && bucket.pricedUsd !== null) throw new PlatformValidationError("unpriced bucket cannot have USD");
-        isoTimestamp(bucket.observedAt, "bucket observedAt");
+        normalizedBuckets.push({ ...bucket, observedAt: isoTimestamp(bucket.observedAt, "bucket observedAt") });
       }
       const upsert = this.db.prepare(`INSERT INTO spend_bucket_rollup
         (granularity, bucket, source, priced_usd_est, priced_steps, unpriced_steps, observed_at)
@@ -2934,7 +2935,7 @@ export class PlatformStore {
         priced_usd_est = excluded.priced_usd_est, priced_steps = excluded.priced_steps,
         unpriced_steps = excluded.unpriced_steps, observed_at = excluded.observed_at
         WHERE excluded.observed_at >= spend_bucket_rollup.observed_at`);
-      for (const bucket of input.buckets) upsert.run(bucket.granularity, bucket.bucket, bucket.source,
+      for (const bucket of normalizedBuckets) upsert.run(bucket.granularity, bucket.bucket, bucket.source,
         bucket.pricedUsd, bucket.pricedSteps, bucket.unpricedSteps, bucket.observedAt);
     }
     const row = this.write<SpendRollupRow>(`INSERT INTO spend_rollup (scope_kind, scope_id, period, since, until, source,

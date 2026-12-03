@@ -263,7 +263,7 @@ test("native T3 pilot attempt evidence joins across each provider with a clean e
     });
   }
   const before = readNativeT3OwnerInteractions(path, "fixture-host", now);
-  const counts = { typedMessages: 2, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+  const counts = { typedMessages: 2, cardAnswers: 0, cardPrompts: 0, secretPrompts: 0, secretSaved: 0 };
   assert.deepEqual(before.days, [{ day: "2026-11-29", ...counts }]);
   assert.deepEqual(before.hours, [{ hourUtc: "2026-11-29T00", ...counts }]);
   for (const [index, provider] of ["antigravity", "claude", "codex"].entries()) {

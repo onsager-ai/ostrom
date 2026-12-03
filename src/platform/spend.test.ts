@@ -81,6 +81,7 @@ WHERE epoch_ms(ts) >= ? AND epoch_ms(ts) < ?`;
     if (args[1] === "schema") return JSON.stringify(schema(["fact_step", stepColumns]));
     if (args[2]?.includes("GROUP BY bucket")) {
       assert.match(args[2], /usage_owner = 'exclusive'/);
+      assert.match(args[2], args[2].includes("%H") ? /strftime\(ts, '%Y-%m-%dT%H'\)/ : /strftime\(ts, '%Y-%m-%d'\)/);
       assert.deepEqual(args.slice(3, 5), ["--limit", args[2].includes("%H") ? "60" : "100"]);
       return JSON.stringify({ truncated: false, rows: args[2].includes("%H")
         ? [["2026-12-02T19", 0, 2, null]] : [["2026-12-02", 1, 2, 1.75]] });
@@ -103,6 +104,20 @@ WHERE epoch_ms(ts) >= ? AND epoch_ms(ts) < ?`;
     preferredUsd: index === 0 ? null : 1.75, sourceReportedUsd: null, billedUsd: null,
     coverage: "partial", snapshotId: `generation-${index}`, asOf: null,
   })));
+});
+
+test("Semon bucket query failures do not expose raw SQL", async () => {
+  const rawSql = "CLI failed on SELECT secret_sql FROM fact_step";
+  await assert.rejects(querySemonTeamRollups("semon", "2026-12-03T00:00:00Z", async (_bin, args) => {
+    if (args[1] === "schema") return JSON.stringify(schema(["fact_step", stepColumns]));
+    if (args[2]?.includes("GROUP BY bucket")) throw new Error(rawSql);
+    return JSON.stringify({ truncated: false, rows: [[0, 0, 0, 0, 0, null]] });
+  }), (error: unknown) => {
+    assert(error instanceof Error);
+    assert.equal(error.message, "Semon spend bucket query failed");
+    assert(!error.message.includes(rawSql));
+    return true;
+  });
 });
 
 const dashboardSchema = schema(

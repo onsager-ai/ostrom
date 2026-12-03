@@ -972,10 +972,9 @@ ${operatorAuditIndexesAndTriggers}
     priced_steps INTEGER NOT NULL DEFAULT 0,
     unpriced_steps INTEGER NOT NULL DEFAULT 0,
     observed_at TEXT NOT NULL,
+    CHECK (priced_steps >= 0 AND unpriced_steps >= 0 AND (priced_usd_est IS NULL OR priced_usd_est >= 0)),
     PRIMARY KEY (granularity, bucket, source)
   ) STRICT;
-  CREATE INDEX IF NOT EXISTS idx_spend_bucket_rollup_lookup
-    ON spend_bucket_rollup (granularity, bucket);
   `);
   },
 ];
