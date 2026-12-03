@@ -95,6 +95,51 @@ the daemon's Unix socket at
 read-only commands can inspect `OSTROM_DB` directly while the daemon is down;
 mutating controls require the daemon.
 
+## Promote a checked release
+
+From a checkout containing the promotion script, use an authenticated GitHub CLI to verify a
+candidate. Supply a full commit SHA to pin the check or omit it to resolve the repository's
+current `main` SHA from GitHub.
+
+```sh
+node scripts/promote-ostrom.mjs --repo onsager-ai/ostrom --sha <40-hex-sha> --dry-run
+```
+
+Promotion requires the exact SHA to pass both `ci / check` and `ci / pwa-gate` in the
+same `.github/workflows/ci.yml` run. The dry run prints the check statuses and exits before
+loading deploy configuration. The PWA gate's `ostrom-pwa-gate` Actions artifact contains the
+Duhem verdict, accessibility audit and captured screenshots.
+
+For a rollout, keep the host-specific configuration in a local JSON file and point
+`OSTROM_PROMOTION_CONFIG` at it. Fill in the platform and Worker host's SSH destination,
+existing service checkout, SQLite database and Ostrom systemd user units. Use `"local"` as
+the SSH destination for a service on the operator's current machine. The two checkouts must
+be clean and have access to GitHub. Both hosts need `sqlite3`.
+
+```json
+{
+  "platform": {
+    "ssh": "operator@platform.example.test",
+    "checkout": "/absolute/path/to/platform/checkout",
+    "database": "/absolute/path/to/platform.sqlite",
+    "units": ["ostrom-platform.service", "ostrom-dashboard.service"]
+  },
+  "worker": {
+    "ssh": "local",
+    "checkout": "/absolute/path/to/worker/checkout",
+    "database": "/absolute/path/to/worker.sqlite",
+    "units": ["ostromd.service"]
+  }
+}
+```
+
+Run the same command without `--dry-run` for an approved deployment. It backs up both databases
+into their respective `promotion-backups` directories with mode `0600` and prints each previous
+SHA before switching either checkout. It checks out the verified commit on both hosts, refreshes
+runtime dependencies when the package files changed, and restarts the configured Ostrom units.
+If a step fails after a checkout moved, use the printed SHA and database backup to roll back that
+host. Stop its Ostrom units before restoring a database.
+
 ## Dashboard decision delivery
 
 On the platform service host, run `ostrom decision outbox-auth`, open the printed URL, and choose
