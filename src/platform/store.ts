@@ -2336,9 +2336,13 @@ export class PlatformStore {
       ...(hourly === undefined ? {} : { hours: hourly }) };
   }
 
+  readOwnerInteractionSources(): OwnerInteractionSource[] {
+    return this.all<OwnerInteractionSource>(`SELECT ${ownerInteractionSourceColumns} FROM owner_interaction_source ORDER BY host_id`);
+  }
+
   readOwnerInteractionSummary(): OwnerInteractionSummary {
     return {
-      sources: this.all<OwnerInteractionSource>(`SELECT ${ownerInteractionSourceColumns} FROM owner_interaction_source ORDER BY host_id`),
+      sources: this.readOwnerInteractionSources(),
       days: this.all<OwnerInteractionSummary["days"][number]>(`SELECT host_id AS hostId, day, ${ownerInteractionCountColumns},
         updated_at AS updatedAt FROM owner_interaction_rollup ORDER BY day, host_id`),
     };
@@ -3272,6 +3276,13 @@ export class PlatformStore {
 
   latestGitHubMergeSyncAt(): string | null {
     return this.get<{ updatedAt: string | null }>("SELECT max(updated_at) AS updatedAt FROM github_merged_pr")?.updatedAt ?? null;
+  }
+
+  readGitHubPrCheckFreshness(): { lastSuccessAt: string | null; failures: number } {
+    return this.get<{ lastSuccessAt: string | null; failures: number }>(`SELECT
+      max(last_checked_at) FILTER (WHERE last_error IS NULL AND rollup_state != 'error') AS lastSuccessAt,
+      count(*) FILTER (WHERE last_error IS NOT NULL OR rollup_state = 'error') AS failures
+      FROM github_pr_check`)!;
   }
 
   listGitHubPrChecks(): GitHubPrCheck[] {

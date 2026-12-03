@@ -131,8 +131,35 @@ a different local checkout.
 For a disposable rollout, pass `--target-dir`, `--db-path`, and the absolute path to an
 executable `--restart-cmd`. This uses the local checkout and database and runs the supplied
 script after fast-forwarding to the verified SHA. If a real rollout fails after changing a
-checkout, use the printed rollback SHA and database backup. Stop the platform units before
-restoring the database.
+checkout, use the printed rollback SHA and database backup with the command below.
+
+### Roll back a release
+
+Run the script from a separate checkout. Use the previous full SHA printed by promotion, or
+look up a known release in [CHANGELOG.md](../CHANGELOG.md). Set `OSTROM_DEPLOY_SSH` to the
+platform host’s SSH alias for a remote rollback.
+
+```sh
+node scripts/rollback-ostrom.mjs --sha <40-hex-sha>
+```
+
+For a rollback across a schema migration, add `--backup /absolute/path/to/pre-release.bak`
+with the pre-release backup on the platform host. The script verifies the backup with
+SQLite’s `quick_check` and stages it before stopping services. It always writes a new
+mode-`0600` safety snapshot first and prints its path and the former SHA.
+
+The script verifies a clean `main` and the target commit’s membership in `origin/main` history.
+It stops the three Ostrom user units, resets the checkout, and applies the staged database if
+one was supplied. It refreshes production dependencies when their manifests changed. After
+starting the units, it checks that all three are running and that `/v1/health` returns HTTP 200
+over the platform socket. Add `--cli-dir /absolute/path/to/cli` to roll back a local CLI
+checkout after platform health passes.
+
+The rollback drill has a two-minute target. The command prints elapsed seconds and exits
+nonzero if verification fails or the rollback runs over that target. Keep the reported SHA
+and snapshot path for recovery if a step fails. For a disposable drill, pass absolute
+`--target-dir`, `--db-path`, and `--restart-cmd` paths. That local executable supplies the
+restart and health result.
 
 ## Dashboard decision delivery
 

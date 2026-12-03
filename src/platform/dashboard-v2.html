@@ -212,6 +212,8 @@ a { color: inherit; text-decoration: none }
 .card, .band { background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0 }
 .card.list, .inbox-list { padding: 3px }
 .band-group { display: grid; gap: 8px; min-width: 0 }
+.card-freshness { margin-inline: 4px; font-size: 15px; overflow-wrap: anywhere }
+.card-freshness[data-state="stale"], .card-freshness[data-state="error"] { color: var(--amber) }
 .band-title, .sh, .grp-l { margin-inline: 4px }
 .sh { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 20px }
 .link-more { display: inline-flex; align-items: center; min-height: 44px; margin-block: -12px; padding-inline: 4px; margin-inline-end: -4px; font-size: 13px; color: var(--muted); white-space: nowrap }
@@ -553,6 +555,9 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .mrow .chev { width: 16px; height: 16px; color: var(--muted) }
 .appear { display: grid; gap: 8px; padding: 10px 14px 12px }
 .appear-h { display: flex; align-items: center; gap: 12px; min-height: 28px; font-weight: 550 }
+.settings-uptime { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 }
+.settings-uptime dt { color: var(--muted) }
+.settings-uptime dd { margin: 0; font-variant-numeric: tabular-nums }
 dialog {
   width: min(460px, calc(100% - 28px)); margin: max(7vh, calc(12px + env(safe-area-inset-top))) auto 0; padding: 0; color: var(--ink);
   background: var(--surface); border: 1px solid var(--glass-line); border-radius: 20px; box-shadow: 0 20px 48px var(--shadow-color);
@@ -1332,7 +1337,8 @@ dialog.fleet-inspector {
   }
   function freshnessAge(entry, now) {
     const { timestamp, relative } = observedAge(entry.lastSuccessAt, now);
-    const threshold = entry.group === "adoption" ? adoptionFreshnessThresholdMs : freshnessThresholdMs;
+    const threshold = entry.group === "adoption" ? adoptionFreshnessThresholdMs
+      : entry.group === "goals" ? dayMs : freshnessThresholdMs;
     const reportedStale = entry.group === "adoption" ? false : entry.stale || entry.status === "stale";
     // Previously cached API responses have only stale/error. Fresh records can also age on the device.
     const status = entry.status === "coverage_unknown" || entry.status === "quiet" ? entry.status
@@ -1346,11 +1352,43 @@ dialog.fleet-inspector {
       .sort((a, b) => Number(b.stale) - Number(a.stale) ||
         (a.timestamp === b.timestamp ? 0 : (a.timestamp ?? -Infinity) - (b.timestamp ?? -Infinity)));
   }
+  const cardFreshness = () => {
+    const node = el("p", "", "muted card-freshness");
+    node.hidden = true;
+    return node;
+  };
+  function updateCardFreshness(node, now) {
+    const { label, observedAt, thresholdMs, sourceStatus } = node.dataset;
+    const { timestamp, relative } = observedAge(observedAt, now);
+    const stale = timestamp !== null && now - timestamp > Number(thresholdMs);
+    const state = stale ? "stale" : sourceStatus === "error" ? "error" : "fresh";
+    const text = timestamp === null ? `Update unavailable · ${label}`
+      : `Updated ${relative}${state === "fresh" ? "" : ` · ${state}`} · ${label}`;
+    if (node.textContent !== text) node.textContent = text;
+    node.dataset.state = state;
+  }
+  function showCardFreshness(node, label, at, thresholdMs = freshnessThresholdMs, sourceStatus = "") {
+    const { timestamp } = observedAge(at);
+    Object.assign(node.dataset, { label, observedAt: timestamp === null ? "" : new Date(timestamp).toISOString(),
+      thresholdMs: String(thresholdMs), sourceStatus });
+    node.hidden = false;
+    updateCardFreshness(node, Date.now());
+  }
+  function cardSource(sources, ...groups) {
+    const now = Date.now();
+    return (sources ?? []).filter(({ group }) => groups.includes(group)).map((entry) => freshnessAge(entry, now))
+      .sort((a, b) => Number(b.stale) - Number(a.stale) || (a.timestamp ?? Infinity) - (b.timestamp ?? Infinity))[0];
+  }
+  function showFactoryFreshness(node, sources, quality = false) {
+    const t3 = quality ? undefined : cardSource(sources, "interactions", "t3");
+    const github = cardSource(sources, "github");
+    const chosen = quality || !t3?.stale && github?.stale ? github : t3 ?? github;
+    showCardFreshness(node, chosen?.group === "github" || quality ? "GitHub" : "T3",
+      chosen?.lastSuccessAt, freshnessThresholdMs, chosen?.status);
+  }
   const freshnessLabels = { coverage_unknown: "Coverage unknown", quiet: "Quiet", error: "Error", missing: "Missing", stale: "Stale" };
   function freshnessReason(entry) {
-    if (entry.key === "adoption") return `Daily GitHub/npm sync last ran ${entry.relative} (expected every 24h)`;
-    if (entry.key === "semon:rollup") return `Semon spend rollup last ran ${entry.relative} (expected hourly)`;
-    return `${String(entry.source).replace(/^Semon\s*·\s*/i, "")} data last updated ${entry.relative}`;
+    return `${String(entry.source).replace(/^Semon\s*·\s*/i, "")} ${String(entry.relative).replace(/\s+ago$/i, "")} old`;
   }
   function freshnessRow(entry, name, showExact = false) {
     const row = group("li", "freshness-source", el("strong", name));
@@ -1860,7 +1898,7 @@ dialog.fleet-inspector {
     return group("div", "kpi-grid", ...(section === "throughput" ? metrics.slice(0, 4)
       : section === "quality" ? metrics.slice(4) : metrics));
   }
-  function rangeArea(target, quality) {
+  function rangeArea(target, quality, throughputAge, qualityAge) {
     const output = el("div", "", "stack");
     output.dataset.skeleton = "factory";
     const custom = group("form", "custom-bar");
@@ -1888,6 +1926,8 @@ dialog.fleet-inspector {
         ...(coverage ? [coverage] : []), graph);
       output.replaceChildren(...(quality ? [activity, factoryKpis(result, "throughput")] : [factoryKpis(result), activity]));
       quality?.replaceChildren(factoryKpis(result, "quality"));
+      if (throughputAge) showFactoryFreshness(throughputAge, result.sourceFreshness);
+      if (qualityAge) showFactoryFreshness(qualityAge, result.sourceFreshness, true);
     }, "Loading Factory activity…", (error, _message, shown) => {
       if (!shown) quality?.replaceChildren(loadError(errorMessage(error)));
     });
@@ -1932,8 +1972,8 @@ dialog.fleet-inspector {
   }
 
   const homeDecisionLimit = 3;
-  const section = (title, more, body) => group("section", "band-group",
-    group("div", "sh", el("h2", title, "section-heading"), ...(more ? [more] : [])), body);
+  const section = (title, more, body, ...metadata) => group("section", "band-group",
+    group("div", "sh", el("h2", title, "section-heading"), ...(more ? [more] : [])), ...metadata, body);
   function attentionDetail(detail) {
     const full = String(detail);
     const maximum = 135;
@@ -1964,12 +2004,13 @@ dialog.fleet-inspector {
   }
   function mountAttention(target) {
     const attention = el("div", "", "card list home-decisions");
+    const metadata = cardFreshness();
     const attentionMore = link("Inbox ›", "#decisions", "link-more");
     const outcomes = el("div", "", "card list");
     const history = section("Decision updates", null, outcomes);
     history.hidden = true;
     attention.dataset.skeleton = "decisions";
-    target.append(section("Needs attention", attentionMore, attention), history);
+    target.append(section("Needs attention", attentionMore, attention, metadata), history);
     let shownKey;
     let pending = [];
     let recent = [];
@@ -2029,6 +2070,9 @@ dialog.fleet-inspector {
         return { alert, lane, agent, health };
       }).filter(({ lane, agent }) => !isParkedAttentionItem(lane, agent));
       checkedAt = dashboard.generatedAt;
+      const t3 = cardSource(health.sourceFreshness, "t3");
+      showCardFreshness(metadata, t3?.stale ? "T3" : "Ostrom", t3?.stale ? t3.lastSuccessAt : checkedAt,
+        freshnessThresholdMs, t3?.stale ? t3.status : undefined);
       renderAttention();
     });
   }
@@ -2039,16 +2083,22 @@ dialog.fleet-inspector {
   function overviewView(target) {
     mountAttention(target);
     const pulse = el("div", "", "card list home-lanes");
+    const pulseAge = cardFreshness();
     const pulseMore = link("Lanes ›", "#lanes", "link-more");
     const activity = el("div", "", "card fc home-activity");
+    const activityAge = cardFreshness();
     pulse.dataset.skeleton = "pulse";
     activity.dataset.skeleton = "factory-mini";
-    target.append(section("Pulse", pulseMore, pulse), section("Factory", link("7 days ›", "#factory", "link-more"), activity));
+    target.append(section("Pulse", pulseMore, pulse, pulseAge),
+      section("Factory", link("7 days ›", "#factory", "link-more"), activity, activityAge));
 
-    load(pulse, readLaneDirectory, ({ entries }) => {
+    load(pulse, readLaneDirectory, ({ entries, health }) => {
       const rank = { risk: 0, waiting: 1, active: 2 };
       const open = activeLaneEntries(entries).sort((a, b) => rank[a.state] - rank[b.state]);
       const top = open.slice(0, pulseLimit);
+      const oldestGoal = Math.min(...top.map(({ goal }) => Date.parse(goal?.updatedAt)).filter(Number.isFinite));
+      showCardFreshness(pulseAge, Number.isFinite(oldestGoal) ? "Ostrom goals" : "Ostrom",
+        Number.isFinite(oldestGoal) ? oldestGoal : health.generatedAt, Number.isFinite(oldestGoal) ? dayMs : freshnessThresholdMs);
       pulseMore.textContent = open.length > top.length ? `Top ${top.length} of ${number(open.length)} active ›` : `${number(open.length)} active ›`;
       pulse.replaceChildren(...(top.length ? top.map(({ lane, state, goal, waiting }) => {
         const row = link("", laneHref(lane), "row");
@@ -2065,6 +2115,7 @@ dialog.fleet-inspector {
       }) : [el("p", "No active lanes.", "muted empty-row")]));
     });
     load(activity, () => read(factoryPath({ range: "7d" })), (result) => {
+      showFactoryFreshness(activityAge, result.sourceFreshness);
       const i = result.ownerInteractionsPerUnit;
       const perDay = number(i.decisionPromptsPerDay);
       const badge = baselineBadge(i.decisionPromptsPerDay, s5PerDay(result));
@@ -2382,9 +2433,10 @@ dialog.fleet-inspector {
     const throughput = el("div", "", "stack");
     const quality = el("div", "", "stack");
     const adoption = el("div", "", "card list");
-    const regions = [section("Spend", null, spend),
-      section("Throughput", link("Diagnostics ›", "#factory", "link-more"), throughput),
-      section("Quality", null, quality), section("Adoption", null, adoption)];
+    const [spendAge, throughputAge, qualityAge, adoptionMetadata] = Array.from({ length: 4 }, cardFreshness);
+    const regions = [section("Spend", null, spend, spendAge),
+      section("Throughput", link("Diagnostics ›", "#factory", "link-more"), throughput, throughputAge),
+      section("Quality", null, quality, qualityAge), section("Adoption", null, adoption, adoptionMetadata)];
     const switcher = el("nav", "", "analytics-switch");
     switcher.setAttribute("aria-label", "Analytics sections");
     const select = (active) => {
@@ -2417,6 +2469,7 @@ dialog.fleet-inspector {
       const now = Date.now();
       const { windows, planSpend } = estimate;
       const estimateAt = [estimate.asOf, estimate.observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
+      showCardFreshness(spendAge, "Semon", estimateAt);
       const sources = sourceFreshness.map((entry) => freshnessAge(entry, now));
       const issues = sources.filter(({ status }) => status !== "fresh" && status !== "quiet").length;
       const healthTitle = issues ? `Data health · ${number(issues)} ${issues === 1 ? "source" : "sources"}`
@@ -2444,9 +2497,11 @@ dialog.fleet-inspector {
           el("p", `${money(planSpend.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(planSpend.dailyUsd)}/day · ${money(planSpend.todayUsd)} today`,
             "muted"))] : []), details);
     });
-    rangeArea(throughput, quality);
+    rangeArea(throughput, quality, throughputAge, qualityAge);
     load(adoption, () => read("/v1/adoption"), (summary) => {
       const items = adoptionItems(summary);
+      const source = cardSource(summary.sourceFreshness, "adoption");
+      showCardFreshness(adoptionMetadata, "Adoption collectors", source?.lastSuccessAt, adoptionFreshnessThresholdMs);
       adoption.replaceChildren(...adoptionTabs.map(([kind, name]) => {
         const timestamps = kind === "publication" ? (summary.publications ?? []).map(({ capturedAt }) => capturedAt)
           : items[kind].map(({ latest }) => latest.capturedAt);
@@ -4612,6 +4667,34 @@ dialog.fleet-inspector {
 
   let pairingCallback = takePairingCallback();
 
+  const releaseDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  const uptimePercent = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+  const uptimeLabel = (pct) => Number.isFinite(pct) ? `${uptimePercent.format(pct)}%` : "—";
+  function settingsReadouts(target, { availability, build }) {
+    const observed = availability?.observedHours ?? 0;
+    const targetPct = uptimeLabel(availability?.targetPct ?? 99.5);
+    const latest = availability?.latest;
+    const window = observed >= 30 * 24 - 0.1 ? "30d" : `${Math.floor(observed / 24)}d observed`;
+    const readout = latest == null ? "Probe data unavailable"
+      : observed < 24 ? `Collecting · ${Math.floor(observed)}h observed`
+      : `${uptimeLabel(availability.window30d?.uptimePct)} · ${window}`;
+    const breakdown = group("dl", "settings-uptime", ...[
+      ["24h", availability?.window24h], ["7d", availability?.window7d], ["30d", availability?.window30d],
+    ].map(([label, window]) => group("div", "", el("dt", label), el("dd", uptimeLabel(window?.uptimePct)))));
+    const metadata = cardFreshness();
+    if (latest) showCardFreshness(metadata, "Fleet probe", latest.ts, 6 * 60_000);
+    const availabilityCard = group("section", "band",
+      el("h2", "Availability (SLO)", "section-heading"),
+      group("div", "lineup", el("strong", readout), el("span", `${targetPct} target`, "muted")),
+      breakdown, ...(latest ? [note(`Probe ${latest.ok ? "passed" : "failed"} · ${latest.latencyMs} ms`), metadata] : []));
+    const committedAt = Date.parse(build?.committedAt);
+    const version = build?.shortSha ? el("code", build.shortSha) : el("span", "Version unavailable", "muted");
+    if (build?.sha) version.title = build.sha;
+    const versionCard = group("section", "band", el("h2", "Version", "section-heading"),
+      group("div", "lineup", version, ...(Number.isFinite(committedAt) ? [note(`· ${releaseDate.format(committedAt)}`)] : [])));
+    target.replaceChildren(availabilityCard, versionCard);
+  }
+
   // More: grouped rows for the pages outside the tab bar, Appearance, and app actions.
   function settingsView(target) {
     const pageRow = (page, value) => {
@@ -4627,17 +4710,20 @@ dialog.fleet-inspector {
     };
     const session = group("div", "mrow", icon("session"), el("span", "Session", "lbl"),
       el("span", proxyAuth ? "Cloudflare Access" : "Local link", "val"));
+    const readouts = el("div", "", "stack");
     target.append(
       group("div", "card list", pageRow("control", moreHint), pageRow("system", systemHint)),
       el("h2", "Appearance", "grp-l"),
       group("div", "card appear", group("div", "appear-h", icon("appearance"), el("span", "Theme")),
         segments([["system", "System"], ["dark", "Dark"], ["light", "Light"]], theme, setTheme, "Theme", "seg wide")),
+      readouts,
       el("h2", "Session & Legacy", "grp-l"),
       group("div", "card list", session, actionRow("search", "Command palette", openPalette),
         actionRow("copy", "Copy digest Markdown", copyDigest), actionRow("refresh", "Refresh now", refreshView),
         proxyAuth ? link("Open Legacy dashboard", "/legacy", "mrow")
           : actionRow("home", "Open Legacy dashboard", () => location.assign(`/legacy#token=${encodeURIComponent(token)}`))));
     if (!token && !proxyAuth) return;
+    load(readouts, () => read("/v1/health/summary"), (summary) => settingsReadouts(readouts, summary));
     // Control pairings are an owner read that is never cached; a lost session still signs out through read().
     void read("/v1/m4/hosts").then(({ hosts }) => {
       const paired = hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
@@ -4966,6 +5052,8 @@ dialog.fleet-inspector {
     setInterval(() => {
       updateSnapshotAge();
       for (const node of view.querySelectorAll("[data-attention-checked-at]")) updateAttentionAge(node);
+      const now = Date.now();
+      for (const node of view.querySelectorAll(".card-freshness[data-observed-at]")) updateCardFreshness(node, now);
     }, 1000);
     // Coming back to the app revalidates at once, so an expired sign-in is caught before stale data lingers.
     const revalidate = () => {
