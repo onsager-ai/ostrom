@@ -245,8 +245,21 @@ a { color: inherit; text-decoration: none }
 .st-active { color: var(--ok) }
 .row > .dot { width: 8px; height: 8px }
 .dec { display: grid; border-radius: var(--radius-row); gap: 8px; padding: 12px 14px; min-width: 0 }
-.dec-top { min-height: 44px; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between }
-.dec .t1, .dec .description { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere }
+.dec-top { min-width: 44px; min-height: 44px; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between }
+.dec .t1 { white-space: normal; overflow-wrap: anywhere }
+.dec .description { white-space: normal; overflow-wrap: anywhere }
+.dec-recommendation { display: grid; gap: 4px; margin: 0; font-size: 14px; overflow-wrap: anywhere }
+.dec-evidence { display: flex; flex-wrap: wrap; gap: 4px 10px; min-width: 0; font-size: 13px; overflow-wrap: anywhere }
+.dec-evidence a { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; text-decoration: underline; overflow-wrap: anywhere }
+.dec-evidence span { display: inline-flex; align-items: center; min-height: 44px; overflow-wrap: anywhere }
+.decision-options { display: grid; gap: 8px; width: 100%; min-width: 0 }
+.decision-options button { justify-content: flex-start; text-align: start; white-space: normal; min-width: 44px; min-height: 44px; width: 100%; overflow-wrap: anywhere }
+.decision-options .pill { margin-inline-start: auto }
+.decision-secondary { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line) }
+.decision-defer { background: transparent; color: var(--muted); border: 1px solid var(--line) }
+.decision-reply { display: grid; gap: 8px; min-width: 0 }
+.decision-reply textarea { width: 100%; min-height: 88px; font: inherit; font-size: 15px }
+.rec-strip p { overflow-wrap: anywhere }
 .age { font-size: 13px; color: var(--muted); white-space: nowrap; line-height: 1.3 }
 .age.late { color: var(--amber); font-weight: 600 }
 .callout {
@@ -2182,12 +2195,14 @@ dialog.fleet-inspector {
     const late = waited > staleWaitMs;
     const when = el("time", Number.isFinite(waited) ? duration(Math.max(0, waited)) : "", `age${late ? " late" : ""}`);
     when.setAttribute("datetime", decision.createdAt ?? "");
-    const detail = [urgencyLabels[decision.urgency], laneName, firstText(decision.recommendation)].filter(Boolean).join(" · ");
+    const detail = [urgencyLabels[decision.urgency], laneName].filter(Boolean).join(" · ");
     const detailLink = link("", decisionHref("decision", decision.id), "dec-top");
     detailLink.append(group("div", "grow", el("span", decision.title, "t1"),
       ...(detail ? [el("span", detail, "muted description")] : [])), when);
     const controls = decisionControls(decision, onRecorded, true);
     return group("article", "dec", detailLink,
+      group("div", "dec-recommendation", el("strong", "Recommendation"), el("p", decision.recommendation, "prewrap")),
+      decisionEvidence(decision.evidence),
       ...(late && decision.status === "pending"
         ? [group("div", "callout", icon("waiting"), el("span", `Waiting ${hoursText(waited / 3_600_000)} · past the 24h target`))] : []),
       ...(controls ? [controls] : []));
@@ -2837,6 +2852,30 @@ dialog.fleet-inspector {
         ...[description, tradeoff].filter((item) => item != null).map((item) => group("div", "", detailValue(item))));
     }));
   }
+  function decisionChoices(decision) {
+    const raw = decodeDetail(decision.options);
+    const choices = Array.isArray(raw) ? raw.map((item) => {
+      const value = decodeDetail(item);
+      return typeof value === "string" ? { label: value.trim() }
+        : value && typeof value === "object" ? { label: firstText(value.label, value.title, value.value),
+          description: firstText(value.description, value.tradeoff), recommended: value.recommended === true } : null;
+    }).filter((item) => item?.label) : [];
+    const recommended = choices.findIndex(({ label, recommended }) => recommended || /\(recommended\)/i.test(label)
+      || label.trim().toLowerCase() === decision.recommendation?.trim().toLowerCase());
+    if (recommended > 0) choices.unshift(...choices.splice(recommended, 1));
+    return choices.map((item, index) => ({ ...item, primary: index === 0, recommended: index === 0 && recommended >= 0 }));
+  }
+  function decisionEvidence(raw) {
+    const value = decodeDetail(raw);
+    const entries = value && typeof value === "object" && !Array.isArray(value)
+      ? Object.entries(value) : Array.isArray(value) ? value.map((item, index) => [`Evidence ${index + 1}`, item]) : [["Evidence", value]];
+    return group("div", "dec-evidence", ...entries.filter(([, item]) => item != null && item !== "").map(([key, item]) => {
+      const label = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ");
+      const readable = label.charAt(0).toUpperCase() + label.slice(1);
+      const target = publicationLink(`${readable}: ${item}`, item, "evidence-link");
+      return target ?? group("span", "", el("span", `${readable}: `), detailValue(item));
+    }));
+  }
   function requestedTime(iso) {
     const date = Date.parse(iso);
     const relative = age(iso);
@@ -2862,7 +2901,8 @@ dialog.fleet-inspector {
     fields.push(["Requested", requestedTime(decision.createdAt)]);
     if (decision.expiresAt) fields.push(["Expires", detailValue(timestamp(decision.expiresAt))]);
     if (decision.authority && decision.authority !== "owner") fields.push(["Authority", detailValue(words(decision.authority))]);
-    fields.push(["Category", detailValue(words(decision.category))], ["Evidence", detailValue(decision.evidence)], ["Options", decisionOptions(decision.options)]);
+    fields.push(["Category", detailValue(words(decision.category))], ["Evidence", decisionEvidence(decision.evidence)],
+      ["Options", decisionOptions(decision.options)]);
     if (decision.decidedAt) fields.push(["Actor", detailValue(decision.decidedBy)], ["Updated", detailValue(timestamp(decision.decidedAt))]);
     if (decision.answer != null) fields.push(["Answer", detailValue(decision.answer)]);
     if (decision.rationale != null) fields.push(["Rationale", detailValue(decision.rationale)]);
@@ -2871,7 +2911,7 @@ dialog.fleet-inspector {
   }
 
   const recentDecisionIds = new Set();
-  const decisionConfirmLabels = { approve: "Confirm approval", defer: "Confirm defer", retract: "Confirm retraction" };
+  const decisionConfirmLabels = { approve: "Confirm answer", defer: "Confirm defer", reject: "Confirm rejection" };
   const decisionDeliveryLabels = {
     pending: "Delivery pending", pending_retry: "Delivery pending retry", delivered: "Delivered to Chief of Staff",
   };
@@ -2889,10 +2929,8 @@ dialog.fleet-inspector {
   }
   function decisionControls(decision, onRecorded, showRequest = false) {
     const delivery = decisionDeliveryLabels[decision.ownerDeliveryStatus];
-    const actions = !proxyAuth || decision.authority !== "owner" ? [] : decision.status === "pending"
-      ? [["approve", "Approve"], ["defer", "Defer"]]
-      : delivery && ["approved", "deferred"].includes(decision.status) ? [["retract", "Retract"]] : [];
-    if (!actions.length && !delivery) return null;
+    const pending = proxyAuth && decision.authority === "owner" && decision.status === "pending";
+    if (!pending && !delivery) return null;
     const controls = el("div", "", "acts");
     const panel = el("div", "", "confirm-strip");
     const outcome = delivery ? `${decision.status[0].toUpperCase()}${decision.status.slice(1)} · ${delivery}` : "";
@@ -2907,15 +2945,16 @@ dialog.fleet-inspector {
     }
     function setBusy(busy) {
       section.dataset.confirming = String(busy);
-      for (const control of controls.children) control.disabled = busy;
+      for (const control of controls.querySelectorAll("button")) control.disabled = busy;
     }
     function close(trigger) {
       panel.hidden = true;
       panel.replaceChildren();
+      section.querySelector(".decision-reply")?.remove();
       setBusy(false);
       trigger.focus();
     }
-    async function start(action, trigger) {
+    async function start(action, trigger, answer = null, reply = false) {
       if (section.dataset.confirming === "true") return;
       setBusy(true);
       setStatus("Requesting confirmation…");
@@ -2926,15 +2965,16 @@ dialog.fleet-inspector {
         const input = el("textarea", "", "reply-input");
         input.placeholder = "Optional note";
         input.setAttribute("aria-label", "Optional note");
-        input.maxLength = 500;
+        input.maxLength = 2000;
+        if (reply) input.value = answer;
         const cancel = button("Cancel", () => { close(trigger); setStatus(outcome); }, "btn-ghost");
         const confirm = button(decisionConfirmLabels[action], async () => {
           confirm.disabled = cancel.disabled = input.disabled = true;
           setStatus("Saving decision…");
-          const verb = action === "retract" ? "retract" : "resolve";
           try {
-            const record = await read(`/v1/m4/decisions/${encodeURIComponent(decision.id)}/${verb}`,
-              { action, confirmationToken, ...(input.value.trim() ? { note: input.value.trim() } : {}) }, true);
+            const record = await read(`/v1/m4/decisions/${encodeURIComponent(decision.id)}/resolve`,
+              { action, confirmationToken, ...(answer ? { answer } : {}),
+                ...(input.value.trim() ? { note: input.value.trim() } : {}) }, true);
             recentDecisionIds.add(record.id);
             refreshGeneration++;
             if (section.isConnected) {
@@ -2947,7 +2987,8 @@ dialog.fleet-inspector {
           }
         }, "btn-primary");
         panel.replaceChildren(
-          ...(showRequest ? [el("strong", decision.title), el("p", decision.recommendation, "prewrap"), decisionOptions(decision.options)] : []),
+          ...(showRequest ? [el("strong", decision.title), el("p", decision.recommendation, "prewrap")] : []),
+          ...(answer ? [el("p", `Answer: ${answer}`, "prewrap")] : []),
           note("Confirm within 2 minutes."), input, group("div", "acts", confirm, cancel));
         panel.hidden = false;
         setStatus("");
@@ -2957,9 +2998,41 @@ dialog.fleet-inspector {
         setStatus(decisionError(error));
       }
     }
-    for (const [action, label] of actions) {
-      const trigger = button(label, () => start(action, trigger), action === "approve" ? "btn-primary" : "btn-ghost");
-      controls.append(trigger);
+    if (pending) {
+      const choices = decisionChoices(decision);
+      const primary = group("div", "decision-options");
+      if (choices.length) {
+        for (const choice of choices) {
+          const trigger = button(choice.label, () => start("approve", trigger, choice.label), choice.primary ? "btn-primary" : "btn-ghost");
+          if (choice.recommended) trigger.append(pill("Recommended", "good"));
+          if (choice.description) trigger.setAttribute("title", choice.description);
+          primary.append(trigger);
+        }
+      } else {
+        const approve = button("Approve", () => start("approve", approve), "btn-primary");
+        const reject = button("Reject", () => start("reject", reject), "btn-ghost");
+        primary.append(approve, reject);
+      }
+      const secondary = group("div", "acts decision-secondary");
+      const reply = button("Reply…", () => {
+        if (section.dataset.confirming === "true") return;
+        const input = el("textarea", "", "reply-input");
+        input.placeholder = "Write your answer…";
+        input.setAttribute("aria-label", "Reply to decision");
+        input.maxLength = 2000;
+        const send = button("Send reply", () => {
+          const answer = input.value.trim();
+          if (answer) start("approve", reply, answer, true);
+        }, "btn-primary");
+        const cancel = button("Cancel", () => { replyForm.remove(); reply.disabled = false; reply.focus(); }, "btn-ghost");
+        const replyForm = group("div", "decision-reply", input, group("div", "acts", send, cancel));
+        panel.before(replyForm);
+        reply.disabled = true;
+        input.focus();
+      }, "btn-ghost");
+      const defer = button("Defer", () => start("defer", defer), "btn-ghost decision-defer");
+      secondary.append(reply, defer);
+      controls.append(primary, secondary);
     }
     return section;
   }

@@ -259,25 +259,26 @@ export class M4Control {
     }
     const owner = verifyDecisionOwner(identity, this.config);
     if (route === confirmations) {
-      const action = oneOf(body.action, ["decision_approve", "decision_defer", "decision_retract"] as const, "decision action");
+      const action = oneOf(body.action, ["decision_approve", "decision_defer", "decision_reject", "decision_retract"] as const, "decision action");
       const id = text(body.decisionId, "decisionId", 128);
       if (!decisionIdRegex.test(id) || body.hostId !== undefined || body.sessionId !== undefined ||
           (body.secondStep !== undefined && body.secondStep !== false)) {
         throw new PlatformValidationError("invalid decision confirmation target");
       }
-      const choices = { decision_approve: "approve", decision_defer: "defer", decision_retract: "retract" } as const;
+      const choices = { decision_approve: "approve", decision_defer: "defer", decision_reject: "reject", decision_retract: "retract" } as const;
       return this.store.issueOwnerDecisionChallenge(id, choices[action], owner);
     }
     const [, id, verb] = decisionRoute.exec(route)!;
     const action = verb === "retract" ? oneOf(body.action ?? "retract", ["retract"] as const, "decision action")
-      : oneOf(body.action, ["approve", "defer"] as const, "decision action");
-    if (body.note !== undefined && (typeof body.note !== "string" || body.note.length > 500)) {
-      throw new PlatformValidationError("note must be at most 500 characters");
+      : oneOf(body.action, ["approve", "defer", "reject"] as const, "decision action");
+    if (body.note !== undefined && (typeof body.note !== "string" || body.note.length > 2000)) {
+      throw new PlatformValidationError("note must be at most 2000 characters");
     }
+    const answer = body.answer === undefined ? null : text(body.answer, "answer", 2000);
     if (typeof body.confirmationToken !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(body.confirmationToken)) {
       throw new M4WritePolicyError("confirmation_required", "a valid confirmation token is required");
     }
-    return this.store.recordOwnerDecision(id!, action, owner, body.confirmationToken, body.note?.trim() || null, origin);
+    return this.store.recordOwnerDecision(id!, action, owner, body.confirmationToken, body.note?.trim() || null, origin, answer);
   }
 
   private writeConnectorControl(action: ConnectorOwnerAction, body: Record<string, unknown>, identity: M4Identity) {

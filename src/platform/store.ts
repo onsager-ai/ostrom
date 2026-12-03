@@ -101,6 +101,7 @@ type DecisionAuditRow = Omit<DecisionAudit, "actor" | "active"> & { actor_sub: s
 export type DecisionDelivery = {
   audit_id: string; client_request_id: string; wb_msg_id: string; decision_id: string; action: DecisionAuditAction;
   actor_sub: string; actor_email: string; confirmed_at: string; note: string | null; decision_sha256: string;
+  title: string; answer: string | null;
   retracted_audit_id: string | null; original_wb_msg_id: string | null;
 };
 
@@ -1851,7 +1852,7 @@ export class PlatformStore {
   }
 
   recordOwnerDecision(id: string, action: OwnerDecisionAction, actor: VerifiedDecisionOwner,
-    token: string, note: string | null, clientOrigin: string): Decision {
+    token: string, note: string | null, clientOrigin: string, explicitAnswer: string | null = null): Decision {
     assertVerifiedOwnerActor(actor);
     return this.transaction(() => {
       const now = this.now();
@@ -1864,12 +1865,13 @@ export class PlatformStore {
       if (challenge.expires_at <= now) throw new DecisionExpiredError("Confirmation expired");
       const decision = this.requireOwnerDecision(id, action, now);
       if (challenge.event_id !== this.latestDecisionEvent(id)) throw new DecisionStateError(id, decision.status, "confirm");
-      const status: DecisionAuditAction = ({ approve: "approved", defer: "deferred", retract: "retracted" } as const)[action];
+      const status: DecisionAuditAction = ({ approve: "approved", defer: "deferred", reject: "rejected", retract: "retracted" } as const)[action];
       const auditId = `audit_${randomUUID()}`;
       const verb = action === "retract" ? "retract" : "resolve";
       const clientRequestId = `decision:${id}:${verb}:${auditId}`;
       let retracts: string | null = null;
-      const answer = action === "approve" ? decision.recommendation : null;
+      const answer = action === "approve" ? explicitAnswer ?? decision.recommendation
+        : action === "reject" ? explicitAnswer ?? "Rejected" : null;
       if (action === "retract") {
         retracts = this.write<{ audit_id: string }>("SELECT audit_id FROM decision_audit WHERE decision_id = ? AND action <> 'retracted'", id).audit_id;
       } else {
@@ -1887,7 +1889,7 @@ export class PlatformStore {
       // Keep approvals and deferrals visible in the existing M4 audit. The decision audit records all three actions.
       if (action !== "retract") {
         this.recordOperatorAudit({
-          actor: actor.email, action: `decision_${action}`,
+          actor: actor.email, action: action === "reject" ? "decision_resolve" : `decision_${action}`,
           connectorKind: null, clientRequestId, detail: { decisionId: id, deliveryId: auditId }, outcome: "succeeded",
         });
       }
@@ -1909,8 +1911,9 @@ export class PlatformStore {
   pendingDecisionDeliveries(): DecisionDelivery[] {
     return this.all<DecisionDelivery>(`SELECT a.audit_id, o.client_request_id, o.wb_msg_id, a.decision_id, a.action,
       a.actor_sub, a.actor_email, a.confirmed_at, a.note, a.decision_sha256, a.retracts_audit_id AS retracted_audit_id,
-      original.wb_msg_id AS original_wb_msg_id
+      original.wb_msg_id AS original_wb_msg_id, d.title, json_extract(d.answer_json, '$') AS answer
       FROM decision_outbox o JOIN decision_audit a USING (audit_id)
+      JOIN decision d ON d.id = a.decision_id
       LEFT JOIN decision_outbox original ON original.audit_id = a.retracts_audit_id
       WHERE o.delivery_status IN ('pending', 'pending_retry')
         AND (original.audit_id IS NULL OR original.delivery_status IN ('delivered', 'failed'))

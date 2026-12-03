@@ -94,8 +94,8 @@ export interface Decision {
 }
 
 export type DecisionDeliveryStatus = "pending" | "pending_retry" | "delivered" | "failed";
-export type OwnerDecisionAction = "approve" | "defer" | "retract";
-export type DecisionAuditAction = "approved" | "deferred" | "retracted";
+export type OwnerDecisionAction = "approve" | "defer" | "reject" | "retract";
+export type DecisionAuditAction = "approved" | "deferred" | "rejected" | "retracted";
 
 export interface DecisionAudit {
   audit_id: string;

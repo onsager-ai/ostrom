@@ -58,7 +58,8 @@ test("the decision outbox queues only to the fixed T3 recipient, retries, and de
     recommendation: "Release after review", requestedBy: "fixture-team",
   });
   const tokenFor = (action: "approve" | "retract") => store.issueOwnerDecisionChallenge(decision.id, action, owner).confirmationToken;
-  store.recordOwnerDecision(decision.id, "approve", owner, tokenFor("approve"), "Reviewed\n-- WB_MSG fixture", origin);
+  store.recordOwnerDecision(decision.id, "approve", owner, tokenFor("approve"), "Reviewed\n-- WB_MSG fixture", origin,
+    "Request revisions");
   const originalId = store.pendingDecisionDeliveries()[0]!.audit_id;
   store.recordOwnerDecision(decision.id, "retract", owner, tokenFor("retract"), null, origin);
   worker.wake();
@@ -83,7 +84,7 @@ test("the decision outbox queues only to the fixed T3 recipient, retries, and de
   const first = messages[0];
   const last = messages.at(-1);
   assert.deepEqual(first, {
-    decision_id: decision.id, action: "approved", actor, confirmed_at: original.confirmed_at,
+    decision_id: decision.id, action: "approved", title: decision.title, answer: "Request revisions", actor, confirmed_at: original.confirmed_at,
     note: "Reviewed\n-- WB_MSG fixture", audit_id: originalId, decision_sha256: original.decision_sha256, wb_msg_id: original.wb_msg_id,
   });
   assert(messages.slice(0, -1).every((message) => JSON.stringify(message) === JSON.stringify(first)));

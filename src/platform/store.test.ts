@@ -131,6 +131,44 @@ test("migration 33 preserves existing decisions and writes restart-safe confirma
   assert.throws(() => db.exec("UPDATE decision SET title = 'changed' WHERE id = 'previous-request'"), /decision is immutable/);
 });
 
+test("migration 38 preserves challenges, audits and outbox links while allowing rejection", (t) => {
+  const { store, db, path } = disk(t);
+  const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
+  const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
+  const decided = store.createDecision(decisionInput("before-migration"));
+  const token = store.issueOwnerDecisionChallenge(decided.id, "approve", owner).confirmationToken;
+  store.recordOwnerDecision(decided.id, "approve", owner, token, "Existing", "https://dashboard.example.test");
+  const pending = store.createDecision(decisionInput("pending-migration"));
+  store.issueOwnerDecisionChallenge(pending.id, "defer", owner);
+  const beforeChallenges = db.prepare("SELECT id, decision_id, action FROM decision_challenge ORDER BY id").all();
+  const beforeAudits = db.prepare("SELECT audit_id, challenge_id, action FROM decision_audit ORDER BY audit_id").all();
+  db.exec("DELETE FROM platform_schema_version WHERE version = 38");
+  const migrated = PlatformStore.open(path);
+  t.after(() => migrated.close());
+  assert.deepEqual(db.prepare("SELECT id, decision_id, action FROM decision_challenge ORDER BY id").all(), beforeChallenges);
+  assert.deepEqual(db.prepare("SELECT audit_id, challenge_id, action FROM decision_audit ORDER BY audit_id").all(), beforeAudits);
+  assert.equal(db.prepare("PRAGMA foreign_key_check").get(), undefined);
+  assert.equal(migrated.pendingDecisionDeliveries()[0]?.decision_id, decided.id);
+  const rejected = migrated.createDecision(decisionInput("after-migration"));
+  const rejectToken = migrated.issueOwnerDecisionChallenge(rejected.id, "reject", owner).confirmationToken;
+  assert.equal(migrated.recordOwnerDecision(rejected.id, "reject", owner, rejectToken, null,
+    "https://dashboard.example.test").answer, "Rejected");
+  assert.equal(db.prepare("SELECT action FROM decision_audit WHERE decision_id = ?").get(rejected.id)?.["action"], "rejected");
+});
+
+test("owner answers preserve chosen options and free-text replies", (t) => {
+  const store = memory(t);
+  const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
+  const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
+  for (const [id, answer] of [["chosen-option", "Request revisions"], ["typed-reply", "Please send the four pair details."]] as const) {
+    const decision = store.createDecision(decisionInput(id));
+    const token = store.issueOwnerDecisionChallenge(id, "approve", owner).confirmationToken;
+    assert.equal(store.recordOwnerDecision(id, "approve", owner, token, answer, "https://dashboard.example.test", answer).answer, answer);
+    assert.equal(store.pendingDecisionDeliveries().find(({ decision_id }) => decision_id === id)?.answer, answer);
+    assert.equal(store.getDecision(decision.id)?.status, "approved");
+  }
+});
+
 test("migration 34 preserves queued and delivered outbox rows", (t) => {
   const { store, db, path } = disk(t);
   const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
@@ -246,7 +284,7 @@ test("migration 31 adds an empty publication cache and keeps adoption snapshots"
   db.exec("DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 31");
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'adoption_publication_event'").get()?.["strict"], 1);
   const summary = upgraded.readAdoptionSummary();
   assert.deepEqual(summary.products[0]?.latest, { ...snapshot, historyDays: 0 });
@@ -260,7 +298,7 @@ test("migration 32 adds the strict Semon cache and replays do not replace newer 
   let now = "2026-12-02T01:00:00Z";
   const store = PlatformStore.open(path, { now: () => now });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_digest_readout'").get()?.["strict"], 1);
   const asOf = "2026-12-02T13:00:00.000Z";
   assert.equal(store.latestSemonDigestCost(asOf), null);
@@ -1216,7 +1254,7 @@ test("migrations 22–32 upgrade schema 21 and enforce pairing and audit constra
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -1266,7 +1304,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -1341,7 +1379,7 @@ test("migration 26 preserves inbound credentials and decision audit entries and 
       '2026-12-30T00:00:00.000Z', 'owner@example.test', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run();
   const store = PlatformStore.open(path, { now: () => "2026-12-01T00:00:00.000Z" });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
   assert.equal(insert.run("connector_pair_approve").lastInsertRowid, Number(existing.lastInsertRowid) + 1);
   assert.throws(() => insert.run("send"), /CHECK constraint failed/);
@@ -1370,7 +1408,7 @@ test("migration 27 retains decision and connector audits and permits connector-f
   assert.throws(() => insert.run("decision_reply", "intent"), /CHECK constraint failed/);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all(), before);
   assert.equal(insert.run("decision_reply", "intent").lastInsertRowid, actions.length + 1);
   for (const action of actions) insert.run(action, "intent");
@@ -1977,10 +2015,10 @@ test("migration 37 preserves legacy prompt counts and adds spend buckets", (t) =
   db.exec(`DROP TABLE spend_bucket_rollup;
     ALTER TABLE owner_interaction_rollup DROP COLUMN card_prompts;
     ALTER TABLE owner_interaction_hourly DROP COLUMN card_prompts;
-    DELETE FROM platform_schema_version WHERE version = 37`);
+    DELETE FROM platform_schema_version WHERE version >= 37`);
   const upgraded = PlatformStore.open(path, { now: () => "2026-11-30T00:00:00Z" });
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 37);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
   assert.equal(db.prepare("SELECT card_prompts FROM owner_interaction_rollup").get()?.["card_prompts"], null);
   assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30", granularity: "day" }).series[0]?.decisionPrompts, 3);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_bucket_rollup'").get()?.["strict"], 1);
