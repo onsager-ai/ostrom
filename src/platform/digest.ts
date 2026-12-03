@@ -110,7 +110,7 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
       + `${decision.urgency} · ${decision.category} · ${decision.authority}\n`
       + `  Recommendation: ${markdownText(decision.recommendation)}\n  Evidence: ${data(decision.evidence)}`)),
     ...(decisionActions.length ? ["### Recent dashboard decisions", bullets(decisionActions.map(({ title, action, resolution, note }) =>
-      `**${markdownText(title)}** · ${{ approve: "approved", defer: "deferred", reply: "replied" }[action]}`
+      `**${markdownText(title)}** · ${{ approve: "approved", defer: "deferred", reply: "replied", retract: "retracted" }[action]}`
       + (resolution === null ? "" : ` · ${markdownText(resolution)}`)
       + (note === null || note === resolution ? "" : ` · ${markdownText(note)}`)))] : []),
     "## Lanes, Goals & Weekly Plans",

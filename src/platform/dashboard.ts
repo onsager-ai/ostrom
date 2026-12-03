@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
-import { isM4DecisionResolveRoute, isM4WriteRoute } from "./m4-control.ts";
+import { dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 
 const pwaFiles = [
@@ -67,11 +67,16 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
   let authority = "";
   const trusted = (host: string | undefined, origin: string | undefined) =>
     host === (publicOrigin?.host ?? authority) && (origin === undefined || origin === (publicOrigin?.origin ?? `http://${authority}`));
-  function proxy(outgoing: ServerResponse, path: string, body?: string, assertion?: string) {
+  function proxy(outgoing: ServerResponse, path: string, body?: string, assertion?: string, decisionOrigin?: string) {
     const upstream = request({ socketPath, method: body === undefined ? "GET" : "POST", path,
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(body) }),
         ...(assertion === undefined ? {} : { "cf-access-jwt-assertion": assertion }),
+        ...(decisionOrigin === undefined ? {} : {
+          host: new URL(decisionOrigin).host, origin: decisionOrigin, "sec-fetch-site": "same-origin", "x-ostrom-decision": "1",
+          // This header is set only by the dashboard and travels over its private Unix socket.
+          [dashboardOriginHeader]: decisionOrigin,
+        }),
       },
     }, (response) => {
       outgoing.writeHead(response.statusCode ?? 502, { "Content-Type": "application/json; charset=utf-8" });
@@ -106,14 +111,12 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     if (publicOrigin !== undefined && tokenFile !== undefined && !authorized(authorization)) return send(outgoing, 401, "Unauthorized");
     const assertions = incoming.headersDistinct["cf-access-jwt-assertion"];
     const access = await verifyAccess?.(assertions);
-    const decisionWrite = writeM4 && isM4DecisionResolveRoute(pathname);
-    if (access === false && !decisionWrite) return send(outgoing, 403, "Forbidden");
+    if (access === false && !writeM4) return send(outgoing, 403, "Forbidden");
     if (writeM4) {
       if (access === undefined && !authorized(authorization)) return send(outgoing, 401, "Unauthorized");
       const fetchSite = incoming.headers["sec-fetch-site"];
       const mediaType = incoming.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
-      if ((decisionWrite && origin === undefined) ||
-          (fetchSite !== undefined && fetchSite !== "same-origin") || mediaType !== "application/json") {
+      if ((fetchSite !== undefined && fetchSite !== "same-origin") || mediaType !== "application/json") {
         return send(outgoing, 403, "Forbidden");
       }
       try {
@@ -125,9 +128,16 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
         }
         const body: unknown = JSON.parse(json);
         if (!isRecord(body)) return send(outgoing, 400, "Expected a JSON object");
-        // Let the API audit decision denials without forwarding an assertion the proxy rejected.
+        const decisionWrite = isOwnerDecisionWrite(pathname, body.action);
+        const decisionOrigin = decisionWrite
+          ? decisionRequestOrigin(incoming.headersDistinct, publicOrigin?.origin ?? `http://${authority}`)
+          : null;
+        if (decisionWrite && decisionOrigin === null) return send(outgoing, 403, "Forbidden");
+        if (!decisionWrite && (access === false || (pathname.startsWith("/v1/m4/decisions/") && origin === undefined))) {
+          return send(outgoing, 403, "Forbidden");
+        }
         const assertion = access !== false && assertions?.length === 1 ? assertions[0] : undefined;
-        return proxy(outgoing, pathname, JSON.stringify(body), assertion);
+        return proxy(outgoing, pathname, JSON.stringify(body), assertion, decisionOrigin ?? undefined);
       } catch {
         return send(outgoing, 400, "Invalid M4 request");
       }
@@ -147,7 +157,8 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
       outgoing.writeHead(200, { "Content-Type": asset.contentType }).end(asset.body);
       return;
     }
-    if (!path.startsWith("/v1/") || pathname === "/v1/goals/audit" || pathname === telegramDeliveryStatusPath) {
+    if (!path.startsWith("/v1/") || pathname === "/v1/goals/audit" || pathname === telegramDeliveryStatusPath ||
+        pathname.startsWith("/v1/decisions/audit/")) {
       return send(outgoing, 404, "Not found");
     }
     if (publicOrigin === undefined && !authorized(authorization)) {

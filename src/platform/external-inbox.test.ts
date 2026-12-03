@@ -366,8 +366,8 @@ test("generic decision writes and wrong owner-confirmation bindings leave the pr
   for (const suffix of ["answer", "decide"]) {
     await assert.rejects(request("POST", `${decisionPath}/${suffix}`, { status: "approved", decidedBy: "attested" }), isForbidden);
   }
-  const generic = await request<{ confirmationToken: string }>("POST", "/v1/m4/confirmations", { action: "decision_approve", decisionId: card.id });
-  await assert.rejects(request("POST", resolvePath, { action: "approve", ...generic }), isForbidden);
+  await assert.rejects(request("POST", "/v1/m4/confirmations", { action: "decision_approve", decisionId: card.id }), { status: 401 });
+  await assert.rejects(request("POST", resolvePath, { action: "approve" }), { status: 401 });
 
   const correct = { action: "external_inbox_approve", decisionId: card.id, actionDigest: digest };
   const wrongDigest = "0".repeat(64);

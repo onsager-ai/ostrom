@@ -69,7 +69,7 @@ export function cloudflareAccessVerifier({ teamDomain, aud, fetchJwks = fetchAcc
   }
 
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  return async (assertions: string[] | undefined): Promise<false | { email?: string }> => {
+  return async (assertions: string[] | undefined): Promise<false | { email?: string; sub?: string }> => {
     if (assertions?.length !== 1 || typeof assertions[0] !== "string") return false;
     const [encodedHeader, encodedPayload, encodedSignature, extra] = assertions[0].split(".");
     if (!encodedHeader || !encodedPayload || !encodedSignature || extra !== undefined) return false;
@@ -88,7 +88,10 @@ export function cloudflareAccessVerifier({ teamDomain, aud, fetchJwks = fetchAcc
       const key = await findKey(header.kid);
       if (key === undefined || now() / 1000 >= exp) return false;
       if (!verify("RSA-SHA256", Buffer.from(`${encodedHeader}.${encodedPayload}`), key, signature)) return false;
-      return typeof payload.email === "string" ? { email: payload.email } : {};
+      return {
+        ...(typeof payload.email === "string" ? { email: payload.email } : {}),
+        ...(typeof payload.sub === "string" && payload.sub.trim() ? { sub: payload.sub } : {}),
+      };
     } catch {
       return false;
     }

@@ -229,7 +229,7 @@ a { color: inherit; text-decoration: none }
 .st-active { color: var(--accent) }
 .row > .dot { width: 8px; height: 8px }
 .dec { display: grid; border-radius: var(--radius-row); gap: 8px; padding: 12px 14px; min-width: 0 }
-.dec-top { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between }
+.dec-top { min-height: 44px; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between }
 .dec .t1, .dec .description { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
 .age { font-size: 13px; color: var(--muted); white-space: nowrap; line-height: 1.3 }
 .age.late { color: var(--amber); font-weight: 600 }
@@ -240,6 +240,9 @@ a { color: inherit; text-decoration: none }
 }
 .callout .icon { width: 14px; height: 14px }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.decision-controls { overflow-wrap: anywhere }
+.decision-controls :is(button, textarea) { min-width: 44px; min-height: 44px; font-size: 15px }
+.decision-controls .muted { font-size: 15px }
 .confirm-strip { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--wash) }
 .fc { display: grid; gap: 2px; padding: 12px 14px 10px }
 .hero { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap }
@@ -994,7 +997,7 @@ dialog.fleet-inspector {
     return response.type === "opaqueredirect" || response.status === 401
       || (response.status === 403 && !write && !type().includes("json")) || (response.ok && type().startsWith("text/html"));
   }
-  async function read(path, payload) {
+  async function read(path, payload, decisionWrite = false) {
     if (cacheOnly && payload === undefined) {
       const hit = snapshots.get(path);
       if (!hit || !fresh(hit.cachedAt)) throw Object.assign(new Error("Not cached"), { cacheMiss: true });
@@ -1006,6 +1009,7 @@ dialog.fleet-inspector {
     const request = { headers, cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(timeout) };
     if (payload !== undefined) {
       headers["Content-Type"] = "application/json";
+      if (decisionWrite) headers["X-Ostrom-Decision"] = "1";
       request.method = "POST";
       // Preserve the browser's Origin header for same-origin writes.
       request.referrerPolicy = "same-origin";
@@ -1685,18 +1689,20 @@ dialog.fleet-inspector {
 
   const urgencyLabels = { incident: "Incident", blocking_today: "Blocking today" };
   const decisionHref = (kind, id) => `#decisions/${kind}/${encodeURIComponent(id)}`;
-  function homeDecision(decision, laneName) {
+  function homeDecision(decision, laneName, onRecorded) {
     const waited = Date.now() - Date.parse(decision.createdAt);
     const late = waited > staleWaitMs;
     const when = el("time", Number.isFinite(waited) ? duration(Math.max(0, waited)) : "", `age${late ? " late" : ""}`);
     when.setAttribute("datetime", decision.createdAt ?? "");
     const detail = [urgencyLabels[decision.urgency], laneName, firstText(decision.recommendation)].filter(Boolean).join(" · ");
-    const card = link("", decisionHref("decision", decision.id), "dec");
-    card.append(
-      group("div", "dec-top", group("div", "grow", el("span", decision.title, "t1"),
-        ...(detail ? [el("span", detail, "muted description")] : [])), when),
-      ...(late ? [group("div", "callout", icon("waiting"), el("span", `Waiting ${hoursText(waited / 3_600_000)} · past the 24h target`))] : []));
-    return card;
+    const detailLink = link("", decisionHref("decision", decision.id), "dec-top");
+    detailLink.append(group("div", "grow", el("span", decision.title, "t1"),
+      ...(detail ? [el("span", detail, "muted description")] : [])), when);
+    const controls = decisionControls(decision, onRecorded, true);
+    return group("article", "dec", detailLink,
+      ...(late && decision.status === "pending"
+        ? [group("div", "callout", icon("waiting"), el("span", `Waiting ${hoursText(waited / 3_600_000)} · past the 24h target`))] : []),
+      ...(controls ? [controls] : []));
   }
 
   const homeDecisionLimit = 3;
@@ -1716,26 +1722,37 @@ dialog.fleet-inspector {
 
     let shownKey;
     let pending = [];
+    let recent = [];
     let staleWaits = 0;
     let laneNames = new Map();
     function renderAttention() {
       attentionMore.textContent = pending.length ? `${number(pending.length)} pending ›` : "Inbox ›";
       const shown = pending.slice(0, homeDecisionLimit);
-      const key = [shown, [...laneNames], pending.length, staleWaits];
-      if (sameData(key, shownKey)) return;
+      const answered = recent.slice(0, homeDecisionLimit);
+      const key = [shown, answered, [...laneNames], pending.length, staleWaits];
+      if (sameData(key, shownKey) || decisionConfirmationOpen(attention)) return;
       shownKey = key;
       const extra = pending.length - shown.length;
       const waits = link("", "#system", "row link-row st-waiting");
       waits.append(icon("waiting"), el("span", `${number(staleWaits)} agent ${staleWaits === 1 ? "wait" : "waits"} past 24h`, "grow"),
         el("span", "System ›", "r-meta"));
-      attention.replaceChildren(...shown.map((decision) => homeDecision(decision, laneNames.get(decision.laneId))),
+      const card = (decision) => homeDecision(decision, laneNames.get(decision.laneId), (record) => {
+        pending = pending.filter(({ id }) => id !== record.id);
+        recent = [record, ...recent.filter(({ id }) => id !== record.id)];
+        updateBadge(pending);
+        renderAttention();
+        attention.querySelector("a")?.focus();
+      });
+      attention.replaceChildren(...shown.map(card), ...answered.map(card),
         ...(extra > 0 ? [link(`${number(extra)} more in Inbox ›`, "#decisions", "row link-row")] : []),
         ...(staleWaits ? [waits] : []),
-        ...(!shown.length && !staleWaits ? [el("p", "Nothing needs you right now.", "muted empty-row")] : []));
+        ...(!shown.length && !answered.length && !staleWaits ? [el("p", "Nothing needs you right now.", "muted empty-row")] : []));
     }
     load(pulse, readLaneDirectory, ({ directory, decisions, health }) => {
       laneNames = new Map(directory.map(({ lane }) => [lane.id, lane.name]));
       pending = decisions.filter(({ status }) => status === "pending").sort(priorityDecisionFirst);
+      recent = decisions.filter(({ id, ownerDeliveryStatus }) => ownerDeliveryStatus &&
+        (ownerDeliveryStatus !== "delivered" || recentDecisionIds.has(id))).sort((a, b) => b.decidedAt.localeCompare(a.decidedAt));
       staleWaits = health.waits.filter(({ occurredAt }) => Date.now() - Date.parse(occurredAt) > staleWaitMs).length;
       renderAttention();
       // Pulse counts lanes that are not paused or archived, most urgent first.
@@ -2195,6 +2212,7 @@ dialog.fleet-inspector {
       fields.push(["Requested by", detailValue(decision.requestedBy)]);
     }
     fields.push(["Requested", requestedTime(decision.createdAt)]);
+    if (decision.expiresAt) fields.push(["Expires", detailValue(timestamp(decision.expiresAt))]);
     if (decision.authority && decision.authority !== "owner") fields.push(["Authority", detailValue(words(decision.authority))]);
     fields.push(["Category", detailValue(words(decision.category))], ["Evidence", detailValue(decision.evidence)], ["Options", decisionOptions(decision.options)]);
     if (decision.decidedAt) fields.push(["Actor", detailValue(decision.decidedBy)], ["Updated", detailValue(timestamp(decision.decidedAt))]);
@@ -2204,21 +2222,98 @@ dialog.fleet-inspector {
     return [header, recommendation, metadata(fields)];
   }
 
-  const drafts = new Map();
-  const decisionConfirmLabels = { approve: "Confirm approval", defer: "Confirm defer", reply: "Confirm reply" };
+  const recentDecisionIds = new Set();
+  const decisionConfirmLabels = { approve: "Confirm approval", defer: "Confirm defer", retract: "Confirm retraction" };
+  const decisionDeliveryLabels = {
+    pending: "Delivery pending", pending_retry: "Delivery pending retry", delivered: "Delivered to Chief of Staff",
+  };
   function decisionError(error) {
-    if (error.code === "confirmation_required") return "Confirmation expired or was already used. Start again.";
-    if (error.status === 403) return "A verified owner sign-in through Cloudflare Access is required.";
-    if (error.status === 409) return "This decision changed since you opened it. Reopen the inbox to see its current status.";
-    if (error.status === 400 || error.status === 422) return "The platform rejected this action. Check your reply and try again.";
+    if (error.code === "confirmation_required") return "Invalid confirmation. Start again.";
+    if (error.status === 410) return error.message;
+    if (error.code === "confirmation_consumed") return "This confirmation already recorded your decision.";
+    if (error.status === 403) return error.code === "policy_unconfigured" ? error.message
+      : "A verified owner sign-in through Cloudflare Access is required.";
+    if (error.status === 409) return "This decision changed. Refresh to see its current status.";
     return errorMessage(error);
   }
-  function requestDecisionConfirmation(decisionId, action) {
-    return requestControlConfirmation({ action: `decision_${action}`, decisionId });
+  function decisionConfirmationOpen(container) {
+    return [...container.querySelectorAll("section")].some(({ dataset }) => dataset.confirming === "true");
   }
-  function resolveDecision(id, action, confirmationToken, note) {
-    return read(`/v1/m4/decisions/${encodeURIComponent(id)}/resolve`,
-      { action, confirmationToken, ...(action === "reply" ? { note } : {}) });
+  function decisionControls(decision, onRecorded, showRequest = false) {
+    const delivery = decisionDeliveryLabels[decision.ownerDeliveryStatus];
+    const actions = !proxyAuth || decision.authority !== "owner" ? [] : decision.status === "pending"
+      ? [["approve", "Approve"], ["defer", "Defer"]]
+      : delivery && ["approved", "deferred"].includes(decision.status) ? [["retract", "Retract"]] : [];
+    if (!actions.length && !delivery) return null;
+    const controls = el("div", "", "acts");
+    const panel = el("div", "", "confirm-strip");
+    const outcome = delivery ? `${decision.status[0].toUpperCase()}${decision.status.slice(1)} · ${delivery}` : "";
+    const status = note(outcome);
+    status.setAttribute("role", "status");
+    status.hidden = !delivery;
+    panel.hidden = true;
+    const section = group("section", "decision-controls stack", controls, status, panel);
+    function setStatus(message) {
+      status.textContent = message;
+      status.hidden = !message;
+    }
+    function setBusy(busy) {
+      section.dataset.confirming = String(busy);
+      for (const control of controls.children) control.disabled = busy;
+    }
+    function close(trigger) {
+      panel.hidden = true;
+      panel.replaceChildren();
+      setBusy(false);
+      trigger.focus();
+    }
+    async function start(action, trigger) {
+      if (section.dataset.confirming === "true") return;
+      setBusy(true);
+      setStatus("Requesting confirmation…");
+      try {
+        const { confirmationToken } = await read("/v1/m4/confirmations",
+          { action: `decision_${action}`, decisionId: decision.id }, true);
+        if (!section.isConnected) return;
+        const input = el("textarea", "", "reply-input");
+        input.placeholder = "Optional note";
+        input.setAttribute("aria-label", "Optional note");
+        input.maxLength = 500;
+        const cancel = button("Cancel", () => { close(trigger); setStatus(outcome); }, "btn-ghost");
+        const confirm = button(decisionConfirmLabels[action], async () => {
+          confirm.disabled = cancel.disabled = input.disabled = true;
+          setStatus("Saving decision…");
+          const verb = action === "retract" ? "retract" : "resolve";
+          try {
+            const record = await read(`/v1/m4/decisions/${encodeURIComponent(decision.id)}/${verb}`,
+              { action, confirmationToken, ...(input.value.trim() ? { note: input.value.trim() } : {}) }, true);
+            recentDecisionIds.add(record.id);
+            refreshGeneration++;
+            if (section.isConnected) {
+              close(trigger);
+              onRecorded(record);
+            } else void refreshView();
+          } catch (error) {
+            close(trigger);
+            setStatus(decisionError(error));
+          }
+        }, "btn-primary");
+        panel.replaceChildren(
+          ...(showRequest ? [el("strong", decision.title), el("p", decision.recommendation, "prewrap"), decisionOptions(decision.options)] : []),
+          note("Confirm within 2 minutes."), input, group("div", "acts", confirm, cancel));
+        panel.hidden = false;
+        setStatus("");
+        confirm.focus();
+      } catch (error) {
+        close(trigger);
+        setStatus(decisionError(error));
+      }
+    }
+    for (const [action, label] of actions) {
+      const trigger = button(label, () => start(action, trigger), action === "approve" ? "btn-primary" : "btn-ghost");
+      controls.append(trigger);
+    }
+    return section;
   }
   // Below 1024px the Inbox shows either the list or one item, so an open item is a nested screen with a header back button.
   function decisionsView(target, { itemId, itemKind, entry } = {}) {
@@ -2231,9 +2326,6 @@ dialog.fleet-inspector {
     let selected = itemId;
     let decisions;
     let reminders;
-    let busy = false;
-    let confirmation;
-    let actionError;
     let lanes = [];
     const folders = [["pending", "Pending"], ["deferred", "Deferred"], ["resolved", "History"], ["reminders", "Reminders"]];
     const tabs = segments(folders, tab, (value) => {
@@ -2245,7 +2337,6 @@ dialog.fleet-inspector {
       if (entry) entry.folder = value;
       tab = value;
       selected = undefined;
-      confirmation = actionError = undefined;
       renderInbox();
     }, "Inbox folders", "seg wide");
     const header = group("div", "inbox-head", tabs);
@@ -2278,11 +2369,6 @@ dialog.fleet-inspector {
         if (reading) pane.append(note(source ? "This Inbox item could not be found." : "Loading…"));
         return;
       }
-      if (confirmation) {
-        const status = note(confirmation);
-        status.setAttribute("role", "status");
-        pane.append(status);
-      }
       const laneName = lanes.find(({ id }) => id === active.laneId)?.name ?? active.laneId;
       if (reminderTab) {
         pane.append(el("h2", active.summary), metadata([["Created", detailValue(timestamp(active.createdAt))],
@@ -2290,8 +2376,15 @@ dialog.fleet-inspector {
       } else {
         // Actions sit under the recommendation they act on; the record details follow.
         const [header, recommendation, details] = decisionContent(active, laneName);
-        const actionable = active.status === "pending" || active.status === "deferred";
-        pane.append(header, recommendation, ...(actionable ? [quickAction(active)] : []), details);
+        const controls = decisionControls(active, (record) => {
+          decisions = decisions.map((item) => item.id === record.id ? record : item);
+          updateBadge(decisions);
+          tab = record.status === "deferred" ? "deferred" : "resolved";
+          for (const [index, control] of [...tabs.children].entries()) control.setAttribute("aria-pressed", String(folders[index][0] === tab));
+          selected = record.id;
+          renderInbox(true);
+        });
+        pane.append(header, recommendation, ...(controls ? [controls] : []), details);
       }
       if (focusPane) {
         const title = pane.querySelector("h2");
@@ -2299,107 +2392,17 @@ dialog.fleet-inspector {
         title.focus();
       }
     }
-    function quickAction(decision) {
-      const section = group("section", "action-area stack");
-      const status = note(actionError ?? "");
-      status.setAttribute("role", "status");
-      const reply = el("textarea", "", "reply-input");
-      reply.setAttribute("aria-label", "Custom reply");
-      reply.placeholder = "Write a reply…";
-      reply.value = drafts.get(decision.id) ?? "";
-      reply.addEventListener("input", () => { drafts.set(decision.id, reply.value); });
-      const approve = button("Approve", () => start("approve", approve), "btn-primary");
-      const defer = button("Defer", () => start("defer", defer), "btn-ghost");
-      const send = button("Reply", () => start("reply", send), "btn-ghost");
-      const confirmPanel = el("div", "", "confirm-strip");
-      confirmPanel.hidden = true;
-      const controls = [approve, defer, send, reply, ...tabs.children];
-      function setBusy(value) {
-        busy = value;
-        controls.forEach((control) => { control.disabled = value; });
-        for (const item of list.querySelectorAll("a")) {
-          item.setAttribute("aria-disabled", String(value));
-          item.tabIndex = value ? -1 : 0;
-        }
-      }
-      function closeConfirmation() {
-        confirmPanel.hidden = true;
-        confirmPanel.replaceChildren();
-        setBusy(false);
-      }
-      function showError(failure, trigger) {
-        actionError = decisionError(failure);
-        status.textContent = actionError;
-        closeConfirmation();
-        trigger.focus();
-      }
-      async function start(action, trigger) {
-        if (busy) return;
-        const noteText = reply.value.trim();
-        if (action === "reply" && !noteText) {
-          status.textContent = "Enter a reply before sending.";
-          reply.focus();
-          return;
-        }
-        setBusy(true);
-        status.textContent = "Requesting confirmation…";
-        actionError = undefined;
-        try {
-          const { confirmationToken } = await requestDecisionConfirmation(decision.id, action);
-          if (!section.isConnected) return;
-          const cancel = button("Cancel", () => {
-            closeConfirmation();
-            trigger.focus();
-          }, "btn-ghost");
-          const confirm = button(decisionConfirmLabels[action], () => {
-            confirm.disabled = cancel.disabled = true;
-            void submit(action, confirmationToken, noteText, trigger);
-          }, "btn-primary");
-          confirmPanel.replaceChildren(note("Confirm within 2 minutes."), group("div", "acts", confirm, cancel));
-          confirmPanel.hidden = false;
-          status.textContent = "";
-          confirm.focus();
-        } catch (failure) {
-          showError(failure, trigger);
-        }
-      }
-      async function submit(action, confirmationToken, noteText, trigger) {
-        status.textContent = "Saving decision…";
-        try {
-          const record = await resolveDecision(decision.id, action, confirmationToken, noteText);
-          drafts.delete(decision.id);
-          if (!inbox.isConnected) { void refreshView(); return; }
-          closeConfirmation();
-          decisions = decisions.map((item) => item.id === record.id ? record : item);
-          // Ignore any inbox snapshot started before the write completed.
-          refreshGeneration++;
-          updateBadge(decisions);
-          confirmation = `${record.title} · ${words(record.status)} by ${record.decidedBy ?? "unknown actor"}.`;
-          tab = record.status === "deferred" ? "deferred" : "resolved";
-          for (const [index, control] of [...tabs.children].entries()) control.setAttribute("aria-pressed", String(folders[index][0] === tab));
-          selected = record.id;
-          renderInbox(true);
-        } catch (failure) {
-          showError(failure, trigger);
-        }
-      }
-      section.append(group("div", "acts", approve, ...(decision.status === "pending" ? [defer] : [])), reply,
-        group("div", "acts", send, status), confirmPanel);
-      return section;
-    }
-
     renderInbox();
     list.dataset.skeleton = "inbox";
     load(list, () => Promise.all([read("/v1/lanes"), read("/v1/reminders"), read(decisionsPath)]), (data) => {
-      if (busy) return;
+      if (decisionConfirmationOpen(pane)) return;
       [lanes, reminders, decisions] = data;
       if (itemKind === "decision") {
         const active = decisions.find(({ id }) => id === itemId);
         if (active) tab = active.status === "pending" || active.status === "deferred" ? active.status : "resolved";
         for (const [index, control] of [...tabs.children].entries()) control.setAttribute("aria-pressed", String(folders[index][0] === tab));
       }
-      // Keep a focused reply in place, including its cursor and draft.
-      if (document.activeElement?.tagName !== "TEXTAREA" || !pane.contains(document.activeElement)) renderInbox();
+      renderInbox();
     });
   }
 

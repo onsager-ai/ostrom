@@ -3,12 +3,12 @@ import type { generateOwnerDigest, DigestWindow } from "./digest.ts";
 import { isOwnerPageAlert, type readPlatformHealth } from "./policy-observer.ts";
 import { mentionsPrivateIdentifier, privateHostAgentIdentifiers, privateTextPatterns } from "./status-mcp-redaction.ts";
 import { decisionAuthorities, decisionCategories, decisionUrgencies, laneStatuses } from "./types.ts";
-import type { AdoptionSummary, Decision, Goal, JsonValue, Lane } from "./types.ts";
+import type { AdoptionSummary, Decision, DecisionAudit, Goal, JsonValue, Lane } from "./types.ts";
 
 type Health = ReturnType<typeof readPlatformHealth>;
 type Digest = ReturnType<typeof generateOwnerDigest>;
 type ReadPath = "/v1/adoption" | "/v1/health/summary" | "/v1/spend/summary" | "/v1/lanes" |
-  "/v1/decisions?status=pending" | `/v1/digest?window=${DigestWindow}`;
+  "/v1/decisions?status=pending" | `/v1/digest?window=${DigestWindow}` | `/v1/decisions/audit/${string}`;
 
 const policyCodes = ["authority_routing", "budget_cap", "two_failure_stop"] as const;
 const finite = (value: number | null) => Number.isFinite(value) ? value : null;
@@ -144,6 +144,9 @@ export function createStatusReader(socketPath: string) {
     },
     async listOpenDecisions() {
       return (await readDetails("01:00Z")).decisions;
+    },
+    async decisionVerify(auditId: string) {
+      return get<DecisionAudit>(`/v1/decisions/audit/${encodeURIComponent(auditId)}`);
     },
     async readLatestDigest(window: DigestWindow) {
       const [{ snapshot, adoption, lanes, decisions }, spendSnapshot] = await Promise.all([readDetails(window), spend()]);

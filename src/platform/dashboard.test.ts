@@ -381,21 +381,33 @@ test("dashboard decision writes enforce same-origin JSON, the body limit, and ow
   const url = new URL(dashboard.url);
   const decision = store.createDecision(decisionInput);
   const path = `/v1/m4/decisions/${decision.id}/resolve`;
-  const body = JSON.stringify({ action: "reply", note: "Retest first", actor: "forged", source: "forged" });
-  const headers = { ...proxyHeaders, origin: publicUrl, "sec-fetch-site": "same-origin", "content-type": "application/json; charset=utf-8" };
-  const post = (overrides: OutgoingHttpHeaders = {}, payload = body) => {
+  const body = JSON.stringify({ action: "approve" });
+  const headers = { ...proxyHeaders, origin: publicUrl, "sec-fetch-site": "same-origin",
+    "content-type": "application/json; charset=utf-8", "x-ostrom-decision": "1" };
+  const post = (overrides: OutgoingHttpHeaders = {}, payload = body, target = path) => {
     const supplied = Object.fromEntries(Object.entries({ ...headers, ...overrides }).filter(([, value]) => value !== undefined));
-    return read(url, path, supplied, "POST", payload);
+    return read(url, target, supplied, "POST", payload);
   };
-  assert.equal((await post({ authorization: undefined, "cf-access-authenticated-user-email": "owner@example.test" })).status, 401);
+  assert.equal((await post({ authorization: undefined })).status, 401);
   assert.equal((await post({ authorization: `Bearer ${"0".repeat(64)}` })).status, 401);
-  for (const overrides of [
-    { origin: "https://evil.example" }, { origin: "null" }, { origin: undefined }, { host: url.host }, { "sec-fetch-site": "same-site" },
-    { "sec-fetch-site": "cross-site" }, { "content-type": undefined }, { "content-type": "text/plain" },
-  ]) assert.equal((await post(overrides)).status, 403);
+  for (const [target, payload] of [
+    ["/v1/m4/confirmations", JSON.stringify({ action: "decision_approve", decisionId: decision.id })],
+    [path, body],
+    [`/v1/m4/decisions/${decision.id}/retract`, JSON.stringify({ action: "retract" })],
+  ] as const) {
+    for (const overrides of [
+      { origin: "https://other.example.test" }, { origin: "null" }, { origin: undefined }, { host: url.host },
+      { "sec-fetch-site": "same-site" }, { "sec-fetch-site": undefined }, { "sec-fetch-site": "cross-site" },
+      { "content-type": undefined }, { "content-type": "text/plain" },
+      { "x-ostrom-decision": undefined }, { "x-ostrom-decision": "2" },
+    ]) assert.equal((await post(overrides, payload, target)).status, 403);
+    const result = await post({}, payload, target);
+    assert.equal(result.status, 401);
+    assert.equal(JSON.parse(result.body).code, "owner_identity_required");
+  }
   assert.equal((await post({}, "[]")).status, 400);
   assert.equal((await post({}, "{")).status, 400);
-  const large = JSON.stringify({ action: "reply", note: "x".repeat(16_384) });
+  const large = JSON.stringify({ action: "approve", note: "x".repeat(16_384) });
   assert.equal((await post({ "content-length": Buffer.byteLength(large) }, large)).status, 403);
   assert.equal((await post({ "transfer-encoding": "chunked" }, large)).status, 403);
   for (const [method, otherPath] of [
@@ -407,15 +419,9 @@ test("dashboard decision writes enforce same-origin JSON, the body limit, and ow
     assert.equal(response.status, 405);
     assert.equal(response.headers.allow, "GET");
   }
-  const result = await post();
-  assert.equal(result.status, 403);
-  assert.equal(JSON.parse(result.body).code, "owner_identity_required");
   assert.equal(store.getDecision(decision.id)?.status, "pending");
   assert.equal(store.listDecisionEvents(decision.id).length, 1);
-  const [audit] = store.listOperatorAudit();
-  assert.equal(audit?.actor, "unverified");
-  assert.equal(audit?.outcome, "denied");
-  assert.deepEqual(audit?.detail, { policyDenial: "owner_identity_required", decisionId: decision.id });
+  assert.deepEqual(store.listOperatorAudit(), []);
 });
 
 test("public dashboard verifies Access JWTs and refreshes its key cache at a bounded rate", async (t) => {
@@ -837,7 +843,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v11"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v12"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -886,7 +892,7 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   for (const label of ["Command palette", "Copy Digest MD", "Host status", "Refresh dashboard"]) {
     assert.ok(html.includes(`aria-label="${label}"`));
   }
-  for (const label of ["Pending", "History", "Reminders", "Approve", "Defer", "Reply", "Needs you now", "Pulse", "Appearance",
+  for (const label of ["Pending", "History", "Reminders", "Approve", "Defer", "Retract", "Needs you now", "Pulse", "Appearance",
     "PRs & Merges", "Workers & Runs", "Activity & Spend", "Open-Source", "Published Posts", "Publications", "Blog Views", "7-Day Trend"]) {
     assert.ok(html.includes(label));
   }
@@ -1293,60 +1299,64 @@ test("Lane goal renders plan steps with arbitrary fields as readable text", asyn
   assert.doesNotMatch(text, /[{}\[\]"]/);
 });
 
-test("Inbox requires explicit confirmation before approving, deferring, or replying", async () => {
-  for (const proxy of [false, true]) {
-    for (const [action, label, confirmLabel, status] of [
-      ["approve", "Approve", "Confirm approval", "approved"],
-      ["defer", "Defer", "Confirm defer", "deferred"],
-      ["reply", "Reply", "Confirm reply", "resolved"],
+test("Home and Decision detail require two steps for approve, defer and retract", async () => {
+  for (const view of ["#home", "#decisions/decision/fixture-decision"]) {
+    for (const [action, label, confirmLabel, outcome] of [
+      ["approve", "Approve", "Confirm approval", "approved"], ["defer", "Defer", "Confirm defer", "deferred"],
     ] as const) {
-      const decision = { ...decisionInput, id: "fixture-decision", status: "pending" };
-      const resolvePath = `/v1/m4/decisions/${decision.id}/resolve`;
-      const { functions, calls, token } = await previewFunctions(proxy, (path) => {
+      const fixture = operationsFixture();
+      let decision = { ...decisionInput, id: "fixture-decision", status: "pending",
+        createdAt: fixture.occurredAt, decidedAt: null as string | null, ownerDeliveryStatus: undefined as string | undefined };
+      const resolve = `/v1/m4/decisions/${decision.id}/resolve`;
+      const retract = `/v1/m4/decisions/${decision.id}/retract`;
+      const browser = await previewFunctions(true, (path) => {
         if (path.startsWith("/v1/decisions?")) return [decision];
         if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
-        if (path === resolvePath) return { ...decision, status };
-        return [];
-      });
-      const target = mockPreviewElement("div");
-      functions.decisionsView(target);
+        if (path === resolve) return decision = { ...decision, status: outcome,
+          decidedAt: fixture.occurredAt, ownerDeliveryStatus: "pending_retry" };
+        if (path === retract) return decision = { ...decision, status: "retracted", ownerDeliveryStatus: "delivered" };
+        return fixture.responseFor(path);
+      }, { hash: view });
       await browserTurn();
-      const click = (name: string) => {
+      const target = browser.element("view");
+      const click = async (name: string) => {
         const handler = previewNodes(target).find((node) => node.tag === "button" && node.textContent === name)?.events.get("click");
         assert(handler, name);
-        handler();
+        await handler();
+        await browserTurn();
       };
-      const writes = () => calls.filter(({ options }) => options.method === "POST");
-      const reply = target.querySelector("textarea");
-      assert(reply);
-      if (action === "reply") {
-        click(label);
-        assert.equal(writes().length, 0);
-        reply.value = "Review the fixture first";
-        reply.events.get("input")?.();
-      }
-      click(label);
-      await browserTurn();
+      const writes = () => browser.calls.filter(({ options }) => options.method === "POST");
+      assert.equal(target.querySelector("textarea"), undefined);
+      assert(!previewNodes(target).some(({ tag, textContent }) => tag === "button" && textContent === "Reply"));
+      await click(label);
       assert.deepEqual(writes().map(({ path }) => path), ["/v1/m4/confirmations"]);
       assert.match(previewText(target), /Confirm within 2 minutes/);
-      click("Cancel");
+      await click("Cancel");
       assert.equal(writes().length, 1);
-      click(label);
-      await browserTurn();
-      click(confirmLabel);
-      await browserTurn();
+      await click(label);
+      const note = target.querySelector("textarea");
+      assert(note);
+      note.value = "Reviewed the fixture";
+      await click(confirmLabel);
+      assert.match(previewText(target), /Delivery pending retry/);
+      await click("Retract");
+      assert.deepEqual(writes().map(({ path }) => path), ["/v1/m4/confirmations", "/v1/m4/confirmations", resolve, "/v1/m4/confirmations"]);
+      await click("Confirm retraction");
+      assert.match(previewText(target), /Retracted · Delivered to Chief of Staff/);
+      assert(!previewNodes(target).some(({ tag, textContent }) => tag === "button" && textContent === "Retract"));
       const issue = ["/v1/m4/confirmations", { action: `decision_${action}`, decisionId: decision.id }];
       assert.deepEqual(writes().map(({ path, options }) => [path, JSON.parse(String(options.body))]), [
-        issue, issue, [resolvePath, {
-          action, confirmationToken: "fixture-confirmation", ...(action === "reply" ? { note: reply.value } : {}),
-        }],
+        issue, issue, [resolve, { action, confirmationToken: "fixture-confirmation", note: note.value }],
+        ["/v1/m4/confirmations", { action: "decision_retract", decisionId: decision.id }],
+        [retract, { action: "retract", confirmationToken: "fixture-confirmation" }],
       ]);
       for (const { options } of writes()) {
         assert.equal(options.redirect, "manual");
         assert.equal(options.referrerPolicy, "same-origin");
         const headers = new Headers(options.headers);
         assert.equal(headers.get("content-type"), "application/json");
-        assert.equal(headers.get("authorization"), proxy ? null : `Bearer ${token}`);
+        assert.equal(headers.get("x-ostrom-decision"), "1");
+        assert.equal(headers.get("authorization"), null);
       }
     }
   }
@@ -1697,11 +1707,11 @@ function operationsFixture() {
   return { responseFor, occurredAt, expiry, goal, alerts, lane, health };
 }
 
-test("Home leads with read-only priority decisions that link to the Inbox and decision detail", async () => {
+test("Home prioritizes owner decisions and keeps the Inbox and detail in its stack", async () => {
   const fixture = operationsFixture();
-  const followUp = { id: "fixture-follow-up", title: "Routine fixture follow-up", status: "pending", urgency: "digest",
+  const followUp = { id: "fixture-follow-up", authority: "owner", title: "Routine fixture follow-up", status: "pending", urgency: "digest",
     createdAt: fixture.expiry, recommendation: "Revisit this next week" };
-  const first = { id: "fixture-urgent", title: "<urgent fixture decision>", status: "pending", urgency: "incident",
+  const first = { id: "fixture-urgent", authority: "owner", title: "<urgent fixture decision>", status: "pending", urgency: "incident",
     createdAt: fixture.occurredAt, evidence: { summary: "<fixture evidence>" }, recommendation: "<fixture recommendation>" };
   const decisions = [followUp, first];
   const deferred = { ...followUp, id: "fixture-deferred", title: "Deferred fixture", status: "deferred" };
@@ -1731,8 +1741,9 @@ test("Home leads with read-only priority decisions that link to the Inbox and de
   assert(previewNodes(view).some(({ href }) => href === "#lane/platform"));
   assert(previewNodes(view).some(({ href, textContent }) => href === "#lanes" && textContent === "1 active ›"));
   assert(previewNodes(view).some(({ href }) => href === "#system"));
-  assert.equal(previewNodes(attention).filter(({ tag }) => tag === "button").length, 0);
-  assert.doesNotMatch(previewText(attention), /\bDefer\b|Confirm approval/);
+  assert.deepEqual(previewNodes(attention).filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
+    ["Approve", "Defer", "Approve", "Defer"]);
+  assert.doesNotMatch(previewText(attention), /Confirm approval/);
   const detail = previewNodes(attention).find(({ href }) => href === `#decisions/decision/${first.id}`);
   assert(detail);
   browser.click(detail);
@@ -1761,7 +1772,7 @@ test("Decision detail surfaces owner authentication and confirmation expiry inli
       return { confirmationToken: "fixture-expired" };
     }
     if (path === "/v1/m4/decisions/decision/resolve") {
-      throw Object.assign(new Error("Expired"), { status: 403, code: "confirmation_required" });
+      throw Object.assign(new Error("Confirmation expired"), { status: 410, code: "decision_expired" });
     }
     return fixture.responseFor(path);
   }, { hash: "#decisions/decision/decision" });
@@ -1777,7 +1788,7 @@ test("Decision detail surfaces owner authentication and confirmation expiry inli
   await click("Approve");
   await click("Confirm approval");
   await browserTurn();
-  assert.match(previewText(view), /Confirmation expired or was already used/);
+  assert.match(previewText(view), /Confirmation expired/);
   assert.match(previewText(view), /Approve cutover/);
   assert.equal(browser.calls.filter(({ path }) => path === "/v1/m4/confirmations").length, 2);
 });
@@ -2396,7 +2407,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v11", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v12", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
@@ -3033,7 +3044,8 @@ test("M4 dashboard-sensitive reads require Access-authenticated owners and write
   const chief = "fixture-chief";
   const t3 = await mockT3(t);
   const accessFixture = fixtureAccess();
-  const access = (email: string) => ({ "cf-access-jwt-assertion": accessFixture.assertion(email) });
+  const subject = "fixture-owner-subject";
+  const access = (email: string) => ({ "cf-access-jwt-assertion": accessFixture.assertion(email, { sub: subject }) });
   const options = await publicOptions(t);
   const store = PlatformStore.open(":memory:");
   const api = await startPlatformApiServer({
@@ -3042,6 +3054,9 @@ test("M4 dashboard-sensitive reads require Access-authenticated owners and write
       XDG_STATE_HOME: dirname(options.socketPath),
       OSTROM_M4_CHIEF_PM_SESSION_ID: chief,
       OSTROM_M4_OWNER_EMAILS: owner,
+      OSTROM_M4_OWNER_SUB: subject,
+      OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID: "fixture-environment",
+      XDG_CONFIG_HOME: dirname(options.socketPath),
       OSTROM_M4_OAUTH_REDIRECT_URI: t3.redirectUri,
     },
   });
@@ -3057,7 +3072,7 @@ test("M4 dashboard-sensitive reads require Access-authenticated owners and write
   const base = new URL(dashboard.url);
   const headers = {
     host: new URL(options.publicUrl).host, origin: options.publicUrl,
-    "content-type": "application/json", "sec-fetch-site": "same-origin",
+    "content-type": "application/json", "sec-fetch-site": "same-origin", "x-ostrom-decision": "1",
   };
   const pairing = {
     actor: owner, confirmed: true, hostLabel: "Fixture host", endpointUrl: t3.endpoint, method: "code",
@@ -3139,41 +3154,29 @@ test("M4 dashboard-sensitive reads require Access-authenticated owners and write
   const auditBeforeLegacy = store.listOperatorAudit();
   assert.equal((await post(`/v1/decisions/${decision.id}/resolve`, payload)).status, 404);
   assert.deepEqual(store.listOperatorAudit(), auditBeforeLegacy);
-  for (const extra of rejected) {
+  for (const [index, extra] of rejected.entries()) {
     const denied = await post(decisionPath, payload, extra);
-    assert.equal(denied.status, 403);
+    assert.equal(denied.status, index === 2 ? 403 : 401);
     assert.equal(JSON.parse(denied.body).code, "owner_identity_required");
   }
   assert.equal((await post(decisionPath, payload, { ...access(owner), "sec-fetch-site": "cross-site" })).status, 403);
-  assert.deepEqual(store.listOperatorAudit({ action: "decision_resolve" }).map(({ outcome, detail }) => ({ outcome, detail })),
-    rejected.map(() => ({ outcome: "denied", detail: { policyDenial: "owner_identity_required", decisionId: decision.id } })));
   assert.equal(store.getDecision(decision.id)?.status, "pending");
   const approved = await post(decisionPath, payload);
   assert.equal(approved.status, 200);
   assert.equal(JSON.parse(approved.body).decidedBy, owner);
   assert.equal(JSON.parse(approved.body).status, "approved");
-  assert.deepEqual(store.listOperatorAudit({ action: "decision_approve" }).map(({ outcome }) => outcome), ["succeeded", "intent"]);
-
-  const replyDecision = store.createDecision(decisionInput);
-  const replyPath = `/v1/m4/decisions/${replyDecision.id}/resolve`;
-  const reply = { action: "reply", note: "Retest first", confirmationToken: await issue("decision_reply", { decisionId: replyDecision.id }) };
-  const mismatched = await post(replyPath, { ...reply, confirmationToken: await issue("decision_approve", { decisionId: replyDecision.id }) });
-  assert.equal(mismatched.status, 403);
-  assert.equal(JSON.parse(mismatched.body).code, "confirmation_required");
-  assert.equal(store.getDecision(replyDecision.id)?.status, "pending");
-  const sent = await post(replyPath, reply);
-  assert.equal(sent.status, 200);
-  assert.equal(JSON.parse(sent.body).status, "resolved");
-  assert.equal(JSON.parse(sent.body).answer, reply.note);
-  const conflict = await post(replyPath, { ...reply, confirmationToken: await issue("decision_reply", { decisionId: replyDecision.id }) });
-  assert.equal(conflict.status, 409);
-  const [deniedConflict, conflictIntent, succeeded, intent, deniedMismatch] = store.listOperatorAudit({ action: "decision_reply" });
-  assert.deepEqual([deniedConflict?.outcome, conflictIntent?.outcome, succeeded?.outcome, intent?.outcome, deniedMismatch?.outcome],
-    ["denied", "intent", "succeeded", "intent", "denied"]);
-  assert.equal(deniedConflict?.reason, "decision_state");
-  assert.equal(deniedConflict?.clientRequestId, conflictIntent?.clientRequestId);
-  assert.equal(succeeded?.clientRequestId, intent?.clientRequestId);
-  assert.deepEqual(succeeded?.detail, { decisionId: replyDecision.id });
+  assert.deepEqual(store.listOperatorAudit({ action: "decision_approve" }).map(({ outcome }) => outcome), ["succeeded"]);
+  const replay = await post(decisionPath, payload);
+  assert.equal(replay.status, 409);
+  const auditId = JSON.parse(replay.body).audit_id;
+  assert.match(auditId, /^audit_/);
+  assert.equal((await read(base, `/v1/decisions/audit/${auditId}`, { ...headers, ...access(owner) })).status, 404);
+  const retractToken = await issue("decision_retract", { decisionId: decision.id });
+  const retracted = await post(`/v1/m4/decisions/${decision.id}/retract`, {
+    action: "retract", confirmationToken: retractToken, note: "Retest first",
+  });
+  assert.equal(retracted.status, 200);
+  assert.equal(JSON.parse(retracted.body).status, "retracted");
 });
 
 test("a local dashboard bearer without an authenticated owner email cannot write M4", async (t) => {

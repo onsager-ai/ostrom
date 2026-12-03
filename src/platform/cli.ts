@@ -41,12 +41,12 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
   return `usage: ${program} [--db <path> | --socket <path>] [--json] <command>
 
   decision create --title TEXT --authority owner|chief_pm --category CATEGORY --urgency URGENCY
-                  --recommendation TEXT --requested-by ACTOR [--lane SLUG] [--evidence JSON] [--options JSON]
+                  --recommendation TEXT --requested-by ACTOR [--lane SLUG] [--evidence JSON] [--options JSON] [--expires-at ISO]
   decision list [--status STATUS] [--authority AUTHORITY] [--urgency URGENCY] [--lane SLUG]
   decision show <id>
   decision answer <id> --status approved|rejected --by ACTOR --answer TEXT_OR_JSON [--rationale TEXT]
   decision supersede <id> --by-decision ID --by ACTOR [--rationale TEXT]
-  decision verify <id>
+  decision verify <audit-id|decision-id>
   lane create --slug SLUG --name NAME [--priority N] [--owner-agent ID]
   lane list
   lane show <slug>
@@ -220,7 +220,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
 const goalSetFlags = "statement metric target current unit week plan approved-decision";
 const goalCompleteFlags = "week current";
 const commands = new Map<string, { operands: number; optionalOperand?: boolean; flags: string }>([
-  ["decision create", { operands: 0, flags: "title authority category urgency recommendation requested-by lane evidence options" }],
+  ["decision create", { operands: 0, flags: "title authority category urgency recommendation requested-by lane evidence options expires-at" }],
   ["decision list", { operands: 0, flags: "status authority urgency lane" }],
   ["decision show", { operands: 1, flags: "" }],
   ["decision answer", { operands: 1, flags: "status by answer rationale" }],
@@ -530,7 +530,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         title: required("title"), authority: required("authority"), category: required("category"),
         urgency: required("urgency"), recommendation: required("recommendation"), requestedBy: required("requested-by"),
         evidence: parseJson(optional("evidence"), "evidence"), options: parseJson(optional("options"), "options"),
-        laneId: await laneId(),
+        laneId: await laneId(), expiresAt: optional("expires-at"),
       }) };
     case "decision list":
       return { data: await call("GET", withQuery("/v1/decisions", {
@@ -548,6 +548,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         supersededById: required("by-decision"), actor: required("by"), rationale: optional("rationale"),
       }) };
     case "decision verify": {
+      if (operand.startsWith("audit_")) return { data: await call("GET", `/v1/decisions/audit/${id}`) };
       const result = await call("GET", `/v1/decisions/${id}/verify`) as DecisionVerification;
       return { data: result, exitCode: result.valid ? 0 : 1, text: result.reason };
     }

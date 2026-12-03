@@ -56,6 +56,7 @@ export interface ServerWritePolicyConfig {
   readonly chiefPmEnvironmentId: string | null;
   readonly protectedSessionIds: readonly string[];
   readonly ownerEmails: ServerOwnerAllowlist;
+  readonly ownerSub: string | null;
 }
 
 // Construct at the server configuration boundary, using deployment settings only.
@@ -64,12 +65,14 @@ export function createServerWritePolicyConfig(settings: {
   chiefPmEnvironmentId?: string | null | undefined;
   protectedSessionIds?: readonly string[];
   ownerEmails: readonly string[];
+  ownerSub?: string | undefined;
 }): ServerWritePolicyConfig {
   return Object.freeze({
     [serverWritePolicyConfigBrand]: true as const,
     chiefPmSessionId: settings.chiefPmSessionId?.trim().toLowerCase() || null,
     chiefPmEnvironmentId: settings.chiefPmEnvironmentId?.trim().toLowerCase() || null,
     protectedSessionIds: Object.freeze((settings.protectedSessionIds ?? []).map((id) => id.trim().toLowerCase())),
+    ownerSub: settings.ownerSub?.trim() || null,
     ownerEmails: Object.freeze(Object.assign(settings.ownerEmails.map(normalizeEmail), {
       [serverOwnerAllowlistBrand]: true as const,
     })),
@@ -77,7 +80,9 @@ export function createServerWritePolicyConfig(settings: {
 }
 
 const ownerActorBrand: unique symbol = Symbol("VerifiedOwnerActor");
-export type VerifiedOwnerActor = Readonly<{ email: string; [ownerActorBrand]: true }>;
+export type OwnerIdentity = { email: string; sub?: string };
+export type VerifiedOwnerActor = Readonly<OwnerIdentity & { [ownerActorBrand]: true }>;
+export type VerifiedDecisionOwner = VerifiedOwnerActor & { readonly sub: string };
 const verifiedOwnerActors = new WeakSet<VerifiedOwnerActor>();
 
 function normalizeEmail(email: string): string {
@@ -85,16 +90,29 @@ function normalizeEmail(email: string): string {
 }
 
 export function verifyOwnerActor(
-  authenticatedEmail: string | null | undefined, serverOwnerAllowlist: ServerOwnerAllowlist,
+  identity: OwnerIdentity | string | null | undefined, serverOwnerAllowlist: ServerOwnerAllowlist,
 ): VerifiedOwnerActor {
+  const authenticatedEmail = typeof identity === "string" ? identity : identity?.email;
   const email = typeof authenticatedEmail === "string" ? normalizeEmail(authenticatedEmail) : "";
   if (!/^[^\s@]+@[^\s@]+$/.test(email) || serverOwnerAllowlist?.[serverOwnerAllowlistBrand] !== true
     || !serverOwnerAllowlist.includes(email)) {
     throw new M4WritePolicyError("owner_identity_required", "a verified owner email is required");
   }
-  const actor: VerifiedOwnerActor = Object.freeze({ email, [ownerActorBrand]: true as const });
+  const sub = typeof identity === "object" ? identity?.sub : undefined;
+  const actor: VerifiedOwnerActor = Object.freeze({ email, ...(sub === undefined ? {} : { sub }), [ownerActorBrand]: true as const });
   verifiedOwnerActors.add(actor);
   return actor;
+}
+
+export function verifyDecisionOwner(identity: OwnerIdentity | string, config: ServerWritePolicyConfig): VerifiedDecisionOwner {
+  if (config.ownerEmails.length !== 1 || config.ownerSub === null) {
+    throw new M4WritePolicyError("policy_unconfigured", "configure exactly one owner email and Cloudflare Access subject");
+  }
+  const actor = verifyOwnerActor(identity, config.ownerEmails);
+  if (actor.sub !== config.ownerSub) {
+    throw new M4WritePolicyError("owner_identity_required", "the verified Cloudflare Access subject must match the owner");
+  }
+  return actor as VerifiedDecisionOwner;
 }
 
 export function isVerifiedOwnerActor(actor: unknown): actor is VerifiedOwnerActor {

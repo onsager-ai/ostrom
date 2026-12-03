@@ -5,24 +5,23 @@ import type { ConnectorHub } from "./connector-edge.ts";
 import { CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
 import { externalChoices } from "./external-inbox-protocol.ts";
 import {
-  M4WritePolicyError, assertWritePolicyConfigured, connectorOwnerActions, decisionOperatorActions, destructiveActions, externalDecisionOperatorActions, operatorActions,
-  sanitizeClientRequestId, verifyOwnerActor,
+  M4WritePolicyError, assertWritePolicyConfigured, connectorOwnerActions, destructiveActions, externalDecisionOperatorActions, operatorActions,
+  sanitizeClientRequestId, verifyDecisionOwner, verifyOwnerActor,
 } from "./m4-write-policy.ts";
-import type { ConnectorOwnerAction, DecisionOperatorAction, ExternalDecisionOperatorAction, OperatorAction, OperatorAuditAction, OperatorConfirmation,
+import type { ConnectorOwnerAction, ExternalDecisionOperatorAction, OperatorAction, OperatorAuditAction, OperatorConfirmation, OwnerIdentity,
   ServerWritePolicyConfig, VerifiedOwnerActor } from "./m4-write-policy.ts";
 import { sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { LifecycleActionRequest, OrchestratorHost, PairingProof } from "./orchestrator-adapter.ts";
 import { OutboundConnectorAdapter, outboundConnectorCapabilities } from "./outbound-connector-adapter.ts";
-import { DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, validateHostEndpoint } from "./store.ts";
+import { M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, validateHostEndpoint } from "./store.ts";
 import type { PlatformStore, RecordOperatorAuditInput } from "./store.ts";
 import type { T3OrchestratorAdapter } from "./t3-orchestrator-adapter.ts";
-import { decisionQuickActions } from "./types.ts";
 
 const sessionRoutes = /^\/v1\/m4\/sessions\/(start|send|interrupt|stop|lifecycle)$/;
 const hostRoutes = /^\/v1\/m4\/hosts\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(pair\/complete|full-access|unlink)$/;
 const decisionIdPattern = "[A-Za-z0-9][A-Za-z0-9._-]{0,127}";
 const decisionIdRegex = new RegExp(`^${decisionIdPattern}$`);
-const decisionResolveRoute = new RegExp(`^/v1/m4/decisions/(${decisionIdPattern})/resolve$`);
+const decisionRoute = new RegExp(`^/v1/m4/decisions/(${decisionIdPattern})/(resolve|retract)$`);
 const confirmations = "/v1/m4/confirmations";
 const confirmationTtlMs = 120_000;
 const pairingStart = "/v1/m4/hosts/pair/start";
@@ -36,12 +35,28 @@ const lifecycleActions = ["settle", "unsettle", "archive", "unarchive"] as const
 
 export function isM4WriteRoute(path: string): boolean {
   return path === confirmations || path === pairingStart || sessionRoutes.test(path)
-    || hostRoutes.test(path) || isM4DecisionResolveRoute(path) || Object.hasOwn(connectorOwnerRoutes, path);
+    || hostRoutes.test(path) || decisionRoute.test(path) || Object.hasOwn(connectorOwnerRoutes, path);
 }
 
-export function isM4DecisionResolveRoute(path: string): boolean {
-  return decisionResolveRoute.test(path);
+export function isOwnerDecisionWrite(path: string, action: unknown): boolean {
+  if (path === confirmations) return typeof action === "string" && action.startsWith("decision_");
+  const route = decisionRoute.exec(path);
+  return route !== null && (route[2] === "retract" || !externalDecisionOperatorActions.some((item) => item === action));
 }
+
+export const dashboardOriginHeader = "x-ostrom-dashboard-origin";
+
+export function decisionRequestOrigin(headers: Record<string, string[] | undefined>, expectedOrigin: string | undefined): string | null {
+  const one = (name: string) => headers[name]?.length === 1 ? headers[name][0] : undefined;
+  const expected = expectedOrigin === undefined ? null : URL.parse(expectedOrigin);
+  if (expected === null || expected.origin !== expectedOrigin || one("host") !== expected.host ||
+      one("origin") !== expected.origin || one("sec-fetch-site") !== "same-origin" ||
+      one("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json" ||
+      one("x-ostrom-decision") !== "1") return null;
+  return expected.origin;
+}
+
+type M4Identity = string | OwnerIdentity | M4WritePolicyError;
 
 export class M4BusyError extends Error {}
 
@@ -84,7 +99,7 @@ function pairingUserCode(action: ConfirmationTarget["action"], value: unknown): 
 }
 
 interface ConfirmationTarget {
-  action: OperatorAction | ConnectorOwnerAction | DecisionOperatorAction | ExternalDecisionOperatorAction;
+  action: OperatorAction | ConnectorOwnerAction | ExternalDecisionOperatorAction;
   hostId: string | null;
   sessionId: string | null;
   decisionId?: string;
@@ -138,7 +153,7 @@ export class M4Control {
     return new OutboundConnectorAdapter(this.hub);
   }
 
-  requireOwner(identity: string | M4WritePolicyError): VerifiedOwnerActor {
+  requireOwner(identity: M4Identity): VerifiedOwnerActor {
     if (identity instanceof M4WritePolicyError) throw identity;
     assertWritePolicyConfigured(this.config);
     return verifyOwnerActor(identity, this.config.ownerEmails);
@@ -158,9 +173,8 @@ export class M4Control {
     }
   }
 
-  private issueConfirmation(body: Record<string, unknown>, identity: string | M4WritePolicyError) {
-    const externalAction = externalDecisionOperatorActions.find((item) => item === body.action);
-    const decisionAction = externalAction ?? decisionOperatorActions.find((item) => item === body.action);
+  private issueConfirmation(body: Record<string, unknown>, identity: M4Identity) {
+    const decisionAction = externalDecisionOperatorActions.find((item) => item === body.action);
     const action = decisionAction ?? confirmationActions.find((item) => item === body.action);
     const hostId = typeof body.hostId === "string" ? body.hostId.trim() || null : null;
     const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() || null : null;
@@ -182,7 +196,7 @@ export class M4Control {
       if (!validTarget) {
         throw new PlatformValidationError("invalid confirmation target");
       }
-      const actionDigest = externalAction === undefined || decisionId === undefined ? undefined
+      const actionDigest = decisionAction === undefined || decisionId === undefined ? undefined
         : this.store.checkExternalDecisionConfirmation(decisionId, body.actionDigest);
       const secondStep = body.secondStep === true;
       if (secondStep !== destructiveActions.includes(action)) {
@@ -217,60 +231,56 @@ export class M4Control {
     this.confirmations.delete(token as string);
   }
 
-  private resolveDecision(decisionId: string, body: Record<string, unknown>, identity: string | M4WritePolicyError) {
-    const externalChoice = externalChoices.find((choice) => `external_inbox_${choice}` === body.action);
-    if (externalChoice !== undefined) {
-      const action = `external_inbox_${externalChoice}` as const;
-      let owner: VerifiedOwnerActor | undefined;
-      let actionDigest: string;
-      try {
-        owner = this.requireOwner(identity);
-        actionDigest = this.store.checkExternalDecisionConfirmation(decisionId, body.actionDigest);
-        this.consumeConfirmation(body.confirmationToken, owner, {
-          action, decisionId, actionDigest, hostId: null, sessionId: null, userCode: null, secondStep: false,
-        });
-      } catch (error) {
-        const denial = error instanceof M4WritePolicyError ? error
-          : new M4WritePolicyError("invalid_input", "invalid external action");
-        this.store.recordOperatorDenial(denial, action, owner, null, null, null, null, decisionId);
-        throw error;
-      }
-      return this.store.resolveExternalDecision(decisionId, externalChoice, actionDigest, owner);
-    }
-    const resolution = decisionQuickActions.find((action) => action === body.action);
-    let action: DecisionOperatorAction | undefined;
-    let actor: VerifiedOwnerActor | undefined;
-    let note: string | undefined;
+  private resolveExternalDecision(decisionId: string, body: Record<string, unknown>, identity: M4Identity) {
+    const externalChoice = oneOf(body.action, externalDecisionOperatorActions, "external decision action");
+    const choice = externalChoices.find((item) => `external_inbox_${item}` === externalChoice)!;
+    let owner: VerifiedOwnerActor | undefined;
+    let actionDigest: string;
     try {
-      actor = this.requireOwner(identity instanceof M4WritePolicyError && identity.code === "policy_unconfigured"
-        ? new M4WritePolicyError("owner_identity_required", "a verified Cloudflare Access email is required") : identity);
-      if (resolution === undefined) throw new PlatformValidationError("invalid decision action");
-      action = `decision_${resolution}`;
-      if (resolution === "reply") note = text(body.note, "note", 16 * 1024);
-      this.consumeConfirmation(body.confirmationToken, actor, { action, decisionId, hostId: null, sessionId: null, userCode: null, secondStep: false });
+      owner = this.requireOwner(identity);
+      actionDigest = this.store.checkExternalDecisionConfirmation(decisionId, body.actionDigest);
+      this.consumeConfirmation(body.confirmationToken, owner, {
+        action: externalChoice, decisionId, actionDigest, hostId: null, sessionId: null, userCode: null, secondStep: false,
+      });
     } catch (error) {
-      const denial = error instanceof M4WritePolicyError ? error : new M4WritePolicyError("invalid_input", "invalid decision action");
-      this.store.recordOperatorDenial(denial, action ?? "decision_resolve", actor, null, null, null, null, decisionId);
+      const denial = error instanceof M4WritePolicyError ? error
+        : new M4WritePolicyError("invalid_input", "invalid external action");
+      this.store.recordOperatorDenial(denial, externalChoice, owner, null, null, null, null, decisionId);
       throw error;
     }
-
-    const clientRequestId = randomUUID();
-    const audit: Omit<RecordOperatorAuditInput, "outcome"> = {
-      actor: actor.email, action, connectorKind: null, clientRequestId, detail: { decisionId },
-    };
-    this.store.recordOperatorAudit({ ...audit, outcome: "intent" });
-    try {
-      return this.store.resolveConfirmedDecision(decisionId, resolution, actor, clientRequestId, note);
-    } catch (error) {
-      const reason = error instanceof DecisionStateError ? "decision_state"
-        : error instanceof PlatformForbiddenError ? "forbidden"
-        : error instanceof PlatformNotFoundError ? "decision_not_found" : null;
-      this.store.recordOperatorAudit({ ...audit, outcome: reason === null ? "failed" : "denied", reason });
-      throw error;
-    }
+    return this.store.resolveExternalDecision(decisionId, choice, actionDigest, owner);
   }
 
-  private writeConnectorControl(action: ConnectorOwnerAction, body: Record<string, unknown>, identity: string | M4WritePolicyError) {
+  private writeOwnerDecision(route: string, body: Record<string, unknown>, identity: M4Identity, origin: string) {
+    if (identity instanceof M4WritePolicyError) throw identity;
+    assertWritePolicyConfigured(this.config);
+    if (!this.config.chiefPmEnvironmentId) {
+      throw new M4WritePolicyError("policy_unconfigured", "configure a Chief PM environment before recording decisions");
+    }
+    const owner = verifyDecisionOwner(identity, this.config);
+    if (route === confirmations) {
+      const action = oneOf(body.action, ["decision_approve", "decision_defer", "decision_retract"] as const, "decision action");
+      const id = text(body.decisionId, "decisionId", 128);
+      if (!decisionIdRegex.test(id) || body.hostId !== undefined || body.sessionId !== undefined ||
+          (body.secondStep !== undefined && body.secondStep !== false)) {
+        throw new PlatformValidationError("invalid decision confirmation target");
+      }
+      const choices = { decision_approve: "approve", decision_defer: "defer", decision_retract: "retract" } as const;
+      return this.store.issueOwnerDecisionChallenge(id, choices[action], owner);
+    }
+    const [, id, verb] = decisionRoute.exec(route)!;
+    const action = verb === "retract" ? oneOf(body.action ?? "retract", ["retract"] as const, "decision action")
+      : oneOf(body.action, ["approve", "defer"] as const, "decision action");
+    if (body.note !== undefined && (typeof body.note !== "string" || body.note.length > 500)) {
+      throw new PlatformValidationError("note must be at most 500 characters");
+    }
+    if (typeof body.confirmationToken !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(body.confirmationToken)) {
+      throw new M4WritePolicyError("confirmation_required", "a valid confirmation token is required");
+    }
+    return this.store.recordOwnerDecision(id!, action, owner, body.confirmationToken, body.note?.trim() || null, origin);
+  }
+
+  private writeConnectorControl(action: ConnectorOwnerAction, body: Record<string, unknown>, identity: M4Identity) {
     const hostId = action === "connector_pair_approve" && typeof body.hostId === "string" ? body.hostId.trim() : null;
     const clientRequestId = sanitizeClientRequestId(body.clientRequestId);
     let actor: VerifiedOwnerActor | undefined;
@@ -312,10 +322,14 @@ export class M4Control {
     }
   }
 
-  async write(route: string, body: Record<string, unknown>, identity: string | M4WritePolicyError) {
+  async write(route: string, body: Record<string, unknown>, identity: M4Identity, origin?: string) {
+    if (isOwnerDecisionWrite(route, body.action)) {
+      if (origin === undefined) throw new PlatformForbiddenError("decision requires a same-origin dashboard request");
+      return this.writeOwnerDecision(route, body, identity, origin);
+    }
     if (route === confirmations) return this.issueConfirmation(body, identity);
-    const decisionId = decisionResolveRoute.exec(route)?.[1];
-    if (decisionId !== undefined) return this.resolveDecision(decisionId, body, identity);
+    const decisionId = decisionRoute.exec(route)?.[1];
+    if (decisionId !== undefined) return this.resolveExternalDecision(decisionId, body, identity);
     if (Object.hasOwn(connectorOwnerRoutes, route)) {
       return this.writeConnectorControl(connectorOwnerRoutes[route as keyof typeof connectorOwnerRoutes], body, identity);
     }
