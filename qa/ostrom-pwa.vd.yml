@@ -42,7 +42,7 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-result-title:text-is("Publish the candidate")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) li:text-is("Complete mobile QA")' }, expected: visible }
+        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-plan li .prewrap > span:text-is("Complete mobile QA")' }, expected: visible }
   analytics:
     steps:
       - uses: ui/assert-element
@@ -76,7 +76,7 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view h2:text-is("Weekly Goal")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .weekly-goal .goal-objective:text-is("Ship the mobile release")' }, expected: visible }
+        with: { locator: { css: '#view .weekly-goal button.goal-objective > span:text-is("Ship the mobile release")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view a:has-text("Prepare mobile release")' }, expected: visible }
       - uses: ui/click
@@ -84,11 +84,11 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view h2:text-is("Assigned Agents")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .ops-row:has-text("Mobile QA Worker")' }, expected: visible }
+        with: { locator: { css: '#view .band-group:has(h2:text-is("Assigned Agents")) .ops-row:has-text("Mobile QA Worker")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view h2:text-is("Active Runs")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .ops-row:has-text("Mobile QA Worker"):has-text("gpt-6.2-sol")' }, expected: visible }
+        with: { locator: { css: '#view .band-group:has(h2:text-is("Active Runs")) .ops-row:has-text("Mobile QA Worker"):has-text("gpt-6.2-sol")' }, expected: visible }
   session_inspector:
     steps:
       - uses: ui/click

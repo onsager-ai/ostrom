@@ -16,9 +16,30 @@ if [[ -n "$(git status --porcelain)" ]]; then
   echo "Deployment checkout has local changes" >&2
   exit 1
 fi
+if [[ "$(git symbolic-ref --quiet --short HEAD)" != main ]]; then
+  echo "Deployment checkout must be on branch main" >&2
+  exit 1
+fi
+
+verify_ancestry() {
+  if ! git merge-base --is-ancestor "$candidate" refs/remotes/origin/main; then
+    echo "Candidate is not in origin/main history" >&2
+    exit 1
+  fi
+  if ! git merge-base --is-ancestor HEAD "$candidate"; then
+    echo "Candidate cannot fast-forward the deployment checkout" >&2
+    exit 1
+  fi
+}
+
+fetch_main() {
+  git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main' >&2
+  verify_ancestry
+}
 
 case "$mode" in
   backup)
+    fetch_main
     if [[ -n "$restart_cmd" ]]; then
       test -x "$restart_cmd"
     else
@@ -26,8 +47,6 @@ case "$mode" in
         systemctl --user cat "$unit" >/dev/null
       done
     fi
-    git fetch --no-tags origin "$candidate" >&2
-    test "$(git rev-parse FETCH_HEAD)" = "$candidate"
     previous=$(git rev-parse HEAD)
     python3 - "$database" "$candidate" <<'PY'
 import os
@@ -35,6 +54,7 @@ import sqlite3
 import sys
 import tempfile
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 
 database = Path(sys.argv[1]).resolve(strict=True)
@@ -46,18 +66,32 @@ with tempfile.NamedTemporaryFile(dir=database.parent, prefix=f".{backup.name}.")
             if target.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                 raise SystemExit("SQLite backup failed its quick_check")
     # Publish the verified 0600 file without overwriting another rollout's backup.
-    os.link(temp.name, backup)
+    try:
+        os.link(temp.name, backup)
+    except FileExistsError:
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        suffix = Path(temp.name).name.rsplit(".", 1)[1]
+        retry = backup.with_name(f"{backup.stem}.retry-{timestamp}-{suffix}.bak")
+        os.link(temp.name, retry)
+        print(f"Preserved original SQLite backup {backup}; created retry backup {retry}", file=sys.stderr)
+        backup = retry
 print(backup)
 PY
     printf '%s\n' "$previous"
     ;;
   deploy)
+    fetch_main
     if [[ "$(git rev-parse HEAD)" != "$previous" ]]; then
       echo "Checkout changed after the backup" >&2
       exit 1
     fi
-    git switch --detach "$candidate" >&2
-    if ! git diff --quiet "$previous" "$candidate" -- package.json package-lock.json; then
+    git merge --ff-only "$candidate" >&2
+    if [[ "$(git rev-parse HEAD)" != "$candidate" ]]; then
+      echo "Deployment checkout did not reach the exact candidate" >&2
+      exit 1
+    fi
+    # Retrying at the candidate may follow an interrupted dependency install.
+    if [[ "$previous" == "$candidate" ]] || ! git diff --quiet "$previous" "$candidate" -- package.json package-lock.json; then
       npm ci --omit=dev >&2
     fi
     if [[ -n "$restart_cmd" ]]; then
@@ -71,9 +105,7 @@ PY
     fi
     ;;
   cli)
-    git fetch --no-tags origin "$candidate" >&2
-    test "$(git rev-parse FETCH_HEAD)" = "$candidate"
-    git merge-base --is-ancestor HEAD "$candidate"
+    fetch_main
     git merge --ff-only "$candidate"
     test "$(git rev-parse HEAD)" = "$candidate"
     ;;

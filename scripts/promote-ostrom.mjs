@@ -21,36 +21,38 @@ function github(endpoint, pageKey) {
 
 function verifyChecks(repo, sha) {
   const base = `repos/${repo}`;
-  const workflow = github(`${base}/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=100`, "workflow_runs")
-    .filter((run) => run.head_sha === sha && run.path === ".github/workflows/ci.yml")
-    .sort((a, b) => b.run_number - a.run_number)[0];
-  const checks = github(`${base}/commits/${sha}/check-runs?filter=latest&per_page=100`, "check_runs");
-  const refused = [];
-  for (const name of ["check", "pwa-gate"]) {
-    // The Checks API exposes the job name. The suite attributes it to ci.yml.
-    const label = `ci / ${name}`;
-    const sameSuite = checks.filter((check) => check.name === name && check.app?.slug === "github-actions" &&
-      workflow?.check_suite_id && check.check_suite?.id === workflow.check_suite_id);
-    const exact = sameSuite.filter((check) => check.head_sha === sha);
-    if (exact.length !== 1) {
-      const reason = exact.length ? "ambiguous checks" : sameSuite.length
-        ? `stale check on ${sameSuite.map((check) => `${check.head_sha} (status=${check.status}, conclusion=${check.conclusion})`).join(", ")}`
-        : "missing from the ci workflow suite";
-      console.log(`${sha} ${label}: status=unverified conclusion=unverified (${reason})`);
-      refused.push(`${label} ${reason}`);
-      continue;
+  for (const [file, name, jobName] of [
+    ["ci.yml", "ci", "check"],
+    ["pwa-gate.yml", "PWA Release Gate", "pwa-gate"],
+  ]) {
+    const label = `${name} / ${jobName}`;
+    const query = `branch=main&event=push&head_sha=${sha}&per_page=100`;
+    const workflow = github(`${base}/actions/workflows/${file}/runs?${query}`, "workflow_runs")
+      .filter((run) => run.event === "push" && run.head_branch === "main" && run.head_sha === sha &&
+        run.path === `.github/workflows/${file}`)
+      .sort((a, b) => b.run_number - a.run_number)[0];
+    if (!workflow) throw new Error(`${label}: missing push-to-main run for the exact SHA`);
+    const workflowState = `status=${workflow.status} conclusion=${workflow.conclusion}`;
+    if (workflow.status !== "completed") {
+      throw new Error(`${label}: workflow ${workflowState} (${workflow.html_url})`);
     }
-    const { status, conclusion } = exact[0];
+
+    // Use the latest attempt of this exact run. Other attempts and PR suites can have the same job name.
+    const jobs = github(`${base}/actions/runs/${workflow.id}/attempts/${workflow.run_attempt}/jobs?per_page=100`, "jobs");
+    const exact = jobs.filter((job) => job.name === jobName && job.head_sha === sha);
+    if (exact.length !== 1) {
+      const reason = exact.length ? "multiple jobs on the exact SHA" : "missing job on the exact SHA";
+      throw new Error(`${label}: ${reason}, workflow ${workflowState} (${workflow.html_url})`);
+    }
+    const { status, conclusion, html_url: url } = exact[0];
     console.log(`${sha} ${label}: status=${status} conclusion=${conclusion}`);
     if (status !== "completed" || conclusion !== "success") {
-      refused.push(`${label} requires completed/success`);
+      throw new Error(`${label}: job status=${status} conclusion=${conclusion} (${url ?? workflow.html_url})`);
+    }
+    if (workflow.conclusion !== "success") {
+      throw new Error(`${label}: workflow ${workflowState} (${workflow.html_url})`);
     }
   }
-  // A rerun can be queued before GitHub replaces its previous check runs.
-  if (workflow?.status !== "completed" || workflow?.conclusion !== "success") {
-    refused.push(`ci workflow status=${workflow?.status ?? "missing"} conclusion=${workflow?.conclusion ?? "missing"}`);
-  }
-  if (refused.length) throw new Error(refused.join(". "));
 }
 
 const platformUnits = ["ostrom-platform.service", "ostrom-dashboard.service", "ostrom-status-mcp.service"];

@@ -1617,7 +1617,7 @@ dialog.fleet-inspector {
           if (!Number.isFinite(value)) { contiguous = false; return; }
           const x = index * 10 + 5;
           if (shape === "bar") {
-            graphic.append(svg("rect", { x: x - 3, y: y(value), width: 6, height: 180 - y(value), fill: color, opacity: ".65" }));
+            graphic.append(svg("rect", { x: x - 3, y: y(value), width: 6, height: 180 - y(value), fill: color }));
           } else {
             path += `${contiguous ? "L" : "M"}${x} ${y(value)} `;
             if (shape === "line") {

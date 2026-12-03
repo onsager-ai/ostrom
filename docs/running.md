@@ -105,17 +105,22 @@ current `main` SHA from GitHub.
 node scripts/promote-ostrom.mjs --repo onsager-ai/ostrom --sha <40-hex-sha> --dry-run
 ```
 
-Promotion requires the exact SHA to pass both `ci / check` and `ci / pwa-gate` in the
-same `.github/workflows/ci.yml` run. The dry run prints the check statuses and exits before
-loading deploy configuration. The PWA gate's `ostrom-pwa-gate` Actions artifact contains the
-Duhem verdict, accessibility audit and captured screenshots.
+Promotion requires successful push-to-`main` runs for the exact SHA in both
+`ci / check` and `PWA Release Gate / pwa-gate`. The dry run prints the check statuses and
+exits before loading deploy configuration. The `ostrom-pwa-gate` Actions artifact contains
+the Duhem verdict and accessibility audit, plus candidate screenshots for all 20 states.
+For visual changes the artifact pairs them with base screenshots in `pairing-manifest.json`.
+The base is the PR's base commit or the first parent of a push to `main`.
 
 For an approved rollout, run the same command without `--dry-run`. Set `OSTROM_DEPLOY_SSH`
 to the platform host's SSH alias when running remotely. The platform checkout defaults to
 `~/github.com/onsager-ai/ostrom` and its database to `~/.local/state/ostrom/platform.sqlite`.
 The host needs Python 3 with its standard SQLite module. Promotion prints the previous commit
 SHA and verifies the mode-`0600` database backup at `platform.sqlite.pre-<short-sha>.bak`
-with SQLite's `quick_check` before switching the checkout or restarting any service.
+with SQLite's `quick_check`. Both the platform and CLI require a clean checkout on `main`.
+Promotion fetches `origin/main`, checks that the candidate is in its history, and advances
+the checked-out branch with `git merge --ff-only` before restarting any platform units.
+Retrying the same SHA preserves the first backup and writes a unique mode-`0600` retry backup.
 
 The default user units are `ostrom-platform.service`, `ostrom-dashboard.service`, and
 `ostrom-status-mcp.service`. Pass a comma-separated subset with `--units` when appropriate.
@@ -125,7 +130,7 @@ a different local checkout.
 
 For a disposable rollout, pass `--target-dir`, `--db-path`, and the absolute path to an
 executable `--restart-cmd`. This uses the local checkout and database and runs the supplied
-script after switching to the verified SHA. If a real rollout fails after changing a
+script after fast-forwarding to the verified SHA. If a real rollout fails after changing a
 checkout, use the printed rollback SHA and database backup. Stop the platform units before
 restoring the database.
 

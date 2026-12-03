@@ -2,7 +2,7 @@ import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [, , baseUrl, output] = process.argv;
+const [, , candidateUrl, output, candidateSha, baseSha, baseUrl] = process.argv;
 const releaseCard = '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering"))';
 const flows = [
   ["home", "#home", async (page) => {
@@ -158,64 +158,87 @@ function inspectPage() {
   };
 }
 
-if (!baseUrl || !output || !process.env.DUHEM_SIDECAR_DIR) {
-  throw new Error("Usage: DUHEM_SIDECAR_DIR=… node scripts/pwa-gate-audit.mjs <base-url> <output-dir>");
+if (!candidateUrl || !output || !candidateSha || !baseSha || !process.env.DUHEM_SIDECAR_DIR) {
+  throw new Error("Usage: DUHEM_SIDECAR_DIR=… node scripts/pwa-gate-audit.mjs <candidate-url> <output-dir> <candidate-sha> <base-sha> [base-url]");
 }
-const screenshots = join(output, "audit-screenshots");
-await mkdir(screenshots, { recursive: true });
-const report = { expectedStates: 20, states: [], errors: [] };
+
+const states = flows.flatMap(([flow, hash, settle]) =>
+  [[360, 800], [390, 844]].flatMap(([width, height]) =>
+    ["light", "dark"].map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme }))));
+
+async function capture(browser, label, url) {
+  const report = { expectedStates: states.length, states: [], errors: [] };
+  await mkdir(join(output, label), { recursive: true });
+  for (const { flow, hash, settle, width, height, colorScheme } of states) {
+    const state = { flow, width, height, colorScheme, issues: [], errors: [] };
+    report.states.push(state);
+    const context = await browser.newContext({ viewport: { width, height }, colorScheme });
+    try {
+      const page = await context.newPage();
+      page.on("pageerror", (error) => state.errors.push(error.message));
+      page.on("console", (message) => {
+        if (message.type() === "error") state.errors.push(message.text());
+      });
+      page.setDefaultTimeout(8_000);
+      const response = await page.goto(new URL(hash, url).href);
+      if (!response?.ok()) throw new Error(`Preview navigation returned ${response?.status()}`);
+      await settle(page);
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        window.scrollTo(0, 0);
+      });
+      Object.assign(state, await page.evaluate(inspectPage));
+      if (state.viewport.width !== width || state.viewport.height !== height || !state.targets || !state.textSamples) {
+        throw new Error("Missing audit coverage for the expected viewport");
+      }
+      const screenshot = `${label}/${flow}-${width}-${colorScheme}.png`;
+      const path = join(output, screenshot);
+      await page.screenshot({ path, fullPage: true, animations: "disabled" });
+      if (!(await stat(path)).size) throw new Error("Audit screenshot is empty");
+      state.screenshot = screenshot;
+    } catch (error) {
+      state.errors.push(error.message);
+    } finally {
+      await context.close();
+    }
+    console.log(`${label} ${flow} ${width} ${colorScheme}: ${state.issues.length} audit findings, ${state.errors.length} errors`);
+  }
+  report.passed = report.states.every((state) => state.issues.length === 0 && state.errors.length === 0);
+  return report;
+}
+
+let candidate = { expectedStates: states.length, states: [], errors: [], passed: false };
+let base;
 try {
   // Run the exact Chromium and Playwright shipped with the pinned Duhem release.
   const playwright = join(process.env.DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs");
   const { chromium } = await import(pathToFileURL(playwright).href);
   const browser = await chromium.launch();
   try {
-    for (const [flow, hash, settle] of flows) {
-      for (const [width, height] of [[360, 800], [390, 844]]) {
-        for (const colorScheme of ["light", "dark"]) {
-          const state = { flow, width, height, colorScheme, issues: [], errors: [] };
-          report.states.push(state);
-          const context = await browser.newContext({ viewport: { width, height }, colorScheme });
-          try {
-            const page = await context.newPage();
-            page.on("pageerror", (error) => state.errors.push(error.message));
-            page.on("console", (message) => {
-              if (message.type() === "error") state.errors.push(message.text());
-            });
-            page.setDefaultTimeout(8_000);
-            const response = await page.goto(new URL(hash, baseUrl).href);
-            if (!response?.ok()) throw new Error(`Preview navigation returned ${response?.status()}`);
-            await settle(page);
-            await page.evaluate(async () => {
-              await document.fonts.ready;
-              window.scrollTo(0, 0);
-            });
-            Object.assign(state, await page.evaluate(inspectPage));
-            if (state.viewport.width !== width || state.viewport.height !== height || !state.targets || !state.textSamples) {
-              throw new Error("Missing audit coverage for the expected viewport");
-            }
-            if (width === 390) {
-              state.screenshot = `${flow}-${width}-${colorScheme}.png`;
-              const path = join(screenshots, state.screenshot);
-              await page.screenshot({ path, fullPage: true, animations: "disabled" });
-              if (!(await stat(path)).size) throw new Error("Audit screenshot is empty");
-            }
-          } catch (error) {
-            state.errors.push(error.message);
-          } finally {
-            await context.close();
-          }
-          console.log(`${flow} ${width} ${colorScheme}: ${state.issues.length} audit findings, ${state.errors.length} errors`);
-        }
-      }
-    }
+    candidate = await capture(browser, "candidate", candidateUrl);
+    if (baseUrl) base = await capture(browser, "base", baseUrl);
   } finally {
     await browser.close();
   }
 } catch (error) {
-  report.errors.push(error.message);
+  candidate.errors.push(error.message);
 }
-report.passed = report.errors.length === 0 && report.states.length === report.expectedStates &&
-  report.states.every((state) => state.issues.length === 0 && state.errors.length === 0);
-await writeFile(join(output, "audit.json"), `${JSON.stringify(report, null, 2)}\n`);
-if (!report.passed) process.exitCode = 1;
+
+const pairs = states.map(({ flow, width, height, colorScheme }, index) => ({
+  flow, width, height, colorScheme,
+  candidate: candidate.states[index]?.screenshot ?? null,
+  base: base?.states[index]?.screenshot ?? null,
+}));
+const manifest = {
+  candidateSha, baseSha, visualChanges: Boolean(baseUrl),
+  comparison: baseUrl ? "visual files changed" : "no visual files changed",
+  pairs,
+};
+const writeJson = (name, value) => writeFile(join(output, name), `${JSON.stringify(value, null, 2)}\n`);
+await writeJson("audit.json", candidate);
+if (base) await writeJson("base-audit.json", base);
+await writeJson("pairing-manifest.json", manifest);
+
+const complete = pairs.every((pair) => pair.candidate && (!baseUrl || pair.base));
+if (!complete) console.error("The screenshot pairing manifest is incomplete");
+if (!complete || !candidate.passed || candidate.errors.length) process.exitCode = 1;
