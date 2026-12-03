@@ -9,6 +9,8 @@ export type SourceFreshness = {
   source: string;
   group: "t3" | "semon" | "github" | "goals" | "adoption" | "interactions";
   lastSuccessAt: string | null;
+  status: "fresh" | "stale" | "error" | "coverage_unknown" | "quiet" | "missing";
+  cause: string | null;
   stale: boolean;
   error: string | null;
 };
@@ -30,7 +32,9 @@ export function isOlderThan2h(lastSuccessAt: string | null, now: Date | string):
 
 function sourceFreshness(key: string, source: string, group: SourceFreshness["group"], lastSuccessAt: string | null,
   now: Date | string, error: string | null = null): SourceFreshness {
-  return { key, source, group, lastSuccessAt, stale: error !== null || isOlderThan2h(lastSuccessAt, now), error };
+  const status = error !== null ? "error" : lastSuccessAt === null ? "missing"
+    : isOlderThan2h(lastSuccessAt, now) ? "stale" : "fresh";
+  return { key, source, group, lastSuccessAt, status, cause: error, stale: status !== "fresh", error };
 }
 
 const semonLabels = new Map([
@@ -46,15 +50,22 @@ export function semonSourceFreshness(digest: SemonDigestCost | null, now: Date |
       sourceFreshness("semon:spend-steps", "Semon · Spend steps", "semon", normalizeUtcTimestamp(fact_step_max_ts_utc), now),
     ];
   }
-  return Object.entries(sources).map(([key, { last_ingest_utc, status, cause }]) => {
+  return Object.entries(sources).map(([key, { last_ingest_utc, status: reported, cause }]) => {
     const entry = sourceFreshness(`semon:${key}`, `Semon · ${semonLabels.get(key) ?? key}`, "semon",
-      normalizeUtcTimestamp(last_ingest_utc), now, cause ?? (status === "missing" ? "missing" : null));
-    return { ...entry, stale: entry.stale || status === "stale" };
+      normalizeUtcTimestamp(last_ingest_utc), now);
+    // V1 observes warehouse ingest but cannot verify host and route coverage for these providers.
+    const status = reported === "fresh" ? entry.status : reported;
+    if (status === "coverage_unknown" || (status === "stale" && (key === "claude" || key === "kiro"))) {
+      return { ...entry, status: "coverage_unknown", stale: false,
+        cause: cause ?? "Coverage unknown — awaiting Semon host/route log verification" };
+    }
+    return { ...entry, status, cause, stale: status !== "fresh" && status !== "quiet" };
   });
 }
 
-export function readSemonFreshness(store: PlatformStore, now: Date | string): SourceFreshness[] {
-  const entries = new Map(semonSourceFreshness(store.latestSemonDigestCost(new Date(now).toISOString()), now)
+export function readSemonFreshness(store: PlatformStore, now: Date | string,
+  report = store.latestSemonDigestCost(new Date(now).toISOString())): SourceFreshness[] {
+  const entries = new Map(semonSourceFreshness(report, now)
     .map((entry) => [entry.key, entry]));
   const rollupAt = store.latestSemonSpendRollupAt();
   if (rollupAt !== null) {

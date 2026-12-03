@@ -62,10 +62,10 @@ export function normalizeUtcTimestamp(value: string | null): string | null {
   return factTime(value) ? new Date(duckDbUtc(value)).toISOString() : null;
 }
 
-type SemonSourceStatus = "fresh" | "stale" | "missing";
+type SemonSourceStatus = "fresh" | "stale" | "missing" | "coverage_unknown" | "quiet";
 
 function sourceStatus(value: unknown): value is SemonSourceStatus {
-  return value === "fresh" || value === "stale" || value === "missing";
+  return value === "fresh" || value === "stale" || value === "missing" || value === "coverage_unknown" || value === "quiet";
 }
 
 function parseFreshnessSources(freshness: Record<string, unknown>) {
@@ -192,3 +192,12 @@ export function parseSemonDigestCost(value: unknown) {
 }
 
 export type SemonDigestCost = ReturnType<typeof parseSemonDigestCost>;
+
+export function semonPlanSpend(report: SemonDigestCost | null, day: string) {
+  if (report?.date_utc !== day) return null;
+  const plan = report.antigravity_views?.["plan_amortized"];
+  if (plan === null || typeof plan !== "object" || Array.isArray(plan)) return null;
+  const { plan_name, today_prorated_usd, daily_prorated_usd } = plan as Record<string, unknown>;
+  if (!text(plan_name) || !amount(today_prorated_usd) || !amount(daily_prorated_usd)) return null;
+  return { name: plan_name, todayUsd: today_prorated_usd, dailyUsd: daily_prorated_usd };
+}

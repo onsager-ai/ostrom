@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isOlderThan2h, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
+import { isOlderThan2h, readSourceFreshness, semonSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
 
@@ -23,7 +23,7 @@ test("host freshness uses the latest successful reconcile or event, including wh
   assert.equal(saved.updatedAt, now);
   const readHost = () => readSourceFreshness(store, now).find(({ key }) => key === "t3:alpha");
   assert.deepEqual(readHost(), {
-    key: "t3:alpha", source: "T3 · Host alpha", group: "t3", lastSuccessAt: null, stale: true, error: null,
+    key: "t3:alpha", source: "T3 · Host alpha", group: "t3", lastSuccessAt: null, stale: true, error: null, status: "missing", cause: null,
   });
 
   const lastEventAt = "2026-12-02T11:45:00.000Z";
@@ -53,7 +53,7 @@ test("failed GitHub polls leave freshness at the latest successful check or merg
   const readGitHub = () => readSourceFreshness(store, now).find(({ key }) => key === "github:prs");
   assert.deepEqual(readGitHub(), {
     key: "github:prs", source: "GitHub PRs", group: "github", lastSuccessAt: successfulAt,
-    stale: true, error: "1 GitHub PR check unavailable",
+    stale: true, error: "1 GitHub PR check unavailable", status: "error", cause: "1 GitHub PR check unavailable",
   });
 
   now = "2026-12-02T11:30:00.000Z";
@@ -88,7 +88,28 @@ test("source freshness deduplicates keys and uses the latest observed Semon spen
   const result = readSourceFreshness(store, now);
   assert.equal(new Set(result.map(({ key }) => key)).size, result.length);
   assert.deepEqual(result.filter(({ key }) => key === "semon:rollup"), [{
-    key: "semon:rollup", source: "Semon · Spend rollup", group: "semon", lastSuccessAt: rollupAt, stale: false, error: null,
+    key: "semon:rollup", source: "Semon · Spend rollup", group: "semon", lastSuccessAt: rollupAt, stale: false, error: null, status: "fresh", cause: null,
   }]);
   assert.equal(result.find(({ key }) => key === "semon:claude")?.lastSuccessAt, now);
+});
+
+test("coverage unknown and quiet provider ingest stay out of stale alerts", () => {
+  const now = "2026-12-02T12:00:00.000Z";
+  const last_ingest_utc = "2026-12-01T23:00:00Z";
+  const digest = semonDigestCost();
+  const entries = semonSourceFreshness({ ...digest, freshness: { ...digest.freshness, sources: {
+    claude: { last_ingest_utc, age_minutes: 780, status: "stale", cause: null },
+    kiro: { last_ingest_utc, age_minutes: 780, status: "stale", cause: "Fixture route unverified" },
+    fixture: { last_ingest_utc: null, age_minutes: null, status: "coverage_unknown", cause: "Fixture coverage unverified" },
+    codex: { last_ingest_utc, age_minutes: 780, status: "quiet", cause: "Fixture idle provider" },
+    antigravity: { last_ingest_utc, age_minutes: 780, status: "stale", cause: "Fixture collector lag" },
+  } } }, now);
+  assert.deepEqual(entries.map(({ status, stale, cause }) => [status, stale, cause]), [
+    ["coverage_unknown", false, "Coverage unknown — awaiting Semon host/route log verification"],
+    ["coverage_unknown", false, "Fixture route unverified"],
+    ["coverage_unknown", false, "Fixture coverage unverified"],
+    ["quiet", false, "Fixture idle provider"],
+    ["stale", true, "Fixture collector lag"],
+  ]);
+  assert.equal(entries[0]?.lastSuccessAt, "2026-12-01T23:00:00.000Z");
 });

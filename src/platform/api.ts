@@ -17,7 +17,7 @@ import { M4WritePolicyError, createServerWritePolicyConfig } from "./m4-write-po
 import { adoptionFreshness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
-import { SemonDigestCostValidationError } from "./spend-digest-cost.ts";
+import { semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
 import { DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
@@ -188,7 +188,11 @@ export async function dispatchPlatformRequest(
     } as SpendSummaryFilter;
     const now = new Date();
     const options = { rollupOnly: query.get("rollupOnly") === "true" };
-    const summary = { ...readSpendSummary(store, filter, now, options), providerFreshness: readSemonFreshness(store, now) };
+    const asOf = now.toISOString();
+    const report = store.latestSemonDigestCost(asOf);
+    const summary = { ...readSpendSummary(store, filter, now, options), providerFreshness: readSemonFreshness(store, now, report),
+      ...(filter.scopeKind === "team" && filter.source === "semon" && filter.period === "daily"
+        ? { planSpend: semonPlanSpend(report, asOf.slice(0, 10)) } : {}) };
     if (filter.scopeKind === "team" && query.get("includeLanes") === "true") {
       const lanes = store.listLanes().map(({ id }) => {
         const { preferredUsd, coverage } = readSpendSummary(store, { ...filter, scopeKind: "lane", scopeId: id }, now, options);
