@@ -164,7 +164,7 @@ test("health and dashboard retain live work and cap recent agents across a large
     }
   }
 
-  clock = old;
+  clock = new Date(now - 30 * 86_400_000).toISOString();
   const closedCheck = { headSha: null, isDraft: false, rollupState: "closed" as const, totalChecks: 0, failedChecks: 0 };
   for (let index = 0; index < 1_200; index++) store.recordGitHubPrCheck("example/history", index + 1, closedCheck);
   clock = recent;
