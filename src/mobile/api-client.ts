@@ -86,7 +86,8 @@ export function createMobileClient({ baseUrl, fetchImpl, getAuthHeaders }: {
     getSpendSummary: () => get<SpendSummaryDto>("/v1/spend/summary?period=daily&source=semon&rollupOnly=true&includeLanes=true",
       ["preferredUsd", "coverage", "providerFreshness"]),
     getFactory: (range: FactoryRange) => get<FactoryDto>(`/v1/factory?range=${encodeURIComponent(range)}`,
-      ["range", "to", "series", "spend", "weeklyGoalsHit", "ciFailureRate", "ownerInteractionsPerUnit", "sourceFreshness"]),
+      ["range", "to", "series", "spend", "weeklyGoalsHit", "goalCycleTime", "ciFailureRate", "ciVerifiedMergeRate",
+        "ownerInteractionsPerUnit", "sourceFreshness"]),
     getHealthSummary: () => get<HealthSummaryDto>("/v1/health/summary", ["generatedAt", "hosts", "availability", "build", "sourceFreshness"]),
     getAdoption: () => get<AdoptionDto>("/v1/adoption", ["observedAt", "products", "sourceFreshness"]),
   };

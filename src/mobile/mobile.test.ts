@@ -9,10 +9,10 @@ import type { Decision, FactoryRangeMetrics, Goal, Lane } from "../platform/type
 import { createMobileClient, loadWithCache } from "./api-client.ts";
 import type { MobileFetch } from "./api-client.ts";
 import { evaluateWriteGate, formatOfflineBanner, readSnapshot, saveSnapshot, signOut } from "./offline-cache.ts";
-import type { KeyValueStore, SecretStore } from "./offline-cache.ts";
+import type { KeyValueStore, SecretStore, Snapshot } from "./offline-cache.ts";
 import { toMobileDecision } from "./types.ts";
 import type { DecisionDto, FactoryDto, HealthSummaryDto, LaneActivityDto, LaneDetailDto, LaneDto, SpendSummaryDto } from "./types.ts";
-import { buildAnalyticsViewModel, buildHomeViewModel, buildLaneDetailViewModel } from "./view-models.ts";
+import { buildAnalyticsViewModel, buildHomeViewModel, buildLaneDetailViewModel, buildSettingsViewModel } from "./view-models.ts";
 
 const timestamp: string = "2026-12-04T12:05:00.000Z";
 const context: Parameters<typeof buildHomeViewModel>[1] = { now: Date.parse(timestamp) + 5 * 60_000, savedAt: timestamp, source: "cache" };
@@ -27,7 +27,7 @@ function fixtureDecision(fields: Partial<Decision> = {}): Decision {
 }
 
 function memoryStore(): KeyValueStore {
-  const entries = new Map<string, string>();
+  const entries: Map<string, string> = new Map();
   return {
     getItem: async (key: string): Promise<string | null> => entries.get(key) ?? null,
     setItem: async (key: string, value: string): Promise<void> => { entries.set(key, value); },
@@ -113,6 +113,18 @@ test("mobile DTOs agree with the real platform GET responses through JSON", asyn
       "/v1/lanes/platform/detail", "/v1/goals", "/v1/factory?range=7d",
       "/v1/spend/summary?period=daily&source=semon&rollupOnly=true&includeLanes=true", "/v1/health/summary", "/v1/adoption",
     ]);
+
+    for (const field of ["goalCycleTime", "ciVerifiedMergeRate"] as const) {
+      const partial: Partial<FactoryDto> = { ...factory };
+      delete partial[field];
+      const fetchImpl: MobileFetch = async (): ReturnType<MobileFetch> => ({
+        status: 200, json: async (): Promise<unknown> => partial,
+      });
+      const incompleteClient = createMobileClient({
+        baseUrl: "https://example.invalid", fetchImpl, getAuthHeaders: (): Record<string, string> => ({}),
+      });
+      await assert.rejects(incompleteClient.getFactory("7d"), /Unexpected Ostrom response/);
+    }
   } finally {
     store.close();
   }
@@ -122,7 +134,7 @@ test("cache snapshots are isolated by account and wiped with secrets on sign-out
   const store: KeyValueStore = memoryStore();
   const cleared: string[] = [];
   const secretStore: SecretStore = { clear: async (id: string): Promise<void> => { cleared.push(id); } };
-  const snapshot = { savedAt: timestamp, data: ["release"] };
+  const snapshot: Snapshot<string[]> = { savedAt: timestamp, data: ["release"] };
   await saveSnapshot(store, "a", "decisions", snapshot);
   await saveSnapshot(store, "a", "lanes/platform", { savedAt: timestamp, data: "Platform" });
   await saveSnapshot(store, "a:b", "decisions", { savedAt: timestamp, data: ["other"] });
@@ -133,6 +145,40 @@ test("cache snapshots are isolated by account and wiped with secrets on sign-out
   await signOut("a", store, secretStore);
   assert.deepEqual(cleared, ["a"]);
   assert.deepEqual(await store.getAllKeys(), ["ostrom:v1:a%3Ab:decisions", "theme"]);
+});
+
+test("sign-out attempts both cleanup steps and propagates either failure", async (): Promise<void> => {
+  for (const failedStep of ["cache", "secrets"] as const) {
+    const failure: Error = new Error(`Could not clear ${failedStep}`);
+    const cacheRemovals: string[] = [];
+    const secretRemovals: string[] = [];
+    const store: KeyValueStore = memoryStore();
+    await saveSnapshot(store, "owner", "decisions", { savedAt: timestamp, data: ["release"] });
+    const removeItem = store.removeItem;
+    store.removeItem = async (key: string): Promise<void> => {
+      cacheRemovals.push(key);
+      if (failedStep === "cache") throw failure;
+      await removeItem(key);
+    };
+    const secretStore: SecretStore = {
+      clear: async (accountId: string): Promise<void> => {
+        secretRemovals.push(accountId);
+        if (failedStep === "secrets") throw failure;
+      },
+    };
+    await assert.rejects(signOut("owner", store, secretStore), (error: unknown): boolean => error === failure);
+    assert.deepEqual(cacheRemovals, ["ostrom:v1:owner:decisions"]);
+    assert.deepEqual(secretRemovals, ["owner"]);
+    assert.deepEqual(await store.getAllKeys(), failedStep === "cache" ? cacheRemovals : []);
+  }
+});
+
+test("corrupt snapshots and unusable savedAt values are cache misses", async (): Promise<void> => {
+  const store: KeyValueStore = memoryStore();
+  for (const raw of ['{"data":', '{"data":["release"]}', '{"savedAt":"invalid","data":["release"]}']) {
+    await store.setItem("ostrom:v1:owner:decisions", raw);
+    assert.equal(await readSnapshot<string[]>(store, "owner", "decisions"), null, raw);
+  }
 });
 
 test("write gate requires a refreshed pending decision and rejects stale state", (): void => {
@@ -202,6 +248,21 @@ test("validates origins and surfaces HTTP and payload errors instead of using st
   await assert.rejects(bad.getDecisions(), /Unexpected Ostrom response/);
 });
 
+test("lane detail rejects invalid slugs before issuing a request", (): void => {
+  let requests: number = 0;
+  const fetchImpl: MobileFetch = async (): ReturnType<MobileFetch> => {
+    requests += 1;
+    return { status: 200, json: async (): Promise<unknown> => ({}) };
+  };
+  const client = createMobileClient({
+    baseUrl: "https://example.invalid", fetchImpl, getAuthHeaders: (): Record<string, string> => ({}),
+  });
+  for (const slug of ["", "../platform", "platform/detail", "platform%2Fdetail", "x".repeat(129)]) {
+    assert.throws((): void => { void client.getLaneDetail(slug); }, /Invalid lane slug/);
+  }
+  assert.equal(requests, 0);
+});
+
 test("Home shows owner-pending decisions with real options and safe evidence", (): void => {
   const decision: Decision = fixtureDecision({
     options: ["Wait", { title: "Ship (Recommended)", recommended: true, tradeoff: "Check smoke tests first." }, "Retract"],
@@ -237,6 +298,20 @@ test("Home shows owner-pending decisions with real options and safe evidence", (
   assert.doesNotMatch(JSON.stringify(model), /retract/i);
 });
 
+test("Home promotes recommended options and strips leading, inline and trailing markers", (): void => {
+  const examples: ReadonlyArray<readonly [string, string]> = [
+    ["(Recommended) Ship", "Ship"], ["Ship (recommended) now", "Ship now"], ["Ship (Recommended)", "Ship"],
+  ];
+  for (const [option, label] of examples) {
+    const decision: Decision = fixtureDecision({ options: ["Wait", option] });
+    const model = buildHomeViewModel({ decisions: [decision], lanes: [], goals: [], health: null }, context);
+    assert.deepEqual(model.attention.cards[0]?.options, [
+      { label, detail: null, recommended: true, kind: "option" },
+      { label: "Wait", detail: null, recommended: false, kind: "option" },
+    ], option);
+  }
+});
+
 test("Pulse shows active lanes and their current weekly goals", (): void => {
   const active: Lane = {
     id: "lane-id", slug: "platform", name: "Platform", status: "active",
@@ -250,12 +325,78 @@ test("Pulse shows active lanes and their current weekly goals", (): void => {
   const model = buildHomeViewModel({ lanes: [active, paused], goals: [goal], decisions: [], health: null }, context);
   assert.equal(model.pulse.rows.length, 1);
   assert.equal(model.pulse.rows[0]?.goal, goal.statement);
+  const invalidDateModel = buildHomeViewModel(
+    { lanes: [active], goals: [goal], decisions: [], health: null },
+    { ...context, savedAt: "invalid" },
+  );
+  assert.equal(invalidDateModel.pulse.rows[0]?.goal, goal.statement);
   assert.equal(buildLaneDetailViewModel({ ...active, goal }, null, context).results.value, "Screens · 2 of 4");
 });
 
-test("Analytics only exposes Spend, Throughput, Quality and Adoption", (): void => {
+test("Analytics shows no snapshot for missing spend even when the cache has a timestamp", (): void => {
   const analytics = buildAnalyticsViewModel({ lanes: [], factory: null, spend: null, adoption: null }, context);
+  assert.equal(analytics.sections.spend[0]?.subtitle, "No snapshot · On-device cache · Semon spend");
+  assert.equal(analytics.sections.spend[1]?.subtitle, "No snapshot · On-device cache · Semon spend");
+});
+
+test("Analytics populates Spend, Throughput, Quality and Adoption as its only tabs", (): void => {
+  const lane: LaneDto = {
+    id: "platform-id", slug: "platform", name: "Platform", status: "active", ownerAgentId: null,
+    createdAt: timestamp, updatedAt: timestamp, priorityRank: 1,
+  };
+  const input: Parameters<typeof buildAnalyticsViewModel>[0] = {
+    lanes: [lane],
+    factory: {
+      to: timestamp, series: [{ label: "Fri", pricedUsd: 6.5 }], spend: { pricedUsd: 32.5, unpricedShare: 0.25 },
+      ownerInteractionsPerUnit: { shippedUnits: 5, mergedPrs: 4 }, weeklyGoalsHit: { rate: 0.75 },
+      goalCycleTime: { medianHours: 9.5 }, ciFailureRate: { rate: 0.2, observedPrs: 5 }, ciVerifiedMergeRate: { rate: 0.8 },
+    },
+    spend: { observedAt: timestamp, preferredUsd: 6.5, coverage: "complete",
+      lanes: [{ laneId: lane.id, preferredUsd: 3.25, coverage: "complete" }] },
+    adoption: { observedAt: timestamp, products: [{
+      latest: { slug: "ostrom", name: "Ostrom", stars: 12, npmDownloads7d: 50 }, views7d: 25,
+    }] },
+  };
+  const analytics = buildAnalyticsViewModel(input, context);
   const sections: string[] = ["spend", "throughput", "quality", "adoption"];
   assert.deepEqual(analytics.tabs, sections);
   assert.deepEqual(Object.keys(analytics.sections), sections);
+  assert.deepEqual(analytics.sections.spend[0]?.metrics, [
+    { label: "Estimated today", value: "$6.50" }, { label: "7-day priced spend", value: "$32.50" },
+  ]);
+  assert.deepEqual(analytics.sections.spend[0]?.bars, [{ label: "Fri", value: 6.5 }]);
+  assert.deepEqual(analytics.sections.spend[1]?.metrics, [{ label: "Platform", value: "$3.25" }]);
+  assert.deepEqual(analytics.sections.spend[2]?.metrics, [{ label: "Unpriced activity", value: "25.0%" }]);
+  assert.deepEqual(analytics.sections.throughput[0]?.metrics, [
+    { label: "Shipped units", value: "5" }, { label: "Merged PRs", value: "4" },
+    { label: "Weekly goals met", value: "75.0%" }, { label: "Median goal cycle", value: "9.5 hr" },
+  ]);
+  assert.deepEqual(analytics.sections.quality[0]?.metrics, [
+    { label: "CI failure rate", value: "20.0%" }, { label: "CI-verified merges", value: "80.0%" },
+    { label: "PRs with CI observations", value: "5" },
+  ]);
+  assert.deepEqual(analytics.sections.adoption[0]?.metrics, [
+    { label: "GitHub stars", value: "12" }, { label: "GitHub views · 7 days", value: "25" },
+    { label: "npm downloads · 7 days", value: "50" },
+  ]);
+});
+
+test("Settings shows appearance, availability, account status and build metadata", (): void => {
+  const health: NonNullable<Parameters<typeof buildSettingsViewModel>[1]> = {
+    generatedAt: timestamp, hosts: [], availability: { targetPct: 99, window30d: { uptimePct: 98.5 } },
+    build: { shortSha: "abcdef0", sha: null, committedAt: null },
+  };
+  const settings = buildSettingsViewModel("dark", health, context);
+  assert.equal(settings.appearance.value, "dark");
+  assert.deepEqual(settings.availability, {
+    value: "98.5%", target: 99, subtitle: "5 min old · On-device cache · Fleet health",
+  });
+  assert.equal(settings.account.status, "Read-only preview — sign-in pending");
+  assert.equal(settings.build.version, "1.0.0-m1");
+  assert.equal(settings.build.server, "abcdef0");
+  const unavailable = buildSettingsViewModel("system", null, context);
+  assert.deepEqual(unavailable.availability, {
+    value: "Unavailable", target: null, subtitle: "No snapshot · On-device cache · Fleet health",
+  });
+  assert.equal(unavailable.build.server, null);
 });
