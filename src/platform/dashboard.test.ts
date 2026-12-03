@@ -1933,13 +1933,17 @@ test("Decision detail surfaces owner authentication and confirmation expiry inli
 
 test("System renders Classic operations, folds draft and closed PRs, and switches digest windows", async () => {
   const { responseFor, occurredAt, expiry } = operationsFixture();
-  const browser = await previewFunctions(true, responseFor, { hash: "#system", blockedStorage: true });
+  class FixtureDate extends Date {
+    static override now() { return Date.parse("2026-11-23T12:00:00Z"); }
+  }
+  const browser = await previewFunctions(true, responseFor, { hash: "#system", blockedStorage: true, globals: { Date: FixtureDate } });
   await browserTurn();
   const view = browser.element("view");
   const find = (tag: string, label?: string) => previewNodes(view).find((node) => node.tag === tag && (label === undefined || node.textContent === label));
   assert.equal(browser.element("snapshot-banner").hidden, true);
   assert.equal(browser.element("host-count").textContent, "0/0 hosts");
-  assert.match(browser.element("snapshot-age").textContent, / old/);
+  const snapshotAge = browser.element("snapshot-age");
+  assert.equal(snapshotAge.textContent, "Claude 3d old, GitHub PRs 3d old");
   for (const id of ["rail-nav", "mobile-nav"]) {
     const nav = browser.element(id);
     assert.deepEqual(nav.children.map(({ href }) => href), ["#home", "#lanes", "#analytics", "#settings"]);
@@ -1958,7 +1962,10 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   assert(system.indexOf("Newer failure stop") < system.indexOf("Real failure stop"));
   assert(system.indexOf("Real failure stop") < system.indexOf("Budget warning"));
   assert.doesNotMatch(system, /Draft CI alert|Draft failure stop|Foreign PR|mcp:launch|delegated-task|%3A|agents/);
-  assert(previewNodes(view).some(({ textContent }) => /^.+ \d+d old$/.test(textContent)));
+  snapshotAge.events.get("click")?.();
+  const freshness = previewNodes(browser.element("freshness-sources"));
+  assert(freshness.some(({ className, textContent }) => className === "freshness-status" && textContent === "Claude 3d old"));
+  browser.element("freshness-close").events.get("click")?.();
   const staleWaits = previewNodes(view).find((node) => node.tag === "details" && node.children[0]?.textContent?.startsWith("Stale delegated"));
   assert.equal(staleWaits?.open, false);
   assert.match(previewText(view), /(?:01|13):00Z digest · +Summary unavailable/);
@@ -2290,18 +2297,20 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
   attention[1]?.children.at(-1)?.events.get("click")?.();
   assert.equal(browser.element("session-inspector").open, true);
   assert.match(previewText(browser.element("inspector-data")), /Waiting for approval.*Approve the replay\?/);
-  assert.match(previewText(attention[2]!), /Score lane Weekly spend reached the warning threshold Opened 2d ago/);
-  assert(attention[2]?.children.some(({ href }) => href === "#lane/score"));
   assert.equal(attention.length, 4, "parked wait and policy alert are filtered from Home");
   assert(attention.every((node) => !/Parked thread|Parked Sentinel/.test(previewText(node))));
-  const detailToggle = previewNodes(attention[3]!).find(({ tag, textContent }) => tag === "button" && textContent === "More");
+  const longWait = attention[2]!;
+  const budgetAlert = attention[3]!;
+  assert.match(previewText(budgetAlert), /Score lane Weekly spend reached the warning threshold Opened 2d ago/);
+  assert(budgetAlert.children.some(({ href }) => href === "#lane/score"));
+  const detailToggle = previewNodes(longWait).find(({ tag, textContent }) => tag === "button" && textContent === "More");
   assert(detailToggle);
   assert.equal(detailToggle.attrs.get("aria-expanded"), "false");
-  assert.doesNotMatch(previewText(attention[3]!), /line 10/);
+  assert.doesNotMatch(previewText(longWait), /line 10/);
   detailToggle.events.get("click")?.();
   assert.equal(detailToggle.attrs.get("aria-expanded"), "true");
   assert.equal(detailToggle.textContent, "Less");
-  assert.match(previewText(attention[3]!), /line 10/);
+  assert.match(previewText(longWait), /line 10/);
   detailToggle.events.get("click")?.();
   assert.equal(detailToggle.attrs.get("aria-expanded"), "false");
 

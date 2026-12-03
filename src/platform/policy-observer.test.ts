@@ -79,10 +79,11 @@ test("parked agents do not create failure alerts and existing alerts resolve whe
   record(active.id, "active-f2", 6);
   assert.equal(evaluatePolicyAndHealth(store, { now }).policyAlerts.length, 1);
   store.upsertAgent({ ...active, label: "Sentinel PM (parked 2026-11-30)" });
-  store.recordDedupedPolicyEvent({ ruleCode: "fixture_alert", laneId: null, summary: "Existing parked-agent alert",
+  store.recordDedupedPolicyEvent({ ruleCode: "host_limits", laneId: null, summary: "Existing parked-agent alert",
     detail: { agentId: active.id } }, "fixture:parked", now);
+  assert(store.hasOpenPolicyEvent("host_limits", "fixture:parked"));
   assert.deepEqual(evaluatePolicyAndHealth(store, { now }).policyAlerts, []);
-  assert.equal(store.listOpenPolicyEvents().some(({ summary }) => summary === "Existing parked-agent alert"), false);
+  assert(!store.hasOpenPolicyEvent("host_limits", "fixture:parked"));
 });
 
 test("alerts once for stale open goals and resolves when progress or lane status changes", (t) => {

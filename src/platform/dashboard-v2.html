@@ -1988,7 +1988,7 @@ dialog.fleet-inspector {
       content.textContent = expanded ? `${prefix}…` : full;
     }, "attention-detail-toggle");
     toggle.setAttribute("aria-expanded", "false");
-    summary.append(content, " ", toggle);
+    summary.append(content, el("span", " "), toggle);
     return summary;
   }
   const isParkedAttentionItem = (lane, agent) => Boolean(
