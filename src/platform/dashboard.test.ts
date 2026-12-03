@@ -2228,6 +2228,30 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   assert.doesNotMatch(previewText(view), /Publish the verification report/);
 });
 
+test("Home Pulse prefers the newest unfinished goal over older unfinished and completed goals", async () => {
+  const fixture = operationsFixture();
+  const lane = { id: "pulse", slug: "pulse", name: "Pulse lane", status: "active", ownerAgentId: "manager-pulse" };
+  const goals = [
+    { ...fixture.goal, laneId: lane.id, weekStart: "2026-11-30", updatedAt: "2026-11-30T10:00:00Z",
+      completedAt: "2026-12-01T10:00:00Z", statement: "Older completed goal" },
+    { ...fixture.goal, laneId: lane.id, weekStart: "2026-11-30", updatedAt: "2026-12-01T10:00:00Z",
+      completedAt: null, statement: "Older unfinished goal" },
+    { ...fixture.goal, laneId: lane.id, weekStart: "2026-12-07", updatedAt: "2026-12-02T10:00:00Z",
+      completedAt: null, statement: "Newest unfinished goal" },
+  ];
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/lanes") return [lane];
+    if (path === "/v1/goals") return goals;
+    if (path.startsWith("/v1/decisions?")) return [];
+    return fixture.responseFor(path);
+  }, { hash: "#home" });
+  await browserTurn();
+  const pulse = previewNodes(browser.element("view")).find(({ className }) => className.includes("home-lanes"));
+  assert(pulse);
+  assert.match(previewText(pulse), /Newest unfinished goal/);
+  assert.doesNotMatch(previewText(pulse), /Older completed goal|Older unfinished goal/);
+});
+
 test("Pulse and Fleet count the same active lanes and explain stale goals, waits and alerts", async () => {
   const fixture = operationsFixture();
   const now = "2026-12-03T09:00:00Z";

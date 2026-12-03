@@ -2898,17 +2898,17 @@ dialog.fleet-inspector {
       read("/v1/lanes"), read("/v1/goals"), read("/v1/health/summary"), read("/v1/prs"), read(decisionsPath),
     ]);
     const now = Date.now();
-    const week = utcDay(now - ((new Date(now).getUTCDay() + 6) % 7) * dayMs);
-    const current = new Map();
-    const latest = new Map();
+    const unfinished = new Map();
+    const completed = new Map();
+    const newerGoal = (goal, previous) => !previous || goal.weekStart > previous.weekStart
+      || goal.weekStart === previous.weekStart && Date.parse(goal.updatedAt) > Date.parse(previous.updatedAt);
     for (const goal of goals) {
-      if (goal.weekStart === week && !current.has(goal.laneId)) current.set(goal.laneId, goal);
-      // /v1/goals is ordered by week. As in the digest, favor the latest unfinished goal as the fallback.
-      const previous = latest.get(goal.laneId);
-      if (!previous || previous.completedAt && !goal.completedAt) latest.set(goal.laneId, goal);
+      const goalsByStatus = goal.completedAt == null ? unfinished : completed;
+      const previous = goalsByStatus.get(goal.laneId);
+      if (newerGoal(goal, previous)) goalsByStatus.set(goal.laneId, goal);
     }
     const alerts = policyAlerts(health.policyAlerts ?? [], githubPrs(health.githubPrs, linkedPrs));
-    const directory = lanes.map((lane) => ({ lane, goal: current.get(lane.id) ?? latest.get(lane.id),
+    const directory = lanes.map((lane) => ({ lane, goal: unfinished.get(lane.id) ?? completed.get(lane.id),
       decisions: openDecisions(decisions, lane), alerts: laneAlerts(lane, lanes, alerts) }));
     const { laneByAgent } = fleetScope(lanes, health.agents);
     return { directory, health, entries: fleetFocus(directory, health, linkedPrs, laneByAgent, now) };
