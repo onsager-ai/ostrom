@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Analytics · Ostrom</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --canvas: light-dark(#F2F2F7, #000);
+  --surface: light-dark(#FFF, #1C1C1E);
+  --raised: light-dark(#E5E5EA, #2C2C2E);
+  --ink: light-dark(#1C1C1E, #F2F2F7);
+  --muted: light-dark(#5A5A5F, #A1A1A7);
+  --contrast: light-dark(#000, #FFF);
+  --on-contrast: light-dark(#FFF, #000);
+  --line: light-dark(#00000014, #FFFFFF16);
+  --glass-line: light-dark(#00000014, #FFFFFF24);
+  --header-glass: light-dark(#F2F2F7D1, #000000C7);
+  --nav-glass: light-dark(#FFFFFFD1, #1C1C1EC7);
+  --segment-glass: light-dark(#E1E1E7D1, #2C2C2EC7);
+  --track: light-dark(#78788024, #2C2C2E);
+  --amber: light-dark(#845012, #F3BD73);
+  --shipped: light-dark(#77777E, #8E8E93);
+  --prs: light-dark(#426AAB, #8DB3FF);
+  --goals: light-dark(#15682D, #50C879);
+  --spend: light-dark(#A85A00, #EFB348);
+  --cost: light-dark(#8B5210, #FFD194);
+  --owner: light-dark(#8D3980, #E79BD5);
+  --prompts: light-dark(#A02D42, #FF9FA9);
+  --total: light-dark(#3A3A3C, #DEDDE5);
+  --safe-top: max(6px, env(safe-area-inset-top, 0px));
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --tab-height: 58px;
+  --tab-offset: 14px;
+  font: 15px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.005em;
+}
+:root[data-theme="light"] { color-scheme: light }
+:root[data-theme="dark"] { color-scheme: dark }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; color: var(--ink); background: var(--canvas); -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent }
+h1, h2, h3, p, dl, dd { margin: 0 }
+h1 { font-size: 18px; letter-spacing: -.025em }
+h2, h3 { font-size: 15px; line-height: 1.3 }
+button, input { font: inherit; color: inherit }
+button { border: 0; padding: 0; background: none; cursor: pointer }
+button:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px }
+.muted { color: var(--muted) }
+.icon { width: 22px; height: 22px; flex: none }
+.topbar, .analytics-switch, .mobile-bar {
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+}
+.topbar {
+  position: sticky; top: 0; z-index: 5; background: var(--header-glass);
+  padding: var(--safe-top) max(16px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left));
+}
+.topbar-inner {
+  max-width: 700px; min-height: 44px; margin: auto; display: flex; gap: 6px; align-items: center;
+}
+.topbar h1 { flex: 1 }
+.circle-btn { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center }
+.circle-btn > span {
+  width: 34px; height: 34px; display: grid; place-items: center;
+  border-radius: 50%; background: var(--track); border: 1px solid var(--glass-line);
+}
+main {
+  max-width: 728px; margin: auto; padding: 2px max(14px, env(safe-area-inset-right))
+    calc(var(--tab-height) + var(--tab-offset) + var(--safe-bottom) + 32px) max(14px, env(safe-area-inset-left));
+  display: grid; gap: 12px;
+}
+.analytics-switch, .seg {
+  display: grid; gap: 2px; border: 1px solid var(--glass-line); border-radius: 999px;
+  white-space: nowrap;
+}
+.analytics-switch {
+  position: sticky; top: calc(var(--safe-top) + 50px); z-index: 4; grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 4px; background: var(--segment-glass);
+}
+.seg { grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 3px; background: var(--track) }
+.analytics-switch > *, .seg button {
+  min-width: 0; min-height: 44px; display: grid; place-items: center; color: var(--muted); font-weight: 550;
+  border-radius: 999px;
+}
+.analytics-switch [aria-current], .seg [aria-pressed="true"] {
+  color: var(--contrast); background: var(--on-contrast); font-weight: 650;
+}
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; min-width: 0 }
+.trend { padding: 12px 13px; display: grid; gap: 8px }
+.heading, .controls, .coverage { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px }
+.heading { justify-content: space-between }
+.heading .circle-btn { margin: -6px -6px -6px 0 }
+.heading .circle-btn > span { width: 26px; height: 26px; color: var(--muted); font-weight: 700 }
+.freshness { color: var(--muted) }
+.pill {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px;
+  padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--raised);
+  font-weight: 600; text-align: start;
+}
+.pill[aria-pressed="true"] { background: var(--contrast); color: var(--on-contrast) }
+.pill .icon { width: 16px; height: 16px }
+#series-button[aria-expanded="true"] svg { transform: rotate(180deg) }
+#picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px }
+#picker .pill { justify-content: flex-start; padding-inline: 7px; gap: 4px; font-weight: 550; line-height: 1.2 }
+#picker .swatch { width: 10px }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--muted); padding: 0; margin: 0; list-style: none }
+.legend li { display: inline-flex; align-items: center; gap: 5px }
+.swatch {
+  display: inline-block; flex: none; width: 14px; height: 0; border-top: 3px solid var(--series-color); border-radius: 2px;
+}
+.swatch.bar { width: 10px; height: 10px; border: 0; background: var(--series-color) }
+.swatch.dash { border-top-style: dashed }
+.plot { min-width: 0 }
+.plot svg { width: 100%; display: block; overflow: visible }
+.plot text { fill: var(--muted); font: inherit }
+.plot .gridline { stroke: var(--line) }
+.plot .right-label { fill: var(--spend) }
+.plot .series-line { stroke-linejoin: round; stroke-linecap: round }
+#chart { cursor: crosshair; border-radius: 4px }
+#selection { display: grid; gap: 4px; padding: 8px 10px; border-radius: 10px; background: var(--raised) }
+#selection dl { display: grid; gap: 4px 12px; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)) }
+#selection dl div { display: flex; justify-content: space-between; gap: 8px }
+#selection dd { white-space: nowrap }
+.coverage { border-top: 1px solid var(--line); padding-top: 8px }
+.unpriced { color: var(--amber); font-weight: 650 }
+.badge { color: var(--amber); background: var(--track); padding: 2px 8px; border-radius: 999px }
+#definitions { background: var(--raised); border-radius: 12px; padding: 10px 12px }
+#definitions dl { display: grid; gap: 8px }
+#definitions dt { font-weight: 650 }
+#definitions dd { color: var(--muted) }
+#custom { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px }
+#custom label { display: grid; flex: 1 1 130px; max-width: 100%; gap: 3px; color: var(--muted) }
+#custom input { width: 100%; min-height: 44px; padding: 4px 8px; border: 1px solid var(--glass-line); border-radius: 10px; background: var(--surface); color: var(--ink); font-size: 16px }
+#custom .hint { flex-basis: 100% }
+.summary { display: grid; gap: 8px; min-width: 0 }
+.summary-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px 11px; gap: 0 10px }
+.summary-card .metric + .metric { border-left: 1px solid var(--line); padding-left: 10px }
+.metric { display: grid; align-content: start; gap: 1px; min-width: 0 }
+.metric p { color: var(--muted) }
+.metric strong { font-size: 21px; font-weight: 700; line-height: 1.15; letter-spacing: -.02em }
+.empty { display: grid; place-items: center; min-height: 165px; color: var(--muted) }
+.mobile-bar {
+  display: grid; position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto;
+  bottom: calc(var(--tab-offset) + var(--safe-bottom)); width: min(328px, calc(100% - 40px)); height: var(--tab-height);
+  grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 4px; border: 1px solid var(--glass-line);
+  border-radius: 999px; background: var(--nav-glass); box-shadow: 0 10px 30px light-dark(#00000024, #00000073);
+}
+.mobile-bar span { display: grid; place-items: center; height: 48px; border-radius: 999px }
+.mobile-bar [aria-current] { background: var(--raised); color: var(--contrast) }
+.mobile-bar .icon { width: 24px; height: 24px }
+@media (min-width: 680px) {
+  .summary { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .trend { padding: 14px 16px }
+  #picker { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <svg class="icon" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+      <path d="M11 2h10v4H11zM26 11h4v10h-4zM11 26h10v4H11zM2 11h4v10H2z"/>
+    </svg>
+    <h1>Analytics</h1>
+    <button type="button" class="circle-btn" id="theme"><span></span></button>
+  </div>
+</header>
+<main>
+  <nav class="analytics-switch" aria-label="Analytics sections">
+    <span>Spend</span><span aria-current="location">Throughput</span><span>Quality</span><span>Adoption</span>
+  </nav>
+
+  <div class="seg" id="ranges" role="group" aria-label="Time range">
+    <button type="button" data-range="24h">24h</button>
+    <button type="button" data-range="7d" aria-pressed="true">7d</button>
+    <button type="button" data-range="14d">14d</button>
+    <button type="button" data-range="30d">30d</button>
+    <button type="button" data-range="custom" aria-controls="custom" aria-expanded="false">Custom</button>
+  </div>
+  <form id="custom" hidden>
+    <label>From <input type="date" name="from" required></label>
+    <label>Through <input type="date" name="through" required></label>
+    <button class="pill" type="submit">Apply</button>
+    <p class="hint muted" id="custom-status" role="status">UTC dates, inclusive.</p>
+  </form>
+
+  <section class="card trend" aria-labelledby="chart-title">
+    <div class="heading">
+      <div>
+        <h2 id="chart-title">Throughput trends</h2>
+        <p class="freshness">Updated 4m ago · Ostrom + Semon</p>
+      </div>
+      <button type="button" class="circle-btn" id="info" aria-label="About these metrics" aria-controls="definitions" aria-expanded="false"><span aria-hidden="true">i</span></button>
+    </div>
+    <div id="definitions" hidden>
+      <dl>
+        <div><dt>Owner messages</dt><dd>Messages the owner starts.</dd></div>
+        <div><dt>Decision prompts</dt><dd>Questions and approvals agents send to the owner.</dd></div>
+        <div><dt>Total interactions</dt><dd>Owner messages plus decision prompts.</dd></div>
+        <div><dt>Cost / unit</dt><dd>Priced spend divided by merged PRs plus completed goals. A bucket with zero shipped units has no cost per unit.</dd></div>
+        <div><dt>Unpriced spend</dt><dd>Share of recorded steps with no dollar estimate. Those steps are outside the dollar total.</dd></div>
+        <div><dt>Normalized</dt><dd>Each series uses its own peak in the selected range as 100%. Select a point to see the original values.</dd></div>
+      </dl>
+    </div>
+    <div class="controls">
+      <button type="button" class="pill" id="series-button" aria-controls="picker" aria-expanded="false"><span>Series (3)</span></button>
+      <button type="button" class="pill" id="normalize" aria-pressed="false">Normalized</button>
+    </div>
+    <div id="picker" role="group" aria-label="Chart series" hidden></div>
+    <ul id="legend" class="legend" aria-label="Visible chart series"></ul>
+    <div class="plot">
+      <svg id="chart" role="img" aria-label="Throughput chart. Use left and right arrow keys to inspect each point." tabindex="0"></svg>
+      <p class="empty" id="empty" hidden>Select a series to show the chart.</p>
+    </div>
+    <div id="selection" aria-live="polite" hidden></div>
+    <p class="coverage">
+      <span class="unpriced" id="coverage"></span>
+      <span class="badge" id="backfill" hidden>Partial backfill</span>
+    </p>
+  </section>
+
+  <section class="summary" aria-label="Range summary">
+    <div class="card summary-card">
+      <div class="metric"><h3>Deliverables</h3><strong id="total-shipped"></strong><p id="deliverable-split"></p></div>
+      <div class="metric"><h3>Spend</h3><strong id="total-spend"></strong><p id="summary-cost"></p><p id="summary-unpriced"></p></div>
+    </div>
+    <div class="card summary-card">
+      <div class="metric"><h3>Owner messages</h3><strong id="total-owner"></strong></div>
+      <div class="metric"><h3>Decision prompts</h3><strong id="total-prompts"></strong></div>
+    </div>
+  </section>
+</main>
+<nav class="mobile-bar" aria-label="Ostrom"></nav>
+<script>
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+const dayMs = 86400000;
+const hourMs = dayMs / 24;
+const today = Date.UTC(2026, 11, 3);
+const now = today + 15.75 * hourMs;
+const dateKey = (time) => new Date(time).toISOString().slice(0, 10);
+const dateLabel = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
+const hourLabel = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const prefKey = "ostrom-analytics-series-pref";
+
+const series = [
+  { id: "shipped", name: "Shipped", legend: "Shipped units", shape: "bar" },
+  { id: "spend", name: "Spend", legend: "Daily spend", dollars: true },
+  { id: "owner", name: "Owner messages" },
+  { id: "prs", name: "PRs", dash: "6 3" },
+  { id: "goals", name: "Goals", dash: "2 4" },
+  { id: "cost", name: "Cost / unit", dollars: true, dash: "6 4" },
+  { id: "prompts", name: "Decision prompts", dash: "4 3" },
+  { id: "total", name: "Total interactions", dash: "8 3 2 3" },
+];
+
+function readPreferences() {
+  try {
+    return JSON.parse(localStorage.getItem(prefKey)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+const preferences = readPreferences();
+const defaultSeries = ["shipped", "spend", "owner"];
+const active = new Set(Array.isArray(preferences.active)
+  ? preferences.active.filter((id) => series.some((metric) => metric.id === id))
+  : defaultSeries);
+let normalized = preferences.normalized === true;
+const scheme = matchMedia("(prefers-color-scheme: dark)");
+let theme = preferences.theme === "light" || preferences.theme === "dark" ? preferences.theme : null;
+let range = "7d";
+let rows = [];
+let selected = null;
+let hitArea;
+
+function savePreferences() {
+  try {
+    localStorage.setItem(prefKey, JSON.stringify({ active: [...active], normalized, theme }));
+  } catch {
+    // The controls still work when browser storage is unavailable.
+  }
+}
+
+const icons = {
+  Home: "m3 11 9-8 9 8M5 10v10h5v-6h4v6h5V10",
+  Lanes: "M3 6h18M3 12h18M3 18h18",
+  Analytics: "M4 20v-7m5 7V6m6 14v-9m5 9V3",
+  Settings: "m10 3-.7 2.6-1.6.9-2.6-.7-2 3.4 1.9 2v1.6l-1.9 2 2 3.4 2.6-.7 1.6.9L10 21h4l.7-2.6 1.6-.9 2.6.7 2-3.4-1.9-2v-1.6l1.9-2-2-3.4-2.6.7-1.6-.9L14 3z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+  light: "M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8m0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19",
+  dark: "M20 15A8 8 0 0 1 9 4a8.5 8.5 0 1 0 11 11z",
+  down: "m6 9 6 6 6-6",
+};
+
+function svgNode(name, attributes, label) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  if (label !== undefined) node.textContent = label;
+  return node;
+}
+
+function icon(name) {
+  const node = svgNode("svg", {
+    class: "icon", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+    "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+  });
+  node.append(svgNode("path", { d: icons[name] }));
+  return node;
+}
+
+function updateTheme() {
+  const current = theme ?? (scheme.matches ? "dark" : "light");
+  document.documentElement.dataset.theme = current;
+  const next = current === "dark" ? "light" : "dark";
+  byId("theme").firstElementChild.replaceChildren(icon(next));
+  byId("theme").setAttribute("aria-label", `Switch to ${next} theme`);
+}
+byId("theme").addEventListener("click", () => {
+  theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  updateTheme();
+  savePreferences();
+});
+scheme.addEventListener("change", updateTheme);
+updateTheme();
+
+for (const name of ["Home", "Lanes", "Analytics", "Settings"]) {
+  const tab = document.createElement("span");
+  tab.setAttribute("role", "img");
+  tab.setAttribute("aria-label", name);
+  if (name === "Analytics") tab.setAttribute("aria-current", "page");
+  tab.append(icon(name));
+  document.querySelector(".mobile-bar").append(tab);
+}
+
+// All dates, counts and amounts are synthetic. The most recent seven days are
+// fixed so the two designs can be compared with the same throughput inputs.
+const exampleWeek = [
+  // Merged PRs, completed goals, owner messages, decision prompts, USD
+  [5, 2, 11, 9, 17.20], [8, 1, 7, 10, 26.40], [4, 1, 10, 7, 20.10],
+  [10, 2, 6, 13, 37.60], [7, 2, 8, 11, 32.50], [10, 3, 5, 10, 34.80],
+  [4, 1, 3, 4, 15.50],
+];
+
+function bucket(time, partial, backfill, [prs, goals, owner, prompts, spend], steps, unpriced) {
+  const shipped = prs + goals;
+  return { time, partial, backfill, prs, goals, owner, prompts, spend, shipped, steps, unpriced,
+    cost: shipped === 0 ? null : spend / shipped, total: owner + prompts };
+}
+
+function dailyFixture(time) {
+  const offset = (time - today) / dayMs;
+  const recent = exampleWeek.at(-1 + offset);
+  const seed = -offset;
+  const sample = offset >= -6 ? recent
+    : [seed * 7 % 11, seed * 3 % 5, seed * 13 % 15, seed * 5 % 17, 12 + seed * 31 % 29 + .25];
+  const steps = offset === 0 ? 50 : 100;
+  return bucket(time, offset === 0, offset <= -10 && offset >= -13, sample, steps, steps * .18);
+}
+
+function hourlyFixtures() {
+  // Spread each fixture day's counts and cents over eligible hours while
+  // keeping the overlapping daily and hourly totals consistent.
+  const hours = Math.floor(now / hourMs);
+  return Array.from({ length: 24 }, (_, index) => {
+    const time = (hours - 23 + index) * hourMs;
+    const start = time - time % dayMs;
+    const day = dailyFixture(start);
+    const position = (time - start) / hourMs;
+    const count = start === today ? 16 : 24;
+    const share = (total, phase = 0) => {
+      const slot = (position + phase) % count;
+      return Math.floor(total * (slot + 1) / count) - Math.floor(total * slot / count);
+    };
+    const unpriced = share(day.unpriced);
+    const steps = unpriced + share(day.steps - day.unpriced, 4);
+    const sample = [share(day.prs), share(day.goals, 3), share(day.owner, 4),
+      share(day.prompts, 7), share(Math.round(day.spend * 100), 5) / 100];
+    return bucket(time, index === 23, false, sample, steps, unpriced);
+  });
+}
+
+const rangeButtons = [...document.querySelectorAll("[data-range]")];
+const form = byId("custom");
+form.elements.from.max = form.elements.through.max = dateKey(today);
+form.elements.from.min = form.elements.through.min = dateKey(today - 89 * dayMs);
+form.elements.from.value = dateKey(today - 6 * dayMs);
+form.elements.through.value = dateKey(today);
+
+function showRange(next) {
+  range = next;
+  for (const button of rangeButtons) button.setAttribute("aria-pressed", String(button.dataset.range === range));
+  const hourly = range === "24h";
+  const end = range === "custom" ? Date.parse(form.elements.through.value) : today;
+  const start = range === "custom" ? Date.parse(form.elements.from.value) : end - (parseInt(range, 10) - 1) * dayMs;
+  rows = hourly ? hourlyFixtures()
+    : Array.from({ length: (end - start) / dayMs + 1 }, (_, i) => dailyFixture(start + i * dayMs));
+  selected = null;
+  update();
+}
+
+for (const button of rangeButtons) {
+  button.addEventListener("click", () => {
+    const next = button.dataset.range;
+    const open = next === "custom" && form.hidden;
+    form.hidden = !open;
+    rangeButtons.at(-1).setAttribute("aria-expanded", String(open));
+    if (next !== "custom") showRange(next);
+    else if (open) form.elements.from.focus();
+  });
+}
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const duration = (Date.parse(form.elements.through.value) - Date.parse(form.elements.from.value)) / dayMs + 1;
+  if (duration < 1 || duration > 90) {
+    byId("custom-status").textContent = "Choose an inclusive range of up to 90 days.";
+    return;
+  }
+  byId("custom-status").textContent = "UTC dates, inclusive.";
+  showRange("custom");
+  form.hidden = true;
+  rangeButtons.at(-1).setAttribute("aria-expanded", "false");
+  rangeButtons.at(-1).focus();
+});
+
+function disclosure(button, content) {
+  button.addEventListener("click", () => {
+    content.hidden = !content.hidden;
+    button.setAttribute("aria-expanded", String(!content.hidden));
+  });
+}
+
+const picker = byId("picker");
+byId("series-button").append(icon("down"));
+disclosure(byId("series-button"), picker);
+disclosure(byId("info"), byId("definitions"));
+
+function swatch(metric) {
+  const mark = document.createElement("span");
+  mark.className = `swatch ${metric.shape ?? (metric.dash ? "dash" : "")}`;
+  mark.style.setProperty("--series-color", `var(--${metric.id})`);
+  mark.setAttribute("aria-hidden", "true");
+  return mark;
+}
+
+for (const metric of series) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "pill";
+  button.dataset.series = metric.id;
+  button.append(swatch(metric), metric.name);
+  button.addEventListener("click", () => {
+    if (!active.delete(metric.id)) active.add(metric.id);
+    savePreferences();
+    update();
+  });
+  picker.append(button);
+}
+
+byId("normalize").addEventListener("click", () => {
+  normalized = !normalized;
+  savePreferences();
+  update();
+});
+
+function mixedUnits(metrics) {
+  return new Set(metrics.map((metric) => metric.id === "cost" ? "ratio" : metric.dollars ? "dollars" : "count")).size > 1;
+}
+
+function update() {
+  const visible = series.filter(({ id }) => active.has(id));
+  for (const button of picker.children) button.setAttribute("aria-pressed", String(active.has(button.dataset.series)));
+  byId("series-button").firstElementChild.textContent = `Series (${visible.length})`;
+  byId("normalize").hidden = !mixedUnits(visible);
+  byId("normalize").setAttribute("aria-pressed", String(normalized));
+  byId("legend").replaceChildren(...visible.map((metric) => {
+    const label = document.createElement("li");
+    const name = metric.id === "spend" && range === "24h" ? "Hourly spend" : metric.legend ?? metric.name;
+    label.append(swatch(metric), name);
+    return label;
+  }));
+
+  const sum = (key) => rows.reduce((total, row) => total + row[key], 0);
+  const shipped = sum("shipped");
+  const spend = sum("spend");
+  const steps = sum("steps");
+  const unpriced = steps === 0 ? "Unavailable" : `${Math.round(sum("unpriced") / steps * 100)}%`;
+  byId("coverage").textContent = `Unpriced: ${unpriced}`;
+  byId("backfill").hidden = !rows.some((row) => row.backfill);
+  byId("total-shipped").textContent = shipped;
+  byId("deliverable-split").textContent = `${sum("prs")} PRs · ${sum("goals")} goals`;
+  byId("total-spend").textContent = money.format(spend);
+  byId("summary-cost").textContent = shipped ? `${money.format(spend / shipped)} / unit` : "— / unit";
+  byId("summary-unpriced").textContent = `${unpriced} unpriced`;
+  byId("total-owner").textContent = sum("owner");
+  byId("total-prompts").textContent = sum("prompts");
+
+  drawChart();
+  updateSelection(visible);
+}
+
+const chart = byId("chart");
+const plot = chart.parentElement;
+
+function drawChart() {
+  const metrics = series.filter(({ id }) => active.has(id));
+  chart.hidden = !metrics.length;
+  byId("empty").hidden = !!metrics.length;
+  if (!metrics.length) return;
+
+  const percent = normalized && mixedUnits(metrics);
+  const hourly = range === "24h";
+  const width = Math.floor(plot.clientWidth);
+  const height = width >= 480 ? 234 : 174;
+  const countAxis = percent || metrics.some((metric) => !metric.dollars);
+  const dollarAxis = !percent && metrics.some((metric) => metric.dollars);
+  const left = percent ? 46 : countAxis ? 29 : 4;
+  const right = width - (dollarAxis ? 48 : 4);
+  const top = 12;
+  const bottom = height - 32;
+  const step = (right - left) / rows.length;
+  hitArea = { left, step };
+  const x = (index) => left + step * (index + .5);
+  const peak = (metric) => Math.max(0, ...rows.map((row) => row[metric.id] ?? 0));
+  const peaks = new Map(metrics.map((metric) => [metric.id, peak(metric)]));
+  const maxFor = (dollars) => {
+    const highest = Math.max(0, ...metrics.filter((metric) => !!metric.dollars === dollars)
+      .map((metric) => peaks.get(metric.id)));
+    const increment = highest > 24 ? 10 : highest > 8 ? 5 : highest > 4 ? 2 : 1;
+    return 4 * Math.max(1, Math.ceil(highest / (4 * increment))) * increment;
+  };
+  const leftMax = percent ? 100 : maxFor(false);
+  const rightMax = maxFor(true);
+  const y = (value, max) => bottom - (bottom - top) * value / max;
+  const project = (value, metric) => percent ? y(value, peaks.get(metric.id) || 1)
+    : y(value, metric.dollars ? rightMax : leftMax);
+
+  chart.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  chart.replaceChildren();
+  const svg = (name, attributes, label) => chart.appendChild(svgNode(name, attributes, label));
+  for (let tick = 0; tick <= 4; tick++) {
+    const level = tick / 4;
+    const lineY = y(level, 1);
+    svg("line", { x1: left, y1: lineY, x2: right, y2: lineY, class: "gridline" });
+    if (countAxis) svg("text", { x: left - 7, y: lineY + 5, "text-anchor": "end" },
+      percent ? `${leftMax * level}%` : leftMax * level);
+    if (dollarAxis) svg("text", { x: right + 7, y: lineY + 5, class: "right-label" }, `$${rightMax * level}`);
+  }
+
+  if (selected !== null) {
+    svg("rect", { x: left + step * selected, y: top, width: step, height: bottom - top, fill: "var(--line)" });
+  }
+
+  for (const metric of metrics) {
+    const color = `var(--${metric.id})`;
+    if (metric.shape === "bar") {
+      rows.forEach((row, index) => {
+        const barHeight = Math.max(row.partial ? 3 : 0, bottom - project(row[metric.id], metric));
+        if (!barHeight) return;
+        const barWidth = Math.min(28, step * .58);
+        svg("rect", { x: x(index) - barWidth / 2, y: bottom - barHeight, width: barWidth, height: barHeight,
+          rx: Math.min(3, barWidth / 4), fill: row.partial ? "none" : color, stroke: row.partial ? color : "none",
+          "stroke-width": 1.5, "stroke-dasharray": row.partial ? "4 3" : "none",
+          ...(row.partial ? { "data-partial": "true" } : {}) });
+      });
+      continue;
+    }
+    let points = "";
+    let connected = false;
+    rows.forEach((row, index) => {
+      const value = row[metric.id];
+      if (value === null) {
+        connected = false;
+        return;
+      }
+      points += `${connected ? "L" : "M"}${x(index)} ${project(value, metric)}`;
+      connected = true;
+    });
+    svg("path", { d: points, class: "series-line", fill: "none", stroke: color, "stroke-width": 2,
+      "stroke-dasharray": metric.dash ?? "none" });
+    rows.forEach((row, index) => {
+      if (row[metric.id] === null) return;
+      const isolated = rows[index - 1]?.[metric.id] == null && rows[index + 1]?.[metric.id] == null;
+      if (rows.length <= 14 || selected === index || row.partial || isolated) {
+        svg("circle", { cx: x(index), cy: project(row[metric.id], metric), r: selected === index ? 4 : 2.5,
+          fill: row.partial ? "var(--surface)" : color, stroke: color, "stroke-width": 1.5 });
+      }
+    });
+  }
+
+  const labelFor = (row) => row.partial && !hourly ? "Today (partial)" : hourly ? `${hourLabel.format(row.time)}${row.partial ? " (partial)" : ""}`
+    : dateLabel.format(row.time);
+  const last = rows.length - 1;
+  const labels = last === 0 ? [[0, (left + right) / 2, "middle"]]
+    : [[0, left, "start"], [last, right, "end"]];
+  if (last > 2 && width >= 420) {
+    const middle = Math.floor(last / 2);
+    labels.splice(1, 0, [middle, x(middle), "middle"]);
+  }
+  for (const [index, at, anchor] of labels) {
+    svg("text", { x: at, y: height - 7, "text-anchor": anchor }, labelFor(rows[index]));
+  }
+}
+
+function updateSelection(metrics = series.filter(({ id }) => active.has(id))) {
+  const readout = byId("selection");
+  readout.hidden = selected === null || !metrics.length;
+  if (readout.hidden) return;
+  const row = rows[selected];
+  const label = document.createElement("strong");
+  label.textContent = `${dateLabel.format(row.time)}${range === "24h" ? ` · ${hourLabel.format(row.time)} UTC` : ""}${row.partial ? " · Partial" : ""}`;
+  const values = document.createElement("dl");
+  for (const metric of metrics) {
+    const pair = document.createElement("div");
+    const name = document.createElement("dt");
+    const value = document.createElement("dd");
+    name.textContent = metric.name;
+    const number = row[metric.id];
+    value.textContent = number === null ? "—" : metric.dollars ? money.format(number) : number;
+    pair.append(name, value);
+    values.append(pair);
+  }
+  readout.replaceChildren(label, values);
+}
+
+chart.addEventListener("click", (event) => {
+  const x = event.clientX - chart.getBoundingClientRect().left;
+  const index = Math.max(0, Math.min(rows.length - 1, Math.floor((x - hitArea.left) / hitArea.step)));
+  selected = selected === index ? null : index;
+  drawChart();
+  updateSelection();
+});
+chart.addEventListener("keydown", (event) => {
+  if (!["ArrowLeft", "ArrowRight", "Escape"].includes(event.key)) return;
+  event.preventDefault();
+  const direction = event.key === "ArrowLeft" ? -1 : 1;
+  const next = selected === null ? direction < 0 ? rows.length - 1 : 0 : selected + direction;
+  selected = event.key === "Escape" ? null : Math.min(rows.length - 1, Math.max(0, next));
+  drawChart();
+  updateSelection();
+});
+
+showRange("7d");
+new ResizeObserver(drawChart).observe(plot);
+</script>
+</body>
+</html>
