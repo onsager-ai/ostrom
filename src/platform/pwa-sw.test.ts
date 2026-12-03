@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
 const origin = "https://dashboard.example";
-const shellCache = "ostrom-shell-v23";
+const shellCache = "ostrom-shell-v24";
 const shellPaths = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-512-maskable.png",
   "/apple-touch-icon.png"];
 const contentTypes: Record<string, string> = { "/": "text/html; charset=utf-8", "/manifest.webmanifest": "application/manifest+json; charset=utf-8" };

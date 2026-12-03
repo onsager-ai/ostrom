@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import { adoptionSnapshot, blueskyPost, blueskyProfile, blueskyUri, publicationEvent, vercelPageView } from "./adoption.fixture.ts";
+import { adoptionSnapshot, adoptionTraffic, blueskyPost, blueskyProfile, blueskyUri, publicationEvent, vercelPageView } from "./adoption.fixture.ts";
+import { offsetDay } from "./adoption.ts";
 import { sha256Hex } from "./connector-protocol.ts";
 import { canonicalJson } from "./external-inbox-protocol.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor } from "./m4-write-policy.ts";
@@ -19,7 +20,7 @@ import { DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformFor
 import type { CreateDecisionInput, T3HostUpdate, T3PrInput } from "./store.ts";
 import { telegramAuditActions } from "./telegram-protocol.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
-import type { SpendRollup, SyncDigestRemindersInput } from "./types.ts";
+import type { GitHubMergedPrInput, SpendBucketRollup, SpendRollup, SyncDigestRemindersInput } from "./types.ts";
 
 const request = {
   title: "Approve the weekly plan",
@@ -1870,6 +1871,160 @@ test("Factory owner interactions use native counts across hosts and time since c
   assert.equal(empty.decisionPrompts7d, 0);
   assert.equal(empty.decisionPromptsPerDay7d, null);
   assert.equal(empty.value, 0);
+});
+
+test("Analytics compares complete daily buckets at matching indices and ranks tracked merges across both windows", (t): void => {
+  let now: string = "2026-11-24T12:00:00.000Z";
+  const store = memory(t, (): string => now);
+  const lane = laneWithOwner(store, "analytics", "environment/thread-owner");
+  store.setGoalAsOwner(lane.slug, "thread-owner", ownerGoalInput);
+  store.completeGoalAsOwner(lane.slug, "thread-owner");
+  now = "2026-12-02T12:00:00.000Z";
+  store.setGoalAsOwner(lane.slug, "thread-owner", { ...ownerGoalInput, weekStart: "2026-11-30" });
+  store.completeGoalAsOwner(lane.slug, "thread-owner");
+  now = "2026-12-04T13:00:00.000Z";
+  store.upsertGitHubMergedPrs(([
+    ["org/a", "2026-11-20T23:59:59.999Z"], ["org/a", "2026-11-21T00:00:00Z"],
+    ["org/a", "2026-11-28T00:00:00Z"], ["org/a", "2026-12-04T11:00:00Z"],
+    ["org/a", "2026-12-05T00:00:00Z"], ["org/b", "2026-11-26T12:00:00Z"],
+    ["org/b", "2026-11-27T12:00:00Z"], ["org/b", "2026-12-03T12:00:00Z"],
+    ["org/c", "2026-11-21T12:00:00Z"], ["org/c", "2026-11-27T12:00:00Z"],
+    ["org/d", "2026-11-27T12:00:00Z"],
+  ] as const).map(([repository, mergedAt], index): GitHubMergedPrInput => ({ repository, mergedAt, number: index + 1 })));
+  store.upsertOwnerInteractionRollup({ hostId: "east", coverageStartAt: "2026-11-21T00:00:00Z", days: [
+    { day: "2026-11-21", typedMessages: 1, cardAnswers: 2, secretPrompts: 0, secretSaved: 0 },
+    { day: "2026-11-27", typedMessages: 100, cardAnswers: 50, secretPrompts: 0, secretSaved: 0 },
+    { day: "2026-11-28", typedMessages: 3, cardAnswers: 2, secretPrompts: 1, secretSaved: 0 },
+    { day: "2026-12-04", typedMessages: 100, cardAnswers: 50, secretPrompts: 0, secretSaved: 0 },
+  ] });
+  const bucket = (day: string, pricedUsd: number): SpendBucketRollup => ({ bucket: day, granularity: "day", source: "semon",
+    pricedUsd, pricedSteps: 1, unpricedSteps: 0, observedAt: now });
+  store.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "weekly", source: "semon", since: "2026-11-28T00:00:00Z",
+    until: now, observedAt: now, sessionCount: 0, unpricedCount: 0, incompleteCount: 0, usdEst: 20,
+    sourceReportedUsd: null, billedUsd: null,
+    buckets: [bucket("2026-11-21", 8), bucket("2026-11-27", 500), bucket("2026-11-28", 12), bucket("2026-12-04", 500)] });
+
+  const { delivery } = store.readAnalyticsSummary();
+  assert.equal(delivery.priorRange?.from, "2026-11-21T00:00:00.000Z");
+  assert.equal(delivery.priorRange?.to, "2026-11-28T00:00:00.000Z");
+  assert.equal(delivery.priorRange?.series.length, 7);
+  assert.deepEqual(delivery.priorRange?.series.filter(({ partial }) => partial), []);
+  assert.equal(delivery.priorRange?.series.at(-1)?.mergedPrs, 3);
+  assert.deepEqual(delivery.completeDelta, {
+    completeDays: 6, shippedUnits: 3, priorShippedUnits: 4, mergedPrs: 2, priorMergedPrs: 3,
+    completedGoals: 1, priorCompletedGoals: 1, ownerInteractions: 6, priorOwnerInteractions: 3,
+    decisionPrompts: 3, priorDecisionPrompts: 2, pricedUsd: 12, priorPricedUsd: 8,
+    costPerUnit: 4, priorCostPerUnit: 2, interactionsPerUnit: 2, priorInteractionsPerUnit: 0.75,
+  });
+  assert.deepEqual(delivery.mergedPrsByRepo, [
+    { repository: "org/a", current: 2, prior: 1 }, { repository: "org/b", current: 1, prior: 2 },
+    { repository: "org/c", current: 0, prior: 2 }, { repository: "org/d", current: 0, prior: 1 },
+  ]);
+  const today = store.readAnalyticsSummary({ from: "2026-12-04", to: "2026-12-05", granularity: "day" });
+  assert.equal(today.delivery.priorRange?.series.length, 1);
+  assert.equal(today.delivery.completeDelta, null);
+  const clipped = store.readAnalyticsSummary({ from: "2026-12-02T12:00:00Z", to: "2026-12-03T12:00:00Z", granularity: "day" });
+  assert.equal(clipped.delivery.completeDelta, null);
+  assert(clipped.delivery.priorRange?.series.every(({ partial }) => partial));
+  const hourly = store.readAnalyticsSummary({ from: "2026-12-04T11:00:00Z", to: "2026-12-04T12:00:00Z" });
+  assert.deepEqual(hourly.delivery, { priorRange: null, completeDelta: null, mergedPrsByRepo: [{ repository: "org/a", current: 1, prior: 0 }] });
+});
+
+test("Analytics projects the latest stored Semon digest and omits unusable optional fields or rows", (t): void => {
+  const store = memory(t);
+  const base = semonDigestCost();
+  store.recordSemonDigestCost(base);
+  const options = { from: "2026-11-19", to: "2026-11-26" };
+  const old = store.readAnalyticsSummary(options).cost.digest;
+  assert.equal(old?.eodProjection, null);
+  assert.equal(old?.antigravityQuota, null);
+  assert.equal(old?.pricingCoverage?.exactPct, null);
+  assert.deepEqual(old?.byRoute, []);
+
+  const latest = semonDigestCost("2026-12-03");
+  const reset = "2026-12-06T01:30:00Z";
+  store.recordSemonDigestCost({
+    ...latest,
+    pricing_coverage: { ...latest.pricing_coverage, exact_pct: 55, proxy_pct: 20, range_pct: "unknown", unpriced_pct: 25 },
+    eod_projection: { elapsed_day_fraction: 0.5, fact_step_projected_eod_usd_est: 20, fact_step_exact_prev_7d_daily_usd: 10,
+      fact_step_projected_vs_7d_ratio: 2, combined_list_projected_eod_usd_est: 30, combined_projected_vs_7d_ratio: -1 },
+    by_lane: [...latest.by_lane, ...Array.from({ length: 10 }, (_, index) => ({ ...latest.by_lane[0]!, lane: `lane-${index}`, usd_est: index }))],
+    by_route: [null, { route: "google_ultra", access: "subscription", calls: 5, usd_est: 2 },
+      { route: "magpie:example", access: "api", calls: 2, usd_est: 5 }, { route: "free", access: "api", calls: 3, usd_est: 0 },
+      { route: "invalid", access: "api", calls: "5", usd_est: 8 }],
+    antigravity_quota: { ag_quota_pct: 70, ag_limit_hits_24h: 0, next_known_weekly_reset_utc: reset },
+  });
+  const { digest } = store.readAnalyticsSummary(options).cost;
+  assert(digest);
+  assert.equal(digest.dateUtc, latest.date_utc);
+  assert.equal(digest.generatedAtUtc, latest.generated_at_utc);
+  assert.deepEqual(digest.eodProjection, { elapsedDayFraction: 0.5, exactProjectedUsd: 20, exactPrev7dDailyUsd: 10,
+    exactVs7dRatio: 2, combinedProjectedUsd: 30, combinedVs7dRatio: null });
+  assert.deepEqual(digest.pricingCoverage, { pricedPct: latest.pricing_coverage.priced_pct, exactPct: 55, proxyPct: 20,
+    rangePct: null, unpricedPct: 25 });
+  assert.deepEqual(digest.byLane.map(({ todayUsd }) => todayUsd), [9, 8, 7, 6, 6, 5, 4, 4, 3, 2]);
+  assert.deepEqual(digest.byLane[0], { lane: "lane-9", todayUsd: 9, prev7dDailyAvgUsd: 2 });
+  assert.deepEqual(digest.byModel, [{ harness: "codex", model: "gpt-6.2-sol", todayUsd: 10, prev7dDailyAvgUsd: 5 }]);
+  assert.deepEqual(digest.byRoute, [{ route: "magpie:example", access: "api", calls: 2, todayUsd: 5 },
+    { route: "google_ultra", access: "subscription", calls: 5, todayUsd: 2 }]);
+  assert.deepEqual(digest.antigravityQuota, { quotaPct: 70, limitHits24h: 0, nextWeeklyResetUtc: reset });
+});
+
+test("Analytics windows quality records and summarizes open friction and recent adoption", (t): void => {
+  const from = "2026-11-28T00:00:00.000Z";
+  const to = "2026-12-03T00:00:00.000Z";
+  let now: string = "2026-11-27T23:59:59.999Z";
+  const store = memory(t, (): string => now);
+  const check = { headSha: "a", rollupState: "failure", isDraft: false, totalChecks: 2, failedChecks: 0 } as const;
+  const attemptAt = "2026-11-27T12:00:00.000Z";
+  store.recordPilotAttempts(pilotReport({ confirmed: [pilotAttemptFixture(1, attemptAt)] }));
+  store.recordGitHubPrCheck("org/excluded", 1, check);
+  store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Open from an earlier period" });
+  store.recordDedupedPolicyEvent({ ruleCode: "authority_routing", summary: "Resolved earlier" }, "old", now);
+  store.resolveInactivePolicyEvents("authority_routing", [], now);
+  const earlier = store.recordFriction({ kind: "correction", summary: "Earlier open friction" });
+
+  now = from;
+  store.recordPilotAttempts(pilotReport({ confirmed: [pilotAttemptFixture(2, attemptAt),
+    pilotAttemptFixture(3, attemptAt, { tier: "sol", outcome: "failed", failureReason: "ci_fail", verdict: "fail" }),
+    pilotAttemptFixture(5, attemptAt, { outcome: "blocked", failureReason: "quota_or_route", headSha: null, verdict: null })],
+  provisional: [pilotAttemptFixture(4, attemptAt, { outcome: "early_stop", failureReason: "early_stop", verdict: null })] }));
+  store.recordGitHubPrCheck("org/checks", 1, check);
+  store.recordGitHubPrCheck("org/checks", 1, { ...check, headSha: "b" });
+  store.recordGitHubPrCheck("org/checks", 2, { ...check, rollupState: "pending", failedChecks: 1 });
+  store.recordGitHubPrCheck("org/checks", 3, { ...check, rollupState: "success" });
+  store.recordDedupedPolicyEvent({ ruleCode: "host_limits", summary: "Resolved within the range" }, "current", now);
+  store.resolveInactivePolicyEvents("host_limits", [], now);
+  store.recordFriction({ kind: "gate_block", summary: "Already handled", status: "kept" });
+
+  now = to;
+  store.recordPilotAttempts(pilotReport({ confirmed: [pilotAttemptFixture(6, attemptAt)] }));
+  store.recordGitHubPrCheck("org/excluded", 2, check);
+  store.recordPolicyEvent({ ruleCode: "authority_routing", summary: "Open after the range" });
+  const newer = store.recordFriction({ kind: "policy_break", ruleCode: "authority_routing", summary: "New open friction" });
+
+  const traffic = Array.from({ length: 16 }, (_, index) => adoptionTraffic(offsetDay("2026-12-02", -index * 2)));
+  store.recordAdoptionSnapshot(adoptionSnapshot("2026-12-02"), traffic);
+  store.recordAdoptionSnapshot(adoptionSnapshot("2026-12-02", { slug: "other", repository: "example-org/other" }),
+    [adoptionTraffic("2026-12-02", 15, 5)]);
+  store.recordPublishedPostSnapshots([blueskyProfile("2026-11-29"),
+    blueskyProfile("2026-12-02", { followersCount: 130, postsCount: 5 })], []);
+
+  const { quality, adoption } = store.readAnalyticsSummary({ from, to });
+  assert.deepEqual(quality.pilotSummary, {
+    total: 4, accepted: 1, failed: 1, earlyStop: 1, blocked: 1,
+    byTier: [{ tier: "luna", total: 3, accepted: 1, failed: 0 }, { tier: "sol", total: 1, accepted: 0, failed: 1 }],
+    byReason: [{ reason: "ci_fail", count: 1 }, { reason: "early_stop", count: 1 }, { reason: "quota_or_route", count: 1 }],
+  });
+  assert.deepEqual(quality.repoChecks, [{ repository: "org/checks", prs: 3, failingPrs: 2, multiFailPrs: 1 }]);
+  assert.deepEqual(quality.policyEvents, [{ ruleCode: "host_limits", inRangeCount: 1, openCount: 1 },
+    { ruleCode: "authority_routing", inRangeCount: 0, openCount: 1 }]);
+  assert.deepEqual(quality.openFriction, [newer, earlier].map(({ id, kind, ruleCode, summary, laneId, createdAt }) =>
+    ({ id, kind, ruleCode, summary, laneId, createdAt })));
+  assert.deepEqual(adoption.trafficDaily.map(({ day }) => day), traffic.slice(0, 14).reverse().map(({ day }) => day));
+  assert.deepEqual(adoption.trafficDaily.at(-1), { day: "2026-12-02", views: 25, uniqueVisitors: 8, clones: 8, uniqueCloners: 2 });
+  assert.deepEqual(adoption.socialProfiles, [{ platform: "bluesky", handle: "fixture-bluesky.example.test", label: "Example team",
+    snapshotDate: "2026-12-02", followersCount: 130, postsCount: 5 }]);
 });
 
 test("windowed Factory KPIs use half-open timestamps and retain hourly source coverage", (t) => {

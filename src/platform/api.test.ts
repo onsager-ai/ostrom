@@ -24,7 +24,7 @@ import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-co
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
-import type { AdoptionDetail, AdoptionSummary, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
+import type { AdoptionDetail, AdoptionSummary, AnalyticsSummary, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -330,6 +330,7 @@ test("Factory ingestion accepts verified merges and aggregate owner interactions
 test("Factory GET validates range, granularity and custom UTC boundaries", async (t) => {
   const { client } = await fixture(t);
   const get = (query = "") => client.request<FactoryRangeMetrics>("GET", `/v1/factory${query}`);
+  const getAnalytics = (query: string): Promise<AnalyticsSummary> => client.request("GET", `/v1/analytics/summary${query}`);
   for (const [query, range, granularity, count] of [
     ["", "7d", "day", 7], ["?range=24h", "24h", "hour", 24], ["?range=7d", "7d", "day", 7],
     ["?range=14d", "14d", "day", 14], ["?range=30d", "30d", "day", 30],
@@ -351,11 +352,26 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
       assert.equal(result.hourlyAvailable, false);
       assert(result.series.every(({ ownerInteractions }) => ownerInteractions === null));
     }
+    const summary = await getAnalytics(query);
+    assert.equal(summary.range, result.range);
+    assert.equal(summary.granularity, result.granularity);
+    assert.equal(summary.delivery.priorRange?.series.length ?? null, granularity === "day" && range !== "24h" ? count : null);
   }
   const custom = await get("?from=2026-11-02T10:15%2B08:00&to=2026-11-02T04:30Z&granularity=hour");
   assert.equal(custom.from, "2026-11-02T02:15:00.000Z");
   assert.equal(custom.to, "2026-11-02T04:30:00.000Z");
   assert.deepEqual(custom.series.map(({ bucket }) => bucket), ["2026-11-02T02", "2026-11-02T03", "2026-11-02T04"]);
+  const summary = await getAnalytics("?from=2026-11-02T10:15%2B08:00&to=2026-11-02T04:30Z&granularity=hour");
+  assert.equal(summary.from, custom.from);
+  assert.equal(summary.to, custom.to);
+  assert.deepEqual(summary.delivery, { priorRange: null, completeDelta: null, mergedPrsByRepo: [] });
+  assert.deepEqual(summary.cost, { digest: null });
+  assert.deepEqual(summary.quality, {
+    pilotSummary: { total: 0, accepted: 0, failed: 0, earlyStop: 0, blocked: 0, byTier: [], byReason: [] },
+    repoChecks: [], policyEvents: [], openFriction: [],
+  });
+  assert.deepEqual(summary.adoption, { trafficDaily: [], socialProfiles: [] });
+  await assert.rejects(client.request("POST", "/v1/analytics/summary", {}), { status: 404 });
   for (const query of [
     "?range=5d", "?range=", "?range=custom", "?range=7d&granularity=weekly", "?range=14d&granularity=hour",
     "?from=2026-11-02", "?to=2026-11-03", "?range=7d&from=2026-11-02&to=2026-11-03",
@@ -363,7 +379,10 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
     "?from=2026-11-03&to=2026-11-03", "?from=2026-11-04&to=2026-11-03",
     "?from=2026-01-01&to=2026-07-01", "?from=2026-11-02T00:30Z&to=2026-11-09T00:30Z&granularity=hour",
     "?range=7d&range=30d", "?days=7",
-  ]) await assert.rejects(get(query), { status: 400 }, query);
+  ]) {
+    await assert.rejects(get(query), { status: 400 }, query);
+    await assert.rejects(getAnalytics(query), { status: 400 }, query);
+  }
 });
 
 test("the reminder API syncs active items and lists open reminders by source", async (t) => {

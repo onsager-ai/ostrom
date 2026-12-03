@@ -877,7 +877,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v23"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v24"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -928,7 +928,7 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   for (const label of ["Command palette", "Copy Digest MD", "Host status", "Refresh dashboard"]) {
     assert.ok(html.includes(`aria-label="${label}"`));
   }
-  for (const label of ["Pending", "History", "Reminders", "Approve", "Reject", "Reply…", "Defer", "Needs attention", "Pulse", "Appearance",
+  for (const label of ["Pending", "History", "Reminders", "Approve", "Reject", "Reply…", "Defer", "Needs attention", "Appearance",
     "PRs & Merges", "Workers & Runs", "Activity & Spend", "Open-Source", "Published Posts", "Publications", "Blog Views", "7-Day Trend"]) {
     assert.ok(html.includes(label));
   }
@@ -991,7 +991,7 @@ test("preview gives controls and their groups pill corners and keeps row corners
   for (const [radius, expected] of [
     ["--radius-button", ["button", ".brand", ".nav-btn", ".circle-btn", ".chip", ".link-more", ".back-link", ".subtabs a",
       ".info-btn > span", ".skel-bar.skel-btn"]],
-    ["--radius-row", ["summary", ".ops-row a", "a.row", ".pulse-row", ".pulse-row > a", "a.data-row", "a.kpi-cell", ".mrow", ".inbox-item",
+    ["--radius-row", ["summary", ".ops-row a", "a.row", "a.data-row", "a.kpi-cell", ".mrow", ".inbox-item",
       ".cmd-item", ".fleet-item", ".fleet-lane-title", ".fleet-worker", ".fleet-idle-row", ".orchestration-session", ".control-list button"]],
   ] as const) {
     const shared = css.match(new RegExp(`([^{}]+)\\{\\s*border-radius: var\\(${radius}\\);\\s*\\}`))?.[1];
@@ -2295,18 +2295,18 @@ test("Home prioritizes owner decisions and keeps the Inbox and detail in its sta
   assert.equal(browser.element("page-title").textContent, "Home");
   const labels = previewText(view);
   for (const label of ["Needs attention", "2 pending ›", first.title, "<fixture recommendation>", followUp.title,
-    "Waiting", "past the 24h target", "Pulse", "1 active ›", "Platform", "Ship the platform",
-    "2/4 PRs", "Factory", "7 days ›", "Decision prompts"]) assert(labels.includes(label), label);
+    "Waiting", "past the 24h target", "Lanes", "All lanes ›", "1 active lane", "1 blocked · 0 running · 0 idle",
+    "Factory", "7 days ›", "Decision prompts"]) assert(labels.includes(label), label);
   // Only the header chip carries host status; Home has no fleet band and no KPI tiles repeating the sections.
   assert.equal(browser.element("host-count").textContent, "1/2 hosts");
-  assert.doesNotMatch(labels, /Fixture north|Control pairings|Fleet Hosts|Decisions Inbox|Active Lanes/);
-  assert(labels.indexOf("Needs attention") < labels.indexOf("Pulse") && labels.indexOf("Pulse") < labels.indexOf("Decision prompts"));
+  assert.doesNotMatch(labels, /Fixture north|Control pairings|Fleet Hosts|Decisions Inbox|Ship the platform|Stalled run/);
+  assert(labels.indexOf("Needs attention") < labels.indexOf("Lanes") && labels.indexOf("Lanes") < labels.indexOf("Decision prompts"));
   assert(labels.indexOf(first.title) < labels.indexOf(followUp.title));
   assert(!previewNodes(view).some(({ tag, href }) => ["form", "input", "textarea"].includes(tag) || href === "#control"));
   assert(previewNodes(view).some(({ href, textContent }) => href === "#decisions" && textContent === "2 pending ›"));
   assert(browser.element("mobile-nav").children.some(({ attrs }) => attrs.get("aria-label") === "Home, 2 pending"));
-  assert(previewNodes(view).some(({ href }) => href === "#lane/platform"));
-  assert(previewNodes(view).some(({ href, textContent }) => href === "#lanes" && textContent === "1 active ›"));
+  assert(!previewNodes(view).some(({ href }) => href === "#lane/platform"));
+  assert(previewNodes(view).some(({ href, textContent }) => href === "#lanes" && textContent === "All lanes ›"));
   assert.doesNotMatch(previewText(attention), /agent waits|Ship it/);
   assert.doesNotMatch(previewText(attention), /Chief PM decision|T3 wait must stay off Home|CI failure must stay off Home/);
   assert(previewNodes(view).some(({ className, textContent }) => className.includes("card-freshness") &&
@@ -2517,7 +2517,8 @@ test("Fleet pins stalled lanes and opens the blocker in Session Inspector", asyn
   await browserTurn();
   const view = browser.element("view");
   assert.match(previewText(view), /1 attention · 0 running · 0 idle/);
-  assert.match(previewText(view), /Needs attention.*Blocked lanes Platform Idle 3 alerts Ship the platform Platform · Control Plane Stalled run .*Inspect session.*Active lanes/);
+  assert.match(previewText(view), /Lane goals.*Blocked lanes Platform Idle 3 alerts Ship the platform Platform · Control Plane Stalled run .*Inspect session.*Active lanes/);
+  assert.doesNotMatch(previewText(view), /Needs attention|Decision updates/);
   const card = previewNodes(view).find(({ className }) => className.includes("fleet-attention"));
   assert(card);
   const manager = previewNodes(card).find(({ tag, textContent }) => tag === "button" && textContent === "Inspect session");
@@ -2670,7 +2671,7 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   assert.doesNotMatch(previewText(view), /Publish the verification report/);
 });
 
-test("Home Pulse prefers the newest unfinished goal over older unfinished and completed goals", async () => {
+test("Lanes prefers the newest unfinished goal over older unfinished and completed goals", async () => {
   const fixture = operationsFixture();
   const lanes = [
     { id: "pulse", slug: "pulse", name: "Pulse lane", status: "active", ownerAgentId: "manager-pulse" },
@@ -2706,17 +2707,20 @@ test("Home Pulse prefers the newest unfinished goal over older unfinished and co
     if (path === "/v1/goals") return goals;
     if (path.startsWith("/v1/decisions?")) return [];
     return fixture.responseFor(path);
-  }, { hash: "#home" });
+  }, { hash: "#lanes" });
   await browserTurn();
-  const pulse = previewNodes(browser.element("view")).find(({ className }) => className.includes("home-lanes"));
-  assert(pulse);
-  assert.match(previewText(pulse), /Newest unfinished goal/);
-  assert.match(previewText(pulse), /Newer tie update/);
-  assert.match(previewText(pulse), /Newest completed fallback/);
-  assert.doesNotMatch(previewText(pulse), /Missing week unfinished goal|Null week unfinished goal|Invalid update unfinished goal|Missing update unfinished goal|Older completed goal|Older unfinished goal|Older tie update|Older completed fallback/);
+  const view = browser.element("view");
+  const allLanes: PreviewTestElement | undefined = previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === "All lanes");
+  assert(allLanes);
+  allLanes.events.get("click")?.();
+  const labels = previewText(view);
+  assert.match(labels, /Newest unfinished goal/);
+  assert.match(labels, /Newer tie update/);
+  assert.match(labels, /Newest completed fallback/);
+  assert.doesNotMatch(labels, /Missing week unfinished goal|Null week unfinished goal|Invalid update unfinished goal|Missing update unfinished goal|Older completed goal|Older unfinished goal|Older tie update|Older completed fallback/);
 });
 
-test("Pulse and Fleet count the same active lanes and explain stale goals, waits and alerts", async () => {
+test("Home links to Lanes with the same blocked, running and idle counts", async () => {
   const fixture = operationsFixture();
   const now = "2026-12-03T09:00:00Z";
   const old = "2026-12-01T09:00:00Z";
@@ -2730,7 +2734,7 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
     ["archived", "Archived lane", "archived"],
   ].map(([id, name, status]) => ({ id, slug: id, name, status, ownerAgentId: `manager-${id}` }));
   const goals = [
-    { laneId: "percent", statement: `[Obj 3, 1] Dec 2-6 Stretch OKR: ${Array.from({ length: 12 }, (_, index) => `Pulse goal detail line ${index + 1} explains the next measurable key result`).join(" ")}`, metricUnit: "%", metricCurrent: 81, metricTarget: 100 },
+    { laneId: "percent", statement: "Verify the next measurable key result", metricUnit: "%", metricCurrent: 81, metricTarget: 100 },
     { laneId: "score", statement: "Weekly objective: Portfolio Dec: Collect the data", metricUnit: "score (0-1)", metricCurrent: 0.73, metricTarget: 0.7 },
     { laneId: "met", statement: "Weekly objective: Close the cases", metricUnit: "cases", metricCurrent: 30, metricTarget: 30 },
     { laneId: "review", statement: "Weekly objective: Land the change", metricUnit: "PRs", metricCurrent: 3, metricTarget: 3 },
@@ -2772,47 +2776,32 @@ test("Pulse and Fleet count the same active lanes and explain stale goals, waits
   }, { hash: "#home", mobile: true, globals: { Date: FixtureDate } });
   await browserTurn();
   const view = browser.element("view");
-  const pulse = previewNodes(view).find(({ className }) => className.includes("home-lanes"));
-  assert(pulse);
-  assert.match(previewText(view), /Top 4 of 5 active/);
-  const longPulseRow = previewNodes(pulse).find((node) => node.className.includes("pulse-row") && /Pulse goal detail line 1/.test(previewText(node)));
-  assert(longPulseRow);
-  const pulseToggle = previewNodes(longPulseRow).find(({ tag, textContent }) => tag === "button" && textContent === "More");
-  assert(pulseToggle);
-  const fullPulseGoal = Array.from({ length: 12 }, (_, index) => `Pulse goal detail line ${index + 1} explains the next measurable key result`).join(" ");
-  assert.equal(pulseToggle.attrs.get("aria-expanded"), "false");
-  assert.match(previewText(longPulseRow), /Pulse goal detail line 1 explains the next measurable key result.*…/);
-  assert.doesNotMatch(previewText(longPulseRow), /Pulse goal detail line 12/);
-  pulseToggle.events.get("click")?.();
-  assert.equal(pulseToggle.attrs.get("aria-expanded"), "true");
-  assert.equal(pulseToggle.textContent, "Less");
-  assert.match(previewText(longPulseRow), new RegExp(fullPulseGoal));
-  pulseToggle.events.get("click")?.();
-  assert.equal(pulseToggle.attrs.get("aria-expanded"), "false");
-  assert.match(previewText(pulse), /Collect the data.*Updated 2d ago · stale.*73% · target 70%/);
-  assert.match(previewText(pulse), /Waiting for input · Which review should proceed\? 3\/3 PRs/);
-  assert.match(previewText(pulse), /Target met Close the cases 30\/30 cases/);
-  const shortPulseRow = previewNodes(pulse).find((node) => node.className.includes("pulse-row") && /Collect the data/.test(previewText(node)));
-  assert(shortPulseRow);
-  assert.equal(previewNodes(shortPulseRow).some(({ tag, textContent }) => tag === "button" && textContent === "More"), false);
-  assert.doesNotMatch(previewText(pulse), /Obj 3|Stretch OKR|Weekly objective|Portfolio|81\/100|score \(0-1\)|Paused lane|Archived lane/);
+  const homeLanes: PreviewTestElement | undefined = previewNodes(view).find(({ className }) => className.includes("home-lanes"));
+  assert(homeLanes);
+  assert.equal(homeLanes.children.length, 1);
+  const [laneLink] = homeLanes.children;
+  assert(laneLink);
+  assert.equal(laneLink.tag, "a");
+  assert.equal(laneLink.className, "row");
+  assert.equal(laneLink.href, "#lanes");
+  assert.equal(previewText(laneLink), "5 active lanes 1 blocked · 1 running · 3 idle — lane alerts live on Lanes");
+  assert(previewNodes(laneLink).some(({ className }) => className === "dot st-risk"));
+  assert.doesNotMatch(previewText(view), /Score lane|Review lane|Collect the data|Which review should proceed|Weekly spend reached|Parked thread/);
 
   const attention = previewNodes(view).find(({ className }) => className.includes("home-decisions"));
   assert(attention);
   assert.match(previewText(attention), /Nothing needs you · Next digest at 13:00 UTC/);
   assert.doesNotMatch(previewText(attention), /Which review should proceed|Approve the replay|Weekly spend reached|Parked thread/);
 
-  browser.navigate("#lanes");
+  browser.click(laneLink);
   await browserTurn();
   assert.match(previewText(view), /1 attention · 1 running · 3 idle/);
   const reviewCard = previewNodes(view).find((node) => node.className.includes("fleet-card") &&
     !node.className.includes("fleet-cards") && /Review lane/.test(previewText(node)));
   assert(reviewCard);
   assert(previewNodes(reviewCard).some(({ className, textContent }) => className.includes("pill") && textContent === "1 alert"));
-  const headings = previewNodes(view).filter(({ textContent }) => ["Lane goals", "Needs attention"].includes(textContent));
-  assert.equal(headings.length, 2);
-  assert(headings.every(({ tag, className }) => tag === "h2" && className === "section-heading"));
-  assert.doesNotMatch(previewText(view), /Paused lane|Archived lane/);
+  assert.match(previewText(view), /Lane goals.*Blocked lanes.*Active lanes.*Quiet \/ idle/);
+  assert.doesNotMatch(previewText(view), /Needs attention|Decision updates|Paused lane|Archived lane/);
   previewNodes(view).find(({ textContent }) => textContent === "All lanes")?.events.get("click")?.();
   assert.match(previewText(view), /Paused and archived.*Paused lane.*Archived lane/);
   assert.match(previewText(view), /1 attention · 1 running · 3 idle/);
@@ -2974,7 +2963,8 @@ test("Lanes opens Fleet by default and Orchestration filters the tracked T3 sess
   await browserTurn();
   assert.equal(tab("Fleet")?.attrs.get("aria-current"), "page");
   assert.equal(tab("Orchestration")?.href, "#lanes/orchestration");
-  assert.match(previewText(view), /Needs attention .*Lane goals .*Active All lanes/);
+  assert.match(previewText(view), /Lane goals .*Active All lanes/);
+  assert.doesNotMatch(previewText(view), /Needs attention|Decision updates/);
   browser.navigate("#lanes/orchestration");
   await browserTurn();
   assert.equal(tab("Orchestration")?.attrs.get("aria-current"), "page");
@@ -3011,7 +3001,7 @@ test("Lanes opens Fleet by default and Orchestration filters the tracked T3 sess
     ["#control", /Threads Machine Pairing Audit Trail/],
     ["#more", /Control Threads, pairing and audit/],
     ["#decisions", /Approve cutover/],
-    ["#overview", /Pulse.*Platform/],
+    ["#overview", /Needs attention.*Lanes All lanes ›.*1 active lane/],
     ["#lanes/topology/platform", /Lane topology/],
     ["#lane/platform", /PRs & Merges.*Workers & Runs/],
   ] as const) {
@@ -3462,7 +3452,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v23", "ostrom-shell-v18", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v24", "ostrom-shell-v18", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"],
       ["ostrom-preview-theme", "system"], ["ostrom-preview-trends-series", '["shippedUnits"]'],
@@ -3911,11 +3901,11 @@ test("Settings shows its observed SLO, probe freshness and running build", async
   assert.match(previewText(view), /Availability \(SLO\) 99\.9% · 30d/);
 });
 
-test("Pulse freshness uses the newest goal across all active lanes", async () => {
+test("Home Lanes freshness uses the newest goal across all active lanes", async () => {
   const fixture = operationsFixture();
   const now = Date.parse("2026-12-03T08:00:00Z");
   class FixedDate extends Date {
-    static override now() { return now; }
+    static override now(): number { return now; }
   }
   const lanes = Array.from({ length: 5 }, (_, index) => ({ ...fixture.lane,
     id: `lane-${index}`, slug: `lane-${index}`, name: `Lane ${index}` }));
@@ -3929,7 +3919,12 @@ test("Pulse freshness uses the newest goal across all active lanes", async () =>
     return fixture.responseFor(path);
   }, { hash: "#home", globals: { Date: FixedDate } });
   await browserTurn();
-  const freshness = previewNodes(browser.element("view")).find(({ className, textContent }) =>
+  const view = browser.element("view");
+  const laneLink: PreviewTestElement | undefined = view.querySelector(".home-lanes")?.querySelector("a") ?? undefined;
+  assert(laneLink);
+  assert.equal(previewText(laneLink), "5 active lanes 0 running · 5 idle — lane alerts live on Lanes");
+  assert(previewNodes(laneLink).some(({ className }) => className === "dot st-waiting"));
+  const freshness = previewNodes(view).find(({ className, textContent }) =>
     className.includes("card-freshness") && textContent.includes("Ostrom goals"));
   assert.equal(freshness?.textContent, "Updated 5m ago · 3 of 5 lanes updated in 24h · Ostrom goals");
 });

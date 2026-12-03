@@ -12,13 +12,15 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view .home-decisions .t1:text-is("Approve the mobile release")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view h2:text-is("Pulse")' }, expected: visible }
+        with: { locator: { css: '#view h2:text-is("Lanes")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .row:has-text("Release Engineering")' }, expected: visible }
+        with: { locator: { css: '#view .home-lanes a[href="#lanes"]' }, expected: visible }
   lanes:
     steps:
       - uses: ui/assert-element
         with: { locator: { css: '#view h2:text-is("Active lanes")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view h2:text-is("Needs attention")' }, expected: hidden }
       - uses: ui/assert-element
         with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .pill:text-is("Running")' }, expected: visible }
       - uses: ui/assert-element
