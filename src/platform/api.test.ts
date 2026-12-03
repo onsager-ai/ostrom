@@ -140,6 +140,8 @@ test("health and dashboard retain live work and cap recent agents across a large
     addAgent("active", "first", "active"), addAgent("waiting", "second", "waiting"), addAgent("open-wait", "third"),
   ];
   store.updateLane("first", { ownerAgentId: "owner" });
+  store.upsertT3HostState({ hostId: connector.hostId, label: "Fixture host", mcpUrl: "http://127.0.0.1/mcp",
+    originNamespace: null, connectionState: "connected" });
   store.recordT3Wait({ hostId: connector.hostId, threadId: "open-wait", requestId: "fixture-wait",
     kind: "user_input", questions: null, occurredAt: old });
   const liveStatuses = ["running", "waiting_input", "waiting_approval", "stalled"] as const;

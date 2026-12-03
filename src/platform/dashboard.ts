@@ -75,7 +75,10 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     const started = performance.now();
     const method = body === undefined ? "GET" : "POST";
     const pathname = proxyLogPath(path.split("?", 1)[0]!);
+    let failureLogged = false;
     const logError = (reason: string) => {
+      if (failureLogged) return;
+      failureLogged = true;
       console.error("Platform API proxy failure", { method, pathname, elapsedMs: Math.round(performance.now() - started), reason });
     };
     const upstream = request({ socketPath, method, path,
