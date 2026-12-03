@@ -4,7 +4,7 @@ import { join } from "node:path";
 const [, , output, bundle] = process.argv;
 const verdict = JSON.parse(await readFile(join(output, "duhem-verdict.json"), "utf8"));
 const destinations = ["home", "lanes", "analytics", "lane-detail", "session-inspector"];
-const variants = ["360-light", "360-dark", "390-light", "390-dark"];
+const variants = ["360-light", "360-dark", "390-light", "390-dark", "1280-light", "1280-dark"];
 const expected = new Map(destinations.flatMap((destination, i) =>
   variants.map((variant, j) => [`AC-${i + 1}.${j + 1}`, `${destination}-${variant}.png`])));
 const events = (await readFile(join(bundle, "events.jsonl"), "utf8")).trimEnd().split("\n").map((line) => JSON.parse(line));
