@@ -480,6 +480,7 @@ test("reconciliation records explicit delegation and active awaited children", a
 });
 
 test("reconcile clears stale requests on finished, archived, removed, and background-wait threads", async () => {
+  const earlier = "2026-11-27T00:59:00.000Z";
   const finished = ["completed", "cancelled", "failed", "interrupted"].map((status) => ({
     ...idleThread(status), status, pendingRequestCount: 1,
   }));
