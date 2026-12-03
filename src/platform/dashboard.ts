@@ -164,7 +164,8 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     if (publicOrigin === undefined && !authorized(authorization)) {
       return send(outgoing, 401, "Unauthorized");
     }
-    proxy(outgoing, path, undefined, pathname.startsWith("/v1/m4/") && assertions?.length === 1 ? assertions[0] : undefined);
+    const forwardAccess = pathname === "/v1/dashboard" || pathname === "/v1/health/summary" || pathname.startsWith("/v1/m4/");
+    proxy(outgoing, path, undefined, forwardAccess && assertions?.length === 1 ? assertions[0] : undefined);
   });
   // Node delivers CONNECT outside the ordinary request handler.
   server.on("connect", (_incoming, socket) => {

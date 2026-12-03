@@ -14,7 +14,8 @@ import { runConnectorCli } from "./connector-cli.ts";
 import { computeKeyFingerprint, generateEd25519Keypair } from "./connector-protocol.ts";
 import { readConnectorState, writeConnectorState } from "./connector-state.ts";
 import type { ConnectorState } from "./connector-state.ts";
-import { authorizeConnectorT3 } from "./connector-t3-oauth.ts";
+import { authorizeConnectorT3, revokeConnectorT3Token } from "./connector-t3-oauth.ts";
+import { runOstromCli } from "./ostrom-cli.ts";
 
 const hostId = "fixture-host";
 const t3EnvironmentId = "fixture-environment";
@@ -38,8 +39,8 @@ async function serve(t: TestContext, listener: RequestListener): Promise<string>
 
 async function fixture(t: TestContext, {
   runtimeMode = "approval-required", tokenScope = scope, claims = { rtc: "approval-required", scopes: scope.split(" ") },
-  allowAnonymous = false,
-}: { runtimeMode?: string; tokenScope?: string | null; claims?: object; allowAnonymous?: boolean } = {}) {
+  allowAnonymous = false, outbox = false, revokeStatus = 200,
+}: { runtimeMode?: string; tokenScope?: string | null; claims?: object; allowAnonymous?: boolean; outbox?: boolean; revokeStatus?: number } = {}) {
   const root = await mkdtemp(join(tmpdir(), "ostrom-connector-oauth-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const tokenPath = join(root, "ostrom", "t3-local-token");
@@ -64,7 +65,8 @@ async function fixture(t: TestContext, {
         [redirectUri] = registration.redirect_uris;
         assert.match(redirectUri, /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
         assert.deepEqual(registration, {
-          client_name: "Ostrom host connector", redirect_uris: [redirectUri], grant_types: ["authorization_code"],
+          client_name: outbox ? "Ostrom decision outbox" : "Ostrom host connector",
+          redirect_uris: [redirectUri], grant_types: ["authorization_code"],
           response_types: ["code"], token_endpoint_auth_method: "none",
         });
         return reply(201, { client_id: "fixture-client" });
@@ -75,7 +77,7 @@ async function fixture(t: TestContext, {
         assert(form.get("token") === token);
         assert.equal(form.get("token_type_hint"), "access_token");
         revocations++;
-        return response.writeHead(200).end();
+        return response.writeHead(revokeStatus).end();
       }
       assert.equal(request.url, "/oauth/mcp/token");
       assert.equal(form.get("grant_type"), "authorization_code");
@@ -131,7 +133,7 @@ async function fixture(t: TestContext, {
     t.after(() => { stdin.destroy(); });
     let output = "";
     const approval = Promise.withResolvers<URL>();
-    const status = runConnectorCli(args, {
+    const status = (outbox ? runOstromCli : runConnectorCli)(args, {
       stdin, env: {
         XDG_CONFIG_HOME: root, OSTROM_CONNECTOR_STATE_DIR: stateDir, OSTROM_T3_URL: t3Url, OSTROM_T3_OAUTH_ORIGIN: oauthOrigin,
         OSTROM_CONNECTOR_SERVER: serverUrl, OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT: computeKeyFingerprint(serverKeys.publicKeySpki),
@@ -166,7 +168,7 @@ async function fixture(t: TestContext, {
     };
   }
   return {
-    tokenPath, stateDir, token, code, t3Url, oauthOrigin, toolCalls, pairRequests, exchanges, run, revocations: () => revocations,
+    root, tokenPath, stateDir, token, code, t3Url, oauthOrigin, toolCalls, pairRequests, exchanges, run, revocations: () => revocations,
     recordApprovalUrl(url: URL) { approvalUrl = url; },
     async seedState() {
       const keys = generateEd25519Keypair();
@@ -180,6 +182,58 @@ async function fixture(t: TestContext, {
     },
   };
 }
+
+test("decision outbox authorizes its own client and revokes the dedicated token without pairing", { timeout: 8_000 }, async (t) => {
+  const f = await fixture(t, { outbox: true });
+  const decoy = join(f.root, "connector-token");
+  const flow = f.run(["decision", "outbox-auth", "--timeout-sec", "7"], decoy);
+  flow.stdin.end((await flow.redirect()).href + "\n");
+  assert.equal(await flow.status, 0, flow.output());
+  assert.match(flow.output(), /choose approval-required access within the 7-second callback window/);
+  assert(!flow.output().includes(f.code) && !flow.output().includes(f.token));
+  assert.equal((await stat(f.tokenPath)).mode & 0o777, 0o600);
+  assert((await readFile(f.tokenPath, "utf8")).trim() === f.token);
+  assert.deepEqual(await readdir(f.root), ["ostrom"]);
+  assert.deepEqual(await readdir(dirname(f.tokenPath)), ["t3-local-token"]);
+  assert.deepEqual(f.pairRequests, []);
+
+  const revoke = f.run(["decision", "outbox-revoke", "--t3-url", f.t3Url, "--t3-oauth-origin", f.oauthOrigin,
+    "--t3-token-path", f.tokenPath]);
+  assert.equal(await revoke.status, 0, revoke.output());
+  assert(!revoke.output().includes(f.token));
+  assert.equal(f.revocations(), 1);
+  assert.deepEqual(f.exchanges, ["/oauth/mcp/register", "/oauth/mcp/token", "/oauth/mcp/revoke"]);
+  await assert.rejects(stat(f.tokenPath), { code: "ENOENT" });
+});
+
+for (const [options, message] of [
+  [{ runtimeMode: "full-access" }, /granted full-access/],
+  [{ tokenScope: "orchestration:read" }, /granted read-only/],
+  [{ tokenScope: scope + " settings:write" }, /scopes outside approval-required/],
+] as const) {
+  test(`decision outbox rejects a grant matching ${message.source}`, { timeout: 8_000 }, async (t) => {
+    const f = await fixture(t, { ...options, outbox: true });
+    const flow = f.run(["decision", "outbox-auth"]);
+    flow.stdin.end((await flow.redirect()).href + "\n");
+    assert.equal(await flow.status, 1, flow.output());
+    assert.match(flow.output(), message);
+    assert(!flow.output().includes(f.code) && !flow.output().includes(f.token));
+    assert.equal(f.revocations(), 1);
+    await assert.rejects(stat(f.tokenPath), { code: "ENOENT" });
+    assert.deepEqual(f.pairRequests, []);
+  });
+}
+
+test("revocation still removes the token when the T3 OAuth endpoint rejects the request", async (t) => {
+  const f = await fixture(t, { revokeStatus: 500 });
+  await mkdir(dirname(f.tokenPath), { mode: 0o700 });
+  await writeFile(f.tokenPath, f.token + "\n", { mode: 0o600 });
+  await assert.rejects(revokeConnectorT3Token({
+    t3Url: f.t3Url, t3TokenPath: f.tokenPath, oauthOrigin: f.oauthOrigin, signal: AbortSignal.timeout(5_000),
+  }), /Removed the local token, but T3 revocation failed/);
+  assert.deepEqual(f.exchanges, ["/oauth/mcp/revoke"]);
+  await assert.rejects(stat(f.tokenPath), { code: "ENOENT" });
+});
 
 for (const via of ["HTTP", "stdin"] as const) {
   test(`T3 OAuth pairs with PKCE and a mode-0600 token using the ${via} callback`, { timeout: 8_000 }, async (t) => {

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { OutgoingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
@@ -1474,6 +1474,92 @@ async function decisionWriteFixture(t: TestContext, now: () => string | Date = (
     post<{ confirmationToken: string }>("/v1/m4/confirmations", { decisionId, action: `decision_${action}` });
   return { access, store, client, socketPath, wire, post, issue };
 }
+
+test("only a verified allowlisted Access subject can pin the owner and start the decision outbox", async (t) => {
+  const log = t.mock.method(console, "log", () => {});
+  const { access, store, socketPath, wire, issue } = await decisionWriteFixture(t, undefined, { OSTROM_M4_OWNER_SUB: undefined });
+  const pin = join(dirname(socketPath), "ostrom", "owner-sub.pin");
+  const drain = t.mock.method(store, "pendingDecisionDeliveries");
+  const dashboard = (assertion: string) => rawRequest(socketPath, "GET", "/v1/dashboard", { "cf-access-jwt-assertion": assertion });
+  for (const assertion of [
+    access.assertion(decisionOwner.email, { sub: decisionOwner.sub }).replace(/\.[^.]+$/, ".invalid"),
+    access.assertion(decisionOwner.email, { sub: decisionOwner.sub, exp: 1 }),
+    access.assertion("viewer@example.test", { sub: decisionOwner.sub }),
+    access.assertion(decisionOwner.email, { sub: " " }),
+  ]) {
+    assert.equal((await dashboard(assertion)).status, 200);
+    assert.equal(existsSync(pin), false);
+  }
+  assert.equal(drain.mock.callCount(), 0);
+  assert.equal(log.mock.callCount(), 0);
+  assert.equal((await dashboard(access.assertion(decisionOwner.email.toUpperCase(), { sub: decisionOwner.sub }))).status, 200);
+  assert.equal(readFileSync(pin, "utf8"), decisionOwner.sub + "\n");
+  assert.equal(statSync(pin).mode & 0o777, 0o600);
+  assert.equal(statSync(dirname(pin)).mode & 0o777, 0o700);
+  assert.deepEqual(log.mock.calls.map(({ arguments: args }) => args), [["sub pinned"]]);
+  assert.equal(drain.mock.callCount(), 1);
+
+  const decision = store.createDecision(entry);
+  const confirmation = await issue(decision.id, "approve");
+  const other = { "cf-access-jwt-assertion": access.assertion(decisionOwner.email, { sub: "different-subject" }) };
+  assert.equal((await wire("/v1/m4/confirmations", { action: "decision_approve", decisionId: decision.id }, other)).status, 403);
+  assert.equal((await wire(`/v1/m4/decisions/${decision.id}/resolve`, { action: "approve", ...confirmation }, other)).status, 403);
+  assert.equal(readFileSync(pin, "utf8"), decisionOwner.sub + "\n");
+  assert.equal(log.mock.callCount(), 1);
+});
+
+test("an existing private owner pin wins an exclusive-create race and survives restart", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-owner-pin-"));
+  const pin = join(directory, "custom.pin");
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const log = t.mock.method(console, "log", () => {});
+  const { access, store, socketPath, issue, wire } = await decisionWriteFixture(t, undefined, {
+    OSTROM_M4_OWNER_SUB: undefined, OSTROM_M4_OWNER_SUB_FILE: pin,
+  });
+  writeFileSync(pin, `  ${decisionOwner.sub}\n`, { mode: 0o600 });
+  assert.deepEqual(await m4Get(socketPath, access.assertion(decisionOwner.email, { sub: "different-subject" }))("/v1/health"), { ok: true });
+  const decision = store.createDecision(entry);
+  assert.equal((await wire("/v1/m4/confirmations", { action: "decision_approve", decisionId: decision.id }, {
+    "cf-access-jwt-assertion": access.assertion(decisionOwner.email, { sub: "different-subject" }),
+  })).status, 403);
+  assert(await issue(decision.id, "approve"));
+  assert.equal(readFileSync(pin, "utf8"), `  ${decisionOwner.sub}\n`);
+
+  const restarted = await decisionWriteFixture(t, undefined, {
+    OSTROM_M4_OWNER_SUB: undefined, OSTROM_M4_OWNER_SUB_FILE: pin,
+  });
+  rmSync(pin);
+  assert(await restarted.issue(restarted.store.createDecision(entry).id, "approve"));
+  assert.equal(existsSync(pin), false);
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("startup rejects an unsafe owner pin unless an explicit owner subject takes precedence", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-owner-pin-"));
+  const store = PlatformStore.open(":memory:");
+  t.after(() => {
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const pin = join(directory, "owner-sub.pin");
+  const target = join(directory, "target");
+  writeFileSync(target, "different-subject\n", { mode: 0o600 });
+  symlinkSync(target, pin);
+  const options = { store, socketPath: join(directory, "platform.sock"), env: { OSTROM_M4_OWNER_SUB_FILE: pin } };
+  await assert.rejects(startPlatformApiServer(options), { code: "ELOOP" });
+  const explicit = await decisionWriteFixture(t, undefined, { OSTROM_M4_OWNER_SUB_FILE: pin });
+  assert(await explicit.issue(explicit.store.createDecision(entry).id, "approve"));
+  assert.equal(readFileSync(target, "utf8"), "different-subject\n");
+  rmSync(pin);
+  writeFileSync(pin, "different-subject\n", { mode: 0o600 });
+  chmodSync(pin, 0o640);
+  await assert.rejects(startPlatformApiServer(options), /mode 0600/);
+  chmodSync(pin, 0o604);
+  await assert.rejects(startPlatformApiServer(options), /mode 0600/);
+  chmodSync(pin, 0o600);
+  writeFileSync(pin, "\n");
+  await assert.rejects(startPlatformApiServer(options), /pin must be non-empty/);
+});
 
 test("owner decision confirmations and writes require signed subject, email and the dashboard headers", async (t) => {
   const { store, access, wire, issue } = await decisionWriteFixture(t);

@@ -79,8 +79,9 @@ interface T3CodeExchangeOptions {
   access?: T3OAuthAccess;
 }
 
-async function oauthRequest(url: string | URL, operation: string, body?: URLSearchParams | string): Promise<Response> {
-  const transport = { redirect: "error", signal: AbortSignal.timeout(15_000) } as const;
+async function oauthRequest(url: string | URL, operation: string, body?: URLSearchParams | string, signal?: AbortSignal): Promise<Response> {
+  const timeout = AbortSignal.timeout(15_000);
+  const transport = { redirect: "error", signal: signal === undefined ? timeout : AbortSignal.any([timeout, signal]) } as const;
   const response = await fetch(url, body === undefined ? transport : {
     ...transport,
     method: "POST",
@@ -217,9 +218,9 @@ export async function exchangeAuthorizationCode(tokenEndpoint: string | URL, opt
   return { accessToken: token.access_token, expiresAt: now + token.expires_in * 1000 };
 }
 
-export async function revokeOAuthToken(revocationEndpoint: string | URL, token: string): Promise<void> {
+export async function revokeOAuthToken(revocationEndpoint: string | URL, token: string, signal?: AbortSignal): Promise<void> {
   const response = await oauthRequest(
-    revocationEndpoint, "revocation", new URLSearchParams({ token, token_type_hint: "access_token" }),
+    revocationEndpoint, "revocation", new URLSearchParams({ token, token_type_hint: "access_token" }), signal,
   );
   await response.body?.cancel();
 }

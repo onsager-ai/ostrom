@@ -21,9 +21,11 @@ import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, pageViewTab
 import type { KirznerCollectionOptions } from "./adoption.ts";
 import { remoteTransport } from "./cli-transport.ts";
 import type { SshRunner } from "./cli-transport.ts";
-import { defaultHostsConfigPath, loadAdoptionProducts, loadAdoptionTokens,
+import { defaultConnectorT3TokenPath, defaultHostsConfigPath, loadAdoptionProducts, loadAdoptionTokens,
   loadPlatformHosts, loadTrackedRepos } from "./config.ts";
 import type { PlatformT3Host } from "./config.ts";
+import { defaultLocalT3Url } from "./connector-state.ts";
+import { authorizeConnectorT3, defaultT3OAuthTimeoutMs, revokeConnectorT3Token } from "./connector-t3-oauth.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
 import { pollGitHubPrs, syncTrackedRepoMerges } from "./github-observer.ts";
 import { defaultNativeT3DbPath, readNativeT3OwnerInteractions } from "./owner-interactions.ts";
@@ -49,6 +51,9 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
   decision verify <decision-id>
   decision verify <audit-id> [--action approved|deferred]
   decision verify --audit <audit-id> [--action approved|deferred]
+  decision outbox-auth [--t3-url URL] [--t3-oauth-origin ORIGIN] [--t3-token-path PATH]
+                       [--callback-port PORT] [--timeout-sec SEC]
+  decision outbox-revoke [--t3-url URL] [--t3-oauth-origin ORIGIN] [--t3-token-path PATH]
   lane create --slug SLUG --name NAME [--priority N] [--owner-agent ID]
   lane list
   lane show <slug>
@@ -222,6 +227,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
 
 const goalSetFlags = "statement metric target current unit week plan approved-decision";
 const goalCompleteFlags = "week current";
+const outboxAuthFlags = "t3-url t3-oauth-origin t3-token-path";
 const commands = new Map<string, { operands: number; optionalOperand?: boolean; flags: string }>([
   ["decision create", { operands: 0, flags: "title authority category urgency recommendation requested-by lane evidence options expires-at" }],
   ["decision list", { operands: 0, flags: "status authority urgency lane" }],
@@ -229,6 +235,8 @@ const commands = new Map<string, { operands: number; optionalOperand?: boolean; 
   ["decision answer", { operands: 1, flags: "status by answer rationale" }],
   ["decision supersede", { operands: 1, flags: "by-decision by rationale" }],
   ["decision verify", { operands: 1, optionalOperand: true, flags: "audit action" }],
+  ["decision outbox-auth", { operands: 0, flags: `${outboxAuthFlags} callback-port timeout-sec` }],
+  ["decision outbox-revoke", { operands: 0, flags: outboxAuthFlags }],
   ["lane create", { operands: 0, flags: "slug name priority owner-agent" }],
   ["lane list", { operands: 0, flags: "" }],
   ["lane show", { operands: 1, flags: "" }],
@@ -826,6 +834,43 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
     flags.delete("--socket");
     const { command, operand } = validateCommand(args, flags, !unified);
     if (db?.trim() === "" || socket?.trim() === "") throw new UsageError("database and socket paths must be non-empty");
+
+    if (command === "decision outbox-auth" || command === "decision outbox-revoke") {
+      const { optional } = flagReaders(flags);
+      const t3Url = optional("t3-url") ?? env["OSTROM_T3_URL"] ?? defaultLocalT3Url;
+      const t3TokenPath = optional("t3-token-path") ?? defaultConnectorT3TokenPath(env);
+      const oauthOrigin = optional("t3-oauth-origin") ?? env["OSTROM_T3_OAUTH_ORIGIN"];
+      if (!t3TokenPath.trim()) throw new UsageError("--t3-token-path requires a non-empty path");
+      const signal = new AbortController().signal;
+      if (command === "decision outbox-revoke") {
+        const revoked = await revokeConnectorT3Token({ t3Url, t3TokenPath, oauthOrigin, signal });
+        stdout.write(json ? `${JSON.stringify({ revoked })}\n` : revoked
+          ? "Decision outbox token revoked.\n" : "No local decision outbox token found.\n");
+        return 0;
+      }
+      const callbackPort = parseNumber(optional("callback-port"), "callback-port");
+      if (callbackPort !== undefined && (!Number.isInteger(callbackPort) || callbackPort < 1 || callbackPort > 65_535)) {
+        throw new UsageError("--callback-port must be an integer from 1 to 65535");
+      }
+      const timeoutSec = parseNumber(optional("timeout-sec"), "timeout-sec") ?? defaultT3OAuthTimeoutMs / 1000;
+      if (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec * 1000 > 2_147_483_647) {
+        throw new UsageError("--timeout-sec must be an integer from 1 to 2147483");
+      }
+      await authorizeConnectorT3({
+        t3Url, t3TokenPath, signal, clientName: "Ostrom decision outbox", timeoutMs: timeoutSec * 1000,
+        oauth: {
+          oauthOrigin, callbackPort: callbackPort ?? 0, input: io.stdin ?? (process.stdin.isTTY ? stdin : undefined),
+          onApproval: (url) => {
+            (json ? stderr : stdout).write(
+              `Open this URL and choose approval-required access within the ${timeoutSec}-second callback window.\n${url.href}\n`
+              + "If the browser cannot reach the callback, paste the redirected URL here and press Enter.\n",
+            );
+          },
+        },
+      });
+      stdout.write(json ? `${JSON.stringify({ authorized: true })}\n` : "Decision outbox token saved.\n");
+      return 0;
+    }
 
     const hostsConfig = flags.get("--hosts-config");
     const explicitTokensDir = flags.get("--tokens-dir");
