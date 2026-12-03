@@ -65,14 +65,17 @@ export function createServerWritePolicyConfig(settings: {
   chiefPmEnvironmentId?: string | null | undefined;
   protectedSessionIds?: readonly string[];
   ownerEmails: readonly string[];
-  ownerSub?: string | undefined;
+  ownerSub?: string | (() => string | undefined) | undefined;
 }): ServerWritePolicyConfig {
+  const { ownerSub } = settings;
   return Object.freeze({
     [serverWritePolicyConfigBrand]: true as const,
     chiefPmSessionId: settings.chiefPmSessionId?.trim().toLowerCase() || null,
     chiefPmEnvironmentId: settings.chiefPmEnvironmentId?.trim().toLowerCase() || null,
     protectedSessionIds: Object.freeze((settings.protectedSessionIds ?? []).map((id) => id.trim().toLowerCase())),
-    ownerSub: settings.ownerSub?.trim() || null,
+    get ownerSub() {
+      return (typeof ownerSub === "function" ? ownerSub() : ownerSub)?.trim() || null;
+    },
     ownerEmails: Object.freeze(Object.assign(settings.ownerEmails.map(normalizeEmail), {
       [serverOwnerAllowlistBrand]: true as const,
     })),

@@ -95,6 +95,29 @@ the daemon's Unix socket at
 read-only commands can inspect `OSTROM_DB` directly while the daemon is down;
 mutating controls require the daemon.
 
+## Dashboard decision delivery
+
+On the platform service host, run `ostrom decision outbox-auth`, open the printed URL, and choose
+`approval-required` within the callback window (120 seconds by default, configurable with
+`--timeout-sec`). The OAuth client is named `Ostrom decision outbox`. Its only scopes are
+`orchestration:read` and `orchestration:operate`. Ostrom saves the token with mode `0600` at
+`~/.config/ostrom/t3-local-token` (under `$XDG_CONFIG_HOME/ostrom` when set). If the service uses a
+custom `OSTROM_T3_TOKEN_PATH`, pass that path with `--t3-token-path`. The outbox sends only to the
+configured Chief of Staff session and environment. Keep the supervisor's existing read-only grant.
+
+To revoke access, run `ostrom decision outbox-revoke` with the same OAuth origin and token path.
+You can also revoke the `Ostrom decision outbox` client in T3 Code and delete the local token file.
+If T3 revocation fails after the CLI removes the file, revoke the client in T3 Code.
+
+With `OSTROM_M4_OWNER_SUB` unset, the first request with a verified Cloudflare Access assertion
+for an allowlisted owner and a valid subject writes `owner-sub.pin` once. Sign into the dashboard
+to trigger the pin. The service logs `sub pinned` and starts the outbox when the Chief of Staff
+destination is configured. The file is mode `0600` in `~/.local/state/ostrom` (under
+`$XDG_STATE_HOME/ostrom` when set). Use `OSTROM_M4_OWNER_SUB_FILE` to override the path.
+The service reloads the pin on restart and rejects symlinks or files with broader permissions.
+Decision writes require one configured owner email and the matching subject.
+An explicit `OSTROM_M4_OWNER_SUB` takes precedence over the file.
+
 ## Model discovery and selections
 
 `ostrom-legacy models` lists the cached Claude and Codex catalogs, allowed selections, efforts,
