@@ -97,7 +97,7 @@ async function serviceWorker(network: Network, { immediateTimeout = false, delet
   }
   const request = (path: string, { method = "GET", mode = path === "/" ? "navigate" : "no-cors", host = origin } = {}) =>
     ({ request: { url: `${host}${path}`, method, mode } });
-  const shell = () => [...(stores.get("ostrom-shell-v15")?.keys() ?? [])].sort();
+  const shell = () => [...(stores.get("ostrom-shell-v16")?.keys() ?? [])].sort();
   return { stores, posted, clientQueries, deletedDatabases, fetches, dispatch, request, shell };
 }
 
@@ -201,14 +201,14 @@ test("activation drops older Ostrom caches and announces the new shell to window
   worker.stores.set("ostrom-shell-v14", new Map());
   worker.stores.set("unrelated", new Map());
   await worker.dispatch("activate");
-  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v15", "unrelated"]);
+  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v16", "unrelated"]);
   assert.deepEqual(worker.clientQueries, [{ claimed: true, options: { type: "window" } }]);
   assert.deepEqual(worker.posted, [
-    { type: "ostrom-shell-updated", version: "ostrom-shell-v15" },
-    { type: "ostrom-shell-updated", version: "ostrom-shell-v15" },
+    { type: "ostrom-shell-updated", version: "ostrom-shell-v16" },
+    { type: "ostrom-shell-updated", version: "ostrom-shell-v16" },
   ]);
   await worker.dispatch("message", { data: { type: "IGNORED" } });
-  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v15", "unrelated"]);
+  assert.deepEqual([...worker.stores.keys()].sort(), ["ostrom-shell-v16", "unrelated"]);
   assert.deepEqual(worker.deletedDatabases, []);
   await worker.dispatch("message", { data: { type: "PURGE_CACHE" } });
   assert.deepEqual([...worker.stores.keys()], ["unrelated"]);
