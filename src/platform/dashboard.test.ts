@@ -877,7 +877,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v20"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v21"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -1027,9 +1027,10 @@ test("preview sets the app viewport and keeps form fields above the iOS focus-zo
 const accessCacheScope = "a".repeat(24);
 
 async function previewFunctions(proxy: boolean, responseFor: (path: string, options: RequestInit) => unknown = () => ({ status: "approved" }),
-  { hash, blockedStorage = false, mobile = false, globals = {}, respond }: {
+  { hash, blockedStorage = false, mobile = false, globals = {}, respond, storage = new Map<string, string>() }: {
     hash?: string; blockedStorage?: boolean; mobile?: boolean; globals?: Record<string, unknown>;
     respond?: (path: string, options: RequestInit) => object | undefined;
+    storage?: Map<string, string>;
   } = {}) {
   const script = await dashboardScript("./dashboard-v2.html");
   const calls: { path: string; options: RequestInit }[] = [];
@@ -1092,7 +1093,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   element("shell-reload").hidden = true;
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
-    ({ read, decisionsView, decisionContent, goalDetails, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
+    ({ read, decisionsView, decisionContent, goalDetails, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, flexibleFactoryChart, analyticsView, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
       number, percent, hoursText, seriesDefs, nextDigestText,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
@@ -1129,8 +1130,8 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
       if (timer && timers.get(timer.delay) === timer.fire) timers.delete(timer.delay);
     },
     localStorage: {
-      getItem() { if (blockedStorage) throw new Error("Storage blocked"); return null; },
-      setItem() { if (blockedStorage) throw new Error("Storage blocked"); },
+      getItem(key: string) { if (blockedStorage) throw new Error("Storage blocked"); return storage.get(key) ?? null; },
+      setItem(key: string, value: string) { if (blockedStorage) throw new Error("Storage blocked"); storage.set(key, value); },
     },
     history,
     location, URL, URLSearchParams, AbortSignal,
@@ -1635,6 +1636,109 @@ test("daily activity labels the latest UTC day as partial and gives completed ba
   } finally {
     store.close();
   }
+});
+
+test("Analytics tabs use accessible line icons and show only the active label", async () => {
+  const { functions } = await previewFunctions(true, operationsFixture().responseFor);
+  const target = mockPreviewElement("div");
+  functions.analyticsView(target);
+  const tabs = target.children[0]?.children.slice(0, 4) ?? [];
+  assert.deepEqual(tabs.map((tab) => tab.attrs.get("aria-label")), ["Spend", "Throughput", "Quality", "Adoption"]);
+  for (const tab of tabs) {
+    assert.equal(tab.title, tab.attrs.get("aria-label"));
+    const icon = tab.children[0];
+    assert.equal(icon?.tag, "svg");
+    assert.equal(icon.attrs.get("width"), "18");
+    assert.equal(icon.attrs.get("stroke-width"), "1.75");
+    assert.equal(tab.children[1]?.className, "tab-label");
+  }
+  assert.equal(tabs[0]?.attrs.get("aria-current"), "location");
+  tabs[2]?.events.get("click")?.();
+  assert.equal(tabs[0]?.attrs.has("aria-current"), false);
+  assert.equal(tabs[2]?.attrs.get("aria-current"), "location");
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /\.analytics-tab \.tab-label \{ display: none \}/);
+  assert.match(html, /\.analytics-tab\[aria-current\] \.tab-label \{ display: inline \}/);
+  assert.match(html, /aria-label", "More analytics sections"/);
+  assert.doesNotMatch(html.slice(html.indexOf("const analyticsIcons"), html.indexOf("function blurPointerControl")), /[\u{1f300}-\u{1faff}]/u);
+});
+
+test("flexible Factory trends select eight series, retain exact values and persist only preferences", async () => {
+  const storage = new Map<string, string>();
+  const { functions } = await previewFunctions(true, undefined, { storage });
+  const data = { granularity: "day", s5BaselinePerBucket: 2, spend: { unpricedShare: .2, partialBackfill: true },
+    series: [
+      { bucket: "2026-11-27", shippedUnits: 2, mergedPrs: 1, completedGoals: 1, typedMessages: 4,
+        decisionPrompts: 2, ownerInteractions: 6, pricedUsd: 12.5, costPerUnit: 6.25 },
+      { bucket: "2026-11-28", shippedUnits: 3, mergedPrs: 2, completedGoals: 1, typedMessages: 2,
+        decisionPrompts: 1, ownerInteractions: 3, pricedUsd: null, costPerUnit: null },
+    ] };
+  const chart: PreviewTestElement = functions.flexibleFactoryChart(data);
+  const pickerButton = previewNodes(chart).find((node) => node.tag === "button" && node.textContent === "Series (3)");
+  assert(pickerButton);
+  pickerButton.events.get("click")?.();
+  const toggles = chart.children[1]?.children ?? [];
+  assert.equal(toggles.length, 8);
+  assert.deepEqual(toggles.filter((node) => node.attrs.get("aria-pressed") === "true").map((node) => node.attrs.get("aria-label")),
+    ["Shipped", "Decision prompts", "Total interactions"]);
+  assert.match(previewText(chart), /20% of recorded steps unpriced/);
+  assert.match(previewText(chart), /Partial spend history/);
+  toggles[6]?.events.get("click")?.();
+  toggles[7]?.events.get("click")?.();
+  assert.match(previewText(chart.children[5]!), /\$[\d.]+/, "the USD axis appears for dollar series");
+  const normalized = previewNodes(chart).find((node) => node.tag === "button" && node.textContent === "Normalized");
+  normalized?.events.get("click")?.();
+  assert.equal(normalized?.attrs.get("aria-pressed"), "true");
+  assert.match(previewText(chart), /100%/);
+  const spendPoints = previewNodes(chart.children[5]!).filter((node) => node.tag === "circle" && node.attrs.get("stroke") === "var(--trend-spend)");
+  assert.equal(spendPoints.length, 1, "unavailable spend leaves a gap");
+  chart.children[6]?.children[0]?.events.get("click")?.();
+  assert.match(previewText(chart), /Spend: \$12\.50/);
+  assert.match(previewText(chart), /Cost \/ unit: \$6\.25/);
+  assert.equal(storage.get("ostrom-preview-trends-normalized"), "true");
+  assert.deepEqual(JSON.parse(storage.get("ostrom-preview-trends-series") ?? "[]"),
+    ["shippedUnits", "decisionPrompts", "ownerInteractions", "pricedUsd", "costPerUnit"]);
+  assert(![...storage.keys()].some((key) => key.includes("snapshot") || key.includes("factory")));
+  const rerender: PreviewTestElement = functions.flexibleFactoryChart(data);
+  assert.match(previewText(rerender), /Series \(5\)/);
+  assert.equal(previewNodes(rerender).find((node) => node.textContent === "Normalized")?.attrs.get("aria-pressed"), "true");
+  const reloaded = await previewFunctions(true, undefined, { storage });
+  const restored: PreviewTestElement = reloaded.functions.flexibleFactoryChart(data);
+  assert.match(previewText(restored), /Series \(5\)/);
+  assert.equal(previewNodes(restored).find((node) => node.textContent === "Normalized")?.attrs.get("aria-pressed"), "true");
+});
+
+test("flexible Factory trends scale the Nov baseline and sub-dollar USD without a Count axis", async () => {
+  const data = { granularity: "day", s5BaselinePerBucket: 53, series: [
+    { bucket: "2026-11-27", label: "Nov 27", decisionPrompts: 1, pricedUsd: .25 },
+    { bucket: "2026-11-28", label: "Nov 28", decisionPrompts: 2, pricedUsd: .5 },
+  ] };
+  const prompts = await previewFunctions(true, undefined, { storage: new Map([
+    ["ostrom-preview-trends-series", '["decisionPrompts"]'],
+  ]) });
+  const promptChart: PreviewTestElement = prompts.functions.flexibleFactoryChart(data);
+  const promptPlot = previewNodes(promptChart).find((node) => node.attrs.get("class") === "trend-plot");
+  assert(promptPlot);
+  assert.match(previewText(promptChart), /Nov baseline/);
+  assert.equal(Number(previewNodes(promptPlot).find((node) => node.attrs.get("stroke-dasharray") === "4 3")?.attrs.get("y1")), 12);
+  assert(previewNodes(promptPlot).some((node) => node.tag === "text" && node.textContent === "53"));
+  const usd = await previewFunctions(true, undefined, { storage: new Map([
+    ["ostrom-preview-trends-series", '["pricedUsd"]'],
+  ]) });
+  const usdChart: PreviewTestElement = usd.functions.flexibleFactoryChart(data);
+  const usdPlot = previewNodes(usdChart).find((node) => node.attrs.get("class") === "trend-plot");
+  assert(usdPlot);
+  const usdLabels = previewNodes(usdPlot).filter((node) => node.tag === "text" && String(node.attrs.get("y")) !== "207");
+  assert.equal(usdLabels.length, 5);
+  assert(usdLabels.every((node) => node.textContent.startsWith("$")));
+  assert.equal(usdLabels[4]?.textContent, "$0.5");
+  const hourly = await previewFunctions(true);
+  const hourlyChart: PreviewTestElement = hourly.functions.flexibleFactoryChart({ granularity: "hour", series: [
+    { bucket: "2026-11-28T09", label: "09:00", shippedUnits: 1 },
+  ] });
+  const hourlyReadout = previewNodes(hourlyChart).find((node) => node.className === "trend-readout");
+  assert(hourlyReadout);
+  assert.match(previewText(hourlyReadout), /2026-11-28 09:00 UTC/);
 });
 
 test("preview Factory ignores superseded and detached range responses", async () => {
@@ -3041,9 +3145,11 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v20", "ostrom-shell-v18", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v21", "ostrom-shell-v18", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
-    const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"], ["ostrom-preview-theme", "system"]];
+    const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"],
+      ["ostrom-preview-theme", "system"], ["ostrom-preview-trends-series", '["shippedUnits"]'],
+      ["ostrom-preview-trends-normalized", "true"]];
     const localItems = new Map([...preferences, ["ostrom-snapshot-v1:/v1/health/summary", "legacy snapshot"]]);
     const broadcasts: unknown[] = [];
     const workerMessages: unknown[] = [];
@@ -3278,11 +3384,16 @@ test("Analytics shows four full estimates, plan allocation, section navigation, 
   assert.equal(browser.element("back-btn").hidden, true);
   const [switcher, spend, chart, quality, adoption] = view.children;
   assert(switcher && spend && chart && quality && adoption);
-  assert.deepEqual(switcher.children.map(({ textContent }) => textContent), ["Spend", "Throughput", "Quality", "Adoption"]);
+  const tabs = switcher.children.slice(0, 4);
+  assert.deepEqual(tabs.map((tab) => tab.attrs.get("aria-label")), ["Spend", "Throughput", "Quality", "Adoption"]);
+  const more = switcher.children[4]?.children[0];
+  assert.equal(more?.attrs.get("aria-label"), "More analytics sections");
+  assert.equal(more?.attrs.get("aria-expanded"), "false");
   assert.equal(switcher.children[0]?.attrs.get("aria-current"), "location");
   switcher.children[2]?.events.get("click")?.();
   assert.equal(switcher.children[0]?.attrs.get("aria-current"), undefined);
   assert.equal(switcher.children[2]?.attrs.get("aria-current"), "location");
+  assert.equal(more?.dataset.active, "true");
   assert.match(previewText(spend), /^Spend Updated 6m ago · Semon Estimated USD · hp-code-2 only Yesterday \(Nov 30, final\) \$14\.00/);
   assert.match(previewText(spend), /7d \(Nov 24–Nov 30\) \$15\.00.*30d \(Nov 1–Nov 30\) unpriced.*Today \(Dec 1 UTC, partial\) · as of 08:54Z \$17\.00/);
   assert.match(previewText(spend), /\$15\.00 exact 20\.00% · proxy 20\.00% · range 20\.00% · 40% unpriced/);
@@ -3311,22 +3422,22 @@ test("Analytics shows four full estimates, plan allocation, section navigation, 
   browser.element("freshness-close").events.get("click")?.();
 
   assert.match(previewText(chart), /^Throughput/);
-  const step = previewNodes(chart).find(({ className }) => className === "chart-step");
-  assert(step);
-  const [previous, readout, next] = step.children;
-  assert.equal(previous?.attrs.get("aria-label"), "Previous day");
-  assert.equal(next?.attrs.get("aria-label"), "Next day");
-  assert.equal(next?.attrs.get("aria-disabled"), "true");
-  const latest = previewText(readout!);
+  const previous = previewNodes(chart).find((node) => node.attrs.get("aria-label") === "Previous bucket");
+  const next = previewNodes(chart).find((node) => node.attrs.get("aria-label") === "Next bucket");
+  const series = previewNodes(chart).find((node) => node.tag === "button" && node.textContent?.startsWith("Series ("));
+  const normalized = previewNodes(chart).find((node) => node.tag === "button" && node.textContent === "Normalized");
+  const readout = previewNodes(chart).find(({ className }) => className === "trend-readout");
+  assert(previous && next && series && normalized && readout);
+  assert.equal(next.disabled, true);
+  assert.equal(normalized.attrs.get("aria-pressed"), "false");
+  const latest = previewText(readout);
   previous?.events.get("click")?.();
-  assert.notEqual(previewText(readout!), latest);
-  assert.equal(next?.attrs.get("aria-disabled"), "false");
+  assert.notEqual(previewText(readout), latest);
+  assert.equal(next.disabled, false);
   next?.events.get("click")?.();
-  assert.equal(previewText(readout!), latest);
-  const legend = chart.querySelectorAll("button").find(({ className }) => className === "legend-btn");
-  assert(legend);
-  legend.events.get("click")?.();
-  assert.equal(legend.attrs.get("aria-pressed"), "false");
+  assert.equal(previewText(readout), latest);
+  series.events.get("click")?.();
+  assert.equal(series.attrs.get("aria-expanded"), "true");
 
   assert.match(previewText(adoption), /Adoption Updated 6m ago · Adoption collectors Open-Source Updated 6m ago Published Posts Stale · Updated 5h ago/);
   assert.doesNotMatch(previewText(adoption), /capturedAt|2026-12-01/);
