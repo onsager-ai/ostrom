@@ -77,7 +77,7 @@ button, .brand, .nav-btn, .circle-btn, .circle-btn::before, .icon-btn::before, .
 }
 summary, .ops-row a, a.row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-item,
 .fleet-item, .fleet-lane-title, .fleet-worker, .fleet-idle-row, .orchestration-session, .control-list button,
-.pulse-row, .pulse-problems-btn, .pulse-pending-link, .pulse-clear-btn, .pulse-area, .pulse-stat-tile, .pulse-lane-row, .analytics-menu button, .settings-nav-item {
+.pulse-row, .pulse-problems-btn, .pulse-pending-link, .pulse-clear-btn, .pulse-area, .pulse-stat-tile, .pulse-lane-row, .analytics-menu button, #more-popover [role="menuitem"], .settings-nav-item {
   border-radius: var(--radius-row);
 }
 button:disabled { cursor: not-allowed; opacity: .45 }
@@ -174,7 +174,7 @@ a { color: inherit; text-decoration: none }
 .pill.err { color: var(--risk); background: var(--risk-wash); box-shadow: none; font-weight: 550 }
 .pill.warn { color: var(--amber); background: var(--amber-wash); box-shadow: none; font-weight: 550 }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none }
-.mobile-bar { display: none }
+.mobile-bar, #more-popover { display: none }
 .view { display: grid; align-content: start; gap: 16px; width: 100%; max-width: 1200px; margin-inline: auto; padding: 4px 20px 32px; min-width: 0; overflow-wrap: anywhere }
 .snapshot-banner { margin: 4px 20px 6px; padding: 10px 14px; border-radius: var(--card-radius); font-size: 13px; color: var(--risk); background: var(--risk-wash) }
 .snapshot-banner.calm { color: var(--muted); background: var(--raised) }
@@ -437,7 +437,13 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-item > :first-child { min-width: 0 }
 .fleet-lane-title { min-width: 44px; min-height: 44px; text-align: start }
 .fleet-card { gap: 8px; padding-block: 12px }
-.fleet-card-head > h3 { min-width: 0 }
+.fleet-card:hover { border-color: var(--muted); background: var(--hover) }
+.fleet-card-head > h3 { min-width: 0; min-height: 0 }
+.fleet-card-progress { display: grid; gap: 4px; min-width: 0 }
+.fleet-card-progress .goal-results { margin: 0 }
+.fleet-card-progress .goal-result-row { font-size: 15px }
+.fleet-card-goal, .fleet-card-next { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.lane-fleet { margin-top: 8px }
 .fleet-card-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
 .fleet-attention { border-inline-start: 3px solid var(--amber) }
 .fleet-attention-copy { overflow-wrap: anywhere }
@@ -498,8 +504,11 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 @media (min-width: 660px) {
   .fleet-summary { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
-@media (min-width: 728px) {
+@media (min-width: 720px) {
   .fleet-cards { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+@media (min-width: 1280px) {
+  .fleet-cards { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 }
 .bar-wrap { position: relative; padding-block: 8px; min-width: 0 }
 .bar-track { height: 4px; border-radius: 9px; background: var(--raised); overflow: hidden }
@@ -519,8 +528,8 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .chart { position: relative; min-width: 0 }
 .chart-plot { position: relative; height: 168px; margin-left: 38px }
 .chart-plot svg, .chart-selection { position: absolute; inset: 0; width: 100%; height: 100% }
-.chart-selection { display: flex; pointer-events: none }
-.chart-selection span { flex: 1 }
+.chart-selection { display: flex }
+.chart-selection span { flex: 1; cursor: pointer }
 .chart-selection span[data-active] { background: var(--hover); box-shadow: inset 0 -2px var(--contrast) }
 .chart-step {
   display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 8px;
@@ -714,6 +723,7 @@ dialog.fleet-inspector {
 .pulse-tile strong { font-size: 24px; line-height: 1.1; letter-spacing: -.025em }
 .pulse-tile-reason { grid-column: 1 / -1; color: var(--muted); font-size: 15px }
 .pulse-spark { display: block; width: clamp(36px, 12vw, 88px); height: 28px }
+.pulse-range[data-inspecting] { display: block }
 .pulse-range { display: none; grid-column: 1 / -1; color: var(--muted); font-size: 15px }
 .pulse-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
 .pulse-stat-tile {
@@ -797,7 +807,22 @@ dialog.fleet-inspector {
 .analytics-scrub-nav { display: flex; gap: 6px; margin-inline-start: auto }
 .analytics-grid, .analytics-panel .kpi-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px }
 .analytics-grid { align-items: start }
+.system-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.system-panel { min-width: 0 }
+.system-switch .seg button, .system-panel :is(.muted, .seg button) { font-size: 15px }
+.system-hosts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px }
+.system-host { display: grid; gap: 8px; align-content: start }
+.system-host h3 { font-size: 17px; overflow-wrap: anywhere }
+.system-host .muted { overflow-wrap: anywhere }
+.system-meter { display: grid; grid-template-columns: 5em minmax(0, 1fr) 4em; align-items: center; gap: 8px }
+.system-meter :last-child { text-align: end }
+.system-meter .bar-fill { background: var(--ok) }
+.system-meter[data-tone="warn"] .bar-fill { background: var(--amber) }
+.system-meter[data-tone="err"] .bar-fill { background: var(--risk) }
+.system-critical { min-height: 44px; padding-inline: 10px; white-space: nowrap; color: var(--risk); background: var(--risk-wash) }
+.system-menu-hint { color: var(--muted); white-space: nowrap }
 @media (min-width: 680px) {
+  .system-hosts { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .analytics-grid, .analytics-panel .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .pulse-stats { grid-template-columns: repeat(4, minmax(0, 1fr)) }
   #analytics-quality .analytics-control-slot { display: none }
@@ -806,6 +831,10 @@ dialog.fleet-inspector {
   .pulse-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 @media (width < 680px) {
+  .system-switch { display: none }
+  .topbar:has(.system-picker) .brand-mark { display: none }
+  #system-mobile-sections { min-width: 255px }
+  #system-mobile-sections button { justify-content: space-between }
   .analytics-switch-sticky, .analytics-intro, .analytics-range,
   .analytics-panel .analytics-meta-note, .analytics-scrub-full,
   .analytics-control-slot:not(:has(.custom-bar:not([hidden]))) { display: none }
@@ -966,6 +995,18 @@ dialog.fleet-inspector {
   .mobile-bar .icon { width: 24px; height: 24px }
   .mobile-bar .nav-badge { position: absolute; top: calc(50% - 12px); right: calc(50% - 16px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); color: transparent; overflow: hidden; box-shadow: 0 0 0 2px var(--surface) }
   .mobile-bar .nav-badge:empty { display: none }
+  #more-popover:not([hidden]) {
+    display: grid; position: fixed; z-index: 7; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom, 0px) + 8px);
+    inset-inline-end: max(12px, env(safe-area-inset-right, 0px)); width: min(300px, calc(100% - 24px));
+    padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 4px 18px var(--shadow-color);
+  }
+  #more-popover [role="menuitem"] {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 12px; min-height: 44px; color: var(--ink); font-size: 15px; text-align: start;
+  }
+  #more-popover [role="menuitem"]:is(:hover, [aria-current="page"]) { background: var(--nav-selection) }
+  #more-popover [role="separator"] { border-top: 1px solid var(--border); margin: 4px 8px }
+  .more-menu-hint { color: var(--muted) }
   .topbar {
     position: fixed; top: 0; left: 0; right: 0; z-index: 6; background: var(--header-glass); border-bottom: 1px solid var(--glass-line);
     padding: calc(env(safe-area-inset-top, 0px) + 6px) calc(16px + env(safe-area-inset-right, 0px)) 5px calc(16px + env(safe-area-inset-left, 0px));
@@ -1066,6 +1107,7 @@ dialog.fleet-inspector {
   </div>
 </div>
 <nav id="mobile-nav" class="mobile-bar" aria-label="Dashboard"></nav>
+<div id="more-popover" role="menu" aria-label="More" hidden></div>
 <dialog id="palette" aria-label="Command palette">
   <div class="cmd-input-row">
     <input id="cmd-input" class="cmd-input" placeholder="Jump to page, lane, or action…" aria-label="Search commands" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmd-results" autocomplete="off" autofocus>
@@ -1155,6 +1197,7 @@ dialog.fleet-inspector {
     home: "m3 11 9-8 9 8M5 10v10h5v-6h4v6h5V10",
     decisions: "M3 5h18v14H3z M3 7l9 6 9-6",
     lanes: "M3 6h18M3 12h18M3 18h18",
+    more: "M5 12h.01M12 12h.01M19 12h.01",
     factory: "M4 20v-7m5 7V6m6 14v-9m5 9V3",
     compare: "M3 5h7v14H3z M14 5h7v14h-7z M6 9h1m10 6h1",
     adoption: "m3 18 6-7 4 3 8-10m-5 0h5v5",
@@ -1407,6 +1450,7 @@ dialog.fleet-inspector {
       byId("toast").hidden = true;
       byId("toast").textContent = "";
       moreHint.textContent = systemHint.textContent = "";
+      clearMoreStatus();
       updateBadge([]);
       byId("host-count").textContent = "Connecting…";
       byId("hosts").className = "chip";
@@ -1452,6 +1496,8 @@ dialog.fleet-inspector {
     closeFleetDialogs();
     closePulseAlert();
     clearAnalyticsTopbar();
+    moreMenu.close();
+    clearMoreStatus();
     laneInspectorFocus = undefined;
     setTitle("Session ended");
     backButton.hidden = true;
@@ -1705,6 +1751,7 @@ dialog.fleet-inspector {
       : reportedStale || now - timestamp > threshold ? "stale" : "fresh";
     return { ...entry, timestamp, relative, status, stale: ["stale", "error", "missing"].includes(status) };
   }
+  const isStaleFeed = ({ status }) => status === "stale" || status === "error";
   function sourceAges(now) {
     return [...trackedFreshness.values()].map((entry) => freshnessAge(entry, now))
       .sort((a, b) => Number(b.stale) - Number(a.stale) ||
@@ -1793,7 +1840,7 @@ dialog.fleet-inspector {
     const elapsed = updatedAt == null ? null : Math.max(0, now - updatedAt);
     const offline = activeView?.offline || navigator.onLine === false;
     const sources = sourceAges(now);
-    const stale = sources.filter((source) => source.stale);
+    const stale = sources.filter(isStaleFeed);
     const staleName = ({ source, relative }) => `${String(source).replace(/^Semon\s*·\s*/i, "")} ${String(relative).replace(/\s+ago$/i, "")} old`;
     const names = stale.slice(0, 2).map(staleName);
     const text = offline ? elapsed === null ? "Offline" : `Offline · cached ${ago(elapsed)}`
@@ -1807,7 +1854,7 @@ dialog.fleet-inspector {
     if (snapshotAge.textContent !== concise) snapshotAge.textContent = concise;
     if (snapshotAge.getAttribute("aria-label") !== text) snapshotAge.setAttribute("aria-label", text);
     snapshotAge.dataset.state = offline ? "offline" : stale.length ? "stale" : "fresh";
-    if (analyticsTopbar) {
+    if (analyticsTopbar?.freshness) {
       const freshness = offline ? text : elapsed === null ? "" : `Updated ${ago(elapsed)}`;
       analyticsTopbar.freshness.textContent = freshness;
       analyticsTopbar.freshness.hidden = !freshness;
@@ -1989,7 +2036,7 @@ dialog.fleet-inspector {
   const moreHint = el("span", "", "val");
   const systemHint = el("span", "", "val");
   for (const id of ["rail-nav", "mobile-nav"]) {
-    for (const page of tabPages) {
+    for (const page of id === "mobile-nav" ? tabPages.slice(0, -1) : tabPages) {
       const label = routes[page];
       const item = link("", `#${page}`, "nav-btn");
       const badge = el("span", "", "nav-badge");
@@ -2003,11 +2050,37 @@ dialog.fleet-inspector {
         item.append(badge);
       }
       byId(id).append(item);
-      navItems.push({ page, label, item, badge });
+      navItems.push({ page, label, item, badge, mobile: id === "mobile-nav" });
     }
   }
+  const morePopover = byId("more-popover");
+  const moreButton = button("", () => morePopover.hidden ? moreMenu.open() : moreMenu.close(true), "nav-btn");
+  moreButton.title = "More";
+  moreButton.setAttribute("aria-label", "More");
+  moreButton.append(icon("more"));
+  byId("mobile-nav").append(moreButton);
+  const moreLinks = [["system", "System"], ["control", "Control"], ["decisions", "Decisions"], ["settings", "Settings"]]
+    .map(([page, label]) => {
+      const item = link("", `#${page}`);
+      const hint = el("span", "", "more-menu-hint");
+      item.append(el("span", label), hint);
+      item.addEventListener("click", () => moreMenu.close(true));
+      morePopover.append(item);
+      return { page, item, hint };
+    });
+  function clearMoreStatus() {
+    for (const { hint } of moreLinks) hint.textContent = "";
+  }
+  const moreSeparator = el("div");
+  moreSeparator.setAttribute("role", "separator");
+  const paletteItem = button("Command palette", () => { moreMenu.close(true); void openPalette(); });
+  const digestItem = button("Copy digest", () => { moreMenu.close(true); void copyDigest(); });
+  morePopover.append(moreSeparator, paletteItem, digestItem);
+  const moreMenu = bindMenu(moreButton, morePopover, [...moreLinks.map(({ item }) => item), paletteItem, digestItem],
+    () => Math.max(0, moreLinks.findIndex(({ item }) => item.getAttribute("aria-current") === "page")));
   function updateBadge(decisions) {
     const pending = decisions?.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm").length;
+    moreLinks[2].hint.textContent = pending ? `${number(pending)} pending` : "";
     for (const { page, label, item, badge } of navItems) {
       if (page !== "home") continue;
       badge.textContent = pending ? number(pending) : "";
@@ -2080,11 +2153,46 @@ dialog.fleet-inspector {
   function renderStatus([hosts, decisions]) {
     const available = hosts.filter(({ connectionState }) => connectionState === "connected").length;
     byId("host-count").textContent = systemHint.textContent = `${available}/${hosts.length} hosts`;
+    moreLinks[0].hint.textContent = systemHint.textContent;
+    moreLinks[1].hint.textContent = moreHint.textContent || `${number(hosts.length)} ${hosts.length === 1 ? "host" : "hosts"}`;
     for (const hint of document.querySelectorAll?.('.settings-nav-item[href="#system"] .val') ?? []) hint.textContent = systemHint.textContent;
     const indicator = byId("hosts");
     indicator.title = hosts.length ? `${available} connected · ${hosts.length - available} degraded` : "No hosts registered";
     indicator.className = `chip ${!hosts.length ? "" : available === hosts.length ? "good" : "warn"}`;
     updateBadge(decisions);
+  }
+
+  function bindChartInteraction(surface, {
+    count, plotLeft, plotRight, viewBoxWidth, getSelected, getDefault, onSelect, keyboardTarget = surface,
+  }) {
+    if (count <= 0) return;
+    const select = (index) => {
+      if (index !== getSelected()) onSelect(index);
+    };
+    const bounded = (index) => Math.max(0, Math.min(count - 1, index));
+    const finePointer = window.matchMedia?.("(hover: hover) and (pointer: fine)");
+    surface.addEventListener("pointermove", (event) => {
+      if (!finePointer?.matches || event.pointerType === "touch") return;
+      const rect = surface.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const start = typeof plotLeft === "function" ? plotLeft() : plotLeft;
+      const end = typeof plotRight === "function" ? plotRight() : plotRight;
+      const vx = Math.max(start, Math.min(end, (event.clientX - rect.left) / rect.width * viewBoxWidth));
+      select(bounded(Math.floor((vx - start) / Math.max(1, end - start) * count)));
+    });
+    surface.addEventListener("pointerleave", (event) => {
+      if (finePointer?.matches && event?.pointerType !== "touch") select(getDefault());
+    });
+    keyboardTarget.tabIndex = 0;
+    keyboardTarget.addEventListener("keydown", (event) => {
+      const index = {
+        ArrowLeft: () => bounded(getSelected() - 1), ArrowRight: () => bounded(getSelected() + 1),
+        Home: () => 0, End: () => count - 1, Escape: getDefault,
+      }[event.key];
+      if (!index) return;
+      event.preventDefault();
+      select(index());
+    });
   }
 
   function chart(buckets, definitions, label, interval = "day") {
@@ -2116,7 +2224,8 @@ dialog.fleet-inspector {
       const step = Math.max(1, Math.ceil(maximum / 3));
       const top = step * 3;
       const plot = el("div", "", "chart-plot");
-      const graphic = svg("svg", { viewBox: `0 0 ${count * 10} 180`, preserveAspectRatio: "none" });
+      const width = count * 10;
+      const graphic = svg("svg", { viewBox: `0 0 ${width} 180`, preserveAspectRatio: "none" });
       graphic.setAttribute("aria-hidden", "true");
       const y = (value) => 180 - (value / top) * 180;
       for (const level of [0, step, step * 2, top]) {
@@ -2149,7 +2258,11 @@ dialog.fleet-inspector {
       }
       const selection = group("div", "chart-selection", ...buckets.map(() => el("span")));
       selection.setAttribute("aria-hidden", "true");
-      plot.setAttribute("aria-hidden", "true");
+      plot.setAttribute("role", "group");
+      plot.setAttribute("aria-label", label);
+      [...selection.children].forEach((segment, index) => {
+        segment.addEventListener("click", () => { selected = index; updateSelection(); });
+      });
       plot.append(graphic, group("div", "chart-scale", ...[top, step * 2, step, 0].map((n) => el("span", number(n)))), selection);
       const readout = el("div", "", "chart-readout");
       readout.setAttribute("aria-live", "polite");
@@ -2180,6 +2293,9 @@ dialog.fleet-inspector {
         previous.setAttribute("aria-disabled", String(selected === 0));
         next.setAttribute("aria-disabled", String(selected === count - 1));
       }
+      bindChartInteraction(plot, { count, plotLeft: 0, plotRight: width, viewBoxWidth: width,
+        getSelected: () => selected, getDefault: () => latestCompleteIndex(buckets),
+        onSelect(index) { selected = index; updateSelection(); } });
       updateSelection();
       const labels = group("div", "chart-labels", el("span", buckets[0].label),
         ...(count > 2 ? [el("span", buckets[Math.floor(count / 2)].label, "middle")] : []),
@@ -2245,13 +2361,22 @@ dialog.fleet-inspector {
     });
     const controls = group("div", "trend-controls", pickerButton, normalizedButton);
     const legend = group("div", "trend-legend");
-    const plot = svg("svg", { class: "trend-plot", viewBox: "0 0 320 220", role: "img",
+    const plot = svg("svg", { class: "trend-plot", viewBox: "0 0 320 220", preserveAspectRatio: "none", role: "group",
       "aria-label": "Factory Activity trends. Select a bucket to inspect exact values." });
     const readout = group("div", "trend-readout");
     readout.setAttribute("aria-live", "polite");
     let selected = latestCompleteIndex(data.series);
-    const previous = button("‹", () => { selected = Math.max(0, selected - 1); draw(); });
-    const next = button("›", () => { selected = Math.min(data.series.length - 1, selected + 1); draw(); });
+    const previous = button("‹", () => select(selected - 1));
+    const next = button("›", () => select(selected + 1));
+    let bounds;
+    let updateSelection;
+    function select(index) {
+      if (index < 0 || index >= data.series.length || index === selected) return;
+      selected = index;
+      updateSelection();
+    }
+    bindChartInteraction(plot, { count: data.series.length, plotLeft: () => bounds.start, plotRight: () => bounds.end,
+      viewBoxWidth: 320, getSelected: () => selected, getDefault: () => latestCompleteIndex(data.series), onSelect: select });
     previous.setAttribute("aria-label", "Previous bucket");
     next.setAttribute("aria-label", "Next bucket");
     const inspectNav = group("div", "trend-inspect-nav", previous, next);
@@ -2289,6 +2414,7 @@ dialog.fleet-inspector {
       const hasUsd = active.some((series) => series.axis === "USD");
       const left = hasCount || trendNormalized ? 44 : 10;
       const right = hasUsd && !trendNormalized ? 268 : 310, top = 12, bottom = 181;
+      bounds = { start: left, end: right };
       const x = (index) => left + (right - left) * (index + .5) / Math.max(rows.length, 1);
       const values = (series) => rows.map((row) => Number.isFinite(row[series.key]) ? row[series.key] : null);
       const maxima = new Map(active.map((series) => [series.key, Math.max(0, ...values(series).filter((value) => value != null))]));
@@ -2326,6 +2452,7 @@ dialog.fleet-inspector {
         last.textContent = rows[rows.length - 1].label ?? rows[rows.length - 1].bucket;
         nodes.push(first, last);
       }
+      const pointsByBucket = rows.map(() => []);
       for (const series of active) {
         let points = [];
         function flush() {
@@ -2333,8 +2460,9 @@ dialog.fleet-inspector {
             "stroke-width": "2.5", "stroke-linecap": "round", "stroke-linejoin": "round" }));
           points = [];
         }
+        const seriesValues = values(series);
         rows.forEach((row, index) => {
-          const value = values(series)[index];
+          const value = seriesValues[index];
           if (value == null) { flush(); return; }
           const at = x(index), high = y(value, series);
           const partial = row.partial ?? row.bucket === (data.granularity === "hour"
@@ -2347,8 +2475,10 @@ dialog.fleet-inspector {
           } else {
             if (partial) flush();
             else points.push(`${at},${high}`);
-            nodes.push(svg("circle", { cx: at, cy: high, r: index === selected ? "4" : "2.5",
-              fill: partial ? "var(--surface)" : series.color, stroke: series.color, "stroke-width": partial ? "2" : "0" }));
+            const point = svg("circle", { cx: at, cy: high,
+              fill: partial ? "var(--surface)" : series.color, stroke: series.color, "stroke-width": partial ? "2" : "0" });
+            pointsByBucket[index].push(point);
+            nodes.push(point);
           }
         });
         flush();
@@ -2357,18 +2487,24 @@ dialog.fleet-inspector {
         const hit = svg("rect", { x: x(index) - (right - left) / Math.max(rows.length, 1) / 2,
           y: top, width: (right - left) / Math.max(rows.length, 1), height: bottom - top,
           class: "trend-hit" });
-        hit.addEventListener("click", (event) => { event?.stopPropagation?.(); selected = index; draw(); });
+        hit.addEventListener("click", (event) => { event?.stopPropagation?.(); select(index); });
         nodes.push(hit);
       });
       plot.replaceChildren(...nodes);
-      previous.disabled = selected === 0;
-      next.disabled = selected >= rows.length - 1;
-      const row = rows[selected];
-      if (!row) { readout.replaceChildren(note("No activity in this range.")); return; }
-      const partial = row.partial ?? row.bucket === (data.granularity === "hour"
-        ? new Date(Date.now()).toISOString().slice(0, 13) : zoneDay(Date.now(), data.timeZone ?? "UTC"));
-      readout.replaceChildren(el("strong", `${chartBucketLabel(row, data.timeZone)} · ${bucketZone(row, data.timeZone, data.timeZoneOffset)}${partial ? " · partial" : ""}`, partial ? "trend-partial" : ""),
-        ...active.map((series) => el("span", `${series.label}: ${row[series.key] == null ? "Unavailable" : series.axis === "USD" ? money(row[series.key]) : number(row[series.key])}`)));
+      updateSelection = () => {
+        pointsByBucket.forEach((points, index) => {
+          for (const point of points) point.setAttribute("r", index === selected ? "4" : "2.5");
+        });
+        previous.disabled = selected <= 0;
+        next.disabled = selected >= rows.length - 1;
+        const row = rows[selected];
+        if (!row) { readout.replaceChildren(note("No activity in this range.")); return; }
+        const partial = row.partial ?? row.bucket === (data.granularity === "hour"
+          ? new Date(Date.now()).toISOString().slice(0, 13) : zoneDay(Date.now(), data.timeZone ?? "UTC"));
+        readout.replaceChildren(el("strong", `${chartBucketLabel(row, data.timeZone)} · ${bucketZone(row, data.timeZone, data.timeZoneOffset)}${partial ? " · partial" : ""}`, partial ? "trend-partial" : ""),
+          ...active.map((series) => el("span", `${series.label}: ${row[series.key] == null ? "Unavailable" : series.axis === "USD" ? money(row[series.key]) : number(row[series.key])}`)));
+      };
+      updateSelection();
     }
     draw();
     return root;
@@ -2570,7 +2706,7 @@ dialog.fleet-inspector {
   }
   function pulseSpark(values) {
     const chart = svg("svg", { class: "pulse-spark", viewBox: "0 0 88 28", fill: "none", stroke: "currentColor",
-      "stroke-width": "2.2", "stroke-linecap": "round" });
+      "stroke-width": "2.2", "stroke-linecap": "round", preserveAspectRatio: "none", "aria-hidden": "true" });
     const valid = values.filter(Number.isFinite);
     if (!valid.length) return chart;
     const min = Math.min(...valid);
@@ -2588,13 +2724,30 @@ dialog.fleet-inspector {
   }
   function pulseTile(label, value, values, href, className = "") {
     const tile = link("", href, `pulse-tile ${className}`.trim());
-    tile.append(el("span", label, "pulse-tile-label"), el("strong", value), pulseSpark(values));
+    const spark = pulseSpark(values);
+    tile.append(el("span", label, "pulse-tile-label"), el("strong", value), spark);
     if (value === "—") tile.append(el("span", className === "pulse-tile-cost"
       ? "No metered spend or units in 7d" : "No shipped units recorded today", "pulse-tile-reason"));
     const valid = values.filter(Number.isFinite);
-    if (valid.length && !compactQuery?.matches) {
+    if (valid.length) {
       const format = className === "pulse-tile-cost" ? money : number;
-      tile.append(el("span", `7d ${format(Math.min(...valid))}–${format(Math.max(...valid))}`, "pulse-range"));
+      const summary = `7d ${format(Math.min(...valid))}–${format(Math.max(...valid))}`;
+      const range = el("span", summary, "pulse-range");
+      range.setAttribute("aria-live", "polite");
+      tile.append(range);
+      let selected = -1;
+      const inspect = (index) => {
+        selected = index;
+        const value = values[index];
+        range.textContent = index === -1 ? summary : `Day ${index + 1} of ${values.length} · ${Number.isFinite(value) ? format(value) : "Unavailable"}`;
+        if (index === -1) range.removeAttribute("data-inspecting");
+        else range.setAttribute("data-inspecting", "");
+      };
+      const latest = values.findLastIndex(Number.isFinite);
+      bindChartInteraction(spark, { count: values.length, plotLeft: 2, plotRight: 86, viewBoxWidth: 88,
+        keyboardTarget: tile, getSelected: () => selected, getDefault: () => -1, onSelect: inspect });
+      tile.addEventListener("focus", () => inspect(latest));
+      tile.addEventListener("blur", () => inspect(-1));
     }
     return tile;
   }
@@ -2618,7 +2771,7 @@ dialog.fleet-inspector {
       row.append(el("span", "", "pulse-lane-dot"), group("span", "pulse-lane-name", el("strong", lane.name),
         ...(blocker || isQuiet ? [pill(blocker ? "Blocked" : "Quiet >24h", blocker ? "err" : "warn")] : [])),
       el("span", progress, "pulse-lane-progress"),
-      el("span", goal?.weeklyPlan?.nextStep || goal?.statement || "No next step recorded", "pulse-lane-next"));
+      el("span", shortGoalTitle(goal?.weeklyPlan?.nextStep || goal?.statement) || "No next step recorded", "pulse-lane-next"));
       card.append(row);
     }
     card.append(group("div", "pulse-lanes-foot", el("span", `${number(active.length)} active · ${number(blocked)} blocked · ${number(quiet)} quiet >24h`),
@@ -2645,12 +2798,10 @@ dialog.fleet-inspector {
     ].filter(Boolean).join(" · ");
   }
   function pulseHostProblems(dashboard, add) {
-    const offline = new Set();
     const metrics = dashboard.hostMetrics;
     const byHost = new Map((metrics?.hosts ?? []).map((host) => [host.host, host]));
     for (const { hostId, label, connectionState, lastError, lastEventAt, consecutiveFailures } of dashboard.hosts ?? []) {
       if (connectionState !== "disconnected" && connectionState !== "auth_expired") continue;
-      offline.add(hostId);
       const owner = label || hostId;
       const expired = connectionState === "auth_expired";
       add("Fleet", "critical", `${owner} offline`, expired ? "Auth expired" : "Offline", {
@@ -2697,9 +2848,8 @@ dialog.fleet-inspector {
         context: pulseHostContext(metric),
       });
     }
-    return offline;
   }
-  function pulseReadout(dashboard, entries, factory, now) {
+  function pulseReadout(dashboard, entries, factory, now, sources) {
     const today = factory.series.find(({ bucket }) => bucket === zoneDay(now, viewerTimeZone));
     const cost = money(factory.spend?.costPerShippedUnit ?? factory.spend?.costPerUnit);
     const availability = dashboard.availability;
@@ -2723,7 +2873,7 @@ dialog.fleet-inspector {
       problems.push({ tone, label, value, href: "#system", ...details });
     };
 
-    const offline = pulseHostProblems(dashboard, add);
+    pulseHostProblems(dashboard, add);
     const lastLaneUpdate = ({ goal, lane }) => goal?.updatedAt ?? lane.createdAt;
     const quiet = active.filter((entry) => !entry.blocker && now - Date.parse(lastLaneUpdate(entry)) > dayMs);
     const earliest = (dates) => dates.filter((date) => Number.isFinite(Date.parse(date)))
@@ -2744,10 +2894,10 @@ dialog.fleet-inspector {
       `${number(quiet.length)} of ${number(active.length)} active lanes quiet for over 24h`);
 
     const feedNames = { github: "GitHub", adoption: "Adoption", interactions: "Interactions" };
-    for (const entry of dashboard.sourceFreshness ?? []) {
-      if (entry.group === "goals" || entry.key?.startsWith("t3:") && offline.has(entry.key.slice(3))) continue;
-      const { status, timestamp, relative } = freshnessAge(entry, now);
-      if (status !== "stale" && status !== "error") continue;
+    for (const entry of sources) {
+      const freshness = freshnessAge(entry, now);
+      if (!isStaleFeed(freshness)) continue;
+      const { status, timestamp, relative } = freshness;
       const name = feedNames[entry.group] ?? (entry.group === "semon"
         ? entry.source.replace(/^Semon · /, "") : entry.group === "t3" ? entry.source.replace(/^T3 · /, "") + " T3" : entry.source);
       add("Ostrom", "watch", `${name} feed`, timestamp === null ? "Error" : `${duration(Math.max(0, now - timestamp))} old`, {
@@ -2804,11 +2954,11 @@ dialog.fleet-inspector {
     const tone = critical ? "critical" : watch ? "watch" : "all-clear";
     const headline = critical ? `${critical} critical` : watch ? `${watch} ${watch === 1 ? "thing" : "things"} off` : "All clear";
     problems.sort((a, b) => pulseRank[b.tone] - pulseRank[a.tone]);
-    const subline = problems.length ? pulseAlertTitle(problems[0]) : "Shipping & cost healthy";
-    return { tone, headline, subline, areas: [...areas.values()], problems,
+    const todaySpend = todayMetered(factory, now);
+    return { tone, headline, areas: [...areas.values()], problems,
       interactions: number(today?.ownerInteractions), shipped: number(today?.shippedUnits), cost,
       metrics: [
-        ["Today's spend", money(todayMetered(factory, now)), todayMetered(factory, now) === null
+        ["Today's spend", money(todaySpend), todaySpend === null
           ? `No metered spend today; waiting for the spend feed${dashboard.spend?.observedAt
             ? ` · last spend update ${timestamp(dashboard.spend.observedAt)}` : ""}` : "", "#analytics/cost"],
         ["Failing open PRs", number(failures), failures === undefined ? "GitHub PR checks have not synced yet"
@@ -2848,19 +2998,21 @@ dialog.fleet-inspector {
 
     load(pulse, () => Promise.all([
       read(viewerPath("/v1/dashboard")), readLaneDirectory(), read(factoryPath({ range: "7d" })), read(decisionsPath),
-    ]), ([dashboard, { entries }, factory, decisions]) => {
+    ]), ([dashboard, directory, factory, decisions]) => {
+      const { entries } = directory;
       const pending = [...new Map(decisions.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm")
         .map((decision) => [decision.id, decision])).values()];
       updateBadge(pending);
-      const data = pulseReadout(dashboard, entries, factory, Date.now());
+      const data = pulseReadout(dashboard, entries, factory, Date.now(), extractFreshness([dashboard, directory, factory]).values());
       const key = [data, pending.length, entries];
       if (sameData(previous, key)) return;
       previous = key;
 
-      const { tone, headline, subline, areas, problems } = data;
+      const { tone, headline, areas, problems } = data;
       const desktop = !compactQuery?.matches;
       const hero = group("section", "pulse-hero",
-        group("div", "pulse-verdict", pulseIcon(tone), group("div", "", el("h2", headline), el("p", subline))),
+        group("div", "pulse-verdict", pulseIcon(tone), group("div", "", el("h2", headline),
+          ...(problems.length ? [] : [el("p", "Shipping & cost healthy")]))),
         group("div", "pulse-effort", group("span", "", el("strong", data.interactions), el("span", " interactions")),
           el("span", "Today", "pulse-today")));
       hero.dataset.tone = tone;
@@ -2870,10 +3022,12 @@ dialog.fleet-inspector {
           problemsButton.setAttribute("aria-expanded", "true");
         }
         desktopAlertsInitialized = true;
-        const { label, value } = problems[0];
+        const labels = [...new Set(problems.map(({ label }) => label))];
+        const preview = problems.length === 1 ? `${problems[0].label} ${problems[0].value}`
+          : labels.slice(0, 2).join(", ") + (labels.length > 2 ? ` +${labels.length - 2}` : "");
         const count = `${number(problems.length)} ${problems.length === 1 ? "alert" : "alerts"}`;
         problemsButton.replaceChildren(pulseIcon(tone), group("span", "pulse-problems-summary",
-          el("strong", count), el("span", `· ${label} ${value}`, "pulse-problems-worst")), pulseChevron());
+          el("strong", count), el("span", `· ${preview}`, "pulse-problems-worst")), pulseChevron());
         problemList.replaceChildren(...problems.map((problem) => pulseRow(problem, problemsButton)));
       }
       const pendingLink = link("", "#decisions", "pulse-pending-link");
@@ -2882,7 +3036,7 @@ dialog.fleet-inspector {
       const clearAreas = areas.filter(({ tone }) => tone === "all-clear").map(({ label }) => label);
       const listed = clearAreas.length === areas.length ? clearAreas.filter((label) => label !== "Ostrom") : clearAreas;
       clearButton.replaceChildren(pulseIcon(clearAreas.length ? "all-clear" : tone),
-        group("span", "", el("strong", clearAreas.length ? "All clear" : "Area status"),
+        group("span", "", el("strong", clearAreas.length === areas.length ? "All clear" : `${clearAreas.length} of ${areas.length} clear`),
           ...(listed.length ? [el("span", ` · ${listed.join(" · ")}`)] : [])), pulseChevron());
       areasPanel.replaceChildren(...areas.map(({ label, value, tone, href }) => {
         const row = link("", href, "pulse-area");
@@ -2953,16 +3107,62 @@ dialog.fleet-inspector {
       return row;
     });
   }
-  function hostMetricRows({ hosts, alerts }) {
-    return [
-      ...hosts.map(({ host, diskPct, memPct, tempC, failedUnits }) => opsRow(host, [
-        `Disk ${uptimeLabel(diskPct)}`, `Memory ${uptimeLabel(memPct)}`,
-        `Temperature ${Number.isFinite(tempC) ? `${number(tempC)} °C` : "—"}`, `${number(failedUnits)} failed units`,
-      ].join(" · "))),
-      ...alerts.map(({ name, host, severity, summary, startsAt }) => opsRow(`${host ? `${host} · ` : ""}${name}`,
-        summary, pill(severity, severity === "critical" ? "err" : severity === "warning" ? "warn" : ""),
-        ...(startsAt ? [age(startsAt)] : []))),
-    ];
+  function hostMeter(label, value) {
+    const available = Number.isFinite(value);
+    const readout = available ? uptimeLabel(value) : "—";
+    const fill = el("div", "", "bar-fill");
+    fill.style.width = `${available ? Math.max(0, Math.min(100, value)) : 0}%`;
+    const track = group("div", "bar-track", fill);
+    track.setAttribute("aria-hidden", "true");
+    const row = group("div", "system-meter", el("span", label), track, el("span", readout));
+    row.dataset.tone = value >= 92 ? "err" : value >= 85 ? "warn" : "good";
+    return row;
+  }
+  function systemHostCards(health) {
+    const metrics = new Map((health.hostMetrics?.hosts ?? []).map((entry) => [entry.host, entry]));
+    const agentsByHost = new Map();
+    const hostsByAgent = new Map();
+    const runsByHost = new Map();
+    for (const { id, hostId, status } of health.agents) {
+      const count = agentsByHost.get(hostId) ?? { total: 0, live: 0 };
+      count.total++;
+      if (liveAgentStatuses.has(status)) count.live++;
+      agentsByHost.set(hostId, count);
+      hostsByAgent.set(id, hostId);
+    }
+    for (const run of health.activeRuns) {
+      const host = run.hostId ?? hostsByAgent.get(run.agentId);
+      runsByHost.set(host, (runsByHost.get(host) ?? 0) + 1);
+    }
+    function hostCard(host, metric) {
+      const { total, live } = agentsByHost.get(host.hostId) ?? { total: 0, live: 0 };
+      const { diskPct, memPct, tempC, failedUnits } = metric ?? {};
+      const connection = host.connectionState;
+      const heading = group("div", "lineup", el("h3", host.label ?? host.hostId),
+        pill(connection ? words(connection) : "Untracked connection", hostTones[connection]));
+      const version = host.serverVersion?.replace(/^v/i, "");
+      return group("article", "band system-host", heading, hostMeter("Disk", diskPct), hostMeter("Memory", memPct),
+        note([`Temperature ${Number.isFinite(tempC) ? `${number(tempC)} °C` : "—"}`,
+          Number.isFinite(failedUnits) ? `${number(failedUnits)} failed units` : "Failed units —",
+          `${number(runsByHost.get(host.hostId) ?? 0)} live runs`].join(" · ")),
+        note(`${number(total)} ${total === 1 ? "session" : "sessions"} tracked · ${number(live)} live${version ? ` · v${version}` : ""}`),
+        age(host.tokenExpiresAt, "OAuth ", true),
+        ...(host.partialCoverage ? [pill("Partial coverage · reconciliation reached its thread limit", "warn")] : []),
+        ...(host.lastError ? [note(host.lastError)] : []));
+    }
+    const cards = health.hosts.map((host) => {
+      const key = metrics.has(host.hostId) ? host.hostId : host.label;
+      const metric = metrics.get(key);
+      metrics.delete(key);
+      return hostCard(host, metric);
+    });
+    cards.push(...[...metrics].map(([hostId, metric]) => hostCard({ hostId }, metric)));
+    return cards.length ? group("div", "system-hosts", ...cards) : note("No hosts tracked.");
+  }
+  function hostAlertRows(alerts) {
+    return alerts.map(({ name, host, severity, summary, startsAt }) => opsRow(`${host ? `${host} · ` : ""}${name}`,
+      summary, pill(severity, severity === "critical" ? "err" : severity === "warning" ? "warn" : ""),
+      ...(startsAt ? [age(startsAt)] : [])));
   }
   const staleWaitMs = dayMs;
   const waitDisclosureOpen = new Map();
@@ -3082,10 +3282,14 @@ dialog.fleet-inspector {
       return !(draft ?? detail?.isDraft);
     }).sort((a, b) => Number(policySeverity(a) === "warn") - Number(policySeverity(b) === "warn") || newestFirst(a, b));
   }
-  function alertRows(alerts) {
+  function alertRows(alerts, lanes) {
     return alerts.map((alert) => {
       const severity = policySeverity(alert);
-      return opsRow(alert.summary, "", pill(severity === "err" ? "Critical" : "Warning", severity), age(alert.createdAt));
+      const lane = lanes && alertLane(alert, lanes);
+      const { repository, number: prNumber } = alert.detail ?? {};
+      const href = lanes && githubPr(`https://github.com/${repository}/pull/${prNumber}`);
+      return opsRow(alert.summary, "", pill(severity === "err" ? "Critical" : "Warning", severity), age(alert.createdAt),
+        ...(href ? [link(`Open PR #${prNumber}`, href)] : []), ...(lane ? [link(lane.name, laneHref(lane))] : []));
     });
   }
   function repositoryLane(repository, lanes) {
@@ -3100,16 +3304,75 @@ dialog.fleet-inspector {
       ?? repositoryLane(alert.detail?.repository, lanes);
   }
   const laneAlerts = (lane, lanes, alerts) => alerts.filter((alert) => alertLane(alert, lanes)?.id === lane.id);
-  async function readOperations() {
+  async function readOperations(healthPath = "/v1/health/summary") {
     const [health, digest, friction, linkedPrs] = await Promise.all([
-      read("/v1/health/summary"), readDigest(), read("/v1/friction?status=open"), read("/v1/prs"),
+      read(healthPath), readDigest(), read("/v1/friction?status=open"), read("/v1/prs"),
     ]);
     const prs = githubPrs(health.githubPrs, linkedPrs);
     const alerts = policyAlerts(digest.sections.policyAlerts, prs);
     return { health, digest, friction, prs, alerts, stalledIds: new Set(health.stalledRuns.map(({ id }) => id)) };
   }
-  function systemView(target) {
-    const output = el("div", "", "stack");
+  function systemView(target, { entry }) {
+    const sections = [["hosts", "Hosts"], ["alerts", "Alerts & Friction"], ["activity", "Activity"], ["digest", "Digest"]];
+    const output = el("div");
+    const tabs = el("div", "", "seg");
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "System");
+    const hints = sections.map(() => el("span", "", "system-menu-hint"));
+    const items = sections.map(([key, label], index) => [key, label, hints[index]]);
+    const picker = analyticsMenu("system-mobile-sections", "System section", "analytics-picker-btn", [[null, items]], select);
+    picker.control.className += " system-picker";
+    const panels = sections.map(([key, label], index) => {
+      const panel = el("section", "", "stack system-panel");
+      panel.id = `system-${key}`;
+      panel.tabIndex = 0;
+      panel.setAttribute("role", "tabpanel");
+      panel.setAttribute("aria-label", label);
+      const tab = button(label, () => select(key));
+      tab.id = `${panel.id}-tab`;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-controls", panel.id);
+      tab.addEventListener("keydown", (event) => {
+        const last = sections.length - 1;
+        const next = { ArrowLeft: index === 0 ? last : index - 1, ArrowRight: index === last ? 0 : index + 1, Home: 0, End: last }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        select(sections[next][0]);
+        tabs.children[next].focus();
+      });
+      tabs.append(tab);
+      return panel;
+    });
+    function select(key) {
+      entry.systemSection = key;
+      picker.select(key);
+      sections.forEach(([id], index) => {
+        const selected = id === key;
+        panels[index].hidden = !selected;
+        const tab = tabs.children[index];
+        tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+      });
+    }
+    const jump = () => {
+      const trigger = button("", () => {
+        select("alerts");
+        panels[1].focus();
+      }, "system-critical");
+      trigger.hidden = true;
+      return trigger;
+    };
+    const desktopJump = jump();
+    const phoneJump = jump();
+    const info = button("ⓘ", () => openFreshnessSheet(info), "analytics-info-btn");
+    info.setAttribute("aria-label", "Source freshness");
+    info.setAttribute("aria-haspopup", "dialog");
+    info.setAttribute("aria-controls", "freshness-sheet");
+    analyticsTopbarView.append(picker.control);
+    analyticsTopbarControls.append(phoneJump, info);
+    analyticsTopbar = { trigger: picker.trigger, close: () => picker.close(false) };
+    target.append(group("div", "system-switch", tabs, desktopJump), output);
+    select(entry.systemSection ?? "hosts");
     const markdown = el("pre", "", "digest-markdown");
     let renderedWindow;
     let copying = false;
@@ -3144,19 +3407,43 @@ dialog.fleet-inspector {
     const preview = el("p", "", "muted");
     const reader = group("details", "", el("summary", "View full digest"), markdown);
     output.dataset.skeleton = "bands";
-    const reload = load(output, readOperations, ({ health, digest, friction, prs, alerts, stalledIds }) => {
-      output.replaceChildren(
-        opsBand("Per-Host Diagnostics", hostRows(health), "No hosts tracked."),
-        ...(health.hostMetrics ? [opsBand("Host Metrics", hostMetricRows(health.hostMetrics), "No host metrics reported.")] : []),
-        ...(health.availability?.window24h?.uptimePct != null ? [
-          band("Availability", note(`${uptimeLabel(health.availability.window24h.uptimePct)} over 24h · ${uptimeLabel(health.availability.targetPct)} target`)),
-        ] : []),
-        opsBand("Open Waits", waitRows(health, digest.sections.lanes), "No open waits."),
-        opsBand("Active Runs", runRows(health.activeRuns.filter(({ id }) => !stalledIds.has(id)), health.agents, stalledIds), "No active runs."),
-        opsBand("Stalled Runs", runRows(health.stalledRuns, health.agents, stalledIds), "No stalled runs."),
-        opsBand("Policy Alerts", alertRows(alerts), "No active alerts."),
-        opsBand("Open PRs", prRows(prs, "system"), "No GitHub PRs."),
+    panels[3].append(band("Owner Digest", group("div", "lineup", windows, copy, digestStatus), preview, reader));
+    const reload = load(output, readOperations, (result) => {
+      const { health, digest, friction, prs, alerts, stalledIds } = result;
+      const { lanes } = digest.sections;
+      const hostAlerts = [...(health.hostMetrics?.alerts ?? [])].sort((a, b) =>
+        Number(b.severity === "critical") - Number(a.severity === "critical"));
+      const critical = alerts.filter((alert) => policySeverity(alert) === "err").length
+        + hostAlerts.filter(({ severity }) => severity === "critical").length;
+      for (const trigger of [desktopJump, phoneJump]) {
+        trigger.hidden = !critical;
+        trigger.textContent = critical ? `${number(critical)} critical ›` : "";
+      }
+      const connected = health.hosts.filter(({ connectionState }) => connectionState === "connected").length;
+      hints[0].textContent = `${number(connected)}/${number(health.hosts.length)} up`;
+      const alertCount = alerts.length + hostAlerts.length;
+      hints[1].textContent = alertCount ? `${number(alertCount)} ${alertCount === 1 ? "alert" : "alerts"}` : "";
+      const runs = health.activeRuns.filter(({ id }) => !stalledIds.has(id));
+      const runCount = runs.length + health.stalledRuns.length;
+      hints[2].textContent = `${number(runCount)} ${runCount === 1 ? "run" : "runs"}`;
+      hints[3].textContent = digest.window;
+      const availability = health.availability;
+      const uptime = availability?.window24h?.uptimePct;
+      const sources = [...extractFreshness([health, digest]).values()];
+      const now = Date.now();
+      panels[0].replaceChildren(group("section", "band-group", el("h2", "Hosts", "band-title"), systemHostCards(health)),
+        band("Ostrom Availability", note(Number.isFinite(uptime)
+          ? `${uptimeLabel(uptime)} over 24h · ${uptimeLabel(availability.targetPct)} target` : "Uptime data unavailable.")),
+        band("Source Freshness", sources.length ? group("ul", "freshness-sources",
+          ...sources.map((entry) => freshnessRow(freshnessAge(entry, now), entry.source))) : note("Source freshness unavailable.")));
+      panels[1].replaceChildren(opsBand("Policy Alerts", alertRows(alerts, lanes), "No active policy alerts."),
+        ...(hostAlerts.length ? [opsBand("Host Alerts", hostAlertRows(hostAlerts))] : []),
         opsBand("Open Friction", frictionRows(friction), "No open friction."));
+      panels[2].replaceChildren(opsBand("Stalled Runs", runRows(health.stalledRuns, health.agents, stalledIds), "No stalled runs."),
+        opsBand("Open Waits", waitRows(health, lanes), "No open waits."),
+        opsBand("Active Runs", runRows(runs, health.agents, stalledIds), "No active runs."),
+        opsBand("Open PRs", prRows(prs, "system"), "No GitHub PRs."));
+      if (output.children[0] !== panels[0]) output.replaceChildren(...panels);
       markdown.textContent = digest.markdown;
       preview.replaceChildren(el("span", `${digest.window === "weekly" ? "Weekly" : digest.window} digest · `),
         ...(digest.generatedAt ? [age(digest.generatedAt, "generated "), el("span", " · ")] : []),
@@ -3169,7 +3456,6 @@ dialog.fleet-inspector {
         : renderedWindow === digestWindow ? "" : `Showing the ${renderedWindow} digest; ${digestWindow} is unavailable.`;
       copy.disabled = copying || renderedWindow === undefined;
     });
-    target.append(band("Owner Digest", group("div", "lineup", windows, copy, digestStatus), preview, reader), output);
   }
 
   function spendAmount(spend) {
@@ -3251,7 +3537,7 @@ dialog.fleet-inspector {
     "Interactions / Unit": "No shipped units or owner interactions in this range",
     "Decision Prompts": "Owner interaction feed has not synced in this range",
     "Weekly Goals Hit": "No goals due in this range",
-    "Today So Far": "No metered spend today",
+    "Today's spend": "No metered spend today",
     "Metered Spend": "No metered spend in this range",
     "Cost / Shipped Unit": "No shipped units or metered spend in this range",
     "Pricing Coverage": "No pricing data in this range",
@@ -3294,7 +3580,7 @@ dialog.fleet-inspector {
   function completeDayBadge(delta, key, priorKey, lowerIsBetter = false) {
     if (!delta) return null;
     const badge = analyticsDelta(delta[key], delta[priorKey], { lowerIsBetter,
-      suffix: delta.comparisonBasis === "same_time_yesterday" ? " (vs yest.)" : ` (${delta.completeDays}d)` });
+      suffix: delta.comparisonBasis === "same_time_yesterday" ? " (vs yest.)" : ` vs prior ${delta.completeDays}d` });
     if (badge) badge.title = delta.comparisonBasis === "same_time_yesterday"
       ? `Compared with the same ${delta.completeHours} completed hours yesterday`
       : `Compared with ${delta.completeDays} complete prior ${delta.completeDays === 1 ? "day" : "days"}`;
@@ -3379,7 +3665,10 @@ dialog.fleet-inspector {
     const y = (value) => baselineY - value / maximum * (baselineY - top);
     const geometry = { baselineY, spacing, x, y };
     const plot = svg("svg", { class: "analytics-plot", viewBox: `0 0 ${width} ${height}`,
-      preserveAspectRatio: "none" });
+      preserveAspectRatio: "none", role: "group", "aria-label": label });
+    let selected = defaultIndex;
+    bindChartInteraction(plot, { count: rows.length, plotLeft: 0, plotRight: width, viewBoxWidth: width,
+      getSelected: () => selected, getDefault: () => defaultIndex, onSelect: select });
     if (key === "pricedUsd") {
       const pattern = svg("pattern", { id: "spend-partial-hatch", width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
       pattern.append(svg("line", { x1: 0, x2: 0, y1: 0, y2: 6, stroke: "var(--trend-spend)", "stroke-width": 1.5, opacity: 0.45 }));
@@ -3418,6 +3707,7 @@ dialog.fleet-inspector {
     card.append(group("div", "analytics-axes", yAxis, plot, xAxis), readout);
     if (Number.isFinite(baseline)) card.append(note(`Dotted line · Fixed Nov baseline ${number(baseline)} per bucket`));
     function inspect(index) {
+      selected = index;
       const row = rows[index];
       card.dataset.selected = row.bucket;
       marker.setAttribute("x1", x(index));
@@ -3481,9 +3771,11 @@ dialog.fleet-inspector {
       analyticsGrid(...cards.map(({ card }) => card)));
   }
   const analyticsMetaNote = (text) => el("p", text, "muted description analytics-meta-note");
-  const analyticsComparisonNote = (factory, delta) => analyticsMetaNote(factory.range === "today"
-    ? `Partial day · ${delta.completeHours} complete hours so far (vs same time yesterday) · Partial hour excluded from delta`
-    : `Headline changes compare complete days in ${zoneLabel(factory.timeZone, factory.timeZoneOffset)}.`);
+  const analyticsComparisonNote = (factory, delta, zone = zoneLabel(factory.timeZone, factory.timeZoneOffset)) =>
+    el("p", factory.range === "today"
+      ? `Partial day · ${delta.completeHours} complete hours so far (vs same time yesterday) · Partial hour excluded from delta`
+      : `Comparing ${delta.completeDays} complete days vs prior ${delta.completeDays} in ${zone} · today excluded`,
+    "muted description analytics-compare-note");
   function analyticsDelivery(factory, delivery, rows, prior, selection) {
     const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c } = factory;
     const through = factory.hourlyAvailable !== true && i.observedThroughAt
@@ -3538,6 +3830,7 @@ dialog.fleet-inspector {
   }
   const spendEstimateAt = (estimate) => [estimate.asOf, estimate.observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
   function todayMetered(factory, now = Date.now()) {
+    if (Number.isFinite(factory.todayPricedUsd)) return factory.todayPricedUsd;
     const spendRows = factory.spendSeries ?? factory.series;
     const spendZone = factory.spendSeries ? "UTC" : (factory.timeZone ?? "UTC");
     const today = zoneDay(now, spendZone);
@@ -3576,7 +3869,7 @@ dialog.fleet-inspector {
     const pricingBadge = !comparing ? null : Number.isFinite(coverage)
       ? coverageBadge(coverage, digest.pricingCoverage.prev7dPricedPct, " (7d)")
       : coverageBadge((costDelta?.pricedShare ?? NaN) * 100, (costDelta?.priorPricedShare ?? NaN) * 100,
-        costDelta ? costDelta.comparisonBasis === "same_time_yesterday" ? " (vs yest.)" : ` (${costDelta.completeDays}d)` : "");
+        costDelta ? costDelta.comparisonBasis === "same_time_yesterday" ? " (vs yest.)" : ` vs prior ${costDelta.completeDays}d` : "");
     const comparisonZone = factory.spendTimeZone === "UTC" || delivery.priorRange?.spendTimeZone === "UTC"
       ? "UTC" : zoneLabel(factory.timeZone, factory.timeZoneOffset);
     const drivers = (entries, name) => (entries ?? []).map((entry) => {
@@ -3587,12 +3880,13 @@ dialog.fleet-inspector {
     const unavailable = digest === null ? "Spend digest unavailable." : "No spend reported.";
     const quota = digest?.antigravityQuota;
     const plan = estimate.planSpend;
+    const todaySpend = todayMetered(factory);
     const spendUpdate = estimate?.observedAt ? ` · last spend update ${timestamp(estimate.observedAt)}` : "";
     return [
       analyticsKpis(
-        kpi("Today So Far", money(todayMetered(factory)), todayMetered(factory) === null
+        kpi("Today's spend", money(todaySpend), todaySpend === null
           ? `No metered spend today${spendUpdate}` : `Exact-priced only · ${exactShare ?? "today"}`,
-          { badge: todayMetered(factory) === null ? null : comparing
+          { badge: todaySpend === null ? null : comparing
             ? factory.range === "today" ? completeDayBadge(costDelta, "pricedUsd", "priorPricedUsd", true) : todaySpendBadge(cost.todayCompare)
             : null }),
         kpi("Metered Spend", money(spend.pricedUsd), spend.pricedUsd === null
@@ -3608,7 +3902,7 @@ dialog.fleet-inspector {
       analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
       ...(factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })]
-        : costDelta ? [analyticsMetaNote(`Period spend and unit cost use ${costDelta.completeDays} complete ${costDelta.completeDays === 1 ? "day" : "days"} in ${comparisonZone}.`)] : []),
+        : costDelta ? [analyticsComparisonNote(factory, costDelta, comparisonZone)] : []),
       analyticsMultiples(costSeries.map((metric) => metric.key === "pricedUsd" ? {
         ...metric, label: factory.granularity === "hour" ? "Hourly Metered Spend" : "Daily Metered Spend",
         coverageText: `Exact-priced only${exactShare ? ` · ${exactShare}` : ""}`,
@@ -3706,65 +4000,33 @@ dialog.fleet-inspector {
           link("Published posts ›", "#adoption/post", "link-more")))),
     ];
   }
-  function analyticsMenu(id, label, className, groups, choose) {
-    const selectedLabel = el("span");
-    const menu = group("div", "analytics-menu");
-    menu.id = id;
-    menu.hidden = true;
-    menu.setAttribute("role", "menu");
-    menu.setAttribute("aria-label", label);
-    const trigger = button("", () => menu.hidden ? open() : close(true), className);
-    const chevron = el("span", "▾");
-    chevron.setAttribute("aria-hidden", "true");
-    trigger.append(selectedLabel, chevron);
+  function bindMenu(trigger, menu, items, selectedIndex) {
     trigger.setAttribute("aria-haspopup", "menu");
     trigger.setAttribute("aria-expanded", "false");
-    trigger.setAttribute("aria-controls", id);
-    const control = group("div", "analytics-picker", trigger, menu);
-    let selectedIndex = 0;
-    let outside;
-    const items = [];
-    for (const [heading, options] of groups) {
-      const section = heading ? group("div", "analytics-menu-group") : menu;
-      if (heading) {
-        section.setAttribute("role", "group");
-        section.setAttribute("aria-label", heading);
-        const title = el("span", heading, "analytics-menu-heading");
-        title.setAttribute("aria-hidden", "true");
-        section.append(title);
-        menu.append(section);
-      }
-      for (const [key, name] of options) {
-        const item = button(name, (event) => {
-          close(true);
-          choose(key, event);
-        });
-        item.tabIndex = -1;
-        item.setAttribute("role", "menuitem");
-        items.push({ key, name, item });
-        section.append(item);
-      }
+    trigger.setAttribute("aria-controls", menu.id);
+    menu.hidden = true;
+    for (const item of items) {
+      item.tabIndex = -1;
+      item.setAttribute("role", "menuitem");
     }
-
+    const contains = (node) => trigger.contains(node) || menu.contains(node);
+    let outside;
     function close(restoreFocus) {
       outside?.abort();
       menu.hidden = true;
       trigger.setAttribute("aria-expanded", "false");
       if (restoreFocus) trigger.focus({ preventScroll: true });
     }
-    function open(index = selectedIndex) {
+    function open(index = selectedIndex()) {
       outside = new AbortController();
       document.addEventListener("pointerdown", (event) => {
-        if (!control.contains(event.target)) close(false);
+        if (!contains(event.target)) close(false);
       }, { signal: outside.signal });
       menu.hidden = false;
       trigger.setAttribute("aria-expanded", "true");
-      items[index].item.focus();
+      items[index].focus();
     }
-    control.addEventListener("focusout", (event) => {
-      if (!menu.hidden && event.relatedTarget && !control.contains(event.relatedTarget)) close(false);
-    });
-    control.addEventListener("keydown", (event) => {
+    function keydown(event) {
       if (menu.hidden) {
         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
         event.preventDefault();
@@ -3777,15 +4039,57 @@ dialog.fleet-inspector {
         close(true);
         return;
       }
-      const index = items.findIndex(({ item }) => item === event.target);
+      const index = items.indexOf(event.target);
       const next = {
-        ArrowDown: (index + 1) % items.length, ArrowUp: (index + items.length - 1) % items.length,
+        ArrowDown: (index + 1) % items.length, ArrowUp: (index < 0 ? items.length - 1 : (index + items.length - 1) % items.length),
         Home: 0, End: items.length - 1,
       }[event.key];
       if (next === undefined) return;
       event.preventDefault();
-      items[next].item.focus();
-    });
+      items[next].focus();
+    }
+    for (const node of [trigger, menu]) {
+      node.addEventListener("keydown", keydown);
+      node.addEventListener("focusout", (event) => {
+        if (!menu.hidden && event.relatedTarget && !contains(event.relatedTarget)) close(false);
+      });
+    }
+    return { close, open };
+  }
+  function analyticsMenu(id, label, className, groups, choose) {
+    const selectedLabel = el("span");
+    const menu = group("div", "analytics-menu");
+    menu.id = id;
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", label);
+    const trigger = button("", () => menu.hidden ? open() : close(true), className);
+    const chevron = el("span", "▾");
+    chevron.setAttribute("aria-hidden", "true");
+    trigger.append(selectedLabel, chevron);
+    const control = group("div", "analytics-picker", trigger, menu);
+    let selectedIndex = 0;
+    const items = [];
+    for (const [heading, options] of groups) {
+      const section = heading ? group("div", "analytics-menu-group") : menu;
+      if (heading) {
+        section.setAttribute("role", "group");
+        section.setAttribute("aria-label", heading);
+        const title = el("span", heading, "analytics-menu-heading");
+        title.setAttribute("aria-hidden", "true");
+        section.append(title);
+        menu.append(section);
+      }
+      for (const [key, name, hint] of options) {
+        const item = button(hint ? "" : name, (event) => {
+          close(true);
+          choose(key, event);
+        });
+        if (hint) item.append(el("span", name), hint);
+        items.push({ key, name, item });
+        section.append(item);
+      }
+    }
+    const { close, open } = bindMenu(trigger, menu, items.map(({ item }) => item), () => selectedIndex);
     return { control, trigger, close, select(key) {
       selectedIndex = items.findIndex((option) => key === option.key);
       selectedLabel.textContent = items[selectedIndex].name;
@@ -4449,7 +4753,7 @@ dialog.fleet-inspector {
         ...(stale ? [stale] : [])));
       const progress = goalMetric(goal, true);
       if (progress) nodes.push(note(progress));
-      nodes.push(...laneGoalContent(goal, lane, openGoals, true));
+      nodes.push(...laneGoalContent(goal, lane, openGoals));
     } else {
       nodes.push(note("No weekly goal."));
     }
@@ -4499,7 +4803,7 @@ dialog.fleet-inspector {
     const directory = lanes.map((lane) => ({ lane, goal: unfinished.get(lane.id) ?? completed.get(lane.id),
       decisions: openDecisions(decisions, lane), alerts: laneAlerts(lane, lanes, alerts) }));
     const { laneByAgent } = fleetScope(lanes, health.agents);
-    return { directory, health, entries: fleetFocus(directory, health, linkedPrs, laneByAgent, now) };
+    return { directory, health, entries: fleetFocus(directory, health, laneByAgent, now) };
   }
   const fleetStatuses = {
     running: "Running", waiting: "Waiting", blocked: "Blocked", idle: "Idle",
@@ -4665,14 +4969,13 @@ dialog.fleet-inspector {
       const { id } = session.agent;
       return focusSession(session, latest.get(id), stalled.get(id), waits.get(id), now);
     });
-    return { byThread, sessions, unmatched };
+    return { sessions, unmatched };
   }
 
-  function fleetFocus(directory, health, linkedPrs, laneByAgent, now) {
+  function fleetFocus(directory, health, laneByAgent, now) {
     const lanes = directory.map(({ lane }) => lane);
-    const entries = new Map(directory.map((entry) => [entry.lane.id, { ...entry, sessions: [], merged: new Set() }]));
-    const totals = new Map((health.laneAgentCounts ?? []).map((count) => [count.laneId, count]));
-    const { byThread, sessions: tracked, unmatched } = trackFleetSessions(health, now);
+    const entries = new Map(directory.map((entry) => [entry.lane.id, { ...entry, sessions: [] }]));
+    const { sessions: tracked, unmatched } = trackFleetSessions(health, now);
     const unmatchedByLane = new Map();
     for (const wait of unmatched) {
       const { laneId } = waitOwner(wait, health, lanes);
@@ -4682,42 +4985,29 @@ dialog.fleet-inspector {
       entries.get(laneByAgent.get(session.agent.id)?.id)?.sessions.push(session);
     }
 
-    const today = zoneDay(now, viewerTimeZone);
-    const linkedMerges = linkedPrs.filter((pr) => {
-      if (pr.prHost?.toLowerCase() !== "github.com" || pr.state !== "merged") return false;
-      const mergedAt = Date.parse(pr.mergedAt);
-      return mergedAt <= now && zoneDay(mergedAt, viewerTimeZone) === today;
-    });
-    const linkedLanes = new Map();
-    for (const pr of linkedMerges) {
-      const agent = byThread.get(threadKey(pr.hostId, pr.threadId ?? ""));
-      const lane = agent && laneByAgent.get(agent.id);
-      if (lane) linkedLanes.set(githubPrKey(pr), lane);
-    }
-    for (const pr of [...linkedMerges, ...(health.mergedPrsToday ?? [])]) {
-      const key = githubPrKey(pr);
-      const lane = repositoryLane(pr.repository, lanes) ?? linkedLanes.get(key);
-      if (lane) entries.get(lane.id).merged.add(key);
-    }
     return [...entries.values()].map((entry) => {
-      const { lane, sessions, decisions } = entry;
-      sessions.sort((a, b) => timeValue(b.at) - timeValue(a.at));
-      const manager = sessions.find(({ agent }) => agent.id === lane.ownerAgentId)
-        ?? sessions.find(({ agent }) => ["chief_pm", "manager", "lane_manager"].includes(agent.role));
-      const live = sessions.filter(liveFleetSession);
-      const workers = live.filter(({ agent, status }) => agent.role === "worker" && agent.id !== lane.ownerAgentId && status !== "blocked");
-      const history = sessions.filter(({ status }) => status === "finished" || status === "stale");
-      const recent = history.filter(({ status, run }) => status === "finished"
-        && timeValue(run.completedAt) >= now - dayMs && timeValue(run.completedAt) <= now);
-      const staleRows = history.filter(({ status }) => status === "stale").length;
-      const counts = totals.get(lane.id);
-      const historyTotal = Math.max(history.length, (counts?.finished ?? 0) + (counts?.stale ?? 0));
-      const stall = health.stalledRuns.find((run) => run.laneId === lane.id && !laneByAgent.has(run.agentId));
-      const wait = unmatchedByLane.get(lane.id);
-      const blocker = focusBlocker(live, stall, wait, decisions);
-      return { ...entry, manager, live, workers, history, historyTotal, recent, finished: history.length - staleRows,
-        stale: staleRows, blocker };
+      const stall = health.stalledRuns.find((run) => run.laneId === entry.lane.id && !laneByAgent.has(run.agentId));
+      return fleetLaneState(entry, stall, unmatchedByLane.get(entry.lane.id));
     });
+  }
+  function fleetLaneState(entry, stall, wait) {
+    const { lane, sessions, decisions } = entry;
+    sessions.sort((a, b) => timeValue(b.at) - timeValue(a.at));
+    const manager = sessions.find(({ agent }) => agent.id === lane.ownerAgentId)
+      ?? sessions.find(({ agent }) => ["chief_pm", "manager", "lane_manager"].includes(agent.role));
+    const live = sessions.filter(liveFleetSession);
+    return { ...entry, manager, live, blocker: focusBlocker(live, stall, wait, decisions) };
+  }
+  function fleetLaneSessions(entry, counts, now, stall, wait) {
+    const state = fleetLaneState(entry, stall, wait);
+    const { lane, sessions, live } = state;
+    const workers = live.filter(({ agent, status }) => agent.role === "worker" && agent.id !== lane.ownerAgentId && status !== "blocked");
+    const history = sessions.filter(({ status }) => status === "finished" || status === "stale");
+    const recent = history.filter(({ status, run }) => status === "finished"
+      && timeValue(run.completedAt) >= now - dayMs && timeValue(run.completedAt) <= now);
+    const stale = history.filter(({ status }) => status === "stale").length;
+    const historyTotal = Math.max(history.length, (counts?.finished ?? 0) + (counts?.stale ?? 0));
+    return { ...state, workers, history, historyTotal, recent, finished: history.length - stale, stale };
   }
   function fleetDot() {
     const dot = el("span", "", "fleet-dot");
@@ -4777,14 +5067,14 @@ dialog.fleet-inspector {
       .replace(/^(?:\[[^\]\n]+\]\s*|[^:\n]{0,100}\b(?:stretch OKR|(?:weekly )?objective)[^:\n]*:\s*|Portfolio[^\n]*?(?::|\.\s+)\s*)+/i, "")
       .trim();
   }
-  function laneGoalContent(goal, lane, openGoals, showPlan = false) {
-    if (!goal) return [el("p", "No weekly goal.", "fleet-meta")];
-    const plan = decodeDetail(goal.weeklyPlan);
-    const statement = cleanGoalStatement(goal.statement);
+  const shortGoalTitle = (statement) => cleanGoalStatement(firstText(statement)).replace(/\s*\(KR\d+\b[^)]*\)/gi, "").trim();
+  function goalKeyResults(goal, plan, statement) {
     const results = new Map();
+    const isScore = (value) => Number.isFinite(value)
+      || (typeof value === "string" && /^-?\d[\d,.]*(?:\/\d[\d,.]*|%)?$/.test(value.trim()));
     const addResult = (id, progress, title, detail) => {
       if (!title || results.has(id)) return;
-      const score = typeof progress === "number" ? number(progress) : String(progress ?? "—");
+      const score = Number.isFinite(progress) ? number(progress) : isScore(progress) ? progress.trim() : "not scored yet";
       results.set(id, { title: title.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase()), score, detail });
     };
     const items = asList(Array.isArray(plan) ? plan : plan?.krs ?? plan?.keyResults ?? goal.keyResults);
@@ -4794,7 +5084,7 @@ dialog.fleet-inspector {
         const title = firstText(item.title, item.name, item.label, item.summary, item.text, item.step, item.description);
         const details = Object.fromEntries(Object.entries(fields).filter(([, value]) => value != null && firstText(value) !== title));
         if (score != null && current != null) details.current = current;
-        addResult(firstText(id)?.toUpperCase() ?? index, score ?? current, title, Object.keys(details).length ? details : null);
+        addResult(firstText(id)?.toUpperCase() ?? index, isScore(score) ? score : current, title, Object.keys(details).length ? details : null);
       }
       if (typeof item === "string") {
         for (const match of item.matchAll(/\b(KR\d+)\s+([\d,.]+(?:\/[\d,.]+|%)?)\s*(?:\(([^)]*)\))?\s*:\s*(.*?)(?=\s+KR\d+\s|$)/gis)) {
@@ -4814,11 +5104,23 @@ dialog.fleet-inspector {
       const planned = items.find((item) => firstText(item?.step)?.startsWith(`${match[1]} `))?.step;
       addResult(match[1].toUpperCase(), match[3], firstText(definition, planned?.replace(/^KR\d+\s+(?:[\d,]+\/[\d,]+\s*:?\s*)?/i, "")));
     }
+    return [...results.values()];
+  }
+  function goalResultList(results, expanded = false) {
+    return group("ul", "goal-results", ...results.map(({ title, score, detail }) => group("li", "",
+      group("div", "goal-result-row", el("span", title, "goal-result-title"), el("span", score, "goal-result-score")),
+      ...(expanded && detail ? [group("div", "goal-result-detail", detailValue(detail))] : []))));
+  }
+  function laneGoalContent(goal, lane, openGoals) {
+    const plan = decodeDetail(goal.weeklyPlan);
+    const statement = cleanGoalStatement(goal.statement);
     const narrative = cleanGoalStatement(firstText(plan?.objective)) || statement || "Weekly goal";
-    const headline = narrative.replace(/\s*\(KR\d+\s+[\d.]+\s*:[^)]*\)/gi, "").trim() || narrative;
-    const keyResults = [...results.values()];
+    const headline = shortGoalTitle(narrative) || "Weekly goal";
+    const keyResults = goalKeyResults(goal, plan, statement);
     const remaining = keyResults.length - 3;
     const milestones = asList(plan?.milestones);
+    const planItems = asList(Array.isArray(plan) && !keyResults.length ? plan : plan?.items ?? plan?.steps ?? plan?.tasks)
+      .map((item) => planItem(item) ?? item);
     const progress = goal.metricTarget > 0 && Number.isFinite(goal.metricCurrent) && /milestones?/i.test(goal.metricUnit ?? "")
       ? `${number(goal.metricCurrent)} / ${number(goal.metricTarget)} milestones`
       : milestones.length ? `${number(milestones.length)} milestones` : null;
@@ -4835,13 +5137,10 @@ dialog.fleet-inspector {
       objectiveText.textContent = expanded ? narrative : headline;
       const visible = expanded ? keyResults : keyResults.slice(0, 3);
       const children = [];
-      if (visible.length) {
-        children.push(group("ul", "goal-results", ...visible.map(({ title, score, detail }) =>
-          group("li", "",
-            group("div", "goal-result-row", el("span", title, "goal-result-title"), el("span", score, "goal-result-score")),
-            ...(expanded && detail ? [group("div", "goal-result-detail", detailValue(detail))] : [])))));
+      if (visible.length) children.push(goalResultList(visible, expanded));
+      if (expanded && (milestones.length || planItems.length)) {
+        children.push(group("ul", "goal-plan", ...[...milestones, ...planItems].map((item) => group("li", "", detailValue(item)))));
       }
-      if (expanded && milestones.length) children.push(group("ul", "goal-plan", ...milestones.map((item) => group("li", "", detailValue(item)))));
       if (expanded && statement && narrative !== statement) children.push(el("p", statement, "prewrap"));
       content.replaceChildren(...children);
       content.hidden = !children.length;
@@ -4853,35 +5152,38 @@ dialog.fleet-inspector {
     }
     function toggle() { setOpen(!openGoals.has(lane.slug)); }
     setOpen(openGoals.has(lane.slug));
-    const summary = group("div", "goal-summary", objective, content, ...[more, milestoneSummary].filter(Boolean));
-    if (!showPlan || keyResults.length) return [summary];
-    const planItems = Array.isArray(plan) ? plan : plan?.items ?? plan?.steps ?? plan?.tasks;
-    return [summary, ...(Array.isArray(planItems) && planItems.length
-      ? [group("ul", "goal-plan", ...planItems.map((item) => group("li", "", detailValue(planItem(item) ?? item))))] : [])];
+    return [group("div", "goal-summary", objective, content, ...[more, milestoneSummary].filter(Boolean))];
   }
-  function fleetCard(entry, sheet, inspect, openGoals) {
-    const { lane, goal, live, blocker, manager, workers, historyTotal } = entry;
-    const title = group("h3", "", fleetOpener(lane.name, () => sheet(entry, "live"), "fleet-lane-title"));
+  function fleetCurrent({ live, manager }) {
     const input = live.find((session) => session.status === "waiting" && inputWait(session));
-    const current = input ?? (live.includes(manager) ? manager : undefined) ?? live.find(({ status }) => status === "running")
+    return input ?? (live.includes(manager) ? manager : undefined) ?? live.find(({ status }) => status === "running")
       ?? live.find(({ status }) => status === "waiting") ?? manager ?? live[0];
+  }
+  function fleetCard(entry) {
+    const { lane, goal, blocker } = entry;
+    const plan = decodeDetail(goal?.weeklyPlan);
+    const statement = cleanGoalStatement(goal?.statement);
+    const headline = shortGoalTitle(plan?.objective) || shortGoalTitle(statement);
+    const keyResults = goal ? goalKeyResults(goal, plan, statement).slice(0, 3) : [];
+    const current = fleetCurrent(entry);
     const status = current?.status === "running" ? "Running" : current?.status === "waiting"
-      ? input ? inputWaitLabel(input.wait, input.run) : sessionStatus(current.status, current.agent, current.wait) : "Idle";
-    const alertCount = entry.alerts?.length ?? 0;
-    const visible = workers.slice(0, 3);
-    const open = (session, trigger) => inspect(entry, session, trigger);
-    return group("article", `fleet-box fleet-card${blocker ? " fleet-attention" : ""}`,
-      group("div", "fleet-card-head", title, group("span", "fleet-card-badges",
-        pill(status, input ? "warn" : status === "Running" ? "good" : ""),
+      ? inputWait(current) ? inputWaitLabel(current.wait, current.run) : sessionStatus(current.status, current.agent, current.wait) : "Idle";
+    const alertCount = entry.alerts.length;
+    const next = shortGoalTitle(blocker?.summary ?? laneSteps(goal, entry.decisions, entry.alerts).next);
+    const progress = !goal ? "No goal" : goal.completedAt ? "100%" : !Number.isFinite(goal.metricCurrent) ? "Progress unavailable"
+      : goal.metricUnit?.trim() === "%" ? percent(goal.metricCurrent / 100)
+        : /\b0\s*[-–−…]\s*1\b/.test(goal.metricUnit ?? "") ? percent(goal.metricCurrent)
+        : Number.isFinite(goal.metricTarget) ? `${number(goal.metricCurrent)} / ${number(goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}`
+          : number(goal.metricCurrent);
+    const card = link("", laneHref(lane), `fleet-box fleet-card${blocker ? " fleet-attention" : ""}`);
+    card.append(
+      group("div", "fleet-card-head", el("h3", lane.name, "fleet-lane-title"), group("span", "fleet-card-badges",
+        pill(status, current?.status === "waiting" ? "warn" : status === "Running" ? "good" : ""),
         ...(alertCount ? [pill(`${number(alertCount)} ${alertCount === 1 ? "alert" : "alerts"}`, "warn")] : []))),
-      ...laneGoalContent(goal, lane, openGoals),
-      ...(blocker && blocker.label !== "Waiting for input" ? [fleetBlocker(blocker)] : []),
-      fleetOpener("Inspect session", (trigger) => inspect(entry, blocker?.session ?? current, trigger), "fleet-action"),
-      ...(visible.length ? [fleetSessionList(visible, open)] : []),
-      ...(visible.length < workers.length ? [fleetOpener(`View all ${number(workers.length)} live Workers`,
-        () => sheet(entry, "live"), "fleet-action")] : []),
-      ...(historyTotal ? [group("div", "fleet-history", fleetOpener(fleetHistoryLabel(entry),
-        () => sheet(entry, "history"), "fleet-action"))] : []));
+      el("p", headline, "fleet-card-goal"),
+      group("div", "fleet-card-progress", el("strong", progress), ...(keyResults.length ? [goalResultList(keyResults)] : [])),
+      el("p", next ? `${blocker ? blocker.label : "Next"} · ${next}` : "No next step recorded", "fleet-meta fleet-card-next"));
+    return card;
   }
   function fleetDependencies(entries, decisions, parents, laneByAgent) {
     const agents = entries.flatMap(({ sessions }) => sessions.map(({ agent }) => agent));
@@ -5432,22 +5734,19 @@ dialog.fleet-inspector {
       return;
     }
 
-    const overview = el("div", "", "fleet fleet-view");
+    const overview = el("div", "", "fleet fleet-view lane-fleet");
     const status = el("p", "", "fleet-meta");
     const catalog = el("div", "", "fleet fleet-view");
-    const openGoals = new Set();
     let showAll = false;
     let showQuiet = false;
     let entries;
-    const inspectSession = (entry, ...args) => inspect(entry.lane, ...args);
-    const openSheet = (entry, tab) => openFleetSheet(entry, tab, inspectSession);
     const filters = segments([["active", "Active"], ["all", "All lanes"]], "active", (value) => {
       showAll = value === "all";
       showQuiet = false;
       render();
     }, "Lane filter", "seg fleet-filter");
     overview.append(group("div", "fleet-strip", status, filters), catalog);
-    body.append(section("Lane goals", null, overview));
+    body.append(overview);
 
     function render(focusQuiet = false) {
       const { blocked: attention, running, idle } = activeLaneGroups(entries);
@@ -5455,7 +5754,7 @@ dialog.fleet-inspector {
       const inactive = showAll ? entries.filter(({ lane }) => lane.status !== "active") : [];
       status.textContent = `${number(attention.length)} attention · ${number(running.length)} running · ${number(idle.length)} idle`;
       const section = (title, lanes, empty) => group("section", "fleet-section", el("h2", title),
-        lanes.length ? group("div", "fleet-cards", ...lanes.map((entry) => fleetCard(entry, openSheet, inspectSession, openGoals)))
+        lanes.length ? group("div", "fleet-cards", ...lanes.map(fleetCard))
           : el("p", empty, "fleet-meta"));
       const quietLabel = `${number(idle.length)} idle ${idle.length === 1 ? "lane" : "lanes"}`;
       const quiet = group("section", "fleet-section", el("h2", "Quiet / idle"));
@@ -5469,7 +5768,7 @@ dialog.fleet-inspector {
         quiet.append(toggle);
       }
       if (idle.length && (showAll || showQuiet)) {
-        quiet.append(group("div", "fleet-cards", ...idle.map((entry) => fleetCard(entry, openSheet, inspectSession, openGoals))));
+        quiet.append(group("div", "fleet-cards", ...idle.map(fleetCard)));
       } else if (!idle.length) quiet.append(el("p", "No idle lanes.", "fleet-meta"));
       catalog.replaceChildren(...(attention.length ? [section("Blocked lanes", attention, "")] : []),
         section("Active lanes", running, "No active lanes."), quiet,
@@ -5477,11 +5776,8 @@ dialog.fleet-inspector {
       if (focusQuiet) toggle?.focus({ preventScroll: true });
     }
     load(catalog, readLaneDirectory, (result) => {
-      health = result.health;
       entries = result.entries;
-
-      // Keep modal openers connected so native dialog focus return works even during refresh.
-      if (!fleetSheet.open && !inspector.open) render();
+      render();
     });
   }
   function isOwnerAlert({ ruleCode, detail }) {
@@ -5516,7 +5812,7 @@ dialog.fleet-inspector {
         if (error.status === 404) return null;
         throw error;
       }),
-      readOperations(),
+      readOperations(viewerPath("/v1/health/summary")),
     ]);
     load(body, request, ([detail, { health, digest, alerts, friction, prs, stalledIds }]) => {
       if (!detail) {
@@ -5525,9 +5821,11 @@ dialog.fleet-inspector {
         body.replaceChildren(note("This lane could not be found."));
         return;
       }
+      // Keep the open dialogs' triggers connected so native dismissal can return focus.
+      if (fleetSheet.open || inspector.open) return;
       const { lane, currentWeekGoal, timeline, spend } = detail;
-      const lanes = digest.sections.lanes;
-      const goal = currentWeekGoal ?? lanes.find(({ id }) => id === lane.id)?.goal;
+      const lanes = [...digest.sections.lanes.filter(({ id }) => id !== lane.id), lane];
+      const goal = currentWeekGoal ?? digest.sections.lanes.find(({ id }) => id === lane.id)?.goal;
       const decisions = openDecisions([...new Map([...health.pendingOwnerDecisions, ...detail.decisions].map((item) => [item.id, item])).values()], lane);
       const scopedAlerts = laneAlerts(lane, lanes, alerts);
       const { laneByAgent } = fleetScope(lanes, health.agents);
@@ -5539,17 +5837,28 @@ dialog.fleet-inspector {
       const labels = hostLabels(health);
       const linked = new Set(detail.prs.map(githubPrKey));
       const scopedPrs = prs.filter((pr) => linked.has(githubPrKey(pr)) || repositoryLane(pr.repository, lanes)?.id === lane.id);
-      const { sessions, unmatched } = trackFleetSessions(health, Date.now());
+      const now = Date.now();
+      const { sessions, unmatched } = trackFleetSessions(health, now);
       const tracked = sessions.filter(({ agent }) => assigned.has(agent.id));
-      const manager = tracked.find(({ agent }) => agent.id === lane.ownerAgentId)
-        ?? tracked.find(({ agent }) => ["chief_pm", "manager", "lane_manager"].includes(agent.role));
       const wait = unmatched.find((item) => waitOwner(item, health, lanes).laneId === lane.id);
-      const waiting = laneWaiting(decisions, manager, tracked, wait);
+      const laneRuns = fleetLaneSessions({ lane, goal, sessions: tracked, decisions,
+        merged: new Set([
+          ...(health.mergedPrsToday ?? []).filter(({ repository }) => repositoryLane(repository, lanes)?.id === lane.id),
+          ...scopedPrs.filter(({ mergedAt, mergedCheckedAt }) => {
+            const at = Date.parse(mergedAt ?? mergedCheckedAt);
+            return at <= now && zoneDay(at, viewerTimeZone) === zoneDay(now, viewerTimeZone);
+          }),
+        ].map(githubPrKey)) },
+        health.laneAgentCounts?.find(({ laneId }) => laneId === lane.id),
+        now, health.stalledRuns.find((run) => run.laneId === lane.id && !assigned.has(run.agentId)), wait);
+      const waiting = laneWaiting(decisions, laneRuns.manager, tracked, wait);
       const state = laneState(lane, goal, scopedAlerts.some(isOwnerAlert), waiting);
 
       setTitle(lane.name);
       stateBadge.textContent = state === "waiting" ? waiting.label : laneLabels[state];
       stateBadge.className = `pill ${state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : ""}`;
+      const inspect = (session, fromSheet) => showSessionInspector(lane, session, health, fromSheet);
+      header.replaceChildren(stateBadge, fleetOpener("Inspect session", () => inspect(laneRuns.blocker?.session ?? fleetCurrent(laneRuns)), "fleet-action"));
       let selectedAgentRow;
       panels = {
         prs: () => [opsBand("GitHub PRs", prRows(scopedPrs, `lane:${slug}`), "No linked PRs or merges.")],
@@ -5566,6 +5875,9 @@ dialog.fleet-inspector {
             return row;
           }), "No assigned agents."),
           opsBand("Active Runs", runRows(runs, agents, stalledIds), "No active runs."),
+          opsBand("Live Workers", laneRuns.workers.length ? [fleetSessionList(laneRuns.workers, (session) => inspect(session))] : [], "No live workers."),
+          opsBand("Session History", [fleetOpener(fleetHistoryLabel(laneRuns), () => openFleetSheet(laneRuns, "history",
+            (_entry, session, _trigger, _blocker, fromSheet) => inspect(session, fromSheet)), "fleet-action")]),
         ],
         activity: () => [note(`This week · ${money(spendAmount(spend))} · ${spend?.coverage ?? "spend unavailable"}`),
           rows(["Activity", "Kind", "Time"], timeline.map((event) => dataRow(event.summary, words(event.kind), timestamp(event.at))), "No recent activity.")],
@@ -6392,7 +6704,7 @@ dialog.fleet-inspector {
       }, "Loading…", () => { healthHint.textContent = "Unavailable"; });
     }
     // Control pairings are an owner read that is never cached; a lost session still signs out through read().
-    const setMoreHint = (value) => { moreHint.textContent = value; };
+    const setMoreHint = (value) => { moreHint.textContent = moreLinks[1].hint.textContent = value; };
     void read("/v1/m4/hosts").then(({ hosts }) => {
       const paired = hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
       setMoreHint(`${number(paired.length)} paired${pairingExpiry(paired)}`);
@@ -6624,12 +6936,20 @@ dialog.fleet-inspector {
     clearAnalyticsTopbar();
     const entry = currentPage();
     const selected = route(entry.hash);
+    moreMenu.close();
+    const moreActive = moreLinks.some(({ page }) => page === selected.page);
+    if (moreActive) moreButton.setAttribute("aria-current", "page");
+    else moreButton.removeAttribute("aria-current");
+    for (const { page, item } of moreLinks) {
+      if (page === selected.page) item.setAttribute("aria-current", "page");
+      else item.removeAttribute("aria-current");
+    }
     const parent = stacks[activeTab].at(-2);
     const opener = restoreFocus ? entry.anchor : undefined;
     if (selected.workers && laneInspectorFocus?.lane.slug === selected.slug) selected.session = laneInspectorFocus.sessionId;
     laneInspectorFocus = undefined;
-    for (const { page, item } of navItems) {
-      if (page === activeTab) item.setAttribute("aria-current", "page");
+    for (const { page, item, mobile } of navItems) {
+      if (page === activeTab && !(mobile && moreActive)) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
     setTitle(entry.title ?? titleFor(entry.hash));

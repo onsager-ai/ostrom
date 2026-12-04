@@ -5,11 +5,14 @@ const [, , output, bundle] = process.argv;
 const verdict = JSON.parse(await readFile(join(output, "duhem-verdict.json"), "utf8"));
 const destinations = ["home", "lanes", "analytics", "lane-detail", "session-inspector"];
 const variants = ["360-light", "360-dark", "390-light", "390-dark", "1280-light", "1280-dark"];
-const homeVariants = ["360-light", "360-dark", "390-light", "390-dark", "728-light", "728-dark", "1280-light", "1280-dark"];
+const tablet = ["728-light", "728-dark"];
+const homeVariants = [...variants.slice(0, 4), ...tablet, ...variants.slice(4)];
 const expected = new Map([
   ...homeVariants.map((variant, i) => [`AC-1.${i + 1}`, `home-${variant}.png`]),
-  ...destinations.slice(1).flatMap((destination, i) =>
-    variants.map((variant, j) => [`AC-${i + 2}.${j + 1}`, `${destination}-${variant}.png`])),
+  ...destinations.slice(1).flatMap((destination, i) => {
+    const viewports = ["lanes", "session-inspector"].includes(destination) ? [...variants, ...tablet] : variants;
+    return viewports.map((variant, j) => [`AC-${i + 2}.${j + 1}`, `${destination}-${variant}.png`]);
+  }),
 ]);
 const events = (await readFile(join(bundle, "events.jsonl"), "utf8")).trimEnd().split("\n").map((line) => JSON.parse(line));
 const screenshots = join(output, "duhem-screenshots");
