@@ -10,9 +10,11 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view[data-view-ready="home"] .pulse-hero' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-pending-link:has-text("waiting")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-hero h2:text-is("1 thing needs you")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-clear-btn:has-text("of 6 clear")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-hero a[href="#decisions/decision/mobile-release"]' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-stats a[href="#analytics"]:has-text("Owner interactions")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-tiles :text-is("Shipped today")' }, expected: visible }
       - uses: ui/assert-element
@@ -36,9 +38,11 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view[data-view-ready="home"] .pulse-hero' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-pending-link:has-text("waiting")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-hero h2:text-is("1 thing needs you")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-areas' }, expected: visible }
+        with: { locator: { css: '#view .pulse-hero a[href="#decisions/decision/mobile-release"]' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-stats a[href="#analytics"]:has-text("Owner interactions")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-lanes' }, expected: visible }
       - uses: ui/assert-element

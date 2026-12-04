@@ -9,6 +9,14 @@ const flows = [
   ["home", "#home", async (page, label) => {
     await page.locator('#view[data-view-ready="home"]').waitFor();
     if (label === "base") return;
+    const hero = page.locator(".pulse-hero");
+    await hero.getByRole("heading", { name: "1 thing needs you", exact: true }).waitFor();
+    await hero.locator('a[href="#decisions/decision/mobile-release"]').waitFor();
+    const stats = page.locator(".pulse-stats .pulse-stat-tile");
+    if (await stats.count() !== 6 || !(await stats.filter({ hasText: "Owner interactions" }).isVisible())
+      || /interactions/i.test(await hero.innerText()) || /of 6 clear|Area Status/.test(await page.locator("#view").innerText())) {
+      throw new Error("Home must show owner work in the hero and six metric tiles including Owner interactions");
+    }
     const alerts = page.locator(".pulse-problems-btn");
     if (!/^\d+ alerts?: /.test(await alerts.getAttribute("aria-label") ?? "")
       || /^\d+ alerts?\b/.test((await alerts.innerText()).trim())) {
@@ -344,12 +352,6 @@ async function capture(browser, label, url) {
       state.screenshot = screenshot;
       if (flow === "home") {
         await inspectHomeAlerts(page, state, label);
-        const areas = page.locator(".pulse-clear-btn");
-        if (await areas.count() && await areas.isVisible()) {
-          await areas.click();
-          const expanded = await page.evaluate(inspectPage);
-          state.issues.push(...expanded.issues.map((issue) => ({ ...issue, section: "Health areas" })));
-        }
         if (label === "candidate" && width <= 720) await inspectPhoneHeaders(page);
       }
       if (flow === "analytics") await inspectAnalyticsTabs(page, state, label);
