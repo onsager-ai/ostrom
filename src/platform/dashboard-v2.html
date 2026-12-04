@@ -1840,27 +1840,6 @@ dialog.fleet-inspector {
   // Grouped iOS-style sections: a quiet title above a rounded card.
   const band = (title, ...items) => group("section", "band-group", el("h2", title, "band-title"), group("div", "band", ...items));
   function kpi(label, value, foot, { href, unit, info, badge, description } = {}) {
-    const missingKpiReason = {
-      "Today's spend": "No metered spend today; waiting for the spend feed",
-      "Failing open PRs": "GitHub PR checks have not synced yet",
-      "Weekly goals hit": "No goals due in this range",
-      "Shipped Units": "No shipped units in this range",
-      "Interactions / Unit": "No shipped units or owner interactions in this range",
-      "Decision Prompts": "Owner interaction feed has not synced in this range",
-      "Weekly Goals Hit": "No goals due in this range",
-      "Today So Far": "No metered spend today",
-      "Metered Spend": "No metered spend in this range",
-      "Cost / Shipped Unit": "No shipped units or metered spend in this range",
-      "Pricing Coverage": "No pricing data in this range",
-      "CI-Verified Merges": "No CI-verified merges in this range",
-      "CI Failure Rate": "No PR checks in this range",
-      "Worker Acceptance": "No worker attempts logged in this range",
-      "Blog Views (7d)": "Adoption feed not synced yet",
-      "npm Downloads (7d)": "Adoption feed not synced yet",
-      "GitHub Views": "Adoption feed not synced yet",
-      "OSS Stars & External": "Adoption feed not synced yet",
-    };
-    if (value == null || String(value).includes("—") || value === "NaN") foot = `${missingKpiReason[label] ?? "No data available in this range"}${foot ? ` · ${foot}` : ""}`;
     const title = group("div", "lineup", el("span", label, "kpi-lbl"));
     const cell = group(href ? "a" : "div", "kpi-cell", title,
       group("div", "lineup", el("strong", value, "kpi-val"), ...(unit && value !== "—" ? [el("span", unit, "muted")] : [])));
@@ -3163,7 +3142,35 @@ dialog.fleet-inspector {
     { key: "clones", label: "Daily GitHub Clones", color: "--trend-goals", bars: true },
   ];
   const analyticsGrid = (...cards) => group("div", "analytics-grid", ...cards);
-  const analyticsKpis = (...cards) => group("div", "kpi-grid", ...cards);
+  const missingKpiReason = {
+    "Shipped Units": "No shipped units in this range",
+    "Interactions / Unit": "No shipped units or owner interactions in this range",
+    "Decision Prompts": "Owner interaction feed has not synced in this range",
+    "Weekly Goals Hit": "No goals due in this range",
+    "Today So Far": "No metered spend today",
+    "Metered Spend": "No metered spend in this range",
+    "Cost / Shipped Unit": "No shipped units or metered spend in this range",
+    "Pricing Coverage": "No pricing data in this range",
+    "CI-Verified Merges": "No CI-verified merges in this range",
+    "CI Failure Rate": "No PR checks in this range",
+    "Worker Acceptance": "No worker attempts logged in this range",
+    "Blog Views (7d)": "Adoption feed not synced yet",
+    "npm Downloads (7d)": "Adoption feed not synced yet",
+    "GitHub Views": "Adoption feed not synced yet",
+    "OSS Stars & External": "Adoption feed not synced yet",
+  };
+  const analyticsKpis = (...cards) => {
+    for (const card of cards) {
+      const value = card.querySelector(".kpi-val")?.textContent;
+      if (value != null && !value.includes("—") && value !== "NaN") continue;
+      const foot = card.querySelector(".kpi-foot");
+      if (foot && /^(No |Waiting for |Owner interaction feed stopped|Adoption feed not synced)/.test(foot.textContent)) continue;
+      const reason = missingKpiReason[card.querySelector(".kpi-lbl")?.textContent] ?? "No data available in this range";
+      if (foot) foot.textContent = `${reason} · ${foot.textContent}`;
+      else card.append(el("p", reason, "kpi-foot"));
+    }
+    return group("div", "kpi-grid", ...cards);
+  };
   const analyticsCard = (title, ...elements) => group("section", "band", el("h2", title), ...elements);
   function analyticsRow(name, value, badge) {
     const label = el("span", name, "analytics-row-name");

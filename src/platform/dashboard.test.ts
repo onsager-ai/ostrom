@@ -1301,7 +1301,7 @@ interface PreviewTestElement {
   events: Map<string, () => void>;
   dataset: Record<string, string>;
   style: { setProperty(): void };
-  classList: { toggle(name: string, force?: boolean): boolean; add(): void; remove(): void };
+  classList: { toggle(name: string, force?: boolean): boolean; contains(name: string): boolean; add(): void; remove(): void };
   textContent: string;
   title?: string;
   id?: string;
@@ -1353,6 +1353,7 @@ function mockPreviewElement(tag: string): PreviewTestElement {
         element.className = [...classes].join(" ");
         return enabled;
       },
+      contains(name): boolean { return element.className.split(/\s+/).includes(name); },
       add() {},
       remove() {},
     },
@@ -2127,7 +2128,7 @@ test("Analytics KPI cards explain unavailable values", async (t) => {
   const missing = panels.flatMap((panel) => panel.querySelectorAll(".kpi-cell"))
     .filter((card) => card.querySelector(".kpi-val")?.textContent?.includes("—"));
   assert(missing.length > 0);
-  assert.match(previewText(panels[0]!), /Interactions \/ Unit — .*No shipped units in this range/);
+  assert.match(previewText(panels[0]!), /Interactions \/ Unit.*— No shipped units in this range/);
   for (const card of missing) {
     const detail = card.querySelector(".kpi-foot")?.textContent ?? "";
     assert.match(detail, /No |not synced|Waiting for |has not synced/);
@@ -4331,7 +4332,7 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   const [, spend, quality, adoption] = analyticsPanelsOf(view);
   assert(spend && quality && adoption);
   tabs[1]?.events.get("click")?.();
-  assert.match(previewText(spend), /Today So Far — Exact metered today.*Metered Spend No prior period — Exact metered · 7d/);
+  assert.match(previewText(spend), /Today So Far — No metered spend today.*Metered Spend No prior period — No metered spend in this range/);
   assert.doesNotMatch(previewText(spend), /Projected Today \(EOD\)|\$1,\d{3}(?:\.\d{2})?/);
   assert.doesNotMatch(previewText(spend), /7d rollup/);
   assert.match(previewText(spend), /Yesterday \(Nov 30, final\) \$14\.00/);
