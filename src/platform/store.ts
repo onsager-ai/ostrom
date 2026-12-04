@@ -828,9 +828,9 @@ const krTitleFields = ["title", "name", "label", "summary", "text", "step", "des
 const krTitles = (plan: JsonValue): string[] => {
   const items = Array.isArray(plan) ? plan
     : plan !== null && typeof plan === "object" && !Array.isArray(plan)
-      ? (Array.isArray(plan.krs) ? plan.krs : Array.isArray(plan.keyResults) ? plan.keyResults : []) : [];
+      ? [...(Array.isArray(plan.krs) ? plan.krs : []), ...(Array.isArray(plan.keyResults) ? plan.keyResults : [])] : [];
   return items.flatMap((item) => {
-    if (typeof item === "string") return [];
+    if (typeof item === "string") return item.trim().length > 0 ? [item.trim()] : [];
     if (item === null || typeof item !== "object" || Array.isArray(item)) return [];
     const value = krTitleFields.map((field) => item[field]).find((field) => typeof field === "string" && field.trim().length > 0);
     return typeof value === "string" ? [value.trim()] : [];
@@ -838,7 +838,8 @@ const krTitles = (plan: JsonValue): string[] => {
 };
 const invalidKrTitle = (title: string) => title.length > 60
   || /\b(?:weight|wt)\b|\(\s*\d+(?:\.\d+)?%\s*\)/i.test(title)
-  || /\b\d{4}-\d{2}-\d{2}\b|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/i.test(title)
+  || /\b\d{4}-\d{2}-\d{2}\b|\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(?:0?[1-9]|[12]\d|3[01])\b/i.test(title)
+  || /\b(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])\/\d{2,4}\b|\b(?:by|due|on|before|after|until|target)\s+(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])\b/i.test(title)
   || /^\[Portfolio Obj/i.test(title);
 
 export function calendarZone(tz = "UTC") {
@@ -2289,7 +2290,7 @@ export class PlatformStore {
       this.validateLane(input.laneId);
       const previous = this.get<GoalRow>(`SELECT ${goalColumns} FROM goal WHERE lane_id = ? AND week_start = ?
         ORDER BY (completed_at IS NOT NULL), updated_at DESC, rowid DESC LIMIT 1`, input.laneId, week);
-      const previousTitles = new Set(krTitles(previous === null ? null : decode(previous.weeklyPlan)));
+      const previousTitles = new Set(krTitles(previous !== null && previous.completedAt === null ? decode(previous.weeklyPlan) : null));
       for (const title of krTitles(input.weeklyPlan ?? null)) {
         if (!previousTitles.has(title) && invalidKrTitle(title)) {
           throw new PlatformValidationError(`KR title "${title}" must be at most 60 characters without weights, dates, or "[Portfolio Obj" prefix; put progress in current/target and schedule or actions in nextStep.`);
