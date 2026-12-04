@@ -883,7 +883,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v26"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v27"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -3955,13 +3955,15 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   const [, spend, quality, adoption] = analyticsPanelsOf(view);
   assert(spend && quality && adoption);
   tabs[1]?.events.get("click")?.();
-  assert.match(previewText(spend), /Updated 6m ago · Semon.*Projected Today \(EOD\) \$17\.00 Today’s metered estimate so far/);
+  assert.match(previewText(spend), /Today So Far — Exact metered today.*Metered Spend — Exact metered · 7d/);
+  assert.doesNotMatch(previewText(spend), /Projected Today \(EOD\)|\$1,\d{3}(?:\.\d{2})?/);
+  assert.doesNotMatch(previewText(spend), /7d rollup/);
   assert.match(previewText(spend), /Yesterday \(Nov 30, final\) \$14\.00/);
   assert.match(previewText(spend), /7d \(Nov 24–Nov 30\) \$15\.00.*30d \(Nov 1–Nov 30\) unpriced.*Today \(Dec 1 UTC, partial\) · as of 08:54Z \$17\.00/);
   assert.match(previewText(spend), /\$15\.00 exact 20\.00% · proxy 20\.00% · range 20\.00% · 40% unpriced/);
   assert.match(previewText(spend), /unpriced exact 0\.00% · proxy 0\.00% · range 0\.00% · 100% unpriced/);
   assert.equal(previewText(spend).match(/exact 33\.34% · proxy 33\.33% · range 33\.33%(?! ·)/g)?.length, 2);
-  assert.match(previewText(spend), /Method shares are by token/);
+  assert.match(previewText(spend), /Combined list-equivalent rollups \(incl\. subscriptions & proxy pricing\)\. Method shares are by token/);
   assert.match(previewText(quality), /CI-Verified Merges.*CI Failure Rate/);
   const health = spend.querySelector("details");
   assert(health && !health.open);
@@ -3998,6 +4000,64 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Adoption");
   assert.match(previewText(view), /Updated 6m ago/);
   assert.doesNotMatch(previewText(view), /capturedAt|T08:54/);
+});
+
+test("Analytics Cost uses only today's metered buckets and preserves historical custom ranges", async () => {
+  const fixture = operationsFixture();
+  const now = Date.parse("2026-12-03T09:00:00Z");
+  class FixedDate extends Date { static override now() { return now; } }
+  const baseFactory = Object(fixture.responseFor("/v1/factory?range=7d")) as Record<string, any>;
+  const daily = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(Date.parse("2026-11-27T00:00:00Z") + index * 86_400_000).toISOString().slice(0, 10);
+    return { ...baseFactory.series[0], bucket: day, label: day.slice(5), partial: false,
+      pricedUsd: index + 1, pricedSteps: 1, unpricedSteps: 0, costPerUnit: null };
+  });
+  const hourly = [
+    { ...daily[0], bucket: "2026-12-02T15", pricedUsd: 100 },
+    { ...daily[0], bucket: "2026-12-02T16", pricedUsd: 2 },
+    { ...daily[0], bucket: "2026-12-03T08", pricedUsd: 3 },
+  ];
+  const historical = ["2026-12-01", "2026-12-02"].map((bucket, index) => ({ ...daily[index], bucket, pricedUsd: 10 }));
+  const responseFor = (path: string) => {
+    if (path.startsWith("/v1/factory?")) {
+      const query = new URLSearchParams(path.split("?")[1]);
+      const range = query.get("range");
+      if (range === "24h") return { ...baseFactory, range, granularity: "hour", timeZone: "Asia/Shanghai",
+        spendTimeZone: "Asia/Shanghai", series: hourly, spendSeries: undefined,
+        spend: { ...baseFactory.spend, pricedUsd: 5 } };
+      if (query.get("from")) return { ...baseFactory, range: "custom", granularity: "day", series: historical,
+        spendSeries: undefined, spend: { ...baseFactory.spend, pricedUsd: 20 } };
+      return { ...baseFactory, range: "7d", granularity: "day", series: daily, spendSeries: undefined,
+        spend: { ...baseFactory.spend, pricedUsd: 28 } };
+    }
+    if (path === "/v1/analytics/summary" || path.startsWith("/v1/analytics/summary?")) {
+      const summary = Object(fixture.responseFor("/v1/analytics/summary")) as Record<string, any>;
+      return { ...summary, cost: { digest: { byLane: [], byModel: [], byRoute: [], pricingCoverage: { pricedPct: 100 }, eodProjection: { exactProjectedUsd: 1234.56 } } } };
+    }
+    return fixture.responseFor(path);
+  };
+  const browser = await previewFunctions(true, responseFor, { hash: "#analytics", globals: { Date: FixedDate } });
+  await browserTurn();
+  const view = browser.element("view");
+  analyticsTabsOf(view)[1]?.events.get("click")?.();
+  const spend = analyticsPanelsOf(view)[1]!;
+  assert.match(previewText(spend), /Today So Far \$7\.00.*Metered Spend \$28\.00 Exact metered · 7d/);
+  assert.doesNotMatch(previewText(spend), /\$1,234\.56/);
+  const rangeButtons = view.querySelector(".seg")?.querySelectorAll("button") ?? [];
+  rangeButtons.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(spend), /Today So Far \$5\.00/);
+  rangeButtons.find(({ textContent }) => textContent === "Custom")?.events.get("click")?.();
+  await browserTurn();
+  const form = view.querySelector(".custom-bar");
+  const dates = form?.querySelectorAll("input");
+  assert(dates?.length === 2);
+  dates[0]!.value = "2026-12-01";
+  dates[1]!.value = "2026-12-02";
+  Reflect.apply(form!.events.get("submit")!, null, [{ preventDefault() {} }]);
+  await browserTurn();
+  assert.match(previewText(spend), /Today So Far —/);
+  assert.match(previewText(spend), /Exact metered · selected range/);
 });
 
 test("the freshness sheet lists all sources, guards invalid ages and shows current age and errors", async () => {
