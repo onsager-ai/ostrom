@@ -296,7 +296,7 @@ const aliases = new Map([
 const remoteCommands = new Set([
   "status", "digest", "goal get", "goal set", "goal complete", "goal audit",
   "goal-self set", "goal-self complete", "goal-self --stdin-json", "friction add", "friction list", "friction update",
-  "lane list", "lane show", "decision list", "decision show", "decision verify", "budget list",
+  "lane list", "lane show", "decision create", "decision list", "decision show", "decision verify", "budget list",
   "spend summary", "spend pricing-pilot", "adoption summary", "policy list", "reminder list",
 ]);
 

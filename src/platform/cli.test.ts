@@ -21,10 +21,12 @@ import { semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore } from "./store.ts";
 import type { Decision, DecisionVerification, FrictionEntry, Goal, GoalAuditEvent, Lane, PolicyRule, SpendRollup } from "./types.ts";
 
-async function cli(argv: string[], input?: string, run = runPlatformCli) {
+async function cli(argv: string[], input?: string, run = runPlatformCli,
+  io: Omit<Parameters<typeof runPlatformCli>[1], "stdout" | "stderr" | "stdin"> = {}) {
   let stdout = "";
   let stderr = "";
   const code = await run(argv, {
+    ...io,
     ...(input === undefined ? {} : { stdin: Readable.from([input]) }),
     stdout: { write: (text) => { stdout += text; } },
     stderr: { write: (text) => { stderr += text; } },
@@ -49,6 +51,35 @@ test("decision outbox commands validate their own options without connecting to 
   assert.equal(result.stderr, "");
   assert.deepEqual(JSON.parse(result.stdout), { revoked: false });
   assert.equal(existsSync(join(directory, "ostrom")), false);
+});
+
+test("unified decision create routes remotely while decision resolution stays local", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-remote-decision-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const config = join(directory, "remote.json");
+  writeFileSync(config, JSON.stringify({ remoteCli: "/fixture/ostrom-platform" }));
+  const env = { XDG_RUNTIME_DIR: directory, OSTROM_GOAL_CONFIG: config, OSTROM_REMOTE: "fixture-target" };
+  const calls: string[][] = [];
+  const ssh = (args: string[]) => {
+    calls.push(args);
+    return { pid: 0, signal: null, output: [], status: 0, stdout: "{}\n", stderr: "" };
+  };
+  const run = (args: string[]) => cli(args, undefined, runOstromCli, { env, ssh });
+  const create = await run(["--json", "decision", "create", "--title", "Fixture", "--authority", "owner",
+    "--urgency", "digest", "--category", "release", "--recommendation", "Proceed", "--requested-by", "manager"]);
+  assert.equal(create.code, 0, create.stderr);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.at(-1), "'/fixture/ostrom-platform' '--json' 'decision' 'create' '--title' 'Fixture' '--authority' 'owner' '--urgency' 'digest' '--category' 'release' '--recommendation' 'Proceed' '--requested-by' 'manager'");
+
+  for (const args of [
+    ["decision", "answer", "fixture-id", "--status", "approved", "--by", "owner", "--answer", "Proceed"],
+    ["decision", "supersede", "fixture-id", "--by-decision", "replacement-id", "--by", "manager"],
+  ]) {
+    const result = await run(args);
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /ENOENT/);
+    assert.equal(calls.length, 1);
+  }
 });
 
 for (const transport of ["db", "socket"]) {
