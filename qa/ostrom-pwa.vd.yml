@@ -78,9 +78,9 @@ flows:
       - uses: ui/click
         with: { locator: { css: '.analytics-menu [role="menuitem"]:text-is("7d")' } }
       - uses: ui/click
-        with: { locator: { css: '.analytics-compare-mobile[aria-pressed="true"]:text-is("Compare")' } }
+        with: { locator: { css: '.analytics-compare-mobile[aria-pressed="true"][aria-label="Compare with previous period"]' } }
       - uses: ui/click
-        with: { locator: { css: '.analytics-compare-mobile[aria-pressed="false"]:text-is("Compare")' } }
+        with: { locator: { css: '.analytics-compare-mobile[aria-pressed="false"][aria-label="Compare with previous period"]' } }
       - uses: ui/assert-element
         with: { locator: { css: '.analytics-info-popover' }, expected: hidden }
       - uses: ui/click

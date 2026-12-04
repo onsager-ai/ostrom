@@ -2009,6 +2009,7 @@ function analyticsFixture(t: TestContext, now = "2026-12-03T09:00:00.000Z") {
 }
 
 test("phone Analytics menus share the active tab, time range and compare state with desktop", async (t) => {
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   const fixture = analyticsFixture(t);
   const browser = await previewFunctions(true, (path) => {
     if (!path.startsWith("/v1/factory?")) return fixture.responseFor(path);
@@ -2040,7 +2041,7 @@ test("phone Analytics menus share the active tab, time range and compare state w
   assert.deepEqual(rangeItems.map(({ textContent }) => textContent), ["24h", "7d", "30d", "Custom"]);
   assert.equal(previewText(range), "7d ▾");
   assert.equal(compare.attrs.get("aria-label"), "Compare with previous period");
-  assert.equal(compare.attrs.get("title"), "Compare with previous period");
+  assert.equal(compare.title, "Compare with previous period");
   assert.equal(previewText(compare), "");
   assert(compare.querySelector("svg"));
   assert.match(html, /\.analytics-compare-mobile \{ width: 44px; height: 44px; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center/);
