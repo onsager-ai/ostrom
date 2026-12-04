@@ -56,6 +56,10 @@ test ! -e "$FIXTURE_BLOCK_RESTART"
   writeFileSync(join(bin, "npm"), '#!/bin/sh\nprintf "install\\n" >> "$FIXTURE_NPM_MARKER"\n', { mode: 0o700 });
   // Fetch against disposable refs while exercising the real origin check and all Git operations.
   writeFileSync(join(bin, "git"), `#!/bin/sh
+if [ "$1" = -C ] && [ "$3" = rev-parse ] && [ "$4" = HEAD ] && [ "\${FIXTURE_DEPLOYED_HEAD+x}" = x ]; then
+  printf '%s\\n' "$FIXTURE_DEPLOYED_HEAD"
+  exit 0
+fi
 if [ "$1" = fetch ]; then
   exec "$FIXTURE_GIT" -c "url.file://$FIXTURE_REMOTE.insteadOf=${repository}.git" "$@"
 fi
@@ -97,15 +101,16 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
 
   function run({ ciRuns = [workflow()], ciJobs = [job("check"), job("pwa-gate")],
     dryRun = false, explicitSha = true, changedPaths = [], duhemPass, duhemPassPath, duhemPassRaw,
-    compareResponse, compareError = false } : { ciRuns?: object[]; ciJobs?: object[]; dryRun?: boolean;
+    compareResponse, compareError = false, targetDir = checkout, deploySsh, deployedHeadOutput } : { ciRuns?: object[]; ciJobs?: object[]; dryRun?: boolean;
       explicitSha?: boolean; changedPaths?: unknown[]; duhemPass?: unknown; duhemPassPath?: string;
-      duhemPassRaw?: string; compareResponse?: string; compareError?: boolean } = {}) {
+      duhemPassRaw?: string; compareResponse?: string; compareError?: boolean; targetDir?: string | false;
+      deploySsh?: string; deployedHeadOutput?: string } = {}) {
     const base = "repos/onsager-ai/ostrom/actions";
     const responses = {
       [`${base}/workflows/ci.yml/runs`]: [{ workflow_runs: [] }, { workflow_runs: ciRuns }],
       [`${base}/runs/${workflowId}/attempts/2/jobs`]: [{ jobs: ciJobs }],
     };
-    const args = ["--target-dir", checkout, "--db-path", database, "--restart-cmd", restart];
+    const args = targetDir === false ? [] : ["--target-dir", targetDir, "--db-path", database, "--restart-cmd", restart];
     if (explicitSha) args.push("--sha", candidate);
     if (duhemPass !== undefined || duhemPassPath !== undefined || duhemPassRaw !== undefined) {
       const attestation = duhemPassPath !== undefined ? duhemPassPath : join(dir, "duhem-pass.json");
@@ -117,7 +122,8 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
     writeFileSync(requests, "");
     return spawnSync(process.execPath, [entry, ...args], {
       encoding: "utf8", env: { ...environment, FIXTURE_RESPONSES: JSON.stringify(responses), FIXTURE_CHANGED_PATHS: JSON.stringify(changedPaths),
-        FIXTURE_COMPARE_RESPONSE: compareResponse, FIXTURE_COMPARE_ERROR: compareError ? "1" : "" },
+        FIXTURE_COMPARE_RESPONSE: compareResponse, FIXTURE_COMPARE_ERROR: compareError ? "1" : "",
+        OSTROM_DEPLOY_SSH: deploySsh, FIXTURE_DEPLOYED_HEAD: deployedHeadOutput },
     });
   }
 
@@ -279,6 +285,25 @@ test("dry-run checks target diff and same-SHA rollout skips compare", (t) => {
   assert.equal(deployed.status, 0, deployed.stderr);
   assert.match(deployed.stdout, /candidate is already deployed/);
   assert.equal(readFileSync(target.requests, "utf8").includes("/compare/"), false);
+});
+
+test("dry-run reports invalid SSH configuration directly", (t) => {
+  const target = fixture(t);
+  const result = target.run({ dryRun: true, targetDir: false, deploySsh: "bad host" });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Invalid OSTROM_DEPLOY_SSH/);
+  assert.doesNotMatch(result.stderr, /--target-dir/);
+  assert.deepEqual(target.backups(), []);
+});
+
+test("dry-run refuses empty and malformed deployed HEAD output before backup", (t) => {
+  const target = fixture(t);
+  for (const deployedHeadOutput of ["", "not-a-sha"]) {
+    const result = target.run({ dryRun: true, deployedHeadOutput });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Promotion refused.*valid 40-hex HEAD SHA/);
+    assert.deepEqual(target.backups(), []);
+  }
 });
 
 test("Duhem UX gate accepts an exact pass and skips backend-only changes", (t) => {

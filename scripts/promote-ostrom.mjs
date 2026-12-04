@@ -69,7 +69,7 @@ function validateDuhemPass(path, sha) {
 
 function checkDuhemGate(repo, previous, sha, passPath) {
   validateDuhemPass(passPath, sha);
-  if (!previous) return;
+  if (!shaPattern.test(previous)) throw new Error("Deployed host did not report a valid 40-hex HEAD SHA");
   if (previous === sha) {
     console.log("Duhem UX gate: skipped (candidate is already deployed)");
     return;
@@ -108,10 +108,15 @@ function deployedHead(values) {
   const ssh = values["target-dir"] ? undefined : process.env.OSTROM_DEPLOY_SSH;
   if (ssh && !/^(?:[\w.-]+@)?[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(ssh)) throw new Error("Invalid OSTROM_DEPLOY_SSH");
   if (values["target-dir"]) {
-    try { return execFileSync("git", ["-C", values["target-dir"], "rev-parse", "HEAD"], { encoding: "utf8" }).trim(); }
+    let head;
+    try { head = execFileSync("git", ["-C", values["target-dir"], "rev-parse", "HEAD"], { encoding: "utf8" }).trim(); }
     catch { throw new Error("Could not determine deployed SHA from --target-dir"); }
+    if (!shaPattern.test(head)) throw new Error("Deployed host did not report a valid 40-hex HEAD SHA");
+    return head;
   }
-  return platformCommand(ssh, ["head", "", "", "", "", "", ...((values.units?.split(",")) ?? platformUnits)]);
+  const head = platformCommand(ssh, ["head", "", "", "", "", ""]);
+  if (!shaPattern.test(head)) throw new Error("Deployed host did not report a valid 40-hex HEAD SHA");
+  return head;
 }
 
 function rollout(values, sha, previous) {
@@ -162,11 +167,9 @@ try {
   if (values["dry-run"]) {
     let previous;
     if (values["target-dir"] || process.env.OSTROM_DEPLOY_SSH) {
-      try { previous = deployedHead(values); }
-      catch { throw new Error("Could not determine deployed SHA from --target-dir"); }
+      previous = deployedHead(values);
     }
     if (!previous) {
-      validateDuhemPass(values["duhem-pass"], sha);
       if (values["duhem-pass"] !== undefined) console.log("Duhem UX gate: diff check deferred because the live SHA was not queried");
     } else checkDuhemGate(values.repo, previous, sha, values["duhem-pass"]);
     console.log(`Dry run passed for ${sha}`);
