@@ -3396,8 +3396,12 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   assert.match(html, /\.goal-objective\[aria-expanded="false"\] > span \{\s*display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden/);
   assert.match(html, /\.goal-result-row \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto/);
+  assert.match(html, /\.fleet-card \.goal-result-title \{\s*display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden/);
+  assert.match(html, /\.fleet-card-goal, \.fleet-card-next \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap \}/);
   assert.match(html, /\.goal-result-title \{\s*overflow: hidden; text-overflow: ellipsis; white-space: nowrap/);
   assert.match(html, /\.goal-result-score \{[^}]*font-variant-numeric: tabular-nums; text-align: end/);
+  assert.match(html, /\.fleet-card \.goal-result-row \{ align-items: start \}/);
+  assert.match(html, /\.fleet-card \.goal-result-score \{ flex: none; white-space: nowrap \}/);
   assert.match(html, /\.goal-more \{[^}]*min-height: 44px/);
   const fixture = operationsFixture();
   const now = "2026-12-03T09:00:12.000Z";

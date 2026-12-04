@@ -443,7 +443,12 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-card-progress { display: grid; gap: 4px; min-width: 0 }
 .fleet-card-progress .goal-results { margin: 0 }
 .fleet-card-progress .goal-result-row { font-size: 15px }
-.fleet-card-goal, .fleet-card-next { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.fleet-card .goal-result-row { align-items: start }
+.fleet-card .goal-result-title {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+}
+.fleet-card .goal-result-score { flex: none; white-space: nowrap }
+.fleet-card-goal, .fleet-card-next { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .lane-fleet { margin-top: 8px }
 .fleet-card-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
 .fleet-attention { border-inline-start: 3px solid var(--amber) }
