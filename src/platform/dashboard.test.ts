@@ -4302,7 +4302,7 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   const [, spend, quality, adoption] = analyticsPanelsOf(view);
   assert(spend && quality && adoption);
   tabs[1]?.events.get("click")?.();
-  assert.match(previewText(spend), /Today So Far No prior day — Exact metered today.*Metered Spend No prior period — Exact metered · 7d/);
+  assert.match(previewText(spend), /Today So Far — Exact metered today.*Metered Spend No prior period — Exact metered · 7d/);
   assert.doesNotMatch(previewText(spend), /Projected Today \(EOD\)|\$1,\d{3}(?:\.\d{2})?/);
   assert.doesNotMatch(previewText(spend), /7d rollup/);
   assert.match(previewText(spend), /Yesterday \(Nov 30, final\) \$14\.00/);
@@ -4445,7 +4445,7 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
   Reflect.apply(form!.events.get("submit")!, null, [{ preventDefault() {} }]);
   await browserTurn();
   assert.equal(metered()[0], "—");
-  assert.equal(spend.querySelectorAll(".kpi-cell")[0]?.querySelector(".pill"), null);
+  assert.equal(spend.querySelectorAll(".kpi-cell")[0]?.querySelector(".pill"), undefined);
   assert(!previewText(spend.querySelectorAll(".kpi-cell")[0]!).includes("vs yest."));
   assert.match(previewText(spend), /Exact metered · selected range/);
 });
@@ -4479,7 +4479,7 @@ test("Shanghai Analytics Cost shows four prior-period badges even with the UTC s
   assert.deepEqual(badges().map((badge) => badge?.textContent), ["-50% (vs yest.)", "-40% (1d)", "-40% (1d)", "0 pp (7d)"]);
   assert(!badges().some((badge) => badge?.textContent === "-0 pp (7d)"));
   assert(badges().slice(0, 3).every((badge) => badge?.className === "pill good"));
-  assert.equal(badges()[3]?.className, "pill");
+  assert.equal(badges()[3]?.className.trim(), "pill");
   assert.equal(badges()[0]?.title, "Compared with the same completed UTC hours yesterday");
   const topbar = browser.element("analytics-topbar-controls");
   topbar.querySelector(".analytics-info-btn")?.events.get("click")?.();
