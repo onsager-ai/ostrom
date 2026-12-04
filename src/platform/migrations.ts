@@ -1043,7 +1043,11 @@ ${operatorAuditIndexesAndTriggers}
   CREATE INDEX friction_by_kind_status ON friction_entry(kind, status);
   `,
   (db: DatabaseSync) => {
-    db.exec(`ALTER TABLE goal ADD COLUMN metric_source TEXT;
+    const columns = db.prepare("PRAGMA table_info(goal)").all();
+    if (!columns.some((row) => row["name"] === "metric_source")) {
+      db.exec("ALTER TABLE goal ADD COLUMN metric_source TEXT");
+    }
+    db.exec(`
       INSERT OR IGNORE INTO policy_rule (id, code, source_ref, mode, params_json, enabled, updated_at)
       VALUES ('goal_exceeded_unclosed', 'goal_exceeded_unclosed', 'data-provenance-audit #1', 'observe', '{"graceHours":24}', 1,
         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));

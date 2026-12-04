@@ -320,7 +320,7 @@ test("Pulse shows active lanes and their current weekly goals", (): void => {
   const paused: Lane = { ...active, id: "paused-id", slug: "paused", status: "paused" };
   const goal: Goal = {
     id: "goal", laneId: active.id, statement: "Ship four screens", metricName: "Screens", metricCurrent: 2, metricTarget: 4,
-    metricUnit: null, approvedDecisionId: null, completedAt: null, weekStart: "2026-11-30", weeklyPlan: null, updatedAt: timestamp,
+    metricUnit: null, metricSource: null, approvedDecisionId: null, completedAt: null, weekStart: "2026-11-30", weeklyPlan: null, updatedAt: timestamp,
   };
   const model = buildHomeViewModel({ lanes: [active, paused], goals: [goal], decisions: [], health: null }, context);
   assert.equal(model.pulse.rows.length, 1);

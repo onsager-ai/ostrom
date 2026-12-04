@@ -817,7 +817,7 @@ test("raw SQLite rejects mutation of decided fields and replacement or mutation 
   const reopened = PlatformStore.open(path);
   t.after(() => reopened.close());
   assert.equal(reopened.getDecision(original.id)?.status, "superseded");
-  assert.equal(reopened.listPolicyRules().length, 9);
+  assert.equal(reopened.listPolicyRules().length, 11);
 });
 
 test("a failed event insert rolls back decision creation and answer", (t) => {
@@ -1176,6 +1176,21 @@ test("goal metric sources validate, round-trip, and read existing local snapshot
   assert.deepEqual(store.evaluateGoalMetricSource(uptimeGoal, { availabilityUptime24h: 99.9, availabilityObservedAt: "2026-12-01T11:00:00Z" }), {
     source: "ostrom:uptime_24h", value: 99.9, observedAt: "2026-12-01T11:00:00Z",
   });
+});
+
+test("metric source updates preserve omitted bindings and require approval for changes", (t) => {
+  const store = memory(t, () => "2026-12-01T12:00:00.000Z");
+  const lane = store.createLane({ slug: "metric-binding", name: "Metric binding" });
+  const base = { laneId: lane.id, statement: "Ship releases", metricName: "Releases", metricTarget: 2 };
+  const original = store.setGoal({ ...base, metricSource: "github:merged_prs:onsager-ai/ostrom" });
+  assert.equal(store.setGoal({ ...base, metricCurrent: 1 }).metricSource, original.metricSource);
+  assert.equal(store.setGoal({ ...base, metricSource: null }).metricSource, null);
+
+  const decision = store.createDecision(decisionInput());
+  store.answerDecision(decision.id, { status: "approved", decidedBy: "owner", answer: "yes" });
+  const approved = store.setGoal({ ...base, metricSource: "github:merged_prs:onsager-ai/ostrom", approvedDecisionId: decision.id });
+  assert.throws(() => store.setGoal({ ...base, metricSource: null, approvedDecisionId: decision.id }), /a changed weekly plan requires a new approval/);
+  assert.equal(store.setGoal({ ...base, metricCurrent: 1, approvedDecisionId: decision.id }).metricSource, approved.metricSource);
 });
 
 test("health PR checks use indexed tracked-PR lookups and omit historical linked PRs", (t) => {

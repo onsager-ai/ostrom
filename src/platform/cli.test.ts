@@ -150,7 +150,7 @@ for (const transport of ["db", "socket"]) {
     store.recordOwnerDecision(retractedDecision.id, "retract", decisionOwner, retractToken, null, "https://dashboard.example.test");
     await verify(retractedDecision.id, "retracted", 1);
 
-    assert.equal((await call<PolicyRule[]>("policy", "list")).length, 9);
+    assert.equal((await call<PolicyRule[]>("policy", "list")).length, 11);
     const budget = await call("budget", "set", "--scope", "lane", "--scope-id", lane.id,
       "--period", "weekly", "--cap-usd", "10", "--warn-pct", "85");
     assert.deepEqual(await call("budget", "list"), [budget]);

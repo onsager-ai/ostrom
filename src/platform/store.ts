@@ -799,6 +799,10 @@ export function goalStaleKey(laneId: string, goalId: string): string {
   return `goal:${laneId}:${goalId}`;
 }
 
+export function goalExceededKey(laneId: string, goalId: string): string {
+  return `goal-exceeded:${laneId}:${goalId}`;
+}
+
 function runFromRow(row: RunRow): Run {
   return { ...row, waitingDetail: decode(row.waitingDetail), semonIdentity: JSON.parse(row.semonIdentity) as Run["semonIdentity"] };
 }
@@ -2317,7 +2321,8 @@ export class PlatformStore {
         }
         if (previous?.approvedDecisionId === approvedDecisionId
           && (previous.statement !== input.statement || previous.metricName !== input.metricName
-            || previous.metricUnit !== metricUnit || previous.metricTarget !== input.metricTarget
+            || previous.metricUnit !== metricUnit || (input.metricSource !== undefined && previous.metricSource !== input.metricSource)
+            || previous.metricTarget !== input.metricTarget
             || !isDeepStrictEqual(decode(previous.weeklyPlan), decode(weeklyPlan)))) {
           throw new PlatformValidationError("a changed weekly plan requires a new approval");
         }
@@ -2397,8 +2402,8 @@ export class PlatformStore {
   }
 
   private appendGoalAudit(goal: Goal, action: GoalAuditEvent["action"], callerThread: string): GoalAuditEvent {
-    const { statement, metricName, metricUnit, metricCurrent, metricTarget, weekStart, completedAt } = goal;
-    const detail = { statement, metricName, metricUnit, metricCurrent, metricTarget, weekStart, completedAt };
+    const { statement, metricName, metricUnit, metricSource, metricCurrent, metricTarget, weekStart, completedAt } = goal;
+    const detail = { statement, metricName, metricUnit, metricSource, metricCurrent, metricTarget, weekStart, completedAt };
     const row = this.write<GoalAuditRow>(`INSERT INTO goal_audit_log (lane_id, goal_id, action, caller_thread, detail_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?) RETURNING ${goalAuditColumns}`, goal.laneId, goal.id, action, callerThread,
     encode(detail, "detail"), goal.updatedAt);
@@ -2840,7 +2845,7 @@ export class PlatformStore {
   private factoryOwnerEscalations(from: string, to: string) {
     return this.get<{ ownerDecisions: number; ownerPageAlerts: number }>(`
       SELECT (SELECT count(*) FROM decision WHERE authority = 'owner' AND created_at >= ? AND created_at < ?) AS ownerDecisions,
-        (SELECT count(*) FROM policy_event WHERE rule_code NOT IN ('goal_stale', 'pr_green_ci', 'digest_reminder')
+        (SELECT count(*) FROM policy_event WHERE rule_code NOT IN ('goal_stale', 'goal_exceeded_unclosed', 'goal_duplicate_open', 'pr_green_ci', 'digest_reminder')
           AND coalesce(json_extract(detail_json, '$.routeTo'), '') NOT IN ('chief_pm', 'lane_manager', 'digest_reminder')
           AND coalesce(json_extract(detail_json, '$.ownerPage'), 1) != 0
           AND created_at >= ? AND created_at < ?) AS ownerPageAlerts`, from, to, from, to)!;

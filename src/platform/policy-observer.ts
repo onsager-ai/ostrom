@@ -1,6 +1,6 @@
 import { offsetDay } from "./adoption.ts";
 import { evaluateBudgets, readBudgetsAndSpend } from "./budget-observer.ts";
-import { calendarZone, goalStaleKey } from "./store.ts";
+import { calendarZone, goalExceededKey, goalStaleKey } from "./store.ts";
 import type { PlatformStore } from "./store.ts";
 import type { Agent, Decision, Lane, PolicyEvent, Run } from "./types.ts";
 
@@ -308,7 +308,7 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
         if (!(goal.metricTarget > 0 && goal.metricCurrent !== null && goal.metricCurrent >= goal.metricTarget)) continue;
         const updatedMs = Date.parse(goal.updatedAt);
         if (!Number.isFinite(updatedMs) || timestamp - updatedMs < graceHours * 3_600_000) continue;
-        const key = `goal-exceeded:${lane.id}:${goal.id}`;
+        const key = goalExceededKey(lane.id, goal.id);
         exceededKeys.push(key);
         const event = store.recordDedupedPolicyEvent({
           ruleCode: "goal_exceeded_unclosed", laneId: lane.id,

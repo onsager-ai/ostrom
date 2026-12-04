@@ -15,7 +15,7 @@ export function makeDemo(now: Date): DashboardSnapshot {
     "Improve cost coverage for Worker sessions", "Speed up common queries",
     "Simplify setup", "Refresh the getting-started guide",
   ].map((statement, index) => ({
-    id: `goal-${index}`, laneId: String(index), statement, metricName: "Tasks", metricUnit: null,
+    id: `goal-${index}`, laneId: String(index), statement, metricName: "Tasks", metricUnit: null, metricSource: null,
     metricCurrent: 7 - index, metricTarget: 10, weekStart, weeklyPlan: null,
     approvedDecisionId: null, completedAt: null, updatedAt: recent(3 + index),
   }));

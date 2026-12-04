@@ -6,7 +6,7 @@ import { parseGoalSelfArgs } from "./cli.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
 
 const usage = `usage: ostrom-goal set <slug> [--thread <threadId>] --statement TEXT --metric NAME --target N
-                       [--current N] [--unit TEXT] [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID]
+                       [--current N] [--unit TEXT] [--metric-source TEXT] [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID]
        ostrom-goal complete <slug> [--thread <threadId>] [--week YYYY-MM-DD] [--current N]`;
 
 export async function runGoalWrapper(argv: readonly string[], io: NonNullable<Parameters<typeof runOstromCli>[1]> = {}): Promise<number> {

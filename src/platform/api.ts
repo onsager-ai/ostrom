@@ -363,10 +363,25 @@ export async function dispatchPlatformRequest(
     }
     const entry = store.getLaneBySlug(slug);
     if (entry === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
-    if (get && laneAction === "detail") return ok(readLaneDetail(store, entry, new Date()));
+    if (get && laneAction === "detail") {
+      const now = new Date();
+      const detail = readLaneDetail(store, entry, now);
+      if (detail.goal?.metricSource !== "ostrom:uptime_24h") return ok(detail);
+      const availability = await readouts.readAvailability(now);
+      const measuredMetric = store.evaluateGoalMetricSource(detail.goal, {
+        availabilityUptime24h: availability.window24h.uptimePct,
+        availabilityObservedAt: availability.latest?.ts ?? null,
+      });
+      return ok({ ...detail, goal: { ...detail.goal, measuredMetric } });
+    }
     if (get && laneAction === "goal") {
       const goal = store.getLatestGoal(entry.id);
-      return ok(goal === null ? null : { ...goal, measuredMetric: store.evaluateGoalMetricSource(goal) });
+      if (goal === null) return ok(null);
+      const availability = goal.metricSource === "ostrom:uptime_24h" ? await readouts.readAvailability(new Date()) : null;
+      return ok({ ...goal, measuredMetric: store.evaluateGoalMetricSource(goal, availability === null ? undefined : {
+        availabilityUptime24h: availability.window24h.uptimePct,
+        availabilityObservedAt: availability.latest?.ts ?? null,
+      }) });
     }
     if (get) return ok({ ...entry, goal: store.getLatestGoal(entry.id) });
     if (put) return ok(store.setGoal({ ...await body<Omit<SetGoalInput, "laneId">>(), laneId: entry.id }));
