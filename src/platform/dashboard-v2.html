@@ -2593,7 +2593,7 @@ dialog.fleet-inspector {
     const uptime = availability?.window24h?.uptimePct;
     const ci = factory.ciVerifiedMergeRate?.rate;
     const { active, blocked, running } = activeLaneGroups(entries);
-    const failures = dashboard.githubPrs?.filter(({ isDraft, rollupState }) => !isDraft && (rollupState === "failure" || rollupState === "error")).length;
+    const failures = dashboard.githubPrs?.filter(({ isDraft, mergedCheckedAt, rollupState }) => !isDraft && !mergedCheckedAt && (rollupState === "failure" || rollupState === "error")).length;
     const goals = factory.weeklyGoalsHit;
     const areas = new Map([
       ["Delivery", { value: Number.isFinite(today?.shippedUnits) ? `${number(today.shippedUnits)} shipped today` : "—", href: "#analytics" }],
@@ -3372,7 +3372,7 @@ dialog.fleet-inspector {
   }
   function coverageBadge(current, prior, suffix) {
     if (!Number.isFinite(current) || !Number.isFinite(prior)) return pill("No prior coverage");
-    const change = Math.round((current - prior) * 10) / 10;
+    const change = Math.round((current - prior) * 10) / 10 || 0;
     return pill(`${change > 0 ? "+" : ""}${number(change)} pp${suffix}`, change > 0 ? "good" : change < 0 ? "warn" : "");
   }
   function analyticsCost(factory, { cost, delivery }, dashboard, rows, prior, selection, comparing) {
@@ -3401,7 +3401,7 @@ dialog.fleet-inspector {
     return [
       analyticsKpis(
         kpi("Today So Far", money(todayMetered(factory)), "Exact metered today",
-          { badge: comparing ? todaySpendBadge(cost.todayCompare) : null }),
+          { badge: todayMetered(factory) === null ? null : comparing ? todaySpendBadge(cost.todayCompare) : null }),
         kpi("Metered Spend", money(spend.pricedUsd), `Exact metered · ${factory.range === "custom" ? "selected range" : factory.range}`,
           { badge: periodBadge("pricedUsd", "priorPricedUsd") }),
         kpi("Cost / Shipped Unit", money(spend.costPerUnit), "Metered spend per merged PR or completed goal",

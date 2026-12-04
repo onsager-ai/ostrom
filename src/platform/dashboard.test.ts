@@ -2641,6 +2641,7 @@ test("Home puts the four compact metrics after its sparklines using already fetc
     const basePath = path.split("?")[0];
     if (basePath === "/v1/dashboard") return { generatedAt: now, githubPrs: [
       { isDraft: false, rollupState: failing ? "failure" : "success" }, { isDraft: false, rollupState: failing ? "error" : "closed" },
+      { isDraft: false, rollupState: "failure", mergedCheckedAt: now },
       { isDraft: true, rollupState: "failure" }, { isDraft: false, rollupState: "closed" },
     ].map((pr, index) => ({ ...pr, repository: "org/platform", number: index + 1 })) };
     if (basePath === "/v1/factory") return {
@@ -4412,7 +4413,7 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
     }
     if (path === "/v1/analytics/summary" || path.startsWith("/v1/analytics/summary?")) {
       const summary = Object(fixture.responseFor("/v1/analytics/summary")) as Record<string, any>;
-      return { ...summary, cost: { digest: { byLane: [], byModel: [], byRoute: [], pricingCoverage: { pricedPct: 100 }, eodProjection: { exactProjectedUsd: 1234.56 } } } };
+      return { ...summary, cost: { todayCompare: { currentUsd: 10, priorUsd: 20, mode: "same_time_yesterday" }, digest: { byLane: [], byModel: [], byRoute: [], pricingCoverage: { pricedPct: 100 }, eodProjection: { exactProjectedUsd: 1234.56 } } } };
     }
     return fixture.responseFor(path);
   };
@@ -4438,6 +4439,8 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
   Reflect.apply(form!.events.get("submit")!, null, [{ preventDefault() {} }]);
   await browserTurn();
   assert.equal(metered()[0], "—");
+  assert.equal(spend.querySelectorAll(".kpi-cell")[0]?.querySelector(".pill"), null);
+  assert(!previewText(spend.querySelectorAll(".kpi-cell")[0]!).includes("vs yest."));
   assert.match(previewText(spend), /Exact metered · selected range/);
 });
 
@@ -4455,7 +4458,7 @@ test("Shanghai Analytics Cost shows four prior-period badges even with the UTC s
     ...Array.from({ length: 9 }, (_, hour) => [bucket(`2026-12-03T0${hour}`, "hour", 1), bucket(`2026-12-02T0${hour}`, "hour", 2)]).flat(),
   ] });
   const digest = semonDigestCost("2026-12-03", now);
-  store.recordSemonDigestCost({ ...digest, pricing_coverage: { ...digest.pricing_coverage, priced_pct: 94.2, prev_7d_priced_pct: 90 } });
+  store.recordSemonDigestCost({ ...digest, pricing_coverage: { ...digest.pricing_coverage, priced_pct: 79.96, prev_7d_priced_pct: 80 } });
   let useDigest = true;
   const browser = await previewFunctions(true, (path) => {
     const result = responseFor(path);
@@ -4467,8 +4470,10 @@ test("Shanghai Analytics Cost shows four prior-period badges even with the UTC s
   const cost = analyticsPanelsOf(browser.element("view"))[1];
   assert(cost && !cost.hidden);
   const badges = () => cost.querySelector(".kpi-grid")!.children.map((cell) => cell.querySelector(".pill"));
-  assert.deepEqual(badges().map((badge) => badge?.textContent), ["-50% (vs yest.)", "-40% (1d)", "-40% (1d)", "+4.2 pp (7d)"]);
-  assert(badges().every((badge) => badge?.className === "pill good"));
+  assert.deepEqual(badges().map((badge) => badge?.textContent), ["-50% (vs yest.)", "-40% (1d)", "-40% (1d)", "0 pp (7d)"]);
+  assert(!badges().some((badge) => badge?.textContent === "-0 pp (7d)"));
+  assert(badges().slice(0, 3).every((badge) => badge?.className === "pill good"));
+  assert.equal(badges()[3]?.className, "pill");
   assert.equal(badges()[0]?.title, "Compared with the same completed UTC hours yesterday");
   const topbar = browser.element("analytics-topbar-controls");
   topbar.querySelector(".analytics-info-btn")?.events.get("click")?.();
