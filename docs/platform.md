@@ -50,6 +50,26 @@ remain until the AWB v0.3 shell-gate allowlist ships. T3 read-only pairing remai
 `ostrom-platform auth t3` during this transition. The `ostromd` client is now `ostrom-legacy`,
 which remains on its existing soak-cleanup removal plan.
 
+Connector setup and checks are commands on the `ostrom` CLI: `ostrom connect` and
+`ostrom connector check`. They are not `ostrom-platform` commands.
+
+## Current implementation notes
+
+See [Architecture](architecture.md) for the current component map. `ConnectorHub` accepts
+connections initiated outward by worker connectors; `T3HostSupervisor` reconciles configured
+worker hosts and their T3 state. `DecisionOutbox` retries recorded owner Inbox decisions to the
+single configured Chief PM / Chief of Staff session, selected by `threadId` and `environmentId`;
+it does not route decisions to arbitrary lanes.
+
+The dashboard service verifies the edge-issued Cloudflare Access JWT locally with
+`cloudflareAccessVerifier`, in addition to edge verification. Optional host metrics are enabled by
+`OSTROM_PROMETHEUS_URL` and `OSTROM_ALERTMANAGER_URL`; the `hostMetrics` readout is cached for 30
+seconds and unavailable metrics do not block dashboard reads.
+
+Migration 39 adds `retro_action` as a friction-entry kind, with its due-date and retro-date fields.
+The dashboard detects the browser's local IANA timezone and sends it on calendar-day requests as
+`?tz=<IANA>`.
+
 ### How T3 Code fits as an element
 - T3 Code is one runtime connector (`src/connectors/t3/`) feeding normalized `agent`, `run`, `waiting_input`/`waiting_approval`, and `pr.watch_wake` facts from `t3-sg`, `hp-code-1`, and `hp-code-2` (all verified on T3 `v0.1.13`).
 - T3's `(environmentId, threadId, runId)` stays strictly separate from Ostrom's `agent.id` / `run.id` and Semon's `session_uid`. A long-lived T3 thread can switch native sessions across runs, so Ostrom never equates a T3 `threadId` with a provider native session ID.

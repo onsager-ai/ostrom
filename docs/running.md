@@ -1,5 +1,28 @@
 # Running Ostrom
 
+## Current platform deployment
+
+The current production control plane runs as three user units: `ostrom-platform.service`,
+`ostrom-dashboard.service`, and `ostrom-status-mcp.service`. The older ticket daemon units
+`ostromd.service` and `ostromd@.service` below describe the legacy ticket runtime and are separate
+from the platform deployment.
+
+Platform configuration and state use the platform user’s systemd environment and
+`~/.local/state/ostrom/platform.sqlite`. Optional loopback host metrics use
+`OSTROM_PROMETHEUS_URL` and `OSTROM_ALERTMANAGER_URL`; the metrics reader caches for 30 seconds and
+fails soft when either service is unavailable.
+
+Periodic jobs include the health probe, adoption collector, and spend and owner-interaction
+rollups. The checked-in adoption collector timer is `contrib/systemd/ostrom-adoption-collect.timer`.
+Promotion and rollback use `scripts/promote-ostrom.mjs` and `scripts/rollback-ostrom.mjs` as
+described below. Promotion requires a successful push-to-`main` CI run with both `check` and
+`pwa-gate` passing for the exact commit, makes and verifies a SQLite backup, advances a clean
+checkout with `git merge --ff-only`, then restarts selected units and checks health. Set
+`OSTROM_DEPLOY_SSH` to the configured SSH destination for a remote platform host. If promotion
+fails after checkout changes, rollback uses the printed prior commit and database backup.
+
+See [Architecture](architecture.md) for the deployment flow and service boundaries.
+
 `ostromd` is a user service. Install the CLI and daemon from a checkout with `npm link`
 (they run their TypeScript directly on Node 24). Put the runtime configuration in
 `~/.config/ostrom/env` (including `OSTROM_REPO`, `OSTROM_ALLOWLIST`, `OSTROM_DB`,
