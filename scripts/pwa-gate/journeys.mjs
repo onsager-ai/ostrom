@@ -8,6 +8,8 @@ const view = (page, key) => page.locator(`#view[data-view-ready="${key}"]`);
 const heading = (scope, name) => scope.getByRole("heading", { name, exact: typeof name === "string" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: typeof name === "string" });
 const link = (scope, name) => scope.getByRole("link", { name, exact: typeof name === "string" });
+const moreButton = (page) => button(page.locator("#mobile-nav"), "More");
+const moreDecisions = (page) => page.locator("#more-popover").getByRole("menuitem", { name: /^Decisions\b/ });
 
 class FixtureMissing extends Error {}
 
@@ -64,7 +66,8 @@ async function homeDecision(page, kind) {
 }
 
 async function pendingDecision(page, kind) {
-  await link(page.locator("#view"), /All decisions/).click();
+  await moreButton(page).click();
+  await moreDecisions(page).click();
   await at(page, "#decisions");
   const folder = page.getByRole("group", { name: "Decision folders" });
   const pending = folder.getByRole("button", { name: "Pending", exact: true, pressed: true });
@@ -114,6 +117,8 @@ async function allDecisionTitles(page) {
     await pressBack(page, "app", "Home");
     await at(page, "#home");
   }
+  await link(view(page, "home"), /^All decisions\b/).click();
+  await at(page, "#decisions");
 }
 
 async function externalShortcut(page) {
@@ -150,13 +155,24 @@ async function replyDraftAndReturn(page) {
     "Canceling a draft should leave the fixture decision unchanged");
 }
 
-async function alertSheet(page, dismiss) {
+async function openHomeAlerts(page) {
   const disclosure = page.locator(".pulse-problems-btn");
   if (await disclosure.getAttribute("aria-expanded") !== "true") await disclosure.click();
+  return disclosure;
+}
+
+async function alertSheet(page, dismiss) {
+  const { policyAlerts } = await fixtureJson(page, "/v1/dashboard");
+  const alert = policyAlerts?.find(({ ruleCode, detail }) =>
+    ruleCode === "two_failure_stop" && detail?.repository === "example-org/release" && detail?.number === 42);
+  fixture(alert?.summary && Number.isInteger(alert.detail.consecutiveFailures),
+    "Preview needs the repeated failure summary and consecutive head count for release #42");
+  const disclosure = await openHomeAlerts(page);
   const row = button(page.locator("#pulse-problems-list"), alertName);
   await row.click();
   const sheet = page.getByRole("dialog", { name: alertName });
-  await sheet.getByText(/2\/7 checks failed/).waitFor();
+  await sheet.getByText(alert.summary, { exact: true }).waitFor();
+  await sheet.getByText(`${alert.detail.consecutiveFailures} consecutive failed heads`, { exact: true }).waitFor();
   await sheet.locator("dl > div").filter({ has: page.getByText("Owner", { exact: true }) })
     .getByText("Release Engineering", { exact: true }).waitFor();
   if (dismiss === "back") await pressBack(page, "browser");
@@ -177,7 +193,7 @@ async function deliveryToday(page, { day, timeZone }) {
   assert.match(count, /^[1-9][\d,]*$/, "Fixture should show a populated shipped count");
   await shipped.click();
   await view(page, "analytics").waitFor();
-  await button(page, /^Today(?:$|,|\s+▾)/).waitFor();
+  await button(page.locator(".analytics-topbar-controls"), /^Today(?:$|,)/).waitFor();
   const units = kpi(page, "delivery", "Shipped Units");
   assert.equal(await units.locator(".kpi-val").innerText(), count);
   assert.match(await units.innerText(), /merged PRs?.*completed goals?/s, "The count should describe what shipped");
@@ -195,18 +211,19 @@ async function costFromHome(page) {
   const amount = await spend.locator("strong").innerText();
   await spend.click();
   await view(page, "analytics").waitFor();
+  await button(page.locator(".analytics-topbar-controls"), /^Today(?:$|,)/).waitFor();
   const today = kpi(page, "cost", "Today's spend");
   assert.match(amount, /^\$[\d,.]+$/, "Fixture should have metered spend today");
   assert.equal(await today.locator(".kpi-val").innerText(), amount);
   const todayScope = await today.locator(".kpi-foot").innerText();
-  assert.match(todayScope, /exact[- ]priced|metered only/i);
+  assert.match(todayScope, /exact[- ]priced only.*\d{4}-\d{2}-\d{2} \S+ so far/i);
   const coverage = kpi(page, "cost", "Pricing Coverage");
   const coverageValue = await coverage.locator(".kpi-val").innerText();
   const coverageScope = await coverage.locator(".kpi-foot").innerText();
   assert.match(coverageValue, /^\d+(?:\.\d+)?%$/);
-  assert.match(coverageScope, /digest|selected range|priced steps/i);
-  const exactShare = todayScope.match(/(\d+(?:\.\d+)?)% of tokens/i);
-  if (exactShare && /digest/i.test(coverageScope)) {
+  assert.match(coverageScope, /digest tokens priced by any method|recorded steps priced/i);
+  const exactShare = coverageScope.match(/(\d+(?:\.\d+)?)% exact-priced/i);
+  if (exactShare) {
     assert(Number(exactShare[1]) <= Number.parseFloat(coverageValue) + 0.5,
       "Exact-priced coverage should fit within all priced coverage from the digest");
   }
@@ -219,7 +236,7 @@ async function costFromHome(page) {
   const byLane = page.locator("#analytics-cost .band, #analytics-cost .analytics-card").filter({
     has: heading(page, "Spend by Lane"),
   });
-  await byLane.getByText(/Today.*prior 7d daily average/).waitFor();
+  await byLane.getByText(/\d{4}-\d{2}-\d{2} UTC.*daily averages over the prior 7 UTC days/).waitFor();
   await pressBack(page, "app", "Home");
   await at(page, "#home");
 }
@@ -261,8 +278,9 @@ async function uptimeAndBack(page) {
   await tileLink.click();
   await at(page, "#system");
   const availabilityCard = heading(page, "Ostrom Availability").locator("..");
-  assert((await availabilityCard.innerText()).includes(homeUptime), "System should show Home's uptime");
-  await button(page, /^Hosts\b/).waitFor();
+  const systemUptime = await availabilityCard.getByText(/over 24h/).innerText();
+  assert.equal(systemUptime.split(" over 24h")[0], homeUptime, "System should show Home's uptime");
+  await heading(page.getByRole("tabpanel", { name: "Hosts", exact: true }), "Hosts").waitFor();
   await pressBack(page, "app", "Home");
   await at(page, "#home");
   await tileLink.waitFor();
@@ -292,8 +310,8 @@ async function sourceFreshness(page, { now }) {
 
 async function phoneChrome(page) {
   const nav = page.locator("#mobile-nav");
-  const bottom = nav.getByRole("button", { name: "More" });
-  await bottom.waitFor();
+  await moreButton(page).waitFor();
+  await openHomeAlerts(page);
   const title = page.locator(".topbar");
   await title.waitFor();
   const before = await Promise.all([title.boundingBox(), nav.boundingBox()]);
@@ -301,15 +319,15 @@ async function phoneChrome(page) {
     window.scrollTo(0, document.documentElement.scrollHeight);
     return window.scrollY;
   });
-  fixture(scrolled > 20, "Phone fixture must overflow vertically to exercise sticky chrome");
+  fixture(scrolled > 20, "Expanded Home alerts must allow more than 20 px of scrolling to exercise sticky chrome");
   const after = await Promise.all([title.boundingBox(), nav.boundingBox()]);
   for (const [index, { y, height }] of after.entries()) {
     assert(Math.abs(before[index].y - y) <= 2 && y >= -2 && y + height <= page.viewportSize().height + 2,
       "Phone header and tabs should stay inside the viewport as the page scrolls");
   }
-  await bottom.click();
+  await moreButton(page).click();
   const menu = page.locator("#more-popover");
-  await link(menu, /Decisions/).waitFor();
+  await moreDecisions(page).waitFor();
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden" });
   const lastTile = view(page, "home").locator(".pulse-stat-tile").last();
