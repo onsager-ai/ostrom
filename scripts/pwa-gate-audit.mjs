@@ -38,13 +38,8 @@ const flows = [
     await page.getByRole("heading", { name: "Active Runs", exact: true }).waitFor();
   }],
   ["session-inspector", "#lanes", async (page, label) => {
-    if (label === "base") {
-      await page.locator(".fleet-card").filter({ hasText: "Release Engineering" })
-        .getByRole("button", { name: "Inspect session", exact: true }).click();
-    } else {
-      await page.locator(releaseCard).click();
-      await page.locator('#view[data-view-ready="lane-detail"]').getByRole("button", { name: "Inspect session", exact: true }).click();
-    }
+    await page.locator(releaseCard).click();
+    await page.locator('#view[data-view-ready="lane-detail"]').getByRole("button", { name: "Inspect session", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Session Inspector", exact: true });
     await dialog.getByText("Release Engineering Manager", { exact: true }).waitFor();
     await dialog.getByRole("link", { name: /Prepare mobile release/ }).waitFor();
