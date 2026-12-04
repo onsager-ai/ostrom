@@ -1,5 +1,5 @@
 // Caches only the static app shell. API data (/v1/*), /legacy and every other path stay on the network.
-const shellCache = "ostrom-shell-v30";
+const shellCache = "ostrom-shell-v31-1";
 const shellTypes = new Map([
   ["/", "text/html"],
   ["/manifest.webmanifest", "application/manifest+json"],
@@ -41,6 +41,10 @@ async function endSession() {
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   for (const client of windows) client.postMessage({ type: "SESSION_ENDED" });
 }
+async function announceShell() {
+  const windows = await self.clients.matchAll({ type: "window" });
+  for (const client of windows) client.postMessage({ type: "ostrom-shell-updated", version: shellCache });
+}
 async function fromNetwork(path, request) {
   const response = await fetch(request ?? path, request ? undefined : { redirect: "manual", cache: "no-store", credentials: "same-origin" });
   if (authFailure(response)) await endSession();
@@ -49,9 +53,9 @@ async function fromNetwork(path, request) {
 }
 async function respond(event, path) {
   const navigation = event.request.mode === "navigate";
+  const cached = caches.open(shellCache).then((cache) => cache.match(path));
   const network = fromNetwork(path, navigation ? event.request : undefined);
   event.waitUntil(network.catch(() => {}));
-  const cached = caches.open(shellCache).then((cache) => cache.match(path));
   if (navigation) {
     let timer;
     const timeout = new Promise((resolve) => { timer = setTimeout(resolve, navigationTimeout); });
@@ -61,6 +65,13 @@ async function respond(event, path) {
         if (authFailure(response) || response.status < 500) return response;
         return (await cached) ?? response;
       }
+      const fallback = await cached;
+      if (!fallback) return network;
+      const previous = fallback.clone();
+      event.waitUntil(network.then(async (fresh) => {
+        if (storable(path, fresh) && await fresh.text() !== await previous.text()) await announceShell();
+      }).catch(() => {}));
+      return fallback;
     } catch {
       // Offline: fall back to the cached shell below.
     } finally {
@@ -77,8 +88,7 @@ self.addEventListener("install", (event) => event.waitUntil((async () => {
 self.addEventListener("activate", (event) => event.waitUntil((async () => {
   await purge(shellCache);
   await self.clients.claim();
-  const windows = await self.clients.matchAll({ type: "window" });
-  for (const client of windows) client.postMessage({ type: "ostrom-shell-updated", version: shellCache });
+  await announceShell();
 })()));
 self.addEventListener("message", (event) => {
   if (event.data?.type === "PURGE_CACHE") event.waitUntil(purgeSession());
