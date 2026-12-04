@@ -105,3 +105,88 @@ export function semonOwnerFixture(generatedAt = semonFixtureTime) {
     }],
   };
 }
+
+export function semonTasksFixture() {
+  const openedAt = "2026-12-04T11:00:00.000Z";
+  const closedAt = "2026-12-04T11:20:00.000Z";
+  const etaAt = "2026-12-04T11:30:00.000Z";
+  const taskUsage = { workerActiveMinutes: 12.5, tokens: 1200, exactUsd: 0.03, exactPlusProxyUsd: 0.05 };
+  const totals = {
+    taskCount: 1, byStatus: { done: 1 }, plannedCount: 1, unplannedCount: 0, plannedShare: 1, unplannedShare: 0,
+    ...taskUsage, estimateMinutes: 30, actualWallClockMinutes: 20, concurrentTaskOverlapCount: 0,
+  };
+  const emptyTotals = {
+    taskCount: 0, byStatus: {}, plannedCount: 0, unplannedCount: 0, plannedShare: null, unplannedShare: null,
+    workerActiveMinutes: 0, tokens: 0, exactUsd: 0, exactPlusProxyUsd: 0,
+    estimateMinutes: 0, actualWallClockMinutes: 0, concurrentTaskOverlapCount: 0,
+  };
+  return {
+    schema: "semon-analytics-tasks/v1", generatedAt: semonFixtureTime, asiSnapshot: "12", windowDays: 30, totals,
+    byGoal: [
+      { goalId: null, planned: false, totals: emptyTotals },
+      { goalId: "goal-example", planned: true, totals },
+    ],
+    byLane: [{ lane: "example", totals, calibratedTaskCount: 1, calibrationRatio: 20 / 30 }],
+    tasks: [{
+      taskId: "task-example", goalId: "goal-example", planned: true, host: "alpha", lane: "example", threadId: "thread-example",
+      openedAt, closedAt, status: "done", initialEtaAt: etaAt, etaAt, etaSource: "footer", etaRevisionCount: 0,
+      estimateMinutes: 30, actualWallClockMinutes: 20, deltaMinutes: -10, isPastEta: false,
+      etaCompliance: {
+        status: "compliant", statusRepliesTotal: 1, withFooterEta: 1,
+        withTextEtaOnly: 0, mismatchCount: 0, maxMismatchMinutes: null,
+      },
+      ...taskUsage, concurrentTaskOverlap: false,
+      costAttributionCoverage: { attributedUsageRows: 3, pricedTokens: 900, pricedTokenFraction: 0.75 },
+      replies: [
+        { messageId: "message-status", kind: "status", host: "alpha", threadId: "thread-example",
+          observedAt: "2026-12-04T11:10:00.000Z", goalId: "goal-example" },
+        { messageId: "message-result", kind: "result", host: "alpha", threadId: "thread-example",
+          observedAt: closedAt, goalId: "goal-example" },
+      ],
+    }],
+  };
+}
+
+export function semonCommunicationFixture() {
+  const currentFrom = "2026-11-27T12:00:00.000Z";
+  const priorFrom = "2026-11-20T12:00:00.000Z";
+  const emptyCounts = {
+    messages: 0, directToChief: 0, routineStatusDirect: 0, routineStatusDirectShare: null,
+    pickupCount: 0, meanPickupMinutes: null, triageKeep: 0, triageDropCandidate: 0,
+    laneToCoaseCompleted: 0, coaseToOwnerCompleted: 0,
+  };
+  const current = { ...emptyCounts, messages: 2, directToChief: 2, routineStatusDirectShare: 0, pickupCount: 1, meanPickupMinutes: 1 };
+  const prior = { ...emptyCounts, messages: 3, directToChief: 3, routineStatusDirect: 3, routineStatusDirectShare: 1 };
+  const emptyTurnaround = { issued: 0, open: 0, completed: 0, medianMinutes: null };
+  const openTurnaround = { ...emptyTurnaround, issued: 1, open: 1 };
+  return {
+    schema: "semon-analytics-communication/v1", generatedAt: semonFixtureTime, asiSnapshot: "12",
+    window: { days: 7, current: { from: currentFrom, through: semonFixtureTime }, prior: { from: priorFrom, until: currentFrom } },
+    sources: { telemetryHosts: ["alpha"], chiefThreadId: "thread-coordinator", triageDirectoryAvailable: false },
+    summary: {
+      current, prior,
+      delta: { ...emptyCounts, messages: -1, directToChief: -1, routineStatusDirect: -3, routineStatusDirectShare: -1, pickupCount: 1 },
+    },
+    byLaneDay: [
+      { host: "alpha", lane: "example", day: "2026-11-26T00:00:00.000Z", current: emptyCounts, prior },
+      { host: "alpha", lane: "example", day: "2026-12-04T00:00:00.000Z", current, prior: emptyCounts },
+    ],
+    byPair: [{
+      fromHost: "alpha", fromLane: "example", toHost: "alpha", toLane: "coase",
+      current: 2, prior: 3, routineStatusDirectCurrent: 0, routineStatusDirectPrior: 3,
+      turnaroundCurrent: openTurnaround, turnaroundPrior: emptyTurnaround,
+    }],
+    queueBacklog: [{
+      host: "alpha", lane: "example", status: "queued", count: 1, oldestRequestedAt: "2026-12-04T11:55:00.000Z", oldestAgeMinutes: 5,
+    }],
+    triage: { available: false, hosts: [], current: { keep: 0, dropCandidate: 0 }, prior: { keep: 0, dropCandidate: 0 } },
+    turnaround: {
+      laneToCoase: { current: openTurnaround, prior: emptyTurnaround },
+      coaseToOwner: {
+        current: openTurnaround, prior: emptyTurnaround,
+        openWaits: [{ host: "alpha", threadId: "thread-coordinator", requestId: "request-example",
+          issuedAt: "2026-12-04T11:50:00.000Z", ageMinutes: 10 }],
+      },
+    },
+  };
+}

@@ -24,7 +24,8 @@ import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-poli
 import type { OrchestratorHost } from "./orchestrator-adapter.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
-import { semonCompletenessFixture, semonFixtureToken, semonFixtureUrl, semonPilotFixture, semonSpendFixture } from "./semon-api.fixture.ts";
+import { semonCommunicationFixture, semonCompletenessFixture, semonFixtureToken, semonFixtureUrl, semonPilotFixture,
+  semonSpendFixture, semonTasksFixture } from "./semon-api.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
@@ -72,6 +73,8 @@ test("Semon sync stays on the private socket and reports configuration and upstr
     if (path.endsWith("/spend")) return Response.json(semonSpendFixture());
     if (path.endsWith("/completeness")) return Response.json(complete);
     if (path.endsWith("/pilot-attempts")) return Response.json({ ...pilot, attempts: Array(1001).fill(pilot.attempts[0]) });
+    if (path.endsWith("/tasks")) return Response.json(semonTasksFixture());
+    if (path.endsWith("/communication")) return Response.json(semonCommunicationFixture());
     return new Response(null, { status: 503 });
   });
   const { tokenFile } = semonFixtureToken(dirname(socketPath));
