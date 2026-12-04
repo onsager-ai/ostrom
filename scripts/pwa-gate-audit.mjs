@@ -53,7 +53,7 @@ function inspectPage() {
   };
   const name = (node) => (node.getAttribute("aria-label") || node.innerText || node.getAttribute("class") ||
     node.localName).trim().replace(/\s+/g, " ").slice(0, 100);
-  const controls = "a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=tab], [role=checkbox], [role=radio], [role=switch], [role=slider]";
+  const controls = "a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=radio], [role=switch], [role=slider]";
   for (const control of scope.querySelectorAll(controls)) {
     if (!participates(control) || style(control).pointerEvents === "none") continue;
     targets++;
@@ -112,7 +112,7 @@ function inspectPage() {
     if (![...range.getClientRects()].some(({ width, height }) => width > 0 && height > 0)) continue;
     const computed = style(element);
     const size = parseFloat(computed.fontSize);
-    if (size < 15 && element.closest(".analytics-switch[role=tablist], .analytics-panel")) {
+    if (size < 15 && element.closest(".analytics-switch[role=tablist], .analytics-mobile-bar, .analytics-panel")) {
       issues.push({ rule: "analytics-text-size", element: name(element), label: label.slice(0, 100), size, minimum: 15 });
     }
     const large = size >= 24 || (size >= 18.6667 && Number(computed.fontWeight) >= 700);
@@ -176,17 +176,40 @@ const states = flows.flatMap(([flow, hash, settle]) => {
 // Earlier dashboard versions have one scrolling page. Their Analytics sample is already complete.
 async function inspectAnalyticsTabs(page, state) {
   const tabList = page.locator('#view .analytics-switch[role="tablist"]');
-  if (!(await tabList.count())) return;
+  const picker = page.locator(".analytics-picker-btn");
+  const mobile = await picker.isVisible();
+  if (!mobile && !(await tabList.isVisible())) return;
   const inspectTab = async (name) => {
     const audit = await page.evaluate(inspectPage);
     state.issues.push(...audit.issues.map((issue) => ({ ...issue, tab: name })));
   };
   const range = page.getByRole("group", { name: "Analytics time range" });
-  await range.getByRole("button", { name: "Custom", exact: true }).click();
+  const selectRange = async (name) => {
+    if (mobile) {
+      await page.locator(".analytics-range-btn").click();
+      await inspectTab("Delivery · range menu");
+      await page.getByRole("menuitem", { name, exact: true }).click();
+      return;
+    }
+    await range.getByRole("button", { name, exact: true }).click();
+  };
+  if (mobile) {
+    const info = page.getByRole("button", { name: "About this tab" });
+    await info.click();
+    await inspectTab("Delivery · about this tab");
+    await info.click();
+  }
+  await selectRange("Custom");
   await inspectTab("Delivery · custom range");
-  await range.getByRole("button", { name: "7d", exact: true }).click();
+  await selectRange("7d");
   for (const name of ["Cost", "Quality", "Adoption"]) {
-    await tabList.getByRole("tab", { name, exact: true }).click();
+    if (mobile) {
+      await picker.click();
+      await inspectTab(`${name} · tab menu`);
+      await page.getByRole("menuitem", { name, exact: true }).click();
+    } else {
+      await tabList.getByRole("tab", { name, exact: true }).click();
+    }
     await inspectTab(name);
     if (name === "Cost") {
       await page.locator("#analytics-cost .data-health summary").click();
@@ -194,7 +217,7 @@ async function inspectAnalyticsTabs(page, state) {
     }
     if (name === "Quality") {
       const breakdown = page.locator("#analytics-quality .dated-quality-audit summary");
-      if (await breakdown.count()) {
+      if (await breakdown.isVisible()) {
         await breakdown.click();
         await inspectTab("Quality · repository breakdown");
       }

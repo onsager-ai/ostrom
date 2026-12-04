@@ -47,7 +47,75 @@ flows:
         with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-result-title:text-is("Publish the candidate")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-plan li .prewrap > span:text-is("Complete mobile QA")' }, expected: visible }
-  analytics:
+  analytics_mobile:
+    steps:
+      - uses: ui/click
+        with: { locator: { css: '.analytics-picker-btn' } }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-menu [role="menuitem"][aria-current="true"]:text-is("Delivery")' } }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-range-btn:has(span:text-is("7d"))' } }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-menu [role="menuitem"]:text-is("Custom")' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-delivery .custom-bar' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-range-btn:has(span:text-is("Custom"))' } }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-menu [role="menuitem"]:text-is("7d")' } }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-compare-mobile[aria-pressed="true"]:text-is("Compare")' } }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-compare-mobile[aria-pressed="false"]:text-is("Compare")' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '.analytics-info-popover' }, expected: hidden }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-info-btn[aria-label="About this tab"]' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '.analytics-info-popover p:text-is("How much are we shipping, and how little does it interrupt me?")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.analytics-info-popover .card-freshness' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-info-btn[aria-expanded="true"]' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-delivery .kpi-lbl:text-is("Shipped Units")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-delivery .kpi-lbl:text-is("Interactions / Unit")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-delivery .kpi-lbl:text-is("Weekly Goals Hit")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-delivery [data-metric="shippedUnits"] .analytics-plot' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-delivery [data-metric="decisionPrompts"] .analytics-plot' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-picker-btn' } }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-menu [role="menuitem"]:text-is("Cost")' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-cost .kpi-lbl:text-is("Cost / Shipped Unit")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-cost h2:text-is("Google AI Ultra · plan allocation")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-cost details.data-health:not([open]) summary' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-picker-btn' } }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-menu [role="menuitem"]:text-is("Quality")' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-quality .kpi-lbl:text-is("CI-Verified Merges")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-quality .kpi-lbl:text-is("CI Failure Rate")' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-picker-btn' } }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-menu [role="menuitem"]:text-is("Adoption")' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-adoption a[href="#adoption/product"]' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.analytics-range-btn' }, expected: hidden }
+      - uses: ui/assert-element
+        with: { locator: { css: '.analytics-compare-mobile' }, expected: hidden }
+  analytics_desktop:
     steps:
       - uses: ui/assert-element
         with: { locator: { css: '#view [role="tab"][aria-selected="true"]:has(.tab-label:text-is("Delivery"))' }, expected: visible }
@@ -387,7 +455,7 @@ criteria:
             id: load
             uses: ui/navigate
             with: { url: $inputs.analytics_url }
-          - call: analytics
+          - call: analytics_mobile
           - *settled
           - *width
           - *theme
@@ -398,7 +466,7 @@ criteria:
         steps:
           - *small_dark
           - *load_analytics
-          - call: analytics
+          - call: analytics_mobile
           - *settled
           - *width
           - *theme
@@ -409,7 +477,7 @@ criteria:
         steps:
           - *large_light
           - *load_analytics
-          - call: analytics
+          - call: analytics_mobile
           - *settled
           - *width
           - *theme
@@ -420,7 +488,7 @@ criteria:
         steps:
           - *large_dark
           - *load_analytics
-          - call: analytics
+          - call: analytics_mobile
           - *settled
           - *width
           - *theme
@@ -431,7 +499,7 @@ criteria:
         steps:
           - *desktop_light
           - *load_analytics
-          - call: analytics
+          - call: analytics_desktop
           - *settled
           - *width
           - *theme
@@ -442,7 +510,7 @@ criteria:
         steps:
           - *desktop_dark
           - *load_analytics
-          - call: analytics
+          - call: analytics_desktop
           - *settled
           - *width
           - *theme
