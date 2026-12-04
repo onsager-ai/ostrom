@@ -240,6 +240,7 @@ async function inspectHomeAlerts(page, state, label) {
   const disclosure = page.locator(".pulse-problems-btn");
   const sheet = page.locator("#pulse-alert-sheet");
   if (!(await disclosure.isVisible()) || !(await sheet.count())) return;
+  const initiallyExpanded = (await disclosure.getAttribute("aria-expanded")) === "true";
   const save = async (section) => {
     const audit = await page.evaluate(inspectPage);
     state.issues.push(...audit.issues.map((issue) => ({ ...issue, section })));
@@ -249,7 +250,7 @@ async function inspectHomeAlerts(page, state, label) {
       (state.alertScreenshots ??= []).push(screenshot);
     }
   };
-  await disclosure.click();
+  if (!initiallyExpanded) await disclosure.click();
   await save("alerts");
   const firstAlert = page.locator("#pulse-problems-list .pulse-row").first();
   if (!(await firstAlert.isVisible())) throw new Error("Expanded Home alerts are hidden");
@@ -258,7 +259,7 @@ async function inspectHomeAlerts(page, state, label) {
   await save("alert-detail");
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "hidden" });
-  await disclosure.click();
+  if (!initiallyExpanded) await disclosure.click();
 }
 
 async function capture(browser, label, url) {
