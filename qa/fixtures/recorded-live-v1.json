@@ -1,0 +1,2607 @@
+{
+  "fixtureVersion": "recorded-live-v1",
+  "capturedAt": "2026-12-04T14:20:00.000Z",
+  "timeZone": "Asia/Shanghai",
+  "responses": {
+    "/v1/adoption": {
+      "observedAt": "2026-12-04T14:20:00.000Z",
+      "sourceFreshness": [
+        { "key": "adoption", "source": "Adoption", "group": "adoption", "lastSuccessAt": "2026-12-04T13:52:00.000Z", "status": "fresh", "stale": false, "error": null }
+      ],
+      "products": [
+        {
+          "latest": { "slug": "release-kit", "name": "Release Kit", "laneSlug": "release-engineering", "repository": "example-org/release", "npmPackage": "release-kit", "snapshotDate": "2026-12-04", "capturedAt": "2026-12-04T13:52:00.000Z", "archived": false, "stars": 128, "forks": 13, "views14d": 188, "uniqueVisitors14d": 99, "viewsWeek": 103, "uniqueVisitorsWeek": 54, "trafficWeekStart": "2026-11-27", "trafficWeekComplete": true, "clones14d": 66, "uniqueCloners14d": 49, "clonesWeek": 32, "uniqueClonersWeek": 24, "npmDayDate": "2026-12-03", "npmDownloadsDay": 35, "npmDownloads7d": 221, "outsideWindowStart": "2026-11-27", "outsideWindowEnd": "2026-12-04", "outsideIssues7d": 4, "outsidePrs7d": 2, "historyDays": 38 },
+          "wow": { "baselineDate": "2026-11-27", "stars": 14, "forks": 2, "uniqueVisitorsWeek": 11, "viewsWeek": 23, "uniqueClonersWeek": 5, "npmDownloadsDay": 4, "npmDownloads7d": 29, "outsideIssues7d": 1, "outsidePrs7d": 1 },
+          "views7d": 103,
+          "views7dDelta": 23,
+          "clones7d": 32,
+          "clones7dDelta": 7
+        }
+      ],
+      "publishedPosts": {
+        "profiles": [
+          {
+            "latest": { "platform": "bluesky", "handle": "release-kit", "label": "Release Kit", "snapshotDate": "2026-12-04", "followersCount": 126, "postsCount": 18, "actor": "release-kit" },
+            "wow": { "baselineDate": "2026-11-27", "followersCount": 13 }
+          }
+        ],
+        "posts": []
+      },
+      "publications": [
+        { "externalId": "publication-1", "campaignId": "publication-2", "postId": "publication-3", "campaignSlug": "release", "postSlug": "release-notes", "title": "Release notes", "channel": "blog", "lang": "en", "mode": "manual", "status": "posted", "targetUrl": "https://example.test/blog/release-notes", "postedAt": "2026-12-04T12:15:00.000Z", "capturedAt": "2026-12-04T13:52:00.000Z" }
+      ],
+      "pageViews": [
+        {
+          "latest": { "platform": "vercel", "projectSlug": "blog", "projectName": "Release Blog", "requestPath": "/blog/release-notes", "snapshotDate": "2026-12-04", "capturedAt": "2026-12-04T13:52:00.000Z", "windowDay": "2026-12-03", "window7dStart": "2026-11-27", "window7dEnd": "2026-12-03", "pageviewsDay": 16, "visitorsDay": 13, "pageviews7d": 84, "visitors7d": 59 }
+        }
+      ]
+    },
+    "/v1/adoption/detail?kind=product&key=release-kit": {
+      "key": "release-kit",
+      "kind": "product",
+      "snapshots": [
+        { "slug": "release-kit", "name": "Release Kit", "laneSlug": "release-engineering", "repository": "example-org/release", "npmPackage": "release-kit", "snapshotDate": "2026-12-04", "capturedAt": "2026-12-04T13:52:00.000Z", "archived": false, "stars": 128, "forks": 13, "views14d": 188, "uniqueVisitors14d": 99, "viewsWeek": 103, "uniqueVisitorsWeek": 54, "trafficWeekStart": "2026-11-27", "trafficWeekComplete": true, "clones14d": 66, "uniqueCloners14d": 49, "clonesWeek": 32, "uniqueClonersWeek": 24, "npmDayDate": "2026-12-03", "npmDownloadsDay": 35, "npmDownloads7d": 221, "outsideWindowStart": "2026-11-27", "outsideWindowEnd": "2026-12-04", "outsideIssues7d": 4, "outsidePrs7d": 2, "historyDays": 38 }
+      ],
+      "dailyTraffic": [
+        { "day": "2026-11-20", "views": 11, "uniqueVisitors": 6, "clones": 0, "uniqueCloners": 0 },
+        { "day": "2026-11-21", "views": 12, "uniqueVisitors": 7, "clones": 1, "uniqueCloners": 1 },
+        { "day": "2026-11-22", "views": 13, "uniqueVisitors": 8, "clones": 2, "uniqueCloners": 2 },
+        { "day": "2026-11-23", "views": 14, "uniqueVisitors": 9, "clones": 3, "uniqueCloners": 0 },
+        { "day": "2026-11-24", "views": 15, "uniqueVisitors": 10, "clones": 0, "uniqueCloners": 1 },
+        { "day": "2026-11-25", "views": 16, "uniqueVisitors": 6, "clones": 1, "uniqueCloners": 2 },
+        { "day": "2026-11-26", "views": 11, "uniqueVisitors": 7, "clones": 2, "uniqueCloners": 0 },
+        { "day": "2026-11-27", "views": 12, "uniqueVisitors": 8, "clones": 3, "uniqueCloners": 1 },
+        { "day": "2026-11-28", "views": 13, "uniqueVisitors": 9, "clones": 0, "uniqueCloners": 2 },
+        { "day": "2026-11-29", "views": 14, "uniqueVisitors": 10, "clones": 1, "uniqueCloners": 0 },
+        { "day": "2026-11-30", "views": 15, "uniqueVisitors": 6, "clones": 2, "uniqueCloners": 1 },
+        { "day": "2026-12-01", "views": 16, "uniqueVisitors": 7, "clones": 3, "uniqueCloners": 2 },
+        { "day": "2026-12-02", "views": 11, "uniqueVisitors": 8, "clones": 0, "uniqueCloners": 0 },
+        { "day": "2026-12-03", "views": 12, "uniqueVisitors": 9, "clones": 1, "uniqueCloners": 1 }
+      ]
+    },
+    "/v1/agents": [
+      { "id": "agent-1", "laneId": "lane-1", "hostId": "host-alpha", "connectorKind": "t3", "externalRef": "fixture/thread-1", "label": "Release Engineering Manager", "role": "manager", "status": "active", "lastSeenAt": "2026-12-04T14:18:00.000Z", "updatedAt": "2026-12-04T14:18:00.000Z", "delegation": null },
+      {
+        "id": "agent-2",
+        "laneId": "lane-2",
+        "hostId": "host-beta",
+        "connectorKind": "t3",
+        "externalRef": "fixture/thread-2",
+        "label": "Documentation Manager",
+        "role": "manager",
+        "status": "waiting",
+        "lastSeenAt": "2026-12-04T14:16:00.000Z",
+        "updatedAt": "2026-12-04T14:16:00.000Z",
+        "delegation": {
+          "parentRef": null,
+          "awaitedThreadIds": [
+            "thread-6"
+          ],
+          "waitingFor": "worker"
+        }
+      },
+      {
+        "id": "agent-3",
+        "laneId": "lane-3",
+        "hostId": "host-control",
+        "connectorKind": "t3",
+        "externalRef": "fixture/thread-3",
+        "label": "Integration Manager",
+        "role": "manager",
+        "status": "waiting",
+        "lastSeenAt": "2026-12-04T14:13:00.000Z",
+        "updatedAt": "2026-12-04T14:13:00.000Z",
+        "delegation": {
+          "parentRef": null,
+          "awaitedThreadIds": [],
+          "waitingFor": "ci"
+        }
+      },
+      { "id": "agent-4", "laneId": "lane-4", "hostId": "host-control", "connectorKind": "t3", "externalRef": "fixture/thread-4", "label": "Maintenance Manager", "role": "manager", "status": "idle", "lastSeenAt": "2026-12-04T10:20:00.000Z", "updatedAt": "2026-12-04T10:20:00.000Z", "delegation": null },
+      {
+        "id": "agent-5",
+        "laneId": "lane-1",
+        "hostId": "host-beta",
+        "connectorKind": "t3",
+        "externalRef": "fixture/thread-5",
+        "label": "Mobile QA Worker",
+        "role": "worker",
+        "status": "active",
+        "lastSeenAt": "2026-12-04T14:18:00.000Z",
+        "updatedAt": "2026-12-04T14:18:00.000Z",
+        "delegation": {
+          "parentRef": "fixture/thread-1",
+          "awaitedThreadIds": []
+        }
+      },
+      {
+        "id": "agent-6",
+        "laneId": "lane-2",
+        "hostId": "host-beta",
+        "connectorKind": "t3",
+        "externalRef": "fixture/thread-6",
+        "label": "Documentation Worker",
+        "role": "worker",
+        "status": "active",
+        "lastSeenAt": "2026-12-04T14:12:00.000Z",
+        "updatedAt": "2026-12-04T14:12:00.000Z",
+        "delegation": {
+          "parentRef": "fixture/thread-2",
+          "awaitedThreadIds": []
+        }
+      }
+    ],
+    "/v1/analytics/summary": {
+      "range": "7d",
+      "from": "2026-11-27T16:00:00.000Z",
+      "to": "2026-12-04T14:20:00.000Z",
+      "granularity": "day",
+      "timeZone": "Asia/Shanghai",
+      "timeZoneOffset": "+08:00",
+      "spendTimeZone": "Asia/Shanghai",
+      "delivery": {
+        "priorRange": {
+          "from": "2026-11-20T16:00:00.000Z",
+          "to": "2026-11-27T16:00:00.000Z",
+          "series": [
+            { "bucket": "2026-11-21", "label": "2026-11-21", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 44.8, "pricedSteps": 20, "unpricedSteps": 0, "costPerUnit": 22.4, "partial": false },
+            { "bucket": "2026-11-22", "label": "2026-11-22", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 49, "pricedSteps": 22, "unpricedSteps": 1, "costPerUnit": 24.5, "partial": false },
+            { "bucket": "2026-11-23", "label": "2026-11-23", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 5, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 53.2, "pricedSteps": 24, "unpricedSteps": 2, "costPerUnit": 13.3, "partial": false },
+            { "bucket": "2026-11-24", "label": "2026-11-24", "shippedUnits": 5, "mergedPrs": 4, "completedGoals": 1, "ownerInteractions": 6, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 57.4, "pricedSteps": 26, "unpricedSteps": 3, "costPerUnit": 11.48, "partial": false },
+            { "bucket": "2026-11-25", "label": "2026-11-25", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 7, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 61.6, "pricedSteps": 28, "unpricedSteps": 0, "costPerUnit": 61.6, "partial": false },
+            { "bucket": "2026-11-26", "label": "2026-11-26", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 65.8, "pricedSteps": 30, "unpricedSteps": 1, "costPerUnit": 21.93, "partial": false },
+            { "bucket": "2026-11-27", "label": "2026-11-27", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 4, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 70, "pricedSteps": 32, "unpricedSteps": 2, "costPerUnit": 17.5, "partial": true }
+          ],
+          "spendTimeZone": "Asia/Shanghai"
+        },
+        "completeDelta": { "completeDays": 6, "shippedUnits": 19, "mergedPrs": 17, "completedGoals": 2, "ownerInteractions": 22, "decisionPrompts": 12, "pricedUsd": 296.25, "priorShippedUnits": 17, "priorMergedPrs": 15, "priorCompletedGoals": 2, "priorOwnerInteractions": 28, "priorDecisionPrompts": 12, "priorPricedUsd": 331.8, "costPerUnit": 15.59, "priorCostPerUnit": 19.52, "interactionsPerUnit": 1.16, "priorInteractionsPerUnit": 1.65 },
+        "mergedPrsByRepo": [
+          { "repository": "example-org/release", "current": 15, "prior": 13 },
+          { "repository": "example-org/integration", "current": 2, "prior": 2 }
+        ]
+      },
+      "cost": {
+        "completeDelta": { "completeDays": 6, "pricedUsd": 296.25, "priorPricedUsd": 331.8, "costPerUnit": 15.59, "priorCostPerUnit": 19.52, "pricedShare": 0.98, "priorPricedShare": 0.95 },
+        "todayCompare": { "currentUsd": 42.21, "priorUsd": 44.5, "mode": "same_time_yesterday" },
+        "digest": {
+          "dateUtc": "2026-12-04",
+          "generatedAtUtc": "2026-12-04T14:06:00.000Z",
+          "eodProjection": { "elapsedDayFraction": 0.597, "exactProjectedUsd": 75.9, "exactPrev7dDailyUsd": 68, "exactVs7dRatio": 1.12, "combinedProjectedUsd": 89.7, "combinedVs7dRatio": 1.18 },
+          "pricingCoverage": { "pricedPct": 98, "prev7dPricedPct": 95, "exactPct": 78, "proxyPct": 12, "rangePct": 8, "unpricedPct": 2 },
+          "byLane": [
+            { "lane": "Release Engineering", "todayUsd": 31.45, "prev7dDailyAvgUsd": 41.3 },
+            { "lane": "Integration", "todayUsd": 21.2, "prev7dDailyAvgUsd": 24.85 }
+          ],
+          "byModel": [
+            { "harness": "codex", "model": "gpt-6.2-sol", "todayUsd": 37.2, "prev7dDailyAvgUsd": 44.1 },
+            { "harness": "claude", "model": "claude-sonnet-4-6", "todayUsd": 15.45, "prev7dDailyAvgUsd": 18.2 }
+          ],
+          "byRoute": [
+            { "route": "direct-api", "access": "api", "calls": 42, "todayUsd": 38.65 }
+          ],
+          "antigravityQuota": { "quotaPct": 68, "limitHits24h": 0, "nextWeeklyResetUtc": "2026-12-07T00:00:00.000Z" }
+        }
+      },
+      "quality": {
+        "pilotSummary": {
+          "total": 10,
+          "accepted": 8,
+          "failed": 1,
+          "earlyStop": 1,
+          "blocked": 0,
+          "byTier": [
+            { "tier": "sol", "total": 6, "accepted": 5, "failed": 1 },
+            { "tier": "luna", "total": 4, "accepted": 3, "failed": 0 }
+          ],
+          "byReason": [
+            { "reason": "ci_fail", "count": 1 }
+          ]
+        },
+        "repoChecks": [
+          { "repository": "example-org/release", "prs": 9, "failingPrs": 2, "multiFailPrs": 1 },
+          { "repository": "example-org/integration", "prs": 7, "failingPrs": 0, "multiFailPrs": 0 }
+        ],
+        "policyEvents": [
+          { "ruleCode": "two_failure_stop", "inRangeCount": 1, "openCount": 1 }
+        ],
+        "openFriction": [
+          { "id": "friction-1", "laneId": "lane-1", "ruleCode": "two_failure_stop", "kind": "gate_block", "status": "open", "summary": "Reduce waiting for release checks.", "createdAt": "2026-12-04T11:32:00.000Z" }
+        ],
+        "datedAudits": [
+          {
+            "title": "Release reliability review",
+            "asOf": "2026-12-04",
+            "windowLabel": "Past 7 days",
+            "summary": "The candidate passed its first review.",
+            "metrics": [
+              { "label": "Verified merges", "value": "8 of 9", "detail": "Over the past week" }
+            ],
+            "breakdown": [
+              { "label": "Release Engineering", "value": "8 of 9", "note": "Verified" }
+            ],
+            "notes": [
+              "Includes reviewed release changes."
+            ]
+          }
+        ]
+      },
+      "adoption": {
+        "trafficDaily": [
+          { "day": "2026-11-27", "views": 12, "uniqueVisitors": 8, "clones": 3, "uniqueCloners": 1 },
+          { "day": "2026-11-28", "views": 13, "uniqueVisitors": 9, "clones": 0, "uniqueCloners": 2 },
+          { "day": "2026-11-29", "views": 14, "uniqueVisitors": 10, "clones": 1, "uniqueCloners": 0 },
+          { "day": "2026-11-30", "views": 15, "uniqueVisitors": 6, "clones": 2, "uniqueCloners": 1 },
+          { "day": "2026-12-01", "views": 16, "uniqueVisitors": 7, "clones": 3, "uniqueCloners": 2 },
+          { "day": "2026-12-02", "views": 11, "uniqueVisitors": 8, "clones": 0, "uniqueCloners": 0 },
+          { "day": "2026-12-03", "views": 12, "uniqueVisitors": 9, "clones": 1, "uniqueCloners": 1 }
+        ],
+        "socialProfiles": [
+          { "platform": "bluesky", "handle": "release-kit", "label": "Release Kit", "snapshotDate": "2026-12-04", "followersCount": 126, "postsCount": 18 }
+        ]
+      }
+    },
+    "/v1/analytics/summary?range=14d": {
+      "range": "14d",
+      "from": "2026-11-20T16:00:00.000Z",
+      "to": "2026-12-04T14:20:00.000Z",
+      "granularity": "day",
+      "timeZone": "Asia/Shanghai",
+      "timeZoneOffset": "+08:00",
+      "spendTimeZone": "Asia/Shanghai",
+      "delivery": {
+        "priorRange": {
+          "from": "2026-11-06T16:00:00.000Z",
+          "to": "2026-11-20T16:00:00.000Z",
+          "series": [
+            { "bucket": "2026-11-07", "label": "2026-11-07", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 44.8, "pricedSteps": 20, "unpricedSteps": 0, "costPerUnit": 22.4, "partial": false },
+            { "bucket": "2026-11-08", "label": "2026-11-08", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 49, "pricedSteps": 22, "unpricedSteps": 1, "costPerUnit": 24.5, "partial": false },
+            { "bucket": "2026-11-09", "label": "2026-11-09", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 5, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 53.2, "pricedSteps": 24, "unpricedSteps": 2, "costPerUnit": 13.3, "partial": false },
+            { "bucket": "2026-11-10", "label": "2026-11-10", "shippedUnits": 5, "mergedPrs": 4, "completedGoals": 1, "ownerInteractions": 6, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 57.4, "pricedSteps": 26, "unpricedSteps": 3, "costPerUnit": 11.48, "partial": false },
+            { "bucket": "2026-11-11", "label": "2026-11-11", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 7, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 61.6, "pricedSteps": 28, "unpricedSteps": 0, "costPerUnit": 61.6, "partial": false },
+            { "bucket": "2026-11-12", "label": "2026-11-12", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 65.8, "pricedSteps": 30, "unpricedSteps": 1, "costPerUnit": 21.93, "partial": false },
+            { "bucket": "2026-11-13", "label": "2026-11-13", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 4, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 70, "pricedSteps": 32, "unpricedSteps": 2, "costPerUnit": 17.5, "partial": false },
+            { "bucket": "2026-11-14", "label": "2026-11-14", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 5, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 2, "pricedUsd": 74.2, "pricedSteps": 34, "unpricedSteps": 3, "costPerUnit": 18.55, "partial": false },
+            { "bucket": "2026-11-15", "label": "2026-11-15", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 3, "pricedUsd": 78.4, "pricedSteps": 36, "unpricedSteps": 0, "costPerUnit": 39.2, "partial": false },
+            { "bucket": "2026-11-16", "label": "2026-11-16", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 7, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 4, "cardPrompts": 1, "pricedUsd": 82.6, "pricedSteps": 38, "unpricedSteps": 1, "costPerUnit": 27.53, "partial": false },
+            { "bucket": "2026-11-17", "label": "2026-11-17", "shippedUnits": 3, "mergedPrs": 2, "completedGoals": 1, "ownerInteractions": 3, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 2, "pricedUsd": 86.8, "pricedSteps": 40, "unpricedSteps": 2, "costPerUnit": 28.93, "partial": false },
+            { "bucket": "2026-11-18", "label": "2026-11-18", "shippedUnits": 5, "mergedPrs": 4, "completedGoals": 1, "ownerInteractions": 4, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 3, "pricedUsd": 91, "pricedSteps": 42, "unpricedSteps": 3, "costPerUnit": 18.2, "partial": false },
+            { "bucket": "2026-11-19", "label": "2026-11-19", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 1, "pricedUsd": 95.2, "pricedSteps": 44, "unpricedSteps": 0, "costPerUnit": 47.6, "partial": false },
+            { "bucket": "2026-11-20", "label": "2026-11-20", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 2, "pricedUsd": 99.4, "pricedSteps": 46, "unpricedSteps": 1, "costPerUnit": 49.7, "partial": true }
+          ],
+          "spendTimeZone": "Asia/Shanghai"
+        },
+        "completeDelta": { "completeDays": 13, "shippedUnits": 44, "mergedPrs": 38, "completedGoals": 6, "ownerInteractions": 49, "decisionPrompts": 25, "pricedUsd": 812.5, "priorShippedUnits": 40, "priorMergedPrs": 34, "priorCompletedGoals": 6, "priorOwnerInteractions": 62, "priorDecisionPrompts": 25, "priorPricedUsd": 910, "costPerUnit": 18.47, "priorCostPerUnit": 22.75, "interactionsPerUnit": 1.11, "priorInteractionsPerUnit": 1.55 },
+        "mergedPrsByRepo": [
+          { "repository": "example-org/release", "current": 36, "prior": 32 },
+          { "repository": "example-org/integration", "current": 2, "prior": 2 }
+        ]
+      },
+      "cost": {
+        "completeDelta": { "completeDays": 13, "pricedUsd": 812.5, "priorPricedUsd": 910, "costPerUnit": 18.47, "priorCostPerUnit": 22.75, "pricedShare": 0.98, "priorPricedShare": 0.95 },
+        "todayCompare": { "currentUsd": 42.21, "priorUsd": 44.5, "mode": "same_time_yesterday" },
+        "digest": {
+          "dateUtc": "2026-12-04",
+          "generatedAtUtc": "2026-12-04T14:06:00.000Z",
+          "eodProjection": { "elapsedDayFraction": 0.597, "exactProjectedUsd": 75.9, "exactPrev7dDailyUsd": 68, "exactVs7dRatio": 1.12, "combinedProjectedUsd": 89.7, "combinedVs7dRatio": 1.18 },
+          "pricingCoverage": { "pricedPct": 98, "prev7dPricedPct": 95, "exactPct": 78, "proxyPct": 12, "rangePct": 8, "unpricedPct": 2 },
+          "byLane": [
+            { "lane": "Release Engineering", "todayUsd": 31.45, "prev7dDailyAvgUsd": 41.3 },
+            { "lane": "Integration", "todayUsd": 21.2, "prev7dDailyAvgUsd": 24.85 }
+          ],
+          "byModel": [
+            { "harness": "codex", "model": "gpt-6.2-sol", "todayUsd": 37.2, "prev7dDailyAvgUsd": 44.1 },
+            { "harness": "claude", "model": "claude-sonnet-4-6", "todayUsd": 15.45, "prev7dDailyAvgUsd": 18.2 }
+          ],
+          "byRoute": [
+            { "route": "direct-api", "access": "api", "calls": 42, "todayUsd": 38.65 }
+          ],
+          "antigravityQuota": { "quotaPct": 68, "limitHits24h": 0, "nextWeeklyResetUtc": "2026-12-07T00:00:00.000Z" }
+        }
+      },
+      "quality": {
+        "pilotSummary": {
+          "total": 10,
+          "accepted": 8,
+          "failed": 1,
+          "earlyStop": 1,
+          "blocked": 0,
+          "byTier": [
+            { "tier": "sol", "total": 6, "accepted": 5, "failed": 1 },
+            { "tier": "luna", "total": 4, "accepted": 3, "failed": 0 }
+          ],
+          "byReason": [
+            { "reason": "ci_fail", "count": 1 }
+          ]
+        },
+        "repoChecks": [
+          { "repository": "example-org/release", "prs": 9, "failingPrs": 2, "multiFailPrs": 1 },
+          { "repository": "example-org/integration", "prs": 7, "failingPrs": 0, "multiFailPrs": 0 }
+        ],
+        "policyEvents": [
+          { "ruleCode": "two_failure_stop", "inRangeCount": 1, "openCount": 1 }
+        ],
+        "openFriction": [
+          { "id": "friction-1", "laneId": "lane-1", "ruleCode": "two_failure_stop", "kind": "gate_block", "status": "open", "summary": "Reduce waiting for release checks.", "createdAt": "2026-12-04T11:32:00.000Z" }
+        ],
+        "datedAudits": [
+          {
+            "title": "Release reliability review",
+            "asOf": "2026-12-04",
+            "windowLabel": "Past 7 days",
+            "summary": "The candidate passed its first review.",
+            "metrics": [
+              { "label": "Verified merges", "value": "8 of 9", "detail": "Over the past week" }
+            ],
+            "breakdown": [
+              { "label": "Release Engineering", "value": "8 of 9", "note": "Verified" }
+            ],
+            "notes": [
+              "Includes reviewed release changes."
+            ]
+          }
+        ]
+      },
+      "adoption": {
+        "trafficDaily": [
+          { "day": "2026-11-20", "views": 11, "uniqueVisitors": 6, "clones": 0, "uniqueCloners": 0 },
+          { "day": "2026-11-21", "views": 12, "uniqueVisitors": 7, "clones": 1, "uniqueCloners": 1 },
+          { "day": "2026-11-22", "views": 13, "uniqueVisitors": 8, "clones": 2, "uniqueCloners": 2 },
+          { "day": "2026-11-23", "views": 14, "uniqueVisitors": 9, "clones": 3, "uniqueCloners": 0 },
+          { "day": "2026-11-24", "views": 15, "uniqueVisitors": 10, "clones": 0, "uniqueCloners": 1 },
+          { "day": "2026-11-25", "views": 16, "uniqueVisitors": 6, "clones": 1, "uniqueCloners": 2 },
+          { "day": "2026-11-26", "views": 11, "uniqueVisitors": 7, "clones": 2, "uniqueCloners": 0 },
+          { "day": "2026-11-27", "views": 12, "uniqueVisitors": 8, "clones": 3, "uniqueCloners": 1 },
+          { "day": "2026-11-28", "views": 13, "uniqueVisitors": 9, "clones": 0, "uniqueCloners": 2 },
+          { "day": "2026-11-29", "views": 14, "uniqueVisitors": 10, "clones": 1, "uniqueCloners": 0 },
+          { "day": "2026-11-30", "views": 15, "uniqueVisitors": 6, "clones": 2, "uniqueCloners": 1 },
+          { "day": "2026-12-01", "views": 16, "uniqueVisitors": 7, "clones": 3, "uniqueCloners": 2 },
+          { "day": "2026-12-02", "views": 11, "uniqueVisitors": 8, "clones": 0, "uniqueCloners": 0 },
+          { "day": "2026-12-03", "views": 12, "uniqueVisitors": 9, "clones": 1, "uniqueCloners": 1 }
+        ],
+        "socialProfiles": [
+          { "platform": "bluesky", "handle": "release-kit", "label": "Release Kit", "snapshotDate": "2026-12-04", "followersCount": 126, "postsCount": 18 }
+        ]
+      }
+    },
+    "/v1/analytics/summary?range=24h": {
+      "range": "24h",
+      "from": "2026-12-03T15:00:00.000Z",
+      "to": "2026-12-04T14:20:00.000Z",
+      "granularity": "hour",
+      "timeZone": "Asia/Shanghai",
+      "timeZoneOffset": "+08:00",
+      "spendTimeZone": "Asia/Shanghai",
+      "delivery": {
+        "priorRange": {
+          "from": "2026-12-02T15:00:00.000Z",
+          "to": "2026-12-03T15:00:00.000Z",
+          "series": [
+            { "bucket": "2026-12-02T15", "label": "2026-12-02T15", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 1.08, "pricedSteps": 20, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-02T16", "label": "2026-12-02T16", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 1.88, "pricedSteps": 22, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-02T17", "label": "2026-12-02T17", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 2.69, "pricedSteps": 24, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-02T18", "label": "2026-12-02T18", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 3.49, "pricedSteps": 26, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-02T19", "label": "2026-12-02T19", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 7, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 4.3, "pricedSteps": 28, "unpricedSteps": 0, "costPerUnit": 4.3, "partial": false },
+            { "bucket": "2026-12-02T20", "label": "2026-12-02T20", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 5.11, "pricedSteps": 30, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-02T21", "label": "2026-12-02T21", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 1.08, "pricedSteps": 32, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-02T22", "label": "2026-12-02T22", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 2, "pricedUsd": 1.88, "pricedSteps": 34, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-02T23", "label": "2026-12-02T23", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 3, "pricedUsd": 2.69, "pricedSteps": 36, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T00", "label": "2026-12-03T00", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 7, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 4, "cardPrompts": 1, "pricedUsd": 3.49, "pricedSteps": 38, "unpricedSteps": 1, "costPerUnit": 3.49, "partial": false },
+            { "bucket": "2026-12-03T01", "label": "2026-12-03T01", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 2, "pricedUsd": 4.3, "pricedSteps": 40, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T02", "label": "2026-12-03T02", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 3, "pricedUsd": 5.11, "pricedSteps": 42, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T03", "label": "2026-12-03T03", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 1, "pricedUsd": 1.08, "pricedSteps": 44, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T04", "label": "2026-12-03T04", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 2, "pricedUsd": 1.88, "pricedSteps": 46, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T05", "label": "2026-12-03T05", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 7, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 4, "cardPrompts": 3, "pricedUsd": 2.69, "pricedSteps": 48, "unpricedSteps": 2, "costPerUnit": 2.69, "partial": false },
+            { "bucket": "2026-12-03T06", "label": "2026-12-03T06", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 3.49, "pricedSteps": 50, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T07", "label": "2026-12-03T07", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 4.3, "pricedSteps": 52, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T08", "label": "2026-12-03T08", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 5.11, "pricedSteps": 54, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T09", "label": "2026-12-03T09", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 1.08, "pricedSteps": 56, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T10", "label": "2026-12-03T10", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 7, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 1.88, "pricedSteps": 58, "unpricedSteps": 3, "costPerUnit": 1.88, "partial": false },
+            { "bucket": "2026-12-03T11", "label": "2026-12-03T11", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 2.69, "pricedSteps": 60, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T12", "label": "2026-12-03T12", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 3.49, "pricedSteps": 62, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T13", "label": "2026-12-03T13", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 2, "pricedUsd": 4.3, "pricedSteps": 64, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T14", "label": "2026-12-03T14", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 3, "pricedUsd": 5.11, "pricedSteps": 66, "unpricedSteps": 3, "costPerUnit": null, "partial": true }
+          ],
+          "spendTimeZone": "Asia/Shanghai"
+        },
+        "completeDelta": { "completeDays": 0, "shippedUnits": 4, "mergedPrs": 4, "completedGoals": 0, "ownerInteractions": 89, "decisionPrompts": 45, "pricedUsd": 61.68, "priorShippedUnits": 4, "priorMergedPrs": 4, "priorCompletedGoals": 0, "priorOwnerInteractions": 112, "priorDecisionPrompts": 45, "priorPricedUsd": 69.09, "costPerUnit": 15.42, "priorCostPerUnit": 17.27, "interactionsPerUnit": 22.25, "priorInteractionsPerUnit": 28 },
+        "mergedPrsByRepo": [
+          { "repository": "example-org/release", "current": 2, "prior": 2 },
+          { "repository": "example-org/integration", "current": 2, "prior": 2 }
+        ]
+      },
+      "cost": {
+        "completeDelta": { "completeDays": 0, "pricedUsd": 61.68, "priorPricedUsd": 69.09, "costPerUnit": 15.42, "priorCostPerUnit": 17.27, "pricedShare": 0.98, "priorPricedShare": 0.95 },
+        "todayCompare": { "currentUsd": 42.21, "priorUsd": 44.5, "mode": "same_time_yesterday" },
+        "digest": {
+          "dateUtc": "2026-12-04",
+          "generatedAtUtc": "2026-12-04T14:06:00.000Z",
+          "eodProjection": { "elapsedDayFraction": 0.597, "exactProjectedUsd": 75.9, "exactPrev7dDailyUsd": 68, "exactVs7dRatio": 1.12, "combinedProjectedUsd": 89.7, "combinedVs7dRatio": 1.18 },
+          "pricingCoverage": { "pricedPct": 98, "prev7dPricedPct": 95, "exactPct": 78, "proxyPct": 12, "rangePct": 8, "unpricedPct": 2 },
+          "byLane": [
+            { "lane": "Release Engineering", "todayUsd": 31.45, "prev7dDailyAvgUsd": 41.3 },
+            { "lane": "Integration", "todayUsd": 21.2, "prev7dDailyAvgUsd": 24.85 }
+          ],
+          "byModel": [
+            { "harness": "codex", "model": "gpt-6.2-sol", "todayUsd": 37.2, "prev7dDailyAvgUsd": 44.1 },
+            { "harness": "claude", "model": "claude-sonnet-4-6", "todayUsd": 15.45, "prev7dDailyAvgUsd": 18.2 }
+          ],
+          "byRoute": [
+            { "route": "direct-api", "access": "api", "calls": 42, "todayUsd": 38.65 }
+          ],
+          "antigravityQuota": { "quotaPct": 68, "limitHits24h": 0, "nextWeeklyResetUtc": "2026-12-07T00:00:00.000Z" }
+        }
+      },
+      "quality": {
+        "pilotSummary": {
+          "total": 10,
+          "accepted": 8,
+          "failed": 1,
+          "earlyStop": 1,
+          "blocked": 0,
+          "byTier": [
+            { "tier": "sol", "total": 6, "accepted": 5, "failed": 1 },
+            { "tier": "luna", "total": 4, "accepted": 3, "failed": 0 }
+          ],
+          "byReason": [
+            { "reason": "ci_fail", "count": 1 }
+          ]
+        },
+        "repoChecks": [
+          { "repository": "example-org/release", "prs": 9, "failingPrs": 2, "multiFailPrs": 1 },
+          { "repository": "example-org/integration", "prs": 7, "failingPrs": 0, "multiFailPrs": 0 }
+        ],
+        "policyEvents": [
+          { "ruleCode": "two_failure_stop", "inRangeCount": 1, "openCount": 1 }
+        ],
+        "openFriction": [
+          { "id": "friction-1", "laneId": "lane-1", "ruleCode": "two_failure_stop", "kind": "gate_block", "status": "open", "summary": "Reduce waiting for release checks.", "createdAt": "2026-12-04T11:32:00.000Z" }
+        ],
+        "datedAudits": [
+          {
+            "title": "Release reliability review",
+            "asOf": "2026-12-04",
+            "windowLabel": "Past 7 days",
+            "summary": "The candidate passed its first review.",
+            "metrics": [
+              { "label": "Verified merges", "value": "8 of 9", "detail": "Over the past week" }
+            ],
+            "breakdown": [
+              { "label": "Release Engineering", "value": "8 of 9", "note": "Verified" }
+            ],
+            "notes": [
+              "Includes reviewed release changes."
+            ]
+          }
+        ]
+      },
+      "adoption": {
+        "trafficDaily": [
+          { "day": "2026-12-03", "views": 12, "uniqueVisitors": 9, "clones": 1, "uniqueCloners": 1 }
+        ],
+        "socialProfiles": [
+          { "platform": "bluesky", "handle": "release-kit", "label": "Release Kit", "snapshotDate": "2026-12-04", "followersCount": 126, "postsCount": 18 }
+        ]
+      }
+    },
+    "/v1/analytics/summary?range=30d": {
+      "range": "30d",
+      "from": "2026-11-04T16:00:00.000Z",
+      "to": "2026-12-04T14:20:00.000Z",
+      "granularity": "day",
+      "timeZone": "Asia/Shanghai",
+      "timeZoneOffset": "+08:00",
+      "spendTimeZone": "Asia/Shanghai",
+      "delivery": {
+        "priorRange": {
+          "from": "2026-10-05T16:00:00.000Z",
+          "to": "2026-11-04T16:00:00.000Z",
+          "series": [
+            { "bucket": "2026-10-22", "label": "2026-10-22", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 44.8, "pricedSteps": 20, "unpricedSteps": 0, "costPerUnit": 22.4, "partial": false },
+            { "bucket": "2026-10-23", "label": "2026-10-23", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 49, "pricedSteps": 22, "unpricedSteps": 1, "costPerUnit": 24.5, "partial": false },
+            { "bucket": "2026-10-24", "label": "2026-10-24", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 5, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 53.2, "pricedSteps": 24, "unpricedSteps": 2, "costPerUnit": 13.3, "partial": false },
+            { "bucket": "2026-10-25", "label": "2026-10-25", "shippedUnits": 5, "mergedPrs": 4, "completedGoals": 1, "ownerInteractions": 6, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 57.4, "pricedSteps": 26, "unpricedSteps": 3, "costPerUnit": 11.48, "partial": false },
+            { "bucket": "2026-10-26", "label": "2026-10-26", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 7, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 61.6, "pricedSteps": 28, "unpricedSteps": 0, "costPerUnit": 61.6, "partial": false },
+            { "bucket": "2026-10-27", "label": "2026-10-27", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 65.8, "pricedSteps": 30, "unpricedSteps": 1, "costPerUnit": 21.93, "partial": false },
+            { "bucket": "2026-10-28", "label": "2026-10-28", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 4, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 70, "pricedSteps": 32, "unpricedSteps": 2, "costPerUnit": 17.5, "partial": false },
+            { "bucket": "2026-10-29", "label": "2026-10-29", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 5, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 2, "pricedUsd": 74.2, "pricedSteps": 34, "unpricedSteps": 3, "costPerUnit": 18.55, "partial": false },
+            { "bucket": "2026-10-30", "label": "2026-10-30", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 3, "pricedUsd": 78.4, "pricedSteps": 36, "unpricedSteps": 0, "costPerUnit": 39.2, "partial": false },
+            { "bucket": "2026-10-31", "label": "2026-10-31", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 7, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 4, "cardPrompts": 1, "pricedUsd": 82.6, "pricedSteps": 38, "unpricedSteps": 1, "costPerUnit": 27.53, "partial": false },
+            { "bucket": "2026-11-01", "label": "2026-11-01", "shippedUnits": 3, "mergedPrs": 2, "completedGoals": 1, "ownerInteractions": 3, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 2, "pricedUsd": 86.8, "pricedSteps": 40, "unpricedSteps": 2, "costPerUnit": 28.93, "partial": false },
+            { "bucket": "2026-11-02", "label": "2026-11-02", "shippedUnits": 5, "mergedPrs": 4, "completedGoals": 1, "ownerInteractions": 4, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 3, "pricedUsd": 91, "pricedSteps": 42, "unpricedSteps": 3, "costPerUnit": 18.2, "partial": false },
+            { "bucket": "2026-11-03", "label": "2026-11-03", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 1, "pricedUsd": 95.2, "pricedSteps": 44, "unpricedSteps": 0, "costPerUnit": 47.6, "partial": false },
+            { "bucket": "2026-11-04", "label": "2026-11-04", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 2, "pricedUsd": 99.4, "pricedSteps": 46, "unpricedSteps": 1, "costPerUnit": 49.7, "partial": true }
+          ],
+          "spendTimeZone": "Asia/Shanghai"
+        },
+        "completeDelta": { "completeDays": 13, "shippedUnits": 44, "mergedPrs": 38, "completedGoals": 6, "ownerInteractions": 49, "decisionPrompts": 25, "pricedUsd": 812.5, "priorShippedUnits": 40, "priorMergedPrs": 34, "priorCompletedGoals": 6, "priorOwnerInteractions": 62, "priorDecisionPrompts": 25, "priorPricedUsd": 910, "costPerUnit": 18.47, "priorCostPerUnit": 22.75, "interactionsPerUnit": 1.11, "priorInteractionsPerUnit": 1.55 },
+        "mergedPrsByRepo": [
+          { "repository": "example-org/release", "current": 36, "prior": 32 },
+          { "repository": "example-org/integration", "current": 2, "prior": 2 }
+        ]
+      },
+      "cost": {
+        "completeDelta": { "completeDays": 13, "pricedUsd": 812.5, "priorPricedUsd": 910, "costPerUnit": 18.47, "priorCostPerUnit": 22.75, "pricedShare": 0.98, "priorPricedShare": 0.95 },
+        "todayCompare": { "currentUsd": 42.21, "priorUsd": 44.5, "mode": "same_time_yesterday" },
+        "digest": {
+          "dateUtc": "2026-12-04",
+          "generatedAtUtc": "2026-12-04T14:06:00.000Z",
+          "eodProjection": { "elapsedDayFraction": 0.597, "exactProjectedUsd": 75.9, "exactPrev7dDailyUsd": 68, "exactVs7dRatio": 1.12, "combinedProjectedUsd": 89.7, "combinedVs7dRatio": 1.18 },
+          "pricingCoverage": { "pricedPct": 98, "prev7dPricedPct": 95, "exactPct": 78, "proxyPct": 12, "rangePct": 8, "unpricedPct": 2 },
+          "byLane": [
+            { "lane": "Release Engineering", "todayUsd": 31.45, "prev7dDailyAvgUsd": 41.3 },
+            { "lane": "Integration", "todayUsd": 21.2, "prev7dDailyAvgUsd": 24.85 }
+          ],
+          "byModel": [
+            { "harness": "codex", "model": "gpt-6.2-sol", "todayUsd": 37.2, "prev7dDailyAvgUsd": 44.1 },
+            { "harness": "claude", "model": "claude-sonnet-4-6", "todayUsd": 15.45, "prev7dDailyAvgUsd": 18.2 }
+          ],
+          "byRoute": [
+            { "route": "direct-api", "access": "api", "calls": 42, "todayUsd": 38.65 }
+          ],
+          "antigravityQuota": { "quotaPct": 68, "limitHits24h": 0, "nextWeeklyResetUtc": "2026-12-07T00:00:00.000Z" }
+        }
+      },
+      "quality": {
+        "pilotSummary": {
+          "total": 10,
+          "accepted": 8,
+          "failed": 1,
+          "earlyStop": 1,
+          "blocked": 0,
+          "byTier": [
+            { "tier": "sol", "total": 6, "accepted": 5, "failed": 1 },
+            { "tier": "luna", "total": 4, "accepted": 3, "failed": 0 }
+          ],
+          "byReason": [
+            { "reason": "ci_fail", "count": 1 }
+          ]
+        },
+        "repoChecks": [
+          { "repository": "example-org/release", "prs": 9, "failingPrs": 2, "multiFailPrs": 1 },
+          { "repository": "example-org/integration", "prs": 7, "failingPrs": 0, "multiFailPrs": 0 }
+        ],
+        "policyEvents": [
+          { "ruleCode": "two_failure_stop", "inRangeCount": 1, "openCount": 1 }
+        ],
+        "openFriction": [
+          { "id": "friction-1", "laneId": "lane-1", "ruleCode": "two_failure_stop", "kind": "gate_block", "status": "open", "summary": "Reduce waiting for release checks.", "createdAt": "2026-12-04T11:32:00.000Z" }
+        ],
+        "datedAudits": [
+          {
+            "title": "Release reliability review",
+            "asOf": "2026-12-04",
+            "windowLabel": "Past 7 days",
+            "summary": "The candidate passed its first review.",
+            "metrics": [
+              { "label": "Verified merges", "value": "8 of 9", "detail": "Over the past week" }
+            ],
+            "breakdown": [
+              { "label": "Release Engineering", "value": "8 of 9", "note": "Verified" }
+            ],
+            "notes": [
+              "Includes reviewed release changes."
+            ]
+          }
+        ]
+      },
+      "adoption": {
+        "trafficDaily": [
+          { "day": "2026-11-20", "views": 11, "uniqueVisitors": 6, "clones": 0, "uniqueCloners": 0 },
+          { "day": "2026-11-21", "views": 12, "uniqueVisitors": 7, "clones": 1, "uniqueCloners": 1 },
+          { "day": "2026-11-22", "views": 13, "uniqueVisitors": 8, "clones": 2, "uniqueCloners": 2 },
+          { "day": "2026-11-23", "views": 14, "uniqueVisitors": 9, "clones": 3, "uniqueCloners": 0 },
+          { "day": "2026-11-24", "views": 15, "uniqueVisitors": 10, "clones": 0, "uniqueCloners": 1 },
+          { "day": "2026-11-25", "views": 16, "uniqueVisitors": 6, "clones": 1, "uniqueCloners": 2 },
+          { "day": "2026-11-26", "views": 11, "uniqueVisitors": 7, "clones": 2, "uniqueCloners": 0 },
+          { "day": "2026-11-27", "views": 12, "uniqueVisitors": 8, "clones": 3, "uniqueCloners": 1 },
+          { "day": "2026-11-28", "views": 13, "uniqueVisitors": 9, "clones": 0, "uniqueCloners": 2 },
+          { "day": "2026-11-29", "views": 14, "uniqueVisitors": 10, "clones": 1, "uniqueCloners": 0 },
+          { "day": "2026-11-30", "views": 15, "uniqueVisitors": 6, "clones": 2, "uniqueCloners": 1 },
+          { "day": "2026-12-01", "views": 16, "uniqueVisitors": 7, "clones": 3, "uniqueCloners": 2 },
+          { "day": "2026-12-02", "views": 11, "uniqueVisitors": 8, "clones": 0, "uniqueCloners": 0 },
+          { "day": "2026-12-03", "views": 12, "uniqueVisitors": 9, "clones": 1, "uniqueCloners": 1 }
+        ],
+        "socialProfiles": [
+          { "platform": "bluesky", "handle": "release-kit", "label": "Release Kit", "snapshotDate": "2026-12-04", "followersCount": 126, "postsCount": 18 }
+        ]
+      }
+    },
+    "/v1/analytics/summary?range=custom": {
+      "range": "custom",
+      "from": "2026-12-01T16:00:00.000Z",
+      "to": "2026-12-04T14:20:00.000Z",
+      "granularity": "day",
+      "timeZone": "Asia/Shanghai",
+      "timeZoneOffset": "+08:00",
+      "spendTimeZone": "Asia/Shanghai",
+      "delivery": {
+        "priorRange": {
+          "from": "2026-11-28T16:00:00.000Z",
+          "to": "2026-12-01T16:00:00.000Z",
+          "series": [
+            { "bucket": "2026-11-29", "label": "2026-11-29", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 44.8, "pricedSteps": 20, "unpricedSteps": 0, "costPerUnit": 22.4, "partial": false },
+            { "bucket": "2026-11-30", "label": "2026-11-30", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 49, "pricedSteps": 22, "unpricedSteps": 1, "costPerUnit": 24.5, "partial": false },
+            { "bucket": "2026-12-01", "label": "2026-12-01", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 5, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 53.2, "pricedSteps": 24, "unpricedSteps": 2, "costPerUnit": 13.3, "partial": true }
+          ],
+          "spendTimeZone": "Asia/Shanghai"
+        },
+        "completeDelta": { "completeDays": 2, "shippedUnits": 5, "mergedPrs": 5, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 3, "pricedUsd": 83.75, "priorShippedUnits": 4, "priorMergedPrs": 4, "priorCompletedGoals": 0, "priorOwnerInteractions": 7, "priorDecisionPrompts": 3, "priorPricedUsd": 93.8, "costPerUnit": 16.75, "priorCostPerUnit": 23.45, "interactionsPerUnit": 1, "priorInteractionsPerUnit": 1.75 },
+        "mergedPrsByRepo": [
+          { "repository": "example-org/release", "current": 3, "prior": 2 },
+          { "repository": "example-org/integration", "current": 2, "prior": 2 }
+        ]
+      },
+      "cost": {
+        "completeDelta": { "completeDays": 2, "pricedUsd": 83.75, "priorPricedUsd": 93.8, "costPerUnit": 16.75, "priorCostPerUnit": 23.45, "pricedShare": 0.98, "priorPricedShare": 0.95 },
+        "todayCompare": { "currentUsd": 42.21, "priorUsd": 44.5, "mode": "same_time_yesterday" },
+        "digest": {
+          "dateUtc": "2026-12-04",
+          "generatedAtUtc": "2026-12-04T14:06:00.000Z",
+          "eodProjection": { "elapsedDayFraction": 0.597, "exactProjectedUsd": 75.9, "exactPrev7dDailyUsd": 68, "exactVs7dRatio": 1.12, "combinedProjectedUsd": 89.7, "combinedVs7dRatio": 1.18 },
+          "pricingCoverage": { "pricedPct": 98, "prev7dPricedPct": 95, "exactPct": 78, "proxyPct": 12, "rangePct": 8, "unpricedPct": 2 },
+          "byLane": [
+            { "lane": "Release Engineering", "todayUsd": 31.45, "prev7dDailyAvgUsd": 41.3 },
+            { "lane": "Integration", "todayUsd": 21.2, "prev7dDailyAvgUsd": 24.85 }
+          ],
+          "byModel": [
+            { "harness": "codex", "model": "gpt-6.2-sol", "todayUsd": 37.2, "prev7dDailyAvgUsd": 44.1 },
+            { "harness": "claude", "model": "claude-sonnet-4-6", "todayUsd": 15.45, "prev7dDailyAvgUsd": 18.2 }
+          ],
+          "byRoute": [
+            { "route": "direct-api", "access": "api", "calls": 42, "todayUsd": 38.65 }
+          ],
+          "antigravityQuota": { "quotaPct": 68, "limitHits24h": 0, "nextWeeklyResetUtc": "2026-12-07T00:00:00.000Z" }
+        }
+      },
+      "quality": {
+        "pilotSummary": {
+          "total": 10,
+          "accepted": 8,
+          "failed": 1,
+          "earlyStop": 1,
+          "blocked": 0,
+          "byTier": [
+            { "tier": "sol", "total": 6, "accepted": 5, "failed": 1 },
+            { "tier": "luna", "total": 4, "accepted": 3, "failed": 0 }
+          ],
+          "byReason": [
+            { "reason": "ci_fail", "count": 1 }
+          ]
+        },
+        "repoChecks": [
+          { "repository": "example-org/release", "prs": 9, "failingPrs": 2, "multiFailPrs": 1 },
+          { "repository": "example-org/integration", "prs": 7, "failingPrs": 0, "multiFailPrs": 0 }
+        ],
+        "policyEvents": [
+          { "ruleCode": "two_failure_stop", "inRangeCount": 1, "openCount": 1 }
+        ],
+        "openFriction": [
+          { "id": "friction-1", "laneId": "lane-1", "ruleCode": "two_failure_stop", "kind": "gate_block", "status": "open", "summary": "Reduce waiting for release checks.", "createdAt": "2026-12-04T11:32:00.000Z" }
+        ],
+        "datedAudits": [
+          {
+            "title": "Release reliability review",
+            "asOf": "2026-12-04",
+            "windowLabel": "Past 7 days",
+            "summary": "The candidate passed its first review.",
+            "metrics": [
+              { "label": "Verified merges", "value": "8 of 9", "detail": "Over the past week" }
+            ],
+            "breakdown": [
+              { "label": "Release Engineering", "value": "8 of 9", "note": "Verified" }
+            ],
+            "notes": [
+              "Includes reviewed release changes."
+            ]
+          }
+        ]
+      },
+      "adoption": {
+        "trafficDaily": [
+          { "day": "2026-12-01", "views": 16, "uniqueVisitors": 7, "clones": 3, "uniqueCloners": 2 },
+          { "day": "2026-12-02", "views": 11, "uniqueVisitors": 8, "clones": 0, "uniqueCloners": 0 },
+          { "day": "2026-12-03", "views": 12, "uniqueVisitors": 9, "clones": 1, "uniqueCloners": 1 }
+        ],
+        "socialProfiles": [
+          { "platform": "bluesky", "handle": "release-kit", "label": "Release Kit", "snapshotDate": "2026-12-04", "followersCount": 126, "postsCount": 18 }
+        ]
+      }
+    },
+    "/v1/analytics/summary?range=today": {
+      "range": "today",
+      "from": "2026-12-03T16:00:00.000Z",
+      "to": "2026-12-04T14:20:00.000Z",
+      "granularity": "hour",
+      "timeZone": "Asia/Shanghai",
+      "timeZoneOffset": "+08:00",
+      "spendTimeZone": "Asia/Shanghai",
+      "delivery": {
+        "priorRange": {
+          "from": "2026-12-02T16:00:00.000Z",
+          "to": "2026-12-03T16:00:00.000Z",
+          "series": [
+            { "bucket": "2026-12-02T16", "label": "2026-12-02T16", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 1.08, "pricedSteps": 20, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-02T17", "label": "2026-12-02T17", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 1.88, "pricedSteps": 22, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-02T18", "label": "2026-12-02T18", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 2.69, "pricedSteps": 24, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-02T19", "label": "2026-12-02T19", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 3.49, "pricedSteps": 26, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-02T20", "label": "2026-12-02T20", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 7, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 4.3, "pricedSteps": 28, "unpricedSteps": 0, "costPerUnit": 4.3, "partial": false },
+            { "bucket": "2026-12-02T21", "label": "2026-12-02T21", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 5.11, "pricedSteps": 30, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-02T22", "label": "2026-12-02T22", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 1.08, "pricedSteps": 32, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-02T23", "label": "2026-12-02T23", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 2, "pricedUsd": 1.88, "pricedSteps": 34, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T00", "label": "2026-12-03T00", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 3, "pricedUsd": 2.69, "pricedSteps": 36, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T01", "label": "2026-12-03T01", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 7, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 4, "cardPrompts": 1, "pricedUsd": 3.49, "pricedSteps": 38, "unpricedSteps": 1, "costPerUnit": 3.49, "partial": false },
+            { "bucket": "2026-12-03T02", "label": "2026-12-03T02", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 2, "pricedUsd": 4.3, "pricedSteps": 40, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T03", "label": "2026-12-03T03", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 3, "pricedUsd": 5.11, "pricedSteps": 42, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T04", "label": "2026-12-03T04", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 1, "pricedUsd": 1.08, "pricedSteps": 44, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T05", "label": "2026-12-03T05", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 2, "pricedUsd": 1.88, "pricedSteps": 46, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T06", "label": "2026-12-03T06", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 7, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 4, "cardPrompts": 3, "pricedUsd": 2.69, "pricedSteps": 48, "unpricedSteps": 2, "costPerUnit": 2.69, "partial": false },
+            { "bucket": "2026-12-03T07", "label": "2026-12-03T07", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 3.49, "pricedSteps": 50, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T08", "label": "2026-12-03T08", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 4.3, "pricedSteps": 52, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T09", "label": "2026-12-03T09", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 5.11, "pricedSteps": 54, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T10", "label": "2026-12-03T10", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 1.08, "pricedSteps": 56, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T11", "label": "2026-12-03T11", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 7, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 1.88, "pricedSteps": 58, "unpricedSteps": 3, "costPerUnit": 1.88, "partial": false },
+            { "bucket": "2026-12-03T12", "label": "2026-12-03T12", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 3, "typedMessages": 3, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 2.69, "pricedSteps": 60, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T13", "label": "2026-12-03T13", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 1, "typedMessages": 3, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 3.49, "pricedSteps": 62, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+            { "bucket": "2026-12-03T14", "label": "2026-12-03T14", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 2, "typedMessages": 3, "cardAnswers": 2, "cardPrompts": 2, "pricedUsd": 4.3, "pricedSteps": 64, "unpricedSteps": 2, "costPerUnit": null, "partial": true }
+          ],
+          "spendTimeZone": "Asia/Shanghai"
+        },
+        "completeDelta": { "completeDays": 0, "shippedUnits": 4, "mergedPrs": 4, "completedGoals": 0, "ownerInteractions": 85, "decisionPrompts": 43, "pricedUsd": 57.84, "priorShippedUnits": 4, "priorMergedPrs": 4, "priorCompletedGoals": 0, "priorOwnerInteractions": 107, "priorDecisionPrompts": 43, "priorPricedUsd": 64.79, "costPerUnit": 14.46, "priorCostPerUnit": 16.2, "interactionsPerUnit": 21.25, "priorInteractionsPerUnit": 26.75, "completeHours": 22, "comparisonBasis": "same_time_yesterday" },
+        "mergedPrsByRepo": [
+          { "repository": "example-org/release", "current": 2, "prior": 2 },
+          { "repository": "example-org/integration", "current": 2, "prior": 2 }
+        ]
+      },
+      "cost": {
+        "completeDelta": { "completeDays": 0, "pricedUsd": 57.84, "priorPricedUsd": 64.79, "costPerUnit": 14.46, "priorCostPerUnit": 16.2, "pricedShare": 0.98, "priorPricedShare": 0.95 },
+        "todayCompare": { "currentUsd": 42.21, "priorUsd": 44.5, "mode": "same_time_yesterday" },
+        "digest": {
+          "dateUtc": "2026-12-04",
+          "generatedAtUtc": "2026-12-04T14:06:00.000Z",
+          "eodProjection": { "elapsedDayFraction": 0.597, "exactProjectedUsd": 75.9, "exactPrev7dDailyUsd": 68, "exactVs7dRatio": 1.12, "combinedProjectedUsd": 89.7, "combinedVs7dRatio": 1.18 },
+          "pricingCoverage": { "pricedPct": 98, "prev7dPricedPct": 95, "exactPct": 78, "proxyPct": 12, "rangePct": 8, "unpricedPct": 2 },
+          "byLane": [
+            { "lane": "Release Engineering", "todayUsd": 31.45, "prev7dDailyAvgUsd": 41.3 },
+            { "lane": "Integration", "todayUsd": 21.2, "prev7dDailyAvgUsd": 24.85 }
+          ],
+          "byModel": [
+            { "harness": "codex", "model": "gpt-6.2-sol", "todayUsd": 37.2, "prev7dDailyAvgUsd": 44.1 },
+            { "harness": "claude", "model": "claude-sonnet-4-6", "todayUsd": 15.45, "prev7dDailyAvgUsd": 18.2 }
+          ],
+          "byRoute": [
+            { "route": "direct-api", "access": "api", "calls": 42, "todayUsd": 38.65 }
+          ],
+          "antigravityQuota": { "quotaPct": 68, "limitHits24h": 0, "nextWeeklyResetUtc": "2026-12-07T00:00:00.000Z" }
+        }
+      },
+      "quality": {
+        "pilotSummary": {
+          "total": 10,
+          "accepted": 8,
+          "failed": 1,
+          "earlyStop": 1,
+          "blocked": 0,
+          "byTier": [
+            { "tier": "sol", "total": 6, "accepted": 5, "failed": 1 },
+            { "tier": "luna", "total": 4, "accepted": 3, "failed": 0 }
+          ],
+          "byReason": [
+            { "reason": "ci_fail", "count": 1 }
+          ]
+        },
+        "repoChecks": [
+          { "repository": "example-org/release", "prs": 9, "failingPrs": 2, "multiFailPrs": 1 },
+          { "repository": "example-org/integration", "prs": 7, "failingPrs": 0, "multiFailPrs": 0 }
+        ],
+        "policyEvents": [
+          { "ruleCode": "two_failure_stop", "inRangeCount": 1, "openCount": 1 }
+        ],
+        "openFriction": [
+          { "id": "friction-1", "laneId": "lane-1", "ruleCode": "two_failure_stop", "kind": "gate_block", "status": "open", "summary": "Reduce waiting for release checks.", "createdAt": "2026-12-04T11:32:00.000Z" }
+        ],
+        "datedAudits": [
+          {
+            "title": "Release reliability review",
+            "asOf": "2026-12-04",
+            "windowLabel": "Past 7 days",
+            "summary": "The candidate passed its first review.",
+            "metrics": [
+              { "label": "Verified merges", "value": "8 of 9", "detail": "Over the past week" }
+            ],
+            "breakdown": [
+              { "label": "Release Engineering", "value": "8 of 9", "note": "Verified" }
+            ],
+            "notes": [
+              "Includes reviewed release changes."
+            ]
+          }
+        ]
+      },
+      "adoption": {
+        "trafficDaily": [
+          { "day": "2026-12-03", "views": 12, "uniqueVisitors": 9, "clones": 1, "uniqueCloners": 1 }
+        ],
+        "socialProfiles": [
+          { "platform": "bluesky", "handle": "release-kit", "label": "Release Kit", "snapshotDate": "2026-12-04", "followersCount": 126, "postsCount": 18 }
+        ]
+      }
+    },
+    "/v1/budgets": [
+      { "id": "budget-1", "scopeKind": "team", "scopeId": null, "period": "monthly", "spendSource": "semon", "capUsd": 750, "warnPct": 80, "enabled": true, "updatedAt": "2026-12-01T11:20:00.000Z" }
+    ],
+    "/v1/dashboard": {
+      "generatedAt": "2026-12-04T14:20:00.000Z",
+      "hosts": [
+        { "hostId": "host-alpha", "label": "host-alpha", "connectionState": "connected", "lastReconciledAt": "2026-12-04T11:10:00.000Z", "partialCoverage": false },
+        { "hostId": "host-beta", "label": "host-beta", "connectionState": "connected", "lastReconciledAt": "2026-12-04T14:17:00.000Z", "partialCoverage": false },
+        { "hostId": "host-control", "label": "host-control", "connectionState": "connected", "lastReconciledAt": "2026-12-04T14:19:00.000Z", "partialCoverage": false }
+      ],
+      "agents": [
+        { "id": "agent-1", "laneId": "lane-1", "hostId": "host-alpha", "connectorKind": "t3", "externalRef": "fixture/thread-1", "label": "Release Engineering Manager", "role": "manager", "status": "active", "lastSeenAt": "2026-12-04T14:18:00.000Z", "updatedAt": "2026-12-04T14:18:00.000Z", "delegation": null },
+        {
+          "id": "agent-2",
+          "laneId": "lane-2",
+          "hostId": "host-beta",
+          "connectorKind": "t3",
+          "externalRef": "fixture/thread-2",
+          "label": "Documentation Manager",
+          "role": "manager",
+          "status": "waiting",
+          "lastSeenAt": "2026-12-04T14:16:00.000Z",
+          "updatedAt": "2026-12-04T14:16:00.000Z",
+          "delegation": {
+            "parentRef": null,
+            "awaitedThreadIds": [
+              "thread-6"
+            ],
+            "waitingFor": "worker"
+          }
+        },
+        {
+          "id": "agent-3",
+          "laneId": "lane-3",
+          "hostId": "host-control",
+          "connectorKind": "t3",
+          "externalRef": "fixture/thread-3",
+          "label": "Integration Manager",
+          "role": "manager",
+          "status": "waiting",
+          "lastSeenAt": "2026-12-04T14:13:00.000Z",
+          "updatedAt": "2026-12-04T14:13:00.000Z",
+          "delegation": {
+            "parentRef": null,
+            "awaitedThreadIds": [],
+            "waitingFor": "ci"
+          }
+        },
+        { "id": "agent-4", "laneId": "lane-4", "hostId": "host-control", "connectorKind": "t3", "externalRef": "fixture/thread-4", "label": "Maintenance Manager", "role": "manager", "status": "idle", "lastSeenAt": "2026-12-04T10:20:00.000Z", "updatedAt": "2026-12-04T10:20:00.000Z", "delegation": null },
+        {
+          "id": "agent-5",
+          "laneId": "lane-1",
+          "hostId": "host-beta",
+          "connectorKind": "t3",
+          "externalRef": "fixture/thread-5",
+          "label": "Mobile QA Worker",
+          "role": "worker",
+          "status": "active",
+          "lastSeenAt": "2026-12-04T14:18:00.000Z",
+          "updatedAt": "2026-12-04T14:18:00.000Z",
+          "delegation": {
+            "parentRef": "fixture/thread-1",
+            "awaitedThreadIds": []
+          }
+        },
+        {
+          "id": "agent-6",
+          "laneId": "lane-2",
+          "hostId": "host-beta",
+          "connectorKind": "t3",
+          "externalRef": "fixture/thread-6",
+          "label": "Documentation Worker",
+          "role": "worker",
+          "status": "active",
+          "lastSeenAt": "2026-12-04T14:12:00.000Z",
+          "updatedAt": "2026-12-04T14:12:00.000Z",
+          "delegation": {
+            "parentRef": "fixture/thread-2",
+            "awaitedThreadIds": []
+          }
+        }
+      ],
+      "activeRuns": [
+        { "id": "run-1", "agentId": "agent-1", "laneId": "lane-1", "hostId": "host-alpha", "connectorKind": "t3", "externalRunRef": "fixture/run-1", "status": "running", "model": "gpt-6.2-sol", "startedAt": "2026-12-04T14:08:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T14:08:00.000Z" },
+        { "id": "run-2", "agentId": "agent-5", "laneId": "lane-1", "hostId": "host-beta", "connectorKind": "t3", "externalRunRef": "fixture/run-2", "status": "running", "model": "gpt-6.2-sol", "startedAt": "2026-12-04T14:11:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T14:11:00.000Z" },
+        { "id": "run-3", "agentId": "agent-6", "laneId": "lane-2", "hostId": "host-beta", "connectorKind": "t3", "externalRunRef": "fixture/run-3", "status": "running", "model": "claude-sonnet-4-6", "startedAt": "2026-12-04T13:47:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T13:47:00.000Z" }
+      ],
+      "stalledRuns": [],
+      "latestRuns": [
+        { "agentId": "agent-1", "model": "gpt-6.2-sol", "status": "running", "startedAt": "2026-12-04T14:08:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T14:08:00.000Z" },
+        { "agentId": "agent-5", "model": "gpt-6.2-sol", "status": "running", "startedAt": "2026-12-04T14:11:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T14:11:00.000Z" },
+        { "agentId": "agent-6", "model": "claude-sonnet-4-6", "status": "running", "startedAt": "2026-12-04T13:47:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T13:47:00.000Z" },
+        { "agentId": "agent-4", "model": "gpt-6.2-sol", "status": "completed", "startedAt": "2026-12-04T09:20:00.000Z", "completedAt": "2026-12-04T10:19:00.000Z", "updatedAt": "2026-12-04T10:19:00.000Z" }
+      ],
+      "laneAgentCounts": [
+        { "laneId": "lane-4", "finished": 1, "stale": 0 }
+      ],
+      "githubPrs": [
+        { "repository": "example-org/release", "number": 12, "isDraft": false, "rollupState": "pending", "totalChecks": 7, "failedChecks": 0, "consecutiveFailures": 0, "lastCheckedAt": "2026-12-04T11:25:00.000Z", "mergedCheckedAt": null },
+        { "repository": "example-org/release", "number": 42, "isDraft": false, "rollupState": "failure", "totalChecks": 7, "failedChecks": 2, "consecutiveFailures": 4, "lastCheckedAt": "2026-12-04T11:25:00.000Z", "mergedCheckedAt": null },
+        { "repository": "example-org/release", "number": 11, "isDraft": false, "rollupState": "success", "totalChecks": 7, "failedChecks": 0, "consecutiveFailures": 0, "lastCheckedAt": "2026-12-04T11:25:00.000Z", "mergedCheckedAt": "2026-12-04T09:20:00.000Z" }
+      ],
+      "mergedPrsToday": [
+        { "repository": "example-org/release", "number": 11, "mergedAt": "2026-12-04T09:20:00.000Z" }
+      ],
+      "policyAlerts": [
+        {
+          "id": "event-1",
+          "ruleCode": "two_failure_stop",
+          "laneId": "lane-1",
+          "summary": "Two checks failed on four consecutive heads.",
+          "detail": { "repository": "example-org/release", "number": 42, "consecutiveFailures": 4, "eta": "23:30" },
+          "createdAt": "2026-12-04T11:35:00.000Z"
+        }
+      ],
+      "waits": [
+        {
+          "hostId": "host-control",
+          "threadId": "thread-4",
+          "requestId": "request-1",
+          "kind": "user_input",
+          "questions": [
+            { "question": "Which release notes should ship?" }
+          ],
+          "occurredAt": "2026-12-03T08:20:00.000Z",
+          "resolvedAt": null
+        }
+      ],
+      "unhealthyHosts": [],
+      "pendingOwnerDecisions": [
+        {
+          "id": "decision-1",
+          "laneId": "lane-1",
+          "authority": "owner",
+          "category": "release",
+          "urgency": "blocking_today",
+          "status": "pending",
+          "title": "Approve the mobile release",
+          "requestedBy": "agent-1",
+          "createdAt": "2026-12-04T13:25:00.000Z",
+          "recommendation": "Roll out the mobile candidate after the browser checks pass.",
+          "evidence": { "summary": "The browser checks are ready for review." },
+          "options": [
+            { "label": "Approve rollout", "recommended": true },
+            { "label": "Hold rollout", "recommended": false }
+          ]
+        },
+        {
+          "id": "decision-2",
+          "laneId": null,
+          "authority": "owner",
+          "category": "owner_action",
+          "urgency": "blocking_today",
+          "status": "pending",
+          "title": "Sign in to review the demo",
+          "requestedBy": "agent-2",
+          "createdAt": "2026-12-04T12:50:00.000Z",
+          "recommendation": "Sign in to confirm the preview is reachable.",
+          "evidence": { "actionUrl": "https://example.test/sign-in", "actionLabel": "Sign in" }
+        }
+      ],
+      "sourceFreshness": [
+        {
+          "key": "semon:codex",
+          "source": "Semon · Codex",
+          "group": "semon",
+          "lastSuccessAt": "2026-12-04T10:20:00.000Z",
+          "status": "stale",
+          "stale": true,
+          "error": null,
+          "detail": { "eta": "23:00" }
+        },
+        { "key": "github:prs", "source": "GitHub PRs", "group": "github", "lastSuccessAt": "2026-12-04T11:24:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-alpha", "source": "T3 · host-alpha", "group": "t3", "lastSuccessAt": "2026-12-04T11:10:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "semon:claude", "source": "Semon · Claude", "group": "semon", "lastSuccessAt": "2026-12-04T14:03:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "semon:rollup", "source": "Semon · Spend rollup", "group": "semon", "lastSuccessAt": "2026-12-04T14:06:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "goals", "source": "Lane goals", "group": "goals", "lastSuccessAt": "2026-12-04T13:54:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "adoption", "source": "Adoption", "group": "adoption", "lastSuccessAt": "2026-12-04T13:52:00.000Z", "status": "fresh", "stale": false, "error": null }
+      ],
+      "staleThresholdMinutes": 120,
+      "planSpend": { "planName": "Google AI Ultra", "method": "plan-amortized", "monthlyUsd": 250, "dailyUsd": 8.06, "todayUsd": 4.82 },
+      "budgets": [
+        {
+          "id": "budget-1",
+          "scopeKind": "team",
+          "scopeId": null,
+          "period": "monthly",
+          "spendSource": "semon",
+          "capUsd": 750,
+          "warnPct": 80,
+          "enabled": true,
+          "updatedAt": "2026-12-01T11:20:00.000Z",
+          "spend": { "scopeKind": "team", "scopeId": null, "period": "monthly", "source": "semon", "status": "available", "coverage": "full", "preferredUsd": 263.45, "usdEst": 263.45, "sessionCount": 95, "unpricedCount": 1, "incompleteCount": 0, "since": "2026-12-01T00:00:00.000Z", "until": "2026-12-04T14:20:00.000Z", "observedAt": "2026-12-04T14:06:00.000Z" }
+        }
+      ],
+      "spend": {
+        "observedAt": "2026-12-04T14:06:00.000Z",
+        "planSpend": { "planName": "Google AI Ultra", "method": "plan-amortized", "monthlyUsd": 250, "dailyUsd": 8.06, "todayUsd": 4.82 },
+        "windows": [
+          {
+            "key": "today",
+            "since": "2026-12-04T00:00:00.000Z",
+            "until": "2026-12-04T14:20:00.000Z",
+            "usdEst": 52.65,
+            "methodShares": { "exact": 78, "proxy": 12, "range": 8, "unpriced": 2 }
+          },
+          {
+            "key": "yesterday",
+            "since": "2026-12-03T00:00:00.000Z",
+            "until": "2026-12-04T00:00:00.000Z",
+            "usdEst": 67.9,
+            "methodShares": { "exact": 78, "proxy": 12, "range": 8, "unpriced": 2 }
+          },
+          {
+            "key": "7d",
+            "since": "2026-11-27T14:20:00.000Z",
+            "until": "2026-12-04T14:20:00.000Z",
+            "usdEst": 432.78,
+            "methodShares": { "exact": 78, "proxy": 12, "range": 8, "unpriced": 2 }
+          },
+          {
+            "key": "30d",
+            "since": "2026-11-04T14:20:00.000Z",
+            "until": "2026-12-04T14:20:00.000Z",
+            "usdEst": 1850.4,
+            "methodShares": { "exact": 78, "proxy": 12, "range": 8, "unpriced": 2 }
+          }
+        ]
+      },
+      "ownerQuestionCardsByDay": [
+        { "day": "2026-11-28", "count": 2 },
+        { "day": "2026-11-29", "count": 3 },
+        { "day": "2026-11-30", "count": 4 },
+        { "day": "2026-12-01", "count": 5 },
+        { "day": "2026-12-02", "count": 2 },
+        { "day": "2026-12-03", "count": 3 },
+        { "day": "2026-12-04", "count": 4 }
+      ],
+      "availability": {
+        "targetPct": 99.5,
+        "observedHours": 720,
+        "latest": { "ts": "2026-12-04T14:19:00.000Z", "ok": true, "latencyMs": 41 },
+        "window24h": { "uptimePct": 100, "samples": 288, "failures": 0 },
+        "window7d": { "uptimePct": 99.9, "samples": 2016, "failures": 2 },
+        "window30d": { "uptimePct": 99.93, "samples": 8640, "failures": 6 }
+      },
+      "hostMetrics": {
+        "observedAt": "2026-12-04T14:19:00.000Z",
+        "hosts": [
+          { "host": "host-alpha", "diskPct": 57, "memPct": 62, "tempC": 53, "failedUnits": 0 },
+          { "host": "host-beta", "diskPct": 49, "memPct": 57, "tempC": 47, "failedUnits": 0 },
+          { "host": "host-control", "diskPct": 34, "memPct": 38, "tempC": 42, "failedUnits": 0 }
+        ],
+        "alerts": []
+      },
+      "build": { "shortSha": "a1b2c3d", "committedAt": "2026-12-04T06:50:00.000Z" },
+      "timeZone": "Asia/Shanghai",
+      "timeZoneOffset": "+08:00"
+    },
+    "/v1/decisions": [
+      {
+        "id": "decision-1",
+        "laneId": "lane-1",
+        "authority": "owner",
+        "category": "release",
+        "urgency": "blocking_today",
+        "status": "pending",
+        "title": "Approve the mobile release",
+        "requestedBy": "agent-1",
+        "createdAt": "2026-12-04T13:25:00.000Z",
+        "recommendation": "Roll out the mobile candidate after the browser checks pass.",
+        "evidence": { "summary": "The browser checks are ready for review." },
+        "options": [
+          { "label": "Approve rollout", "recommended": true },
+          { "label": "Hold rollout", "recommended": false }
+        ]
+      },
+      {
+        "id": "decision-2",
+        "laneId": null,
+        "authority": "owner",
+        "category": "owner_action",
+        "urgency": "blocking_today",
+        "status": "pending",
+        "title": "Sign in to review the demo",
+        "requestedBy": "agent-2",
+        "createdAt": "2026-12-04T12:50:00.000Z",
+        "recommendation": "Sign in to confirm the preview is reachable.",
+        "evidence": { "actionUrl": "https://example.test/sign-in", "actionLabel": "Sign in" }
+      }
+    ],
+    "/v1/digest": {
+      "generatedAt": "2026-12-04T14:20:00.000Z",
+      "window": "01:00Z",
+      "summary": "2 pending owner decisions · 1 open wait · 1 policy alert",
+      "markdown": "# Owner Digest\n\nReview the rollout and confirm preview access.",
+      "sections": {
+        "lanes": [
+          {
+            "id": "lane-1",
+            "slug": "release-engineering",
+            "name": "Release Engineering",
+            "status": "active",
+            "ownerAgentId": "agent-1",
+            "priorityRank": 0,
+            "createdAt": "2026-11-20T14:20:00.000Z",
+            "updatedAt": "2026-12-04T14:02:00.000Z",
+            "goal": {
+              "id": "goal-1",
+              "laneId": "lane-1",
+              "statement": "Ship the mobile release",
+              "metricName": "Release readiness",
+              "metricUnit": "milestones",
+              "metricCurrent": 2,
+              "metricTarget": 3,
+              "weekStart": "2026-11-30",
+              "completedAt": null,
+              "updatedAt": "2026-12-04T13:54:00.000Z",
+              "weeklyPlan": {
+                "objective": "Ship the mobile release",
+                "due": "2026-12-06",
+                "krs": [
+                  { "id": "KR1", "title": "Verify narrow screens", "score": 1 },
+                  { "id": "KR2", "title": "Review release notes", "score": 1 },
+                  { "id": "KR3", "title": "Validate the backup" },
+                  { "id": "KR4", "title": "Confirm the rollback", "score": 0.5 },
+                  { "id": "KR5", "title": "Publish the candidate", "score": 0.5 }
+                ],
+                "milestones": [
+                  "Prepare the candidate build",
+                  "Complete mobile QA",
+                  "Approve the rollout"
+                ]
+              }
+            }
+          },
+          {
+            "id": "lane-2",
+            "slug": "documentation",
+            "name": "Documentation",
+            "status": "active",
+            "ownerAgentId": "agent-2",
+            "priorityRank": 1,
+            "createdAt": "2026-11-20T14:20:00.000Z",
+            "updatedAt": "2026-12-04T14:02:00.000Z",
+            "goal": {
+              "id": "goal-2",
+              "laneId": "lane-2",
+              "statement": "Complete the Documentation review",
+              "metricName": "Release readiness",
+              "metricUnit": "milestones",
+              "metricCurrent": 1.5,
+              "metricTarget": 3,
+              "weekStart": "2026-11-30",
+              "completedAt": null,
+              "updatedAt": "2026-12-04T13:53:00.000Z",
+              "weeklyPlan": {
+                "objective": "Complete the Documentation review",
+                "due": "2026-12-06",
+                "krs": [
+                  { "id": "KR1", "title": "Review release notes", "score": 1 }
+                ],
+                "milestones": [
+                  "Prepare the candidate build",
+                  "Complete mobile QA",
+                  "Approve the rollout"
+                ]
+              }
+            }
+          },
+          {
+            "id": "lane-3",
+            "slug": "integration",
+            "name": "Integration",
+            "status": "active",
+            "ownerAgentId": "agent-3",
+            "priorityRank": 2,
+            "createdAt": "2026-11-20T14:20:00.000Z",
+            "updatedAt": "2026-12-04T14:02:00.000Z",
+            "goal": {
+              "id": "goal-3",
+              "laneId": "lane-3",
+              "statement": "Complete the Integration review",
+              "metricName": "Release readiness",
+              "metricUnit": "milestones",
+              "metricCurrent": 1,
+              "metricTarget": 3,
+              "weekStart": "2026-11-30",
+              "completedAt": null,
+              "updatedAt": "2026-12-04T13:52:00.000Z",
+              "weeklyPlan": {
+                "objective": "Complete the Integration review",
+                "due": "2026-12-06",
+                "krs": [
+                  { "id": "KR1", "title": "Review release notes", "score": 1 }
+                ],
+                "milestones": [
+                  "Prepare the candidate build",
+                  "Complete mobile QA",
+                  "Approve the rollout"
+                ]
+              }
+            }
+          },
+          { "id": "lane-4", "slug": "maintenance", "name": "Maintenance", "status": "active", "ownerAgentId": "agent-4", "priorityRank": 3, "createdAt": "2026-11-20T14:20:00.000Z", "updatedAt": "2026-12-04T14:02:00.000Z", "goal": null }
+        ],
+        "decisions": [
+          {
+            "id": "decision-1",
+            "laneId": "lane-1",
+            "authority": "owner",
+            "category": "release",
+            "urgency": "blocking_today",
+            "status": "pending",
+            "title": "Approve the mobile release",
+            "requestedBy": "agent-1",
+            "createdAt": "2026-12-04T13:25:00.000Z",
+            "recommendation": "Roll out the mobile candidate after the browser checks pass.",
+            "evidence": { "summary": "The browser checks are ready for review." },
+            "options": [
+              { "label": "Approve rollout", "recommended": true },
+              { "label": "Hold rollout", "recommended": false }
+            ]
+          },
+          {
+            "id": "decision-2",
+            "laneId": null,
+            "authority": "owner",
+            "category": "owner_action",
+            "urgency": "blocking_today",
+            "status": "pending",
+            "title": "Sign in to review the demo",
+            "requestedBy": "agent-2",
+            "createdAt": "2026-12-04T12:50:00.000Z",
+            "recommendation": "Sign in to confirm the preview is reachable.",
+            "evidence": { "actionUrl": "https://example.test/sign-in", "actionLabel": "Sign in" }
+          }
+        ],
+        "policyAlerts": [
+          {
+            "id": "event-1",
+            "ruleCode": "two_failure_stop",
+            "laneId": "lane-1",
+            "summary": "Two checks failed on four consecutive heads.",
+            "detail": { "repository": "example-org/release", "number": 42, "consecutiveFailures": 4, "eta": "23:30" },
+            "createdAt": "2026-12-04T11:35:00.000Z"
+          }
+        ],
+        "openFrictionCount": 1,
+        "topOpenFriction": { "id": "friction-1", "laneId": "lane-1", "ruleCode": "two_failure_stop", "kind": "gate_block", "status": "open", "summary": "Reduce waiting for release checks.", "createdAt": "2026-12-04T11:32:00.000Z" }
+      }
+    },
+    "/v1/digest?window=13:00Z": {
+      "generatedAt": "2026-12-04T14:20:00.000Z",
+      "window": "13:00Z",
+      "summary": "2 pending owner decisions · 1 open wait · 1 policy alert",
+      "markdown": "# Owner Digest\n\nReview the rollout and confirm preview access.",
+      "sections": {
+        "lanes": [
+          {
+            "id": "lane-1",
+            "slug": "release-engineering",
+            "name": "Release Engineering",
+            "status": "active",
+            "ownerAgentId": "agent-1",
+            "priorityRank": 0,
+            "createdAt": "2026-11-20T14:20:00.000Z",
+            "updatedAt": "2026-12-04T14:02:00.000Z",
+            "goal": {
+              "id": "goal-1",
+              "laneId": "lane-1",
+              "statement": "Ship the mobile release",
+              "metricName": "Release readiness",
+              "metricUnit": "milestones",
+              "metricCurrent": 2,
+              "metricTarget": 3,
+              "weekStart": "2026-11-30",
+              "completedAt": null,
+              "updatedAt": "2026-12-04T13:54:00.000Z",
+              "weeklyPlan": {
+                "objective": "Ship the mobile release",
+                "due": "2026-12-06",
+                "krs": [
+                  { "id": "KR1", "title": "Verify narrow screens", "score": 1 },
+                  { "id": "KR2", "title": "Review release notes", "score": 1 },
+                  { "id": "KR3", "title": "Validate the backup" },
+                  { "id": "KR4", "title": "Confirm the rollback", "score": 0.5 },
+                  { "id": "KR5", "title": "Publish the candidate", "score": 0.5 }
+                ],
+                "milestones": [
+                  "Prepare the candidate build",
+                  "Complete mobile QA",
+                  "Approve the rollout"
+                ]
+              }
+            }
+          },
+          {
+            "id": "lane-2",
+            "slug": "documentation",
+            "name": "Documentation",
+            "status": "active",
+            "ownerAgentId": "agent-2",
+            "priorityRank": 1,
+            "createdAt": "2026-11-20T14:20:00.000Z",
+            "updatedAt": "2026-12-04T14:02:00.000Z",
+            "goal": {
+              "id": "goal-2",
+              "laneId": "lane-2",
+              "statement": "Complete the Documentation review",
+              "metricName": "Release readiness",
+              "metricUnit": "milestones",
+              "metricCurrent": 1.5,
+              "metricTarget": 3,
+              "weekStart": "2026-11-30",
+              "completedAt": null,
+              "updatedAt": "2026-12-04T13:53:00.000Z",
+              "weeklyPlan": {
+                "objective": "Complete the Documentation review",
+                "due": "2026-12-06",
+                "krs": [
+                  { "id": "KR1", "title": "Review release notes", "score": 1 }
+                ],
+                "milestones": [
+                  "Prepare the candidate build",
+                  "Complete mobile QA",
+                  "Approve the rollout"
+                ]
+              }
+            }
+          },
+          {
+            "id": "lane-3",
+            "slug": "integration",
+            "name": "Integration",
+            "status": "active",
+            "ownerAgentId": "agent-3",
+            "priorityRank": 2,
+            "createdAt": "2026-11-20T14:20:00.000Z",
+            "updatedAt": "2026-12-04T14:02:00.000Z",
+            "goal": {
+              "id": "goal-3",
+              "laneId": "lane-3",
+              "statement": "Complete the Integration review",
+              "metricName": "Release readiness",
+              "metricUnit": "milestones",
+              "metricCurrent": 1,
+              "metricTarget": 3,
+              "weekStart": "2026-11-30",
+              "completedAt": null,
+              "updatedAt": "2026-12-04T13:52:00.000Z",
+              "weeklyPlan": {
+                "objective": "Complete the Integration review",
+                "due": "2026-12-06",
+                "krs": [
+                  { "id": "KR1", "title": "Review release notes", "score": 1 }
+                ],
+                "milestones": [
+                  "Prepare the candidate build",
+                  "Complete mobile QA",
+                  "Approve the rollout"
+                ]
+              }
+            }
+          },
+          { "id": "lane-4", "slug": "maintenance", "name": "Maintenance", "status": "active", "ownerAgentId": "agent-4", "priorityRank": 3, "createdAt": "2026-11-20T14:20:00.000Z", "updatedAt": "2026-12-04T14:02:00.000Z", "goal": null }
+        ],
+        "decisions": [
+          {
+            "id": "decision-1",
+            "laneId": "lane-1",
+            "authority": "owner",
+            "category": "release",
+            "urgency": "blocking_today",
+            "status": "pending",
+            "title": "Approve the mobile release",
+            "requestedBy": "agent-1",
+            "createdAt": "2026-12-04T13:25:00.000Z",
+            "recommendation": "Roll out the mobile candidate after the browser checks pass.",
+            "evidence": { "summary": "The browser checks are ready for review." },
+            "options": [
+              { "label": "Approve rollout", "recommended": true },
+              { "label": "Hold rollout", "recommended": false }
+            ]
+          },
+          {
+            "id": "decision-2",
+            "laneId": null,
+            "authority": "owner",
+            "category": "owner_action",
+            "urgency": "blocking_today",
+            "status": "pending",
+            "title": "Sign in to review the demo",
+            "requestedBy": "agent-2",
+            "createdAt": "2026-12-04T12:50:00.000Z",
+            "recommendation": "Sign in to confirm the preview is reachable.",
+            "evidence": { "actionUrl": "https://example.test/sign-in", "actionLabel": "Sign in" }
+          }
+        ],
+        "policyAlerts": [
+          {
+            "id": "event-1",
+            "ruleCode": "two_failure_stop",
+            "laneId": "lane-1",
+            "summary": "Two checks failed on four consecutive heads.",
+            "detail": { "repository": "example-org/release", "number": 42, "consecutiveFailures": 4, "eta": "23:30" },
+            "createdAt": "2026-12-04T11:35:00.000Z"
+          }
+        ],
+        "openFrictionCount": 1,
+        "topOpenFriction": { "id": "friction-1", "laneId": "lane-1", "ruleCode": "two_failure_stop", "kind": "gate_block", "status": "open", "summary": "Reduce waiting for release checks.", "createdAt": "2026-12-04T11:32:00.000Z" }
+      }
+    },
+    "/v1/digest?window=weekly": {
+      "generatedAt": "2026-12-04T14:20:00.000Z",
+      "window": "weekly",
+      "summary": "2 pending owner decisions · 1 open wait · 1 policy alert",
+      "markdown": "# Owner Digest\n\nReview the rollout and confirm preview access.",
+      "sections": {
+        "lanes": [
+          {
+            "id": "lane-1",
+            "slug": "release-engineering",
+            "name": "Release Engineering",
+            "status": "active",
+            "ownerAgentId": "agent-1",
+            "priorityRank": 0,
+            "createdAt": "2026-11-20T14:20:00.000Z",
+            "updatedAt": "2026-12-04T14:02:00.000Z",
+            "goal": {
+              "id": "goal-1",
+              "laneId": "lane-1",
+              "statement": "Ship the mobile release",
+              "metricName": "Release readiness",
+              "metricUnit": "milestones",
+              "metricCurrent": 2,
+              "metricTarget": 3,
+              "weekStart": "2026-11-30",
+              "completedAt": null,
+              "updatedAt": "2026-12-04T13:54:00.000Z",
+              "weeklyPlan": {
+                "objective": "Ship the mobile release",
+                "due": "2026-12-06",
+                "krs": [
+                  { "id": "KR1", "title": "Verify narrow screens", "score": 1 },
+                  { "id": "KR2", "title": "Review release notes", "score": 1 },
+                  { "id": "KR3", "title": "Validate the backup" },
+                  { "id": "KR4", "title": "Confirm the rollback", "score": 0.5 },
+                  { "id": "KR5", "title": "Publish the candidate", "score": 0.5 }
+                ],
+                "milestones": [
+                  "Prepare the candidate build",
+                  "Complete mobile QA",
+                  "Approve the rollout"
+                ]
+              }
+            }
+          },
+          {
+            "id": "lane-2",
+            "slug": "documentation",
+            "name": "Documentation",
+            "status": "active",
+            "ownerAgentId": "agent-2",
+            "priorityRank": 1,
+            "createdAt": "2026-11-20T14:20:00.000Z",
+            "updatedAt": "2026-12-04T14:02:00.000Z",
+            "goal": {
+              "id": "goal-2",
+              "laneId": "lane-2",
+              "statement": "Complete the Documentation review",
+              "metricName": "Release readiness",
+              "metricUnit": "milestones",
+              "metricCurrent": 1.5,
+              "metricTarget": 3,
+              "weekStart": "2026-11-30",
+              "completedAt": null,
+              "updatedAt": "2026-12-04T13:53:00.000Z",
+              "weeklyPlan": {
+                "objective": "Complete the Documentation review",
+                "due": "2026-12-06",
+                "krs": [
+                  { "id": "KR1", "title": "Review release notes", "score": 1 }
+                ],
+                "milestones": [
+                  "Prepare the candidate build",
+                  "Complete mobile QA",
+                  "Approve the rollout"
+                ]
+              }
+            }
+          },
+          {
+            "id": "lane-3",
+            "slug": "integration",
+            "name": "Integration",
+            "status": "active",
+            "ownerAgentId": "agent-3",
+            "priorityRank": 2,
+            "createdAt": "2026-11-20T14:20:00.000Z",
+            "updatedAt": "2026-12-04T14:02:00.000Z",
+            "goal": {
+              "id": "goal-3",
+              "laneId": "lane-3",
+              "statement": "Complete the Integration review",
+              "metricName": "Release readiness",
+              "metricUnit": "milestones",
+              "metricCurrent": 1,
+              "metricTarget": 3,
+              "weekStart": "2026-11-30",
+              "completedAt": null,
+              "updatedAt": "2026-12-04T13:52:00.000Z",
+              "weeklyPlan": {
+                "objective": "Complete the Integration review",
+                "due": "2026-12-06",
+                "krs": [
+                  { "id": "KR1", "title": "Review release notes", "score": 1 }
+                ],
+                "milestones": [
+                  "Prepare the candidate build",
+                  "Complete mobile QA",
+                  "Approve the rollout"
+                ]
+              }
+            }
+          },
+          { "id": "lane-4", "slug": "maintenance", "name": "Maintenance", "status": "active", "ownerAgentId": "agent-4", "priorityRank": 3, "createdAt": "2026-11-20T14:20:00.000Z", "updatedAt": "2026-12-04T14:02:00.000Z", "goal": null }
+        ],
+        "decisions": [
+          {
+            "id": "decision-1",
+            "laneId": "lane-1",
+            "authority": "owner",
+            "category": "release",
+            "urgency": "blocking_today",
+            "status": "pending",
+            "title": "Approve the mobile release",
+            "requestedBy": "agent-1",
+            "createdAt": "2026-12-04T13:25:00.000Z",
+            "recommendation": "Roll out the mobile candidate after the browser checks pass.",
+            "evidence": { "summary": "The browser checks are ready for review." },
+            "options": [
+              { "label": "Approve rollout", "recommended": true },
+              { "label": "Hold rollout", "recommended": false }
+            ]
+          },
+          {
+            "id": "decision-2",
+            "laneId": null,
+            "authority": "owner",
+            "category": "owner_action",
+            "urgency": "blocking_today",
+            "status": "pending",
+            "title": "Sign in to review the demo",
+            "requestedBy": "agent-2",
+            "createdAt": "2026-12-04T12:50:00.000Z",
+            "recommendation": "Sign in to confirm the preview is reachable.",
+            "evidence": { "actionUrl": "https://example.test/sign-in", "actionLabel": "Sign in" }
+          }
+        ],
+        "policyAlerts": [
+          {
+            "id": "event-1",
+            "ruleCode": "two_failure_stop",
+            "laneId": "lane-1",
+            "summary": "Two checks failed on four consecutive heads.",
+            "detail": { "repository": "example-org/release", "number": 42, "consecutiveFailures": 4, "eta": "23:30" },
+            "createdAt": "2026-12-04T11:35:00.000Z"
+          }
+        ],
+        "openFrictionCount": 1,
+        "topOpenFriction": { "id": "friction-1", "laneId": "lane-1", "ruleCode": "two_failure_stop", "kind": "gate_block", "status": "open", "summary": "Reduce waiting for release checks.", "createdAt": "2026-12-04T11:32:00.000Z" }
+      }
+    },
+    "/v1/factory": {
+      "range": "7d",
+      "from": "2026-11-27T16:00:00.000Z",
+      "to": "2026-12-04T14:20:00.000Z",
+      "granularity": "day",
+      "timeZone": "Asia/Shanghai",
+      "timeZoneOffset": "+08:00",
+      "spendTimeZone": "Asia/Shanghai",
+      "s5BaselinePerBucket": 7.5,
+      "hourlyAvailable": true,
+      "series": [
+        { "bucket": "2026-11-28", "label": "2026-11-28", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 40, "pricedSteps": 20, "unpricedSteps": 0, "costPerUnit": 20, "partial": false },
+        { "bucket": "2026-11-29", "label": "2026-11-29", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 43.75, "pricedSteps": 22, "unpricedSteps": 1, "costPerUnit": 14.58, "partial": false },
+        { "bucket": "2026-11-30", "label": "2026-11-30", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 4, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 47.5, "pricedSteps": 24, "unpricedSteps": 2, "costPerUnit": 11.88, "partial": false },
+        { "bucket": "2026-12-01", "label": "2026-12-01", "shippedUnits": 5, "mergedPrs": 4, "completedGoals": 1, "ownerInteractions": 5, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 51.25, "pricedSteps": 26, "unpricedSteps": 3, "costPerUnit": 10.25, "partial": false },
+        { "bucket": "2026-12-02", "label": "2026-12-02", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 55, "pricedSteps": 28, "unpricedSteps": 0, "costPerUnit": 27.5, "partial": false },
+        { "bucket": "2026-12-03", "label": "2026-12-03", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 58.75, "pricedSteps": 30, "unpricedSteps": 1, "costPerUnit": 19.58, "partial": false },
+        { "bucket": "2026-12-04", "label": "2026-12-04", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 52.65, "pricedSteps": 32, "unpricedSteps": 2, "costPerUnit": 13.16, "partial": true }
+      ],
+      "todayPricedUsd": 52.65,
+      "todayTimeZone": "Asia/Shanghai",
+      "sourceFreshness": [
+        { "key": "github:prs", "source": "GitHub PRs", "group": "github", "lastSuccessAt": "2026-12-04T11:24:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-alpha", "source": "T3 · host-alpha", "group": "t3", "lastSuccessAt": "2026-12-04T11:10:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null }
+      ],
+      "spend": { "pricedUsd": 348.9, "pricedSteps": 182, "unpricedSteps": 9, "unpricedShare": 0.02, "costPerUnit": 15.17, "bucketsWithSpend": 7, "bucketsMissingSpend": 0, "partialBackfill": false },
+      "ownerInteractionsPerUnit": { "ownerInteractions": 25, "decisionPrompts": 13, "typedMessages": 14, "cardAnswers": 11, "cardPrompts": 13, "mergedPrs": 20, "completedGoals": 3, "shippedUnits": 23, "value": 1.09, "responsesPerUnit": 1.1, "hostCount": 3, "ownerResponses": 25, "observedDays": 7, "interactionsPerDay": 5.4, "decisionPromptsPerDay": 2.1, "coverageStartAt": "2026-11-04T14:20:00.000Z", "observedThroughAt": "2026-12-04T14:20:00.000Z", "source": "native_t3" },
+      "weeklyGoalsHit": { "rate": 0.67, "completed": 2, "total": 3 },
+      "goalCycleTime": { "medianHours": 17.5, "sampleCount": 2, "windowDays": 7 },
+      "ciFailureRate": { "rate": 0.125, "failedPrs": 2, "observedPrs": 16, "twoFailureStops": 1 },
+      "ownerEscalationsPerOutput": { "ownerPrompts": 8, "ownerDecisions": 2, "ownerPageAlerts": 1, "totalEscalations": 11, "value": 0.43 },
+      "ciVerifiedMergeRate": { "rate": 0.89, "verifiedMergedPrs": 8, "observedMergedPrs": 9, "totalMergedPrs": 10, "windowDays": 7 }
+    },
+    "/v1/factory?range=14d": {
+      "range": "14d",
+      "from": "2026-11-20T16:00:00.000Z",
+      "to": "2026-12-04T14:20:00.000Z",
+      "granularity": "day",
+      "timeZone": "Asia/Shanghai",
+      "timeZoneOffset": "+08:00",
+      "spendTimeZone": "Asia/Shanghai",
+      "s5BaselinePerBucket": 7.5,
+      "hourlyAvailable": true,
+      "series": [
+        { "bucket": "2026-11-21", "label": "2026-11-21", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 40, "pricedSteps": 20, "unpricedSteps": 0, "costPerUnit": 20, "partial": false },
+        { "bucket": "2026-11-22", "label": "2026-11-22", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 43.75, "pricedSteps": 22, "unpricedSteps": 1, "costPerUnit": 14.58, "partial": false },
+        { "bucket": "2026-11-23", "label": "2026-11-23", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 4, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 47.5, "pricedSteps": 24, "unpricedSteps": 2, "costPerUnit": 11.88, "partial": false },
+        { "bucket": "2026-11-24", "label": "2026-11-24", "shippedUnits": 5, "mergedPrs": 4, "completedGoals": 1, "ownerInteractions": 5, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 51.25, "pricedSteps": 26, "unpricedSteps": 3, "costPerUnit": 10.25, "partial": false },
+        { "bucket": "2026-11-25", "label": "2026-11-25", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 55, "pricedSteps": 28, "unpricedSteps": 0, "costPerUnit": 27.5, "partial": false },
+        { "bucket": "2026-11-26", "label": "2026-11-26", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 58.75, "pricedSteps": 30, "unpricedSteps": 1, "costPerUnit": 19.58, "partial": false },
+        { "bucket": "2026-11-27", "label": "2026-11-27", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 62.5, "pricedSteps": 32, "unpricedSteps": 2, "costPerUnit": 15.63, "partial": false },
+        { "bucket": "2026-11-28", "label": "2026-11-28", "shippedUnits": 5, "mergedPrs": 4, "completedGoals": 1, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 2, "pricedUsd": 66.25, "pricedSteps": 34, "unpricedSteps": 3, "costPerUnit": 13.25, "partial": false },
+        { "bucket": "2026-11-29", "label": "2026-11-29", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 3, "pricedUsd": 70, "pricedSteps": 36, "unpricedSteps": 0, "costPerUnit": 35, "partial": false },
+        { "bucket": "2026-11-30", "label": "2026-11-30", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 4, "cardPrompts": 1, "pricedUsd": 73.75, "pricedSteps": 38, "unpricedSteps": 1, "costPerUnit": 24.58, "partial": false },
+        { "bucket": "2026-12-01", "label": "2026-12-01", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 2, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 2, "pricedUsd": 77.5, "pricedSteps": 40, "unpricedSteps": 2, "costPerUnit": 19.38, "partial": false },
+        { "bucket": "2026-12-02", "label": "2026-12-02", "shippedUnits": 5, "mergedPrs": 4, "completedGoals": 1, "ownerInteractions": 3, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 3, "pricedUsd": 81.25, "pricedSteps": 42, "unpricedSteps": 3, "costPerUnit": 16.25, "partial": false },
+        { "bucket": "2026-12-03", "label": "2026-12-03", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 1, "pricedUsd": 85, "pricedSteps": 44, "unpricedSteps": 0, "costPerUnit": 42.5, "partial": false },
+        { "bucket": "2026-12-04", "label": "2026-12-04", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 2, "pricedUsd": 52.65, "pricedSteps": 46, "unpricedSteps": 1, "costPerUnit": 17.55, "partial": true }
+      ],
+      "todayPricedUsd": 52.65,
+      "todayTimeZone": "Asia/Shanghai",
+      "sourceFreshness": [
+        { "key": "github:prs", "source": "GitHub PRs", "group": "github", "lastSuccessAt": "2026-12-04T11:24:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-alpha", "source": "T3 · host-alpha", "group": "t3", "lastSuccessAt": "2026-12-04T11:10:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null }
+      ],
+      "spend": { "pricedUsd": 865.15, "pricedSteps": 462, "unpricedSteps": 19, "unpricedShare": 0.02, "costPerUnit": 18.41, "bucketsWithSpend": 14, "bucketsMissingSpend": 0, "partialBackfill": false },
+      "ownerInteractionsPerUnit": { "ownerInteractions": 54, "decisionPrompts": 27, "typedMessages": 28, "cardAnswers": 26, "cardPrompts": 27, "mergedPrs": 41, "completedGoals": 6, "shippedUnits": 47, "value": 1.15, "responsesPerUnit": 1.1, "hostCount": 3, "ownerResponses": 54, "observedDays": 14, "interactionsPerDay": 5.4, "decisionPromptsPerDay": 2.1, "coverageStartAt": "2026-11-04T14:20:00.000Z", "observedThroughAt": "2026-12-04T14:20:00.000Z", "source": "native_t3" },
+      "weeklyGoalsHit": { "rate": 0.67, "completed": 2, "total": 3 },
+      "goalCycleTime": { "medianHours": 17.5, "sampleCount": 2, "windowDays": 14 },
+      "ciFailureRate": { "rate": 0.125, "failedPrs": 2, "observedPrs": 16, "twoFailureStops": 1 },
+      "ownerEscalationsPerOutput": { "ownerPrompts": 8, "ownerDecisions": 2, "ownerPageAlerts": 1, "totalEscalations": 11, "value": 0.43 },
+      "ciVerifiedMergeRate": { "rate": 0.89, "verifiedMergedPrs": 8, "observedMergedPrs": 9, "totalMergedPrs": 10, "windowDays": 14 }
+    },
+    "/v1/factory?range=24h": {
+      "range": "24h",
+      "from": "2026-12-03T15:00:00.000Z",
+      "to": "2026-12-04T14:20:00.000Z",
+      "granularity": "hour",
+      "timeZone": "Asia/Shanghai",
+      "timeZoneOffset": "+08:00",
+      "spendTimeZone": "Asia/Shanghai",
+      "s5BaselinePerBucket": 0.32,
+      "hourlyAvailable": true,
+      "series": [
+        { "bucket": "2026-12-03T15", "label": "2026-12-03T15", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 0.96, "pricedSteps": 20, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-03T16", "label": "2026-12-03T16", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 1.68, "pricedSteps": 22, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-03T17", "label": "2026-12-03T17", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 2.4, "pricedSteps": 24, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-03T18", "label": "2026-12-03T18", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 3.12, "pricedSteps": 26, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-03T19", "label": "2026-12-03T19", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 3.84, "pricedSteps": 28, "unpricedSteps": 0, "costPerUnit": 3.84, "partial": false },
+        { "bucket": "2026-12-03T20", "label": "2026-12-03T20", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 4.56, "pricedSteps": 30, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-03T21", "label": "2026-12-03T21", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 0.96, "pricedSteps": 32, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-03T22", "label": "2026-12-03T22", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 2, "pricedUsd": 1.68, "pricedSteps": 34, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-03T23", "label": "2026-12-03T23", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 3, "pricedUsd": 2.4, "pricedSteps": 36, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T00", "label": "2026-12-04T00", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 4, "cardPrompts": 1, "pricedUsd": 3.12, "pricedSteps": 38, "unpricedSteps": 1, "costPerUnit": 3.12, "partial": false },
+        { "bucket": "2026-12-04T01", "label": "2026-12-04T01", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 2, "pricedUsd": 3.84, "pricedSteps": 40, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T02", "label": "2026-12-04T02", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 3, "pricedUsd": 4.56, "pricedSteps": 42, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T03", "label": "2026-12-04T03", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 1, "pricedUsd": 0.96, "pricedSteps": 44, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T04", "label": "2026-12-04T04", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 2, "pricedUsd": 1.68, "pricedSteps": 46, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T05", "label": "2026-12-04T05", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 4, "cardPrompts": 3, "pricedUsd": 2.4, "pricedSteps": 48, "unpricedSteps": 2, "costPerUnit": 2.4, "partial": false },
+        { "bucket": "2026-12-04T06", "label": "2026-12-04T06", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 3.12, "pricedSteps": 50, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T07", "label": "2026-12-04T07", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 3.84, "pricedSteps": 52, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T08", "label": "2026-12-04T08", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 4.56, "pricedSteps": 54, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T09", "label": "2026-12-04T09", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 0.96, "pricedSteps": 56, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T10", "label": "2026-12-04T10", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 1.68, "pricedSteps": 58, "unpricedSteps": 3, "costPerUnit": 1.68, "partial": false },
+        { "bucket": "2026-12-04T11", "label": "2026-12-04T11", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 2.4, "pricedSteps": 60, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T12", "label": "2026-12-04T12", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 3.12, "pricedSteps": 62, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T13", "label": "2026-12-04T13", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 2, "pricedUsd": 3.84, "pricedSteps": 64, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T14", "label": "2026-12-04T14", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 3, "pricedUsd": 4.56, "pricedSteps": 66, "unpricedSteps": 3, "costPerUnit": null, "partial": true }
+      ],
+      "todayPricedUsd": 52.65,
+      "todayTimeZone": "Asia/Shanghai",
+      "sourceFreshness": [
+        { "key": "github:prs", "source": "GitHub PRs", "group": "github", "lastSuccessAt": "2026-12-04T11:24:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-alpha", "source": "T3 · host-alpha", "group": "t3", "lastSuccessAt": "2026-12-04T11:10:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null }
+      ],
+      "spend": { "pricedUsd": 66.24, "pricedSteps": 1032, "unpricedSteps": 36, "unpricedShare": 0.02, "costPerUnit": 16.56, "bucketsWithSpend": 24, "bucketsMissingSpend": 0, "partialBackfill": false },
+      "ownerInteractionsPerUnit": { "ownerInteractions": 94, "decisionPrompts": 48, "typedMessages": 48, "cardAnswers": 46, "cardPrompts": 48, "mergedPrs": 4, "completedGoals": 0, "shippedUnits": 4, "value": 23.5, "responsesPerUnit": 1.1, "hostCount": 3, "ownerResponses": 94, "observedDays": 1, "interactionsPerDay": 5.4, "decisionPromptsPerDay": 2.1, "coverageStartAt": "2026-11-04T14:20:00.000Z", "observedThroughAt": "2026-12-04T14:20:00.000Z", "source": "native_t3" },
+      "weeklyGoalsHit": { "rate": 0.67, "completed": 2, "total": 3 },
+      "goalCycleTime": { "medianHours": 17.5, "sampleCount": 2, "windowDays": 1 },
+      "ciFailureRate": { "rate": 0.125, "failedPrs": 2, "observedPrs": 16, "twoFailureStops": 1 },
+      "ownerEscalationsPerOutput": { "ownerPrompts": 8, "ownerDecisions": 2, "ownerPageAlerts": 1, "totalEscalations": 11, "value": 0.43 },
+      "ciVerifiedMergeRate": { "rate": 0.89, "verifiedMergedPrs": 8, "observedMergedPrs": 9, "totalMergedPrs": 10, "windowDays": 1 }
+    },
+    "/v1/factory?range=30d": {
+      "range": "30d",
+      "from": "2026-11-04T16:00:00.000Z",
+      "to": "2026-12-04T14:20:00.000Z",
+      "granularity": "day",
+      "timeZone": "Asia/Shanghai",
+      "timeZoneOffset": "+08:00",
+      "spendTimeZone": "Asia/Shanghai",
+      "s5BaselinePerBucket": 7.5,
+      "hourlyAvailable": true,
+      "series": [
+        { "bucket": "2026-11-21", "label": "2026-11-21", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 40, "pricedSteps": 20, "unpricedSteps": 0, "costPerUnit": 20, "partial": false },
+        { "bucket": "2026-11-22", "label": "2026-11-22", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 43.75, "pricedSteps": 22, "unpricedSteps": 1, "costPerUnit": 14.58, "partial": false },
+        { "bucket": "2026-11-23", "label": "2026-11-23", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 4, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 47.5, "pricedSteps": 24, "unpricedSteps": 2, "costPerUnit": 11.88, "partial": false },
+        { "bucket": "2026-11-24", "label": "2026-11-24", "shippedUnits": 5, "mergedPrs": 4, "completedGoals": 1, "ownerInteractions": 5, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 51.25, "pricedSteps": 26, "unpricedSteps": 3, "costPerUnit": 10.25, "partial": false },
+        { "bucket": "2026-11-25", "label": "2026-11-25", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 55, "pricedSteps": 28, "unpricedSteps": 0, "costPerUnit": 27.5, "partial": false },
+        { "bucket": "2026-11-26", "label": "2026-11-26", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 58.75, "pricedSteps": 30, "unpricedSteps": 1, "costPerUnit": 19.58, "partial": false },
+        { "bucket": "2026-11-27", "label": "2026-11-27", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 62.5, "pricedSteps": 32, "unpricedSteps": 2, "costPerUnit": 15.63, "partial": false },
+        { "bucket": "2026-11-28", "label": "2026-11-28", "shippedUnits": 5, "mergedPrs": 4, "completedGoals": 1, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 2, "pricedUsd": 66.25, "pricedSteps": 34, "unpricedSteps": 3, "costPerUnit": 13.25, "partial": false },
+        { "bucket": "2026-11-29", "label": "2026-11-29", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 3, "pricedUsd": 70, "pricedSteps": 36, "unpricedSteps": 0, "costPerUnit": 35, "partial": false },
+        { "bucket": "2026-11-30", "label": "2026-11-30", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 4, "cardPrompts": 1, "pricedUsd": 73.75, "pricedSteps": 38, "unpricedSteps": 1, "costPerUnit": 24.58, "partial": false },
+        { "bucket": "2026-12-01", "label": "2026-12-01", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 2, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 2, "pricedUsd": 77.5, "pricedSteps": 40, "unpricedSteps": 2, "costPerUnit": 19.38, "partial": false },
+        { "bucket": "2026-12-02", "label": "2026-12-02", "shippedUnits": 5, "mergedPrs": 4, "completedGoals": 1, "ownerInteractions": 3, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 3, "pricedUsd": 81.25, "pricedSteps": 42, "unpricedSteps": 3, "costPerUnit": 16.25, "partial": false },
+        { "bucket": "2026-12-03", "label": "2026-12-03", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 1, "pricedUsd": 85, "pricedSteps": 44, "unpricedSteps": 0, "costPerUnit": 42.5, "partial": false },
+        { "bucket": "2026-12-04", "label": "2026-12-04", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 2, "pricedUsd": 52.65, "pricedSteps": 46, "unpricedSteps": 1, "costPerUnit": 17.55, "partial": true }
+      ],
+      "todayPricedUsd": 52.65,
+      "todayTimeZone": "Asia/Shanghai",
+      "sourceFreshness": [
+        { "key": "github:prs", "source": "GitHub PRs", "group": "github", "lastSuccessAt": "2026-12-04T11:24:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-alpha", "source": "T3 · host-alpha", "group": "t3", "lastSuccessAt": "2026-12-04T11:10:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null }
+      ],
+      "spend": { "pricedUsd": 865.15, "pricedSteps": 462, "unpricedSteps": 19, "unpricedShare": 0.02, "costPerUnit": 18.41, "bucketsWithSpend": 14, "bucketsMissingSpend": 16, "partialBackfill": true },
+      "ownerInteractionsPerUnit": { "ownerInteractions": 54, "decisionPrompts": 27, "typedMessages": 28, "cardAnswers": 26, "cardPrompts": 27, "mergedPrs": 41, "completedGoals": 6, "shippedUnits": 47, "value": 1.15, "responsesPerUnit": 1.1, "hostCount": 3, "ownerResponses": 54, "observedDays": 14, "interactionsPerDay": 5.4, "decisionPromptsPerDay": 2.1, "coverageStartAt": "2026-11-04T14:20:00.000Z", "observedThroughAt": "2026-12-04T14:20:00.000Z", "source": "native_t3" },
+      "weeklyGoalsHit": { "rate": 0.67, "completed": 2, "total": 3 },
+      "goalCycleTime": { "medianHours": 17.5, "sampleCount": 2, "windowDays": 30 },
+      "ciFailureRate": { "rate": 0.125, "failedPrs": 2, "observedPrs": 16, "twoFailureStops": 1 },
+      "ownerEscalationsPerOutput": { "ownerPrompts": 8, "ownerDecisions": 2, "ownerPageAlerts": 1, "totalEscalations": 11, "value": 0.43 },
+      "ciVerifiedMergeRate": { "rate": 0.89, "verifiedMergedPrs": 8, "observedMergedPrs": 9, "totalMergedPrs": 10, "windowDays": 30 }
+    },
+    "/v1/factory?range=custom": {
+      "range": "custom",
+      "from": "2026-12-01T16:00:00.000Z",
+      "to": "2026-12-04T14:20:00.000Z",
+      "granularity": "day",
+      "timeZone": "Asia/Shanghai",
+      "timeZoneOffset": "+08:00",
+      "spendTimeZone": "Asia/Shanghai",
+      "s5BaselinePerBucket": 7.5,
+      "hourlyAvailable": true,
+      "series": [
+        { "bucket": "2026-12-02", "label": "2026-12-02", "shippedUnits": 2, "mergedPrs": 2, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 40, "pricedSteps": 20, "unpricedSteps": 0, "costPerUnit": 20, "partial": false },
+        { "bucket": "2026-12-03", "label": "2026-12-03", "shippedUnits": 3, "mergedPrs": 3, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 43.75, "pricedSteps": 22, "unpricedSteps": 1, "costPerUnit": 14.58, "partial": false },
+        { "bucket": "2026-12-04", "label": "2026-12-04", "shippedUnits": 4, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 4, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 52.65, "pricedSteps": 24, "unpricedSteps": 2, "costPerUnit": 13.16, "partial": true }
+      ],
+      "todayPricedUsd": 52.65,
+      "todayTimeZone": "Asia/Shanghai",
+      "sourceFreshness": [
+        { "key": "github:prs", "source": "GitHub PRs", "group": "github", "lastSuccessAt": "2026-12-04T11:24:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-alpha", "source": "T3 · host-alpha", "group": "t3", "lastSuccessAt": "2026-12-04T11:10:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null }
+      ],
+      "spend": { "pricedUsd": 136.4, "pricedSteps": 66, "unpricedSteps": 3, "unpricedShare": 0.02, "costPerUnit": 15.16, "bucketsWithSpend": 3, "bucketsMissingSpend": 0, "partialBackfill": false },
+      "ownerInteractionsPerUnit": { "ownerInteractions": 9, "decisionPrompts": 6, "typedMessages": 6, "cardAnswers": 3, "cardPrompts": 6, "mergedPrs": 8, "completedGoals": 1, "shippedUnits": 9, "value": 1, "responsesPerUnit": 1.1, "hostCount": 3, "ownerResponses": 9, "observedDays": 3, "interactionsPerDay": 5.4, "decisionPromptsPerDay": 2.1, "coverageStartAt": "2026-11-04T14:20:00.000Z", "observedThroughAt": "2026-12-04T14:20:00.000Z", "source": "native_t3" },
+      "weeklyGoalsHit": { "rate": 0.67, "completed": 2, "total": 3 },
+      "goalCycleTime": { "medianHours": 17.5, "sampleCount": 2, "windowDays": 3 },
+      "ciFailureRate": { "rate": 0.125, "failedPrs": 2, "observedPrs": 16, "twoFailureStops": 1 },
+      "ownerEscalationsPerOutput": { "ownerPrompts": 8, "ownerDecisions": 2, "ownerPageAlerts": 1, "totalEscalations": 11, "value": 0.43 },
+      "ciVerifiedMergeRate": { "rate": 0.89, "verifiedMergedPrs": 8, "observedMergedPrs": 9, "totalMergedPrs": 10, "windowDays": 3 }
+    },
+    "/v1/factory?range=today": {
+      "range": "today",
+      "from": "2026-12-03T16:00:00.000Z",
+      "to": "2026-12-04T14:20:00.000Z",
+      "granularity": "hour",
+      "timeZone": "Asia/Shanghai",
+      "timeZoneOffset": "+08:00",
+      "spendTimeZone": "Asia/Shanghai",
+      "s5BaselinePerBucket": 0.32,
+      "hourlyAvailable": true,
+      "series": [
+        { "bucket": "2026-12-03T16", "label": "2026-12-03T16", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 0.96, "pricedSteps": 20, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-03T17", "label": "2026-12-03T17", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 1.68, "pricedSteps": 22, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-03T18", "label": "2026-12-03T18", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 2.4, "pricedSteps": 24, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-03T19", "label": "2026-12-03T19", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 3.12, "pricedSteps": 26, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-03T20", "label": "2026-12-03T20", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 3.84, "pricedSteps": 28, "unpricedSteps": 0, "costPerUnit": 3.84, "partial": false },
+        { "bucket": "2026-12-03T21", "label": "2026-12-03T21", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 4.56, "pricedSteps": 30, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-03T22", "label": "2026-12-03T22", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 0.96, "pricedSteps": 32, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-03T23", "label": "2026-12-03T23", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 2, "pricedUsd": 1.68, "pricedSteps": 34, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T00", "label": "2026-12-04T00", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 3, "pricedUsd": 2.4, "pricedSteps": 36, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T01", "label": "2026-12-04T01", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 4, "cardPrompts": 1, "pricedUsd": 3.12, "pricedSteps": 38, "unpricedSteps": 1, "costPerUnit": 3.12, "partial": false },
+        { "bucket": "2026-12-04T02", "label": "2026-12-04T02", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 2, "pricedUsd": 3.84, "pricedSteps": 40, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T03", "label": "2026-12-04T03", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 3, "pricedUsd": 4.56, "pricedSteps": 42, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T04", "label": "2026-12-04T04", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 1, "pricedUsd": 0.96, "pricedSteps": 44, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T05", "label": "2026-12-04T05", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 2, "pricedUsd": 1.68, "pricedSteps": 46, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T06", "label": "2026-12-04T06", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 4, "cardPrompts": 3, "pricedUsd": 2.4, "pricedSteps": 48, "unpricedSteps": 2, "costPerUnit": 2.4, "partial": false },
+        { "bucket": "2026-12-04T07", "label": "2026-12-04T07", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 1, "pricedUsd": 3.12, "pricedSteps": 50, "unpricedSteps": 3, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T08", "label": "2026-12-04T08", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 2, "pricedUsd": 3.84, "pricedSteps": 52, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T09", "label": "2026-12-04T09", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 3, "pricedUsd": 4.56, "pricedSteps": 54, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T10", "label": "2026-12-04T10", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 3, "cardPrompts": 1, "pricedUsd": 0.96, "pricedSteps": 56, "unpricedSteps": 2, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T11", "label": "2026-12-04T11", "shippedUnits": 1, "mergedPrs": 1, "completedGoals": 0, "ownerInteractions": 6, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 4, "cardPrompts": 2, "pricedUsd": 1.68, "pricedSteps": 58, "unpricedSteps": 3, "costPerUnit": 1.68, "partial": false },
+        { "bucket": "2026-12-04T12", "label": "2026-12-04T12", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 2, "decisionPrompts": 3, "typedMessages": 2, "cardAnswers": 0, "cardPrompts": 3, "pricedUsd": 2.4, "pricedSteps": 60, "unpricedSteps": 0, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T13", "label": "2026-12-04T13", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 3, "decisionPrompts": 1, "typedMessages": 2, "cardAnswers": 1, "cardPrompts": 1, "pricedUsd": 3.12, "pricedSteps": 62, "unpricedSteps": 1, "costPerUnit": null, "partial": false },
+        { "bucket": "2026-12-04T14", "label": "2026-12-04T14", "shippedUnits": 0, "mergedPrs": 0, "completedGoals": 0, "ownerInteractions": 4, "decisionPrompts": 2, "typedMessages": 2, "cardAnswers": 2, "cardPrompts": 2, "pricedUsd": 3.84, "pricedSteps": 64, "unpricedSteps": 2, "costPerUnit": null, "partial": true }
+      ],
+      "todayPricedUsd": 52.65,
+      "todayTimeZone": "Asia/Shanghai",
+      "sourceFreshness": [
+        { "key": "github:prs", "source": "GitHub PRs", "group": "github", "lastSuccessAt": "2026-12-04T11:24:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-alpha", "source": "T3 · host-alpha", "group": "t3", "lastSuccessAt": "2026-12-04T11:10:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null }
+      ],
+      "spend": { "pricedUsd": 61.68, "pricedSteps": 966, "unpricedSteps": 33, "unpricedShare": 0.02, "costPerUnit": 15.42, "bucketsWithSpend": 23, "bucketsMissingSpend": 0, "partialBackfill": false },
+      "ownerInteractionsPerUnit": { "ownerInteractions": 89, "decisionPrompts": 45, "typedMessages": 46, "cardAnswers": 43, "cardPrompts": 45, "mergedPrs": 4, "completedGoals": 0, "shippedUnits": 4, "value": 22.25, "responsesPerUnit": 1.1, "hostCount": 3, "ownerResponses": 89, "observedDays": 1, "interactionsPerDay": 5.4, "decisionPromptsPerDay": 2.1, "coverageStartAt": "2026-11-04T14:20:00.000Z", "observedThroughAt": "2026-12-04T14:20:00.000Z", "source": "native_t3" },
+      "weeklyGoalsHit": { "rate": 0.67, "completed": 2, "total": 3 },
+      "goalCycleTime": { "medianHours": 17.5, "sampleCount": 2, "windowDays": 1 },
+      "ciFailureRate": { "rate": 0.125, "failedPrs": 2, "observedPrs": 16, "twoFailureStops": 1 },
+      "ownerEscalationsPerOutput": { "ownerPrompts": 8, "ownerDecisions": 2, "ownerPageAlerts": 1, "totalEscalations": 11, "value": 0.43 },
+      "ciVerifiedMergeRate": { "rate": 0.89, "verifiedMergedPrs": 8, "observedMergedPrs": 9, "totalMergedPrs": 10, "windowDays": 1 }
+    },
+    "/v1/friction": [
+      { "id": "friction-1", "laneId": "lane-1", "ruleCode": "two_failure_stop", "kind": "gate_block", "status": "open", "summary": "Reduce waiting for release checks.", "createdAt": "2026-12-04T11:32:00.000Z" }
+    ],
+    "/v1/goals": [
+      {
+        "id": "goal-1",
+        "laneId": "lane-1",
+        "statement": "Ship the mobile release",
+        "metricName": "Release readiness",
+        "metricUnit": "milestones",
+        "metricCurrent": 2,
+        "metricTarget": 3,
+        "weekStart": "2026-11-30",
+        "completedAt": null,
+        "updatedAt": "2026-12-04T13:54:00.000Z",
+        "weeklyPlan": {
+          "objective": "Ship the mobile release",
+          "due": "2026-12-06",
+          "krs": [
+            { "id": "KR1", "title": "Verify narrow screens", "score": 1 },
+            { "id": "KR2", "title": "Review release notes", "score": 1 },
+            { "id": "KR3", "title": "Validate the backup" },
+            { "id": "KR4", "title": "Confirm the rollback", "score": 0.5 },
+            { "id": "KR5", "title": "Publish the candidate", "score": 0.5 }
+          ],
+          "milestones": [
+            "Prepare the candidate build",
+            "Complete mobile QA",
+            "Approve the rollout"
+          ]
+        }
+      },
+      {
+        "id": "goal-2",
+        "laneId": "lane-2",
+        "statement": "Complete the Documentation review",
+        "metricName": "Release readiness",
+        "metricUnit": "milestones",
+        "metricCurrent": 1.5,
+        "metricTarget": 3,
+        "weekStart": "2026-11-30",
+        "completedAt": null,
+        "updatedAt": "2026-12-04T13:53:00.000Z",
+        "weeklyPlan": {
+          "objective": "Complete the Documentation review",
+          "due": "2026-12-06",
+          "krs": [
+            { "id": "KR1", "title": "Review release notes", "score": 1 }
+          ],
+          "milestones": [
+            "Prepare the candidate build",
+            "Complete mobile QA",
+            "Approve the rollout"
+          ]
+        }
+      },
+      {
+        "id": "goal-3",
+        "laneId": "lane-3",
+        "statement": "Complete the Integration review",
+        "metricName": "Release readiness",
+        "metricUnit": "milestones",
+        "metricCurrent": 1,
+        "metricTarget": 3,
+        "weekStart": "2026-11-30",
+        "completedAt": null,
+        "updatedAt": "2026-12-04T13:52:00.000Z",
+        "weeklyPlan": {
+          "objective": "Complete the Integration review",
+          "due": "2026-12-06",
+          "krs": [
+            { "id": "KR1", "title": "Review release notes", "score": 1 }
+          ],
+          "milestones": [
+            "Prepare the candidate build",
+            "Complete mobile QA",
+            "Approve the rollout"
+          ]
+        }
+      }
+    ],
+    "/v1/health": {
+      "ok": true
+    },
+    "/v1/health/summary": {
+      "generatedAt": "2026-12-04T14:20:00.000Z",
+      "hosts": [
+        { "hostId": "host-alpha", "label": "host-alpha", "connectionState": "connected", "lastReconciledAt": "2026-12-04T11:10:00.000Z", "partialCoverage": false },
+        { "hostId": "host-beta", "label": "host-beta", "connectionState": "connected", "lastReconciledAt": "2026-12-04T14:17:00.000Z", "partialCoverage": false },
+        { "hostId": "host-control", "label": "host-control", "connectionState": "connected", "lastReconciledAt": "2026-12-04T14:19:00.000Z", "partialCoverage": false }
+      ],
+      "agents": [
+        { "id": "agent-1", "laneId": "lane-1", "hostId": "host-alpha", "connectorKind": "t3", "externalRef": "fixture/thread-1", "label": "Release Engineering Manager", "role": "manager", "status": "active", "lastSeenAt": "2026-12-04T14:18:00.000Z", "updatedAt": "2026-12-04T14:18:00.000Z", "delegation": null },
+        {
+          "id": "agent-2",
+          "laneId": "lane-2",
+          "hostId": "host-beta",
+          "connectorKind": "t3",
+          "externalRef": "fixture/thread-2",
+          "label": "Documentation Manager",
+          "role": "manager",
+          "status": "waiting",
+          "lastSeenAt": "2026-12-04T14:16:00.000Z",
+          "updatedAt": "2026-12-04T14:16:00.000Z",
+          "delegation": {
+            "parentRef": null,
+            "awaitedThreadIds": [
+              "thread-6"
+            ],
+            "waitingFor": "worker"
+          }
+        },
+        {
+          "id": "agent-3",
+          "laneId": "lane-3",
+          "hostId": "host-control",
+          "connectorKind": "t3",
+          "externalRef": "fixture/thread-3",
+          "label": "Integration Manager",
+          "role": "manager",
+          "status": "waiting",
+          "lastSeenAt": "2026-12-04T14:13:00.000Z",
+          "updatedAt": "2026-12-04T14:13:00.000Z",
+          "delegation": {
+            "parentRef": null,
+            "awaitedThreadIds": [],
+            "waitingFor": "ci"
+          }
+        },
+        { "id": "agent-4", "laneId": "lane-4", "hostId": "host-control", "connectorKind": "t3", "externalRef": "fixture/thread-4", "label": "Maintenance Manager", "role": "manager", "status": "idle", "lastSeenAt": "2026-12-04T10:20:00.000Z", "updatedAt": "2026-12-04T10:20:00.000Z", "delegation": null },
+        {
+          "id": "agent-5",
+          "laneId": "lane-1",
+          "hostId": "host-beta",
+          "connectorKind": "t3",
+          "externalRef": "fixture/thread-5",
+          "label": "Mobile QA Worker",
+          "role": "worker",
+          "status": "active",
+          "lastSeenAt": "2026-12-04T14:18:00.000Z",
+          "updatedAt": "2026-12-04T14:18:00.000Z",
+          "delegation": {
+            "parentRef": "fixture/thread-1",
+            "awaitedThreadIds": []
+          }
+        },
+        {
+          "id": "agent-6",
+          "laneId": "lane-2",
+          "hostId": "host-beta",
+          "connectorKind": "t3",
+          "externalRef": "fixture/thread-6",
+          "label": "Documentation Worker",
+          "role": "worker",
+          "status": "active",
+          "lastSeenAt": "2026-12-04T14:12:00.000Z",
+          "updatedAt": "2026-12-04T14:12:00.000Z",
+          "delegation": {
+            "parentRef": "fixture/thread-2",
+            "awaitedThreadIds": []
+          }
+        }
+      ],
+      "activeRuns": [
+        { "id": "run-1", "agentId": "agent-1", "laneId": "lane-1", "hostId": "host-alpha", "connectorKind": "t3", "externalRunRef": "fixture/run-1", "status": "running", "model": "gpt-6.2-sol", "startedAt": "2026-12-04T14:08:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T14:08:00.000Z" },
+        { "id": "run-2", "agentId": "agent-5", "laneId": "lane-1", "hostId": "host-beta", "connectorKind": "t3", "externalRunRef": "fixture/run-2", "status": "running", "model": "gpt-6.2-sol", "startedAt": "2026-12-04T14:11:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T14:11:00.000Z" },
+        { "id": "run-3", "agentId": "agent-6", "laneId": "lane-2", "hostId": "host-beta", "connectorKind": "t3", "externalRunRef": "fixture/run-3", "status": "running", "model": "claude-sonnet-4-6", "startedAt": "2026-12-04T13:47:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T13:47:00.000Z" }
+      ],
+      "stalledRuns": [],
+      "latestRuns": [
+        { "agentId": "agent-1", "model": "gpt-6.2-sol", "status": "running", "startedAt": "2026-12-04T14:08:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T14:08:00.000Z" },
+        { "agentId": "agent-5", "model": "gpt-6.2-sol", "status": "running", "startedAt": "2026-12-04T14:11:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T14:11:00.000Z" },
+        { "agentId": "agent-6", "model": "claude-sonnet-4-6", "status": "running", "startedAt": "2026-12-04T13:47:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T13:47:00.000Z" },
+        { "agentId": "agent-4", "model": "gpt-6.2-sol", "status": "completed", "startedAt": "2026-12-04T09:20:00.000Z", "completedAt": "2026-12-04T10:19:00.000Z", "updatedAt": "2026-12-04T10:19:00.000Z" }
+      ],
+      "laneAgentCounts": [
+        { "laneId": "lane-4", "finished": 1, "stale": 0 }
+      ],
+      "githubPrs": [
+        { "repository": "example-org/release", "number": 12, "isDraft": false, "rollupState": "pending", "totalChecks": 7, "failedChecks": 0, "consecutiveFailures": 0, "lastCheckedAt": "2026-12-04T11:25:00.000Z", "mergedCheckedAt": null },
+        { "repository": "example-org/release", "number": 42, "isDraft": false, "rollupState": "failure", "totalChecks": 7, "failedChecks": 2, "consecutiveFailures": 4, "lastCheckedAt": "2026-12-04T11:25:00.000Z", "mergedCheckedAt": null },
+        { "repository": "example-org/release", "number": 11, "isDraft": false, "rollupState": "success", "totalChecks": 7, "failedChecks": 0, "consecutiveFailures": 0, "lastCheckedAt": "2026-12-04T11:25:00.000Z", "mergedCheckedAt": "2026-12-04T09:20:00.000Z" }
+      ],
+      "mergedPrsToday": [
+        { "repository": "example-org/release", "number": 11, "mergedAt": "2026-12-04T09:20:00.000Z" }
+      ],
+      "policyAlerts": [
+        {
+          "id": "event-1",
+          "ruleCode": "two_failure_stop",
+          "laneId": "lane-1",
+          "summary": "Two checks failed on four consecutive heads.",
+          "detail": { "repository": "example-org/release", "number": 42, "consecutiveFailures": 4, "eta": "23:30" },
+          "createdAt": "2026-12-04T11:35:00.000Z"
+        }
+      ],
+      "waits": [
+        {
+          "hostId": "host-control",
+          "threadId": "thread-4",
+          "requestId": "request-1",
+          "kind": "user_input",
+          "questions": [
+            { "question": "Which release notes should ship?" }
+          ],
+          "occurredAt": "2026-12-03T08:20:00.000Z",
+          "resolvedAt": null
+        }
+      ],
+      "unhealthyHosts": [],
+      "pendingOwnerDecisions": [
+        {
+          "id": "decision-1",
+          "laneId": "lane-1",
+          "authority": "owner",
+          "category": "release",
+          "urgency": "blocking_today",
+          "status": "pending",
+          "title": "Approve the mobile release",
+          "requestedBy": "agent-1",
+          "createdAt": "2026-12-04T13:25:00.000Z",
+          "recommendation": "Roll out the mobile candidate after the browser checks pass.",
+          "evidence": { "summary": "The browser checks are ready for review." },
+          "options": [
+            { "label": "Approve rollout", "recommended": true },
+            { "label": "Hold rollout", "recommended": false }
+          ]
+        },
+        {
+          "id": "decision-2",
+          "laneId": null,
+          "authority": "owner",
+          "category": "owner_action",
+          "urgency": "blocking_today",
+          "status": "pending",
+          "title": "Sign in to review the demo",
+          "requestedBy": "agent-2",
+          "createdAt": "2026-12-04T12:50:00.000Z",
+          "recommendation": "Sign in to confirm the preview is reachable.",
+          "evidence": { "actionUrl": "https://example.test/sign-in", "actionLabel": "Sign in" }
+        }
+      ],
+      "sourceFreshness": [
+        {
+          "key": "semon:codex",
+          "source": "Semon · Codex",
+          "group": "semon",
+          "lastSuccessAt": "2026-12-04T10:20:00.000Z",
+          "status": "stale",
+          "stale": true,
+          "error": null,
+          "detail": { "eta": "23:00" }
+        },
+        { "key": "github:prs", "source": "GitHub PRs", "group": "github", "lastSuccessAt": "2026-12-04T11:24:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-alpha", "source": "T3 · host-alpha", "group": "t3", "lastSuccessAt": "2026-12-04T11:10:00.000Z", "status": "stale", "stale": true, "error": null },
+        { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "semon:claude", "source": "Semon · Claude", "group": "semon", "lastSuccessAt": "2026-12-04T14:03:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "semon:rollup", "source": "Semon · Spend rollup", "group": "semon", "lastSuccessAt": "2026-12-04T14:06:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "goals", "source": "Lane goals", "group": "goals", "lastSuccessAt": "2026-12-04T13:54:00.000Z", "status": "fresh", "stale": false, "error": null },
+        { "key": "adoption", "source": "Adoption", "group": "adoption", "lastSuccessAt": "2026-12-04T13:52:00.000Z", "status": "fresh", "stale": false, "error": null }
+      ],
+      "staleThresholdMinutes": 120,
+      "planSpend": { "planName": "Google AI Ultra", "method": "plan-amortized", "monthlyUsd": 250, "dailyUsd": 8.06, "todayUsd": 4.82 },
+      "budgets": [
+        {
+          "id": "budget-1",
+          "scopeKind": "team",
+          "scopeId": null,
+          "period": "monthly",
+          "spendSource": "semon",
+          "capUsd": 750,
+          "warnPct": 80,
+          "enabled": true,
+          "updatedAt": "2026-12-01T11:20:00.000Z",
+          "spend": { "scopeKind": "team", "scopeId": null, "period": "monthly", "source": "semon", "status": "available", "coverage": "full", "preferredUsd": 263.45, "usdEst": 263.45, "sessionCount": 95, "unpricedCount": 1, "incompleteCount": 0, "since": "2026-12-01T00:00:00.000Z", "until": "2026-12-04T14:20:00.000Z", "observedAt": "2026-12-04T14:06:00.000Z" }
+        }
+      ],
+      "spend": { "scopeKind": "team", "scopeId": null, "period": "monthly", "source": "semon", "status": "available", "coverage": "full", "preferredUsd": 263.45, "usdEst": 263.45, "sessionCount": 95, "unpricedCount": 1, "incompleteCount": 0, "since": "2026-12-01T00:00:00.000Z", "until": "2026-12-04T14:20:00.000Z", "observedAt": "2026-12-04T14:06:00.000Z" },
+      "ownerQuestionCardsByDay": [
+        { "day": "2026-11-28", "count": 2 },
+        { "day": "2026-11-29", "count": 3 },
+        { "day": "2026-11-30", "count": 4 },
+        { "day": "2026-12-01", "count": 5 },
+        { "day": "2026-12-02", "count": 2 },
+        { "day": "2026-12-03", "count": 3 },
+        { "day": "2026-12-04", "count": 4 }
+      ],
+      "availability": {
+        "targetPct": 99.5,
+        "observedHours": 720,
+        "latest": { "ts": "2026-12-04T14:19:00.000Z", "ok": true, "latencyMs": 41 },
+        "window24h": { "uptimePct": 100, "samples": 288, "failures": 0 },
+        "window7d": { "uptimePct": 99.9, "samples": 2016, "failures": 2 },
+        "window30d": { "uptimePct": 99.93, "samples": 8640, "failures": 6 }
+      },
+      "hostMetrics": {
+        "observedAt": "2026-12-04T14:19:00.000Z",
+        "hosts": [
+          { "host": "host-alpha", "diskPct": 57, "memPct": 62, "tempC": 53, "failedUnits": 0 },
+          { "host": "host-beta", "diskPct": 49, "memPct": 57, "tempC": 47, "failedUnits": 0 },
+          { "host": "host-control", "diskPct": 34, "memPct": 38, "tempC": 42, "failedUnits": 0 }
+        ],
+        "alerts": []
+      },
+      "build": { "shortSha": "a1b2c3d", "committedAt": "2026-12-04T06:50:00.000Z" }
+    },
+    "/v1/hosts": [
+      { "hostId": "host-alpha", "label": "host-alpha", "connectionState": "connected", "lastReconciledAt": "2026-12-04T11:10:00.000Z", "partialCoverage": false },
+      { "hostId": "host-beta", "label": "host-beta", "connectionState": "connected", "lastReconciledAt": "2026-12-04T14:17:00.000Z", "partialCoverage": false },
+      { "hostId": "host-control", "label": "host-control", "connectionState": "connected", "lastReconciledAt": "2026-12-04T14:19:00.000Z", "partialCoverage": false }
+    ],
+    "/v1/lanes": [
+      { "id": "lane-1", "slug": "release-engineering", "name": "Release Engineering", "status": "active", "ownerAgentId": "agent-1", "priorityRank": 0, "createdAt": "2026-11-20T14:20:00.000Z", "updatedAt": "2026-12-04T14:02:00.000Z" },
+      { "id": "lane-2", "slug": "documentation", "name": "Documentation", "status": "active", "ownerAgentId": "agent-2", "priorityRank": 1, "createdAt": "2026-11-20T14:20:00.000Z", "updatedAt": "2026-12-04T14:02:00.000Z" },
+      { "id": "lane-3", "slug": "integration", "name": "Integration", "status": "active", "ownerAgentId": "agent-3", "priorityRank": 2, "createdAt": "2026-11-20T14:20:00.000Z", "updatedAt": "2026-12-04T14:02:00.000Z" },
+      { "id": "lane-4", "slug": "maintenance", "name": "Maintenance", "status": "active", "ownerAgentId": "agent-4", "priorityRank": 3, "createdAt": "2026-11-20T14:20:00.000Z", "updatedAt": "2026-12-04T14:02:00.000Z" }
+    ],
+    "/v1/lanes/documentation/detail": {
+      "lane": { "id": "lane-2", "slug": "documentation", "name": "Documentation", "status": "active", "ownerAgentId": "agent-2", "priorityRank": 1, "createdAt": "2026-11-20T14:20:00.000Z", "updatedAt": "2026-12-04T14:02:00.000Z" },
+      "goal": {
+        "id": "goal-2",
+        "laneId": "lane-2",
+        "statement": "Complete the Documentation review",
+        "metricName": "Release readiness",
+        "metricUnit": "milestones",
+        "metricCurrent": 1.5,
+        "metricTarget": 3,
+        "weekStart": "2026-11-30",
+        "completedAt": null,
+        "updatedAt": "2026-12-04T13:53:00.000Z",
+        "weeklyPlan": {
+          "objective": "Complete the Documentation review",
+          "due": "2026-12-06",
+          "krs": [
+            { "id": "KR1", "title": "Review release notes", "score": 1 }
+          ],
+          "milestones": [
+            "Prepare the candidate build",
+            "Complete mobile QA",
+            "Approve the rollout"
+          ]
+        }
+      },
+      "currentWeekGoal": {
+        "id": "goal-2",
+        "laneId": "lane-2",
+        "statement": "Complete the Documentation review",
+        "metricName": "Release readiness",
+        "metricUnit": "milestones",
+        "metricCurrent": 1.5,
+        "metricTarget": 3,
+        "weekStart": "2026-11-30",
+        "completedAt": null,
+        "updatedAt": "2026-12-04T13:53:00.000Z",
+        "weeklyPlan": {
+          "objective": "Complete the Documentation review",
+          "due": "2026-12-06",
+          "krs": [
+            { "id": "KR1", "title": "Review release notes", "score": 1 }
+          ],
+          "milestones": [
+            "Prepare the candidate build",
+            "Complete mobile QA",
+            "Approve the rollout"
+          ]
+        }
+      },
+      "goalHistory": [
+        {
+          "id": "goal-2",
+          "laneId": "lane-2",
+          "statement": "Complete the Documentation review",
+          "metricName": "Release readiness",
+          "metricUnit": "milestones",
+          "metricCurrent": 1.5,
+          "metricTarget": 3,
+          "weekStart": "2026-11-30",
+          "completedAt": null,
+          "updatedAt": "2026-12-04T13:53:00.000Z",
+          "weeklyPlan": {
+            "objective": "Complete the Documentation review",
+            "due": "2026-12-06",
+            "krs": [
+              { "id": "KR1", "title": "Review release notes", "score": 1 }
+            ],
+            "milestones": [
+              "Prepare the candidate build",
+              "Complete mobile QA",
+              "Approve the rollout"
+            ]
+          }
+        }
+      ],
+      "prs": [],
+      "spend": { "scopeKind": "lane", "scopeId": "lane-2", "period": "weekly", "source": "semon", "status": "available", "coverage": "full", "preferredUsd": 22.15, "usdEst": 22.15, "sessionCount": 6, "unpricedCount": 1, "incompleteCount": 0, "since": "2026-11-30T00:00:00.000Z", "until": "2026-12-04T14:20:00.000Z", "observedAt": "2026-12-04T14:06:00.000Z" },
+      "decisions": [],
+      "timeline": []
+    },
+    "/v1/lanes/integration/detail": {
+      "lane": { "id": "lane-3", "slug": "integration", "name": "Integration", "status": "active", "ownerAgentId": "agent-3", "priorityRank": 2, "createdAt": "2026-11-20T14:20:00.000Z", "updatedAt": "2026-12-04T14:02:00.000Z" },
+      "goal": {
+        "id": "goal-3",
+        "laneId": "lane-3",
+        "statement": "Complete the Integration review",
+        "metricName": "Release readiness",
+        "metricUnit": "milestones",
+        "metricCurrent": 1,
+        "metricTarget": 3,
+        "weekStart": "2026-11-30",
+        "completedAt": null,
+        "updatedAt": "2026-12-04T13:52:00.000Z",
+        "weeklyPlan": {
+          "objective": "Complete the Integration review",
+          "due": "2026-12-06",
+          "krs": [
+            { "id": "KR1", "title": "Review release notes", "score": 1 }
+          ],
+          "milestones": [
+            "Prepare the candidate build",
+            "Complete mobile QA",
+            "Approve the rollout"
+          ]
+        }
+      },
+      "currentWeekGoal": {
+        "id": "goal-3",
+        "laneId": "lane-3",
+        "statement": "Complete the Integration review",
+        "metricName": "Release readiness",
+        "metricUnit": "milestones",
+        "metricCurrent": 1,
+        "metricTarget": 3,
+        "weekStart": "2026-11-30",
+        "completedAt": null,
+        "updatedAt": "2026-12-04T13:52:00.000Z",
+        "weeklyPlan": {
+          "objective": "Complete the Integration review",
+          "due": "2026-12-06",
+          "krs": [
+            { "id": "KR1", "title": "Review release notes", "score": 1 }
+          ],
+          "milestones": [
+            "Prepare the candidate build",
+            "Complete mobile QA",
+            "Approve the rollout"
+          ]
+        }
+      },
+      "goalHistory": [
+        {
+          "id": "goal-3",
+          "laneId": "lane-3",
+          "statement": "Complete the Integration review",
+          "metricName": "Release readiness",
+          "metricUnit": "milestones",
+          "metricCurrent": 1,
+          "metricTarget": 3,
+          "weekStart": "2026-11-30",
+          "completedAt": null,
+          "updatedAt": "2026-12-04T13:52:00.000Z",
+          "weeklyPlan": {
+            "objective": "Complete the Integration review",
+            "due": "2026-12-06",
+            "krs": [
+              { "id": "KR1", "title": "Review release notes", "score": 1 }
+            ],
+            "milestones": [
+              "Prepare the candidate build",
+              "Complete mobile QA",
+              "Approve the rollout"
+            ]
+          }
+        }
+      ],
+      "prs": [],
+      "spend": { "scopeKind": "lane", "scopeId": "lane-3", "period": "weekly", "source": "semon", "status": "available", "coverage": "full", "preferredUsd": 22.15, "usdEst": 22.15, "sessionCount": 6, "unpricedCount": 1, "incompleteCount": 0, "since": "2026-11-30T00:00:00.000Z", "until": "2026-12-04T14:20:00.000Z", "observedAt": "2026-12-04T14:06:00.000Z" },
+      "decisions": [],
+      "timeline": []
+    },
+    "/v1/lanes/maintenance/detail": {
+      "lane": { "id": "lane-4", "slug": "maintenance", "name": "Maintenance", "status": "active", "ownerAgentId": "agent-4", "priorityRank": 3, "createdAt": "2026-11-20T14:20:00.000Z", "updatedAt": "2026-12-04T14:02:00.000Z" },
+      "goal": null,
+      "currentWeekGoal": null,
+      "goalHistory": [],
+      "prs": [],
+      "spend": { "scopeKind": "lane", "scopeId": "lane-4", "period": "weekly", "source": "semon", "status": "available", "coverage": "full", "preferredUsd": 22.15, "usdEst": 22.15, "sessionCount": 6, "unpricedCount": 1, "incompleteCount": 0, "since": "2026-11-30T00:00:00.000Z", "until": "2026-12-04T14:20:00.000Z", "observedAt": "2026-12-04T14:06:00.000Z" },
+      "decisions": [],
+      "timeline": []
+    },
+    "/v1/lanes/release-engineering/detail": {
+      "lane": { "id": "lane-1", "slug": "release-engineering", "name": "Release Engineering", "status": "active", "ownerAgentId": "agent-1", "priorityRank": 0, "createdAt": "2026-11-20T14:20:00.000Z", "updatedAt": "2026-12-04T14:02:00.000Z" },
+      "goal": {
+        "id": "goal-1",
+        "laneId": "lane-1",
+        "statement": "Ship the mobile release",
+        "metricName": "Release readiness",
+        "metricUnit": "milestones",
+        "metricCurrent": 2,
+        "metricTarget": 3,
+        "weekStart": "2026-11-30",
+        "completedAt": null,
+        "updatedAt": "2026-12-04T13:54:00.000Z",
+        "weeklyPlan": {
+          "objective": "Ship the mobile release",
+          "due": "2026-12-06",
+          "krs": [
+            { "id": "KR1", "title": "Verify narrow screens", "score": 1 },
+            { "id": "KR2", "title": "Review release notes", "score": 1 },
+            { "id": "KR3", "title": "Validate the backup" },
+            { "id": "KR4", "title": "Confirm the rollback", "score": 0.5 },
+            { "id": "KR5", "title": "Publish the candidate", "score": 0.5 }
+          ],
+          "milestones": [
+            "Prepare the candidate build",
+            "Complete mobile QA",
+            "Approve the rollout"
+          ]
+        }
+      },
+      "currentWeekGoal": {
+        "id": "goal-1",
+        "laneId": "lane-1",
+        "statement": "Ship the mobile release",
+        "metricName": "Release readiness",
+        "metricUnit": "milestones",
+        "metricCurrent": 2,
+        "metricTarget": 3,
+        "weekStart": "2026-11-30",
+        "completedAt": null,
+        "updatedAt": "2026-12-04T13:54:00.000Z",
+        "weeklyPlan": {
+          "objective": "Ship the mobile release",
+          "due": "2026-12-06",
+          "krs": [
+            { "id": "KR1", "title": "Verify narrow screens", "score": 1 },
+            { "id": "KR2", "title": "Review release notes", "score": 1 },
+            { "id": "KR3", "title": "Validate the backup" },
+            { "id": "KR4", "title": "Confirm the rollback", "score": 0.5 },
+            { "id": "KR5", "title": "Publish the candidate", "score": 0.5 }
+          ],
+          "milestones": [
+            "Prepare the candidate build",
+            "Complete mobile QA",
+            "Approve the rollout"
+          ]
+        }
+      },
+      "goalHistory": [
+        {
+          "id": "goal-1",
+          "laneId": "lane-1",
+          "statement": "Ship the mobile release",
+          "metricName": "Release readiness",
+          "metricUnit": "milestones",
+          "metricCurrent": 2,
+          "metricTarget": 3,
+          "weekStart": "2026-11-30",
+          "completedAt": null,
+          "updatedAt": "2026-12-04T13:54:00.000Z",
+          "weeklyPlan": {
+            "objective": "Ship the mobile release",
+            "due": "2026-12-06",
+            "krs": [
+              { "id": "KR1", "title": "Verify narrow screens", "score": 1 },
+              { "id": "KR2", "title": "Review release notes", "score": 1 },
+              { "id": "KR3", "title": "Validate the backup" },
+              { "id": "KR4", "title": "Confirm the rollback", "score": 0.5 },
+              { "id": "KR5", "title": "Publish the candidate", "score": 0.5 }
+            ],
+            "milestones": [
+              "Prepare the candidate build",
+              "Complete mobile QA",
+              "Approve the rollout"
+            ]
+          }
+        }
+      ],
+      "prs": [
+        { "hostId": "host-alpha", "threadId": "thread-1", "prHost": "github.com", "repository": "example-org/release", "number": 12, "state": "open", "watching": true, "isDraft": false, "title": "Prepare mobile release", "source": "watch", "mergedAt": null, "url": "https://example.test/pull/12" }
+      ],
+      "spend": { "scopeKind": "lane", "scopeId": "lane-1", "period": "weekly", "source": "semon", "status": "available", "coverage": "full", "preferredUsd": 22.15, "usdEst": 22.15, "sessionCount": 6, "unpricedCount": 1, "incompleteCount": 0, "since": "2026-11-30T00:00:00.000Z", "until": "2026-12-04T14:20:00.000Z", "observedAt": "2026-12-04T14:06:00.000Z" },
+      "decisions": [
+        {
+          "id": "decision-1",
+          "laneId": "lane-1",
+          "authority": "owner",
+          "category": "release",
+          "urgency": "blocking_today",
+          "status": "pending",
+          "title": "Approve the mobile release",
+          "requestedBy": "agent-1",
+          "createdAt": "2026-12-04T13:25:00.000Z",
+          "recommendation": "Roll out the mobile candidate after the browser checks pass.",
+          "evidence": { "summary": "The browser checks are ready for review." },
+          "options": [
+            { "label": "Approve rollout", "recommended": true },
+            { "label": "Hold rollout", "recommended": false }
+          ]
+        }
+      ],
+      "timeline": [
+        { "kind": "pr_merged", "at": "2026-12-04T09:20:00.000Z", "summary": "Merged the release checklist" }
+      ]
+    },
+    "/v1/m4/audit": {
+      "generatedAt": "2026-12-04T14:20:00.000Z",
+      "entries": [
+        { "action": "credential_ttl_update", "actor": "Fixture operator", "occurredAt": "2026-12-02T14:20:00.000Z", "outcome": "succeeded" }
+      ]
+    },
+    "/v1/m4/connector-pairings": {
+      "pairings": []
+    },
+    "/v1/m4/hosts": {
+      "generatedAt": "2026-12-04T14:20:00.000Z",
+      "hosts": [
+        {
+          "id": "host-alpha",
+          "hostLabel": "host-alpha",
+          "connectorKind": "t3",
+          "accessCeiling": "read-only",
+          "status": "pending",
+          "connectorConnected": false,
+          "fullAccessOptIn": false,
+          "capabilities": []
+        },
+        {
+          "id": "host-beta",
+          "hostLabel": "host-beta",
+          "connectorKind": "t3",
+          "accessCeiling": "read-only",
+          "status": "pending",
+          "connectorConnected": false,
+          "fullAccessOptIn": false,
+          "capabilities": []
+        },
+        {
+          "id": "host-control",
+          "hostLabel": "host-control",
+          "connectorKind": "t3",
+          "accessCeiling": "read-only",
+          "status": "pending",
+          "connectorConnected": false,
+          "fullAccessOptIn": false,
+          "capabilities": []
+        }
+      ]
+    },
+    "/v1/m4/settings": {
+      "credentialTtlDays": 30,
+      "minDays": 1,
+      "maxDays": 90,
+      "updatedBy": "Fixture operator",
+      "updatedAt": "2026-12-02T14:20:00.000Z"
+    },
+    "/v1/policy/events": [
+      {
+        "id": "event-1",
+        "ruleCode": "two_failure_stop",
+        "laneId": "lane-1",
+        "summary": "Two checks failed on four consecutive heads.",
+        "detail": { "repository": "example-org/release", "number": 42, "consecutiveFailures": 4, "eta": "23:30" },
+        "createdAt": "2026-12-04T11:35:00.000Z"
+      }
+    ],
+    "/v1/policy/rules": [
+      { "code": "two_failure_stop", "mode": "observe", "enabled": true, "updatedAt": "2026-12-02T14:20:00.000Z" }
+    ],
+    "/v1/prs": [
+      { "hostId": "host-alpha", "threadId": "thread-1", "prHost": "github.com", "repository": "example-org/release", "number": 12, "state": "open", "watching": true, "isDraft": false, "title": "Prepare mobile release", "source": "watch", "mergedAt": null }
+    ],
+    "/v1/reminders": [
+      {
+        "id": "reminder-1",
+        "laneId": "lane-1",
+        "summary": "Review the rollout checklist",
+        "createdAt": "2026-12-04T11:00:00.000Z",
+        "detail": { "summary": "Check the rollback steps before approving." }
+      }
+    ],
+    "/v1/runs": [
+      { "id": "run-1", "agentId": "agent-1", "laneId": "lane-1", "hostId": "host-alpha", "connectorKind": "t3", "externalRunRef": "fixture/run-1", "status": "running", "model": "gpt-6.2-sol", "startedAt": "2026-12-04T14:08:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T14:08:00.000Z" },
+      { "id": "run-2", "agentId": "agent-5", "laneId": "lane-1", "hostId": "host-beta", "connectorKind": "t3", "externalRunRef": "fixture/run-2", "status": "running", "model": "gpt-6.2-sol", "startedAt": "2026-12-04T14:11:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T14:11:00.000Z" },
+      { "id": "run-3", "agentId": "agent-6", "laneId": "lane-2", "hostId": "host-beta", "connectorKind": "t3", "externalRunRef": "fixture/run-3", "status": "running", "model": "claude-sonnet-4-6", "startedAt": "2026-12-04T13:47:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T13:47:00.000Z" },
+      { "id": "run-4", "agentId": "agent-4", "laneId": "lane-4", "hostId": "host-control", "connectorKind": "t3", "externalRunRef": "fixture/run-4", "status": "completed", "model": "gpt-6.2-sol", "startedAt": "2026-12-04T09:20:00.000Z", "completedAt": "2026-12-04T10:19:00.000Z", "updatedAt": "2026-12-04T10:19:00.000Z" }
+    ],
+    "/v1/spend/summary": {
+      "scopeKind": "team",
+      "scopeId": null,
+      "period": "monthly",
+      "source": "semon",
+      "status": "available",
+      "coverage": "full",
+      "preferredUsd": 263.45,
+      "usdEst": 263.45,
+      "sessionCount": 95,
+      "unpricedCount": 1,
+      "incompleteCount": 0,
+      "since": "2026-12-01T00:00:00.000Z",
+      "until": "2026-12-04T14:20:00.000Z",
+      "observedAt": "2026-12-04T14:06:00.000Z"
+    },
+    "/v1/spend/summary?period=daily": {
+      "scopeKind": "team",
+      "scopeId": null,
+      "period": "daily",
+      "source": "semon",
+      "status": "available",
+      "coverage": "full",
+      "preferredUsd": 52.65,
+      "usdEst": 52.65,
+      "sessionCount": 17,
+      "unpricedCount": 1,
+      "incompleteCount": 0,
+      "since": "2026-12-04T00:00:00.000Z",
+      "until": "2026-12-04T14:20:00.000Z",
+      "observedAt": "2026-12-04T14:06:00.000Z"
+    },
+    "/v1/spend/summary?period=weekly": {
+      "scopeKind": "team",
+      "scopeId": null,
+      "period": "weekly",
+      "source": "semon",
+      "status": "available",
+      "coverage": "full",
+      "preferredUsd": 314.14,
+      "usdEst": 314.14,
+      "sessionCount": 108,
+      "unpricedCount": 1,
+      "incompleteCount": 0,
+      "since": "2026-11-30T00:00:00.000Z",
+      "until": "2026-12-04T14:20:00.000Z",
+      "observedAt": "2026-12-04T14:06:00.000Z"
+    },
+    "/v1/waits": [
+      {
+        "hostId": "host-control",
+        "threadId": "thread-4",
+        "requestId": "request-1",
+        "kind": "user_input",
+        "questions": [
+          { "question": "Which release notes should ship?" }
+        ],
+        "occurredAt": "2026-12-03T08:20:00.000Z",
+        "resolvedAt": null
+      }
+    ]
+  }
+}

@@ -56,7 +56,7 @@ jobs:
       - run: npm run typecheck
       - name: Run dashboard and service worker tests
         if: steps.changes.outputs.pwa == 'true'
-        run: node --test --test-timeout=60000 src/platform/pwa-sw.test.ts src/platform/dashboard.test.ts
+        run: node --test --test-timeout=60000 src/platform/pwa-sw.test.ts src/platform/dashboard.test.ts src/platform/pwa-fixture.test.ts
       - name: Install the iPhone preview dependencies
         if: steps.changes.outputs.ios == 'true'
         working-directory: apps/ios
@@ -84,18 +84,19 @@ jobs:
   pwa-gate:
     needs: preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
-      - name: Install Duhem v0.9.7 and its pinned Chromium
+      - name: Install Duhem v0.9.7 and its pinned Chromium and WebKit
         shell: bash
         run: |
           install_dir="$RUNNER_TEMP/duhem-0.9.7"
@@ -111,10 +112,14 @@ jobs:
           ./duhem browser install --with-deps | tee browser-install.log
           sidecar=$(sed -n 's/^Sidecar: //p' browser-install.log)
           test -f "$sidecar/node_modules/playwright/index.mjs"
+          npx --prefix "$sidecar" playwright install --with-deps webkit
           printf 'DUHEM_SIDECAR_DIR=%s\n' "$sidecar" >> "$GITHUB_ENV"
       - name: Verify the populated mobile and desktop dashboard
         env:
           PWA_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
         run: bash scripts/pwa-gate/run.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
