@@ -824,6 +824,23 @@ const missingInteractions = {
 
 const utcDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 const hourKey = (time: number) => new Date(time).toISOString().slice(0, 13);
+const krTitleFields = ["title", "name", "label", "summary", "text", "step", "description"] as const;
+const krTitles = (plan: JsonValue): string[] => {
+  const items = Array.isArray(plan) ? plan
+    : plan !== null && typeof plan === "object" && !Array.isArray(plan)
+      ? [...(Array.isArray(plan.krs) ? plan.krs : []), ...(Array.isArray(plan.keyResults) ? plan.keyResults : [])] : [];
+  return items.flatMap((item) => {
+    if (typeof item === "string") return item.trim().length > 0 ? [item.trim()] : [];
+    if (item === null || typeof item !== "object" || Array.isArray(item)) return [];
+    const value = krTitleFields.map((field) => item[field]).find((field) => typeof field === "string" && field.trim().length > 0);
+    return typeof value === "string" ? [value.trim()] : [];
+  });
+};
+const invalidKrTitle = (title: string) => title.length > 60
+  || /\b(?:weight|wt)\b|\(\s*\d+(?:\.\d+)?%\s*\)/i.test(title)
+  || /\b\d{4}-\d{2}-\d{2}\b|\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(?:0?[1-9]|[12]\d|3[01])\b/i.test(title)
+  || /\b(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])\/\d{2,4}\b|\b(?:by|due|on|before|after|until|target)\s+(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])\b/i.test(title)
+  || /^\[Portfolio Obj/i.test(title);
 
 export function calendarZone(tz = "UTC") {
   let date: Intl.DateTimeFormat;
@@ -2271,6 +2288,14 @@ export class PlatformStore {
     const approvedDecisionId = input.approvedDecisionId ?? null;
     return this.transaction(() => {
       this.validateLane(input.laneId);
+      const previous = this.get<GoalRow>(`SELECT ${goalColumns} FROM goal WHERE lane_id = ? AND week_start = ?
+        ORDER BY (completed_at IS NOT NULL), updated_at DESC, rowid DESC LIMIT 1`, input.laneId, week);
+      const previousTitles = new Set(krTitles(previous !== null && previous.completedAt === null ? decode(previous.weeklyPlan) : null));
+      for (const title of krTitles(input.weeklyPlan ?? null)) {
+        if (!previousTitles.has(title) && invalidKrTitle(title)) {
+          throw new PlatformValidationError(`KR title "${title}" must be at most 60 characters without weights, dates, or "[Portfolio Obj" prefix; put progress in current/target and schedule or actions in nextStep.`);
+        }
+      }
       if (approvedDecisionId !== null) {
         const decision = this.getDecision(approvedDecisionId);
         if (decision?.status !== "approved") {
@@ -2279,8 +2304,6 @@ export class PlatformStore {
         if (decision.category !== "weekly_plan" || (decision.laneId !== null && decision.laneId !== input.laneId)) {
           throw new PlatformValidationError(`decision ${approvedDecisionId} must approve a weekly plan for this lane or the team`);
         }
-        const previous = this.get<GoalRow>(`SELECT ${goalColumns} FROM goal WHERE lane_id = ? AND week_start = ?
-          ORDER BY (completed_at IS NOT NULL), updated_at DESC, rowid DESC LIMIT 1`, input.laneId, week);
         if (previous?.approvedDecisionId === approvedDecisionId
           && (previous.statement !== input.statement || previous.metricName !== input.metricName
             || previous.metricUnit !== metricUnit || previous.metricTarget !== input.metricTarget
@@ -2946,6 +2969,18 @@ export class PlatformStore {
 
       // UTC hour starts determine membership. Never split the counts in a UTC hour across local days.
       const firstWholeHour = (time: number) => Math.ceil(time / hourMs) * hourMs;
+      const localTodayStart = zone.start(zone.day(now));
+      const observedTodayEnd = now + 1;
+      const todayHourStart = firstWholeHour(localTodayStart);
+      const todayHourEnd = firstWholeHour(observedTodayEnd);
+      const todayHourRows = todayHourStart < todayHourEnd
+        ? this.factorySpendRows("hour", hourKey(todayHourStart), hourKey(todayHourEnd - hourMs))
+          .filter((row) => zone.day(Date.parse(`${row.bucket}:00:00Z`)) === zone.day(now)) : [];
+      const pricedTodayHours = todayHourRows.filter((row) => row.pricedUsd !== null && Number.isFinite(row.pricedUsd));
+      const todayPricedUsd = pricedTodayHours.length > 0
+        ? pricedTodayHours.reduce((sum, row) => sum + row.pricedUsd!, 0)
+        : this.factorySpendRows("day", utcDay(now), utcDay(now)).find((row) => row.pricedUsd !== null && Number.isFinite(row.pricedUsd))?.pricedUsd ?? null;
+      const todayTimeZone = pricedTodayHours.length > 0 ? timeZone : "UTC";
       const observedEnd = Math.min(end, now + 1);
       const spendHourStart = firstWholeHour(start);
       const spendHourEnd = firstWholeHour(observedEnd);
@@ -3059,7 +3094,7 @@ export class PlatformStore {
       const verifiedMergedPrs = merges.reduce((total, { verified }) => total + verified, 0);
       const windowDays = (end - start) / dayMs;
       return {
-        range, from, to, granularity, series, timeZone, timeZoneOffset, spendTimeZone,
+        range, from, to, granularity, series, timeZone, timeZoneOffset, spendTimeZone, todayPricedUsd, todayTimeZone,
         ...(spendSeries ? { spendSeries } : {}), s5BaselinePerBucket: hourly ? round1(s5PromptBaselinePerDay / 24) : s5PromptBaselinePerDay,
         spend: { pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
           costPerUnit: pricedUsd !== null && spendUnits > 0 ? pricedUsd / spendUnits : null,

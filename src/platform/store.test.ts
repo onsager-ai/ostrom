@@ -833,6 +833,39 @@ test("a failed event insert rolls back decision creation and answer", (t) => {
   assert.deepEqual(store.listDecisionEvents(original.id).map(({ kind }) => kind), ["created"]);
 });
 
+test("goal KR titles are validated only when added or edited", (t) => {
+  const { store, db } = disk(t);
+  const lane = store.createLane({ slug: "product", name: "Product" });
+  const base = { laneId: lane.id, statement: "Ship", metricName: "Units", metricTarget: 1, weekStart: "2026-11-23" };
+  for (const title of ["x".repeat(61), "Launch (30%)", "weight 20%", "Launch 2026-12-04", "Launch Dec 4", "[Portfolio Obj #1] Ship"]) {
+    assert.throws(() => store.setGoal({ ...base, weeklyPlan: { krs: [{ title }] } }), (error: unknown) => {
+      assert.ok(error instanceof PlatformValidationError);
+      assert.match(error.message, /current\/target/);
+      assert.match(error.message, /nextStep/);
+      return true;
+    });
+  }
+  for (const title of ["Ship v31 dashboard", "Keep CI pass rate above 95%", "2/3 hosts active", "Decision 4 shipped"]) {
+    assert.doesNotThrow(() => store.setGoal({ ...base, weeklyPlan: { krs: [{ title }] } }));
+  }
+  const legacy = store.setGoal({ ...base, weeklyPlan: { krs: [{ title: "Legacy KR", metricCurrent: 0 }] } });
+  db.prepare("UPDATE goal SET weekly_plan_json = ? WHERE id = ?")
+    .run(JSON.stringify({ krs: [{ title: "[Portfolio Obj #1] legacy KR", metricCurrent: 0 }] }), legacy.id);
+  assert.equal(store.setGoal({ ...base, metricCurrent: 1, weeklyPlan: { krs: [{ title: "[Portfolio Obj #1] legacy KR", metricCurrent: 1, nextStep: "Continue" }] } }).id, legacy.id);
+  assert.throws(() => store.setGoal({ ...base, weeklyPlan: { krs: [{ title: "[Portfolio Obj #1] legacy KR edited" }] } }), PlatformValidationError);
+  assert.throws(() => store.setGoal({ ...base, weeklyPlan: { krs: [{ title: "[Portfolio Obj #1] legacy KR" }, { title: "weight 20%" }] } }), PlatformValidationError);
+  assert.equal(store.setGoal({ ...base, weeklyPlan: { keyResults: [{ title: "Ship weekly releases" }] } }).weeklyPlan !== null, true);
+
+  const completed = store.setGoal({ ...base, weekStart: "2026-11-30", weeklyPlan: { krs: [{ title: "Legacy completion case" }] } });
+  db.prepare("UPDATE goal SET weekly_plan_json = ? WHERE id = ?")
+    .run(JSON.stringify({ krs: [{ title: "[Portfolio Obj #1] legacy KR" }] }), completed.id);
+  store.completeGoal(lane.id, { weekStart: "2026-11-30" });
+  assert.throws(() => store.setGoal({ ...base, weekStart: "2026-11-30", weeklyPlan: { krs: [{ title: "[Portfolio Obj #1] legacy KR" }] } }), PlatformValidationError);
+  assert.notEqual(completed.id, legacy.id);
+
+  assert.throws(() => store.setGoal({ ...base, weekStart: "2026-12-07", weeklyPlan: { krs: [], keyResults: ["weight 20%"] } }), PlatformValidationError);
+});
+
 test("weekly goal approvals must be approved for the right category, lane, and plan", (t) => {
   const store = memory(t);
   const lane = store.createLane({ slug: "product", name: "Product", priorityRank: 2 });
@@ -2508,6 +2541,11 @@ test("local spend uses a single series for full hourly coverage and otherwise us
   const options = { from: "2026-12-03", to: "2026-12-05", granularity: "day", tz: "Asia/Shanghai" };
   const fallback = store.readFactoryMetricsForRange(options);
   assert.equal(fallback.spendTimeZone, "UTC");
+  const sevenDays = store.readFactoryMetricsForRange({ range: "7d", tz: "Asia/Shanghai" });
+  const today = store.readFactoryMetricsForRange({ range: "today", tz: "Asia/Shanghai" });
+  assert.equal(sevenDays.todayPricedUsd, today.todayPricedUsd);
+  assert.equal(sevenDays.todayTimeZone, "Asia/Shanghai");
+  assert.equal(today.todayTimeZone, "Asia/Shanghai");
   assert(fallback.series.every(({ pricedUsd, costPerUnit }) => pricedUsd === null && costPerUnit === null));
   assert.deepEqual(fallback.spendSeries?.filter(({ pricedUsd }) => pricedUsd !== null).map(({ bucket, pricedUsd, costPerUnit }) =>
     [bucket, pricedUsd, costPerUnit]), [["2026-12-03", 50, 50]]);
@@ -2551,7 +2589,13 @@ test("Shanghai Cost compares paired UTC spend days and matching completed hours 
     costPerUnit: 15, priorCostPerUnit: 20, pricedShare: 0.75, priorPricedShare: 0.5 });
   assert.deepEqual(cost.todayCompare, { currentUsd: 12, priorUsd: 30, mode: "yesterday" });
 
-  store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-12-04T01", "hour", 2)] });
+  store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-12-04T00", "hour", 2), bucket("2026-12-04T01", "hour", 2), bucket("2026-12-04T02", "hour", 2), bucket("2026-12-04T03", "hour", 99)] });
+  const sevenDays = store.readFactoryMetricsForRange({ range: "7d", tz: "Asia/Shanghai" });
+  const today = store.readFactoryMetricsForRange({ range: "today", tz: "Asia/Shanghai" });
+  assert.equal(sevenDays.todayPricedUsd, 105);
+  assert.equal(today.todayPricedUsd, 105);
+  assert.equal(sevenDays.todayTimeZone, "Asia/Shanghai");
+  assert.equal(today.todayTimeZone, "Asia/Shanghai");
   assert.deepEqual(store.readAnalyticsSummary(options).cost.todayCompare,
     { currentUsd: 6, priorUsd: 12, mode: "same_time_yesterday" });
 
@@ -2569,6 +2613,22 @@ test("Shanghai Cost compares paired UTC spend days and matching completed hours 
   assert.equal(local.delivery.priorRange?.spendTimeZone, "Asia/Shanghai");
   assert.deepEqual(local.cost.completeDelta, { completeDays: 6, pricedUsd: 144, priorPricedUsd: 288,
     costPerUnit: 144, priorCostPerUnit: null, pricedShare: 1, priorPricedShare: 1 });
+});
+
+test("today spend falls back to the UTC daily bucket when local hourly spend is absent", (t) => {
+  const now = "2026-12-04T03:30:00Z";
+  const store = memory(t, () => now);
+  const rollup: SpendRollup = { scopeKind: "team", scopeId: null, period: "daily", source: "semon", ...spendWindow("daily", now),
+    observedAt: now, sessionCount: 1, unpricedCount: 0, incompleteCount: 0, usdEst: 12, sourceReportedUsd: null,
+    billedUsd: null, coverage: "partial", snapshotId: null, asOf: null };
+  store.upsertSpendRollup({ ...rollup, buckets: [{ granularity: "day", bucket: "2026-12-04", source: "semon",
+    pricedSteps: 1, unpricedSteps: 0, pricedUsd: 12, observedAt: now }] });
+  const sevenDays = store.readFactoryMetricsForRange({ range: "7d", tz: "Asia/Shanghai" });
+  const today = store.readFactoryMetricsForRange({ range: "today", tz: "Asia/Shanghai" });
+  assert.equal(sevenDays.todayPricedUsd, 12);
+  assert.equal(today.todayPricedUsd, 12);
+  assert.equal(sevenDays.todayTimeZone, "UTC");
+  assert.equal(today.todayTimeZone, "UTC");
 });
 
 test("syncing digest reminders updates open rows and resolves only omitted items from that source", (t) => {
