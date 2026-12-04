@@ -3712,6 +3712,7 @@ test("Goal metrics preserve count labels and handle lanes without progress", asy
 
   const laneMilestones = (metric: object) => {
     const [summary]: PreviewTestElement[] = functions.laneGoalContent(metric, lane, new Set());
+    assert(summary);
     return summary.querySelector(".goal-more")?.textContent;
   };
   const completedMilestones = { ...goal, metricUnit: "milestones", completedAt: occurredAt };
