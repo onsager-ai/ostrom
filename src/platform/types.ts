@@ -461,6 +461,8 @@ export interface FactoryRangeMetrics extends CalendarZone {
   hourlyAvailable?: boolean;
   series: FactorySeriesBucket[];
   spendTimeZone: string;
+  todayPricedUsd: number | null;
+  todayTimeZone: string;
   /** Separate UTC buckets when hourly spend cannot reconstruct the delivery days. */
   spendSeries?: FactorySpendBucket[];
   spend: { pricedUsd: number | null; pricedSteps: number; unpricedSteps: number; unpricedShare: number | null;
