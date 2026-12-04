@@ -2506,7 +2506,7 @@ dialog.fleet-inspector {
   }
   function goalMetricValue(goal, { mode = "detail", withName = false } = {}) {
     if (!goal) return "";
-    if (goal.completedAt) return mode === "card" || mode === "summary" ? "100%" : "";
+    if (goal.completedAt && (mode === "card" || mode === "summary")) return "100%";
     const { metricCurrent: current, metricTarget: target, metricName: name } = goal;
     if (!Number.isFinite(current)) return "";
     const unit = goal?.metricUnit?.trim() ?? "";
@@ -2517,7 +2517,7 @@ dialog.fleet-inspector {
     const hundredScale = unit === "%" || unit === "pct_0_100";
     const unitScale = unit === "pct_0_1" || /\b0\s*[-–−…]\s*1\b/.test(unit) || (hasTarget && target > 0 && target <= 1
       && current >= 0 && current <= 1 && (!Number.isInteger(target) || !Number.isInteger(current)));
-    if (hundredScale || unitScale) {
+    if (!milestonesOnly && (hundredScale || unitScale)) {
       const scale = hundredScale ? 100 : 1;
       const value = percent(current / scale);
       if (mode !== "detail" || !hasTarget) return value;

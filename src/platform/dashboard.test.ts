@@ -1128,7 +1128,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
     ({ read, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, routeChain, titleFor, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
-      number, percent, hoursText, goalMetric, fleetCard, pulseLaneSummary, pulseTile, chart, analyticsMultiples,
+      number, percent, hoursText, goalMetric, laneGoalContent, fleetCard, pulseLaneSummary, pulseTile, chart, analyticsMultiples,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
@@ -3709,6 +3709,18 @@ test("Goal metrics preserve count labels and handle lanes without progress", asy
   assert.equal(functions.goalMetric(completed), "");
   assert.equal(cardProgress({ ...entry, goal: completed }), "100%");
   assert.equal(pulseProgress({ ...entry, goal: completed }), "100%");
+
+  const laneMilestones = (metric: object) => {
+    const [summary]: PreviewTestElement[] = functions.laneGoalContent(metric, lane, new Set());
+    return summary.querySelector(".goal-more")?.textContent;
+  };
+  const completedMilestones = { ...goal, metricUnit: "milestones", completedAt: occurredAt };
+  assert.equal(functions.goalMetric(completedMilestones), "2/4 milestones");
+  assert.equal(laneMilestones(completedMilestones), "2 / 4 milestones");
+  assert.equal(cardProgress({ ...entry, goal: completedMilestones }), "100%");
+  assert.equal(pulseProgress({ ...entry, goal: completedMilestones }), "100%");
+  assert.equal(laneMilestones({ ...completedMilestones, metricCurrent: undefined }), undefined);
+  assert.equal(laneMilestones({ ...goal, metricUnit: "milestones", metricCurrent: 0.5, metricTarget: 1 }), "0.5 / 1 milestones");
 });
 
 test("Lanes prefers the newest unfinished goal over older unfinished and completed goals", async () => {
