@@ -1015,12 +1015,15 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
     if (db !== undefined && socket !== undefined) throw new UsageError("choose --db or --socket");
     if (command === "goal audit-drift") {
       if (flags.has("--judge-config") && flags.get("--judge-config")?.trim() === "") throw new UsageError("--judge-config requires a non-empty path");
-      const auditStore = PlatformStore.open(db ?? defaultPlatformDbPath(env));
-      try {
-        const result = await runGoalDriftAudit(auditStore, { dryRun: flags.has("--dry-run"), judgeConfig: flags.get("--judge-config"), env });
+      const request = { dryRun: flags.has("--dry-run"), judgeConfig: flags.get("--judge-config") };
+      if (socket !== undefined) {
+        const result = await new PlatformApiClient(socket).request("POST", "/v1/goals/audit-drift", request);
         stdout.write(`${JSON.stringify(result)}\n`);
         return 0;
-      } finally { auditStore.close(); }
+      }
+      const auditStore = PlatformStore.open(db ?? defaultPlatformDbPath(env));
+      try { stdout.write(`${JSON.stringify(await runGoalDriftAudit(auditStore, { ...request, env }))}\n`); return 0; }
+      finally { auditStore.close(); }
     }
     if (command === "pilot-attempts record" && db !== undefined) throw new UsageError("pilot-attempts record requires the platform socket");
     if (command === "owner-interactions collect") {
