@@ -112,7 +112,7 @@ function inspectPage() {
     if (![...range.getClientRects()].some(({ width, height }) => width > 0 && height > 0)) continue;
     const computed = style(element);
     const size = parseFloat(computed.fontSize);
-    if (size < 15 && element.closest(".analytics-switch[role=tablist], .analytics-mobile-bar, .analytics-panel")) {
+    if (size < 15 && element.closest(".analytics-switch[role=tablist], .analytics-topbar-view, .analytics-topbar-controls, .analytics-panel")) {
       issues.push({ rule: "analytics-text-size", element: name(element), label: label.slice(0, 100), size, minimum: 15 });
     }
     const large = size >= 24 || (size >= 18.6667 && Number(computed.fontWeight) >= 700);
@@ -154,6 +154,17 @@ function inspectPage() {
   for (const row of scope.querySelectorAll(".analytics-row")) {
     if (participates(row) && row.scrollWidth > row.clientWidth) {
       issues.push({ rule: "analytics-row-overflow", element: name(row), width: row.clientWidth, scrollWidth: row.scrollWidth });
+    }
+  }
+  for (const short of scope.querySelectorAll(".analytics-scrub-short")) {
+    if (!participates(short)) continue;
+    const scrub = short.closest(".analytics-scrub");
+    const nav = scrub.querySelector(".analytics-scrub-nav");
+    const { top, bottom } = scrub.getBoundingClientRect();
+    const navBounds = nav.getBoundingClientRect();
+    if (short.scrollWidth > short.clientWidth || scrub.scrollWidth > scrub.clientWidth ||
+      short.getBoundingClientRect().bottom < navBounds.top || bottom - top > navBounds.height + 1) {
+      issues.push({ rule: "analytics-scrub-overflow", label: short.textContent, width: short.clientWidth, scrollWidth: short.scrollWidth });
     }
   }
   return {
@@ -225,6 +236,32 @@ async function inspectAnalyticsTabs(page, state) {
   }
 }
 
+async function inspectHomeAlerts(page, state, label) {
+  const disclosure = page.locator(".pulse-problems-btn");
+  const sheet = page.locator("#pulse-alert-sheet");
+  if (!(await disclosure.isVisible()) || !(await sheet.count())) return;
+  const initiallyExpanded = (await disclosure.getAttribute("aria-expanded")) === "true";
+  const save = async (section) => {
+    const audit = await page.evaluate(inspectPage);
+    state.issues.push(...audit.issues.map((issue) => ({ ...issue, section })));
+    if (state.width === 390) {
+      const screenshot = `${label}/home-${section}-390-${state.colorScheme}.png`;
+      await page.screenshot({ path: join(output, screenshot), animations: "disabled" });
+      (state.alertScreenshots ??= []).push(screenshot);
+    }
+  };
+  if (!initiallyExpanded) await disclosure.click();
+  await save("alerts");
+  const firstAlert = page.locator("#pulse-problems-list .pulse-row").first();
+  if (!(await firstAlert.isVisible())) throw new Error("Expanded Home alerts are hidden");
+  await firstAlert.click();
+  await page.locator("#pulse-alert-sheet[open]").waitFor();
+  await save("alert-detail");
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden" });
+  if (!initiallyExpanded) await disclosure.click();
+}
+
 async function capture(browser, label, url) {
   const report = { expectedStates: states.length, states: [], errors: [] };
   await mkdir(join(output, label), { recursive: true });
@@ -256,8 +293,9 @@ async function capture(browser, label, url) {
       if (!(await stat(path)).size) throw new Error("Audit screenshot is empty");
       state.screenshot = screenshot;
       if (flow === "home") {
+        await inspectHomeAlerts(page, state, label);
         const areas = page.locator(".pulse-clear-btn");
-        if (await areas.count()) {
+        if (await areas.count() && await areas.isVisible()) {
           await areas.click();
           const expanded = await page.evaluate(inspectPage);
           state.issues.push(...expanded.issues.map((issue) => ({ ...issue, section: "Health areas" })));

@@ -399,7 +399,7 @@ test("Factory ingestion accepts verified merges and aggregate owner interactions
 });
 
 test("Factory GET validates range, granularity and custom UTC boundaries", async (t) => {
-  const { client } = await fixture(t);
+  const { client } = await fixture(t, () => "2026-11-03T08:20:00Z");
   const get = (query = "") => client.request<FactoryRangeMetrics>("GET", `/v1/factory${query}`);
   const getAnalytics = (query: string): Promise<AnalyticsSummaryResponse> => client.request("GET", `/v1/analytics/summary${query}`);
   for (const [query, range, granularity, count] of [
@@ -428,6 +428,13 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
     assert.equal(summary.granularity, result.granularity);
     assert.equal(summary.delivery.priorRange?.series.length ?? null, granularity === "day" && range !== "24h" ? count : null);
   }
+  const today = await get("?range=today&tz=Asia%2FShanghai");
+  assert.equal(today.range, "today");
+  assert.equal(today.granularity, "hour");
+  assert.equal(today.series.at(-1)?.partial, true);
+  const todaySummary = await getAnalytics("?range=today&tz=Asia%2FShanghai");
+  assert.equal(todaySummary.delivery.priorRange?.series.length, today.series.length);
+  assert.equal(todaySummary.delivery.completeDelta?.comparisonBasis, "same_time_yesterday");
   const custom = await get("?from=2026-11-02T10:15%2B08:00&to=2026-11-02T04:30Z&granularity=hour");
   assert.equal(custom.from, "2026-11-02T02:15:00.000Z");
   assert.equal(custom.to, "2026-11-02T04:30:00.000Z");
@@ -436,7 +443,8 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
   assert.equal(summary.from, custom.from);
   assert.equal(summary.to, custom.to);
   assert.deepEqual(summary.delivery, { priorRange: null, completeDelta: null, mergedPrsByRepo: [] });
-  assert.deepEqual(summary.cost, { digest: null });
+  assert.deepEqual(summary.cost, { digest: null, completeDelta: null,
+    todayCompare: { currentUsd: null, priorUsd: null, mode: "yesterday" } });
   assert.deepEqual(summary.quality, {
     pilotSummary: { total: 0, accepted: 0, failed: 0, earlyStop: 0, blocked: 0, byTier: [], byReason: [] },
     repoChecks: [], policyEvents: [], openFriction: [], datedAudits: [],

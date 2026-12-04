@@ -897,7 +897,7 @@ function factoryBoundary(value: string, field: string, zone: Calendar): number {
 function factoryWindow(options: FactoryRangeOptions, now: number, zone: Calendar) {
   const custom = options.from !== undefined || options.to !== undefined;
   const preset = factoryRanges.find((range) => range === (options.range ?? "7d"));
-  if (preset === undefined && !(custom && options.range === "custom")) throw new PlatformValidationError("range must be 24h, 7d, 14d, or 30d");
+  if (preset === undefined && !(custom && options.range === "custom")) throw new PlatformValidationError("range must be today, 24h, 7d, 14d, or 30d");
   if (custom && ((options.range !== undefined && options.range !== "custom") || options.from === undefined || options.to === undefined)) {
     throw new PlatformValidationError("provide either range or both from and to");
   }
@@ -905,18 +905,19 @@ function factoryWindow(options: FactoryRangeOptions, now: number, zone: Calendar
   const customFrom = options.from === undefined ? 0 : factoryBoundary(options.from, "from", zone);
   const customTo = options.to === undefined ? 0 : factoryBoundary(options.to, "to", zone);
   const dateSpan = isAdoptionDay(options.from) && isAdoptionDay(options.to) ? Date.parse(options.to) - Date.parse(options.from) : null;
-  const span = custom ? customTo - customFrom : rangeHours[preset!] * hourMs;
+  const span = custom ? customTo - customFrom : preset === "today" ? now - zone.start(zone.day(now)) + hourMs : rangeHours[preset!] * hourMs;
   if (span <= 0 || (dateSpan ?? span) > 90 * dayMs) throw new PlatformValidationError("from must precede to by at most 90 days");
 
-  const requested = options.granularity ?? (custom ? ((dateSpan ?? span) <= 48 * hourMs ? "hour" : "day") : preset === "24h" ? "hour" : "day");
+  const requested = preset === "today" ? "hour" : options.granularity ?? (custom ? ((dateSpan ?? span) <= 48 * hourMs ? "hour" : "day") : preset === "24h" ? "hour" : "day");
   const granularity = factoryGranularities.find((value) => value === requested);
   if (granularity === undefined) throw new PlatformValidationError("granularity must be hour or day");
   const hourly = granularity === "hour";
   const endDay = offsetDay(zone.day(now), 1);
   const calendarPreset = !hourly && (preset !== "24h" || zone.timeZone !== "UTC");
   const end = custom ? customTo : calendarPreset ? zone.start(endDay)
-    : Math.ceil(now / (hourly ? hourMs : dayMs)) * (hourly ? hourMs : dayMs);
-  const start = custom ? customFrom : calendarPreset ? zone.start(offsetDay(endDay, -span / dayMs)) : end - span;
+    : Math.ceil((now + (preset === "today" ? 1 : 0)) / (hourly ? hourMs : dayMs)) * (hourly ? hourMs : dayMs);
+  const start = custom ? customFrom : preset === "today" ? zone.start(zone.day(now))
+    : calendarPreset ? zone.start(offsetDay(endDay, -span / dayMs)) : end - span;
   const firstHour = Math.floor(start / hourMs) * hourMs;
   const hourCount = Math.ceil((end - firstHour) / hourMs);
   if (hourly && hourCount > 168) throw new PlatformValidationError("hourly ranges may contain at most 168 buckets");
@@ -953,6 +954,12 @@ function sumFactoryDays(days: FactoryDay[]) {
 type AnalyticsTotalField = "shippedUnits" | "mergedPrs" | "completedGoals" | "ownerInteractions" | "decisionPrompts" | "pricedUsd";
 type AnalyticsTotals = Record<AnalyticsTotalField, number> & { costPerUnit: number | null; interactionsPerUnit: number | null };
 
+function factorySpendValues(spend: Pick<SpendBucketRollup, "pricedUsd" | "pricedSteps" | "unpricedSteps"> | undefined, units: number) {
+  const pricedUsd = spend?.pricedSteps ? spend.pricedUsd : null;
+  return { pricedUsd, pricedSteps: spend?.pricedSteps ?? null, unpricedSteps: spend?.unpricedSteps ?? null,
+    costPerUnit: pricedUsd !== null && units > 0 ? pricedUsd / units : null };
+}
+
 function analyticsTotals(series: FactorySeriesBucket[]): AnalyticsTotals {
   const sum = (field: AnalyticsTotalField): number => series.reduce((total, bucket): number => total + (bucket[field] ?? 0), 0);
   const shippedUnits = sum("shippedUnits");
@@ -966,7 +973,7 @@ function analyticsTotals(series: FactorySeriesBucket[]): AnalyticsTotals {
   };
 }
 
-function analyticsCompleteDelta(current: FactorySeriesBucket[], prior: FactorySeriesBucket[], localDays: boolean): AnalyticsSummary["delivery"]["completeDelta"] {
+function analyticsCompleteDelta(current: FactorySeriesBucket[], prior: FactorySeriesBucket[], localDays: boolean, hourly = false): AnalyticsSummary["delivery"]["completeDelta"] {
   const days: FactorySeriesBucket[] = [];
   const priorDays: FactorySeriesBucket[] = [];
   for (const [index, day] of current.entries()) {
@@ -979,10 +986,10 @@ function analyticsCompleteDelta(current: FactorySeriesBucket[], prior: FactorySe
   const previous = analyticsTotals(priorDays);
   const totals = analyticsTotals(days);
   const paired = [...days, ...priorDays];
-  const interactionsAvailable = !localDays || paired.every(({ ownerInteractions }) => ownerInteractions !== null);
-  const spendAvailable = !localDays || paired.every(({ pricedSteps }) => pricedSteps !== null);
+  const interactionsAvailable = !localDays && !hourly || paired.every(({ ownerInteractions }) => ownerInteractions !== null);
+  const spendAvailable = !localDays && !hourly || paired.every(({ pricedSteps }) => pricedSteps !== null);
   return {
-    completeDays: days.length, ...totals,
+    completeDays: hourly ? 0 : days.length, ...(hourly ? { completeHours: days.length, comparisonBasis: "same_time_yesterday" as const } : {}), ...totals,
     ownerInteractions: interactionsAvailable ? totals.ownerInteractions : null,
     decisionPrompts: interactionsAvailable ? totals.decisionPrompts : null,
     interactionsPerUnit: interactionsAvailable ? totals.interactionsPerUnit : null,
@@ -995,6 +1002,30 @@ function analyticsCompleteDelta(current: FactorySeriesBucket[], prior: FactorySe
     priorPricedUsd: spendAvailable ? previous.pricedUsd : null,
     priorCostPerUnit: spendAvailable ? previous.costPerUnit : null,
   };
+}
+
+function analyticsCostCompleteDelta(current: FactorySpendBucket[], prior: FactorySpendBucket[], daysBack: number, hourly = false): AnalyticsSummary["cost"]["completeDelta"] {
+  const priorByDay = new Map(prior.map((day) => [day.bucket, day]));
+  const pairs = current.flatMap((day) => {
+    const before = priorByDay.get(hourly ? hourKey(Date.parse(`${day.bucket}:00:00Z`) - dayMs) : offsetDay(day.bucket, -daysBack));
+    return day.partial || day.pricedSteps === null || !before || before.partial || before.pricedSteps === null
+      ? [] : [[day, before] as const];
+  });
+  if (!pairs.length) return null;
+  const total = (index: 0 | 1) => {
+    const days = pairs.map((pair) => pair[index]);
+    const pricedUsd = days.some((day) => day.pricedUsd !== null)
+      ? days.reduce((sum, day) => sum + (day.pricedUsd ?? 0), 0) : null;
+    const shippedUnits = days.reduce((sum, day) => sum + day.shippedUnits, 0);
+    const pricedSteps = days.reduce((sum, day) => sum + (day.pricedSteps ?? 0), 0);
+    const unpricedSteps = days.reduce((sum, day) => sum + (day.unpricedSteps ?? 0), 0);
+    return { pricedUsd, costPerUnit: pricedUsd === null ? null : ratio(pricedUsd, shippedUnits),
+      pricedShare: ratio(pricedSteps, pricedSteps + unpricedSteps) };
+  };
+  const { pricedUsd: priorPricedUsd, costPerUnit: priorCostPerUnit, pricedShare: priorPricedShare } = total(1);
+  return { completeDays: hourly ? 0 : pairs.length,
+    ...(hourly ? { completeHours: pairs.length, comparisonBasis: "same_time_yesterday" as const } : {}),
+    ...total(0), priorPricedUsd, priorCostPerUnit, priorPricedShare };
 }
 
 export function validateHostEndpoint(endpointUrl: string): string {
@@ -2831,11 +2862,14 @@ export class PlatformStore {
     };
   }
 
-  private factoryPartialDayInteractions(start: number, end: number, hostCount: number): OwnerInteractionCounts | null {
+  private factoryPartialDayInteractions(start: number, end: number, hostCount: number) {
     if (start % hourMs !== 0 || end % hourMs !== 0) return null;
-    const row = this.get<OwnerInteractionCounts & { samples: number }>(`SELECT count(*) AS samples, ${ownerInteractionSums}
-      FROM owner_interaction_hourly WHERE hour_utc >= ? AND hour_utc < ?`, hourKey(start), hourKey(end))!;
-    return row.samples === hostCount * (end - start) / hourMs ? row : null;
+    const row = this.get<OwnerInteractionCounts & { samples: number; hours: number; latestHour: string | null }>(`SELECT count(*) AS samples,
+      count(DISTINCT hour_utc) AS hours, max(hour_utc) AS latestHour, ${ownerInteractionSums}
+      FROM owner_interaction_hourly WHERE hour_utc IN (
+        SELECT hour_utc FROM owner_interaction_hourly WHERE hour_utc >= ? AND hour_utc < ?
+        GROUP BY hour_utc HAVING count(*) = ?)`, hourKey(start), hourKey(end), hostCount)!;
+    return row.samples > 0 ? row : null;
   }
 
   private factorySpendRows(granularity: "day" | "hour", first: string, last: string) {
@@ -2843,6 +2877,39 @@ export class PlatformStore {
       priced_usd_est AS pricedUsd, priced_steps AS pricedSteps, unpriced_steps AS unpricedSteps,
       observed_at AS observedAt FROM spend_bucket_rollup
       WHERE granularity = ? AND source = 'semon' AND bucket >= ? AND bucket <= ?`, granularity, first, last);
+  }
+
+  private factoryUtcSpendSeries(first: string, last: string, now: number): FactorySpendBucket[] {
+    const from = new Date(first).toISOString();
+    const to = new Date(offsetDay(last, 1)).toISOString();
+    const merges = new Map(this.factoryMergeBuckets(from, to, 10).map(({ bucket, count }) => [bucket, count]));
+    const goals = new Map(this.factoryGoalBuckets(from, to, 10).map(({ bucket, count }) => [bucket, count]));
+    const spendRows = new Map(this.factorySpendRows("day", first, last).map((row) => [row.bucket, row]));
+    return dayBuckets(Date.parse(from), Date.parse(to), calendarZone()).map(({ bucket, until }) => {
+      const shippedUnits = (merges.get(bucket) ?? 0) + (goals.get(bucket) ?? 0);
+      return { bucket, label: bucket.slice(5), partial: until > now, shippedUnits, ...factorySpendValues(spendRows.get(bucket), shippedUnits) };
+    });
+  }
+
+  private analyticsTodaySpend(now: number): AnalyticsSummary["cost"]["todayCompare"] {
+    const today = utcDay(now);
+    const yesterday = offsetDay(today, -1);
+    const lastHour = Math.floor(now / hourMs) * hourMs - hourMs;
+    const elapsedHours = (lastHour + hourMs - Date.parse(today)) / hourMs;
+    const metered = (rows: SpendBucketRollup[]) => {
+      const prices = rows.flatMap(({ pricedUsd, pricedSteps }) => pricedUsd !== null && pricedSteps > 0 ? [pricedUsd] : []);
+      return prices.length ? prices.reduce((sum, price) => sum + price, 0) : null;
+    };
+    if (elapsedHours > 0) {
+      const current = this.factorySpendRows("hour", `${today}T00`, hourKey(lastHour));
+      const prior = this.factorySpendRows("hour", `${yesterday}T00`, hourKey(lastHour - dayMs));
+      if (current.length === elapsedHours && prior.length === elapsedHours) {
+        return { currentUsd: metered(current), priorUsd: metered(prior), mode: "same_time_yesterday" };
+      }
+    }
+    const days = this.factorySpendRows("day", yesterday, today);
+    return { currentUsd: metered(days.filter(({ bucket }) => bucket === today)),
+      priorUsd: metered(days.filter(({ bucket }) => bucket === yesterday)), mode: "yesterday" };
   }
 
   readFactoryMetricsForRange(options: FactoryRangeOptions = {}, nowIso = this.now()): FactoryRangeMetrics {
@@ -2899,34 +2966,42 @@ export class PlatformStore {
           unpricedSteps: row.unpricedSteps + (prior?.unpricedSteps ?? 0),
         });
       }
-      const spendValues = (spend: Pick<SpendBucketRollup, "pricedUsd" | "pricedSteps" | "unpricedSteps"> | undefined, units: number) => {
-        const pricedUsd = spend?.pricedSteps ? spend.pricedUsd : null;
-        return { pricedUsd, pricedSteps: spend?.pricedSteps ?? null, unpricedSteps: spend?.unpricedSteps ?? null,
-          costPerUnit: pricedUsd !== null && units > 0 ? pricedUsd / units : null };
-      };
       let observedMs = 0;
+      let observedThroughAt: string | null = null;
       const series: FactorySeriesBucket[] = buckets.map(({ bucket, time, until }) => {
         const label = hourly ? zone.hourLabel(time) : bucket.slice(5);
         const mergedPrs = mergesByBucket.get(bucket) ?? 0;
         const completedGoals = goalsByBucket.get(bucket) ?? 0;
         const shippedUnits = mergedPrs + completedGoals;
         const output = { bucket, label, mergedPrs, completedGoals, shippedUnits,
-          partial: time < start || until > Math.min(end, now), ...spendValues(spendByBucket.get(bucket), shippedUnits) };
+          partial: time < start || until > Math.min(end, now), ...factorySpendValues(spendByBucket.get(bucket), shippedUnits) };
         const bucketObservedMs = Math.max(0, Math.min(until, end, now) - Math.max(time, start, coverageStart ?? start));
         if (!hourly && (coverageStart === null || bucketObservedMs === 0)) return { ...output, ...missingInteractions };
         const stored = interactionsByBucket.get(bucket);
         if (hourly && stored?.hosts !== hostCount) return { ...output, ...missingInteractions };
         let counts: OwnerInteractionCounts | null = stored ?? emptyOwnerCounts;
+        let completeHours: number | null = null;
+        let latestHour: string | null = null;
         if (source === "native_t3" && localDays) {
           const first = firstWholeHour(Math.max(time, start));
           const last = firstWholeHour(Math.min(until, observedEnd));
-          counts = first < last ? this.factoryPartialDayInteractions(first, last, hostCount) : null;
+          const observed = first < last ? this.factoryPartialDayInteractions(first, last, hostCount) : null;
+          completeHours = observed?.hours ?? null;
+          latestHour = observed?.latestHour ?? null;
+          counts = observed && (output.partial || observed.hours === (last - first) / hourMs) ? observed : null;
         } else if (source === "native_t3" && (time < start || until > end)) {
           // Whole hours can reconstruct a clipped UTC day. Native rollups have no finer timestamps.
-          counts = hourly ? null : this.factoryPartialDayInteractions(Math.max(time, start), Math.min(until, end), hostCount);
+          const observed = hourly ? null : this.factoryPartialDayInteractions(Math.max(time, start), Math.min(until, end), hostCount);
+          completeHours = observed?.hours ?? null;
+          counts = observed;
         }
         if (counts === null) return { ...output, ...missingInteractions };
-        observedMs += bucketObservedMs;
+        observedMs += completeHours === null ? bucketObservedMs : completeHours * hourMs;
+        if (hourly) observedThroughAt = new Date(until).toISOString();
+        if (localDays && latestHour && completeHours !== (firstWholeHour(Math.min(until, observedEnd)) - firstWholeHour(Math.max(time, start))) / hourMs) {
+          const endOfHour = Date.parse(`${latestHour}:00:00Z`) + hourMs;
+          observedThroughAt = new Date(endOfHour).toISOString();
+        }
         const { typedMessages, cardAnswers, secretPrompts, secretSaved } = counts;
         const cardPrompts = counts.cardPrompts ?? cardAnswers;
         const decisionPrompts = cardPrompts + secretPrompts;
@@ -2936,7 +3011,7 @@ export class PlatformStore {
       const sum = (field: Exclude<keyof FactoryBucket, "bucket" | "label">) =>
         series.reduce((total, item) => total + (item[field] ?? 0), 0);
       const allObserved = series.every((item) => item.ownerInteractions !== null);
-      const interactionsAvailable = hourly ? allObserved : observedMs > 0;
+      const interactionsAvailable = observedMs > 0;
       const totals = interactionsAvailable ? {
         typedMessages: sum("typedMessages"), cardAnswers: sum("cardAnswers"), cardPrompts: sum("cardPrompts"), secretPrompts: sum("secretPrompts"),
         secretSaved: sum("secretSaved"), decisionPrompts: sum("decisionPrompts"), ownerInteractions: sum("ownerInteractions"),
@@ -2952,19 +3027,8 @@ export class PlatformStore {
         const utcToday = Date.parse(utcDay(now));
         const utcBuckets = range === "custom" ? dayBuckets(start, end, utc)
           : dayBuckets(utcToday - (buckets.length - 1) * dayMs, utcToday + dayMs, utc);
-        const first = utcBuckets[0]!.bucket;
-        const last = utcBuckets.at(-1)!.bucket;
-        const utcFrom = new Date(utcBuckets[0]!.time).toISOString();
-        const utcTo = new Date(utcBuckets.at(-1)!.until).toISOString();
-        const utcMerges = new Map(this.factoryMergeBuckets(utcFrom, utcTo, 10).map(({ bucket, count }) => [bucket, count]));
-        const utcGoals = new Map(this.factoryGoalBuckets(utcFrom, utcTo, 10).map(({ bucket, count }) => [bucket, count]));
-        const utcSpend = new Map(this.factorySpendRows("day", first, last).map((row) => [row.bucket, row]));
-        spendUnits = 0;
-        spendSeries = utcBuckets.map(({ bucket, until }) => {
-          const units = (utcMerges.get(bucket) ?? 0) + (utcGoals.get(bucket) ?? 0);
-          spendUnits += units;
-          return { bucket, label: bucket.slice(5), partial: until > now, ...spendValues(utcSpend.get(bucket), units) };
-        });
+        spendSeries = this.factoryUtcSpendSeries(utcBuckets[0]!.bucket, utcBuckets.at(-1)!.bucket, now);
+        spendUnits = spendSeries.reduce((sum, day) => sum + day.shippedUnits, 0);
       }
       const spendBuckets = spendSeries ?? series;
       const sumSpend = (key: "pricedSteps" | "unpricedSteps" | "pricedUsd") =>
@@ -2975,6 +3039,9 @@ export class PlatformStore {
       const bucketsMissingSpend = spendBuckets.length - bucketsWithSpend;
       const pricedUsd = spendBuckets.some((item) => item.pricedUsd !== null) ? sumSpend("pricedUsd") : null;
       const ownerResponses = interactionsAvailable ? sum("typedMessages") + sum("cardAnswers") + sum("secretSaved") : null;
+      const missingSince = !interactionsAvailable && source === "native_t3"
+        ? this.get<{ lastSyncedAt: string | null }>("SELECT min(last_synced_at) AS lastSyncedAt FROM owner_interaction_source")?.lastSyncedAt ?? null
+        : null;
       const observedDays = round2(observedMs / dayMs);
       const perUnit = (count: number | null, round: (value: number) => number) =>
         count === null || shippedUnits === 0 ? null : round(count / shippedUnits);
@@ -2996,10 +3063,20 @@ export class PlatformStore {
         ...(spendSeries ? { spendSeries } : {}), s5BaselinePerBucket: hourly ? round1(s5PromptBaselinePerDay / 24) : s5PromptBaselinePerDay,
         spend: { pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
           costPerUnit: pricedUsd !== null && spendUnits > 0 ? pricedUsd / spendUnits : null,
-          bucketsWithSpend, bucketsMissingSpend, partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0 },
+          bucketsWithSpend, bucketsMissingSpend, partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0,
+          ...(pricedUsd === null || spendUnits === 0 ? {
+            missingReason: pricedUsd === null ? "No metered spend in this range" : "No shipped units in this range",
+            missingSince: null } : {}) },
         ...(hourly ? { hourlyAvailable: allObserved } : {}),
         ownerInteractionsPerUnit: { ...totals, mergedPrs, completedGoals, shippedUnits, ownerResponses,
           source, coverageStartAt, hostCount, s5BaselineSource: s5PromptBaselineSource, observedDays,
+          ...((hourly || localDays && observedThroughAt) ? { observedThroughAt } : {}),
+          ...(!interactionsAvailable || shippedUnits === 0 ? {
+            missingReason: !interactionsAvailable ? coverageStartAt === null ? "Owner interaction feed not synced yet"
+                : missingSince !== null && now - Date.parse(missingSince) > 2 * hourMs
+                  ? "Owner interaction feed stopped" : "Waiting for hourly sync"
+              : "No shipped units in this range",
+            missingSince } : {}),
           interactionsPerDay: totals.ownerInteractions === null || observedMs === 0 ? null : round1(totals.ownerInteractions * dayMs / observedMs),
           decisionPromptsPerDay: totals.decisionPrompts === null || observedMs === 0 ? null : round1(totals.decisionPrompts * dayMs / observedMs),
           value: perUnit(totals.ownerInteractions, round2), responsesPerUnit: perUnit(ownerResponses, round2) },
@@ -3022,25 +3099,45 @@ export class PlatformStore {
       const localDays = granularity === "day" && timeZone !== "UTC";
       const zone = calendarZone(timeZone);
       const firstDay = current.series[0]!.bucket;
+      const today = range === "today";
       const priorDay = localDays && fromMs === zone.start(firstDay)
         ? offsetDay(firstDay, -Math.min(current.series.length, 90)) : null;
-      const priorFrom = new Date(priorDay === null ? fromMs - (Date.parse(to) - fromMs) : zone.start(priorDay)).toISOString();
-      const priorOptions = priorDay === null ? { from: priorFrom, to: from } : { from: priorDay, to: firstDay };
-      const prior = granularity === "day" && range !== "24h" && (!localDays || priorDay !== null)
+      const priorFrom = new Date(today ? zone.start(offsetDay(zone.day(fromMs), -1))
+        : priorDay === null ? fromMs - (Date.parse(to) - fromMs) : zone.start(priorDay)).toISOString();
+      const priorTo = today ? new Date(Date.parse(to) - dayMs).toISOString() : from;
+      const priorOptions = priorDay === null ? { from: priorFrom, to: priorTo } : { from: priorDay, to: firstDay };
+      const prior = (today || granularity === "day" && range !== "24h" && (!localDays || priorDay !== null))
         ? this.readFactoryMetricsForRange({ ...priorOptions, granularity, tz: timeZone }, nowIso) : null;
       const priorRange = prior === null ? null : {
         from: prior.from, to: prior.to, series: prior.series,
         ...(localDays ? { spendTimeZone: prior.spendTimeZone } : {}),
       };
-      const completeDelta = priorRange === null ? null : analyticsCompleteDelta(current.series, priorRange.series, localDays);
+      const completeDelta = priorRange === null ? null : analyticsCompleteDelta(current.series, priorRange.series, localDays, today);
+      const now = Date.parse(nowIso);
+      let costDelta: AnalyticsSummary["cost"]["completeDelta"] = null;
+      if (prior !== null) {
+        const daysBack = today ? 1 : (Date.parse(firstDay) - Date.parse(prior.series[0]!.bucket)) / dayMs;
+        let currentSpend = current.spendSeries ?? current.series;
+        let priorSpend = prior.spendSeries ?? prior.series;
+        if (spendTimeZone !== prior.spendTimeZone) {
+          // Compare both periods on UTC day rollups when only one has a full set of hourly rows.
+          const firstUtc = range === "custom" ? utcDay(fromMs) : offsetDay(utcDay(now), 1 - current.series.length);
+          const lastUtc = range === "custom" ? utcDay(Date.parse(to) - 1) : utcDay(now);
+          currentSpend = current.spendSeries ?? this.factoryUtcSpendSeries(firstUtc, lastUtc, now);
+          priorSpend = prior.spendSeries ?? this.factoryUtcSpendSeries(offsetDay(firstUtc, -daysBack), offsetDay(lastUtc, -daysBack), now);
+        }
+        costDelta = analyticsCostCompleteDelta(currentSpend, priorSpend, daysBack, today);
+      }
       const mergedPrsByRepo = this.all<AnalyticsSummary["delivery"]["mergedPrsByRepo"][number]>(`SELECT repository,
         count(*) FILTER (WHERE merged_at >= ?) AS current, count(*) FILTER (WHERE merged_at < ?) AS prior
         FROM github_merged_pr WHERE merged_at >= ? AND merged_at < ? GROUP BY repository
-        ORDER BY current DESC, prior DESC, repository ASC LIMIT 10`, from, from, priorFrom, to);
+        HAVING count(*) FILTER (WHERE merged_at >= ?) > 0 OR count(*) FILTER (WHERE merged_at < ?) > 0
+        ORDER BY current DESC, prior DESC, repository ASC LIMIT 10`, from, priorTo, priorFrom, to, from, priorTo);
       const digest = this.get<{ payload_json: string }>("SELECT payload_json FROM spend_digest_readout ORDER BY date_utc DESC LIMIT 1");
       return {
         range, from, to, granularity, timeZone, timeZoneOffset, spendTimeZone, delivery: { priorRange, completeDelta, mergedPrsByRepo },
-        cost: { digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))) },
+        cost: { digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))),
+          completeDelta: costDelta, todayCompare: this.analyticsTodaySpend(now) },
         quality: this.readAnalyticsQuality(from, to),
         adoption: {
           trafficDaily: this.all(`WITH recent AS (

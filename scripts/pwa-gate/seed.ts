@@ -82,6 +82,9 @@ export function seedPreview(store: PlatformStore, now: Date) {
   const repository = "example-org/release";
   store.recordGitHubPrCheck(repository, 12, { headSha: "a".repeat(40), isDraft: false,
     rollupState: "pending", totalChecks: 2, failedChecks: 0 });
+  store.recordPolicyEvent({ ruleCode: "two_failure_stop", laneId: "release",
+    summary: "Release Engineering · example-org/release#42: 2/7 checks failed (4 consecutive heads)",
+    detail: { repository, number: 42, consecutiveFailures: 4 } });
   store.upsertGitHubMergedPrs([{ repository, number: 11, mergedAt: startedAt, headSha: "b".repeat(40), baseRef: "main" }]);
   store.recordGitHubPrCheck(repository, 11, { headSha: "b".repeat(40), isDraft: false,
     rollupState: "success", totalChecks: 2, failedChecks: 0, mergedChecked: true });

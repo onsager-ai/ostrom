@@ -17,6 +17,44 @@ flows:
         with: { locator: { css: '#view .pulse-tiles :text-is("Shipped today")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-tiles :text-is("Cost / unit")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.pulse-problems-btn[aria-expanded="false"]' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#pulse-problems-list' }, expected: hidden }
+      - uses: ui/click
+        with: { locator: { css: '.pulse-problems-btn' } }
+      - uses: ui/click
+        with: { locator: { css: '#pulse-problems-list button:has-text("Repeated failures")' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#pulse-alert-sheet[open] a[href="https://github.com/example-org/release/pull/42"]' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '#pulse-alert-close' } }
+      - uses: ui/click
+        with: { locator: { css: '.pulse-problems-btn' } }
+  home_desktop:
+    steps:
+      - uses: ui/assert-element
+        with: { locator: { css: '#view[data-view-ready="home"] .pulse-hero' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-pending-link:has-text("waiting")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-areas' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-lanes' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-tiles :text-is("Shipped today")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-tiles :text-is("Cost / unit")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.pulse-problems-btn[aria-expanded="true"]' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#pulse-problems-list' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '#pulse-problems-list button:has-text("Repeated failures")' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#pulse-alert-sheet[open] a[href="https://github.com/example-org/release/pull/42"]' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '#pulse-alert-close' } }
   lanes:
     steps:
       - uses: ui/assert-element
@@ -64,9 +102,9 @@ flows:
       - uses: ui/click
         with: { locator: { css: '.analytics-menu [role="menuitem"]:text-is("7d")' } }
       - uses: ui/click
-        with: { locator: { css: '.analytics-compare-mobile[aria-pressed="true"]:text-is("Compare")' } }
+        with: { locator: { css: '.analytics-compare-mobile[aria-pressed="true"][aria-label="Compare with previous period"]' } }
       - uses: ui/click
-        with: { locator: { css: '.analytics-compare-mobile[aria-pressed="false"]:text-is("Compare")' } }
+        with: { locator: { css: '.analytics-compare-mobile[aria-pressed="false"][aria-label="Compare with previous period"]' } }
       - uses: ui/assert-element
         with: { locator: { css: '.analytics-info-popover' }, expected: hidden }
       - uses: ui/click
@@ -75,6 +113,12 @@ flows:
         with: { locator: { css: '.analytics-info-popover p:text-is("How much are we shipping, and how little does it interrupt me?")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '.analytics-info-popover .card-freshness' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.analytics-info-popover .analytics-meta-note:has-text("Days in")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-delivery .analytics-meta-note:has-text("Days in")' }, expected: hidden }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-delivery .analytics-scrub-short' }, expected: visible }
       - uses: ui/click
         with: { locator: { css: '.analytics-info-btn[aria-expanded="true"]' } }
       - uses: ui/assert-element
@@ -336,7 +380,7 @@ criteria:
             uses: ui/emulate
             with: {viewport: { width: 1280, height: 900 }, color_scheme: light}
           - *load_home
-          - call: home
+          - call: home_desktop
           - *settled
           - *width
           - *theme
@@ -358,7 +402,7 @@ criteria:
             uses: ui/emulate
             with: {viewport: { width: 1280, height: 900 }, color_scheme: dark}
           - *load_home
-          - call: home
+          - call: home_desktop
           - *settled
           - *width
           - *theme

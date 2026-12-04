@@ -1990,6 +1990,10 @@ test("Analytics compares complete daily buckets at matching indices and ranks tr
   const today = store.readAnalyticsSummary({ from: "2026-12-04", to: "2026-12-05", granularity: "day" });
   assert.equal(today.delivery.priorRange?.series.length, 1);
   assert.equal(today.delivery.completeDelta, null);
+  store.upsertGitHubMergedPrs([{ repository: "org/gap", number: 99, mergedAt: "2026-12-03T18:00:00Z" }]);
+  const rollingToday = store.readAnalyticsSummary({ range: "today" });
+  assert.equal(rollingToday.delivery.mergedPrsByRepo.some(({ repository }) => repository === "org/gap"), false,
+    "a merge between the prior comparison cutoff and today must not produce a 0 (0) row");
   const clipped = store.readAnalyticsSummary({ from: "2026-12-02T12:00:00Z", to: "2026-12-03T12:00:00Z", granularity: "day" });
   assert.equal(clipped.delivery.completeDelta, null);
   assert(clipped.delivery.priorRange?.series.every(({ partial }) => partial));
@@ -2027,7 +2031,8 @@ test("Analytics projects the latest stored Semon digest and omits unusable optio
   assert.equal(digest.generatedAtUtc, latest.generated_at_utc);
   assert.deepEqual(digest.eodProjection, { elapsedDayFraction: 0.5, exactProjectedUsd: 20, exactPrev7dDailyUsd: 10,
     exactVs7dRatio: 2, combinedProjectedUsd: 30, combinedVs7dRatio: null });
-  assert.deepEqual(digest.pricingCoverage, { pricedPct: latest.pricing_coverage.priced_pct, exactPct: 55, proxyPct: 20,
+  assert.deepEqual(digest.pricingCoverage, { pricedPct: latest.pricing_coverage.priced_pct,
+    prev7dPricedPct: latest.pricing_coverage.prev_7d_priced_pct, exactPct: 55, proxyPct: 20,
     rangePct: null, unpricedPct: 25 });
   assert.deepEqual(digest.byLane.map(({ todayUsd }) => todayUsd), [9, 8, 7, 6, 6, 5, 4, 4, 3, 2]);
   assert.deepEqual(digest.byLane[0], { lane: "lane-9", todayUsd: 9, prev7dDailyAvgUsd: 2 });
@@ -2169,10 +2174,84 @@ test("windowed Factory KPIs use half-open timestamps and retain hourly source co
   const partial = store.readFactoryMetricsForRange(options);
   assert.equal(partial.hourlyAvailable, false);
   assert.deepEqual(partial.series.map(({ ownerInteractions }) => ownerInteractions), [7, null]);
-  assert.equal(partial.ownerEscalationsPerOutput.value, null);
+  assert.equal(partial.ownerEscalationsPerOutput.value, 2.5);
   const clipped = store.readFactoryMetricsForRange({ from: "2026-11-30T08:30:00Z", to });
   assert.equal(clipped.series[0]?.ownerInteractions, null);
   assert.equal(clipped.series[0]?.mergedPrs, 0);
+});
+
+test("Today compares completed local hours and a lagging host does not erase observed interactions", (t) => {
+  let now = "2026-12-03T07:56:00.000Z";
+  const store = memory(t, () => now);
+  const zero = { typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+  const hours = (host: string, current: boolean) => ["2026-12-02T06", "2026-12-02T07", "2026-12-03T06", "2026-12-03T07",
+    ...(current ? ["2026-12-03T08"] : [])].map((hourUtc) => ({ hourUtc, ...zero,
+    typedMessages: hourUtc === "2026-12-03T07" ? 2 : 1, cardAnswers: host === "a" ? 1 : 0 }));
+  store.upsertOwnerInteractionRollup({ hostId: "a", coverageStartAt: "2026-12-02T00:00:00Z", days: [], hours: hours("a", false) });
+  now = "2026-12-03T08:20:00.000Z";
+  for (const host of ["b", "c"]) store.upsertOwnerInteractionRollup({ hostId: host,
+    coverageStartAt: "2026-12-02T00:00:00Z", days: [], hours: hours(host, true) });
+  store.upsertGitHubMergedPrs([{ repository: "org/one", number: 1, mergedAt: "2026-12-03T07:10:00Z" },
+    { repository: "org/one", number: 2, mergedAt: "2026-12-02T07:10:00Z" }]);
+
+  const rolling = store.readFactoryMetricsForRange({ range: "24h" });
+  assert.equal(rolling.hourlyAvailable, false);
+  assert.equal(rolling.series.at(-1)?.ownerInteractions, null);
+  assert.equal(rolling.ownerInteractionsPerUnit.value !== null, true);
+  assert.equal(rolling.ownerInteractionsPerUnit.decisionPrompts !== null, true);
+
+  const today = store.readFactoryMetricsForRange({ range: "today", tz: "Asia/Shanghai" });
+  assert.equal(today.from, "2026-12-02T16:00:00.000Z");
+  assert.equal(today.to, "2026-12-03T09:00:00.000Z");
+  assert.equal(today.granularity, "hour");
+  assert.equal(today.series.length, 17);
+  assert.equal(today.series.at(-1)?.partial, true);
+  assert.equal(today.ownerInteractionsPerUnit.value !== null, true);
+  const spend: SpendRollup = { scopeKind: "team", scopeId: null, period: "daily", source: "semon", ...spendWindow("daily", now),
+    observedAt: now, sessionCount: 1, unpricedCount: 0, incompleteCount: 0, usdEst: 32, sourceReportedUsd: null,
+    billedUsd: null, preferredUsd: 32, coverage: "partial", snapshotId: null, asOf: null,
+    buckets: ["2026-12-01T16:00:00Z", "2026-12-02T16:00:00Z"].flatMap((start) =>
+      utcHours(start, new Date(Date.parse(start) + 17 * 3_600_000).toISOString()).map((bucket): SpendBucketRollup => ({
+        bucket, granularity: "hour", source: "semon", pricedUsd: 1, pricedSteps: 1, unpricedSteps: 0, observedAt: now }))) };
+  store.upsertSpendRollup(spend);
+  const summary = store.readAnalyticsSummary({ range: "today", tz: "Asia/Shanghai" });
+  assert.equal(summary.delivery.priorRange?.from, "2026-12-01T16:00:00.000Z");
+  assert.equal(summary.delivery.priorRange?.to, "2026-12-02T09:00:00.000Z");
+  assert.equal(summary.delivery.priorRange?.series.length, today.series.length);
+  assert.equal(summary.delivery.completeDelta?.comparisonBasis, "same_time_yesterday");
+  assert.equal(summary.delivery.completeDelta?.completeHours, 16);
+  assert.equal(summary.cost.completeDelta?.comparisonBasis, "same_time_yesterday");
+  assert.equal(summary.cost.completeDelta?.completeHours, 16);
+  assert.equal(summary.cost.completeDelta?.pricedUsd, 16);
+  assert.equal(summary.cost.completeDelta?.priorPricedUsd, 16);
+  assert.deepEqual(summary.delivery.mergedPrsByRepo, [{ repository: "org/one", current: 1, prior: 1 }]);
+  const localDays = store.readFactoryMetricsForRange({ range: "7d", tz: "Asia/Shanghai" });
+  assert.equal(localDays.series.at(-1)?.ownerInteractions !== null, true);
+  assert.equal(localDays.ownerInteractionsPerUnit.decisionPrompts !== null, true);
+});
+
+test("a host synced at 07:56 keeps the 08 hour out of hourly owner totals", (t) => {
+  let now = "2026-12-04T07:56:00.000Z";
+  const store = memory(t, () => now);
+  const zero = { cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+  store.upsertOwnerInteractionRollup({ hostId: "late", coverageStartAt: "2026-12-04T07:00:00Z", days: [],
+    hours: [{ hourUtc: "2026-12-04T07", typedMessages: 3, ...zero }] });
+  now = "2026-12-04T08:23:00.000Z";
+  for (const hostId of ["east", "west"]) store.upsertOwnerInteractionRollup({ hostId,
+    coverageStartAt: "2026-12-04T07:00:00Z", days: [], hours: [
+      { hourUtc: "2026-12-04T07", typedMessages: 2, ...zero },
+      { hourUtc: "2026-12-04T08", typedMessages: 9, ...zero },
+    ] });
+  const result = store.readFactoryMetricsForRange({ from: "2026-12-04T07:00:00Z", to: "2026-12-04T09:00:00Z" });
+  assert.equal(result.hourlyAvailable, false);
+  assert.deepEqual(result.series.map(({ ownerInteractions }) => ownerInteractions), [7, null]);
+  assert.equal(result.ownerInteractionsPerUnit.ownerInteractions, 7);
+  assert.equal(result.ownerInteractionsPerUnit.decisionPrompts, 0);
+  assert.equal(result.ownerInteractionsPerUnit.observedDays, 0.04);
+  assert.equal(result.ownerInteractionsPerUnit.observedThroughAt, "2026-12-04T08:00:00.000Z");
+  const local = store.readFactoryMetricsForRange({ range: "7d", tz: "Asia/Shanghai" });
+  assert.equal(local.ownerInteractionsPerUnit.observedThroughAt, "2026-12-04T08:00:00.000Z");
+  assert.equal(local.ownerInteractionsPerUnit.ownerInteractions, 7);
 });
 
 test("daily Factory interaction rates use only measured time after collection begins", (t) => {
@@ -2445,6 +2524,51 @@ test("local spend uses a single series for full hourly coverage and otherwise us
   assert.equal(hourly.spendTimeZone, "Asia/Shanghai");
   assert.deepEqual(hourly.series.slice(-1).map(({ bucket, label, pricedUsd }) =>
     [bucket, label, pricedUsd]), [["2026-12-03T18", "12-04 02:00", 1]]);
+});
+
+test("Shanghai Cost compares paired UTC spend days and matching completed hours when available", (t) => {
+  const now = "2026-12-04T03:30:00Z";
+  const store = memory(t, () => now);
+  const rollup: SpendRollup = { scopeKind: "team", scopeId: null, period: "daily", source: "semon", ...spendWindow("daily", now),
+    observedAt: now, sessionCount: 1, unpricedCount: 0, incompleteCount: 0, usdEst: 50, sourceReportedUsd: null,
+    billedUsd: null, coverage: "partial", snapshotId: null, asOf: null };
+  const bucket = (key: string, granularity: "hour" | "day", pricedUsd: number, pricedSteps = 1, unpricedSteps = 0): SpendBucketRollup => ({
+    granularity, bucket: key, source: "semon", pricedSteps, unpricedSteps, pricedUsd, observedAt: now,
+  });
+  store.upsertGitHubMergedPrs(["2026-11-26T18:00:00Z", "2026-12-03T02:00:00Z", "2026-12-03T18:00:00Z"]
+    .map((mergedAt, index) => ({ repository: "org/cost", number: index + 1, mergedAt })));
+  store.upsertSpendRollup({ ...rollup, buckets: [
+    bucket("2026-11-20", "day", 900), bucket("2026-11-26", "day", 20, 1, 1), bucket("2026-11-27", "day", 800),
+    bucket("2026-11-29", "day", 700), bucket("2026-12-03", "day", 30, 3, 1), bucket("2026-12-04", "day", 12),
+    ...utcHours("2026-12-03T00:00:00Z", "2026-12-03T02:00:00Z").map((key) => bucket(key, "hour", 4)),
+    bucket("2026-12-04T00", "hour", 2), bucket("2026-12-04T02", "hour", 2),
+    bucket("2026-12-04T03", "hour", 99), bucket("2026-12-03T03", "hour", 999),
+  ] });
+  const options = { tz: "Asia/Shanghai" };
+  const { cost, spendTimeZone } = store.readAnalyticsSummary(options);
+  assert.equal(spendTimeZone, "UTC");
+  assert.deepEqual(cost.completeDelta, { completeDays: 1, pricedUsd: 30, priorPricedUsd: 20,
+    costPerUnit: 15, priorCostPerUnit: 20, pricedShare: 0.75, priorPricedShare: 0.5 });
+  assert.deepEqual(cost.todayCompare, { currentUsd: 12, priorUsd: 30, mode: "yesterday" });
+
+  store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-12-04T01", "hour", 2)] });
+  assert.deepEqual(store.readAnalyticsSummary(options).cost.todayCompare,
+    { currentUsd: 6, priorUsd: 12, mode: "same_time_yesterday" });
+
+  // Full hours for just the current range leave the prior range on UTC daily rollups.
+  store.upsertSpendRollup({ ...rollup, buckets: utcHours("2026-11-27T16:00:00Z", "2026-12-04T03:00:00Z")
+    .map((key) => bucket(key, "hour", 1)) });
+  const mixed = store.readAnalyticsSummary(options);
+  assert.equal(mixed.spendTimeZone, "Asia/Shanghai");
+  assert.equal(mixed.delivery.priorRange?.spendTimeZone, "UTC");
+  assert.deepEqual(mixed.cost.completeDelta, cost.completeDelta);
+
+  store.upsertSpendRollup({ ...rollup, buckets: utcHours("2026-11-20T16:00:00Z", "2026-11-27T15:00:00Z")
+    .map((key) => bucket(key, "hour", 2)) });
+  const local = store.readAnalyticsSummary(options);
+  assert.equal(local.delivery.priorRange?.spendTimeZone, "Asia/Shanghai");
+  assert.deepEqual(local.cost.completeDelta, { completeDays: 6, pricedUsd: 144, priorPricedUsd: 288,
+    costPerUnit: 144, priorCostPerUnit: null, pricedShare: 1, priorPricedShare: 1 });
 });
 
 test("syncing digest reminders updates open rows and resolves only omitted items from that source", (t) => {

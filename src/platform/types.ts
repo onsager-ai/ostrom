@@ -434,7 +434,7 @@ export type FactoryBucket = FactoryInteractionTotals & Pick<FactoryDay, "mergedP
   costPerUnit: number | null;
 };
 
-export const factoryRanges = ["24h", "7d", "14d", "30d"] as const;
+export const factoryRanges = ["today", "24h", "7d", "14d", "30d"] as const;
 export const factoryGranularities = ["hour", "day"] as const;
 export interface FactoryRangeOptions {
   range?: string;
@@ -450,7 +450,7 @@ export interface CalendarZone {
 }
 
 export type FactorySpendBucket = Pick<FactoryBucket, "bucket" | "label" | "pricedUsd" | "pricedSteps" | "unpricedSteps" | "costPerUnit">
-  & { partial: boolean };
+  & { partial: boolean; shippedUnits: number };
 
 export interface FactoryRangeMetrics extends CalendarZone {
   range: typeof factoryRanges[number] | "custom";
@@ -464,10 +464,12 @@ export interface FactoryRangeMetrics extends CalendarZone {
   /** Separate UTC buckets when hourly spend cannot reconstruct the delivery days. */
   spendSeries?: FactorySpendBucket[];
   spend: { pricedUsd: number | null; pricedSteps: number; unpricedSteps: number; unpricedShare: number | null;
-    costPerUnit: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean };
+    costPerUnit: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean;
+    missingReason?: string; missingSince?: string | null };
   ownerInteractionsPerUnit: FactoryInteractionTotals & Pick<FactoryDay, "mergedPrs" | "completedGoals" | "shippedUnits">
     & Pick<FactoryMetrics["ownerInteractionsPerUnit"], "value" | "responsesPerUnit" | "coverageStartAt" | "hostCount" | "source" | "s5BaselineSource">
-    & { ownerResponses: number | null; observedDays: number; interactionsPerDay: number | null; decisionPromptsPerDay: number | null };
+    & { ownerResponses: number | null; observedDays: number; interactionsPerDay: number | null; decisionPromptsPerDay: number | null;
+      observedThroughAt?: string | null; missingReason?: string; missingSince?: string | null };
   weeklyGoalsHit: Omit<FactoryMetrics["weeklyGoalsHit"], "weekStart">;
   goalCycleTime: Omit<FactoryMetrics["goalCycleTime"], "windowDays"> & { windowDays: number };
   ciFailureRate: FactoryMetrics["ciFailureRate"];
@@ -493,6 +495,7 @@ export interface AnalyticsSpendDigest {
   } | null;
   pricingCoverage: {
     pricedPct: number | null;
+    prev7dPricedPct: number | null;
     exactPct: number | null;
     proxyPct: number | null;
     rangePct: number | null;
@@ -509,6 +512,8 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
     priorRange: { from: string; to: string; series: FactorySeriesBucket[]; spendTimeZone?: string } | null;
     completeDelta: {
       completeDays: number;
+      completeHours?: number;
+      comparisonBasis?: "same_time_yesterday";
       shippedUnits: number;
       priorShippedUnits: number;
       mergedPrs: number;
@@ -528,7 +533,21 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
     } | null;
     mergedPrsByRepo: { repository: string; current: number; prior: number }[];
   };
-  cost: { digest: AnalyticsSpendDigest | null };
+  cost: {
+    digest: AnalyticsSpendDigest | null;
+    completeDelta: {
+      completeDays: number;
+      completeHours?: number;
+      comparisonBasis?: "same_time_yesterday";
+      pricedUsd: number | null;
+      priorPricedUsd: number | null;
+      costPerUnit: number | null;
+      priorCostPerUnit: number | null;
+      pricedShare: number | null;
+      priorPricedShare: number | null;
+    } | null;
+    todayCompare: { currentUsd: number | null; priorUsd: number | null; mode: "same_time_yesterday" | "yesterday" };
+  };
   quality: {
     pilotSummary: {
       total: number;
