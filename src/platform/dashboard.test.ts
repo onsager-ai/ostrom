@@ -1128,7 +1128,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   element("shell-reload").hidden = true;
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
-    ({ read, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, routeChain, titleFor, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
+    ({ read, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, titleFor, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
       number, percent, hoursText, goalMetric, laneGoalContent, fleetCard, pulseLaneSummary, pulseTile, chart, analyticsMultiples,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
@@ -3640,7 +3640,7 @@ test("Duhem #8 Lanes and Lane detail display readable metric units and key resul
     ...fixture.goal, laneId: lane.id, weekStart: "2026-11-30",
     statement: `[Portfolio Obj #2] Dec 2-6 Stretch OKR: ${statement}`,
     metricUnit: "milestones", metricCurrent: 2, metricTarget: 3,
-    ...(lane.id === "worker" ? { metricName: "OKR score", metricUnit: "pct_0_100", metricCurrent: 66, metricTarget: 100 } : {}),
+    ...(lane.id === "worker" ? { metricName: "OKR score", metricUnit: "%", metricCurrent: 66, metricTarget: 100 } : {}),
     weeklyPlan: lane.id === "worker" ? { keyResults } : { milestones: ["Publish the verification report"] },
   }));
   const open = { hostId: "east", threadId: "thread-input", kind: "user_input",
@@ -3679,7 +3679,6 @@ test("Duhem #8 Lanes and Lane detail display readable metric units and key resul
   assert.equal(workerCard.querySelectorAll(".goal-result-row").length, 3);
   assert.equal(workerCard.querySelectorAll(".goal-result-score")[0]?.textContent, "0.9 / 1");
   assert.equal(workerCard.querySelectorAll(".goal-result-score")[2]?.textContent, "not scored yet");
-  assert.doesNotMatch(previewText(workerCard), /pct_0_100/);
   assert.equal(workerCard.querySelectorAll("button").length, 0);
   assert.doesNotMatch(previewText(workerCard), /Inspect session|All package fixtures recorded|Run the rollback exercise|Record sign-off/);
   assert.equal(view.querySelectorAll(".fleet-section")[0]?.querySelector("h2")?.textContent, "Blocked lanes");

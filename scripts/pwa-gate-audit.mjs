@@ -371,6 +371,9 @@ async function inspectHomeNavigation(page) {
     await back.waitFor();
     if (view === "analytics") {
       await page.locator(".analytics-range-btn").getByText("Today", { exact: true }).waitFor();
+      if (hash.startsWith("#analytics/cost")) {
+        await page.locator(`#analytics-cost .kpi-lbl:text-is("Today's spend")`).waitFor();
+      }
     }
     if (byBrowser) await page.goBack();
     else await back.click();
@@ -424,7 +427,7 @@ async function homeDecision(page) {
   await page.locator(`.pulse-hero .pulse-decision-title[href="${decisionRoute}"]`).click();
   await page.waitForURL((url) => url.hash === decisionRoute);
   await page.locator("#view .inbox-pane").getByRole("heading", { name: "Approve the mobile release", exact: true }).waitFor();
-  await page.locator('.decision-evidence:not([open]) summary').getByText("Evidence & references", { exact: true }).waitFor();
+  await page.locator('.decision-evidence:not([open]) summary:text-is("Evidence & references")').waitFor();
   await page.getByRole("button", { name: "Back to Home", exact: true }).click();
   await page.locator('#view[data-view-ready="home"] .pulse-hero').getByRole("heading", { name: homeHeadline, exact: true }).waitFor();
   await page.waitForURL((url) => url.hash === "#home");
