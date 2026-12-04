@@ -12,7 +12,7 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-pending-link:has-text("waiting")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-clear-btn:has-text("All clear")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-clear-btn:has-text("of 6 clear")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-tiles :text-is("Shipped today")' }, expected: visible }
       - uses: ui/assert-element
@@ -71,20 +71,16 @@ flows:
         with: { locator: { css: '#view button:text-is("All lanes")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#view .fleet-lane-title:text-is("Maintenance")' }, expected: visible }
-      - uses: ui/click
-        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) button:text-is("+2 more")' } }
       - uses: ui/assert-element
-        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-result-title:text-is("Verify narrow screens")' }, expected: visible }
+        with: { locator: { css: '.lane-fleet .fleet-section:first-child > h2:text-is("Blocked lanes")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-result-title:text-is("Review release notes")' }, expected: visible }
+        with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"]:has(> :nth-child(4)):not(:has(> :nth-child(5)))' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-result-title:text-is("Validate the backup")' }, expected: visible }
+        with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"] .goal-result-row:has-text("Validate the backup"):has-text("not scored yet")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-result-title:text-is("Confirm the rollback")' }, expected: visible }
+        with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"] .goal-results > li:nth-child(3)' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-result-title:text-is("Publish the candidate")' }, expected: visible }
-      - uses: ui/assert-element
-        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .goal-plan li .prewrap > span:text-is("Complete mobile QA")' }, expected: visible }
+        with: { locator: { css: 'a.fleet-card .goal-results > li:nth-child(4), a.fleet-card button' }, expected: not_exists }
   analytics_mobile:
     steps:
       - uses: ui/click
@@ -138,6 +134,8 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost .kpi-lbl:text-is("Cost / Shipped Unit")' }, expected: visible }
       - uses: ui/assert-element
+        with: { locator: { css: "#analytics-cost .kpi-lbl:text-is(\"Today's spend\")" }, expected: visible }
+      - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost h2:text-is("Google AI Ultra · plan allocation")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost details.data-health:not([open]) summary' }, expected: visible }
@@ -178,6 +176,8 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost .kpi-lbl:text-is("Cost / Shipped Unit")' }, expected: visible }
       - uses: ui/assert-element
+        with: { locator: { css: "#analytics-cost .kpi-lbl:text-is(\"Today's spend\")" }, expected: visible }
+      - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost h2:text-is("Google AI Ultra · plan allocation")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost details.data-health:not([open]) summary' }, expected: visible }
@@ -200,6 +200,12 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view a:has-text("Prepare mobile release")' }, expected: visible }
       - uses: ui/click
+        with: { locator: { css: '#view .weekly-goal .goal-objective' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .weekly-goal .goal-result-title:text-is("Publish the candidate")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .weekly-goal .goal-plan li:has-text("Complete mobile QA")' }, expected: visible }
+      - uses: ui/click
         with: { locator: { css: '#view button:text-is("Workers & Runs")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#view h2:text-is("Assigned Agents")' }, expected: visible }
@@ -212,7 +218,9 @@ flows:
   session_inspector:
     steps:
       - uses: ui/click
-        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .fleet-action:text-is("Inspect session")' } }
+        with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"]' } }
+      - uses: ui/click
+        with: { locator: { css: '#view[data-view-ready="lane-detail"] button:text-is("Inspect session")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#session-inspector[open] h2:text-is("Session Inspector")' }, expected: visible }
       - uses: ui/assert-element
@@ -417,7 +425,7 @@ criteria:
           - $steps.console.outputs.page_error_count == 0
           - $steps.console.outputs.console_error_count == 0
   - id: AC-2
-    description: Lanes loads the populated candidate at 360×800 and 390×844 (mobile) and 1280×900 (desktop), in light and dark mode.
+    description: Lanes loads the populated candidate at 360×800 and 390×844 (mobile), 728×900, and 1280×900 (desktop), in light and dark mode.
     checks:
       - id: AC-2.1
         description: Lanes at 360×800 in light mode.
@@ -488,6 +496,28 @@ criteria:
           - *theme
           - *console
         assertions: *assert_desktop_dark
+      - id: AC-2.7
+        description: Lanes at 728×900 in light mode.
+        steps:
+          - *tablet_light
+          - *load_lanes
+          - call: lanes
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_tablet_light
+      - id: AC-2.8
+        description: Lanes at 728×900 in dark mode.
+        steps:
+          - *tablet_dark
+          - *load_lanes
+          - call: lanes
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_tablet_dark
   - id: AC-3
     description: Analytics loads the populated candidate at 360×800 and 390×844 (mobile) and 1280×900 (desktop), in light and dark mode.
     checks:
@@ -633,7 +663,7 @@ criteria:
           - *console
         assertions: *assert_desktop_dark
   - id: AC-5
-    description: Session Inspector loads the populated candidate at 360×800 and 390×844 (mobile) and 1280×900 (desktop), in light and dark mode.
+    description: Session Inspector loads the populated candidate at 360×800 and 390×844 (mobile), 728×900, and 1280×900 (desktop), in light and dark mode.
     checks:
       - id: AC-5.1
         description: Session Inspector at 360×800 in light mode.
@@ -701,3 +731,25 @@ criteria:
           - *theme
           - *console
         assertions: *assert_desktop_dark
+      - id: AC-5.7
+        description: Session Inspector at 728×900 in light mode.
+        steps:
+          - *tablet_light
+          - *load_lanes
+          - call: session_inspector
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_tablet_light
+      - id: AC-5.8
+        description: Session Inspector at 728×900 in dark mode.
+        steps:
+          - *tablet_dark
+          - *load_lanes
+          - call: session_inspector
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: *assert_tablet_dark

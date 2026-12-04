@@ -3,30 +3,41 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [, , candidateUrl, output, candidateSha, baseSha, baseUrl] = process.argv;
-const releaseCard = '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering"))';
+const releaseRoute = "#lane/release-engineering";
+const releaseCard = `a.fleet-card[href="${releaseRoute}"]`;
 const flows = [
   ["home", "#home", async (page) => {
     await page.locator('#view[data-view-ready="home"]').waitFor();
   }],
-  ["lanes", "#lanes", async (page) => {
+  ["lanes", "#lanes", async (page, label) => {
     await page.getByText("Waiting on Worker", { exact: true }).waitFor();
     await page.getByText("Waiting on CI", { exact: true }).waitFor();
     await page.getByRole("button", { name: "All lanes", exact: true }).click();
-    await page.getByRole("button", { name: "Maintenance", exact: true }).waitFor();
-    await page.locator(releaseCard).getByRole("button", { name: "+2 more", exact: true }).click();
-    await page.getByText("Complete mobile QA", { exact: true }).waitFor();
+    await page.locator('.fleet-lane-title:text-is("Maintenance")').waitFor();
+    if (label === "base") return;
+    const card = page.locator(releaseCard);
+    if (await card.locator(":scope > *").count() !== 4 || await card.locator(".goal-result-row").count() !== 3
+      || await card.locator("button, a").count() !== 0) throw new Error("Expected a four-part lane link with three KR summaries");
+    await card.getByText("not scored yet", { exact: true }).waitFor();
+    await page.locator(".lane-fleet .fleet-section").first().getByRole("heading", { name: "Blocked lanes", exact: true }).waitFor();
   }],
   ["analytics", "#analytics", async (page) => {
     await page.locator('#view[data-view-ready="analytics"]').waitFor();
   }],
-  ["lane-detail", "#lane/release", async (page) => {
+  ["lane-detail", releaseRoute, async (page) => {
     await page.getByRole("heading", { name: "Weekly Goal", exact: true }).waitFor();
     await page.getByRole("link", { name: /Prepare mobile release/ }).waitFor();
     await page.getByRole("button", { name: "Workers & Runs", exact: true }).click();
     await page.getByRole("heading", { name: "Active Runs", exact: true }).waitFor();
   }],
-  ["session-inspector", "#lanes", async (page) => {
-    await page.locator(releaseCard).getByRole("button", { name: "Inspect session", exact: true }).click();
+  ["session-inspector", "#lanes", async (page, label) => {
+    if (label === "base") {
+      await page.locator(".fleet-card").filter({ hasText: "Release Engineering" })
+        .getByRole("button", { name: "Inspect session", exact: true }).click();
+    } else {
+      await page.locator(releaseCard).click();
+      await page.locator('#view[data-view-ready="lane-detail"]').getByRole("button", { name: "Inspect session", exact: true }).click();
+    }
     const dialog = page.getByRole("dialog", { name: "Session Inspector", exact: true });
     await dialog.getByText("Release Engineering Manager", { exact: true }).waitFor();
     await dialog.getByRole("link", { name: /Prepare mobile release/ }).waitFor();
@@ -178,8 +189,7 @@ if (!candidateUrl || !output || !candidateSha || !baseSha || !process.env.DUHEM_
 }
 
 const states = flows.flatMap(([flow, hash, settle]) => {
-  const viewports = [[360, 800], [390, 844], [1280, 900]];
-  if (flow === "analytics" || flow === "home") viewports.splice(2, 0, [728, 900]);
+  const viewports = [[360, 800], [390, 844], [728, 900], [1280, 900]];
   return viewports.flatMap(([width, height]) =>
     ["light", "dark"].map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme })));
 });
@@ -278,7 +288,7 @@ async function capture(browser, label, url) {
       page.setDefaultTimeout(8_000);
       const response = await page.goto(new URL(hash, url).href);
       if (!response?.ok()) throw new Error(`Preview navigation returned ${response?.status()}`);
-      await settle(page);
+      await settle(page, label);
       await page.evaluate(async () => {
         await document.fonts.ready;
         window.scrollTo(0, 0);

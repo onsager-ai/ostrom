@@ -66,7 +66,7 @@ start_preview "$root" candidate
 status=0
 duhem run --file qa/ostrom-pwa.vd.yml --no-env-file --db "$work/duhem.db" --reporter json --capture always \
   --inputs "home_url=$origin/#home" --inputs "lanes_url=$origin/#lanes" \
-  --inputs "analytics_url=$origin/#analytics" --inputs "detail_url=$origin/#lane/release" \
+  --inputs "analytics_url=$origin/#analytics" --inputs "detail_url=$origin/#lane/release-engineering" \
   >"$output/duhem-verdict.json" || status=1
 
 if run_id=$(jq -er '.run_id | select(type == "string" and test("^[0-9A-HJKMNP-TV-Z]{26}$"))' "$output/duhem-verdict.json") &&

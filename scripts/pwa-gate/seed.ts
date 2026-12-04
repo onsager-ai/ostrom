@@ -15,21 +15,21 @@ export function seedPreview(store: PlatformStore, now: Date) {
     environmentId: "fixture", connectionState: "connected" as const };
   const snapshots: T3ThreadSnapshot[] = [];
   for (const [i, { slug, name, waitingFor, idle }] of [
-    { slug: "release", name: "Release Engineering" },
+    { slug: "release-engineering", name: "Release Engineering" },
     { slug: "documentation", name: "Documentation", waitingFor: "worker" as const },
     { slug: "integration", name: "Integration", waitingFor: "ci" as const },
     { slug: "maintenance", name: "Maintenance", idle: true },
   ].entries()) {
     const threadId = `${slug}-manager`;
     store.createLane({ id: slug, slug, name, priorityRank: i });
-    const statement = slug === "release" ? "Ship the mobile release" : `Complete the ${name} review`;
+    const statement = slug === "release-engineering" ? "Ship the mobile release" : `Complete the ${name} review`;
     store.setGoal({
       laneId: slug, statement,
       metricName: "Release readiness", metricUnit: "milestones", metricCurrent: 2, metricTarget: 3,
-      weeklyPlan: slug === "release" ? {
+      weeklyPlan: slug === "release-engineering" ? {
         objective: statement,
         krs: ["Verify narrow screens", "Review release notes", "Validate the backup",
-          "Confirm the rollback", "Publish the candidate"].map((title, j) => ({ id: `KR${j + 1}`, title, score: j < 2 ? 1 : 0.5 })),
+          "Confirm the rollback", "Publish the candidate"].map((title, j) => ({ id: `KR${j + 1}`, title, ...(j === 2 ? {} : { score: j < 2 ? 1 : 0.5 }) })),
         milestones: ["Prepare the candidate build", "Complete mobile QA", "Approve the rollout"],
       } : { objective: statement },
     });
@@ -44,7 +44,7 @@ export function seedPreview(store: PlatformStore, now: Date) {
       },
       runs: [],
     };
-    if (slug === "release") {
+    if (slug === "release-engineering") {
       snapshot.runs.push({
         id: "release-review", agentId: threadId, laneId: slug, hostId, connectorKind: "t3",
         externalRunRef: "fixture/release-review", status: "running", model: "gpt-6.2-sol", startedAt,
@@ -58,12 +58,12 @@ export function seedPreview(store: PlatformStore, now: Date) {
     snapshots.push(snapshot);
   }
 
-  for (const slug of ["release", "documentation"]) {
+  for (const slug of ["release-engineering", "documentation"]) {
     const threadId = `${slug}-worker`;
     snapshots.push({
       threadId,
       agent: { id: threadId, laneId: slug, hostId, connectorKind: "t3", externalRef: `fixture/${threadId}`,
-        label: slug === "release" ? "Mobile QA Worker" : "Documentation Worker", role: "worker", status: "active",
+        label: slug === "release-engineering" ? "Mobile QA Worker" : "Documentation Worker", role: "worker", status: "active",
         lastSeenAt: observedAt, delegation: { parentRef: `fixture/${slug}-manager`, awaitedThreadIds: [] } },
       runs: [{
         id: `${slug}-validation`, agentId: threadId, laneId: slug, hostId, connectorKind: "t3",
@@ -75,14 +75,14 @@ export function seedPreview(store: PlatformStore, now: Date) {
   for (const { agent } of snapshots) {
     if (agent.role === "manager" && agent.laneId) store.updateLane(agent.laneId, { ownerAgentId: agent.id });
   }
-  store.createDecision({ id: "mobile-release", title: "Approve the mobile release", laneId: "release",
-    authority: "owner", category: "release", urgency: "digest", requestedBy: "release-manager",
+  store.createDecision({ id: "mobile-release", title: "Approve the mobile release", laneId: "release-engineering",
+    authority: "owner", category: "release", urgency: "blocking_today", requestedBy: "release-engineering-manager",
     recommendation: "Roll out the mobile candidate after the browser checks pass." });
 
   const repository = "example-org/release";
   store.recordGitHubPrCheck(repository, 12, { headSha: "a".repeat(40), isDraft: false,
     rollupState: "pending", totalChecks: 2, failedChecks: 0 });
-  store.recordPolicyEvent({ ruleCode: "two_failure_stop", laneId: "release",
+  store.recordPolicyEvent({ ruleCode: "two_failure_stop", laneId: "release-engineering",
     summary: "Release Engineering · example-org/release#42: 2/7 checks failed (4 consecutive heads)",
     detail: { repository, number: 42, consecutiveFailures: 4 } });
   store.upsertGitHubMergedPrs([{ repository, number: 11, mergedAt: startedAt, headSha: "b".repeat(40), baseRef: "main" }]);
@@ -103,7 +103,7 @@ export function seedPreview(store: PlatformStore, now: Date) {
     pilotAttemptFixture(1, startedAt),
     pilotAttemptFixture(2, startedAt, { tier: "sol", outcome: "failed", failureReason: "ci_fail", verdict: "fail" }),
   ] }));
-  store.recordAdoptionSnapshot(adoptionSnapshot(day, { capturedAt: observedAt, laneSlug: "release" }),
+  store.recordAdoptionSnapshot(adoptionSnapshot(day, { capturedAt: observedAt, laneSlug: "release-engineering" }),
     Array.from({ length: 14 }, (_, index) => adoptionTraffic(offsetDay(day, index - 14), 5 + index, 3 + index % 4)));
   store.recordPublishedPostSnapshots([blueskyProfile(day, { capturedAt: observedAt })], []);
   store.recordPageViewSnapshots([vercelPageView(day, { capturedAt: observedAt,
