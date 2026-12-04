@@ -1266,43 +1266,6 @@ dialog.fleet-inspector {
     const start = bucketTime(row.bucket);
     return `${clock.format(start)}–${clock.format(start + 3_600_000)}`;
   }
-  function bindChartInteraction(svgEl, { count, defaultIndex, onSelect, onHoverLeave, label, bounds = {} }) {
-    svgEl.setAttribute("tabindex", "0");
-    svgEl.setAttribute("role", "img");
-    svgEl.setAttribute("aria-label", label);
-    const { leftRatio = 0, rightRatio = 1 } = bounds;
-    const atPointer = (event) => {
-      if (!Number.isFinite(event?.clientX)) return null;
-      const rect = svgEl.getBoundingClientRect();
-      const left = rect.left + rect.width * leftRatio;
-      const width = rect.width * (rightRatio - leftRatio) || 1;
-      return Math.max(0, Math.min(count - 1, Math.floor((event.clientX - left) / width * count)));
-    };
-    svgEl.addEventListener("pointermove", (event) => {
-      if (event.pointerType !== "touch" && window.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches) {
-        const index = atPointer(event);
-        if (index !== null) onSelect(index);
-      }
-    });
-    svgEl.addEventListener("pointerleave", (event) => {
-      if (event?.pointerType !== "touch" && window.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches)
-        (onHoverLeave ?? onSelect)(defaultIndex);
-    });
-    svgEl.addEventListener("click", (event) => {
-      const index = atPointer(event);
-      if (index === null) return;
-      event.preventDefault?.();
-      onSelect(index);
-    });
-    svgEl.addEventListener("keydown", (event) => {
-      const current = Number(svgEl.dataset.selectedIndex ?? defaultIndex);
-      const next = event.key === "ArrowLeft" ? current - 1 : event.key === "ArrowRight" ? current + 1
-        : event.key === "Home" ? 0 : event.key === "End" ? count - 1 : null;
-      if (next === null) return;
-      event.preventDefault();
-      onSelect(Math.max(0, Math.min(count - 1, next)));
-    });
-  }
   function bucketDisplay({ bucket }, timeZone = "UTC") {
     if (bucket.length !== 13) return bucket;
     if (timeZone === "UTC") return `${bucket.replace("T", " ")}:00`;
@@ -2154,6 +2117,7 @@ dialog.fleet-inspector {
       const top = step * 3;
       const plot = el("div", "", "chart-plot");
       const graphic = svg("svg", { viewBox: `0 0 ${count * 10} 180`, preserveAspectRatio: "none" });
+      graphic.setAttribute("aria-hidden", "true");
       const y = (value) => 180 - (value / top) * 180;
       for (const level of [0, step, step * 2, top]) {
         graphic.append(svg("line", { x1: 0, x2: count * 10, y1: y(level), y2: y(level), stroke: "var(--line)", "vector-effect": "non-scaling-stroke" }));
@@ -2185,6 +2149,7 @@ dialog.fleet-inspector {
       }
       const selection = group("div", "chart-selection", ...buckets.map(() => el("span")));
       selection.setAttribute("aria-hidden", "true");
+      plot.setAttribute("aria-hidden", "true");
       plot.append(graphic, group("div", "chart-scale", ...[top, step * 2, step, 0].map((n) => el("span", number(n)))), selection);
       const readout = el("div", "", "chart-readout");
       readout.setAttribute("aria-live", "polite");
@@ -2205,7 +2170,6 @@ dialog.fleet-inspector {
       inspection.setAttribute("role", "group");
       inspection.setAttribute("aria-label", label);
       function updateSelection() {
-        graphic.dataset.selectedIndex = String(selected);
         for (const [index, segment] of [...selection.children].entries()) {
           if (index === selected) segment.setAttribute("data-active", "");
           else segment.removeAttribute("data-active");
@@ -2217,8 +2181,6 @@ dialog.fleet-inspector {
         next.setAttribute("aria-disabled", String(selected === count - 1));
       }
       updateSelection();
-      bindChartInteraction(graphic, { count, defaultIndex: latestCompleteIndex(buckets), label,
-        onSelect: (index) => { selected = index; updateSelection(); } });
       const labels = group("div", "chart-labels", el("span", buckets[0].label),
         ...(count > 2 ? [el("span", buckets[Math.floor(count / 2)].label, "middle")] : []),
         ...(count > 1 ? [el("span", buckets.at(-1).label)] : []));
@@ -2399,7 +2361,6 @@ dialog.fleet-inspector {
         nodes.push(hit);
       });
       plot.replaceChildren(...nodes);
-      plot.dataset.selectedIndex = String(selected);
       previous.disabled = selected === 0;
       next.disabled = selected >= rows.length - 1;
       const row = rows[selected];
@@ -2410,9 +2371,6 @@ dialog.fleet-inspector {
         ...active.map((series) => el("span", `${series.label}: ${row[series.key] == null ? "Unavailable" : series.axis === "USD" ? money(row[series.key]) : number(row[series.key])}`)));
     }
     draw();
-    if (data.series.length) bindChartInteraction(plot, { count: data.series.length, defaultIndex: latestCompleteIndex(data.series),
-      bounds: { leftRatio: left / 320, rightRatio: right / 320 },
-      label: "Factory Activity trends", onSelect: (index) => { selected = index; draw(); } });
     return root;
   }
   const s5PerDay = (data) => data?.s5BaselinePerDay ?? (data?.granularity === "day" ? data.s5BaselinePerBucket : undefined) ?? 53;
@@ -2628,18 +2586,9 @@ dialog.fleet-inspector {
     chart.append(svg("path", { d: path }));
     return chart;
   }
-  function pulseTile(label, value, values, href, className = "", rows = []) {
+  function pulseTile(label, value, values, href, className = "") {
     const tile = link("", href, `pulse-tile ${className}`.trim());
-    const headline = el("strong", value);
-    headline.setAttribute("aria-live", "polite");
-    const spark = pulseSpark(values);
-    tile.append(el("span", label, "pulse-tile-label"), headline, spark);
-    if (rows.length) bindChartInteraction(spark, { count: rows.length, defaultIndex: latestCompleteIndex(rows), label: `${label} trend`,
-      onSelect: (index) => {
-        spark.dataset.selectedIndex = String(index);
-        headline.textContent = `${chartBucketLabel(rows[index])} · ${Number.isFinite(values[index])
-          ? (className === "pulse-tile-cost" ? money : number)(values[index]) : "No data"}`;
-      }, onHoverLeave: () => { headline.textContent = value; spark.dataset.selectedIndex = String(latestCompleteIndex(rows)); } });
+    tile.append(el("span", label, "pulse-tile-label"), el("strong", value), pulseSpark(values));
     if (value === "—") tile.append(el("span", className === "pulse-tile-cost"
       ? "No metered spend or units in 7d" : "No shipped units recorded today", "pulse-tile-reason"));
     const valid = values.filter(Number.isFinite);
@@ -2946,8 +2895,8 @@ dialog.fleet-inspector {
         areasPanel.hidden = false;
         clearButton.setAttribute("aria-expanded", "true");
       }
-      const tiles = group("div", "pulse-tiles", pulseTile("Shipped today", data.shipped, data.shippedSeries, "#analytics", "", factory.series.slice(-7)),
-        pulseTile("Cost / unit", data.cost, data.costSeries, "#analytics/cost", "pulse-tile-cost", (factory.spendSeries ?? factory.series).slice(-7)));
+      const tiles = group("div", "pulse-tiles", pulseTile("Shipped today", data.shipped, data.shippedSeries, "#analytics"),
+        pulseTile("Cost / unit", data.cost, data.costSeries, "#analytics/cost", "pulse-tile-cost"));
       const stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
       const left = group("div", "pulse-col-left", ...(problems.length ? [problemsWrap] : []),
         ...(pending.length ? [group("div", "pulse-pending", pendingLink)] : []), stats, clearWrap);
@@ -3467,12 +3416,10 @@ dialog.fleet-inspector {
     const readout = el("div", "", "analytics-readout");
     readout.setAttribute("aria-live", "polite");
     card.append(group("div", "analytics-axes", yAxis, plot, xAxis), readout);
-    bindChartInteraction(plot, { count: rows.length, defaultIndex, onSelect: select, label: `${label} chart` });
     if (Number.isFinite(baseline)) card.append(note(`Dotted line · Fixed Nov baseline ${number(baseline)} per bucket`));
     function inspect(index) {
       const row = rows[index];
       card.dataset.selected = row.bucket;
-      plot.dataset.selectedIndex = String(index);
       marker.setAttribute("x1", x(index));
       marker.setAttribute("x2", x(index));
       const position = x(index) / width;
@@ -6402,7 +6349,7 @@ dialog.fleet-inspector {
         }
         for (const [page, hint] of [["control", moreHint], ["system", systemHint]]) {
           const item = link(routes[page], `#${page}`, "settings-nav-item");
-          item.append(el("span", hint.textContent, "val"));
+          item.append(page === "control" ? moreHint : el("span", hint.textContent, "val"));
           nav.append(item);
         }
         target.append(group("div", "settings-shell", nav, pane));
@@ -6445,10 +6392,7 @@ dialog.fleet-inspector {
       }, "Loading…", () => { healthHint.textContent = "Unavailable"; });
     }
     // Control pairings are an owner read that is never cached; a lost session still signs out through read().
-    const setMoreHint = (value) => {
-      moreHint.textContent = value;
-      for (const hint of target.querySelectorAll?.('.settings-nav-item[href="#control"] .val') ?? []) hint.textContent = value;
-    };
+    const setMoreHint = (value) => { moreHint.textContent = value; };
     void read("/v1/m4/hosts").then(({ hosts }) => {
       const paired = hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
       setMoreHint(`${number(paired.length)} paired${pairingExpiry(paired)}`);

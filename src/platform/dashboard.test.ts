@@ -2309,26 +2309,6 @@ test("Delivery renders all seven measures once and scrubs every chart from any b
   assert.equal(cost?.querySelector(".seg")?.querySelectorAll("button")[1]?.attrs.get("aria-pressed"), "true");
 });
 
-test("charts follow fine-pointer hover, reset to the latest complete bucket, and support arrow keys", async (t) => {
-  const fixture = analyticsFixture(t);
-  const browser = await previewFunctions(true, fixture.responseFor,
-    { hash: "#analytics", finePointer: true, globals: fixture.globals });
-  await browserTurn();
-  const card = analyticsPanelsOf(browser.element("view"))[0]!.querySelectorAll(".analytics-multiple")[0]!;
-  const plot = card.querySelector("svg")!;
-  assert.equal(card.dataset.selected, "2026-12-02");
-  assert.equal(plot.getAttribute("tabindex"), "0");
-  Reflect.apply(plot.events.get("pointermove")!, null, [{ pointerType: "mouse", clientX: 90 }]);
-  assert.equal(card.dataset.selected, "2026-11-28");
-  assert.match(previewText(card.querySelector(".analytics-readout")!), /Nov 28 ·/);
-  Reflect.apply(plot.events.get("pointerleave")!, null, [{ pointerType: "mouse" }]);
-  assert.equal(card.dataset.selected, "2026-12-02");
-  Reflect.apply(plot.events.get("keydown")!, null, [{ key: "ArrowLeft", preventDefault() {} }]);
-  assert.equal(card.dataset.selected, "2026-12-01");
-  Reflect.apply(plot.events.get("keydown")!, null, [{ key: "ArrowRight", preventDefault() {} }]);
-  assert.equal(card.dataset.selected, "2026-12-02");
-});
-
 test("Analytics draws partial bars and lines and only compares complete days in the headlines", async (t) => {
   const fixture = analyticsFixture(t);
   const browser = await previewFunctions(true, fixture.responseFor, { hash: "#analytics", globals: fixture.globals });
@@ -2699,11 +2679,6 @@ test("Home shows an all-clear verdict and today's viewer-local owner interaction
   assert.match(previewText(hero), /^All clear Shipping & cost healthy 7\s+interactions Today$/);
   assert.doesNotMatch(previewText(view), /corrections|99 interactions/);
   const shippedTile = view.querySelector(".pulse-tile")!;
-  const spark = shippedTile.querySelector("svg")!;
-  Reflect.apply(spark.events.get("pointermove")!, null, [{ pointerType: "mouse", clientX: 30 }]);
-  assert.match(previewText(shippedTile), /Dec 2 · 4/);
-  Reflect.apply(spark.events.get("pointerleave")!, null, [{ pointerType: "mouse" }]);
-  assert.match(previewText(shippedTile), /Shipped today 12/);
   assert.equal(view.querySelector(".pulse-problems-wrap"), undefined);
   assert.equal(view.querySelector(".pulse-pending"), undefined);
   const clear = view.querySelector(".pulse-clear-btn");
