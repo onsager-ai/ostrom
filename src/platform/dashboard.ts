@@ -9,7 +9,7 @@ import { createGzip, gzipSync } from "node:zlib";
 
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
-import { dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
+import { dashboardOriginHeader, decisionRequestOrigin, isM4DecisionWritePath, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 
 const pwaFiles = [
@@ -21,12 +21,13 @@ const pwaFiles = [
   ["/icons/apple-touch-icon.png", "apple-touch-icon.png", "image/png"],
 ] as const;
 
-export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, tokenFile, cfAccess }: {
+export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, tokenFile, cfAccess, allowedDecisionOrigins = [] }: {
   socketPath: string;
   port?: number;
   publicUrl?: string;
   tokenFile?: string;
   cfAccess?: CloudflareAccessOptions;
+  allowedDecisionOrigins?: readonly string[];
 }) {
   const loopback = "127.0.0.1";
   if (tokenFile !== undefined && publicUrl === undefined) {
@@ -36,6 +37,17 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
   if (cfAccess !== undefined && publicOrigin === undefined) {
     throw new Error("Dashboard Cloudflare Access requires a public URL");
   }
+  if (allowedDecisionOrigins.length > 0 && publicOrigin === undefined) {
+    throw new Error("Dashboard allowed decision origins require a public URL");
+  }
+  const allowedOrigins = new Set(allowedDecisionOrigins.map((raw) => {
+    const setting = "Dashboard allowed decision origin";
+    const url = httpsOrigin(raw, setting);
+    if (raw.endsWith("/") || raw.endsWith(":") || url.hostname.includes("*")) {
+      throw new Error(`${setting} must be an HTTPS origin`);
+    }
+    return url.origin;
+  }));
   if (publicOrigin !== undefined && tokenFile === undefined && cfAccess === undefined) {
     throw new Error("Dashboard public URL requires a token file or Cloudflare Access");
   }
@@ -92,9 +104,11 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
         }),
       },
     }, (response) => {
-      const status = response.statusCode ?? 502;
+      const cors = outgoing.hasHeader("Access-Control-Allow-Origin");
+      // The private API returns 401 when an owner decision lacks a verified Access identity.
+      const status = cors && decisionOrigin !== undefined && response.statusCode === 401 ? 403 : response.statusCode ?? 502;
       if (status === 502) logError("Upstream HTTP 502");
-      outgoing.setHeader("Vary", "Accept-Encoding");
+      outgoing.setHeader("Vary", cors ? "Origin, Accept-Encoding" : "Accept-Encoding");
       const compress = gzip && status !== 204 && status !== 304;
       if (compress) outgoing.setHeader("Content-Encoding", "gzip");
       outgoing.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
@@ -134,6 +148,19 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     const pathname = path.split("?", 1)[0]!;
     const gzip = acceptsGzip(incoming.headers["accept-encoding"]);
     const writeM4 = incoming.method === "POST" && isM4WriteRoute(pathname);
+    const decisionReadPath = /^\/v1\/decisions(?:\/[^/]+)?$/.test(pathname);
+    const decisionWritePath = isM4DecisionWritePath(pathname);
+    const corsOrigin = origin !== undefined && allowedOrigins.has(origin) && trusted(host, undefined) &&
+      incoming.headersDistinct.host?.length === 1 ? origin : undefined;
+    if (incoming.method === "OPTIONS" && corsOrigin !== undefined && (decisionReadPath || decisionWritePath)) {
+      setDecisionCors(outgoing, corsOrigin);
+      outgoing.writeHead(204, {
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, X-Ostrom-Decision",
+        "Access-Control-Max-Age": "600",
+      }).end();
+      return;
+    }
     if (incoming.method === "POST" && /^\/v1\/decisions\/[^/]+\/resolve$/.test(pathname)) {
       return send(outgoing, 404, "Not found");
     }
@@ -141,8 +168,13 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
       outgoing.setHeader("Allow", "GET");
       return send(outgoing, 405, "Method not allowed");
     }
-    if (!trusted(host, origin)) return send(outgoing, 403, "Forbidden");
-    if (publicOrigin !== undefined && tokenFile !== undefined && !authorized(authorization)) return send(outgoing, 401, "Unauthorized");
+    const readCorsOrigin = incoming.method === "GET" && decisionReadPath ? corsOrigin : undefined;
+    const writeCorsOrigin = writeM4 && decisionWritePath ? corsOrigin : undefined;
+    const trustedOrigin = trusted(host, origin);
+    if (!trustedOrigin && readCorsOrigin === undefined && writeCorsOrigin === undefined) return send(outgoing, 403, "Forbidden");
+    if (readCorsOrigin !== undefined) setDecisionCors(outgoing, readCorsOrigin);
+    const missingPublicToken = publicOrigin !== undefined && tokenFile !== undefined && !authorized(authorization);
+    if (missingPublicToken && writeCorsOrigin === undefined) return send(outgoing, 401, "Unauthorized");
     const assertions = incoming.headersDistinct["cf-access-jwt-assertion"];
     const access = await verifyAccess?.(assertions);
     if (access === false && !writeM4) return send(outgoing, 403, "Forbidden");
@@ -151,33 +183,43 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
       outgoing.setHeader("X-Ostrom-Cache-Scope", scope);
     }
     if (writeM4) {
-      if (access === undefined && !authorized(authorization)) return send(outgoing, 401, "Unauthorized");
+      const missingWriteToken = access === undefined && !authorized(authorization);
+      if (writeCorsOrigin === undefined && missingWriteToken) return send(outgoing, 401, "Unauthorized");
       const fetchSite = incoming.headers["sec-fetch-site"];
       const mediaType = incoming.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
-      if ((fetchSite !== undefined && fetchSite !== "same-origin") || mediaType !== "application/json") {
+      const validM4Headers = (fetchSite === undefined || fetchSite === "same-origin") && mediaType === "application/json";
+      if (writeCorsOrigin === undefined && !validM4Headers) {
         return send(outgoing, 403, "Forbidden");
       }
+      // Malformed confirmations have no action to identify them as decision writes.
+      let decisionWrite = isOwnerDecisionWrite(pathname, undefined);
+      const invalidWrite = (status: number, message: string) => {
+        if (decisionWrite && writeCorsOrigin !== undefined) setDecisionCors(outgoing, writeCorsOrigin);
+        return send(outgoing, status, message);
+      };
       try {
         const json = await readWriteBody(incoming);
         if (json === null) {
           outgoing.setHeader("Connection", "close");
           incoming.resume();
-          return send(outgoing, 403, "M4 request exceeds 16 KiB");
+          return invalidWrite(403, "M4 request exceeds 16 KiB");
         }
         const body: unknown = JSON.parse(json);
-        if (!isRecord(body)) return send(outgoing, 400, "Expected a JSON object");
-        const decisionWrite = isOwnerDecisionWrite(pathname, body.action);
-        const decisionOrigin = decisionWrite
-          ? decisionRequestOrigin(incoming.headersDistinct, publicOrigin?.origin ?? `http://${authority}`)
-          : null;
-        if (decisionWrite && decisionOrigin === null) return send(outgoing, 403, "Forbidden");
-        if (!decisionWrite && (access === false || (pathname.startsWith("/v1/m4/decisions/") && origin === undefined))) {
+        if (!isRecord(body)) return invalidWrite(400, "Expected a JSON object");
+        decisionWrite = isOwnerDecisionWrite(pathname, body.action);
+        if (decisionWrite && writeCorsOrigin !== undefined) setDecisionCors(outgoing, writeCorsOrigin);
+        if (!decisionWrite && (!trustedOrigin || !validM4Headers || access === false || (pathname.startsWith("/v1/m4/decisions/") && origin === undefined))) {
           return send(outgoing, 403, "Forbidden");
         }
+        if (missingPublicToken || missingWriteToken) return send(outgoing, 401, "Unauthorized");
+        const decisionOrigin = decisionWrite
+          ? decisionRequestOrigin(incoming.headersDistinct, publicOrigin?.origin ?? `http://${authority}`, allowedOrigins)
+          : null;
+        if (decisionWrite && decisionOrigin === null) return send(outgoing, 403, "Forbidden");
         const assertion = access !== false && assertions?.length === 1 ? assertions[0] : undefined;
         return proxy(outgoing, pathname, gzip, JSON.stringify(body), assertion, decisionOrigin ?? undefined);
       } catch {
-        return send(outgoing, 400, "Invalid M4 request");
+        return invalidWrite(400, "Invalid M4 request");
       }
     }
     if (path === "/dashboard.html" || path === "/legacy" || path === "/legacy/") {
@@ -223,6 +265,12 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     url: publicOrigin === undefined ? `http://${authority}/#token=${token}` : `http://${authority}/`,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
   };
+}
+
+function setDecisionCors(response: ServerResponse, origin: string): void {
+  response.setHeader("Access-Control-Allow-Origin", origin);
+  response.setHeader("Access-Control-Allow-Credentials", "true");
+  response.setHeader("Vary", "Origin");
 }
 
 function acceptsGzip(header: string | undefined): boolean {

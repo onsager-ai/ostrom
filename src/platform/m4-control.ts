@@ -34,8 +34,12 @@ const connectorOwnerRoutes = {
 const lifecycleActions = ["settle", "unsettle", "archive", "unarchive"] as const satisfies readonly LifecycleActionRequest["action"][];
 
 export function isM4WriteRoute(path: string): boolean {
-  return path === confirmations || path === pairingStart || sessionRoutes.test(path)
-    || hostRoutes.test(path) || decisionRoute.test(path) || Object.hasOwn(connectorOwnerRoutes, path);
+  return isM4DecisionWritePath(path) || path === pairingStart || sessionRoutes.test(path)
+    || hostRoutes.test(path) || Object.hasOwn(connectorOwnerRoutes, path);
+}
+
+export function isM4DecisionWritePath(path: string): boolean {
+  return path === confirmations || decisionRoute.test(path);
 }
 
 export function isOwnerDecisionWrite(path: string, action: unknown): boolean {
@@ -46,14 +50,19 @@ export function isOwnerDecisionWrite(path: string, action: unknown): boolean {
 
 export const dashboardOriginHeader = "x-ostrom-dashboard-origin";
 
-export function decisionRequestOrigin(headers: Record<string, string[] | undefined>, expectedOrigin: string | undefined): string | null {
+export function decisionRequestOrigin(
+  headers: Record<string, string[] | undefined>, expectedOrigin: string | undefined, allowedOrigins?: ReadonlySet<string>,
+): string | null {
   const one = (name: string) => headers[name]?.length === 1 ? headers[name][0] : undefined;
   const expected = expectedOrigin === undefined ? null : URL.parse(expectedOrigin);
+  const origin = one("origin");
+  const fetchSite = one("sec-fetch-site");
   if (expected === null || expected.origin !== expectedOrigin || one("host") !== expected.host ||
-      one("origin") !== expected.origin || one("sec-fetch-site") !== "same-origin" ||
       one("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json" ||
       one("x-ostrom-decision") !== "1") return null;
-  return expected.origin;
+  if (origin === expected.origin && fetchSite === "same-origin") return expected.origin;
+  if (origin !== undefined && allowedOrigins?.has(origin) && (fetchSite === "same-origin" || fetchSite === "same-site")) return origin;
+  return null;
 }
 
 type M4Identity = string | OwnerIdentity | M4WritePolicyError;

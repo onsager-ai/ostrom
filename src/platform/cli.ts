@@ -101,7 +101,9 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
   daemon status-mcp-approve [--state-dir <path>] [--ttl-sec 600]
   daemon dashboard [--socket <path>] [--port <port>]  (default 0: pick an available port)
                    [--public-url <https://...> [--token-file <path>]
-                    [--cf-access-team-domain <https://...> --cf-access-aud <audience>]]
+                    [--cf-access-team-domain <https://...> --cf-access-aud <audience>]
+                    [--allowed-decision-origins <https://origin[,https://origin...]>]]
+                   (allowed decision origins default to OSTROM_ALLOWED_DECISION_ORIGINS)
   daemon serve [--socket <path>] [--db <path>] [--hosts-config <path>] [--tokens-dir <path>]
                [--connector-listen <loopback:port>] [--connector-host <hostname[,hostname...]>]
                [--github-poll-ms N] [--semon-bin <path>]
@@ -276,7 +278,7 @@ const commands = new Map<string, { operands: number; optionalOperand?: boolean; 
   ["digest", { operands: 0, flags: "window" }],
   ["status-mcp", { operands: 0, flags: "public-url port state-dir" }],
   ["status-mcp-approve", { operands: 0, flags: "state-dir ttl-sec" }],
-  ["dashboard", { operands: 0, flags: "port public-url token-file cf-access-team-domain cf-access-aud" }],
+  ["dashboard", { operands: 0, flags: "port public-url token-file cf-access-team-domain cf-access-aud allowed-decision-origins" }],
   ["serve", { operands: 0, flags: "hosts-config tokens-dir connector-listen connector-host github-poll-ms semon-bin tracked-repos-file t3-state-db local-host-id repo-merge-poll-ms owner-interaction-poll-ms" }],
 ]);
 
@@ -969,6 +971,8 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       const tokenFile = flags.get("--token-file");
       const teamDomain = flags.get("--cf-access-team-domain");
       const aud = flags.get("--cf-access-aud");
+      const decisionOrigins = (flags.get("--allowed-decision-origins") ?? env["OSTROM_ALLOWED_DECISION_ORIGINS"] ?? "").trim();
+      const allowedDecisionOrigins = decisionOrigins === "" ? [] : decisionOrigins.split(",").map((origin) => origin.trim());
       if (tokenFile !== undefined && publicUrl === undefined) {
         throw new UsageError("--token-file requires --public-url");
       }
@@ -978,11 +982,14 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       if (teamDomain !== undefined && publicUrl === undefined) {
         throw new UsageError("--cf-access-team-domain and --cf-access-aud require --public-url");
       }
+      if (allowedDecisionOrigins.length > 0 && publicUrl === undefined) {
+        throw new UsageError("--allowed-decision-origins and OSTROM_ALLOWED_DECISION_ORIGINS require --public-url when set");
+      }
       if (publicUrl !== undefined && tokenFile === undefined && teamDomain === undefined) {
         throw new UsageError("--public-url requires --token-file or Cloudflare Access");
       }
       const dashboard = await startPlatformDashboard({
-        socketPath: socket ?? defaultPlatformSocketPath(env), port,
+        socketPath: socket ?? defaultPlatformSocketPath(env), port, allowedDecisionOrigins,
         ...(publicUrl !== undefined ? { publicUrl } : {}),
         ...(tokenFile !== undefined ? { tokenFile } : {}),
         ...(teamDomain !== undefined && aud !== undefined ? { cfAccess: { teamDomain, aud } } : {}),
