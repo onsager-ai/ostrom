@@ -135,6 +135,7 @@ export interface PolicyRule {
   mode: PolicyRuleMode;
   params: JsonValue;
   enabled: boolean;
+  title?: string;
   updatedAt: string;
 }
 

@@ -14,6 +14,12 @@ test("maps the marvinzhang.dev repository to the Kirzner lane", (t) => {
   assert.equal(laneForRepositoryName("marvinzhang.dev", new Map([["kirzner", kirzner]])), kirzner);
 });
 
+test("goal drift is always chief PM triage and never an owner page", () => {
+  const event = { ruleCode: "goal_drift", detail: null };
+  assert.equal(isChiefPmTriageAlert(event), true);
+  assert.equal(isOwnerPageAlert(event), false);
+});
+
 test("flags exceeded open goals after grace and resolves them when completed or below target", (t) => {
   let clock = "2026-11-27T12:00:00.000Z";
   const store = PlatformStore.open(":memory:", { now: () => clock });

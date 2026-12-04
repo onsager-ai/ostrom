@@ -32,6 +32,7 @@ import { defaultNativeT3DbPath, readNativeT3OwnerInteractions } from "./owner-in
 import { SemonCliSpendSource, querySemonTeamRollups, refreshSpendSnapshots } from "./spend.ts";
 import { isDigestWindow } from "./digest.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
+import { runGoalDriftAudit } from "./goal-drift.ts";
 import { startStatusMcp } from "./status-mcp.ts";
 import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from "./status-mcp-oauth.ts";
 import { PlatformNotFoundError, PlatformStore } from "./store.ts";
@@ -63,6 +64,7 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
                   [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID] [--metric-source TEXT]
   goal complete <slug> [--week YYYY-MM-DD] [--current N]
   goal audit [--lane <slug>]
+  goal audit-drift [--dry-run] [--judge-config <path>]
   goal-self set <slug> --thread <threadId> --statement TEXT --metric NAME --target N
                        [--current N] [--unit TEXT] [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID] [--metric-source TEXT]
   goal-self complete <slug> --thread <threadId> [--week YYYY-MM-DD] [--current N]
@@ -213,7 +215,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
     } else if (arg.startsWith("--") && !(arg === "--stdin-json" && args[0] === "goal-self")) {
       const equals = arg.indexOf("=");
       const name = equals < 0 ? arg : arg.slice(0, equals);
-      const switchFlag = name === "--browser" || name === "--posts-only" || name === "--pages-only" ||
+      const switchFlag = name === "--dry-run" || name === "--browser" || name === "--posts-only" || name === "--pages-only" ||
         name === "--stdin-json" || name === "--pilot-attempts";
       const value = equals < 0 ? (switchFlag ? "" : argv[++index]) : arg.slice(equals + 1);
       if (switchFlag && equals >= 0) throw new UsageError(`${name} takes no value`);
@@ -249,6 +251,7 @@ const commands = new Map<string, { operands: number; optionalOperand?: boolean; 
   ["goal set", { operands: 1, flags: goalSetFlags }],
   ["goal complete", { operands: 1, flags: goalCompleteFlags }],
   ["goal audit", { operands: 0, flags: "lane" }],
+  ["goal audit-drift", { operands: 0, flags: "dry-run judge-config" }],
   ["goal-self set", { operands: 1, flags: `thread ${goalSetFlags}` }],
   ["goal-self complete", { operands: 1, flags: `thread ${goalCompleteFlags}` }],
   ["goal-self --stdin-json", { operands: 0, flags: "" }],
@@ -1010,6 +1013,15 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
     }
 
     if (db !== undefined && socket !== undefined) throw new UsageError("choose --db or --socket");
+    if (command === "goal audit-drift") {
+      if (flags.has("--judge-config") && flags.get("--judge-config")?.trim() === "") throw new UsageError("--judge-config requires a non-empty path");
+      const auditStore = PlatformStore.open(db ?? defaultPlatformDbPath(env));
+      try {
+        const result = await runGoalDriftAudit(auditStore, { dryRun: flags.has("--dry-run"), judgeConfig: flags.get("--judge-config"), env });
+        stdout.write(`${JSON.stringify(result)}\n`);
+        return 0;
+      } finally { auditStore.close(); }
+    }
     if (command === "pilot-attempts record" && db !== undefined) throw new UsageError("pilot-attempts record requires the platform socket");
     if (command === "owner-interactions collect") {
       if (db !== undefined || socket !== undefined) throw new UsageError("owner-interactions collect does not use --db or --socket");

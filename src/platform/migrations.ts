@@ -1055,6 +1055,14 @@ ${operatorAuditIndexesAndTriggers}
       VALUES ('goal_duplicate_open', 'goal_duplicate_open', 'data-provenance-audit #1', 'observe', '{}', 1,
         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`);
   },
+  (db: DatabaseSync) => {
+    if (!db.prepare("PRAGMA table_info(policy_rule)").all().some(({ name }) => name === "title")) {
+      db.exec("ALTER TABLE policy_rule ADD COLUMN title TEXT NOT NULL DEFAULT ''");
+    }
+    db.exec(`INSERT OR IGNORE INTO policy_rule (id, code, source_ref, mode, params_json, enabled, updated_at, title)
+      VALUES ('goal_drift', 'goal_drift', '3cbc4675:2085', 'observe', '{"minConfidence":"medium"}', 1,
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'goal_drift')`);
+  },
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

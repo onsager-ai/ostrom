@@ -30,7 +30,7 @@ function isParkedAgent(agent: Agent, lanes: readonly Lane[]): boolean {
 export function isChiefPmTriageAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
   const { detail } = event;
   const fields = detail !== null && typeof detail === "object" && !Array.isArray(detail) ? detail : {};
-  return event.ruleCode === "goal_stale" || event.ruleCode === "goal_exceeded_unclosed"
+  return event.ruleCode === "goal_drift" || event.ruleCode === "goal_stale" || event.ruleCode === "goal_exceeded_unclosed"
     || event.ruleCode === "goal_duplicate_open" || fields.routeTo === "chief_pm";
 }
 
