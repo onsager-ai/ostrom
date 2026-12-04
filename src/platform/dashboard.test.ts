@@ -3322,9 +3322,8 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   for (const label of ["Publish the spec", "Land the route swap"]) assert(!directory.includes(label), label);
   browser.click(card);
   await browserTurn();
-  assert.doesNotMatch(previewText(view), /Publish the spec/);
-  view.querySelector(".goal-objective")?.events.get("click")?.();
   const detail = previewText(view);
+  for (const label of goalLabels) assert(detail.includes(label), label);
   assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Lanes");
   for (const label of [...goalLabels, "Open Decisions", "Policy Alerts", "Missing CI signal", alerts[3]!.summary,
     "Closed and draft PRs (2)", "2/5 checks failed"]) assert(detail.includes(label), label);
