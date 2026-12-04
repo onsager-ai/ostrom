@@ -1,6 +1,7 @@
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { captureJourneys } from "./pwa-gate/journeys.mjs";
 
 const [, , candidateUrl, output, candidateSha, baseSha, baseUrl] = process.argv;
 const releaseRoute = "#lane/release-engineering";
@@ -10,8 +11,12 @@ const flows = [
     await page.locator('#view[data-view-ready="home"]').waitFor();
     if (label === "base") return;
     const hero = page.locator(".pulse-hero");
-    await hero.getByRole("heading", { name: "1 thing needs you", exact: true }).waitFor();
-    await hero.locator('a[href="#decisions/decision/mobile-release"]').waitFor();
+    const title = hero.getByRole("heading", { name: /^\d+ things? needs? you$/ });
+    await title.waitFor();
+    const pending = await hero.locator(".pulse-decision").count();
+    const expected = pending === 1 ? "1 thing needs you" : `${pending} things need you`;
+    if (await title.innerText() !== expected) throw new Error("Home owner count disagrees with its list");
+    await hero.getByText("Approve the mobile release", { exact: true }).waitFor();
     const stats = page.locator(".pulse-stats .pulse-stat-tile");
     if (await stats.count() !== 6 || !(await stats.filter({ hasText: "Owner interactions" }).isVisible())
       || /interactions/i.test(await hero.innerText()) || /of 6 clear|Area Status/.test(await page.locator("#view").innerText())) {
@@ -375,6 +380,11 @@ try {
   const browser = await chromium.launch();
   try {
     candidate = await capture(browser, "candidate", candidateUrl);
+    candidate.journeys = [];
+    for (const viewport of [{ width: 360, height: 800 }, { width: 390, height: 844 }]) {
+      candidate.journeys.push(...await captureJourneys(browser, candidateUrl, output, viewport));
+    }
+    candidate.passed &&= candidate.journeys.every(({ status }) => status === "passed");
     if (baseUrl) base = await capture(browser, "base", baseUrl);
   } finally {
     await browser.close();
