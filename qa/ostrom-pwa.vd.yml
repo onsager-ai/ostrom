@@ -10,13 +10,19 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view[data-view-ready="home"] .pulse-hero' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-hero h2:has-text("need")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-hero h2:text-is("1 thing needs you")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-hero .pulse-decision-title:text-is("Approve the mobile release")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-hero .pulse-decision-title[href="#decisions/decision/mobile-release"]:has(> span:text-is("Approve the mobile release"))' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-decision-action[href="https://example.test/release"][target="_blank"]' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-decisions-link[href="#decisions"]' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-stats a[href="#analytics"]:has-text("Owner interactions")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-tiles :text-is("Shipped today")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today"]:has-text("Shipped today")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-stat-tile[href="#analytics/cost?range=today"]:has-text("Today")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-tiles :text-is("Cost / unit")' }, expected: visible }
       - uses: ui/assert-element
@@ -29,6 +35,13 @@ flows:
         with: { locator: { css: '#pulse-problems-list button:has-text("Repeated failures")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#pulse-alert-sheet[open] a[href="https://github.com/example-org/release/pull/42"]' }, expected: visible }
+      - uses: ui/back
+      - uses: ui/assert-element
+        with: { locator: { css: '#pulse-alert-sheet' }, expected: hidden }
+      - uses: ui/assert-element
+        with: { locator: { css: '.pulse-problems-btn[aria-expanded="true"]' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '#pulse-problems-list button:has-text("Repeated failures")' } }
       - uses: ui/click
         with: { locator: { css: '#pulse-alert-close' } }
       - uses: ui/click
@@ -38,15 +51,17 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view[data-view-ready="home"] .pulse-hero' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-hero h2:has-text("need")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-hero h2:text-is("1 thing needs you")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-hero .pulse-decision-title:text-is("Approve the mobile release")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-hero .pulse-decision-title[href="#decisions/decision/mobile-release"]:has(> span:text-is("Approve the mobile release"))' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-decision-action[href="https://example.test/release"][target="_blank"]' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-stats a[href="#analytics"]:has-text("Owner interactions")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-lanes' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-tiles :text-is("Shipped today")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today"]:has-text("Shipped today")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-tiles :text-is("Cost / unit")' }, expected: visible }
       - uses: ui/assert-element

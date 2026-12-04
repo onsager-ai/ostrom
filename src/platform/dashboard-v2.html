@@ -35,8 +35,6 @@
   --amber-wash: color-mix(in srgb, #e5a03c 14%, transparent);
   --risk: light-dark(#a02d2c, #ffaaa2);
   --risk-wash: color-mix(in srgb, #e5484d 14%, transparent);
-  --header-glass: light-dark(rgba(242, 242, 247, .88), rgba(0, 0, 0, .86));
-  --nav-glass: light-dark(rgba(255, 255, 255, .82), rgba(28, 28, 30, .78));
   --control-glass: light-dark(rgba(120, 120, 128, .16), rgba(120, 120, 128, .24));
   --glass-line: light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .14));
   --shadow-color: light-dark(rgba(0, 0, 0, .14), rgba(0, 0, 0, .45));
@@ -131,8 +129,7 @@ a { color: inherit; text-decoration: none }
 .topbar {
   position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: max(env(safe-area-inset-top, 0px), 10px) calc(20px + env(safe-area-inset-right)) 8px calc(20px + env(safe-area-inset-left));
-  background: var(--header-glass); border-bottom: none;
-  backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--canvas); border-bottom: none;
 }
 .lineup, .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .lineup { flex-wrap: wrap }
@@ -356,9 +353,10 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .metadata dt:nth-last-child(2), .metadata dd:last-child { border-bottom: 0 }
 .metadata dt { color: var(--muted) }
 .metadata a, .goal-plan a, .requested-time summary { text-decoration: underline; text-underline-offset: 2px }
-.requested-time { margin-block: -6px }
+.requested-time { color: var(--muted) }
+.requested-time summary { gap: 6px; flex-wrap: wrap }
 .requested-time summary time { color: inherit }
-.requested-time > div { padding-bottom: 6px }
+.decision-evidence summary { font-weight: 600 }
 .detail-list { display: grid; gap: 4px; padding-inline-start: 16px; margin: 0 }
 .detail-fields { display: grid; gap: 3px }
 .detail-option > strong { margin-inline-end: 6px }
@@ -678,15 +676,19 @@ dialog.fleet-inspector {
 .pulse-verdict .pulse-status { width: 40px; height: 40px }
 .pulse-decisions { margin: 8px 0 0; padding: 0; list-style: none }
 .pulse-decision {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(44px, auto); align-items: center; gap: 12px;
-  border-top: 1px solid var(--line);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px;
+  border-top: 1px solid var(--line); padding-block: 4px;
 }
-.pulse-decision-title, .pulse-decision-action, .pulse-problems-summary {
+.pulse-decision-action, .pulse-problems-summary {
   min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.pulse-decision-title { display: grid; align-items: center; min-height: 44px; color: var(--ink); text-decoration: underline; text-underline-offset: 2px }
+.pulse-decision-title > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere }
+.pulse-decisions-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--series-blue) }
 .pulse-decision-action {
   justify-self: end; min-width: 44px; min-height: 44px; max-width: min(40vw, 240px); align-content: center;
-  padding-inline: 8px; color: var(--pulse-amber); font-weight: 700; text-align: end;
+  padding-inline: 10px; color: var(--pulse-amber); font-weight: 700; text-align: center;
+  border: 1px solid var(--border); border-radius: var(--pill); background: var(--surface);
 }
 .pulse-row, .pulse-problems-btn {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 9px; min-height: 48px;
@@ -722,7 +724,7 @@ dialog.fleet-inspector {
 .pulse-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
 .pulse-stat-tile {
   display: grid; align-content: center; gap: 2px; min-width: 0; min-height: 60px; padding: 8px 12px;
-  background: var(--surface); border: 1px solid var(--card-border); font-size: 15px; line-height: 1.25;
+  background: var(--surface); border: 1px solid var(--card-border); font-size: 15px; line-height: 1.25; overflow-wrap: anywhere;
 }
 .pulse-stat-value { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; color: var(--muted) }
 .pulse-stat-value strong { color: var(--ink); font-size: 18px }
@@ -813,7 +815,8 @@ dialog.fleet-inspector {
 }
 @media (max-width: 720px) {
   .system-switch { display: none }
-  .topbar:has(.system-picker) .brand-mark { display: none }
+  .topbar:has(.system-picker, #back-btn:not([hidden])) .brand-mark { display: none }
+  .topbar:has(.system-picker) .system-freshness-label { display: none }
   #system-mobile-sections { min-width: 255px }
   #system-mobile-sections button { justify-content: space-between }
   .analytics-switch-sticky, .analytics-intro, .analytics-range,
@@ -823,7 +826,7 @@ dialog.fleet-inspector {
   .analytics-scrub-label { flex: 1 1 auto; min-width: 0; white-space: nowrap }
   .analytics-scrub-short { display: block; overflow: hidden; text-overflow: ellipsis }
   .analytics-scrub-nav { flex: none }
-  .topbar:has(.analytics-topbar-view:not(:empty)) :is(#snapshot-age, #back-btn) { display: none }
+  .topbar:has(.analytics-topbar-view:not(:empty)) #snapshot-age { display: none }
   .topbar:has(.analytics-topbar-view:not(:empty)) #page-title {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
@@ -835,6 +838,8 @@ dialog.fleet-inspector {
     display: inline-flex; align-items: center; gap: 4px; padding-inline: 6px; white-space: nowrap;
   }
   .topbar .analytics-picker-btn { font-size: 18px; font-weight: 700; max-width: 100% }
+  .topbar .system-picker .analytics-picker-btn { font-size: 16px; padding-inline: 3px }
+  .topbar .system-critical { padding-inline: 3px }
   .analytics-picker-btn > span:first-child { overflow: hidden; text-overflow: ellipsis }
   .analytics-range-btn, .analytics-info-btn { color: var(--muted) }
   .analytics-info-btn { padding-inline: 6px }
@@ -964,8 +969,7 @@ dialog.fleet-inspector {
     grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); align-items: center; gap: 2px;
     height: auto; min-height: 0;
     padding: 4px max(12px, env(safe-area-inset-right, 0px)) var(--tabbar-inset) max(12px, env(safe-area-inset-left, 0px));
-    border-radius: 0; border: 0; border-top: 1px solid var(--glass-line); background: var(--nav-glass);
-    backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
+    border-radius: 0; border: 0; border-top: 1px solid var(--glass-line); background: var(--surface);
   }
   .mobile-bar .nav-btn {
     position: relative; display: grid; place-items: center;
@@ -988,9 +992,8 @@ dialog.fleet-inspector {
   #more-popover [role="separator"] { border-top: 1px solid var(--border); margin: 4px 8px }
   .more-menu-hint { color: var(--muted) }
   .topbar {
-    position: fixed; top: 0; left: 0; right: 0; z-index: 6; background: var(--header-glass); border-bottom: 1px solid var(--glass-line);
+    position: fixed; top: 0; left: 0; right: 0; z-index: 6; background: var(--canvas); border-bottom: 1px solid var(--glass-line);
     padding: calc(env(safe-area-inset-top, 0px) + 6px) calc(16px + env(safe-area-inset-right, 0px)) 5px calc(16px + env(safe-area-inset-left, 0px));
-    backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
     transform: translate3d(0, 0, 0); -webkit-transform: translate3d(0, 0, 0);
   }
   .topbar-left { min-height: 44px }
@@ -1454,6 +1457,8 @@ dialog.fleet-inspector {
     if (sessionEnded) return;
     sessionEnded = true;
     snapshots.clear();
+    navigationEntries.clear();
+    laneViews.clear();
     try { sessionStorage.removeItem(pairingStorageKey); } catch {}
     const opened = database;
     database = undefined;
@@ -1976,7 +1981,8 @@ dialog.fleet-inspector {
   const adoptionTabs = [["product", "Open-Source"], ["post", "Published Posts"], ["publication", "Publications"], ["page", "Blog Views"]];
   const routeLink = (kind, key) => `#adoption/${kind}/${encodeURIComponent(key)}`;
   function route(hash = location.hash) {
-    const [page, kind, key, extra, tail] = hash.slice(1).split("/");
+    const [path, query] = hash.slice(1).split("?");
+    const [page, kind, key, extra, tail] = path.split("/");
     if (["overview", "report", "digests"].includes(page)) return { page: "home" };
     if (page === "more") return { page: "settings" };
     if (page === "settings" && Object.hasOwn(settingsSections, kind) && key === undefined) {
@@ -1988,7 +1994,10 @@ dialog.fleet-inspector {
     if (page === "blog-views") return { page: "adoption", kind: "page" };
     if (page === "control") return { page, tab: controlTabs.some(([value]) => value === kind) ? kind : "threads" };
     if (page === "lanes" && kind === "orchestration" && key === undefined) return { page: "orchestration" };
-    if (page === "analytics" && ["cost", "quality"].includes(kind) && key === undefined) return { page, tab: kind };
+    if (page === "analytics") return { page,
+      tab: key === undefined && ["cost", "quality"].includes(kind) ? kind : undefined,
+      range: new URLSearchParams(query).get("range") === "today" ? "today" : "7d",
+    };
     if (page === "lanes" && kind === "topology" && laneSlugPattern.test(key ?? "") && extra === undefined) {
       return { page, topologySlug: key };
     }
@@ -2021,7 +2030,7 @@ dialog.fleet-inspector {
       const badge = el("span", "", "nav-badge");
       item.title = label;
       item.setAttribute("aria-label", label);
-      if (id !== "rail-secondary") item.dataset.tab = page;
+      if (page === "analytics") item.dataset.tab = page;
       item.append(icon(page === "analytics" ? "factory" : page));
       if (id !== "mobile-nav") item.append(el("span", label, "rail-label"));
       if (page === "home") {
@@ -2502,18 +2511,34 @@ dialog.fleet-inspector {
   const metricRatio = (a, b) => `${number(a)}/${number(b)}`;
   const hasMetric = (goal) => typeof goal?.metricName === "string" && goal.metricName.trim() !== "" && goal.metricName.trim().toLowerCase() !== "unknown";
   function goalMetric(goal, withName = false) {
-    if (!hasMetric(goal) || !Number.isFinite(goal.metricCurrent)) return "";
-    const { metricCurrent: current, metricTarget: target, metricUnit: unit, metricName: name } = goal;
-    if (unit?.trim() === "%") {
-      const percentCurrent = percent(current / 100);
-      if (target === 100) return current >= 70 ? `${percentCurrent} · on track` : percentCurrent;
-      return `${percentCurrent} · target ${percent(target / 100)}`;
+    return hasMetric(goal) ? goalMetricValue(goal, { withName }) : "";
+  }
+  function goalMetricValue(goal, { mode = "detail", withName = false } = {}) {
+    if (!goal) return "";
+    if (goal.completedAt && (mode === "card" || mode === "summary")) return "100%";
+    const { metricCurrent: current, metricTarget: target, metricName: name } = goal;
+    if (!Number.isFinite(current)) return "";
+    const unit = goal?.metricUnit?.trim() ?? "";
+    const hasTarget = Number.isFinite(target);
+    const milestonesOnly = mode === "milestones";
+    if (milestonesOnly && (!hasTarget || target <= 0 || !/milestones?/i.test(unit))) return "";
+
+    const hundredScale = unit === "%" || unit === "pct_0_100";
+    const unitScale = unit === "pct_0_1" || /\b0\s*[-–−…]\s*1\b/.test(unit) || (hasTarget && target > 0 && target <= 1
+      && current >= 0 && current <= 1 && (!Number.isInteger(target) || !Number.isInteger(current)));
+    if (!milestonesOnly && (hundredScale || unitScale)) {
+      const scale = hundredScale ? 100 : 1;
+      const value = percent(current / scale);
+      if (mode !== "detail" || !hasTarget) return value;
+      if (hundredScale && target === 100) return current >= 70 ? `${value} · on track` : value;
+      return `${value} · target ${percent(target / scale)}`;
     }
-    if (/\b0\s*[-–−…]\s*1\b/.test(unit ?? "") || (target > 0 && target <= 1
-      && current >= 0 && current <= 1 && (!Number.isInteger(target) || !Number.isInteger(current)))) {
-      return `${percent(current)} · target ${percent(target)}`;
-    }
-    return `${withName ? `${name} · ` : ""}${metricRatio(current, target)}${unit ? ` ${unit}` : ""}`;
+
+    if (mode === "summary") return hasTarget ? metricRatio(current, target) : "";
+    const label = milestonesOnly ? "milestones" : words(unit).replace(/(?<=[a-z])-(?=[a-z])/gi, " ");
+    const value = !hasTarget ? number(current) : mode === "card" || milestonesOnly
+      ? `${number(current)} / ${number(target)}` : metricRatio(current, target);
+    return `${mode === "detail" && withName ? `${name} · ` : ""}${value}${label ? ` ${label}` : ""}`;
   }
   function goalAge(goal) {
     const elapsed = Date.now() - Date.parse(goal?.updatedAt);
@@ -2626,11 +2651,21 @@ dialog.fleet-inspector {
   }
   const pulseAlertSheet = byId("pulse-alert-sheet");
   const closePulseAlert = () => { if (pulseAlertSheet.open) pulseAlertSheet.close(); };
-  byId("pulse-alert-close").addEventListener("click", closePulseAlert);
+  let pulseSheetDismissal;
+  function dismissPulseAlert(afterClose) {
+    if (!navigationEntry.page || pulseSheetDismissal) return;
+    pulseSheetDismissal = afterClose ?? (() => {});
+    history.back();
+  }
+  byId("pulse-alert-close").addEventListener("click", () => dismissPulseAlert());
+  pulseAlertSheet.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    dismissPulseAlert();
+  });
   let pressedAlertBackdrop = false;
   pulseAlertSheet.addEventListener("pointerdown", (event) => { pressedAlertBackdrop = event.target === pulseAlertSheet; });
   pulseAlertSheet.addEventListener("click", (event) => {
-    if (pressedAlertBackdrop && event.target === pulseAlertSheet) closePulseAlert();
+    if (pressedAlertBackdrop && event.target === pulseAlertSheet) dismissPulseAlert();
   });
 
   function pulseAlertEta(detail) {
@@ -2641,6 +2676,11 @@ dialog.fleet-inspector {
     return eta;
   }
   function openPulseAlert(problem, row, disclosure) {
+    const showSheet = () => showPulseAlert(problem, row, disclosure);
+    writeRoute("pushState", { page: currentPage(), showSheet });
+    showSheet();
+  }
+  function showPulseAlert(problem, row, disclosure) {
     const { tone, label, href, summary, owner, eta, at, timeLabel, context, laneSlug, pr } = problem;
     byId("pulse-alert-heading").textContent = label;
     byId("pulse-alert-status").replaceChildren(pill(pulseStatus[tone], tone === "critical" ? "err" : "warn"));
@@ -2658,7 +2698,7 @@ dialog.fleet-inspector {
       group("div", "pulse-alert-summary", el("h3", "What’s wrong"), el("p", summary, "prewrap")), facts);
     const actionLink = (label, destination) => {
       const action = link(label, destination);
-      action.addEventListener("click", closePulseAlert);
+      if (!destination.startsWith("#")) action.addEventListener("click", () => dismissPulseAlert());
       return action;
     };
     const actions = [];
@@ -2671,17 +2711,16 @@ dialog.fleet-inspector {
     if (laneSlug) actions.push(actionLink("View lane ›", `#lane/${encodeURIComponent(laneSlug)}`));
     if (href === "#freshness-sheet") {
       const freshness = button("Source freshness ›", () => {
-        closePulseAlert();
-        openFreshnessSheet(row.isConnected ? row : disclosure);
+        dismissPulseAlert(() => openFreshnessSheet(row.isConnected ? row : disclosure));
       });
       freshness.setAttribute("aria-haspopup", "dialog");
       freshness.setAttribute("aria-controls", "freshness-sheet");
       actions.push(freshness);
     } else {
-      actions.push(actionLink(href === "#lanes" ? "Open Lanes ›" : "Open System ›", href));
+      actions.push(actionLink(href === "#lanes" ? "Open Lanes ›" : `Open ${routes.system} ›`, href));
     }
     byId("pulse-alert-actions").replaceChildren(...actions);
-    row.focus({ preventScroll: true });
+    (row.isConnected ? row : disclosure).focus({ preventScroll: true });
     pulseAlertSheet.showModal();
     pulseAlertSheet.addEventListener("close", () => {
       if (!row.isConnected && disclosure.isConnected && document.activeElement === document.body) disclosure.focus({ preventScroll: true });
@@ -2759,9 +2798,7 @@ dialog.fleet-inspector {
       const tone = blocker ? "critical" : isQuiet ? "watch" : "all-clear";
       const row = link("", `#lane/${lane.slug}`, "pulse-lane-row");
       row.dataset.tone = tone;
-      const progress = Number.isFinite(goal?.metricCurrent) && Number.isFinite(goal?.metricTarget)
-        ? goal?.metricUnit === "%" ? percent(goal.metricCurrent / 100) : metricRatio(goal.metricCurrent, goal.metricTarget)
-        : "No goal";
+      const progress = goalMetricValue(goal, { mode: "summary" }) || "No goal";
       row.append(el("span", "", "pulse-lane-dot"), group("span", "pulse-lane-name", el("strong", lane.name),
         ...(blocker || isQuiet ? [pill(blocker ? "Blocked" : "Quiet >24h", blocker ? "err" : "warn")] : [])),
       el("span", progress, "pulse-lane-progress"),
@@ -2936,12 +2973,13 @@ dialog.fleet-inspector {
     }
     problems.sort((a, b) => pulseRank[b.tone] - pulseRank[a.tone]);
     const todaySpend = todayMetered(factory, now);
+    const spendScope = todaySpendScope(factory, now);
     return { problems,
       shipped: number(today?.shippedUnits), cost,
       metrics: [
         ["Today's spend", money(todaySpend), todaySpend === null
           ? `No metered spend today; waiting for the spend feed${dashboard.spend?.observedAt
-            ? ` · last spend update ${timestamp(dashboard.spend.observedAt)}` : ""}` : "", "#analytics/cost"],
+            ? ` · last spend update ${timestamp(dashboard.spend.observedAt)}` : ""}` : spendScope, "#analytics/cost?range=today"],
         ["Owner interactions", number(today?.ownerInteractions), "today", "#analytics"],
         ["Failing open PRs", number(failures), failures === undefined ? "GitHub PR checks have not synced yet"
           : failures > 0 ? "open" : "all green", "#analytics/quality", failures > 0],
@@ -2954,40 +2992,44 @@ dialog.fleet-inspector {
       costSeries: (factory.spendSeries ?? factory.series).slice(-7).map(({ costPerUnit }) => costPerUnit) };
   }
   function pulseDecisionRow({ id, title, evidence }) {
-    const url = firstText(evidence?.actionUrl);
+    const actionEvidence = decodeDetail(evidence);
+    const url = firstText(actionEvidence?.actionUrl);
     let destination;
     if (url && /^https:\/\//i.test(url)) {
       try {
         const parsed = new URL(url);
-        if (parsed.protocol === "https:") destination = parsed.href;
+        if (parsed.protocol === "https:" && !parsed.username && !parsed.password) destination = parsed.href;
       } catch {
         // Malformed links open the decision in Ostrom instead.
       }
     }
-    const label = (destination && firstText(evidence?.actionLabel)) || "open";
-    const action = link(`→ ${label}`, destination ?? decisionHref("decision", id), "pulse-decision-action");
-    action.setAttribute("aria-label", `${label} · ${title}`);
+    const context = link("", decisionHref("decision", id), "pulse-decision-title");
+    context.append(el("span", title));
+    context.title = title;
+    const row = group("li", "pulse-decision", context);
     if (destination) {
+      const label = firstText(actionEvidence?.actionLabel) ?? "Open shortcut";
+      const action = link(`→ ${label}`, destination, "pulse-decision-action");
+      action.setAttribute("aria-label", `${label} · ${title}`);
       action.target = "_blank";
       action.rel = "noopener noreferrer";
+      row.append(action);
     }
-    const text = el("span", title, "pulse-decision-title");
-    text.title = title;
-    return group("li", "pulse-decision", text, action);
+    return row;
   }
-  function overviewView(target) {
+  function overviewView(target, { entry }) {
     const pulse = el("div", "", "pulse");
     target.append(pulse);
     let previous;
-    let desktopAlertsInitialized = false;
     const problemList = el("div", "", "pulse-problems");
     problemList.id = "pulse-problems-list";
-    problemList.hidden = true;
-    const problemsButton = button("", () => {
-      problemList.hidden = !problemList.hidden;
-      problemsButton.setAttribute("aria-expanded", String(!problemList.hidden));
-    }, "pulse-problems-btn");
-    problemsButton.setAttribute("aria-expanded", "false");
+    function setAlertsExpanded(expanded) {
+      entry.alertsExpanded = expanded;
+      problemList.hidden = !expanded;
+      problemsButton.setAttribute("aria-expanded", String(expanded));
+    }
+    const problemsButton = button("", () => setAlertsExpanded(problemList.hidden), "pulse-problems-btn");
+    setAlertsExpanded(entry.alertsExpanded ?? !compactQuery?.matches);
     problemsButton.setAttribute("aria-controls", problemList.id);
     const problemsWrap = group("section", "pulse-problems-wrap", problemsButton, problemList);
 
@@ -3015,13 +3057,9 @@ dialog.fleet-inspector {
         group("div", "pulse-verdict", pulseIcon(tone), group("div", "", el("h2", headline),
           ...(pending.length ? [] : [el("p", `${shipping} · ${laneStatus}`)]))));
       if (pending.length) hero.append(group("ul", "pulse-decisions", ...pending.map(pulseDecisionRow)));
+      hero.append(link("All decisions ›", "#decisions", "pulse-decisions-link"));
       hero.dataset.tone = tone;
       if (problems.length) {
-        if (desktop && !desktopAlertsInitialized) {
-          problemList.hidden = false;
-          problemsButton.setAttribute("aria-expanded", "true");
-        }
-        desktopAlertsInitialized = true;
         const first = problems[0];
         const preview = `${first.label} · ${first.owner}`;
         const more = problems.length > 1 ? `+${number(problems.length - 1)}` : "";
@@ -3031,7 +3069,7 @@ dialog.fleet-inspector {
           el("span", preview, "pulse-problems-summary"), ...(more ? [el("span", more)] : [])), pulseChevron());
         problemList.replaceChildren(...problems.map((problem) => pulseRow(problem, problemsButton)));
       }
-      const tiles = group("div", "pulse-tiles", pulseTile("Shipped today", data.shipped, data.shippedSeries, "#analytics"),
+      const tiles = group("div", "pulse-tiles", pulseTile("Shipped today", data.shipped, data.shippedSeries, "#analytics?range=today"),
         pulseTile("Cost / unit", data.cost, data.costSeries, "#analytics/cost", "pulse-tile-cost"));
       const stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
       const left = group("div", "pulse-col-left", ...(problems.length ? [problemsWrap] : []), stats);
@@ -3116,6 +3154,7 @@ dialog.fleet-inspector {
       runsByHost.set(host, (runsByHost.get(host) ?? 0) + 1);
     }
     function hostCard(host, metric) {
+      const runs = runsByHost.get(host.hostId) ?? 0;
       const { total, live } = agentsByHost.get(host.hostId) ?? { total: 0, live: 0 };
       const { diskPct, memPct, tempC, failedUnits } = metric ?? {};
       const connection = host.connectionState;
@@ -3125,7 +3164,7 @@ dialog.fleet-inspector {
       return group("article", "band system-host", heading, hostMeter("Disk", diskPct), hostMeter("Memory", memPct),
         note([`Temperature ${Number.isFinite(tempC) ? `${number(tempC)} °C` : "—"}`,
           Number.isFinite(failedUnits) ? `${number(failedUnits)} failed units` : "Failed units —",
-          `${number(runsByHost.get(host.hostId) ?? 0)} live runs`].join(" · ")),
+          `${number(runs)} live ${runs === 1 ? "run" : "runs"}`].join(" · ")),
         note(`${number(total)} ${total === 1 ? "session" : "sessions"} tracked · ${number(live)} live${version ? ` · v${version}` : ""}`),
         age(host.tokenExpiresAt, "OAuth ", true),
         ...(host.partialCoverage ? [pill("Partial coverage · reconciliation reached its thread limit", "warn")] : []),
@@ -3301,7 +3340,8 @@ dialog.fleet-inspector {
     tabs.setAttribute("aria-label", routes.system);
     const hints = sections.map(() => el("span", "", "system-menu-hint"));
     const items = sections.map(([key, label], index) => [key, label, hints[index]]);
-    const picker = analyticsMenu("system-mobile-sections", "System & Health section", "analytics-picker-btn", items, select);
+    const picker = analyticsMenu("system-mobile-sections", `${routes.system} section`, "analytics-picker-btn", items, select,
+      undefined, routes.system);
     picker.control.className += " system-picker";
     const panels = sections.map(([key, label], index) => {
       const panel = el("section", "", "stack system-panel");
@@ -3345,7 +3385,8 @@ dialog.fleet-inspector {
     };
     const desktopJump = jump();
     const phoneJump = jump();
-    const info = button("Freshness", () => openFreshnessSheet(info), "analytics-info-btn");
+    const info = button("", () => openFreshnessSheet(info), "analytics-info-btn");
+    info.append(icon("waiting"), el("span", "Freshness", "system-freshness-label"));
     info.setAttribute("aria-label", "Source freshness");
     info.setAttribute("aria-haspopup", "dialog");
     info.setAttribute("aria-controls", "freshness-sheet");
@@ -3811,15 +3852,22 @@ dialog.fleet-inspector {
   }
   const spendEstimateAt = (estimate) => [estimate.asOf, estimate.observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
   function todayMetered(factory, now = Date.now()) {
-    if (Number.isFinite(factory.todayPricedUsd)) return factory.todayPricedUsd;
+    if (factory.todayPricedUsd !== undefined) return factory.todayPricedUsd;
     const spendRows = factory.spendSeries ?? factory.series;
-    const spendZone = factory.spendSeries ? "UTC" : (factory.timeZone ?? "UTC");
+    const spendZone = todaySpendZone(factory);
     const today = zoneDay(now, spendZone);
     const todayRows = factory.granularity === "hour"
       ? spendRows.filter((row) => zoneDay(bucketTime(row.bucket), spendZone) === today)
       : spendRows.filter((row) => row.bucket === today);
     return todayRows.some((row) => Number.isFinite(row.pricedUsd))
       ? todayRows.reduce((total, row) => total + (row.pricedUsd ?? 0), 0) : null;
+  }
+  function todaySpendZone(factory) {
+    return factory.todayTimeZone ?? (factory.spendSeries ? "UTC" : factory.timeZone ?? "UTC");
+  }
+  function todaySpendScope(factory, now = Date.now()) {
+    const zone = todaySpendZone(factory);
+    return `Exact-priced only · ${factory.todaySpendDate ?? zoneDay(now, zone)} ${zone} so far`;
   }
   function todaySpendBadge(comparison) {
     if (!Number.isFinite(comparison?.priorUsd)) return pill("No prior day");
@@ -3839,8 +3887,14 @@ dialog.fleet-inspector {
     const { spend } = factory;
     const { digest } = cost;
     const exactCoverage = digest?.pricingCoverage?.exactPct;
-    const exactShare = Number.isFinite(exactCoverage) ? `${Math.round(exactCoverage)}% of tokens` : null;
-    const rangeLabel = factory.range === "custom" ? "selected range" : factory.range;
+    const exactShare = Number.isFinite(exactCoverage) ? `${number(exactCoverage)}% exact-priced` : null;
+    const spendZone = factory.spendTimeZone ?? factory.timeZone ?? "UTC";
+    const rangeLabel = factory.range === "today" ? "Today" : factory.range === "custom" ? "selected range" : factory.range;
+    const rangeScope = `${rangeLabel} · ${spendZone}`;
+    const digestWindow = digest?.dateUtc ? `${digest.dateUtc} UTC` : "UTC digest day";
+    const digestTime = digest?.generatedAtUtc ? ` · report generated ${timestamp(digest.generatedAtUtc)}` : "";
+    const digestScope = `${digestWindow}${digestTime} · List-price estimate including proxy, range and subscription pricing`;
+    const priorAverage = "Values in parentheses are daily averages over the prior 7 UTC days.";
     const delta = cost.completeDelta === undefined && prior.length ? delivery.completeDelta : null;
     const costDelta = comparing ? cost.completeDelta ?? delta : null;
     const coverage = digest?.pricingCoverage?.pricedPct;
@@ -3859,43 +3913,47 @@ dialog.fleet-inspector {
         analyticsDelta(todayUsd, average, { lowerIsBetter: true }));
     });
     const unavailable = digest === null ? "Spend digest unavailable." : "No spend reported.";
+    const breakdown = (title, rows, scope) => analyticsCard(title,
+      ...(rows.length ? [note(scope), ...rows] : [note(unavailable)]));
     const quota = digest?.antigravityQuota;
     const plan = estimate.planSpend;
     const todaySpend = todayMetered(factory);
+    const compareToday = comparing && todaySpend !== null
+      ? factory.range === "today" && spendZone === todaySpendZone(factory) && money(todaySpend) === money(costDelta?.pricedUsd)
+        ? completeDayBadge(costDelta, "pricedUsd", "priorPricedUsd", true)
+        : todaySpendZone(factory) === "UTC" && money(todaySpend) === money(cost.todayCompare?.currentUsd)
+          ? todaySpendBadge(cost.todayCompare) : null
+      : null;
     const spendUpdate = estimate?.observedAt ? ` · last spend update ${timestamp(estimate.observedAt)}` : "";
     return [
       analyticsKpis(
         kpi("Today's spend", money(todaySpend), todaySpend === null
-          ? `No metered spend today${spendUpdate}` : `Exact-priced only · ${exactShare ?? "today"}`,
-          { badge: todaySpend === null ? null : comparing
-            ? factory.range === "today" ? completeDayBadge(costDelta, "pricedUsd", "priorPricedUsd", true) : todaySpendBadge(cost.todayCompare)
-            : null }),
+          ? `No metered spend today${spendUpdate}` : todaySpendScope(factory), { badge: compareToday }),
         kpi("Metered Spend", money(spend.pricedUsd), spend.pricedUsd === null
-          ? `${spend.missingReason ?? "No metered spend in this range"}${spendUpdate}`
-          : `Exact-priced only · ${exactShare ? `${exactShare} · ` : ""}${rangeLabel}`,
+          ? `${spend.missingReason ?? "No metered spend in this range"} · ${rangeScope}${spendUpdate}`
+          : `Exact-priced only · ${rangeScope}`,
           { badge: periodBadge("pricedUsd", "priorPricedUsd") }),
         kpi("Cost / Shipped Unit", money(spend.costPerUnit), spend.costPerUnit === null
           ? `${spend.missingReason ?? "No shipped units or metered spend in this range"}${spendUpdate}`
-          : "Metered spend per merged PR or completed goal",
+          : `Exact-priced spend per merged PR or completed goal · ${rangeScope}`,
           { badge: periodBadge("costPerUnit", "priorCostPerUnit") }),
-        kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage) ? "Latest spend digest" : "Priced steps in selected range",
-          { badge: pricingBadge })),
+        kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage)
+          ? `Of all digest tokens priced by any method${exactShare ? ` · ${exactShare}` : ""} · ${digestWindow}`
+          : `Of all recorded steps priced · ${rangeScope}`, { badge: pricingBadge })),
       analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
       ...(factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })]
         : costDelta ? [analyticsComparisonNote(factory, costDelta, comparisonZone)] : []),
       analyticsMultiples(costSeries.map((metric) => metric.key === "pricedUsd" ? {
         ...metric, label: factory.granularity === "hour" ? "Hourly Metered Spend" : "Daily Metered Spend",
-        coverageText: `Exact-priced only${exactShare ? ` · ${exactShare}` : ""}`,
+        coverageText: `Exact-priced only · ${spendZone}`,
         syncAt: estimate?.observedAt ?? estimate?.asOf,
       } : metric), factory.spendSeries ?? rows, prior, selection, factory.spendSeries ? {} : factory),
       analyticsGrid(
-        analyticsList("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), unavailable,
-          ...(digest?.byLane.length ? [note("Today (prior 7d daily average)")] : [])),
-        analyticsList("Top Models", drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), unavailable,
-          ...(digest?.byModel.length ? [note("Today (prior 7d daily average)")] : [])),
-        analyticsList("By Route & Access", (digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
-          `${route} · ${words(access)}`, money(todayUsd), pill(`${number(calls)} calls`))), unavailable),
+        breakdown("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), `${digestScope}. ${priorAverage}`),
+        breakdown("Top Models", drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), `${digestScope}. ${priorAverage}`),
+        breakdown("By Route & Access", (digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
+          `${route} · ${words(access)}`, money(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`))), digestScope),
         analyticsCard("Google AI Ultra · plan allocation",
           note(plan ? `${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${money(plan.todayUsd)} today`
             : "Plan allocation unavailable."),
@@ -4039,7 +4097,7 @@ dialog.fleet-inspector {
     }
     return { close, open };
   }
-  function analyticsMenu(id, label, className, options, choose, toggle) {
+  function analyticsMenu(id, label, className, options, choose, toggle, title) {
     const selectedLabel = el("span");
     const menu = group("div", "analytics-menu");
     menu.id = id;
@@ -4064,14 +4122,16 @@ dialog.fleet-inspector {
     const { close, open } = bindMenu(trigger, menu, items, () => selectedIndex);
     return { control, trigger, close, select(key) {
       selectedIndex = options.findIndex(([value]) => key === value);
-      selectedLabel.textContent = options[selectedIndex][1];
+      const selectedName = options[selectedIndex][1];
+      selectedLabel.textContent = title ?? selectedName;
+      if (title) trigger.setAttribute("aria-label", `${title} · ${selectedName}`);
       items.forEach((item, index) => {
         if (index === selectedIndex) item.setAttribute("aria-current", "true");
         else item.removeAttribute("aria-current");
       });
     } };
   }
-  function analyticsView(target, { entry = {}, tab } = {}) {
+  function analyticsView(target, { entry = {}, tab, range: initialRange = "7d" } = {}) {
     const tabList = group("div", "analytics-switch");
     tabList.setAttribute("role", "tablist");
     tabList.setAttribute("aria-label", "Analytics");
@@ -4079,7 +4139,7 @@ dialog.fleet-inspector {
     const controls = el("div", "", "analytics-controls");
     const switcher = group("div", "analytics-switch-sticky", tabList);
     const state = entry.analytics ??= { active: tab === "cost" ? 1 : tab === "quality" ? 2 : 0,
-      range: "7d", options: { range: "7d" }, compare: preference("ostrom-analytics-compare") !== "off" };
+      range: initialRange, options: { range: initialRange }, compare: preference("ostrom-analytics-compare") !== "off" };
     state.compare = preference("ostrom-analytics-compare") !== "off";
     const deliverySelection = {};
     const costSelection = {};
@@ -4376,15 +4436,14 @@ dialog.fleet-inspector {
     });
     return rows.length ? group("div", "dec-evidence", ...rows) : null;
   }
-  function requestedTime(iso) {
-    const date = Date.parse(iso);
-    const relative = age(iso);
-    if (!Number.isFinite(date)) return relative;
-    const exact = timestamp(new Date(date).toISOString());
-    const summary = group("summary", "", relative);
-    summary.title = exact;
-    relative.title = exact;
-    return group("details", "requested-time", summary, el("div", exact, "muted"));
+  function decisionTimes({ createdAt, expiresAt }) {
+    const opened = age(createdAt, "Opened ");
+    const exact = (iso) => Number.isFinite(Date.parse(iso)) ? timestamp(new Date(iso).toISOString()) : "time unknown";
+    const due = expiresAt ? el("time", `Due ${exact(expiresAt)}`) : null;
+    if (due) due.setAttribute("datetime", expiresAt);
+    const summary = group("summary", "", opened, ...(due ? [el("span", "·"), due] : []));
+    return group("details", "requested-time", summary,
+      note(`Opened ${exact(createdAt)}`));
   }
   function metadata(fields) {
     return group("dl", "metadata", ...fields.flatMap(([label, content]) => [el("dt", label), group("dd", "", content)]));
@@ -4398,16 +4457,16 @@ dialog.fleet-inspector {
     if (decision.requestedBy && normalizedLane(decision.requestedBy) !== normalizedLane(laneName)) {
       fields.push(["Requested by", detailValue(decision.requestedBy)]);
     }
-    fields.push(["Requested", requestedTime(decision.createdAt)]);
-    if (decision.expiresAt) fields.push(["Expires", detailValue(timestamp(decision.expiresAt))]);
     if (decision.authority && decision.authority !== "owner") fields.push(["Authority", detailValue(words(decision.authority))]);
-    fields.push(["Category", detailValue(words(decision.category))], ["Evidence", decisionEvidence(decision.evidence) ?? detailValue(null)],
-      ["Options", decisionOptions(decision.options)]);
+    fields.push(["Category", detailValue(words(decision.category))], ["Options", decisionOptions(decision.options)]);
     if (decision.decidedAt) fields.push(["Actor", detailValue(decision.decidedBy)], ["Updated", detailValue(timestamp(decision.decidedAt))]);
     if (decision.answer != null) fields.push(["Answer", detailValue(decision.answer)]);
     if (decision.rationale != null) fields.push(["Rationale", detailValue(decision.rationale)]);
     if (decision.supersededById != null) fields.push(["Superseded by", detailValue(decision.supersededById)]);
-    return [header, recommendation, metadata(fields)];
+    const evidence = decisionEvidence(decision.evidence);
+    header.append(decisionTimes(decision));
+    return [header, recommendation, group("div", "stack", metadata(fields), ...(evidence
+      ? [group("details", "decision-evidence", el("summary", "Evidence & references"), evidence)] : []))];
   }
 
   const decisionConfirmLabels = { approve: "Confirm answer", defer: "Confirm defer", reject: "Confirm rejection" };
@@ -4577,8 +4636,12 @@ dialog.fleet-inspector {
     const folders = [["pending", "Pending"], ["deferred", "Deferred"], ["resolved", "History"], ["reminders", "Reminders"]];
     const tabs = segments(folders, tab, (value) => {
       if (reading) {
-        stacks[activeTab].at(-2).folder = value;
-        goBack();
+        if (entry?.origin?.hash === "#decisions") {
+          entry.origin.folder = value;
+          goBack();
+        } else {
+          openRoute("#decisions", { folder: value });
+        }
         return;
       }
       if (entry) entry.folder = value;
@@ -5048,9 +5111,15 @@ dialog.fleet-inspector {
     const results = new Map();
     const isScore = (value) => Number.isFinite(value)
       || (typeof value === "string" && /^-?\d[\d,.]*(?:\/\d[\d,.]*|%)?$/.test(value.trim()));
-    const addResult = (id, progress, title, detail) => {
+    const addResult = (id, progress, title, detail, target, unit) => {
       if (!title || results.has(id)) return;
-      const score = Number.isFinite(progress) ? number(progress) : isScore(progress) ? progress.trim() : "not scored yet";
+      const numeric = Number(String(progress).replaceAll(",", ""));
+      const score = !isScore(progress) ? "not scored yet" : /[/%]/.test(String(progress)) ? String(progress).trim()
+        : unit === "%" || unit === "pct_0_100" ? percent(numeric / 100)
+        : unit === "pct_0_1" ? percent(numeric)
+        : Number.isFinite(target) ? `${metricRatio(numeric, target)}${unit ? ` ${words(unit)}` : ""}`
+        : numeric >= 0 && numeric <= 1 ? `${number(numeric)} / 1`
+        : `${number(numeric)} ${unit ? words(unit) : "points"}`;
       results.set(id, { title: title.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase()), score, detail });
     };
     const items = asList(Array.isArray(plan) ? plan : plan?.krs ?? plan?.keyResults ?? goal.keyResults);
@@ -5060,7 +5129,8 @@ dialog.fleet-inspector {
         const title = firstText(item.title, item.name, item.label, item.summary, item.text, item.step, item.description);
         const details = Object.fromEntries(Object.entries(fields).filter(([, value]) => value != null && firstText(value) !== title));
         if (score != null && current != null) details.current = current;
-        addResult(firstText(id)?.toUpperCase() ?? index, isScore(score) ? score : current, title, Object.keys(details).length ? details : null);
+        addResult(firstText(id)?.toUpperCase() ?? index, isScore(score) ? score : current, title, Object.keys(details).length ? details : null,
+          isScore(score) ? undefined : item.target, isScore(score) ? undefined : firstText(item.unit));
       }
       if (typeof item === "string") {
         for (const match of item.matchAll(/\b(KR\d+)\s+([\d,.]+(?:\/[\d,.]+|%)?)\s*(?:\(([^)]*)\))?\s*:\s*(.*?)(?=\s+KR\d+\s|$)/gis)) {
@@ -5097,9 +5167,8 @@ dialog.fleet-inspector {
     const milestones = asList(plan?.milestones);
     const planItems = asList(Array.isArray(plan) && !keyResults.length ? plan : plan?.items ?? plan?.steps ?? plan?.tasks)
       .map((item) => planItem(item) ?? item);
-    const progress = goal.metricTarget > 0 && Number.isFinite(goal.metricCurrent) && /milestones?/i.test(goal.metricUnit ?? "")
-      ? `${number(goal.metricCurrent)} / ${number(goal.metricTarget)} milestones`
-      : milestones.length ? `${number(milestones.length)} milestones` : null;
+    const progress = goalMetricValue(goal, { mode: "milestones" })
+      || (milestones.length ? `${number(milestones.length)} milestones` : "");
     const content = el("div", "", "goal-content");
     content.id = `lane-goal-${lane.slug}`;
     const objective = button("", toggle, "goal-objective");
@@ -5146,11 +5215,7 @@ dialog.fleet-inspector {
       ? inputWait(current) ? inputWaitLabel(current.wait, current.run) : sessionStatus(current.status, current.agent, current.wait) : "Idle";
     const alertCount = entry.alerts.length;
     const next = shortGoalTitle(blocker?.summary ?? laneSteps(goal, entry.decisions, entry.alerts).next);
-    const progress = !goal ? "No goal" : goal.completedAt ? "100%" : !Number.isFinite(goal.metricCurrent) ? "Progress unavailable"
-      : goal.metricUnit?.trim() === "%" ? percent(goal.metricCurrent / 100)
-        : /\b0\s*[-–−…]\s*1\b/.test(goal.metricUnit ?? "") ? percent(goal.metricCurrent)
-        : Number.isFinite(goal.metricTarget) ? `${number(goal.metricCurrent)} / ${number(goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}`
-          : number(goal.metricCurrent);
+    const progress = goalMetricValue(goal, { mode: "card" }) || (goal ? "Progress unavailable" : "No goal");
     const card = link("", laneHref(lane), `fleet-box fleet-card${blocker ? " fleet-attention" : ""}`);
     card.append(
       group("div", "fleet-card-head", el("h3", lane.name, "fleet-lane-title"), group("span", "fleet-card-badges",
@@ -5708,10 +5773,13 @@ dialog.fleet-inspector {
     const overview = el("div", "", "fleet fleet-view lane-fleet");
     const status = el("p", "", "fleet-meta");
     const catalog = el("div", "", "fleet fleet-view");
-    let showAll = false;
+    const { entry } = selected;
+    const filter = entry.laneFilter ?? entry.laneView.filter ?? "active";
+    let showAll = filter === "all";
     let showQuiet = false;
     let entries;
-    const filters = segments([["active", "Active"], ["all", "All lanes"]], "active", (value) => {
+    const filters = segments([["active", "Active"], ["all", "All lanes"]], filter, (value) => {
+      entry.laneFilter = entry.laneView.filter = value;
       showAll = value === "all";
       showQuiet = false;
       render();
@@ -5759,7 +5827,7 @@ dialog.fleet-inspector {
   function githubPr(value) {
     return typeof value === "string" && /^https:\/\/github\.com\/[a-z\d-]+\/(?!\.{1,2}\/)[\w.-]+\/pull\/[1-9]\d*$/i.test(value) ? value : undefined;
   }
-  function laneDetail(target, { slug, session, workers }) {
+  function laneDetail(target, { slug, session, workers, entry }) {
     setTitle("Lane");
     const stateBadge = el("span");
     const header = group("div", "lineup", stateBadge);
@@ -5767,12 +5835,13 @@ dialog.fleet-inspector {
     body.dataset.skeleton = "bands";
     const panel = el("div", "", "stack");
     const openGoals = new Set();
-    let tab = session || workers ? "workers" : "prs";
+    let tab = session ? "workers" : entry.laneTab ?? (workers ? "workers" : entry.laneView.tab ?? "prs");
+    entry.laneTab = entry.laneView.tab = tab;
     let focusSession = Boolean(session);
     let panels;
     const tabs = segments([["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]],
       tab, (value) => {
-        tab = value;
+        tab = entry.laneTab = entry.laneView.tab = value;
         panel.replaceChildren(...panels[tab]());
       }, "Lane detail", "subtabs");
     const tabArea = group("section", "band stack", tabs, panel);
@@ -6772,41 +6841,42 @@ dialog.fleet-inspector {
   });
 
   const view = byId("view");
-  const pageEntry = (hash) => ({ hash, y: 0 });
-  const stacks = Object.fromEntries([...primaryPages, "settings", "orchestration"].map((page) => [page, [pageEntry(`#${page}`)]]));
-  let activeTab = "home";
-  let historyIndex = 0;
+  const navigationEntries = new Map();
+  const laneViews = new Map();
+  const navigationId = Math.random().toString(36);
+  let nextEntryId = 0;
+  let navigationEntry;
   let started = false;
-  let returningToRoot = false;
-  const currentPage = () => stacks[activeTab].at(-1);
+  const currentPage = () => navigationEntry.page ?? navigationEntry;
 
-  function routeChain(hash, fromTab) {
-    const selected = route(hash);
-    const { page, section, slug, workers, session, topologySlug, kind, key, tab, itemKind, itemId } = selected;
-    if (page === "settings" && section) return ["#settings", `#settings/${section}`];
+  function routeHash(hash) {
+    const { page, section, slug, workers, session, topologySlug, kind, key, tab, range, itemKind, itemId } = route(hash);
+    if (section) return `#settings/${section}`;
     if (slug) {
       const lane = `#lane/${encodeURIComponent(slug)}`;
-      const leaf = workers ? `${lane}/workers` : session ? `${lane}/session/${encodeURIComponent(session)}` : lane;
-      return [fromTab === "home" ? "#home" : "#lanes", leaf];
+      return workers ? `${lane}/workers` : session ? `${lane}/session/${encodeURIComponent(session)}` : lane;
     }
-    if (topologySlug) return ["#lanes", `#lanes/topology/${topologySlug}`];
-    if (page === "decisions") return ["#home", "#decisions", ...(itemId ? [decisionHref(itemKind, itemId)] : [])];
-    if (page === "adoption") {
-      const parent = kind ? `#adoption/${kind}` : "#adoption";
-      return ["#analytics", parent, ...(key ? [routeLink(kind, key)] : [])];
-    }
-    if (page === "factory") return ["#analytics", "#factory"];
-    if (page === "analytics" && tab) return ["#analytics", `#analytics/${tab}`];
-    if (page === "control") return ["#settings", tab === "threads" ? "#control" : `#control/${tab}`];
-    if (page === "system") return ["#settings", "#system"];
-    return [`#${page}`];
+    if (topologySlug) return `#lanes/topology/${topologySlug}`;
+    if (itemId) return decisionHref(itemKind, itemId);
+    if (page === "adoption" && kind) return key ? routeLink(kind, key) : `#adoption/${kind}`;
+    if (page === "control" && tab !== "threads") return `#control/${tab}`;
+    if (page === "analytics") return `#analytics${tab ? `/${tab}` : ""}${range === "today" ? "?range=today" : ""}`;
+    return `#${page}`;
+  }
+  function pageEntry(hash, origin) {
+    const { page, slug, topologySlug } = route(hash);
+    const laneKey = slug ?? (page === "lanes" && !topologySlug ? "#lanes" : undefined);
+    const laneView = laneKey === undefined ? {} : laneViews.get(laneKey) ?? {};
+    if (laneKey !== undefined) laneViews.set(laneKey, laneView);
+    return { hash, origin, y: laneView.y ?? 0, laneView };
   }
   function titleFor(hash) {
-    const { page, section, slug, topologySlug, itemKind } = route(hash);
+    const { page, section, slug, topologySlug, itemKind, tab } = route(hash);
     if (page === "settings" && section) return settingsSections[section];
     if (itemKind) return itemKind === "reminder" ? "Reminder" : "Decision";
     if (slug) return "Lane";
     if (topologySlug) return "Lane topology";
+    if (page === "analytics" && tab) return tab === "cost" ? "Cost" : "Quality";
     return routes[page];
   }
   function anchorFor(node) {
@@ -6815,7 +6885,7 @@ dialog.fleet-inspector {
   }
   function rememberPage(trigger, pointer = false) {
     const entry = currentPage();
-    entry.y = window.scrollY ?? 0;
+    entry.y = entry.laneView.y = window.scrollY ?? 0;
     entry.title = pageTitle.textContent;
     const source = trigger ?? document.activeElement;
     if (pointer) entry.anchor = undefined;
@@ -6834,73 +6904,45 @@ dialog.fleet-inspector {
     if (anchor && (document.activeElement === pageTitle || document.activeElement === document.body)) restoreAnchor(anchor);
     if (done) snapshot.restore = undefined;
   }
-  function writeRoute(method) {
-    if (method === "pushState") historyIndex++;
-    history[method]({ ostrom: historyIndex }, "", currentPage().hash);
+  function writeRoute(method, entry = navigationEntry) {
+    entry.id ??= `${navigationId}-${nextEntryId++}`;
+    navigationEntries.set(entry.id, entry);
+    navigationEntry = entry;
+    const { origin } = currentPage();
+    history[method]({ ostrom: entry.id, ...(origin ? { origin: { id: origin.id, hash: origin.hash } } : {}),
+      ...(entry.page ? { ostromSheet: true } : {}) }, "", currentPage().hash);
   }
-  function switchTab(tab) {
-    if (sessionEnded) return;
-    const stack = stacks[tab];
-    const showsMorePlace = Object.hasOwn(moreLinks, route(stack.at(-1).hash).page);
-    if (tab === activeTab && !showsMorePlace) return;
-    rememberPage();
-    if (showsMorePlace) stack.length = 1;
-    activeTab = tab;
-    writeRoute("replaceState");
-    renderPage(true);
+  function historyEntry(state, hash) {
+    if (!state?.ostrom) return;
+    const existing = navigationEntries.get(state.ostrom);
+    if (existing) return existing;
+    const { origin } = state;
+    return { ...pageEntry(hash, origin && (navigationEntries.get(origin.id) ?? origin)), id: state.ostrom };
   }
-  function openRoute(hash, trigger, fromHashChange = false, pointer = false) {
+  function openRoute(hash, { trigger, pointer = false, fromHashChange = false, folder } = {}) {
     if (!started || sessionEnded) return;
-    const [root, ...children] = routeChain(hash, activeTab);
-    const tab = root.slice(1);
-    const leaf = children.at(-1) ?? root;
-    if (tab === activeTab && leaf === currentPage().hash && !fromHashChange) return;
-    rememberPage(trigger, pointer);
-    if (fromHashChange) historyIndex++;
-    const switched = tab !== activeTab;
-    activeTab = tab;
-    const stack = stacks[tab];
-    const ancestor = stack.findIndex(({ hash }) => hash === leaf);
-    if (ancestor >= 0) {
-      stack.length = ancestor + 1;
-      writeRoute("replaceState");
-      renderPage(true, !pointer);
+    if (navigationEntry.page && !fromHashChange) {
+      dismissPulseAlert(() => openRoute(hash, { trigger, pointer, folder }));
       return;
     }
-    if (switched) {
-      stack.length = 1;
-      if (!fromHashChange) writeRoute("replaceState");
-    }
-    const here = route(currentPage().hash);
-    const next = route(leaf);
-    // Subtabs and changes of lane within the same detail stay at the same depth.
-    const topLevel = (tab === "analytics" || tab === "settings") && children.length === 1 && stack.length > 1;
-    if (topLevel) stack.length = 2;
-    const sibling = topLevel || here.slug && next.slug;
-    const parent = children.at(-2);
-    if (parent && currentPage().hash !== parent &&
-        !(parent === "#adoption/product" && currentPage().hash === "#adoption")) {
-      const parentIndex = stack.findIndex(({ hash }) => hash === parent);
-      if (parentIndex >= 0) stack.length = parentIndex + 1;
-      else {
-        stack.push({ ...pageEntry(parent), anchor: pointer ? undefined : leaf });
-        writeRoute(fromHashChange ? "replaceState" : "pushState");
-        fromHashChange = false;
-      }
-    }
-    if (sibling) stack.pop();
-    stack.push(pageEntry(leaf));
-    writeRoute(sibling || fromHashChange ? "replaceState" : "pushState");
+    const current = currentPage();
+    const destination = routeHash(hash);
+    const resetAnalytics = trigger?.dataset.tab === "analytics" && current.analytics
+      && (current.analytics.active !== 0 || current.analytics.range !== "7d");
+    if (destination === current.hash && !fromHashChange && !resetAnalytics) return;
+    rememberPage(trigger, pointer);
+    // An inspector can focus Workers & Runs within the same lane detail.
+    const slug = route(current.hash).slug;
+    const sameLane = slug && slug === route(destination).slug;
+    const replace = sameLane && !fromHashChange || destination === current.hash && !fromHashChange;
+    const entry = pageEntry(destination, replace ? current.origin : current);
+    entry.folder = folder;
+    if (replace) entry.id = current.id;
+    writeRoute(replace || fromHashChange ? "replaceState" : "pushState", entry);
     renderPage(true);
   }
   function goBack() {
-    if (sessionEnded || stacks[activeTab].length === 1) return;
-    if (historyIndex > 0) history.back();
-    else {
-      stacks[activeTab].pop();
-      writeRoute("replaceState");
-      renderPage(true, true);
-    }
+    if (!sessionEnded && (navigationEntry.page || currentPage().origin)) history.back();
   }
 
   function renderPage(focus = false, restoreFocus = false) {
@@ -6917,12 +6959,13 @@ dialog.fleet-inspector {
       if (page === selected.page) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
-    const parent = stacks[activeTab].at(-2);
+    const parent = entry.origin;
     const opener = restoreFocus ? entry.anchor : undefined;
     if (selected.workers && laneInspectorFocus?.lane.slug === selected.slug) selected.session = laneInspectorFocus.sessionId;
     laneInspectorFocus = undefined;
+    const navPage = ["factory", "adoption"].includes(selected.page) ? "analytics" : selected.page;
     for (const { page, item } of navItems) {
-      if (page === (moreActive ? selected.page : activeTab)) item.setAttribute("aria-current", "page");
+      if (page === navPage) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
     setTitle(entry.title ?? titleFor(entry.hash));
@@ -6949,7 +6992,7 @@ dialog.fleet-inspector {
         render: renderStatus,
       }] };
       activeView = mountingView = snapshot;
-      if (selected.slug) laneDetail(view, selected);
+      if (selected.slug) laneDetail(view, { ...selected, entry });
       else if (selected.key) adoptionDetail(view, selected);
       else ({ home: overviewView, decisions: decisionsView, lanes: lanesView, analytics: analyticsView,
         factory: factoryView, adoption: adoptionView, system: systemView, control: controlView, settings: settingsView,
@@ -6968,15 +7011,16 @@ dialog.fleet-inspector {
   }
   function startNavigation() {
     if (started || sessionEnded) return;
-    const [root, ...children] = routeChain(pairingCallback ? "#control/pairing" : location.hash);
-    activeTab = root.slice(1);
     history.scrollRestoration = "manual";
-    writeRoute("replaceState");
-    for (const hash of children) {
-      stacks[activeTab].push(pageEntry(hash));
-      writeRoute("pushState");
-    }
+    const hash = routeHash(pairingCallback ? "#control/pairing" : location.hash);
+    const entry = pairingCallback ? undefined : historyEntry(history.state, hash);
     started = true;
+    if (entry && history.state.ostromSheet) {
+      navigationEntry = { page: entry };
+      history.back();
+      return;
+    }
+    writeRoute("replaceState", entry ?? pageEntry(hash));
     renderPage();
   }
   window.addEventListener("click", (event) => {
@@ -6987,26 +7031,33 @@ dialog.fleet-inspector {
     event.preventDefault();
     if (trigger.getAttribute("aria-disabled") === "true") return;
     blurPointerControl(trigger, event);
-    if (trigger.dataset.tab) switchTab(trigger.dataset.tab);
-    else openRoute(hash, trigger, false, pointerActivation(event));
+    openRoute(hash, { trigger, pointer: pointerActivation(event) });
   });
   window.addEventListener("popstate", (event) => {
-    if (!started || sessionEnded || !Number.isInteger(event.state?.ostrom)) return;
-    const previousIndex = historyIndex;
-    historyIndex = event.state.ostrom;
-    returningToRoot = false;
-    if (historyIndex < previousIndex && stacks[activeTab].length > 1) {
-      stacks[activeTab].pop();
-      writeRoute("replaceState");
-      renderPage(true, true);
-    } else if (historyIndex < previousIndex && Object.values(stacks).some((stack) => stack.length > historyIndex + 1)) {
-      // Keep enough earlier entries for a saved tab to handle browser Back all the way to its root.
-      returningToRoot = true;
-      history.forward();
-    } else writeRoute("replaceState");
+    if (!started || sessionEnded) return;
+    // A reload loses the alert payload. Return to its underlying Home entry.
+    if (event.state?.ostromSheet && !navigationEntries.has(event.state.ostrom)) {
+      history.back();
+      return;
+    }
+    const destination = historyEntry(event.state, routeHash(location.hash));
+    if (!destination || destination === navigationEntry) return;
+    const previous = currentPage();
+    const hadSheet = Boolean(navigationEntry.page);
+    if (!hadSheet) rememberPage();
+    navigationEntry = destination;
+    navigationEntries.set(destination.id, destination);
+    if (currentPage() !== previous) renderPage(true, true);
+    else if (hadSheet) closePulseAlert();
+    destination.showSheet?.();
+    if (hadSheet && !destination.page) {
+      const afterClose = pulseSheetDismissal;
+      pulseSheetDismissal = undefined;
+      if (currentPage() === previous) afterClose?.();
+    }
   });
   window.addEventListener("hashchange", () => {
-    if (!returningToRoot && location.hash !== currentPage().hash) openRoute(location.hash, undefined, true);
+    if (started && location.hash !== currentPage().hash) openRoute(location.hash, { fromHashChange: true });
   });
   hydrated = (token || proxyAuth) ? hydrateSnapshots().catch(() => {}) : undefined;
   if (hydrated && (globalThis.indexedDB || !proxyAuth && globalThis.crypto?.subtle)) {

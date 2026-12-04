@@ -77,7 +77,8 @@ export function seedPreview(store: PlatformStore, now: Date) {
   }
   store.createDecision({ id: "mobile-release", title: "Approve the mobile release", laneId: "release-engineering",
     authority: "owner", category: "release", urgency: "blocking_today", requestedBy: "release-engineering-manager",
-    recommendation: "Roll out the mobile candidate after the browser checks pass." });
+    recommendation: "Roll out the mobile candidate after the browser checks pass.",
+    evidence: { actionUrl: "https://example.test/release", actionLabel: "Open release", source: "fixture-thread:12" } });
 
   const repository = "example-org/release";
   store.recordGitHubPrCheck(repository, 12, { headSha: "a".repeat(40), isDraft: false,

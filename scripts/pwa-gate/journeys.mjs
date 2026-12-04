@@ -128,9 +128,10 @@ async function allDecisionTitles(page) {
 }
 
 async function externalShortcut(page) {
-  const { title, url } = externalFixture(await fixtureDecisions(page));
+  const { title, evidence, url } = externalFixture(await fixtureDecisions(page));
   const row = page.locator(".pulse-decision").filter({ has: link(page, title) });
-  const shortcut = row.getByRole("link", { name: /open|visit|view|go to|answer/i }).and(row.locator('[target="_blank"]'));
+  const actionLabel = evidence.actionLabel ?? "Open shortcut";
+  const shortcut = link(row, `${actionLabel} · ${title}`).and(row.locator('[target="_blank"]'));
   assert.equal(await shortcut.getAttribute("href"), url.href);
   assert.notEqual(await shortcut.getAttribute("aria-label") ?? await shortcut.innerText(), title);
   // The fixture destination represents the tab the user returns from. Intercept its exact
