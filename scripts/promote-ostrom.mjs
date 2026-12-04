@@ -52,6 +52,46 @@ function verifyChecks(repo, sha) {
   }
 }
 
+const userFacingPath = (path) => path === "src/platform/dashboard.ts" ||
+  path === "src/platform/dashboard-v2.html" || path === "src/platform/dashboard.html" ||
+  path.startsWith("src/platform/pwa/") || path.startsWith("apps/ios/");
+
+function validateDuhemPass(path, sha) {
+  if (!path) return;
+  let attestation;
+  try { attestation = JSON.parse(readFileSync(path, "utf8")); }
+  catch (error) { throw new Error(`Invalid --duhem-pass file: ${error.message}`); }
+  if (attestation?.sha?.toLowerCase() !== sha || attestation?.verdict !== "pass" ||
+      attestation?.reviewer !== "duhem" || typeof attestation?.messageId !== "string" || !attestation.messageId.trim()) {
+    throw new Error("--duhem-pass must attest verdict=pass, reviewer=duhem, a non-empty messageId, and the exact candidate SHA");
+  }
+}
+
+function checkDuhemGate(repo, previous, sha, passPath, required) {
+  validateDuhemPass(passPath, sha);
+  if (!previous) {
+    if (required && !passPath) throw new Error("Duhem UX gate requires --duhem-pass because the deployed SHA is unknown");
+    return;
+  }
+  let files;
+  try {
+    const compare = github(`repos/${repo}/compare/${previous}...${sha}`);
+    if (!Array.isArray(compare.files)) throw new Error("GitHub compare response has no files array");
+    if (compare.files.length >= 300) throw new Error("GitHub compare response may have truncated file results");
+    files = compare.files.map((file) => file.filename).filter(userFacingPath);
+  } catch (error) {
+    if (!passPath) throw new Error(`Could not determine user-facing changes for ${previous}...${sha}: ${error.message}; --duhem-pass <file> is required per the standing Duhem UX gate`);
+    console.log(`Duhem UX gate: pass attested for ${sha}; diff unavailable (${error.message})`);
+    return;
+  }
+  if (files.length) {
+    if (!passPath) throw new Error(`User-facing files changed (${files.join(", ")}); --duhem-pass <file> is required per the standing Duhem UX gate`);
+    console.log(`Duhem UX gate: pass attested for ${sha} (${files.join(", ")})`);
+  } else {
+    console.log("Duhem UX gate: skipped (no user-facing files changed)");
+  }
+}
+
 const platformUnits = ["ostrom-platform.service", "ostrom-dashboard.service", "ostrom-status-mcp.service"];
 const shellQuote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 
@@ -77,6 +117,7 @@ function rollout(values, sha) {
   const [backup, previous] = platformCommand(ssh, ["backup", "", ...args]).split("\n");
   if (!shaPattern.test(previous ?? "") || !backup) throw new Error("Platform did not report the rollback SHA and SQLite backup");
   console.log(`Platform rollback SHA ${previous}, SQLite backup ${backup}`);
+  checkDuhemGate(repository, previous, sha, values["duhem-pass"], values["require-duhem-gate"]);
   const status = platformCommand(ssh, ["deploy", previous, ...args]);
   console.log(`Platform deployed ${sha}\n${status}`);
 
@@ -96,13 +137,21 @@ try {
       sha: { type: "string" }, repo: { type: "string", default: repository }, "dry-run": { type: "boolean" },
       "target-dir": { type: "string" }, "db-path": { type: "string" }, units: { type: "string" },
       "restart-cmd": { type: "string" }, "cli-dir": { type: "string" },
+      "duhem-pass": { type: "string" }, "require-duhem-gate": { type: "boolean" },
     },
   });
   if (values.repo !== repository) throw new Error(`--repo must be ${repository}`);
   sha = values.sha?.toLowerCase() ?? github(`repos/${values.repo}/git/ref/heads/main`).object?.sha;
   if (!shaPattern.test(sha ?? "")) throw new Error("Expected a 40-hex Git commit SHA");
+  validateDuhemPass(values["duhem-pass"], sha);
   verifyChecks(values.repo, sha);
   if (values["dry-run"]) {
+    let previous;
+    if (values["target-dir"]) {
+      try { previous = execFileSync("git", ["-C", values["target-dir"], "rev-parse", "HEAD"], { encoding: "utf8" }).trim(); }
+      catch { throw new Error("Could not determine deployed SHA from --target-dir"); }
+    }
+    checkDuhemGate(values.repo, previous, sha, values["duhem-pass"], values["require-duhem-gate"]);
     console.log(`Dry run passed for ${sha}`);
   } else {
     rolloutStarted = true;

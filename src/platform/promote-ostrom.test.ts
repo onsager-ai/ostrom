@@ -68,6 +68,8 @@ if (command !== "api" || !endpoint.startsWith("repos/onsager-ai/ostrom/")) proce
 fs.appendFileSync(process.env.FIXTURE_REQUESTS, endpoint + "\\n");
 if (endpoint.endsWith("/git/ref/heads/main")) {
   console.log(JSON.stringify({ object: { sha: process.env.FIXTURE_SHA } }));
+} else if (endpoint.includes("/compare/")) {
+  console.log(JSON.stringify({ files: JSON.parse(process.env.FIXTURE_CHANGED_PATHS || "[]").map(filename => ({ filename })) }));
 } else {
   if (!flags.includes("--paginate") || !flags.includes("--slurp")) process.exit(2);
   const response = JSON.parse(process.env.FIXTURE_RESPONSES)[endpoint.split("?")[0]];
@@ -93,7 +95,7 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
   });
 
   function run({ ciRuns = [workflow()], ciJobs = [job("check"), job("pwa-gate")],
-    dryRun = false, explicitSha = true } = {}) {
+    dryRun = false, explicitSha = true, changedPaths = [], duhemPass } = {}) {
     const base = "repos/onsager-ai/ostrom/actions";
     const responses = {
       [`${base}/workflows/ci.yml/runs`]: [{ workflow_runs: [] }, { workflow_runs: ciRuns }],
@@ -101,10 +103,15 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
     };
     const args = ["--target-dir", checkout, "--db-path", database, "--restart-cmd", restart];
     if (explicitSha) args.push("--sha", candidate);
+    if (duhemPass) {
+      const attestation = join(dir, "duhem-pass.json");
+      writeFileSync(attestation, JSON.stringify(duhemPass));
+      args.push("--duhem-pass", attestation);
+    }
     if (dryRun) args.push("--dry-run");
     writeFileSync(requests, "");
     return spawnSync(process.execPath, [entry, ...args], {
-      encoding: "utf8", env: { ...environment, FIXTURE_RESPONSES: JSON.stringify(responses) },
+      encoding: "utf8", env: { ...environment, FIXTURE_RESPONSES: JSON.stringify(responses), FIXTURE_CHANGED_PATHS: JSON.stringify(changedPaths) },
     });
   }
 
@@ -181,6 +188,44 @@ test("dry-run resolves main and checks the exact run attempts without changing t
   assert.equal(target.head(), target.previous);
   assert.equal(existsSync(target.marker), false);
   assert.deepEqual(target.backups(), []);
+});
+
+test("Duhem UX gate refuses changed UI paths without an attestation", (t) => {
+  const target = fixture(t);
+  for (const changed of ["src/platform/dashboard-v2.html", "src/platform/pwa/sw.js"]) {
+    const result = target.run({ changedPaths: [changed] });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /--duhem-pass <file> is required per the standing Duhem UX gate/);
+    assert.equal(target.head(), target.previous);
+    assert.equal(existsSync(target.marker), false);
+  }
+});
+
+test("Duhem UX gate validates candidate, verdict, reviewer and message id", (t) => {
+  const target = fixture(t);
+  for (const attestation of [
+    { sha: target.previous, verdict: "pass", reviewer: "duhem", messageId: "m1" },
+    { sha: target.candidate, verdict: "fail", reviewer: "duhem", messageId: "m1" },
+    { sha: target.candidate, verdict: "pass", reviewer: "other", messageId: "m1" },
+  ]) {
+    const result = target.run({ changedPaths: ["apps/ios/App.swift"], duhemPass: attestation });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /--duhem-pass must attest/);
+    assert.equal(target.head(), target.previous);
+    assert.equal(existsSync(target.marker), false);
+  }
+});
+
+test("Duhem UX gate accepts an exact pass and skips backend-only changes", (t) => {
+  const target = fixture(t);
+  const pass = { sha: target.candidate, verdict: "pass", reviewer: "duhem", messageId: "review-123" };
+  const accepted = target.run({ changedPaths: ["src/platform/pwa/sw.js"], duhemPass: pass });
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /Duhem UX gate: pass attested/);
+
+  const backend = target.run({ changedPaths: ["src/platform/router.ts"] });
+  assert.equal(backend.status, 0, backend.stderr);
+  assert.match(backend.stdout, /Duhem UX gate: skipped \(no user-facing files changed\)/);
 });
 
 test("promotion refuses a candidate outside origin/main and a diverged checkout", (t) => {
