@@ -8,5 +8,6 @@ Type=oneshot
 Nice=19
 IOSchedulingClass=idle
 MemoryMax=128M
+TimeoutStartSec=90s
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/env ostrom-platform goal audit-drift --socket %t/ostrom/platform.sock --judge-config %h/.config/ostrom/goal-drift.json
+ExecStart=/usr/bin/env ostrom-platform goal audit-drift --socket %t/ostrom/platform.sock --judge-config %E/ostrom/goal-drift.json

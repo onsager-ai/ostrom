@@ -1015,9 +1015,10 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
     if (db !== undefined && socket !== undefined) throw new UsageError("choose --db or --socket");
     if (command === "goal audit-drift") {
       if (flags.has("--judge-config") && flags.get("--judge-config")?.trim() === "") throw new UsageError("--judge-config requires a non-empty path");
-      const request = { dryRun: flags.has("--dry-run"), judgeConfig: flags.get("--judge-config") };
-      if (socket !== undefined) {
-        const result = await new PlatformApiClient(socket).request("POST", "/v1/goals/audit-drift", request);
+      const judgeConfig = flags.get("--judge-config");
+      const request = { dryRun: flags.has("--dry-run"), ...(judgeConfig === undefined ? {} : { judgeConfig: resolve(judgeConfig) }) };
+      if (socket !== undefined || db === undefined) {
+        const result = await new PlatformApiClient(socket ?? defaultPlatformSocketPath(env)).request("POST", "/v1/goals/audit-drift", request);
         stdout.write(`${JSON.stringify(result)}\n`);
         return 0;
       }

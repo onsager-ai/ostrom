@@ -2430,11 +2430,17 @@ export class PlatformStore {
     return rows.map(goalFromRow);
   }
 
-  listRecentMergedPrs(since: string, repository: string, limit = 10): { repository: string; number: number; title: string; mergedAt: string }[] {
-    return this.all(`SELECT m.repository, m.number, coalesce(t.title, 'PR #' || m.number) AS title, m.merged_at AS mergedAt
-      FROM github_merged_pr AS m LEFT JOIN t3_thread_pr AS t
-        ON lower(t.repository) = lower(m.repository) AND t.number = m.number
-      WHERE m.merged_at >= ? AND lower(m.repository) LIKE ? ORDER BY m.merged_at DESC, m.repository, m.number DESC LIMIT ?`, since, `%/${repository.toLowerCase()}`, limit);
+  listRecentMergedPrs(since: string, repository: string | readonly string[], limit = 10): { repository: string; number: number; title: string; mergedAt: string }[] {
+    const repositories = typeof repository === "string" ? [repository.toLowerCase()] : [...new Set(repository.map((name) => name.toLowerCase()))];
+    if (repositories.length === 0) return [];
+    const matches = repositories.map(() => "(lower(m.repository) = ? OR lower(substr(m.repository, instr(m.repository, '/') + 1)) = ?)").join(" OR ");
+    const params = repositories.flatMap((name) => [name, name]);
+    return this.all(`SELECT m.repository, m.number,
+        coalesce((SELECT t.title FROM t3_thread_pr AS t WHERE lower(t.pr_host) = lower(m.pr_host)
+          AND lower(t.repository) = lower(m.repository) AND t.number = m.number ORDER BY t.host_id, t.thread_id LIMIT 1),
+          'PR #' || m.number) AS title, m.merged_at AS mergedAt
+      FROM github_merged_pr AS m WHERE m.merged_at >= ? AND (${matches})
+      ORDER BY m.merged_at DESC, m.repository, m.number DESC LIMIT ?`, since, ...params, limit);
   }
 
   evaluateGoalMetricSource(goal: Goal, options?: { availabilityUptime24h?: number | null; availabilityObservedAt?: string | null }) {
@@ -2460,9 +2466,9 @@ export class PlatformStore {
   }
 
   listPolicyRules(): PolicyRule[] {
-    return this.all<PolicyRuleRow & { title: string }>(`SELECT id, code, source_ref AS sourceRef, mode,
-      params_json AS params, enabled, updated_at AS updatedAt, title FROM policy_rule ORDER BY code`)
-      .map(({ title, ...row }) => ({ ...row, ...(title ? { title } : {}), params: decode(row.params), enabled: row.enabled === 1 }));
+    return this.all<PolicyRuleRow>(`SELECT id, code, source_ref AS sourceRef, mode,
+      params_json AS params, enabled, updated_at AS updatedAt FROM policy_rule ORDER BY code`)
+      .map((row) => ({ ...row, params: decode(row.params), enabled: row.enabled === 1 }));
   }
 
   recordPolicyEvent(input: RecordPolicyEventInput): PolicyEvent {

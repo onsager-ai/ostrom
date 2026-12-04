@@ -263,6 +263,26 @@ for (const transport of ["db", "socket"]) {
   });
 }
 
+for (const transport of ["db", "socket"]) {
+  test(`goal audit-drift dry run works over --${transport}`, async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "ostrom-goal-drift-cli-"));
+    const dbPath = join(directory, "platform.sqlite");
+    const socketPath = join(directory, "api.sock");
+    const store = PlatformStore.open(dbPath);
+    const server = transport === "socket" ? await startPlatformApiServer({ store, socketPath }) : null;
+    t.after(async () => {
+      try { await server?.close(); } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+    });
+    const lane = store.createLane({ slug: "sample", name: "Sample" });
+    store.setGoal({ laneId: lane.id, statement: "Ship work", metricName: "PRs", metricTarget: 1 });
+    const args = [`--${transport}`, transport === "db" ? dbPath : socketPath, "goal", "audit-drift", "--dry-run", "--json"];
+    const result = await cli(args);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    assert.equal(JSON.parse(result.stdout).dryRun, true);
+  });
+}
+
 test("spend query-semon emits a JSON array through a local Semon binary", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-"));
   t.after(() => { rmSync(directory, { recursive: true, force: true }); });

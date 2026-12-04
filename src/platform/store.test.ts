@@ -18,6 +18,7 @@ import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-co
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
 import { DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError, calendarZone } from "./store.ts";
+import { repositoriesForLane } from "./repo-aliases.ts";
 import type { CreateDecisionInput, T3HostUpdate, T3PrInput } from "./store.ts";
 import { telegramAuditActions } from "./telegram-protocol.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
@@ -1058,7 +1059,7 @@ test("migration 40 adds metric sources and seeds goal provenance rules", (t) => 
   assert.equal(upgraded.getLatestGoal(lane.id)?.metricSource, null);
   assert.deepEqual(upgraded.listPolicyRules().filter(({ code }) => code.startsWith("goal_"))
     .map(({ code, params, sourceRef }) => [code, params, sourceRef]), [
-    ["goal_drift", { minConfidence: "medium" }, "3cbc4675:2085"],
+    ["goal_drift", { minConfidence: "medium" }, "goal-drift-auditor-pilot"],
     ["goal_duplicate_open", {}, "data-provenance-audit #1"],
     ["goal_exceeded_unclosed", { graceHours: 24 }, "data-provenance-audit #1"],
     ["goal_stale", { staleHours: 24 }, "team-policy.md §3"],
@@ -2829,4 +2830,17 @@ test("unpriced spend stays null and Semon session UIDs stay separate from runtim
   assert.equal(updated.sourceReportedUsd, null);
   assert.equal(updated.billedUsd, 0);
   assert.equal(store.upsertRun({ ...input, externalRunRef: "different-external-run" }).semonSessionUid, null);
+});
+
+test("recent merged PRs deduplicate multi-thread links and match lane repository aliases", (t) => {
+  const store = memory(t);
+  store.upsertT3HostState({ hostId: "east", label: "East", mcpUrl: "http://localhost", originNamespace: "east", connectionState: "connected" });
+  store.upsertGitHubMergedPrs([{ repository: "onsager-ai/agent-workbench", number: 42, mergedAt: "2026-12-03T12:00:00Z" }]);
+  for (const threadId of ["thread-a", "thread-b"]) {
+    store.recordT3PrWake({ hostId: "east", threadId, prHost: "github.com", repository: "onsager-ai/agent-workbench", number: 42,
+      outcome: "delivered", summary: "merged", occurredAt: "2026-12-03T12:00:00Z", watchEnded: false });
+  }
+  const rows = store.listRecentMergedPrs("2026-12-01T00:00:00Z", repositoriesForLane("awb"), 10);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.number, 42);
 });

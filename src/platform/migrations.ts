@@ -1056,12 +1056,9 @@ ${operatorAuditIndexesAndTriggers}
         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`);
   },
   (db: DatabaseSync) => {
-    if (!db.prepare("PRAGMA table_info(policy_rule)").all().some(({ name }) => name === "title")) {
-      db.exec("ALTER TABLE policy_rule ADD COLUMN title TEXT NOT NULL DEFAULT ''");
-    }
-    db.exec(`INSERT OR IGNORE INTO policy_rule (id, code, source_ref, mode, params_json, enabled, updated_at, title)
-      VALUES ('goal_drift', 'goal_drift', '3cbc4675:2085', 'observe', '{"minConfidence":"medium"}', 1,
-        strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'goal_drift')`);
+    db.exec(`INSERT OR IGNORE INTO policy_rule (id, code, source_ref, mode, params_json, enabled, updated_at)
+      VALUES ('goal_drift', 'goal_drift', 'goal-drift-auditor-pilot', 'observe', '{"minConfidence":"medium"}', 1,
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`);
   },
 ];
 
