@@ -886,7 +886,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v28"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v29"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -923,13 +923,12 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   assert.match(html, /\.rec-strip p \{[^}]*overflow-wrap: anywhere/);
   assert.match(html, /\.topbar\s*\{[^}]*padding: max\(env\(safe-area-inset-top, 0px\), 10px\)/);
-  assert.doesNotMatch(html, /\.topbar\s*\{[^}]*calc\([^)]*safe-area-inset-top/);
   assert.match(html, /color-scheme:\s*light dark/);
   assert.match(html, /grid-template-columns: 210px minmax\(0, 1fr\)/);
   assert.match(html, /\.app\.collapsed[^}]*50px minmax\(0, 1fr\)/);
   assert.match(html, /\.mobile-bar \{[^}]*position: fixed[^}]*repeat\(4, minmax\(0, 1fr\)\)/);
   assert.match(html, /\.topbar \{[^}]*position: sticky/);
-  // The tab bar floats above the bottom edge and the theme lives in Settings.
+  // The theme lives in Settings.
   assert.doesNotMatch(html, /more-sheet|theme-toggle|control-shortcut|id="crumbs"/);
   assert.match(html, /<h1 id="page-title" class="page-title">/);
   // Secondary text never drops below 13px.
@@ -949,8 +948,8 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   const hoverBlock = /@media \(hover: hover\) \{\n((?:  .*\n)+)\}/.exec(html)?.[1] ?? "";
   for (const rule of hoverRules) assert(hoverBlock.includes(rule), rule);
   // The fixed tab bar, the home indicator and breathing room are reserved below every view.
-  assert.match(html, /\.view, \.view\.flush \{ padding-bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-offset\) \+ env\(safe-area-inset-bottom\) \+ 40px\) \}/);
-  assert.match(html, /html \{ scroll-padding-bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-offset\) \+ env\(safe-area-inset-bottom\) \+ 24px\) \}/);
+  assert.match(html, /\.view, \.view\.flush \{ padding-bottom: calc\(var\(--tabbar\) \+ env\(safe-area-inset-bottom, 0px\) \+ 40px\) \}/);
+  assert.match(html, /html \{\s*scroll-padding-top: calc\(env\(safe-area-inset-top, 0px\) \+ 116px\);\s*scroll-padding-bottom: calc\(var\(--tabbar\) \+ env\(safe-area-inset-bottom, 0px\) \+ 24px\);/);
   assert.doesNotMatch(html, /t3-thread:\/\/|\.ts\.net|Open in T3/i);
   assert.doesNotMatch(html, /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b|\bdocument\s*\.\s*write(?:ln)?\b|<[^>]+\son[a-z]+\s*=/i);
   const brand = await readFile(new URL("../../docs/brand/ostrom-mark.svg", import.meta.url), "utf8");
@@ -1004,7 +1003,7 @@ test("preview gives controls and their groups pill corners and keeps row corners
     for (const selector of expected) assert.ok(selectors.has(selector), selector);
   }
   assert.match(css, /\.seg, \.subtabs, \.analytics-switch \{[^}]*border-radius: 12px/);
-  assert.match(css, /\.mobile-bar \{[^}]*border-radius: var\(--pill\)/);
+  assert.match(css, /\.mobile-bar \{[^}]*border-radius: 0; border: 0; border-top: 1px solid var\(--glass-line\)/);
   for (const [, selector = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (/^\s*border-radius: var\(--radius-(?:button|row)\);\s*$/.test(body)) continue;
     if (/\b(?:button|summary)\b|-(?:btn|link)\b|\.(?:btn-[\w-]+|brand|chip|mrow|inbox-item|cmd-item|fleet-item|fleet-action|fleet-worker|fleet-idle-row|orchestration-session|inspector-close|cmd-close)\b|a\.(?:row|data-row|kpi-cell)\b|\.(?:subtabs|ops-row)\s+a\b|\.(?:lane-switch|adoption-tabs|fleet-filter|fleet-sheet-tabs)\b/.test(selector)) {
@@ -1145,7 +1144,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
         super(locales, { timeZone, ...options });
       }
     } },
-    location, URL, URLSearchParams, AbortSignal,
+    location, URL, URLSearchParams, AbortController, AbortSignal,
     async fetch(path: string, options: RequestInit) {
       calls.push({ path, options });
       const response = respond?.(path, options);
@@ -1252,15 +1251,15 @@ test("phone tabs keep independent histories and restore scroll and focus on Back
   assert.equal(browser.scrollY, 410);
 });
 
-test("preview keeps the icon-only tab bar clear of iOS safe areas and keeps nested back paths visible", async () => {
+test("preview pins mobile chrome to the viewport and reserves the iOS safe areas", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
-  assert.match(css, /\.mobile-bar \.nav-btn \{[^}]*place-items: center[^}]*height: 44px/);
+  assert.match(css, /\.mobile-bar \.nav-btn \{[^}]*place-items: center[^}]*height: 44px; min-height: 44px/);
   assert.match(css, /\.mobile-bar \.icon \{ width: 24px; height: 24px \}/);
-  assert.match(css, /\.mobile-bar \{[^}]*bottom: calc\(var\(--tabbar-offset\) \+ env\(safe-area-inset-bottom\)\)[^}]*height: var\(--tabbar\); padding: 3px/);
+  assert.match(html, /<main id="view"[^>]*><\/main>\s*<\/div>\s*<\/div>\s*<nav id="mobile-nav"[^>]*><\/nav>\s*<dialog id="palette"/);
+  assert.match(css, /\.mobile-bar \{[^}]*bottom: 0; z-index: 6; width: 100%[^}]*min-height: calc\(var\(--tabbar\) \+ env\(safe-area-inset-bottom, 0px\)\)[^}]*transform: translate3d\(0, 0, 0\)/);
   assert.match(css, /--tabbar: 52px/);
-  assert.match(css, /--tabbar-offset: 4px/);
-  assert.match(css, /\.toast \{[^}]*bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-offset\) \+ env\(safe-area-inset-bottom\) \+ 12px\)/);
+  assert.match(css, /\.toast \{[^}]*bottom: calc\(var\(--tabbar\) \+ env\(safe-area-inset-bottom, 0px\) \+ 12px\)/);
   assert.match(css, /\.circle-btn, \.icon-btn \{[^}]*width: 44px; height: 44px/);
   assert.match(css, /\.circle-btn::before, \.icon-btn::before \{[^}]*inset: 5px[^}]*border: 1px solid var\(--glass-line\); background-color: var\(--control-glass\)/);
   assert.match(css, /--control-glass: light-dark\(rgba\(120, 120, 128, \.16\), rgba\(120, 120, 128, \.24\)\)/);
@@ -1271,13 +1270,13 @@ test("preview keeps the icon-only tab bar clear of iOS safe areas and keeps nest
     assert.match(css, new RegExp(`${selector.source} \\{[^}]*backdrop-filter: blur\\(20px\\) saturate\\(180%\\); -webkit-backdrop-filter: blur\\(20px\\) saturate\\(180%\\)`));
   }
   assert.match(html, /"stroke-width": name === "back" \? "1\.5"/);
-  assert.match(css, /padding-block: max\(env\(safe-area-inset-top, 0px\), 6px\) 6px/);
+  assert.match(css, /\.topbar \{[^}]*position: fixed; top: 0; left: 0; right: 0; z-index: 6; background: var\(--canvas\)[^}]*padding: calc\(env\(safe-area-inset-top, 0px\) \+ 6px\)[^}]*transform: translate3d\(0, 0, 0\)/);
+  assert.match(css, /\.app > div \{ padding-top: calc\(env\(safe-area-inset-top, 0px\) \+ 56px\)/);
   assert.match(css, /#page-title \{ font-size: 18px; line-height: 1\.15; font-weight: 700 \}/);
   assert.match(css, /\.brand-mark \{ width: 22px; height: 22px/);
   assert.match(html, /<div class="topbar-left">[\s\S]*?<svg class="brand-mark"[\s\S]*?<h1 id="page-title"/);
   assert.match(html, /<button type="button" id="snapshot-age"[^>]+aria-controls="freshness-sheet"><\/button>/);
   assert.match(css, /#snapshot-age \{\s*background: transparent; border: 0; border-radius: 0;[^}]*min-height: 44px/);
-  assert.match(css, /\.mobile-bar \{[^}]*width: min\(328px, calc\(100% - 40px\)\)/);
   // Segmented labels such as Reminders break between words, never mid-word.
   assert.match(css, /\.seg button, \.subtabs a, \.subtabs button \{[^}]*overflow-wrap: normal/);
   assert.match(css, /\.fleet-sheet-tabs\.seg \{ flex-wrap: nowrap \}/);
@@ -1969,7 +1968,7 @@ test("Analytics switches between four accessible panels with shared range contro
   assert.match(html, /\.analytics-switch-sticky \{[^}]*position: sticky; top: var\(--analytics-top\); z-index: 4; background: var\(--canvas\)/);
   assert.match(html, /\.analytics-switch \{[^}]*grid-template-columns: repeat\(4, minmax\(44px, 1fr\)\)/);
   assert.match(html, /\.analytics-switch button \{[^}]*min-width: 44px; min-height: 44px; font-size: 15px/);
-  assert.match(html, /@media \(width < 600px\) \{ \.analytics-tab svg \{ display: none \} \}/);
+  assert.match(html, /@media \(width < 680px\) \{[^]*?\.analytics-mobile-bar \{[^}]*position: sticky; top: calc\(env\(safe-area-inset-top, 0px\) \+ 56px\); z-index: 5/);
 });
 
 function analyticsFixture(t: TestContext) {
@@ -2002,6 +2001,84 @@ function analyticsFixture(t: TestContext) {
   };
   return { responseFor, globals: { Date: FixedDate } };
 }
+
+test("phone Analytics menus share the active tab, time range and compare state with desktop", async (t) => {
+  const fixture = analyticsFixture(t);
+  const browser = await previewFunctions(true, (path) => {
+    if (!path.startsWith("/v1/factory?")) return fixture.responseFor(path);
+    return { ...Object(fixture.responseFor(path)), sourceFreshness: [{
+      group: "t3", status: "fresh", lastSuccessAt: "2026-12-03T08:53:00.000Z",
+    }] };
+  }, { hash: "#analytics", mobile: true, globals: fixture.globals });
+  await browserTurn();
+  const view = browser.element("view");
+  const mobile = view.querySelector(".analytics-mobile-bar");
+  assert(mobile);
+  const picker = mobile.querySelector(".analytics-picker-btn");
+  const range = mobile.querySelector(".analytics-range-btn");
+  const compare = mobile.querySelector(".analytics-compare-mobile");
+  const about = mobile.querySelector(".analytics-info-btn");
+  const info = mobile.querySelector(".analytics-info-popover");
+  const [tabControl, rangeControl] = mobile.querySelectorAll(".analytics-picker");
+  const [tabs, ranges] = mobile.querySelectorAll(".analytics-menu");
+  const [delivery, cost, quality, adoption] = analyticsPanelsOf(view);
+  assert(picker && range && compare && about && info && tabControl && rangeControl && tabs && ranges && delivery && cost && quality && adoption);
+  const tabItems = tabs.querySelectorAll("button");
+  const rangeItems = ranges.querySelectorAll("button");
+
+  assert.deepEqual(tabItems.map(({ textContent }) => textContent), ["Delivery", "Cost", "Quality", "Adoption"]);
+  assert.deepEqual(rangeItems.map(({ textContent }) => textContent), ["24h", "7d", "30d", "Custom"]);
+  assert.equal(picker.attrs.get("aria-expanded"), "false");
+  assert.equal(tabs.hidden, true);
+  assert.equal(info.hidden, true);
+  assert.equal(about.attrs.get("aria-expanded"), "false");
+  about.events.get("click")?.();
+  assert.equal(info.hidden, false);
+  assert.equal(about.attrs.get("aria-expanded"), "true");
+  assert.match(previewText(info), /How much are we shipping, and how little does it interrupt me\?.*Updated 7m ago · T3/);
+  about.events.get("click")?.();
+  assert.equal(info.hidden, true);
+
+  picker.events.get("click")?.();
+  assert.equal(picker.attrs.get("aria-expanded"), "true");
+  assert.equal(tabItems[0]?.attrs.get("aria-current"), "true");
+  assert.equal(browser.focused, tabItems[0]);
+  Reflect.apply(tabControl.events.get("keydown")!, null,
+    [{ key: "Escape", target: tabItems[0], preventDefault() {}, stopPropagation() {} }]);
+  assert.equal(tabs.hidden, true);
+  assert.equal(browser.focused, picker);
+  picker.events.get("click")?.();
+  tabItems[1]?.events.get("click")?.();
+  assert.equal(tabs.hidden, true);
+  assert.equal(cost.hidden, false);
+  assert.equal(picker.children[0]?.textContent, "Cost");
+  assert.equal(analyticsTabsOf(view)[1]?.attrs.get("aria-selected"), "true");
+  assert.equal(tabItems[1]?.attrs.get("aria-current"), "true");
+  assert.equal(compare.attrs.get("aria-pressed"), "true");
+  compare.events.get("click")?.();
+  assert.equal(compare.attrs.get("aria-pressed"), "false");
+  assert.equal(cost.querySelector(".analytics-toggle")?.attrs.get("aria-pressed"), "false");
+
+  range.events.get("click")?.();
+  rangeItems[0]?.events.get("click")?.();
+  await browserTurn();
+  assert.equal(ranges.hidden, true);
+  assert.equal(range.children[0]?.textContent, "24h");
+  assert(browser.calls.some(({ path }) => path === "/v1/factory?range=24h"));
+  range.events.get("click")?.();
+  rangeItems[3]?.events.get("click")?.();
+  assert.equal(range.children[0]?.textContent, "Custom");
+  assert.equal(cost.querySelector(".custom-bar")?.hidden, false);
+  picker.events.get("click")?.();
+  tabItems[2]?.events.get("click")?.();
+  assert.equal(quality.hidden, false);
+  assert.equal(quality.querySelector(".custom-bar")?.hidden, false);
+  assert.equal(compare.hidden, true);
+  picker.events.get("click")?.();
+  tabItems[3]?.events.get("click")?.();
+  assert.equal(adoption.hidden, false);
+  assert.equal(rangeControl.hidden, true);
+});
 
 test("viewer zone flows through Home, Analytics and the IndexedDB snapshot keys", async (t) => {
   const fixture = analyticsFixture(t);
@@ -4358,8 +4435,7 @@ test("Analytics cards each name the data source and age independently", async ()
     if (path === "/v1/adoption") return { ...Object(fixture.responseFor(path)), sourceFreshness: [adoption] };
     return fixture.responseFor(path);
   }, { hash: "#analytics", mobile: true, globals: { Date: FixedDate } });
-  const metadata = () => previewNodes(browser.element("view")).filter(({ className }) => className.includes("card-freshness"))
-    .map(({ textContent }) => textContent);
+  const metadata = () => analyticsPanelsOf(browser.element("view")).map((panel) => panel.querySelector(".card-freshness")?.textContent);
   await browserTurn();
   assert.deepEqual(metadata(), [
     "Updated 5h ago · stale · GitHub", "Updated 19m ago · Semon", "Updated 5h ago · stale · GitHub",
