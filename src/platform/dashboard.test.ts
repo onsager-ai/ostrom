@@ -2039,7 +2039,11 @@ test("phone Analytics menus share the active tab, time range and compare state w
   assert.deepEqual(tabItems.map(({ textContent }) => textContent), ["Delivery", "Cost", "Quality", "Adoption", "System & Health", "Control"]);
   assert.deepEqual(rangeItems.map(({ textContent }) => textContent), ["24h", "7d", "30d", "Custom"]);
   assert.equal(previewText(range), "7d ▾");
-  assert.equal(previewText(compare), "Compare");
+  assert.equal(compare.attrs.get("aria-label"), "Compare with previous period");
+  assert.equal(compare.attrs.get("title"), "Compare with previous period");
+  assert.equal(previewText(compare), "");
+  assert(compare.querySelector("svg"));
+  assert.match(html, /\.analytics-compare-mobile \{ width: 44px; height: 44px; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center/);
   assert.equal(previewText(about), "ⓘ");
   assert.equal(picker.attrs.get("aria-haspopup"), "menu");
   assert.equal(picker.attrs.get("aria-expanded"), "false");
@@ -2070,6 +2074,7 @@ test("phone Analytics menus share the active tab, time range and compare state w
   assert.equal(analyticsTabsOf(view)[1]?.attrs.get("aria-selected"), "true");
   assert.equal(tabItems[1]?.attrs.get("aria-current"), "true");
   assert.equal(compare.attrs.get("aria-pressed"), "true");
+  assert.equal(cost.querySelector(".analytics-toggle")?.attrs.get("aria-pressed"), "true");
   compare.events.get("click")?.();
   assert.equal(compare.attrs.get("aria-pressed"), "false");
   assert.equal(cost.querySelector(".analytics-toggle")?.attrs.get("aria-pressed"), "false");
