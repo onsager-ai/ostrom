@@ -294,7 +294,7 @@ async function capture(browser, label, url) {
       if (flow === "home") {
         await inspectHomeAlerts(page, state, label);
         const areas = page.locator(".pulse-clear-btn");
-        if (await areas.count()) {
+        if (await areas.count() && await areas.isVisible()) {
           await areas.click();
           const expanded = await page.evaluate(inspectPage);
           state.issues.push(...expanded.issues.map((issue) => ({ ...issue, section: "Health areas" })));

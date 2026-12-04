@@ -31,6 +31,30 @@ flows:
         with: { locator: { css: '#pulse-alert-close' } }
       - uses: ui/click
         with: { locator: { css: '.pulse-problems-btn' } }
+  home_desktop:
+    steps:
+      - uses: ui/assert-element
+        with: { locator: { css: '#view[data-view-ready="home"] .pulse-hero' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-pending-link:has-text("waiting")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-areas' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-lanes' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-tiles :text-is("Shipped today")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-tiles :text-is("Cost / unit")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.pulse-problems-btn[aria-expanded="true"]' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#pulse-problems-list' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '#pulse-problems-list button:has-text("Repeated failures")' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#pulse-alert-sheet[open] a[href="https://github.com/example-org/release/pull/42"]' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '#pulse-alert-close' } }
   lanes:
     steps:
       - uses: ui/assert-element
@@ -356,7 +380,7 @@ criteria:
             uses: ui/emulate
             with: {viewport: { width: 1280, height: 900 }, color_scheme: light}
           - *load_home
-          - call: home
+          - call: home_desktop
           - *settled
           - *width
           - *theme
@@ -378,7 +402,7 @@ criteria:
             uses: ui/emulate
             with: {viewport: { width: 1280, height: 900 }, color_scheme: dark}
           - *load_home
-          - call: home
+          - call: home_desktop
           - *settled
           - *width
           - *theme
