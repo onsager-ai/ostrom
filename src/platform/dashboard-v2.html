@@ -77,7 +77,7 @@ button, .brand, .nav-btn, .circle-btn, .circle-btn::before, .icon-btn::before, .
 }
 summary, .ops-row a, a.row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-item,
 .fleet-item, .fleet-lane-title, .fleet-worker, .fleet-idle-row, .orchestration-session, .control-list button,
-.pulse-row, .pulse-problems-btn, .pulse-pending-link, .pulse-clear-btn, .pulse-area, .pulse-stat-tile, .analytics-menu button {
+.pulse-row, .pulse-problems-btn, .pulse-pending-link, .pulse-clear-btn, .pulse-area, .pulse-stat-tile, .analytics-menu button, .settings-nav-item {
   border-radius: var(--radius-row);
 }
 button:disabled { cursor: not-allowed; opacity: .45 }
@@ -175,7 +175,7 @@ a { color: inherit; text-decoration: none }
 .pill.warn { color: var(--amber); background: var(--amber-wash); box-shadow: none; font-weight: 550 }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none }
 .mobile-bar { display: none }
-.view { display: grid; align-content: start; gap: 16px; padding: 4px 20px 32px; min-width: 0; max-width: 1180px; overflow-wrap: anywhere }
+.view { display: grid; align-content: start; gap: 16px; width: 100%; max-width: 1200px; margin-inline: auto; padding: 4px 20px 32px; min-width: 0; overflow-wrap: anywhere }
 .snapshot-banner { margin: 4px 20px 6px; padding: 10px 14px; border-radius: var(--card-radius); font-size: 13px; color: var(--risk); background: var(--risk-wash) }
 .snapshot-banner.calm { color: var(--muted); background: var(--raised) }
 .shell-reload { margin: 4px clamp(14px, 3vw, 20px) 6px; padding: 0 16px; min-height: 44px; font-size: 15px;
@@ -580,6 +580,18 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .settings-uptime { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 }
 .settings-uptime dt { color: var(--muted) }
 .settings-uptime dd { margin: 0; font-variant-numeric: tabular-nums }
+.settings-shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 20px; align-items: start }
+.settings-nav { display: grid; gap: 4px; padding: 8px; min-width: 0 }
+.settings-nav-item { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 10px; min-width: 0; font-size: 15px }
+.settings-nav-item .val { margin-left: auto; color: var(--muted); font-size: 13px; text-align: right }
+.settings-nav-item[aria-current="page"] { background: var(--nav-selection); color: var(--contrast); font-weight: 650 }
+.settings-pane { display: grid; align-content: start; gap: 16px; min-width: 0 }
+.settings-field { display: grid; gap: 8px; padding: 12px 14px; min-width: 0 }
+.settings-field + .settings-field { border-top: 1px solid var(--line) }
+.settings-field > .seg { width: 100% }
+.settings-field > .seg button { flex: 1 1 0; min-width: 0 }
+.settings-field .description { color: var(--muted) }
+@media (width < 680px) { .settings-shell { display: block } .settings-nav { display: none } }
 dialog {
   width: min(460px, calc(100% - 28px)); margin: max(7vh, calc(12px + env(safe-area-inset-top))) auto 0; padding: 0; color: var(--ink);
   background: var(--surface); border: 1px solid var(--glass-line); border-radius: 20px; box-shadow: 0 20px 48px var(--shadow-color);
@@ -940,6 +952,10 @@ dialog.fleet-inspector {
   .inbox { grid-template-columns: minmax(0, 1fr); padding-inline: 14px }
   .inbox:not(.reading) .inbox-pane, .inbox.reading .inbox-list, .inbox-head:has(+ .inbox.reading) { display: none }
   .toast { left: 16px; right: 16px; margin: 0 auto; width: fit-content; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom, 0px) + 12px) }
+}
+@media (width >= 680px) {
+  .topbar { padding-inline: max(20px, calc((100% - 1160px) / 2)) }
+  .snapshot-banner, .shell-reload { width: calc(100% - 40px); max-width: 1160px; margin-inline: auto }
 }
 @media (540px < width <= 1100px) {
   .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
@@ -1882,6 +1898,9 @@ dialog.fleet-inspector {
     const [page, kind, key, extra, tail] = hash.slice(1).split("/");
     if (["overview", "report", "digests"].includes(page)) return { page: "home" };
     if (page === "more") return { page: "settings" };
+    if (page === "settings" && ["appearance", "health", "session"].includes(kind) && key === undefined) {
+      return { page, section: kind };
+    }
     if (page === "decisions" && ["decision", "reminder"].includes(kind) && key && extra === undefined) {
       try { return { page, itemKind: kind, itemId: decodeURIComponent(key) }; } catch { return { page }; }
     }
@@ -3603,7 +3622,8 @@ dialog.fleet-inspector {
     const controls = el("div", "", "analytics-controls");
     const switcher = group("div", "analytics-switch-sticky", tabList);
     const state = entry.analytics ??= { active: tab === "cost" ? 1 : tab === "quality" ? 2 : 0,
-      range: "7d", options: { range: "7d" }, compare: true };
+      range: "7d", options: { range: "7d" }, compare: preference("ostrom-analytics-compare") !== "off" };
+    state.compare = preference("ostrom-analytics-compare") !== "off";
     const deliverySelection = {};
     const costSelection = {};
     const adoptionSelection = {};
@@ -3662,6 +3682,7 @@ dialog.fleet-inspector {
     let comparable = false;
     function toggleCompare() {
       state.compare = !state.compare;
+      savePreference("ostrom-analytics-compare", state.compare ? "on" : "off");
       updateCompare();
       renderRangePanels();
     }
@@ -6106,12 +6127,19 @@ dialog.fleet-inspector {
     target.replaceChildren(availabilityCard, versionCard);
   }
 
-  // More: grouped rows for the pages outside the tab bar, Appearance, and app actions.
-  function settingsView(target) {
+  function settingsView(target, { section } = {}) {
+    const mobile = window.matchMedia("(width < 680px)").matches;
+    const active = section ?? "appearance";
+    const healthHint = el("span", "", "val");
     const pageRow = (page, value) => {
       const row = link("", `#${page}`, "mrow page");
       row.append(group("span", "tile", icon(page)), group("span", "grow", el("span", routes[page], "t1"), el("span", settingsSummaries[page], "t2")),
         ...(value ? [value] : []), icon("chev", "icon chev"));
+      return row;
+    };
+    const sectionRow = (name, label, hint) => {
+      const row = link("", `#settings/${name}`, "mrow page");
+      row.append(group("span", "grow", el("span", label, "t1")), ...(hint ? [hint] : []), icon("chev", "icon chev"));
       return row;
     };
     const actionRow = (name, label, run) => {
@@ -6119,22 +6147,68 @@ dialog.fleet-inspector {
       row.append(icon(name), el("span", label, "lbl"));
       return row;
     };
-    const session = group("div", "mrow", icon("session"), el("span", "Session", "lbl"),
-      el("span", proxyAuth ? "Cloudflare Access" : "Local link", "val"));
+    const preferenceField = (label, description, controls) => group("div", "settings-field",
+      el("strong", label), ...(description ? [el("span", description, "description")] : []), controls);
+    const pane = el("div", "", "settings-pane");
     const readouts = el("div", "", "stack");
-    target.append(
-      group("div", "card list", pageRow("control", moreHint), pageRow("system", systemHint)),
-      el("h2", "Appearance", "grp-l"),
-      group("div", "card appear", group("div", "appear-h", icon("appearance"), el("span", "Theme")),
-        segments([["system", "System"], ["dark", "Dark"], ["light", "Light"]], theme, setTheme, "Theme", "seg wide")),
-      readouts,
-      el("h2", "Session & Legacy", "grp-l"),
-      group("div", "card list", session, actionRow("search", "Command palette", openPalette),
-        actionRow("copy", "Copy digest Markdown", copyDigest), actionRow("refresh", "Refresh now", refreshView),
-        proxyAuth ? link("Open Legacy dashboard", "/legacy", "mrow")
-          : actionRow("home", "Open Legacy dashboard", () => location.assign(`/legacy#token=${encodeURIComponent(token)}`))));
+    if (mobile && !section) {
+      target.append(group("div", "card list",
+        sectionRow("appearance", "Appearance", el("span", theme[0].toUpperCase() + theme.slice(1), "val")),
+        sectionRow("health", "System & Health", healthHint), pageRow("control", moreHint),
+        sectionRow("session", "Session & Actions")));
+    } else {
+      if (!mobile) {
+        const nav = group("nav", "card settings-nav");
+        nav.setAttribute("aria-label", "Settings sections");
+        for (const [name, label] of [["appearance", "Appearance"], ["health", "System & Health"], ["session", "Session & Actions"]]) {
+          const item = link(label, `#settings/${name}`, "settings-nav-item");
+          if (name === active) item.setAttribute("aria-current", "page");
+          nav.append(item);
+        }
+        for (const [page, hint] of [["control", moreHint], ["system", systemHint]]) {
+          const item = link(routes[page], `#${page}`, "settings-nav-item");
+          item.append(hint);
+          nav.append(item);
+        }
+        target.append(group("div", "settings-shell", nav, pane));
+      } else target.append(pane);
+      if (active === "appearance") {
+        pane.append(el("h2", "Appearance", "section-heading"), group("div", "card",
+          preferenceField("Display mode", "", segments([["system", "System"], ["light", "Light"], ["dark", "Dark"]],
+            theme, setTheme, "Display mode", "seg wide")),
+          preferenceField("Desktop sidebar", "Left navigation rail on desktop",
+            segments([["expanded", "Expanded"], ["collapsed", "Collapsed"]],
+              byId("app").classList.contains("collapsed") ? "collapsed" : "expanded",
+              (value) => toggleRail(value === "collapsed"), "Desktop sidebar", "seg wide")),
+          preferenceField("Compare prior period", "", segments([["on", "On"], ["off", "Off"]],
+            preference("ostrom-analytics-compare") === "off" ? "off" : "on",
+            (value) => savePreference("ostrom-analytics-compare", value), "Compare prior period", "seg wide")),
+          group("div", "settings-field", el("strong", "Time zone"), el("span", viewerTimeZone),
+            el("span", "Used for Home and Analytics daily buckets", "description"))));
+      } else if (active === "health") {
+        pane.append(el("h2", "System & Health", "section-heading"), readouts,
+          group("div", "card list", pageRow("system", systemHint)));
+      } else {
+        const session = group("div", "mrow", icon("session"), el("span", "Session", "lbl"),
+          el("span", proxyAuth ? "Cloudflare Access" : "Local link", "val"));
+        pane.append(el("h2", "Session & Actions", "section-heading"), group("div", "card list", session,
+          actionRow("search", "Command palette", openPalette), actionRow("copy", "Copy digest Markdown", copyDigest),
+          actionRow("refresh", "Refresh now", refreshView),
+          proxyAuth ? link("Open Legacy dashboard", "/legacy", "mrow")
+            : actionRow("home", "Open Legacy dashboard", () => location.assign(`/legacy#token=${encodeURIComponent(token)}`))));
+      }
+    }
     if (!token && !proxyAuth) return;
-    load(readouts, () => read("/v1/health/summary"), (summary) => settingsReadouts(readouts, summary));
+    if (active === "health" && (!mobile || section)) {
+      load(readouts, () => read("/v1/health/summary"), (summary) => {
+        settingsReadouts(readouts, summary);
+        healthHint.textContent = summary.availability?.latest?.ok === true ? "Healthy" : "Check status";
+      });
+    } else {
+      void read("/v1/health/summary").then((summary) => {
+        healthHint.textContent = summary.availability?.latest?.ok === true ? "Healthy" : "Check status";
+      }).catch(() => { healthHint.textContent = "Unavailable"; });
+    }
     // Control pairings are an owner read that is never cached; a lost session still signs out through read().
     void read("/v1/m4/hosts").then(({ hosts }) => {
       const paired = hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
@@ -6242,7 +6316,8 @@ dialog.fleet-inspector {
 
   function routeChain(hash, fromTab) {
     const selected = route(hash);
-    const { page, slug, workers, session, orchestration, topologySlug, kind, key, tab, itemKind, itemId } = selected;
+    const { page, section, slug, workers, session, orchestration, topologySlug, kind, key, tab, itemKind, itemId } = selected;
+    if (page === "settings" && section) return ["#settings", `#settings/${section}`];
     if (slug) {
       const lane = `#lane/${encodeURIComponent(slug)}`;
       const leaf = workers ? `${lane}/workers` : session ? `${lane}/session/${encodeURIComponent(session)}` : lane;
@@ -6262,7 +6337,8 @@ dialog.fleet-inspector {
     return [`#${page}`];
   }
   function titleFor(hash) {
-    const { page, slug, orchestration, topologySlug, itemKind } = route(hash);
+    const { page, section, slug, orchestration, topologySlug, itemKind } = route(hash);
+    if (page === "settings" && section) return ({ appearance: "Appearance", health: "System & Health", session: "Session & Actions" })[section];
     if (itemKind) return itemKind === "reminder" ? "Reminder" : "Decision";
     if (slug) return "Lane";
     if (orchestration) return "Orchestration";

@@ -997,7 +997,7 @@ test("preview gives controls and their groups pill corners and keeps row corners
       ".info-btn > span", ".skel-bar.skel-btn"]],
     ["--radius-row", ["summary", ".ops-row a", "a.row", "a.data-row", "a.kpi-cell", ".mrow", ".inbox-item",
       ".cmd-item", ".fleet-item", ".fleet-lane-title", ".fleet-worker", ".fleet-idle-row", ".orchestration-session", ".control-list button",
-      ".pulse-row", ".pulse-problems-btn", ".pulse-pending-link", ".pulse-clear-btn", ".pulse-area", ".pulse-stat-tile", ".analytics-menu button"]],
+      ".pulse-row", ".pulse-problems-btn", ".pulse-pending-link", ".pulse-clear-btn", ".pulse-area", ".pulse-stat-tile", ".analytics-menu button", ".settings-nav-item"]],
   ] as const) {
     const shared = css.match(new RegExp(`([^{}]+)\\{\\s*border-radius: var\\(${radius}\\);\\s*\\}`))?.[1];
     assert.ok(shared);
@@ -1100,7 +1100,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   element("shell-reload").hidden = true;
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
-    ({ read, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
+    ({ read, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, routeChain, titleFor, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
       number, percent, hoursText,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
@@ -4166,7 +4166,7 @@ test("Settings’ Control pairing summary is never cached and a session-ending a
   });
   await browserTurn();
   const view = browser.element("view");
-  assert.match(previewText(view), /Control Threads, pairing and audit 1 paired · Expiring soon/);
+  assert.match(previewText(view), /Control 1 paired · Expiring soon/);
   assert.equal(storage.state.records.has("/v1/m4/hosts"), false);
   expired = true;
   browser.navigate("#home");
@@ -4621,6 +4621,10 @@ test("Settings shows its observed SLO, probe freshness and running build", async
   }, { hash: "#settings", mobile: true, globals: { Date: FixedDate } });
   await browserTurn();
   const view = browser.element("view");
+  assert.match(previewText(view), /System & Health Healthy/);
+  assert(previewNodes(view).some(({ href }) => href === "#settings/health"));
+  browser.navigate("#settings/health");
+  await browserTurn();
   assert.match(previewText(view), /Availability \(SLO\) Collecting · 4h observed 99\.5% target 24h 99\.9% 7d 99\.9% 30d 99\.9% Probe passed · 14 ms Updated 6m ago · Fleet probe/);
   assert.match(previewText(view), /Version 07a13fb · Dec 3/);
   assert.equal(previewNodes(view).find((node) => node.textContent === "07a13fb")?.title, sha);
@@ -4631,6 +4635,80 @@ test("Settings shows its observed SLO, probe freshness and running build", async
   browser.timers.get(30_000)?.();
   await browserTurn();
   assert.match(previewText(view), /Availability \(SLO\) 99\.9% · 30d/);
+});
+
+test("desktop page content and header align to a centered 1200px box", async () => {
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /\.view \{[^}]*width: 100%; max-width: 1200px; margin-inline: auto/);
+  assert.match(html, /@media \(width >= 680px\) \{\s*\.topbar \{ padding-inline: max\(20px, calc\(\(100% - 1160px\) \/ 2\)\) \}/);
+  assert.match(html, /\.snapshot-banner, \.shell-reload \{ width: calc\(100% - 40px\); max-width: 1160px; margin-inline: auto \}/);
+});
+
+test("Settings desktop navigation selects sections and phone routes drill in with Back", async () => {
+  const respond = (path: string) => path === "/v1/m4/hosts" ? { hosts: [] }
+    : path === "/v1/health/summary" ? { availability: { latest: { ok: true }, observedHours: 0 }, build: {} } : [];
+  const desktop = await previewFunctions(true, respond, { hash: "#settings" });
+  await browserTurn();
+  let view = desktop.element("view");
+  const nav = previewNodes(view).find(({ className }) => className.includes("settings-nav"));
+  assert(nav);
+  assert.deepEqual(nav.children.map(({ href }) => href),
+    ["#settings/appearance", "#settings/health", "#settings/session", "#control", "#system"]);
+  assert.equal(nav.children[0]?.attrs.get("aria-current"), "page");
+  assert.match(previewText(view), /Display mode/);
+  desktop.navigate("#settings/health");
+  await browserTurn();
+  view = desktop.element("view");
+  assert.equal(previewNodes(view).find(({ href }) => href === "#settings/health")?.attrs.get("aria-current"), "page");
+  assert.match(previewText(view), /Availability \(SLO\)/);
+  desktop.navigate("#settings/session");
+  await browserTurn();
+  assert.match(previewText(view), /Session & Actions.*Command palette.*Copy digest Markdown.*Refresh now.*Open Legacy dashboard/);
+
+  const phone = await previewFunctions(true, respond, { hash: "#settings", mobile: true });
+  await browserTurn();
+  view = phone.element("view");
+  assert.deepEqual(previewNodes(view).filter(({ tag }) => tag === "a").map(({ href }) => href),
+    ["#settings/appearance", "#settings/health", "#control", "#settings/session"]);
+  assert(!previewText(view).includes("Display mode"));
+  for (const [section, title] of [["appearance", "Appearance"], ["health", "System & Health"], ["session", "Session & Actions"]]) {
+    assert.deepEqual(Array.from(phone.functions.routeChain(`#settings/${section}`)), ["#settings", `#settings/${section}`]);
+    assert.equal(phone.functions.titleFor(`#settings/${section}`), title);
+    phone.navigate(`#settings/${section}`);
+    await browserTurn();
+    assert.equal(phone.element("back-btn").attrs.get("aria-label"), "Back to Settings");
+    assert.equal(phone.element("page-title").textContent, title);
+    assert(!previewNodes(view).some(({ className }) => className.includes("settings-nav")));
+    phone.element("back-btn").events.get("click")?.();
+    await browserTurn();
+    assert.equal(phone.hash, "#settings");
+  }
+});
+
+test("Appearance controls persist theme, sidebar and analytics comparison", async () => {
+  const storage = new Map<string, string>();
+  const browser = await previewFunctions(true, (path) => path === "/v1/m4/hosts" ? { hosts: [] } : [],
+    { hash: "#settings/appearance", storage, timeZone: "Asia/Shanghai" });
+  await browserTurn();
+  const view = browser.element("view");
+  const groupFor = (label: string) => previewNodes(view).find((node) => node.attrs.get("aria-label") === label);
+  const click = (label: string, value: string) => {
+    const control = groupFor(label)?.children.find(({ textContent }) => textContent === value);
+    assert(control, `${label}: ${value}`);
+    control.events.get("click")?.();
+    assert.equal(control.attrs.get("aria-pressed"), "true");
+  };
+  click("Display mode", "Dark");
+  assert.equal(storage.get("ostrom-preview-theme"), "dark");
+  click("Desktop sidebar", "Collapsed");
+  assert.equal(storage.get("ostrom-preview-sidebar"), "collapsed");
+  click("Compare prior period", "Off");
+  assert.equal(storage.get("ostrom-analytics-compare"), "off");
+  assert.match(previewText(view), /Time zone Asia\/Shanghai Used for Home and Analytics daily buckets/);
+  const reloaded = await previewFunctions(true, operationsFixture().responseFor, { hash: "#analytics", storage });
+  await browserTurn();
+  const compare = previewNodes(reloaded.element("view")).find(({ textContent }) => textContent === "Compare prior");
+  assert.equal(compare?.attrs.get("aria-pressed"), "false");
 });
 
 test("Home counts quiet lanes across active goals and excludes blocked lanes", async () => {
@@ -4741,11 +4819,12 @@ test("mobile and desktop share the four tabs and older Settings links still work
   assert.deepEqual(mobile.map((node) => node.attrs.get("aria-current")), [undefined, undefined, undefined, "page"]);
   const view = element("view");
   const settings = previewText(view);
-  for (const label of ["Control Threads, pairing and audit 1 paired · Expiring soon", "System & Source Health", "Appearance", "Theme",
-    "System Dark Light", "Session & Legacy", "Copy digest Markdown", "Refresh now", "Session Cloudflare Access"]) {
+  for (const label of ["Appearance", "Display mode", "System Light Dark", "Desktop sidebar", "Compare prior period", "Time zone",
+    "System & Health", "Session & Actions", "Control", "System", "1 paired · Expiring soon"]) {
     assert(settings.includes(label), label);
   }
-  assert.deepEqual(previewNodes(view).filter(({ tag }) => tag === "a").map(({ href }) => href), ["#control", "#system", "/legacy"]);
+  assert.deepEqual(previewNodes(view).filter(({ tag }) => tag === "a").map(({ href }) => href),
+    ["#settings/appearance", "#settings/health", "#settings/session", "#control", "#system"]);
   for (const [hash, title, activeIndex] of [
     ["#factory", "Back to Analytics", 2], ["#adoption", "Back to Analytics", 2], ["#system", "Back to Settings", 3],
   ] as const) {
@@ -4755,7 +4834,7 @@ test("mobile and desktop share the four tabs and older Settings links still work
     assert.equal(element("back-btn").attrs.get("aria-label"), title);
     assert.equal(mobile.findIndex((item) => item.attrs.get("aria-current") === "page"), activeIndex);
   }
-  browser.navigate("#more");
+  browser.navigate("#settings/appearance");
   await browserTurn();
   const themeControls = previewNodes(view).filter(({ tag }) => tag === "button");
   for (const [label, light, dark] of [
