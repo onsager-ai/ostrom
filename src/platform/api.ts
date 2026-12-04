@@ -264,9 +264,11 @@ export async function dispatchPlatformRequest(
     });
   }
   if (get && route === "/v1/health/summary") {
+    if (query.getAll("tz").length > 1) throw new PlatformValidationError("duplicate tz");
+    const zone = calendarZone(query.get("tz") ?? undefined);
     const now = new Date();
     const generatedAt = now.toISOString();
-    return ok({ ...readPlatformHealth(store, { now }), generatedAt, sourceFreshness: readSourceFreshness(store, now),
+    return ok({ ...readPlatformHealth(store, { now, zone }), generatedAt, sourceFreshness: readSourceFreshness(store, now),
       availability: await readouts.readAvailability(now), build: readouts.build,
       planSpend: semonDashboardPlanSpend(store.latestSemonDigestCost(generatedAt), generatedAt.slice(0, 10)),
       staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000 });

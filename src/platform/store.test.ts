@@ -2333,6 +2333,51 @@ test("Factory and dashboard use viewer calendar dates for exact events and UTC h
   assert.throws(() => store.readFactoryMetricsForRange({ tz: "+08:00" }), PlatformValidationError);
 });
 
+test("local-day Analytics uses adjacent comparison windows and exact repository bounds", (t) => {
+  const store = memory(t, () => "2026-12-03T18:00:00Z");
+  const repository = "fixture/project";
+  const tz = "Asia/Shanghai";
+  const granularity = "day";
+  store.upsertGitHubMergedPrs([
+    { repository, number: 1, mergedAt: "2026-12-02T15:59:59.999Z" },
+    { repository, number: 2, mergedAt: "2026-12-02T16:00:00Z" },
+    { repository, number: 3, mergedAt: "2026-12-03T16:30:00Z" },
+    { repository, number: 4, mergedAt: "2026-12-03T17:30:00Z" },
+  ]);
+
+  const oneDay = store.readAnalyticsSummary({ range: "24h", granularity, tz });
+  assert.equal(oneDay.delivery.priorRange, null);
+  assert.deepEqual(oneDay.delivery.mergedPrsByRepo, [{ repository, current: 2, prior: 1 }]);
+
+  const aligned = store.readAnalyticsSummary({ from: "2026-12-04", to: "2026-12-05", granularity, tz });
+  assert.equal(aligned.delivery.priorRange?.to, aligned.from);
+  const partial = store.readAnalyticsSummary({ from: "2026-12-03T17:00:00Z", to: "2026-12-04T17:00:00Z", granularity, tz });
+  assert.equal(partial.delivery.priorRange, null);
+  assert.equal(partial.delivery.completeDelta, null);
+  assert.deepEqual(partial.delivery.mergedPrsByRepo, [{ repository, current: 1, prior: 1 }]);
+});
+
+test("local-day owner questions retain fractional seconds and timezone suffixes", (t) => {
+  const now = "2026-12-03T21:00:00Z";
+  const store = memory(t, () => now);
+  store.upsertT3HostState({ hostId: "east", label: "East", mcpUrl: "https://t3.example/mcp",
+    originNamespace: null, connectionState: "connected" });
+  for (const [requestId, occurredAt] of [
+    ["fraction", "2026-12-03T15:30:00.123456Z"], ["offset", "2026-12-03T15:59:59.123-01:00"],
+  ] as const) {
+    store.recordT3Wait({ hostId: "east", threadId: "thread", requestId, occurredAt, kind: "user_input", questions: [] });
+  }
+
+  const tz = "Asia/Shanghai";
+  assert.deepEqual(store.countOwnerQuestionCardsByDay(undefined, calendarZone(tz)), [
+    { day: "2026-12-03", count: 1 }, { day: "2026-12-04", count: 1 },
+  ]);
+  const { series } = store.readFactoryMetricsForRange({ tz });
+  assert.deepEqual(series.slice(-2).map(({ bucket, decisionPrompts }) => [bucket, decisionPrompts]), [
+    ["2026-12-03", 1], ["2026-12-04", 1],
+  ]);
+});
+
 test("local daily interactions require every retained host-hour, including 23- and 25-hour DST days", (t) => {
   for (const [day, from, to, through, count, afterOffset] of [
     ["2026-03-08", "2026-03-08T05:00:00.000Z", "2026-03-09T04:00:00.000Z", "2026-03-09T03:00:00.000Z", 23, "UTC-4"],

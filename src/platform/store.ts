@@ -2446,9 +2446,10 @@ export class PlatformStore {
     const since = sinceIso === undefined ? null : new Date(sinceIso);
     if (since !== null && !Number.isFinite(since.getTime())) throw new PlatformValidationError("invalid sinceIso");
     const from = since?.toISOString() ?? null;
-    const rows = this.all<{ bucket: string; count: number }>(`SELECT substr(occurred_at, 1, ?) AS bucket, count(*) AS count
+    const bucket = zone.timeZone === "UTC" ? "substr(occurred_at, 1, 10)" : "occurred_at";
+    const rows = this.all<{ bucket: string; count: number }>(`SELECT ${bucket} AS bucket, count(*) AS count
       FROM t3_pending_wait WHERE kind = 'user_input' AND (? IS NULL OR occurred_at >= ?)
-      GROUP BY bucket ORDER BY bucket`, zone.timeZone === "UTC" ? 10 : 24, from, from);
+      GROUP BY bucket ORDER BY bucket`, from, from);
     return Array.from(countsByBucket(rows, (bucket) => zone.day(Date.parse(bucket))), ([day, count]) => ({ day, count }));
   }
 
@@ -2698,19 +2699,21 @@ export class PlatformStore {
       WHERE pr_host = 'github.com' AND merged_at >= ? AND merged_at <= ? ORDER BY repository, number`, dayStart, now);
   }
 
-  private factoryMergeBuckets(from: string, to: string, bucketLength: 10 | 13 | 24): FactoryMergeBucket[] {
+  private factoryMergeBuckets(from: string, to: string, bucketLength: 10 | 13 | null): FactoryMergeBucket[] {
+    const bucket = bucketLength === null ? "merged.merged_at" : `substr(merged.merged_at, 1, ${bucketLength})`;
     return this.all<FactoryMergeBucket>(`WITH merged AS (${this.factoryMergeSource()})
-      SELECT substr(merged.merged_at, 1, ?) AS bucket, count(*) AS count,
+      SELECT ${bucket} AS bucket, count(*) AS count,
         count(*) FILTER (WHERE ci.merged_checked_at IS NOT NULL) AS observed,
         count(*) FILTER (WHERE ci.merged_checked_at IS NOT NULL AND ci.rollup_state = 'success' AND ci.total_checks > 0) AS verified
       FROM merged LEFT JOIN github_pr_check AS ci ON merged.pr_host = 'github.com'
         AND ci.repository = merged.repository AND ci.number = merged.number
-      WHERE merged.merged_at >= ? AND merged.merged_at < ? GROUP BY bucket`, bucketLength, from, to);
+      WHERE merged.merged_at >= ? AND merged.merged_at < ? GROUP BY bucket`, from, to);
   }
 
-  private factoryGoalBuckets(from: string, to: string, bucketLength: 10 | 13 | 24) {
-    return this.all<{ bucket: string; count: number }>(`SELECT substr(completed_at, 1, ?) AS bucket, count(*) AS count
-      FROM goal WHERE completed_at >= ? AND completed_at < ? GROUP BY bucket`, bucketLength, from, to);
+  private factoryGoalBuckets(from: string, to: string, bucketLength: 10 | 13 | null) {
+    const bucket = bucketLength === null ? "completed_at" : `substr(completed_at, 1, ${bucketLength})`;
+    return this.all<{ bucket: string; count: number }>(`SELECT ${bucket} AS bucket, count(*) AS count
+      FROM goal WHERE completed_at >= ? AND completed_at < ? GROUP BY bucket`, from, to);
   }
 
   private factoryGoalCycle(from: string, to: string) {
@@ -2850,7 +2853,7 @@ export class PlatformStore {
     const { range, from, to, granularity, buckets, start, end } = factoryWindow(options, now, zone);
     const hourly = granularity === "hour";
     const localDays = !hourly && timeZone !== "UTC";
-    const bucketLength = hourly ? 13 : localDays ? 24 : 10;
+    const bucketLength = hourly ? 13 : localDays ? null : 10;
     const eventBucket = (key: string) => localDays ? zone.day(Date.parse(key)) : key;
     return this.transaction(() => {
       const merges = this.factoryMergeBuckets(from, to, bucketLength);
@@ -2862,8 +2865,9 @@ export class PlatformStore {
       const column = hourly ? "hour_utc" : "day";
       const interactionsByBucket = new Map<string, OwnerInteractionCounts & { hosts: number }>();
       if (source === "pending_wait_fallback") {
-        const waits = this.all<{ bucket: string; count: number }>(`SELECT substr(occurred_at, 1, ?) AS bucket, count(*) AS count
-          FROM t3_pending_wait WHERE kind = 'user_input' AND occurred_at >= ? AND occurred_at < ? GROUP BY bucket`, bucketLength, from, to);
+        const bucket = bucketLength === null ? "occurred_at" : `substr(occurred_at, 1, ${bucketLength})`;
+        const waits = this.all<{ bucket: string; count: number }>(`SELECT ${bucket} AS bucket, count(*) AS count
+          FROM t3_pending_wait WHERE kind = 'user_input' AND occurred_at >= ? AND occurred_at < ? GROUP BY bucket`, from, to);
         for (const [bucket, count] of countsByBucket(waits, eventBucket)) {
           interactionsByBucket.set(bucket, { ...emptyOwnerCounts, cardAnswers: count, hosts: hostCount });
         }
@@ -3016,17 +3020,18 @@ export class PlatformStore {
       const { range, from, to, granularity, timeZone, timeZoneOffset, spendTimeZone } = current;
       const fromMs = Date.parse(from);
       const localDays = granularity === "day" && timeZone !== "UTC";
+      const zone = calendarZone(timeZone);
       const firstDay = current.series[0]!.bucket;
-      const priorOptions = localDays
-        ? { from: offsetDay(firstDay, -Math.min(current.series.length, 90)), to: firstDay }
-        : { from: new Date(fromMs - (Date.parse(to) - fromMs)).toISOString(), to: from };
-      const prior = granularity === "day" && range !== "24h"
+      const priorDay = localDays && fromMs === zone.start(firstDay)
+        ? offsetDay(firstDay, -Math.min(current.series.length, 90)) : null;
+      const priorFrom = new Date(priorDay === null ? fromMs - (Date.parse(to) - fromMs) : zone.start(priorDay)).toISOString();
+      const priorOptions = priorDay === null ? { from: priorFrom, to: from } : { from: priorDay, to: firstDay };
+      const prior = granularity === "day" && range !== "24h" && (!localDays || priorDay !== null)
         ? this.readFactoryMetricsForRange({ ...priorOptions, granularity, tz: timeZone }, nowIso) : null;
       const priorRange = prior === null ? null : {
         from: prior.from, to: prior.to, series: prior.series,
         ...(localDays ? { spendTimeZone: prior.spendTimeZone } : {}),
       };
-      const priorFrom = prior?.from ?? priorOptions.from;
       const completeDelta = priorRange === null ? null : analyticsCompleteDelta(current.series, priorRange.series, localDays);
       const mergedPrsByRepo = this.all<AnalyticsSummary["delivery"]["mergedPrsByRepo"][number]>(`SELECT repository,
         count(*) FILTER (WHERE merged_at >= ?) AS current, count(*) FILTER (WHERE merged_at < ?) AS prior

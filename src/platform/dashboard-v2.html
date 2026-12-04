@@ -1025,7 +1025,7 @@ dialog.fleet-inspector {
   const words = (value) => (value ?? "—").replaceAll("_", " ");
   const dayMs = 86_400_000;
   const utcDay = (time) => new Date(time).toISOString().slice(0, 10);
-  const viewerTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const viewerTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const viewerPath = (path, options = {}) => {
     const query = new URLSearchParams(options);
     if (viewerTimeZone !== "UTC") query.set("tz", viewerTimeZone);
@@ -3627,7 +3627,7 @@ dialog.fleet-inspector {
   }
   async function readLaneDirectory() {
     const [lanes, goals, health, linkedPrs, decisions] = await Promise.all([
-      read("/v1/lanes"), read("/v1/goals"), read("/v1/health/summary"), read("/v1/prs"), read(decisionsPath),
+      read("/v1/lanes"), read("/v1/goals"), read(viewerPath("/v1/health/summary")), read("/v1/prs"), read(decisionsPath),
     ]);
     const now = Date.now();
     const unfinished = new Map();
@@ -3836,9 +3836,12 @@ dialog.fleet-inspector {
       entries.get(laneByAgent.get(session.agent.id)?.id)?.sessions.push(session);
     }
 
-    const dayStart = Date.parse(utcDay(now));
-    const linkedMerges = linkedPrs.filter((pr) => pr.prHost?.toLowerCase() === "github.com" && pr.state === "merged"
-      && Date.parse(pr.mergedAt) >= dayStart && Date.parse(pr.mergedAt) <= now);
+    const today = zoneDay(now, viewerTimeZone);
+    const linkedMerges = linkedPrs.filter((pr) => {
+      if (pr.prHost?.toLowerCase() !== "github.com" || pr.state !== "merged") return false;
+      const mergedAt = Date.parse(pr.mergedAt);
+      return mergedAt <= now && zoneDay(mergedAt, viewerTimeZone) === today;
+    });
     const linkedLanes = new Map();
     for (const pr of linkedMerges) {
       const agent = byThread.get(threadKey(pr.hostId, pr.threadId ?? ""));

@@ -2684,6 +2684,30 @@ test("Factory reports monthly cap, all budgets, and spend coverage", async () =>
     "No priced sessions", "Semon not enabled on this host"]) assert(text.includes(expected), expected);
 });
 
+test("Lanes counts tracked and linked PR merges on the viewer's local day", async () => {
+  const now = "2026-12-03T18:00:00Z";
+  class FixedDate extends Date {
+    static override now() { return Date.parse(now); }
+  }
+  const { responseFor, health } = operationsFixture();
+  const healthPath = "/v1/health/summary?tz=Asia%2FShanghai";
+  const repository = "org/platform";
+  const linked = ["2026-12-03T14:00:00Z", "2026-12-03T15:59:59.999Z", "2026-12-03T16:00:00Z",
+    "2026-12-03T17:00:00Z", "2026-12-03T18:00:00.001Z"]
+    .map((mergedAt, index) => ({ prHost: "github.com", repository, number: index + 1, state: "merged", mergedAt }));
+  const browser = await previewFunctions(true, (path) => {
+    if (path === healthPath) return { ...health, mergedPrsToday: [{ repository, number: 3 }, { repository, number: 6 }] };
+    if (path === "/v1/prs") return linked;
+    return responseFor(path);
+  }, { hash: "#lanes", timeZone: "Asia/Shanghai", globals: { Date: FixedDate } });
+  await browserTurn();
+  assert(browser.calls.some(({ path }) => path === healthPath));
+  const open = previewNodes(browser.element("view")).find(({ tag, textContent }) => tag === "button" && textContent === "Platform");
+  assert(open);
+  open.events.get("click")?.();
+  assert.match(previewText(browser.element("fleet-sheet-panel")), / · 3 PRs merged today · /);
+});
+
 test("Lane directory and detail keep earlier goals and show scoped operations, agents, and PRs", async () => {
   const { responseFor, goal, alerts } = operationsFixture();
   const browser = await previewFunctions(true, responseFor, { hash: "#lanes" });

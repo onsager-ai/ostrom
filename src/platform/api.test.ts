@@ -100,6 +100,24 @@ test("the platform health summary includes GitHub merges since UTC midnight", as
   assert.deepEqual(health.mergedPrsToday, [{ repository: "example/release", number: 2 }]);
 });
 
+test("the platform health summary counts merges since the viewer's local midnight", async (t) => {
+  const now = new Date("2026-12-03T18:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const { client, store } = await fixture(t, () => now);
+  const path = "/v1/health/summary";
+  const repository = "example/release";
+  store.upsertGitHubMergedPrs([
+    { repository, number: 1, mergedAt: "2026-12-03T15:59:59.999Z" },
+    { repository, number: 2, mergedAt: "2026-12-03T16:00:00.000Z" },
+    { repository, number: 3, mergedAt: "2026-12-03T18:00:00.001Z" },
+  ]);
+  const health = (query: string) => client.request<ReturnType<typeof readPlatformHealth>>("GET", `${path}${query}`);
+  assert.deepEqual((await health("")).mergedPrsToday, [{ repository, number: 1 }, { repository, number: 2 }]);
+  assert.deepEqual((await health("?tz=Asia/Shanghai")).mergedPrsToday, [{ repository, number: 2 }]);
+  await assert.rejects(health("?tz=Bad/Zone"), { status: 400, message: "tz must be a valid IANA time zone" });
+  await assert.rejects(health("?tz=UTC&tz=Asia/Shanghai"), { status: 400, message: "duplicate tz" });
+});
+
 test("dashboard, Factory and Analytics accept only named viewer time zones and default to UTC", async (t) => {
   const now = "2026-12-03T18:00:00Z";
   const { client, store } = await fixture(t, () => now);
