@@ -129,8 +129,14 @@ node scripts/promote-ostrom.mjs --repo onsager-ai/ostrom --sha <40-hex-sha> --dr
 ```
 
 Promotion requires `check` and `pwa-gate` to pass in the same successful `ci` push-to-`main`
-run for the exact SHA. The dry run prints the check statuses and
-exits before loading deploy configuration. The `ostrom-pwa-gate` Actions artifact contains
+run for the exact SHA. The Duhem UX gate compares the deployed SHA with the candidate and requires
+`--duhem-pass <path>` for changes to the dashboard, PWA, or iOS app. The JSON file must contain
+`{"sha":"<candidate-sha>","verdict":"pass","reviewer":"duhem","messageId":"<id>"}`; the
+SHA must exactly match the candidate and the message ID must be non-empty. Backend-only changes are
+allowed without an attestation. A dry run queries the deployed SHA when `--target-dir` or
+`OSTROM_DEPLOY_SSH` is set; otherwise it validates `--duhem-pass` if supplied and defers the diff
+check.
+The dry run prints the check statuses and exits before loading deploy configuration. The `ostrom-pwa-gate` Actions artifact contains
 the Duhem verdict and accessibility audit, plus candidate screenshots for all 20 states.
 For visual changes the artifact pairs them with base screenshots in `pairing-manifest.json`.
 The base is the PR's base commit or the first parent of a push to `main`.
