@@ -18,11 +18,7 @@ const flows = [
     await page.getByText("Complete mobile QA", { exact: true }).waitFor();
   }],
   ["analytics", "#analytics", async (page) => {
-    await page.locator("#analytics-spend details.data-health:not([open]) summary").waitFor();
-    await page.getByText("Google AI Ultra · plan allocation", { exact: true }).waitFor();
-    await page.locator("#analytics-throughput").getByText("Factory Activity", { exact: true }).waitFor();
-    await page.locator("#analytics-quality").getByText("CI-Verified Merges", { exact: true }).waitFor();
-    await page.locator("#analytics-adoption a").first().waitFor();
+    await page.locator('#view[data-view-ready="analytics"]').waitFor();
   }],
   ["lane-detail", "#lane/release", async (page) => {
     await page.getByRole("heading", { name: "Weekly Goal", exact: true }).waitFor();
@@ -117,6 +113,9 @@ function inspectPage() {
     if (![...range.getClientRects()].some(({ width, height }) => width > 0 && height > 0)) continue;
     const computed = style(element);
     const size = parseFloat(computed.fontSize);
+    if (size < 15 && element.closest(".analytics-switch[role=tablist], .analytics-panel")) {
+      issues.push({ rule: "analytics-text-size", element: name(element), label: label.slice(0, 100), size, minimum: 15 });
+    }
     const large = size >= 24 || (size >= 18.6667 && Number(computed.fontWeight) >= 700);
     textSamples++;
     contrast(element, computed.color, background(element), large ? 3 : 4.5, "text", label.slice(0, 100));
@@ -152,6 +151,11 @@ function inspectPage() {
       contrast(control, foreground, background(control.parentElement), 3, "boundary", name(control));
     }
   }
+  for (const row of scope.querySelectorAll(".analytics-row")) {
+    if (participates(row) && row.scrollWidth > row.clientWidth) {
+      issues.push({ rule: "analytics-row-overflow", element: name(row), width: row.clientWidth, scrollWidth: row.scrollWidth });
+    }
+  }
   return {
     viewport: { width: innerWidth, height: innerHeight }, clientWidth: root.clientWidth, scrollWidth: root.scrollWidth,
     targets, textSamples, graphicsSamples, issues,
@@ -162,9 +166,34 @@ if (!candidateUrl || !output || !candidateSha || !baseSha || !process.env.DUHEM_
   throw new Error("Usage: DUHEM_SIDECAR_DIR=… node scripts/pwa-gate-audit.mjs <candidate-url> <output-dir> <candidate-sha> <base-sha> [base-url]");
 }
 
-const states = flows.flatMap(([flow, hash, settle]) =>
-  [[360, 800], [390, 844], [1280, 900]].flatMap(([width, height]) =>
-    ["light", "dark"].map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme }))));
+const states = flows.flatMap(([flow, hash, settle]) => {
+  const viewports = [[360, 800], [390, 844], [1280, 900]];
+  if (flow === "analytics") viewports.splice(2, 0, [728, 900]);
+  return viewports.flatMap(([width, height]) =>
+    ["light", "dark"].map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme })));
+});
+
+// Earlier dashboard versions have one scrolling page. Their Analytics sample is already complete.
+async function inspectAnalyticsTabs(page, state) {
+  const tabList = page.locator('#view .analytics-switch[role="tablist"]');
+  if (!(await tabList.count())) return;
+  const inspectTab = async (name) => {
+    const audit = await page.evaluate(inspectPage);
+    state.issues.push(...audit.issues.map((issue) => ({ ...issue, tab: name })));
+  };
+  const range = page.getByRole("group", { name: "Analytics time range" });
+  await range.getByRole("button", { name: "Custom", exact: true }).click();
+  await inspectTab("Delivery · custom range");
+  await range.getByRole("button", { name: "7d", exact: true }).click();
+  for (const name of ["Cost", "Quality", "Adoption"]) {
+    await tabList.getByRole("tab", { name, exact: true }).click();
+    await inspectTab(name);
+    if (name === "Cost") {
+      await page.locator("#analytics-cost .data-health summary").click();
+      await inspectTab("Cost · data health");
+    }
+  }
+}
 
 async function capture(browser, label, url) {
   const report = { expectedStates: states.length, states: [], errors: [] };
@@ -196,6 +225,7 @@ async function capture(browser, label, url) {
       await page.screenshot({ path, fullPage: true, animations: "disabled" });
       if (!(await stat(path)).size) throw new Error("Audit screenshot is empty");
       state.screenshot = screenshot;
+      if (flow === "analytics") await inspectAnalyticsTabs(page, state);
     } catch (error) {
       state.errors.push(error.message);
     } finally {

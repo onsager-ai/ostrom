@@ -48,31 +48,35 @@ flows:
   analytics:
     steps:
       - uses: ui/assert-element
-        with: { locator: { css: '#view h2:text-is("Spend")' }, expected: visible }
+        with: { locator: { css: '#view [role="tab"][aria-selected="true"]:text-is("Delivery")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#analytics-spend .spend-period:has(h3:text-matches("^Yesterday ")):has(.spend-amount:text-is("$81.25")):has(p:text-is("exact 57.00% · proxy 32.00% · range 11.00%"))' }, expected: visible }
+        with: { locator: { css: '#analytics-delivery .kpi-lbl:text-is("Shipped Units")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#analytics-spend .spend-period:has(h3:text-matches("^7d ")):has(.spend-amount:text-is("$542.85")):has(p:text-is("exact 57.00% · proxy 32.00% · range 11.00%"))' }, expected: visible }
+        with: { locator: { css: '#analytics-delivery .kpi-lbl:text-is("Interactions / Unit")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#analytics-spend .spend-period:has(h3:text-matches("^30d ")):has(.spend-amount:text-is("$2,208.70")):has(p:text-is("exact 57.00% · proxy 32.00% · range 11.00%"))' }, expected: visible }
+        with: { locator: { css: '#analytics-delivery .kpi-lbl:text-is("Weekly Goals Hit")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#analytics-spend .spend-period:has(h3:text-matches("^Today ")):has(.spend-amount:text-is("$52.65")):has(p:text-is("exact 57.00% · proxy 32.00% · range 11.00%"))' }, expected: visible }
+        with: { locator: { css: '#analytics-delivery [data-metric="shippedUnits"] .analytics-plot' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#analytics-spend h3:text-is("Google AI Ultra · plan allocation")' }, expected: visible }
+        with: { locator: { css: '#analytics-delivery [data-metric="decisionPrompts"] .analytics-plot' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '#view [role="tab"]:text-is("Cost")' } }
       - uses: ui/assert-element
-        with: { locator: { css: '#analytics-spend details.data-health:not([open]) summary' }, expected: visible }
+        with: { locator: { css: '#analytics-cost .kpi-lbl:text-is("Cost / Shipped Unit")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view h2:text-is("Throughput")' }, expected: visible }
+        with: { locator: { css: '#analytics-cost h2:text-is("Google AI Ultra · plan allocation")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#analytics-throughput h2:text-is("Factory Activity")' }, expected: visible }
-      - uses: ui/assert-element
-        with: { locator: { css: '#view h2:text-is("Quality")' }, expected: visible }
+        with: { locator: { css: '#analytics-cost details.data-health:not([open]) summary' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '#view [role="tab"]:text-is("Quality")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-quality .kpi-lbl:text-is("CI-Verified Merges")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view h2:text-is("Adoption")' }, expected: visible }
+        with: { locator: { css: '#analytics-quality .kpi-lbl:text-is("CI Failure Rate")' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '#view [role="tab"]:text-is("Adoption")' } }
       - uses: ui/assert-element
-        with: { locator: { css: '#analytics-adoption a:has-text("Open-Source")' }, expected: visible }
+        with: { locator: { css: '#analytics-adoption a[href="#adoption/product"]' }, expected: visible }
   lane_detail:
     steps:
       - uses: ui/assert-element

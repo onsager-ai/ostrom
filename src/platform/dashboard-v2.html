@@ -645,22 +645,55 @@ dialog.fleet-inspector {
   margin-inline: -20px; padding: 6px 20px;
 }
 .analytics-switch {
-  display: flex; justify-content: space-around; min-width: 0; gap: 2px; padding: 4px;
-  border: 1px solid var(--glass-line); border-radius: var(--pill);
-  background: light-dark(#e3e3e9, #2c2c2e);
+  display: grid; grid-template-columns: repeat(4, minmax(44px, 1fr)); gap: 2px; padding: 4px;
+  border: 1px solid var(--glass-line); border-radius: var(--pill); background: var(--segment-track);
 }
-.analytics-switch button { min-width: 44px; min-height: 44px; font-size: 15px; color: var(--muted); white-space: nowrap }
-.analytics-switch > .analytics-tab { display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1 1 44px; padding-inline: 6px }
-.analytics-tab svg, .analytics-more svg { width: 18px; height: 18px; flex: none }
-.analytics-tab .tab-label { display: none }
-.analytics-tab[aria-current] { flex-grow: 2 }
-.analytics-tab[aria-current] .tab-label { display: inline }
-.analytics-more { display: inline-flex; align-items: center; justify-content: center; gap: 6px; position: relative }
-.analytics-more[data-active="true"] { background: var(--nav-selection); color: var(--contrast); font-weight: 650 }
-.analytics-more-wrap { display: none; position: relative }
-.analytics-more-menu { position: absolute; right: 0; top: 100%; z-index: 6; width: 190px; padding: 4px; border: 1px solid var(--border); border-radius: var(--card-radius); background: var(--surface); box-shadow: 0 8px 24px var(--shadow-color) }
-.analytics-more-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; text-align: left }
-@media (width < 360px) { .analytics-switch > .analytics-tab:nth-child(n+3) { display: none } .analytics-more-wrap { display: flex } }
+.analytics-switch button {
+  display: flex; align-items: center; justify-content: center; gap: 7px; padding-inline: 6px;
+  min-width: 44px; min-height: 44px; font-size: 15px; color: var(--muted); white-space: nowrap;
+}
+.analytics-tab svg { width: 18px; height: 18px; flex: none }
+@media (width < 600px) { .analytics-tab svg { display: none } }
+.analytics-panel, .analytics-body, .analytics-controls { display: grid; gap: 12px; min-width: 0; font-size: 15px }
+.analytics-panel :is(.muted, .description, .pill, h3, .kpi-lbl, .kpi-foot, button, .link-more) { font-size: 15px }
+.analytics-panel h2 { font-size: 17px }
+.analytics-range, .analytics-scrub, .analytics-readout, .analytics-links {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0;
+}
+.analytics-range button { min-width: 44px }
+.analytics-controls input { border-color: var(--muted); max-width: 100% }
+.analytics-toggle, .analytics-scrub button {
+  border: 1px solid var(--border); min-width: 44px; min-height: 44px; padding-inline: 10px;
+}
+.analytics-toggle[aria-pressed="true"] { color: var(--on-contrast); background: var(--contrast) }
+.analytics-panel .analytics-scrub button { font-size: 21px; padding: 0 }
+.analytics-scrub button:disabled { color: var(--muted); cursor: default }
+.analytics-scrub-label { flex: 1 1 155px }
+.analytics-scrub-nav { display: flex; gap: 6px; margin-inline-start: auto }
+.analytics-grid, .analytics-panel .kpi-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px }
+.analytics-grid { align-items: start }
+@media (min-width: 680px) {
+  .analytics-grid, .analytics-panel .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+@media (min-width: 1080px) {
+  .analytics-panel .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+}
+.analytics-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  border-top: 1px solid var(--line); padding-block: 8px;
+}
+.analytics-row:has(> :nth-child(3)) { grid-template-columns: minmax(0, 1fr) auto auto }
+.analytics-row-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.analytics-row > :not(:first-child) { white-space: nowrap; flex-shrink: 0 }
+.analytics-links .link-more { min-width: 44px; margin: 0; text-decoration: underline }
+.analytics-axes { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 8px }
+.analytics-y, .analytics-x { display: flex; justify-content: space-between; color: var(--muted); font-size: 15px; white-space: nowrap }
+.analytics-y { flex-direction: column; align-items: end }
+.analytics-x { grid-column: 2; position: relative; gap: 4px; font-variant-numeric: tabular-nums }
+.analytics-x-selected { position: absolute; left: var(--selected-x); transform: translateX(-50%) }
+.analytics-plot { display: block; width: 100%; height: 124px }
+.analytics-plot .analytics-hit { fill: transparent; cursor: pointer }
+.analytics-readout { min-height: 24px }
 .trend-controls, .trend-picker, .trend-legend, .trend-inspect-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }
 .trend-controls button, .trend-picker button, .trend-inspect-nav button { min-width: 44px; min-height: 44px; padding: 6px 12px; border: 1px solid var(--border) }
 .trend-controls button[aria-pressed="true"], .trend-picker button[aria-pressed="true"] { background: var(--raised); color: var(--ink); font-weight: 650 }
@@ -676,16 +709,9 @@ dialog.fleet-inspector {
 .trend-readout { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 4px 12px; padding: 10px; border-radius: var(--radius-row); background: var(--raised) }
 .trend-readout strong { grid-column: 1 / -1 }
 .trend-partial { color: var(--amber); font-weight: 650 }
-.analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 120px) }
-.analytics-section .seg button { min-width: 44px }
-.analytics-section:last-child { min-height: calc(100dvh - 160px); align-content: start }
 .spend-estimates { display: grid; gap: 10px }
-.spend-period { display: grid; gap: 2px; border-top: 1px solid var(--line); padding-top: 10px }
-.spend-period h3, .spend-plan h3 { font-size: 15px }
-.spend-period .muted, .spend-plan .muted { font-size: 15px }
-.spend-hero { border-top: 0; padding-top: 0 }
-.spend-amount { font-size: 20px; font-variant-numeric: tabular-nums }
-.spend-hero .spend-amount { font-size: clamp(28px, 9vw, 42px); line-height: 1.2 }
+.rollup-window { display: grid; gap: 2px; border-top: 1px solid var(--line); padding-top: 10px }
+.rollup-amount { font-size: 20px; font-variant-numeric: tabular-nums }
 .data-health { padding-inline: 12px }
 .data-health summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px }
 .data-health summary::-webkit-details-marker { display: none }
@@ -763,8 +789,6 @@ dialog.fleet-inspector {
     margin-inline: calc(-14px - env(safe-area-inset-left)) calc(-14px - env(safe-area-inset-right));
     padding-inline: calc(14px + env(safe-area-inset-left)) calc(14px + env(safe-area-inset-right));
   }
-  .analytics-section { scroll-margin-top: calc(max(env(safe-area-inset-top, 0px), 6px) + 118px) }
-  .analytics-section:last-child { min-height: calc(100dvh - var(--tabbar) - 142px) }
   .topbar .brand-mark { display: block }
   #page-title { font-size: 18px; line-height: 1.15; font-weight: 700 }
   #snapshot-age { flex: none; max-width: 52%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
@@ -786,8 +810,6 @@ dialog.fleet-inspector {
 }
 @media (width <= 540px) {
   .seg.wide button, .subtabs a, .subtabs button { padding-inline: 8px }
-  .analytics-switch button { flex: 1 1 auto; white-space: nowrap }
-  .analytics-switch button { font-size: 13px }
   .trend-card { gap: 8px }
   .trend-plot { max-height: 215px }
   .inbox-head .seg.wide button { flex: 1 1 auto; padding-inline: 4px }
@@ -949,11 +971,10 @@ dialog.fleet-inspector {
     return node;
   }
   const analyticsIcons = {
-    Spend: ["M15 8.5c-.7-.7-1.6-1-2.7-1-1.5 0-2.5.8-2.5 1.9 0 3 5.4 1.3 5.4 4.4 0 1.2-1.1 2.1-2.8 2.1-1.2 0-2.3-.4-3.1-1.2M12 5.5v13", "circle"],
-    Throughput: ["M3 12h4l3-8 4 16 3-8h4"],
+    Cost: ["M15 8.5c-.7-.7-1.6-1-2.7-1-1.5 0-2.5.8-2.5 1.9 0 3 5.4 1.3 5.4 4.4 0 1.2-1.1 2.1-2.8 2.1-1.2 0-2.3-.4-3.1-1.2M12 5.5v13", "circle"],
+    Delivery: ["M3 12h4l3-8 4 16 3-8h4"],
     Quality: ["m8 12 2.5 2.5L16.5 9", "circle"],
     Adoption: ["M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18", "circle"],
-    More: ["M5 12h.01M12 12h.01M19 12h.01"],
   };
   function analyticsIcon(name) {
     const node = svg("svg", { width: "18", height: "18", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
@@ -1021,7 +1042,7 @@ dialog.fleet-inspector {
   const cacheDatabase = "ostrom-pwa-cache-v1";
   const snapshots = new Map();
   const snapshotPaths = new Set([
-    "/v1/adoption", "/v1/adoption/detail", "/v1/decisions", "/v1/digest", "/v1/factory", "/v1/friction",
+    "/v1/adoption", "/v1/adoption/detail", "/v1/analytics/summary", "/v1/decisions", "/v1/digest", "/v1/factory", "/v1/friction",
     "/v1/dashboard", "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes", "/v1/prs", "/v1/reminders", "/v1/spend/summary",
   ]);
   const decisionsPath = "/v1/decisions?status=all&authority=owner";
@@ -1190,7 +1211,6 @@ dialog.fleet-inspector {
     byId("hosts").title = "";
     updateBadge([]);
     const view = byId("view");
-    syncAnalyticsSection = undefined;
     view.classList.remove("flush");
     delete view.dataset.viewReady;
     view.replaceChildren(note("Sign in again to keep using the dashboard. Data cached on this device was cleared."),
@@ -2116,7 +2136,7 @@ dialog.fleet-inspector {
   }
   const pairingExpiry = (paired) => paired.some(({ expiryWarning }) => expiryWarning === "expired") ? " · Pairing expired"
     : paired.some(({ expiryWarning }) => expiryWarning === "expiring_soon") ? " · Expiring soon" : "";
-  function factoryKpis(data, section = "all") {
+  function factoryKpis(data) {
     const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c, ciFailureRate: f, ciVerifiedMergeRate: m } = data;
     const dailyBaseline = s5PerDay(data);
     const hourly = data.granularity === "hour";
@@ -2146,12 +2166,9 @@ dialog.fleet-inspector {
       kpi("CI-Verified Merges", percent(m.rate), `${metricRatio(m.verifiedMergedPrs, m.observedMergedPrs)} verified`, {
         info: `Merges with successful checks and at least one check ÷ merges with a recorded merged-check observation. Observed merges from repos with zero checks count as unverified. Coverage: ${metricRatio(m.observedMergedPrs, m.totalMergedPrs)} merged PRs observed.`,
       })];
-    return group("div", "kpi-grid", ...(section === "throughput" ? metrics.slice(0, 4)
-      : section === "quality" ? metrics.slice(4) : metrics));
+    return group("div", "kpi-grid", ...metrics);
   }
-  function rangeArea(target, quality, throughputAge, qualityAge) {
-    const output = el("div", "", "stack");
-    output.dataset.skeleton = "factory";
+  function factoryRangeForm(applyRange) {
     const custom = group("form", "custom-bar");
     custom.hidden = true;
     const from = el("input");
@@ -2166,6 +2183,26 @@ dialog.fleet-inspector {
     const error = el("span");
     error.setAttribute("role", "status");
     custom.append(group("label", "lineup", el("span", "From"), from), group("label", "lineup", el("span", "Through"), to), apply, hint, error);
+    custom.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const days = (Date.parse(to.value) - Date.parse(from.value)) / dayMs + 1;
+      const limit = 90;
+      if (!Number.isFinite(days) || days < 1 || days > limit) {
+        error.textContent = `Choose an inclusive range of up to ${limit} days.`;
+        return;
+      }
+      error.textContent = "";
+      applyRange({ from: from.value, to: utcDay(Date.parse(to.value) + dayMs), granularity: "day" });
+    });
+    return custom;
+  }
+  function rangeArea(target) {
+    const output = el("div", "", "stack");
+    output.dataset.skeleton = "factory";
+    const custom = factoryRangeForm((selection) => {
+      options = selection;
+      void reload();
+    });
     const initial = "7d";
     let options = { range: initial };
     const reload = load(output, () => read(factoryPath(options)), (result) => {
@@ -2173,25 +2210,8 @@ dialog.fleet-inspector {
       const coverage = result.hourlyAvailable === false ? note("Some hourly interaction buckets are unavailable.") : null;
       const activity = band("Factory Activity", note(`${result.granularity === "hour" ? "Hourly" : "Daily"} · ${timestamp(result.from)} to ${timestamp(result.to)}`),
         ...(coverage ? [coverage] : []), graph);
-      output.replaceChildren(...(quality ? [activity, factoryKpis(result, "throughput")] : [factoryKpis(result), activity]));
-      quality?.replaceChildren(factoryKpis(result, "quality"));
-      if (throughputAge) showFactoryFreshness(throughputAge, result.sourceFreshness);
-      if (qualityAge) showFactoryFreshness(qualityAge, result.sourceFreshness, true);
-    }, "Loading Factory activity…", (error, _message, shown) => {
-      if (!shown) quality?.replaceChildren(loadError(errorMessage(error)));
-    });
-    custom.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const days = (Date.parse(to.value) - Date.parse(from.value)) / dayMs + 1;
-      const limit = 90;
-      if (days < 1 || days > limit) {
-        error.textContent = `Choose an inclusive range of up to ${limit} days.`;
-        return;
-      }
-      error.textContent = "";
-      options = { from: from.value, to: utcDay(Date.parse(to.value) + dayMs), granularity: "day" };
-      void reload();
-    });
+      output.replaceChildren(factoryKpis(result), activity);
+    }, "Loading Factory activity…");
     const controls = segments(ranges, initial, (range) => {
       custom.hidden = range !== "custom";
       if (range !== "custom") {
@@ -2642,131 +2662,483 @@ dialog.fleet-inspector {
     }
     return `${key} (${first}–${spendDay.format(new Date(Date.parse(until) - dayMs))})`;
   }
-  let syncAnalyticsSection;
-  function analyticsView(target) {
-    const spend = el("div", "", "stack");
-    const throughput = el("div", "", "stack");
-    const quality = el("div", "", "stack");
-    const adoption = el("div", "", "card list");
-    const [spendAge, throughputAge, qualityAge, adoptionMetadata] = Array.from({ length: 4 }, cardFreshness);
-    const regions = [section("Spend", null, spend, spendAge),
-      section("Throughput", link("Diagnostics ›", "#factory", "link-more"), throughput, throughputAge),
-      section("Quality", null, quality, qualityAge), section("Adoption", null, adoption, adoptionMetadata)];
-    const switcher = el("nav", "", "analytics-switch");
-    switcher.setAttribute("aria-label", "Analytics sections");
-    const tabs = [];
-    const select = (active) => {
-      for (const [index, tab] of tabs.entries()) {
-        if (index === active) tab.setAttribute("aria-current", "location");
-        else tab.removeAttribute("aria-current");
-      }
-      more.dataset.active = String(active >= 2);
-      more.title = active >= 2 ? `${["Quality", "Adoption"][active - 2]} · More` : "More";
-    };
-    ["Spend", "Throughput", "Quality", "Adoption"].forEach((label, index) => {
-      const region = regions[index];
-      region.id = `analytics-${label.toLowerCase()}`;
-      region.classList.add("analytics-section");
-      const tab = button("", () => {
-        select(index);
-        region.scrollIntoView?.({ behavior: globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-      }, "analytics-tab");
-      tab.append(analyticsIcon(label), el("span", label, "tab-label"));
-      tab.setAttribute("aria-label", label);
-      tab.title = label;
-      tab.setAttribute("aria-controls", region.id);
-      tabs.push(tab);
-      switcher.append(tab);
+  const analyticsTabs = [
+    ["Delivery", "How much are we shipping, and how little does it interrupt me?"],
+    ["Cost", "What are we spending, what drives it, and is cost per shipped unit falling?"],
+    ["Quality", "Is the factory shipping clean work on the first try, or looping on failures?"],
+    ["Adoption", "Are people finding, installing, and reading what we ship?"],
+  ];
+  const analyticsRanges = ranges.filter(([key]) => key !== "14d");
+  const deliverySeries = [
+    { key: "shippedUnits", label: "Shipped Units", color: "--series-blue", bars: true },
+    { key: "mergedPrs", label: "Merged PRs", color: "--trend-prs", bars: true },
+    { key: "completedGoals", label: "Completed Goals", color: "--trend-goals", bars: true },
+    { key: "interactionsPerUnit", label: "Interactions / Unit", color: "--trend-unit" },
+    { key: "ownerInteractions", label: "Owner Interactions", color: "--trend-interactions" },
+    { key: "typedMessages", label: "Typed Messages", color: "--trend-messages" },
+    { key: "decisionPrompts", label: "Decision Prompts", color: "--trend-prompts" },
+  ];
+  const costSeries = [
+    { key: "pricedUsd", label: "Daily Metered Spend", color: "--trend-spend", bars: true, format: money },
+    { key: "costPerUnit", label: "Cost per Shipped Unit", color: "--trend-unit", format: money },
+  ];
+  const trafficSeries = [
+    { key: "views", label: "Daily GitHub Repo Views", color: "--series-blue", bars: true },
+    { key: "clones", label: "Daily GitHub Clones", color: "--trend-goals", bars: true },
+  ];
+  const analyticsGrid = (...cards) => group("div", "analytics-grid", ...cards);
+  const analyticsKpis = (...cards) => group("div", "kpi-grid", ...cards);
+  const analyticsCard = (title, ...elements) => group("section", "band", el("h2", title), ...elements);
+  function analyticsRow(name, value, badge) {
+    const label = el("span", name, "analytics-row-name");
+    label.title = name;
+    return group("div", "analytics-row", label, el("span", value), ...(badge ? [badge] : []));
+  }
+  function analyticsList(title, rows, empty, ...extra) {
+    return analyticsCard(title, ...(rows.length ? rows : [note(empty)]), ...extra);
+  }
+  const relativeChange = (current, prior) => Number.isFinite(current) && Number.isFinite(prior) && prior > 0 ? current / prior - 1 : null;
+  function analyticsDelta(current, prior, { lowerIsBetter = false, suffix = "", neutral = false } = {}) {
+    const change = relativeChange(current, prior);
+    if (change === null) return null;
+    const tone = neutral || change === 0 ? "" : (change < 0) === lowerIsBetter ? "good" : "warn";
+    return pill(`${change > 0 ? "+" : ""}${percent(change)}${suffix}`, tone);
+  }
+  function completeDayBadge(delta, key, priorKey, lowerIsBetter = false) {
+    if (!delta) return null;
+    const badge = analyticsDelta(delta[key], delta[priorKey], { lowerIsBetter, suffix: ` (${delta.completeDays}d)` });
+    if (badge) badge.title = `Compared with ${delta.completeDays} complete prior UTC days`;
+    return badge;
+  }
+  const analyticsBucketTime = (key) => Date.parse(key.length === 13 ? `${key}:00:00Z` : key);
+  function analyticsBuckets(factory, asOf) {
+    const step = factory.granularity === "hour" ? 3_600_000 : dayMs;
+    const start = Date.parse(factory.from);
+    const end = Math.min(Date.parse(factory.to), observedAge(asOf).timestamp ?? Date.now());
+    return factory.series.map((row) => {
+      const time = analyticsBucketTime(row.bucket);
+      return { ...row, partial: row.partial ?? (time < start || time + step > end) };
     });
-    const more = button("", () => {
-      menu.hidden = !menu.hidden;
-      more.setAttribute("aria-expanded", String(!menu.hidden));
-    }, "analytics-more");
-    more.setAttribute("aria-label", "More analytics sections");
-    more.title = "More";
-    more.setAttribute("aria-expanded", "false");
-    more.append(analyticsIcon("More"));
-    const menu = group("div", "analytics-more-menu");
-    menu.hidden = true;
-    for (const [index, label] of ["Spend", "Throughput", "Quality", "Adoption"].entries()) {
-      const item = button("", () => {
-        tabs[index].click();
-        menu.hidden = true;
-        more.setAttribute("aria-expanded", "false");
-      });
-      item.append(analyticsIcon(label), el("span", label));
-      item.setAttribute("aria-label", label);
-      menu.append(item);
-    }
-    switcher.append(group("div", "analytics-more-wrap", more, menu));
-    document.addEventListener("click", (event) => {
-      if (!menu.hidden && !switcher.contains(event.target)) {
-        menu.hidden = true;
-        more.setAttribute("aria-expanded", "false");
-      }
-    });
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !menu.hidden) {
-        menu.hidden = true;
-        more.setAttribute("aria-expanded", "false");
-        more.focus();
-      }
-    });
-    select(0);
-    syncAnalyticsSection = () => {
-      const threshold = switcher.getBoundingClientRect().bottom + 20;
-      const last = regions.findLastIndex((region) => region.getBoundingClientRect().top <= threshold);
-      select(Math.max(last, 0));
-    };
-    target.append(group("div", "analytics-switch-sticky", switcher), ...regions);
-    spend.dataset.skeleton = "spend";
-    quality.replaceChildren(skeleton(undefined, "Loading quality…"));
-    load(spend, () => read("/v1/dashboard"), ({ spend: estimate, sourceFreshness }) => {
-      const now = Date.now();
-      const { windows, planSpend } = estimate;
-      const estimateAt = [estimate.asOf, estimate.observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
-      showCardFreshness(spendAge, "Semon", estimateAt);
-      const sources = sourceFreshness.map((entry) => freshnessAge(entry, now));
-      const issues = sources.filter(({ status }) => status !== "fresh" && status !== "quiet").length;
-      const healthTitle = issues ? `Data health · ${number(issues)} ${issues === 1 ? "source" : "sources"}`
-        : sources.length ? "Data health · sources current" : "Data health · unavailable";
-      const details = group("details", "card data-health", group("summary", "", el("span", healthTitle), icon("chev")),
-        group("ul", "freshness-sources", ...sources.map((entry) => freshnessRow(entry, entry.source, true))));
-      details.open = spend.querySelector("details")?.open ?? false;
-      spend.replaceChildren(
-        el("p", "Estimated USD · hp-code-2 only", "muted"),
-        group("div", "band spend-estimates", ...windows.map((window) => {
-          const { key, usdEst, methodShares } = window;
-          const mix = methodShares ? [
-            ...["exact", "proxy", "range"].map((method) => `${method} ${methodShares[method].toFixed(2)}%`),
-            ...(methodShares.unpriced === undefined ? [] :
-              [`${methodShares.unpriced.toLocaleString("en-US", { maximumFractionDigits: 2 })}% unpriced`]),
-          ].join(" · ")
-            : usdEst === null ? "Full estimate unavailable" : "No metered tokens";
-          return group("div", `spend-period${key === "yesterday" ? " spend-hero" : ""}`,
-            el("h3", spendWindowLabel(window, estimateAt, now)),
-            el("strong", usdEst === null && (window.unpricedTokens > 0 || estimateAt !== undefined) ? "unpriced" : money(usdEst), "spend-amount"),
-            el("p", mix, "muted"));
-        })),
-        el("p", "Method shares are by token.", "muted"),
-        ...(planSpend ? [group("div", "band spend-plan", el("h3", `${planSpend.name} · plan allocation`),
-          el("p", `${money(planSpend.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(planSpend.dailyUsd)}/day · ${money(planSpend.todayUsd)} today`,
-            "muted"))] : []), details);
-    });
-    rangeArea(throughput, quality, throughputAge, qualityAge);
-    load(adoption, () => read("/v1/adoption"), (summary) => {
-      const items = adoptionItems(summary);
-      const source = cardSource(summary.sourceFreshness, "adoption");
-      showCardFreshness(adoptionMetadata, "Adoption collectors", source?.lastSuccessAt, adoptionFreshnessThresholdMs);
-      adoption.replaceChildren(...adoptionTabs.map(([kind, name]) => {
-        const timestamps = kind === "publication" ? (summary.publications ?? []).map(({ capturedAt }) => capturedAt)
-          : items[kind].map(({ latest }) => latest.capturedAt);
-        const latest = Math.max(...timestamps.map((value) => Date.parse(value)).filter(Number.isFinite));
-        const row = link("", `#adoption/${kind}`, "row");
-        row.append(group("span", "grow", el("span", name, "t1"), adoptionAge(latest)), icon("chev"));
-        return row;
+  }
+  function drawAnalyticsBars(plot, values, rows, { baselineY, spacing, x, y }, color, comparing, prior = false) {
+    const width = Math.min(25, spacing * (comparing ? 0.33 : 0.65));
+    values.forEach((value, index) => {
+      if (!Number.isFinite(value)) return;
+      const partial = rows[index].partial;
+      const height = Math.max(1.5, baselineY - y(value));
+      const offset = comparing ? (prior ? width * 0.56 : -width * 0.56) : 0;
+      plot.append(svg("rect", { x: x(index) + offset - width / 2, y: baselineY - height, width, height, rx: 1,
+        fill: prior || partial ? "transparent" : color,
+        ...(prior || partial ? { stroke: color, "stroke-width": partial ? 1.8 : 1.2, "vector-effect": "non-scaling-stroke" } : {}),
+        ...(partial ? { "stroke-dasharray": "3 2" } : {}),
       }));
     });
+  }
+  function drawAnalyticsLine(plot, values, rows, { baselineY, x, y }, color, prior = false) {
+    const stroke = { stroke: color, "stroke-width": 1.8, "vector-effect": "non-scaling-stroke" };
+    const dash = { "stroke-dasharray": "3 2" };
+    let area = "";
+    let solid = "";
+    let dashed = "";
+    values.forEach((value, index) => {
+      if (!Number.isFinite(value)) return;
+      const previous = values[index - 1];
+      const start = x(index - 1);
+      const end = x(index);
+      if (Number.isFinite(previous)) {
+        const segment = `M${start} ${y(previous)}L${end} ${y(value)}`;
+        if (rows[index].partial || rows[index - 1].partial || prior) dashed += segment;
+        else {
+          solid += segment;
+          area += `${segment}L${end} ${baselineY}H${start}Z`;
+        }
+      }
+    });
+    if (area) plot.append(svg("path", { d: area, fill: color, opacity: 0.13 }));
+    if (solid) plot.append(svg("path", { d: solid, fill: "none", ...stroke }));
+    if (dashed) plot.append(svg("path", { d: dashed, fill: "none", ...stroke, ...dash }));
+    values.forEach((value, index) => {
+      if (!Number.isFinite(value)) return;
+      if (rows[index].partial || (!Number.isFinite(values[index - 1]) && !Number.isFinite(values[index + 1]))) {
+        plot.append(svg("circle", { cx: x(index), cy: y(value), r: 3.5,
+          fill: rows[index].partial || prior ? "var(--surface)" : color, ...stroke }));
+      }
+    });
+  }
+  function analyticsChart({ key, label, color, bars, format = number }, rows, prior, select, baseline) {
+    const card = group("section", "band analytics-multiple", el("h2", label));
+    card.dataset.metric = key;
+    if (!rows.length) {
+      card.append(note("No buckets recorded."));
+      return { card, inspect: () => {} };
+    }
+    const chartValue = (row) => {
+      if (key !== "interactionsPerUnit") return row[key];
+      return row.shippedUnits > 0 && Number.isFinite(row.ownerInteractions) ? row.ownerInteractions / row.shippedUnits : null;
+    };
+    const values = rows.map(chartValue);
+    const previous = prior.map(chartValue);
+    const rawMax = Math.max(0, baseline ?? 0, ...[...values, ...previous].filter(Number.isFinite));
+    const maximum = rawMax > 0 ? niceAxisMax(rawMax) : 1;
+    const width = 360;
+    const height = 124;
+    const top = 8;
+    const baselineY = height - 8;
+    const spacing = width / rows.length;
+    const x = (index) => (index + 0.5) * spacing;
+    const y = (value) => baselineY - value / maximum * (baselineY - top);
+    const geometry = { baselineY, spacing, x, y };
+    const plot = svg("svg", { class: "analytics-plot", viewBox: `0 0 ${width} ${height}`,
+      preserveAspectRatio: "none", "aria-hidden": "true" });
+    const horizontal = (y, stroke, attrs = {}) => svg("line", { x1: 0, x2: width, y1: y, y2: y, stroke,
+      "vector-effect": "non-scaling-stroke", ...attrs });
+    for (const value of [maximum, maximum / 2, 0]) plot.append(horizontal(y(value), "var(--border)"));
+    const marker = svg("line", { y1: top, y2: baselineY, stroke: "var(--muted)", "stroke-dasharray": "3 3",
+      "vector-effect": "non-scaling-stroke" });
+    plot.append(marker);
+    const primary = `var(${color})`;
+    if (bars) {
+      if (prior.length) drawAnalyticsBars(plot, previous, prior, geometry, "var(--series-baseline)", true, true);
+      drawAnalyticsBars(plot, values, rows, geometry, primary, prior.length > 0);
+    } else {
+      if (prior.length) drawAnalyticsLine(plot, previous, prior, geometry, "var(--series-baseline)", true);
+      drawAnalyticsLine(plot, values, rows, geometry, primary);
+    }
+    if (Number.isFinite(baseline)) plot.append(horizontal(y(baseline), "var(--series-baseline)", { "stroke-dasharray": "1 3", "stroke-width": 2 }));
+    rows.forEach((_, index) => {
+      const hit = svg("rect", { class: "analytics-hit", x: spacing * index, y: 0, width: spacing, height });
+      hit.addEventListener("click", () => select(index));
+      plot.append(hit);
+    });
+    const tick = ({ bucket }) => bucket.length === 13 ? `${bucket.slice(11)}:00` : bucket.slice(5);
+    const middle = el("span", "", "analytics-x-selected");
+    const xAxis = group("div", "analytics-x", el("span", tick(rows[0])), middle,
+      ...(rows.length > 1 ? [el("span", tick(rows.at(-1)))] : []));
+    const yAxis = group("div", "analytics-y", ...[maximum, maximum / 2, 0].map((value) => el("span", format(value))));
+    const readout = el("div", "", "analytics-readout");
+    card.append(group("div", "analytics-axes", yAxis, plot, xAxis), readout);
+    if (Number.isFinite(baseline)) card.append(note(`Dotted line · Nov baseline ${number(baseline)} per bucket`));
+    function inspect(index) {
+      const row = rows[index];
+      card.dataset.selected = row.bucket;
+      marker.setAttribute("x1", x(index));
+      marker.setAttribute("x2", x(index));
+      const position = x(index) / width;
+      middle.textContent = rows.length > 2 && position >= 1 / 3 && position <= 2 / 3 ? tick(row) : "";
+      middle.style.setProperty("--selected-x", `${position * 100}%`);
+      const partial = row.partial || prior[index]?.partial;
+      const badge = partial ? pill("partial") : analyticsDelta(values[index], previous[index], { neutral: true });
+      const date = row.bucket.slice(0, 10);
+      const status = row.partial
+        ? date === utcDay(Date.now()) ? "Today (partial · excluded from delta)" : "Partial bucket · excluded from delta"
+        : prior[index]?.partial ? "Prior bucket partial · excluded from delta" : "";
+      readout.replaceChildren(el("strong", format(values[index])), ...(prior[index] ? [el("span", `vs ${format(previous[index])}`, "muted")] : []),
+        ...(badge ? [badge] : []), ...(status ? [note(status)] : []));
+    }
+    return { card, inspect };
+  }
+  function analyticsMultiples(definitions, rows, prior, selection = {}, baseline) {
+    if (!rows.length) return analyticsGrid(...definitions.map((metric) => analyticsChart(metric, rows, prior).card));
+    let index = rows.findIndex(({ bucket }) => bucket === selection.bucket);
+    if (index < 0) index = rows.length - 1;
+    const label = el("strong", "", "analytics-scrub-label");
+    label.setAttribute("aria-live", "polite");
+    const previous = button("‹", () => select(index - 1));
+    const next = button("›", () => select(index + 1));
+    previous.setAttribute("aria-label", "Previous bucket");
+    next.setAttribute("aria-label", "Next bucket");
+    const showBucket = ({ bucket }) => bucket.length === 13 ? `${bucket.replace("T", " ")}:00` : bucket;
+    const cards = definitions.map((metric) => analyticsChart(metric, rows, prior, select,
+      metric.key === "decisionPrompts" ? baseline : null));
+    function inspect() {
+      const row = rows[index];
+      const priorBucket = prior[index];
+      label.textContent = `Inspecting ${showBucket(row)}${priorBucket ? ` vs ${showBucket(priorBucket)}` : ""} UTC`;
+      previous.disabled = index === 0;
+      next.disabled = index === rows.length - 1;
+      for (const chart of cards) chart.inspect(index);
+    }
+    function select(selected) {
+      index = Math.max(0, Math.min(selected, rows.length - 1));
+      // Following the newest bucket lets a rolling range advance on the next refresh.
+      selection.bucket = index === rows.length - 1 ? undefined : rows[index].bucket;
+      inspect();
+    }
+    inspect();
+    return group("div", "stack", group("div", "analytics-scrub", label, group("div", "analytics-scrub-nav", previous, next)),
+      analyticsGrid(...cards.map(({ card }) => card)));
+  }
+  function analyticsDelivery(factory, delivery, rows, prior, selection) {
+    const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c } = factory;
+    const delta = prior.length ? delivery.completeDelta : null;
+    const repoRows = delivery.mergedPrsByRepo.filter(({ current }) => prior.length || current > 0)
+      .map(({ repository, current, prior: before }) => analyticsRow(repository,
+        prior.length ? `${number(current)} (${number(before)})` : number(current),
+        prior.length ? analyticsDelta(current, before) ?? (current > 0 ? pill("New") : null) : null));
+    return [
+      analyticsKpis(
+        kpi("Shipped Units", number(i.shippedUnits), `${number(i.mergedPrs)} merged PRs · ${number(i.completedGoals)} completed goals`,
+          { badge: completeDayBadge(delta, "shippedUnits", "priorShippedUnits") }),
+        kpi("Interactions / Unit", number(i.value), `${number(i.ownerInteractions)} owner interactions`,
+          { badge: completeDayBadge(delta, "interactionsPerUnit", "priorInteractionsPerUnit", true) }),
+        kpi("Decision Prompts", number(i.decisionPromptsPerDay), `Nov baseline ${number(s5PerDay(factory))}/day`,
+          { unit: "/ day", badge: completeDayBadge(delta, "decisionPrompts", "priorDecisionPrompts", true) }),
+        kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} completed · ${hoursText(c.medianHours)} median cycle`)),
+      ...(delta ? [note("Headline changes compare complete UTC days.")] : []),
+      ...(factory.hourlyAvailable === false ? [note("Some hourly interaction buckets are unavailable.")] : []),
+      analyticsMultiples(deliverySeries, rows, prior, selection, s5PerBucket(factory)),
+      analyticsList("Merged PRs by Repository", repoRows, "No merged PRs in this range.",
+        ...(prior.length ? [note("Range total (prior range total)")] : [])),
+    ];
+  }
+  function analyticsSpendHealth(estimate, sourceFreshness, estimateAt) {
+    const now = Date.now();
+    const sources = sourceFreshness.map((entry) => freshnessAge(entry, now));
+    const windows = estimate.windows.map((window) => {
+      const { usdEst, methodShares } = window;
+      const mix = methodShares ? [
+        ...["exact", "proxy", "range"].map((method) => `${method} ${methodShares[method].toFixed(2)}%`),
+        ...(methodShares.unpriced === undefined ? [] : [
+          `${methodShares.unpriced.toLocaleString("en-US", { maximumFractionDigits: 2 })}% unpriced`,
+        ]),
+      ].join(" · ") : usdEst === null ? "Full estimate unavailable" : "No metered tokens";
+      return group("div", "rollup-window", el("h3", spendWindowLabel(window, estimateAt, now)),
+        el("strong", usdEst === null && (window.unpricedTokens > 0 || estimateAt !== undefined) ? "unpriced" : money(usdEst), "rollup-amount"),
+        note(mix));
+    });
+    const freshness = sources.length ? group("ul", "freshness-sources", ...sources.map((entry) => freshnessRow(entry, entry.source, true)))
+      : note("Source freshness unavailable.");
+    return group("details", "card data-health",
+      group("summary", "", el("span", "All Rollup Windows & Data Health"), icon("chev")),
+      group("div", "spend-estimates", ...windows, note("Method shares are by token."), freshness));
+  }
+  const spendEstimateAt = (estimate) => [estimate.asOf, estimate.observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
+  function analyticsCost(factory, { cost: { digest }, delivery }, dashboard, rows, prior, selection) {
+    const { spend: estimate, sourceFreshness } = dashboard;
+    const { spend } = factory;
+    const delta = prior.length ? delivery.completeDelta : null;
+    const window = (key) => estimate.windows.find((item) => item.key === key);
+    const projection = digest?.eodProjection;
+    const projectedUsd = digest === null ? window("today")?.usdEst : projection?.combinedProjectedUsd ?? projection?.exactProjectedUsd;
+    const projectionLabel = digest === null ? "Today’s metered estimate so far"
+      : projection?.combinedProjectedUsd != null ? "Combined estimate" : projection?.exactProjectedUsd != null ? "Exact-priced estimate" : "Projection unavailable";
+    const coverage = digest?.pricingCoverage?.pricedPct;
+    const pricedShare = Number.isFinite(coverage) ? coverage / 100 : Number.isFinite(spend.unpricedShare) ? 1 - spend.unpricedShare : null;
+    const drivers = (entries, name) => (entries ?? []).map((entry) => {
+      const { todayUsd, prev7dDailyAvgUsd: average } = entry;
+      return analyticsRow(name(entry), average == null ? money(todayUsd) : `${money(todayUsd)} (${money(average)})`,
+        analyticsDelta(todayUsd, average, { lowerIsBetter: true }));
+    });
+    const unavailable = digest === null ? "Spend digest unavailable." : "No spend reported.";
+    const quota = digest?.antigravityQuota;
+    const plan = estimate.planSpend;
+    return [
+      analyticsKpis(
+        kpi("Projected Today (EOD)", money(projectedUsd), projectionLabel),
+        kpi("Metered Spend", money(spend.pricedUsd), window("7d")?.usdEst != null ? `7d rollup ${money(window("7d").usdEst)}` : "",
+          { badge: completeDayBadge(delta, "pricedUsd", "priorPricedUsd", true) }),
+        kpi("Cost / Shipped Unit", money(spend.costPerUnit), "Metered spend per merged PR or completed goal",
+          { badge: completeDayBadge(delta, "costPerUnit", "priorCostPerUnit", true) }),
+        kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage) ? "Latest spend digest" : "Priced steps in selected range")),
+      ...(delta ? [note("Headline changes compare complete UTC days.")] : []),
+      analyticsMultiples(costSeries, rows, prior, selection),
+      analyticsGrid(
+        analyticsList("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), unavailable,
+          ...(digest?.byLane.length ? [note("Today (prior 7d daily average)")] : [])),
+        analyticsList("Top Models", drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), unavailable,
+          ...(digest?.byModel.length ? [note("Today (prior 7d daily average)")] : [])),
+        analyticsList("By Route & Access", (digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
+          `${route} · ${words(access)}`, money(todayUsd), pill(`${number(calls)} calls`))), unavailable),
+        analyticsCard("Google AI Ultra · plan allocation",
+          note(plan ? `${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${money(plan.todayUsd)} today`
+            : "Plan allocation unavailable."),
+          ...(quota && Number.isFinite(quota.quotaPct) ? [note(`${number(quota.quotaPct)}% weekly quota used`)] : []),
+          ...(quota && Number.isFinite(quota.limitHits24h) ? [note(`${number(quota.limitHits24h)} limit hits in 24h`)] : []))),
+      analyticsSpendHealth(estimate, sourceFreshness ?? [], spendEstimateAt(estimate)),
+    ];
+  }
+  function analyticsQuality(factory, { pilotSummary: pilot, repoChecks, openFriction, policyEvents }) {
+    const { ciVerifiedMergeRate: merge, ciFailureRate: ci } = factory;
+    const openAlerts = policyEvents.reduce((sum, event) => sum + event.openCount, 0);
+    return [
+      note(`${timestamp(factory.from)} to ${timestamp(factory.to)}`),
+      analyticsKpis(
+        kpi("CI-Verified Merges", percent(merge.rate), `${metricRatio(merge.verifiedMergedPrs, merge.observedMergedPrs)} verified · ${number(merge.totalMergedPrs)} total`),
+        kpi("CI Failure Rate", percent(ci.rate), `${metricRatio(ci.failedPrs, ci.observedPrs)} failed · ${number(ci.twoFailureStops)} two-failure stops`),
+        kpi("Worker Acceptance", percent(pilot.total ? pilot.accepted / pilot.total : null),
+          `${metricRatio(pilot.accepted, pilot.total)} accepted · ${number(pilot.earlyStop)} early stops`),
+        kpi("Open Friction & Alerts", `${number(openFriction.length)} / ${number(openAlerts)}`, "Open friction entries / policy alerts")),
+      analyticsGrid(
+        analyticsList("Worker Acceptance by Tier", pilot.byTier.map(({ tier, accepted, total, failed }) =>
+          analyticsRow(tier, `${metricRatio(accepted, total)} accepted`, pill(`${number(failed)} failed`))), "No worker attempts in this range."),
+        analyticsList("Worker Failure & Block Reasons", pilot.byReason.map(({ reason, count }) =>
+          analyticsRow(words(reason), number(count))), "No failure or block reasons in this range.")),
+      analyticsGrid(
+        analyticsList("Repo CI Reliability", repoChecks.map(({ repository, prs, failingPrs, multiFailPrs }) =>
+          analyticsRow(repository, `${metricRatio(failingPrs, prs)} failed`,
+            pill(`${number(multiFailPrs)} ${multiFailPrs === 1 ? "streak" : "streaks"}`))), "No PR checks in this range."),
+        analyticsList("Open Friction & Policy Activity", [
+          ...openFriction.map(({ summary, kind }) => analyticsRow(summary, words(kind))),
+          ...policyEvents.filter(({ inRangeCount, openCount }) => inRangeCount > 0 || openCount > 0)
+            .map(({ ruleCode, inRangeCount, openCount }) => analyticsRow(words(ruleCode), `${number(inRangeCount)} events`, pill(`${number(openCount)} open`))),
+        ], "No open friction or policy activity.")),
+      group("div", "analytics-links", link("Diagnostics ›", "#factory", "link-more")),
+    ];
+  }
+  function analyticsAdoption(adoption, { trafficDaily, socialProfiles }, selection) {
+    const products = adoption.products.map(({ latest }) => latest);
+    const pages = adoption.pageViews.map(({ latest }) => latest);
+    const blog = pages.filter(({ projectSlug, requestPath }) =>
+      projectSlug === "blog" || requestPath === "/blog" || requestPath.startsWith("/blog/"));
+    const posts = blog.filter(({ requestPath, pageviews7d }) =>
+      !["/", "/blog", "/blog/"].includes(requestPath) && Number.isFinite(pageviews7d))
+      .sort((a, b) => b.pageviews7d - a.pageviews7d).slice(0, 5);
+    const total = (records, key) => records.some((record) => Number.isFinite(record[key]))
+      ? records.reduce((sum, record) => sum + (record[key] ?? 0), 0) : null;
+    const followers = socialProfiles.find(({ platform, followersCount }) => platform === "bluesky" && Number.isFinite(followersCount));
+    const traffic = trafficDaily.map((row) => ({ ...row, bucket: row.day }));
+    const publications = (adoption.publications ?? []).slice(0, 5);
+    return [
+      analyticsKpis(
+        kpi("Blog Views (7d)", number(total(blog, "pageviews7d")), `${number(total(blog, "pageviewsDay"))} in latest day`),
+        kpi("npm Downloads (7d)", number(total(products, "npmDownloads7d")), `${number(products.filter(({ npmDownloads7d }) => Number.isFinite(npmDownloads7d)).length)} packages reporting`),
+        kpi("GitHub Views", number(total(adoption.products, "views7d")), "Last 7 complete days"),
+        kpi("OSS Stars & External", number(total(products, "stars")),
+          `${number(total(products, "outsideIssues7d"))} outside issues · ${number(total(products, "outsidePrs7d"))} outside PRs (7d)`,
+          { badge: followers ? pill(`Bluesky ${number(followers.followersCount)} followers`) : null })),
+      note("Includes CI clones"),
+      analyticsMultiples(trafficSeries, traffic, [], selection),
+      analyticsGrid(
+        analyticsList("Open-Source Products", products.map((product) =>
+          analyticsRow(product.name, `${number(product.stars)} stars`,
+            Number.isFinite(product.npmDownloads7d) ? pill(`${number(product.npmDownloads7d)} npm`) : null)),
+        "No product activity recorded.", group("div", "analytics-links", link("Open-Source ›", "#adoption/product", "link-more"))),
+        analyticsList("Top Blog Posts (7d) & Publications", [
+          ...posts.map(({ requestPath, pageviews7d }) => analyticsRow(requestPath, `${number(pageviews7d)} views`)),
+          ...publications.map(({ title, channel, postedAt }) => analyticsRow(title, postedAt ? postedAt.slice(0, 10) : "—", pill(words(channel)))),
+        ], "No blog or publication activity recorded.", group("div", "analytics-links",
+          link("Blog pages ›", "#adoption/page", "link-more"), link("Publications ›", "#adoption/publication", "link-more"),
+          link("Published posts ›", "#adoption/post", "link-more")))),
+    ];
+  }
+  function analyticsView(target, { entry = {} } = {}) {
+    const tabList = group("div", "analytics-switch");
+    tabList.setAttribute("role", "tablist");
+    tabList.setAttribute("aria-label", "Analytics");
+    const body = el("div", "", "analytics-body");
+    const controls = el("div", "", "analytics-controls");
+    const switcher = group("div", "analytics-switch-sticky", tabList);
+    target.append(switcher, body);
+    const state = entry.analytics ??= { active: 0, range: "7d", options: { range: "7d" }, compare: true };
+    const deliverySelection = {};
+    const costSelection = {};
+    const adoptionSelection = {};
+    const analyticsFreshness = analyticsTabs.map(() => cardFreshness());
+    const content = analyticsTabs.map(() => group("div", "analytics-body"));
+    const slots = analyticsTabs.map(() => el("div"));
+    const tabs = [];
+    const panels = analyticsTabs.map(([label, question], index) => {
+      const id = `analytics-${label.toLowerCase()}`;
+      const tab = button("", () => selectTab(index, true), "analytics-tab");
+      tab.id = `${id}-tab`;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-label", label);
+      tab.setAttribute("aria-controls", id);
+      tab.append(analyticsIcon(label), el("span", label, "tab-label"));
+      tabs.push(tab);
+      tabList.append(tab);
+      const panel = group("section", "analytics-panel", el("p", question, "muted"), analyticsFreshness[index],
+        ...(index < 2 ? [slots[index]] : []), content[index]);
+      panel.id = id;
+      panel.tabIndex = 0;
+      panel.setAttribute("role", "tabpanel");
+      panel.setAttribute("aria-labelledby", tab.id);
+      return panel;
+    });
+    function selectTab(index, scroll = false) {
+      const changed = state.active !== index;
+      state.active = index;
+      tabs.forEach((tab, tabIndex) => {
+        const chosen = tabIndex === index;
+        tab.tabIndex = chosen ? 0 : -1;
+        tab.setAttribute("aria-selected", String(chosen));
+        if (chosen) tab.setAttribute("aria-current", "location");
+        else tab.removeAttribute("aria-current");
+        panels[tabIndex].hidden = !chosen;
+      });
+      if (index < 2 && !slots[index].contains(controls)) slots[index].append(controls);
+      if (changed && scroll) window.scrollTo(0, 0);
+    }
+    tabList.addEventListener("keydown", (event) => {
+      const count = tabs.length;
+      const index = { ArrowLeft: (state.active + count - 1) % count, ArrowRight: (state.active + 1) % count, Home: 0, End: count - 1 }[event.key];
+      if (index === undefined || !tabs.includes(event.target)) return;
+      event.preventDefault();
+      selectTab(index, true);
+      tabs[index].focus({ preventScroll: true });
+    });
+    let data;
+    const compare = button("Compare prior", () => {
+      state.compare = !state.compare;
+      renderRangePanels();
+    }, "analytics-toggle");
+    compare.hidden = true;
+    compare.setAttribute("aria-pressed", String(state.compare));
+    const custom = factoryRangeForm(setRange);
+    custom.hidden = state.range !== "custom";
+    if (state.options.from) {
+      const [from, to] = custom.querySelectorAll("input");
+      from.value = state.options.from;
+      to.value = utcDay(Date.parse(state.options.to) - dayMs);
+    }
+    const range = segments(analyticsRanges, state.range, (key) => {
+      state.range = key;
+      custom.hidden = key !== "custom";
+      if (key !== "custom") setRange({ range: key });
+    }, "Analytics time range");
+    controls.append(group("div", "analytics-range", range, compare), custom);
+    selectTab(state.active);
+    function setRange(options) {
+      if (sameData(state.options, options)) return;
+      state.options = options;
+      deliverySelection.bucket = costSelection.bucket = undefined;
+      void reload();
+    }
+    function renderRangePanels() {
+      if (!data) return;
+      const [factory, summary, dashboard] = data;
+      const priorRange = summary.delivery.priorRange;
+      const comparable = priorRange !== null && priorRange.to === factory.from;
+      const prior = state.compare && comparable ? priorRange.series : [];
+      compare.hidden = !comparable;
+      compare.setAttribute("aria-pressed", String(state.compare));
+      const rows = analyticsBuckets(factory, dashboard.generatedAt);
+      const detailsOpen = content[1].querySelector("details")?.open ?? false;
+      content[0].replaceChildren(...analyticsDelivery(factory, summary.delivery, rows, prior, deliverySelection));
+      content[1].replaceChildren(...analyticsCost(factory, summary, dashboard, rows, prior, costSelection));
+      content[1].querySelector("details").open = detailsOpen;
+    }
+    const reload = load(body, () => {
+      const summaryPath = state.options.range === "7d" ? "/v1/analytics/summary"
+        : `/v1/analytics/summary?${new URLSearchParams(state.options)}`;
+      return Promise.all([read(factoryPath(state.options)), read(summaryPath), read("/v1/dashboard"), read("/v1/adoption")]);
+    }, (result) => {
+      const [factory, summary, dashboard, adoption] = result;
+      if (data && sameData(data[0], factory) && sameData(data[1], summary)
+        && sameData(data[2].spend, dashboard.spend) && sameData(data[2].sourceFreshness, dashboard.sourceFreshness)
+        && sameData(data[3], adoption)) return;
+      data = result;
+      showFactoryFreshness(analyticsFreshness[0], factory.sourceFreshness);
+      const estimateAt = spendEstimateAt(dashboard.spend);
+      showCardFreshness(analyticsFreshness[1], "Semon", estimateAt ?? summary.cost.digest?.generatedAtUtc);
+      showFactoryFreshness(analyticsFreshness[2], factory.sourceFreshness, true);
+      const source = cardSource(adoption.sourceFreshness, "adoption");
+      showCardFreshness(analyticsFreshness[3], "Adoption collectors", source?.lastSuccessAt, adoptionFreshnessThresholdMs, source?.status);
+      renderRangePanels();
+      content[2].replaceChildren(...analyticsQuality(factory, summary.quality));
+      content[3].replaceChildren(...analyticsAdoption(adoption, summary.adoption, adoptionSelection));
+      if (body.children[0] !== panels[0]) body.replaceChildren(...panels);
+    }, "Loading Analytics…");
   }
   function factoryView(target) {
     const range = el("section", "", "stack");
@@ -5321,7 +5693,6 @@ dialog.fleet-inspector {
       backButton.setAttribute("aria-label", backButton.title);
     }
 
-    syncAnalyticsSection = undefined;
     view.classList.remove("flush");
     delete view.dataset.viewReady;
     view.replaceChildren();
@@ -5367,7 +5738,6 @@ dialog.fleet-inspector {
     started = true;
     renderPage();
   }
-  window.addEventListener("scroll", () => syncAnalyticsSection?.(), { passive: true });
   window.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const trigger = event.target.closest?.("a");

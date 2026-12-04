@@ -1,4 +1,6 @@
-import { adoptionSnapshot } from "../../src/platform/adoption.fixture.ts";
+import { adoptionSnapshot, adoptionTraffic, blueskyProfile, publicationEvent, vercelPageView } from "../../src/platform/adoption.fixture.ts";
+import { offsetDay } from "../../src/platform/adoption.ts";
+import { pilotAttemptFixture, pilotReport } from "../../src/platform/pilot-attempts.fixture.ts";
 import { semonDigestCost } from "../../src/platform/spend-digest-cost.fixture.ts";
 import type { PlatformStore, T3ThreadSnapshot } from "../../src/platform/store.ts";
 import { dashboardSpendWindows, spendWindow } from "../../src/platform/types.ts";
@@ -83,7 +85,27 @@ export function seedPreview(store: PlatformStore, now: Date) {
   store.upsertGitHubMergedPrs([{ repository, number: 11, mergedAt: startedAt, headSha: "b".repeat(40), baseRef: "main" }]);
   store.recordGitHubPrCheck(repository, 11, { headSha: "b".repeat(40), isDraft: false,
     rollupState: "success", totalChecks: 2, failedChecks: 0, mergedChecked: true });
-  store.recordAdoptionSnapshot(adoptionSnapshot(day, { capturedAt: observedAt, laneSlug: "release" }), []);
+  const previousDay = offsetDay(day, -1);
+  const earlierDay = offsetDay(day, -8);
+  const historyRepo = "example-org/a-long-repository-name-for-mobile-analytics";
+  store.upsertGitHubMergedPrs([earlierDay, previousDay].map((date, index) => ({
+    repository: historyRepo, number: index + 1, mergedAt: `${date}T02:00:00.000Z`, baseRef: "main",
+  })));
+  store.upsertOwnerInteractionRollup({ hostId, coverageStartAt: `${earlierDay}T00:00:00.000Z`,
+    days: [earlierDay, previousDay, day].map((date, index) => ({
+      day: date, typedMessages: 3 + index, cardAnswers: 2 + index, secretPrompts: 0, secretSaved: 0,
+    })),
+  });
+  store.recordPilotAttempts(pilotReport({ confirmed: [
+    pilotAttemptFixture(1, startedAt),
+    pilotAttemptFixture(2, startedAt, { tier: "sol", outcome: "failed", failureReason: "ci_fail", verdict: "fail" }),
+  ] }));
+  store.recordAdoptionSnapshot(adoptionSnapshot(day, { capturedAt: observedAt, laneSlug: "release" }),
+    Array.from({ length: 14 }, (_, index) => adoptionTraffic(offsetDay(day, index - 14), 5 + index, 3 + index % 4)));
+  store.recordPublishedPostSnapshots([blueskyProfile(day, { capturedAt: observedAt })], []);
+  store.recordPageViewSnapshots([vercelPageView(day, { capturedAt: observedAt,
+    requestPath: "/blog/a-long-preview-release-post-for-mobile-analytics", pageviewsDay: 16, pageviews7d: 84 })]);
+  store.recordPublicationEvents([publicationEvent({ capturedAt: observedAt, postedAt: startedAt })]);
 
   const { since } = spendWindow("daily", now);
   const usd = { yesterday: 81.25, "7d": 542.85, "30d": 2208.7, today: 52.65 };
@@ -94,12 +116,19 @@ export function seedPreview(store: PlatformStore, now: Date) {
     scopeKind: "team", scopeId: null, period: "daily", source: "semon", since, until: observedAt, observedAt,
     sessionCount: 12, unpricedCount: 0, incompleteCount: 0, usdEst: usd.today, sourceReportedUsd: null, billedUsd: null,
     coverage: "full", snapshotId: "preview-cost", asOf: observedAt, dashboardEstimate: { windows },
+    buckets: Array.from({ length: 14 }, (_, index) => ({
+      bucket: offsetDay(day, index - 13), granularity: "day", source: "semon",
+      pricedUsd: index === 13 ? usd.today : 45 + index * 2, pricedSteps: 20 + index, unpricedSteps: 2, observedAt,
+    })),
   });
   const cost = semonDigestCost(day, observedAt);
   store.recordSemonDigestCost({
     ...cost,
     by_lane: cost.by_lane.map((row, index) => ({ ...row, lane: ["release", "integration", "unknown"][index] })),
     top_drivers_today: cost.top_drivers_today.map((row, index) => ({ ...row, lane: index === 0 ? "release" : "integration" })),
+    eod_projection: { elapsed_day_fraction: 0.5, combined_list_projected_eod_usd_est: 105.30 },
+    by_route: [{ route: "preview/a-long-provider-route-name", access: "api", calls: 42, usd_est: 5 }],
+    antigravity_quota: { ag_quota_pct: 70, ag_limit_hits_24h: 0 },
     antigravity_views: {
       list_equivalent: { today: { usd_est: 6 }, prev_7d_daily_avg: { usd_est: 8 } },
       plan_amortized: { plan_name: "Google AI Ultra", monthly_plan_usd: 250,
