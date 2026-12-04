@@ -38,6 +38,9 @@ fetch_main() {
 }
 
 case "$mode" in
+  head)
+    printf '%s\n' "$(git rev-parse HEAD)"
+    ;;
   backup)
     fetch_main
     if [[ -n "$restart_cmd" ]]; then

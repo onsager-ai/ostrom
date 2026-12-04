@@ -57,20 +57,21 @@ const userFacingPath = (path) => path === "src/platform/dashboard.ts" ||
   path.startsWith("src/platform/pwa/") || path.startsWith("apps/ios/");
 
 function validateDuhemPass(path, sha) {
-  if (!path) return;
+  if (path === undefined) return;
   let attestation;
   try { attestation = JSON.parse(readFileSync(path, "utf8")); }
   catch (error) { throw new Error(`Invalid --duhem-pass file: ${error.message}`); }
-  if (attestation?.sha?.toLowerCase() !== sha || attestation?.verdict !== "pass" ||
+  if (typeof attestation?.sha !== "string" || attestation.sha.toLowerCase() !== sha || attestation?.verdict !== "pass" ||
       attestation?.reviewer !== "duhem" || typeof attestation?.messageId !== "string" || !attestation.messageId.trim()) {
     throw new Error("--duhem-pass must attest verdict=pass, reviewer=duhem, a non-empty messageId, and the exact candidate SHA");
   }
 }
 
-function checkDuhemGate(repo, previous, sha, passPath, required) {
+function checkDuhemGate(repo, previous, sha, passPath) {
   validateDuhemPass(passPath, sha);
-  if (!previous) {
-    if (required && !passPath) throw new Error("Duhem UX gate requires --duhem-pass because the deployed SHA is unknown");
+  if (!previous) return;
+  if (previous === sha) {
+    console.log("Duhem UX gate: skipped (candidate is already deployed)");
     return;
   }
   let files;
@@ -78,7 +79,7 @@ function checkDuhemGate(repo, previous, sha, passPath, required) {
     const compare = github(`repos/${repo}/compare/${previous}...${sha}`);
     if (!Array.isArray(compare.files)) throw new Error("GitHub compare response has no files array");
     if (compare.files.length >= 300) throw new Error("GitHub compare response may have truncated file results");
-    files = compare.files.map((file) => file.filename).filter(userFacingPath);
+    files = compare.files.flatMap((file) => [file.filename, file.previous_filename]).filter((path) => typeof path === "string" && userFacingPath(path));
   } catch (error) {
     if (!passPath) throw new Error(`Could not determine user-facing changes for ${previous}...${sha}: ${error.message}; --duhem-pass <file> is required per the standing Duhem UX gate`);
     console.log(`Duhem UX gate: pass attested for ${sha}; diff unavailable (${error.message})`);
@@ -103,7 +104,17 @@ function platformCommand(ssh, args) {
   return execFileSync("ssh", ["-o", "BatchMode=yes", "--", ssh, command], bound).trim();
 }
 
-function rollout(values, sha) {
+function deployedHead(values) {
+  const ssh = values["target-dir"] ? undefined : process.env.OSTROM_DEPLOY_SSH;
+  if (ssh && !/^(?:[\w.-]+@)?[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(ssh)) throw new Error("Invalid OSTROM_DEPLOY_SSH");
+  if (values["target-dir"]) {
+    try { return execFileSync("git", ["-C", values["target-dir"], "rev-parse", "HEAD"], { encoding: "utf8" }).trim(); }
+    catch { throw new Error("Could not determine deployed SHA from --target-dir"); }
+  }
+  return platformCommand(ssh, ["head", "", "", "", "", "", ...((values.units?.split(",")) ?? platformUnits)]);
+}
+
+function rollout(values, sha, previous) {
   // An explicit disposable target defaults to local even if the operator has an SSH target set.
   const ssh = values["target-dir"] ? undefined : process.env.OSTROM_DEPLOY_SSH;
   if (ssh && !/^(?:[\w.-]+@)?[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(ssh)) throw new Error("Invalid OSTROM_DEPLOY_SSH");
@@ -114,10 +125,13 @@ function rollout(values, sha) {
   }
 
   const args = [sha, values["target-dir"] ?? "", values["db-path"] ?? "", values["restart-cmd"] ?? "", ...units];
-  const [backup, previous] = platformCommand(ssh, ["backup", "", ...args]).split("\n");
-  if (!shaPattern.test(previous ?? "") || !backup) throw new Error("Platform did not report the rollback SHA and SQLite backup");
-  console.log(`Platform rollback SHA ${previous}, SQLite backup ${backup}`);
-  checkDuhemGate(repository, previous, sha, values["duhem-pass"], values["require-duhem-gate"]);
+  const [backup, backedUpPrevious] = platformCommand(ssh, ["backup", "", ...args]).split("\n");
+  if (!shaPattern.test(backedUpPrevious ?? "") || !backup) throw new Error("Platform did not report the rollback SHA and SQLite backup");
+  if (backedUpPrevious !== previous) {
+    checkDuhemGate(repository, backedUpPrevious, sha, values["duhem-pass"]);
+    previous = backedUpPrevious;
+  }
+  console.log(`Platform rollback SHA ${backedUpPrevious}, SQLite backup ${backup}`);
   const status = platformCommand(ssh, ["deploy", previous, ...args]);
   console.log(`Platform deployed ${sha}\n${status}`);
 
@@ -137,7 +151,7 @@ try {
       sha: { type: "string" }, repo: { type: "string", default: repository }, "dry-run": { type: "boolean" },
       "target-dir": { type: "string" }, "db-path": { type: "string" }, units: { type: "string" },
       "restart-cmd": { type: "string" }, "cli-dir": { type: "string" },
-      "duhem-pass": { type: "string" }, "require-duhem-gate": { type: "boolean" },
+      "duhem-pass": { type: "string" },
     },
   });
   if (values.repo !== repository) throw new Error(`--repo must be ${repository}`);
@@ -147,15 +161,20 @@ try {
   verifyChecks(values.repo, sha);
   if (values["dry-run"]) {
     let previous;
-    if (values["target-dir"]) {
-      try { previous = execFileSync("git", ["-C", values["target-dir"], "rev-parse", "HEAD"], { encoding: "utf8" }).trim(); }
+    if (values["target-dir"] || process.env.OSTROM_DEPLOY_SSH) {
+      try { previous = deployedHead(values); }
       catch { throw new Error("Could not determine deployed SHA from --target-dir"); }
     }
-    checkDuhemGate(values.repo, previous, sha, values["duhem-pass"], values["require-duhem-gate"]);
+    if (!previous) {
+      validateDuhemPass(values["duhem-pass"], sha);
+      if (values["duhem-pass"] !== undefined) console.log("Duhem UX gate: diff check deferred because the live SHA was not queried");
+    } else checkDuhemGate(values.repo, previous, sha, values["duhem-pass"]);
     console.log(`Dry run passed for ${sha}`);
   } else {
+    const previous = deployedHead(values);
+    checkDuhemGate(values.repo, previous, sha, values["duhem-pass"]);
     rolloutStarted = true;
-    rollout(values, sha);
+    rollout(values, sha, previous);
   }
 } catch (error) {
   console.error(`${rolloutStarted ? "Promotion stopped" : "Promotion refused"} for ${sha ?? "unresolved SHA"}: ${error.message}`);

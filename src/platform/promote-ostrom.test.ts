@@ -69,7 +69,8 @@ fs.appendFileSync(process.env.FIXTURE_REQUESTS, endpoint + "\\n");
 if (endpoint.endsWith("/git/ref/heads/main")) {
   console.log(JSON.stringify({ object: { sha: process.env.FIXTURE_SHA } }));
 } else if (endpoint.includes("/compare/")) {
-  console.log(JSON.stringify({ files: JSON.parse(process.env.FIXTURE_CHANGED_PATHS || "[]").map(filename => ({ filename })) }));
+  if (process.env.FIXTURE_COMPARE_ERROR) process.exit(2);
+  console.log(process.env.FIXTURE_COMPARE_RESPONSE || JSON.stringify({ files: JSON.parse(process.env.FIXTURE_CHANGED_PATHS || "[]").map(filename => typeof filename === "string" ? ({ filename }) : filename) }));
 } else {
   if (!flags.includes("--paginate") || !flags.includes("--slurp")) process.exit(2);
   const response = JSON.parse(process.env.FIXTURE_RESPONSES)[endpoint.split("?")[0]];
@@ -95,7 +96,10 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
   });
 
   function run({ ciRuns = [workflow()], ciJobs = [job("check"), job("pwa-gate")],
-    dryRun = false, explicitSha = true, changedPaths = [], duhemPass } = {}) {
+    dryRun = false, explicitSha = true, changedPaths = [], duhemPass, duhemPassPath, duhemPassRaw,
+    compareResponse, compareError = false } : { ciRuns?: object[]; ciJobs?: object[]; dryRun?: boolean;
+      explicitSha?: boolean; changedPaths?: unknown[]; duhemPass?: unknown; duhemPassPath?: string;
+      duhemPassRaw?: string; compareResponse?: string; compareError?: boolean } = {}) {
     const base = "repos/onsager-ai/ostrom/actions";
     const responses = {
       [`${base}/workflows/ci.yml/runs`]: [{ workflow_runs: [] }, { workflow_runs: ciRuns }],
@@ -103,15 +107,17 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
     };
     const args = ["--target-dir", checkout, "--db-path", database, "--restart-cmd", restart];
     if (explicitSha) args.push("--sha", candidate);
-    if (duhemPass) {
-      const attestation = join(dir, "duhem-pass.json");
-      writeFileSync(attestation, JSON.stringify(duhemPass));
+    if (duhemPass !== undefined || duhemPassPath !== undefined || duhemPassRaw !== undefined) {
+      const attestation = duhemPassPath !== undefined ? duhemPassPath : join(dir, "duhem-pass.json");
+      if (duhemPassRaw !== undefined) writeFileSync(attestation, duhemPassRaw);
+      else if (duhemPassPath === undefined) writeFileSync(attestation, JSON.stringify(duhemPass));
       args.push("--duhem-pass", attestation);
     }
     if (dryRun) args.push("--dry-run");
     writeFileSync(requests, "");
     return spawnSync(process.execPath, [entry, ...args], {
-      encoding: "utf8", env: { ...environment, FIXTURE_RESPONSES: JSON.stringify(responses), FIXTURE_CHANGED_PATHS: JSON.stringify(changedPaths) },
+      encoding: "utf8", env: { ...environment, FIXTURE_RESPONSES: JSON.stringify(responses), FIXTURE_CHANGED_PATHS: JSON.stringify(changedPaths),
+        FIXTURE_COMPARE_RESPONSE: compareResponse, FIXTURE_COMPARE_ERROR: compareError ? "1" : "" },
     });
   }
 
@@ -198,6 +204,7 @@ test("Duhem UX gate refuses changed UI paths without an attestation", (t) => {
     assert.match(result.stderr, /--duhem-pass <file> is required per the standing Duhem UX gate/);
     assert.equal(target.head(), target.previous);
     assert.equal(existsSync(target.marker), false);
+    assert.deepEqual(target.backups(), []);
   }
 });
 
@@ -207,6 +214,10 @@ test("Duhem UX gate validates candidate, verdict, reviewer and message id", (t) 
     { sha: target.previous, verdict: "pass", reviewer: "duhem", messageId: "m1" },
     { sha: target.candidate, verdict: "fail", reviewer: "duhem", messageId: "m1" },
     { sha: target.candidate, verdict: "pass", reviewer: "other", messageId: "m1" },
+    { sha: target.candidate, verdict: "pass", reviewer: "duhem", messageId: " " },
+    { sha: target.candidate, verdict: "pass", reviewer: "duhem" },
+    { verdict: "pass", reviewer: "duhem", messageId: "m1" },
+    { sha: 123, verdict: "pass", reviewer: "duhem", messageId: "m1" },
   ]) {
     const result = target.run({ changedPaths: ["apps/ios/App.swift"], duhemPass: attestation });
     assert.equal(result.status, 1, result.stderr);
@@ -216,6 +227,60 @@ test("Duhem UX gate validates candidate, verdict, reviewer and message id", (t) 
   }
 });
 
+test("Duhem pass file is required to be readable JSON and empty paths are not skipped", (t) => {
+  const target = fixture(t);
+  for (const args of [{ duhemPassRaw: "{" }, { duhemPassPath: join(target.dir, "missing.json") }, { duhemPassPath: "" }]) {
+    const result = target.run(args);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Invalid --duhem-pass file/);
+    assert.deepEqual(target.backups(), []);
+  }
+});
+
+test("Duhem UX gate detects renamed files and fails closed for incomplete compare results", (t) => {
+  const target = fixture(t);
+  const pass = { sha: target.candidate, verdict: "pass", reviewer: "duhem", messageId: "m1" };
+  const renamed = target.run({ compareResponse: JSON.stringify({ files: [{ filename: "src/platform/router.ts", previous_filename: "apps/ios/App.swift" }] }) });
+  assert.equal(renamed.status, 1, renamed.stderr);
+  assert.match(renamed.stderr, /User-facing files changed/);
+  for (const compareResponse of [JSON.stringify({}), JSON.stringify({ files: Array(300).fill({ filename: "x" }) })]) {
+    const refused = target.run({ compareResponse });
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.match(refused.stderr, /Could not determine user-facing changes/);
+    assert.deepEqual(target.backups(), []);
+  }
+  const compareFailure = target.run({ compareError: true });
+  assert.equal(compareFailure.status, 1, compareFailure.stderr);
+  assert.match(compareFailure.stderr, /--duhem-pass <file> is required/);
+  assert.equal(target.run({ compareError: true, duhemPass: pass }).status, 0);
+});
+
+test("invalid attestations are rejected on backend-only and dry-run paths", (t) => {
+  const target = fixture(t);
+  for (const options of [{ changedPaths: ["src/platform/router.ts"] }, { dryRun: true }]) {
+    const result = target.run({ ...options, duhemPass: { sha: 5 } });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /--duhem-pass must attest/);
+    assert.deepEqual(target.backups(), []);
+  }
+});
+
+test("dry-run checks target diff and same-SHA rollout skips compare", (t) => {
+  const target = fixture(t);
+  const ui = target.run({ dryRun: true, changedPaths: ["src/platform/dashboard.html"] });
+  assert.equal(ui.status, 1, ui.stderr);
+  assert.match(ui.stderr, /User-facing files changed/);
+  target.git("reset", "--hard", target.candidate);
+  const same = target.run({ dryRun: true, duhemPass: { sha: target.candidate, verdict: "pass", reviewer: "duhem", messageId: "m1" } });
+  assert.equal(same.status, 0, same.stderr);
+  const requested = readFileSync(target.requests, "utf8");
+  assert.equal(requested.includes("/compare/"), false);
+  const deployed = target.run();
+  assert.equal(deployed.status, 0, deployed.stderr);
+  assert.match(deployed.stdout, /candidate is already deployed/);
+  assert.equal(readFileSync(target.requests, "utf8").includes("/compare/"), false);
+});
+
 test("Duhem UX gate accepts an exact pass and skips backend-only changes", (t) => {
   const target = fixture(t);
   const pass = { sha: target.candidate, verdict: "pass", reviewer: "duhem", messageId: "review-123" };
@@ -223,9 +288,18 @@ test("Duhem UX gate accepts an exact pass and skips backend-only changes", (t) =
   assert.equal(accepted.status, 0, accepted.stderr);
   assert.match(accepted.stdout, /Duhem UX gate: pass attested/);
 
-  const backend = target.run({ changedPaths: ["src/platform/router.ts"] });
+  const backendTarget = fixture(t);
+  const backend = backendTarget.run({ changedPaths: ["src/platform/router.ts"] });
   assert.equal(backend.status, 0, backend.stderr);
   assert.match(backend.stdout, /Duhem UX gate: skipped \(no user-facing files changed\)/);
+});
+
+test("host head action reads the deployed SHA without creating a SQLite backup", (t) => {
+  const target = fixture(t);
+  const result = target.runHost("head", "");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), target.previous);
+  assert.deepEqual(target.backups(), []);
 });
 
 test("promotion refuses a candidate outside origin/main and a diverged checkout", (t) => {
