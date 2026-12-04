@@ -2385,6 +2385,54 @@ export class PlatformStore {
     return lane;
   }
 
+  private laneForOwnerThread(callerThread: string): Lane {
+    nonEmpty(callerThread, "callerThread");
+    if (callerThread !== callerThread.trim()) throw new PlatformValidationError("callerThread must be trimmed");
+    const matches = this.listLanes().filter((lane) => {
+      const owner = lane.ownerAgentId === null ? null : this.getAgent(lane.ownerAgentId);
+      if (owner === null) return false;
+      const ref = owner.externalRef;
+      const slash = ref.indexOf("/");
+      const threadId = slash >= 0 ? ref.slice(slash + 1) : ref;
+      return callerThread === threadId || callerThread === ref;
+    });
+    if (matches.length !== 1) throw new PlatformForbiddenError("caller thread must identify exactly one owned lane");
+    return matches[0]!;
+  }
+
+  createDecisionAsOwner(callerThread: string, input: Omit<CreateDecisionInput, "laneId" | "requestedBy"> & {
+    laneId?: string | null; laneSlug?: string; requestedBy?: string;
+  }): Decision {
+    const lane = input.laneSlug === undefined ? this.laneForOwnerThread(callerThread)
+      : this.assertLaneOwnerThread(input.laneSlug, callerThread);
+    if (input.laneId !== undefined && input.laneId !== lane.id) {
+      throw new PlatformForbiddenError("decision lane does not match caller lane");
+    }
+    if (input.requestedBy !== undefined && input.requestedBy !== callerThread && input.requestedBy !== lane.slug) {
+      throw new PlatformForbiddenError("requestedBy must identify the caller lane or thread");
+    }
+    return this.createDecision({ ...input, laneId: lane.id, requestedBy: input.requestedBy ?? callerThread });
+  }
+
+  resolveDecisionAsOwner(id: string, callerThread: string, status: "resolved" | "retracted", note?: string): Decision {
+    nonEmpty(callerThread, "callerThread");
+    optionalText(note, "note");
+    const lane = this.laneForOwnerThread(callerThread);
+    return this.transaction(() => {
+      const decision = this.requireDecisionState(id, ["pending"], "resolve");
+      if (decision.laneId === null || decision.laneId !== lane.id) {
+        throw new PlatformForbiddenError("decision does not belong to caller lane");
+      }
+      const time = this.now();
+      const row = this.write<DecisionRow>(`UPDATE decision SET status = ?, decided_by = ?,
+        answer_json = ?, rationale = ?, decided_at = ? WHERE id = ? RETURNING ${decisionColumns}`,
+      status, callerThread, encode(note ?? null, "answer"), note ?? null, time, id);
+      this.appendDecisionEvent(id, "answered", callerThread,
+        { source: "lane_self", note: note ?? null }, time);
+      return decisionFromRow(row);
+    });
+  }
+
   setGoalAsOwner(slug: string, callerThread: string, input: Omit<SetGoalInput, "laneId"> & GoalLaneReference): { goal: Goal; audit: GoalAuditEvent } {
     return this.transaction(() => {
       const lane = this.assertLaneOwnerThread(slug, callerThread, input);

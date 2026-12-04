@@ -1060,6 +1060,26 @@ ${operatorAuditIndexesAndTriggers}
       VALUES ('goal_drift', 'goal_drift', 'goal-drift-auditor-pilot', 'observe', '{"minConfidence":"medium"}', 1,
         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`);
   },
+  (db: DatabaseSync) => {
+    db.exec(`
+      DROP VIEW decision_read;
+      ${decisionTable("decision_next", ", 'resolved', 'deferred', 'retracted'")}
+      ALTER TABLE decision_next ADD COLUMN expires_at TEXT;
+      INSERT INTO decision_next SELECT * FROM decision;
+      DROP TABLE decision;
+      ALTER TABLE decision_next RENAME TO decision;
+      ${decisionTriggers(", 'resolved', 'retracted'")}
+      CREATE TRIGGER decision_request_is_immutable BEFORE UPDATE ON decision
+      WHEN NEW.lane_id IS NOT OLD.lane_id OR NEW.authority IS NOT OLD.authority
+        OR NEW.category IS NOT OLD.category OR NEW.urgency IS NOT OLD.urgency
+        OR NEW.title IS NOT OLD.title OR NEW.evidence_json IS NOT OLD.evidence_json
+        OR NEW.recommendation IS NOT OLD.recommendation OR NEW.options_json IS NOT OLD.options_json
+        OR NEW.requested_by IS NOT OLD.requested_by OR NEW.created_at IS NOT OLD.created_at
+        OR NEW.expires_at IS NOT OLD.expires_at
+      BEGIN SELECT RAISE(ABORT, 'decision is immutable'); END;
+      ${decisionReadView}
+    `);
+  },
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
