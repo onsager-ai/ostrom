@@ -115,6 +115,37 @@ test("the daily digest displays additive estimate views and pricing methods on t
   assert.ok(lines[1]!.includes("Prior 7-day unpriced causes (antigravity\\_unpriced 70 tokens)"));
 });
 
+test("daily Semon cost joins Crawlab and Kirzner repository aliases and preserves unmatched lane labels", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  store.createLane({ slug: "crawlab", name: "Crawlab" });
+  store.createLane({ slug: "kirzner", name: "Kirzner" });
+  const report = semonDigestCost();
+  const usage = report.by_lane[0]!;
+  report.by_lane = [
+    { ...usage, lane: "crawlab" },
+    { ...usage, lane: "kirzner" },
+    { ...usage, lane: "Ops · Chief of Staff" },
+    { ...usage, lane: "Ops" },
+    { ...usage, lane: "ops" },
+    report.by_lane.find((row) => row.lane === "unknown")!,
+  ];
+  store.recordSemonDigestCost(report);
+  store.upsertGitHubMergedPrs([
+    { repository: "crawlab-team/crawlab-pro", number: 1, mergedAt: "2026-12-02T00:30:00Z" },
+    { repository: "crawlab-team/crawlab-docs", number: 2, mergedAt: "2026-12-02T00:30:00Z" },
+    { repository: "tikazyq/marvinzhang.dev", number: 3, mergedAt: "2026-12-02T00:30:00Z" },
+    { repository: "onsager-ai/OPS", number: 4, mergedAt: "2026-12-02T00:30:00Z" },
+  ]);
+
+  const lines = semonSection(generateOwnerDigest(store, { window: "13:00Z", now: "2026-12-02T13:00:00Z" }).markdown);
+  assert.match(lines[0]!, /Lanes \(crawlab .*kirzner .*Ops · Chief of Staff /);
+  assert.match(lines[2]!, /crawlab \$3\.00 \(2 merged\)/);
+  assert.match(lines[2]!, /kirzner \$6\.00 \(1 merged\)/);
+  assert.match(lines[2]!, /Ops · Chief of Staff n\/a \(0 merged\)/);
+  assert.match(lines[2]!, /Ops \$12\.00 \(1 merged\)/);
+});
+
 test("pluralizes the counts in the owner digest summary", () => {
   const store = PlatformStore.open(":memory:", { now: () => now });
   try {
