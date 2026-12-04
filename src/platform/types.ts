@@ -52,6 +52,7 @@ export interface Goal {
   statement: string;
   metricName: string;
   metricUnit: string | null;
+  metricSource: string | null;
   metricCurrent: number | null;
   metricTarget: number;
   weekStart: string;

@@ -14,6 +14,50 @@ test("maps the marvinzhang.dev repository to the Kirzner lane", (t) => {
   assert.equal(laneForRepositoryName("marvinzhang.dev", new Map([["kirzner", kirzner]])), kirzner);
 });
 
+test("flags exceeded open goals after grace and resolves them when completed or below target", (t) => {
+  let clock = "2026-11-27T12:00:00.000Z";
+  const store = PlatformStore.open(":memory:", { now: () => clock });
+  t.after(() => store.close());
+  const lane = store.createLane({ slug: "goal-flags", name: "Goal Flags" });
+  const input = { laneId: lane.id, statement: "Ship", metricName: "items", metricCurrent: 2, metricTarget: 2 };
+  const goal = store.setGoal(input);
+  assert.equal(evaluatePolicyAndHealth(store, { now: clock }).events.some(({ ruleCode }) => ruleCode === "goal_exceeded_unclosed"), false);
+  clock = "2026-11-28T12:00:00.000Z";
+  let result = evaluatePolicyAndHealth(store, { now: clock });
+  const event = result.events.find(({ ruleCode }) => ruleCode === "goal_exceeded_unclosed");
+  assert.equal(event?.summary, "Goal Flags: goal reached target (2/2) but remains open after 24h");
+  assert.equal(isChiefPmTriageAlert(event!), true);
+  assert.equal(isOwnerPageAlert(event!), false);
+  assert.equal(store.hasOpenPolicyEvent("goal_exceeded_unclosed", `goal-exceeded:${lane.id}:${goal.id}`), true);
+  store.completeGoal(lane.id);
+  assert.equal(store.hasOpenPolicyEvent("goal_exceeded_unclosed", `goal-exceeded:${lane.id}:${goal.id}`), false);
+  const replacement = store.setGoal({ ...input, weekStart: "2026-11-23", metricCurrent: 2 });
+  clock = "2026-11-29T12:00:00.000Z";
+  result = evaluatePolicyAndHealth(store, { now: clock });
+  const open = result.events.find(({ ruleCode }) => ruleCode === "goal_exceeded_unclosed");
+  assert(open);
+  store.setGoal({ ...input, weekStart: "2026-11-23", metricCurrent: 1 });
+  evaluatePolicyAndHealth(store, { now: clock });
+  assert.equal(store.hasOpenPolicyEvent("goal_exceeded_unclosed", `goal-exceeded:${lane.id}:${replacement.id}`), false);
+});
+
+test("flags and resolves multiple open goals per active lane", (t) => {
+  let clock = now;
+  const store = PlatformStore.open(":memory:", { now: () => clock });
+  t.after(() => store.close());
+  const lane = store.createLane({ slug: "duplicate", name: "Duplicate" });
+  const goalInput = { laneId: lane.id, statement: "Ship", metricName: "items", metricTarget: 2 };
+  store.setGoal({ ...goalInput, weekStart: "2026-11-23" });
+  store.setGoal({ ...goalInput, weekStart: "2026-11-16" });
+  let event = evaluatePolicyAndHealth(store, { now: clock }).events.find(({ ruleCode }) => ruleCode === "goal_duplicate_open");
+  assert.equal(event?.summary, "Duplicate: 2 open goals simultaneously");
+  assert.equal(isChiefPmTriageAlert(event!), true);
+  assert.equal(isOwnerPageAlert(event!), false);
+  store.completeGoal(lane.id, { weekStart: "2026-11-23" });
+  evaluatePolicyAndHealth(store, { now: clock });
+  assert.equal(store.hasOpenPolicyEvent("goal_duplicate_open", `goal-duplicate:${lane.id}`), false);
+});
+
 test("keeps only the trailing failure streak open", () => {
   const store = PlatformStore.open(":memory:", { now: () => now });
   try {

@@ -1042,6 +1042,19 @@ ${operatorAuditIndexesAndTriggers}
   CREATE INDEX friction_owner_by_time ON friction_entry(created_at) WHERE kind = 'owner_intervention';
   CREATE INDEX friction_by_kind_status ON friction_entry(kind, status);
   `,
+  (db: DatabaseSync) => {
+    const columns = db.prepare("PRAGMA table_info(goal)").all();
+    if (!columns.some((row) => row["name"] === "metric_source")) {
+      db.exec("ALTER TABLE goal ADD COLUMN metric_source TEXT");
+    }
+    db.exec(`
+      INSERT OR IGNORE INTO policy_rule (id, code, source_ref, mode, params_json, enabled, updated_at)
+      VALUES ('goal_exceeded_unclosed', 'goal_exceeded_unclosed', 'data-provenance-audit #1', 'observe', '{"graceHours":24}', 1,
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+      INSERT OR IGNORE INTO policy_rule (id, code, source_ref, mode, params_json, enabled, updated_at)
+      VALUES ('goal_duplicate_open', 'goal_duplicate_open', 'data-provenance-audit #1', 'observe', '{}', 1,
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`);
+  },
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

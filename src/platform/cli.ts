@@ -60,11 +60,11 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
   lane update <slug> [--name TEXT] [--status active|paused|archived] [--owner-agent ID] [--priority N]
   goal get [slug]
   goal set <slug> --statement TEXT --metric NAME --target N [--current N] [--unit TEXT]
-                  [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID]
+                  [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID] [--metric-source TEXT]
   goal complete <slug> [--week YYYY-MM-DD] [--current N]
   goal audit [--lane <slug>]
   goal-self set <slug> --thread <threadId> --statement TEXT --metric NAME --target N
-                       [--current N] [--unit TEXT] [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID]
+                       [--current N] [--unit TEXT] [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID] [--metric-source TEXT]
   goal-self complete <slug> --thread <threadId> [--week YYYY-MM-DD] [--current N]
   goal-self --stdin-json
   policy list
@@ -229,7 +229,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
   return { args, flags, json };
 }
 
-const goalSetFlags = "statement metric target current unit week plan approved-decision";
+const goalSetFlags = "statement metric target current unit week plan approved-decision metric-source";
 const goalCompleteFlags = "week current";
 const outboxAuthFlags = "t3-url t3-oauth-origin t3-token-path";
 const commands = new Map<string, { operands: number; optionalOperand?: boolean; flags: string }>([
@@ -385,6 +385,7 @@ function goalFields(action: "set" | "complete", flags: Map<string, string>) {
   return {
     ...progress, statement: required("statement"), metricName: required("metric"),
     metricTarget: parseNumber(required("target"), "target"), metricUnit: optional("unit"),
+    metricSource: optional("metric-source"),
     weeklyPlan: parseJson(optional("plan"), "plan"), approvedDecisionId: optional("approved-decision"),
   };
 }
@@ -610,16 +611,20 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       }) };
     case "goal get": {
       if (operand !== "") {
-        const lane = await call("GET", `/v1/lanes/${id}`) as Lane & { goal: Goal | null };
-        return { data: lane.goal };
+        return { data: await call("GET", `/v1/lanes/${id}/goal`) };
       }
       const [goals, lanes] = await Promise.all([
         call("GET", "/v1/goals") as Promise<Goal[]>,
         call("GET", "/v1/lanes") as Promise<Lane[]>,
       ]);
-      // The goal list is newest week first. Keep the first unfinished goal per active lane.
       const remaining = new Set(lanes.filter((lane) => lane.status === "active").map((lane) => lane.id));
-      return { data: goals.filter((goal) => goal.completedAt === null && remaining.delete(goal.laneId)) };
+      const current = goals.filter((goal) => goal.completedAt === null && remaining.delete(goal.laneId));
+      const slugByLaneId = new Map(lanes.map(({ id, slug }) => [id, slug]));
+      return { data: await Promise.all(current.map(async (goal) => {
+        const slug = slugByLaneId.get(goal.laneId)!;
+        const measured = await call("GET", `/v1/lanes/${encodeURIComponent(slug)}/goal`) as (Goal & { measuredMetric: unknown }) | null;
+        return { ...goal, measuredMetric: measured?.measuredMetric ?? null };
+      })) };
     }
     case "goal set":
       return { data: await call("PUT", `/v1/lanes/${id}/goal`, goalFields("set", flags)) };
