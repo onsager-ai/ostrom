@@ -354,6 +354,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .metadata dt { color: var(--muted) }
 .metadata a, .goal-plan a, .requested-time summary { text-decoration: underline; text-underline-offset: 2px }
 .requested-time { color: var(--muted) }
+.requested-time summary { gap: 6px; flex-wrap: wrap }
 .requested-time summary time { color: inherit }
 .decision-evidence summary { font-weight: 600 }
 .detail-list { display: grid; gap: 4px; padding-inline-start: 16px; margin: 0 }
@@ -4440,7 +4441,7 @@ dialog.fleet-inspector {
     const exact = (iso) => Number.isFinite(Date.parse(iso)) ? timestamp(new Date(iso).toISOString()) : "time unknown";
     const due = expiresAt ? el("time", `Due ${exact(expiresAt)}`) : null;
     if (due) due.setAttribute("datetime", expiresAt);
-    const summary = group("summary", "", opened, ...(due ? [el("span", " · "), due] : []));
+    const summary = group("summary", "", opened, ...(due ? [el("span", "·"), due] : []));
     return group("details", "requested-time", summary,
       note(`Opened ${exact(createdAt)}`));
   }
@@ -4635,7 +4636,7 @@ dialog.fleet-inspector {
     const folders = [["pending", "Pending"], ["deferred", "Deferred"], ["resolved", "History"], ["reminders", "Reminders"]];
     const tabs = segments(folders, tab, (value) => {
       if (reading) {
-        if (entry.origin?.hash === "#decisions") {
+        if (entry?.origin?.hash === "#decisions") {
           entry.origin.folder = value;
           goBack();
         } else {
@@ -5115,6 +5116,7 @@ dialog.fleet-inspector {
       const numeric = Number(String(progress).replaceAll(",", ""));
       const score = !isScore(progress) ? "not scored yet" : /[/%]/.test(String(progress)) ? String(progress).trim()
         : unit === "%" || unit === "pct_0_100" ? percent(numeric / 100)
+        : unit === "pct_0_1" ? percent(numeric)
         : Number.isFinite(target) ? `${metricRatio(numeric, target)}${unit ? ` ${words(unit)}` : ""}`
         : numeric >= 0 && numeric <= 1 ? `${number(numeric)} / 1`
         : `${number(numeric)} ${unit ? words(unit) : "points"}`;
