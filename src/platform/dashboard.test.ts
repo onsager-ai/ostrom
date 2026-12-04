@@ -1588,7 +1588,7 @@ test("Duhem #8 decisions disclose evidence separately from Opened and Due timest
   const links = evidence.querySelectorAll("a");
   assert.equal(links.length, 1);
   assert.equal(links[0]?.href, "https://github.com/example/router/pull/812");
-  assert.equal(links[0]?.rel, "noopener noreferrer");
+  assert.equal(links[0]?.getAttribute("rel"), "noopener noreferrer");
 
   const [, , other]: PreviewTestElement[] = functions.decisionContent({
     ...decision, requestedBy: "Release manager", authority: "chief_pm", createdAt: "2026-12-01T04:36:00Z",
