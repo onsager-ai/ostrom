@@ -23,6 +23,7 @@ import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, i
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyOwnerActor, type OwnerIdentity } from "./m4-write-policy.ts";
 import { adoptionFreshness, readFactoryFreshness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
+import { qualityAuditsReader, type DatedQualityAudit } from "./quality-audits.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
 import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone } from "./store.ts";
@@ -35,18 +36,22 @@ import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import type {
-  AdoptionCapture, AdoptionPublishedPostCapture, FactoryRangeOptions, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
+  AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummary, FactoryRangeOptions, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
+export type AnalyticsSummaryResponse = AnalyticsSummary & { quality: { datedAudits: DatedQualityAudit[] } };
+
 type Readouts = {
   build: PlatformBuild;
   readAvailability: ReturnType<typeof availabilityReader>;
   readHostMetrics: ReturnType<typeof hostMetricsReader>;
+  readQualityAudits: ReturnType<typeof qualityAuditsReader>;
 };
 const defaultReadouts: Readouts = {
   build: unknownBuild, readAvailability: availabilityReader(), readHostMetrics: async () => null,
+  readQualityAudits: async () => [],
 };
 type Method = "GET" | "POST" | "PUT" | "PATCH";
 type AccessClaims = Awaited<ReturnType<ReturnType<typeof cloudflareAccessVerifier>>>;
@@ -193,7 +198,13 @@ export async function dispatchPlatformRequest(
       if (options[key] !== undefined) throw new PlatformValidationError(`duplicate ${key}`);
       options[key] = value;
     }
-    if (route === "/v1/analytics/summary") return ok(store.readAnalyticsSummary(options));
+    if (route === "/v1/analytics/summary") {
+      const summary = store.readAnalyticsSummary(options);
+      return ok({
+        ...summary,
+        quality: { ...summary.quality, datedAudits: await readouts.readQualityAudits() },
+      } satisfies AnalyticsSummaryResponse);
+    }
     const now = new Date();
     const metrics = store.readFactoryMetricsForRange(options);
     return ok({ ...metrics, sourceFreshness: readFactoryFreshness(store, now, metrics.ownerInteractionsPerUnit.source) });
@@ -572,7 +583,10 @@ export async function startPlatformApiServer({
     startOutbox();
   }
 
-  const readouts = { build: readPlatformBuild(), readAvailability: availabilityReader(env), readHostMetrics: hostMetricsReader(env) };
+  const readouts: Readouts = {
+    build: readPlatformBuild(), readAvailability: availabilityReader(env), readHostMetrics: hostMetricsReader(env),
+    readQualityAudits: qualityAuditsReader(env),
+  };
   // Warm the bounded tail before serving requests. Later reads process newly appended lines.
   await readouts.readAvailability();
   const server = createServer(async (request, response) => {

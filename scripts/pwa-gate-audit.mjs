@@ -192,6 +192,13 @@ async function inspectAnalyticsTabs(page, state) {
       await page.locator("#analytics-cost .data-health summary").click();
       await inspectTab("Cost · data health");
     }
+    if (name === "Quality") {
+      const breakdown = page.locator("#analytics-quality .dated-quality-audit summary");
+      if (await breakdown.count()) {
+        await breakdown.click();
+        await inspectTab("Quality · repository breakdown");
+      }
+    }
   }
 }
 

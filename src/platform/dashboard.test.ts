@@ -16,7 +16,10 @@ import { startPlatformDashboard } from "./dashboard.ts";
 import { dashboardSpendWindows } from "./types.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
+import { datedAuditFixture } from "./quality-audits.fixture.ts";
+import type { DatedQualityAudit } from "./quality-audits.ts";
 import { PlatformStore } from "./store.ts";
+import type { AnalyticsSummary } from "./types.ts";
 
 const pwaManifest = {
   name: "Ostrom",
@@ -883,7 +886,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v27"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v28"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -4074,6 +4077,46 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Adoption");
   assert.match(previewText(view), /Updated 6m ago/);
   assert.doesNotMatch(previewText(view), /capturedAt|T08:54/);
+});
+
+test("Analytics Quality shows dated audits only when populated", async () => {
+  const fixture = operationsFixture();
+  async function showQuality(datedAudits: DatedQualityAudit[]) {
+    const browser = await previewFunctions(true, (path) => {
+      const response = fixture.responseFor(path);
+      if (path !== "/v1/analytics/summary") return response;
+      const summary = response as AnalyticsSummary;
+      return { ...summary, quality: { ...summary.quality, datedAudits } };
+    }, { hash: "#analytics", mobile: true });
+    await browserTurn();
+    const view = browser.element("view");
+    analyticsTabsOf(view).find(({ attrs }) => attrs.get("aria-label") === "Quality")?.events.get("click")?.();
+    const quality = analyticsPanelsOf(view)[2];
+    assert(quality && !quality.hidden);
+    return quality;
+  }
+
+  const empty = await showQuality([]);
+  assert.match(previewText(empty), /CI-Verified Merges.*Diagnostics ›/);
+  assert.doesNotMatch(previewText(empty), /Dated Quality Audits/);
+
+  const quality = await showQuality([datedAuditFixture]);
+  assert.match(previewText(quality), /Dated Quality Audits.*Example delivery audit.*Diagnostics ›/);
+  const audit = quality.querySelector(".dated-quality-audit");
+  assert(audit);
+  assert.equal(audit.querySelector("h3")?.textContent, datedAuditFixture.title);
+  for (const text of [`As of ${datedAuditFixture.asOf}`, datedAuditFixture.windowLabel, datedAuditFixture.summary,
+    "First-pass CI 90% 9 of 10 pull requests", ...datedAuditFixture.notes]) {
+    assert(previewText(audit).includes(text), text);
+  }
+  const details = audit.querySelector("details");
+  assert(details && !details.open);
+  assert(details.className.split(" ").includes("data-health"));
+  const disclosure = details.querySelector("summary");
+  assert(disclosure);
+  assert.equal(previewText(disclosure), "Repository breakdown (2)");
+  assert.deepEqual(details.querySelectorAll(".analytics-row").map(previewText),
+    datedAuditFixture.breakdown.map(({ label, value, note }) => [label, value, note].join(" ")));
 });
 
 test("Analytics Cost uses only today's metered buckets and preserves historical custom ranges", async () => {
