@@ -23,7 +23,8 @@ const flows = [
     if (label === "base") return;
     const hero = page.locator(".pulse-hero");
     await hero.getByRole("heading", { name: homeHeadline, exact: true }).waitFor();
-    await hero.locator(`a[href="${decisionRoute}"]`).waitFor();
+    await hero.locator(`.pulse-decision-title[href="${decisionRoute}"]`).waitFor();
+    await hero.getByRole("link", { name: "All decisions ›", exact: true }).waitFor();
     if (fixture) {
       await page.locator(".pulse-tile").filter({ hasText: "Shipped today" }).locator('strong:text-is("4")').waitFor();
       const signIn = hero.getByRole("link", { name: "Sign in · Sign in to review the demo" });
@@ -31,6 +32,8 @@ const flows = [
       if (await signIn.getAttribute("href") !== "https://example.test/sign-in" ||
           await signIn.getAttribute("target") !== "_blank") throw new Error("Missing external sign-in action");
       await page.locator('#snapshot-age:text-is("3 sources stale")').waitFor();
+    } else {
+      await hero.locator('.pulse-decision-action[href="https://example.test/release"][target="_blank"]').waitFor();
     }
     const stats = page.locator(".pulse-stats .pulse-stat-tile");
     if (await stats.count() !== 6 || !(await stats.filter({ hasText: "Owner interactions" }).isVisible())
@@ -306,7 +309,7 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
 
 async function inspectPhoneHeaders(page) {
   const primary = [["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Delivery ▾"]];
-  const secondary = [["#system", "Hosts ▾"], ["#orchestration", "Orchestration"], ["#control", "Control"],
+  const secondary = [["#system", "System & Health ▾"], ["#orchestration", "Orchestration"], ["#control", "Control"],
     ["#decisions", "Decisions"], ["#settings", "Settings"]];
   const more = page.locator('#mobile-nav button[aria-controls="more-popover"]');
   for (const [hash, title] of [...primary, ...secondary]) {
@@ -320,15 +323,63 @@ async function inspectPhoneHeaders(page) {
         .map((item) => item.innerText.trim().replace(/\s+/g, " "));
       const invalidButtons = [...node.querySelectorAll("button")].filter(visible).filter((item) => {
         const bounds = item.getBoundingClientRect();
-        const label = item.innerText.trim();
-        return bounds.width < 44 || bounds.height < 44
-          || (!label && !(item.id === "back-btn" && item.getAttribute("aria-label")?.startsWith("Back to ")));
+        return bounds.width < 44 || bounds.height < 44 || !(item.innerText.trim() || item.getAttribute("aria-label"));
       }).map((item) => item.id || item.className);
       return { titles, invalidButtons };
     });
     if (header.titles.length !== 1 || header.titles[0] !== title || header.invalidButtons.length) {
       throw new Error(`${hash} header expected one title (${title}) and labeled 44 px buttons. Found ${JSON.stringify(header)}`);
     }
+    if (["#home", "#lanes", "#analytics", "#system", "#decisions"].includes(hash)) {
+      await page.locator("#view[data-view-ready]").waitFor();
+      const chrome = await page.evaluate(() => {
+        const view = document.querySelector("#view");
+        const header = document.querySelector(".topbar");
+        const nav = document.querySelector(".mobile-bar");
+        const canvas = document.createElement("canvas");
+        const ctx = canvas.getContext("2d");
+        const alpha = (node) => {
+          ctx.clearRect(0, 0, 1, 1);
+          ctx.fillStyle = getComputedStyle(node).backgroundColor;
+          ctx.fillRect(0, 0, 1, 1);
+          return ctx.getImageData(0, 0, 1, 1).data[3];
+        };
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        const lastRow = Math.max(...[...view.children].filter((row) => row.checkVisibility())
+          .map((row) => row.getBoundingClientRect().bottom));
+        return { opaque: alpha(header) === 255 && alpha(nav) === 255,
+          clearance: nav.getBoundingClientRect().top - lastRow };
+      });
+      if (!chrome.opaque || chrome.clearance < 24) {
+        throw new Error(`${hash} needs opaque bars and 24 px below its last row. Found ${JSON.stringify(chrome)}`);
+      }
+    }
+  }
+}
+
+async function inspectHomeNavigation(page) {
+  const home = page.locator('#view[data-view-ready="home"]');
+  const back = page.getByRole("button", { name: "Back to Home", exact: true });
+  for (const [hash, view, byBrowser] of [
+    ["#analytics?range=today", "analytics", true],
+    ["#analytics/cost?range=today", "analytics", false],
+    ["#system", "system", true],
+  ]) {
+    await home.locator(`a[href="${hash}"]`).first().click();
+    await page.waitForURL((url) => url.hash === hash);
+    await page.locator(`#view[data-view-ready="${view}"]`).waitFor();
+    await back.waitFor();
+    if (view === "analytics") {
+      await page.locator(".analytics-range-btn").getByText("Today", { exact: true }).waitFor();
+      if (hash.startsWith("#analytics/cost")) {
+        await page.locator(`#analytics-cost .kpi-lbl:text-is("Today's spend")`).waitFor();
+      }
+    }
+    if (byBrowser) await page.goBack();
+    else await back.click();
+    await page.waitForURL((url) => url.hash === "#home");
+    await home.waitFor();
+    await home.locator('.pulse-problems-btn[aria-expanded="false"]').waitFor();
   }
 }
 
@@ -359,17 +410,24 @@ async function inspectHomeAlerts(page, state, label, visual) {
     await sheet.getByText("by 23:00", { exact: true }).waitFor();
   }
   await save("alert-detail");
-  await page.locator("#pulse-alert-close").click();
+  if (label === "base") await page.locator("#pulse-alert-close").click();
+  else await page.goBack();
   await sheet.waitFor({ state: "hidden" });
+  if (label !== "base") {
+    await page.waitForURL((url) => url.hash === "#home");
+    if (await disclosure.getAttribute("aria-expanded") !== "true") throw new Error("Back collapsed the Home alerts");
+    await alert.click();
+    await page.locator("#pulse-alert-close").click();
+    await sheet.waitFor({ state: "hidden" });
+  }
   if (!initiallyExpanded) await disclosure.click();
 }
 
 async function homeDecision(page) {
-  await page.locator(`.pulse-hero a[href="${decisionRoute}"]`).click();
+  await page.locator(`.pulse-hero .pulse-decision-title[href="${decisionRoute}"]`).click();
   await page.waitForURL((url) => url.hash === decisionRoute);
   await page.locator("#view .inbox-pane").getByRole("heading", { name: "Approve the mobile release", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Back to Decisions", exact: true }).click();
-  await page.waitForURL((url) => url.hash === "#decisions");
+  await page.locator('.decision-evidence:not([open]) summary:text-is("Evidence & references")').waitFor();
   await page.getByRole("button", { name: "Back to Home", exact: true }).click();
   await page.locator('#view[data-view-ready="home"] .pulse-hero').getByRole("heading", { name: homeHeadline, exact: true }).waitFor();
   await page.waitForURL((url) => url.hash === "#home");
@@ -440,6 +498,7 @@ async function capture(browser, label, url, states, visual = true) {
       if (flow === "home") {
         if (label === "candidate") await homeDecision(page);
         await inspectHomeAlerts(page, state, label, visual);
+        if (label === "candidate" && width <= 720) await inspectHomeNavigation(page);
         if (label === "candidate" && fixture) await systemFreshness(page);
         if (label === "candidate" && visual && width <= 720) await inspectPhoneHeaders(page);
       }
