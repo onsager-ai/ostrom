@@ -650,12 +650,12 @@ dialog.fleet-inspector {
 }
 .analytics-switch button {
   display: flex; align-items: center; justify-content: center; gap: 7px; padding-inline: 6px;
-  min-width: 44px; min-height: 44px; font-size: 15px; color: var(--muted); white-space: nowrap;
+  min-width: 44px; min-height: 44px; font-size: 15px; color: light-dark(#48484A, #AEAEB2); white-space: nowrap;
 }
 .analytics-tab svg { width: 18px; height: 18px; flex: none }
 @media (width < 600px) { .analytics-tab svg { display: none } }
 .analytics-panel, .analytics-body, .analytics-controls { display: grid; gap: 12px; min-width: 0; font-size: 15px }
-.analytics-panel :is(.muted, .description, .pill, h3, .kpi-lbl, .kpi-foot, button, .link-more) { font-size: 15px }
+.analytics-panel :is(.muted, .description, .pill, h3, .kpi-lbl, .kpi-foot, button, .link-more, summary) { font-size: 15px }
 .analytics-panel h2 { font-size: 17px }
 .analytics-range, .analytics-scrub, .analytics-readout, .analytics-links {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0;
