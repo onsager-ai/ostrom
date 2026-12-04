@@ -1023,6 +1023,25 @@ ${operatorAuditIndexesAndTriggers}
     BEGIN SELECT RAISE(ABORT, 'decision_audit is append-only'); END;
   ${decisionReadView}
   `,
+  `
+  CREATE TABLE friction_entry_next (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('correction', 'repeated_ask', 'owner_intervention', 'gate_block', 'policy_break', 'retro_action')),
+    summary TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('open', 'selected', 'kept', 'reverted')),
+    lane_id TEXT REFERENCES lane(id),
+    rule_code TEXT REFERENCES policy_rule(code),
+    created_at TEXT NOT NULL,
+    due_date TEXT,
+    retro_date TEXT
+  ) STRICT;
+  INSERT INTO friction_entry_next (rowid, id, kind, summary, status, lane_id, rule_code, created_at)
+    SELECT rowid, id, kind, summary, status, lane_id, rule_code, created_at FROM friction_entry;
+  DROP TABLE friction_entry;
+  ALTER TABLE friction_entry_next RENAME TO friction_entry;
+  CREATE INDEX friction_owner_by_time ON friction_entry(created_at) WHERE kind = 'owner_intervention';
+  CREATE INDEX friction_by_kind_status ON friction_entry(kind, status);
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

@@ -84,8 +84,10 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
   rollup interactions collect --host HOST_ID [--t3-db <path>] [--pilot-attempts]
   rollup interactions record --stdin-json
   rollup pilot-attempts record --stdin-json
-  friction log --kind KIND --summary TEXT [--lane SLUG] [--rule CODE]
-  friction list [--status STATUS]${program === "ostrom-platform" ? `
+  friction log --kind KIND --summary TEXT [--lane SLUG] [--rule CODE] [--due-date YYYY-MM-DD] [--retro-date YYYY-MM-DD]
+  friction list [--status STATUS] [--kind KIND]
+  friction update <id> [--status open|kept|reverted] [--kind KIND] [--due-date YYYY-MM-DD]
+                  [--retro-date YYYY-MM-DD] [--summary TEXT] (at least one flag)${program === "ostrom-platform" ? `
   auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]` : ""}
   adoption collect [--products-config <path>] [--tokens-file <path>] [--first-party-file <path>]
                    [--kirzner-config <path>] [--kirzner-token-file <path>]
@@ -109,7 +111,7 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
 Decision categories: ${decisionCategories.join(", ")}`;
 }
 
-type Call = (method: "GET" | "POST" | "PUT", path: string, body?: unknown) => Promise<unknown>;
+type Call = (method: Parameters<PlatformApiClient["request"]>[0], path: string, body?: unknown) => Promise<unknown>;
 type Result = { data: unknown; exitCode?: number; text?: string };
 
 const pilotAttemptBatchLimit = 512 * 1024;
@@ -264,8 +266,9 @@ const commands = new Map<string, { operands: number; optionalOperand?: boolean; 
   ["policy list", { operands: 0, flags: "" }],
   ["reminder sync", { operands: 0, flags: "stdin-json" }],
   ["reminder list", { operands: 0, flags: "source" }],
-  ["friction add", { operands: 0, flags: "kind summary lane rule" }],
-  ["friction list", { operands: 0, flags: "status" }],
+  ["friction add", { operands: 0, flags: "kind summary lane rule due-date retro-date" }],
+  ["friction list", { operands: 0, flags: "status kind" }],
+  ["friction update", { operands: 1, flags: "status kind due-date retro-date summary" }],
   ["auth t3", { operands: 1, flags: "pairing-code browser hosts-config tokens-dir" }],
   ["adoption collect", { operands: 0, flags: "products-config tokens-file first-party-file kirzner-config kirzner-token-file posts-only pages-only now" }],
   ["adoption summary", { operands: 0, flags: "" }],
@@ -290,7 +293,7 @@ const aliases = new Map([
 
 const remoteCommands = new Set([
   "status", "digest", "goal get", "goal set", "goal complete", "goal audit",
-  "goal-self set", "goal-self complete", "goal-self --stdin-json", "friction add", "friction list",
+  "goal-self set", "goal-self complete", "goal-self --stdin-json", "friction add", "friction list", "friction update",
   "lane list", "lane show", "decision list", "decision show", "decision verify", "budget list",
   "spend summary", "spend pricing-pilot", "adoption summary", "policy list", "reminder list",
 ]);
@@ -308,6 +311,13 @@ function validateCommand(args: string[], flags: Map<string, string>, allowT3Auth
   }
   for (const flag of flags.keys()) {
     if (!schema.flags.split(" ").includes(flag.slice(2))) throw new UsageError(`unknown option ${flag}`);
+  }
+  if (command === "friction update") {
+    if (flags.size === 0) throw new UsageError("friction update requires at least one update flag");
+    const status = flags.get("--status");
+    if (status !== undefined && status !== "open" && status !== "kept" && status !== "reverted") {
+      throw new UsageError("--status must be open, kept or reverted");
+    }
   }
   return { command, operand: operands[0] ?? "" };
 }
@@ -672,9 +682,15 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     case "friction add":
       return { data: await call("POST", "/v1/friction", {
         kind: required("kind"), summary: required("summary"), ruleCode: optional("rule"), laneId: await laneId(),
+        dueDate: optional("due-date"), retroDate: optional("retro-date"),
       }) };
     case "friction list":
-      return { data: await call("GET", withQuery("/v1/friction", { status: optional("status") })) };
+      return { data: await call("GET", withQuery("/v1/friction", { status: optional("status"), kind: optional("kind") })) };
+    case "friction update":
+      return { data: await call("PATCH", `/v1/friction/${encodeURIComponent(operand)}`, {
+        status: optional("status"), kind: optional("kind"), dueDate: optional("due-date"), retroDate: optional("retro-date"),
+        summary: optional("summary"),
+      }) };
     default:
       throw new UsageError("invalid command");
   }

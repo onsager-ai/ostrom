@@ -33,11 +33,11 @@ import {
 } from "./types.ts";
 import type {
   AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, AnalyticsSummary, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
-  FactoryBucket, FactoryDay, FactoryMetrics, FactoryRangeMetrics, FactoryRangeOptions, FactorySeriesBucket, FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendBucketRollup, SpendRollup, SpendSnapshot,
+  FactoryBucket, FactoryDay, FactoryMetrics, FactoryRangeMetrics, FactoryRangeOptions, FactorySeriesBucket, FrictionKind, FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendBucketRollup, SpendRollup, SpendSnapshot,
   GitHubPrCheck, GitHubPrObservation, SemonPricingPilotReport, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
   AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionPublicationEvent, AdoptionSocialProfileSnapshot,
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
-  OwnerInteractionSummary, PilotAttemptReport, PilotMessage, PilotUnjoined, SyncDigestRemindersInput,
+  OwnerInteractionSummary, PilotAttemptReport, PilotMessage, PilotUnjoined, SyncDigestRemindersInput, UpdateFrictionInput,
   DashboardSpendEstimate, DecisionAudit, DecisionAuditAction, DecisionDeliveryStatus, OwnerDecisionAction,
 } from "./types.ts";
 
@@ -243,7 +243,8 @@ export interface SupersedeDecisionInput extends DecisionAction {
 }
 
 export type RecordPolicyEventInput = OptionalFields<Omit<PolicyEvent, "createdAt">, "id" | "laneId" | "detail">;
-export type RecordFrictionInput = OptionalFields<Omit<FrictionEntry, "createdAt">, "id" | "laneId" | "ruleCode" | "status">;
+export type RecordFrictionInput = OptionalFields<Omit<FrictionEntry, "createdAt">,
+  "id" | "laneId" | "ruleCode" | "status" | "dueDate" | "retroDate">;
 export type UpsertBudgetInput = OptionalFields<Omit<Budget, "updatedAt">, "id" | "scopeId" | "enabled">;
 export type UpsertSpendSnapshotInput = Pick<SpendSnapshot, "sessionUid" | "source"> & Partial<Omit<SpendSnapshot, "sessionUid" | "source">>;
 export type UpsertAgentInput = OptionalFields<Omit<Agent, "updatedAt">, "laneId" | "lastSeenAt" | "delegation">;
@@ -500,7 +501,7 @@ const decisionColumns = `id, lane_id AS laneId, authority, category, urgency, ti
 const policyEventColumns = `id, rule_code AS ruleCode, lane_id AS laneId, summary,
   detail_json AS detail, created_at AS createdAt`;
 const frictionColumns = `id, kind, summary, status, lane_id AS laneId, rule_code AS ruleCode,
-  created_at AS createdAt`;
+  created_at AS createdAt, due_date AS dueDate, retro_date AS retroDate`;
 const budgetColumns = `id, scope_kind AS scopeKind, scope_id AS scopeId, period,
   cap_usd AS capUsd, warn_pct AS warnPct, spend_source AS spendSource, enabled, updated_at AS updatedAt`;
 const spendColumns = `session_uid AS sessionUid, source, input_tokens AS inputTokens,
@@ -596,6 +597,14 @@ function validateWeekStart(week: unknown): void {
   const date = new Date(week);
   if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== week) {
     throw new PlatformValidationError("weekStart must be a valid date");
+  }
+}
+
+function optionalFrictionDate(value: unknown, field: string): void {
+  if (value === undefined || value === null) return;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)
+    || new Date(`${value}T00:00:00Z`).toJSON()?.slice(0, 10) !== value) {
+    throw new PlatformValidationError(`${field} must be a valid YYYY-MM-DD date`);
   }
 }
 
@@ -2305,17 +2314,51 @@ export class PlatformStore {
     nonEmpty(input.summary, "summary");
     choice(input.kind, frictionKinds, "kind");
     choice(status, frictionStatuses, "status");
+    optionalFrictionDate(input.dueDate, "dueDate");
+    optionalFrictionDate(input.retroDate, "retroDate");
     optionalText(input.ruleCode, "ruleCode");
     this.validateLane(input.laneId);
-    return this.write<FrictionEntry>(`INSERT INTO friction_entry (id, kind, summary, status, lane_id, rule_code, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING ${frictionColumns}`,
-    id, input.kind, input.summary, status, input.laneId ?? null, input.ruleCode ?? null, this.now());
+    return this.write<FrictionEntry>(`INSERT INTO friction_entry
+      (id, kind, summary, status, lane_id, rule_code, created_at, due_date, retro_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${frictionColumns}`,
+    id, input.kind, input.summary, status, input.laneId ?? null, input.ruleCode ?? null, this.now(),
+    input.dueDate ?? null, input.retroDate ?? null);
   }
 
-  listFriction(filter: { status?: FrictionStatus } = {}): FrictionEntry[] {
-    if (filter.status !== undefined) choice(filter.status, frictionStatuses, "status");
+  listFriction({ status, kind }: { status?: FrictionStatus; kind?: FrictionKind } = {}): FrictionEntry[] {
+    if (status !== undefined) choice(status, frictionStatuses, "status");
+    if (kind !== undefined) choice(kind, frictionKinds, "kind");
     return this.all<FrictionEntry>(`SELECT ${frictionColumns} FROM friction_entry
-      WHERE status = coalesce(?, status) ORDER BY created_at DESC, rowid DESC`, filter.status ?? null);
+      WHERE status = coalesce(?, status) AND kind = coalesce(?, kind)
+      ORDER BY created_at DESC, rowid DESC`, status ?? null, kind ?? null);
+  }
+
+  updateFriction(id: string, { status, kind, dueDate, retroDate, summary }: UpdateFrictionInput): FrictionEntry {
+    nonEmpty(id, "id");
+    if ([status, kind, dueDate, retroDate, summary].every((value) => value === undefined)) {
+      throw new PlatformValidationError("at least one friction update field is required");
+    }
+    if (status !== undefined) choice(status, frictionStatuses, "status");
+    if (kind !== undefined) choice(kind, frictionKinds, "kind");
+    if (summary !== undefined) nonEmpty(summary, "summary");
+    optionalFrictionDate(dueDate, "dueDate");
+    optionalFrictionDate(retroDate, "retroDate");
+    const row = this.get<FrictionEntry>(`UPDATE friction_entry
+      SET status = coalesce(?, status), kind = coalesce(?, kind), summary = coalesce(?, summary),
+        due_date = CASE WHEN ? THEN ? ELSE due_date END,
+        retro_date = CASE WHEN ? THEN ? ELSE retro_date END
+      WHERE id = ? RETURNING ${frictionColumns}`,
+    status ?? null, kind ?? null, summary ?? null,
+    Number(dueDate !== undefined), dueDate ?? null, Number(retroDate !== undefined), retroDate ?? null, id);
+    if (row === null) throw new PlatformNotFoundError(`friction entry ${id} not found`);
+    return row;
+  }
+
+  listStaleRetroActions(): FrictionEntry[] {
+    return this.all<FrictionEntry>(`SELECT ${frictionColumns} FROM friction_entry
+      WHERE kind = 'retro_action' AND status = 'open' AND retro_date IS NOT NULL
+        AND retro_date < (SELECT max(retro_date) FROM friction_entry WHERE kind = 'retro_action' AND retro_date IS NOT NULL)
+      ORDER BY retro_date ASC, due_date ASC, id ASC`);
   }
 
   countOwnerInterventionsByDay(sinceIso?: string): { day: string; count: number }[] {
@@ -2890,7 +2933,7 @@ export class PlatformStore {
         count(*) FILTER (WHERE resolved_at IS NULL) AS openCount FROM policy_event
         GROUP BY rule_code ORDER BY inRangeCount DESC, openCount DESC, ruleCode ASC`, from, to),
       openFriction: this.all(`SELECT id, kind, rule_code AS ruleCode, summary, lane_id AS laneId, created_at AS createdAt
-        FROM friction_entry WHERE status = 'open' ORDER BY created_at DESC, id ASC LIMIT 10`),
+        FROM friction_entry WHERE status = 'open' AND kind != 'retro_action' ORDER BY created_at DESC, id ASC LIMIT 10`),
     };
   }
 

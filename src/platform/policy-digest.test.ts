@@ -12,6 +12,38 @@ const earlier = "2026-11-27T12:00:00.000Z";
 
 const semonSection = (markdown: string) => markdown.split("### Semon cost readout\n\n")[1]?.split("\n") ?? [];
 
+test("the digest flags open actions from earlier retros without counting them as daily friction", (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  const digest = () => generateOwnerDigest(store, { window: "13:00Z", now });
+  const heading = "### Retro actions open across two retros";
+  const correction = store.recordFriction({ kind: "correction", summary: "Clarify scope" });
+  const first = store.recordFriction({ kind: "retro_action", id: "simplify-ci", summary: "Simplify CI",
+    dueDate: "2026-11-26", retroDate: "2026-11-20" });
+  const second = store.recordFriction({ kind: "retro_action", id: "review-timeouts", summary: "Review timeouts",
+    retroDate: "2026-11-20" });
+  store.recordFriction({ kind: "retro_action", summary: "Action with no retro date" });
+  const initial = digest();
+  assert.equal(initial.sections.openFrictionCount, 1);
+  assert.deepEqual(initial.sections.topOpenFriction, correction);
+  assert.deepEqual(initial.sections.staleRetroActions, []);
+  assert(!initial.markdown.includes(heading));
+
+  store.recordFriction({ kind: "retro_action", summary: "Action from the latest retro", retroDate: "2026-11-27", status: "kept" });
+  const stale = digest();
+  assert.deepEqual(stale.sections.staleRetroActions, [second, first]);
+  assert(stale.markdown.includes(heading));
+  assert(stale.markdown.includes("review-timeouts · Retro 2026-11-20 · no due date · Review timeouts"));
+  assert(stale.markdown.includes("simplify-ci · Retro 2026-11-20 · Due 2026-11-26 · Simplify CI"));
+
+  store.updateFriction(first.id, { status: "kept" });
+  assert.deepEqual(digest().sections.staleRetroActions, [second]);
+  store.updateFriction(second.id, { status: "reverted" });
+  const closed = digest();
+  assert.deepEqual(closed.sections.staleRetroActions, []);
+  assert(!closed.markdown.includes(heading));
+});
+
 test("both daily digests render four Semon cost lines and use UTC merges from the canonical repository table", (t) => {
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());

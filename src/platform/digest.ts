@@ -76,7 +76,8 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
   const triageAlerts = policyAlerts.filter(isChiefPmTriageAlert);
   const laneManagerAlerts = policyAlerts.filter(isLaneManagerAlert);
   const reminders = policyAlerts.filter(isDigestReminderAlert);
-  const friction = store.listFriction({ status: "open" });
+  const friction = store.listFriction({ status: "open" }).filter(({ kind }) => kind !== "retro_action");
+  const staleRetroActions = store.listStaleRetroActions();
   const days = window === "weekly" ? 7 : 2;
   const today = Date.parse(`${generatedAt.slice(0, 10)}T00:00:00Z`);
   const since = new Date(today - (days - 1) * 86_400_000).toISOString();
@@ -93,7 +94,7 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
   const sections = {
     decisions, decisionActions, lanes, agents: health.agents, activeRuns: health.activeRuns, stalledRuns: health.stalledRuns,
     waits: health.waits, prs, policyAlerts, interventionsByDay, ownerQuestionCardsByDay, openFrictionCount: friction.length,
-    topOpenFriction: friction[0] ?? null, budgets, spend, githubPrs, adoption, factory,
+    topOpenFriction: friction[0] ?? null, staleRetroActions, budgets, spend, githubPrs, adoption, factory,
   };
   const summary = [
     count(health.pendingOwnerDecisions.length, "pending owner decision"),
@@ -145,6 +146,9 @@ export function generateOwnerDigest(store: PlatformStore, { window, now }: { win
     `Open friction items: ${friction.length}. Top open item: ${markdownText(friction[0]?.summary ?? "None")}.`,
     `Owner interventions by day: ${interventionsByDay.map(({ day, count }) => `${day} (${count})`).join(", ")}.`,
     `Owner question cards by day: ${ownerQuestionCardsByDay.map(({ day, count }) => `${day} (${count})`).join(", ")}.`,
+    ...(staleRetroActions.length ? ["### Retro actions open across two retros",
+      bullets(staleRetroActions.map(({ id, retroDate, dueDate, summary }) =>
+        `${markdownText(id)} · Retro ${retroDate} · ${dueDate === null ? "no due date" : `Due ${dueDate}`} · ${markdownText(summary)}`))] : []),
     ...(adoption.products.length ? [`### Open-source adoption
 Non-1P I/PR 7d (after exclusions; affiliation may be unknown). Adoption signals: stars, unique visitors, and non-1P issues/PRs. Cloners 7d and npm 7d: includes our own hosts/CI, not adoption.
 
