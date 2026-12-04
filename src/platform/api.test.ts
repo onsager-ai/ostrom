@@ -13,6 +13,7 @@ import { runOstromCli } from "./ostrom-cli.ts";
 import { dispatchPlatformRequest, PlatformApiClient, PlatformApiError, startPlatformApiServer, type AnalyticsSummaryResponse } from "./api.ts";
 import { availabilityReader } from "./availability.ts";
 import { unknownBuild } from "./build.ts";
+import { startPlatformDashboard } from "./dashboard.ts";
 import type { generateOwnerDigest } from "./digest.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import type { HostMetricsReadout } from "./host-metrics.ts";
@@ -23,6 +24,7 @@ import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-poli
 import type { OrchestratorHost } from "./orchestrator-adapter.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
+import { semonCompletenessFixture, semonFixtureToken, semonFixtureUrl, semonPilotFixture, semonSpendFixture } from "./semon-api.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
@@ -38,11 +40,12 @@ const entry = {
 async function fixture(
   t: TestContext, now: () => Date | string = () => new Date(), env?: NodeJS.ProcessEnv,
   fetchAccessJwks?: NonNullable<Parameters<typeof startPlatformApiServer>[0]["fetchAccessJwks"]>,
+  semonFetch = fetch,
 ) {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-api-"));
   const socketPath = join(directory, "api.sock");
   const store = PlatformStore.open(":memory:", { now });
-  const server = await startPlatformApiServer({ store, socketPath, fetchAccessJwks,
+  const server = await startPlatformApiServer({ store, socketPath, fetchAccessJwks, semonFetch,
     ...(env === undefined ? { env: {
       ...process.env, OSTROM_PROMETHEUS_URL: undefined, OSTROM_ALERTMANAGER_URL: undefined, OSTROM_QUALITY_AUDITS_PATH: undefined,
     } }
@@ -58,6 +61,72 @@ async function fixture(
   });
   return { store, socketPath, client: new PlatformApiClient(socketPath) };
 }
+
+test("Semon sync stays on the private socket and reports configuration and upstream failures", async (t) => {
+  const calls: string[] = [];
+  const complete = semonCompletenessFixture();
+  const pilot = semonPilotFixture();
+  const { socketPath, client } = await fixture(t, undefined, {}, undefined, async (input) => {
+    const path = new URL(String(input)).pathname;
+    calls.push(path);
+    if (path.endsWith("/spend")) return Response.json(semonSpendFixture());
+    if (path.endsWith("/completeness")) return Response.json(complete);
+    if (path.endsWith("/pilot-attempts")) return Response.json({ ...pilot, attempts: Array(1001).fill(pilot.attempts[0]) });
+    return new Response(null, { status: 503 });
+  });
+  const { tokenFile } = semonFixtureToken(dirname(socketPath));
+  const route = "/v1/semon/sync";
+  const config = { baseUrl: semonFixtureUrl, tokenFile };
+  await assert.rejects(client.request("POST", route, { ...config, tokenFile: "relative.json" }),
+    { status: 400, message: "tokenFile must be an absolute path" });
+  await assert.rejects(client.request("POST", route, { ...config, baseUrl: "http://semon.example.test" }), { status: 400 });
+  assert.equal(calls.length, 0);
+  await assert.rejects(client.request("POST", route, config), {
+    status: 502, message: "Semon /api/analytics/owner-interactions?days=35: upstream HTTP 503",
+  });
+  assert.deepEqual(await client.request("GET", "/v1/semon/analytics"), {
+    snapshots: [], completeness: null, pilotAttempts: null, parity: [],
+  });
+
+  await client.request("POST", route, { ...config, endpoints: "spend,completeness,pilot-attempts" });
+  const analytics = await client.request<{
+    snapshots: Record<string, unknown>[]; completeness: typeof complete;
+    pilotAttempts: { byCohort: unknown[]; totals: typeof pilot.totals }; parity: unknown[];
+  }>("GET", "/v1/semon/analytics");
+  assert.equal(analytics.snapshots.length, 3);
+  assert(analytics.snapshots.every((snapshot) => !("payloadJson" in snapshot)));
+  assert.equal(analytics.completeness.sources.codex.last_ingest_utc, complete.sources.codex.last_ingest_utc);
+  assert.deepEqual(analytics.pilotAttempts.totals, pilot.totals);
+  assert.equal(analytics.pilotAttempts.byCohort.length, 1);
+  assert(!("attempts" in analytics.pilotAttempts));
+  assert(!("unjoined" in analytics.pilotAttempts));
+  assert.deepEqual(await client.request("GET", "/v1/semon/parity?kind=spend&limit=1"), analytics.parity);
+  await assert.rejects(client.request("GET", "/v1/semon/parity?kind=other"), { status: 400 });
+  await assert.rejects(client.request("GET", "/v1/semon/parity?limit=601"), { status: 400 });
+  const readout = await client.request<{ spend: { asOf: string }; sourceFreshness: SourceFreshness[] }>("GET", "/v1/dashboard");
+  assert.equal(readout.spend.asOf, complete.sources.codex.last_ingest_utc);
+  assert.equal(readout.sourceFreshness.find(({ key }) => key === "semon:t3")?.lastSuccessAt, complete.sources.t3.last_ingest_utc);
+
+  complete.schema = "semon-analytics-completeness/v2";
+  await assert.rejects(client.request("POST", route, { ...config, endpoints: "completeness" }), {
+    status: 502, message: "Semon /api/analytics/completeness: invalid schema",
+  });
+  const dashboard = await startPlatformDashboard({ socketPath });
+  try {
+    const dashboardUrl = new URL(dashboard.url);
+    const token = new URLSearchParams(dashboardUrl.hash.slice(1)).get("token");
+    const count = calls.length;
+    const result = await fetch(new URL(route, dashboardUrl), {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(config),
+    });
+    assert.equal(result.status, 405);
+    assert.equal(result.headers.get("allow"), "GET");
+    await result.text();
+    assert.equal(calls.length, count);
+  } finally {
+    await dashboard.close();
+  }
+});
 
 test("dashboard and health summary include the optional host metrics readout", async (t) => {
   const { store, client } = await fixture(t, undefined, {});

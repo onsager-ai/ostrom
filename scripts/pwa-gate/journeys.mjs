@@ -45,29 +45,35 @@ async function openDetail(page, titleLink, title) {
   await heading(page.locator(".inbox-pane"), "Recommendation").waitFor();
 }
 
-async function homeDecision(page, kind) {
+async function homeDecision(page, kind, { phone }) {
   const title = link(page.locator(".pulse-decisions"), internalTitle);
   await title.waitFor();
-  const scroll = await title.evaluate((node) => {
-    const { top, height } = node.getBoundingClientRect();
-    window.scrollTo(0, Math.max(0, window.scrollY + top - height - 80));
-    return window.scrollY;
-  });
-  fixture(scroll > 4, "Home fixture must allow a nonzero scroll with the decision title reachable");
-  // Read scroll immediately before activation so an offscreen click cannot create a false pass.
-  await title.click({ trial: true });
-  const before = await page.evaluate(() => window.scrollY);
-  assert(before > 4, "The decision title should remain reachable with Home scrolled");
+  let before;
+  if (phone) {
+    await title.evaluate((node) => {
+      const { top, height } = node.getBoundingClientRect();
+      window.scrollTo(0, Math.max(0, window.scrollY + top - height - 80));
+    });
+    // Read scroll immediately before activation so an offscreen click cannot create a false pass.
+    await title.click({ trial: true });
+    before = await page.evaluate(() => window.scrollY);
+    assert(before > 4, "The decision title should remain reachable with Home scrolled");
+  }
   await openDetail(page, title, internalTitle);
   await pressBack(page, kind, "Home");
   await at(page, "#home");
   await title.waitFor();
-  await page.waitForFunction((y) => Math.abs(window.scrollY - y) <= 2, before);
+  if (phone) await page.waitForFunction((y) => Math.abs(window.scrollY - y) <= 2, before);
 }
 
-async function pendingDecision(page, kind) {
-  await moreButton(page).click();
-  await moreDecisions(page).click();
+async function pendingDecision(page, kind, { phone }) {
+  if (phone) {
+    await moreButton(page).click();
+    await moreDecisions(page).click();
+  } else {
+    const desktopNav = page.getByRole("navigation", { name: "More places", exact: true });
+    await link(desktopNav, "Decisions").click();
+  }
   await at(page, "#decisions");
   const folder = page.getByRole("group", { name: "Decision folders" });
   const pending = folder.getByRole("button", { name: "Pending", exact: true, pressed: true });
@@ -183,7 +189,16 @@ async function alertSheet(page, dismiss) {
   await row.waitFor();
 }
 
-async function deliveryToday(page, { day, timeZone }) {
+async function requireTodayRange(page, phone) {
+  if (phone) {
+    await button(page.locator(".analytics-topbar-controls"), /^Today(?:$|,)/).waitFor();
+  } else {
+    const range = page.getByRole("group", { name: "Analytics time range" });
+    await range.getByRole("button", { name: "Today", exact: true, pressed: true }).waitFor();
+  }
+}
+
+async function deliveryToday(page, { day, timeZone, phone }) {
   const shipped = tile(page, "Shipped today");
   const factory = await fixtureJson(page, `/v1/factory?range=today&tz=${encodeURIComponent(timeZone)}`);
   const fixtureCount = factory.ownerInteractionsPerUnit?.shippedUnits;
@@ -193,25 +208,27 @@ async function deliveryToday(page, { day, timeZone }) {
   assert.match(count, /^[1-9][\d,]*$/, "Fixture should show a populated shipped count");
   await shipped.click();
   await view(page, "analytics").waitFor();
-  await button(page.locator(".analytics-topbar-controls"), /^Today(?:$|,)/).waitFor();
+  await requireTodayRange(page, phone);
   const units = kpi(page, "delivery", "Shipped Units");
   assert.equal(await units.locator(".kpi-val").innerText(), count);
   assert.match(await units.innerText(), /merged PRs?.*completed goals?/s, "The count should describe what shipped");
   const chart = page.locator('#analytics-delivery [data-metric="shippedUnits"]');
   await chart.locator(".analytics-plot").waitFor();
-  const inspected = await page.locator("#analytics-delivery .analytics-scrub-short").getAttribute("title");
+  const scrub = page.locator("#analytics-delivery .analytics-scrub-label");
+  const inspected = phone ? await scrub.locator(".analytics-scrub-short").getAttribute("title")
+    : await scrub.locator(".analytics-scrub-full").innerText();
   assert(inspected?.includes(day) && inspected.includes(timeZone),
     `Delivery chart should show ${day} in ${timeZone}. Saw ${inspected}`);
   await pressBack(page, "app", "Home");
   await at(page, "#home");
 }
 
-async function costFromHome(page) {
+async function costFromHome(page, { phone }) {
   const spend = tile(page, "Today's spend");
   const amount = await spend.locator("strong").innerText();
   await spend.click();
   await view(page, "analytics").waitFor();
-  await button(page.locator(".analytics-topbar-controls"), /^Today(?:$|,)/).waitFor();
+  await requireTodayRange(page, phone);
   const today = kpi(page, "cost", "Today's spend");
   assert.match(amount, /^\$[\d,.]+$/, "Fixture should have metered spend today");
   assert.equal(await today.locator(".kpi-val").innerText(), amount);
@@ -230,9 +247,15 @@ async function costFromHome(page) {
   const chart = page.locator('#analytics-cost [data-metric="pricedUsd"]');
   await heading(chart, /(?:Hourly|Daily) Metered Spend/).waitFor();
   await chart.locator(".analytics-plot").waitFor();
-  await button(page, "About this tab").click();
-  await page.locator(".analytics-info-popover").getByText(/(?:hours|days|rollups?).*(?:UTC|GMT|\/)/i).waitFor();
-  await button(page, "About this tab").click();
+  const clockScope = /(?:hours|days|rollups?).*(?:UTC|GMT|\/)/i;
+  if (phone) {
+    const about = button(page, "About this tab");
+    await about.click();
+    await page.locator(".analytics-info-popover").getByText(clockScope).waitFor();
+    await about.click();
+  } else {
+    await page.locator("#analytics-cost .analytics-meta-note").filter({ hasText: clockScope }).waitFor();
+  }
   const byLane = page.locator("#analytics-cost .band, #analytics-cost .analytics-card").filter({
     has: heading(page, "Spend by Lane"),
   });
@@ -335,10 +358,10 @@ async function phoneChrome(page) {
 }
 
 const journeys = [
-  ["owner-home-app-back", "#home", (page) => homeDecision(page, "app")],
-  ["owner-home-browser-back", "#home", (page) => homeDecision(page, "browser")],
-  ["owner-pending-app-back", "#home", (page) => pendingDecision(page, "app")],
-  ["owner-pending-browser-back", "#home", (page) => pendingDecision(page, "browser")],
+  ["owner-home-app-back", "#home", (page, settings) => homeDecision(page, "app", settings)],
+  ["owner-home-browser-back", "#home", (page, settings) => homeDecision(page, "browser", settings)],
+  ["owner-pending-app-back", "#home", (page, settings) => pendingDecision(page, "app", settings)],
+  ["owner-pending-browser-back", "#home", (page, settings) => pendingDecision(page, "browser", settings)],
   ["owner-all-titles", "#home", allDecisionTitles],
   ["owner-external-tab", "#home", externalShortcut],
   ["owner-reply-draft", "#home", replyDraftAndReturn],
@@ -352,40 +375,40 @@ const journeys = [
   ["phone-chrome", "#home", phoneChrome],
 ];
 
-export async function captureJourneys(browser, candidateUrl, output, viewport) {
+export async function captureJourneys(browser, candidateUrl, output, { viewport, now, timeZone }) {
   const results = [];
-  const now = new Date(process.env.PWA_GATE_NOW);
-  const timeZone = process.env.PWA_GATE_TIME_ZONE || process.env.TZ || "UTC";
-  const settings = { viewport, timezoneId: timeZone };
+  const browserName = browser.browserType().name();
+  const phone = viewport.width <= 720;
   const app = new URL(candidateUrl);
   fixture(app.protocol === "http:" && app.hostname === "127.0.0.1", "Journeys require the disposable loopback fixture");
-  fixture(Number.isFinite(now.getTime()), "Journeys require the preview fixture's PWA_GATE_NOW clock");
+  fixture(Number.isFinite(now.getTime()), "Journeys require the preview fixture's clock");
   const day = new Intl.DateTimeFormat("sv-SE", {
     timeZone, calendar: "iso8601", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(now);
 
   for (const [name, hash, check] of journeys) {
-    const state = { name, width: viewport.width, day, timeZone, status: "setup-error" };
+    if (!phone && name === "phone-chrome") continue;
+    const state = { name, browser: browserName, ...viewport, day, timeZone, status: "setup-error" };
     results.push(state);
     let context;
     let page;
     try {
-      context = await browser.newContext({ ...settings, baseURL: app.origin });
+      context = await browser.newContext({ viewport, timezoneId: timeZone, locale: "en-US", baseURL: app.origin });
       page = await context.newPage();
       page.setDefaultTimeout(4_000);
       await page.clock.setFixedTime(now);
       const response = await page.goto(new URL(hash, app).href, { timeout: 8_000 });
       if (!response?.ok()) throw new Error(`Preview navigation returned HTTP ${response?.status()}`);
-      await at(page, hash);
       state.status = "product-failure";
-      await check(page, { day, now, timeZone });
+      await at(page, hash);
+      await check(page, { day, now, timeZone, phone });
       state.status = "passed";
     } catch (error) {
       if (error instanceof FixtureMissing) state.status = "setup-error";
       state.error = error.message;
       if (page && !page.isClosed()) {
         state.hash = new URL(page.url()).hash;
-        const screenshot = `candidate/journey-${name}-${viewport.width}.png`;
+        const screenshot = `journeys/${browserName}/${name}-${viewport.width}.png`;
         try {
           await page.screenshot({ path: join(output, screenshot), animations: "disabled", timeout: 4_000 });
           state.screenshot = screenshot;
@@ -396,7 +419,8 @@ export async function captureJourneys(browser, candidateUrl, output, viewport) {
     } finally {
       await context?.close();
     }
-    console.log(`journey ${name} ${viewport.width}: ${state.status}`);
+    console.log(`${browserName} journey ${name} ${viewport.width}: ${state.status}`);
+    if (state.error) console.log(state.error.split("\n")[0]);
   }
   return results;
 }

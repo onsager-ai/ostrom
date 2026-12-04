@@ -1,4 +1,5 @@
 import { normalizeUtcTimestamp, type SemonDigestCost } from "./spend-digest-cost.ts";
+import { parseSemonAnalytics, semonSources, type SemonCompleteness } from "./semon-api.ts";
 import type { PlatformStore } from "./store.ts";
 import type { AdoptionSummary, FactoryRangeMetrics } from "./types.ts";
 
@@ -67,9 +68,42 @@ export function semonSourceFreshness(digest: SemonDigestCost | null, now: Date |
   });
 }
 
+export function readLiveSemonCompleteness(store: PlatformStore, digest: SemonDigestCost | null): SemonCompleteness | null {
+  const snapshot = store.getSemonAnalyticsSnapshot("completeness");
+  if (snapshot === null || (digest !== null && Date.parse(snapshot.generatedAt) <= Date.parse(digest.generated_at_utc))) return null;
+  return parseSemonAnalytics("completeness", JSON.parse(snapshot.payloadJson));
+}
+
+export function liveSemonSpendIngestAt(report: SemonCompleteness | null): string | null {
+  if (report === null) return null;
+  return maxValidIso(semonSources.filter((key) => key !== "t3").map((key) => report.sources[key].last_ingest_utc));
+}
+
+function liveSemonSourceFreshness(report: SemonCompleteness, now: Date | string): SourceFreshness[] {
+  const entries = semonSources.map((key): SourceFreshness => {
+    const { last_ingest_utc, lag_minutes } = report.sources[key];
+    const coverageUnverified = key === "claude" || key === "kiro";
+    const silent = coverageUnverified && report.alerts[`${key}_silent_over_24h_with_t3_runs`];
+    const entry = sourceFreshness(`semon:${key}`, `Semon · ${semonLabels.get(key)}`, "semon",
+      last_ingest_utc === null ? null : new Date(last_ingest_utc).toISOString(), now,
+      silent ? "Semon recorded T3 runs without provider ingest in the last 24 hours" : null);
+    if (silent) return entry;
+    const stale = entry.stale || (lag_minutes !== null && lag_minutes > STALE_THRESHOLD_MS / 60_000);
+    if (stale && coverageUnverified) {
+      return { ...entry, status: "coverage_unknown", stale: false,
+        cause: "Coverage unknown — Semon reported no provider silence with T3 activity" };
+    }
+    return { ...entry, stale, status: entry.status === "fresh" && stale ? "stale" : entry.status };
+  });
+  if (report.alerts.unpriced_exceeds_5pct) {
+    entries.push(sourceFreshness("semon:pricing", "Semon · Pricing", "semon", null, now, "More than 5% of Semon tokens were unpriced in the last 24 hours"));
+  }
+  return entries;
+}
+
 export function readSemonFreshness(store: PlatformStore, now: Date | string,
-  report = store.latestSemonDigestCost(new Date(now).toISOString())): SourceFreshness[] {
-  const entries = new Map(semonSourceFreshness(report, now)
+  report = store.latestSemonDigestCost(new Date(now).toISOString()), live = readLiveSemonCompleteness(store, report)): SourceFreshness[] {
+  const entries = new Map((live === null ? semonSourceFreshness(report, now) : liveSemonSourceFreshness(live, now))
     .map((entry) => [entry.key, entry]));
   const rollupAt = store.latestSemonSpendRollupAt();
   if (rollupAt !== null) {
@@ -115,9 +149,9 @@ export function readFactoryFreshness(store: PlatformStore, now: Date | string,
   ];
 }
 
-export function readSourceFreshness(store: PlatformStore, now: Date | string): SourceFreshness[] {
+export function readSourceFreshness(store: PlatformStore, now: Date | string, semon = readSemonFreshness(store, now)): SourceFreshness[] {
   const goalsAt = maxValidIso(store.listGoals().map(({ updatedAt }) => updatedAt));
-  const entries = [...hostFreshness(store, now), ...readSemonFreshness(store, now), githubFreshness(store, now),
+  const entries = [...hostFreshness(store, now), ...semon, githubFreshness(store, now),
     sourceFreshness("goals", "Lane goals", "goals", goalsAt, now),
     adoptionFreshness(store.readAdoptionSummary(new Date(now).toISOString()), now), ...interactionFreshness(store, now)];
   return [...new Map(entries.map((entry) => [entry.key, entry])).values()];

@@ -1,9 +1,21 @@
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+
 import { captureJourneys } from "./pwa-gate/journeys.mjs";
+import { validateSanitizedFixture } from "./pwa-gate/sanitize-fixture.mjs";
 
 const [, , candidateUrl, output, candidateSha, baseSha, baseUrl] = process.argv;
+const fixture = process.env.PWA_GATE_FIXTURE
+  ? validateSanitizedFixture(JSON.parse(await readFile(process.env.PWA_GATE_FIXTURE, "utf8")))
+  : undefined;
+const now = Date.parse(process.env.PWA_GATE_NOW ?? fixture?.capturedAt ?? new Date().toISOString());
+if (!Number.isFinite(now) || (fixture && now !== Date.parse(fixture.capturedAt))) {
+  throw new Error("The audit clock must match the fixture capture time");
+}
+const timeZone = fixture?.timeZone ?? "Asia/Shanghai";
+const decisionRoute = fixture ? "#decisions/decision/decision-1" : "#decisions/decision/mobile-release";
+const homeHeadline = fixture ? "2 things need you" : "1 thing needs you";
 const releaseRoute = "#lane/release-engineering";
 const releaseCard = `a.fleet-card[href="${releaseRoute}"]`;
 const flows = [
@@ -11,12 +23,21 @@ const flows = [
     await page.locator('#view[data-view-ready="home"]').waitFor();
     if (label === "base") return;
     const hero = page.locator(".pulse-hero");
-    const title = hero.getByRole("heading", { name: /^\d+ things? needs? you$/ });
+    const title = hero.getByRole("heading", { name: homeHeadline, exact: true });
     await title.waitFor();
     const pending = await hero.locator(".pulse-decision").count();
     const expected = pending === 1 ? "1 thing needs you" : `${pending} things need you`;
     if (await title.innerText() !== expected) throw new Error("Home owner count disagrees with its list");
     await hero.getByText("Approve the mobile release", { exact: true }).waitFor();
+    await hero.locator(`a[href="${decisionRoute}"]`).waitFor();
+    if (fixture) {
+      await page.locator(".pulse-tile").filter({ hasText: "Shipped today" }).locator('strong:text-is("4")').waitFor();
+      const signIn = hero.getByRole("link", { name: "Sign in · Sign in to review the demo" });
+      await signIn.waitFor();
+      if (await signIn.getAttribute("href") !== "https://example.test/sign-in" ||
+          await signIn.getAttribute("target") !== "_blank") throw new Error("Missing external sign-in action");
+      await page.locator('#snapshot-age:text-is("3 sources stale")').waitFor();
+    }
     const stats = page.locator(".pulse-stats .pulse-stat-tile");
     if (await stats.count() !== 6 || !(await stats.filter({ hasText: "Owner interactions" }).isVisible())
       || /interactions/i.test(await hero.innerText()) || /of 6 clear|Area Status/.test(await page.locator("#view").innerText())) {
@@ -29,6 +50,10 @@ const flows = [
     }
   }],
   ["lanes", "#lanes", async (page, label) => {
+    if (label === "candidate") {
+      await page.locator('.pulse-stats a[href="#lanes"]').click();
+      await page.waitForURL((url) => url.hash === "#lanes");
+    }
     await page.getByText("Waiting on Worker", { exact: true }).waitFor();
     await page.getByText("Waiting on CI", { exact: true }).waitFor();
     await page.getByRole("button", { name: "All lanes", exact: true }).click();
@@ -55,7 +80,7 @@ const flows = [
     await page.locator('#view[data-view-ready="lane-detail"]').getByRole("button", { name: "Inspect session", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Session Inspector", exact: true });
     await dialog.getByText("Release Engineering Manager", { exact: true }).waitFor();
-    await dialog.getByRole("link", { name: /Prepare mobile release/ }).waitFor();
+    await dialog.getByText(/Prepare mobile release/).waitFor();
   }],
 ];
 
@@ -203,19 +228,25 @@ if (!candidateUrl || !output || !candidateSha || !baseSha || !process.env.DUHEM_
   throw new Error("Usage: DUHEM_SIDECAR_DIR=… node scripts/pwa-gate-audit.mjs <candidate-url> <output-dir> <candidate-sha> <base-sha> [base-url]");
 }
 
-const states = flows.flatMap(([flow, hash, settle]) => {
-  const viewports = [[360, 800], [390, 844], [728, 900], [1280, 900]];
-  return viewports.flatMap(([width, height]) =>
-    ["light", "dark"].map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme })));
-});
+const viewports = [[360, 800], [390, 844], [430, 932], [728, 900], [1280, 900]];
+const journeyViewports = viewports.filter(([width]) => [390, 430, 1280].includes(width));
+const colorSchemes = ["light", "dark"];
+function statesFor(selectedFlows, widths) {
+  return selectedFlows.flatMap(([flow, hash, settle]) => widths.flatMap(([width, height]) =>
+    colorSchemes.map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme }))));
+}
+const chromiumStates = statesFor(flows, viewports);
+const chromiumJourneyViewports = viewports.filter(([width]) => [360, 390, 430, 1280].includes(width));
+const webkitStates = statesFor(flows.filter(([flow]) => ["home", "lanes", "analytics"].includes(flow)), journeyViewports);
 
 // Earlier dashboard versions have one scrolling page. Their Analytics sample is already complete.
-async function inspectAnalyticsTabs(page, state, label) {
+async function inspectAnalyticsTabs(page, state, label, visual) {
   const tabList = page.locator('#view .analytics-switch[role="tablist"]');
   const picker = page.locator(".analytics-picker-btn");
   const mobile = await picker.isVisible();
   if (!mobile && !(await tabList.isVisible())) return;
   const inspectTab = async (name) => {
+    if (!visual) return;
     const audit = await page.evaluate(inspectPage);
     state.issues.push(...audit.issues.map((issue) => ({ ...issue, tab: name })));
   };
@@ -248,6 +279,15 @@ async function inspectAnalyticsTabs(page, state, label) {
   await selectRange("Custom");
   await inspectTab("Delivery · custom range");
   await selectRange("7d");
+  if (label === "candidate" && fixture) {
+    const comparison = page.locator("#analytics-delivery .analytics-compare-note");
+    const daily = comparison.filter({ hasText: "Comparing 6 complete days vs prior 6" });
+    await daily.waitFor();
+    await selectRange("Today");
+    await comparison.filter({ hasText: "22 complete hours so far" }).waitFor();
+    await selectRange("7d");
+    await daily.waitFor();
+  }
   for (const name of ["Cost", "Quality", "Adoption"]) {
     if (mobile) {
       await picker.click();
@@ -299,12 +339,13 @@ async function inspectPhoneHeaders(page) {
   }
 }
 
-async function inspectHomeAlerts(page, state, label) {
+async function inspectHomeAlerts(page, state, label, visual) {
   const disclosure = page.locator(".pulse-problems-btn");
   const sheet = page.locator("#pulse-alert-sheet");
-  if (!(await disclosure.isVisible()) || !(await sheet.count())) return;
+  if (label === "base" && (!(await disclosure.isVisible()) || !(await sheet.count()))) return;
   const initiallyExpanded = (await disclosure.getAttribute("aria-expanded")) === "true";
   const save = async (section) => {
+    if (!visual) return;
     const audit = await page.evaluate(inspectPage);
     state.issues.push(...audit.issues.map((issue) => ({ ...issue, section })));
     if (state.width === 390) {
@@ -315,85 +356,148 @@ async function inspectHomeAlerts(page, state, label) {
   };
   if (!initiallyExpanded) await disclosure.click();
   await save("alerts");
-  const firstAlert = page.locator("#pulse-problems-list .pulse-row").first();
-  if (!(await firstAlert.isVisible())) throw new Error("Expanded Home alerts are hidden");
-  await firstAlert.click();
+  const alerts = page.locator("#pulse-problems-list .pulse-row");
+  const alert = fixture && label === "candidate"
+    ? alerts.filter({ hasText: "Codex data 4h behind · Semon · by 23:00" }) : alerts.first();
+  await alert.click();
   await page.locator("#pulse-alert-sheet[open]").waitFor();
+  if (fixture && label === "candidate") {
+    await sheet.getByRole("heading", { name: "Codex data 4h behind", exact: true }).waitFor();
+    await sheet.getByText("by 23:00", { exact: true }).waitFor();
+  }
   await save("alert-detail");
-  await page.keyboard.press("Escape");
+  await page.locator("#pulse-alert-close").click();
   await sheet.waitFor({ state: "hidden" });
   if (!initiallyExpanded) await disclosure.click();
 }
 
-async function capture(browser, label, url) {
+async function homeDecision(page) {
+  await page.locator(`.pulse-hero a[href="${decisionRoute}"]`).click();
+  await page.waitForURL((url) => url.hash === decisionRoute);
+  await page.locator("#view .inbox-pane").getByRole("heading", { name: "Approve the mobile release", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Back to Home", exact: true }).click();
+  await page.locator('#view[data-view-ready="home"] .pulse-hero').getByRole("heading", { name: homeHeadline, exact: true }).waitFor();
+  await page.waitForURL((url) => url.hash === "#home");
+}
+
+async function lanesRoundTrip(page) {
+  await page.locator(releaseCard).click();
+  await page.waitForURL((url) => url.hash === releaseRoute);
+  await page.getByRole("heading", { name: "Weekly Goal", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Back to Lanes", exact: true }).click();
+  await page.locator(`#view[data-view-ready="lanes"] ${releaseCard}`).waitFor();
+  await page.waitForURL((url) => url.hash === "#lanes");
+}
+
+async function systemFreshness(page) {
+  await page.locator('.pulse-stats a[href="#system"]').click();
+  const visibleHosts = page.getByRole("tabpanel", { name: "Hosts", exact: true });
+  for (const name of ["host-alpha", "host-beta", "host-control"]) {
+    await visibleHosts.getByRole("heading", { name, exact: true }).waitFor();
+  }
+  const codex = visibleHosts.locator('.freshness-source[data-state="stale"]').filter({ hasText: "Semon · Codex" });
+  await codex.getByText("Codex 4h old", { exact: true }).waitFor();
+  await visibleHosts.locator('.freshness-source[data-state="stale"]').getByText("GitHub PRs", { exact: true }).waitFor();
+  await visibleHosts.locator('.freshness-source[data-state="fresh"]').getByText("T3 · host-beta", { exact: true }).waitFor();
+  const phoneFreshness = page.getByRole("button", { name: "Source freshness", exact: true });
+  await (await phoneFreshness.isVisible() ? phoneFreshness : page.locator("#snapshot-age")).click();
+  const dialog = page.locator("#freshness-sheet[open]");
+  await dialog.getByText("Semon · Codex", { exact: true }).waitFor();
+  await dialog.locator("#freshness-close").click();
+  await dialog.waitFor({ state: "hidden" });
+}
+
+async function capture(browser, label, url, states, visual = true) {
   const report = { expectedStates: states.length, states: [], errors: [] };
-  await mkdir(join(output, label), { recursive: true });
+  const folder = visual ? label : "webkit";
+  await mkdir(join(output, folder), { recursive: true });
   for (const { flow, hash, settle, width, height, colorScheme } of states) {
     const state = { flow, width, height, colorScheme, issues: [], errors: [] };
     report.states.push(state);
-    const context = await browser.newContext({ viewport: { width, height }, colorScheme });
+    const context = await browser.newContext({ viewport: { width, height }, colorScheme, timezoneId: timeZone, locale: "en-US" });
     try {
       const page = await context.newPage();
+      await page.clock.setFixedTime(now);
       page.on("pageerror", (error) => state.errors.push(error.message));
       page.on("console", (message) => {
         if (message.type() === "error") state.errors.push(message.text());
       });
       page.setDefaultTimeout(8_000);
-      const response = await page.goto(new URL(hash, url).href);
+      const start = flow === "lanes" && label === "candidate" ? "#home" : hash;
+      const response = await page.goto(new URL(start, url).href);
       if (!response?.ok()) throw new Error(`Preview navigation returned ${response?.status()}`);
       await settle(page, label);
       await page.evaluate(async () => {
         await document.fonts.ready;
         window.scrollTo(0, 0);
       });
-      Object.assign(state, await page.evaluate(inspectPage));
-      if (state.viewport.width !== width || state.viewport.height !== height || !state.targets || !state.textSamples) {
-        throw new Error("Missing audit coverage for the expected viewport");
+      if (visual) {
+        Object.assign(state, await page.evaluate(inspectPage));
+        if (state.viewport.width !== width || state.viewport.height !== height || !state.targets || !state.textSamples) {
+          throw new Error("Missing audit coverage for the expected viewport");
+        }
       }
-      const screenshot = `${label}/${flow}-${width}-${colorScheme}.png`;
+      const screenshot = `${folder}/${flow}-${width}-${colorScheme}.png`;
       const path = join(output, screenshot);
       await page.screenshot({ path, fullPage: true, animations: "disabled" });
       if (!(await stat(path)).size) throw new Error("Audit screenshot is empty");
       state.screenshot = screenshot;
       if (flow === "home") {
-        await inspectHomeAlerts(page, state, label);
-        if (label === "candidate" && width <= 720) await inspectPhoneHeaders(page);
+        await inspectHomeAlerts(page, state, label, visual);
+        if (label === "candidate" && fixture) await systemFreshness(page);
+        if (label === "candidate" && visual && width <= 720) await inspectPhoneHeaders(page);
+        if (label === "candidate") {
+          await page.goto(new URL("#home", url).href);
+          await page.locator('#view[data-view-ready="home"]').waitFor();
+          await homeDecision(page);
+        }
       }
-      if (flow === "analytics") await inspectAnalyticsTabs(page, state, label);
+      if (flow === "lanes" && label === "candidate") await lanesRoundTrip(page);
+      if (flow === "analytics") await inspectAnalyticsTabs(page, state, label, visual);
     } catch (error) {
       state.errors.push(error.message);
     } finally {
       await context.close();
     }
-    console.log(`${label} ${flow} ${width} ${colorScheme}: ${state.issues.length} audit findings, ${state.errors.length} errors`);
+    console.log(`${folder} ${flow} ${width} ${colorScheme}: ${state.issues.length} audit findings, ${state.errors.length} errors`);
   }
   report.passed = report.states.every((state) => state.issues.length === 0 && state.errors.length === 0);
   return report;
 }
 
-let candidate = { expectedStates: states.length, states: [], errors: [], passed: false };
-let base;
-try {
-  // Run the exact Chromium and Playwright shipped with the pinned Duhem release.
-  const playwright = join(process.env.DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs");
-  const { chromium } = await import(pathToFileURL(playwright).href);
-  const browser = await chromium.launch();
+const playwright = join(process.env.DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs");
+const { chromium, webkit } = await import(pathToFileURL(playwright).href);
+
+async function runBrowser(type, states, sizes, visual) {
+  const empty = { expectedStates: states.length, states: [], errors: [], passed: false };
+  let candidate = empty;
+  let base;
   try {
-    candidate = await capture(browser, "candidate", candidateUrl);
-    candidate.journeys = [];
-    for (const viewport of [{ width: 360, height: 800 }, { width: 390, height: 844 }]) {
-      candidate.journeys.push(...await captureJourneys(browser, candidateUrl, output, viewport));
+    const browser = await type.launch();
+    try {
+      candidate = await capture(browser, "candidate", candidateUrl, states, visual);
+      candidate.journeys = [];
+      for (const [width, height] of sizes) {
+        candidate.journeys.push(...await captureJourneys(browser, candidateUrl, output, {
+          viewport: { width, height }, now: new Date(now), timeZone,
+        }));
+      }
+      candidate.passed &&= candidate.journeys.every(({ status }) => status === "passed");
+      if (visual && baseUrl) base = await capture(browser, "base", baseUrl, states);
+    } finally {
+      await browser.close();
     }
-    candidate.passed &&= candidate.journeys.every(({ status }) => status === "passed");
-    if (baseUrl) base = await capture(browser, "base", baseUrl);
-  } finally {
-    await browser.close();
+  } catch (error) {
+    candidate.errors.push(error.message);
   }
-} catch (error) {
-  candidate.errors.push(error.message);
+  return { candidate, base };
 }
 
-const pairs = states.map(({ flow, width, height, colorScheme }, index) => ({
+const [{ candidate, base }, { candidate: webkitReport }] = await Promise.all([
+  runBrowser(chromium, chromiumStates, chromiumJourneyViewports, true),
+  runBrowser(webkit, webkitStates, journeyViewports, false),
+]);
+const pairs = chromiumStates.map(({ flow, width, height, colorScheme }, index) => ({
   flow, width, height, colorScheme,
   candidate: candidate.states[index]?.screenshot ?? null,
   base: base?.states[index]?.screenshot ?? null,
@@ -405,9 +509,32 @@ const manifest = {
 };
 const writeJson = (name, value) => writeFile(join(output, name), `${JSON.stringify(value, null, 2)}\n`);
 await writeJson("audit.json", candidate);
+await writeJson("webkit-audit.json", webkitReport);
 if (base) await writeJson("base-audit.json", base);
 await writeJson("pairing-manifest.json", manifest);
 
 const complete = pairs.every((pair) => pair.candidate && (!baseUrl || pair.base));
 if (!complete) console.error("The screenshot pairing manifest is incomplete");
-if (!complete || !candidate.passed || candidate.errors.length) process.exitCode = 1;
+const browserPassed = (report) => report.passed && !report.errors.length && report.states.length === report.expectedStates;
+const passed = complete && browserPassed(candidate) && browserPassed(webkitReport)
+  && (!process.env.PWA_GATE_DUHEM_STATUS || process.env.PWA_GATE_DUHEM_STATUS === "0");
+const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env;
+await writeJson("ci-journey-summary.json", {
+  schema: "ostrom-ci-journey/v1",
+  headSha: candidateSha,
+  baseSha,
+  fixtureVersion: fixture?.fixtureVersion ?? "seeded-preview",
+  capturedAt: new Date(now).toISOString(),
+  ciRunUrl: GITHUB_SERVER_URL && GITHUB_REPOSITORY && GITHUB_RUN_ID
+    ? `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}` : null,
+  browsers: ["chromium", "webkit"],
+  viewports: Object.fromEntries([["chromium", viewports], ["webkit", journeyViewports]].map(([browser, sizes]) =>
+    [browser, sizes.map(([width, height]) => ({ width, height, colorSchemes }))])),
+  timeZone,
+  journeys: {
+    chromium: { report: "audit.json", widths: chromiumJourneyViewports.map(([width]) => width) },
+    webkit: { report: "webkit-audit.json", widths: journeyViewports.map(([width]) => width) },
+  },
+  verdict: passed ? "pass" : "fail",
+});
+if (!passed) process.exitCode = 1;
