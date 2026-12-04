@@ -6,8 +6,14 @@ const [, , candidateUrl, output, candidateSha, baseSha, baseUrl] = process.argv;
 const releaseRoute = "#lane/release-engineering";
 const releaseCard = `a.fleet-card[href="${releaseRoute}"]`;
 const flows = [
-  ["home", "#home", async (page) => {
+  ["home", "#home", async (page, label) => {
     await page.locator('#view[data-view-ready="home"]').waitFor();
+    if (label === "base") return;
+    const alerts = page.locator(".pulse-problems-btn");
+    if (!/^\d+ alerts?: /.test(await alerts.getAttribute("aria-label") ?? "")
+      || /^\d+ alerts?\b/.test((await alerts.innerText()).trim())) {
+      throw new Error("The Home alerts row must announce its count without repeating it visibly");
+    }
   }],
   ["lanes", "#lanes", async (page, label) => {
     await page.getByText("Waiting on Worker", { exact: true }).waitFor();
@@ -15,6 +21,7 @@ const flows = [
     await page.getByRole("button", { name: "All lanes", exact: true }).click();
     await page.locator('.fleet-lane-title:text-is("Maintenance")').waitFor();
     if (label === "base") return;
+    if (await page.locator("#view nav.subtabs").count()) throw new Error("Lanes still shows a secondary navigation bar");
     const card = page.locator(releaseCard);
     if (await card.locator(":scope > *").count() !== 4 || await card.locator(".goal-result-row").count() !== 3
       || await card.locator("button, a").count() !== 0) throw new Error("Expected a four-part lane link with three KR summaries");

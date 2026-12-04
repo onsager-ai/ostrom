@@ -12,7 +12,7 @@ import { createGunzip } from "node:zlib";
 
 import { adoptionSnapshot, publicationEvent } from "./adoption.fixture.ts";
 import { startPlatformApiServer } from "./api.ts";
-import { startPlatformDashboard } from "./dashboard.ts";
+import { renderServiceWorker, startPlatformDashboard } from "./dashboard.ts";
 import { dashboardSpendWindows } from "./types.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
@@ -885,9 +885,9 @@ test("serves installable dashboard assets before loopback bearer authorization",
   const worker = await read(url, "/sw.js");
   assert.equal(worker.status, 200);
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
-  assert.equal(worker.headers["cache-control"], "no-store");
+  assert.equal(worker.headers["cache-control"], "no-cache, no-store, must-revalidate");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v30"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-[0-9a-f]{12}";/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -901,7 +901,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
     '<meta id="theme-color-light" name="theme-color" media="(prefers-color-scheme: light)" content="#F2F2F7">',
     '<meta id="theme-color-dark" name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">',
     '<meta name="apple-mobile-web-app-capable" content="yes">',
-    '<meta name="apple-mobile-web-app-status-bar-style" content="default">',
+    '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
     '<meta name="apple-mobile-web-app-title" content="Ostrom">',
     '<meta name="mobile-web-app-capable" content="yes">',
   ]) assert(page.body.includes(tag), tag);
@@ -918,6 +918,29 @@ test("serves installable dashboard assets before loopback bearer authorization",
     assert.equal((await read(url, path, {}, "POST")).status, 405, path);
   }
   assert.equal((await read(url, "/v1/hosts")).status, 401);
+});
+
+test("changing dashboard HTML bytes changes the served service worker's shell cache version", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ostrom-shell-version-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const dashboard = await startPlatformDashboard({ socketPath: join(directory, "api.sock") });
+  t.after(() => dashboard.close());
+  const url = new URL(dashboard.url);
+  const [served, html, template, ...assets] = await Promise.all([
+    read(url, "/sw.js"),
+    readFile(new URL("./dashboard-v2.html", import.meta.url)),
+    readFile(new URL("./pwa/sw.js", import.meta.url)),
+    ...["manifest.webmanifest", ...pwaIcons.slice(0, -1).map(([path]) => path.split("/").at(-1))]
+      .map((file) => readFile(new URL("./pwa/" + file, import.meta.url))),
+  ]);
+  const original = renderServiceWorker(template, [html, ...assets]);
+  const changed = renderServiceWorker(template, [Buffer.concat([html, Buffer.from("\n")]), ...assets]);
+  assert.equal(served.body, original.body.toString());
+  assert.equal(served.headers["cache-control"], "no-cache, no-store, must-revalidate");
+  assert.notEqual(changed.version, original.version);
+  assert.notDeepEqual(changed.body, original.body);
+  assert(changed.body.includes('const shellCache = "' + changed.version + '";'));
+  assert.throws(() => renderServiceWorker("missing declaration", [html]), /missing its shell cache declaration/);
 });
 
 test("preview uses the calm shell and the official monochrome mark with no unsafe DOM sinks", async () => {
@@ -949,8 +972,8 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   const hoverBlock = /@media \(hover: hover\) \{\n((?:  .*\n)+)\}/.exec(html)?.[1] ?? "";
   for (const rule of hoverRules) assert(hoverBlock.includes(rule), rule);
   // The fixed tab bar, the home indicator and breathing room are reserved below every view.
-  assert.match(html, /\.view, \.view\.flush \{ padding-bottom: calc\(var\(--tabbar\) \+ env\(safe-area-inset-bottom, 0px\) \+ 40px\) \}/);
-  assert.match(html, /html \{\s*scroll-padding-top: calc\(env\(safe-area-inset-top, 0px\) \+ 116px\);\s*scroll-padding-bottom: calc\(var\(--tabbar\) \+ env\(safe-area-inset-bottom, 0px\) \+ 24px\);/);
+  assert.match(html, /\.view, \.view\.flush \{ padding-bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-inset\) \+ 40px\) \}/);
+  assert.match(html, /html \{\s*scroll-padding-top: calc\(env\(safe-area-inset-top, 0px\) \+ 116px\);\s*scroll-padding-bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-inset\) \+ 24px\);/);
   assert.doesNotMatch(html, /t3-thread:\/\/|\.ts\.net|Open in T3/i);
   assert.doesNotMatch(html, /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b|\bdocument\s*\.\s*write(?:ln)?\b|<[^>]+\son[a-z]+\s*=/i);
   const brand = await readFile(new URL("../../docs/brand/ostrom-mark.svg", import.meta.url), "utf8");
@@ -1008,7 +1031,7 @@ test("preview gives controls and their groups pill corners and keeps row corners
   assert.match(css, /\.mobile-bar \{[^}]*border-radius: 0; border: 0; border-top: 1px solid var\(--glass-line\)/);
   for (const [, selector = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (/^\s*border-radius: var\(--radius-(?:button|row)\);\s*$/.test(body)) continue;
-    if (/\b(?:button|summary)\b|-(?:btn|link)\b|\.(?:btn-[\w-]+|brand|chip|mrow|inbox-item|cmd-item|fleet-item|fleet-action|fleet-worker|fleet-idle-row|orchestration-session|inspector-close|cmd-close)\b|a\.(?:row|data-row|kpi-cell)\b|\.(?:subtabs|ops-row)\s+a\b|\.(?:lane-switch|adoption-tabs|fleet-filter|fleet-sheet-tabs)\b/.test(selector)) {
+    if (/\b(?:button|summary)\b|-(?:btn|link)\b|\.(?:btn-[\w-]+|brand|chip|mrow|inbox-item|cmd-item|fleet-item|fleet-action|fleet-worker|fleet-idle-row|orchestration-session|inspector-close|cmd-close)\b|a\.(?:row|data-row|kpi-cell)\b|\.(?:subtabs|ops-row)\s+a\b|\.(?:adoption-tabs|fleet-filter|fleet-sheet-tabs)\b/.test(selector)) {
       assert.doesNotMatch(body, /border-(?:[\w-]+-)?radius\s*:/, selector);
     }
   }
@@ -1168,7 +1191,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
     trigger.focus();
     fire("click", { button: 0, detail, target: { closest: () => trigger }, preventDefault() {} });
   };
-  return { functions, calls, routes, token, element, timers, clipboard, click, back: history.back,
+  return { functions, calls, routes, token, element, timers, clipboard, click, back: history.back, fireWindow: fire,
     get reloads() { return reloads; },
     fireDocument(name: string, input: object) {
       for (const handler of documentEvents.get(name) ?? []) Reflect.apply(handler, null, [input]);
@@ -1266,9 +1289,15 @@ test("preview pins mobile chrome to the viewport and reserves the iOS safe areas
   assert.match(css, /\.mobile-bar \.nav-btn \{[^}]*place-items: center[^}]*height: 44px; min-height: 44px/);
   assert.match(css, /\.mobile-bar \.icon \{ width: 24px; height: 24px \}/);
   assert.match(html, /<main id="view"[^>]*><\/main>\s*<\/div>\s*<\/div>\s*<nav id="mobile-nav"[^>]*><\/nav>\s*<div id="more-popover"[^>]*><\/div>\s*<dialog id="palette"/);
-  assert.match(css, /\.mobile-bar \{[^}]*bottom: 0; z-index: 6; width: 100%[^}]*height: auto; min-height: 0;\s*padding: 2px max\(12px, env\(safe-area-inset-right, 0px\)\) env\(safe-area-inset-bottom, 0px\) max\(12px, env\(safe-area-inset-left, 0px\)\);[^}]*transform: translate3d\(0, 0, 0\)/);
-  assert.match(css, /--tabbar: 46px/);
-  assert.match(css, /\.toast \{[^}]*bottom: calc\(var\(--tabbar\) \+ env\(safe-area-inset-bottom, 0px\) \+ 12px\)/);
+  assert.match(css, /html, body \{ min-height: 100dvh \}/);
+  assert.match(css, /\.mobile-bar \{[^}]*bottom: 0; z-index: 6; width: 100%[^}]*height: auto; min-height: 0;\s*padding: 4px max\(12px, env\(safe-area-inset-right, 0px\)\) var\(--tabbar-inset\) max\(12px, env\(safe-area-inset-left, 0px\)\);/);
+  assert.doesNotMatch(css, /\.mobile-bar \{[^}]*transform:/);
+  assert.match(css, /--tabbar: 49px/);
+  assert.match(css, /@media \(width < 1024px\) \{\s*:root \{ --tabbar-inset: max\(0px, calc\(env\(safe-area-inset-bottom, 0px\) - 20px\)\) \}/);
+  assert.match(css, /\.view \{ padding: 16px calc\(14px \+ env\(safe-area-inset-right\)\)/);
+  assert.match(css, /#more-popover:not\(\[hidden\]\) \{[^}]*bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-inset\) \+ 8px\)/);
+  assert.match(css, /\.toast \{[^}]*bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-inset\) \+ 12px\)/);
+  assert.doesNotMatch(css, /\.sync-line::after/);
   assert.match(css, /\.circle-btn, \.icon-btn \{[^}]*width: 44px; height: 44px/);
   assert.match(css, /\.circle-btn::before, \.icon-btn::before \{[^}]*inset: 5px[^}]*border: 1px solid var\(--glass-line\); background-color: var\(--control-glass\)/);
   assert.match(css, /--control-glass: light-dark\(rgba\(120, 120, 128, \.16\), rgba\(120, 120, 128, \.24\)\)/);
@@ -2957,7 +2986,8 @@ test("Home folds and deduplicates warnings and opens their details in place", as
   assert.equal(disclosure.getAttribute("aria-controls"), "pulse-problems-list");
   assert.equal(disclosure.getAttribute("aria-expanded"), "false");
   assert.equal(list.hidden, true);
-  assert.equal(previewText(disclosure), "3 alerts · worker-a disk, Quiet lanes +1 ›");
+  assert.equal(previewText(disclosure), "worker-a disk, Quiet lanes +1 ›");
+  assert.equal(disclosure.getAttribute("aria-label"), "3 alerts: worker-a disk, Quiet lanes +1");
   disclosure.events.get("click")?.();
   assert.equal(disclosure.getAttribute("aria-expanded"), "true");
   assert.equal(list.hidden, false);
@@ -2999,7 +3029,8 @@ test("Home folds and deduplicates warnings and opens their details in place", as
   assert.equal(view.querySelector(".pulse-problems-btn"), disclosure);
   assert.equal(disclosure.getAttribute("aria-expanded"), "true");
   assert.equal(list.hidden, false);
-  assert.equal(previewText(disclosure), "3 alerts · worker-a disk, Quiet lanes +1 ›");
+  assert.equal(previewText(disclosure), "worker-a disk, Quiet lanes +1 ›");
+  assert.equal(disclosure.getAttribute("aria-label"), "3 alerts: worker-a disk, Quiet lanes +1");
 
   const clear = view.querySelector(".pulse-clear-btn");
   assert(clear);
@@ -3093,7 +3124,8 @@ test("Home repeated failure details name the lane and link directly to its pull 
   assert.match(previewText(view.querySelector(".pulse-hero")!), /^1 critical .*interactions Today$/);
   const disclosure = view.querySelector(".pulse-problems-btn");
   assert(disclosure);
-  assert.equal(previewText(disclosure), "1 alert · Repeated failures Semon #818 ›");
+  assert.equal(previewText(disclosure), "Repeated failures Semon #818 ›");
+  assert.equal(disclosure.getAttribute("aria-label"), "1 alert: Repeated failures Semon #818");
   disclosure.events.get("click")?.();
   view.querySelector(".pulse-row")?.events.get("click")?.();
   assert.equal(browser.hash, "#home");
@@ -3197,7 +3229,8 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   assert.equal(browser.element("snapshot-banner").hidden, true);
   assert.equal(browser.element("host-count").textContent, "0/0 hosts");
   const snapshotAge = browser.element("snapshot-age");
-  assert.equal(snapshotAge.textContent, "Claude 3d old, GitHub PRs 3d old");
+  assert.equal(snapshotAge.textContent, "2 sources stale");
+  assert.equal(snapshotAge.getAttribute("aria-label"), "Semon · Claude 3d old, GitHub PRs 3d old");
   for (const id of ["rail-nav", "mobile-nav"]) {
     const nav = browser.element(id);
     assert.deepEqual(nav.children.map(({ href }) => href), ["#home", "#lanes", "#analytics", id === "rail-nav" ? "#settings" : undefined]);
@@ -3666,12 +3699,6 @@ test("Home offers the Fleet view from blocked and quiet lane alert details", asy
   assert(scoreCard);
   assert(previewNodes(scoreCard).some(({ className, textContent }) => className.includes("pill") && textContent === "2 alerts"));
 
-  const orchestration = previewNodes(view).find(({ href }) => href === "#lanes/orchestration");
-  assert(orchestration);
-  browser.click(orchestration, 1);
-  assert.equal(browser.hash, "#lanes/orchestration");
-  assert.notEqual(browser.focused, orchestration);
-
   browser.navigate("#lane/score");
   await browserTurn();
   assert.match(previewText(view), /Policy Alerts.*Weekly spend reached the warning threshold.*Score lane CI failed/);
@@ -3808,7 +3835,7 @@ test("Fleet Topology keeps unmatched sessions flat and only shows recorded cross
   assert.match(previewText(topology), /Z Manager is waiting for Release review Platform/);
 });
 
-test("Lanes opens Fleet by default and Orchestration filters the tracked T3 sessions", async () => {
+test("Lanes shows lane cards and the standalone Orchestration view filters tracked T3 sessions", async () => {
   const { health, responseFor } = operationsFixture();
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/m4/hosts") return { hosts: [] };
@@ -3819,16 +3846,31 @@ test("Lanes opens Fleet by default and Orchestration filters the tracked T3 sess
     return responseFor(path);
   }, { hash: "#lanes" });
   const view = browser.element("view");
-  const tab = (label: string) => previewNodes(view).find((node) => node.tag === "a" && node.textContent === label);
   await browserTurn();
-  assert.equal(tab("Fleet")?.attrs.get("aria-current"), "page");
-  assert.equal(tab("Orchestration")?.href, "#lanes/orchestration");
+  assert.equal(view.querySelector(".subtabs"), undefined);
+  assert.equal(view.querySelector('a[href="#orchestration"]'), undefined);
   assert.match(previewText(view), /Active All lanes/);
   assert.equal(view.querySelector(".pulse-hero"), undefined);
-  browser.navigate("#lanes/orchestration");
+  const rail = browser.element("rail-secondary").children[0]!;
+  const more = browser.element("mobile-nav").children[3]!;
+  const menuItem = browser.element("more-popover").children[2]!;
+  assert.equal(rail.href, "#orchestration");
+  assert.equal(previewText(rail), "Orchestration");
+  assert.equal(rail.dataset.tab, "orchestration");
+  assert.equal(menuItem.href, "#orchestration");
+  assert.equal(menuItem.getAttribute("role"), "menuitem");
+  assert(browser.functions.pageCommands.some(({ label, href }: { label: string; href: string }) =>
+    label === "Orchestration" && href === "#orchestration"));
+  browser.click(rail, 1);
   await browserTurn();
-  assert.equal(tab("Orchestration")?.attrs.get("aria-current"), "page");
+  assert.equal(browser.hash, "#orchestration");
+  assert.notEqual(browser.focused, rail);
+  assert.equal(rail.getAttribute("aria-current"), "page");
+  assert.equal(menuItem.getAttribute("aria-current"), "page");
+  assert.equal(more.getAttribute("aria-current"), "page");
+  assert.equal(view.dataset.viewReady, "orchestration");
   assert.equal(browser.element("page-title").textContent, "Orchestration");
+  assert.equal(browser.element("back-btn").hidden, true);
   assert.match(previewText(view), /1 of 2 tracked hosts connected 3 sessions tracked · 0 paired and reachable/);
   assert.match(previewText(view), /Orca Not connected Desktop runtime .*Paseo Not connected Agent daemon/);
   assert.match(previewText(view), /Observe available .*Observe planned Control requires approval/);
@@ -3891,6 +3933,10 @@ test("Orchestration sends Start, Steer and Stop through the existing M4 confirma
   }, { hash: "#lanes/orchestration" });
   await browserTurn();
   const view = browser.element("view");
+  assert.equal(browser.hash, "#orchestration");
+  assert.equal(view.dataset.viewReady, "orchestration");
+  assert.equal(browser.element("page-title").textContent, "Orchestration");
+  assert.equal(browser.element("mobile-nav").children[3]?.getAttribute("aria-current"), "page");
   const inspector = browser.element("inspector-controls");
   const click = (root: PreviewTestElement, label: string) => {
     const confirmation = previewNodes(root).find((node) => node.className.includes("control-confirm"));
@@ -4018,10 +4064,11 @@ test("a shell update can be reloaded by tapping or on visibility after open conf
   const fixture = operationsFixture();
   const setup = async (controlled: boolean) => {
     const listeners = new Map<string, (event?: object) => void>();
+    let updates = 0;
     const worker = {
       controller: controlled ? {} : null,
       addEventListener(name: string, handler: (event?: object) => void) { listeners.set(name, handler); },
-      async register() { return { async update() {} }; },
+      async register() { return { async update() { updates++; } }; },
     };
     const browser = await previewFunctions(true, (path) =>
       path === "/v1/m4/confirmations" ? { confirmationToken: "fixture" } : fixture.responseFor(path), {
@@ -4029,12 +4076,16 @@ test("a shell update can be reloaded by tapping or on visibility after open conf
     });
     await browserTurn();
     return {
-      browser, reload: browser.element("shell-reload"),
+      browser, reload: browser.element("shell-reload"), get updates() { return updates; },
       announce() { listeners.get("message")?.({ data: { type: "ostrom-shell-updated", version: "ostrom-shell-v15" } }); },
       changeController() { worker.controller = {}; listeners.get("controllerchange")?.(); },
     };
   };
   const first = await setup(false);
+  first.browser.fireWindow("pageshow", { persisted: false });
+  assert.equal(first.updates, 0);
+  first.browser.fireWindow("pageshow", { persisted: true });
+  assert.equal(first.updates, 1);
   first.changeController();
   first.announce();
   assert.equal(first.reload.hidden, true, "the initial claim does not prompt a reload");
@@ -4120,7 +4171,7 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
   browser.navigate("#settings/health");
   assert.equal(browser.element("snapshot-age").textContent, "", "a tab switch clears the previous tab's sources");
   await browserTurn();
-  assert.match(browser.element("snapshot-age").textContent, /^Claude .* old, GitHub PRs .* old$/);
+  assert.equal(browser.element("snapshot-age").textContent, "2 sources stale");
   const paths = [...storage.state.records.keys()];
   assert(paths.includes("/v1/health/summary") && paths.includes("/v1/hosts"));
   assert(browser.calls.some(({ path }) => path === "/v1/m4/hosts"));
@@ -4130,7 +4181,7 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
     assert(Date.now() - record.cachedAt < 60_000);
   }
 
-  // The network now hangs: the System view still paints from memory, with only the quiet sync line showing.
+  // The network now hangs: the System view still paints from memory while revalidation is pending.
   hold = true;
   browser.navigate("#system");
   assert.equal(browser.element("snapshot-age").textContent, "");
@@ -4138,7 +4189,7 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
   assert.match(previewText(view), /Hosts/);
   assert.equal(hasSkeleton(view), false);
   assert.equal(browser.element("sync-line").hidden, false);
-  assert.match(browser.element("snapshot-age").textContent, /^Claude .* old, GitHub PRs .* old$/);
+  assert.equal(browser.element("snapshot-age").textContent, "2 sources stale");
   assert(browser.calls.filter(({ path }) => path === "/v1/health/summary").length >= 2, "the switch still revalidates");
 });
 
@@ -4489,7 +4540,8 @@ test("Factory tracks each source once across health and all spend periods", asyn
   const browser = await previewFunctions(true, fixture.responseFor, { hash: "#factory" });
   await browserTurn();
   const age = browser.element("snapshot-age");
-  assert.match(age.textContent, /^Claude .* old, GitHub PRs .* old$/);
+  assert.equal(age.textContent, "2 sources stale");
+  assert.match(age.getAttribute("aria-label") ?? "", /^Semon · Claude .* old, GitHub PRs .* old$/);
   assert.equal(browser.calls.filter(({ path }) => path.startsWith("/v1/spend/summary?")).length, 3);
   assert.doesNotMatch(previewText(browser.element("view")), /Source Freshness/i);
   age.events.get("click")?.();
@@ -4827,7 +4879,7 @@ test("the freshness sheet lists all sources, guards invalid ages and shows curre
   assert.equal(sheet.open, false);
 });
 
-test("compact stale snapshot labels name the first source and keep the full accessible label", async () => {
+test("the mobile snapshot pill counts stale sources and names them all in its accessible label", async () => {
   const fixture = operationsFixture();
   let now = Date.parse("2026-12-01T09:00:00Z");
   class FixedDate extends Date {
@@ -4845,14 +4897,14 @@ test("compact stale snapshot labels name the first source and keep the full acce
     { hash: "#system", mobile: true, globals: { Date: FixedDate, navigator } });
   await browserTurn();
   const age = browser.element("snapshot-age");
-  assert.equal(age.textContent, "Codex 6h old +2");
-  assert.equal(age.attrs.get("aria-label"), "Codex 6h old, Kiro 4h old +1");
-  assert.doesNotMatch(age.textContent, /Adoption/);
+  assert.equal(age.textContent, "3 sources stale");
+  assert.equal(age.attrs.get("aria-label"), "Semon · Codex 6h old, Semon · Kiro 4h old, GitHub PRs 3h old");
   now += 60 * 60_000;
   browser.timers.get(1000)?.();
-  assert.equal(age.textContent, "Codex 7h old +2");
-  assert.equal(age.attrs.get("aria-label"), "Codex 7h old, Kiro 5h old +1");
+  assert.equal(age.textContent, "3 sources stale");
+  assert.equal(age.attrs.get("aria-label"), "Semon · Codex 7h old, Semon · Kiro 5h old, GitHub PRs 4h old");
   age.events.get("click")?.();
+  assert.equal(browser.element("freshness-sheet").open, true);
   const freshnessRows = browser.element("freshness-sources").children;
   assert.match(previewText(freshnessRows.find((row) => previewText(row).startsWith("Semon · Codex"))!),
     /Codex 7h old/);
@@ -5150,8 +5202,8 @@ test("System switches between four panels and opens from the mobile More menu", 
   assert.equal(more.type, "button");
   assert.equal(more.attrs.get("aria-haspopup"), "menu");
   assert.equal(more.attrs.get("aria-controls"), "more-popover");
-  const [system, control, decisions, settings, separator, paletteItem, copy] = popover.children;
-  assert(system && control && decisions && settings && separator && paletteItem && copy);
+  const [system, control, orchestration, decisions, settings, separator, paletteItem, copy] = popover.children;
+  assert(system && control && orchestration && decisions && settings && separator && paletteItem && copy);
   assert.equal(separator.attrs.get("role"), "separator");
   assert.equal(previewText(decisions), "Decisions 1 pending");
   more.events.get("click")?.();
@@ -5221,6 +5273,14 @@ test("System switches between four panels and opens from the mobile More menu", 
   assert.equal(settings.attrs.get("aria-current"), "page");
   assert.equal(pickerHost.children.length, 0);
   assert.equal(topbar.children.length, 0);
+  more.events.get("click")?.();
+  orchestration.events.get("click")?.();
+  browser.click(orchestration);
+  await browserTurn();
+  assert.equal(browser.hash, "#orchestration");
+  assert.equal(view.dataset.viewReady, "orchestration");
+  assert.equal(orchestration.getAttribute("aria-current"), "page");
+  assert.equal(more.getAttribute("aria-current"), "page");
 });
 
 test("Control clears the confirmation tooltip after a token request fails and retries with fresh tokens", async () => {

@@ -14,12 +14,22 @@ import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 
 const pwaFiles = [
   ["/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json; charset=utf-8"],
-  ["/sw.js", "sw.js", "text/javascript; charset=utf-8"],
   ["/icons/icon-192.png", "icon-192.png", "image/png"],
   ["/icons/icon-512.png", "icon-512.png", "image/png"],
   ["/icons/icon-512-maskable.png", "icon-512-maskable.png", "image/png"],
   ["/icons/apple-touch-icon.png", "apple-touch-icon.png", "image/png"],
 ] as const;
+
+export function renderServiceWorker(swTemplate: Buffer | string, shellInputs: readonly (Buffer | string)[]): { body: Buffer; version: string } {
+  const hash = createHash("sha256");
+  for (const input of shellInputs) hash.update(input);
+  hash.update(swTemplate);
+  const version = `ostrom-shell-${hash.digest("hex").slice(0, 12)}`;
+  const source = swTemplate.toString();
+  const declaration = /^const shellCache = "ostrom-shell-[^"\r\n]+";$/m;
+  if (!declaration.test(source)) throw new Error("Service worker template is missing its shell cache declaration");
+  return { body: Buffer.from(source.replace(declaration, `const shellCache = "${version}";`)), version };
+}
 
 export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, tokenFile, cfAccess, allowedDecisionOrigins = [] }: {
   socketPath: string;
@@ -67,9 +77,10 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     if (!html.includes(root)) throw new Error("Dashboard HTML is missing its expected root element");
     return Buffer.from(html.replace(root, '<html lang="en" data-auth="proxy">'));
   }
-  const [classic, dashboard, assets] = await Promise.all([
+  const [classic, dashboard, swTemplate, assets] = await Promise.all([
     readPage("./dashboard.html"),
     readPage("./dashboard-v2.html"),
+    readFile(new URL("./pwa/sw.js", import.meta.url)),
     Promise.all(pwaFiles.map(async ([path, file, contentType]) => {
       const body = await readFile(new URL(`./pwa/${file}`, import.meta.url));
       return [path, { body, contentType }] as const;
@@ -77,6 +88,7 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
   ]);
   const classicGzip = gzipSync(classic);
   const dashboardGzip = gzipSync(dashboard);
+  const serviceWorker = renderServiceWorker(swTemplate, [dashboard, ...assets.map(([, { body }]) => body)]);
   const pwaAssets = new Map<string, { body: Buffer; contentType: string }>(assets);
   const csp = "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'";
   const dashboardCsp = `${csp}; manifest-src 'self'; img-src 'self' data:; worker-src 'self'`;
@@ -231,9 +243,16 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
       sendHtml(outgoing, gzip, dashboard, dashboardGzip);
       return;
     }
+    if (pathname === "/sw.js") {
+      outgoing.writeHead(200, {
+        "Content-Type": "text/javascript; charset=utf-8",
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "Service-Worker-Allowed": "/",
+      }).end(serviceWorker.body);
+      return;
+    }
     const asset = pwaAssets.get(pathname === "/apple-touch-icon.png" ? "/icons/apple-touch-icon.png" : pathname);
     if (asset !== undefined) {
-      if (pathname === "/sw.js") outgoing.setHeader("Service-Worker-Allowed", "/");
       outgoing.writeHead(200, { "Content-Type": asset.contentType }).end(asset.body);
       return;
     }

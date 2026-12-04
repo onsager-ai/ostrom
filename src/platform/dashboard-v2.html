@@ -9,7 +9,7 @@
 <meta id="theme-color-light" name="theme-color" media="(prefers-color-scheme: light)" content="#F2F2F7">
 <meta id="theme-color-dark" name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ostrom">
 <meta name="mobile-web-app-capable" content="yes">
 <!-- Embedded from docs/brand/favicon.svg to keep the dashboard self-contained. -->
@@ -52,7 +52,7 @@
   --trend-interactions: light-dark(#764f00, #e6ca53);
   --trend-spend: light-dark(#a3407a, #ef9bce);
   --trend-unit: light-dark(#475c9e, #99b5ff);
-  --tabbar: 46px;
+  --tabbar: 49px;
   --card-radius: 14px;
   --radius-row: 10px;
   --pill: 9999px;
@@ -65,6 +65,7 @@
 :root[data-theme="dark"] { color-scheme: dark }
 * { box-sizing: border-box }
 [hidden] { display: none !important }
+html, body { min-height: 100dvh }
 body { margin: 0; background: var(--canvas); color: var(--ink); -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent }
 h1, h2, h3, p, dl, dd { margin: 0 }
 h1 { font-size: 22.5px; line-height: 1.15; font-weight: 700; letter-spacing: -.025em }
@@ -123,7 +124,7 @@ a { color: inherit; text-decoration: none }
 }
 .nav-btn[aria-current="page"] { background: var(--nav-selection); color: var(--contrast); font-weight: 650 }
 .nav-badge { margin-left: auto; color: var(--amber); font-size: 13px; font-weight: 600 }
-.sidebar-foot { margin-top: auto }
+.sidebar-secondary { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line) }
 .app.collapsed .sidebar :is(.rail-label, .nav-badge) { display: none }
 .app.collapsed .sidebar { padding-inline: 3px }
 .app.collapsed .sidebar :is(.brand, .nav-btn, .copy-btn) { justify-content: center; padding-inline: 0; width: 100% }
@@ -182,14 +183,6 @@ a { color: inherit; text-decoration: none }
 .snapshot-banner.calm { color: var(--muted); background: var(--raised) }
 .shell-reload { margin: 4px clamp(14px, 3vw, 20px) 6px; padding: 0 16px; min-height: 44px; font-size: 15px;
   color: var(--ink); background: var(--raised) }
-/* A quiet 2px sweep along the header's bottom edge while a view revalidates; it only shows if the refresh takes a moment. */
-.sync-line { position: absolute; inset: auto 0 -1px; height: 2px; overflow: hidden; pointer-events: none; animation: sync-show .2s .4s both }
-.sync-line::after {
-  content: ""; position: absolute; inset: 0 auto 0 0; width: 30%;
-  background: linear-gradient(90deg, transparent, var(--muted), transparent); animation: sync-sweep 1.2s ease-in-out infinite;
-}
-@keyframes sync-show { from { opacity: 0 } to { opacity: 1 } }
-@keyframes sync-sweep { from { transform: translateX(-100%) } to { transform: translateX(340%) } }
 /* First-load placeholders reuse the real row, card and hero shapes, so data lands without moving the page. */
 .skel { display: grid; gap: 10px; min-width: 0 }
 .skel-bar {
@@ -215,8 +208,6 @@ a { color: inherit; text-decoration: none }
 .skel-kpi { display: grid; gap: 6px; align-content: start }
 @media (prefers-reduced-motion: reduce) {
   .skel-bar { animation: none; background: var(--raised) }
-  .sync-line { animation: none }
-  .sync-line::after { animation: none; width: 100%; opacity: .5 }
 }
 /* Cards and grouped sections */
 .card, .band { background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0 }
@@ -382,8 +373,6 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
   display: grid; gap: 12px; min-width: 0; font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums;
 }
 .fleet-view { gap: 24px }
-.lane-switch { width: fit-content }
-.subtabs.lane-switch > * { flex: 0 0 auto; padding-inline: 12px; font-size: 15px; font-weight: 500 }
 .orchestration { gap: 24px }
 .orchestration-grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) }
 @media (min-width: 660px) {
@@ -700,8 +689,7 @@ dialog.fleet-inspector {
 .pulse-row { grid-template-columns: auto minmax(0, 1fr) fit-content(40%) auto; overflow-wrap: anywhere }
 .pulse-pending-link { grid-template-columns: minmax(0, 1fr) auto; color: var(--pulse-amber); font-weight: 700 }
 .pulse-clear-btn, .pulse-problems-btn { grid-template-columns: auto minmax(0, 1fr) auto; width: 100%; text-align: start }
-.pulse-problems-summary { display: flex; gap: 5px; white-space: nowrap }
-.pulse-problems-worst { overflow: hidden; text-overflow: ellipsis; color: var(--muted) }
+.pulse-problems-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .pulse-clear-btn strong { color: var(--pulse-green) }
 .pulse-value { color: var(--pulse-tone); text-align: end; font-weight: 700 }
 .pulse-chevron { color: var(--muted); font-size: 20px; line-height: 1 }
@@ -981,6 +969,7 @@ dialog.fleet-inspector {
   .control-thread-grid { grid-template-areas: "live" "session" "start"; grid-template-rows: auto }
 }
 @media (width < 1024px) {
+  :root { --tabbar-inset: max(0px, calc(env(safe-area-inset-bottom, 0px) - 20px)) }
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); min-height: 100% }
   .app > div { padding-top: calc(env(safe-area-inset-top, 0px) + 56px) }
   .sidebar, .rail-toggle, .topbar-right { display: none }
@@ -988,10 +977,9 @@ dialog.fleet-inspector {
     display: grid; position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; width: 100%;
     grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); align-items: center; gap: 2px;
     height: auto; min-height: 0;
-    padding: 2px max(12px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(12px, env(safe-area-inset-left, 0px));
+    padding: 4px max(12px, env(safe-area-inset-right, 0px)) var(--tabbar-inset) max(12px, env(safe-area-inset-left, 0px));
     border-radius: 0; border: 0; border-top: 1px solid var(--glass-line); background: var(--nav-glass);
     backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
-    transform: translate3d(0, 0, 0); -webkit-transform: translate3d(0, 0, 0);
   }
   .mobile-bar .nav-btn {
     position: relative; display: grid; place-items: center;
@@ -1002,7 +990,7 @@ dialog.fleet-inspector {
   .mobile-bar .nav-badge { position: absolute; top: calc(50% - 12px); right: calc(50% - 16px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); color: transparent; overflow: hidden; box-shadow: 0 0 0 2px var(--surface) }
   .mobile-bar .nav-badge:empty { display: none }
   #more-popover:not([hidden]) {
-    display: grid; position: fixed; z-index: 7; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom, 0px) + 8px);
+    display: grid; position: fixed; z-index: 7; bottom: calc(var(--tabbar) + var(--tabbar-inset) + 8px);
     inset-inline-end: max(12px, env(safe-area-inset-right, 0px)); width: min(300px, calc(100% - 24px));
     padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 4px 18px var(--shadow-color);
   }
@@ -1028,18 +1016,18 @@ dialog.fleet-inspector {
   .topbar .brand-mark { display: block }
   #page-title { font-size: 18px; line-height: 1.15; font-weight: 700 }
   #snapshot-age { flex: none; max-width: 52%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-  .view { padding: 2px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left)) }
+  .view { padding: 16px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left)) }
   /* Reserve the tab bar, home indicator and clearance for the last row. */
-  .view, .view.flush { padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom, 0px) + 40px) }
+  .view, .view.flush { padding-bottom: calc(var(--tabbar) + var(--tabbar-inset) + 40px) }
   html {
     scroll-padding-top: calc(env(safe-area-inset-top, 0px) + 116px);
-    scroll-padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom, 0px) + 24px);
+    scroll-padding-bottom: calc(var(--tabbar) + var(--tabbar-inset) + 24px);
   }
   .snapshot-banner { margin-inline: 14px }
   .inbox-head { padding-inline: 14px }
   .inbox { grid-template-columns: minmax(0, 1fr); padding-inline: 14px }
   .inbox:not(.reading) .inbox-pane, .inbox.reading .inbox-list, .inbox-head:has(+ .inbox.reading) { display: none }
-  .toast { left: 16px; right: 16px; margin: 0 auto; width: fit-content; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom, 0px) + 12px) }
+  .toast { left: 16px; right: 16px; margin: 0 auto; width: fit-content; bottom: calc(var(--tabbar) + var(--tabbar-inset) + 12px) }
 }
 @media (width >= 680px) {
   .topbar { padding-inline: max(20px, calc((100% - 1160px) / 2)) }
@@ -1081,6 +1069,7 @@ dialog.fleet-inspector {
       </svg><span class="rail-label">Ostrom</span>
     </a>
     <nav id="rail-nav" class="nav-group" aria-label="Dashboard"></nav>
+    <nav id="rail-secondary" class="nav-group sidebar-secondary" aria-label="Operations"></nav>
     <div class="sidebar-foot"><button id="copy-digest" class="copy-btn" type="button" title="Copy Digest MD" aria-label="Copy Digest MD"><span class="rail-label">Copy Digest MD</span></button></div>
   </aside>
   <div>
@@ -1209,6 +1198,7 @@ dialog.fleet-inspector {
     adoption: "m3 18 6-7 4 3 8-10m-5 0h5v5",
     rail: "M3 4h18v16H3z M9 4v16",
     control: "M3 6h18M3 12h18M3 18h18M8 3v6m8 0v6m-6 0v6",
+    orchestration: "M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4m-6 4v-4h12v4",
     copy: "M8 8h12v13H8z M16 3H4v13",
     system: "M2 4h20v13H2z M8 21h8M12 17v4",
     light: "M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8m0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19",
@@ -1713,7 +1703,6 @@ dialog.fleet-inspector {
     analyticsTopbarView.replaceChildren();
     analyticsTopbarControls.replaceChildren();
   }
-  compactQuery?.addEventListener?.("change", updateSnapshotAge);
   const freshnessThresholdMs = 2 * 60 * 60 * 1000;
   const adoptionFreshnessThresholdMs = 26 * 60 * 60 * 1000;
   let trackedFreshness = new Map();
@@ -1847,18 +1836,14 @@ dialog.fleet-inspector {
     const offline = activeView?.offline || navigator.onLine === false;
     const sources = sourceAges(now);
     const stale = sources.filter(isStaleFeed);
-    const staleName = ({ source, relative }) => `${String(source).replace(/^Semon\s*·\s*/i, "")} ${String(relative).replace(/\s+ago$/i, "")} old`;
-    const names = stale.slice(0, 2).map(staleName);
+    const names = stale.map(({ source, relative }) => `${source} ${relative.replace(/\s+ago$/i, "")} old`);
     const text = offline ? elapsed === null ? "Offline" : `Offline · cached ${ago(elapsed)}`
-      : stale.length ? `${names.join(", ")}${stale.length > 2 ? ` +${stale.length - 2}` : ""}`
+      : stale.length > 1 ? `${number(stale.length)} sources stale`
+        : stale.length === 1 ? names[0].replace(/^Semon\s*·\s*/i, "")
         : elapsed === null ? "" : `Updated ${ago(elapsed)}`;
-    const shortName = (label) => String(label || "").replace(/^Semon\s*·\s*/i, "");
-    const shortAge = (rel) => String(rel || "").replace(/\s+ago$/i, "");
-    const concise = compactQuery?.matches && stale.length && !offline
-      ? `${shortName(stale[0].source)} ${shortAge(stale[0].relative)} old${stale.length > 1 ? ` +${stale.length - 1}` : ""}`
-      : text;
-    if (snapshotAge.textContent !== concise) snapshotAge.textContent = concise;
-    if (snapshotAge.getAttribute("aria-label") !== text) snapshotAge.setAttribute("aria-label", text);
+    const accessible = !offline && stale.length ? names.join(", ") : text;
+    if (snapshotAge.textContent !== text) snapshotAge.textContent = text;
+    if (snapshotAge.getAttribute("aria-label") !== accessible) snapshotAge.setAttribute("aria-label", accessible);
     snapshotAge.dataset.state = offline ? "offline" : stale.length ? "stale" : "fresh";
     if (analyticsTopbar?.freshness) {
       const freshness = offline ? text : elapsed === null ? "" : `Updated ${ago(elapsed)}`;
@@ -1997,6 +1982,7 @@ dialog.fleet-inspector {
     adoption: "Adoption",
     system: "System & Source Health",
     control: "Control",
+    orchestration: "Orchestration",
   };
   const tabPages = ["home", "lanes", "analytics", "settings"];
   const controlTabs = [["threads", "Threads"], ["pairing", "Machine Pairing"], ["audit", "Audit Trail"]];
@@ -2014,7 +2000,7 @@ dialog.fleet-inspector {
     }
     if (page === "blog-views") return { page: "adoption", kind: "page" };
     if (page === "control") return { page, tab: controlTabs.some(([value]) => value === kind) ? kind : "threads" };
-    if (page === "lanes" && kind === "orchestration" && key === undefined) return { page, orchestration: true };
+    if (page === "lanes" && kind === "orchestration" && key === undefined) return { page: "orchestration" };
     if (page === "analytics" && ["cost", "quality"].includes(kind) && key === undefined) return { page, tab: kind };
     if (page === "lanes" && kind === "topology" && laneSlugPattern.test(key ?? "") && extra === undefined) {
       return { page, topologySlug: key };
@@ -2041,8 +2027,8 @@ dialog.fleet-inspector {
   };
   const moreHint = el("span", "", "val");
   const systemHint = el("span", "", "val");
-  for (const id of ["rail-nav", "mobile-nav"]) {
-    for (const page of id === "mobile-nav" ? tabPages.slice(0, -1) : tabPages) {
+  for (const [id, pages] of [["rail-nav", tabPages], ["mobile-nav", tabPages.slice(0, -1)], ["rail-secondary", ["orchestration"]]]) {
+    for (const page of pages) {
       const label = routes[page];
       const item = link("", `#${page}`, "nav-btn");
       const badge = el("span", "", "nav-badge");
@@ -2050,7 +2036,7 @@ dialog.fleet-inspector {
       item.setAttribute("aria-label", label);
       item.dataset.tab = page;
       item.append(icon(page === "analytics" ? "factory" : page));
-      if (id === "rail-nav") item.append(el("span", label, "rail-label"));
+      if (id !== "mobile-nav") item.append(el("span", label, "rail-label"));
       if (page === "home") {
         badge.setAttribute("aria-hidden", "true");
         item.append(badge);
@@ -2065,7 +2051,7 @@ dialog.fleet-inspector {
   moreButton.setAttribute("aria-label", "More");
   moreButton.append(icon("more"));
   byId("mobile-nav").append(moreButton);
-  const moreLinks = [["system", "System"], ["control", "Control"], ["decisions", "Decisions"], ["settings", "Settings"]]
+  const moreLinks = [["system", "System"], ["control", "Control"], ["orchestration", routes.orchestration], ["decisions", "Decisions"], ["settings", "Settings"]]
     .map(([page, label]) => {
       const item = link("", `#${page}`);
       const hint = el("span", "", "more-menu-hint");
@@ -2074,6 +2060,7 @@ dialog.fleet-inspector {
       morePopover.append(item);
       return { page, item, hint };
     });
+  const [systemLink, controlLink, , decisionsLink] = moreLinks;
   function clearMoreStatus() {
     for (const { hint } of moreLinks) hint.textContent = "";
   }
@@ -2086,7 +2073,7 @@ dialog.fleet-inspector {
     () => Math.max(0, moreLinks.findIndex(({ item }) => item.getAttribute("aria-current") === "page")));
   function updateBadge(decisions) {
     const pending = decisions?.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm").length;
-    moreLinks[2].hint.textContent = pending ? `${number(pending)} pending` : "";
+    decisionsLink.hint.textContent = pending ? `${number(pending)} pending` : "";
     for (const { page, label, item, badge } of navItems) {
       if (page !== "home") continue;
       badge.textContent = pending ? number(pending) : "";
@@ -2159,8 +2146,8 @@ dialog.fleet-inspector {
   function renderStatus([hosts, decisions]) {
     const available = hosts.filter(({ connectionState }) => connectionState === "connected").length;
     byId("host-count").textContent = systemHint.textContent = `${available}/${hosts.length} hosts`;
-    moreLinks[0].hint.textContent = systemHint.textContent;
-    moreLinks[1].hint.textContent = moreHint.textContent || `${number(hosts.length)} ${hosts.length === 1 ? "host" : "hosts"}`;
+    systemLink.hint.textContent = systemHint.textContent;
+    controlLink.hint.textContent = moreHint.textContent || `${number(hosts.length)} ${hosts.length === 1 ? "host" : "hosts"}`;
     for (const hint of document.querySelectorAll?.('.settings-nav-item[href="#system"] .val') ?? []) hint.textContent = systemHint.textContent;
     const indicator = byId("hosts");
     indicator.title = hosts.length ? `${available} connected · ${hosts.length - available} degraded` : "No hosts registered";
@@ -3040,8 +3027,8 @@ dialog.fleet-inspector {
         const preview = problems.length === 1 ? `${problems[0].label} ${problems[0].value}`
           : labels.slice(0, 2).join(", ") + (labels.length > 2 ? ` +${labels.length - 2}` : "");
         const count = `${number(problems.length)} ${problems.length === 1 ? "alert" : "alerts"}`;
-        problemsButton.replaceChildren(pulseIcon(tone), group("span", "pulse-problems-summary",
-          el("strong", count), el("span", `· ${preview}`, "pulse-problems-worst")), pulseChevron());
+        problemsButton.setAttribute("aria-label", `${count}: ${preview}`);
+        problemsButton.replaceChildren(pulseIcon(tone), el("span", preview, "pulse-problems-summary"), pulseChevron());
         problemList.replaceChildren(...problems.map((problem) => pulseRow(problem, problemsButton)));
       }
       const pendingLink = link("", "#decisions", "pulse-pending-link");
@@ -5692,11 +5679,6 @@ dialog.fleet-inspector {
   }
 
   function lanesView(target, selected) {
-    const tabs = group("nav", "subtabs lane-switch", link("Fleet", "#lanes"), link("Orchestration", "#lanes/orchestration"));
-    tabs.setAttribute("aria-label", "Lanes");
-    tabs.children[selected.orchestration ? 1 : 0].setAttribute("aria-current", "page");
-    target.append(tabs);
-    if (selected.orchestration) return orchestrationView(target);
     const body = el("div", "", "stack");
     target.append(body);
     let health;
@@ -6718,7 +6700,7 @@ dialog.fleet-inspector {
       }, "Loading…", () => { healthHint.textContent = "Unavailable"; });
     }
     // Control pairings are an owner read that is never cached; a lost session still signs out through read().
-    const setMoreHint = (value) => { moreHint.textContent = moreLinks[1].hint.textContent = value; };
+    const setMoreHint = (value) => { moreHint.textContent = controlLink.hint.textContent = value; };
     void read("/v1/m4/hosts").then(({ hosts }) => {
       const paired = hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
       setMoreHint(`${number(paired.length)} paired${pairingExpiry(paired)}`);
@@ -6816,7 +6798,7 @@ dialog.fleet-inspector {
 
   const view = byId("view");
   const pageEntry = (hash) => ({ hash, y: 0 });
-  const stacks = Object.fromEntries(tabPages.map((page) => [page, [pageEntry(`#${page}`)]]));
+  const stacks = Object.fromEntries([...tabPages, "orchestration"].map((page) => [page, [pageEntry(`#${page}`)]]));
   let activeTab = "home";
   let historyIndex = 0;
   let started = false;
@@ -6825,14 +6807,13 @@ dialog.fleet-inspector {
 
   function routeChain(hash, fromTab) {
     const selected = route(hash);
-    const { page, section, slug, workers, session, orchestration, topologySlug, kind, key, tab, itemKind, itemId } = selected;
+    const { page, section, slug, workers, session, topologySlug, kind, key, tab, itemKind, itemId } = selected;
     if (page === "settings" && section) return ["#settings", `#settings/${section}`];
     if (slug) {
       const lane = `#lane/${encodeURIComponent(slug)}`;
       const leaf = workers ? `${lane}/workers` : session ? `${lane}/session/${encodeURIComponent(session)}` : lane;
       return [fromTab === "home" ? "#home" : "#lanes", leaf];
     }
-    if (orchestration) return ["#lanes", "#lanes/orchestration"];
     if (topologySlug) return ["#lanes", `#lanes/topology/${topologySlug}`];
     if (page === "decisions") return ["#home", "#decisions", ...(itemId ? [decisionHref(itemKind, itemId)] : [])];
     if (page === "adoption") {
@@ -6846,11 +6827,10 @@ dialog.fleet-inspector {
     return [`#${page}`];
   }
   function titleFor(hash) {
-    const { page, section, slug, orchestration, topologySlug, itemKind } = route(hash);
+    const { page, section, slug, topologySlug, itemKind } = route(hash);
     if (page === "settings" && section) return ({ appearance: "Appearance", health: "System & Health", session: "Session & Actions" })[section];
     if (itemKind) return itemKind === "reminder" ? "Reminder" : "Decision";
     if (slug) return "Lane";
-    if (orchestration) return "Orchestration";
     if (topologySlug) return "Lane topology";
     return routes[page];
   }
@@ -6993,7 +6973,8 @@ dialog.fleet-inspector {
       if (selected.slug) laneDetail(view, selected);
       else if (selected.key) adoptionDetail(view, selected);
       else ({ home: overviewView, decisions: decisionsView, lanes: lanesView, analytics: analyticsView,
-        factory: factoryView, adoption: adoptionView, system: systemView, control: controlView, settings: settingsView
+        factory: factoryView, adoption: adoptionView, system: systemView, control: controlView, settings: settingsView,
+        orchestration: orchestrationView,
       })[selected.page](view, { ...selected, entry });
       mountingView = undefined;
       renderCached(snapshot);
@@ -7102,6 +7083,9 @@ dialog.fleet-inspector {
         // An installed app resumes rather than reloads, so check for a new shell whenever it comes back to the foreground.
         document.addEventListener("visibilitychange", () => {
           if (document.visibilityState === "visible") registration.update().catch(() => {});
+        });
+        window.addEventListener("pageshow", (event) => {
+          if (event.persisted) registration.update().catch(() => {});
         });
       }).catch(() => {});
     }

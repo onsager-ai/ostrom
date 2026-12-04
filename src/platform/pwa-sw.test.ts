@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
 const origin = "https://dashboard.example";
-const shellCache = "ostrom-shell-v30";
+const shellCache = "ostrom-shell-v31-1";
 const shellPaths = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-512-maskable.png",
   "/apple-touch-icon.png"];
 const contentTypes: Record<string, string> = { "/": "text/html; charset=utf-8", "/manifest.webmanifest": "application/manifest+json; charset=utf-8" };
@@ -17,10 +17,11 @@ interface FakeResponse {
   headers: Headers;
   label: string;
   clone(): FakeResponse;
+  text(): Promise<string>;
 }
 function response(label: string, { status = 200, type = "basic", redirected = false, contentType = "text/html; charset=utf-8" } = {}): FakeResponse {
   const result: FakeResponse = { ok: status >= 200 && status < 300, status, type, redirected, label,
-    headers: new Headers({ "content-type": contentType }), clone: () => result };
+    headers: new Headers({ "content-type": contentType }), clone: () => result, text: async () => label };
   return result;
 }
 const shellResponse = (path: string, label = "network") =>
@@ -218,6 +219,28 @@ test("a slow launch opens the cached shell, and a late 401 still purges it and t
   assert.deepEqual([...worker.stores.keys()], []);
   assert.deepEqual(worker.deletedDatabases, ["ostrom-pwa-cache-v1"]);
   assert.deepEqual(worker.posted, [{ type: "SESSION_ENDED" }]);
+});
+
+test("a slow launch announces a background shell update only when the cached HTML changed", async () => {
+  for (const [fresh, cached, updated] of [
+    [response("new HTML"), true, true],
+    [response("cached"), true, false],
+    [response("not HTML", { contentType: "text/plain" }), true, false],
+    [response("new HTML"), false, false],
+  ] as const) {
+    const gate = Promise.withResolvers<FakeResponse>();
+    const worker = await serviceWorker((input) => typeof input === "string"
+      ? Promise.resolve(shellResponse(input, "cached")) : gate.promise, { immediateTimeout: true });
+    if (cached) await worker.dispatch("install");
+    const pending = worker.dispatch("fetch", worker.request("/"));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(worker.posted, []);
+    gate.resolve(fresh);
+    const { result } = await pending;
+    assert.equal(result?.label, cached ? "cached" : fresh.label);
+    assert.deepEqual(worker.posted, updated ? [{ type: "ostrom-shell-updated", version: shellCache }] : []);
+    if (updated) assert.equal(worker.stores.get(shellCache)?.get("/"), fresh);
+  }
 });
 
 test("activation drops older Ostrom caches and announces the new shell to windows after claiming them", async () => {
