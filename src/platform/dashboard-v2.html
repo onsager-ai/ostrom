@@ -110,7 +110,8 @@ a { color: inherit; text-decoration: none }
   .btn-primary:enabled:hover { filter: brightness(1.08) }
   .seg button:not([aria-pressed="true"], [aria-selected="true"]):hover, .subtabs a:not([aria-current]):hover,
   .subtabs button:not([aria-pressed="true"]):hover, .legend-btn:hover { color: var(--ink) }
-  .row:hover, .dec:hover, .mrow:hover, .inbox-item:hover, a.data-row:hover { background-color: var(--hover) }
+  .row:hover, .mrow:hover, .inbox-item:hover, a.data-row:hover { background-color: var(--hover) }
+  .pulse a:hover, .pulse button:hover { background-color: var(--hover) }
   .link-more:hover, .back-link:hover, .ops-row a:hover { color: var(--ink) }
   .cmd-item:hover { background-color: var(--raised) }
   .fleet-worker:hover, .fleet-idle-row:hover, .fleet-item:hover { background-color: var(--hover) }
@@ -195,7 +196,7 @@ a { color: inherit; text-decoration: none }
   animation: skel-shimmer 1.6s linear infinite;
 }
 @keyframes skel-shimmer { from { background-position: 100% 0 } to { background-position: 0 0 } }
-.skel-list, .skel-rows, .skel-inbox, .skel-decisions { gap: 0 }
+.skel-list, .skel-rows, .skel-inbox { gap: 0 }
 .skel-dot { width: 8px; height: 8px; border-radius: 50% }
 .skel-t1 { width: 46%; height: 14px; margin-block: 2px }
 .skel-t2 { width: 72%; margin-block: 2px }
@@ -237,18 +238,12 @@ a { color: inherit; text-decoration: none }
 .t1 { font-size: 14px; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .t2 { font-size: 13px; color: var(--muted); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .r-meta { font-size: 13px; color: var(--muted); white-space: nowrap }
-.empty-row { padding: 14px }
 .link-row { min-height: 44px; font-size: 13px; font-weight: 600; text-decoration: underline }
 .link-row .icon { width: 16px; height: 16px }
 .st-risk { color: var(--risk) }
 .st-waiting { color: var(--amber) }
 .st-active { color: var(--ok) }
 .row > .dot { width: 8px; height: 8px }
-.dec { display: grid; border-radius: var(--radius-row); gap: 8px; padding: 12px 14px; min-width: 0 }
-.dec-top { min-width: 44px; min-height: 44px; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between }
-.dec .t1 { white-space: normal; overflow-wrap: anywhere }
-.dec .description { white-space: normal; overflow-wrap: anywhere }
-.dec-recommendation { display: grid; gap: 4px; margin: 0; font-size: 14px; overflow-wrap: anywhere }
 .dec-evidence { display: flex; flex-wrap: wrap; gap: 4px 10px; min-width: 0; font-size: 13px; overflow-wrap: anywhere }
 .dec-evidence a { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; text-decoration: underline; overflow-wrap: anywhere }
 .decision-options { display: grid; gap: 8px; width: 100%; min-width: 0 }
@@ -260,14 +255,6 @@ a { color: inherit; text-decoration: none }
 .decision-reply { display: grid; gap: 8px; min-width: 0 }
 .decision-reply textarea { min-height: 88px }
 .rec-strip p { overflow-wrap: anywhere }
-.age { font-size: 13px; color: var(--muted); white-space: nowrap; line-height: 1.3 }
-.age.late { color: var(--amber); font-weight: 600 }
-.callout {
-  justify-self: start; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 10px 2px 8px;
-  border-radius: var(--pill); color: var(--amber); background: var(--amber-wash); font-size: 13px; font-weight: 600; line-height: 1.35;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.callout .icon { width: 14px; height: 14px }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
 .decision-controls { overflow-wrap: anywhere }
 .decision-controls button { min-width: 44px; min-height: 44px; font-size: 15px }
@@ -351,6 +338,9 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .inbox-list > p { padding: 14px }
 .inbox-item { position: relative; display: grid; min-height: 44px; gap: 2px; padding: 10px 14px; text-align: left; min-width: 0 }
 .inbox-item + .inbox-item::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; border-top: 1px solid var(--line) }
+.inbox-pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 10px }
+.inbox-pages span { font-size: 15px }
+.inbox-pages button { min-width: 44px; min-height: 44px }
 /* The selection highlight only means something beside the reading pane. */
 @media (width >= 1024px) {
   .inbox-item[aria-current="true"] { background-color: var(--raised) }
@@ -638,7 +628,58 @@ dialog.fleet-inspector {
 .goal-summary a, .weekly-goal .goal-plan a {
   display: inline-block; min-width: 44px; min-height: 44px; align-content: center; overflow-wrap: anywhere;
 }
-.home-lanes .t2 { white-space: normal }
+.pulse {
+  --pulse-green: light-dark(#0E7A3E, #30D158);
+  --pulse-amber: light-dark(#9A5B00, #FFD60A);
+  --pulse-red: light-dark(#C62828, #FF6961);
+  --pulse-blue: light-dark(#0066CC, #5AC8FA);
+  --pulse-warn-wash: light-dark(#FFF8EA, #2C2413);
+  display: grid; gap: 12px; min-width: 0; width: min(100%, 860px); justify-self: center; font-size: 15px;
+}
+.pulse [data-tone="all-clear"] { --pulse-tone: var(--pulse-green) }
+.pulse [data-tone="watch"] { --pulse-tone: var(--pulse-amber) }
+.pulse [data-tone="critical"] { --pulse-tone: var(--pulse-red) }
+.pulse-hero, .pulse-problems, .pulse-pending, .pulse-clear-wrap, .pulse-tile {
+  background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0;
+}
+.pulse-hero { padding: 14px; border-color: color-mix(in srgb, var(--pulse-tone) 26%, transparent) }
+.pulse-hero[data-tone="all-clear"] { background: light-dark(#EBF8F0, #112A1C) }
+.pulse-hero[data-tone="watch"], .pulse-pending { background: var(--pulse-warn-wash) }
+.pulse-hero[data-tone="critical"] { background: light-dark(#FCEEEF, #321B1E) }
+.pulse-verdict { display: flex; gap: 12px; align-items: center }
+.pulse-verdict h2 { font-size: 28px; line-height: 1.1; font-weight: 750; letter-spacing: -.025em }
+.pulse-verdict p { margin-top: 3px; color: var(--muted) }
+.pulse-status { display: block; width: 22px; height: 22px; flex: none; color: var(--pulse-tone) }
+.pulse-verdict .pulse-status { width: 40px; height: 40px }
+.pulse-effort {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  border-top: 1px solid var(--line); margin-top: 10px; padding-top: 7px;
+}
+.pulse-effort strong { font-size: 20px; font-weight: 750 }
+.pulse-today { color: var(--pulse-green); font-weight: 650 }
+.pulse-row, .pulse-pending-link, .pulse-clear-btn, .pulse-area { border-radius: var(--radius-row); }
+.pulse-row, .pulse-pending-link, .pulse-clear-btn, .pulse-area {
+  display: grid; align-items: center; gap: 9px; min-width: 0; min-height: 48px; padding: 5px 12px;
+}
+.pulse-row, .pulse-area { grid-template-columns: auto minmax(0, 1fr) auto auto; width: 100%; text-align: start }
+.pulse-pending-link { grid-template-columns: minmax(0, 1fr) auto; color: var(--pulse-amber); font-weight: 700 }
+.pulse-clear-btn { grid-template-columns: auto minmax(0, 1fr) auto; width: 100%; text-align: start }
+.pulse-clear-btn strong { color: var(--pulse-green) }
+.pulse-value { color: var(--pulse-tone); text-align: end; font-weight: 700 }
+.pulse-chevron { color: var(--muted); font-size: 20px; line-height: 1 }
+.pulse-clear-btn[aria-expanded="true"] .pulse-chevron { transform: rotate(90deg) }
+.pulse-problems > * + *, .pulse-areas > * { border-top: 1px solid var(--line) }
+.pulse-area { min-height: 44px }
+.pulse-area-status { color: var(--muted); display: inline-block; margin-left: 6px }
+.pulse-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.pulse-tile {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: end;
+  min-height: 88px; padding: 9px 12px; color: var(--pulse-blue);
+}
+.pulse-tile-cost { color: var(--pulse-green) }
+.pulse-tile-label { grid-column: 1 / -1; color: var(--ink); font-weight: 600 }
+.pulse-tile strong { font-size: 24px; line-height: 1.1; letter-spacing: -.025em }
+.pulse-spark { display: block; width: clamp(36px, 12vw, 88px); height: 28px }
 .analytics-switch-sticky {
   --analytics-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 52px);
   position: sticky; top: var(--analytics-top); z-index: 4; background: var(--canvas);
@@ -953,6 +994,8 @@ dialog.fleet-inspector {
     active: "m5 12 4 4 10-9",
     waiting: "M12 7v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
     risk: "M12 3 2 21h20z M12 9v5m0 3h.01",
+    "pulse-good": "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z m-14 0 3 3 5-6",
+    "pulse-critical": "M8 2h8l6 6v8l-6 6H8l-6-6V8z m1 7 6 6m0-6-6 6",
     paused: "M9 5v14m6-14v14",
     archived: "M3 4h18v5H3z M5 9v11h14V9m-9 4h4",
     back: "m15 6-6 6 6 6",
@@ -1339,21 +1382,16 @@ dialog.fleet-inspector {
     const bars = skeletonBars;
     const repeat = (count, shape) => Array.from({ length: count }, shape);
     const listRow = () => group("div", "row", ...bars("skel-dot"), group("div", "grow", ...bars("skel-t1", "skel-t2")), ...bars("skel-meta"));
-    const decisionRow = () => group("div", "dec",
-      group("div", "dec-top", group("div", "grow", ...bars("skel-t1", "skel-t2")), ...bars("skel-meta")));
     const shapes = {
       rows: () => repeat(4, listRow),
       inbox: () => repeat(3, listRow),
-      "lane-count": () => [listRow()],
-      decisions: () => repeat(2, decisionRow),
       spend: () => [group("div", "stat-row", ...skeletonKpis(3))],
-      "factory-mini": () => bars("skel-label", "skel-value", "skel-foot", "skel-chart"),
       factory: () => [group("div", "kpi-grid", ...skeletonKpis(6)),
         group("div", "band-group", ...bars("skel-title"), group("div", "band", ...bars("skel-line skel-short", "skel-chart")))],
       bands: () => [0, 1].map(() => group("div", "band-group", ...bars("skel-title"),
         group("div", "band", ...repeat(3, () => group("div", "grow", ...bars("skel-t1", "skel-t2")))))),
     };
-    const listed = ["rows", "inbox", "lane-count", "decisions"].includes(kind);
+    const listed = kind === "rows" || kind === "inbox";
     const shape = group("div", `skel skel-${kind}${listed ? " skel-list" : ""}`, ...shapes[kind]());
     shape.setAttribute("role", "status");
     shape.setAttribute("aria-label", label);
@@ -1538,11 +1576,12 @@ dialog.fleet-inspector {
     byId("freshness-empty").hidden = sources.length > 0;
     freshnessList.replaceChildren(...sources.map((entry) => freshnessRow(entry, entry.source, true)));
   }
-  snapshotAge.addEventListener("click", () => {
+  function openFreshnessSheet(trigger) {
     renderFreshnessSheet(sourceAges(Date.now()));
-    snapshotAge.focus({ preventScroll: true });
+    trigger.focus({ preventScroll: true });
     freshnessSheet.showModal();
-  });
+  }
+  snapshotAge.addEventListener("click", () => openFreshnessSheet(snapshotAge));
   byId("freshness-close").addEventListener("click", () => freshnessSheet.close());
   let pressedFreshnessBackdrop = false;
   freshnessSheet.addEventListener("pointerdown", (event) => { pressedFreshnessBackdrop = event.target === freshnessSheet; });
@@ -1717,6 +1756,7 @@ dialog.fleet-inspector {
     if (page === "blog-views") return { page: "adoption", kind: "page" };
     if (page === "control") return { page, tab: controlTabs.some(([value]) => value === kind) ? kind : "threads" };
     if (page === "lanes" && kind === "orchestration" && key === undefined) return { page, orchestration: true };
+    if (page === "analytics" && ["cost", "quality"].includes(kind) && key === undefined) return { page, tab: kind };
     if (page === "lanes" && kind === "topology" && laneSlugPattern.test(key ?? "") && extra === undefined) {
       return { page, topologySlug: key };
     }
@@ -1840,12 +1880,6 @@ dialog.fleet-inspector {
     updateBadge(decisions);
   }
 
-  const seriesDefs = [
-    { field: "shippedUnits", label: "Shipped units", color: "var(--series-blue)", shape: "bar" },
-    { field: "ownerInteractions", label: "Total interactions", color: "var(--series-orange)", shape: "line" },
-    { field: "decisionPrompts", label: "Decision prompts", color: "var(--series-purple)", shape: "line" },
-    { field: "baseline", label: "Nov baseline", color: "var(--series-baseline)", shape: "dash" },
-  ];
   function chart(buckets, definitions, label, interval = "day") {
     const section = el("div", "", "chart");
     const active = new Set(definitions);
@@ -2133,19 +2167,6 @@ dialog.fleet-inspector {
   }
   const s5PerDay = (data) => data?.s5BaselinePerDay ?? (data?.granularity === "day" ? data.s5BaselinePerBucket : undefined) ?? 53;
   const s5PerBucket = (data) => data.s5BaselinePerBucket ?? (data.granularity === "hour" ? 2.2 : s5PerDay(data));
-  function factoryChart(data) {
-    const hourly = data.granularity === "hour";
-    const baseline = s5PerBucket(data);
-    const today = zoneDay(Date.now(), data.timeZone ?? "UTC");
-    return chart(data.series.map((bucket) => {
-      const partial = bucket.partial ?? (!hourly && bucket.bucket === today);
-      const isToday = !hourly && bucket.bucket === today && partial;
-      const inspected = `${bucketDisplay(bucket, data.timeZone)} · ${bucketZone(bucket, data.timeZone, data.timeZoneOffset)}`;
-      return { ...bucket, baseline, partial, label: isToday ? "Today (partial)" : bucket.label,
-        tooltipLabel: isToday ? `Today (partial) · ${inspected}` : inspected };
-    }),
-    seriesDefs, `Factory Activity, ${bucketZoneLabel(data)}`, hourly ? "hour" : "day");
-  }
   const metricRatio = (a, b) => `${number(a)}/${number(b)}`;
   const hasMetric = (goal) => typeof goal?.metricName === "string" && goal.metricName.trim() !== "" && goal.metricName.trim().toLowerCase() !== "unknown";
   function goalMetric(goal, withName = false) {
@@ -2254,142 +2275,221 @@ dialog.fleet-inspector {
     target.append(controls, custom, output);
   }
 
-  const urgencyLabels = { incident: "Incident", blocking_today: "Blocking today" };
   const decisionHref = (kind, id) => `#decisions/${kind}/${encodeURIComponent(id)}`;
-  function homeDecision(decision, laneName, onRecorded) {
-    const waited = Date.now() - Date.parse(decision.createdAt);
-    const late = waited > staleWaitMs;
-    const when = el("time", Number.isFinite(waited) ? duration(Math.max(0, waited)) : "", `age${late ? " late" : ""}`);
-    when.setAttribute("datetime", decision.createdAt ?? "");
-    const detail = [urgencyLabels[decision.urgency], laneName].filter(Boolean).join(" · ");
-    const detailLink = link("", decisionHref("decision", decision.id), "dec-top");
-    detailLink.append(group("div", "grow", el("span", decision.title, "t1"),
-      ...(detail ? [el("span", detail, "muted description")] : [])), when);
-    const controls = decisionControls(decision, onRecorded);
-    const evidence = decisionEvidence(decision.evidence);
-    return group("article", "dec", detailLink,
-      group("div", "dec-recommendation", el("strong", "Recommendation"), el("p", decision.recommendation, "prewrap")),
-      ...(evidence ? [evidence] : []),
-      ...(late && decision.status === "pending"
-        ? [group("div", "callout", icon("waiting"), el("span", `Waiting ${hoursText(waited / 3_600_000)} · past the 24h target`))] : []),
-      ...(controls ? [controls] : []));
-  }
-
-  const homeDecisionLimit = 3;
   const section = (title, more, body, ...metadata) => group("section", "band-group",
     group("div", "sh", el("h2", title, "section-heading"), ...(more ? [more] : [])), ...metadata, body);
-  function mountAttention(target) {
-    const attention = el("div", "", "card list home-decisions");
-    const metadata = cardFreshness();
-    const attentionMore = link("Inbox ›", "#decisions", "link-more");
-    const outcomes = el("div", "", "card list");
-    const history = section("Decision updates", null, outcomes);
-    history.hidden = true;
-    attention.dataset.skeleton = "decisions";
-    target.append(section("Needs attention", attentionMore, attention, metadata), history);
-    let shownKey;
-    let pending = [];
-    let recent = [];
-    let laneNames = new Map();
-    function renderAttention() {
-      attentionMore.textContent = pending.length ? `${number(pending.length)} pending ›` : "Inbox ›";
-      const shown = pending.slice(0, homeDecisionLimit);
-      const empty = attention.querySelector(".attention-empty") ?? el("p", "", "muted empty-row attention-empty");
-      empty.dataset.nextDigest = "";
-      updateAttentionAge(empty);
-      const key = [shown, recent, [...laneNames], pending.length];
-      if (sameData(key, shownKey) || decisionConfirmationOpen(attention) || decisionConfirmationOpen(outcomes)) return;
-      shownKey = key;
-      const extra = pending.length - shown.length;
-      const card = (decision) => homeDecision(decision, laneNames.get(decision.laneId), (record) => {
-        pending = pending.filter(({ id }) => id !== record.id);
-        recent = [record, ...recent.filter(({ id }) => id !== record.id)].slice(0, homeDecisionLimit);
-        updateBadge(pending);
-        renderAttention();
-        outcomes.querySelector("button")?.focus();
-      });
-      attention.replaceChildren(...shown.map(card),
-        ...(extra > 0 ? [link(`${number(extra)} more in Inbox ›`, "#decisions", "row link-row")] : []),
-        ...(!shown.length ? [empty] : []));
-      history.hidden = !recent.length;
-      outcomes.replaceChildren(...recent.map(card));
+
+  const pulseStatus = { "all-clear": "Good", watch: "Watch", critical: "Critical" };
+  const pulseRank = { "all-clear": 0, watch: 1, critical: 2 };
+  const pulseWorse = (a, b) => pulseRank[a] >= pulseRank[b] ? a : b;
+  function pulseIcon(tone) {
+    const node = icon({ "all-clear": "pulse-good", watch: "risk", critical: "pulse-critical" }[tone], "pulse-status");
+    node.dataset.tone = tone;
+    return node;
+  }
+  function pulseChevron() {
+    const node = el("span", "›", "pulse-chevron");
+    node.setAttribute("aria-hidden", "true");
+    return node;
+  }
+  function pulseRow({ tone, label, value, href }) {
+    const opensSheet = href === "#freshness-sheet";
+    const row = opensSheet ? button("", () => openFreshnessSheet(row), "pulse-row") : link("", href, "pulse-row");
+    if (opensSheet) {
+      row.setAttribute("aria-haspopup", "dialog");
+      row.setAttribute("aria-controls", "freshness-sheet");
     }
-    load(attention, () => Promise.all([
-      read(viewerPath("/v1/dashboard")), read(decisionsPath), read("/v1/lanes"),
-    ]), ([dashboard, decisions, lanes]) => {
-      laneNames = new Map(lanes.map((lane) => [lane.id, lane.name]));
-      const pendingIds = new Set();
-      pending = decisions.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm")
-        .sort(priorityDecisionFirst).filter(({ id }) => {
-          if (pendingIds.has(id)) return false;
-          pendingIds.add(id);
-          return true;
-        });
-      const recentIds = new Set();
-      recent = decisions.filter(({ id, status, ownerDeliveryStatus }) => status !== "pending" && !pendingIds.has(id) && ownerDeliveryStatus &&
-        (ownerDeliveryStatus !== "delivered" || recentDecisionIds.has(id)))
-        .sort((a, b) => b.decidedAt.localeCompare(a.decidedAt)).filter(({ id }) => {
-          if (recentIds.has(id)) return false;
-          recentIds.add(id);
-          return true;
-        }).slice(0, homeDecisionLimit);
-      updateBadge(pending);
-      showCardFreshness(metadata, "Ostrom decisions", dashboard.generatedAt);
-      renderAttention();
+    row.dataset.tone = tone;
+    row.setAttribute("aria-label", `${label}, ${value}, ${pulseStatus[tone]}`);
+    row.append(pulseIcon(tone), el("span", label), el("strong", value, "pulse-value"), pulseChevron());
+    return row;
+  }
+  function pulseSpark(values) {
+    const chart = svg("svg", { class: "pulse-spark", viewBox: "0 0 88 28", fill: "none", stroke: "currentColor",
+      "stroke-width": "2.2", "stroke-linecap": "round", "aria-hidden": "true" });
+    const valid = values.filter(Number.isFinite);
+    if (!valid.length) return chart;
+    const min = Math.min(...valid);
+    const max = Math.max(...valid);
+    let path = "";
+    values.forEach((value, index) => {
+      if (!Number.isFinite(value)) return;
+      const x = 2 + index * (84 / Math.max(1, values.length - 1));
+      const y = min === max ? 14 : 25 - 22 * (value - min) / (max - min);
+      path += `${Number.isFinite(values[index - 1]) ? "L" : "M"}${x} ${y}`;
+      if (!Number.isFinite(values[index - 1]) && !Number.isFinite(values[index + 1])) path += "h0.01";
     });
+    chart.append(svg("path", { d: path }));
+    return chart;
   }
-  function nextDigestText(nowMs = Date.now()) {
-    const today = Math.floor(nowMs / dayMs) * dayMs;
-    const next = [today + 60 * 60_000, today + 13 * 60 * 60_000, today + dayMs + 60 * 60_000]
-      .find((at) => at > nowMs);
-    const remaining = next - nowMs;
-    const minutes = Math.ceil(remaining / 60_000);
-    const wait = remaining < 60_000 ? "<1m" : minutes < 60 ? `${minutes}m`
-      : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-    const hour = new Date(next).getUTCHours();
-    return `Next digest at ${String(hour).padStart(2, "0")}:00 UTC (in ${wait})`;
+  function pulseTile(label, value, values, href, className = "") {
+    const tile = link("", href, `pulse-tile ${className}`.trim());
+    tile.append(el("span", label, "pulse-tile-label"), el("strong", value), pulseSpark(values));
+    return tile;
   }
-  function updateAttentionAge(node) {
-    node.textContent = `Nothing needs you · ${nextDigestText()}`;
+  function pulseAlertName(name) {
+    return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replaceAll("_", " ");
+  }
+  function pulseHostProblems(dashboard, add) {
+    const offline = new Set();
+    for (const { hostId, label, connectionState } of dashboard.hosts ?? []) {
+      if (connectionState !== "disconnected" && connectionState !== "auth_expired") continue;
+      offline.add(hostId);
+      add("Fleet", "critical", `${label || hostId} offline`, connectionState === "auth_expired" ? "Auth expired" : "Offline");
+    }
+
+    const metrics = dashboard.hostMetrics;
+    const disks = new Map();
+    function addDisk(host, tone, diskPct) {
+      const previous = disks.get(host);
+      disks.set(host, { tone: pulseWorse(tone, previous?.tone ?? "all-clear"), diskPct: diskPct ?? previous?.diskPct });
+    }
+    const byHost = new Map((metrics?.hosts ?? []).map((host) => [host.host, host]));
+    for (const { host, diskPct, failedUnits } of byHost.values()) {
+      if (diskPct >= 85) addDisk(host, diskPct >= 92 ? "critical" : "watch", diskPct);
+      if (failedUnits > 0) add("Fleet", "critical", `${host} units`, `${number(failedUnits)} failed`);
+    }
+    for (const { name, host, severity } of metrics?.alerts ?? []) {
+      if (severity !== "critical" && severity !== "warning") continue;
+      const tone = severity === "critical" ? "critical" : "watch";
+      if (host && /^(?:node_?)?disk_?(?:usage|space)/i.test(name)) {
+        addDisk(host, tone, byHost.get(host)?.diskPct);
+      } else {
+        add("Fleet", tone, pulseAlertName(name), host ?? pulseStatus[tone]);
+      }
+    }
+    for (const [host, { tone, diskPct }] of disks) {
+      add("Fleet", tone, `${host} disk`, Number.isFinite(diskPct) ? `${Math.round(diskPct)}%` : pulseStatus[tone]);
+    }
+    return offline;
+  }
+  function pulseReadout(dashboard, entries, factory, now) {
+    const today = factory.series.find(({ bucket }) => bucket === zoneDay(now, viewerTimeZone));
+    const cost = money(factory.spend?.costPerShippedUnit ?? factory.spend?.costPerUnit);
+    const uptime = dashboard.availability?.window24h?.uptimePct;
+    const ci = factory.ciVerifiedMergeRate?.rate;
+    const { active, blocked, running } = activeLaneGroups(entries);
+    const areas = new Map([
+      ["Delivery", { value: Number.isFinite(today?.shippedUnits) ? `${number(today.shippedUnits)} shipped today` : "—", href: "#analytics" }],
+      ["Cost", { value: cost === "—" ? cost : `${cost} / unit`, href: "#analytics/cost" }],
+      ["Quality", { value: Number.isFinite(ci) ? `${percent(ci)} CI` : "—", href: "#analytics/quality" }],
+      ["Fleet", { value: `${number(running.length)} running`, href: "#lanes" }],
+      ["Safety", { value: "0 alerts", href: "#system" }],
+      ["Ostrom", { value: Number.isFinite(uptime) ? `${uptimeLabel(uptime)} uptime` : "—", href: "#system" }],
+    ].map(([label, area]) => [label, { label, ...area, tone: "all-clear" }]));
+    const problems = [];
+    const add = (area, tone, label, value, href = "#system") => {
+      const record = areas.get(area);
+      record.tone = pulseWorse(record.tone, tone);
+      problems.push({ area, tone, label, value, href });
+    };
+
+    const offline = pulseHostProblems(dashboard, add);
+    const quiet = active.filter(({ blocker, goal, lane }) => !blocker && now - Date.parse(goal?.updatedAt ?? lane.createdAt) > dayMs);
+    if (blocked.length) add("Delivery", "watch", "Blocked lanes", number(blocked.length), "#lanes");
+    if (quiet.length) add("Delivery", "watch", "Quiet lanes", number(quiet.length), "#lanes");
+
+    const feedNames = { github: "GitHub", adoption: "Adoption", interactions: "Interactions" };
+    for (const entry of dashboard.sourceFreshness ?? []) {
+      if (entry.group === "goals" || entry.key?.startsWith("t3:") && offline.has(entry.key.slice(3))) continue;
+      const { status, timestamp } = freshnessAge(entry, now);
+      if (status !== "stale" && status !== "error") continue;
+      const name = feedNames[entry.group] ?? (entry.group === "semon"
+        ? entry.source.replace(/^Semon · /, "") : entry.group === "t3" ? entry.source.replace(/^T3 · /, "") + " T3" : entry.source);
+      add("Ostrom", "watch", `${name} feed`, timestamp === null ? "Error" : `${duration(Math.max(0, now - timestamp))} old`, "#freshness-sheet");
+    }
+    if (Number.isFinite(uptime) && uptime < 99.5) add("Ostrom", "watch", "Ostrom uptime", uptimeLabel(uptime));
+
+    const policyLabels = {
+      authority_routing: "Authority alerts", two_failure_stop: "Repeated failures", pr_green_ci: "CI failures",
+      goal_stale: "Stale goals", digest_reminder: "Digest reminders",
+    };
+    const staleLanes = new Set([...quiet, ...blocked].map(({ lane }) => lane.id));
+    const policy = new Map();
+    for (const alert of policyAlerts(dashboard.policyAlerts ?? dashboard.alerts ?? [], dashboard.githubPrs ?? [])) {
+      const { ruleCode, detail, laneId } = alert;
+      if (ruleCode === "goal_stale" && staleLanes.has(laneId)) continue;
+      const tone = policySeverity(alert) === "err" ? "critical" : "watch";
+      const isBudget = ruleCode === "budget_cap" || ruleCode === "budget_warning";
+      const key = isBudget ? detail?.budgetId ?? "budget" : ruleCode;
+      const previous = policy.get(key);
+      const strongest = pulseWorse(tone, previous?.tone ?? "all-clear");
+      const area = isBudget ? "Cost" : ruleCode === "pr_green_ci" ? "Quality" : "Safety";
+      policy.set(key, { area, tone: strongest,
+        label: isBudget ? strongest === "critical" ? "Budget cap" : "Budget warning" : policyLabels[ruleCode] ?? pulseAlertName(ruleCode),
+        value: isBudget ? pulseStatus[strongest] : number((previous?.count ?? 0) + 1), count: (previous?.count ?? 0) + 1 });
+    }
+    for (const { area, tone, label, value } of policy.values()) add(area, tone, label, value);
+    const safetyAlerts = [...policy.values()].filter(({ area }) => area === "Safety").reduce((sum, { count }) => sum + count, 0);
+    areas.get("Safety").value = `${number(safetyAlerts)} ${safetyAlerts === 1 ? "alert" : "alerts"}`;
+    const critical = problems.filter(({ tone }) => tone === "critical").length;
+    const watch = problems.length - critical;
+    const tone = critical ? "critical" : watch ? "watch" : "all-clear";
+    const headline = critical ? `${critical} critical` : watch ? `${watch} ${watch === 1 ? "thing" : "things"} off` : "All clear";
+    const deliveryClear = areas.get("Delivery").tone === "all-clear";
+    const costClear = areas.get("Cost").tone === "all-clear";
+    const subline = critical ? `${critical} critical${watch ? ` · ${watch} watch` : ""}`
+      : deliveryClear && costClear ? "Shipping & cost healthy"
+      : costClear ? "Cost healthy" : deliveryClear ? "Shipping healthy"
+      : `${problems.length} ${problems.length === 1 ? "area" : "areas"} need a look`;
+    return { tone, headline, subline, areas: [...areas.values()], problems: problems.sort((a, b) => pulseRank[b.tone] - pulseRank[a.tone]),
+      interactions: number(today?.ownerInteractions), shipped: number(today?.shippedUnits), cost,
+      shippedSeries: factory.series.slice(-7).map(({ shippedUnits }) => shippedUnits),
+      costSeries: (factory.spendSeries ?? factory.series).slice(-7).map(({ costPerUnit }) => costPerUnit) };
   }
   function overviewView(target) {
-    mountAttention(target);
-    const lanes = el("div", "", "card list home-lanes");
-    const lanesAge = cardFreshness();
-    const activity = el("div", "", "card fc home-activity");
-    const activityAge = cardFreshness();
-    lanes.dataset.skeleton = "lane-count";
-    activity.dataset.skeleton = "factory-mini";
-    target.append(section("Lanes", link("All lanes ›", "#lanes", "link-more"), lanes, lanesAge),
-      section("Factory", link("7 days ›", "#factory", "link-more"), activity, activityAge));
+    const pulse = el("div", "", "pulse");
+    target.append(pulse);
+    let previous;
+    const areasPanel = el("div", "", "pulse-areas");
+    areasPanel.id = "pulse-areas";
+    areasPanel.hidden = true;
+    const clearButton = button("", () => {
+      areasPanel.hidden = !areasPanel.hidden;
+      clearButton.setAttribute("aria-expanded", String(!areasPanel.hidden));
+    }, "pulse-clear-btn");
+    clearButton.setAttribute("aria-expanded", "false");
+    clearButton.setAttribute("aria-controls", areasPanel.id);
+    const clearWrap = group("div", "pulse-clear-wrap", clearButton, areasPanel);
 
-    load(lanes, readLaneDirectory, ({ entries, health }) => {
-      const { active, blocked, running, idle } = activeLaneGroups(entries);
-      const now = Date.now();
-      const goalTimes = active.map(({ goal }) => Date.parse(goal?.updatedAt)).filter(Number.isFinite);
-      const newestGoal = goalTimes.length ? Math.max(...goalTimes) : NaN;
-      const updatedIn24h = goalTimes.filter((ts) => now - ts <= dayMs).length;
-      const source = `${number(updatedIn24h)} of ${number(active.length)} lanes updated in 24h · Ostrom goals`;
-      showCardFreshness(lanesAge, Number.isFinite(newestGoal) ? source : "Ostrom",
-        Number.isFinite(newestGoal) ? newestGoal : health.generatedAt, Number.isFinite(newestGoal) ? dayMs : freshnessThresholdMs);
-      const title = active.length ? `${number(active.length)} active ${active.length === 1 ? "lane" : "lanes"}` : "No active lanes";
-      const blockedLabel = blocked.length ? `${number(blocked.length)} blocked · ` : "";
-      const summary = `${blockedLabel}${number(running.length)} running · ${number(idle.length)} idle — lane alerts live on Lanes`;
-      const state = blocked.length ? "risk" : running.length ? "active" : "waiting";
-      const row = link("", "#lanes", "row");
-      row.append(el("span", "", `dot st-${state}`),
-        group("span", "grow", el("span", title, "t1"), el("span", summary, "t2")), icon("chev"));
-      lanes.replaceChildren(row);
-    });
-    load(activity, () => read(factoryPath({ range: "7d" })), (result) => {
-      showFactoryFreshness(activityAge, result.sourceFreshness);
-      const i = result.ownerInteractionsPerUnit;
-      const perDay = number(i.decisionPromptsPerDay);
-      const badge = baselineBadge(i.decisionPromptsPerDay, s5PerDay(result));
-      activity.replaceChildren(el("p", "Decision prompts", "kpi-lbl"),
-        group("div", "hero", el("strong", perDay, "big"), ...(perDay === "—" ? [] : [el("span", "/ day", "unit")]), ...(badge ? [badge] : [])),
-        note(`${number(i.shippedUnits)} shipped · ${number(i.mergedPrs)} PRs · ${number(i.completedGoals)} goals`),
-        note(bucketZoneLabel(result)), factoryChart(result));
+    load(pulse, () => Promise.all([
+      read(viewerPath("/v1/dashboard")), readLaneDirectory(), read(factoryPath({ range: "7d" })), read(decisionsPath),
+    ]), ([dashboard, { entries }, factory, decisions]) => {
+      const pending = [...new Map(decisions.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm")
+        .map((decision) => [decision.id, decision])).values()];
+      updateBadge(pending);
+      const data = pulseReadout(dashboard, entries, factory, Date.now());
+      const key = [data, pending.length];
+      if (sameData(previous, key)) return;
+      previous = key;
+
+      const { tone, headline, subline, areas, problems } = data;
+      const hero = group("section", "pulse-hero",
+        group("div", "pulse-verdict", pulseIcon(tone), group("div", "", el("h2", headline), el("p", subline))),
+        group("div", "pulse-effort", group("span", "", el("strong", data.interactions), el("span", " interactions")),
+          el("span", "Today", "pulse-today")));
+      hero.dataset.tone = tone;
+      const problemList = group("section", "pulse-problems", ...problems.map(pulseRow));
+      problemList.setAttribute("aria-label", "Problems");
+      const pendingLink = link("", "#decisions", "pulse-pending-link");
+      pendingLink.append(el("strong", `${number(pending.length)} ${pending.length === 1 ? "decision" : "decisions"} waiting`), pulseChevron());
+
+      const clearAreas = areas.filter(({ tone }) => tone === "all-clear").map(({ label }) => label);
+      const listed = clearAreas.length === areas.length ? clearAreas.filter((label) => label !== "Ostrom") : clearAreas;
+      clearButton.replaceChildren(pulseIcon(clearAreas.length ? "all-clear" : tone),
+        group("span", "", el("strong", clearAreas.length ? "All clear" : "Area status"),
+          ...(listed.length ? [el("span", ` · ${listed.join(" · ")}`)] : [])), pulseChevron());
+      areasPanel.replaceChildren(...areas.map(({ label, value, tone, href }) => {
+        const row = link("", href, "pulse-area");
+        row.dataset.tone = tone;
+        row.append(pulseIcon(tone), group("span", "", el("strong", label), el("span", pulseStatus[tone], "pulse-area-status")),
+          el("span", value, "pulse-value"), pulseChevron());
+        return row;
+      }));
+      const tiles = group("div", "pulse-tiles", pulseTile("Shipped today", data.shipped, data.shippedSeries, "#analytics"),
+        pulseTile("Cost / unit", data.cost, data.costSeries, "#analytics/cost", "pulse-tile-cost"));
+      pulse.replaceChildren(hero, ...(problems.length ? [problemList] : []),
+        ...(pending.length ? [group("div", "pulse-pending", pendingLink)] : []), clearWrap, tiles);
     });
   }
 
@@ -2440,6 +2540,17 @@ dialog.fleet-inspector {
       if (host.lastError) row.append(note(host.lastError));
       return row;
     });
+  }
+  function hostMetricRows({ hosts, alerts }) {
+    return [
+      ...hosts.map(({ host, diskPct, memPct, tempC, failedUnits }) => opsRow(host, [
+        `Disk ${uptimeLabel(diskPct)}`, `Memory ${uptimeLabel(memPct)}`,
+        `Temperature ${Number.isFinite(tempC) ? `${number(tempC)} °C` : "—"}`, `${number(failedUnits)} failed units`,
+      ].join(" · "))),
+      ...alerts.map(({ name, host, severity, summary, startsAt }) => opsRow(`${host ? `${host} · ` : ""}${name}`,
+        summary, pill(severity, severity === "critical" ? "err" : severity === "warning" ? "warn" : ""),
+        ...(startsAt ? [age(startsAt)] : []))),
+    ];
   }
   const staleWaitMs = dayMs;
   const waitDisclosureOpen = new Map();
@@ -2624,6 +2735,10 @@ dialog.fleet-inspector {
     const reload = load(output, readOperations, ({ health, digest, friction, prs, alerts, stalledIds }) => {
       output.replaceChildren(
         opsBand("Per-Host Diagnostics", hostRows(health), "No hosts tracked."),
+        ...(health.hostMetrics ? [opsBand("Host Metrics", hostMetricRows(health.hostMetrics), "No host metrics reported.")] : []),
+        ...(health.availability?.window24h?.uptimePct != null ? [
+          band("Availability", note(`${uptimeLabel(health.availability.window24h.uptimePct)} over 24h · ${uptimeLabel(health.availability.targetPct)} target`)),
+        ] : []),
         opsBand("Open Waits", waitRows(health, digest.sections.lanes), "No open waits."),
         opsBand("Active Runs", runRows(health.activeRuns.filter(({ id }) => !stalledIds.has(id)), health.agents, stalledIds), "No active runs."),
         opsBand("Stalled Runs", runRows(health.stalledRuns, health.agents, stalledIds), "No stalled runs."),
@@ -3056,7 +3171,7 @@ dialog.fleet-inspector {
           link("Published posts ›", "#adoption/post", "link-more")))),
     ];
   }
-  function analyticsView(target, { entry = {} } = {}) {
+  function analyticsView(target, { entry = {}, tab } = {}) {
     const tabList = group("div", "analytics-switch");
     tabList.setAttribute("role", "tablist");
     tabList.setAttribute("aria-label", "Analytics");
@@ -3064,7 +3179,8 @@ dialog.fleet-inspector {
     const controls = el("div", "", "analytics-controls");
     const switcher = group("div", "analytics-switch-sticky", tabList);
     target.append(switcher, body);
-    const state = entry.analytics ??= { active: 0, range: "7d", options: { range: "7d" }, compare: true };
+    const state = entry.analytics ??= { active: tab === "cost" ? 1 : tab === "quality" ? 2 : 0,
+      range: "7d", options: { range: "7d" }, compare: true };
     const deliverySelection = {};
     const costSelection = {};
     const adoptionSelection = {};
@@ -3316,7 +3432,6 @@ dialog.fleet-inspector {
     return [header, recommendation, metadata(fields)];
   }
 
-  const recentDecisionIds = new Set();
   const decisionConfirmLabels = { approve: "Confirm answer", defer: "Confirm defer", reject: "Confirm rejection" };
   const decisionDeliveryLabels = {
     pending: "Delivery pending", pending_retry: "Delivery pending retry", delivered: "Delivered to Chief of Staff",
@@ -3400,7 +3515,6 @@ dialog.fleet-inspector {
             const record = await read(`/v1/m4/decisions/${encodeURIComponent(decision.id)}/resolve`,
               { action, confirmationToken, ...(answer ? { answer } : {}),
                 ...(input.value.trim() ? { note: input.value.trim() } : {}) }, true);
-            recentDecisionIds.add(record.id);
             refreshGeneration++;
             if (section.isConnected) {
               close(trigger);
@@ -3467,6 +3581,9 @@ dialog.fleet-inspector {
     return section;
   }
   // Below 1024px the Inbox shows either the list or one item, so an open item is a nested screen with a header back button.
+  const historyPageSize = 20;
+  const historyNewestFirst = (a, b) =>
+    (b.decidedAt ?? b.createdAt).localeCompare(a.decidedAt ?? a.createdAt) || newestFirst(a, b) || a.id.localeCompare(b.id);
   function decisionsView(target, { itemId, itemKind, entry } = {}) {
     target.classList.add("flush");
     const list = el("div", "", "inbox-list");
@@ -3475,6 +3592,7 @@ dialog.fleet-inspector {
     const reading = itemId !== undefined;
     let tab = itemKind === "reminder" ? "reminders" : entry?.folder ?? "pending";
     let selected = itemId;
+    let historyPage = entry?.historyPage ?? 0;
     let decisions;
     let reminders;
     let lanes = [];
@@ -3494,17 +3612,41 @@ dialog.fleet-inspector {
     target.append(header, inbox);
     inbox.classList.toggle("reading", reading);
 
+    function turnHistoryPage(offset) {
+      historyPage += offset;
+      selected = undefined;
+      renderInbox();
+      const [current, other] = offset > 0 ? [older, newer] : [newer, older];
+      (current.disabled ? other : current).focus();
+    }
+    const newer = button("Newer", () => turnHistoryPage(-1), "btn-ghost");
+    const older = button("Older", () => turnHistoryPage(1), "btn-ghost");
+    const showing = el("span");
+    showing.setAttribute("aria-live", "polite");
+    const pager = group("div", "inbox-pages", showing, group("div", "lineup", newer, older));
+
     function renderInbox(focusPane = false) {
       const reminderTab = tab === "reminders";
       const source = reminderTab ? reminders : decisions;
       // Pending matches the Home and badge count exactly; deferred decisions wait in their own folder.
       const entries = reminderTab ? source : source?.filter(({ status }) => tab === "pending" || tab === "deferred"
         ? status === tab : status !== "pending" && status !== "deferred");
-      const active = reading ? source?.find(({ id }) => id === itemId) : entries?.find(({ id }) => id === selected) ?? entries?.[0];
+      if (tab === "resolved" && entries?.length) {
+        entries.sort(historyNewestFirst);
+        if (reading || focusPane) {
+          const index = entries.findIndex(({ id }) => id === selected);
+          if (index >= 0) historyPage = Math.floor(index / historyPageSize);
+        }
+        historyPage = Math.min(historyPage, Math.ceil(entries.length / historyPageSize) - 1);
+        if (entry) entry.historyPage = historyPage;
+      }
+      const start = tab === "resolved" ? historyPage * historyPageSize : 0;
+      const page = tab === "resolved" ? entries?.slice(start, start + historyPageSize) : entries;
+      const active = reading ? source?.find(({ id }) => id === itemId) : page?.find(({ id }) => id === selected) ?? page?.[0];
       selected = active?.id;
       list.replaceChildren();
       if (!entries?.length) list.append(note(entries ? `No ${tab === "resolved" ? "decided" : tab} items.` : "Loading…"));
-      for (const record of entries ?? []) {
+      for (const record of page ?? []) {
         const item = link("", decisionHref(reminderTab ? "reminder" : "decision", record.id), "inbox-item");
         item.setAttribute("aria-current", String(record.id === selected));
         // Pending and Deferred already name the status; History shows each outcome.
@@ -3514,6 +3656,12 @@ dialog.fleet-inspector {
           ...(record.status === "deferred" && record.decidedAt ? [age(record.decidedAt, "deferred ")] : []),
           ...(entryLane ? [el("span", entryLane)] : [])));
         list.append(item);
+      }
+      if (tab === "resolved" && entries?.length > historyPageSize) {
+        showing.textContent = `Showing ${start + 1}–${start + page.length} of ${entries.length}`;
+        newer.disabled = start === 0;
+        older.disabled = start + page.length === entries.length;
+        list.append(pager);
       }
       pane.replaceChildren();
       if (!active) {
@@ -5612,6 +5760,7 @@ dialog.fleet-inspector {
       return ["#analytics", parent, ...(key ? [routeLink(kind, key)] : [])];
     }
     if (page === "factory") return ["#analytics", "#factory"];
+    if (page === "analytics" && tab) return ["#analytics", `#analytics/${tab}`];
     if (page === "control") return ["#settings", tab === "threads" ? "#control" : `#control/${tab}`];
     if (page === "system") return ["#settings", "#system"];
     return [`#${page}`];
@@ -5818,7 +5967,6 @@ dialog.fleet-inspector {
   if (token || proxyAuth) {
     setInterval(() => {
       updateSnapshotAge();
-      for (const node of view.querySelectorAll("[data-next-digest]")) updateAttentionAge(node);
       const now = Date.now();
       for (const node of view.querySelectorAll(".card-freshness[data-observed-at]")) updateCardFreshness(node, now);
     }, 1000);

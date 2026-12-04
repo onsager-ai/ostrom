@@ -6,8 +6,7 @@ const [, , candidateUrl, output, candidateSha, baseSha, baseUrl] = process.argv;
 const releaseCard = '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering"))';
 const flows = [
   ["home", "#home", async (page) => {
-    await page.locator('.home-decisions .t1:text-is("Approve the mobile release")').waitFor();
-    await page.locator('#view .home-lanes .row').first().waitFor();
+    await page.locator('#view[data-view-ready="home"]').waitFor();
   }],
   ["lanes", "#lanes", async (page) => {
     await page.getByText("Waiting on Worker", { exact: true }).waitFor();
@@ -123,7 +122,8 @@ function inspectPage() {
 
   // Required graphical content includes chart data/legend marks, goal fills,
   // icon-only controls and the visible boundaries of enabled form inputs.
-  const nonText = ".chart svg rect, .chart svg path[stroke], .chart svg line:not([stroke='var(--line)']), .legend .sw, .bar-fill";
+  const nonText = [".chart svg rect", ".chart svg path[stroke]", ".chart svg line:not([stroke='var(--line)'])",
+    ".legend .sw", ".bar-fill", ".pulse-status path", ".pulse-spark path"].join(", ");
   for (const element of scope.querySelectorAll(nonText)) {
     if (!participates(element)) continue;
     const computed = style(element);
@@ -168,7 +168,7 @@ if (!candidateUrl || !output || !candidateSha || !baseSha || !process.env.DUHEM_
 
 const states = flows.flatMap(([flow, hash, settle]) => {
   const viewports = [[360, 800], [390, 844], [1280, 900]];
-  if (flow === "analytics") viewports.splice(2, 0, [728, 900]);
+  if (flow === "analytics" || flow === "home") viewports.splice(2, 0, [728, 900]);
   return viewports.flatMap(([width, height]) =>
     ["light", "dark"].map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme })));
 });
@@ -225,6 +225,14 @@ async function capture(browser, label, url) {
       await page.screenshot({ path, fullPage: true, animations: "disabled" });
       if (!(await stat(path)).size) throw new Error("Audit screenshot is empty");
       state.screenshot = screenshot;
+      if (flow === "home") {
+        const areas = page.locator(".pulse-clear-btn");
+        if (await areas.count()) {
+          await areas.click();
+          const expanded = await page.evaluate(inspectPage);
+          state.issues.push(...expanded.issues.map((issue) => ({ ...issue, section: "Health areas" })));
+        }
+      }
       if (flow === "analytics") await inspectAnalyticsTabs(page, state);
     } catch (error) {
       state.errors.push(error.message);

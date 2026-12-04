@@ -883,7 +883,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v26"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v27"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -918,7 +918,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
 
 test("preview uses the calm shell and the official monochrome mark with no unsafe DOM sinks", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
-  assert.match(html, /\.dec-recommendation \{[^}]*overflow-wrap: anywhere/);
+  assert.match(html, /\.rec-strip p \{[^}]*overflow-wrap: anywhere/);
   assert.match(html, /\.topbar\s*\{[^}]*padding: max\(env\(safe-area-inset-top, 0px\), 10px\)/);
   assert.doesNotMatch(html, /\.topbar\s*\{[^}]*calc\([^)]*safe-area-inset-top/);
   assert.match(html, /color-scheme:\s*light dark/);
@@ -934,7 +934,7 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
   for (const label of ["Command palette", "Copy Digest MD", "Host status", "Refresh dashboard"]) {
     assert.ok(html.includes(`aria-label="${label}"`));
   }
-  for (const label of ["Pending", "History", "Reminders", "Approve", "Reject", "Reply…", "Defer", "Needs attention", "Appearance",
+  for (const label of ["Pending", "History", "Reminders", "Approve", "Reject", "Reply…", "Defer", "All clear", "Appearance",
     "PRs & Merges", "Workers & Runs", "Activity & Spend", "Open-Source", "Published Posts", "Publications", "Blog Views", "7-Day Trend"]) {
     assert.ok(html.includes(label));
   }
@@ -1101,8 +1101,8 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   element("shell-reload").hidden = true;
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
-    ({ read, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, homeDecision, goalDetails, factoryPath, route, routeLink, githubPr, factoryKpis, factoryChart, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
-      number, percent, hoursText, seriesDefs, nextDigestText,
+    ({ read, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
+      number, percent, hoursText,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
@@ -1418,7 +1418,9 @@ test("owner cards show full recommendations, safe evidence, options and reply co
   const choices: { label: string; recommended: boolean }[] = functions.decisionChoices(decision);
   assert.deepEqual(Array.from(choices, ({ label }) => label), ["Approve all 4 pairs", "Request revisions", "Defer deadline"]);
   assert.equal(choices[0]?.recommended, true);
-  const card: PreviewTestElement = functions.homeDecision(decision, "Release", () => {});
+  const [, recommendation, details]: PreviewTestElement[] = functions.decisionContent(decision, "Release");
+  const card = mockPreviewElement("article");
+  card.append(recommendation!, details!, functions.decisionControls(decision, () => {}));
   assert.match(previewText(card), /detailed release conditions attached/);
   assert.match(previewText(card), /Due:\s+Friday/);
   const links = card.querySelectorAll("a");
@@ -1433,8 +1435,6 @@ test("owner cards show full recommendations, safe evidence, options and reply co
   for (const evidence of [undefined, null, {}, []]) {
     assert.equal(functions.decisionEvidence(evidence), null);
     const empty = { ...decision, evidence };
-    const home: PreviewTestElement = functions.homeDecision(empty, "Release", () => {});
-    assert.equal(home.querySelector(".dec-evidence"), undefined);
     const [, , details]: PreviewTestElement[] = functions.decisionContent(empty, "Release");
     assert(details);
     assert.match(previewText(details), /Evidence — Options/);
@@ -1498,8 +1498,8 @@ test("Lane goal renders plan steps with arbitrary fields as readable text", asyn
   assert.doesNotMatch(text, /[{}\[\]"]/);
 });
 
-test("Home and Decision detail require two steps for approve and defer without owner retract", async () => {
-  for (const view of ["#home", "#decisions/decision/fixture-decision"]) {
+test("Inbox and Decision detail require two steps for approve and defer without owner retract", async () => {
+  for (const view of ["#decisions", "#decisions/decision/fixture-decision"]) {
     for (const [action, label, confirmLabel, outcome] of [
       ["approve", "Approve", "Confirm answer", "approved"], ["defer", "Defer", "Confirm defer", "deferred"],
     ] as const) {
@@ -1569,7 +1569,7 @@ test("decision options, typed replies, and fallback rejection send the expected 
       if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
       if (path === resolve) return { ...decision, status: action === "reject" ? "rejected" : "approved" };
       return fixture.responseFor(path);
-    }, { hash: "#home" });
+    }, { hash: "#decisions/decision/fixture-decision" });
     await browserTurn();
 
     const view = browser.element("view");
@@ -1639,7 +1639,7 @@ function assertDecisionControlsRestored(controls: PreviewTestElement, panel: Pre
   for (const button of controls.querySelectorAll("button")) assert.equal(button.disabled, false, button.textContent);
 }
 
-test("Home confirmation replaces its options in place and restores them on cancel or expiry", async () => {
+test("Decision confirmation replaces its options in place and restores them on cancel or expiry", async () => {
   const fixture = operationsFixture();
   const decision = { ...decisionInput, id: "decision", status: "pending", createdAt: fixture.occurredAt,
     options: ["Ship now", "Wait"] };
@@ -1647,10 +1647,10 @@ test("Home confirmation replaces its options in place and restores them on cance
     if (path.startsWith("/v1/decisions?")) return [decision];
     if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture-confirmation" };
     return fixture.responseFor(path);
-  }, { hash: "#home", mobile: true });
+  }, { hash: "#decisions/decision/decision", mobile: true });
   await browserTurn();
 
-  const card = browser.element("view").querySelector(".home-decisions")?.querySelector("article");
+  const card = browser.element("view").querySelector(".decision-controls");
   assert(card);
   const controls = card.querySelector(".acts");
   const panel = card.querySelector(".confirm-strip");
@@ -1705,7 +1705,7 @@ test("decision write failures surface actionable errors and allow retry", async 
         if (requestPath === resolve) return { ...decision, status: "approved", ownerDeliveryStatus: "pending" };
         return fixture.responseFor(requestPath);
       }, {
-        hash: "#home", mobile: true,
+        hash: "#decisions/decision/decision", mobile: true,
         globals: { AbortSignal: { timeout(ms: number): AbortSignal {
           const signal = AbortSignal.timeout(ms);
           timeouts.set(signal, ms);
@@ -1723,7 +1723,7 @@ test("decision write failures surface actionable errors and allow retry", async 
       await browserTurn();
 
       const view = browser.element("view");
-      const section = view.querySelector(".home-decisions")?.querySelector(".decision-controls");
+      const section = view.querySelector(".decision-controls");
       assert(section);
       const [status, controls, panel] = section.children;
       assert(status && controls && panel);
@@ -1750,7 +1750,7 @@ test("decision write failures surface actionable errors and allow retry", async 
   }
 });
 
-test("Home shows one card per decision ID across pending decisions and delivery updates", async () => {
+test("Home counts unique pending owner decisions and links to the Inbox", async () => {
   const fixture = operationsFixture();
   const pending = { ...decisionInput, id: "pending", status: "pending", title: "Priority decision",
     urgency: "incident", createdAt: fixture.occurredAt, ownerDeliveryStatus: "pending" };
@@ -1769,10 +1769,10 @@ test("Home shows one card per decision ID across pending decisions and delivery 
 
   const view = browser.element("view");
   const renderedDecisions = view.querySelectorAll("a").filter(({ href }) => href?.startsWith("#decisions/decision/"));
-  assert.deepEqual(renderedDecisions.map(({ href }) => href), ["#decisions/decision/pending", "#decisions/decision/updated"]);
-  assert.match(previewText(view), /1 pending ›/);
-  assert.match(previewText(view), /Priority decision/);
-  assert.match(previewText(view), /Latest delivery state/);
+  assert.deepEqual(renderedDecisions, []);
+  assert.match(previewText(view), /1 decision waiting/);
+  assert.equal(view.querySelector(".pulse-pending-link")?.href, "#decisions");
+  assert.doesNotMatch(previewText(view), /Priority decision|Latest delivery state|Chief of Staff decision/);
 });
 
 test("preview routes preserve adoption keys and legacy bookmarks and only accept GitHub PR links", async () => {
@@ -1890,17 +1890,14 @@ test("Inbox Pending holds only undeferred decisions, Deferred has its own folder
   assert.match(previewText(list()[0]!), /opened 3d ago deferred 1d ago/);
 });
 
-test("preview formats rates, durations and chart series for reading at a glance", async () => {
+test("preview formats rates and durations for reading at a glance", async () => {
   const { functions } = await previewFunctions(true);
-  const { number, percent, hoursText, seriesDefs } = functions;
+  const { number, percent, hoursText } = functions;
   assert.deepEqual([0.81633, 0.02131, 0.67481, 1, 0].map(percent), ["81.6%", "2.1%", "67.5%", "100%", "0%"]);
   assert.equal(percent(null), "—");
   assert.deepEqual([2.367, 0.75, 27, 48, 1].map(hoursText), ["2h 22m", "45m", "1d 3h", "2d", "1h"]);
   assert.equal(hoursText(null), "—");
   assert.deepEqual([21.4286, 1665, 0.04, 2.2].map(number), ["21.4", "1,665", "0.04", "2.2"]);
-  const colors = seriesDefs.map(({ color }: { color: string }) => color);
-  assert.equal(new Set(colors).size, colors.length);
-  assert.equal(seriesDefs.find(({ field }: { field: string }) => field === "baseline")?.shape, "dash");
 
   const store = PlatformStore.open(":memory:");
   try {
@@ -1910,37 +1907,6 @@ test("preview formats rates, durations and chart series for reading at a glance"
       ciFailureRate: { ...data.ciFailureRate, rate: 0.02131 }, ciVerifiedMergeRate: { ...data.ciVerifiedMergeRate, rate: 0.67481 } }));
     for (const expected of ["81.6%", "2h 22m", "median", "2.1%", "67.5%"]) assert(kpis.includes(expected), expected);
     assert.doesNotMatch(kpis, /81\.633|2\.367|hours · median/);
-  } finally {
-    store.close();
-  }
-});
-
-test("daily activity labels the latest UTC day as partial and gives completed bars opaque contrast", async () => {
-  const today = "2026-12-03T09:00:00Z";
-  class FixtureDate extends Date {
-    static override now() { return Date.parse(today); }
-  }
-  const { functions } = await previewFunctions(true, undefined, { globals: { Date: FixtureDate } });
-  const store = PlatformStore.open(":memory:");
-  try {
-    const chart: PreviewTestElement = functions.factoryChart(store.readFactoryMetricsForRange({ range: "7d" }, today));
-    const bars = previewNodes(chart).filter(({ tag }) => tag === "rect");
-    assert.equal(bars.length, 7);
-    assert(bars.slice(0, -1).every(({ attrs }) => attrs.get("fill") === "var(--series-blue)" && !attrs.has("opacity")));
-    assert.equal(bars.at(-1)?.attrs.get("fill"), "none");
-    assert.equal(bars.at(-1)?.attrs.get("stroke"), "var(--series-blue)");
-    assert.equal(bars.at(-1)?.attrs.get("stroke-dasharray"), "4 2");
-    assert.match(previewText(chart), /Today \(partial\).*Today \(partial\) · 2026-12-03 · UTC/);
-    const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
-    const blue = /--series-blue: light-dark\(#([\da-f]{6})/i.exec(html)?.[1];
-    assert(blue);
-    const linear = (offset: number) => {
-      const channel = Number.parseInt(blue.slice(offset, offset + 2), 16) / 255;
-      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-    };
-    const luminance = 0.2126 * linear(0) + 0.7152 * linear(2) + 0.0722 * linear(4);
-    assert(1.05 / (luminance + 0.05) >= 3, "bars meet 3:1 on the light card surface");
-    assert.doesNotMatch(html, /\bS5\b/);
   } finally {
     store.close();
   }
@@ -2033,6 +1999,7 @@ function analyticsFixture(t: TestContext) {
     if (url.pathname === "/v1/analytics/summary") return store.readAnalyticsSummary(options);
     if (url.pathname === "/v1/factory") return store.readFactoryMetricsForRange(options);
     if (url.pathname === "/v1/dashboard") return { ...Object(fixture.responseFor(url.pathname)), generatedAt: now };
+    if (url.pathname === "/v1/health/summary") return fixture.responseFor(url.pathname);
     return fixture.responseFor(path);
   };
   return { responseFor, globals: { Date: FixedDate } };
@@ -2045,7 +2012,8 @@ test("viewer zone flows through Home, Analytics and the IndexedDB snapshot keys"
   const globals = { ...fixture.globals, indexedDB: cache.api };
   const browser = await previewFunctions(true, fixture.responseFor, { hash: "#home", timeZone, globals });
   await browserTurn();
-  assert.match(previewText(browser.element("view")), /Days in Asia\/Shanghai, UTC\+8/);
+  assert.equal(browser.element("view").dataset.viewReady, "home");
+  assert(browser.calls.some(({ path }) => path === "/v1/factory?range=7d&tz=Asia%2FShanghai"));
   browser.navigate("#analytics");
   await browserTurn();
   const view = browser.element("view");
@@ -2285,13 +2253,12 @@ test("preview Factory ignores superseded and detached range responses", async ()
   assert.deepEqual(calls.map(({ path }) => path), ["7d", "24h", "14d"].map((range) => `/v1/factory?range=${range}`));
 });
 
-test("preview renders six Factory formulas and distinguishes unobserved buckets from zero", async () => {
+test("preview renders six Factory formulas and respects the observation baseline", async () => {
   const { functions } = await previewFunctions(true);
   const store = PlatformStore.open(":memory:");
   try {
     const data = store.readFactoryMetricsForRange({ range: "24h" }, "2026-11-28T13:00:00Z");
     const kpis: PreviewTestElement = functions.factoryKpis(data);
-    const plot: PreviewTestElement = functions.factoryChart(data);
     const flatten = (node: PreviewTestElement): PreviewTestElement[] =>
       [node, ...node.children.flatMap(flatten)];
     assert.equal(kpis.children.length, 6);
@@ -2304,26 +2271,12 @@ test("preview renders six Factory formulas and distinguishes unobserved buckets 
     assert.equal(buttons[5]?.attrs.get("aria-expanded"), "true");
     assert.equal(formulas[5]?.hidden, false);
     assert.match(formulas[5]?.textContent ?? "", /zero checks count as unverified/);
-    const selection = flatten(plot).find(({ className }) => className === "chart-selection");
-    assert.equal(selection?.children.length, 24);
-    const inspection = flatten(plot).find(({ className }) => className === "chart-step");
-    assert(inspection);
-    const [previous, readout, next] = inspection.children;
-    assert.equal(previous?.attrs.get("aria-label"), "Previous hour");
-    assert.equal(next?.attrs.get("aria-label"), "Next hour");
-    for (let i = 0; i < 23; i++) previous?.events.get("click")?.();
-    assert.equal(previous?.attrs.get("aria-disabled"), "true");
-    assert.match(previewText(readout!), /Shipped units · 0 Total interactions · Unavailable Decision prompts · Unavailable Nov baseline · 2.2/);
-
     const withBaselines = { ...data, s5BaselinePerDay: 40, s5BaselinePerBucket: 1.7,
       ownerInteractionsPerUnit: { ...data.ownerInteractionsPerUnit, decisionPromptsPerDay: 20 } };
     const promptKpi = flatten(functions.factoryKpis(withBaselines)).map(({ textContent }) => textContent).join(" ");
     assert.match(promptKpi, /-50% vs Nov/);
     assert.match(promptKpi, /Nov baseline 1\.7\/hr/);
     assert.match(promptKpi, /Nov baseline is 40\/day or 1\.7\/hr/);
-    const customInspection = flatten(functions.factoryChart(withBaselines)).find(({ className }) => className === "chart-step");
-    assert(customInspection);
-    assert.match(previewText(customInspection.children[1]!), /Nov baseline · 1\.7/);
   } finally {
     store.close();
   }
@@ -2487,79 +2440,208 @@ test("view readiness follows navigation and clears when the session ends", async
   assert.equal(Object.hasOwn(dataset, "viewReady"), false);
 });
 
-test("Home prioritizes owner decisions and keeps the Inbox and detail in its stack", async () => {
+test("Home shows an all-clear verdict and today's viewer-local owner interactions", async () => {
   const fixture = operationsFixture();
-  const followUp = { id: "fixture-follow-up", authority: "owner", title: "Routine fixture follow-up", status: "pending", urgency: "digest",
-    createdAt: fixture.expiry, recommendation: "Revisit this next week" };
-  const first = { id: "fixture-urgent", authority: "owner", title: "<urgent fixture decision>", status: "pending", urgency: "incident",
-    createdAt: fixture.occurredAt, evidence: { summary: "<fixture evidence>" }, recommendation: "<fixture recommendation>" };
-  const chiefOnly = { ...followUp, id: "chief-only", authority: "chief_pm", title: "Chief PM decision" };
-  const decisions = [followUp, first, chiefOnly];
-  const deferred = { ...followUp, id: "fixture-deferred", title: "Deferred fixture", status: "deferred" };
+  const asOf = "2026-12-03T17:00:00Z";
+  class FixedDate extends Date {
+    static override now() { return Date.parse(asOf); }
+  }
+  let todayInteractions: number | null = 7;
   const browser = await previewFunctions(true, (path) => {
-    if (path.startsWith("/v1/decisions?status=pending")) return decisions;
-    if (path.startsWith("/v1/decisions?")) return [...decisions, deferred];
-    if (path === "/v1/dashboard") return { generatedAt: fixture.expiry,
-      waits: [{ hostId: "east", threadId: "mcp:launch:one", kind: "user_input", occurredAt: fixture.occurredAt,
-        questions: [{ question: "T3 wait must stay off Home" }] }],
-      policyAlerts: [{ laneId: fixture.lane.id, ruleCode: "pr_green_ci", summary: "CI failure must stay off Home",
-        createdAt: fixture.occurredAt }] };
-    if (path === "/v1/hosts") return [{ hostId: "north", label: "Fixture north", connectionState: "connected" },
-      { hostId: "south", label: "Fixture south", connectionState: "disconnected" }];
+    if (path.startsWith("/v1/decisions?") || path === "/v1/lanes" || path === "/v1/goals") return [];
+    if (path.startsWith("/v1/dashboard?")) return { generatedAt: asOf, sourceFreshness: [], budgets: [], policyAlerts: [] };
+    if (path.startsWith("/v1/health/summary?")) return { ...fixture.health, sourceFreshness: [] };
+    if (path.startsWith("/v1/factory?")) return { series: [
+      { bucket: "2026-12-02", ownerInteractions: 98, shippedUnits: 4, costPerUnit: 2 },
+      { bucket: "2026-12-03", ownerInteractions: 99, shippedUnits: 8, costPerUnit: 5 },
+      { bucket: "2026-12-04", ownerInteractions: todayInteractions, shippedUnits: 12, costPerUnit: 4 },
+    ], spend: { costPerUnit: 4.18 }, ciVerifiedMergeRate: { rate: 0.98 } };
     return fixture.responseFor(path);
-  }, { hash: "#overview" });
+  }, { hash: "#overview", timeZone: "Asia/Shanghai", mobile: true, globals: { Date: FixedDate } });
+  await browserTurn();
+
+  const view = browser.element("view");
+  assert.equal(view.dataset.viewReady, "home");
+  const hero = view.querySelector(".pulse-hero");
+  assert(hero);
+  assert.equal(hero.dataset.tone, "all-clear");
+  assert.match(previewText(hero), /^All clear Shipping & cost healthy 7\s+interactions Today$/);
+  assert.doesNotMatch(previewText(view), /corrections|99 interactions/);
+  assert.equal(view.querySelector(".pulse-problems"), undefined);
+  assert.equal(view.querySelector(".pulse-pending"), undefined);
+  const clear = view.querySelector(".pulse-clear-btn");
+  const areas = view.querySelector(".pulse-areas");
+  assert(clear && areas);
+  assert.match(previewText(clear), /^All clear\s+· Delivery · Cost · Quality · Fleet · Safety ›$/);
+  assert.equal(clear.getAttribute("aria-expanded"), "false");
+  assert.equal(areas.hidden, true);
+  clear.events.get("click")?.();
+  assert.equal(clear.getAttribute("aria-expanded"), "true");
+  assert.equal(areas.hidden, false);
+  assert.equal(areas.children.length, 6);
+  assert(areas.children.every((row) => row.tag === "a" && row.dataset.tone === "all-clear"));
+  assert.match(previewText(areas), /12 shipped today.*\$4\.18 \/ unit.*98% CI.*Ostrom Good/);
+  clear.events.get("click")?.();
+  assert.equal(areas.hidden, true);
+  const tiles = view.querySelector(".pulse-tiles");
+  assert(tiles);
+  assert.match(previewText(tiles), /Shipped today 12 Cost \/ unit \$4\.18/);
+  assert.deepEqual(tiles.children.map(({ href }) => href), ["#analytics", "#analytics/cost"]);
+  for (const tile of tiles.children) {
+    assert.equal(tile.querySelector("svg")?.attrs.get("viewBox"), "0 0 88 28");
+    assert.match(tile.querySelector("path")?.attrs.get("d") ?? "", /^M.*L.*L/);
+  }
+  assert(tiles.children[1]?.className.includes("pulse-tile-cost"));
+  assert(browser.calls.some(({ path }) => path === "/v1/factory?range=7d&tz=Asia%2FShanghai"));
+  todayInteractions = null;
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(view.querySelector(".pulse-hero")!), /—\s+interactions Today/);
+});
+
+test("Home deduplicates disk warnings and links problem rows, pending decisions and cost to their details", async () => {
+  const fixture = operationsFixture();
+  const asOf = "2026-12-04T09:15:00Z";
+  class FixedDate extends Date {
+    static override now() { return Date.parse(asOf); }
+  }
+  const sourceFreshness = [{ key: "semon:codex", source: "Semon · Codex", group: "semon",
+    lastSuccessAt: "2026-12-04T07:00:00Z", status: "stale", stale: true }];
+  const hostMetrics = { observedAt: asOf, hosts: [
+    { host: "hp-code-2", diskPct: 87.8, memPct: 60, tempC: 51, failedUnits: 0 },
+  ], alerts: [{ host: "hp-code-2", name: "DiskUsageWarning", severity: "warning", summary: "Disk close to full", startsAt: asOf }] };
+  const decisions = [
+    { ...decisionInput, id: "fixture-a", status: "pending", title: "Review release", createdAt: asOf },
+    { ...decisionInput, id: "fixture-b", status: "pending", title: "Review follow-up", createdAt: asOf },
+  ];
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), hostMetrics, sourceFreshness };
+    if (path === "/v1/health/summary") return { ...fixture.health, hostMetrics, sourceFreshness, agents: [], stalledRuns: [], activeRuns: [], waits: [] };
+    if (path === "/v1/lanes") return [{ ...fixture.lane, ownerAgentId: null }];
+    if (path === "/v1/goals") return [{ ...fixture.goal, updatedAt: "2026-12-02T08:00:00Z" }];
+    if (path.startsWith("/v1/decisions?")) return decisions;
+    return fixture.responseFor(path);
+  }, { hash: "#home", mobile: true, globals: { Date: FixedDate } });
   await browserTurn();
   const view = browser.element("view");
-  const attention = previewNodes(view).find(({ className }) => className.includes("home-decisions"));
-  assert(attention);
-  assert.equal(browser.element("page-title").textContent, "Home");
-  const labels = previewText(view);
-  for (const label of ["Needs attention", "2 pending ›", first.title, "<fixture recommendation>", followUp.title,
-    "Waiting", "past the 24h target", "Lanes", "All lanes ›", "1 active lane", "1 blocked · 0 running · 0 idle",
-    "Factory", "7 days ›", "Decision prompts"]) assert(labels.includes(label), label);
-  // Only the header chip carries host status; Home has no fleet band and no KPI tiles repeating the sections.
-  assert.equal(browser.element("host-count").textContent, "1/2 hosts");
-  assert.doesNotMatch(labels, /Fixture north|Control pairings|Fleet Hosts|Decisions Inbox|Ship the platform|Stalled run/);
-  assert(labels.indexOf("Needs attention") < labels.indexOf("Lanes") && labels.indexOf("Lanes") < labels.indexOf("Decision prompts"));
-  assert(labels.indexOf(first.title) < labels.indexOf(followUp.title));
-  assert(!previewNodes(view).some(({ tag, href }) => ["form", "input", "textarea"].includes(tag) || href === "#control"));
-  assert(previewNodes(view).some(({ href, textContent }) => href === "#decisions" && textContent === "2 pending ›"));
-  assert(browser.element("mobile-nav").children.some(({ attrs }) => attrs.get("aria-label") === "Home, 2 pending"));
-  assert(!previewNodes(view).some(({ href }) => href === "#lane/platform"));
-  assert(previewNodes(view).some(({ href, textContent }) => href === "#lanes" && textContent === "All lanes ›"));
-  assert.doesNotMatch(previewText(attention), /agent waits|Ship it/);
-  assert.doesNotMatch(previewText(attention), /Chief PM decision|T3 wait must stay off Home|CI failure must stay off Home/);
-  assert(previewNodes(view).some(({ className, textContent }) => className.includes("card-freshness") &&
-    textContent.includes("Ostrom decisions")));
-  assert.deepEqual(previewNodes(attention).filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
-    ["Approve", "Reject", "Reply…", "Defer", "Approve", "Reject", "Reply…", "Defer"]);
-  assert.doesNotMatch(previewText(attention), /Confirm answer/);
-  const detail = previewNodes(attention).find(({ href }) => href === `#decisions/decision/${first.id}`);
-  assert(detail);
-  browser.click(detail);
+  assert.match(previewText(view.querySelector(".pulse-hero")!), /^3 things off Cost healthy/);
+  const rows = view.querySelectorAll(".pulse-row");
+  assert.deepEqual(rows.map(previewText), ["hp-code-2 disk 88% ›", "Quiet lanes 1 ›", "Codex feed 2h old ›"]);
+  assert(rows.every((row) => row.dataset.tone === "watch"));
+  const [disk, quiet, stale] = rows;
+  assert.equal(disk?.href, "#system");
+  assert.equal(quiet?.href, "#lanes");
+  assert.equal(stale?.tag, "button");
+  stale?.events.get("click")?.();
+  assert.equal(browser.element("freshness-sheet").open, true);
+  assert.match(previewText(browser.element("freshness-sources")), /Semon · Codex/);
+  browser.element("freshness-close").events.get("click")?.();
+
+  const clear = view.querySelector(".pulse-clear-btn");
+  assert(clear);
+  assert.doesNotMatch(previewText(clear), /Delivery|Ostrom/);
+  clear.events.get("click")?.();
+  const areas = view.querySelector(".pulse-areas");
+  assert(areas && !areas.hidden);
+  assert.match(previewText(areas), /Delivery Watch.*Cost Good.*Ostrom Watch/);
+  const pending = view.querySelector(".pulse-pending-link");
+  assert(pending);
+  assert.equal(previewText(pending), "2 decisions waiting ›");
+  assert.equal(pending.href, "#decisions");
+  assert.equal(browser.element("mobile-nav").children[0]?.attrs.get("aria-label"), "Home, 2 pending");
+  assert.doesNotMatch(previewText(view), /Review release|Review follow-up/);
+  browser.click(pending);
   await browserTurn();
-  assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Inbox");
-  assert.match(previewText(view), /<fixture evidence>/);
-  assert(previewNodes(view).some(({ tag, textContent }) => tag === "button" && textContent === "Approve"));
-  assert.equal(browser.calls.filter(({ options }) => options.method === "POST").length, 0);
-  browser.back();
-  await browserTurn();
-  assert.equal(browser.element("page-title").textContent, "Inbox");
+  assert.match(previewText(view), /Review release.*Review follow-up/);
   assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Home");
   browser.back();
   await browserTurn();
-  assert.equal(browser.element("page-title").textContent, "Home");
-  assert.equal(browser.focused.href, detail.href);
+  assert.equal(browser.focused.href, "#decisions");
+
+  const diskLink = view.querySelectorAll(".pulse-row").find(({ href }) => href === "#system");
+  assert(diskLink);
+  browser.click(diskLink);
+  await browserTurn();
+  assert.match(previewText(view), /Host Metrics.*hp-code-2.*Disk 87\.8%.*DiskUsageWarning/);
+  browser.navigate("#home");
+  await browserTurn();
+  const cost = view.querySelector(".pulse-tile-cost");
+  assert(cost);
+  browser.click(cost);
+  await browserTurn();
+  assert.equal(browser.hash, "#analytics/cost");
+  assert.equal(analyticsTabsOf(view)[1]?.attrs.get("aria-selected"), "true");
 });
 
-test("Home empty attention names the next UTC digest window", async () => {
-  const { functions } = await previewFunctions(true);
-  const nextDigestText = functions.nextDigestText as (nowMs: number) => string;
-  assert.equal(nextDigestText(Date.parse("2026-12-03T00:15:00Z")), "Next digest at 01:00 UTC (in 45m)");
-  assert.equal(nextDigestText(Date.parse("2026-12-03T10:45:00Z")), "Next digest at 13:00 UTC (in 2h 15m)");
-  assert.equal(nextDigestText(Date.parse("2026-12-03T23:15:00Z")), "Next digest at 01:00 UTC (in 1h 45m)");
-  assert.equal(nextDigestText(Date.parse("2026-12-03T12:59:30Z")), "Next digest at 13:00 UTC (in <1m)");
-  assert.equal(nextDigestText(Date.parse("2026-12-03T13:00:00Z")), "Next digest at 01:00 UTC (in 12h 0m)");
+test("Home puts critical host and budget alerts ahead of watch rows", async () => {
+  const fixture = operationsFixture();
+  const browser = await previewFunctions(true, (path) => path === "/v1/dashboard" ? {
+    ...Object(fixture.responseFor(path)), sourceFreshness: [],
+    hosts: fixture.health.hosts,
+    hostMetrics: { hosts: [
+      { host: "critical-host", diskPct: 92, failedUnits: 2 }, { host: "warning-host", diskPct: 85, failedUnits: 0 },
+    ], alerts: [] },
+    alerts: [
+      { ruleCode: "budget_cap", detail: { budgetId: "team", level: "warning" }, createdAt: fixture.occurredAt },
+      { ruleCode: "budget_cap", detail: { budgetId: "team", level: "cap" }, createdAt: fixture.expiry },
+    ],
+    availability: { window24h: { uptimePct: 99.3 } },
+  } : fixture.responseFor(path), { hash: "#home" });
+  await browserTurn();
+  const view = browser.element("view");
+  const hero = view.querySelector(".pulse-hero");
+  assert(hero);
+  assert.equal(hero.dataset.tone, "critical");
+  assert.match(previewText(hero), /^4 critical 4 critical · 3 watch/);
+  const rows = view.querySelectorAll(".pulse-row");
+  assert.deepEqual(rows.slice(0, 4).map(previewText), [
+    "East offline Auth expired ›", "critical-host units 2 failed ›", "critical-host disk 92% ›", "Budget cap Critical ›",
+  ]);
+  assert(rows.slice(0, 4).every((row) => row.dataset.tone === "critical" && row.href === "#system"));
+  assert(rows.slice(4).every((row) => row.dataset.tone === "watch"));
+  assert(rows.some((row) => previewText(row) === "Ostrom uptime 99.3% ›"));
+});
+
+test("Inbox History paginates 20 decisions at a time in newest resolution order", async () => {
+  const fixture = operationsFixture();
+  const decisions = Array.from({ length: 43 }, (_, index) => ({
+    ...decisionInput, id: `history-${index}`, title: `Resolved decision ${index}`, status: "approved",
+    createdAt: fixture.occurredAt, decidedAt: new Date(Date.parse(fixture.expiry) + index * 1000).toISOString(),
+  }));
+  const browser = await previewFunctions(true, (path) => {
+    if (path.startsWith("/v1/decisions?")) return decisions;
+    return fixture.responseFor(path);
+  }, { hash: "#decisions", mobile: true });
+  await browserTurn();
+  const view = browser.element("view");
+  assert.equal(view.querySelector(".inbox-pages"), undefined);
+  await clickDecisionButton(view, "History");
+  const titles = () => view.querySelectorAll(".inbox-item").map((row) => row.children[0]?.textContent);
+  const page = () => previewText(view.querySelector(".inbox-pages")!);
+  assert.equal(page(), "Showing 1–20 of 43 Newer Older");
+  assert.equal(titles().length, 20);
+  assert.equal(titles()[0], "Resolved decision 42");
+  assert.equal(titles().at(-1), "Resolved decision 23");
+  assert.equal(controlTestButton(view, "Newer").disabled, true);
+  await clickDecisionButton(view, "Older");
+  assert.equal(page(), "Showing 21–40 of 43 Newer Older");
+  assert.equal(titles()[0], "Resolved decision 22");
+  const historyItem = view.querySelector(".inbox-item");
+  assert(historyItem);
+  browser.click(historyItem);
+  await browserTurn();
+  assert.match(previewText(view.querySelector(".inbox-pane")!), /Resolved decision 22/);
+  browser.back();
+  await browserTurn();
+  assert.equal(page(), "Showing 21–40 of 43 Newer Older");
+  await clickDecisionButton(view, "Older");
+  assert.equal(page(), "Showing 41–43 of 43 Newer Older");
+  assert.deepEqual(titles(), ["Resolved decision 2", "Resolved decision 1", "Resolved decision 0"]);
+  assert.equal(controlTestButton(view, "Older").disabled, true);
+  await clickDecisionButton(view, "Newer");
+  assert.equal(page(), "Showing 21–40 of 43 Newer Older");
+  await clickDecisionButton(view, "Pending");
+  assert.equal(view.querySelector(".inbox-pages"), undefined);
 });
 
 test("Decision detail surfaces owner authentication and confirmation expiry inline", async () => {
@@ -2762,7 +2844,7 @@ test("Fleet pins stalled lanes and opens the blocker in Session Inspector", asyn
   const view = browser.element("view");
   assert.match(previewText(view), /1 attention · 0 running · 0 idle/);
   assert.match(previewText(view), /Lane goals.*Blocked lanes Platform Idle 3 alerts Ship the platform Platform · Control Plane Stalled run .*Inspect session.*Active lanes/);
-  assert.doesNotMatch(previewText(view), /Needs attention|Decision updates/);
+  assert.equal(view.querySelector(".pulse-hero"), undefined);
   const card = previewNodes(view).find(({ className }) => className.includes("fleet-attention"));
   assert(card);
   const manager = previewNodes(card).find(({ tag, textContent }) => tag === "button" && textContent === "Inspect session");
@@ -2847,9 +2929,7 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   await browserTurn();
   const view = browser.element("view");
   const find = (label: string) => previewNodes(view).find(({ tag, textContent }) => tag === "button" && textContent === label);
-  const attention = previewNodes(view).find(({ className }) => className.includes("home-decisions"));
-  assert.equal(attention, undefined);
-  assert(!previewNodes(view).some(({ textContent }) => textContent === "Needs attention"));
+  assert.equal(view.querySelector(".pulse-hero"), undefined);
   const cards = previewNodes(view).filter(({ className }) => className.includes("fleet-card") && !className.includes("fleet-cards"));
   const workerCard = cards.find((node) => /Lane worker Waiting on Worker/.test(previewText(node)));
   assert(workerCard);
@@ -2892,7 +2972,7 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   waits = [];
   browser.timers.get(30_000)?.();
   await browserTurn();
-  assert.equal(previewNodes(view).find(({ className }) => className.includes("home-decisions")), undefined);
+  assert.equal(view.querySelector(".pulse-hero"), undefined);
 
   browser.navigate("#lane/worker");
   await browserTurn();
@@ -2963,7 +3043,7 @@ test("Lanes prefers the newest unfinished goal over older unfinished and complet
   assert.doesNotMatch(labels, /Missing week unfinished goal|Null week unfinished goal|Invalid update unfinished goal|Missing update unfinished goal|Older completed goal|Older unfinished goal|Older tie update|Older completed fallback/);
 });
 
-test("Home links to Lanes with the same blocked, running and idle counts", async () => {
+test("Home links blocked and quiet lanes to the Fleet view", async () => {
   const fixture = operationsFixture();
   const now = "2026-12-03T09:00:00Z";
   const old = "2026-12-01T09:00:00Z";
@@ -3019,22 +3099,15 @@ test("Home links to Lanes with the same blocked, running and idle counts", async
   }, { hash: "#home", mobile: true, globals: { Date: FixtureDate } });
   await browserTurn();
   const view = browser.element("view");
-  const homeLanes: PreviewTestElement | undefined = previewNodes(view).find(({ className }) => className.includes("home-lanes"));
-  assert(homeLanes);
-  assert.equal(homeLanes.children.length, 1);
-  const [laneLink] = homeLanes.children;
+  const problems = view.querySelector(".pulse-problems");
+  assert(problems);
+  const laneLink = problems.children.find((row) => previewText(row) === "Blocked lanes 1 ›");
   assert(laneLink);
   assert.equal(laneLink.tag, "a");
-  assert.equal(laneLink.className, "row");
   assert.equal(laneLink.href, "#lanes");
-  assert.equal(previewText(laneLink), "5 active lanes 1 blocked · 1 running · 3 idle — lane alerts live on Lanes");
-  assert(previewNodes(laneLink).some(({ className }) => className === "dot st-risk"));
-  assert.doesNotMatch(previewText(view), /Score lane|Review lane|Collect the data|Which review should proceed|Weekly spend reached|Parked thread/);
-
-  const attention = previewNodes(view).find(({ className }) => className.includes("home-decisions"));
-  assert(attention);
-  assert.match(previewText(attention), /Nothing needs you · Next digest at 13:00 UTC/);
-  assert.doesNotMatch(previewText(attention), /Which review should proceed|Approve the replay|Weekly spend reached|Parked thread/);
+  assert(problems.children.some((row) => previewText(row) === "Quiet lanes 1 ›"));
+  assert.equal(view.querySelector(".pulse-pending"), undefined);
+  assert.doesNotMatch(previewText(view), /Collect the data|Which review should proceed|Weekly spend reached|Parked thread/);
 
   browser.click(laneLink);
   await browserTurn();
@@ -3044,7 +3117,7 @@ test("Home links to Lanes with the same blocked, running and idle counts", async
   assert(reviewCard);
   assert(previewNodes(reviewCard).some(({ className, textContent }) => className.includes("pill") && textContent === "1 alert"));
   assert.match(previewText(view), /Lane goals.*Blocked lanes.*Active lanes.*Quiet \/ idle/);
-  assert.doesNotMatch(previewText(view), /Needs attention|Decision updates|Paused lane|Archived lane/);
+  assert.doesNotMatch(previewText(view), /Paused lane|Archived lane/);
   previewNodes(view).find(({ textContent }) => textContent === "All lanes")?.events.get("click")?.();
   assert.match(previewText(view), /Paused and archived.*Paused lane.*Archived lane/);
   assert.match(previewText(view), /1 attention · 1 running · 3 idle/);
@@ -3207,7 +3280,7 @@ test("Lanes opens Fleet by default and Orchestration filters the tracked T3 sess
   assert.equal(tab("Fleet")?.attrs.get("aria-current"), "page");
   assert.equal(tab("Orchestration")?.href, "#lanes/orchestration");
   assert.match(previewText(view), /Lane goals .*Active All lanes/);
-  assert.doesNotMatch(previewText(view), /Needs attention|Decision updates/);
+  assert.equal(view.querySelector(".pulse-hero"), undefined);
   browser.navigate("#lanes/orchestration");
   await browserTurn();
   assert.equal(tab("Orchestration")?.attrs.get("aria-current"), "page");
@@ -3244,7 +3317,7 @@ test("Lanes opens Fleet by default and Orchestration filters the tracked T3 sess
     ["#control", /Threads Machine Pairing Audit Trail/],
     ["#more", /Control Threads, pairing and audit/],
     ["#decisions", /Approve cutover/],
-    ["#overview", /Needs attention.*Lanes All lanes ›.*1 active lane/],
+    ["#overview", /Blocked lanes 1.*1 decision waiting.*Shipped today/],
     ["#lanes/topology/platform", /Lane topology/],
     ["#lane/platform", /PRs & Merges.*Workers & Runs/],
   ] as const) {
@@ -3643,13 +3716,13 @@ test("a verified Access account switch clears old snapshots before saving new re
   assert.match(previewText(noScope.element("view")), /Per-Host Diagnostics/);
 });
 
-test("Home, Fleet, Orchestration and Analytics reopen their IndexedDB snapshots during outages", async () => {
+test("Home, Inbox, Fleet, Orchestration and Analytics reopen their IndexedDB snapshots during outages", async () => {
   const fixture = operationsFixture();
   const storage = fakeIndexedDb();
   const responseFor = (path: string) => path === "/v1/m4/hosts" ? { hosts: [] } : fixture.responseFor(path);
   const seed = await previewFunctions(true, responseFor, { hash: "#home", globals: { indexedDB: storage.api } });
   await browserTurn();
-  for (const hash of ["#analytics", "#lanes/orchestration"]) {
+  for (const hash of ["#decisions", "#analytics", "#lanes/orchestration"]) {
     seed.navigate(hash);
     await browserTurn();
   }
@@ -3658,7 +3731,7 @@ test("Home, Fleet, Orchestration and Analytics reopen their IndexedDB snapshots 
   assert([...storage.state.records.keys()].every((path) => !path.startsWith("/v1/m4/")));
 
   for (const [hash, status, label] of [
-    ["#home", 502, "1 active lane"], ["#lanes", 503, "Inspect session"],
+    ["#home", 502, "1 decision waiting"], ["#decisions", 502, "Approve cutover"], ["#lanes", 503, "Inspect session"],
     ["#lanes/orchestration", 504, "Sessions"], ["#analytics", 0, "Shipped Units"],
   ] as const) {
     let down = true;
@@ -3676,13 +3749,14 @@ test("Home, Fleet, Orchestration and Analytics reopen their IndexedDB snapshots 
     assert.match(banner.textContent, /^Offline · data from \d{2}:\d{2} · retrying in 2s\.$/);
     assert.doesNotMatch(previewText(view), /HTTP 50[234]/);
     if (hash === "#home") {
-      const laneLink: PreviewTestElement | undefined = previewNodes(view).find(({ tag, href, className }) =>
-        tag === "a" && href === "#lanes" && className === "row");
-      assert(laneLink);
-      assert.match(previewText(laneLink), /^1 active lane .*lane alerts live on Lanes$/);
-      const decisionCard: PreviewTestElement | undefined = view.querySelector(".home-decisions")?.querySelector(".dec");
-      assert(decisionCard);
-      assert(previewNodes(decisionCard).some(({ textContent }) => textContent === "Approve cutover"));
+      assert.equal(view.dataset.viewReady, "home");
+      assert.equal(view.querySelector(".pulse-pending-link")?.href, "#decisions");
+      assert.match(previewText(view), /Blocked lanes 1.*Shipped today/);
+    }
+    if (hash === "#decisions") {
+      const item = view.querySelector(".inbox-item");
+      assert(item);
+      assert.equal(item.children[0]?.textContent, "Approve cutover");
     }
     if (hash === "#analytics") {
       assert.equal(view.dataset.viewReady, "analytics");
@@ -3712,7 +3786,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v26", "ostrom-shell-v18", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v27", "ostrom-shell-v18", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"],
       ["ostrom-preview-theme", "system"], ["ostrom-preview-trends-series", '["shippedUnits"]'],
@@ -4138,7 +4212,7 @@ test("Settings shows its observed SLO, probe freshness and running build", async
   assert.match(previewText(view), /Availability \(SLO\) 99\.9% · 30d/);
 });
 
-test("Home Lanes freshness uses the newest goal across all active lanes", async () => {
+test("Home counts quiet lanes across active goals and excludes blocked lanes", async () => {
   const fixture = operationsFixture();
   const now = Date.parse("2026-12-03T08:00:00Z");
   class FixedDate extends Date {
@@ -4157,17 +4231,13 @@ test("Home Lanes freshness uses the newest goal across all active lanes", async 
   }, { hash: "#home", globals: { Date: FixedDate } });
   await browserTurn();
   const view = browser.element("view");
-  const laneLink: PreviewTestElement | undefined = view.querySelector(".home-lanes")?.querySelector("a") ?? undefined;
-  assert(laneLink);
+  const rows = view.querySelectorAll(".pulse-row");
   // The shared manager's stalled run is attributed to lane-4, the last lane with that owner.
-  assert.equal(previewText(laneLink), "5 active lanes 1 blocked · 0 running · 4 idle — lane alerts live on Lanes");
-  assert(previewNodes(laneLink).some(({ className }) => className === "dot st-risk"));
-  const freshness = previewNodes(view).find(({ className, textContent }) =>
-    className.includes("card-freshness") && textContent.includes("Ostrom goals"));
-  assert.equal(freshness?.textContent, "Updated 5m ago · 3 of 5 lanes updated in 24h · Ostrom goals");
+  assert(rows.some((row) => previewText(row) === "Blocked lanes 1 ›"));
+  assert(rows.some((row) => previewText(row) === "Quiet lanes 2 ›"));
 });
 
-test("Home and Analytics cards each name the data source and age independently", async () => {
+test("Analytics cards each name the data source and age independently", async () => {
   const fixture = operationsFixture();
   const now = Date.parse("2026-12-03T08:00:00Z");
   class FixedDate extends Date {
@@ -4189,14 +4259,9 @@ test("Home and Analytics cards each name the data source and age independently",
     if (path.startsWith("/v1/factory?")) return { ...Object(fixture.responseFor(path)), sourceFreshness: [t3, github] };
     if (path === "/v1/adoption") return { ...Object(fixture.responseFor(path)), sourceFreshness: [adoption] };
     return fixture.responseFor(path);
-  }, { hash: "#home", mobile: true, globals: { Date: FixedDate } });
+  }, { hash: "#analytics", mobile: true, globals: { Date: FixedDate } });
   const metadata = () => previewNodes(browser.element("view")).filter(({ className }) => className.includes("card-freshness"))
     .map(({ textContent }) => textContent);
-  await browserTurn();
-  assert.deepEqual(metadata(), [
-    "Updated 2m ago · Ostrom decisions", "Updated 3h ago · 1 of 1 lanes updated in 24h · Ostrom goals", "Updated 5h ago · stale · GitHub",
-  ]);
-  browser.navigate("#analytics");
   await browserTurn();
   assert.deepEqual(metadata(), [
     "Updated 5h ago · stale · GitHub", "Updated 19m ago · Semon", "Updated 5h ago · stale · GitHub",

@@ -10,9 +10,12 @@ import type { TestContext } from "node:test";
 import { adoptionSnapshot, adoptionTraffic, blueskyPost, blueskyProfile, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
 import { offsetDay } from "./adoption.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
-import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
+import { dispatchPlatformRequest, PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
+import { availabilityReader } from "./availability.ts";
+import { unknownBuild } from "./build.ts";
 import type { generateOwnerDigest } from "./digest.ts";
 import type { SourceFreshness } from "./freshness.ts";
+import type { HostMetricsReadout } from "./host-metrics.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
 import type { readPlatformHealth } from "./policy-observer.ts";
 import { fixtureAccess, fixtureEnvironment, fixturePairCode, fixtureProject, fixtureProvider, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
@@ -39,7 +42,8 @@ async function fixture(
   const socketPath = join(directory, "api.sock");
   const store = PlatformStore.open(":memory:", { now });
   const server = await startPlatformApiServer({ store, socketPath, fetchAccessJwks,
-    ...(env === undefined ? {} : { env: { XDG_STATE_HOME: directory, XDG_CONFIG_HOME: directory, ...env } }) });
+    ...(env === undefined ? { env: { ...process.env, OSTROM_PROMETHEUS_URL: undefined, OSTROM_ALERTMANAGER_URL: undefined } }
+      : { env: { XDG_STATE_HOME: directory, XDG_CONFIG_HOME: directory, ...env } }) });
   t.after(async () => {
     try {
       await server.close();
@@ -51,6 +55,26 @@ async function fixture(
   });
   return { store, socketPath, client: new PlatformApiClient(socketPath) };
 }
+
+test("dashboard and health summary include the optional host metrics readout", async (t) => {
+  const { store, client } = await fixture(t, undefined, {});
+  const readouts = {
+    build: unknownBuild,
+    readAvailability: availabilityReader({ OSTROM_AVAILABILITY_FILE: "/dev/null" }),
+    readHostMetrics: async (now = new Date()): Promise<HostMetricsReadout> => ({
+      observedAt: now.toISOString(), hosts: [{ host: "fixture", diskPct: 88, memPct: 50, tempC: null, failedUnits: 0 }],
+      alerts: [],
+    }),
+  };
+  for (const path of ["/v1/dashboard", "/v1/health/summary"]) {
+    const disabled = await client.request<{ hostMetrics: HostMetricsReadout | null }>("GET", path);
+    assert.equal(disabled.hostMetrics, null);
+    const { status, body } = await dispatchPlatformRequest(store, "GET", path, async () => undefined, undefined, readouts);
+    assert.equal(status, 200);
+    const { generatedAt, hostMetrics } = body as { generatedAt: string; hostMetrics: HostMetricsReadout };
+    assert.deepEqual(hostMetrics, await readouts.readHostMetrics(new Date(generatedAt)));
+  }
+});
 
 test("the platform health summary includes Factory metrics", async (t) => {
   const { client } = await fixture(t);
