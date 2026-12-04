@@ -143,7 +143,7 @@ test("migration 38 preserves challenges, audits and outbox links while allowing 
   store.issueOwnerDecisionChallenge(pending.id, "defer", owner);
   const beforeChallenges = db.prepare("SELECT id, decision_id, action FROM decision_challenge ORDER BY id").all();
   const beforeAudits = db.prepare("SELECT audit_id, challenge_id, action FROM decision_audit ORDER BY audit_id").all();
-  db.exec("DELETE FROM platform_schema_version WHERE version = 38");
+  db.exec("DELETE FROM platform_schema_version WHERE version >= 38");
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
   assert.deepEqual(db.prepare("SELECT id, decision_id, action FROM decision_challenge ORDER BY id").all(), beforeChallenges);
@@ -285,7 +285,7 @@ test("migration 31 adds an empty publication cache and keeps adoption snapshots"
   db.exec("DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 31");
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 39);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'adoption_publication_event'").get()?.["strict"], 1);
   const summary = upgraded.readAdoptionSummary();
   assert.deepEqual(summary.products[0]?.latest, { ...snapshot, historyDays: 0 });
@@ -299,7 +299,7 @@ test("migration 32 adds the strict Semon cache and replays do not replace newer 
   let now = "2026-12-02T01:00:00Z";
   const store = PlatformStore.open(path, { now: () => now });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 39);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_digest_readout'").get()?.["strict"], 1);
   const asOf = "2026-12-02T13:00:00.000Z";
   assert.equal(store.latestSemonDigestCost(asOf), null);
@@ -970,6 +970,69 @@ test("seeded policy rules observe, and the friction count uses UTC days and owne
   assert.equal(store.listFriction({ status: "open" }).at(-1)?.id, entry.id);
 });
 
+test("migration 39 preserves legacy friction rows and adds retro actions", (t) => {
+  const { store, db, path } = disk(t);
+  const lane = store.createLane({ slug: "platform", name: "Platform" });
+  db.exec(`
+    DROP TABLE friction_entry;
+    CREATE TABLE friction_entry (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('correction', 'repeated_ask', 'owner_intervention', 'gate_block', 'policy_break')),
+      summary TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('open', 'selected', 'kept', 'reverted')),
+      lane_id TEXT REFERENCES lane(id),
+      rule_code TEXT REFERENCES policy_rule(code),
+      created_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX friction_owner_by_time ON friction_entry(created_at) WHERE kind = 'owner_intervention';
+    DELETE FROM platform_schema_version WHERE version = 39
+  `);
+  const createdAt = "2026-11-27T13:00:00.000Z";
+  const insert = db.prepare("INSERT INTO friction_entry VALUES (?, ?, ?, ?, ?, ?, ?)");
+  insert.run("owner", "owner_intervention", "Clarified scope", "selected", lane.id, "authority_routing", createdAt);
+  insert.run("gate", "gate_block", "Waited on CI", "reverted", null, null, createdAt);
+
+  const upgraded = PlatformStore.open(path);
+  t.after(() => upgraded.close());
+  assert.deepEqual(upgraded.listFriction(), [
+    { id: "gate", kind: "gate_block", summary: "Waited on CI", status: "reverted", laneId: null, ruleCode: null,
+      createdAt, dueDate: null, retroDate: null },
+    { id: "owner", kind: "owner_intervention", summary: "Clarified scope", status: "selected", laneId: lane.id,
+      ruleCode: "authority_routing", createdAt, dueDate: null, retroDate: null },
+  ]);
+  assert.deepEqual(upgraded.countOwnerInterventionsByDay(), [{ day: "2026-11-27", count: 1 }]);
+  assert.equal(upgraded.recordFriction({ kind: "retro_action", summary: "Simplify CI" }).kind, "retro_action");
+  assert.deepEqual(db.prepare(`SELECT name FROM pragma_index_list('friction_entry')
+    WHERE name LIKE 'friction_%' ORDER BY name`).all().map(({ name }) => name), ["friction_by_kind_status", "friction_owner_by_time"]);
+});
+
+test("friction updates are partial and require valid dates and fields", (t) => {
+  const store = memory(t);
+  store.recordFriction({ kind: "owner_intervention", summary: "Clarified scope" });
+  const dueDate = "2028-02-29";
+  const retroDate = "2026-11-27";
+  const entry = store.recordFriction({ kind: "retro_action", summary: "Simplify CI", dueDate, retroDate });
+  assert.equal(entry.dueDate, dueDate);
+  assert.equal(entry.retroDate, retroDate);
+  assert.deepEqual(store.listFriction({ status: "open", kind: "retro_action" }), [entry]);
+  assert.deepEqual(store.listFriction({ status: "kept", kind: "retro_action" }), []);
+  for (const status of ["kept", "reverted", "open"] as const) {
+    assert.deepEqual(store.updateFriction(entry.id, { status }), { ...entry, status });
+  }
+  const changes = { kind: "correction", dueDate: null, retroDate: "2026-12-04", summary: "Revised summary" } as const;
+  assert.deepEqual(store.updateFriction(entry.id, changes), { ...entry, ...changes });
+  assert.equal(store.updateFriction(entry.id, { retroDate: null }).retroDate, null);
+  assert.deepEqual(store.listFriction({ kind: "retro_action" }), []);
+  for (const date of ["2026-02-30", "2026-2-03", "2026-11-27\n", "2026-11-27T00:00:00Z"]) {
+    assert.throws(() => store.recordFriction({ kind: "retro_action", summary: "Bad date", dueDate: date }), PlatformValidationError);
+    assert.throws(() => store.updateFriction(entry.id, { retroDate: date }), PlatformValidationError);
+  }
+  assert.throws(() => store.updateFriction(entry.id, {}), PlatformValidationError);
+  assert.throws(() => store.updateFriction(entry.id, { summary: " " }), PlatformValidationError);
+  assert.throws(() => store.updateFriction(" ", { status: "kept" }), PlatformValidationError);
+  assert.throws(() => store.updateFriction("missing", { status: "kept" }), PlatformNotFoundError);
+});
+
 test("migration 35 preserves previous spend records and keeps a newer estimate on replay", (t) => {
   const { store, db, path } = disk(t);
   const until = "2026-12-03T09:00:00.000Z";
@@ -1255,7 +1318,7 @@ test("migrations 22–32 upgrade schema 21 and enforce pairing and audit constra
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 39);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -1305,7 +1368,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 39);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -1380,7 +1443,7 @@ test("migration 26 preserves inbound credentials and decision audit entries and 
       '2026-12-30T00:00:00.000Z', 'owner@example.test', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run();
   const store = PlatformStore.open(path, { now: () => "2026-12-01T00:00:00.000Z" });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 39);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
   assert.equal(insert.run("connector_pair_approve").lastInsertRowid, Number(existing.lastInsertRowid) + 1);
   assert.throws(() => insert.run("send"), /CHECK constraint failed/);
@@ -1409,7 +1472,7 @@ test("migration 27 retains decision and connector audits and permits connector-f
   assert.throws(() => insert.run("decision_reply", "intent"), /CHECK constraint failed/);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 39);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all(), before);
   assert.equal(insert.run("decision_reply", "intent").lastInsertRowid, actions.length + 1);
   for (const action of actions) insert.run(action, "intent");
@@ -2005,6 +2068,7 @@ test("Analytics windows quality records and summarizes open friction and recent 
   store.recordGitHubPrCheck("org/excluded", 2, check);
   store.recordPolicyEvent({ ruleCode: "authority_routing", summary: "Open after the range" });
   const newer = store.recordFriction({ kind: "policy_break", ruleCode: "authority_routing", summary: "New open friction" });
+  store.recordFriction({ kind: "retro_action", summary: "Follow up on the retro", retroDate: "2026-12-04" });
 
   const traffic = Array.from({ length: 16 }, (_, index) => adoptionTraffic(offsetDay("2026-12-02", -index * 2)));
   store.recordAdoptionSnapshot(adoptionSnapshot("2026-12-02"), traffic);
@@ -2176,7 +2240,7 @@ test("migration 37 preserves legacy prompt counts and adds spend buckets", (t) =
     DELETE FROM platform_schema_version WHERE version >= 37`);
   const upgraded = PlatformStore.open(path, { now: () => "2026-11-30T00:00:00Z" });
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 38);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 39);
   assert.equal(db.prepare("SELECT card_prompts FROM owner_interaction_rollup").get()?.["card_prompts"], null);
   assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30", granularity: "day" }).series[0]?.decisionPrompts, 3);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_bucket_rollup'").get()?.["strict"], 1);

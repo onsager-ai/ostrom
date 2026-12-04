@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { defaultPlatformSocketPath, startPlatformApiServer } from "./api.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
 import { PlatformStore } from "./store.ts";
+import type { FrictionEntry } from "./types.ts";
 
 async function ostrom(argv: string[], io: NonNullable<Parameters<typeof runOstromCli>[1]> = {}) {
   let stdout = "";
@@ -78,6 +79,14 @@ test("unified CLI reads goals and checks the calling Manager on the local socket
     assert.ok(store.listFriction({ status: "open" }).some((entry) => entry.summary === verb));
     assert.equal((result as { laneId: string }).laneId, lane.id);
   }
+  const retro = await read("friction", "log", "--kind", "retro_action", "--summary", "Review CI",
+    "--due-date", "2026-12-04", "--retro-date", "2026-11-27") as FrictionEntry;
+  assert.equal(retro.dueDate, "2026-12-04");
+  assert.equal(retro.retroDate, "2026-11-27");
+  assert.deepEqual(await read("friction", "list", "--kind", "retro_action"), [retro]);
+  assert.deepEqual(await read("friction", "update", retro.id, "--status", "kept"), { ...retro, status: "kept" });
+  assert.equal((await run("friction", "update", retro.id, "--status", "selected")).code, 2);
+  assert.equal((await run("friction", "update", retro.id)).code, 2);
 });
 
 test("unified CLI sends remote goal writes over stdin and quotes remote argv literally", async (t) => {

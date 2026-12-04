@@ -6,7 +6,7 @@ export const decisionUrgencies = ["incident", "blocking_today", "digest"] as con
 export const decisionStatuses = ["pending", "approved", "rejected", "superseded", "expired", "resolved", "deferred", "retracted"] as const;
 export const decisionQuickActions = ["approve", "defer", "reply"] as const;
 export const policyRuleModes = ["observe", "gate"] as const;
-export const frictionKinds = ["correction", "repeated_ask", "owner_intervention", "gate_block", "policy_break"] as const;
+export const frictionKinds = ["correction", "repeated_ask", "owner_intervention", "gate_block", "policy_break", "retro_action"] as const;
 export const frictionStatuses = ["open", "selected", "kept", "reverted"] as const;
 export const connectorKinds = ["t3", "semon", "github", "magpie", "kiro", "antigravity", "codex"] as const;
 export const laneStatuses = ["active", "paused", "archived"] as const;
@@ -165,7 +165,17 @@ export interface FrictionEntry {
   status: FrictionStatus;
   laneId: string | null;
   ruleCode: string | null;
+  dueDate: string | null;
+  retroDate: string | null;
   createdAt: string;
+}
+
+export interface UpdateFrictionInput {
+  status?: FrictionStatus;
+  kind?: FrictionKind;
+  dueDate?: string | null;
+  retroDate?: string | null;
+  summary?: string;
 }
 
 export interface Budget {

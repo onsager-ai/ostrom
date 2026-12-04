@@ -24,7 +24,7 @@ import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-co
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
-import type { AdoptionDetail, AdoptionSummary, AnalyticsSummary, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
+import type { AdoptionDetail, AdoptionSummary, AnalyticsSummary, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -680,6 +680,28 @@ test("registry, policy, friction, budget, agent, and run endpoints use the same 
   assert.deepEqual(await client.request("PUT", link, { sessionUid: "uid-1" }),
     { ...store.listRuns()[0], semonSessionUid: "uid-1" });
   assert.equal(store.listRuns()[0]?.semonSessionUid, "uid-1");
+});
+
+test("friction API records and updates retro actions and validates filters and patches", async (t) => {
+  const { client } = await fixture(t);
+  await client.request("POST", "/v1/friction", { kind: "correction", summary: "Clarified scope" });
+  const input = { kind: "retro_action", summary: "Simplify CI", dueDate: "2026-12-11", retroDate: "2026-12-04" };
+  const action = await client.request<FrictionEntry>("POST", "/v1/friction", input);
+  assert.deepEqual(action, { ...input, id: action.id, status: "open", createdAt: action.createdAt, laneId: null, ruleCode: null });
+  const filter = "/v1/friction?status=open&kind=retro_action";
+  assert.deepEqual(await client.request("GET", filter), [action]);
+  const path = `/v1/friction/${action.id}`;
+  const update = { status: "kept", dueDate: null };
+  assert.deepEqual(await client.request("PATCH", path, update), { ...action, ...update });
+  assert.deepEqual(await client.request("GET", filter), []);
+  assert.deepEqual(await client.request("GET", "/v1/friction?kind=retro_action"), [{ ...action, ...update }]);
+  await assert.rejects(client.request("PATCH", "/v1/friction/missing", update), { status: 404 });
+  for (const body of [{}, { unrelated: true }, { status: "invalid" }, { kind: "invalid" }, { retroDate: "2026-02-30" }]) {
+    await assert.rejects(client.request("PATCH", path, body), { status: 400 });
+  }
+  await assert.rejects(client.request("POST", "/v1/friction", { ...input, dueDate: "2026-2-03" }), { status: 400 });
+  await assert.rejects(client.request("GET", "/v1/friction?kind=invalid"), { status: 400 });
+  await assert.rejects(client.request("GET", "/v1/friction?status=invalid"), { status: 400 });
 });
 
 test("lane detail returns scoped live records, joined PR checks and a bounded timeline", async (t) => {

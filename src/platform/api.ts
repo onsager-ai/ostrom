@@ -34,14 +34,14 @@ import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import type {
-  AdoptionCapture, AdoptionPublishedPostCapture, FactoryRangeOptions, FrictionStatus, SpendRollup, SpendSummaryFilter,
-  GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput,
+  AdoptionCapture, AdoptionPublishedPostCapture, FactoryRangeOptions, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
+  GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
 const defaultReadouts = { build: unknownBuild, readAvailability: availabilityReader() };
 type Readouts = { build: PlatformBuild; readAvailability: ReturnType<typeof availabilityReader> };
-type Method = "GET" | "POST" | "PUT";
+type Method = "GET" | "POST" | "PUT" | "PATCH";
 type AccessClaims = Awaited<ReturnType<ReturnType<typeof cloudflareAccessVerifier>>>;
 export const collectKirznerSocketPath = "/internal/adoption/collect-kirzner";
 
@@ -347,8 +347,12 @@ export async function dispatchPlatformRequest(
   if (post && route === "/v1/reminders/sync") return ok(store.syncDigestReminders(await body<SyncDigestRemindersInput>()));
   if (get && route === "/v1/reminders") return ok(store.listDigestReminders(query.get("source") ?? undefined));
   if (route === "/v1/friction") {
-    if (get) return ok(store.listFriction(Object.fromEntries(query) as { status?: FrictionStatus }));
+    if (get) return ok(store.listFriction(Object.fromEntries(query) as { status?: FrictionStatus; kind?: FrictionKind }));
     if (post) return created(store.recordFriction(await body<RecordFrictionInput>()));
+  }
+  const friction = /^\/v1\/friction\/([^/]+)$/.exec(route);
+  if (method === "PATCH" && friction?.[1] !== undefined) {
+    return ok(store.updateFriction(decodeURIComponent(friction[1]), await body<UpdateFrictionInput>()));
   }
   if (route === "/v1/budgets") {
     if (get) return ok(store.listBudgets());

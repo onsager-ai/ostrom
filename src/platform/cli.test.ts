@@ -199,6 +199,20 @@ for (const transport of ["db", "socket"]) {
       "--lane", "platform", "--rule", "authority_routing");
     assert.equal(friction.laneId, lane.id);
     assert.deepEqual(await call("friction", "list", "--status", "open"), [friction]);
+    const retro = await call<FrictionEntry>("friction", "add", "--kind", "retro_action", "--summary", "Simplify CI",
+      "--due-date", "2026-12-11", "--retro-date", "2026-12-04");
+    assert.equal(retro.dueDate, "2026-12-11");
+    assert.equal(retro.retroDate, "2026-12-04");
+    assert.deepEqual(await call("friction", "list", "--kind", "retro_action"), [retro]);
+    for (const status of ["kept", "reverted", "open"]) {
+      assert.deepEqual(await call("friction", "update", retro.id, "--status", status), { ...retro, status });
+    }
+    assert.deepEqual(await call("friction", "update", friction.id, "--kind", "retro_action", "--summary", "Write down scope",
+      "--due-date", "2026-12-12", "--retro-date", "2026-12-04"),
+    { ...friction, kind: "retro_action", summary: "Write down scope", dueDate: "2026-12-12", retroDate: "2026-12-04" });
+    assert.equal((await run("friction", "update", retro.id, "--status", "selected")).code, 2);
+    assert.equal((await run("friction", "update", retro.id)).code, 2);
+    assert.equal((await run("friction", "update", "--status", "kept")).code, 2);
     assert.equal((await run("lane", "list", "--status", "open")).code, 2);
     assert.equal((await run("goal", "set", "platform", "--statement", "Goal", "--metric", "Count", "--target", "NaN")).code, 2);
     assert.equal((await run("goal", "complete", "platform", "--current", "NaN")).code, 2);
