@@ -2415,14 +2415,18 @@ export class PlatformStore {
   }
 
   resolveDecisionAsOwner(id: string, callerThread: string, status: "resolved" | "retracted", note?: string): Decision {
+    choice(status, ["resolved", "retracted"], "status");
     nonEmpty(callerThread, "callerThread");
     optionalText(note, "note");
     const lane = this.laneForOwnerThread(callerThread);
     return this.transaction(() => {
-      const decision = this.requireDecisionState(id, ["pending"], "resolve");
-      if (decision.laneId === null || decision.laneId !== lane.id) {
+      const decision = this.getDecision(id);
+      if (decision === null) throw new PlatformNotFoundError(`decision ${id} not found`);
+      if (decision.laneId !== lane.id) {
         throw new PlatformForbiddenError("decision does not belong to caller lane");
       }
+      this.assertGenericDecisionWrite(decision);
+      if (decision.status !== "pending") throw new DecisionStateError(id, decision.status, "resolve");
       const time = this.now();
       const row = this.write<DecisionRow>(`UPDATE decision SET status = ?, decided_by = ?,
         answer_json = ?, rationale = ?, decided_at = ? WHERE id = ? RETURNING ${decisionColumns}`,

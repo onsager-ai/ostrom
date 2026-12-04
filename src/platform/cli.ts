@@ -47,6 +47,7 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
                   --recommendation TEXT --requested-by ACTOR [--lane SLUG] [--evidence JSON] [--options JSON] [--expires-at ISO]
   decision list [--status STATUS] [--authority AUTHORITY] [--urgency URGENCY] [--lane SLUG]
   decision show <id>
+  decision resolve <id> [--status resolved|retracted] [--note TEXT]
   decision answer <id> --status approved|rejected --by ACTOR --answer TEXT_OR_JSON [--rationale TEXT]
   decision supersede <id> --by-decision ID --by ACTOR [--rationale TEXT]
   decision verify <decision-id>
@@ -576,15 +577,23 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         throw new UsageError("--stdin-json requires a JSON object");
       }
       const request = payload as Record<string, unknown>;
-      const callerThread = env["T3CODE_THREAD_ID"]?.trim();
-      if (typeof request["callerThread"] !== "string" || (callerThread && request["callerThread"] !== callerThread)) {
+      const sessionThread = env["T3CODE_THREAD_ID"]?.trim();
+      if (typeof request["callerThread"] !== "string" || request["callerThread"] === ""
+        || request["callerThread"] !== request["callerThread"].trim()) {
+        throw new UsageError("callerThread must be a non-empty trimmed string");
+      }
+      if (sessionThread && request["callerThread"] !== sessionThread) {
         throw new UsageError("callerThread must match T3CODE_THREAD_ID");
       }
+      const callerThread = sessionThread || request["callerThread"];
       if (request["action"] === "create") {
         const { action: _action, ...input } = request;
         return { data: await call("POST", "/v1/decisions/self/create", { ...input, callerThread }) };
       }
       if (request["action"] === "resolve" && typeof request["id"] === "string") {
+        if (request["status"] !== undefined && request["status"] !== "resolved" && request["status"] !== "retracted") {
+          throw new UsageError("status must be resolved or retracted");
+        }
         const { action: _action, id: decisionId, ...input } = request;
         return { data: await call("POST", `/v1/decisions/${encodeURIComponent(decisionId)}/self-resolve`, { ...input, callerThread }) };
       }
@@ -1136,10 +1145,6 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
           if (store !== undefined) return syncKirznerAdoption(store, options, env, fetcher);
           return client.request<Awaited<ReturnType<typeof syncKirznerAdoption>>>("POST", collectKirznerSocketPath, options);
         });
-      } else if (decisionSelfRequest !== undefined) {
-        result = { data: await call("POST", decisionSelfRequest["action"] === "create" ? "/v1/decisions/self/create"
-          : `/v1/decisions/${encodeURIComponent(String(decisionSelfRequest["id"]))}/self-resolve`,
-        { ...decisionSelfRequest, callerThread: sessionThread }) };
       } else if (ownerRequest === undefined) {
         result = await execute(call, command, operand, flags, stdin, env);
       } else {

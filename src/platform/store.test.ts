@@ -637,6 +637,23 @@ test("lane owners can create and resolve only their own decisions", (t) => {
   assert.equal(store.resolveDecisionAsOwner(other.id, "thread-2", "retracted").status, "retracted");
 });
 
+test("lane self-resolution validates status and checks ownership and generic-write policy before state", (t) => {
+  const store = memory(t);
+  const first = laneWithOwner(store, "first", "environment/thread-1");
+  const second = laneWithOwner(store, "second", "environment/thread-2");
+  const owned = store.createDecision({ ...decisionInput("already-decided"), laneId: first.id });
+  store.answerDecision(owned.id, { status: "approved", decidedBy: "owner", answer: "yes" });
+  assert.throws(() => store.resolveDecisionAsOwner(owned.id, "thread-1", "resolved"), DecisionStateError);
+  assert.throws(() => store.resolveDecisionAsOwner(owned.id, "thread-2", "resolved"), PlatformForbiddenError);
+  for (const status of ["approved", "rejected"] as const) {
+    assert.throws(() => store.resolveDecisionAsOwner(owned.id, "thread-1", status as "resolved"), PlatformValidationError);
+  }
+  const external = store.createDecision({ ...decisionInput("external-decision"), laneId: first.id,
+    evidence: { kind: "external_action" } });
+  assert.throws(() => store.resolveDecisionAsOwner(external.id, "thread-1", "resolved"), PlatformForbiddenError);
+  assert.throws(() => store.resolveDecisionAsOwner("missing", "thread-1", "resolved"), PlatformNotFoundError);
+});
+
 test("the goal audit migration is idempotent and protects existing rows from mutation", (t) => {
   const { store, db, path } = disk(t);
   const lane = laneWithOwner(store, "releases", "environment/thread-1");

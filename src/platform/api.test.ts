@@ -741,9 +741,27 @@ test("self decision routes derive lane and requester and restrict resolution to 
   await assert.rejects(client.request("POST", `/v1/decisions/${other.id}/self-resolve`, {
     callerThread: "thread-1", status: "resolved",
   }), { status: 403 });
+  for (const status of ["approved", "rejected"]) {
+    await assert.rejects(client.request("POST", `/v1/decisions/${created.id}/self-resolve`, {
+      callerThread: "thread-1", status,
+    }), { status: 400 });
+  }
+  const external = store.createDecision({ ...entry, id: "external-action-decision", laneId: first.id,
+    evidence: { kind: "external_action" } });
+  await assert.rejects(client.request("POST", `/v1/decisions/${external.id}/self-resolve`, {
+    callerThread: "thread-1", status: "resolved",
+  }), { status: 403 });
   assert.equal((await client.request<Decision>("POST", `/v1/decisions/${created.id}/self-resolve`, {
     callerThread: "thread-1", status: "retracted", note: "Obsolete",
   })).status, "retracted");
+  await assert.rejects(client.request("POST", `/v1/decisions/${created.id}/self-resolve`, {
+    callerThread: "thread-1", status: "resolved",
+  }), { status: 409 });
+  const decidedOther = store.createDecision({ ...entry, id: "decided-other-lane-decision", laneId: second.id });
+  store.answerDecision(decidedOther.id, { status: "approved", decidedBy: "owner", answer: "Done" });
+  await assert.rejects(client.request("POST", `/v1/decisions/${decidedOther.id}/self-resolve`, {
+    callerThread: "thread-1", status: "resolved",
+  }), { status: 403 });
   assert.equal((await client.request<Decision>("POST", `/v1/decisions/${other.id}/self-resolve`, {
     callerThread: "thread-2", status: "resolved",
   })).status, "resolved");
