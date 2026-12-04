@@ -3685,7 +3685,7 @@ test("Lanes opens Fleet by default and Orchestration filters the tracked T3 sess
 
   for (const [hash, expected] of [
     ["#control", /Threads Machine Pairing Audit Trail/],
-    ["#more", /Control Threads, pairing and audit/],
+    ["#settings", /Appearance System & Health/],
     ["#decisions", /Approve cutover/],
     ["#overview", /Blocked lanes 1.*1 decision waiting.*Shipped today/],
     ["#lanes/topology/platform", /Lane topology/],
@@ -3943,7 +3943,7 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
   assert.equal(hasSkeleton(view), false);
   browser.navigate("#overview");
   await browserTurn();
-  browser.navigate("#more");
+  browser.navigate("#control");
   assert.equal(browser.element("snapshot-age").textContent, "", "a tab switch clears the previous tab's sources");
   await browserTurn();
   assert.match(browser.element("snapshot-age").textContent, /^Claude .* old, GitHub PRs .* old$/);

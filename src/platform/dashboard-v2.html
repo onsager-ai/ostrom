@@ -2876,7 +2876,7 @@ dialog.fleet-inspector {
       const stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
       const left = group("div", "pulse-col-left", ...(problems.length ? [problemsWrap] : []),
         ...(pending.length ? [group("div", "pulse-pending", pendingLink)] : []), stats, clearWrap);
-      const right = group("div", "pulse-col-right", tiles, pulseLaneSummary(entries, Date.now()));
+      const right = group("div", "pulse-col-right", tiles, ...(desktop ? [pulseLaneSummary(entries, Date.now())] : []));
       pulse.replaceChildren(hero, group("div", "pulse-desktop-grid", left, right));
     });
   }
