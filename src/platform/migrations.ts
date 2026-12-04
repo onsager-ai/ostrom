@@ -1080,6 +1080,26 @@ ${operatorAuditIndexesAndTriggers}
       ${decisionReadView}
     `);
   },
+  `
+  CREATE TABLE semon_analytics_snapshot (
+    endpoint TEXT PRIMARY KEY,
+    schema_version TEXT NOT NULL,
+    asi_snapshot TEXT NOT NULL,
+    generated_at TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE semon_parity_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recorded_at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    semon_snapshot TEXT NOT NULL,
+    semon_value_json TEXT NOT NULL,
+    native_value_json TEXT NOT NULL,
+    delta_json TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX semon_parity_by_time ON semon_parity_log(recorded_at DESC, id DESC);
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
