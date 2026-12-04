@@ -647,7 +647,7 @@ dialog.fleet-inspector {
 .pulse [data-tone="all-clear"] { --pulse-tone: var(--pulse-green) }
 .pulse [data-tone="watch"] { --pulse-tone: var(--pulse-amber) }
 .pulse [data-tone="critical"] { --pulse-tone: var(--pulse-red) }
-.pulse-hero, .pulse-problems, .pulse-pending, .pulse-clear-wrap, .pulse-tile {
+.pulse-hero, .pulse-problems-wrap, .pulse-pending, .pulse-clear-wrap, .pulse-tile {
   background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0;
 }
 .pulse-hero { padding: 14px; border-color: color-mix(in srgb, var(--pulse-tone) 26%, transparent) }
@@ -656,7 +656,7 @@ dialog.fleet-inspector {
 .pulse-hero[data-tone="critical"] { background: light-dark(#FCEEEF, #321B1E) }
 .pulse-verdict { display: flex; gap: 12px; align-items: center }
 .pulse-verdict h2 { font-size: 28px; line-height: 1.1; font-weight: 750; letter-spacing: -.025em }
-.pulse-verdict p { margin-top: 3px; color: var(--muted) }
+.pulse-verdict p { margin-top: 3px; color: var(--muted); overflow-wrap: anywhere }
 .pulse-status { display: block; width: 22px; height: 22px; flex: none; color: var(--pulse-tone) }
 .pulse-verdict .pulse-status { width: 40px; height: 40px }
 .pulse-effort {
@@ -665,18 +665,31 @@ dialog.fleet-inspector {
 }
 .pulse-effort strong { font-size: 20px; font-weight: 750 }
 .pulse-today { color: var(--pulse-green); font-weight: 650 }
-.pulse-row, .pulse-pending-link, .pulse-clear-btn, .pulse-area { border-radius: var(--radius-row); }
-.pulse-row, .pulse-pending-link, .pulse-clear-btn, .pulse-area {
+.pulse-row, .pulse-problems-btn, .pulse-pending-link, .pulse-clear-btn, .pulse-area {
+  border-radius: var(--radius-row);
   display: grid; align-items: center; gap: 9px; min-width: 0; min-height: 48px; padding: 5px 12px;
 }
 .pulse-row, .pulse-area { grid-template-columns: auto minmax(0, 1fr) auto auto; width: 100%; text-align: start }
+.pulse-row { grid-template-columns: auto minmax(0, 1fr) fit-content(40%) auto; overflow-wrap: anywhere }
 .pulse-pending-link { grid-template-columns: minmax(0, 1fr) auto; color: var(--pulse-amber); font-weight: 700 }
-.pulse-clear-btn { grid-template-columns: auto minmax(0, 1fr) auto; width: 100%; text-align: start }
+.pulse-clear-btn, .pulse-problems-btn { grid-template-columns: auto minmax(0, 1fr) auto; width: 100%; text-align: start }
+.pulse-problems-summary { display: flex; gap: 5px; white-space: nowrap }
+.pulse-problems-worst { overflow: hidden; text-overflow: ellipsis; color: var(--muted) }
 .pulse-clear-btn strong { color: var(--pulse-green) }
 .pulse-value { color: var(--pulse-tone); text-align: end; font-weight: 700 }
 .pulse-chevron { color: var(--muted); font-size: 20px; line-height: 1 }
-.pulse-clear-btn[aria-expanded="true"] .pulse-chevron { transform: rotate(90deg) }
-.pulse-problems > * + *, .pulse-areas > * { border-top: 1px solid var(--line) }
+:is(.pulse-clear-btn, .pulse-problems-btn)[aria-expanded="true"] .pulse-chevron { transform: rotate(90deg) }
+.pulse-problems > *, .pulse-areas > * { border-top: 1px solid var(--line) }
+.pulse-alert-sheet .inspector-content { gap: 16px; overflow-wrap: anywhere }
+.pulse-alert-summary { display: grid; gap: 4px }
+.pulse-alert-summary .pill { font-size: 15px }
+.pulse-alert-facts { display: grid; gap: 12px; margin: 0 }
+.pulse-alert-facts dt { font-weight: 650 }
+.pulse-alert-facts dd { margin: 0; color: var(--muted); white-space: pre-line }
+.pulse-alert-facts time { display: block }
+.pulse-alert-sheet .inspector-actions :is(a, button) {
+  min-width: 44px; min-height: 44px; justify-self: start; color: var(--series-blue); text-align: start;
+}
 .pulse-area { min-height: 44px }
 .pulse-area-status { color: var(--muted); display: inline-block; margin-left: 6px }
 .pulse-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
@@ -721,6 +734,7 @@ dialog.fleet-inspector {
 .analytics-panel .analytics-scrub button { font-size: 21px; padding: 0 }
 .analytics-scrub button:disabled { color: var(--muted); cursor: default }
 .analytics-scrub-label { flex: 1 1 155px }
+.analytics-scrub-short { display: none }
 .analytics-scrub-nav { display: flex; gap: 6px; margin-inline-start: auto }
 .analytics-grid, .analytics-panel .kpi-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px }
 .analytics-grid { align-items: start }
@@ -731,7 +745,12 @@ dialog.fleet-inspector {
 @media (width < 680px) {
   .view:has(> .analytics-mobile-bar) { padding-top: 0 }
   .analytics-switch-sticky, .analytics-intro, .analytics-range,
+  .analytics-panel .analytics-meta-note, .analytics-scrub-full,
   .analytics-control-slot:has(.custom-bar[hidden]) { display: none }
+  .analytics-scrub { flex-wrap: nowrap }
+  .analytics-scrub-label { flex: 1 1 auto; min-width: 0; white-space: nowrap }
+  .analytics-scrub-short { display: block; overflow: hidden; text-overflow: ellipsis }
+  .analytics-scrub-nav { flex: none }
   .analytics-mobile-bar {
     display: block; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 56px); z-index: 5;
     background: var(--canvas); border-bottom: 1px solid var(--line); font-size: 15px;
@@ -761,6 +780,7 @@ dialog.fleet-inspector {
   .analytics-menu button[aria-current="true"] { background: var(--raised); font-weight: 650 }
   .analytics-menu button[aria-current="true"]::after { content: "✓" }
   .analytics-info-popover { display: grid; gap: 4px; margin-block: 4px; padding: 8px 12px }
+  .analytics-info-popover .analytics-meta-note { font-size: 15px }
   .analytics-info-popover .card-freshness { margin-inline: 0 }
 }
 @media (min-width: 1080px) {
@@ -987,6 +1007,19 @@ dialog.fleet-inspector {
     </div>
     <p id="freshness-empty" class="muted" hidden>No source timestamps available.</p>
     <ul id="freshness-sources" class="freshness-sources"></ul>
+  </div>
+</dialog>
+<dialog id="pulse-alert-sheet" class="fleet-inspector pulse-alert-sheet" aria-labelledby="pulse-alert-heading">
+  <div class="inspector-content">
+    <div class="inspector-head">
+      <div class="pulse-alert-summary">
+        <div id="pulse-alert-status"></div>
+        <h2 id="pulse-alert-heading"></h2>
+      </div>
+      <button id="pulse-alert-close" class="circle-btn close-btn" type="button" aria-label="Close alert" autofocus>×</button>
+    </div>
+    <div id="pulse-alert-details" class="inspector-data"></div>
+    <nav id="pulse-alert-actions" class="inspector-actions" aria-label="Alert actions"></nav>
   </div>
 </dialog>
 <dialog id="fleet-lane-sheet" class="fleet-inspector fleet-sheet" aria-labelledby="fleet-sheet-heading">
@@ -1330,6 +1363,7 @@ dialog.fleet-inspector {
     byId("palette").close();
     byId("cmd-results").replaceChildren();
     closeFleetDialogs();
+    closePulseAlert();
     laneInspectorFocus = undefined;
     setTitle("Session ended");
     backButton.hidden = true;
@@ -2357,13 +2391,69 @@ dialog.fleet-inspector {
     node.setAttribute("aria-hidden", "true");
     return node;
   }
-  function pulseRow({ tone, label, value, href }) {
-    const opensSheet = href === "#freshness-sheet";
-    const row = opensSheet ? button("", () => openFreshnessSheet(row), "pulse-row") : link("", href, "pulse-row");
-    if (opensSheet) {
-      row.setAttribute("aria-haspopup", "dialog");
-      row.setAttribute("aria-controls", "freshness-sheet");
+  const pulseAlertSheet = byId("pulse-alert-sheet");
+  const closePulseAlert = () => { if (pulseAlertSheet.open) pulseAlertSheet.close(); };
+  byId("pulse-alert-close").addEventListener("click", closePulseAlert);
+  let pressedAlertBackdrop = false;
+  pulseAlertSheet.addEventListener("pointerdown", (event) => { pressedAlertBackdrop = event.target === pulseAlertSheet; });
+  pulseAlertSheet.addEventListener("click", (event) => {
+    if (pressedAlertBackdrop && event.target === pulseAlertSheet) closePulseAlert();
+  });
+
+  function pulseAlertTitle({ label, value }) {
+    return `${label} · ${value}`;
+  }
+  function openPulseAlert(problem, row, disclosure) {
+    const { tone, href, summary, owner, at, timeLabel, context, laneSlug, pr } = problem;
+    byId("pulse-alert-heading").textContent = pulseAlertTitle(problem);
+    byId("pulse-alert-status").replaceChildren(pill(pulseStatus[tone], tone === "critical" ? "err" : "warn"));
+    const { timestamp, relative } = observedAge(at);
+    const exact = timestamp === null ? "" : new Date(timestamp).toISOString();
+    const since = exact ? el("time", exact) : null;
+    if (since) since.setAttribute("datetime", exact);
+    const facts = group("dl", "pulse-alert-facts",
+      group("div", "", el("dt", "Owner"), el("dd", owner)),
+      group("div", "", el("dt", timeLabel ?? "Since"), group("dd", "", el("span", since ? relative : "Time unknown"),
+        ...(since ? [since] : []))),
+      ...(context ? [group("div", "", el("dt", "Context"), el("dd", context))] : []));
+    byId("pulse-alert-details").replaceChildren(
+      group("div", "pulse-alert-summary", el("h3", "What’s wrong"), el("p", summary, "prewrap")), facts);
+    const actionLink = (label, destination) => {
+      const action = link(label, destination);
+      action.addEventListener("click", closePulseAlert);
+      return action;
+    };
+    const actions = [];
+    if (pr) {
+      const action = actionLink(`Open PR #${pr.number} ›`, pr.href);
+      action.target = "_blank";
+      action.rel = "noopener noreferrer";
+      actions.push(action);
     }
+    if (laneSlug) actions.push(actionLink("View lane ›", `#lane/${encodeURIComponent(laneSlug)}`));
+    if (href === "#freshness-sheet") {
+      const freshness = button("Source freshness ›", () => {
+        closePulseAlert();
+        openFreshnessSheet(row.isConnected ? row : disclosure);
+      });
+      freshness.setAttribute("aria-haspopup", "dialog");
+      freshness.setAttribute("aria-controls", "freshness-sheet");
+      actions.push(freshness);
+    } else {
+      actions.push(actionLink(href === "#lanes" ? "Open Lanes ›" : "Open System ›", href));
+    }
+    byId("pulse-alert-actions").replaceChildren(...actions);
+    row.focus({ preventScroll: true });
+    pulseAlertSheet.showModal();
+    pulseAlertSheet.addEventListener("close", () => {
+      if (!row.isConnected && disclosure.isConnected && document.activeElement === document.body) disclosure.focus({ preventScroll: true });
+    }, { once: true });
+  }
+  function pulseRow(problem, disclosure) {
+    const { tone, label, value } = problem;
+    const row = button("", () => openPulseAlert(problem, row, disclosure), "pulse-row");
+    row.setAttribute("aria-haspopup", "dialog");
+    row.setAttribute("aria-controls", "pulse-alert-sheet");
     row.dataset.tone = tone;
     row.setAttribute("aria-label", `${label}, ${value}, ${pulseStatus[tone]}`);
     row.append(pulseIcon(tone), el("span", label), el("strong", value, "pulse-value"), pulseChevron());
@@ -2395,43 +2485,76 @@ dialog.fleet-inspector {
   function pulseAlertName(name) {
     return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replaceAll("_", " ");
   }
+  function pulseHostContext(metrics) {
+    if (!metrics) return "";
+    const { diskPct, memPct, tempC, failedUnits } = metrics;
+    return [
+      Number.isFinite(diskPct) && `Disk ${uptimeLabel(diskPct)}`,
+      Number.isFinite(memPct) && `Memory ${uptimeLabel(memPct)}`,
+      Number.isFinite(tempC) && `Temperature ${number(tempC)} °C`,
+      Number.isFinite(failedUnits) && `${number(failedUnits)} failed units`,
+    ].filter(Boolean).join(" · ");
+  }
   function pulseHostProblems(dashboard, add) {
     const offline = new Set();
-    for (const { hostId, label, connectionState } of dashboard.hosts ?? []) {
+    const metrics = dashboard.hostMetrics;
+    const byHost = new Map((metrics?.hosts ?? []).map((host) => [host.host, host]));
+    for (const { hostId, label, connectionState, lastError, lastEventAt, consecutiveFailures } of dashboard.hosts ?? []) {
       if (connectionState !== "disconnected" && connectionState !== "auth_expired") continue;
       offline.add(hostId);
-      add("Fleet", "critical", `${label || hostId} offline`, connectionState === "auth_expired" ? "Auth expired" : "Offline");
+      const owner = label || hostId;
+      const expired = connectionState === "auth_expired";
+      add("Fleet", "critical", `${owner} offline`, expired ? "Auth expired" : "Offline", {
+        owner, at: lastEventAt, timeLabel: "Last event",
+        summary: lastError || (expired ? "The host’s sign-in has expired." : "Ostrom lost its connection to this host."),
+        context: consecutiveFailures > 0 ? `${number(consecutiveFailures)} consecutive connection failures` : pulseHostContext(byHost.get(hostId)),
+      });
     }
 
-    const metrics = dashboard.hostMetrics;
     const disks = new Map();
-    function addDisk(host, tone, diskPct) {
+    function addDisk(host, tone, alert) {
       const previous = disks.get(host);
-      disks.set(host, { tone: pulseWorse(tone, previous?.tone ?? "all-clear"), diskPct: diskPct ?? previous?.diskPct });
+      disks.set(host, { tone: pulseWorse(tone, previous?.tone ?? "all-clear"),
+        alert: previous?.alert && pulseRank[previous.tone] > pulseRank[tone] ? previous.alert : alert ?? previous?.alert });
     }
-    const byHost = new Map((metrics?.hosts ?? []).map((host) => [host.host, host]));
-    for (const { host, diskPct, failedUnits } of byHost.values()) {
-      if (diskPct >= 85) addDisk(host, diskPct >= 92 ? "critical" : "watch", diskPct);
-      if (failedUnits > 0) add("Fleet", "critical", `${host} units`, `${number(failedUnits)} failed`);
+    for (const metric of byHost.values()) {
+      const { host, diskPct, failedUnits } = metric;
+      if (diskPct >= 85) addDisk(host, diskPct >= 92 ? "critical" : "watch");
+      if (failedUnits > 0) add("Fleet", "critical", `${host} units`, `${number(failedUnits)} failed`, {
+        owner: host, summary: `${host} has ${number(failedUnits)} failed systemd ${failedUnits === 1 ? "unit" : "units"}.`,
+        at: metrics.observedAt, timeLabel: "Last measured", context: pulseHostContext(metric),
+      });
     }
-    for (const { name, host, severity } of metrics?.alerts ?? []) {
+    for (const alert of metrics?.alerts ?? []) {
+      const { name, host, severity, summary, startsAt } = alert;
       if (severity !== "critical" && severity !== "warning") continue;
       const tone = severity === "critical" ? "critical" : "watch";
       if (host && /^(?:node_?)?disk_?(?:usage|space)/i.test(name)) {
-        addDisk(host, tone, byHost.get(host)?.diskPct);
+        addDisk(host, tone, alert);
       } else {
-        add("Fleet", tone, pulseAlertName(name), host ?? pulseStatus[tone]);
+        const label = pulseAlertName(name);
+        add("Fleet", tone, label, host ?? pulseStatus[tone], {
+          owner: host ?? "Fleet", summary: summary || `Host monitoring reported ${label}.`,
+          at: startsAt, timeLabel: "Alert active", context: pulseHostContext(byHost.get(host)),
+        });
       }
     }
-    for (const [host, { tone, diskPct }] of disks) {
-      add("Fleet", tone, `${host} disk`, Number.isFinite(diskPct) ? `${Math.round(diskPct)}%` : pulseStatus[tone]);
+    for (const [host, { tone, alert }] of disks) {
+      const metric = byHost.get(host);
+      const disk = Number.isFinite(metric?.diskPct) ? `${Math.round(metric.diskPct)}%` : "";
+      add("Fleet", tone, `${host} disk`, disk || pulseStatus[tone], {
+        owner: host, summary: alert?.summary || (disk ? `${host} is using ${disk} of its root disk.` : `Host monitoring reported low disk space on ${host}.`),
+        at: alert?.startsAt ?? metrics.observedAt, timeLabel: alert?.startsAt ? "Alert active" : "Last measured",
+        context: pulseHostContext(metric),
+      });
     }
     return offline;
   }
   function pulseReadout(dashboard, entries, factory, now) {
     const today = factory.series.find(({ bucket }) => bucket === zoneDay(now, viewerTimeZone));
     const cost = money(factory.spend?.costPerShippedUnit ?? factory.spend?.costPerUnit);
-    const uptime = dashboard.availability?.window24h?.uptimePct;
+    const availability = dashboard.availability;
+    const uptime = availability?.window24h?.uptimePct;
     const ci = factory.ciVerifiedMergeRate?.rate;
     const { active, blocked, running } = activeLaneGroups(entries);
     const areas = new Map([
@@ -2443,61 +2566,95 @@ dialog.fleet-inspector {
       ["Ostrom", { value: Number.isFinite(uptime) ? `${uptimeLabel(uptime)} uptime` : "—", href: "#system" }],
     ].map(([label, area]) => [label, { label, ...area, tone: "all-clear" }]));
     const problems = [];
-    const add = (area, tone, label, value, href = "#system") => {
+    const add = (area, tone, label, value, details) => {
       const record = areas.get(area);
       record.tone = pulseWorse(record.tone, tone);
-      problems.push({ area, tone, label, value, href });
+      problems.push({ tone, label, value, href: "#system", ...details });
     };
 
     const offline = pulseHostProblems(dashboard, add);
-    const quiet = active.filter(({ blocker, goal, lane }) => !blocker && now - Date.parse(goal?.updatedAt ?? lane.createdAt) > dayMs);
-    if (blocked.length) add("Delivery", "watch", "Blocked lanes", number(blocked.length), "#lanes");
-    if (quiet.length) add("Delivery", "watch", "Quiet lanes", number(quiet.length), "#lanes");
+    const lastLaneUpdate = ({ goal, lane }) => goal?.updatedAt ?? lane.createdAt;
+    const quiet = active.filter((entry) => !entry.blocker && now - Date.parse(lastLaneUpdate(entry)) > dayMs);
+    const earliest = (dates) => dates.filter((date) => Number.isFinite(Date.parse(date)))
+      .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+    const addLaneGroup = (label, affected, summary, at, timeLabel, context) => {
+      add("Delivery", "watch", label, number(affected.length), {
+        href: "#lanes", summary, at, timeLabel, context,
+        owner: affected.map(({ lane }) => lane.name).join(", "),
+        laneSlug: affected.length === 1 ? affected[0].lane.slug : undefined,
+      });
+    };
+    if (blocked.length) addLaneGroup("Blocked lanes", blocked,
+      blocked.map(({ lane, blocker }) => `${lane.name} · ${blocker.label}: ${blocker.summary}`).join("\n"),
+      earliest(blocked.map(({ blocker }) => blocker.at)), blocked.length === 1 ? "Blocked since" : "Oldest blocker",
+      `${number(blocked.length)} of ${number(active.length)} active lanes blocked`);
+    if (quiet.length) addLaneGroup("Quiet lanes", quiet, "These lanes have gone over 24 hours without a goal update.",
+      earliest(quiet.map(lastLaneUpdate)), quiet.length === 1 ? "Last update" : "Oldest update",
+      `${number(quiet.length)} of ${number(active.length)} active lanes quiet for over 24h`);
 
     const feedNames = { github: "GitHub", adoption: "Adoption", interactions: "Interactions" };
     for (const entry of dashboard.sourceFreshness ?? []) {
       if (entry.group === "goals" || entry.key?.startsWith("t3:") && offline.has(entry.key.slice(3))) continue;
-      const { status, timestamp } = freshnessAge(entry, now);
+      const { status, timestamp, relative } = freshnessAge(entry, now);
       if (status !== "stale" && status !== "error") continue;
       const name = feedNames[entry.group] ?? (entry.group === "semon"
         ? entry.source.replace(/^Semon · /, "") : entry.group === "t3" ? entry.source.replace(/^T3 · /, "") + " T3" : entry.source);
-      add("Ostrom", "watch", `${name} feed`, timestamp === null ? "Error" : `${duration(Math.max(0, now - timestamp))} old`, "#freshness-sheet");
+      add("Ostrom", "watch", `${name} feed`, timestamp === null ? "Error" : `${duration(Math.max(0, now - timestamp))} old`, {
+        href: "#freshness-sheet", owner: entry.source, at: timestamp, timeLabel: "Last successful update",
+        summary: entry.error || (status === "error" ? `${name} reported an update error.` : `${name} is overdue for an update.`),
+        context: timestamp === null ? "No successful update recorded" : `Last successful update ${relative}`,
+      });
     }
-    if (Number.isFinite(uptime) && uptime < 99.5) add("Ostrom", "watch", "Ostrom uptime", uptimeLabel(uptime));
+    const target = availability?.targetPct ?? 99.5;
+    if (Number.isFinite(uptime) && uptime < target) add("Ostrom", "watch", "Ostrom uptime", uptimeLabel(uptime), {
+      owner: "Ostrom", at: availability.latest?.ts, timeLabel: "Latest uptime check",
+      summary: `Uptime over the past 24 hours is below the ${uptimeLabel(target)} target.`,
+      context: [`${uptimeLabel(uptime)} over 24h`, Number.isFinite(availability.window30d?.uptimePct) &&
+        `${uptimeLabel(availability.window30d.uptimePct)} over 30d`].filter(Boolean).join(" · "),
+    });
 
     const policyLabels = {
       authority_routing: "Authority alerts", two_failure_stop: "Repeated failures", pr_green_ci: "CI failures",
       goal_stale: "Stale goals", digest_reminder: "Digest reminders",
     };
     const staleLanes = new Set([...quiet, ...blocked].map(({ lane }) => lane.id));
-    const policy = new Map();
+    const lanes = entries.map(({ lane }) => lane);
+    const budgets = new Set();
+    let safetyAlerts = 0;
     for (const alert of policyAlerts(dashboard.policyAlerts ?? dashboard.alerts ?? [], dashboard.githubPrs ?? [])) {
-      const { ruleCode, detail, laneId } = alert;
+      const { ruleCode, detail, laneId, summary, createdAt } = alert;
       if (ruleCode === "goal_stale" && staleLanes.has(laneId)) continue;
       const tone = policySeverity(alert) === "err" ? "critical" : "watch";
       const isBudget = ruleCode === "budget_cap" || ruleCode === "budget_warning";
-      const key = isBudget ? detail?.budgetId ?? "budget" : ruleCode;
-      const previous = policy.get(key);
-      const strongest = pulseWorse(tone, previous?.tone ?? "all-clear");
       const area = isBudget ? "Cost" : ruleCode === "pr_green_ci" ? "Quality" : "Safety";
-      policy.set(key, { area, tone: strongest,
-        label: isBudget ? strongest === "critical" ? "Budget cap" : "Budget warning" : policyLabels[ruleCode] ?? pulseAlertName(ruleCode),
-        value: isBudget ? pulseStatus[strongest] : number((previous?.count ?? 0) + 1), count: (previous?.count ?? 0) + 1 });
+      if (isBudget) {
+        const key = detail?.budgetId ?? "budget";
+        if (budgets.has(key)) continue;
+        budgets.add(key);
+      }
+      if (area === "Safety") safetyAlerts++;
+      const lane = alertLane(alert, lanes) ?? lanes.find(({ slug }) => slug === detail?.laneSlug);
+      const prUrl = githubPr(`https://github.com/${detail?.repository}/pull/${detail?.number}`);
+      const pr = prUrl ? { href: prUrl, number: detail.number } : undefined;
+      const label = isBudget ? tone === "critical" ? "Budget cap" : "Budget warning" : policyLabels[ruleCode] ?? pulseAlertName(ruleCode);
+      const name = lane?.name.split(" · ")[0] ?? (pr && detail.repository.split("/").at(-1));
+      const value = pr ? `${name} #${pr.number}` : name ?? pulseStatus[tone];
+      const context = detail?.consecutiveFailures > 0
+        ? `${number(detail.consecutiveFailures)} consecutive failed heads`
+        : detail?.failureCount > 0 ? `${number(detail.failureCount)} consecutive failures` : "";
+      add(area, tone, label, value, {
+        summary, at: createdAt, timeLabel: "Opened", owner: lane?.name ?? (pr ? detail.repository : "Ostrom"),
+        context, laneSlug: lane?.slug, pr,
+      });
     }
-    for (const { area, tone, label, value } of policy.values()) add(area, tone, label, value);
-    const safetyAlerts = [...policy.values()].filter(({ area }) => area === "Safety").reduce((sum, { count }) => sum + count, 0);
     areas.get("Safety").value = `${number(safetyAlerts)} ${safetyAlerts === 1 ? "alert" : "alerts"}`;
     const critical = problems.filter(({ tone }) => tone === "critical").length;
     const watch = problems.length - critical;
     const tone = critical ? "critical" : watch ? "watch" : "all-clear";
     const headline = critical ? `${critical} critical` : watch ? `${watch} ${watch === 1 ? "thing" : "things"} off` : "All clear";
-    const deliveryClear = areas.get("Delivery").tone === "all-clear";
-    const costClear = areas.get("Cost").tone === "all-clear";
-    const subline = critical ? `${critical} critical${watch ? ` · ${watch} watch` : ""}`
-      : deliveryClear && costClear ? "Shipping & cost healthy"
-      : costClear ? "Cost healthy" : deliveryClear ? "Shipping healthy"
-      : `${problems.length} ${problems.length === 1 ? "area" : "areas"} need a look`;
-    return { tone, headline, subline, areas: [...areas.values()], problems: problems.sort((a, b) => pulseRank[b.tone] - pulseRank[a.tone]),
+    problems.sort((a, b) => pulseRank[b.tone] - pulseRank[a.tone]);
+    const subline = problems.length ? pulseAlertTitle(problems[0]) : "Shipping & cost healthy";
+    return { tone, headline, subline, areas: [...areas.values()], problems,
       interactions: number(today?.ownerInteractions), shipped: number(today?.shippedUnits), cost,
       shippedSeries: factory.series.slice(-7).map(({ shippedUnits }) => shippedUnits),
       costSeries: (factory.spendSeries ?? factory.series).slice(-7).map(({ costPerUnit }) => costPerUnit) };
@@ -2506,6 +2663,16 @@ dialog.fleet-inspector {
     const pulse = el("div", "", "pulse");
     target.append(pulse);
     let previous;
+    const problemList = el("div", "", "pulse-problems");
+    problemList.id = "pulse-problems-list";
+    problemList.hidden = true;
+    const problemsButton = button("", () => {
+      problemList.hidden = !problemList.hidden;
+      problemsButton.setAttribute("aria-expanded", String(!problemList.hidden));
+    }, "pulse-problems-btn");
+    problemsButton.setAttribute("aria-expanded", "false");
+    problemsButton.setAttribute("aria-controls", problemList.id);
+    const problemsWrap = group("section", "pulse-problems-wrap", problemsButton, problemList);
     const areasPanel = el("div", "", "pulse-areas");
     areasPanel.id = "pulse-areas";
     areasPanel.hidden = true;
@@ -2534,8 +2701,13 @@ dialog.fleet-inspector {
         group("div", "pulse-effort", group("span", "", el("strong", data.interactions), el("span", " interactions")),
           el("span", "Today", "pulse-today")));
       hero.dataset.tone = tone;
-      const problemList = group("section", "pulse-problems", ...problems.map(pulseRow));
-      problemList.setAttribute("aria-label", "Problems");
+      if (problems.length) {
+        const { label, value } = problems[0];
+        const count = `${number(problems.length)} ${problems.length === 1 ? "alert" : "alerts"}`;
+        problemsButton.replaceChildren(pulseIcon(tone), group("span", "pulse-problems-summary",
+          el("strong", count), el("span", `· ${label} ${value}`, "pulse-problems-worst")), pulseChevron());
+        problemList.replaceChildren(...problems.map((problem) => pulseRow(problem, problemsButton)));
+      }
       const pendingLink = link("", "#decisions", "pulse-pending-link");
       pendingLink.append(el("strong", `${number(pending.length)} ${pending.length === 1 ? "decision" : "decisions"} waiting`), pulseChevron());
 
@@ -2553,7 +2725,7 @@ dialog.fleet-inspector {
       }));
       const tiles = group("div", "pulse-tiles", pulseTile("Shipped today", data.shipped, data.shippedSeries, "#analytics"),
         pulseTile("Cost / unit", data.cost, data.costSeries, "#analytics/cost", "pulse-tile-cost"));
-      pulse.replaceChildren(hero, ...(problems.length ? [problemList] : []),
+      pulse.replaceChildren(hero, ...(problems.length ? [problemsWrap] : []),
         ...(pending.length ? [group("div", "pulse-pending", pendingLink)] : []), clearWrap, tiles);
     });
   }
@@ -3052,19 +3224,26 @@ dialog.fleet-inspector {
     if (!rows.length) return analyticsGrid(...definitions.map((metric) => analyticsChart(metric, rows, prior).card));
     let index = rows.findIndex(({ bucket }) => bucket === selection.bucket);
     if (index < 0) index = rows.length - 1;
-    const label = el("strong", "", "analytics-scrub-label");
+    const full = el("span", "", "analytics-scrub-full");
+    const short = el("span", "", "analytics-scrub-short");
+    const label = group("strong", "analytics-scrub-label", full, short);
     label.setAttribute("aria-live", "polite");
     const previous = button("‹", () => select(index - 1));
     const next = button("›", () => select(index + 1));
     previous.setAttribute("aria-label", "Previous bucket");
     next.setAttribute("aria-label", "Next bucket");
-    const showBucket = (row) => bucketDisplay(row, timeZone);
+    const shortDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    const day = (display) => shortDay.format(new Date(display.slice(0, 10)));
     const cards = definitions.map((metric) => analyticsChart(metric, rows, prior, select,
       metric.key === "decisionPrompts" ? baseline : null, timeZone));
     function inspect() {
       const row = rows[index];
       const priorBucket = prior[index];
-      label.textContent = `Inspecting ${showBucket(row)}${priorBucket ? ` vs ${showBucket(priorBucket)}` : ""} · ${bucketZone(row, timeZone, timeZoneOffset)}`;
+      const current = bucketDisplay(row, timeZone);
+      const compared = priorBucket ? bucketDisplay(priorBucket, timeZone) : "";
+      full.textContent = `Inspecting ${current}${compared ? ` vs ${compared}` : ""} · ${bucketZone(row, timeZone, timeZoneOffset)}`;
+      short.textContent = `${day(current)}${current.length > 10 ? `, ${current.slice(11)}` : ""}${compared ? ` vs ${day(compared)}` : ""}`;
+      short.title = full.textContent;
       previous.disabled = index === 0;
       next.disabled = index === rows.length - 1;
       for (const chart of cards) chart.inspect(index);
@@ -3079,6 +3258,9 @@ dialog.fleet-inspector {
     return group("div", "stack", group("div", "analytics-scrub", label, group("div", "analytics-scrub-nav", previous, next)),
       analyticsGrid(...cards.map(({ card }) => card)));
   }
+  const analyticsMetaNote = (text) => el("p", text, "muted description analytics-meta-note");
+  const analyticsComparisonNote = (factory) =>
+    analyticsMetaNote(`Headline changes compare complete days in ${zoneLabel(factory.timeZone, factory.timeZoneOffset)}.`);
   function analyticsDelivery(factory, delivery, rows, prior, selection) {
     const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c } = factory;
     const delta = prior.length ? delivery.completeDelta : null;
@@ -3095,8 +3277,8 @@ dialog.fleet-inspector {
         kpi("Decision Prompts", number(i.decisionPromptsPerDay), `Nov baseline ${number(s5PerDay(factory))}/day`,
           { unit: "/ day", badge: completeDayBadge(delta, "decisionPrompts", "priorDecisionPrompts", true) }),
         kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} completed · ${hoursText(c.medianHours)} median cycle`)),
-      note(bucketZoneLabel(factory)),
-      ...(delta ? [note(`Headline changes compare complete days in ${zoneLabel(factory.timeZone, factory.timeZoneOffset)}.`)] : []),
+      analyticsMetaNote(bucketZoneLabel(factory)),
+      ...(delta ? [analyticsComparisonNote(factory)] : []),
       ...(factory.hourlyAvailable === false ? [note("Some hourly interaction buckets are unavailable.")] : []),
       analyticsMultiples(deliverySeries, rows, prior, selection, { ...factory, baseline: s5PerBucket(factory) }),
       analyticsList("Merged PRs by Repository", repoRows, "No merged PRs in this range.",
@@ -3155,9 +3337,9 @@ dialog.fleet-inspector {
         kpi("Cost / Shipped Unit", money(spend.costPerUnit), "Metered spend per merged PR or completed goal",
           { badge: completeDayBadge(delta, "costPerUnit", "priorCostPerUnit", true) }),
         kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage) ? "Latest spend digest" : "Priced steps in selected range")),
-      note(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
+      analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
-      ...(delta ? [note(`Headline changes compare complete days in ${zoneLabel(factory.timeZone, factory.timeZoneOffset)}.`)] : []),
+      ...(delta ? [analyticsComparisonNote(factory)] : []),
       analyticsMultiples(costSeries, factory.spendSeries ?? rows, prior, selection, factory.spendSeries ? {} : factory),
       analyticsGrid(
         analyticsList("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), unavailable,
@@ -3235,8 +3417,8 @@ dialog.fleet-inspector {
         kpi("OSS Stars & External", number(total(products, "stars")),
           `${number(total(products, "outsideIssues7d"))} outside issues · ${number(total(products, "outsidePrs7d"))} outside PRs (7d)`,
           { badge: followers ? pill(`Bluesky ${number(followers.followersCount)} followers`) : null })),
-      note("Days in UTC (GitHub Traffic API)"),
-      note("Includes CI clones"),
+      analyticsMetaNote("Days in UTC (GitHub Traffic API)"),
+      analyticsMetaNote("Includes CI clones"),
       analyticsMultiples(trafficSeries, traffic, [], selection),
       analyticsGrid(
         analyticsList("Open-Source Products", products.map((product) =>
@@ -3443,6 +3625,8 @@ dialog.fleet-inspector {
       infoFreshness.hidden = freshness.hidden;
       Object.assign(infoFreshness.dataset, freshness.dataset);
       infoFreshness.textContent = freshness.textContent;
+      info.replaceChildren(infoQuestion, infoFreshness, ...[...content[state.active].querySelectorAll(".analytics-meta-note")]
+        .map(({ textContent }) => analyticsMetaNote(textContent)));
     }
     toggleInfo(false);
     const mobileBar = group("div", "analytics-mobile-bar",
@@ -3471,6 +3655,7 @@ dialog.fleet-inspector {
         ? [] : prior;
       content[1].replaceChildren(...analyticsCost(factory, summary, dashboard, rows, costPrior, costSelection));
       content[1].querySelector("details").open = detailsOpen;
+      updateInfo();
     }
     const reload = load(body, () => {
       const summaryPath = viewerPath("/v1/analytics/summary", state.options.range === "7d" ? {} : state.options);
@@ -3487,10 +3672,9 @@ dialog.fleet-inspector {
       showFactoryFreshness(analyticsFreshness[2], factory.sourceFreshness, true);
       const source = cardSource(adoption.sourceFreshness, "adoption");
       showCardFreshness(analyticsFreshness[3], "Adoption collectors", source?.lastSuccessAt, adoptionFreshnessThresholdMs, source?.status);
-      updateInfo();
-      renderRangePanels();
       content[2].replaceChildren(...analyticsQuality(factory, summary.quality));
       content[3].replaceChildren(...analyticsAdoption(adoption, summary.adoption, adoptionSelection));
+      renderRangePanels();
       if (body.children[0] !== panels[0]) body.replaceChildren(...panels);
     }, "Loading Analytics…");
   }
@@ -6066,6 +6250,7 @@ dialog.fleet-inspector {
 
   function renderPage(focus = false, restoreFocus = false) {
     closeFleetDialogs();
+    closePulseAlert();
     const entry = currentPage();
     const selected = route(entry.hash);
     const parent = stacks[activeTab].at(-2);

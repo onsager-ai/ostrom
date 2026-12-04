@@ -156,6 +156,17 @@ function inspectPage() {
       issues.push({ rule: "analytics-row-overflow", element: name(row), width: row.clientWidth, scrollWidth: row.scrollWidth });
     }
   }
+  for (const short of scope.querySelectorAll(".analytics-scrub-short")) {
+    if (!participates(short)) continue;
+    const scrub = short.closest(".analytics-scrub");
+    const nav = scrub.querySelector(".analytics-scrub-nav");
+    const { top, bottom } = scrub.getBoundingClientRect();
+    const navBounds = nav.getBoundingClientRect();
+    if (short.scrollWidth > short.clientWidth || scrub.scrollWidth > scrub.clientWidth ||
+      short.getBoundingClientRect().bottom < navBounds.top || bottom - top > navBounds.height + 1) {
+      issues.push({ rule: "analytics-scrub-overflow", label: short.textContent, width: short.clientWidth, scrollWidth: short.scrollWidth });
+    }
+  }
   return {
     viewport: { width: innerWidth, height: innerHeight }, clientWidth: root.clientWidth, scrollWidth: root.scrollWidth,
     targets, textSamples, graphicsSamples, issues,
@@ -225,6 +236,31 @@ async function inspectAnalyticsTabs(page, state) {
   }
 }
 
+async function inspectHomeAlerts(page, state, label) {
+  const disclosure = page.locator(".pulse-problems-btn");
+  const sheet = page.locator("#pulse-alert-sheet");
+  if (!(await disclosure.isVisible()) || !(await sheet.count())) return;
+  const save = async (section) => {
+    const audit = await page.evaluate(inspectPage);
+    state.issues.push(...audit.issues.map((issue) => ({ ...issue, section })));
+    if (state.width === 390) {
+      const screenshot = `${label}/home-${section}-390-${state.colorScheme}.png`;
+      await page.screenshot({ path: join(output, screenshot), animations: "disabled" });
+      (state.alertScreenshots ??= []).push(screenshot);
+    }
+  };
+  await disclosure.click();
+  await save("alerts");
+  const firstAlert = page.locator("#pulse-problems-list .pulse-row").first();
+  if (!(await firstAlert.isVisible())) throw new Error("Expanded Home alerts are hidden");
+  await firstAlert.click();
+  await page.locator("#pulse-alert-sheet[open]").waitFor();
+  await save("alert-detail");
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden" });
+  await disclosure.click();
+}
+
 async function capture(browser, label, url) {
   const report = { expectedStates: states.length, states: [], errors: [] };
   await mkdir(join(output, label), { recursive: true });
@@ -256,6 +292,7 @@ async function capture(browser, label, url) {
       if (!(await stat(path)).size) throw new Error("Audit screenshot is empty");
       state.screenshot = screenshot;
       if (flow === "home") {
+        await inspectHomeAlerts(page, state, label);
         const areas = page.locator(".pulse-clear-btn");
         if (await areas.count()) {
           await areas.click();

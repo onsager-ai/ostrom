@@ -886,7 +886,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v29"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v30"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -1110,7 +1110,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
       },
       querySelector(selector: string) {
         if (selector === "dialog[open], .control-confirm") {
-          return ["palette", "freshness-sheet", "fleet-lane-sheet", "session-inspector"].map(element).find((node) => node.open);
+          return ["palette", "freshness-sheet", "pulse-alert-sheet", "fleet-lane-sheet", "session-inspector"].map(element).find((node) => node.open);
         }
         return undefined;
       },
@@ -1971,8 +1971,7 @@ test("Analytics switches between four accessible panels with shared range contro
   assert.match(html, /@media \(width < 680px\) \{[^]*?\.analytics-mobile-bar \{[^}]*position: sticky; top: calc\(env\(safe-area-inset-top, 0px\) \+ 56px\); z-index: 5/);
 });
 
-function analyticsFixture(t: TestContext) {
-  const now = "2026-12-03T09:00:00.000Z";
+function analyticsFixture(t: TestContext, now = "2026-12-03T09:00:00.000Z") {
   class FixedDate extends Date {
     static override now() { return Date.parse(now); }
   }
@@ -2121,6 +2120,7 @@ test("viewer zone flows through Home, Analytics and the IndexedDB snapshot keys"
   await browserTurn();
   assert.match(previewText(cost), /Hours in Asia\/Shanghai, UTC\+8/);
   assert.match(previewText(cost), /Inspecting 2026-12-03 16:00 · Asia\/Shanghai, UTC\+8/);
+  assert.equal(cost.querySelector(".analytics-scrub-short")?.textContent, "Dec 3, 16:00");
 
   const css = (await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8")).split("<style>")[1]?.split("</style>")[0] ?? "";
   assert.match(css, /\.analytics-panel, \.analytics-body, \.analytics-controls \{[^}]*font-size: 15px/);
@@ -2128,6 +2128,40 @@ test("viewer zone flows through Home, Analytics and the IndexedDB snapshot keys"
   for (const [, , rule = ""] of css.matchAll(/([^{}]*\.analytics[^{}]*)\{([^{}]*)\}/g)) {
     assert.doesNotMatch(rule, /font-size:\s*(?:[0-9]|1[0-4])px\b/);
   }
+});
+
+test("phone Analytics shortens scrub dates and moves the active tab’s metadata into About", async (t) => {
+  const fixture = analyticsFixture(t, "2026-12-03T17:00:00.000Z");
+  const browser = await previewFunctions(true, fixture.responseFor, { hash: "#analytics", mobile: true,
+    timeZone: "Asia/Shanghai", globals: fixture.globals });
+  await browserTurn();
+  const view = browser.element("view");
+  const [delivery] = analyticsPanelsOf(view);
+  assert(delivery);
+  const short = () => delivery.querySelector(".analytics-scrub-short")?.textContent;
+  const info = view.querySelector(".analytics-info-popover");
+  const about = view.querySelector(".analytics-info-btn");
+  assert(info && about);
+  assert.equal(short(), "Dec 4 vs Nov 27");
+  assert.equal(delivery.querySelector(".analytics-scrub-full")?.textContent,
+    "Inspecting 2026-12-04 vs 2026-11-27 · Asia/Shanghai, UTC+8");
+  assert.equal(info.hidden, true);
+  about.events.get("click")?.();
+  const meta = () => info.querySelectorAll(".analytics-meta-note").map(({ textContent }) => textContent);
+  assert.deepEqual(meta(), ["Days in Asia/Shanghai, UTC+8", "Headline changes compare complete days in Asia/Shanghai, UTC+8."]);
+  assert.deepEqual(delivery.querySelectorAll(".analytics-meta-note").map(({ textContent }) => textContent), meta());
+  view.querySelector(".analytics-compare-mobile")?.events.get("click")?.();
+  assert.equal(short(), "Dec 4");
+  assert.deepEqual(meta(), ["Days in Asia/Shanghai, UTC+8"]);
+
+  const tabs = analyticsTabsOf(view);
+  tabs[1]?.events.get("click")?.();
+  assert.equal(info.hidden, true);
+  about.events.get("click")?.();
+  assert.deepEqual(meta(), ["Days in UTC (daily spend rollups)"]);
+  tabs[3]?.events.get("click")?.();
+  about.events.get("click")?.();
+  assert.deepEqual(meta(), ["Days in UTC (GitHub Traffic API)", "Includes CI clones"]);
 });
 
 test("Delivery renders all seven measures once and scrubs every chart from any bucket or arrow", async (t) => {
@@ -2145,7 +2179,7 @@ test("Delivery renders all seven measures once and scrubs every chart from any b
   assert(cards.every((card) => card.querySelector(".analytics-y")?.tag === "div" && card.querySelector(".analytics-x")?.tag === "div"));
   assert(cards.every((card) => card.querySelector("svg")?.querySelectorAll("text").length === 0));
   assert.match(previewText(cards[6]!), /Dotted line · Nov baseline 53 per bucket/);
-  const scrub = delivery.querySelector(".analytics-scrub-label");
+  const scrub = delivery.querySelector(".analytics-scrub-full");
   assert.match(scrub?.textContent ?? "", /Inspecting 2026-12-03 vs 2026-11-26 · UTC/);
   const hits = cards[4]?.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit") ?? [];
   assert.equal(hits.length, 7);
@@ -2164,7 +2198,7 @@ test("Delivery renders all seven measures once and scrubs every chart from any b
   const compare = delivery.querySelector(".analytics-toggle");
   compare?.events.get("click")?.();
   assert.equal(compare?.attrs.get("aria-pressed"), "false");
-  assert.equal(delivery.querySelector(".analytics-scrub-label")?.textContent, "Inspecting 2026-11-28 · UTC");
+  assert.equal(delivery.querySelector(".analytics-scrub-full")?.textContent, "Inspecting 2026-11-28 · UTC");
   const ranges = delivery.querySelector(".seg")?.querySelectorAll("button") ?? [];
   ranges.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
   await browserTurn();
@@ -2542,7 +2576,7 @@ test("Home shows an all-clear verdict and today's viewer-local owner interaction
   assert.equal(hero.dataset.tone, "all-clear");
   assert.match(previewText(hero), /^All clear Shipping & cost healthy 7\s+interactions Today$/);
   assert.doesNotMatch(previewText(view), /corrections|99 interactions/);
-  assert.equal(view.querySelector(".pulse-problems"), undefined);
+  assert.equal(view.querySelector(".pulse-problems-wrap"), undefined);
   assert.equal(view.querySelector(".pulse-pending"), undefined);
   const clear = view.querySelector(".pulse-clear-btn");
   const areas = view.querySelector(".pulse-areas");
@@ -2574,7 +2608,7 @@ test("Home shows an all-clear verdict and today's viewer-local owner interaction
   assert.match(previewText(view.querySelector(".pulse-hero")!), /—\s+interactions Today/);
 });
 
-test("Home deduplicates disk warnings and links problem rows, pending decisions and cost to their details", async () => {
+test("Home folds and deduplicates warnings and opens their details in place", async () => {
   const fixture = operationsFixture();
   const asOf = "2026-12-04T09:15:00Z";
   class FixedDate extends Date {
@@ -2599,18 +2633,56 @@ test("Home deduplicates disk warnings and links problem rows, pending decisions 
   }, { hash: "#home", mobile: true, globals: { Date: FixedDate } });
   await browserTurn();
   const view = browser.element("view");
-  assert.match(previewText(view.querySelector(".pulse-hero")!), /^3 things off Cost healthy/);
+  assert.match(previewText(view.querySelector(".pulse-hero")!), /^3 things off hp-code-2 disk · 88%/);
+  const disclosure = view.querySelector(".pulse-problems-btn");
+  const list = view.querySelector(".pulse-problems");
+  assert(disclosure && list);
+  assert.equal(disclosure.getAttribute("aria-controls"), "pulse-problems-list");
+  assert.equal(disclosure.getAttribute("aria-expanded"), "false");
+  assert.equal(list.hidden, true);
+  assert.equal(previewText(disclosure), "3 alerts · hp-code-2 disk 88% ›");
+  disclosure.events.get("click")?.();
+  assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+  assert.equal(list.hidden, false);
   const rows = view.querySelectorAll(".pulse-row");
   assert.deepEqual(rows.map(previewText), ["hp-code-2 disk 88% ›", "Quiet lanes 1 ›", "Codex feed 2h old ›"]);
-  assert(rows.every((row) => row.dataset.tone === "watch"));
+  assert(rows.every((row) => row.dataset.tone === "watch" && row.tag === "button"));
   const [disk, quiet, stale] = rows;
-  assert.equal(disk?.href, "#system");
-  assert.equal(quiet?.href, "#lanes");
-  assert.equal(stale?.tag, "button");
+  const dialog = browser.element("pulse-alert-sheet");
+  const details = () => previewText(browser.element("pulse-alert-details"));
+  const actions = () => browser.element("pulse-alert-actions").children;
+  disk?.events.get("click")?.();
+  assert.equal(dialog.open, true);
+  assert.equal(browser.hash, "#home");
+  assert.equal(browser.element("pulse-alert-heading").textContent, "hp-code-2 disk · 88%");
+  assert.equal(previewText(browser.element("pulse-alert-status")), "Watch");
+  assert.match(details(), /Disk close to full Owner hp-code-2 Alert active just now 2026-12-04T09:15:00.000Z Context Disk 87.8% · Memory 60% · Temperature 51 °C · 0 failed units/);
+  assert.equal(actions()[0]?.href, "#system");
+  browser.element("pulse-alert-close").events.get("click")?.();
+  assert.equal(dialog.open, false);
+
+  quiet?.events.get("click")?.();
+  assert.match(details(), /without a goal update.*Last update 2d ago.*1 of 1 active lanes quiet for over 24h/);
+  assert.deepEqual(actions().map(({ href }) => href), ["#lane/platform", "#lanes"]);
+  browser.element("pulse-alert-close").events.get("click")?.();
   stale?.events.get("click")?.();
+  assert.equal(dialog.open, true);
+  assert.match(details(), /Codex is overdue for an update.*Last successful update 2h ago/);
+  assert.equal(actions()[0]?.textContent, "Source freshness ›");
+  actions()[0]?.events.get("click")?.();
+  assert.equal(dialog.open, false);
   assert.equal(browser.element("freshness-sheet").open, true);
+  assert.equal(browser.hash, "#home");
   assert.match(previewText(browser.element("freshness-sources")), /Semon · Codex/);
   browser.element("freshness-close").events.get("click")?.();
+
+  hostMetrics.hosts[0]!.diskPct = 88.8;
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.equal(view.querySelector(".pulse-problems-btn"), disclosure);
+  assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+  assert.equal(list.hidden, false);
+  assert.equal(previewText(disclosure), "3 alerts · hp-code-2 disk 89% ›");
 
   const clear = view.querySelector(".pulse-clear-btn");
   assert(clear);
@@ -2633,11 +2705,14 @@ test("Home deduplicates disk warnings and links problem rows, pending decisions 
   await browserTurn();
   assert.equal(browser.focused.href, "#decisions");
 
-  const diskLink = view.querySelectorAll(".pulse-row").find(({ href }) => href === "#system");
+  view.querySelector(".pulse-problems-btn")?.events.get("click")?.();
+  view.querySelector(".pulse-row")?.events.get("click")?.();
+  const diskLink = actions().find(({ href }) => href === "#system");
   assert(diskLink);
   browser.click(diskLink);
   await browserTurn();
-  assert.match(previewText(view), /Host Metrics.*hp-code-2.*Disk 87\.8%.*DiskUsageWarning/);
+  assert.equal(dialog.open, false);
+  assert.match(previewText(view), /Host Metrics.*hp-code-2.*Disk 88\.8%.*DiskUsageWarning/);
   browser.navigate("#home");
   await browserTurn();
   const cost = view.querySelector(".pulse-tile-cost");
@@ -2667,14 +2742,56 @@ test("Home puts critical host and budget alerts ahead of watch rows", async () =
   const hero = view.querySelector(".pulse-hero");
   assert(hero);
   assert.equal(hero.dataset.tone, "critical");
-  assert.match(previewText(hero), /^4 critical 4 critical · 3 watch/);
+  assert.match(previewText(hero), /^4 critical East offline · Auth expired/);
   const rows = view.querySelectorAll(".pulse-row");
   assert.deepEqual(rows.slice(0, 4).map(previewText), [
     "East offline Auth expired ›", "critical-host units 2 failed ›", "critical-host disk 92% ›", "Budget cap Critical ›",
   ]);
-  assert(rows.slice(0, 4).every((row) => row.dataset.tone === "critical" && row.href === "#system"));
+  assert(rows.slice(0, 4).every((row) => row.dataset.tone === "critical" && row.tag === "button"));
   assert(rows.slice(4).every((row) => row.dataset.tone === "watch"));
   assert(rows.some((row) => previewText(row) === "Ostrom uptime 99.3% ›"));
+});
+
+test("Home repeated failure details name the lane and link directly to its pull request", async () => {
+  const fixture = operationsFixture();
+  const asOf = "2026-12-04T09:15:00Z";
+  class FixedDate extends Date {
+    static override now() { return Date.parse(asOf); }
+  }
+  const lane = { ...fixture.lane, name: "Semon · Telemetry", slug: "semon", createdAt: asOf };
+  const summary = "Semon · onsager-ai/semon#818: 2/7 checks failed (4 consecutive heads)";
+  const alert = { laneId: lane.id, ruleCode: "two_failure_stop", summary, createdAt: "2026-12-03T09:00:00Z",
+    detail: { repository: "onsager-ai/semon", number: 818, consecutiveFailures: 4 } };
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/dashboard") return { policyAlerts: [alert], sourceFreshness: [] };
+    if (path === "/v1/lanes") return [lane];
+    if (path === "/v1/goals" || path.startsWith("/v1/decisions?")) return [];
+    if (path === "/v1/health/summary") return { ...fixture.health, agents: [], activeRuns: [], stalledRuns: [], waits: [] };
+    return fixture.responseFor(path);
+  }, { hash: "#home", mobile: true, globals: { Date: FixedDate } });
+  await browserTurn();
+
+  const view = browser.element("view");
+  assert.match(previewText(view.querySelector(".pulse-hero")!), /^1 critical Repeated failures · Semon #818/);
+  const disclosure = view.querySelector(".pulse-problems-btn");
+  assert(disclosure);
+  assert.equal(previewText(disclosure), "1 alert · Repeated failures Semon #818 ›");
+  disclosure.events.get("click")?.();
+  view.querySelector(".pulse-row")?.events.get("click")?.();
+  assert.equal(browser.hash, "#home");
+  assert.equal(browser.element("pulse-alert-sheet").open, true);
+  assert.equal(browser.element("pulse-alert-heading").textContent, "Repeated failures · Semon #818");
+  assert.equal(previewText(browser.element("pulse-alert-status")), "Critical");
+  const details = browser.element("pulse-alert-details");
+  assert.equal(details.querySelector("p")?.textContent, summary);
+  assert.match(previewText(details), /Owner Semon · Telemetry Opened 1d ago 2026-12-03T09:00:00.000Z Context 4 consecutive failed heads/);
+  const actions = browser.element("pulse-alert-actions").children;
+  assert.deepEqual(actions.map(({ textContent, href }) => [textContent, href]), [
+    ["Open PR #818 ›", "https://github.com/onsager-ai/semon/pull/818"], ["View lane ›", "#lane/semon"], ["Open System ›", "#system"],
+  ]);
+  actions[0]?.events.get("click")?.();
+  assert.equal(browser.element("pulse-alert-sheet").open, false);
+  assert.equal(browser.hash, "#home");
 });
 
 test("Inbox History paginates 20 decisions at a time in newest resolution order", async () => {
@@ -3118,7 +3235,7 @@ test("Lanes prefers the newest unfinished goal over older unfinished and complet
   assert.doesNotMatch(labels, /Missing week unfinished goal|Null week unfinished goal|Invalid update unfinished goal|Missing update unfinished goal|Older completed goal|Older unfinished goal|Older tie update|Older completed fallback/);
 });
 
-test("Home links blocked and quiet lanes to the Fleet view", async () => {
+test("Home offers the Fleet view from blocked and quiet lane alert details", async () => {
   const fixture = operationsFixture();
   const now = "2026-12-03T09:00:00Z";
   const old = "2026-12-01T09:00:00Z";
@@ -3176,14 +3293,18 @@ test("Home links blocked and quiet lanes to the Fleet view", async () => {
   const view = browser.element("view");
   const problems = view.querySelector(".pulse-problems");
   assert(problems);
-  const laneLink = problems.children.find((row) => previewText(row) === "Blocked lanes 1 ›");
-  assert(laneLink);
-  assert.equal(laneLink.tag, "a");
-  assert.equal(laneLink.href, "#lanes");
+  view.querySelector(".pulse-problems-btn")?.events.get("click")?.();
+  const blocked = problems.children.find((row) => previewText(row) === "Blocked lanes 1 ›");
+  assert(blocked);
+  assert.equal(blocked.tag, "button");
   assert(problems.children.some((row) => previewText(row) === "Quiet lanes 1 ›"));
   assert.equal(view.querySelector(".pulse-pending"), undefined);
   assert.doesNotMatch(previewText(view), /Collect the data|Which review should proceed|Weekly spend reached|Parked thread/);
 
+  blocked.events.get("click")?.();
+  assert.equal(browser.hash, "#home");
+  const laneLink = browser.element("pulse-alert-actions").children.find(({ href }) => href === "#lanes");
+  assert(laneLink);
   browser.click(laneLink);
   await browserTurn();
   assert.match(previewText(view), /1 attention · 1 running · 3 idle/);
