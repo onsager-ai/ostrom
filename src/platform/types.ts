@@ -441,16 +441,28 @@ export interface FactoryRangeOptions {
   from?: string;
   to?: string;
   granularity?: string;
+  tz?: string;
 }
 
-export interface FactoryRangeMetrics {
+export interface CalendarZone {
+  timeZone: string;
+  timeZoneOffset: string;
+}
+
+export type FactorySpendBucket = Pick<FactoryBucket, "bucket" | "label" | "pricedUsd" | "pricedSteps" | "unpricedSteps" | "costPerUnit">
+  & { partial: boolean };
+
+export interface FactoryRangeMetrics extends CalendarZone {
   range: typeof factoryRanges[number] | "custom";
   from: string;
   to: string;
   granularity: typeof factoryGranularities[number];
   s5BaselinePerBucket: number;
   hourlyAvailable?: boolean;
-  series: FactoryBucket[];
+  series: FactorySeriesBucket[];
+  spendTimeZone: string;
+  /** Separate UTC buckets when hourly spend cannot reconstruct the delivery days. */
+  spendSeries?: FactorySpendBucket[];
   spend: { pricedUsd: number | null; pricedSteps: number; unpricedSteps: number; unpricedShare: number | null;
     costPerUnit: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean };
   ownerInteractionsPerUnit: FactoryInteractionTotals & Pick<FactoryDay, "mergedPrs" | "completedGoals" | "shippedUnits">
@@ -492,9 +504,9 @@ export interface AnalyticsSpendDigest {
   antigravityQuota: { quotaPct: number | null; limitHits24h: number | null; nextWeeklyResetUtc: string | null } | null;
 }
 
-export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "from" | "to" | "granularity"> {
+export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "from" | "to" | "granularity" | "timeZone" | "timeZoneOffset" | "spendTimeZone"> {
   delivery: {
-    priorRange: { from: string; to: string; series: FactorySeriesBucket[] } | null;
+    priorRange: { from: string; to: string; series: FactorySeriesBucket[]; spendTimeZone?: string } | null;
     completeDelta: {
       completeDays: number;
       shippedUnits: number;
@@ -503,12 +515,12 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       priorMergedPrs: number;
       completedGoals: number;
       priorCompletedGoals: number;
-      ownerInteractions: number;
-      priorOwnerInteractions: number;
-      decisionPrompts: number;
-      priorDecisionPrompts: number;
-      pricedUsd: number;
-      priorPricedUsd: number;
+      ownerInteractions: number | null;
+      priorOwnerInteractions: number | null;
+      decisionPrompts: number | null;
+      priorDecisionPrompts: number | null;
+      pricedUsd: number | null;
+      priorPricedUsd: number | null;
       costPerUnit: number | null;
       priorCostPerUnit: number | null;
       interactionsPerUnit: number | null;

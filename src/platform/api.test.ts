@@ -24,7 +24,7 @@ import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-co
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
-import type { AdoptionDetail, AdoptionSummary, AnalyticsSummary, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
+import type { AdoptionDetail, AdoptionSummary, AnalyticsSummary, CalendarZone, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -98,6 +98,49 @@ test("the platform health summary includes GitHub merges since UTC midnight", as
   ]);
   const health = await client.request<ReturnType<typeof readPlatformHealth>>("GET", "/v1/health/summary");
   assert.deepEqual(health.mergedPrsToday, [{ repository: "example/release", number: 2 }]);
+});
+
+test("the platform health summary counts merges since the viewer's local midnight", async (t) => {
+  const now = new Date("2026-12-03T18:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const { client, store } = await fixture(t, () => now);
+  const path = "/v1/health/summary";
+  const repository = "example/release";
+  store.upsertGitHubMergedPrs([
+    { repository, number: 1, mergedAt: "2026-12-03T15:59:59.999Z" },
+    { repository, number: 2, mergedAt: "2026-12-03T16:00:00.000Z" },
+    { repository, number: 3, mergedAt: "2026-12-03T18:00:00.001Z" },
+  ]);
+  const health = (query: string) => client.request<ReturnType<typeof readPlatformHealth>>("GET", `${path}${query}`);
+  assert.deepEqual((await health("")).mergedPrsToday, [{ repository, number: 1 }, { repository, number: 2 }]);
+  assert.deepEqual((await health("?tz=Asia/Shanghai")).mergedPrsToday, [{ repository, number: 2 }]);
+  await assert.rejects(health("?tz=Bad/Zone"), { status: 400, message: "tz must be a valid IANA time zone" });
+  await assert.rejects(health("?tz=UTC&tz=Asia/Shanghai"), { status: 400, message: "duplicate tz" });
+});
+
+test("dashboard, Factory and Analytics accept only named viewer time zones and default to UTC", async (t) => {
+  const now = "2026-12-03T18:00:00Z";
+  const { client, store } = await fixture(t, () => now);
+  const repository = "fixture/project";
+  store.upsertGitHubMergedPrs([{ repository, number: 1, mergedAt: now }]);
+  for (const path of ["/v1/dashboard", "/v1/factory", "/v1/analytics/summary"]) {
+    const utc = await client.request<CalendarZone>("GET", path);
+    assert.deepEqual([utc.timeZone, utc.timeZoneOffset], ["UTC", "UTC"]);
+    const shanghai = await client.request<CalendarZone>("GET", `${path}?tz=Asia%2FShanghai`);
+    assert.deepEqual([shanghai.timeZone, shanghai.timeZoneOffset], ["Asia/Shanghai", "UTC+8"]);
+    for (const tz of ["Mars%2FOlympus", "", "%2B08%3A00"]) {
+      await assert.rejects(client.request("GET", `${path}?tz=${tz}`), { status: 400, message: "tz must be a valid IANA time zone" });
+    }
+    await assert.rejects(client.request("GET", `${path}?tz=UTC&tz=Asia%2FShanghai`), { status: 400 });
+  }
+  const query = "tz=Asia%2FShanghai&from=2026-12-04&to=2026-12-05&granularity=day";
+  const factory = await client.request<FactoryRangeMetrics>("GET", `/v1/factory?${query}`);
+  const analytics = await client.request<AnalyticsSummary>("GET", `/v1/analytics/summary?${query}`);
+  assert.equal(factory.from, "2026-12-03T16:00:00.000Z");
+  assert.equal(factory.to, "2026-12-04T16:00:00.000Z");
+  assert.equal(factory.series[0]?.mergedPrs, 1);
+  assert.equal(analytics.spendTimeZone, "UTC");
+  assert.deepEqual(analytics.delivery.mergedPrsByRepo, [{ repository, current: 1, prior: 0 }]);
 });
 
 test("the health read includes delegation, latest runs and open lane decision references", async (t) => {

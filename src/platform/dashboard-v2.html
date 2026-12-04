@@ -655,7 +655,7 @@ dialog.fleet-inspector {
 .analytics-tab svg { width: 18px; height: 18px; flex: none }
 @media (width < 600px) { .analytics-tab svg { display: none } }
 .analytics-panel, .analytics-body, .analytics-controls { display: grid; gap: 12px; min-width: 0; font-size: 15px }
-.analytics-panel :is(.muted, .description, .pill, h3, .kpi-lbl, .kpi-foot, button, .link-more, summary) { font-size: 15px }
+.analytics-panel :is(.muted, .description, .pill, h3, .kpi-lbl, .kpi-foot, .unit, .formula-pop, button, .link-more, summary) { font-size: 15px }
 .analytics-panel h2 { font-size: 17px }
 .analytics-range, .analytics-scrub, .analytics-readout, .analytics-links {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0;
@@ -1025,6 +1025,34 @@ dialog.fleet-inspector {
   const words = (value) => (value ?? "—").replaceAll("_", " ");
   const dayMs = 86_400_000;
   const utcDay = (time) => new Date(time).toISOString().slice(0, 10);
+  const viewerTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const viewerPath = (path, options = {}) => {
+    const query = new URLSearchParams(options);
+    if (viewerTimeZone !== "UTC") query.set("tz", viewerTimeZone);
+    return query.size ? `${path}?${query}` : path;
+  };
+  const zoneDay = (time, timeZone) => new Intl.DateTimeFormat("sv-SE", {
+    timeZone, calendar: "iso8601", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(time);
+  const zoneLabel = (timeZone = "UTC", offset) => timeZone === "UTC" ? "UTC" : [timeZone, offset].filter(Boolean).join(", ");
+  const bucketZoneLabel = ({ granularity, timeZone, timeZoneOffset }) =>
+    `${granularity === "hour" ? "Hours" : "Days"} in ${zoneLabel(timeZone, timeZoneOffset)}`;
+  const bucketTime = (bucket) => Date.parse(bucket.length === 13 ? `${bucket}:00:00Z` : bucket);
+  function bucketDisplay({ bucket }, timeZone = "UTC") {
+    if (bucket.length !== 13) return bucket;
+    if (timeZone === "UTC") return `${bucket.replace("T", " ")}:00`;
+    const time = bucketTime(bucket);
+    const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    return `${zoneDay(time, timeZone)} ${clock.format(time)}`;
+  }
+  function bucketZone({ bucket }, timeZone = "UTC", offset) {
+    if (bucket.length === 13 && timeZone !== "UTC") {
+      const formatter = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "shortOffset" });
+      offset = formatter.formatToParts(bucketTime(bucket)).find(({ type }) => type === "timeZoneName").value.replace(/^GMT(?:[+-]0(?::00)?)?$/, "UTC").replace("GMT", "UTC");
+    }
+    return zoneLabel(timeZone, offset);
+  }
+  const dailySpendUtcNote = "Days in UTC (daily spend rollups)";
   const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
   const timestamp = (value) => value ? `${value.replace("T", " ").slice(0, 16)} UTC` : "—";
 
@@ -1922,7 +1950,7 @@ dialog.fleet-inspector {
   }
   // The Activity note names the hourly granularity, so the range label stays short enough for a phone row.
   const ranges = [["24h", "24h"], ["7d", "7d"], ["14d", "14d"], ["30d", "30d"], ["custom", "Custom"]];
-  const factoryPath = (options) => `/v1/factory?${new URLSearchParams(options)}`;
+  const factoryPath = (options) => viewerPath("/v1/factory", options);
   const trendSeries = [
     { key: "shippedUnits", label: "Shipped", color: "var(--series-blue)", axis: "Count", bar: true },
     { key: "mergedPrs", label: "PRs", color: "var(--trend-prs)", axis: "Count" },
@@ -1988,7 +2016,8 @@ dialog.fleet-inspector {
     const coverage = data.spend?.unpricedShare;
     const coverageNote = coverage == null ? null : note(`${percent(coverage)} of recorded steps unpriced`);
     const backfillNote = data.spend?.partialBackfill ? pill("Partial spend history", "warn") : null;
-    root.append(controls, picker, ...(coverageNote ? [coverageNote] : []), ...(backfillNote ? [backfillNote] : []), legend, plot, inspectNav, readout);
+    const spendNote = data.spendSeries ? note(`${dailySpendUtcNote} · see Analytics Cost`) : null;
+    root.append(controls, picker, ...(spendNote ? [spendNote] : []), ...(coverageNote ? [coverageNote] : []), ...(backfillNote ? [backfillNote] : []), legend, plot, inspectNav, readout);
     function draw() {
       const active = trendSeries.filter(({ key }) => trendSelection.has(key));
       pickerButton.textContent = `Series (${active.length})`;
@@ -2066,7 +2095,8 @@ dialog.fleet-inspector {
           const value = values(series)[index];
           if (value == null) { flush(); return; }
           const at = x(index), high = y(value, series);
-          const partial = row.bucket === (data.granularity === "hour" ? new Date(Date.now()).toISOString().slice(0, 13) : utcDay(Date.now()));
+          const partial = row.partial ?? row.bucket === (data.granularity === "hour"
+            ? new Date(Date.now()).toISOString().slice(0, 13) : zoneDay(Date.now(), data.timeZone ?? "UTC"));
           if (series.bar) {
             const barWidth = Math.max(2, Math.min(15, (right - left) / Math.max(rows.length, 1) * .55));
             nodes.push(svg("rect", { x: at - barWidth / 2, y: high, width: barWidth, height: Math.max(1, bottom - high),
@@ -2093,8 +2123,9 @@ dialog.fleet-inspector {
       next.disabled = selected >= rows.length - 1;
       const row = rows[selected];
       if (!row) { readout.replaceChildren(note("No activity in this range.")); return; }
-      const partial = row.bucket === (data.granularity === "hour" ? new Date(Date.now()).toISOString().slice(0, 13) : utcDay(Date.now()));
-      readout.replaceChildren(el("strong", `${data.granularity === "hour" ? `${row.bucket.replace("T", " ")}:00` : row.bucket} UTC${partial ? " · partial" : ""}`, partial ? "trend-partial" : ""),
+      const partial = row.partial ?? row.bucket === (data.granularity === "hour"
+        ? new Date(Date.now()).toISOString().slice(0, 13) : zoneDay(Date.now(), data.timeZone ?? "UTC"));
+      readout.replaceChildren(el("strong", `${bucketDisplay(row, data.timeZone)} · ${bucketZone(row, data.timeZone, data.timeZoneOffset)}${partial ? " · partial" : ""}`, partial ? "trend-partial" : ""),
         ...active.map((series) => el("span", `${series.label}: ${row[series.key] == null ? "Unavailable" : series.axis === "USD" ? money(row[series.key]) : number(row[series.key])}`)));
     }
     draw();
@@ -2105,14 +2136,15 @@ dialog.fleet-inspector {
   function factoryChart(data) {
     const hourly = data.granularity === "hour";
     const baseline = s5PerBucket(data);
-    const today = utcDay(Date.now());
+    const today = zoneDay(Date.now(), data.timeZone ?? "UTC");
     return chart(data.series.map((bucket) => {
-      const partial = !hourly && bucket.bucket === today;
-      return { ...bucket, baseline, partial, label: partial ? "Today (partial)" : bucket.label,
-        tooltipLabel: partial ? `Today (partial) · ${bucket.bucket} UTC`
-          : hourly ? `${bucket.bucket.replace("T", " ")}:00 UTC` : `${bucket.bucket} UTC` };
+      const partial = bucket.partial ?? (!hourly && bucket.bucket === today);
+      const isToday = !hourly && bucket.bucket === today && partial;
+      const inspected = `${bucketDisplay(bucket, data.timeZone)} · ${bucketZone(bucket, data.timeZone, data.timeZoneOffset)}`;
+      return { ...bucket, baseline, partial, label: isToday ? "Today (partial)" : bucket.label,
+        tooltipLabel: isToday ? `Today (partial) · ${inspected}` : inspected };
     }),
-    seriesDefs, `Factory Activity, ${hourly ? "hourly" : "daily"} UTC buckets`, hourly ? "hour" : "day");
+    seriesDefs, `Factory Activity, ${bucketZoneLabel(data)}`, hourly ? "hour" : "day");
   }
   const metricRatio = (a, b) => `${number(a)}/${number(b)}`;
   const hasMetric = (goal) => typeof goal?.metricName === "string" && goal.metricName.trim() !== "" && goal.metricName.trim().toLowerCase() !== "unknown";
@@ -2175,11 +2207,11 @@ dialog.fleet-inspector {
     const to = el("input");
     from.type = to.type = "date";
     from.required = to.required = true;
-    from.value = utcDay(Date.now() - 6 * dayMs);
-    to.value = utcDay(Date.now());
+    to.value = zoneDay(Date.now(), viewerTimeZone);
+    from.value = utcDay(Date.parse(to.value) - 6 * dayMs);
     const apply = el("button", "Apply", "btn-primary");
     apply.type = "submit";
-    const hint = note("UTC dates, inclusive.");
+    const hint = note(`Dates in ${viewerTimeZone}, inclusive.`);
     const error = el("span");
     error.setAttribute("role", "status");
     custom.append(group("label", "lineup", el("span", "From"), from), group("label", "lineup", el("span", "Through"), to), apply, hint, error);
@@ -2208,7 +2240,7 @@ dialog.fleet-inspector {
     const reload = load(output, () => read(factoryPath(options)), (result) => {
       const graph = flexibleFactoryChart(result);
       const coverage = result.hourlyAvailable === false ? note("Some hourly interaction buckets are unavailable.") : null;
-      const activity = band("Factory Activity", note(`${result.granularity === "hour" ? "Hourly" : "Daily"} · ${timestamp(result.from)} to ${timestamp(result.to)}`),
+      const activity = band("Factory Activity", note(bucketZoneLabel(result)),
         ...(coverage ? [coverage] : []), graph);
       output.replaceChildren(factoryKpis(result), activity);
     }, "Loading Factory activity…");
@@ -2283,7 +2315,7 @@ dialog.fleet-inspector {
       outcomes.replaceChildren(...recent.map(card));
     }
     load(attention, () => Promise.all([
-      read("/v1/dashboard"), read(decisionsPath), read("/v1/lanes"),
+      read(viewerPath("/v1/dashboard")), read(decisionsPath), read("/v1/lanes"),
     ]), ([dashboard, decisions, lanes]) => {
       laneNames = new Map(lanes.map((lane) => [lane.id, lane.name]));
       const pendingIds = new Set();
@@ -2357,7 +2389,7 @@ dialog.fleet-inspector {
       activity.replaceChildren(el("p", "Decision prompts", "kpi-lbl"),
         group("div", "hero", el("strong", perDay, "big"), ...(perDay === "—" ? [] : [el("span", "/ day", "unit")]), ...(badge ? [badge] : [])),
         note(`${number(i.shippedUnits)} shipped · ${number(i.mergedPrs)} PRs · ${number(i.completedGoals)} goals`),
-        factoryChart(result));
+        note(bucketZoneLabel(result)), factoryChart(result));
     });
   }
 
@@ -2707,16 +2739,15 @@ dialog.fleet-inspector {
   function completeDayBadge(delta, key, priorKey, lowerIsBetter = false) {
     if (!delta) return null;
     const badge = analyticsDelta(delta[key], delta[priorKey], { lowerIsBetter, suffix: ` (${delta.completeDays}d)` });
-    if (badge) badge.title = `Compared with ${delta.completeDays} complete prior UTC days`;
+    if (badge) badge.title = `Compared with ${delta.completeDays} complete prior days`;
     return badge;
   }
-  const analyticsBucketTime = (key) => Date.parse(key.length === 13 ? `${key}:00:00Z` : key);
   function analyticsBuckets(factory, asOf) {
     const step = factory.granularity === "hour" ? 3_600_000 : dayMs;
     const start = Date.parse(factory.from);
     const end = Math.min(Date.parse(factory.to), observedAge(asOf).timestamp ?? Date.now());
     return factory.series.map((row) => {
-      const time = analyticsBucketTime(row.bucket);
+      const time = bucketTime(row.bucket);
       return { ...row, partial: row.partial ?? (time < start || time + step > end) };
     });
   }
@@ -2765,7 +2796,7 @@ dialog.fleet-inspector {
       }
     });
   }
-  function analyticsChart({ key, label, color, bars, format = number }, rows, prior, select, baseline) {
+  function analyticsChart({ key, label, color, bars, format = number }, rows, prior, select, baseline, timeZone) {
     const card = group("section", "band analytics-multiple", el("h2", label));
     card.dataset.metric = key;
     if (!rows.length) {
@@ -2810,7 +2841,7 @@ dialog.fleet-inspector {
       hit.addEventListener("click", () => select(index));
       plot.append(hit);
     });
-    const tick = ({ bucket }) => bucket.length === 13 ? `${bucket.slice(11)}:00` : bucket.slice(5);
+    const tick = (row) => row.bucket.length === 13 ? bucketDisplay(row, timeZone).slice(-5) : row.bucket.slice(5);
     const middle = el("span", "", "analytics-x-selected");
     const xAxis = group("div", "analytics-x", el("span", tick(rows[0])), middle,
       ...(rows.length > 1 ? [el("span", tick(rows.at(-1)))] : []));
@@ -2828,16 +2859,16 @@ dialog.fleet-inspector {
       middle.style.setProperty("--selected-x", `${position * 100}%`);
       const partial = row.partial || prior[index]?.partial;
       const badge = partial ? pill("partial") : analyticsDelta(values[index], previous[index], { neutral: true });
-      const date = row.bucket.slice(0, 10);
+      const date = bucketDisplay(row, timeZone).slice(0, 10);
       const status = row.partial
-        ? date === utcDay(Date.now()) ? "Today (partial · excluded from delta)" : "Partial bucket · excluded from delta"
+        ? date === zoneDay(Date.now(), timeZone) ? "Today (partial · excluded from delta)" : "Partial bucket · excluded from delta"
         : prior[index]?.partial ? "Prior bucket partial · excluded from delta" : "";
       readout.replaceChildren(el("strong", format(values[index])), ...(prior[index] ? [el("span", `vs ${format(previous[index])}`, "muted")] : []),
         ...(badge ? [badge] : []), ...(status ? [note(status)] : []));
     }
     return { card, inspect };
   }
-  function analyticsMultiples(definitions, rows, prior, selection = {}, baseline) {
+  function analyticsMultiples(definitions, rows, prior, selection, { timeZone = "UTC", timeZoneOffset, baseline } = {}) {
     if (!rows.length) return analyticsGrid(...definitions.map((metric) => analyticsChart(metric, rows, prior).card));
     let index = rows.findIndex(({ bucket }) => bucket === selection.bucket);
     if (index < 0) index = rows.length - 1;
@@ -2847,13 +2878,13 @@ dialog.fleet-inspector {
     const next = button("›", () => select(index + 1));
     previous.setAttribute("aria-label", "Previous bucket");
     next.setAttribute("aria-label", "Next bucket");
-    const showBucket = ({ bucket }) => bucket.length === 13 ? `${bucket.replace("T", " ")}:00` : bucket;
+    const showBucket = (row) => bucketDisplay(row, timeZone);
     const cards = definitions.map((metric) => analyticsChart(metric, rows, prior, select,
-      metric.key === "decisionPrompts" ? baseline : null));
+      metric.key === "decisionPrompts" ? baseline : null, timeZone));
     function inspect() {
       const row = rows[index];
       const priorBucket = prior[index];
-      label.textContent = `Inspecting ${showBucket(row)}${priorBucket ? ` vs ${showBucket(priorBucket)}` : ""} UTC`;
+      label.textContent = `Inspecting ${showBucket(row)}${priorBucket ? ` vs ${showBucket(priorBucket)}` : ""} · ${bucketZone(row, timeZone, timeZoneOffset)}`;
       previous.disabled = index === 0;
       next.disabled = index === rows.length - 1;
       for (const chart of cards) chart.inspect(index);
@@ -2884,9 +2915,10 @@ dialog.fleet-inspector {
         kpi("Decision Prompts", number(i.decisionPromptsPerDay), `Nov baseline ${number(s5PerDay(factory))}/day`,
           { unit: "/ day", badge: completeDayBadge(delta, "decisionPrompts", "priorDecisionPrompts", true) }),
         kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} completed · ${hoursText(c.medianHours)} median cycle`)),
-      ...(delta ? [note("Headline changes compare complete UTC days.")] : []),
+      note(bucketZoneLabel(factory)),
+      ...(delta ? [note(`Headline changes compare complete days in ${zoneLabel(factory.timeZone, factory.timeZoneOffset)}.`)] : []),
       ...(factory.hourlyAvailable === false ? [note("Some hourly interaction buckets are unavailable.")] : []),
-      analyticsMultiples(deliverySeries, rows, prior, selection, s5PerBucket(factory)),
+      analyticsMultiples(deliverySeries, rows, prior, selection, { ...factory, baseline: s5PerBucket(factory) }),
       analyticsList("Merged PRs by Repository", repoRows, "No merged PRs in this range.",
         ...(prior.length ? [note("Range total (prior range total)")] : [])),
     ];
@@ -2940,8 +2972,10 @@ dialog.fleet-inspector {
         kpi("Cost / Shipped Unit", money(spend.costPerUnit), "Metered spend per merged PR or completed goal",
           { badge: completeDayBadge(delta, "costPerUnit", "priorCostPerUnit", true) }),
         kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage) ? "Latest spend digest" : "Priced steps in selected range")),
-      ...(delta ? [note("Headline changes compare complete UTC days.")] : []),
-      analyticsMultiples(costSeries, rows, prior, selection),
+      note(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
+        ? dailySpendUtcNote : bucketZoneLabel(factory)),
+      ...(delta ? [note(`Headline changes compare complete days in ${zoneLabel(factory.timeZone, factory.timeZoneOffset)}.`)] : []),
+      analyticsMultiples(costSeries, factory.spendSeries ?? rows, prior, selection, factory.spendSeries ? {} : factory),
       analyticsGrid(
         analyticsList("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), unavailable,
           ...(digest?.byLane.length ? [note("Today (prior 7d daily average)")] : [])),
@@ -3006,6 +3040,7 @@ dialog.fleet-inspector {
         kpi("OSS Stars & External", number(total(products, "stars")),
           `${number(total(products, "outsideIssues7d"))} outside issues · ${number(total(products, "outsidePrs7d"))} outside PRs (7d)`,
           { badge: followers ? pill(`Bluesky ${number(followers.followersCount)} followers`) : null })),
+      note("Days in UTC (GitHub Traffic API)"),
       note("Includes CI clones"),
       analyticsMultiples(trafficSeries, traffic, [], selection),
       analyticsGrid(
@@ -3108,20 +3143,22 @@ dialog.fleet-inspector {
       if (!data) return;
       const [factory, summary, dashboard] = data;
       const priorRange = summary.delivery.priorRange;
-      const comparable = priorRange !== null && priorRange.to === factory.from;
+      const comparable = priorRange !== null && (priorRange.to === factory.from
+        || (summary.from === factory.from && summary.to === factory.to));
       const prior = state.compare && comparable ? priorRange.series : [];
       compare.hidden = !comparable;
       compare.setAttribute("aria-pressed", String(state.compare));
       const rows = analyticsBuckets(factory, dashboard.generatedAt);
       const detailsOpen = content[1].querySelector("details")?.open ?? false;
       content[0].replaceChildren(...analyticsDelivery(factory, summary.delivery, rows, prior, deliverySelection));
-      content[1].replaceChildren(...analyticsCost(factory, summary, dashboard, rows, prior, costSelection));
+      const costPrior = factory.spendSeries || (priorRange?.spendTimeZone && priorRange.spendTimeZone !== factory.spendTimeZone)
+        ? [] : prior;
+      content[1].replaceChildren(...analyticsCost(factory, summary, dashboard, rows, costPrior, costSelection));
       content[1].querySelector("details").open = detailsOpen;
     }
     const reload = load(body, () => {
-      const summaryPath = state.options.range === "7d" ? "/v1/analytics/summary"
-        : `/v1/analytics/summary?${new URLSearchParams(state.options)}`;
-      return Promise.all([read(factoryPath(state.options)), read(summaryPath), read("/v1/dashboard"), read("/v1/adoption")]);
+      const summaryPath = viewerPath("/v1/analytics/summary", state.options.range === "7d" ? {} : state.options);
+      return Promise.all([read(factoryPath(state.options)), read(summaryPath), read(viewerPath("/v1/dashboard")), read("/v1/adoption")]);
     }, (result) => {
       const [factory, summary, dashboard, adoption] = result;
       if (data && sameData(data[0], factory) && sameData(data[1], summary)
@@ -3590,7 +3627,7 @@ dialog.fleet-inspector {
   }
   async function readLaneDirectory() {
     const [lanes, goals, health, linkedPrs, decisions] = await Promise.all([
-      read("/v1/lanes"), read("/v1/goals"), read("/v1/health/summary"), read("/v1/prs"), read(decisionsPath),
+      read("/v1/lanes"), read("/v1/goals"), read(viewerPath("/v1/health/summary")), read("/v1/prs"), read(decisionsPath),
     ]);
     const now = Date.now();
     const unfinished = new Map();
@@ -3799,9 +3836,12 @@ dialog.fleet-inspector {
       entries.get(laneByAgent.get(session.agent.id)?.id)?.sessions.push(session);
     }
 
-    const dayStart = Date.parse(utcDay(now));
-    const linkedMerges = linkedPrs.filter((pr) => pr.prHost?.toLowerCase() === "github.com" && pr.state === "merged"
-      && Date.parse(pr.mergedAt) >= dayStart && Date.parse(pr.mergedAt) <= now);
+    const today = zoneDay(now, viewerTimeZone);
+    const linkedMerges = linkedPrs.filter((pr) => {
+      if (pr.prHost?.toLowerCase() !== "github.com" || pr.state !== "merged") return false;
+      const mergedAt = Date.parse(pr.mergedAt);
+      return mergedAt <= now && zoneDay(mergedAt, viewerTimeZone) === today;
+    });
     const linkedLanes = new Map();
     for (const pr of linkedMerges) {
       const agent = byThread.get(threadKey(pr.hostId, pr.threadId ?? ""));

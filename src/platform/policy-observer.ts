@@ -1,5 +1,6 @@
+import { offsetDay } from "./adoption.ts";
 import { evaluateBudgets, readBudgetsAndSpend } from "./budget-observer.ts";
-import { goalStaleKey } from "./store.ts";
+import { calendarZone, goalStaleKey } from "./store.ts";
 import type { PlatformStore } from "./store.ts";
 import type { Agent, Decision, Lane, PolicyEvent, Run } from "./types.ts";
 
@@ -54,13 +55,13 @@ export function pendingDecisions(store: PlatformStore): Decision[] {
     urgencyOrder[a.urgency] - urgencyOrder[b.urgency] || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
-export function ownerQuestionCardsByDay(store: PlatformStore, now: Date | string, days: number) {
-  const generatedAt = new Date(now).toISOString();
-  const today = Date.parse(`${generatedAt.slice(0, 10)}T00:00:00Z`);
-  const since = new Date(today - (days - 1) * 86_400_000).toISOString();
-  const counts = new Map(store.countOwnerQuestionCardsByDay(since).map(({ day, count }) => [day, count]));
+export function ownerQuestionCardsByDay(store: PlatformStore, now: Date | string, days: number, zone = calendarZone()) {
+  const today = zone.day(new Date(now).getTime());
+  const first = offsetDay(today, 1 - days);
+  const since = new Date(zone.start(first)).toISOString();
+  const counts = new Map(store.countOwnerQuestionCardsByDay(since, zone).map(({ day, count }) => [day, count]));
   return Array.from({ length: days }, (_, index) => {
-    const day = new Date(Date.parse(since) + index * 86_400_000).toISOString().slice(0, 10);
+    const day = offsetDay(first, index);
     return { day, count: counts.get(day) ?? 0 };
   });
 }
@@ -70,10 +71,11 @@ interface HealthOptions {
   stallIdleMinutes?: number;
   tokenWarnDays?: number;
   goalStaleHours?: number;
+  zone?: ReturnType<typeof calendarZone>;
 }
 
 export function readPlatformHealth(store: PlatformStore, {
-  now, stallIdleMinutes = 30, tokenWarnDays = 7,
+  now, stallIdleMinutes = 30, tokenWarnDays = 7, zone = calendarZone(),
 }: HealthOptions) {
   const timestamp = new Date(now).getTime();
   const hosts = store.listT3HostStates();
@@ -110,9 +112,9 @@ export function readPlatformHealth(store: PlatformStore, {
     hosts, agents, activeRuns, stalledRuns, latestRuns, laneDecisionRefs, tokenExpiryWarnings,
     laneAgentCounts: store.countLaneAgentHistory(),
     factory: store.readFactoryMetrics(new Date(now).toISOString()),
-    ownerQuestionCardsByDay: ownerQuestionCardsByDay(store, now, 7),
+    ownerQuestionCardsByDay: ownerQuestionCardsByDay(store, now, 7, zone),
     githubPrs: store.listHealthGitHubPrChecks(new Date(timestamp - 7 * 86_400_000).toISOString()),
-    mergedPrsToday: store.listGitHubMergesToday(new Date(now).toISOString()),
+    mergedPrsToday: store.listGitHubMergesToday(new Date(now).toISOString(), zone),
     policyAlerts: store.listOpenPolicyEvents(),
     ...readBudgetsAndSpend(store, now),
     waits: store.listOpenT3Waits(),
