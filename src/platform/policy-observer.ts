@@ -30,7 +30,8 @@ function isParkedAgent(agent: Agent, lanes: readonly Lane[]): boolean {
 export function isChiefPmTriageAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
   const { detail } = event;
   const fields = detail !== null && typeof detail === "object" && !Array.isArray(detail) ? detail : {};
-  return event.ruleCode === "goal_stale" || fields.routeTo === "chief_pm";
+  return event.ruleCode === "goal_stale" || event.ruleCode === "goal_exceeded_unclosed"
+    || event.ruleCode === "goal_duplicate_open" || fields.routeTo === "chief_pm";
 }
 
 export function isLaneManagerAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
@@ -72,6 +73,7 @@ interface HealthOptions {
   stallIdleMinutes?: number;
   tokenWarnDays?: number;
   goalStaleHours?: number;
+  goalExceededGraceHours?: number;
   zone?: ReturnType<typeof calendarZone>;
 }
 
@@ -138,6 +140,8 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
   const authorityKeys: string[] = [];
   const ciKeys: string[] = [];
   const goalKeys: string[] = [];
+  const exceededKeys: string[] = [];
+  const duplicateKeys: string[] = [];
   const events = [];
   const lanes = store.listLanes();
   const agents = store.listAgents();
@@ -290,6 +294,45 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
     }
   }
   store.resolveInactivePolicyEvents("goal_stale", goalKeys, now);
+  if (enabled.has("goal_exceeded_unclosed") || enabled.has("goal_duplicate_open")) {
+    const exceededRule = store.listPolicyRules().find((rule) => rule.code === "goal_exceeded_unclosed")?.params;
+    const graceHoursValue = exceededRule !== null && typeof exceededRule === "object" && !Array.isArray(exceededRule)
+      ? exceededRule.graceHours : undefined;
+    const graceHours = options.goalExceededGraceHours ?? (typeof graceHoursValue === "number" && Number.isFinite(graceHoursValue) && graceHoursValue > 0
+      ? graceHoursValue : 24);
+    for (const lane of lanes) {
+      if (lane.status !== "active" || /\bparked\b/i.test(lane.name)
+        || (lane.ownerAgentId !== null && parkedAgentIds.has(lane.ownerAgentId))) continue;
+      const openGoals = store.listGoals(lane.id).filter((goal) => goal.completedAt === null);
+      if (enabled.has("goal_exceeded_unclosed")) for (const goal of openGoals) {
+        if (!(goal.metricTarget > 0 && goal.metricCurrent !== null && goal.metricCurrent >= goal.metricTarget)) continue;
+        const updatedMs = Date.parse(goal.updatedAt);
+        if (!Number.isFinite(updatedMs) || timestamp - updatedMs < graceHours * 3_600_000) continue;
+        const key = `goal-exceeded:${lane.id}:${goal.id}`;
+        exceededKeys.push(key);
+        const event = store.recordDedupedPolicyEvent({
+          ruleCode: "goal_exceeded_unclosed", laneId: lane.id,
+          summary: `${lane.name}: goal reached target (${goal.metricCurrent}/${goal.metricTarget}) but remains open after ${graceHours}h`,
+          detail: { laneSlug: lane.slug, goalId: goal.id, metricCurrent: goal.metricCurrent, metricTarget: goal.metricTarget,
+            updatedAt: goal.updatedAt, graceHours, routeTo: "chief_pm", ownerPage: false },
+        }, key, now);
+        if (event !== null) events.push(event);
+      }
+      if (enabled.has("goal_duplicate_open") && openGoals.length >= 2) {
+        const key = `goal-duplicate:${lane.id}`;
+        duplicateKeys.push(key);
+        const event = store.recordDedupedPolicyEvent({
+          ruleCode: "goal_duplicate_open", laneId: lane.id,
+          summary: `${lane.name}: ${openGoals.length} open goals simultaneously`,
+          detail: { laneSlug: lane.slug, openGoalIds: openGoals.map((goal) => goal.id), openCount: openGoals.length,
+            routeTo: "chief_pm", ownerPage: false },
+        }, key, now);
+        if (event !== null) events.push(event);
+      }
+    }
+  }
+  store.resolveInactivePolicyEvents("goal_exceeded_unclosed", exceededKeys, now);
+  store.resolveInactivePolicyEvents("goal_duplicate_open", duplicateKeys, now);
   store.resolveInactivePolicyEvents(ciRule, ciKeys, now);
   events.push(...evaluateBudgets(store, now, enabled.has("budget_cap")));
   store.resolveInactivePolicyEvents(failureRule, failureKeys, now);

@@ -102,7 +102,7 @@ for (const transport of ["db", "socket"]) {
 
     const setGoal = ["goal", "set", "platform", "--statement", "Ship two releases.", "--metric", "Releases",
       "--target", "2", "--current", "0", "--unit", "releases", "--week", "2026-11-23", "--plan", '["Test","Ship"]',
-      "--approved-decision", pending.id];
+      "--approved-decision", pending.id, "--metric-source", "github:merged_prs:onsager-ai/ostrom"];
     const denied = await run(...setGoal);
     assert.equal(denied.code, 1);
     assert.match(denied.stderr, /must be approved/);
@@ -113,6 +113,7 @@ for (const transport of ["db", "socket"]) {
     await verify(pending.id, "approved", 0);
     const goal = await call<Goal>(...setGoal);
     assert.equal(goal.metricTarget, 2);
+    assert.equal(goal.metricSource, "github:merged_prs:onsager-ai/ostrom");
     assert.equal(goal.metricCurrent, 0);
     assert.equal(goal.metricUnit, "releases");
     assert.equal(goal.approvedDecisionId, pending.id);

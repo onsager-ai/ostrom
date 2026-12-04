@@ -212,7 +212,7 @@ function operatorAuditFromRow(row: OperatorAuditRow): OperatorAuditEntry {
 
 export type CreateLaneInput = OptionalFields<Omit<Lane, "createdAt" | "updatedAt">, "id" | "status" | "ownerAgentId" | "priorityRank">;
 export type UpdateLaneInput = Partial<Pick<Lane, "name" | "status" | "ownerAgentId" | "priorityRank">>;
-export type SetGoalInput = OptionalFields<Omit<Goal, "updatedAt" | "completedAt">, "id" | "metricUnit" | "metricCurrent" | "weekStart" | "weeklyPlan" | "approvedDecisionId">;
+export type SetGoalInput = OptionalFields<Omit<Goal, "updatedAt" | "completedAt">, "id" | "metricUnit" | "metricCurrent" | "metricSource" | "weekStart" | "weeklyPlan" | "approvedDecisionId"> & { metricSource?: string | null };
 export interface CompleteGoalOptions {
   weekStart?: string;
   metricCurrent?: number | null;
@@ -489,7 +489,7 @@ const observedCheckSql = `ci.rollup_state != 'error' AND (ci.merged_checked_at I
 const laneColumns = `id, slug, name, status, owner_agent_id AS ownerAgentId,
   priority_rank AS priorityRank, created_at AS createdAt, updated_at AS updatedAt`;
 const goalColumns = `id, lane_id AS laneId, statement, metric_name AS metricName,
-  metric_unit AS metricUnit, metric_current AS metricCurrent, metric_target AS metricTarget,
+  metric_unit AS metricUnit, metric_source AS metricSource, metric_current AS metricCurrent, metric_target AS metricTarget,
   week_start AS weekStart, weekly_plan_json AS weeklyPlan, approved_decision_id AS approvedDecisionId,
   completed_at AS completedAt, updated_at AS updatedAt`;
 const goalAuditColumns = `id, lane_id AS laneId, goal_id AS goalId, action, caller_thread AS callerThread,
@@ -571,6 +571,13 @@ function optionalText(value: unknown, field: string): void {
   if (value !== undefined && value !== null && typeof value !== "string") {
     throw new PlatformValidationError(`${field} must be text`);
   }
+}
+
+function validMetricSource(source: string): boolean {
+  const github = /^github:merged_prs:([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)$/.exec(source);
+  if (github !== null) return !github[2]!.endsWith(".git") && github[2] !== "." && github[2] !== "..";
+  const npm = /^adoption:npm_7d:(@[a-z0-9][a-z0-9._~-]*\/[a-z0-9][a-z0-9._~-]*|[a-z0-9][a-z0-9._~-]*)$/.exec(source);
+  return npm !== null || source === "ostrom:uptime_24h";
 }
 
 function choice(value: unknown, values: readonly string[], field: string): void {
@@ -2278,6 +2285,10 @@ export class PlatformStore {
     number(input.metricTarget, "metricTarget");
     optionalNumber(input.metricCurrent, "metricCurrent");
     optionalText(input.metricUnit, "metricUnit");
+    optionalText(input.metricSource, "metricSource");
+    if (input.metricSource != null && !validMetricSource(input.metricSource)) {
+      throw new PlatformValidationError("metricSource must be github:merged_prs:<owner>/<repo>, adoption:npm_7d:<package>, or ostrom:uptime_24h");
+    }
     const id = input.id === undefined ? newId("goal") : input.id;
     nonEmpty(id, "id");
     const time = this.now();
@@ -2311,16 +2322,18 @@ export class PlatformStore {
           throw new PlatformValidationError("a changed weekly plan requires a new approval");
         }
       }
-      const row = this.write<GoalRow>(`INSERT INTO goal (id, lane_id, statement, metric_name, metric_unit,
+      const row = this.write<GoalRow>(`INSERT INTO goal (id, lane_id, statement, metric_name, metric_unit, metric_source,
         metric_current, metric_target, week_start, weekly_plan_json, approved_decision_id, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (lane_id, week_start) WHERE completed_at IS NULL DO UPDATE SET statement = excluded.statement,
           metric_name = excluded.metric_name, metric_unit = excluded.metric_unit,
+          metric_source = CASE WHEN ? THEN excluded.metric_source ELSE goal.metric_source END,
           metric_current = excluded.metric_current, metric_target = excluded.metric_target,
           weekly_plan_json = excluded.weekly_plan_json, approved_decision_id = excluded.approved_decision_id,
           updated_at = excluded.updated_at
         RETURNING ${goalColumns}`, id, input.laneId, input.statement, input.metricName, metricUnit,
-      input.metricCurrent ?? null, input.metricTarget, week, weeklyPlan, approvedDecisionId, time);
+      input.metricSource ?? null, input.metricCurrent ?? null, input.metricTarget, week, weeklyPlan, approvedDecisionId, time,
+      Number(input.metricSource !== undefined));
       return goalFromRow(row);
     });
   }
@@ -2341,6 +2354,9 @@ export class PlatformStore {
       if (row === null) throw new PlatformNotFoundError(`no open goal for lane ${laneId}`);
       this.db.prepare(`UPDATE policy_event SET resolved_at = ?
         WHERE rule_code = 'goal_stale' AND dedupe_key = ? AND resolved_at IS NULL`).run(time, goalStaleKey(laneId, row.id));
+      this.db.prepare(`UPDATE policy_event SET resolved_at = ?
+        WHERE rule_code = 'goal_exceeded_unclosed' AND dedupe_key = ? AND resolved_at IS NULL`)
+        .run(time, `goal-exceeded:${laneId}:${row.id}`);
       return goalFromRow(row);
     });
   }
@@ -2407,6 +2423,28 @@ export class PlatformStore {
     const rows = laneId === undefined ? this.all<GoalRow>(`${select} ${order}`)
       : this.all<GoalRow>(`${select} WHERE lane_id = ? ${order}`, laneId);
     return rows.map(goalFromRow);
+  }
+
+  evaluateGoalMetricSource(goal: Goal, options?: { availabilityUptime24h?: number | null; availabilityObservedAt?: string | null }) {
+    const source = goal.metricSource;
+    if (!source) return null;
+    if (source === "ostrom:uptime_24h") return {
+      source, value: options?.availabilityUptime24h ?? null, observedAt: options?.availabilityObservedAt ?? null,
+    };
+    const github = /^github:merged_prs:(.+)$/.exec(source);
+    if (github !== null) {
+      const since = `${goal.weekStart}T00:00:00.000Z`;
+      const row = this.get<{ value: number; observedAt: string | null }>(`SELECT count(*) AS value, max(merged_at) AS observedAt
+        FROM github_merged_pr WHERE repository = ? AND merged_at >= ?`, github[1]!.toLowerCase(), since)!;
+      return { source, value: row.value, observedAt: row.observedAt };
+    }
+    const npm = /^adoption:npm_7d:(.+)$/.exec(source);
+    if (npm !== null) {
+      const row = this.get<{ value: number | null; observedAt: string | null }>(`SELECT npm_downloads_7d AS value, captured_at AS observedAt
+        FROM adoption_snapshot WHERE npm_package = ? ORDER BY captured_at DESC, snapshot_date DESC LIMIT 1`, npm[1]!);
+      return { source, value: row?.value ?? null, observedAt: row?.observedAt ?? null };
+    }
+    return null;
   }
 
   listPolicyRules(): PolicyRule[] {

@@ -348,7 +348,7 @@ export async function dispatchPlatformRequest(
   const lane = /^\/v1\/lanes\/([^/]+)(?:\/(detail|goal|goal\/complete|goal\/self))?$/.exec(route);
   const laneAction = lane?.[2];
   if (lane?.[1] !== undefined && ((laneAction === undefined && (get || put))
-    || (get && laneAction === "detail")
+    || (get && (laneAction === "detail" || laneAction === "goal"))
     || (put && laneAction === "goal") || (post && (laneAction === "goal/complete" || laneAction === "goal/self")))) {
     const slug = decodeURIComponent(lane[1]);
     if (put && laneAction === undefined) return ok(store.updateLane(slug, await body<UpdateLaneInput>()));
@@ -364,6 +364,10 @@ export async function dispatchPlatformRequest(
     const entry = store.getLaneBySlug(slug);
     if (entry === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
     if (get && laneAction === "detail") return ok(readLaneDetail(store, entry, new Date()));
+    if (get && laneAction === "goal") {
+      const goal = store.getLatestGoal(entry.id);
+      return ok(goal === null ? null : { ...goal, measuredMetric: store.evaluateGoalMetricSource(goal) });
+    }
     if (get) return ok({ ...entry, goal: store.getLatestGoal(entry.id) });
     if (put) return ok(store.setGoal({ ...await body<Omit<SetGoalInput, "laneId">>(), laneId: entry.id }));
     const payload = await readBody(true);
