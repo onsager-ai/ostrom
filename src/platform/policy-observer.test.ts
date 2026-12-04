@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { evaluatePolicyAndHealth, isChiefPmTriageAlert, isLaneManagerAlert, isOwnerPageAlert } from "./policy-observer.ts";
+import { evaluatePolicyAndHealth, isChiefPmTriageAlert, isLaneManagerAlert, isOwnerPageAlert, laneForRepositoryName } from "./policy-observer.ts";
 import { PlatformStore } from "./store.ts";
 import type { RunStatus } from "./types.ts";
 
 const now = "2026-11-27T13:00:00.000Z";
+
+test("maps the marvinzhang.dev repository to the Kirzner lane", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const kirzner = store.createLane({ slug: "kirzner", name: "Kirzner" });
+  assert.equal(laneForRepositoryName("marvinzhang.dev", new Map([["kirzner", kirzner]])), kirzner);
+});
 
 test("keeps only the trailing failure streak open", () => {
   const store = PlatformStore.open(":memory:", { now: () => now });

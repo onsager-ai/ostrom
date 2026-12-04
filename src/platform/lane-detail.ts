@@ -7,6 +7,7 @@ const dayMs = 86_400_000;
 const clockGraceMs = 60_000;
 const repositoryAliases = new Map([
   ["agent-workbench", "awb"], ["crawlab-pro", "crawlab"], ["crawlab-docs", "crawlab"],
+  ["marvinzhang.dev", "kirzner"],
 ]);
 const prKey = (repository: string, number: number) => `${repository.toLowerCase()}#${number}`;
 const threadKey = (hostId: string, threadId: string) => JSON.stringify([hostId, threadId]);

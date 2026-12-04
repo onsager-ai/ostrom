@@ -81,13 +81,13 @@ export function digestCostLines(store: PlatformStore, asOf: string, lanes: Lane[
   }
 
   const bySlug = new Map(lanes.map((lane) => [lane.slug.toLowerCase(), lane]));
-  const laneSlug = (name: string) => laneForRepositoryName(name, bySlug)?.slug ?? name.toLowerCase();
-  const usageByLane = new Map<string, DigestCostUsage[]>();
+  const usageByLane = new Map<string, { label: string; usage: DigestCostUsage[] }>();
   for (const row of report.by_lane) {
-    const lane = laneSlug(row.lane);
-    const usage = usageByLane.get(lane) ?? [];
-    usage.push(row);
-    usageByLane.set(lane, usage);
+    const matched = laneForRepositoryName(row.lane, bySlug);
+    const laneKey = matched?.slug ?? row.lane.toLowerCase();
+    const entry = usageByLane.get(laneKey) ?? { label: matched?.slug ?? row.lane, usage: [] };
+    entry.usage.push(row);
+    usageByLane.set(laneKey, entry);
   }
   const merges = new Map<string, { today: number; prior: number }>();
   const time = (day: string) => `${day}T00:00:00.000Z`;
@@ -95,23 +95,24 @@ export function digestCostLines(store: PlatformStore, asOf: string, lanes: Lane[
   for (const { repository, today, prior } of store.countDigestMergedPrsByRepository(time(report.prev_7d_start_utc), time(date), until)) {
     // Semon assigns repositories outside these GitHub owners to its unattributed bucket.
     const [owner, repo] = repository.split("/");
-    if (repo === undefined || (owner !== "onsager-ai" && owner !== "tikazyq")) continue;
-    const lane = laneSlug(repo);
-    const counts = merges.get(lane) ?? { today: 0, prior: 0 };
+    if (repo === undefined || (owner !== "onsager-ai" && owner !== "tikazyq" && owner !== "crawlab-team")) continue;
+    const matched = laneForRepositoryName(repo, bySlug);
+    const laneKey = matched?.slug ?? repo.toLowerCase();
+    const counts = merges.get(laneKey) ?? { today: 0, prior: 0 };
     counts.today += today;
     counts.prior += prior;
-    merges.set(lane, counts);
+    merges.set(laneKey, counts);
   }
 
-  const byLane = [...usageByLane].map(([lane, usage]) => `${clean(lane)} ${usageText(usage)}`);
+  const byLane = [...usageByLane].map(([, { label, usage }]) => `${clean(label)} ${usageText(usage)}`);
   const byModel = report.by_harness_model.map((row) =>
     `${clean(`${row.harness} / ${row.model}${row.cache_unknown ? " (cache unknown)" : ""}`)} ${usageText([row])}`);
-  const unitCosts = [...usageByLane].map(([lane, usage]) => {
-    if (lane === "unknown") return "unknown lane n/a (repo unattributed)";
-    const counts = merges.get(lane) ?? { today: 0, prior: 0 };
+  const unitCosts = [...usageByLane].map(([laneKey, { label, usage }]) => {
+    if (laneKey === "unknown") return "unknown lane n/a (repo unattributed)";
+    const counts = merges.get(laneKey) ?? { today: 0, prior: 0 };
     const today = costPerMerge(sumEstimates(usage.map((row) => row.usd_est)), counts.today);
     const prior = costPerMerge(sumEstimates(usage.map((row) => row.prev_7d_daily_avg.usd_est)), counts.prior / 7);
-    return `${clean(lane)} ${today} vs ${prior}`;
+    return `${clean(label)} ${today} vs ${prior}`;
   });
   const coverage = report.pricing_coverage;
   const priorCoverage = jsonObject(jsonObject(coverage)["prev_7d"]);

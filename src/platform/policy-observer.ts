@@ -11,6 +11,7 @@ const ownerCategories = new Set<Decision["category"]>([
 const urgencyOrder = { incident: 0, blocking_today: 1, digest: 2 };
 const laneAliases = new Map([
   ["agent-workbench", "awb"], ["crawlab-pro", "crawlab"], ["crawlab-docs", "crawlab"],
+  ["marvinzhang.dev", "kirzner"],
 ]);
 
 export function laneForRepositoryName(name: string, lanes: ReadonlyMap<string, Lane>): Lane | undefined {
