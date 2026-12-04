@@ -88,21 +88,25 @@ flows:
       - uses: ui/click
         with: { locator: { css: '.analytics-picker-btn' } }
       - uses: ui/click
-        with: { locator: { css: '.analytics-menu [role="menuitem"][aria-current="true"]:text-is("Delivery")' } }
+        with: { locator: { css: '#analytics-mobile-tabs [role="menuitem"][aria-current="true"]:text-is("Delivery")' } }
       - uses: ui/click
         with: { locator: { css: '.analytics-range-btn:has(span:text-is("7d"))' } }
       - uses: ui/click
-        with: { locator: { css: '.analytics-menu [role="menuitem"]:text-is("Custom")' } }
+        with: { locator: { css: '#analytics-mobile-ranges [role="menuitem"]:text-is("Custom")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-delivery .custom-bar' }, expected: visible }
       - uses: ui/click
         with: { locator: { css: '.analytics-range-btn:has(span:text-is("Custom"))' } }
       - uses: ui/click
-        with: { locator: { css: '.analytics-menu [role="menuitem"]:text-is("7d")' } }
+        with: { locator: { css: '#analytics-mobile-ranges [role="menuitem"]:text-is("7d")' } }
       - uses: ui/click
-        with: { locator: { css: '.analytics-compare-mobile[aria-pressed="true"][aria-label="Compare with previous period"]' } }
+        with: { locator: { css: '.analytics-range-btn' } }
       - uses: ui/click
-        with: { locator: { css: '.analytics-compare-mobile[aria-pressed="false"][aria-label="Compare with previous period"]' } }
+        with: { locator: { css: '#analytics-mobile-ranges [role="menuitemcheckbox"][aria-checked="true"]:text-is("Compare prior period")' } }
+      - uses: ui/click
+        with: { locator: { css: '#analytics-mobile-ranges [role="menuitemcheckbox"][aria-checked="false"]:text-is("Compare prior period")' } }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-range-btn[aria-label="7d, Compare prior period on"]' } }
       - uses: ui/assert-element
         with: { locator: { css: '.analytics-info-popover' }, expected: hidden }
       - uses: ui/click
@@ -132,7 +136,7 @@ flows:
       - uses: ui/click
         with: { locator: { css: '.analytics-picker-btn' } }
       - uses: ui/click
-        with: { locator: { css: '.analytics-menu [role="menuitem"]:text-is("Cost")' } }
+        with: { locator: { css: '#analytics-mobile-tabs [role="menuitem"]:text-is("Cost")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost .kpi-lbl:text-is("Cost / Shipped Unit")' }, expected: visible }
       - uses: ui/assert-element
@@ -144,21 +148,25 @@ flows:
       - uses: ui/click
         with: { locator: { css: '.analytics-picker-btn' } }
       - uses: ui/click
-        with: { locator: { css: '.analytics-menu [role="menuitem"]:text-is("Quality")' } }
+        with: { locator: { css: '#analytics-mobile-tabs [role="menuitem"]:text-is("Quality")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-quality .kpi-lbl:text-is("CI-Verified Merges")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-quality .kpi-lbl:text-is("CI Failure Rate")' }, expected: visible }
       - uses: ui/click
+        with: { locator: { css: '.analytics-range-btn' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-mobile-ranges [role="menuitemcheckbox"]' }, expected: hidden }
+      - uses: ui/click
+        with: { locator: { css: '.analytics-range-btn' } }
+      - uses: ui/click
         with: { locator: { css: '.analytics-picker-btn' } }
       - uses: ui/click
-        with: { locator: { css: '.analytics-menu [role="menuitem"]:text-is("Adoption")' } }
+        with: { locator: { css: '#analytics-mobile-tabs [role="menuitem"]:text-is("Adoption")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-adoption a[href="#adoption/product"]' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '.analytics-range-btn' }, expected: hidden }
-      - uses: ui/assert-element
-        with: { locator: { css: '.analytics-compare-mobile' }, expected: hidden }
   analytics_desktop:
     steps:
       - uses: ui/assert-element

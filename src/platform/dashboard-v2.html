@@ -791,7 +791,6 @@ dialog.fleet-inspector {
   border: 1px solid var(--border); min-width: 44px; min-height: 44px; padding-inline: 10px;
 }
 .analytics-toggle { min-width: 44px; min-height: 44px; padding-inline: 6px; color: light-dark(#48484A, #AEAEB2) }
-.analytics-compare-mobile { width: 44px; height: 44px; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 0 }
 .analytics-toggle::before { box-shadow: inset 0 0 0 1px var(--line) }
 .analytics-toggle[aria-pressed="true"] { color: light-dark(#0055B3, #7CC4FF); background-color: light-dark(#E8F2FF, #162B45) }
 .analytics-toggle[aria-pressed="true"]::before { box-shadow: inset 0 0 0 1px light-dark(#99C4FF, #2F5C8F) }
@@ -820,12 +819,14 @@ dialog.fleet-inspector {
   .system-hosts { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .analytics-grid, .analytics-panel .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .pulse-stats { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+}
+@media (width > 720px) {
   #analytics-quality .analytics-control-slot { display: none }
 }
 @media (min-width: 1024px) {
   .pulse-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
-@media (width < 680px) {
+@media (max-width: 720px) {
   .system-switch { display: none }
   .topbar:has(.system-picker) .brand-mark { display: none }
   #system-mobile-sections { min-width: 255px }
@@ -851,7 +852,7 @@ dialog.fleet-inspector {
   .topbar .analytics-picker-btn { font-size: 18px; font-weight: 700; max-width: 100% }
   .analytics-picker-btn > span:first-child { overflow: hidden; text-overflow: ellipsis }
   .analytics-range-btn, .analytics-info-btn { color: var(--muted) }
-  .analytics-topbar-controls .analytics-info-btn { font-size: 20px }
+  .analytics-info-btn { padding-inline: 6px }
   .analytics-menu, .analytics-info-popover {
     position: absolute; top: 100%; padding: 4px; border: 1px solid var(--line);
     border-radius: var(--card-radius); background: var(--surface); box-shadow: 0 4px 12px var(--shadow-color);
@@ -861,15 +862,14 @@ dialog.fleet-inspector {
   }
   .analytics-topbar-view .analytics-menu { inset-inline-start: max(12px, env(safe-area-inset-left, 0px)); min-width: 208px }
   .analytics-topbar-controls .analytics-menu, .analytics-info-popover { inset-inline-end: max(12px, env(safe-area-inset-right, 0px)) }
-  .analytics-menu-group { display: grid }
-  .analytics-menu-group + .analytics-menu-group { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px }
-  .analytics-menu-heading { color: var(--muted); font-size: 15px; padding: 4px 10px }
   .analytics-menu button {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-inline: 10px;
     min-height: 44px; width: 100%; text-align: start; font-size: 15px;
   }
+  .analytics-menu [role="menuitemcheckbox"] { border-top: 1px solid var(--line); margin-top: 4px }
   .analytics-menu button[aria-current="true"] { background: var(--raised); font-weight: 650 }
-  .analytics-menu button[aria-current="true"]::after { content: "✓" }
+  .analytics-menu button[aria-current="true"]::after,
+  .analytics-menu [aria-checked="true"]::after { content: "✓" }
   .analytics-info-popover { display: grid; gap: 4px; inset-inline-start: max(12px, env(safe-area-inset-left, 0px)); padding: 8px 12px; font-size: 15px }
   .analytics-info-popover .analytics-meta-note { font-size: 15px }
   .analytics-info-popover .card-freshness { margin-inline: 0; font-size: 15px }
@@ -1070,7 +1070,7 @@ dialog.fleet-inspector {
       </svg><span class="rail-label">Ostrom</span>
     </a>
     <nav id="rail-nav" class="nav-group" aria-label="Dashboard"></nav>
-    <nav id="rail-secondary" class="nav-group sidebar-secondary" aria-label="Operations"></nav>
+    <nav id="rail-secondary" class="nav-group sidebar-secondary" aria-label="More places"></nav>
     <div class="sidebar-foot"><button id="copy-digest" class="copy-btn" type="button" title="Copy Digest MD" aria-label="Copy Digest MD"><span class="rail-label">Copy Digest MD</span></button></div>
   </aside>
   <div>
@@ -1195,7 +1195,6 @@ dialog.fleet-inspector {
     lanes: "M3 6h18M3 12h18M3 18h18",
     more: "M5 12h.01M12 12h.01M19 12h.01",
     factory: "M4 20v-7m5 7V6m6 14v-9m5 9V3",
-    compare: "M3 5h7v14H3z M14 5h7v14h-7z M6 9h1m10 6h1",
     adoption: "m3 18 6-7 4 3 8-10m-5 0h5v5",
     rail: "M3 4h18v16H3z M9 4v16",
     control: "M3 6h18M3 12h18M3 18h18M8 3v6m8 0v6m-6 0v6",
@@ -1693,7 +1692,7 @@ dialog.fleet-inspector {
   const freshnessSheet = byId("freshness-sheet");
   const freshnessList = byId("freshness-sources");
   const compactQuery = window.matchMedia?.("(width < 1024px)");
-  const phoneQuery = window.matchMedia?.("(width < 680px)");
+  const phoneQuery = window.matchMedia?.("(max-width: 720px)");
   const analyticsTopbarView = byId("analytics-topbar-view");
   const analyticsTopbarControls = byId("analytics-topbar-controls");
   let analyticsTopbar;
@@ -1977,15 +1976,17 @@ dialog.fleet-inspector {
     home: "Home",
     lanes: "Lanes",
     analytics: "Analytics",
+    system: "System & Health",
+    orchestration: "Orchestration",
+    control: "Control",
+    decisions: "Decisions",
     settings: "Settings",
-    decisions: "Inbox",
     factory: "Factory Throughput",
     adoption: "Adoption",
-    system: "System & Source Health",
-    control: "Control",
-    orchestration: "Orchestration",
   };
-  const tabPages = ["home", "lanes", "analytics", "settings"];
+  const primaryPages = ["home", "lanes", "analytics"];
+  const secondaryPages = ["system", "orchestration", "control", "decisions", "settings"];
+  const settingsSections = { appearance: "Appearance", health: "Availability & Version", session: "Session & Actions" };
   const controlTabs = [["threads", "Threads"], ["pairing", "Machine Pairing"], ["audit", "Audit Trail"]];
   const adoptionTabs = [["product", "Open-Source"], ["post", "Published Posts"], ["publication", "Publications"], ["page", "Blog Views"]];
   const routeLink = (kind, key) => `#adoption/${kind}/${encodeURIComponent(key)}`;
@@ -1993,7 +1994,7 @@ dialog.fleet-inspector {
     const [page, kind, key, extra, tail] = hash.slice(1).split("/");
     if (["overview", "report", "digests"].includes(page)) return { page: "home" };
     if (page === "more") return { page: "settings" };
-    if (page === "settings" && ["appearance", "health", "session"].includes(kind) && key === undefined) {
+    if (page === "settings" && Object.hasOwn(settingsSections, kind) && key === undefined) {
       return { page, section: kind };
     }
     if (page === "decisions" && ["decision", "reminder"].includes(kind) && key && extra === undefined) {
@@ -2028,14 +2029,14 @@ dialog.fleet-inspector {
   };
   const moreHint = el("span", "", "val");
   const systemHint = el("span", "", "val");
-  for (const [id, pages] of [["rail-nav", tabPages], ["mobile-nav", tabPages.slice(0, -1)], ["rail-secondary", ["orchestration"]]]) {
+  for (const [id, pages] of [["rail-nav", primaryPages], ["mobile-nav", primaryPages], ["rail-secondary", secondaryPages]]) {
     for (const page of pages) {
       const label = routes[page];
       const item = link("", `#${page}`, "nav-btn");
       const badge = el("span", "", "nav-badge");
       item.title = label;
       item.setAttribute("aria-label", label);
-      item.dataset.tab = page;
+      if (id !== "rail-secondary") item.dataset.tab = page;
       item.append(icon(page === "analytics" ? "factory" : page));
       if (id !== "mobile-nav") item.append(el("span", label, "rail-label"));
       if (page === "home") {
@@ -2043,7 +2044,7 @@ dialog.fleet-inspector {
         item.append(badge);
       }
       byId(id).append(item);
-      navItems.push({ page, label, item, badge, mobile: id === "mobile-nav" });
+      navItems.push({ page, label, item, badge });
     }
   }
   const morePopover = byId("more-popover");
@@ -2052,26 +2053,26 @@ dialog.fleet-inspector {
   moreButton.setAttribute("aria-label", "More");
   moreButton.append(icon("more"));
   byId("mobile-nav").append(moreButton);
-  const moreLinks = [["system", "System"], ["control", "Control"], ["orchestration", routes.orchestration], ["decisions", "Decisions"], ["settings", "Settings"]]
-    .map(([page, label]) => {
-      const item = link("", `#${page}`);
-      const hint = el("span", "", "more-menu-hint");
-      item.append(el("span", label), hint);
-      item.addEventListener("click", () => moreMenu.close(true));
-      morePopover.append(item);
-      return { page, item, hint };
-    });
-  const [systemLink, controlLink, , decisionsLink] = moreLinks;
+  const moreLinks = Object.fromEntries(secondaryPages.map((page) => {
+    const item = link("", `#${page}`);
+    const hint = el("span", "", "more-menu-hint");
+    item.append(el("span", routes[page]), hint);
+    item.addEventListener("click", () => moreMenu.close(true));
+    morePopover.append(item);
+    return [page, { item, hint }];
+  }));
+  const { system: systemLink, control: controlLink, decisions: decisionsLink } = moreLinks;
+  const moreItems = Object.values(moreLinks).map(({ item }) => item);
   function clearMoreStatus() {
-    for (const { hint } of moreLinks) hint.textContent = "";
+    for (const { hint } of Object.values(moreLinks)) hint.textContent = "";
   }
   const moreSeparator = el("div");
   moreSeparator.setAttribute("role", "separator");
   const paletteItem = button("Command palette", () => { moreMenu.close(true); void openPalette(); });
   const digestItem = button("Copy digest", () => { moreMenu.close(true); void copyDigest(); });
   morePopover.append(moreSeparator, paletteItem, digestItem);
-  const moreMenu = bindMenu(moreButton, morePopover, [...moreLinks.map(({ item }) => item), paletteItem, digestItem],
-    () => Math.max(0, moreLinks.findIndex(({ item }) => item.getAttribute("aria-current") === "page")));
+  const moreMenu = bindMenu(moreButton, morePopover, [...moreItems, paletteItem, digestItem],
+    () => Math.max(0, moreItems.findIndex((item) => item.getAttribute("aria-current") === "page")));
   function updateBadge(decisions) {
     const pending = decisions?.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm").length;
     decisionsLink.hint.textContent = pending ? `${number(pending)} pending` : "";
@@ -3319,10 +3320,10 @@ dialog.fleet-inspector {
     const output = el("div");
     const tabs = el("div", "", "seg");
     tabs.setAttribute("role", "tablist");
-    tabs.setAttribute("aria-label", "System");
+    tabs.setAttribute("aria-label", routes.system);
     const hints = sections.map(() => el("span", "", "system-menu-hint"));
     const items = sections.map(([key, label], index) => [key, label, hints[index]]);
-    const picker = analyticsMenu("system-mobile-sections", "System section", "analytics-picker-btn", [[null, items]], select);
+    const picker = analyticsMenu("system-mobile-sections", "System & Health section", "analytics-picker-btn", items, select);
     picker.control.className += " system-picker";
     const panels = sections.map(([key, label], index) => {
       const panel = el("section", "", "stack system-panel");
@@ -3366,7 +3367,7 @@ dialog.fleet-inspector {
     };
     const desktopJump = jump();
     const phoneJump = jump();
-    const info = button("ⓘ", () => openFreshnessSheet(info), "analytics-info-btn");
+    const info = button("Freshness", () => openFreshnessSheet(info), "analytics-info-btn");
     info.setAttribute("aria-label", "Source freshness");
     info.setAttribute("aria-haspopup", "dialog");
     info.setAttribute("aria-controls", "freshness-sheet");
@@ -4009,8 +4010,9 @@ dialog.fleet-inspector {
     menu.hidden = true;
     for (const item of items) {
       item.tabIndex = -1;
-      item.setAttribute("role", "menuitem");
+      if (!item.getAttribute("role")) item.setAttribute("role", "menuitem");
     }
+    const visibleItems = () => items.filter(({ hidden }) => !hidden);
     const contains = (node) => trigger.contains(node) || menu.contains(node);
     let outside;
     function close(restoreFocus) {
@@ -4026,13 +4028,14 @@ dialog.fleet-inspector {
       }, { signal: outside.signal });
       menu.hidden = false;
       trigger.setAttribute("aria-expanded", "true");
-      items[index].focus();
+      visibleItems()[index].focus();
     }
     function keydown(event) {
+      const options = visibleItems();
       if (menu.hidden) {
         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
         event.preventDefault();
-        open(event.key === "ArrowDown" ? 0 : items.length - 1);
+        open(event.key === "ArrowDown" ? 0 : options.length - 1);
         return;
       }
       if (event.key === "Escape") {
@@ -4041,14 +4044,14 @@ dialog.fleet-inspector {
         close(true);
         return;
       }
-      const index = items.indexOf(event.target);
+      const index = options.indexOf(event.target);
       const next = {
-        ArrowDown: (index + 1) % items.length, ArrowUp: (index < 0 ? items.length - 1 : (index + items.length - 1) % items.length),
-        Home: 0, End: items.length - 1,
+        ArrowDown: (index + 1) % options.length, ArrowUp: (index < 0 ? options.length - 1 : (index + options.length - 1) % options.length),
+        Home: 0, End: options.length - 1,
       }[event.key];
       if (next === undefined) return;
       event.preventDefault();
-      items[next].focus();
+      options[next].focus();
     }
     for (const node of [trigger, menu]) {
       node.addEventListener("keydown", keydown);
@@ -4058,7 +4061,7 @@ dialog.fleet-inspector {
     }
     return { close, open };
   }
-  function analyticsMenu(id, label, className, groups, choose) {
+  function analyticsMenu(id, label, className, options, choose, toggle) {
     const selectedLabel = el("span");
     const menu = group("div", "analytics-menu");
     menu.id = id;
@@ -4070,32 +4073,21 @@ dialog.fleet-inspector {
     trigger.append(selectedLabel, chevron);
     const control = group("div", "analytics-picker", trigger, menu);
     let selectedIndex = 0;
-    const items = [];
-    for (const [heading, options] of groups) {
-      const section = heading ? group("div", "analytics-menu-group") : menu;
-      if (heading) {
-        section.setAttribute("role", "group");
-        section.setAttribute("aria-label", heading);
-        const title = el("span", heading, "analytics-menu-heading");
-        title.setAttribute("aria-hidden", "true");
-        section.append(title);
-        menu.append(section);
-      }
-      for (const [key, name, hint] of options) {
-        const item = button(hint ? "" : name, (event) => {
-          close(true);
-          choose(key, event);
-        });
-        if (hint) item.append(el("span", name), hint);
-        items.push({ key, name, item });
-        section.append(item);
-      }
-    }
-    const { close, open } = bindMenu(trigger, menu, items.map(({ item }) => item), () => selectedIndex);
+    const items = options.map(([key, name, hint]) => {
+      const item = button(hint ? "" : name, () => {
+        close(true);
+        choose(key);
+      });
+      if (hint) item.append(el("span", name), hint);
+      return item;
+    });
+    if (toggle) items.push(toggle);
+    menu.append(...items);
+    const { close, open } = bindMenu(trigger, menu, items, () => selectedIndex);
     return { control, trigger, close, select(key) {
-      selectedIndex = items.findIndex((option) => key === option.key);
-      selectedLabel.textContent = items[selectedIndex].name;
-      items.forEach(({ item }, index) => {
+      selectedIndex = options.findIndex(([value]) => key === value);
+      selectedLabel.textContent = options[selectedIndex][1];
+      items.forEach((item, index) => {
         if (index === selectedIndex) item.setAttribute("aria-current", "true");
         else item.removeAttribute("aria-current");
       });
@@ -4174,14 +4166,19 @@ dialog.fleet-inspector {
       renderRangePanels();
     }
     const compare = button("Compare prior", toggleCompare, "analytics-toggle");
-    const mobileCompare = button("", toggleCompare, "analytics-toggle analytics-compare-mobile");
-    mobileCompare.append(icon("compare"));
-    mobileCompare.setAttribute("aria-label", "Compare with previous period");
-    mobileCompare.title = "Compare with previous period";
+    const compareLabel = "Compare prior period";
+    const rangeCompare = button(compareLabel, toggleCompare);
+    rangeCompare.setAttribute("role", "menuitemcheckbox");
+    rangeCompare.setAttribute("aria-label", compareLabel);
     function updateCompare() {
-      compare.hidden = state.active !== 1 && !comparable;
-      mobileCompare.hidden = compare.hidden || state.active >= 2;
-      for (const toggle of [compare, mobileCompare]) toggle.setAttribute("aria-pressed", String(state.compare));
+      compare.hidden = rangeCompare.hidden = !(state.active === 1 || state.active === 0 && comparable);
+      compare.setAttribute("aria-pressed", String(state.compare));
+      rangeCompare.setAttribute("aria-checked", String(state.compare));
+      if (rangeCompare.hidden) rangeMenu.trigger.removeAttribute("aria-label");
+      else {
+        const label = analyticsRanges.find(([key]) => key === state.range)[1];
+        rangeMenu.trigger.setAttribute("aria-label", `${label}, ${compareLabel} ${state.compare ? "on" : "off"}`);
+      }
     }
     const custom = factoryRangeForm(setRange);
     custom.hidden = state.range !== "custom";
@@ -4194,18 +4191,17 @@ dialog.fleet-inspector {
       state.range = key;
       custom.hidden = key !== "custom";
       rangeMenu.select(key);
+      updateCompare();
       [...range.children].forEach((item, index) => item.setAttribute("aria-pressed", String(analyticsRanges[index][0] === key)));
       if (key !== "custom") setRange({ range: key });
     }
     const range = segments(analyticsRanges, state.range, selectRange, "Analytics time range");
     const tabMenu = analyticsMenu("analytics-mobile-tabs", "Analytics tab", "analytics-picker-btn",
-      [["Analytics", analyticsTabs.map(([label], index) => [index, label])],
-        ["System", [["#system", "System & Health"], ["#control", "Control"]]]],
-      (key, event) => typeof key === "number" ? selectTab(key, true) : openRoute(key, undefined, false, pointerActivation(event)));
-    const rangeMenu = analyticsMenu("analytics-mobile-ranges", "Analytics time range", "analytics-range-btn", [[null, analyticsRanges]], (key) => {
+      analyticsTabs.map(([label], index) => [index, label]), (key) => selectTab(key, true));
+    const rangeMenu = analyticsMenu("analytics-mobile-ranges", "Analytics time range", "analytics-range-btn", analyticsRanges, (key) => {
       selectRange(key);
       if (key === "custom") window.scrollTo(0, 0);
-    });
+    }, rangeCompare);
     rangeMenu.select(state.range);
     const infoQuestion = el("p");
     const infoFreshness = cardFreshness();
@@ -4213,7 +4209,7 @@ dialog.fleet-inspector {
     snapshotFreshness.hidden = true;
     const info = group("div", "analytics-info-popover", infoQuestion, infoFreshness);
     info.id = "analytics-mobile-info";
-    const infoButton = button("ⓘ", () => toggleInfo(info.hidden), "analytics-info-btn");
+    const infoButton = button("About", () => toggleInfo(info.hidden), "analytics-info-btn");
     infoButton.setAttribute("aria-label", "About this tab");
     infoButton.setAttribute("aria-controls", info.id);
     let infoEvents;
@@ -4244,7 +4240,7 @@ dialog.fleet-inspector {
     }
     toggleInfo(false);
     analyticsTopbarView.append(tabMenu.control);
-    analyticsTopbarControls.append(rangeMenu.control, mobileCompare, infoButton, info);
+    analyticsTopbarControls.append(rangeMenu.control, infoButton, info);
     analyticsTopbar = { trigger: tabMenu.trigger, freshness: snapshotFreshness, close() {
       tabMenu.close(false);
       rangeMenu.close(false);
@@ -4584,7 +4580,7 @@ dialog.fleet-inspector {
     }
     return section;
   }
-  // Below 1024px the Inbox shows either the list or one item, so an open item is a nested screen with a header back button.
+  // Below 1024px an open decision or reminder is a nested screen with a header back button.
   const historyPageSize = 20;
   const historyNewestFirst = (a, b) =>
     (b.decidedAt ?? b.createdAt).localeCompare(a.decidedAt ?? a.createdAt) || newestFirst(a, b) || a.id.localeCompare(b.id);
@@ -4611,7 +4607,7 @@ dialog.fleet-inspector {
       tab = value;
       selected = undefined;
       renderInbox();
-    }, "Inbox folders", "seg wide");
+    }, "Decision folders", "seg wide");
     const header = group("div", "inbox-head", tabs);
     target.append(header, inbox);
     inbox.classList.toggle("reading", reading);
@@ -4669,7 +4665,7 @@ dialog.fleet-inspector {
       }
       pane.replaceChildren();
       if (!active) {
-        if (reading) pane.append(note(source ? "This Inbox item could not be found." : "Loading…"));
+        if (reading) pane.append(note(source ? "This decision or reminder could not be found." : "Loading…"));
         return;
       }
       const laneName = lanes.find(({ id }) => id === active.laneId)?.name ?? active.laneId;
@@ -6644,14 +6640,14 @@ dialog.fleet-inspector {
     const readouts = el("div", "", "stack");
     if (mobile && !section) {
       target.append(group("div", "card list",
-        sectionRow("appearance", "Appearance", el("span", theme[0].toUpperCase() + theme.slice(1), "val")),
-        sectionRow("health", "System & Health", healthHint), pageRow("control", moreHint),
-        sectionRow("session", "Session & Actions")));
+        sectionRow("appearance", settingsSections.appearance, el("span", theme[0].toUpperCase() + theme.slice(1), "val")),
+        sectionRow("health", settingsSections.health, healthHint), pageRow("control", moreHint),
+        sectionRow("session", settingsSections.session)));
     } else {
       if (!mobile) {
         const nav = group("nav", "card settings-nav");
         nav.setAttribute("aria-label", "Settings sections");
-        for (const [name, label] of [["appearance", "Appearance"], ["health", "System & Health"], ["session", "Session & Actions"]]) {
+        for (const [name, label] of Object.entries(settingsSections)) {
           const item = link(label, `#settings/${name}`, "settings-nav-item");
           if (name === active) item.setAttribute("aria-current", "page");
           nav.append(item);
@@ -6664,7 +6660,7 @@ dialog.fleet-inspector {
         target.append(group("div", "settings-shell", nav, pane));
       } else target.append(pane);
       if (active === "appearance") {
-        pane.append(...(mobile ? [] : [el("h2", "Appearance", "section-heading")]), group("div", "card",
+        pane.append(...(mobile ? [] : [el("h2", settingsSections.appearance, "section-heading")]), group("div", "card",
           preferenceField("Display mode", "", segments([["system", "System"], ["light", "Light"], ["dark", "Dark"]],
             theme, setTheme, "Display mode", "seg wide")),
           preferenceField("Desktop sidebar", "Left navigation rail on desktop",
@@ -6677,12 +6673,12 @@ dialog.fleet-inspector {
           group("div", "settings-field", el("strong", "Time zone"), el("span", viewerTimeZone),
             el("span", "Used for Home and Analytics daily buckets", "description"))));
       } else if (active === "health") {
-        pane.append(...(mobile ? [] : [el("h2", "System & Health", "section-heading")]), readouts,
+        pane.append(...(mobile ? [] : [el("h2", settingsSections.health, "section-heading")]), readouts,
           group("div", "card list", pageRow("system", systemHint)));
       } else {
         const session = group("div", "mrow", icon("session"), el("span", "Session", "lbl"),
           el("span", proxyAuth ? "Cloudflare Access" : "Local link", "val"));
-        pane.append(...(mobile ? [] : [el("h2", "Session & Actions", "section-heading")]), group("div", "card list", session,
+        pane.append(...(mobile ? [] : [el("h2", settingsSections.session, "section-heading")]), group("div", "card list", session,
           actionRow("search", "Command palette", openPalette), actionRow("copy", "Copy digest Markdown", copyDigest),
           actionRow("refresh", "Refresh now", refreshView),
           proxyAuth ? link("Open Legacy dashboard", "/legacy", "mrow")
@@ -6799,7 +6795,7 @@ dialog.fleet-inspector {
 
   const view = byId("view");
   const pageEntry = (hash) => ({ hash, y: 0 });
-  const stacks = Object.fromEntries([...tabPages, "orchestration"].map((page) => [page, [pageEntry(`#${page}`)]]));
+  const stacks = Object.fromEntries([...primaryPages, "settings", "orchestration"].map((page) => [page, [pageEntry(`#${page}`)]]));
   let activeTab = "home";
   let historyIndex = 0;
   let started = false;
@@ -6829,7 +6825,7 @@ dialog.fleet-inspector {
   }
   function titleFor(hash) {
     const { page, section, slug, topologySlug, itemKind } = route(hash);
-    if (page === "settings" && section) return ({ appearance: "Appearance", health: "System & Health", session: "Session & Actions" })[section];
+    if (page === "settings" && section) return settingsSections[section];
     if (itemKind) return itemKind === "reminder" ? "Reminder" : "Decision";
     if (slug) return "Lane";
     if (topologySlug) return "Lane topology";
@@ -6865,8 +6861,12 @@ dialog.fleet-inspector {
     history[method]({ ostrom: historyIndex }, "", currentPage().hash);
   }
   function switchTab(tab) {
-    if (sessionEnded || tab === activeTab) return;
+    if (sessionEnded) return;
+    const stack = stacks[tab];
+    const showsMorePlace = Object.hasOwn(moreLinks, route(stack.at(-1).hash).page);
+    if (tab === activeTab && !showsMorePlace) return;
     rememberPage();
+    if (showsMorePlace) stack.length = 1;
     activeTab = tab;
     writeRoute("replaceState");
     renderPage(true);
@@ -6932,10 +6932,10 @@ dialog.fleet-inspector {
     const entry = currentPage();
     const selected = route(entry.hash);
     moreMenu.close();
-    const moreActive = moreLinks.some(({ page }) => page === selected.page);
+    const moreActive = Object.hasOwn(moreLinks, selected.page);
     if (moreActive) moreButton.setAttribute("aria-current", "page");
     else moreButton.removeAttribute("aria-current");
-    for (const { page, item } of moreLinks) {
+    for (const [page, { item }] of Object.entries(moreLinks)) {
       if (page === selected.page) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
@@ -6943,8 +6943,8 @@ dialog.fleet-inspector {
     const opener = restoreFocus ? entry.anchor : undefined;
     if (selected.workers && laneInspectorFocus?.lane.slug === selected.slug) selected.session = laneInspectorFocus.sessionId;
     laneInspectorFocus = undefined;
-    for (const { page, item, mobile } of navItems) {
-      if (page === activeTab && !(mobile && moreActive)) item.setAttribute("aria-current", "page");
+    for (const { page, item } of navItems) {
+      if (page === (moreActive ? selected.page : activeTab)) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
     setTitle(entry.title ?? titleFor(entry.hash));

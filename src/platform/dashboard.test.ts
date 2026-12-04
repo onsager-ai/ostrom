@@ -1222,10 +1222,10 @@ test("phone tabs keep independent histories and restore scroll and focus on Back
   const activeTab = () => element("mobile-nav").children.find((item) => item.attrs.get("aria-current") === "page")?.title;
   assert.equal(back.hidden, true);
   await browserTurn();
-  const inboxLink = view.querySelectorAll("a").find(({ href }) => href === "#decisions");
-  assert(inboxLink);
+  const decisionsLink = view.querySelectorAll("a").find(({ href }) => href === "#decisions");
+  assert(decisionsLink);
   browser.scrollTo(240);
-  browser.click(inboxLink);
+  browser.click(decisionsLink);
   await browserTurn();
   assert.equal(activeTab(), "More");
   assert.equal(back.attrs.get("aria-label"), "Back to Home");
@@ -1237,26 +1237,8 @@ test("phone tabs keep independent histories and restore scroll and focus on Back
   browser.click(decision);
   await browserTurn();
   assert.equal(element("page-title").textContent, "Decision");
-  assert.equal(back.attrs.get("aria-label"), "Back to Inbox");
+  assert.equal(back.attrs.get("aria-label"), "Back to Decisions");
   assert.equal(browser.historyLength, 3);
-  browser.scrollTo(60);
-
-  browser.click(lanes!);
-  await browserTurn();
-  assert.equal(activeTab(), "Lanes");
-  assert.equal(back.hidden, true);
-  assert.equal(browser.historyLength, 3);
-  browser.scrollTo(410);
-  browser.navigate("#lane/platform");
-  await browserTurn();
-  assert.equal(browser.historyLength, 4);
-  assert.equal(back.attrs.get("aria-label"), "Back to Lanes");
-
-  browser.click(home!);
-  await browserTurn();
-  assert.equal(browser.historyLength, 4);
-  assert.equal(browser.hash, decision.href);
-  assert.equal(browser.scrollY, 60);
   browser.back();
   await browserTurn();
   assert.equal(browser.hash, "#decisions");
@@ -1271,9 +1253,21 @@ test("phone tabs keep independent histories and restore scroll and focus on Back
   assert.equal(back.hidden, true);
   assert.equal(browser.scrollY, 240);
   assert.equal(browser.focused.href, "#decisions");
+
   browser.click(lanes!);
   await browserTurn();
-  assert.equal(browser.historyLength, 4);
+  assert.equal(activeTab(), "Lanes");
+  assert.equal(back.hidden, true);
+  browser.scrollTo(410);
+  browser.navigate("#lane/platform");
+  await browserTurn();
+  assert.equal(back.attrs.get("aria-label"), "Back to Lanes");
+  browser.click(home!);
+  await browserTurn();
+  assert.equal(browser.hash, "#home");
+  assert.equal(browser.scrollY, 240);
+  browser.click(lanes!);
+  await browserTurn();
   assert.equal(browser.hash, "#lane/platform");
   back.events.get("click")?.();
   await browserTurn();
@@ -1481,7 +1475,7 @@ test("owner cards show full recommendations, safe evidence, options and reply co
   }
 });
 
-test("Inbox presents decision evidence, choices, and request metadata in readable form", async () => {
+test("Decisions presents evidence, choices, and request metadata in readable form", async () => {
   class FixtureDate extends Date {
     static override now() { return Date.parse("2026-12-02T04:36:00Z"); }
   }
@@ -1538,7 +1532,7 @@ test("Lane goal renders plan steps with arbitrary fields as readable text", asyn
   assert.doesNotMatch(text, /[{}\[\]"]/);
 });
 
-test("Inbox and Decision detail require two steps for approve and defer without owner retract", async () => {
+test("Decisions and Decision detail require two steps for approve and defer without owner retract", async () => {
   for (const view of ["#decisions", "#decisions/decision/fixture-decision"]) {
     for (const [action, label, confirmLabel, outcome] of [
       ["approve", "Approve", "Confirm answer", "approved"], ["defer", "Defer", "Confirm defer", "deferred"],
@@ -1790,7 +1784,7 @@ test("decision write failures surface actionable errors and allow retry", async 
   }
 });
 
-test("Home counts unique pending owner decisions and links to the Inbox", async () => {
+test("Home counts unique pending owner decisions and links to Decisions", async () => {
   const fixture = operationsFixture();
   const pending = { ...decisionInput, id: "pending", status: "pending", title: "Priority decision",
     urgency: "incident", createdAt: fixture.occurredAt, ownerDeliveryStatus: "pending" };
@@ -1912,7 +1906,7 @@ test("preview Adoption shows the publication empty state with an old or empty ca
   }
 });
 
-test("Inbox Pending holds only undeferred decisions, Deferred has its own folder, and every item shows its age", async () => {
+test("Decisions Pending holds only undeferred decisions, Deferred has its own folder, and every item shows its age", async () => {
   const day = 86_400_000;
   const pending = { ...decisionInput, id: "fixture-pending", title: "Pending fixture", status: "pending",
     createdAt: new Date(Date.now() - 14 * 3_600_000).toISOString() };
@@ -2013,7 +2007,7 @@ test("Analytics switches between four accessible panels with shared range contro
   assert.match(html, /\.analytics-switch button \{[^}]*min-width: 44px; min-height: 44px; font-size: 15px/);
   assert.doesNotMatch(html, /analytics-mobile-bar/);
   assert.match(html, /<header class="topbar">[^]*?<div id="analytics-topbar-view"[^]*?<div id="analytics-topbar-controls"[^]*?<\/header>/);
-  assert.match(html, /@media \(width < 680px\) \{[^]*?\.topbar:has\(\.analytics-topbar-view:not\(:empty\)\) :is\(#snapshot-age, #back-btn\) \{ display: none \}/);
+  assert.match(html, /@media \(max-width: 720px\) \{[^]*?\.topbar:has\(\.analytics-topbar-view:not\(:empty\)\) :is\(#snapshot-age, #back-btn\) \{ display: none \}/);
   assert.match(html, /\.analytics-menu \{[^}]*max-height: min\(65vh, 420px\); overflow-y: auto; -webkit-overflow-scrolling: touch/);
   assert.match(html, /\.topbar \.analytics-picker-btn \{ font-size: 18px; font-weight: 700/);
 });
@@ -2089,7 +2083,7 @@ test("local seven-day Delivery shows the observed-through hour when hourly cover
   assert.match(previewText(delivery), /Fixed Nov baseline · 53\/day · through 08:00Z/);
 });
 
-test("phone Analytics menus share the active tab, time range and compare state with desktop", async (t) => {
+test("phone Analytics shows a single title and shares range and comparison settings with desktop", async (t) => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   const fixture = analyticsFixture(t);
   const browser = await previewFunctions(true, (path) => {
@@ -2104,7 +2098,6 @@ test("phone Analytics menus share the active tab, time range and compare state w
   const mobile = browser.element("analytics-topbar-controls");
   const picker = topbarView.querySelector(".analytics-picker-btn");
   const range = mobile.querySelector(".analytics-range-btn");
-  const compare = mobile.querySelector(".analytics-compare-mobile");
   const about = mobile.querySelector(".analytics-info-btn");
   const info = mobile.querySelector(".analytics-info-popover");
   const tabControl = topbarView.querySelector(".analytics-picker");
@@ -2112,21 +2105,21 @@ test("phone Analytics menus share the active tab, time range and compare state w
   const tabs = topbarView.querySelector(".analytics-menu");
   const ranges = mobile.querySelector(".analytics-menu");
   const [delivery, cost, quality, adoption] = analyticsPanelsOf(view);
-  assert(picker && range && compare && about && info && tabControl && rangeControl && tabs && ranges && delivery && cost && quality && adoption);
+  assert(picker && range && about && info && tabControl && rangeControl && tabs && ranges && delivery && cost && quality && adoption);
   const tabItems = tabs.querySelectorAll("button");
-  const rangeItems = ranges.querySelectorAll("button");
-
-  const groups = tabs.querySelectorAll(".analytics-menu-group");
-  assert.deepEqual(groups.map(({ attrs }) => [attrs.get("role"), attrs.get("aria-label")]), [["group", "Analytics"], ["group", "System"]]);
-  assert.deepEqual(tabItems.map(({ textContent }) => textContent), ["Delivery", "Cost", "Quality", "Adoption", "System & Health", "Control"]);
+  const rangeItems = ranges.children.filter((item) => item.getAttribute("role") === "menuitem");
+  const compare = ranges.children.find((item) => item.getAttribute("role") === "menuitemcheckbox");
+  assert(compare);
   assert.deepEqual(rangeItems.map(({ textContent }) => textContent), ["Today", "24h", "7d", "30d", "Custom"]);
+  assert.equal(browser.element("page-title").textContent, "Analytics");
+  assert.equal(previewText(picker), "Delivery ▾");
+  assert.match(html, /@media \(max-width: 720px\) \{[^]*?\.topbar:has\(\.analytics-topbar-view:not\(:empty\)\) #page-title \{\s*position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset\(50%\)/);
+  assert.doesNotMatch(html, /analytics-compare-mobile/);
   assert.equal(previewText(range), "7d ▾");
-  assert.equal(compare.attrs.get("aria-label"), "Compare with previous period");
-  assert.equal(compare.title, "Compare with previous period");
-  assert.equal(previewText(compare), "");
-  assert(compare.querySelector("svg"));
-  assert.match(html, /\.analytics-compare-mobile \{ width: 44px; height: 44px; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center/);
-  assert.equal(previewText(about), "ⓘ");
+  assert.equal(range.getAttribute("aria-label"), "7d, Compare prior period on");
+  assert.equal(ranges.id, "analytics-mobile-ranges");
+  assert.equal(previewText(compare), "Compare prior period");
+  assert.equal(previewText(about), "About");
   assert.equal(picker.attrs.get("aria-haspopup"), "menu");
   assert.equal(picker.attrs.get("aria-expanded"), "false");
   assert.equal(tabs.hidden, true);
@@ -2155,13 +2148,17 @@ test("phone Analytics menus share the active tab, time range and compare state w
   assert.equal(previewText(picker), "Cost ▾");
   assert.equal(analyticsTabsOf(view)[1]?.attrs.get("aria-selected"), "true");
   assert.equal(tabItems[1]?.attrs.get("aria-current"), "true");
-  assert.equal(compare.attrs.get("aria-pressed"), "true");
+  assert.equal(compare.attrs.get("aria-checked"), "true");
   assert.equal(cost.querySelector(".analytics-toggle")?.attrs.get("aria-pressed"), "true");
+  range.events.get("click")?.();
+  Reflect.apply(ranges.events.get("keydown")!, null,
+    [{ key: "End", target: browser.focused, preventDefault() {} }]);
+  assert.equal(browser.focused, compare);
   compare.events.get("click")?.();
-  assert.equal(compare.attrs.get("aria-pressed"), "false");
+  assert.equal(compare.attrs.get("aria-checked"), "false");
+  assert.equal(range.getAttribute("aria-label"), "7d, Compare prior period off");
   assert.equal(cost.querySelector(".analytics-toggle")?.attrs.get("aria-pressed"), "false");
 
-  range.events.get("click")?.();
   rangeItems[0]?.events.get("click")?.();
   await browserTurn();
   assert.equal(ranges.hidden, true);
@@ -2183,17 +2180,40 @@ test("phone Analytics menus share the active tab, time range and compare state w
   assert.equal(quality.hidden, false);
   assert.equal(quality.querySelector(".custom-bar")?.hidden, false);
   assert.equal(compare.hidden, true);
+  assert.equal(range.getAttribute("aria-label"), null);
+  Reflect.apply(range.events.get("keydown")!, null, [{ key: "ArrowUp", target: range, preventDefault() {} }]);
+  assert.equal(browser.focused, rangeItems[4]);
   picker.events.get("click")?.();
   tabItems[3]?.events.get("click")?.();
   assert.equal(adoption.hidden, false);
   assert.equal(rangeControl.hidden, true);
-  picker.events.get("click")?.();
-  tabItems[4]?.events.get("click")?.();
-  assert.equal(browser.hash, "#system");
-  assert.match(previewText(topbarView.querySelector(".analytics-picker-btn")!), /^Hosts ▾$/);
   browser.navigate("#home");
   assert.equal(topbarView.children.length, 0);
   assert.equal(mobile.children.length, 0);
+});
+
+test("phone title menus contain only the views of their own page", async () => {
+  const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#home", mobile: true });
+  for (const [hash, id, labels] of [
+    ["#analytics", "analytics-mobile-tabs", ["Delivery", "Cost", "Quality", "Adoption"]],
+    ["#system", "system-mobile-sections", ["Hosts", "Alerts & Friction", "Activity", "Digest"]],
+  ] as const) {
+    browser.navigate(hash);
+    await browserTurn();
+    const topbar = browser.element("analytics-topbar-view");
+    const menu = topbar.querySelector(".analytics-menu");
+    assert(menu);
+    assert.equal(menu.id, id);
+    assert.deepEqual(menu.children.map((item) => item.children[0]?.textContent ?? item.textContent), labels);
+    assert(menu.children.every((item) => item.tag === "button" && item.getAttribute("role") === "menuitem"));
+    assert.deepEqual(menu.querySelectorAll("a"), []);
+    assert.deepEqual(menu.children.map(({ href }) => href), labels.map(() => undefined));
+    for (const item of menu.children) {
+      topbar.querySelector(".analytics-picker-btn")!.events.get("click")?.();
+      item.events.get("click")?.();
+      assert.equal(browser.hash, hash);
+    }
+  }
 });
 
 test("Analytics KPI cards explain unavailable values", async (t) => {
@@ -2292,7 +2312,7 @@ test("phone Analytics shortens scrub dates and moves the active tab’s metadata
   assert.match(comparison?.textContent ?? "", /Comparing 6 complete days vs prior 6 in Asia\/Shanghai, UTC\+8 · today excluded/);
   assert.equal(comparison?.hidden, false);
   assert.deepEqual(delivery.querySelectorAll(".analytics-meta-note").map(({ textContent }) => textContent), meta());
-  mobile.querySelector(".analytics-compare-mobile")?.events.get("click")?.();
+  mobile.querySelectorAll("button").find((item) => item.getAttribute("role") === "menuitemcheckbox")?.events.get("click")?.();
   assert.equal(short(), "Dec 3");
   assert.deepEqual(meta(), ["Days in Asia/Shanghai, UTC+8"]);
   assert.equal(delivery.querySelector(".analytics-compare-note"), undefined);
@@ -3145,7 +3165,7 @@ test("Home repeated failure details name the lane and link directly to its pull 
   assert.equal(browser.hash, "#home");
 });
 
-test("Inbox History paginates 20 decisions at a time in newest resolution order", async () => {
+test("Decisions History paginates 20 decisions at a time in newest resolution order", async () => {
   const fixture = operationsFixture();
   const decisions = Array.from({ length: 43 }, (_, index) => ({
     ...decisionInput, id: `history-${index}`, title: `Resolved decision ${index}`, status: "approved",
@@ -3233,10 +3253,7 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   assert.equal(snapshotAge.textContent, "2 sources stale");
   assert.equal(snapshotAge.getAttribute("aria-label"), "Semon · Claude 3d old, GitHub PRs 3d old");
   for (const id of ["rail-nav", "mobile-nav"]) {
-    const nav = browser.element(id);
-    assert.deepEqual(nav.children.map(({ href }) => href), ["#home", "#lanes", "#analytics", id === "rail-nav" ? "#settings" : undefined]);
-    assert.equal(nav.children.find((item) => item.attrs.get("aria-current") === "page")?.title, id === "rail-nav" ? "Settings" : "More");
-    const home = nav.children.find(({ href }) => href === "#home");
+    const home = browser.element(id).children.find(({ href }) => href === "#home");
     assert.equal(home?.attrs.get("aria-label"), "Home, 1 pending");
   }
   assert(browser.functions.pageCommands.some(({ href }: { href: string }) => href === "#system"));
@@ -3852,12 +3869,11 @@ test("Lanes shows lane cards and the standalone Orchestration view filters track
   assert.equal(view.querySelector('a[href="#orchestration"]'), undefined);
   assert.match(previewText(view), /Active All lanes/);
   assert.equal(view.querySelector(".pulse-hero"), undefined);
-  const rail = browser.element("rail-secondary").children[0]!;
+  const rail = browser.element("rail-secondary").children.find(({ href }) => href === "#orchestration")!;
   const more = browser.element("mobile-nav").children[3]!;
-  const menuItem = browser.element("more-popover").children[2]!;
+  const menuItem = browser.element("more-popover").children.find(({ href }) => href === "#orchestration")!;
   assert.equal(rail.href, "#orchestration");
   assert.equal(previewText(rail), "Orchestration");
-  assert.equal(rail.dataset.tab, "orchestration");
   assert.equal(menuItem.href, "#orchestration");
   assert.equal(menuItem.getAttribute("role"), "menuitem");
   assert(browser.functions.pageCommands.some(({ label, href }: { label: string; href: string }) =>
@@ -3902,7 +3918,7 @@ test("Lanes shows lane cards and the standalone Orchestration view filters track
 
   for (const [hash, expected] of [
     ["#control", /Threads Machine Pairing Audit Trail/],
-    ["#settings", /Appearance System & Health/],
+    ["#settings", /Appearance Availability & Version/],
     ["#decisions", /Approve cutover/],
     ["#overview", /Blocked lanes 1.*1 decision waiting.*Shipped today/],
     ["#lanes/topology/platform", /Lane topology/],
@@ -4312,7 +4328,7 @@ test("a verified Access account switch clears old snapshots before saving new re
   assert.match(previewText(noScope.element("view")), /Hosts/);
 });
 
-test("Home, Inbox, Fleet, Orchestration and Analytics reopen their IndexedDB snapshots during outages", async () => {
+test("Home, Decisions, Fleet, Orchestration and Analytics reopen their IndexedDB snapshots during outages", async () => {
   const fixture = operationsFixture();
   const storage = fakeIndexedDb();
   const responseFor = (path: string) => path === "/v1/m4/hosts" ? { hosts: [] } : fixture.responseFor(path);
@@ -4825,10 +4841,11 @@ test("Shanghai Analytics Cost shows four prior-period badges even with the UTC s
   topbar.querySelector(".analytics-info-btn")?.events.get("click")?.();
   assert.match(previewText(topbar.querySelector(".analytics-info-popover")!), /Updated just now/);
   assert.match(cost.querySelector(".analytics-compare-note")?.textContent ?? "", /Comparing 1 complete day vs prior 1 in UTC · today excluded/);
-  const compare = topbar.querySelector(".analytics-compare-mobile");
-  compare?.events.get("click")?.();
+  const compare = topbar.querySelectorAll("button").find((item) => item.getAttribute("role") === "menuitemcheckbox");
+  assert(compare);
+  compare.events.get("click")?.();
   assert.deepEqual(badges(), [undefined, undefined, undefined, undefined]);
-  compare?.events.get("click")?.();
+  compare.events.get("click")?.();
   useDigest = false;
   store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-11-21", "day", 0, 1, 1)] });
   browser.element("refresh-view").events.get("click")?.();
@@ -4962,7 +4979,7 @@ test("Settings shows its observed SLO, probe freshness and running build", async
   }, { hash: "#settings", mobile: true, globals: { Date: FixedDate } });
   await browserTurn();
   const view = browser.element("view");
-  assert.match(previewText(view), /System & Health Healthy/);
+  assert.match(previewText(view), /Availability & Version Healthy/);
   assert(previewNodes(view).some(({ href }) => href === "#settings/health"));
   browser.navigate("#settings/health");
   await browserTurn();
@@ -5013,7 +5030,7 @@ test("Settings desktop navigation selects sections and phone routes drill in wit
     ["#settings/appearance", "#settings/health", "#control", "#settings/session"]);
   assert.equal(view.querySelectorAll(".tile").length, 4);
   assert(!previewText(view).includes("Display mode"));
-  for (const [section, title] of [["appearance", "Appearance"], ["health", "System & Health"], ["session", "Session & Actions"]]) {
+  for (const [section, title] of [["appearance", "Appearance"], ["health", "Availability & Version"], ["session", "Session & Actions"]]) {
     assert.deepEqual(Array.from(phone.functions.routeChain(`#settings/${section}`)), ["#settings", `#settings/${section}`]);
     assert.equal(phone.functions.titleFor(`#settings/${section}`), title);
     phone.navigate(`#settings/${section}`);
@@ -5111,7 +5128,43 @@ test("Analytics cards each name the data source and age independently", async ()
   ]);
 });
 
-test("mobile uses More and desktop keeps Settings with older Settings links still working", async () => {
+test("desktop and phone navigation share the canonical places and active states", async () => {
+  const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#home", mobile: true });
+  const primary = [["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics"]];
+  const secondary = [["#system", "System & Health"], ["#orchestration", "Orchestration"], ["#control", "Control"],
+    ["#decisions", "Decisions"], ["#settings", "Settings"]];
+  const rail = browser.element("rail-nav").children;
+  const railSecondary = browser.element("rail-secondary").children;
+  const mobile = browser.element("mobile-nav").children;
+  const more = browser.element("more-popover").children.filter(({ tag }) => tag === "a");
+  assert.deepEqual(rail.map(({ href, title }) => [href, title]), primary);
+  assert.deepEqual(railSecondary.map(({ href, title }) => [href, title]), secondary);
+  assert.deepEqual(mobile.map(({ href, title }) => [href, title]), [...primary, [undefined, "More"]]);
+  assert.deepEqual(more.map(({ href, children }) => [href, children[0]?.textContent]), secondary);
+  for (const item of [...rail, ...railSecondary]) {
+    assert.equal(item.children.find(({ className }) => className === "rail-label")?.textContent, item.title);
+    assert(item.querySelector("path")?.getAttribute("d"), item.title);
+  }
+  const current = (items: PreviewTestElement[]) => items.filter((item) => item.getAttribute("aria-current") === "page");
+  for (const [hash, label] of [...primary, ...secondary]) {
+    assert(hash);
+    browser.navigate(hash);
+    await browserTurn();
+    assert.equal(browser.element("page-title").textContent, label);
+    assert.deepEqual(current([...rail, ...railSecondary]).map(({ href }) => href), [hash]);
+    const secondaryActive = secondary.some(([href]) => href === hash);
+    assert.deepEqual(current(mobile).map(({ title }) => title), [secondaryActive ? "More" : label]);
+    assert.deepEqual(current(more).map(({ href }) => href), secondaryActive ? [hash] : []);
+  }
+  browser.navigate("#decisions");
+  await browserTurn();
+  browser.click(mobile[0]!);
+  await browserTurn();
+  assert.equal(browser.hash, "#home");
+  assert.deepEqual(current(mobile).map(({ title }) => title), ["Home"]);
+});
+
+test("Control and Settings preserve deep links and older Settings aliases", async () => {
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/m4/hosts") return { hosts: [{
       id: "fixture-host", hostLabel: "Fixture machine", connectorKind: "t3",
@@ -5129,7 +5182,6 @@ test("mobile uses More and desktop keeps Settings with older Settings links stil
   assert.equal(functions.route("#control/audit").tab, "audit");
   assert.equal(functions.route("#control/pairing").tab, "pairing");
   assert.equal(functions.route("#more").page, "settings");
-  assert.deepEqual(element("rail-nav").children.map(({ href }) => href), ["#home", "#lanes", "#analytics", "#settings"]);
   assert(functions.pageCommands.some(({ href }: { href: string }) => href === "#control"));
   const mobile = element("mobile-nav").children;
   assert.deepEqual(mobile.map(({ href }) => href), ["#home", "#lanes", "#analytics", undefined]);
@@ -5139,9 +5191,6 @@ test("mobile uses More and desktop keeps Settings with older Settings links stil
   assert.equal(mobile[0]?.children[1]?.className, "nav-badge");
   assert.equal(mobile[0]?.children[1]?.attrs.get("aria-hidden"), "true");
   assert(mobile.every((item) => previewText(item) === ""));
-  for (const item of element("rail-nav").children) {
-    assert.equal(item.children.find(({ className }) => className === "rail-label")?.textContent, item.title);
-  }
   assert.deepEqual(mobile.map((node) => node.attrs.get("aria-current")), [undefined, undefined, undefined, "page"]);
   assert.equal(element("page-title").textContent, "Control");
   assert.equal(element("back-btn").hidden, false);
@@ -5164,7 +5213,7 @@ test("mobile uses More and desktop keeps Settings with older Settings links stil
   const view = element("view");
   const settings = previewText(view);
   for (const label of ["Appearance", "Display mode", "System Light Dark", "Desktop sidebar", "Compare prior period", "Time zone",
-    "System & Health", "Session & Actions", "Control", "System", "1 paired · Expiring soon"]) {
+    "Availability & Version", "Session & Actions", "Control", "System & Health", "1 paired · Expiring soon"]) {
     assert(settings.includes(label), label);
   }
   assert.deepEqual(previewNodes(view).filter(({ tag }) => tag === "a").map(({ href }) => href),
@@ -5203,7 +5252,7 @@ test("System switches between four panels and opens from the mobile More menu", 
   assert.equal(more.type, "button");
   assert.equal(more.attrs.get("aria-haspopup"), "menu");
   assert.equal(more.attrs.get("aria-controls"), "more-popover");
-  const [system, control, orchestration, decisions, settings, separator, paletteItem, copy] = popover.children;
+  const [system, orchestration, control, decisions, settings, separator, paletteItem, copy] = popover.children;
   assert(system && control && orchestration && decisions && settings && separator && paletteItem && copy);
   assert.equal(separator.attrs.get("role"), "separator");
   assert.equal(previewText(decisions), "Decisions 1 pending");
