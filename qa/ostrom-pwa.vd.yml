@@ -12,7 +12,7 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-hero h2:text-is("1 thing needs you")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-decision-title[href="#decisions/decision/mobile-release"]:has-text("Approve the mobile release")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-hero .pulse-decision-title[href="#decisions/decision/mobile-release"]:has(> span:text-is("Approve the mobile release"))' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-decision-action[href="https://example.test/release"][target="_blank"]' }, expected: visible }
       - uses: ui/assert-element
@@ -53,7 +53,7 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-hero h2:text-is("1 thing needs you")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-decision-title[href="#decisions/decision/mobile-release"]' }, expected: visible }
+        with: { locator: { css: '#view .pulse-hero .pulse-decision-title[href="#decisions/decision/mobile-release"]:has(> span:text-is("Approve the mobile release"))' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-decision-action[href="https://example.test/release"][target="_blank"]' }, expected: visible }
       - uses: ui/assert-element

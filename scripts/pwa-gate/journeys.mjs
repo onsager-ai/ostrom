@@ -1,0 +1,433 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+
+const internalTitle = "Approve the mobile release";
+const alertName = /Repeated failures on release #42/;
+const pendingRows = ".inbox-list .inbox-item";
+const view = (page, key) => page.locator(`#view[data-view-ready="${key}"]`);
+const heading = (scope, name) => scope.getByRole("heading", { name, exact: typeof name === "string" });
+const button = (scope, name) => scope.getByRole("button", { name, exact: typeof name === "string" });
+const link = (scope, name) => scope.getByRole("link", { name, exact: typeof name === "string" });
+const moreButton = (page) => button(page.locator("#mobile-nav"), "More");
+const moreDecisions = (page) => page.locator("#more-popover").getByRole("menuitem", { name: /^Decisions\b/ });
+
+class FixtureMissing extends Error {}
+
+function fixture(condition, message) {
+  if (!condition) throw new FixtureMissing(message);
+}
+
+async function at(page, hash, key = hash.slice(1)) {
+  await page.waitForURL((url) => url.hash === hash);
+  await view(page, key).waitFor();
+}
+
+async function pressBack(page, kind, origin) {
+  if (kind === "browser") await page.goBack({ waitUntil: "commit" });
+  else await button(page, `Back to ${origin}`).click();
+}
+
+function tile(page, name) {
+  return page.locator(".pulse-tile, .pulse-stat-tile").filter({ has: page.getByText(name, { exact: true }) });
+}
+
+function kpi(page, panel, name) {
+  return page.locator(`#analytics-${panel} .kpi-cell`).filter({ has: page.getByText(name, { exact: true }) });
+}
+
+async function openDetail(page, titleLink, title) {
+  const route = await titleLink.getAttribute("href");
+  assert.match(route ?? "", /^#decisions\/decision\/.+/, "The title should open an Ostrom decision");
+  assert.equal(await titleLink.getAttribute("target") ?? "_self", "_self", "The title should stay in its tab");
+  await titleLink.click();
+  await at(page, route, "decisions");
+  await heading(page.locator(".inbox-pane"), title).waitFor();
+  await heading(page.locator(".inbox-pane"), "Recommendation").waitFor();
+}
+
+async function homeDecision(page, kind, { phone }, state) {
+  const title = link(page.locator(".pulse-decisions"), internalTitle);
+  await title.waitFor();
+  // The collapsed Home content can fit within a taller phone viewport.
+  if (phone) await openHomeAlerts(page);
+  await page.evaluate(() => window.scrollTo(0, 24));
+  // Check the actual position after Playwright makes the title actionable.
+  await title.click({ trial: true });
+  const scroll = await page.evaluate(() => {
+    const root = document.scrollingElement;
+    return { max: root.scrollHeight - root.clientHeight, before: window.scrollY };
+  });
+  state.homeScroll = scroll;
+  fixture(!phone || scroll.max >= 20, "Expanded Home alerts must provide at least 20 px of phone scroll");
+  assert(scroll.before >= Math.min(scroll.max, 20),
+    `The decision title should be reachable with Home scrolled (scrollY ${scroll.before}, max ${scroll.max})`);
+  await openDetail(page, title, internalTitle);
+  await pressBack(page, kind, "Home");
+  await at(page, "#home");
+  await title.waitFor();
+  try {
+    await page.waitForFunction((y) => Math.abs(window.scrollY - y) <= (y > 2 ? 2 : 0), scroll.before);
+  } finally {
+    scroll.after = await page.evaluate(() => window.scrollY);
+  }
+}
+
+async function pendingDecision(page, kind, { phone }) {
+  if (phone) {
+    await moreButton(page).click();
+    await moreDecisions(page).click();
+  } else {
+    const desktopNav = page.getByRole("navigation", { name: "More places", exact: true });
+    await link(desktopNav, "Decisions").click();
+  }
+  await at(page, "#decisions");
+  const folder = page.getByRole("group", { name: "Decision folders" });
+  const pending = folder.getByRole("button", { name: "Pending", exact: true, pressed: true });
+  await pending.waitFor();
+  const row = page.locator(pendingRows).filter({ has: page.getByText(internalTitle, { exact: true }) });
+  await openDetail(page, row, internalTitle);
+  await pressBack(page, kind, "Decisions");
+  await at(page, "#decisions");
+  await pending.waitFor();
+  await row.waitFor();
+  await page.locator(".inbox.reading").waitFor({ state: "hidden" });
+}
+
+async function fixtureJson(page, path) {
+  const response = await page.request.get(path, { timeout: 4_000 });
+  fixture(response.ok(), `Preview fixture GET ${path} returned HTTP ${response.status()}`);
+  return response.json();
+}
+
+async function fixtureDecisions(page) {
+  const rows = await fixtureJson(page, "/v1/decisions?status=pending&authority=owner");
+  fixture(Array.isArray(rows) && rows.some(({ title }) => title === internalTitle),
+    "Preview must serve the seeded internal decision");
+  return rows;
+}
+
+function externalFixture(decisions) {
+  const row = decisions.find(({ evidence }) => evidence?.actionUrl);
+  fixture(row, "Preview needs a seeded pending decision with evidence.actionUrl");
+  fixture(URL.canParse(row.evidence.actionUrl), "External decision fixture needs an absolute action URL");
+  const url = new URL(row.evidence.actionUrl);
+  fixture(url.protocol === "https:" &&
+    (url.hostname.endsWith(".test") || url.hostname === "example.org" ||
+       (url.hostname === "github.com" && url.pathname.startsWith("/example-org/"))),
+    "External decision must point at a synthetic fixture destination");
+  return { ...row, url };
+}
+
+async function allDecisionTitles(page) {
+  const decisions = await fixtureDecisions(page);
+  externalFixture(decisions);
+  const home = page.locator(".pulse-decisions");
+  for (const { id, title } of decisions) {
+    const titleLink = link(home, title);
+    assert.equal(await titleLink.getAttribute("href"), `#decisions/decision/${encodeURIComponent(id)}`);
+    await openDetail(page, titleLink, title);
+    await pressBack(page, "app", "Home");
+    await at(page, "#home");
+  }
+  await link(view(page, "home"), /^All decisions\b/).click();
+  await at(page, "#decisions");
+}
+
+async function externalShortcut(page) {
+  const { title, evidence, url } = externalFixture(await fixtureDecisions(page));
+  const row = page.locator(".pulse-decision").filter({ has: link(page, title) });
+  const actionLabel = evidence.actionLabel ?? "Open shortcut";
+  const shortcut = link(row, `${actionLabel} · ${title}`).and(row.locator('[target="_blank"]'));
+  assert.equal(await shortcut.getAttribute("href"), url.href);
+  assert.notEqual(await shortcut.getAttribute("aria-label") ?? await shortcut.innerText(), title);
+  // The fixture destination represents the tab the user returns from. Intercept its exact
+  // address before clicking so this exercise cannot send a request to an outside service.
+  await page.context().route(url.href, (route) => route.fulfill({ contentType: "text/html", body: "<h1>Fixture destination</h1>" }));
+  const [popup] = await Promise.all([page.waitForEvent("popup"), shortcut.click()]);
+  await popup.waitForURL(url.href);
+  await heading(popup, "Fixture destination").waitFor();
+  await popup.close();
+  await at(page, "#home");
+  await link(row, title).waitFor();
+}
+
+async function replyDraftAndReturn(page) {
+  const original = (await fixtureDecisions(page)).find(({ title }) => title === internalTitle);
+  await openDetail(page, link(page.locator(".pulse-decisions"), original.title), original.title);
+  const detail = page.locator(".inbox-pane");
+  await button(detail, "Reply…").click();
+  const draft = detail.getByRole("textbox", { name: "Reply to decision" });
+  await draft.fill("Preview-only reply draft");
+  assert(await button(detail, "Send reply").isEnabled());
+  await button(detail, "Cancel").click();
+  await draft.waitFor({ state: "hidden" });
+  await pressBack(page, "app", "Home");
+  await at(page, "#home");
+  await link(page.locator(".pulse-decisions"), original.title).waitFor();
+  assert.deepEqual((await fixtureDecisions(page)).find(({ id }) => id === original.id), original,
+    "Canceling a draft should leave the fixture decision unchanged");
+}
+
+async function openHomeAlerts(page) {
+  const disclosure = page.locator(".pulse-problems-btn");
+  if (await disclosure.getAttribute("aria-expanded") !== "true") await disclosure.click();
+  return disclosure;
+}
+
+async function alertSheet(page, dismiss) {
+  const { policyAlerts } = await fixtureJson(page, "/v1/dashboard");
+  const alert = policyAlerts?.find(({ ruleCode, detail }) =>
+    ruleCode === "two_failure_stop" && detail?.repository === "example-org/release" && detail?.number === 42);
+  fixture(alert?.summary && Number.isInteger(alert.detail.consecutiveFailures),
+    "Preview needs the repeated failure summary and consecutive head count for release #42");
+  const disclosure = await openHomeAlerts(page);
+  const row = button(page.locator("#pulse-problems-list"), alertName);
+  await row.click();
+  const sheet = page.getByRole("dialog", { name: alertName });
+  await sheet.getByText(alert.summary, { exact: true }).waitFor();
+  await sheet.getByText(`${alert.detail.consecutiveFailures} consecutive failed heads`, { exact: true }).waitFor();
+  await sheet.locator("dl > div").filter({ has: page.getByText("Owner", { exact: true }) })
+    .getByText("Release Engineering", { exact: true }).waitFor();
+  if (dismiss === "back") await pressBack(page, "browser");
+  else await button(sheet, "Close alert").click();
+  await sheet.waitFor({ state: "hidden" });
+  await at(page, "#home");
+  assert.equal(await disclosure.getAttribute("aria-expanded"), "true");
+  await row.waitFor();
+}
+
+async function requireTodayRange(page, phone) {
+  if (phone) {
+    await button(page.locator(".analytics-topbar-controls"), /^Today(?:$|,)/).waitFor();
+  } else {
+    const range = page.getByRole("group", { name: "Analytics time range" });
+    await range.getByRole("button", { name: "Today", exact: true, pressed: true }).waitFor();
+  }
+}
+
+async function deliveryToday(page, { day, timeZone, phone }) {
+  const shipped = tile(page, "Shipped today");
+  const factory = await fixtureJson(page, `/v1/factory?range=today&tz=${encodeURIComponent(timeZone)}`);
+  const fixtureCount = factory.ownerInteractionsPerUnit?.shippedUnits;
+  fixture(Number.isInteger(fixtureCount) && fixtureCount > 0, `Preview needs a shipped fixture item on ${day} in ${timeZone}`);
+  const count = await shipped.locator("strong").innerText();
+  assert.equal(Number(count.replaceAll(",", "")), fixtureCount, "Home should show the fixture's shipped units today");
+  assert.match(count, /^[1-9][\d,]*$/, "Fixture should show a populated shipped count");
+  await shipped.click();
+  await view(page, "analytics").waitFor();
+  await requireTodayRange(page, phone);
+  const units = kpi(page, "delivery", "Shipped Units");
+  assert.equal(await units.locator(".kpi-val").innerText(), count);
+  assert.match(await units.innerText(), /merged PRs?.*completed goals?/s, "The count should describe what shipped");
+  const chart = page.locator('#analytics-delivery [data-metric="shippedUnits"]');
+  await chart.locator(".analytics-plot").waitFor();
+  const scrub = page.locator("#analytics-delivery .analytics-scrub-label");
+  const inspected = phone ? await scrub.locator(".analytics-scrub-short").getAttribute("title")
+    : await scrub.locator(".analytics-scrub-full").innerText();
+  assert(inspected?.includes(day) && inspected.includes(timeZone),
+    `Delivery chart should show ${day} in ${timeZone}. Saw ${inspected}`);
+  await pressBack(page, "app", "Home");
+  await at(page, "#home");
+}
+
+async function costFromHome(page, { phone }) {
+  const spend = tile(page, "Today's spend");
+  const amount = await spend.locator("strong").innerText();
+  await spend.click();
+  await view(page, "analytics").waitFor();
+  await requireTodayRange(page, phone);
+  const today = kpi(page, "cost", "Today's spend");
+  assert.match(amount, /^\$[\d,.]+$/, "Fixture should have metered spend today");
+  assert.equal(await today.locator(".kpi-val").innerText(), amount);
+  const todayScope = await today.locator(".kpi-foot").innerText();
+  assert.match(todayScope, /exact[- ]priced only.*\d{4}-\d{2}-\d{2} \S+ so far/i);
+  const coverage = kpi(page, "cost", "Pricing Coverage");
+  const coverageValue = await coverage.locator(".kpi-val").innerText();
+  const coverageScope = await coverage.locator(".kpi-foot").innerText();
+  assert.match(coverageValue, /^\d+(?:\.\d+)?%$/);
+  assert.match(coverageScope, /digest tokens priced by any method|recorded steps priced/i);
+  const exactShare = coverageScope.match(/(\d+(?:\.\d+)?)% exact-priced/i);
+  if (exactShare) {
+    assert(Number(exactShare[1]) <= Number.parseFloat(coverageValue) + 0.5,
+      "Exact-priced coverage should fit within all priced coverage from the digest");
+  }
+  const chart = page.locator('#analytics-cost [data-metric="pricedUsd"]');
+  await heading(chart, /(?:Hourly|Daily) Metered Spend/).waitFor();
+  await chart.locator(".analytics-plot").waitFor();
+  const clockScope = /(?:hours|days|rollups?).*(?:UTC|GMT|\/)/i;
+  if (phone) {
+    const about = button(page, "About this tab");
+    await about.click();
+    await page.locator(".analytics-info-popover").getByText(clockScope).waitFor();
+    await about.click();
+  } else {
+    await page.locator("#analytics-cost .analytics-meta-note").filter({ hasText: clockScope }).waitFor();
+  }
+  const byLane = page.locator("#analytics-cost .band, #analytics-cost .analytics-card").filter({
+    has: heading(page, "Spend by Lane"),
+  });
+  await byLane.getByText(/\d{4}-\d{2}-\d{2} UTC.*daily averages over the prior 7 UTC days/).waitFor();
+  await pressBack(page, "app", "Home");
+  await at(page, "#home");
+}
+
+async function lanesAndWorkers(page) {
+  await button(page, "All lanes").click();
+  await page.getByText("Maintenance", { exact: true }).waitFor();
+  const lane = page.locator(".fleet-card").filter({ has: page.getByText("Release Engineering", { exact: true }) });
+  const hash = await lane.getAttribute("href");
+  await lane.click();
+  await at(page, hash, "lane-detail");
+  await heading(page, "Weekly Goal").waitFor();
+  const goal = heading(page, "Weekly Goal").locator("..");
+  await goal.getByText(/Release readiness/i).waitFor();
+  assert.doesNotMatch(await goal.innerText(), /\b(?:[A-Za-z]+_[A-Za-z_]+|usd_est|ratio_pct)\b/i,
+    "Weekly Goal should use readable units");
+  const workers = button(page, "Workers & Runs");
+  await workers.click();
+  await heading(page, "Active Runs").waitFor();
+  await page.getByText("Mobile QA Worker", { exact: true }).first().waitFor();
+  await pressBack(page, "app", "Lanes");
+  await at(page, "#lanes");
+  await page.getByRole("button", { name: "All lanes", exact: true, pressed: true }).waitFor();
+  await page.getByText("Maintenance", { exact: true }).waitFor();
+  await lane.click();
+  await view(page, "lane-detail").waitFor();
+  await heading(page, "Active Runs").waitFor();
+  assert.equal(await workers.getAttribute("aria-pressed"), "true");
+}
+
+async function uptimeAndBack(page) {
+  const tileLink = tile(page, "Ostrom uptime");
+  const { availability } = await fixtureJson(page, "/v1/dashboard");
+  const expectedUptimePct = availability?.window24h?.uptimePct;
+  fixture(Number.isFinite(expectedUptimePct), "Preview needs a populated 24-hour uptime measurement");
+  const homeUptime = await tileLink.locator("strong").innerText();
+  assert.match(homeUptime, /^\d+(?:\.\d+)?%$/);
+  assert(Math.abs(Number.parseFloat(homeUptime) - expectedUptimePct) <= 0.05, "Home should show the fixture's 24-hour uptime");
+  await tileLink.click();
+  await at(page, "#system");
+  const availabilityCard = heading(page, "Ostrom Availability").locator("..");
+  const systemUptime = await availabilityCard.getByText(/over 24h/).innerText();
+  assert.equal(systemUptime.split(" over 24h")[0], homeUptime, "System should show Home's uptime");
+  await heading(page.getByRole("tabpanel", { name: "Hosts", exact: true }), "Hosts").waitFor();
+  await pressBack(page, "app", "Home");
+  await at(page, "#home");
+  await tileLink.waitFor();
+}
+
+async function sourceFreshness(page, { now }) {
+  const { sourceFreshness } = await fixtureJson(page, "/v1/dashboard");
+  const seeded = sourceFreshness?.find(({ status, stale, lastSuccessAt }) =>
+    (status === "stale" || stale === true) && Date.parse(lastSuccessAt) < now.getTime());
+  fixture(seeded, "Preview needs a stale dashboard source with a past successful timestamp");
+  await page.locator("#snapshot-age").click();
+  const sheet = page.getByRole("dialog", { name: "Source freshness" });
+  await sheet.waitFor();
+  const rows = sheet.locator(".freshness-source");
+  assert(await rows.count() > 0, "The sheet should name its sources");
+  const stale = rows.filter({ has: page.getByText(seeded.source, { exact: true }) });
+  await stale.getByText(/\b(?:stale|old)\b/i).waitFor();
+  const time = stale.locator("time[datetime]");
+  const timestamp = Date.parse(await time.getAttribute("datetime"));
+  assert.equal(timestamp, Date.parse(seeded.lastSuccessAt), "Stale source should expose its last successful timestamp");
+  const text = await time.innerText();
+  assert.match(text, /\bago\b/);
+  assert.doesNotMatch(text, /\b(?:1 (?:seconds|minutes|hours|days)|(?:[02-9]|\d{2,}) (?:second|minute|hour|day))\b/i);
+  await button(sheet, "Close source freshness").click();
+  await sheet.waitFor({ state: "hidden" });
+}
+
+async function phoneChrome(page) {
+  const nav = page.locator("#mobile-nav");
+  await moreButton(page).waitFor();
+  await openHomeAlerts(page);
+  const title = page.locator(".topbar");
+  await title.waitFor();
+  const before = await Promise.all([title.boundingBox(), nav.boundingBox()]);
+  const scrolled = await page.evaluate(() => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    return window.scrollY;
+  });
+  fixture(scrolled > 20, "Expanded Home alerts must allow more than 20 px of scrolling to exercise sticky chrome");
+  const after = await Promise.all([title.boundingBox(), nav.boundingBox()]);
+  for (const [index, { y, height }] of after.entries()) {
+    assert(Math.abs(before[index].y - y) <= 2 && y >= -2 && y + height <= page.viewportSize().height + 2,
+      "Phone header and tabs should stay inside the viewport as the page scrolls");
+  }
+  await moreButton(page).click();
+  const menu = page.locator("#more-popover");
+  await moreDecisions(page).waitFor();
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  const lastTile = view(page, "home").locator(".pulse-stat-tile").last();
+  await lastTile.click({ trial: true });
+}
+
+const journeys = [
+  ["owner-home-app-back", "#home", (page, settings, state) => homeDecision(page, "app", settings, state)],
+  ["owner-home-browser-back", "#home", (page, settings, state) => homeDecision(page, "browser", settings, state)],
+  ["owner-pending-app-back", "#home", (page, settings) => pendingDecision(page, "app", settings)],
+  ["owner-pending-browser-back", "#home", (page, settings) => pendingDecision(page, "browser", settings)],
+  ["owner-all-titles", "#home", allDecisionTitles],
+  ["owner-external-tab", "#home", externalShortcut],
+  ["owner-reply-draft", "#home", replyDraftAndReturn],
+  ["alert-close", "#home", (page) => alertSheet(page, "close")],
+  ["alert-back", "#home", (page) => alertSheet(page, "back")],
+  ["delivery-today", "#home", deliveryToday],
+  ["cost-from-home", "#home", costFromHome],
+  ["lanes-workers", "#lanes", lanesAndWorkers],
+  ["system-uptime", "#home", uptimeAndBack],
+  ["system-source-freshness", "#home", sourceFreshness],
+  ["phone-chrome", "#home", phoneChrome],
+];
+
+export async function captureJourneys(browser, candidateUrl, output, { viewport, now, timeZone }) {
+  const results = [];
+  const browserName = browser.browserType().name();
+  const phone = viewport.width <= 720;
+  const app = new URL(candidateUrl);
+  fixture(app.protocol === "http:" && app.hostname === "127.0.0.1", "Journeys require the disposable loopback fixture");
+  fixture(Number.isFinite(now.getTime()), "Journeys require the preview fixture's clock");
+  const day = new Intl.DateTimeFormat("sv-SE", {
+    timeZone, calendar: "iso8601", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(now);
+
+  for (const [name, hash, check] of journeys) {
+    if (!phone && name === "phone-chrome") continue;
+    const state = { name, browser: browserName, ...viewport, day, timeZone, status: "setup-error" };
+    results.push(state);
+    let context;
+    let page;
+    try {
+      context = await browser.newContext({ viewport, timezoneId: timeZone, locale: "en-US", baseURL: app.origin });
+      page = await context.newPage();
+      page.setDefaultTimeout(4_000);
+      await page.clock.setFixedTime(now);
+      const response = await page.goto(new URL(hash, app).href, { timeout: 8_000 });
+      if (!response?.ok()) throw new Error(`Preview navigation returned HTTP ${response?.status()}`);
+      state.status = "product-failure";
+      await at(page, hash);
+      await check(page, { day, now, timeZone, phone }, state);
+      state.status = "passed";
+    } catch (error) {
+      if (error instanceof FixtureMissing) state.status = "setup-error";
+      state.error = error.message;
+      if (page && !page.isClosed()) {
+        state.hash = new URL(page.url()).hash;
+        const screenshot = `journeys/${browserName}/${name}-${viewport.width}.png`;
+        try {
+          await page.screenshot({ path: join(output, screenshot), animations: "disabled", timeout: 4_000 });
+          state.screenshot = screenshot;
+        } catch (captureError) {
+          state.captureError = captureError.message;
+        }
+      }
+    } finally {
+      await context?.close();
+    }
+    console.log(`${browserName} journey ${name} ${viewport.width}: ${state.status}`);
+    if (state.error) console.log(state.error.split("\n")[0]);
+  }
+  return results;
+}

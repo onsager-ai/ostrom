@@ -2,6 +2,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { captureJourneys } from "./pwa-gate/journeys.mjs";
 import { validateSanitizedFixture } from "./pwa-gate/sanitize-fixture.mjs";
 
 const [, , candidateUrl, output, candidateSha, baseSha, baseUrl] = process.argv;
@@ -22,8 +23,13 @@ const flows = [
     await page.locator('#view[data-view-ready="home"]').waitFor();
     if (label === "base") return;
     const hero = page.locator(".pulse-hero");
-    await hero.getByRole("heading", { name: homeHeadline, exact: true }).waitFor();
-    await hero.locator(`.pulse-decision-title[href="${decisionRoute}"]`).waitFor();
+    const title = hero.getByRole("heading", { name: homeHeadline, exact: true });
+    await title.waitFor();
+    const pending = await hero.locator(".pulse-decision").count();
+    const expected = pending === 1 ? "1 thing needs you" : `${pending} things need you`;
+    if (await title.innerText() !== expected) throw new Error("Home owner count disagrees with its list");
+    await hero.getByRole("link", { name: "Approve the mobile release", exact: true })
+      .and(hero.locator(`.pulse-decision-title[href="${decisionRoute}"]`)).waitFor();
     await hero.getByRole("link", { name: "All decisions ›", exact: true }).waitFor();
     if (fixture) {
       await page.locator(".pulse-tile").filter({ hasText: "Shipped today" }).locator('strong:text-is("4")').waitFor();
@@ -226,14 +232,15 @@ if (!candidateUrl || !output || !candidateSha || !baseSha || !process.env.DUHEM_
 }
 
 const viewports = [[360, 800], [390, 844], [430, 932], [728, 900], [1280, 900]];
-const webkitViewports = viewports.filter(([width]) => [390, 430, 1280].includes(width));
+const journeyViewports = viewports.filter(([width]) => [390, 430, 1280].includes(width));
 const colorSchemes = ["light", "dark"];
 function statesFor(selectedFlows, widths) {
   return selectedFlows.flatMap(([flow, hash, settle]) => widths.flatMap(([width, height]) =>
     colorSchemes.map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme }))));
 }
 const chromiumStates = statesFor(flows, viewports);
-const webkitStates = statesFor(flows.filter(([flow]) => ["home", "lanes", "analytics"].includes(flow)), webkitViewports);
+const chromiumJourneyViewports = viewports.filter(([width]) => [360, 390, 430, 1280].includes(width));
+const webkitStates = statesFor(flows.filter(([flow]) => ["home", "lanes", "analytics"].includes(flow)), journeyViewports);
 
 // Earlier dashboard versions have one scrolling page. Their Analytics sample is already complete.
 async function inspectAnalyticsTabs(page, state, label, visual) {
@@ -518,7 +525,7 @@ async function capture(browser, label, url, states, visual = true) {
 const playwright = join(process.env.DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs");
 const { chromium, webkit } = await import(pathToFileURL(playwright).href);
 
-async function runBrowser(type, states, visual) {
+async function runBrowser(type, states, sizes, visual) {
   const empty = { expectedStates: states.length, states: [], errors: [], passed: false };
   let candidate = empty;
   let base;
@@ -526,6 +533,13 @@ async function runBrowser(type, states, visual) {
     const browser = await type.launch();
     try {
       candidate = await capture(browser, "candidate", candidateUrl, states, visual);
+      candidate.journeys = [];
+      for (const [width, height] of sizes) {
+        candidate.journeys.push(...await captureJourneys(browser, candidateUrl, output, {
+          viewport: { width, height }, now: new Date(now), timeZone,
+        }));
+      }
+      candidate.passed &&= candidate.journeys.every(({ status }) => status === "passed");
       if (visual && baseUrl) base = await capture(browser, "base", baseUrl, states);
     } finally {
       await browser.close();
@@ -537,8 +551,8 @@ async function runBrowser(type, states, visual) {
 }
 
 const [{ candidate, base }, { candidate: webkitReport }] = await Promise.all([
-  runBrowser(chromium, chromiumStates, true),
-  runBrowser(webkit, webkitStates, false),
+  runBrowser(chromium, chromiumStates, chromiumJourneyViewports, true),
+  runBrowser(webkit, webkitStates, journeyViewports, false),
 ]);
 const pairs = chromiumStates.map(({ flow, width, height, colorScheme }, index) => ({
   flow, width, height, colorScheme,
@@ -571,8 +585,13 @@ await writeJson("ci-journey-summary.json", {
   ciRunUrl: GITHUB_SERVER_URL && GITHUB_REPOSITORY && GITHUB_RUN_ID
     ? `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}` : null,
   browsers: ["chromium", "webkit"],
-  viewports: Object.fromEntries([["chromium", viewports], ["webkit", webkitViewports]].map(([browser, sizes]) =>
+  viewports: Object.fromEntries([["chromium", viewports], ["webkit", journeyViewports]].map(([browser, sizes]) =>
     [browser, sizes.map(([width, height]) => ({ width, height, colorSchemes }))])),
+  timeZone,
+  journeys: {
+    chromium: { report: "audit.json", widths: chromiumJourneyViewports.map(([width]) => width) },
+    webkit: { report: "webkit-audit.json", widths: journeyViewports.map(([width]) => width) },
+  },
   verdict: passed ? "pass" : "fail",
 });
 if (!passed) process.exitCode = 1;
