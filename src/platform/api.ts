@@ -17,6 +17,7 @@ import { defaultConnectorT3TokenPath } from "./config.ts";
 import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.ts";
 import { startDecisionOutbox } from "./decision-outbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
+import { hostMetricsReader } from "./host-metrics.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyOwnerActor, type OwnerIdentity } from "./m4-write-policy.ts";
@@ -39,8 +40,14 @@ import type {
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
-const defaultReadouts = { build: unknownBuild, readAvailability: availabilityReader() };
-type Readouts = { build: PlatformBuild; readAvailability: ReturnType<typeof availabilityReader> };
+type Readouts = {
+  build: PlatformBuild;
+  readAvailability: ReturnType<typeof availabilityReader>;
+  readHostMetrics: ReturnType<typeof hostMetricsReader>;
+};
+const defaultReadouts: Readouts = {
+  build: unknownBuild, readAvailability: availabilityReader(), readHostMetrics: async () => null,
+};
 type Method = "GET" | "POST" | "PUT" | "PATCH";
 type AccessClaims = Awaited<ReturnType<ReturnType<typeof cloudflareAccessVerifier>>>;
 export const collectKirznerSocketPath = "/internal/adoption/collect-kirzner";
@@ -245,12 +252,14 @@ export async function dispatchPlatformRequest(
     const { since } = spendWindow("daily", now);
     const rollup = store.getSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon" }, since);
     const estimate = rollup?.dashboardEstimate;
+    const [availability, hostMetrics] = await Promise.all([readouts.readAvailability(now), readouts.readHostMetrics(now)]);
     return ok({
       ...readPlatformHealth(store, { now, zone }),
       timeZone: zone.timeZone,
       timeZoneOffset: zone.offsetAt(now.getTime()),
       generatedAt,
-      availability: await readouts.readAvailability(now),
+      availability,
+      hostMetrics,
       build: readouts.build,
       spend: {
         windows: (estimate?.windows ?? dashboardSpendWindows(now)).map(({ methodTokens, ...window }) =>
@@ -268,8 +277,9 @@ export async function dispatchPlatformRequest(
     const zone = calendarZone(query.get("tz") ?? undefined);
     const now = new Date();
     const generatedAt = now.toISOString();
+    const [availability, hostMetrics] = await Promise.all([readouts.readAvailability(now), readouts.readHostMetrics(now)]);
     return ok({ ...readPlatformHealth(store, { now, zone }), generatedAt, sourceFreshness: readSourceFreshness(store, now),
-      availability: await readouts.readAvailability(now), build: readouts.build,
+      availability, hostMetrics, build: readouts.build,
       planSpend: semonDashboardPlanSpend(store.latestSemonDigestCost(generatedAt), generatedAt.slice(0, 10)),
       staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000 });
   }
@@ -562,7 +572,7 @@ export async function startPlatformApiServer({
     startOutbox();
   }
 
-  const readouts = { build: readPlatformBuild(), readAvailability: availabilityReader(env) };
+  const readouts = { build: readPlatformBuild(), readAvailability: availabilityReader(env), readHostMetrics: hostMetricsReader(env) };
   // Warm the bounded tail before serving requests. Later reads process newly appended lines.
   await readouts.readAvailability();
   const server = createServer(async (request, response) => {

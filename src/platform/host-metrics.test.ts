@@ -1,0 +1,98 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+
+import { hostMetricsReader } from "./host-metrics.ts";
+
+const observed = new Date("2026-12-04T03:00:00Z");
+const env = { OSTROM_PROMETHEUS_URL: " https://prometheus.example.test/ ", OSTROM_ALERTMANAGER_URL: " https://alerts.example.test " };
+const sample = (host: string, value: string) => ({ metric: { host }, value: [observed.getTime() / 1000, value] });
+const queries = new Map([
+  ['100*(1-node_filesystem_avail_bytes{mountpoint="/"}/node_filesystem_size_bytes{mountpoint="/"})',
+    [sample("hp-code-2", "88.2"), sample("hp-code-2", "70"), sample("t3-sg", "+Inf"), sample("", "84")]],
+  ["100*(1-node_memory_MemAvailable_bytes/node_memory_MemTotal_bytes)", [sample("hp-code-2", "53"), sample("t3-sg", "34")]],
+  ['count by (host) (node_systemd_unit_state{state="failed"} == 1)', [sample("hp-code-2", "2")]],
+  ["max by (host) (node_hwmon_temp_celsius)", [sample("hp-code-2", "58.4")]],
+]);
+
+test("host metrics stay disabled with unset or blank URLs", async () => {
+  const unexpected: typeof fetch = async () => assert.fail("disabled host metrics reached fetch");
+  assert.equal(await hostMetricsReader({}, unexpected)(observed), null);
+  assert.equal(await hostMetricsReader({ OSTROM_PROMETHEUS_URL: " ", OSTROM_ALERTMANAGER_URL: "\n" }, unexpected)(observed), null);
+});
+
+test("host metrics merge Prometheus vectors by host and cache concurrent reads for 30s", async () => {
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (request, init) => {
+    const url = new URL(String(request));
+    calls.push(url.href);
+    assert(init?.signal);
+    if (url.hostname === "alerts.example.test") {
+      assert.equal(url.pathname, "/api/v2/alerts");
+      assert.deepEqual(Object.fromEntries(url.searchParams), { active: "true", silenced: "false", inhibited: "false" });
+      return Response.json([
+        { labels: { alertname: "DiskUsageWarning", host: "hp-code-2", severity: "warning" },
+          annotations: { summary: "Root disk is nearly full" }, startsAt: observed.toISOString() },
+        { labels: { alertname: "HostDown", host: "t3-sg", severity: "critical" } },
+        { labels: { alertname: "Watchdog", severity: "other" } },
+        { labels: { severity: "warning" } },
+      ]);
+    }
+    assert.equal(url.hostname, "prometheus.example.test");
+    assert.equal(url.pathname, "/api/v1/query");
+    const rows = queries.get(url.searchParams.get("query") ?? "");
+    assert(rows, url.href);
+    return Response.json({ status: "success", data: { resultType: "vector", result: rows } });
+  };
+
+  const read = hostMetricsReader(env, fetchImpl);
+  const [result, concurrent] = await Promise.all([read(observed), read(observed)]);
+  assert.equal(concurrent, result);
+  assert.deepEqual(result, {
+    observedAt: observed.toISOString(),
+    hosts: [
+      { host: "hp-code-2", diskPct: 88.2, memPct: 53, tempC: 58.4, failedUnits: 2 },
+      { host: "t3-sg", diskPct: null, memPct: 34, tempC: null, failedUnits: 0 },
+    ],
+    alerts: [
+      { name: "DiskUsageWarning", host: "hp-code-2", severity: "warning", summary: "Root disk is nearly full", startsAt: observed.toISOString() },
+      { name: "HostDown", host: "t3-sg", severity: "critical", summary: null, startsAt: null },
+      { name: "Watchdog", host: null, severity: "info", summary: null, startsAt: null },
+    ],
+  });
+  assert.equal(new Set(calls).size, 5);
+  assert.equal(await read(new Date(+observed + 29_999)), result);
+  assert.equal(calls.length, 5);
+  const refreshed = await read(new Date(+observed + 30_000));
+  assert.equal(refreshed?.observedAt, new Date(+observed + 30_000).toISOString());
+  assert.equal(calls.length, 10);
+});
+
+test("host metrics accept a single configured source and keep HTTP failures soft", async () => {
+  const alertEnv = { OSTROM_ALERTMANAGER_URL: env.OSTROM_ALERTMANAGER_URL };
+  const read = hostMetricsReader(alertEnv, async (request) => {
+    assert.equal(new URL(String(request)).pathname, "/api/v2/alerts");
+    return Response.json([]);
+  });
+  assert.deepEqual(await read(observed), { observedAt: observed.toISOString(), hosts: [], alerts: [] });
+  const unavailable = hostMetricsReader(env, async () => new Response(null, { status: 503 }));
+  assert.equal(await unavailable(observed), null);
+});
+
+test("host metrics fail soft when the short request deadline aborts an upstream", { timeout: 3000 }, async () => {
+  let abortReason: unknown;
+  const read = hostMetricsReader({ OSTROM_ALERTMANAGER_URL: env.OSTROM_ALERTMANAGER_URL }, async (_request, init) => {
+    const signal = init?.signal;
+    assert(signal);
+    try {
+      await delay(2500, undefined, { signal });
+      return Response.json([]);
+    } catch (error) {
+      abortReason = signal.reason;
+      throw error;
+    }
+  });
+  assert.equal(await read(observed), null);
+  assert(abortReason instanceof DOMException);
+  assert.equal(abortReason.name, "TimeoutError");
+});

@@ -8,19 +8,21 @@ flows:
   home:
     steps:
       - uses: ui/assert-element
-        with: { locator: { css: '#view h2:text-is("Needs attention")' }, expected: visible }
+        with: { locator: { css: '#view[data-view-ready="home"] .pulse-hero' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .home-decisions .t1:text-is("Approve the mobile release")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-pending-link:has-text("waiting")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view h2:text-is("Lanes")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-clear-btn:has-text("All clear")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .home-lanes a[href="#lanes"]' }, expected: visible }
+        with: { locator: { css: '#view .pulse-tiles :text-is("Shipped today")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-tiles :text-is("Cost / unit")' }, expected: visible }
   lanes:
     steps:
       - uses: ui/assert-element
         with: { locator: { css: '#view h2:text-is("Active lanes")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view h2:text-is("Needs attention")' }, expected: hidden }
+        with: { locator: { css: '#view .pulse-hero' }, expected: hidden }
       - uses: ui/assert-element
         with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .pill:text-is("Running")' }, expected: visible }
       - uses: ui/assert-element
@@ -109,7 +111,7 @@ flows:
         with: { locator: { css: '#session-inspector .inspector-prs a:has-text("Prepare mobile release")' }, expected: visible }
 criteria:
   - id: AC-1
-    description: Home loads the populated candidate at 360×800 and 390×844 (mobile) and 1280×900 (desktop), in light and dark mode.
+    description: Home loads the populated candidate at 360×800, 390×844, 728×900 and 1280×900, in light and dark mode.
     checks:
       - id: AC-1.1
         description: Home at 360×800 in light mode.
@@ -215,6 +217,50 @@ criteria:
           - $steps.console.outputs.page_error_count == 0
           - $steps.console.outputs.console_error_count == 0
       - id: AC-1.5
+        description: Home at 728×900 in light mode.
+        steps:
+          - &tablet_light
+            id: emulated
+            uses: ui/emulate
+            with: {viewport: { width: 728, height: 900 }, color_scheme: light}
+          - *load_home
+          - call: home
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: &assert_tablet_light
+          - $steps.emulated.outputs.viewport.width == 728
+          - $steps.emulated.outputs.viewport.height == 900
+          - $steps.emulated.outputs.color_scheme == 'light'
+          - $steps.width.outputs.value == 728
+          - $steps.theme.outputs.value == 'rgb(242, 242, 247)'
+          - $steps.console.outputs.complete == true
+          - $steps.console.outputs.page_error_count == 0
+          - $steps.console.outputs.console_error_count == 0
+      - id: AC-1.6
+        description: Home at 728×900 in dark mode.
+        steps:
+          - &tablet_dark
+            id: emulated
+            uses: ui/emulate
+            with: {viewport: { width: 728, height: 900 }, color_scheme: dark}
+          - *load_home
+          - call: home
+          - *settled
+          - *width
+          - *theme
+          - *console
+        assertions: &assert_tablet_dark
+          - $steps.emulated.outputs.viewport.width == 728
+          - $steps.emulated.outputs.viewport.height == 900
+          - $steps.emulated.outputs.color_scheme == 'dark'
+          - $steps.width.outputs.value == 728
+          - $steps.theme.outputs.value == 'rgb(0, 0, 0)'
+          - $steps.console.outputs.complete == true
+          - $steps.console.outputs.page_error_count == 0
+          - $steps.console.outputs.console_error_count == 0
+      - id: AC-1.7
         description: Home at 1280×900 in light mode.
         steps:
           - &desktop_light
@@ -236,7 +282,7 @@ criteria:
           - $steps.console.outputs.complete == true
           - $steps.console.outputs.page_error_count == 0
           - $steps.console.outputs.console_error_count == 0
-      - id: AC-1.6
+      - id: AC-1.8
         description: Home at 1280×900 in dark mode.
         steps:
           - &desktop_dark
