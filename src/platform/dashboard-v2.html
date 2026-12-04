@@ -712,6 +712,7 @@ dialog.fleet-inspector {
 .pulse-tile-cost { color: var(--pulse-green) }
 .pulse-tile-label { grid-column: 1 / -1; color: var(--ink); font-weight: 600 }
 .pulse-tile strong { font-size: 24px; line-height: 1.1; letter-spacing: -.025em }
+.pulse-tile-reason { grid-column: 1 / -1; color: var(--muted); font-size: 15px }
 .pulse-spark { display: block; width: clamp(36px, 12vw, 88px); height: 28px }
 .pulse-range { display: none; grid-column: 1 / -1; color: var(--muted); font-size: 15px }
 .pulse-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
@@ -747,6 +748,11 @@ dialog.fleet-inspector {
   .pulse-effort { border-top: 0; margin-top: 0; padding-top: 0; min-width: 190px }
   .pulse-desktop-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 16px; align-items: start }
   .pulse-areas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .pulse-areas .pulse-area { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 2px }
+  .pulse-areas .pulse-area > :first-child, .pulse-areas .pulse-chevron { grid-row: 1 / span 2 }
+  .pulse-areas .pulse-area .pulse-value { grid-column: 2; grid-row: 2; justify-self: start; text-align: start }
+  .pulse-areas .pulse-area .pulse-chevron { grid-column: 3 }
+  .pulse-areas .pulse-area strong { white-space: nowrap }
   .pulse-clear-btn { display: none }
   .pulse-clear-wrap { padding: 12px }
   .pulse-area-heading { display: block; margin-bottom: 8px }
@@ -990,6 +996,7 @@ dialog.fleet-inspector {
 }
 @media (width >= 680px) {
   .topbar { padding-inline: max(20px, calc((100% - 1160px) / 2)) }
+  .view { padding-inline: 20px }
   .snapshot-banner, .shell-reload { width: calc(100% - 40px); max-width: 1160px; margin-inline: auto }
 }
 @media (540px < width <= 1100px) {
@@ -1246,6 +1253,43 @@ dialog.fleet-inspector {
   const bucketZoneLabel = ({ granularity, timeZone, timeZoneOffset }) =>
     `${granularity === "hour" ? "Hours" : "Days"} in ${zoneLabel(timeZone, timeZoneOffset)}`;
   const bucketTime = (bucket) => Date.parse(bucket.length === 13 ? `${bucket}:00:00Z` : bucket);
+  const latestCompleteIndex = (rows) => {
+    const index = rows.findLastIndex((row) => !row.partial);
+    return index < 0 ? rows.length - 1 : index;
+  };
+  function chartBucketLabel(row, timeZone = "UTC") {
+    if (row.bucket.length !== 13) return new Intl.DateTimeFormat("en-US", {
+      month: "short", day: "numeric", timeZone: "UTC",
+    }).format(new Date(row.bucket.slice(0, 10)));
+    const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    const start = bucketTime(row.bucket);
+    return `${clock.format(start)}–${clock.format(start + 3_600_000)}`;
+  }
+  function bindChartInteraction(svgEl, { count, defaultIndex, onSelect, onHoverLeave, label }) {
+    svgEl.setAttribute("tabindex", "0");
+    svgEl.setAttribute("role", "img");
+    svgEl.setAttribute("aria-label", label);
+    const atPointer = (event) => {
+      const rect = svgEl.getBoundingClientRect();
+      return Math.max(0, Math.min(count - 1, Math.floor((event.clientX - rect.left) / (rect.width || 1) * count)));
+    };
+    svgEl.addEventListener("pointermove", (event) => {
+      if (event.pointerType !== "touch" && window.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches) onSelect(atPointer(event));
+    });
+    svgEl.addEventListener("pointerleave", (event) => {
+      if (event?.pointerType !== "touch" && window.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches)
+        (onHoverLeave ?? onSelect)(defaultIndex);
+    });
+    svgEl.addEventListener("click", (event) => { event.preventDefault?.(); onSelect(atPointer(event)); });
+    svgEl.addEventListener("keydown", (event) => {
+      const current = Number(svgEl.dataset.selectedIndex ?? defaultIndex);
+      const next = event.key === "ArrowLeft" ? current - 1 : event.key === "ArrowRight" ? current + 1
+        : event.key === "Home" ? 0 : event.key === "End" ? count - 1 : null;
+      if (next === null) return;
+      event.preventDefault();
+      onSelect(Math.max(0, Math.min(count - 1, next)));
+    });
+  }
   function bucketDisplay({ bucket }, timeZone = "UTC") {
     if (bucket.length !== 13) return bucket;
     if (timeZone === "UTC") return `${bucket.replace("T", " ")}:00`;
@@ -2060,6 +2104,7 @@ dialog.fleet-inspector {
   function renderStatus([hosts, decisions]) {
     const available = hosts.filter(({ connectionState }) => connectionState === "connected").length;
     byId("host-count").textContent = systemHint.textContent = `${available}/${hosts.length} hosts`;
+    for (const hint of document.querySelectorAll?.('.settings-nav-item[href="#system"] .val') ?? []) hint.textContent = systemHint.textContent;
     const indicator = byId("hosts");
     indicator.title = hosts.length ? `${available} connected · ${hosts.length - available} degraded` : "No hosts registered";
     indicator.className = `chip ${!hosts.length ? "" : available === hosts.length ? "good" : "warn"}`;
@@ -2069,7 +2114,7 @@ dialog.fleet-inspector {
   function chart(buckets, definitions, label, interval = "day") {
     const section = el("div", "", "chart");
     const active = new Set(definitions);
-    let selected = buckets.length - 1;
+    let selected = latestCompleteIndex(buckets);
     const legend = group("div", "legend", ...definitions.map((definition) => {
       const toggle = button("", () => {
         if (!active.delete(definition)) active.add(definition);
@@ -2095,7 +2140,7 @@ dialog.fleet-inspector {
       const step = Math.max(1, Math.ceil(maximum / 3));
       const top = step * 3;
       const plot = el("div", "", "chart-plot");
-      const graphic = svg("svg", { viewBox: `0 0 ${count * 10} 180`, preserveAspectRatio: "none", "aria-hidden": "true" });
+      const graphic = svg("svg", { viewBox: `0 0 ${count * 10} 180`, preserveAspectRatio: "none" });
       const y = (value) => 180 - (value / top) * 180;
       for (const level of [0, step, step * 2, top]) {
         graphic.append(svg("line", { x1: 0, x2: count * 10, y1: y(level), y2: y(level), stroke: "var(--line)", "vector-effect": "non-scaling-stroke" }));
@@ -2127,7 +2172,6 @@ dialog.fleet-inspector {
       }
       const selection = group("div", "chart-selection", ...buckets.map(() => el("span")));
       selection.setAttribute("aria-hidden", "true");
-      plot.setAttribute("aria-hidden", "true");
       plot.append(graphic, group("div", "chart-scale", ...[top, step * 2, step, 0].map((n) => el("span", number(n)))), selection);
       const readout = el("div", "", "chart-readout");
       readout.setAttribute("aria-live", "polite");
@@ -2148,6 +2192,7 @@ dialog.fleet-inspector {
       inspection.setAttribute("role", "group");
       inspection.setAttribute("aria-label", label);
       function updateSelection() {
+        graphic.dataset.selectedIndex = String(selected);
         for (const [index, segment] of [...selection.children].entries()) {
           if (index === selected) segment.setAttribute("data-active", "");
           else segment.removeAttribute("data-active");
@@ -2159,6 +2204,8 @@ dialog.fleet-inspector {
         next.setAttribute("aria-disabled", String(selected === count - 1));
       }
       updateSelection();
+      bindChartInteraction(graphic, { count, defaultIndex: latestCompleteIndex(buckets), label,
+        onSelect: (index) => { selected = index; updateSelection(); } });
       const labels = group("div", "chart-labels", el("span", buckets[0].label),
         ...(count > 2 ? [el("span", buckets[Math.floor(count / 2)].label, "middle")] : []),
         ...(count > 1 ? [el("span", buckets.at(-1).label)] : []));
@@ -2227,7 +2274,7 @@ dialog.fleet-inspector {
       "aria-label": "Factory Activity trends. Select a bucket to inspect exact values." });
     const readout = group("div", "trend-readout");
     readout.setAttribute("aria-live", "polite");
-    let selected = Math.max(0, data.series.length - 1);
+    let selected = latestCompleteIndex(data.series);
     const previous = button("‹", () => { selected = Math.max(0, selected - 1); draw(); });
     const next = button("›", () => { selected = Math.min(data.series.length - 1, selected + 1); draw(); });
     previous.setAttribute("aria-label", "Previous bucket");
@@ -2339,16 +2386,19 @@ dialog.fleet-inspector {
         nodes.push(hit);
       });
       plot.replaceChildren(...nodes);
+      plot.dataset.selectedIndex = String(selected);
       previous.disabled = selected === 0;
       next.disabled = selected >= rows.length - 1;
       const row = rows[selected];
       if (!row) { readout.replaceChildren(note("No activity in this range.")); return; }
       const partial = row.partial ?? row.bucket === (data.granularity === "hour"
         ? new Date(Date.now()).toISOString().slice(0, 13) : zoneDay(Date.now(), data.timeZone ?? "UTC"));
-      readout.replaceChildren(el("strong", `${bucketDisplay(row, data.timeZone)} · ${bucketZone(row, data.timeZone, data.timeZoneOffset)}${partial ? " · partial" : ""}`, partial ? "trend-partial" : ""),
+      readout.replaceChildren(el("strong", `${chartBucketLabel(row, data.timeZone)} · ${bucketZone(row, data.timeZone, data.timeZoneOffset)}${partial ? " · partial" : ""}`, partial ? "trend-partial" : ""),
         ...active.map((series) => el("span", `${series.label}: ${row[series.key] == null ? "Unavailable" : series.axis === "USD" ? money(row[series.key]) : number(row[series.key])}`)));
     }
     draw();
+    if (data.series.length) bindChartInteraction(plot, { count: data.series.length, defaultIndex: latestCompleteIndex(data.series),
+      label: "Factory Activity trends", onSelect: (index) => { selected = index; draw(); } });
     return root;
   }
   const s5PerDay = (data) => data?.s5BaselinePerDay ?? (data?.granularity === "day" ? data.s5BaselinePerBucket : undefined) ?? 53;
@@ -2548,7 +2598,7 @@ dialog.fleet-inspector {
   }
   function pulseSpark(values) {
     const chart = svg("svg", { class: "pulse-spark", viewBox: "0 0 88 28", fill: "none", stroke: "currentColor",
-      "stroke-width": "2.2", "stroke-linecap": "round", "aria-hidden": "true" });
+      "stroke-width": "2.2", "stroke-linecap": "round" });
     const valid = values.filter(Number.isFinite);
     if (!valid.length) return chart;
     const min = Math.min(...valid);
@@ -2564,9 +2614,20 @@ dialog.fleet-inspector {
     chart.append(svg("path", { d: path }));
     return chart;
   }
-  function pulseTile(label, value, values, href, className = "") {
+  function pulseTile(label, value, values, href, className = "", rows = []) {
     const tile = link("", href, `pulse-tile ${className}`.trim());
-    tile.append(el("span", label, "pulse-tile-label"), el("strong", value), pulseSpark(values));
+    const headline = el("strong", value);
+    headline.setAttribute("aria-live", "polite");
+    const spark = pulseSpark(values);
+    tile.append(el("span", label, "pulse-tile-label"), headline, spark);
+    if (rows.length) bindChartInteraction(spark, { count: rows.length, defaultIndex: latestCompleteIndex(rows), label: `${label} trend`,
+      onSelect: (index) => {
+        spark.dataset.selectedIndex = String(index);
+        headline.textContent = `${chartBucketLabel(rows[index])} · ${Number.isFinite(values[index])
+          ? (className === "pulse-tile-cost" ? money : number)(values[index]) : "No data"}`;
+      }, onHoverLeave: () => { headline.textContent = value; spark.dataset.selectedIndex = String(latestCompleteIndex(rows)); } });
+    if (value === "—") tile.append(el("span", className === "pulse-tile-cost"
+      ? "No metered spend or units in 7d" : "No shipped units recorded today", "pulse-tile-reason"));
     const valid = values.filter(Number.isFinite);
     if (valid.length && !compactQuery?.matches) {
       const format = className === "pulse-tile-cost" ? money : number;
@@ -2581,7 +2642,7 @@ dialog.fleet-inspector {
     active.sort((a, b) => Number(Boolean(b.blocker)) - Number(Boolean(a.blocker))
       || Number(b.quiet) - Number(a.quiet) || a.lane.name.localeCompare(b.lane.name));
     const blocked = active.filter(({ blocker }) => blocker).length;
-    const quiet = active.filter(({ quiet }) => quiet).length;
+    const quiet = active.filter(({ quiet, blocker }) => quiet && !blocker).length;
     const card = group("section", "pulse-lanes",
       group("div", "pulse-lanes-head", el("h3", "Lane Summary"), link(`All ${number(active.length)} lanes ›`, "#lanes")));
     for (const { lane, goal, blocker, quiet: isQuiet } of active.slice(0, 7)) {
@@ -2785,7 +2846,7 @@ dialog.fleet-inspector {
       interactions: number(today?.ownerInteractions), shipped: number(today?.shippedUnits), cost,
       metrics: [
         ["Today's spend", money(todayMetered(factory, now)), todayMetered(factory, now) === null
-          ? `${factory.spend?.missingReason ?? "No metered spend today; waiting for the spend feed"}${dashboard.spend?.observedAt
+          ? `No metered spend today; waiting for the spend feed${dashboard.spend?.observedAt
             ? ` · last spend update ${timestamp(dashboard.spend.observedAt)}` : ""}` : "", "#analytics/cost"],
         ["Failing open PRs", number(failures), failures === undefined ? "GitHub PR checks have not synced yet"
           : failures > 0 ? "open" : "all green", "#analytics/quality", failures > 0],
@@ -2871,8 +2932,8 @@ dialog.fleet-inspector {
         areasPanel.hidden = false;
         clearButton.setAttribute("aria-expanded", "true");
       }
-      const tiles = group("div", "pulse-tiles", pulseTile("Shipped today", data.shipped, data.shippedSeries, "#analytics"),
-        pulseTile("Cost / unit", data.cost, data.costSeries, "#analytics/cost", "pulse-tile-cost"));
+      const tiles = group("div", "pulse-tiles", pulseTile("Shipped today", data.shipped, data.shippedSeries, "#analytics", "", factory.series.slice(-7)),
+        pulseTile("Cost / unit", data.cost, data.costSeries, "#analytics/cost", "pulse-tile-cost", (factory.spendSeries ?? factory.series).slice(-7)));
       const stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
       const left = group("div", "pulse-col-left", ...(problems.length ? [problemsWrap] : []),
         ...(pending.length ? [group("div", "pulse-pending", pendingLink)] : []), stats, clearWrap);
@@ -3244,7 +3305,7 @@ dialog.fleet-inspector {
       const value = card.querySelector(".kpi-val")?.textContent;
       if (value != null && !value.includes("—") && value !== "NaN") continue;
       const foot = card.querySelector(".kpi-foot");
-      if (foot && /^(No |Waiting for |Owner interaction feed stopped|Adoption feed not synced)/.test(foot.textContent)) continue;
+      if (foot && /^(No |Waiting for |Owner interaction feed (stopped|not synced yet)|Adoption feed not synced)/.test(foot.textContent)) continue;
       const reason = missingKpiReason[card.querySelector(".kpi-lbl")?.textContent] ?? "No data available in this range";
       if (foot) foot.textContent = `${reason} · ${foot.textContent}`;
       else card.append(el("p", reason, "kpi-foot"));
@@ -3285,7 +3346,7 @@ dialog.fleet-inspector {
       return { ...row, partial: row.partial ?? (time < start || time + step > end) };
     });
   }
-  function drawAnalyticsBars(plot, values, rows, { baselineY, spacing, x, y }, color, comparing, prior = false) {
+  function drawAnalyticsBars(plot, values, rows, { baselineY, spacing, x, y }, color, comparing, prior = false, partialFill = "transparent") {
     const width = Math.min(25, spacing * (comparing ? 0.33 : 0.65));
     values.forEach((value, index) => {
       if (!Number.isFinite(value)) return;
@@ -3293,7 +3354,7 @@ dialog.fleet-inspector {
       const height = Math.max(1.5, baselineY - y(value));
       const offset = comparing ? (prior ? width * 0.56 : -width * 0.56) : 0;
       plot.append(svg("rect", { x: x(index) + offset - width / 2, y: baselineY - height, width, height, rx: 1,
-        fill: prior || partial ? "transparent" : color,
+        fill: partial && !prior ? partialFill : prior ? "transparent" : color,
         ...(prior || partial ? { stroke: color, "stroke-width": partial ? 1.8 : 1.2, "vector-effect": "non-scaling-stroke" } : {}),
         ...(partial ? { "stroke-dasharray": "3 2" } : {}),
       }));
@@ -3330,8 +3391,9 @@ dialog.fleet-inspector {
       }
     });
   }
-  function analyticsChart({ key, label, color, bars, format = number }, rows, prior, select, baseline, timeZone) {
+  function analyticsChart({ key, label, color, bars, format = number, coverageText, syncAt }, rows, prior, select, baseline, timeZone, defaultIndex) {
     const card = group("section", "band analytics-multiple", el("h2", label));
+    if (coverageText) card.append(note(coverageText));
     card.dataset.metric = key;
     if (!rows.length) {
       card.append(note("No buckets recorded."));
@@ -3354,7 +3416,14 @@ dialog.fleet-inspector {
     const y = (value) => baselineY - value / maximum * (baselineY - top);
     const geometry = { baselineY, spacing, x, y };
     const plot = svg("svg", { class: "analytics-plot", viewBox: `0 0 ${width} ${height}`,
-      preserveAspectRatio: "none", "aria-hidden": "true" });
+      preserveAspectRatio: "none" });
+    if (key === "pricedUsd") {
+      const pattern = svg("pattern", { id: "spend-partial-hatch", width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
+      pattern.append(svg("line", { x1: 0, x2: 0, y1: 0, y2: 6, stroke: "var(--trend-spend)", "stroke-width": 1.5, opacity: 0.45 }));
+      const defs = svg("defs", {});
+      defs.append(pattern);
+      plot.append(defs);
+    }
     const horizontal = (y, stroke, attrs = {}) => svg("line", { x1: 0, x2: width, y1: y, y2: y, stroke,
       "vector-effect": "non-scaling-stroke", ...attrs });
     for (const value of [maximum, maximum / 2, 0]) plot.append(horizontal(y(value), "var(--border)"));
@@ -3364,7 +3433,8 @@ dialog.fleet-inspector {
     const primary = `var(${color})`;
     if (bars) {
       if (prior.length) drawAnalyticsBars(plot, previous, prior, geometry, "var(--series-baseline)", true, true);
-      drawAnalyticsBars(plot, values, rows, geometry, primary, prior.length > 0);
+      drawAnalyticsBars(plot, values, rows, geometry, primary, prior.length > 0, false,
+        key === "pricedUsd" ? "url(#spend-partial-hatch)" : "transparent");
     } else {
       if (prior.length) drawAnalyticsLine(plot, previous, prior, geometry, "var(--series-baseline)", true);
       drawAnalyticsLine(plot, values, rows, geometry, primary);
@@ -3381,11 +3451,14 @@ dialog.fleet-inspector {
       ...(rows.length > 1 ? [el("span", tick(rows.at(-1)))] : []));
     const yAxis = group("div", "analytics-y", ...[maximum, maximum / 2, 0].map((value) => el("span", format(value))));
     const readout = el("div", "", "analytics-readout");
+    readout.setAttribute("aria-live", "polite");
     card.append(group("div", "analytics-axes", yAxis, plot, xAxis), readout);
-    if (Number.isFinite(baseline)) card.append(note(`Dotted line · Nov baseline ${number(baseline)} per bucket`));
+    bindChartInteraction(plot, { count: rows.length, defaultIndex, onSelect: select, label: `${label} chart` });
+    if (Number.isFinite(baseline)) card.append(note(`Dotted line · Fixed Nov baseline ${number(baseline)} per bucket`));
     function inspect(index) {
       const row = rows[index];
       card.dataset.selected = row.bucket;
+      plot.dataset.selectedIndex = String(index);
       marker.setAttribute("x1", x(index));
       marker.setAttribute("x2", x(index));
       const position = x(index) / width;
@@ -3394,11 +3467,15 @@ dialog.fleet-inspector {
       const partial = row.partial || prior[index]?.partial;
       const badge = partial ? pill("partial") : analyticsDelta(values[index], previous[index], { neutral: true });
       const date = bucketDisplay(row, timeZone).slice(0, 10);
-      const status = row.partial
+      const synced = syncAt && Number.isFinite(Date.parse(syncAt)) ? new Intl.DateTimeFormat("en-GB", {
+        timeZone: viewerTimeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      }).format(Date.parse(syncAt)) : null;
+      const status = row.partial && key === "pricedUsd" ? `in progress · ${synced ? `synced ${synced}` : "excluded from delta"}` : row.partial
         ? row.bucket.length === 13 ? "Partial hour · excluded from delta"
           : date === zoneDay(Date.now(), timeZone) ? "Today (partial · excluded from delta)" : "Partial bucket · excluded from delta"
         : prior[index]?.partial ? "Prior bucket partial · excluded from delta" : "";
-      readout.replaceChildren(el("strong", format(values[index])), ...(prior[index] ? [el("span", `vs ${format(previous[index])}`, "muted")] : []),
+      readout.replaceChildren(el("strong", `${chartBucketLabel(row, timeZone)} · ${format(values[index])}`),
+        ...(prior[index] ? [el("span", `vs ${format(previous[index])}`, "muted")] : []),
         ...(badge ? [badge] : []), ...(status ? [note(status)] : []));
     }
     return { card, inspect };
@@ -3406,7 +3483,7 @@ dialog.fleet-inspector {
   function analyticsMultiples(definitions, rows, prior, selection, { timeZone = "UTC", timeZoneOffset, baseline } = {}) {
     if (!rows.length) return analyticsGrid(...definitions.map((metric) => analyticsChart(metric, rows, prior).card));
     let index = rows.findIndex(({ bucket }) => bucket === selection.bucket);
-    if (index < 0) index = rows.length - 1;
+    if (index < 0) index = latestCompleteIndex(rows);
     const full = el("span", "", "analytics-scrub-full");
     const short = el("span", "", "analytics-scrub-short");
     const label = group("strong", "analytics-scrub-label", full, short);
@@ -3418,7 +3495,7 @@ dialog.fleet-inspector {
     const shortDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
     const day = (display) => shortDay.format(new Date(display.slice(0, 10)));
     const cards = definitions.map((metric) => analyticsChart(metric, rows, prior, select,
-      metric.key === "decisionPrompts" ? baseline : null, timeZone));
+      metric.key === "decisionPrompts" ? baseline : null, timeZone, latestCompleteIndex(rows)));
     function inspect() {
       const row = rows[index];
       const priorBucket = prior[index];
@@ -3447,7 +3524,7 @@ dialog.fleet-inspector {
     : `Headline changes compare complete days in ${zoneLabel(factory.timeZone, factory.timeZoneOffset)}.`);
   function analyticsDelivery(factory, delivery, rows, prior, selection) {
     const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c } = factory;
-    const through = factory.hourlyAvailable === false && i.observedThroughAt
+    const through = factory.hourlyAvailable !== true && i.observedThroughAt
       ? ` · through ${i.observedThroughAt.slice(11, 16)}Z` : "";
     const delta = prior.length ? delivery.completeDelta : null;
     const repoRows = delivery.mergedPrsByRepo.filter(({ current }) => prior.length || current > 0)
@@ -3466,7 +3543,7 @@ dialog.fleet-inspector {
           ? `${i.missingReason ?? "No owner interactions in this range"}${i.missingSince ? ` since ${timestamp(i.missingSince)}` : ""}`
           : `Fixed Nov baseline · ${number(s5PerDay(factory))}/day${through}`,
           { unit: "/ day", badge: completeDayBadge(delta, "decisionPrompts", "priorDecisionPrompts", true) }),
-        kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} completed · ${hoursText(c.medianHours)} median cycle`)),
+        kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} completed · ${c.medianHours == null ? "no timed goals" : `${hoursText(c.medianHours)} median cycle`}`)),
       analyticsMetaNote(bucketZoneLabel(factory)),
       ...(factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })]
         : delta ? [analyticsComparisonNote(factory, delta)] : []),
@@ -3570,7 +3647,11 @@ dialog.fleet-inspector {
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
       ...(factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })]
         : costDelta ? [analyticsMetaNote(`Period spend and unit cost use ${costDelta.completeDays} complete ${costDelta.completeDays === 1 ? "day" : "days"} in ${comparisonZone}.`)] : []),
-      analyticsMultiples(costSeries, factory.spendSeries ?? rows, prior, selection, factory.spendSeries ? {} : factory),
+      analyticsMultiples(costSeries.map((metric) => metric.key === "pricedUsd" ? {
+        ...metric, label: factory.granularity === "hour" ? "Hourly Metered Spend" : "Daily Metered Spend",
+        coverageText: `Exact-priced only${exactShare ? ` · ${exactShare}` : ""}`,
+        syncAt: estimate?.observedAt ?? estimate?.asOf,
+      } : metric), factory.spendSeries ?? rows, prior, selection, factory.spendSeries ? {} : factory),
       analyticsGrid(
         analyticsList("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), unavailable,
           ...(digest?.byLane.length ? [note("Today (prior 7d daily average)")] : [])),
@@ -6277,7 +6358,8 @@ dialog.fleet-inspector {
     };
     const sectionRow = (name, label, hint) => {
       const row = link("", `#settings/${name}`, "mrow page");
-      row.append(group("span", "grow", el("span", label, "t1")), ...(hint ? [hint] : []), icon("chev", "icon chev"));
+      row.append(group("span", "tile", icon(name === "health" ? "system" : name === "session" ? "session" : "appearance")),
+        group("span", "grow", el("span", label, "t1")), ...(hint ? [hint] : []), icon("chev", "icon chev"));
       return row;
     };
     const actionRow = (name, label, run) => {
@@ -6305,13 +6387,13 @@ dialog.fleet-inspector {
         }
         for (const [page, hint] of [["control", moreHint], ["system", systemHint]]) {
           const item = link(routes[page], `#${page}`, "settings-nav-item");
-          item.append(hint);
+          item.append(el("span", hint.textContent, "val"));
           nav.append(item);
         }
         target.append(group("div", "settings-shell", nav, pane));
       } else target.append(pane);
       if (active === "appearance") {
-        pane.append(el("h2", "Appearance", "section-heading"), group("div", "card",
+        pane.append(...(mobile ? [] : [el("h2", "Appearance", "section-heading")]), group("div", "card",
           preferenceField("Display mode", "", segments([["system", "System"], ["light", "Light"], ["dark", "Dark"]],
             theme, setTheme, "Display mode", "seg wide")),
           preferenceField("Desktop sidebar", "Left navigation rail on desktop",
@@ -6324,12 +6406,12 @@ dialog.fleet-inspector {
           group("div", "settings-field", el("strong", "Time zone"), el("span", viewerTimeZone),
             el("span", "Used for Home and Analytics daily buckets", "description"))));
       } else if (active === "health") {
-        pane.append(el("h2", "System & Health", "section-heading"), readouts,
+        pane.append(...(mobile ? [] : [el("h2", "System & Health", "section-heading")]), readouts,
           group("div", "card list", pageRow("system", systemHint)));
       } else {
         const session = group("div", "mrow", icon("session"), el("span", "Session", "lbl"),
           el("span", proxyAuth ? "Cloudflare Access" : "Local link", "val"));
-        pane.append(el("h2", "Session & Actions", "section-heading"), group("div", "card list", session,
+        pane.append(...(mobile ? [] : [el("h2", "Session & Actions", "section-heading")]), group("div", "card list", session,
           actionRow("search", "Command palette", openPalette), actionRow("copy", "Copy digest Markdown", copyDigest),
           actionRow("refresh", "Refresh now", refreshView),
           proxyAuth ? link("Open Legacy dashboard", "/legacy", "mrow")
@@ -6343,9 +6425,9 @@ dialog.fleet-inspector {
         healthHint.textContent = summary.availability?.latest?.ok === true ? "Healthy" : "Check status";
       });
     } else {
-      void read("/v1/health/summary").then((summary) => {
+      load(readouts, () => read("/v1/health/summary"), (summary) => {
         healthHint.textContent = summary.availability?.latest?.ok === true ? "Healthy" : "Check status";
-      }).catch(() => { healthHint.textContent = "Unavailable"; });
+      });
     }
     // Control pairings are an owner read that is never cached; a lost session still signs out through read().
     void read("/v1/m4/hosts").then(({ hosts }) => {

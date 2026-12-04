@@ -3131,7 +3131,8 @@ export class PlatformStore {
       const mergedPrsByRepo = this.all<AnalyticsSummary["delivery"]["mergedPrsByRepo"][number]>(`SELECT repository,
         count(*) FILTER (WHERE merged_at >= ?) AS current, count(*) FILTER (WHERE merged_at < ?) AS prior
         FROM github_merged_pr WHERE merged_at >= ? AND merged_at < ? GROUP BY repository
-        ORDER BY current DESC, prior DESC, repository ASC LIMIT 10`, from, priorTo, priorFrom, to);
+        HAVING count(*) FILTER (WHERE merged_at >= ?) > 0 OR count(*) FILTER (WHERE merged_at < ?) > 0
+        ORDER BY current DESC, prior DESC, repository ASC LIMIT 10`, from, priorTo, priorFrom, to, from, priorTo);
       const digest = this.get<{ payload_json: string }>("SELECT payload_json FROM spend_digest_readout ORDER BY date_utc DESC LIMIT 1");
       return {
         range, from, to, granularity, timeZone, timeZoneOffset, spendTimeZone, delivery: { priorRange, completeDelta, mergedPrsByRepo },

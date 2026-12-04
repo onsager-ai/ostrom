@@ -1990,6 +1990,10 @@ test("Analytics compares complete daily buckets at matching indices and ranks tr
   const today = store.readAnalyticsSummary({ from: "2026-12-04", to: "2026-12-05", granularity: "day" });
   assert.equal(today.delivery.priorRange?.series.length, 1);
   assert.equal(today.delivery.completeDelta, null);
+  store.upsertGitHubMergedPrs([{ repository: "org/gap", number: 99, mergedAt: "2026-12-03T18:00:00Z" }]);
+  const rollingToday = store.readAnalyticsSummary({ range: "today" });
+  assert.equal(rollingToday.delivery.mergedPrsByRepo.some(({ repository }) => repository === "org/gap"), false,
+    "a merge between the prior comparison cutoff and today must not produce a 0 (0) row");
   const clipped = store.readAnalyticsSummary({ from: "2026-12-02T12:00:00Z", to: "2026-12-03T12:00:00Z", granularity: "day" });
   assert.equal(clipped.delivery.completeDelta, null);
   assert(clipped.delivery.priorRange?.series.every(({ partial }) => partial));
