@@ -883,7 +883,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v26"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v27"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -3955,13 +3955,15 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   const [, spend, quality, adoption] = analyticsPanelsOf(view);
   assert(spend && quality && adoption);
   tabs[1]?.events.get("click")?.();
-  assert.match(previewText(spend), /Updated 6m ago · Semon.*Projected Today \(EOD\) \$17\.00 Today’s metered estimate so far/);
+  assert.match(previewText(spend), /Today So Far — Exact metered today.*Metered Spend — Exact metered · 7d/);
+  assert.doesNotMatch(previewText(spend), /Projected Today \(EOD\)|\$1,\d{3}(?:\.\d{2})?/);
+  assert.doesNotMatch(previewText(spend), /7d rollup/);
   assert.match(previewText(spend), /Yesterday \(Nov 30, final\) \$14\.00/);
   assert.match(previewText(spend), /7d \(Nov 24–Nov 30\) \$15\.00.*30d \(Nov 1–Nov 30\) unpriced.*Today \(Dec 1 UTC, partial\) · as of 08:54Z \$17\.00/);
   assert.match(previewText(spend), /\$15\.00 exact 20\.00% · proxy 20\.00% · range 20\.00% · 40% unpriced/);
   assert.match(previewText(spend), /unpriced exact 0\.00% · proxy 0\.00% · range 0\.00% · 100% unpriced/);
   assert.equal(previewText(spend).match(/exact 33\.34% · proxy 33\.33% · range 33\.33%(?! ·)/g)?.length, 2);
-  assert.match(previewText(spend), /Method shares are by token/);
+  assert.match(previewText(spend), /Combined list-equivalent rollups \(incl\. subscriptions & proxy pricing\)\. Method shares are by token/);
   assert.match(previewText(quality), /CI-Verified Merges.*CI Failure Rate/);
   const health = spend.querySelector("details");
   assert(health && !health.open);

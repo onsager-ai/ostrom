@@ -2942,18 +2942,20 @@ dialog.fleet-inspector {
       : note("Source freshness unavailable.");
     return group("details", "card data-health",
       group("summary", "", el("span", "All Rollup Windows & Data Health"), icon("chev")),
-      group("div", "spend-estimates", ...windows, note("Method shares are by token."), freshness));
+      group("div", "spend-estimates", note("Combined list-equivalent rollups (incl. subscriptions & proxy pricing). Method shares are by token."), ...windows, freshness));
   }
   const spendEstimateAt = (estimate) => [estimate.asOf, estimate.observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
   function analyticsCost(factory, { cost: { digest }, delivery }, dashboard, rows, prior, selection) {
     const { spend: estimate, sourceFreshness } = dashboard;
     const { spend } = factory;
     const delta = prior.length ? delivery.completeDelta : null;
-    const window = (key) => estimate.windows.find((item) => item.key === key);
-    const projection = digest?.eodProjection;
-    const projectedUsd = digest === null ? window("today")?.usdEst : projection?.combinedProjectedUsd ?? projection?.exactProjectedUsd;
-    const projectionLabel = digest === null ? "Today’s metered estimate so far"
-      : projection?.combinedProjectedUsd != null ? "Combined estimate" : projection?.exactProjectedUsd != null ? "Exact-priced estimate" : "Projection unavailable";
+    const spendRows = factory.spendSeries ?? rows;
+    const today = zoneDay(Date.now(), factory.timeZone);
+    const todayRows = factory.granularity === "hour"
+      ? spendRows.filter((row) => zoneDay(bucketTime(row.bucket), factory.timeZone) === today)
+      : [spendRows.slice().reverse().find((row) => row.partial) ?? spendRows.at(-1)].filter((row) => row !== undefined);
+    const todayMetered = todayRows.some((row) => row.pricedUsd !== null)
+      ? todayRows.reduce((total, row) => total + (row.pricedUsd ?? 0), 0) : null;
     const coverage = digest?.pricingCoverage?.pricedPct;
     const pricedShare = Number.isFinite(coverage) ? coverage / 100 : Number.isFinite(spend.unpricedShare) ? 1 - spend.unpricedShare : null;
     const drivers = (entries, name) => (entries ?? []).map((entry) => {
@@ -2966,8 +2968,8 @@ dialog.fleet-inspector {
     const plan = estimate.planSpend;
     return [
       analyticsKpis(
-        kpi("Projected Today (EOD)", money(projectedUsd), projectionLabel),
-        kpi("Metered Spend", money(spend.pricedUsd), window("7d")?.usdEst != null ? `7d rollup ${money(window("7d").usdEst)}` : "",
+        kpi("Today So Far", money(todayMetered), "Exact metered today"),
+        kpi("Metered Spend", money(spend.pricedUsd), `Exact metered · ${factory.range === "custom" ? "selected range" : factory.range}`,
           { badge: completeDayBadge(delta, "pricedUsd", "priorPricedUsd", true) }),
         kpi("Cost / Shipped Unit", money(spend.costPerUnit), "Metered spend per merged PR or completed goal",
           { badge: completeDayBadge(delta, "costPerUnit", "priorCostPerUnit", true) }),
