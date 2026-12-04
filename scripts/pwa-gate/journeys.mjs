@@ -45,25 +45,31 @@ async function openDetail(page, titleLink, title) {
   await heading(page.locator(".inbox-pane"), "Recommendation").waitFor();
 }
 
-async function homeDecision(page, kind, { phone }) {
+async function homeDecision(page, kind, { phone }, state) {
   const title = link(page.locator(".pulse-decisions"), internalTitle);
   await title.waitFor();
-  let before;
-  if (phone) {
-    await title.evaluate((node) => {
-      const { top, height } = node.getBoundingClientRect();
-      window.scrollTo(0, Math.max(0, window.scrollY + top - height - 80));
-    });
-    // Read scroll immediately before activation so an offscreen click cannot create a false pass.
-    await title.click({ trial: true });
-    before = await page.evaluate(() => window.scrollY);
-    assert(before > 4, "The decision title should remain reachable with Home scrolled");
-  }
+  // The collapsed Home content can fit within a taller phone viewport.
+  if (phone) await openHomeAlerts(page);
+  await page.evaluate(() => window.scrollTo(0, 24));
+  // Check the actual position after Playwright makes the title actionable.
+  await title.click({ trial: true });
+  const scroll = await page.evaluate(() => {
+    const root = document.scrollingElement;
+    return { max: root.scrollHeight - root.clientHeight, before: window.scrollY };
+  });
+  state.homeScroll = scroll;
+  fixture(!phone || scroll.max >= 20, "Expanded Home alerts must provide at least 20 px of phone scroll");
+  assert(scroll.before >= Math.min(scroll.max, 20),
+    `The decision title should be reachable with Home scrolled (scrollY ${scroll.before}, max ${scroll.max})`);
   await openDetail(page, title, internalTitle);
   await pressBack(page, kind, "Home");
   await at(page, "#home");
   await title.waitFor();
-  if (phone) await page.waitForFunction((y) => Math.abs(window.scrollY - y) <= 2, before);
+  try {
+    await page.waitForFunction((y) => Math.abs(window.scrollY - y) <= (y > 2 ? 2 : 0), scroll.before);
+  } finally {
+    scroll.after = await page.evaluate(() => window.scrollY);
+  }
 }
 
 async function pendingDecision(page, kind, { phone }) {
@@ -359,8 +365,8 @@ async function phoneChrome(page) {
 }
 
 const journeys = [
-  ["owner-home-app-back", "#home", (page, settings) => homeDecision(page, "app", settings)],
-  ["owner-home-browser-back", "#home", (page, settings) => homeDecision(page, "browser", settings)],
+  ["owner-home-app-back", "#home", (page, settings, state) => homeDecision(page, "app", settings, state)],
+  ["owner-home-browser-back", "#home", (page, settings, state) => homeDecision(page, "browser", settings, state)],
   ["owner-pending-app-back", "#home", (page, settings) => pendingDecision(page, "app", settings)],
   ["owner-pending-browser-back", "#home", (page, settings) => pendingDecision(page, "browser", settings)],
   ["owner-all-titles", "#home", allDecisionTitles],
@@ -402,7 +408,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       if (!response?.ok()) throw new Error(`Preview navigation returned HTTP ${response?.status()}`);
       state.status = "product-failure";
       await at(page, hash);
-      await check(page, { day, now, timeZone, phone });
+      await check(page, { day, now, timeZone, phone }, state);
       state.status = "passed";
     } catch (error) {
       if (error instanceof FixtureMissing) state.status = "setup-error";
