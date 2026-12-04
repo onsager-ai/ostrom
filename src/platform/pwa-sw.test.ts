@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
 const origin = "https://dashboard.example";
-const shellCache = "ostrom-shell-v25";
+const shellCache = "ostrom-shell-v26";
 const shellPaths = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-512-maskable.png",
   "/apple-touch-icon.png"];
 const contentTypes: Record<string, string> = { "/": "text/html; charset=utf-8", "/manifest.webmanifest": "application/manifest+json; charset=utf-8" };
@@ -113,7 +113,9 @@ test("the service worker precaches only a clean app shell and leaves API, legacy
   }
 
   for (const [path, options] of [
-    ["/v1/hosts", {}], ["/v1/m4/hosts", {}], ["/v1/decisions?status=all", {}], ["/legacy", { mode: "navigate" }],
+    ["/v1/hosts", {}], ["/v1/m4/hosts", {}],
+    ...["/v1/dashboard", "/v1/factory", "/v1/analytics/summary"].map((path) => [`${path}?tz=Asia%2FShanghai`, {}] as const),
+    ["/v1/decisions?status=all", {}], ["/legacy", { mode: "navigate" }],
     ["/preview", { mode: "navigate" }], ["/sw.js", {}], ["/?x=1", { mode: "navigate" }], ["/", { mode: "cors" }],
     ["/", { method: "POST", mode: "navigate" }], ["/manifest.webmanifest", { host: "https://elsewhere.example" }],
   ] as const) {

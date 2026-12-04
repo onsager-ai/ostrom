@@ -24,7 +24,7 @@ import { adoptionFreshness, readFactoryFreshness, readSemonFreshness, readSource
 import { readPlatformHealth } from "./policy-observer.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
-import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
+import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
   RecordFrictionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
@@ -180,7 +180,7 @@ export async function dispatchPlatformRequest(
   if (get && (route === "/v1/factory" || route === "/v1/analytics/summary")) {
     const options: FactoryRangeOptions = {};
     for (const [key, value] of query) {
-      if (key !== "range" && key !== "from" && key !== "to" && key !== "granularity") {
+      if (key !== "range" && key !== "from" && key !== "to" && key !== "granularity" && key !== "tz") {
         throw new PlatformValidationError("unexpected Factory query parameter");
       }
       if (options[key] !== undefined) throw new PlatformValidationError(`duplicate ${key}`);
@@ -238,13 +238,17 @@ export async function dispatchPlatformRequest(
     return ok(summary);
   }
   if (get && route === "/v1/dashboard") {
+    if (query.getAll("tz").length > 1) throw new PlatformValidationError("duplicate tz");
+    const zone = calendarZone(query.get("tz") ?? undefined);
     const now = new Date();
     const generatedAt = now.toISOString();
     const { since } = spendWindow("daily", now);
     const rollup = store.getSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon" }, since);
     const estimate = rollup?.dashboardEstimate;
     return ok({
-      ...readPlatformHealth(store, { now }),
+      ...readPlatformHealth(store, { now, zone }),
+      timeZone: zone.timeZone,
+      timeZoneOffset: zone.offsetAt(now.getTime()),
       generatedAt,
       availability: await readouts.readAvailability(now),
       build: readouts.build,

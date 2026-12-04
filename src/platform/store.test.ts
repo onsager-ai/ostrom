@@ -12,11 +12,12 @@ import { sha256Hex } from "./connector-protocol.ts";
 import { canonicalJson } from "./external-inbox-protocol.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor } from "./m4-write-policy.ts";
 import type { OperatorAction, PolicyErrorCode, VerifiedOwnerActor } from "./m4-write-policy.ts";
+import { readPlatformHealth } from "./policy-observer.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport, pilotSha } from "./pilot-attempts.fixture.ts";
 import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
-import { DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "./store.ts";
+import { DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError, calendarZone } from "./store.ts";
 import type { CreateDecisionInput, T3HostUpdate, T3PrInput } from "./store.ts";
 import { telegramAuditActions } from "./telegram-protocol.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
@@ -2141,10 +2142,10 @@ test("windowed Factory KPIs use half-open timestamps and retain hourly source co
   assert.equal(metrics.hourlyAvailable, true);
   assert.equal(metrics.s5BaselinePerBucket, 2.2);
   assert.deepEqual(metrics.series, [
-    { bucket: "2026-11-30T08", label: "11-30 08:00", mergedPrs: 1, completedGoals: 0, shippedUnits: 1,
+    { bucket: "2026-11-30T08", label: "11-30 08:00", partial: false, mergedPrs: 1, completedGoals: 0, shippedUnits: 1,
       pricedUsd: null, pricedSteps: null, unpricedSteps: null, costPerUnit: null,
       typedMessages: 4, cardAnswers: 2, cardPrompts: 2, secretPrompts: 1, secretSaved: 1, decisionPrompts: 3, ownerInteractions: 7 },
-    { bucket: "2026-11-30T09", label: "11-30 09:00", mergedPrs: 0, completedGoals: 1, shippedUnits: 1,
+    { bucket: "2026-11-30T09", label: "11-30 09:00", partial: false, mergedPrs: 0, completedGoals: 1, shippedUnits: 1,
       pricedUsd: null, pricedSteps: null, unpricedSteps: null, costPerUnit: null,
       ...zero, cardPrompts: 0, decisionPrompts: 0, ownerInteractions: 0 },
   ]);
@@ -2278,6 +2279,127 @@ test("Factory spend uses UTC buckets, step coverage and shipped units", (t) => {
   assert.equal(pricedWithoutUnits.series[0]?.pricedUsd, 4);
   assert.equal(pricedWithoutUnits.series[0]?.costPerUnit, null);
   assert.equal(pricedWithoutUnits.spend.costPerUnit, null);
+});
+
+const zeroInteractions = { typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+function utcHours(from: string, through: string) {
+  const start = Date.parse(from);
+  return Array.from({ length: (Date.parse(through) - start) / 3_600_000 + 1 },
+    (_, index) => new Date(start + index * 3_600_000).toISOString().slice(0, 13));
+}
+
+test("Factory and dashboard use viewer calendar dates for exact events and UTC hourly interactions", (t) => {
+  let now = "2026-12-01T12:00:00Z";
+  const store = memory(t, () => now);
+  const lane = laneWithOwner(store, "delivery", "environment/thread-owner");
+  store.setGoalAsOwner(lane.slug, "thread-owner", { ...ownerGoalInput, weekStart: "2026-11-30" });
+  store.upsertT3HostState({ hostId: "east", label: "East", mcpUrl: "https://t3.example/mcp",
+    originNamespace: null, connectionState: "connected" });
+  const repository = "fixture/project";
+  now = "2026-12-03T18:00:00Z";
+  store.completeGoalAsOwner(lane.slug, "thread-owner");
+  store.upsertGitHubMergedPrs([
+    { number: 1, repository, mergedAt: "2026-12-03T15:59:59.999Z" },
+    { number: 2, repository, mergedAt: now },
+  ]);
+  store.recordT3Wait({ hostId: "east", threadId: "thread", requestId: "card", occurredAt: now,
+    kind: "user_input", questions: [{ question: "Continue?" }] });
+
+  assert.equal(store.readFactoryMetricsForRange({ tz: "Asia/Shanghai" }, "2026-12-03T18:01:00Z").series.at(-1)?.decisionPrompts, 1);
+  const hours = utcHours("2026-11-20T00:00:00Z", now);
+  store.upsertOwnerInteractionRollup({ hostId: "east", coverageStartAt: "2026-11-20T00:00:00Z",
+    days: [{ day: "2026-12-03", ...zeroInteractions, typedMessages: 1 }],
+    hours: hours.map((hourUtc) => ({ hourUtc, ...zeroInteractions, typedMessages: Number(hourUtc === "2026-12-03T18") })) });
+  for (const [tz, lastDay, offset, merges, numbers] of [
+    ["UTC", "2026-12-03", "UTC", 2, [1, 2]],
+    ["Asia/Shanghai", "2026-12-04", "UTC+8", 1, [2]],
+    ["America/New_York", "2026-12-03", "UTC-5", 2, [1, 2]],
+  ] as const) {
+    const result = store.readFactoryMetricsForRange({ tz }, now);
+    const last = result.series.at(-1)!;
+    assert.deepEqual([result.timeZone, result.timeZoneOffset], [tz, offset]);
+    assert.deepEqual([last.bucket, last.mergedPrs, last.completedGoals, last.ownerInteractions, last.partial], [lastDay, merges, 1, 1, true]);
+    const health = readPlatformHealth(store, { now, zone: calendarZone(tz) });
+    assert.deepEqual(health.mergedPrsToday.map(({ number }) => number), numbers);
+    assert.deepEqual(health.ownerQuestionCardsByDay.at(-1), { day: lastDay, count: 1 });
+    const analytics = store.readAnalyticsSummary({ tz }, now);
+    assert.deepEqual(analytics.delivery.mergedPrsByRepo, [{ repository, current: 2, prior: 0 }]);
+    assert.equal(analytics.delivery.completeDelta?.completeDays, 6);
+    assert.equal(analytics.delivery.completeDelta?.mergedPrs, tz === "Asia/Shanghai" ? 1 : 0);
+    assert.equal(analytics.delivery.completeDelta?.completedGoals, 0);
+  }
+  assert.equal(store.readFactoryMetricsForRange({ tz: "Asia/Shanghai" }, now).series.at(-2)?.partial, false);
+  assert.equal(store.readFactoryMetricsForRange({ tz: "UTC" }, now).series.at(-1)?.bucket, "2026-12-03");
+  assert.throws(() => store.readFactoryMetricsForRange({ tz: "+08:00" }), PlatformValidationError);
+});
+
+test("local daily interactions require every retained host-hour, including 23- and 25-hour DST days", (t) => {
+  for (const [day, from, to, through, count, afterOffset] of [
+    ["2026-03-08", "2026-03-08T05:00:00.000Z", "2026-03-09T04:00:00.000Z", "2026-03-09T03:00:00.000Z", 23, "UTC-4"],
+    ["2026-11-01", "2026-11-01T04:00:00.000Z", "2026-11-02T05:00:00.000Z", "2026-11-02T04:00:00.000Z", 25, "UTC-5"],
+  ] as const) {
+    const store = memory(t, () => to);
+    const tz = "America/New_York";
+    const options = { from: day, to: offsetDay(day, 1), tz, granularity: "day" };
+    const hours = utcHours(from, through).map((hourUtc) => ({ hourUtc, ...zeroInteractions, typedMessages: 1 }));
+    const source = { coverageStartAt: from, days: [{ day, ...zeroInteractions, typedMessages: 800 }] };
+    store.upsertOwnerInteractionRollup({ ...source, hostId: "east", hours });
+    store.upsertOwnerInteractionRollup({ ...source, hostId: "west", hours: hours.slice(1) });
+    const missing = store.readFactoryMetricsForRange(options);
+    assert.deepEqual([missing.from, missing.to, missing.series[0]?.ownerInteractions], [from, to, null]);
+    store.upsertOwnerInteractionRollup({ ...source, hostId: "west", hours: hours.slice(0, 1) });
+    const complete = store.readFactoryMetricsForRange(options);
+    assert.equal(complete.timeZoneOffset, afterOffset);
+    assert.equal(complete.series[0]?.ownerInteractions, count * 2);
+    assert.equal(complete.series[0]?.partial, false);
+    const preset = store.readFactoryMetricsForRange({ range: "7d", tz });
+    assert.equal(preset.series.length, 7);
+    const prior = store.readAnalyticsSummary({ range: "7d", tz }).delivery.priorRange;
+    assert.equal(prior?.series.length, 7);
+    assert.equal(prior?.to, preset.from);
+  }
+
+  const store = memory(t, () => "2026-12-03T19:00:00Z");
+  const day = "2026-10-05";
+  store.upsertOwnerInteractionRollup({ hostId: "east", coverageStartAt: "2026-10-01T00:00:00Z",
+    days: [{ day, ...zeroInteractions, typedMessages: 7 }],
+    hours: [{ hourUtc: `${day}T18`, ...zeroInteractions, typedMessages: 7 }] });
+  const range = { from: day, to: offsetDay(day, 1), granularity: "day" };
+  assert.equal(store.readFactoryMetricsForRange(range).series[0]?.ownerInteractions, 7);
+  assert.equal(store.readFactoryMetricsForRange({ ...range, tz: "Asia/Shanghai" }).series[0]?.ownerInteractions, null);
+});
+
+test("local spend uses a single series for full hourly coverage and otherwise uses separate UTC days", (t) => {
+  const now = "2026-12-03T18:59:00Z";
+  const store = memory(t, () => now);
+  const rollup: SpendRollup = { scopeKind: "team", scopeId: null, period: "daily", source: "semon", ...spendWindow("daily", now),
+    observedAt: now, sessionCount: 1, unpricedCount: 0, incompleteCount: 0, usdEst: 50, sourceReportedUsd: null,
+    billedUsd: null, preferredUsd: 50, coverage: "partial", snapshotId: null, asOf: null };
+  const bucket = (key: string, granularity: "hour" | "day", pricedUsd: number): SpendBucketRollup => ({
+    granularity, bucket: key, source: "semon", pricedSteps: 1, unpricedSteps: 0, pricedUsd, observedAt: now,
+  });
+  const hours = utcHours("2026-12-02T16:00:00Z", "2026-12-03T18:00:00Z").map((key) => bucket(key, "hour", 1));
+  store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-12-03", "day", 50), ...hours.slice(1)] });
+  store.upsertGitHubMergedPrs([{ number: 1, repository: "fixture/project", mergedAt: "2026-12-03T18:00:00Z" }]);
+  const options = { from: "2026-12-03", to: "2026-12-05", granularity: "day", tz: "Asia/Shanghai" };
+  const fallback = store.readFactoryMetricsForRange(options);
+  assert.equal(fallback.spendTimeZone, "UTC");
+  assert(fallback.series.every(({ pricedUsd, costPerUnit }) => pricedUsd === null && costPerUnit === null));
+  assert.deepEqual(fallback.spendSeries?.filter(({ pricedUsd }) => pricedUsd !== null).map(({ bucket, pricedUsd, costPerUnit }) =>
+    [bucket, pricedUsd, costPerUnit]), [["2026-12-03", 50, 50]]);
+  assert.equal(fallback.spend.pricedUsd, 50);
+
+  store.upsertSpendRollup({ ...rollup, buckets: hours.slice(0, 1) });
+  const local = store.readFactoryMetricsForRange(options);
+  assert.equal(local.spendTimeZone, "Asia/Shanghai");
+  assert.equal(local.spendSeries, undefined);
+  assert.deepEqual(local.series.map(({ bucket, pricedUsd, costPerUnit }) =>
+    [bucket, pricedUsd, costPerUnit]), [["2026-12-03", 24, null], ["2026-12-04", 3, 3]]);
+  assert.equal(store.readAnalyticsSummary(options).spendTimeZone, "Asia/Shanghai");
+  const hourly = store.readFactoryMetricsForRange({ range: "24h", tz: "Asia/Shanghai" });
+  assert.equal(hourly.spendTimeZone, "Asia/Shanghai");
+  assert.deepEqual(hourly.series.slice(-1).map(({ bucket, label, pricedUsd }) =>
+    [bucket, label, pricedUsd]), [["2026-12-03T18", "12-04 02:00", 1]]);
 });
 
 test("syncing digest reminders updates open rows and resolves only omitted items from that source", (t) => {

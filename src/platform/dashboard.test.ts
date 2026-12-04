@@ -172,6 +172,12 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
         "/v1/decisions?status=all", "/v1/adoption/detail?kind=product&key=example"]) {
         assert.equal((await read(url, path, headers)).status, 200);
       }
+      for (const path of ["/v1/dashboard", "/v1/factory", "/v1/analytics/summary"]) {
+        const zoned = await read(url, `${path}?tz=America%2FNew_York`, headers);
+        assert.equal(zoned.status, 200);
+        assert.equal(JSON.parse(zoned.body).timeZone, "America/New_York");
+        assert.equal((await read(url, `${path}?tz=Bad%2FZone`, headers)).status, 400);
+      }
       const hosts = await read(url, "/v1/hosts", { ...headers, origin: url.origin });
       assert.equal(hosts.status, 200);
       assert.equal(hosts.headers["cache-control"], "no-store");
@@ -877,7 +883,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal(worker.headers["content-type"], "text/javascript; charset=utf-8");
   assert.equal(worker.headers["cache-control"], "no-store");
   assert.equal(worker.headers["service-worker-allowed"], "/");
-  assert.match(worker.body, /const shellCache = "ostrom-shell-v25"/);
+  assert.match(worker.body, /const shellCache = "ostrom-shell-v26"/);
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
@@ -1029,8 +1035,8 @@ test("preview sets the app viewport and keeps form fields above the iOS focus-zo
 const accessCacheScope = "a".repeat(24);
 
 async function previewFunctions(proxy: boolean, responseFor: (path: string, options: RequestInit) => unknown = () => ({ status: "approved" }),
-  { hash, blockedStorage = false, mobile = false, globals = {}, respond, storage = new Map<string, string>() }: {
-    hash?: string; blockedStorage?: boolean; mobile?: boolean; globals?: Record<string, unknown>;
+  { hash, blockedStorage = false, mobile = false, timeZone = "UTC", globals = {}, respond, storage = new Map<string, string>() }: {
+    hash?: string; blockedStorage?: boolean; mobile?: boolean; timeZone?: string; globals?: Record<string, unknown>;
     respond?: (path: string, options: RequestInit) => object | undefined;
     storage?: Map<string, string>;
   } = {}) {
@@ -1136,6 +1142,11 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
       setItem(key: string, value: string) { if (blockedStorage) throw new Error("Storage blocked"); storage.set(key, value); },
     },
     history,
+    Intl: { NumberFormat: Intl.NumberFormat, DateTimeFormat: class extends Intl.DateTimeFormat {
+      constructor(locales?: string | string[], options?: Intl.DateTimeFormatOptions) {
+        super(locales, { timeZone, ...options });
+      }
+    } },
     location, URL, URLSearchParams, AbortSignal,
     async fetch(path: string, options: RequestInit) {
       calls.push({ path, options });
@@ -1919,7 +1930,7 @@ test("daily activity labels the latest UTC day as partial and gives completed ba
     assert.equal(bars.at(-1)?.attrs.get("fill"), "none");
     assert.equal(bars.at(-1)?.attrs.get("stroke"), "var(--series-blue)");
     assert.equal(bars.at(-1)?.attrs.get("stroke-dasharray"), "4 2");
-    assert.match(previewText(chart), /Today \(partial\).*Today \(partial\) · 2026-12-03 UTC/);
+    assert.match(previewText(chart), /Today \(partial\).*Today \(partial\) · 2026-12-03 · UTC/);
     const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
     const blue = /--series-blue: light-dark\(#([\da-f]{6})/i.exec(html)?.[1];
     assert(blue);
@@ -2021,11 +2032,60 @@ function analyticsFixture(t: TestContext) {
     const options = Object.fromEntries(url.searchParams);
     if (url.pathname === "/v1/analytics/summary") return store.readAnalyticsSummary(options);
     if (url.pathname === "/v1/factory") return store.readFactoryMetricsForRange(options);
-    if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), generatedAt: now };
+    if (url.pathname === "/v1/dashboard") return { ...Object(fixture.responseFor(url.pathname)), generatedAt: now };
     return fixture.responseFor(path);
   };
   return { responseFor, globals: { Date: FixedDate } };
 }
+
+test("viewer zone flows through Home, Analytics and the IndexedDB snapshot keys", async (t) => {
+  const fixture = analyticsFixture(t);
+  const timeZone = "Asia/Shanghai";
+  const cache = fakeIndexedDb();
+  const globals = { ...fixture.globals, indexedDB: cache.api };
+  const browser = await previewFunctions(true, fixture.responseFor, { hash: "#home", timeZone, globals });
+  await browserTurn();
+  assert.match(previewText(browser.element("view")), /Days in Asia\/Shanghai, UTC\+8/);
+  browser.navigate("#analytics");
+  await browserTurn();
+  const view = browser.element("view");
+  const [delivery, cost, , adoption] = analyticsPanelsOf(view);
+  assert(delivery && cost && adoption);
+  assert.match(previewText(delivery), /Days in Asia\/Shanghai, UTC\+8/);
+  assert.match(previewText(delivery), /Inspecting 2026-12-03.* · Asia\/Shanghai, UTC\+8/);
+  assert.match(previewText(cost), /Days in UTC \(daily spend rollups\)/);
+  assert.match(previewText(adoption), /Days in UTC \(GitHub Traffic API\)/);
+  for (const path of ["/v1/factory?range=7d&tz=Asia%2FShanghai", "/v1/analytics/summary?tz=Asia%2FShanghai",
+    "/v1/dashboard?tz=Asia%2FShanghai"]) {
+    assert(browser.calls.some((call) => call.path === path), path);
+    assert(cache.state.records.has(path), path);
+  }
+  assert(!cache.state.records.has("/v1/dashboard"));
+
+  const ranges = delivery.querySelector(".seg")?.querySelectorAll("button");
+  ranges?.find(({ textContent }) => textContent === "Custom")?.events.get("click")?.();
+  const form = delivery.querySelector(".custom-bar");
+  const [from, to] = form?.querySelectorAll("input") ?? [];
+  assert(form && from && to);
+  from.value = "2026-12-02";
+  to.value = "2026-12-03";
+  Reflect.apply(form.events.get("submit")!, null, [{ preventDefault() {} }]);
+  await browserTurn();
+  for (const path of ["/v1/factory", "/v1/analytics/summary"]) {
+    assert(browser.calls.some((call) => call.path === `${path}?from=2026-12-02&to=2026-12-04&granularity=day&tz=Asia%2FShanghai`));
+  }
+  ranges?.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(cost), /Hours in Asia\/Shanghai, UTC\+8/);
+  assert.match(previewText(cost), /Inspecting 2026-12-03 16:00 · Asia\/Shanghai, UTC\+8/);
+
+  const css = (await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8")).split("<style>")[1]?.split("</style>")[0] ?? "";
+  assert.match(css, /\.analytics-panel, \.analytics-body, \.analytics-controls \{[^}]*font-size: 15px/);
+  assert.match(css, /\.analytics-panel :is\([^)]*\.unit[^)]*\) \{ font-size: 15px/);
+  for (const [, , rule = ""] of css.matchAll(/([^{}]*\.analytics[^{}]*)\{([^{}]*)\}/g)) {
+    assert.doesNotMatch(rule, /font-size:\s*(?:[0-9]|1[0-4])px\b/);
+  }
+});
 
 test("Delivery renders all seven measures once and scrubs every chart from any bucket or arrow", async (t) => {
   const fixture = analyticsFixture(t);
@@ -2043,12 +2103,12 @@ test("Delivery renders all seven measures once and scrubs every chart from any b
   assert(cards.every((card) => card.querySelector("svg")?.querySelectorAll("text").length === 0));
   assert.match(previewText(cards[6]!), /Dotted line · Nov baseline 53 per bucket/);
   const scrub = delivery.querySelector(".analytics-scrub-label");
-  assert.match(scrub?.textContent ?? "", /Inspecting 2026-12-03 vs 2026-11-26 UTC/);
+  assert.match(scrub?.textContent ?? "", /Inspecting 2026-12-03 vs 2026-11-26 · UTC/);
   const hits = cards[4]?.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit") ?? [];
   assert.equal(hits.length, 7);
   hits[1]?.events.get("click")?.();
   assert(cards.every(({ dataset }) => dataset.selected === "2026-11-28"));
-  assert.match(scrub?.textContent ?? "", /Inspecting 2026-11-28 vs 2026-11-21 UTC/);
+  assert.match(scrub?.textContent ?? "", /Inspecting 2026-11-28 vs 2026-11-21 · UTC/);
   const previous = delivery.querySelectorAll("button").find(({ attrs }) => attrs.get("aria-label") === "Previous bucket");
   const next = delivery.querySelectorAll("button").find(({ attrs }) => attrs.get("aria-label") === "Next bucket");
   assert(previous && next);
@@ -2061,7 +2121,7 @@ test("Delivery renders all seven measures once and scrubs every chart from any b
   const compare = delivery.querySelector(".analytics-toggle");
   compare?.events.get("click")?.();
   assert.equal(compare?.attrs.get("aria-pressed"), "false");
-  assert.equal(delivery.querySelector(".analytics-scrub-label")?.textContent, "Inspecting 2026-11-28 UTC");
+  assert.equal(delivery.querySelector(".analytics-scrub-label")?.textContent, "Inspecting 2026-11-28 · UTC");
   const ranges = delivery.querySelector(".seg")?.querySelectorAll("button") ?? [];
   ranges.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
   await browserTurn();
@@ -2097,7 +2157,7 @@ test("Analytics draws partial bars and lines and only compares complete days in 
   assert.match(headlines[0] ?? "", /Shipped Units 0% \(6d\) 3/);
   assert.match(headlines[1] ?? "", /Interactions \/ Unit -25% \(6d\)/);
   assert.match(headlines[2] ?? "", /Decision Prompts 0% \(6d\).*\/ day.*Nov baseline 53\/day/);
-  assert.match(previewText(delivery), /Headline changes compare complete UTC days/);
+  assert.match(previewText(delivery), /Headline changes compare complete days in UTC/);
 });
 
 test("flexible Factory trends select eight series, retain exact values and persist only preferences", async () => {
@@ -2174,7 +2234,7 @@ test("flexible Factory trends scale the Nov baseline and sub-dollar USD without 
   ] });
   const hourlyReadout = previewNodes(hourlyChart).find((node) => node.className === "trend-readout");
   assert(hourlyReadout);
-  assert.match(previewText(hourlyReadout), /2026-11-28 09:00 UTC/);
+  assert.match(previewText(hourlyReadout), /2026-11-28 09:00 · UTC/);
 });
 
 test("flexible Factory trends round count and USD axes up to readable ticks", async () => {
@@ -3628,7 +3688,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v25", "ostrom-shell-v18", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v26", "ostrom-shell-v18", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"],
       ["ostrom-preview-theme", "system"], ["ostrom-preview-trends-series", '["shippedUnits"]'],
