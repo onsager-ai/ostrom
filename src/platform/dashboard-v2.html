@@ -1868,7 +1868,7 @@ dialog.fleet-inspector {
             path += `${contiguous ? "L" : "M"}${x} ${y(value)} `;
             if (shape === "line") {
               // Draw isolated samples even when both adjacent observations are unavailable.
-              graphic.append(svg("line", { x1: x, x2: x, y1: y(value), y2: y(value) + .1,
+              graphic.append(svg("line", { x1: x, x2: x, y1: y(value), y2: y(value) + .1, fill: "none",
                 stroke: color, "stroke-linecap": "round", "stroke-width": 3, "vector-effect": "non-scaling-stroke" }));
             }
             contiguous = true;

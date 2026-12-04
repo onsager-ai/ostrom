@@ -127,7 +127,7 @@ function inspectPage() {
   for (const element of scope.querySelectorAll(nonText)) {
     if (!participates(element)) continue;
     const computed = style(element);
-    const foreground = element instanceof SVGElement ? (computed.fill === "none" ? computed.stroke : computed.fill)
+    const foreground = element instanceof SVGElement ? (element.localName === "line" || computed.fill === "none" ? computed.stroke : computed.fill)
       : element.classList.contains("dash") ? computed.borderTopColor : computed.backgroundColor;
     if (!foreground || foreground === "none") continue;
     graphicsSamples++;
