@@ -12,8 +12,7 @@ const entry = fileURLToPath(new URL("../../scripts/promote-ostrom.mjs", import.m
 const hostScript = fileURLToPath(new URL("../../scripts/promote-ostrom-host.sh", import.meta.url));
 const repository = "https://github.com/onsager-ai/ostrom";
 const runsUrl = repository + "/actions/runs";
-const ci = { id: 10, file: "ci.yml", job: "check" };
-const pwa = { id: 20, file: "pwa-gate.yml", job: "pwa-gate" };
+const workflowId = 10;
 
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "promote-ostrom-"));
@@ -82,24 +81,23 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
     FIXTURE_MARKER: marker, FIXTURE_BLOCK_RESTART: blockRestart, FIXTURE_NPM_MARKER: npmMarker,
     FIXTURE_REQUESTS: requests, FIXTURE_SHA: candidate,
   };
-  const workflow = ({ id, file }: typeof ci, overrides: object = {}) => ({
-    id, path: `.github/workflows/${file}`, head_sha: candidate, event: "push", head_branch: "main",
-    run_number: 1, run_attempt: 2, status: "completed", conclusion: "success", html_url: `${runsUrl}/${id}`,
+  const workflow = (overrides: object = {}) => ({
+    id: workflowId, path: ".github/workflows/ci.yml", head_sha: candidate, event: "push", head_branch: "main",
+    run_number: 1, run_attempt: 2, status: "completed", conclusion: "success", html_url: `${runsUrl}/${workflowId}`,
     ...overrides,
   });
-  const job = ({ id, job }: typeof ci, overrides: object = {}) => ({
-    name: job, head_sha: candidate, status: "completed", conclusion: "success", html_url: `${runsUrl}/${id}/job/${id}0`,
+  const job = (name: "check" | "pwa-gate", overrides: object = {}) => ({
+    name, head_sha: candidate, status: "completed", conclusion: "success",
+    html_url: `${runsUrl}/${workflowId}/job/${name === "check" ? 100 : 200}`,
     ...overrides,
   });
 
-  function run({ ciRuns = [workflow(ci)], pwaRuns = [workflow(pwa)], ciJobs = [job(ci)], pwaJobs = [job(pwa)],
+  function run({ ciRuns = [workflow()], ciJobs = [job("check"), job("pwa-gate")],
     dryRun = false, explicitSha = true } = {}) {
     const base = "repos/onsager-ai/ostrom/actions";
     const responses = {
-      [`${base}/workflows/ci.yml/runs`]: [{ workflow_runs: ciRuns }],
-      [`${base}/workflows/pwa-gate.yml/runs`]: [{ workflow_runs: [] }, { workflow_runs: pwaRuns }],
-      [`${base}/runs/10/attempts/2/jobs`]: [{ jobs: ciJobs }],
-      [`${base}/runs/20/attempts/2/jobs`]: [{ jobs: pwaJobs }],
+      [`${base}/workflows/ci.yml/runs`]: [{ workflow_runs: [] }, { workflow_runs: ciRuns }],
+      [`${base}/runs/${workflowId}/attempts/2/jobs`]: [{ jobs: ciJobs }],
     };
     const args = ["--target-dir", checkout, "--db-path", database, "--restart-cmd", restart];
     if (explicitSha) args.push("--sha", candidate);
@@ -131,19 +129,18 @@ test("promotion requires a push-to-main workflow on the exact SHA for both jobs"
   for (const overrides of [
     { event: "pull_request" }, { head_branch: "feature" }, { head_sha: target.previous }, { path: ".github/workflows/other.yml" },
   ]) {
-    refuseBeforeBackup(target, target.run({ ciRuns: [target.workflow(ci, overrides)] }), /ci \/ check: missing push-to-main run/);
-    refuseBeforeBackup(target, target.run({ pwaRuns: [target.workflow(pwa, overrides)] }), /pwa-gate: missing push-to-main run/);
+    refuseBeforeBackup(target, target.run({ ciRuns: [target.workflow(overrides)] }), /ci: missing push-to-main run/);
   }
 });
 
 test("a failing main-push PWA flow refuses the rollout even when a newer PR run passed", (t) => {
   const target = fixture(t);
   const result = target.run({
-    pwaRuns: [target.workflow(pwa, { event: "pull_request", run_number: 3 }),
-      target.workflow(pwa, { conclusion: "failure", run_number: 2 })],
-    pwaJobs: [target.job(pwa, { conclusion: "failure" })],
+    ciRuns: [target.workflow({ event: "pull_request", run_number: 3 }),
+      target.workflow({ conclusion: "failure", run_number: 2 })],
+    ciJobs: [target.job("check"), target.job("pwa-gate", { conclusion: "failure" })],
   });
-  refuseBeforeBackup(target, result, /PWA Release Gate \/ pwa-gate: job status=completed conclusion=failure.*\/runs\/20\/job\/200/);
+  refuseBeforeBackup(target, result, /ci \/ pwa-gate: job status=completed conclusion=failure.*\/runs\/10\/job\/200/);
   assert.match(result.stdout, /ci \/ check: status=completed conclusion=success/);
   assert.doesNotMatch(result.stderr, /missing push-to-main/);
 });
@@ -152,23 +149,23 @@ test("workflow and job status must both be completed and successful on the curre
   const target = fixture(t);
   for (const status of ["queued", "in_progress"]) {
     refuseBeforeBackup(target, target.run({
-      pwaRuns: [target.workflow(pwa, { run_number: 2, status, conclusion: null }), target.workflow(pwa)],
-    }), new RegExp(`pwa-gate: workflow status=${status} conclusion=null.*?/runs/20`));
+      ciRuns: [target.workflow({ run_number: 2, status, conclusion: null }), target.workflow()],
+    }), new RegExp(`ci: workflow status=${status} conclusion=null.*?/runs/10`));
   }
   for (const conclusion of ["failure", "skipped", "neutral", "cancelled", "timed_out"]) {
-    refuseBeforeBackup(target, target.run({ ciJobs: [target.job(ci, { conclusion })] }),
+    refuseBeforeBackup(target, target.run({ ciJobs: [target.job("check", { conclusion })] }),
       new RegExp(`ci / check: job status=completed conclusion=${conclusion}.*?/runs/10/job/100`));
   }
-  refuseBeforeBackup(target, target.run({ ciRuns: [target.workflow(ci, { conclusion: "failure" })] }),
-    /ci \/ check: workflow status=completed conclusion=failure/);
+  refuseBeforeBackup(target, target.run({ ciRuns: [target.workflow({ conclusion: "failure" })] }),
+    /ci: workflow status=completed conclusion=failure/);
 });
 
 test("promotion refuses missing, ambiguous and stale jobs", (t) => {
   const target = fixture(t);
-  for (const pwaJobs of [[], [target.job(pwa, { head_sha: target.previous })]]) {
-    refuseBeforeBackup(target, target.run({ pwaJobs }), /pwa-gate: missing job on the exact SHA/);
+  for (const pwaJobs of [[], [target.job("pwa-gate", { head_sha: target.previous })]]) {
+    refuseBeforeBackup(target, target.run({ ciJobs: [target.job("check"), ...pwaJobs] }), /pwa-gate: missing job on the exact SHA/);
   }
-  refuseBeforeBackup(target, target.run({ pwaJobs: [target.job(pwa), target.job(pwa)] }),
+  refuseBeforeBackup(target, target.run({ ciJobs: [target.job("check"), target.job("pwa-gate"), target.job("pwa-gate")] }),
     /pwa-gate: multiple jobs on the exact SHA/);
 });
 
@@ -179,10 +176,8 @@ test("dry-run resolves main and checks the exact run attempts without changing t
   assert.match(result.stdout, new RegExp(`Dry run passed for ${target.candidate}`));
   const requested = readFileSync(target.requests, "utf8");
   assert.match(requested, /\/git\/ref\/heads\/main/);
-  for (const { file, id } of [ci, pwa]) {
-    assert.ok(requested.includes(`/workflows/${file}/runs?branch=main&event=push&head_sha=${target.candidate}&`));
-    assert.ok(requested.includes(`/runs/${id}/attempts/2/jobs?`));
-  }
+  assert.ok(requested.includes(`/workflows/ci.yml/runs?branch=main&event=push&head_sha=${target.candidate}&`));
+  assert.ok(requested.includes(`/runs/${workflowId}/attempts/2/jobs?`));
   assert.equal(target.head(), target.previous);
   assert.equal(existsSync(target.marker), false);
   assert.deepEqual(target.backups(), []);

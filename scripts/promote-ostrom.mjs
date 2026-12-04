@@ -21,24 +21,21 @@ function github(endpoint, pageKey) {
 
 function verifyChecks(repo, sha) {
   const base = `repos/${repo}`;
-  for (const [file, name, jobName] of [
-    ["ci.yml", "ci", "check"],
-    ["pwa-gate.yml", "PWA Release Gate", "pwa-gate"],
-  ]) {
-    const label = `${name} / ${jobName}`;
-    const query = `branch=main&event=push&head_sha=${sha}&per_page=100`;
-    const workflow = github(`${base}/actions/workflows/${file}/runs?${query}`, "workflow_runs")
-      .filter((run) => run.event === "push" && run.head_branch === "main" && run.head_sha === sha &&
-        run.path === `.github/workflows/${file}`)
-      .sort((a, b) => b.run_number - a.run_number)[0];
-    if (!workflow) throw new Error(`${label}: missing push-to-main run for the exact SHA`);
-    const workflowState = `status=${workflow.status} conclusion=${workflow.conclusion}`;
-    if (workflow.status !== "completed") {
-      throw new Error(`${label}: workflow ${workflowState} (${workflow.html_url})`);
-    }
+  const query = `branch=main&event=push&head_sha=${sha}&per_page=100`;
+  const workflow = github(`${base}/actions/workflows/ci.yml/runs?${query}`, "workflow_runs")
+    .filter((run) => run.event === "push" && run.head_branch === "main" && run.head_sha === sha &&
+      run.path === ".github/workflows/ci.yml")
+    .sort((a, b) => b.run_number - a.run_number)[0];
+  if (!workflow) throw new Error("ci: missing push-to-main run for the exact SHA");
+  const workflowState = `status=${workflow.status} conclusion=${workflow.conclusion}`;
+  if (workflow.status !== "completed") {
+    throw new Error(`ci: workflow ${workflowState} (${workflow.html_url})`);
+  }
 
-    // Use the latest attempt of this exact run. Other attempts and PR suites can have the same job name.
-    const jobs = github(`${base}/actions/runs/${workflow.id}/attempts/${workflow.run_attempt}/jobs?per_page=100`, "jobs");
+  // Use the latest attempt of this exact run. Other attempts and PR suites can have the same job name.
+  const jobs = github(`${base}/actions/runs/${workflow.id}/attempts/${workflow.run_attempt}/jobs?per_page=100`, "jobs");
+  for (const jobName of ["check", "pwa-gate"]) {
+    const label = `ci / ${jobName}`;
     const exact = jobs.filter((job) => job.name === jobName && job.head_sha === sha);
     if (exact.length !== 1) {
       const reason = exact.length ? "multiple jobs on the exact SHA" : "missing job on the exact SHA";
@@ -49,9 +46,9 @@ function verifyChecks(repo, sha) {
     if (status !== "completed" || conclusion !== "success") {
       throw new Error(`${label}: job status=${status} conclusion=${conclusion} (${url ?? workflow.html_url})`);
     }
-    if (workflow.conclusion !== "success") {
-      throw new Error(`${label}: workflow ${workflowState} (${workflow.html_url})`);
-    }
+  }
+  if (workflow.conclusion !== "success") {
+    throw new Error(`ci: workflow ${workflowState} (${workflow.html_url})`);
   }
 }
 

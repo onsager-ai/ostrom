@@ -105,8 +105,8 @@ current `main` SHA from GitHub.
 node scripts/promote-ostrom.mjs --repo onsager-ai/ostrom --sha <40-hex-sha> --dry-run
 ```
 
-Promotion requires successful push-to-`main` runs for the exact SHA in both
-`ci / check` and `PWA Release Gate / pwa-gate`. The dry run prints the check statuses and
+Promotion requires `check` and `pwa-gate` to pass in the same successful `ci` push-to-`main`
+run for the exact SHA. The dry run prints the check statuses and
 exits before loading deploy configuration. The `ostrom-pwa-gate` Actions artifact contains
 the Duhem verdict and accessibility audit, plus candidate screenshots for all 20 states.
 For visual changes the artifact pairs them with base screenshots in `pairing-manifest.json`.
