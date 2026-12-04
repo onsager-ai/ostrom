@@ -27,7 +27,7 @@
   --muted: light-dark(#5A5A5F, #8E8E93);
   --contrast: light-dark(#000000, #FFFFFF);
   --on-contrast: light-dark(#FFFFFF, #000000);
-  --segment-track: light-dark(rgba(120, 120, 128, .14), #2C2C2E);
+  --segment-track: light-dark(rgba(0, 0, 0, .045), rgba(255, 255, 255, .06));
   --nav-selection: light-dark(#E5E5EA, #2C2C2E);
   --ok: light-dark(#15682D, #34C759);
   --hover: light-dark(rgba(0, 0, 0, .06), rgba(255, 255, 255, .03));
@@ -52,8 +52,8 @@
   --trend-interactions: light-dark(#764f00, #e6ca53);
   --trend-spend: light-dark(#a3407a, #ef9bce);
   --trend-unit: light-dark(#475c9e, #99b5ff);
-  --tabbar: 58px;
-  --tabbar-offset: 14px;
+  --tabbar: 52px;
+  --tabbar-offset: 4px;
   --card-radius: 14px;
   --radius-row: 10px;
   --pill: 9999px;
@@ -310,19 +310,26 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .formula-pop, .rec-strip { display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; background: var(--raised); font-size: 13px }
 .rec-strip h2, .rec-strip h3 { font-size: 13px }
 .rec-strip p { font-size: 14px }
-.seg, .subtabs {
-  display: flex; align-items: stretch; gap: 2px; width: fit-content; max-width: 100%; padding: 3px; border-radius: var(--pill);
-  border: 1px solid var(--card-border); background: var(--segment-track);
+.seg, .subtabs, .analytics-switch {
+  gap: 2px; padding: 2px; border-radius: 12px; border: 1px solid var(--line); background: var(--segment-track);
 }
+.seg, .subtabs { display: flex; align-items: stretch; width: fit-content; max-width: 100% }
 .seg.wide, .subtabs { width: 100% }
 .seg button, .subtabs a, .subtabs button {
-  flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 0; min-height: 44px; padding: 0 12px;
+  flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 12px;
   color: light-dark(#48484A, #AEAEB2); font-size: 14px; font-weight: 550; text-align: center; overflow-wrap: normal;
 }
-.seg:not(.wide) button { min-width: 44px }
-.seg button[aria-pressed="true"], .subtabs [aria-current], .subtabs button[aria-pressed="true"],
-.fleet-sheet-tabs.seg > [aria-selected="true"], .analytics-switch [aria-current] {
-  background-color: var(--on-contrast); color: var(--contrast); font-weight: 650;
+/* The transparent border leaves a 34px fill within the 44px touch target. */
+:is(.seg, .subtabs, .analytics-switch) > :is(button, a), .analytics-toggle {
+  position: relative; border-block: 5px solid transparent; background-clip: padding-box;
+}
+:is(.seg, .subtabs, .analytics-switch) > :is([aria-pressed="true"], [aria-selected="true"], [aria-current]) {
+  background-color: light-dark(#FFFFFF, #2C2C2E); color: var(--ink); font-weight: 650;
+}
+:is(.seg, .subtabs, .analytics-switch) > :is([aria-pressed="true"], [aria-selected="true"], [aria-current])::before,
+.analytics-toggle::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--line), 0 1px 2px var(--shadow-color);
 }
 .btn-primary, .btn-ghost {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; max-width: 100%; padding: 4px 16px;
@@ -373,8 +380,8 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
   display: grid; gap: 12px; min-width: 0; font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums;
 }
 .fleet-view { gap: 24px }
-.lane-switch { width: fit-content; padding: 4px }
-.subtabs.lane-switch > * { flex: 0 0 auto; min-height: 44px; padding: 6px 12px; font-size: 15px; font-weight: 500 }
+.lane-switch { width: fit-content }
+.subtabs.lane-switch > * { flex: 0 0 auto; padding-inline: 12px; font-size: 15px; font-weight: 500 }
 .orchestration { gap: 24px }
 .orchestration-grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) }
 @media (min-width: 660px) {
@@ -457,7 +464,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
   max-width: 100%; min-width: 44px; min-height: 44px; padding: 6px 12px; border: 1px solid var(--border); font-weight: 500;
 }
 .fleet-action.fleet-warn { border-color: currentColor }
-.fleet-filter.seg > *, .fleet-sheet-tabs.seg > * { min-width: 44px; min-height: 44px; padding: 6px 10px; font-size: 15px; font-weight: 500 }
+.fleet-filter.seg > *, .fleet-sheet-tabs.seg > * { padding-inline: 10px; font-size: 15px; font-weight: 500 }
 .fleet-sheet-tabs.seg { flex-wrap: nowrap }
 .fleet-sheet-tabs.seg > button { white-space: nowrap }
 @media (width <= 390px) {
@@ -532,7 +539,6 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .adoption-list > div { padding: 3px }
 .adoption-list > p { padding: 14px }
 .adoption-list .data-head { position: sticky; top: 0; z-index: 1; background: var(--surface) }
-.adoption-tabs { padding: 4px }
 .subtabs.adoption-tabs > * { flex: 1 1 auto; min-width: min-content; font-size: 15px }
 @media (width <= 540px) {
   .subtabs.adoption-tabs > * { padding-block: 4px }
@@ -686,8 +692,7 @@ dialog.fleet-inspector {
   margin-inline: -20px; padding: 6px 20px;
 }
 .analytics-switch {
-  display: grid; grid-template-columns: repeat(4, minmax(44px, 1fr)); gap: 2px; padding: 4px;
-  border: 1px solid var(--glass-line); border-radius: var(--pill); background: var(--segment-track);
+  display: grid; grid-template-columns: repeat(4, minmax(44px, 1fr));
 }
 .analytics-switch button {
   display: flex; align-items: center; justify-content: center; gap: 7px; padding-inline: 6px;
@@ -698,15 +703,19 @@ dialog.fleet-inspector {
 .analytics-panel, .analytics-body, .analytics-controls { display: grid; gap: 12px; min-width: 0; font-size: 15px }
 .analytics-panel :is(.muted, .description, .pill, h3, .kpi-lbl, .kpi-foot, .unit, .formula-pop, button, .link-more, summary) { font-size: 15px }
 .analytics-panel h2 { font-size: 17px }
-.analytics-range, .analytics-scrub, .analytics-readout, .analytics-links {
+.analytics-scrub, .analytics-readout, .analytics-links {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0;
 }
-.analytics-range button { min-width: 44px }
+.analytics-range { display: flex; align-items: center; gap: 4px; white-space: nowrap }
+.analytics-range .seg button { padding-inline: 4px }
 .analytics-controls input { border-color: var(--muted); max-width: 100% }
-.analytics-toggle, .analytics-scrub button {
+.analytics-scrub button {
   border: 1px solid var(--border); min-width: 44px; min-height: 44px; padding-inline: 10px;
 }
-.analytics-toggle[aria-pressed="true"] { color: var(--on-contrast); background: var(--contrast) }
+.analytics-toggle { min-width: 44px; min-height: 44px; padding-inline: 6px; color: light-dark(#48484A, #AEAEB2) }
+.analytics-toggle::before { box-shadow: inset 0 0 0 1px var(--line) }
+.analytics-toggle[aria-pressed="true"] { color: light-dark(#0055B3, #7CC4FF); background-color: light-dark(#E8F2FF, #162B45) }
+.analytics-toggle[aria-pressed="true"]::before { box-shadow: inset 0 0 0 1px light-dark(#99C4FF, #2F5C8F) }
 .analytics-panel .analytics-scrub button { font-size: 21px; padding: 0 }
 .analytics-scrub button:disabled { color: var(--muted); cursor: default }
 .analytics-scrub-label { flex: 1 1 155px }
@@ -817,12 +826,12 @@ dialog.fleet-inspector {
   .mobile-bar {
     display: grid; position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto; bottom: calc(var(--tabbar-offset) + env(safe-area-inset-bottom));
     width: min(328px, calc(100% - 40px)); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
-    height: var(--tabbar); padding: 4px; border: 1px solid var(--glass-line); border-radius: var(--pill); background: var(--nav-glass);
+    height: var(--tabbar); padding: 3px; border: 1px solid var(--glass-line); border-radius: var(--pill); background: var(--nav-glass);
     backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%); box-shadow: 0 10px 30px var(--shadow-color);
   }
   .mobile-bar .nav-btn {
     position: relative; display: grid; place-items: center;
-    height: 48px; padding: 0; color: var(--ink);
+    height: 44px; padding: 0; color: var(--ink);
   }
   .mobile-bar .nav-btn[aria-current="page"] { background: var(--nav-selection); color: var(--contrast) }
   .mobile-bar .icon { width: 24px; height: 24px }

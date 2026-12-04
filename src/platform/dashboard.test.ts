@@ -968,17 +968,12 @@ test("preview keeps the approved contrast tokens and chart and evidence touch ta
     "--canvas: light-dark(#F2F2F7, #000000)", "--surface: light-dark(#FFFFFF, #1C1C1E)",
     "--muted: light-dark(#5A5A5F, #8E8E93)", "--ok: light-dark(#15682D, #34C759)",
     "--contrast: light-dark(#000000, #FFFFFF)", "--on-contrast: light-dark(#FFFFFF, #000000)",
-    "--segment-track: light-dark(rgba(120, 120, 128, .14), #2C2C2E)", "--nav-selection: light-dark(#E5E5EA, #2C2C2E)",
+    "--segment-track: light-dark(rgba(0, 0, 0, .045), rgba(255, 255, 255, .06))", "--nav-selection: light-dark(#E5E5EA, #2C2C2E)",
     "--amber: light-dark(#845012, #f3bd73)", "--risk: light-dark(#a02d2c, #ffaaa2)",
   ]) assert(html.includes(token), token);
   assert.doesNotMatch(html, /--(?:on-)?accent\b|#(?:08666f|75d3d9|08262a)\b/i);
-  assert.match(html, /\.seg, \.subtabs \{[^}]*background: var\(--segment-track\)/);
-  for (const selector of [
-    '.seg button[aria-pressed="true"]', '.fleet-sheet-tabs.seg > [aria-selected="true"]', ".analytics-switch [aria-current]",
-  ]) {
-    const rule = html.slice(html.indexOf(selector)).split("}", 1)[0] ?? "";
-    assert.match(rule, /background-color: var\(--on-contrast\); color: var\(--contrast\)/, selector);
-  }
+  assert.match(html, /\.seg, \.subtabs, \.analytics-switch \{[^}]*background: var\(--segment-track\)/);
+  assert.match(html, /:is\(\.seg, \.subtabs, \.analytics-switch\) > :is\(\[aria-pressed="true"\], \[aria-selected="true"\], \[aria-current\]\) \{\s*background-color: light-dark\(#FFFFFF, #2C2C2E\); color: var\(--ink\)/);
   assert.match(html, /\.mobile-bar \.nav-btn\[aria-current="page"\] \{ background: var\(--nav-selection\); color: var\(--contrast\)/);
   assert.match(html, /\.btn-primary \{ background-color: var\(--contrast\); color: var\(--on-contrast\)/);
   assert.match(html, /\.pill\.good \{ color: var\(--ok\); background: color-mix\(in srgb, var\(--ok\) 8%, transparent\)/);
@@ -1008,7 +1003,7 @@ test("preview gives controls and their groups pill corners and keeps row corners
     const selectors = new Set(shared.split(",").map((selector) => selector.trim()));
     for (const selector of expected) assert.ok(selectors.has(selector), selector);
   }
-  assert.match(css, /\.seg, \.subtabs \{[^}]*border-radius: var\(--pill\)/);
+  assert.match(css, /\.seg, \.subtabs, \.analytics-switch \{[^}]*border-radius: 12px/);
   assert.match(css, /\.mobile-bar \{[^}]*border-radius: var\(--pill\)/);
   for (const [, selector = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (/^\s*border-radius: var\(--radius-(?:button|row)\);\s*$/.test(body)) continue;
@@ -1260,11 +1255,11 @@ test("phone tabs keep independent histories and restore scroll and focus on Back
 test("preview keeps the icon-only tab bar clear of iOS safe areas and keeps nested back paths visible", async () => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
-  assert.match(css, /\.mobile-bar \.nav-btn \{[^}]*place-items: center[^}]*height: 48px/);
+  assert.match(css, /\.mobile-bar \.nav-btn \{[^}]*place-items: center[^}]*height: 44px/);
   assert.match(css, /\.mobile-bar \.icon \{ width: 24px; height: 24px \}/);
-  assert.match(css, /\.mobile-bar \{[^}]*bottom: calc\(var\(--tabbar-offset\) \+ env\(safe-area-inset-bottom\)\)[^}]*height: var\(--tabbar\)/);
-  assert.match(css, /--tabbar: 58px/);
-  assert.match(css, /--tabbar-offset: 14px/);
+  assert.match(css, /\.mobile-bar \{[^}]*bottom: calc\(var\(--tabbar-offset\) \+ env\(safe-area-inset-bottom\)\)[^}]*height: var\(--tabbar\); padding: 3px/);
+  assert.match(css, /--tabbar: 52px/);
+  assert.match(css, /--tabbar-offset: 4px/);
   assert.match(css, /\.toast \{[^}]*bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-offset\) \+ env\(safe-area-inset-bottom\) \+ 12px\)/);
   assert.match(css, /\.circle-btn, \.icon-btn \{[^}]*width: 44px; height: 44px/);
   assert.match(css, /\.circle-btn::before, \.icon-btn::before \{[^}]*inset: 5px[^}]*border: 1px solid var\(--glass-line\); background-color: var\(--control-glass\)/);
@@ -3789,7 +3784,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
   ] as const) {
     const fixture = operationsFixture();
     const storage = fakeIndexedDb();
-    const shellCaches = new Set(["ostrom-shell-v27", "ostrom-shell-v18", "unrelated"]);
+    const shellCaches = new Set(["ostrom-shell-v28", "ostrom-shell-v18", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"],
       ["ostrom-preview-theme", "system"], ["ostrom-preview-trends-series", '["shippedUnits"]'],
