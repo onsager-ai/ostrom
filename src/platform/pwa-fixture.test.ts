@@ -92,10 +92,13 @@ test("projection substitutes identities and URLs and drops raw capture fields", 
   }]);
   assert.deepEqual(sanitized.responses["/v1/hosts"], [{ hostId: "host-alpha", label: "host-alpha" }]);
   const [projectedAgent] = sanitized.responses["/v1/agents"] as Array<Record<string, unknown>>;
+  assert.ok(projectedAgent);
   assert.deepEqual(projectedAgent, {
     id: "agent-1", laneId: "lane-1", hostId: "host-alpha", externalRef: "fixture/thread-1", label: "Session 1",
   });
-  const [{ id, ...projectedDecision }] = sanitized.responses["/v1/decisions"] as Array<{ id: string } & Record<string, unknown>>;
+  const [firstDecision] = sanitized.responses["/v1/decisions"] as Array<{ id: string } & Record<string, unknown>>;
+  assert.ok(firstDecision);
+  const { id, ...projectedDecision } = firstDecision;
   assert.match(id, /^decision-\d+$/);
   assert.deepEqual(projectedDecision, {
     title: "Approve the mobile release", evidence: { actionUrl: "https://example.test/sign-in", actionLabel: "Sign in" },

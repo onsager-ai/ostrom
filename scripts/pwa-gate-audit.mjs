@@ -500,7 +500,8 @@ await writeJson("pairing-manifest.json", manifest);
 const complete = pairs.every((pair) => pair.candidate && (!baseUrl || pair.base));
 if (!complete) console.error("The screenshot pairing manifest is incomplete");
 const browserPassed = (report) => report.passed && !report.errors.length && report.states.length === report.expectedStates;
-const passed = complete && browserPassed(candidate) && browserPassed(webkitReport) && process.env.PWA_GATE_DUHEM_STATUS !== "1";
+const passed = complete && browserPassed(candidate) && browserPassed(webkitReport)
+  && (!process.env.PWA_GATE_DUHEM_STATUS || process.env.PWA_GATE_DUHEM_STATUS === "0");
 const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env;
 await writeJson("ci-journey-summary.json", {
   schema: "ostrom-ci-journey/v1",

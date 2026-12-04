@@ -112,7 +112,7 @@ jobs:
           ./duhem browser install --with-deps | tee browser-install.log
           sidecar=$(sed -n 's/^Sidecar: //p' browser-install.log)
           test -f "$sidecar/node_modules/playwright/index.mjs"
-          npx --prefix "$sidecar" playwright install --with-deps webkit
+          "$sidecar/node_modules/.bin/playwright" install --with-deps webkit
           printf 'DUHEM_SIDECAR_DIR=%s\n' "$sidecar" >> "$GITHUB_ENV"
       - name: Verify the populated mobile and desktop dashboard
         env:
