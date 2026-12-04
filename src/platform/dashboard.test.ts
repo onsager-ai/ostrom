@@ -4002,6 +4002,64 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   assert.doesNotMatch(previewText(view), /capturedAt|T08:54/);
 });
 
+test("Analytics Cost uses only today's metered buckets and preserves historical custom ranges", async () => {
+  const fixture = operationsFixture();
+  const now = Date.parse("2026-12-03T09:00:00Z");
+  class FixedDate extends Date { static override now() { return now; } }
+  const baseFactory = Object(fixture.responseFor("/v1/factory?range=7d", {})) as Record<string, any>;
+  const daily = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(Date.parse("2026-11-27T00:00:00Z") + index * 86_400_000).toISOString().slice(0, 10);
+    return { ...baseFactory.series[0], bucket: day, label: day.slice(5), partial: false,
+      pricedUsd: index + 1, pricedSteps: 1, unpricedSteps: 0, costPerUnit: null };
+  });
+  const hourly = [
+    { ...daily[0], bucket: "2026-12-02T15", pricedUsd: 100 },
+    { ...daily[0], bucket: "2026-12-02T16", pricedUsd: 2 },
+    { ...daily[0], bucket: "2026-12-03T08", pricedUsd: 3 },
+  ];
+  const historical = ["2026-12-01", "2026-12-02"].map((bucket, index) => ({ ...daily[index], bucket, pricedUsd: 10 }));
+  const responseFor = (path: string, options: RequestInit) => {
+    if (path.startsWith("/v1/factory?")) {
+      const query = new URLSearchParams(path.split("?")[1]);
+      const range = query.get("range");
+      if (range === "24h") return { ...baseFactory, range, granularity: "hour", timeZone: "Asia/Shanghai",
+        spendTimeZone: "Asia/Shanghai", series: hourly, spendSeries: undefined,
+        spend: { ...baseFactory.spend, pricedUsd: 5 } };
+      if (query.get("from")) return { ...baseFactory, range: "custom", granularity: "day", series: historical,
+        spendSeries: undefined, spend: { ...baseFactory.spend, pricedUsd: 20 } };
+      return { ...baseFactory, range: "7d", granularity: "day", series: daily, spendSeries: undefined,
+        spend: { ...baseFactory.spend, pricedUsd: 28 } };
+    }
+    if (path === "/v1/analytics/summary" || path.startsWith("/v1/analytics/summary?")) {
+      const summary = Object(fixture.responseFor("/v1/analytics/summary", options)) as Record<string, any>;
+      return { ...summary, cost: { digest: { pricingCoverage: { pricedPct: 100 }, eodProjection: { exactProjectedUsd: 1234.56 } } } };
+    }
+    return fixture.responseFor(path, options);
+  };
+  const browser = await previewFunctions(true, responseFor, { hash: "#analytics", globals: { Date: FixedDate } });
+  await browserTurn();
+  const view = browser.element("view");
+  analyticsTabsOf(view)[1]?.events.get("click")?.();
+  const spend = analyticsPanelsOf(view)[1]!;
+  assert.match(previewText(spend), /Today So Far \$7\.00.*Metered Spend \$28\.00 · Exact metered · 7d/);
+  assert.doesNotMatch(previewText(spend), /\$1,234\.56/);
+  const rangeButtons = view.querySelectorAll("button").filter(({ className }) => className.includes("seg"));
+  rangeButtons.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(spend), /Today So Far \$5\.00/);
+  rangeButtons.find(({ textContent }) => textContent === "Custom")?.events.get("click")?.();
+  await browserTurn();
+  const form = view.querySelector("form.custom-bar");
+  const dates = form?.querySelectorAll("input");
+  assert(dates?.length === 2);
+  dates[0]!.value = "2026-12-01";
+  dates[1]!.value = "2026-12-02";
+  form!.events.get("submit")?.({ preventDefault() {} });
+  await browserTurn();
+  assert.match(previewText(spend), /Today So Far —/);
+  assert.match(previewText(spend), /Exact metered · selected range/);
+});
+
 test("the freshness sheet lists all sources, guards invalid ages and shows current age and errors", async () => {
   const fixture = operationsFixture();
   let now = Date.parse("2026-12-01T09:00:00Z");

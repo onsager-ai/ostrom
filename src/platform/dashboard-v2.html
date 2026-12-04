@@ -2950,10 +2950,11 @@ dialog.fleet-inspector {
     const { spend } = factory;
     const delta = prior.length ? delivery.completeDelta : null;
     const spendRows = factory.spendSeries ?? rows;
-    const today = zoneDay(Date.now(), factory.timeZone);
+    const spendZone = factory.spendSeries ? "UTC" : (factory.timeZone ?? "UTC");
+    const today = zoneDay(Date.now(), spendZone);
     const todayRows = factory.granularity === "hour"
-      ? spendRows.filter((row) => zoneDay(bucketTime(row.bucket), factory.timeZone) === today)
-      : [spendRows.slice().reverse().find((row) => row.partial) ?? spendRows.at(-1)].filter((row) => row !== undefined);
+      ? spendRows.filter((row) => zoneDay(bucketTime(row.bucket), spendZone) === today)
+      : spendRows.filter((row) => row.bucket === today);
     const todayMetered = todayRows.some((row) => row.pricedUsd !== null)
       ? todayRows.reduce((total, row) => total + (row.pricedUsd ?? 0), 0) : null;
     const coverage = digest?.pricingCoverage?.pricedPct;
