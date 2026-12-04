@@ -2170,10 +2170,60 @@ test("windowed Factory KPIs use half-open timestamps and retain hourly source co
   const partial = store.readFactoryMetricsForRange(options);
   assert.equal(partial.hourlyAvailable, false);
   assert.deepEqual(partial.series.map(({ ownerInteractions }) => ownerInteractions), [7, null]);
-  assert.equal(partial.ownerEscalationsPerOutput.value, null);
+  assert.equal(partial.ownerEscalationsPerOutput.value, 2.5);
   const clipped = store.readFactoryMetricsForRange({ from: "2026-11-30T08:30:00Z", to });
   assert.equal(clipped.series[0]?.ownerInteractions, null);
   assert.equal(clipped.series[0]?.mergedPrs, 0);
+});
+
+test("Today compares completed local hours and a lagging host does not erase observed interactions", (t) => {
+  let now = "2026-12-03T07:56:00.000Z";
+  const store = memory(t, () => now);
+  const zero = { typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+  const hours = (host: string, current: boolean) => ["2026-12-02T06", "2026-12-02T07", "2026-12-03T06", "2026-12-03T07",
+    ...(current ? ["2026-12-03T08"] : [])].map((hourUtc) => ({ hourUtc, ...zero,
+    typedMessages: hourUtc === "2026-12-03T07" ? 2 : 1, cardAnswers: host === "a" ? 1 : 0 }));
+  store.upsertOwnerInteractionRollup({ hostId: "a", coverageStartAt: "2026-12-02T00:00:00Z", days: [], hours: hours("a", false) });
+  now = "2026-12-03T08:20:00.000Z";
+  for (const host of ["b", "c"]) store.upsertOwnerInteractionRollup({ hostId: host,
+    coverageStartAt: "2026-12-02T00:00:00Z", days: [], hours: hours(host, true) });
+  store.upsertGitHubMergedPrs([{ repository: "org/one", number: 1, mergedAt: "2026-12-03T07:10:00Z" },
+    { repository: "org/one", number: 2, mergedAt: "2026-12-02T07:10:00Z" }]);
+
+  const rolling = store.readFactoryMetricsForRange({ range: "24h" });
+  assert.equal(rolling.hourlyAvailable, false);
+  assert.equal(rolling.series.at(-1)?.ownerInteractions, null);
+  assert.equal(rolling.ownerInteractionsPerUnit.value !== null, true);
+  assert.equal(rolling.ownerInteractionsPerUnit.decisionPrompts !== null, true);
+
+  const today = store.readFactoryMetricsForRange({ range: "today", tz: "Asia/Shanghai" });
+  assert.equal(today.from, "2026-12-02T16:00:00.000Z");
+  assert.equal(today.to, "2026-12-03T09:00:00.000Z");
+  assert.equal(today.granularity, "hour");
+  assert.equal(today.series.length, 17);
+  assert.equal(today.series.at(-1)?.partial, true);
+  assert.equal(today.ownerInteractionsPerUnit.value !== null, true);
+  const spend: SpendRollup = { scopeKind: "team", scopeId: null, period: "daily", source: "semon", ...spendWindow("daily", now),
+    observedAt: now, sessionCount: 1, unpricedCount: 0, incompleteCount: 0, usdEst: 32, sourceReportedUsd: null,
+    billedUsd: null, preferredUsd: 32, coverage: "partial", snapshotId: null, asOf: null,
+    buckets: ["2026-12-01T16:00:00Z", "2026-12-02T16:00:00Z"].flatMap((start) =>
+      utcHours(start, new Date(Date.parse(start) + 17 * 3_600_000).toISOString()).map((bucket): SpendBucketRollup => ({
+        bucket, granularity: "hour", source: "semon", pricedUsd: 1, pricedSteps: 1, unpricedSteps: 0, observedAt: now }))) };
+  store.upsertSpendRollup(spend);
+  const summary = store.readAnalyticsSummary({ range: "today", tz: "Asia/Shanghai" });
+  assert.equal(summary.delivery.priorRange?.from, "2026-12-01T16:00:00.000Z");
+  assert.equal(summary.delivery.priorRange?.to, "2026-12-02T09:00:00.000Z");
+  assert.equal(summary.delivery.priorRange?.series.length, today.series.length);
+  assert.equal(summary.delivery.completeDelta?.comparisonBasis, "same_time_yesterday");
+  assert.equal(summary.delivery.completeDelta?.completeHours, 16);
+  assert.equal(summary.cost.completeDelta?.comparisonBasis, "same_time_yesterday");
+  assert.equal(summary.cost.completeDelta?.completeHours, 16);
+  assert.equal(summary.cost.completeDelta?.pricedUsd, 16);
+  assert.equal(summary.cost.completeDelta?.priorPricedUsd, 16);
+  assert.deepEqual(summary.delivery.mergedPrsByRepo, [{ repository: "org/one", current: 1, prior: 1 }]);
+  const localDays = store.readFactoryMetricsForRange({ range: "7d", tz: "Asia/Shanghai" });
+  assert.equal(localDays.series.at(-1)?.ownerInteractions !== null, true);
+  assert.equal(localDays.ownerInteractionsPerUnit.decisionPrompts !== null, true);
 });
 
 test("daily Factory interaction rates use only measured time after collection begins", (t) => {

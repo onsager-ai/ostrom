@@ -434,7 +434,7 @@ export type FactoryBucket = FactoryInteractionTotals & Pick<FactoryDay, "mergedP
   costPerUnit: number | null;
 };
 
-export const factoryRanges = ["24h", "7d", "14d", "30d"] as const;
+export const factoryRanges = ["today", "24h", "7d", "14d", "30d"] as const;
 export const factoryGranularities = ["hour", "day"] as const;
 export interface FactoryRangeOptions {
   range?: string;
@@ -464,10 +464,12 @@ export interface FactoryRangeMetrics extends CalendarZone {
   /** Separate UTC buckets when hourly spend cannot reconstruct the delivery days. */
   spendSeries?: FactorySpendBucket[];
   spend: { pricedUsd: number | null; pricedSteps: number; unpricedSteps: number; unpricedShare: number | null;
-    costPerUnit: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean };
+    costPerUnit: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean;
+    missingReason?: string; missingSince?: string | null };
   ownerInteractionsPerUnit: FactoryInteractionTotals & Pick<FactoryDay, "mergedPrs" | "completedGoals" | "shippedUnits">
     & Pick<FactoryMetrics["ownerInteractionsPerUnit"], "value" | "responsesPerUnit" | "coverageStartAt" | "hostCount" | "source" | "s5BaselineSource">
-    & { ownerResponses: number | null; observedDays: number; interactionsPerDay: number | null; decisionPromptsPerDay: number | null };
+    & { ownerResponses: number | null; observedDays: number; interactionsPerDay: number | null; decisionPromptsPerDay: number | null;
+      missingReason?: string; missingSince?: string | null };
   weeklyGoalsHit: Omit<FactoryMetrics["weeklyGoalsHit"], "weekStart">;
   goalCycleTime: Omit<FactoryMetrics["goalCycleTime"], "windowDays"> & { windowDays: number };
   ciFailureRate: FactoryMetrics["ciFailureRate"];
@@ -510,6 +512,8 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
     priorRange: { from: string; to: string; series: FactorySeriesBucket[]; spendTimeZone?: string } | null;
     completeDelta: {
       completeDays: number;
+      completeHours?: number;
+      comparisonBasis?: "same_time_yesterday";
       shippedUnits: number;
       priorShippedUnits: number;
       mergedPrs: number;
@@ -533,6 +537,8 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
     digest: AnalyticsSpendDigest | null;
     completeDelta: {
       completeDays: number;
+      completeHours?: number;
+      comparisonBasis?: "same_time_yesterday";
       pricedUsd: number | null;
       priorPricedUsd: number | null;
       costPerUnit: number | null;

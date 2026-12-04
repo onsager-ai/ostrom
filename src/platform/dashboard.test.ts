@@ -1947,7 +1947,7 @@ test("Analytics switches between four accessible panels with shared range contro
   const rangeControls = delivery.querySelector(".analytics-controls");
   assert(rangeControls);
   const rangeOptions = rangeControls.querySelector(".seg")?.querySelectorAll("button").map(({ textContent }) => textContent);
-  assert.deepEqual(rangeOptions, ["24h", "7d", "30d", "Custom"]);
+  assert.deepEqual(rangeOptions, ["Today", "24h", "7d", "30d", "Custom"]);
   const compare = rangeControls.querySelector(".analytics-toggle");
   assert.equal(compare?.attrs.get("aria-pressed"), "true");
   assert.equal(compare?.hidden, false);
@@ -2038,7 +2038,7 @@ test("phone Analytics menus share the active tab, time range and compare state w
   const groups = tabs.querySelectorAll(".analytics-menu-group");
   assert.deepEqual(groups.map(({ attrs }) => [attrs.get("role"), attrs.get("aria-label")]), [["group", "Analytics"], ["group", "System"]]);
   assert.deepEqual(tabItems.map(({ textContent }) => textContent), ["Delivery", "Cost", "Quality", "Adoption", "System & Health", "Control"]);
-  assert.deepEqual(rangeItems.map(({ textContent }) => textContent), ["24h", "7d", "30d", "Custom"]);
+  assert.deepEqual(rangeItems.map(({ textContent }) => textContent), ["Today", "24h", "7d", "30d", "Custom"]);
   assert.equal(previewText(range), "7d ▾");
   assert.equal(compare.attrs.get("aria-label"), "Compare with previous period");
   assert.equal(compare.title, "Compare with previous period");
@@ -2084,10 +2084,17 @@ test("phone Analytics menus share the active tab, time range and compare state w
   rangeItems[0]?.events.get("click")?.();
   await browserTurn();
   assert.equal(ranges.hidden, true);
+  assert.equal(range.children[0]?.textContent, "Today");
+  assert(browser.calls.some(({ path }) => path === "/v1/factory?range=today"));
+  assert.equal(compare.hidden, false);
+  assert.match(previewText(cost), /Partial day · \d+ complete hours so far \(vs same time yesterday\)/);
+  range.events.get("click")?.();
+  rangeItems[1]?.events.get("click")?.();
+  await browserTurn();
   assert.equal(range.children[0]?.textContent, "24h");
   assert(browser.calls.some(({ path }) => path === "/v1/factory?range=24h"));
   range.events.get("click")?.();
-  rangeItems[3]?.events.get("click")?.();
+  rangeItems[4]?.events.get("click")?.();
   assert.equal(range.children[0]?.textContent, "Custom");
   assert.equal(cost.querySelector(".custom-bar")?.hidden, false);
   picker.events.get("click")?.();
@@ -2104,6 +2111,27 @@ test("phone Analytics menus share the active tab, time range and compare state w
   assert.equal(browser.hash, "#system");
   assert.equal(topbarView.children.length, 0);
   assert.equal(mobile.children.length, 0);
+});
+
+test("Analytics KPI cards explain unavailable values", async (t) => {
+  const fixture = analyticsFixture(t);
+  const browser = await previewFunctions(true, (path) => {
+    const result = fixture.responseFor(path);
+    if (!path.startsWith("/v1/factory?")) return result;
+    const factory = Object(result);
+    return { ...factory, ownerInteractionsPerUnit: { ...factory.ownerInteractionsPerUnit,
+      shippedUnits: 0, value: null, missingReason: "No shipped units in this range" } };
+  }, { hash: "#analytics", globals: fixture.globals });
+  await browserTurn();
+  const panels = analyticsPanelsOf(browser.element("view"));
+  const missing = panels.flatMap((panel) => panel.querySelectorAll(".kpi-cell"))
+    .filter((card) => card.querySelector(".kpi-val")?.textContent?.includes("—"));
+  assert(missing.length > 0);
+  assert.match(previewText(panels[0]!), /Interactions \/ Unit — .*No shipped units in this range/);
+  for (const card of missing) {
+    const detail = card.querySelector(".kpi-foot")?.textContent ?? "";
+    assert.match(detail, /No |not synced|Waiting for |has not synced/);
+  }
 });
 
 test("viewer zone flows through Home, Analytics and the IndexedDB snapshot keys", async (t) => {
@@ -2234,7 +2262,7 @@ test("Delivery renders all seven measures once and scrubs every chart from any b
   assert.equal(compare?.hidden, true);
   const cost = analyticsPanelsOf(view)[1];
   analyticsTabsOf(view)[1]?.events.get("click")?.();
-  assert.equal(cost?.querySelector(".seg")?.querySelectorAll("button")[0]?.attrs.get("aria-pressed"), "true");
+  assert.equal(cost?.querySelector(".seg")?.querySelectorAll("button")[1]?.attrs.get("aria-pressed"), "true");
 });
 
 test("Analytics draws partial bars and lines and only compares complete days in the headlines", async (t) => {
@@ -2630,7 +2658,8 @@ test("Home shows an all-clear verdict and today's viewer-local owner interaction
   }
   assert(tiles.children[1]?.className.includes("pulse-tile-cost"));
   assert.deepEqual(view.querySelectorAll(".pulse-stat-tile").map(previewText),
-    ["Today's spend —", "Failing open PRs —", "Active & blocked lanes 0 0 blocked", "Weekly goals hit —"]);
+    ["Today's spend — No metered spend today; waiting for the spend feed", "Failing open PRs — GitHub PR checks have not synced yet",
+      "Active & blocked lanes 0 0 blocked", "Weekly goals hit — No goals due in this range"]);
   assert(browser.calls.some(({ path }) => path === "/v1/factory?range=7d&tz=Asia%2FShanghai"));
   todayInteractions = null;
   browser.element("refresh-view").events.get("click")?.();

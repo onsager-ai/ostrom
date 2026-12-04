@@ -1840,6 +1840,27 @@ dialog.fleet-inspector {
   // Grouped iOS-style sections: a quiet title above a rounded card.
   const band = (title, ...items) => group("section", "band-group", el("h2", title, "band-title"), group("div", "band", ...items));
   function kpi(label, value, foot, { href, unit, info, badge, description } = {}) {
+    const missingKpiReason = {
+      "Today's spend": "No metered spend today; waiting for the spend feed",
+      "Failing open PRs": "GitHub PR checks have not synced yet",
+      "Weekly goals hit": "No goals due in this range",
+      "Shipped Units": "No shipped units in this range",
+      "Interactions / Unit": "No shipped units or owner interactions in this range",
+      "Decision Prompts": "Owner interaction feed has not synced in this range",
+      "Weekly Goals Hit": "No goals due in this range",
+      "Today So Far": "No metered spend today",
+      "Metered Spend": "No metered spend in this range",
+      "Cost / Shipped Unit": "No shipped units or metered spend in this range",
+      "Pricing Coverage": "No pricing data in this range",
+      "CI-Verified Merges": "No CI-verified merges in this range",
+      "CI Failure Rate": "No PR checks in this range",
+      "Worker Acceptance": "No worker attempts logged in this range",
+      "Blog Views (7d)": "Adoption feed not synced yet",
+      "npm Downloads (7d)": "Adoption feed not synced yet",
+      "GitHub Views": "Adoption feed not synced yet",
+      "OSS Stars & External": "Adoption feed not synced yet",
+    };
+    if (value == null || String(value).includes("—") || value === "NaN") foot = `${missingKpiReason[label] ?? "No data available in this range"}${foot ? ` · ${foot}` : ""}`;
     const title = group("div", "lineup", el("span", label, "kpi-lbl"));
     const cell = group(href ? "a" : "div", "kpi-cell", title,
       group("div", "lineup", el("strong", value, "kpi-val"), ...(unit && value !== "—" ? [el("span", unit, "muted")] : [])));
@@ -2535,6 +2556,7 @@ dialog.fleet-inspector {
     return tile;
   }
   function pulseStatTile(label, value, detail, href, warn = false) {
+    if (value == null || String(value).includes("—") || value === "NaN") detail = detail || "Data has not synced yet";
     const tile = link("", href, warn ? "pulse-stat-tile warn" : "pulse-stat-tile");
     tile.append(el("span", label), group("div", "pulse-stat-value", el("strong", value), ...(detail ? [el("span", detail)] : [])));
     return tile;
@@ -2716,10 +2738,14 @@ dialog.fleet-inspector {
     return { tone, headline, subline, areas: [...areas.values()], problems,
       interactions: number(today?.ownerInteractions), shipped: number(today?.shippedUnits), cost,
       metrics: [
-        ["Today's spend", money(todayMetered(factory, now)), "", "#analytics/cost"],
-        ["Failing open PRs", number(failures), failures === undefined ? "" : failures > 0 ? "open" : "all green", "#analytics/quality", failures > 0],
+        ["Today's spend", money(todayMetered(factory, now)), todayMetered(factory, now) === null
+          ? `${factory.spend?.missingReason ?? "No metered spend today; waiting for the spend feed"}${dashboard.spend?.observedAt
+            ? ` · last spend update ${timestamp(dashboard.spend.observedAt)}` : ""}` : "", "#analytics/cost"],
+        ["Failing open PRs", number(failures), failures === undefined ? "GitHub PR checks have not synced yet"
+          : failures > 0 ? "open" : "all green", "#analytics/quality", failures > 0],
         ["Active & blocked lanes", number(active.length), `${number(blocked.length)} blocked`, "#lanes", blocked.length > 0],
-        ["Weekly goals hit", percent(goals?.rate), goals?.rate == null ? "" : `${metricRatio(goals.completed, goals.total)} hit`, "#analytics"],
+        ["Weekly goals hit", percent(goals?.rate), goals?.rate == null ? "No goals due in this range"
+          : `${metricRatio(goals.completed, goals.total)} hit`, "#analytics"],
       ],
       shippedSeries: factory.series.slice(-7).map(({ shippedUnits }) => shippedUnits),
       costSeries: (factory.spendSeries ?? factory.series).slice(-7).map(({ costPerUnit }) => costPerUnit) };
@@ -3118,7 +3144,7 @@ dialog.fleet-inspector {
     ["Quality", "Is the factory shipping clean work on the first try, or looping on failures?"],
     ["Adoption", "Are people finding, installing, and reading what we ship?"],
   ];
-  const analyticsRanges = ranges.filter(([key]) => key !== "14d");
+  const analyticsRanges = [["today", "Today"], ...ranges.filter(([key]) => key !== "14d")];
   const deliverySeries = [
     { key: "shippedUnits", label: "Shipped Units", color: "--series-blue", bars: true },
     { key: "mergedPrs", label: "Merged PRs", color: "--trend-prs", bars: true },
@@ -3156,8 +3182,11 @@ dialog.fleet-inspector {
   }
   function completeDayBadge(delta, key, priorKey, lowerIsBetter = false) {
     if (!delta) return null;
-    const badge = analyticsDelta(delta[key], delta[priorKey], { lowerIsBetter, suffix: ` (${delta.completeDays}d)` });
-    if (badge) badge.title = `Compared with ${delta.completeDays} complete prior ${delta.completeDays === 1 ? "day" : "days"}`;
+    const badge = analyticsDelta(delta[key], delta[priorKey], { lowerIsBetter,
+      suffix: delta.comparisonBasis === "same_time_yesterday" ? " (vs yest.)" : ` (${delta.completeDays}d)` });
+    if (badge) badge.title = delta.comparisonBasis === "same_time_yesterday"
+      ? `Compared with the same ${delta.completeHours} completed hours yesterday`
+      : `Compared with ${delta.completeDays} complete prior ${delta.completeDays === 1 ? "day" : "days"}`;
     return badge;
   }
   function analyticsBuckets(factory, asOf) {
@@ -3279,7 +3308,8 @@ dialog.fleet-inspector {
       const badge = partial ? pill("partial") : analyticsDelta(values[index], previous[index], { neutral: true });
       const date = bucketDisplay(row, timeZone).slice(0, 10);
       const status = row.partial
-        ? date === zoneDay(Date.now(), timeZone) ? "Today (partial · excluded from delta)" : "Partial bucket · excluded from delta"
+        ? row.bucket.length === 13 ? "Partial hour · excluded from delta"
+          : date === zoneDay(Date.now(), timeZone) ? "Today (partial · excluded from delta)" : "Partial bucket · excluded from delta"
         : prior[index]?.partial ? "Prior bucket partial · excluded from delta" : "";
       readout.replaceChildren(el("strong", format(values[index])), ...(prior[index] ? [el("span", `vs ${format(previous[index])}`, "muted")] : []),
         ...(badge ? [badge] : []), ...(status ? [note(status)] : []));
@@ -3325,8 +3355,9 @@ dialog.fleet-inspector {
       analyticsGrid(...cards.map(({ card }) => card)));
   }
   const analyticsMetaNote = (text) => el("p", text, "muted description analytics-meta-note");
-  const analyticsComparisonNote = (factory) =>
-    analyticsMetaNote(`Headline changes compare complete days in ${zoneLabel(factory.timeZone, factory.timeZoneOffset)}.`);
+  const analyticsComparisonNote = (factory, delta) => analyticsMetaNote(factory.range === "today"
+    ? `Partial day · ${delta.completeHours} complete hours so far (vs same time yesterday) · Partial hour excluded from delta`
+    : `Headline changes compare complete days in ${zoneLabel(factory.timeZone, factory.timeZoneOffset)}.`);
   function analyticsDelivery(factory, delivery, rows, prior, selection) {
     const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c } = factory;
     const delta = prior.length ? delivery.completeDelta : null;
@@ -3338,13 +3369,18 @@ dialog.fleet-inspector {
       analyticsKpis(
         kpi("Shipped Units", number(i.shippedUnits), `${number(i.mergedPrs)} merged PRs · ${number(i.completedGoals)} completed goals`,
           { badge: completeDayBadge(delta, "shippedUnits", "priorShippedUnits") }),
-        kpi("Interactions / Unit", number(i.value), `${number(i.ownerInteractions)} owner interactions`,
+        kpi("Interactions / Unit", number(i.value), i.value === null
+          ? i.shippedUnits === 0 ? "No shipped units in this range" : `${i.missingReason ?? "No owner interactions in this range"}${i.missingSince ? ` since ${timestamp(i.missingSince)}` : ""}`
+          : `${number(i.ownerInteractions)} owner interactions`,
           { badge: completeDayBadge(delta, "interactionsPerUnit", "priorInteractionsPerUnit", true) }),
-        kpi("Decision Prompts", number(i.decisionPromptsPerDay), `Nov baseline ${number(s5PerDay(factory))}/day`,
+        kpi("Decision Prompts", number(i.decisionPromptsPerDay), i.decisionPromptsPerDay === null
+          ? `${i.missingReason ?? "No owner interactions in this range"}${i.missingSince ? ` since ${timestamp(i.missingSince)}` : ""}`
+          : `Nov baseline ${number(s5PerDay(factory))}/day`,
           { unit: "/ day", badge: completeDayBadge(delta, "decisionPrompts", "priorDecisionPrompts", true) }),
         kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} completed · ${hoursText(c.medianHours)} median cycle`)),
       analyticsMetaNote(bucketZoneLabel(factory)),
-      ...(delta ? [analyticsComparisonNote(factory)] : []),
+      ...(factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })]
+        : delta ? [analyticsComparisonNote(factory, delta)] : []),
       ...(factory.hourlyAvailable === false ? [note("Some hourly interaction buckets are unavailable.")] : []),
       analyticsMultiples(deliverySeries, rows, prior, selection, { ...factory, baseline: s5PerBucket(factory) }),
       analyticsList("Merged PRs by Repository", repoRows, "No merged PRs in this range.",
@@ -3408,7 +3444,8 @@ dialog.fleet-inspector {
       ?? pill(Number.isFinite(costDelta?.[priorKey]) ? `${money(costDelta[priorKey])} prior` : "No prior period") : null;
     const pricingBadge = !comparing ? null : Number.isFinite(coverage)
       ? coverageBadge(coverage, digest.pricingCoverage.prev7dPricedPct, " (7d)")
-      : coverageBadge((costDelta?.pricedShare ?? NaN) * 100, (costDelta?.priorPricedShare ?? NaN) * 100, costDelta ? ` (${costDelta.completeDays}d)` : "");
+      : coverageBadge((costDelta?.pricedShare ?? NaN) * 100, (costDelta?.priorPricedShare ?? NaN) * 100,
+        costDelta ? costDelta.comparisonBasis === "same_time_yesterday" ? " (vs yest.)" : ` (${costDelta.completeDays}d)` : "");
     const comparisonZone = factory.spendTimeZone === "UTC" || delivery.priorRange?.spendTimeZone === "UTC"
       ? "UTC" : zoneLabel(factory.timeZone, factory.timeZoneOffset);
     const drivers = (entries, name) => (entries ?? []).map((entry) => {
@@ -3419,19 +3456,28 @@ dialog.fleet-inspector {
     const unavailable = digest === null ? "Spend digest unavailable." : "No spend reported.";
     const quota = digest?.antigravityQuota;
     const plan = estimate.planSpend;
+    const spendUpdate = estimate?.observedAt ? ` · last spend update ${timestamp(estimate.observedAt)}` : "";
     return [
       analyticsKpis(
-        kpi("Today So Far", money(todayMetered(factory)), "Exact metered today",
-          { badge: todayMetered(factory) === null ? null : comparing ? todaySpendBadge(cost.todayCompare) : null }),
-        kpi("Metered Spend", money(spend.pricedUsd), `Exact metered · ${factory.range === "custom" ? "selected range" : factory.range}`,
+        kpi("Today So Far", money(todayMetered(factory)), todayMetered(factory) === null
+          ? `No metered spend today${spendUpdate}` : "Exact metered today",
+          { badge: todayMetered(factory) === null ? null : comparing
+            ? factory.range === "today" ? completeDayBadge(costDelta, "pricedUsd", "priorPricedUsd", true) : todaySpendBadge(cost.todayCompare)
+            : null }),
+        kpi("Metered Spend", money(spend.pricedUsd), spend.pricedUsd === null
+          ? `${spend.missingReason ?? "No metered spend in this range"}${spendUpdate}`
+          : `Exact metered · ${factory.range === "custom" ? "selected range" : factory.range}`,
           { badge: periodBadge("pricedUsd", "priorPricedUsd") }),
-        kpi("Cost / Shipped Unit", money(spend.costPerUnit), "Metered spend per merged PR or completed goal",
+        kpi("Cost / Shipped Unit", money(spend.costPerUnit), spend.costPerUnit === null
+          ? `${spend.missingReason ?? "No shipped units or metered spend in this range"}${spendUpdate}`
+          : "Metered spend per merged PR or completed goal",
           { badge: periodBadge("costPerUnit", "priorCostPerUnit") }),
         kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage) ? "Latest spend digest" : "Priced steps in selected range",
           { badge: pricingBadge })),
       analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
-      ...(costDelta ? [analyticsMetaNote(`Period spend and unit cost use ${costDelta.completeDays} complete ${costDelta.completeDays === 1 ? "day" : "days"} in ${comparisonZone}.`)] : []),
+      ...(factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })]
+        : costDelta ? [analyticsMetaNote(`Period spend and unit cost use ${costDelta.completeDays} complete ${costDelta.completeDays === 1 ? "day" : "days"} in ${comparisonZone}.`)] : []),
       analyticsMultiples(costSeries, factory.spendSeries ?? rows, prior, selection, factory.spendSeries ? {} : factory),
       analyticsGrid(
         analyticsList("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), unavailable,
@@ -3776,7 +3822,7 @@ dialog.fleet-inspector {
       if (!data) return;
       const [factory, summary, dashboard] = data;
       const priorRange = summary.delivery.priorRange;
-      comparable = priorRange !== null && (priorRange.to === factory.from
+      comparable = priorRange !== null && (factory.range === "today" || priorRange.to === factory.from
         || (summary.from === factory.from && summary.to === factory.to));
       const prior = state.compare && comparable ? priorRange.series : [];
       updateCompare();
