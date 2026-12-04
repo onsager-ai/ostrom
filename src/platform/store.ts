@@ -852,7 +852,7 @@ export function calendarZone(tz = "UTC") {
   };
   const offset = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "shortOffset" });
   const offsetAt = (time: number) =>
-    offset.formatToParts(time).find(({ type }) => type === "timeZoneName")!.value.replace("GMT", "UTC");
+    offset.formatToParts(time).find(({ type }) => type === "timeZoneName")!.value.replace(/^GMT(?:[+-]0(?::00)?)?$/, "UTC").replace("GMT", "UTC");
   const hour = new Intl.DateTimeFormat("sv-SE", { timeZone, hourCycle: "h23",
     month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
   const hourLabel = (time: number) => {
