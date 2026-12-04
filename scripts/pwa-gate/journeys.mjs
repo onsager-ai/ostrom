@@ -78,10 +78,14 @@ async function pendingDecision(page, kind) {
   await page.locator(".inbox.reading").waitFor({ state: "hidden" });
 }
 
+async function fixtureJson(page, path) {
+  const response = await page.request.get(path, { timeout: 4_000 });
+  fixture(response.ok(), `Preview fixture GET ${path} returned HTTP ${response.status()}`);
+  return response.json();
+}
+
 async function fixtureDecisions(page) {
-  const response = await page.request.get("/v1/decisions?status=pending&authority=owner");
-  fixture(response.ok(), `Preview decision fixture returned HTTP ${response.status()}`);
-  const rows = await response.json();
+  const rows = await fixtureJson(page, "/v1/decisions?status=pending&authority=owner");
   fixture(Array.isArray(rows) && rows.some(({ title }) => title === internalTitle),
     "Preview must serve the seeded internal decision");
   return rows;
@@ -165,7 +169,11 @@ async function alertSheet(page, dismiss) {
 
 async function deliveryToday(page, { day, timeZone }) {
   const shipped = tile(page, "Shipped today");
+  const factory = await fixtureJson(page, `/v1/factory?range=today&tz=${encodeURIComponent(timeZone)}`);
+  const fixtureCount = factory.ownerInteractionsPerUnit?.shippedUnits;
+  fixture(Number.isInteger(fixtureCount) && fixtureCount > 0, `Preview needs a shipped fixture item on ${day} in ${timeZone}`);
   const count = await shipped.locator("strong").innerText();
+  assert.equal(Number(count.replaceAll(",", "")), fixtureCount, "Home should show the fixture's shipped units today");
   assert.match(count, /^[1-9][\d,]*$/, "Fixture should show a populated shipped count");
   await shipped.click();
   await view(page, "analytics").waitFor();
@@ -190,10 +198,18 @@ async function costFromHome(page) {
   const today = kpi(page, "cost", "Today's spend");
   assert.match(amount, /^\$[\d,.]+$/, "Fixture should have metered spend today");
   assert.equal(await today.locator(".kpi-val").innerText(), amount);
-  assert.match(await today.innerText(), /exact[- ]priced|metered only/i);
+  const todayScope = await today.locator(".kpi-foot").innerText();
+  assert.match(todayScope, /exact[- ]priced|metered only/i);
   const coverage = kpi(page, "cost", "Pricing Coverage");
-  assert.match(await coverage.locator(".kpi-val").innerText(), /^\d+(?:\.\d+)?%$/);
-  assert.match(await coverage.locator(".kpi-foot").innerText(), /digest|selected range|priced steps/i);
+  const coverageValue = await coverage.locator(".kpi-val").innerText();
+  const coverageScope = await coverage.locator(".kpi-foot").innerText();
+  assert.match(coverageValue, /^\d+(?:\.\d+)?%$/);
+  assert.match(coverageScope, /digest|selected range|priced steps/i);
+  const exactShare = todayScope.match(/(\d+(?:\.\d+)?)% of tokens/i);
+  if (exactShare && /digest/i.test(coverageScope)) {
+    assert(Number(exactShare[1]) <= Number.parseFloat(coverageValue) + 0.5,
+      "Exact-priced coverage should fit within all priced coverage from the digest");
+  }
   const chart = page.locator('#analytics-cost [data-metric="pricedUsd"]');
   await heading(chart, /(?:Hourly|Daily) Metered Spend/).waitFor();
   await chart.locator(".analytics-plot").waitFor();
@@ -236,8 +252,12 @@ async function lanesAndWorkers(page) {
 
 async function uptimeAndBack(page) {
   const tileLink = tile(page, "Ostrom uptime");
+  const { availability } = await fixtureJson(page, "/v1/dashboard");
+  const expected = availability?.window24h?.uptimePct;
+  fixture(Number.isFinite(expected), "Preview needs a populated 24-hour uptime measurement");
   const uptime = await tileLink.locator("strong").innerText();
-  fixture(/^\d+(?:\.\d+)?%$/.test(uptime), "Preview needs a populated uptime measurement");
+  assert.match(uptime, /^\d+(?:\.\d+)?%$/);
+  assert(Math.abs(Number.parseFloat(uptime) - expected) <= 0.05, "Home should show the fixture's 24-hour uptime");
   await tileLink.click();
   await at(page, "#system");
   const availability = heading(page, "Ostrom Availability").locator("..");
@@ -249,17 +269,20 @@ async function uptimeAndBack(page) {
 }
 
 async function sourceFreshness(page, { now }) {
+  const { sourceFreshness } = await fixtureJson(page, "/v1/dashboard");
+  const seeded = sourceFreshness?.find(({ status, stale, lastSuccessAt }) =>
+    (status === "stale" || stale === true) && Date.parse(lastSuccessAt) < now.getTime());
+  fixture(seeded, "Preview needs a stale dashboard source with a past successful timestamp");
   await page.locator("#snapshot-age").click();
   const sheet = page.getByRole("dialog", { name: "Source freshness" });
   await sheet.waitFor();
   const rows = sheet.locator(".freshness-source");
   assert(await rows.count() > 0, "The sheet should name its sources");
-  const stale = rows.filter({ has: page.getByText(/\b(?:stale|old)\b/i) }).first();
-  await stale.waitFor();
-  assert.match(await stale.locator("strong").innerText(), /\p{L}{2,}/u);
+  const stale = rows.filter({ has: page.getByText(seeded.source, { exact: true }) });
+  await stale.getByText(/\b(?:stale|old)\b/i).waitFor();
   const time = stale.locator("time[datetime]");
   const timestamp = Date.parse(await time.getAttribute("datetime"));
-  assert(Number.isFinite(timestamp) && timestamp < now.getTime(), "Stale source should expose a past timestamp");
+  assert.equal(timestamp, Date.parse(seeded.lastSuccessAt), "Stale source should expose its last successful timestamp");
   const text = await time.innerText();
   assert.match(text, /\bago\b/);
   assert.doesNotMatch(text, /\b(?:1 (?:seconds|minutes|hours|days)|(?:[02-9]|\d{2,}) (?:second|minute|hour|day))\b/i);
@@ -314,7 +337,7 @@ const journeys = [
 export async function captureJourneys(browser, candidateUrl, output, viewport) {
   const results = [];
   const now = new Date(process.env.PWA_GATE_NOW);
-  const timeZone = process.env.TZ || "UTC";
+  const timeZone = process.env.PWA_GATE_TIME_ZONE || process.env.TZ || "UTC";
   const settings = { viewport, timezoneId: timeZone };
   const app = new URL(candidateUrl);
   fixture(app.protocol === "http:" && app.hostname === "127.0.0.1", "Journeys require the disposable loopback fixture");
@@ -324,7 +347,7 @@ export async function captureJourneys(browser, candidateUrl, output, viewport) {
   }).format(now);
 
   for (const [name, hash, check] of journeys) {
-    const state = { name, width: viewport.width, status: "setup-error" };
+    const state = { name, width: viewport.width, day, timeZone, status: "setup-error" };
     results.push(state);
     let context;
     let page;
