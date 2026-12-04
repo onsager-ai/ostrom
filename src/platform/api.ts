@@ -17,6 +17,7 @@ import { defaultConnectorT3TokenPath } from "./config.ts";
 import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.ts";
 import { startDecisionOutbox } from "./decision-outbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
+import { GoalDriftConfigError, GoalDriftJudgeError, runGoalDriftAudit } from "./goal-drift.ts";
 import { hostMetricsReader } from "./host-metrics.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
@@ -344,6 +345,22 @@ export async function dispatchPlatformRequest(
     const entry = store.getLaneBySlug(slug);
     if (entry === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
     return ok(store.listGoalAuditEvents(entry.id));
+  }
+  if (post && route === "/v1/goals/audit-drift") {
+    const input = await body<{ dryRun?: boolean; judgeConfig?: string }>();
+    if (input.dryRun !== undefined && typeof input.dryRun !== "boolean") throw new PlatformValidationError("dryRun must be boolean");
+    if (input.judgeConfig !== undefined && typeof input.judgeConfig !== "string") throw new PlatformValidationError("judgeConfig must be a string");
+    if (input.judgeConfig !== undefined && !isAbsolute(input.judgeConfig)) throw new PlatformValidationError("judgeConfig must be an absolute path");
+    try {
+      return ok(await runGoalDriftAudit(store, {
+        ...(input.dryRun === undefined ? {} : { dryRun: input.dryRun }),
+        ...(input.judgeConfig === undefined ? {} : { judgeConfig: input.judgeConfig }),
+      }));
+    } catch (error) {
+      if (error instanceof GoalDriftConfigError) throw new PlatformValidationError(error.message);
+      if (error instanceof GoalDriftJudgeError) throw new PlatformApiError(502, error.message);
+      throw error;
+    }
   }
   const lane = /^\/v1\/lanes\/([^/]+)(?:\/(detail|goal|goal\/complete|goal\/self))?$/.exec(route);
   const laneAction = lane?.[2];

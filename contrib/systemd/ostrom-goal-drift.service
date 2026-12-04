@@ -1,0 +1,13 @@
+[Unit]
+Description=Audit active Ostrom goals for drift
+Requires=ostrom-platform.service
+After=ostrom-platform.service
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=128M
+TimeoutStartSec=90s
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env ostrom-platform goal audit-drift --socket %t/ostrom/platform.sock --judge-config %E/ostrom/goal-drift.json

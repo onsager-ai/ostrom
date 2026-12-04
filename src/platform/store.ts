@@ -2430,6 +2430,19 @@ export class PlatformStore {
     return rows.map(goalFromRow);
   }
 
+  listRecentMergedPrs(since: string, repository: string | readonly string[], limit = 10): { repository: string; number: number; title: string; mergedAt: string }[] {
+    const repositories = typeof repository === "string" ? [repository.toLowerCase()] : [...new Set(repository.map((name) => name.toLowerCase()))];
+    if (repositories.length === 0) return [];
+    const matches = repositories.map(() => "(lower(m.repository) = ? OR lower(substr(m.repository, instr(m.repository, '/') + 1)) = ?)").join(" OR ");
+    const params = repositories.flatMap((name) => [name, name]);
+    return this.all(`SELECT m.repository, m.number,
+        coalesce((SELECT t.title FROM t3_thread_pr AS t WHERE lower(t.pr_host) = lower(m.pr_host)
+          AND lower(t.repository) = lower(m.repository) AND t.number = m.number ORDER BY t.host_id, t.thread_id LIMIT 1),
+          'PR #' || m.number) AS title, m.merged_at AS mergedAt
+      FROM github_merged_pr AS m WHERE m.merged_at >= ? AND (${matches})
+      ORDER BY m.merged_at DESC, m.repository, m.number DESC LIMIT ?`, since, ...params, limit);
+  }
+
   evaluateGoalMetricSource(goal: Goal, options?: { availabilityUptime24h?: number | null; availabilityObservedAt?: string | null }) {
     const source = goal.metricSource;
     if (!source) return null;
@@ -2845,7 +2858,7 @@ export class PlatformStore {
   private factoryOwnerEscalations(from: string, to: string) {
     return this.get<{ ownerDecisions: number; ownerPageAlerts: number }>(`
       SELECT (SELECT count(*) FROM decision WHERE authority = 'owner' AND created_at >= ? AND created_at < ?) AS ownerDecisions,
-        (SELECT count(*) FROM policy_event WHERE rule_code NOT IN ('goal_stale', 'goal_exceeded_unclosed', 'goal_duplicate_open', 'pr_green_ci', 'digest_reminder')
+        (SELECT count(*) FROM policy_event WHERE rule_code NOT IN ('goal_drift', 'goal_stale', 'goal_exceeded_unclosed', 'goal_duplicate_open', 'pr_green_ci', 'digest_reminder')
           AND coalesce(json_extract(detail_json, '$.routeTo'), '') NOT IN ('chief_pm', 'lane_manager', 'digest_reminder')
           AND coalesce(json_extract(detail_json, '$.ownerPage'), 1) != 0
           AND created_at >= ? AND created_at < ?) AS ownerPageAlerts`, from, to, from, to)!;
@@ -4124,9 +4137,9 @@ export class PlatformStore {
       .map((row) => ({ ...row, detail: decode(row.detail) }));
   }
 
-  resolveInactivePolicyEvents(ruleCode: string, activeKeys: readonly string[], at: string): void {
-    this.transaction(() => {
-      this.db.prepare(`UPDATE policy_event SET resolved_at = ? WHERE rule_code = ? AND resolved_at IS NULL
+  resolveInactivePolicyEvents(ruleCode: string, activeKeys: readonly string[], at: string): number {
+    return this.transaction(() => {
+      const { changes } = this.db.prepare(`UPDATE policy_event SET resolved_at = ? WHERE rule_code = ? AND resolved_at IS NULL
         AND dedupe_key IS NOT NULL AND dedupe_key NOT IN (SELECT value FROM json_each(?))`)
         .run(at, ruleCode, JSON.stringify(activeKeys));
       this.db.prepare(`UPDATE friction_entry SET status = 'kept'
@@ -4134,6 +4147,7 @@ export class PlatformStore {
           SELECT 1 FROM policy_event
           WHERE rule_code = friction_entry.rule_code AND summary = friction_entry.summary AND resolved_at IS NULL
         )`).run(ruleCode);
+      return Number(changes);
     });
   }
 

@@ -18,6 +18,7 @@ import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-co
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
 import { DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError, calendarZone } from "./store.ts";
+import { repositoriesForLane } from "./repo-aliases.ts";
 import type { CreateDecisionInput, T3HostUpdate, T3PrInput } from "./store.ts";
 import { telegramAuditActions } from "./telegram-protocol.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
@@ -287,7 +288,7 @@ test("migration 31 adds an empty publication cache and keeps adoption snapshots"
   db.exec("DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 31");
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 40);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'adoption_publication_event'").get()?.["strict"], 1);
   const summary = upgraded.readAdoptionSummary();
   assert.deepEqual(summary.products[0]?.latest, { ...snapshot, historyDays: 0 });
@@ -301,7 +302,7 @@ test("migration 32 adds the strict Semon cache and replays do not replace newer 
   let now = "2026-12-02T01:00:00Z";
   const store = PlatformStore.open(path, { now: () => now });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 40);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_digest_readout'").get()?.["strict"], 1);
   const asOf = "2026-12-02T13:00:00.000Z";
   assert.equal(store.latestSemonDigestCost(asOf), null);
@@ -817,7 +818,7 @@ test("raw SQLite rejects mutation of decided fields and replacement or mutation 
   const reopened = PlatformStore.open(path);
   t.after(() => reopened.close());
   assert.equal(reopened.getDecision(original.id)?.status, "superseded");
-  assert.equal(reopened.listPolicyRules().length, 11);
+  assert.equal(reopened.listPolicyRules().length, 12);
 });
 
 test("a failed event insert rolls back decision creation and answer", (t) => {
@@ -985,14 +986,14 @@ test("seeded policy rules observe, and the friction count uses UTC days and owne
   const store = memory(t, () => now);
   const rules = store.listPolicyRules();
   assert.deepEqual(rules.map(({ code }) => code), [
-    "authority_routing", "budget_cap", "decision_delivery_failed", "digest_reminder", "goal_duplicate_open",
+    "authority_routing", "budget_cap", "decision_delivery_failed", "digest_reminder", "goal_drift", "goal_duplicate_open",
     "goal_exceeded_unclosed", "goal_stale", "host_limits", "pr_green_ci",
     "registered_automation_only", "two_failure_stop",
   ]);
   assert.deepEqual(rules.find(({ code }) => code === "goal_stale")?.params, { staleHours: 24 });
   assert.ok(rules.every((rule) => rule.mode === "observe" && rule.enabled
     && (rule.sourceRef.startsWith("team-policy.md") || rule.sourceRef === "data-provenance-audit #1"
-      || rule.code === "budget_cap" || rule.code === "decision_delivery_failed")));
+      || rule.code === "goal_drift" || rule.code === "budget_cap" || rule.code === "decision_delivery_failed")));
   const policyEvent = store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Thermal gate reached", detail: { code: 75 } });
   assert.deepEqual(store.listPolicyEvents({ ruleCode: "host_limits" }), [policyEvent]);
   assert.deepEqual(store.listPolicyEvents({ ruleCode: "two_failure_stop" }), []);
@@ -1050,14 +1051,15 @@ test("migration 40 adds metric sources and seeds goal provenance rules", (t) => 
   const original = store.setGoal({ ...ownerGoalInput, laneId: lane.id });
   db.exec(`ALTER TABLE goal DROP COLUMN metric_source;
     DELETE FROM policy_rule WHERE code IN ('goal_exceeded_unclosed', 'goal_duplicate_open');
-    DELETE FROM platform_schema_version WHERE version = 40`);
+    DELETE FROM platform_schema_version WHERE version >= 40`);
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 40);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
   assert.equal(upgraded.getLatestGoal(lane.id)?.id, original.id);
   assert.equal(upgraded.getLatestGoal(lane.id)?.metricSource, null);
   assert.deepEqual(upgraded.listPolicyRules().filter(({ code }) => code.startsWith("goal_"))
     .map(({ code, params, sourceRef }) => [code, params, sourceRef]), [
+    ["goal_drift", { minConfidence: "medium" }, "goal-drift-auditor-pilot"],
     ["goal_duplicate_open", {}, "data-provenance-audit #1"],
     ["goal_exceeded_unclosed", { graceHours: 24 }, "data-provenance-audit #1"],
     ["goal_stale", { staleHours: 24 }, "team-policy.md §3"],
@@ -1417,7 +1419,7 @@ test("migrations 22–32 upgrade schema 21 and enforce pairing and audit constra
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 40);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -1467,7 +1469,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 40);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -1542,7 +1544,7 @@ test("migration 26 preserves inbound credentials and decision audit entries and 
       '2026-12-30T00:00:00.000Z', 'owner@example.test', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run();
   const store = PlatformStore.open(path, { now: () => "2026-12-01T00:00:00.000Z" });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 40);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
   assert.equal(insert.run("connector_pair_approve").lastInsertRowid, Number(existing.lastInsertRowid) + 1);
   assert.throws(() => insert.run("send"), /CHECK constraint failed/);
@@ -1571,7 +1573,7 @@ test("migration 27 retains decision and connector audits and permits connector-f
   assert.throws(() => insert.run("decision_reply", "intent"), /CHECK constraint failed/);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 40);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all(), before);
   assert.equal(insert.run("decision_reply", "intent").lastInsertRowid, actions.length + 1);
   for (const action of actions) insert.run(action, "intent");
@@ -2418,7 +2420,7 @@ test("migration 37 preserves legacy prompt counts and adds spend buckets", (t) =
     DELETE FROM platform_schema_version WHERE version >= 37`);
   const upgraded = PlatformStore.open(path, { now: () => "2026-11-30T00:00:00Z" });
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 40);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
   assert.equal(db.prepare("SELECT card_prompts FROM owner_interaction_rollup").get()?.["card_prompts"], null);
   assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30", granularity: "day" }).series[0]?.decisionPrompts, 3);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_bucket_rollup'").get()?.["strict"], 1);
@@ -2828,4 +2830,17 @@ test("unpriced spend stays null and Semon session UIDs stay separate from runtim
   assert.equal(updated.sourceReportedUsd, null);
   assert.equal(updated.billedUsd, 0);
   assert.equal(store.upsertRun({ ...input, externalRunRef: "different-external-run" }).semonSessionUid, null);
+});
+
+test("recent merged PRs deduplicate multi-thread links and match lane repository aliases", (t) => {
+  const store = memory(t);
+  store.upsertT3HostState({ hostId: "east", label: "East", mcpUrl: "http://localhost", originNamespace: "east", connectionState: "connected" });
+  store.upsertGitHubMergedPrs([{ repository: "onsager-ai/agent-workbench", number: 42, mergedAt: "2026-12-03T12:00:00Z" }]);
+  for (const threadId of ["thread-a", "thread-b"]) {
+    store.recordT3PrWake({ hostId: "east", threadId, prHost: "github.com", repository: "onsager-ai/agent-workbench", number: 42,
+      outcome: "delivered", summary: "merged", occurredAt: "2026-12-03T12:00:00Z", watchEnded: false });
+  }
+  const rows = store.listRecentMergedPrs("2026-12-01T00:00:00Z", repositoriesForLane("awb"), 10);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.number, 42);
 });

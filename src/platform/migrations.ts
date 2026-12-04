@@ -1055,6 +1055,11 @@ ${operatorAuditIndexesAndTriggers}
       VALUES ('goal_duplicate_open', 'goal_duplicate_open', 'data-provenance-audit #1', 'observe', '{}', 1,
         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`);
   },
+  (db: DatabaseSync) => {
+    db.exec(`INSERT OR IGNORE INTO policy_rule (id, code, source_ref, mode, params_json, enabled, updated_at)
+      VALUES ('goal_drift', 'goal_drift', 'goal-drift-auditor-pilot', 'observe', '{"minConfidence":"medium"}', 1,
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`);
+  },
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

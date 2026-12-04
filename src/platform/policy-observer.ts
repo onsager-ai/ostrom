@@ -3,20 +3,16 @@ import { evaluateBudgets, readBudgetsAndSpend } from "./budget-observer.ts";
 import { calendarZone, goalExceededKey, goalStaleKey } from "./store.ts";
 import type { PlatformStore } from "./store.ts";
 import type { Agent, Decision, Lane, PolicyEvent, Run } from "./types.ts";
+import { repositoriesForLane } from "./repo-aliases.ts";
 
 const liveStatuses = new Set(["running", "waiting_input", "waiting_approval", "stalled"]);
 const ownerCategories = new Set<Decision["category"]>([
   "spending", "credentials", "infra_network", "release", "direction", "policy_exception", "weekly_plan", "owner_action",
 ]);
 const urgencyOrder = { incident: 0, blocking_today: 1, digest: 2 };
-const laneAliases = new Map([
-  ["agent-workbench", "awb"], ["crawlab-pro", "crawlab"], ["crawlab-docs", "crawlab"],
-  ["marvinzhang.dev", "kirzner"],
-]);
-
 export function laneForRepositoryName(name: string, lanes: ReadonlyMap<string, Lane>): Lane | undefined {
   const slug = name.toLowerCase();
-  return lanes.get(slug) ?? lanes.get(laneAliases.get(slug) ?? "");
+  return lanes.get(slug) ?? [...lanes.values()].find((lane) => repositoriesForLane(lane.slug).includes(slug));
 }
 
 function isParkedAgent(agent: Agent, lanes: readonly Lane[]): boolean {
@@ -30,7 +26,7 @@ function isParkedAgent(agent: Agent, lanes: readonly Lane[]): boolean {
 export function isChiefPmTriageAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
   const { detail } = event;
   const fields = detail !== null && typeof detail === "object" && !Array.isArray(detail) ? detail : {};
-  return event.ruleCode === "goal_stale" || event.ruleCode === "goal_exceeded_unclosed"
+  return event.ruleCode === "goal_drift" || event.ruleCode === "goal_stale" || event.ruleCode === "goal_exceeded_unclosed"
     || event.ruleCode === "goal_duplicate_open" || fields.routeTo === "chief_pm";
 }
 
