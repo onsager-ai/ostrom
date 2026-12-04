@@ -197,7 +197,7 @@ const states = flows.flatMap(([flow, hash, settle]) => {
 });
 
 // Earlier dashboard versions have one scrolling page. Their Analytics sample is already complete.
-async function inspectAnalyticsTabs(page, state) {
+async function inspectAnalyticsTabs(page, state, label) {
   const tabList = page.locator('#view .analytics-switch[role="tablist"]');
   const picker = page.locator(".analytics-picker-btn");
   const mobile = await picker.isVisible();
@@ -217,6 +217,16 @@ async function inspectAnalyticsTabs(page, state) {
     await range.getByRole("button", { name, exact: true }).click();
   };
   if (mobile) {
+    if (label === "candidate") {
+      const rangeButton = page.locator(".analytics-range-btn");
+      await rangeButton.click();
+      const compare = page.locator("#analytics-mobile-ranges").getByRole("menuitemcheckbox", { name: "Compare prior period", exact: true });
+      const wasChecked = await compare.getAttribute("aria-checked");
+      await compare.click();
+      if (await compare.getAttribute("aria-checked") === wasChecked) throw new Error("Compare prior period did not toggle");
+      await compare.click();
+      await rangeButton.click();
+    }
     const info = page.getByRole("button", { name: "About this tab" });
     await info.click();
     await inspectTab("Delivery · about this tab");
@@ -244,6 +254,34 @@ async function inspectAnalyticsTabs(page, state) {
         await breakdown.click();
         await inspectTab("Quality · repository breakdown");
       }
+    }
+  }
+}
+
+async function inspectPhoneHeaders(page) {
+  const primary = [["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Delivery ▾"]];
+  const secondary = [["#system", "Hosts ▾"], ["#orchestration", "Orchestration"], ["#control", "Control"],
+    ["#decisions", "Decisions"], ["#settings", "Settings"]];
+  const more = page.locator('#mobile-nav button[aria-controls="more-popover"]');
+  for (const [hash, title] of [...primary, ...secondary]) {
+    const inMore = secondary.some(([route]) => route === hash);
+    if (inMore) await more.click();
+    await page.locator(`${inMore ? "#more-popover" : "#mobile-nav"} a[href="${hash}"]`).click();
+    await page.waitForURL((url) => url.hash === hash);
+    const header = await page.locator(".topbar").evaluate((node) => {
+      const visible = (item) => item.checkVisibility() && getComputedStyle(item).clipPath === "none";
+      const titles = [...node.querySelectorAll("#page-title, .analytics-picker-btn")].filter(visible)
+        .map((item) => item.innerText.trim().replace(/\s+/g, " "));
+      const invalidButtons = [...node.querySelectorAll("button")].filter(visible).filter((item) => {
+        const bounds = item.getBoundingClientRect();
+        const label = item.innerText.trim();
+        return bounds.width < 44 || bounds.height < 44
+          || (!label && !(item.id === "back-btn" && item.getAttribute("aria-label")?.startsWith("Back to ")));
+      }).map((item) => item.id || item.className);
+      return { titles, invalidButtons };
+    });
+    if (header.titles.length !== 1 || header.titles[0] !== title || header.invalidButtons.length) {
+      throw new Error(`${hash} header expected one title (${title}) and labeled 44 px buttons. Found ${JSON.stringify(header)}`);
     }
   }
 }
@@ -312,8 +350,9 @@ async function capture(browser, label, url) {
           const expanded = await page.evaluate(inspectPage);
           state.issues.push(...expanded.issues.map((issue) => ({ ...issue, section: "Health areas" })));
         }
+        if (label === "candidate" && width <= 720) await inspectPhoneHeaders(page);
       }
-      if (flow === "analytics") await inspectAnalyticsTabs(page, state);
+      if (flow === "analytics") await inspectAnalyticsTabs(page, state, label);
     } catch (error) {
       state.errors.push(error.message);
     } finally {
