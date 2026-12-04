@@ -21,6 +21,7 @@ import type { OperatorAction, OperatorAuditAction, OperatorConfirmation, PolicyE
 import { migrate } from "./migrations.ts";
 import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, PairingCredential, SendDeliveryMode } from "./orchestrator-adapter.ts";
+import type { SemonAnalyticsSnapshot, SemonEndpoint, SemonParityFilters, SemonParitySample } from "./semon-api.ts";
 import { parseSemonPricingPilotReport } from "./spend.ts";
 import { analyticsSpendDigest, normalizeDigestCostTime, parseSemonDigestCost, type SemonDigestCost } from "./spend-digest-cost.ts";
 import { privateHostAgentIdentifiers } from "./status-mcp-redaction.ts";
@@ -473,6 +474,8 @@ const ownerInteractionSums = `sum(typed_messages) AS typedMessages, sum(card_ans
   sum(secret_prompts) AS secretPrompts, sum(secret_saved) AS secretSaved`;
 const ownerInteractionSourceColumns = `host_id AS hostId, coverage_start_at AS coverageStartAt,
   latest_interaction_at AS latestInteractionAt, last_synced_at AS lastSyncedAt`;
+const semonSnapshotColumns = `endpoint, schema_version AS schemaVersion, nullif(asi_snapshot, '') AS asiSnapshot,
+  generated_at AS generatedAt, fetched_at AS fetchedAt, payload_json AS payloadJson`;
 const openGitHubPrsSql = `SELECT lower(pr.repository) AS repository, pr.number,
   max(pr.watching) AS watching, max(pr.is_draft) AS is_draft, max(pr.last_wake_at) AS last_wake_at
   FROM t3_thread_pr AS pr LEFT JOIN merged ON merged.pr_host = 'github.com'
@@ -2674,11 +2677,13 @@ export class PlatformStore {
     return this.all<OwnerInteractionSource>(`SELECT ${ownerInteractionSourceColumns} FROM owner_interaction_source ORDER BY host_id`);
   }
 
-  readOwnerInteractionSummary(): OwnerInteractionSummary {
+  readOwnerInteractionSummary(range?: { from: string; through: string }): OwnerInteractionSummary {
     return {
       sources: this.readOwnerInteractionSources(),
       days: this.all<OwnerInteractionSummary["days"][number]>(`SELECT host_id AS hostId, day, ${ownerInteractionCountColumns},
-        updated_at AS updatedAt FROM owner_interaction_rollup ORDER BY day, host_id`),
+        updated_at AS updatedAt FROM owner_interaction_rollup
+        ${range === undefined ? "" : "WHERE day BETWEEN ? AND ?"} ORDER BY day, host_id`,
+      ...(range === undefined ? [] : [range.from, range.through])),
     };
   }
 
@@ -3425,6 +3430,73 @@ export class PlatformStore {
     const row = this.get<{ payload_json: string }>(`SELECT payload_json FROM spend_digest_readout
       WHERE date_utc <= ? AND generated_at_utc <= ? ORDER BY date_utc DESC LIMIT 1`, asOf.slice(0, 10), normalizeDigestCostTime(asOf));
     return row === null ? null : parseSemonDigestCost(JSON.parse(row.payload_json));
+  }
+
+  readSemonSpendParityBaseline(day: string, asOf: string) {
+    const report = this.latestSemonDigestCost(asOf);
+    const projection = report?.date_utc === day ? report.eod_projection : undefined;
+    const fraction = projection?.["elapsed_day_fraction"];
+    const projected = projection?.["fact_step_projected_eod_usd_est"];
+    const digestExact = typeof fraction === "number" && fraction > 0 && fraction <= 1
+      && typeof projected === "number" && Number.isFinite(projected) && projected >= 0 ? fraction * projected : null;
+    const daily = this.getSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon" }, `${day}T00:00:00Z`);
+    const asOfMs = Date.parse(asOf);
+    // Legacy prices are available by UTC hour. The first bucket includes the portion before the rolling cutoff.
+    const hours = this.factorySpendRows("hour", hourKey(asOfMs - dayMs), hourKey(asOfMs));
+    const prices = hours.flatMap(({ pricedUsd }) => pricedUsd === null ? [] : [pricedUsd]);
+    return {
+      today: digestExact ?? daily?.usdEst ?? this.factorySpendRows("day", day, day)[0]?.pricedUsd ?? null,
+      "24h": prices.length === 0 ? null : prices.reduce((sum, price) => sum + price, 0),
+    };
+  }
+
+  upsertSemonAnalyticsSnapshot(snapshot: SemonAnalyticsSnapshot): SemonAnalyticsSnapshot {
+    const { endpoint, schemaVersion, asiSnapshot, generatedAt, fetchedAt, payloadJson } = snapshot;
+    // Normalize UTC precision before comparing reports from overlapping syncs.
+    const orderedTime = generatedAt.replace(/(?:\.(\d+))?Z$/, (_, fraction: string | undefined) =>
+      `.${(fraction ?? "").padEnd(9, "0")}Z`);
+    return this.get<SemonAnalyticsSnapshot>(`INSERT INTO semon_analytics_snapshot
+      (endpoint, schema_version, asi_snapshot, generated_at, fetched_at, payload_json) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (endpoint) DO UPDATE SET schema_version = excluded.schema_version, asi_snapshot = excluded.asi_snapshot,
+        generated_at = excluded.generated_at, fetched_at = excluded.fetched_at, payload_json = excluded.payload_json
+      WHERE excluded.generated_at > semon_analytics_snapshot.generated_at
+        OR (excluded.generated_at = semon_analytics_snapshot.generated_at AND excluded.fetched_at >= semon_analytics_snapshot.fetched_at)
+      RETURNING ${semonSnapshotColumns}`, endpoint, schemaVersion, asiSnapshot ?? "", orderedTime, fetchedAt, payloadJson)
+      ?? this.getSemonAnalyticsSnapshot(endpoint)!;
+  }
+
+  getSemonAnalyticsSnapshot(endpoint: SemonEndpoint): SemonAnalyticsSnapshot | null {
+    return this.get<SemonAnalyticsSnapshot>(`SELECT ${semonSnapshotColumns} FROM semon_analytics_snapshot WHERE endpoint = ?`, endpoint);
+  }
+
+  listSemonAnalyticsSnapshots(): SemonAnalyticsSnapshot[] {
+    return this.all<SemonAnalyticsSnapshot>(`SELECT ${semonSnapshotColumns} FROM semon_analytics_snapshot ORDER BY endpoint`);
+  }
+
+  recordSemonParitySample({ recordedAt, kind, semonSnapshot, semonValue, nativeValue, delta }: SemonParitySample): void {
+    this.db.prepare(`INSERT INTO semon_parity_log (recorded_at, kind, semon_snapshot, semon_value_json, native_value_json, delta_json)
+      VALUES (?, ?, ?, ?, ?, ?)`).run(recordedAt, kind, semonSnapshot, JSON.stringify(semonValue), JSON.stringify(nativeValue), JSON.stringify(delta));
+  }
+
+  listSemonParitySamples({ kind, limit = 50 }: SemonParityFilters = {}): (SemonParitySample & { id: number })[] {
+    return this.all<Omit<SemonParitySample, "semonValue" | "nativeValue" | "delta"> & {
+      id: number; semonJson: string; nativeJson: string; deltaJson: string;
+    }>(`SELECT id, recorded_at AS recordedAt, kind, semon_snapshot AS semonSnapshot,
+      semon_value_json AS semonJson, native_value_json AS nativeJson, delta_json AS deltaJson FROM semon_parity_log
+      ${kind === undefined ? "" : "WHERE kind = ?"} ORDER BY recorded_at DESC, id DESC LIMIT ?`,
+    ...(kind === undefined ? [] : [kind]), limit).map(({ semonJson, nativeJson, deltaJson, ...row }) => ({
+      ...row, semonValue: JSON.parse(semonJson), nativeValue: JSON.parse(nativeJson), delta: JSON.parse(deltaJson),
+    }));
+  }
+
+  recordSemonAnalyticsSync(snapshots: readonly SemonAnalyticsSnapshot[], samples: readonly SemonParitySample[], fetchedAt: string) {
+    return this.transaction(() => {
+      const saved = snapshots.map((snapshot) => this.upsertSemonAnalyticsSnapshot(snapshot));
+      for (const sample of samples) this.recordSemonParitySample(sample);
+      const cutoff = new Date(Date.parse(fetchedAt) - 2 * dayMs).toISOString();
+      this.db.prepare("DELETE FROM semon_parity_log WHERE recorded_at < ?").run(cutoff);
+      return saved;
+    });
   }
 
   countDigestMergedPrsByRepository(from: string, day: string, until: string) {

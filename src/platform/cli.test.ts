@@ -2,20 +2,21 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer, type AddressInfo } from "node:net";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
+import { defaultPlatformSocketPath, PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { defaultTrackedReposPath, loadTrackedRepos } from "./config.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "./m4-write-policy.ts";
+import { semonFixtureToken, semonFixtureUrl, semonSpendFixture } from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore } from "./store.ts";
@@ -33,6 +34,74 @@ async function cli(argv: string[], input?: string, run = runPlatformCli,
   });
   return { code, stdout, stderr };
 }
+
+test("Semon sync validates dry-run locally and defaults to the platform socket", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-cli-"));
+  const { tokenFile } = semonFixtureToken(directory);
+  const db = join(directory, "platform.sqlite");
+  const env = { XDG_RUNTIME_DIR: directory, XDG_STATE_HOME: directory, OSTROM_REMOTE: "fixture-target" };
+  const store = PlatformStore.open(":memory:");
+  const endpoint = "/api/analytics/spend";
+  let requests = 0;
+  let status = 200;
+  const server = await startPlatformApiServer({ store, env, socketPath: defaultPlatformSocketPath(env), semonFetch: async (input) => {
+    assert.equal(new URL(String(input)).pathname, endpoint);
+    requests++;
+    return status === 200 ? Response.json(semonSpendFixture()) : new Response(null, { status });
+  } });
+  t.after(async () => {
+    try {
+      await server.close();
+    } finally {
+      store.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  const run = (...args: string[]) => cli(["--json", ...args], undefined, runOstromCli, {
+    env, fetcher: async () => assert.fail("CLI must use the socket"), ssh: () => assert.fail("CLI must stay local"),
+  });
+  const sync = ["semon", "sync", "--base-url", semonFixtureUrl, "--token-file", relative(process.cwd(), tokenFile), "--endpoints", "spend"];
+  const dry = await run("--db", db, ...sync, "--dry-run");
+  assert.equal(dry.code, 0, dry.stderr);
+  assert.deepEqual(JSON.parse(dry.stdout), { dryRun: true, endpoints: ["spend"] });
+  assert.equal(existsSync(db), false);
+  assert.equal(requests, 0);
+  chmodSync(tokenFile, 0o644);
+  const looseMode = await run(...sync, "--dry-run");
+  assert.notEqual(looseMode.code, 0);
+  assert.match(looseMode.stderr, /mode 0600/);
+  chmodSync(tokenFile, 0o600);
+  const synced = await run(...sync);
+  assert.equal(synced.code, 0, synced.stderr);
+  assert.equal(JSON.parse(synced.stdout).paritySamples, 1);
+  assert.equal(requests, 1);
+  const parity = await run("semon", "parity", "--kind", "spend", "--limit", "1");
+  assert.equal(parity.code, 0, parity.stderr);
+  assert.deepEqual(JSON.parse(parity.stdout)[0].nativeValue, { today: null, "24h": null });
+  status = 503;
+  const upstreamFailure = await run(...sync);
+  assert.notEqual(upstreamFailure.code, 0);
+  assert.equal(upstreamFailure.stdout, "");
+  assert.match(upstreamFailure.stderr, /\/api\/analytics\/spend: upstream HTTP 503/);
+  assert.equal(store.listSemonParitySamples().length, 1);
+  assert.notEqual((await run(...sync, "--token", "unused")).code, 0);
+});
+
+test("Semon parity is available over the existing remote read transport", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-parity-cli-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const config = join(directory, "remote.json");
+  writeFileSync(config, JSON.stringify({ remoteCli: "/fixture/ostrom-platform" }));
+  const result = await cli(["--json", "semon", "parity", "--kind", "owner_interactions", "--limit", "2"], undefined, runOstromCli, {
+    env: { XDG_RUNTIME_DIR: directory, OSTROM_GOAL_CONFIG: config, OSTROM_REMOTE: "fixture-target" },
+    ssh: (args: string[]) => {
+      assert.equal(args.at(-1), "'/fixture/ostrom-platform' '--json' 'semon' 'parity' '--kind' 'owner_interactions' '--limit' '2'");
+      return { pid: 0, signal: null, output: [], status: 0, stdout: "[]\n", stderr: "" };
+    },
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), []);
+});
 
 test("decision outbox commands validate their own options without connecting to the platform", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-outbox-cli-"));

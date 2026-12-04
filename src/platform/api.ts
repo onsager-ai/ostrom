@@ -22,9 +22,10 @@ import { hostMetricsReader } from "./host-metrics.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyOwnerActor, type OwnerIdentity } from "./m4-write-policy.ts";
-import { adoptionFreshness, readFactoryFreshness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
+import { adoptionFreshness, liveSemonSpendIngestAt, readFactoryFreshness, readLiveSemonCompleteness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { qualityAuditsReader, type DatedQualityAudit } from "./quality-audits.ts";
+import { readSemonAnalytics, semonParityFilters, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError, syncSemonAnalytics } from "./semon-api.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
 import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone } from "./store.ts";
@@ -178,6 +179,10 @@ export async function dispatchPlatformRequest(
   if (post && (route === "/v1/owner-interactions/rollups" || route === "/v1/owner-interactions/rollup")) {
     return ok(store.upsertOwnerInteractionRollup(await body<OwnerInteractionRollupInput>()));
   }
+  if (get && route === "/v1/semon/analytics") return ok(readSemonAnalytics(store));
+  if (get && route === "/v1/semon/parity") {
+    return ok(store.listSemonParitySamples(semonParityFilters(query.get("kind"), query.get("limit"))));
+  }
   if (route === "/v1/pilot-attempts") {
     if (post) return ok(store.recordPilotAttempts(await readBody()));
     if (get) {
@@ -264,6 +269,9 @@ export async function dispatchPlatformRequest(
     const { since } = spendWindow("daily", now);
     const rollup = store.getSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon" }, since);
     const estimate = rollup?.dashboardEstimate;
+    const digest = store.latestSemonDigestCost(generatedAt);
+    const live = readLiveSemonCompleteness(store, digest);
+    const ingestAt = liveSemonSpendIngestAt(live);
     const [availability, hostMetrics] = await Promise.all([readouts.readAvailability(now), readouts.readHostMetrics(now)]);
     return ok({
       ...readPlatformHealth(store, { now, zone }),
@@ -277,10 +285,11 @@ export async function dispatchPlatformRequest(
         windows: (estimate?.windows ?? dashboardSpendWindows(now)).map(({ methodTokens, ...window }) =>
           ({ ...window, methodShares: spendMethodShares(methodTokens, window.unpricedTokens) })),
         ...(estimate ? { observedAt: estimate.windows.find(({ key }) => key === "today")?.until } : {}),
-        planSpend: semonDashboardPlanSpend(store.latestSemonDigestCost(generatedAt), since.slice(0, 10)),
+        ...(ingestAt === null ? {} : { asOf: ingestAt }),
+        planSpend: semonDashboardPlanSpend(digest, since.slice(0, 10)),
       },
       waits: store.listDashboardT3Waits(),
-      sourceFreshness: readSourceFreshness(store, now),
+      sourceFreshness: readSourceFreshness(store, now, readSemonFreshness(store, now, digest, live)),
       staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000,
     });
   }
@@ -488,8 +497,11 @@ function apiError(error: unknown): PlatformApiError {
   if (error instanceof M4BusyError) return new PlatformApiError(409, error.message);
   if (error instanceof T3PairingError) return new PlatformApiError(400, error.message);
   if (error instanceof T3AdapterError) return new PlatformApiError(502, error.message);
+  if (error instanceof SemonApiUpstreamError || error instanceof SemonApiValidationError) {
+    return new PlatformApiError(502, error.message);
+  }
   if (error instanceof PlatformValidationError || error instanceof SemonPricingPilotValidationError
-    || error instanceof SemonDigestCostValidationError
+    || error instanceof SemonDigestCostValidationError || error instanceof SemonSyncConfigError
     || error instanceof SyntaxError || error instanceof URIError) {
     return new PlatformApiError(400, error.message);
   }
@@ -511,7 +523,7 @@ export interface PlatformApiServer {
 
 export async function startPlatformApiServer({
   store, socketPath, env = process.env, fetchAccessJwks, connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
-  connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback, kirznerFetch = fetch,
+  connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback, kirznerFetch = fetch, semonFetch = fetch,
   ownerSubPinPath = env["OSTROM_M4_OWNER_SUB_FILE"] ?? join(stateDirectory(env), "owner-sub.pin"),
 }: {
   store: PlatformStore;
@@ -523,6 +535,7 @@ export async function startPlatformApiServer({
   externalInboxTrialOwner?: string;
   telegramLoopback?: TelegramLoopbackOptions;
   kirznerFetch?: typeof fetch;
+  semonFetch?: typeof fetch;
   ownerSubPinPath?: string;
 }): Promise<PlatformApiServer> {
   if (externalInboxTrialOwner !== undefined && (!store.externalInboxTrialEnabled || connectorListen !== undefined)) {
@@ -643,6 +656,9 @@ export async function startPlatformApiServer({
 
       if (request.method === "GET" && request.url === telegramDeliveryStatusPath) {
         return reply(response, 200, { deliveries: store.listTelegramDeliveryStatuses() });
+      }
+      if (request.method === "POST" && request.url === "/v1/semon/sync") {
+        return reply(response, 200, await syncSemonAnalytics(store, await requestBody(request), { fetcher: semonFetch }));
       }
       if (request.method === "POST" && request.url === collectKirznerSocketPath) {
         // The private socket can request a pull. Only Kirzner supplies publication records.

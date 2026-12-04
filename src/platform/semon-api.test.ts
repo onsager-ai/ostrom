@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test, type TestContext } from "node:test";
+
+import { readSemonFreshness } from "./freshness.ts";
+import { dryRunSemonAnalytics, parseSemonAnalytics, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError,
+  syncSemonAnalytics } from "./semon-api.ts";
+import { interactionCount, semonCompletenessFixture, semonFixtureTime, semonFixtureToken, semonFixtureUrl,
+  semonOwnerFixture, semonPilotFixture, semonSpendFixture } from "./semon-api.fixture.ts";
+import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
+import { PlatformStore } from "./store.ts";
+
+function fixture(t: TestContext) {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-"));
+  const store = PlatformStore.open(":memory:", { now: () => semonFixtureTime });
+  const { token, tokenFile } = semonFixtureToken(directory);
+  t.after(() => {
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  return { store, token, options: { baseUrl: semonFixtureUrl, tokenFile } };
+}
+
+test("validates all four pinned analytics schemas and accepts upstream nulls and UTC precision", () => {
+  const spend = parseSemonAnalytics("spend", semonSpendFixture());
+  assert.equal(spend.totals["24h"].exact_usd, 16);
+  assert.equal(spend.completeness?.sources.kiro.last_ingest_utc, null);
+  const { completeness: _completeness, ...oldSpend } = semonSpendFixture();
+  assert.equal(parseSemonAnalytics("spend", oldSpend).completeness, undefined);
+
+  const complete = parseSemonAnalytics("completeness", semonCompletenessFixture());
+  assert.equal(complete.sources.codex.lag_minutes, 5);
+  const pilot = parseSemonAnalytics("pilot-attempts", semonPilotFixture("2026-12-04T12:00:00.123456789Z"));
+  assert.equal(pilot.asiSnapshot, null);
+  assert.equal(pilot.attempts[0]?.activeDurationMs, 45_000);
+  assert.equal(pilot.unjoined[0]?.tsUtc, null);
+  const owner = parseSemonAnalytics("owner-interactions", semonOwnerFixture());
+  assert.equal(owner.hosts[0]?.days[1]?.typedMessages, 3);
+  assert.equal(owner.hosts[0]?.hours[0]?.hourUtc, "2026-12-04T12");
+});
+
+test("rejects the wrong endpoint shape, malformed dates, and invalid numerics in nested rows", () => {
+  const spend = semonSpendFixture();
+  const completeness = semonCompletenessFixture();
+  const pilot = semonPilotFixture();
+  const owner = semonOwnerFixture();
+  for (const [endpoint, raw, field] of [
+    ["spend", { ...spend, schema: "semon-analytics-spend/v2" }, "schema"],
+    ["spend", { ...spend, totals: { ...spend.totals, today: { ...spend.totals.today, exact_usd: 1 / 0 } } }, "totals.today.exact_usd"],
+    ["spend", { ...spend, date_utc: "2026-02-30" }, "date_utc"],
+    ["spend", { ...spend, buckets: { ...spend.buckets, hourly_48h: [{ ...spend.buckets.hourly_48h[0], bucket: "2026-12-04T24" }] } }, "hourly_48h[0].bucket"],
+    ["completeness", [], "response"],
+    ["completeness", { ...completeness, sources: { ...completeness.sources, codex: { lag_minutes: "5" } } }, "sources.codex.lag_minutes"],
+    ["completeness", { ...completeness, generated_at_utc: "2026-12-04T12:00:00" }, "generated_at_utc"],
+    ["completeness", { ...completeness, alerts: { ...completeness.alerts, unpriced_exceeds_5pct: 0 } }, "alerts.unpriced_exceeds_5pct"],
+    ["pilot-attempts", { ...pilot, attempts: [{ ...pilot.attempts[0], activeDurationMs: -1 }] }, "attempts[0].activeDurationMs"],
+    ["pilot-attempts", { ...pilot, windowDays: 35 }, "windowDays"],
+    ["owner-interactions", { ...owner, sources: [{ ...owner.sources[0], latestRunAt: "yesterday" }] }, "sources[0].latestRunAt"],
+    ["owner-interactions", { ...owner, hosts: [{ ...owner.hosts[0], days: [{ ...owner.hosts[0]!.days[0], cardPrompts: 1.5 }] }] }, "days[0].cardPrompts"],
+  ] as const) {
+    assert.throws(() => parseSemonAnalytics(endpoint, raw), (error) =>
+      error instanceof SemonApiValidationError && error.endpoint === endpoint && error.message.endsWith(field));
+  }
+});
+
+test("dry-run validates origin and private bearer file without fetching", async (t) => {
+  const { options } = fixture(t);
+  const fetcher: typeof fetch = async () => assert.fail("dry-run must not fetch");
+  const loopback = { ...options, baseUrl: "http://localhost:8123" };
+  assert.deepEqual(await dryRunSemonAnalytics({ ...loopback, endpoints: "spend, completeness" }, fetcher),
+    { dryRun: true, endpoints: ["spend", "completeness"] });
+  await assert.rejects(dryRunSemonAnalytics(loopback), /HTTPS origin/);
+  await assert.rejects(dryRunSemonAnalytics({ ...options, baseUrl: "http://semon.example.test" }, fetcher), /HTTPS origin/);
+  await assert.rejects(dryRunSemonAnalytics({ ...options, baseUrl: "https://user@semon.example.test" }, fetcher), /HTTPS origin/);
+  await assert.rejects(dryRunSemonAnalytics({ ...options, endpoints: "spend,spend" }), /distinct entries/);
+  await assert.rejects(dryRunSemonAnalytics({ ...options, endpoints: "other" }), /distinct entries/);
+  await assert.rejects(dryRunSemonAnalytics({ ...options, tokenFile: "semon-token.json" }), /absolute path/);
+
+  chmodSync(options.tokenFile, 0o644);
+  await assert.rejects(dryRunSemonAnalytics(options), SemonSyncConfigError);
+  chmodSync(options.tokenFile, 0o600);
+  for (const key of ["token", "bearerToken"]) {
+    semonFixtureToken(dirname(options.tokenFile), key);
+    assert.equal((await dryRunSemonAnalytics(options)).endpoints.length, 4);
+  }
+  writeFileSync(options.tokenFile, "invalid JSON");
+  await assert.rejects(dryRunSemonAnalytics(options), SemonSyncConfigError);
+});
+
+test("poll stores four payloads and logs UTC spend and overlapping owner interactions in shadow", async (t) => {
+  const { store, token, options } = fixture(t);
+  const prior = "2026-12-04T11:00:00Z";
+  store.recordSemonDigestCost({
+    ...semonDigestCost("2026-12-04", prior),
+    eod_projection: { elapsed_day_fraction: 0.25, fact_step_projected_eod_usd_est: 28 },
+  });
+  store.upsertSpendRollup({
+    scopeKind: "team", scopeId: null, period: "daily", source: "semon",
+    since: "2026-12-04T00:00:00Z", until: prior, observedAt: prior, sessionCount: 1, unpricedCount: 0,
+    incompleteCount: 0, usdEst: 6, sourceReportedUsd: null, billedUsd: null, coverage: null, snapshotId: null, asOf: null,
+    buckets: [["2026-12-03T11", 100], ["2026-12-03T12", 3], ["2026-12-04T10", 8]].map(([bucket, price]) => ({
+      bucket: String(bucket), granularity: "hour", source: "semon", pricedUsd: Number(price), pricedSteps: 1, unpricedSteps: 0, observedAt: prior,
+    })),
+  });
+  const { cardPrompts: _cardPrompts, ...legacyCounts } = interactionCount(5);
+  store.upsertOwnerInteractionRollup({ hostId: "alpha", coverageStartAt: "2026-11-24T00:00:00Z", days: [
+    { day: "2026-11-23", ...interactionCount(100) },
+    { day: "2026-11-26", ...interactionCount(1) },
+    { day: "2026-12-03", ...legacyCounts },
+    { day: "2026-12-04", ...interactionCount(4) },
+  ] });
+  store.upsertOwnerInteractionRollup({ hostId: "native-only", coverageStartAt: "2026-11-24T00:00:00Z", days: [
+    { day: "2026-12-04", ...interactionCount(40) },
+  ] });
+  const nativeBefore = store.readOwnerInteractionSummary();
+  store.recordSemonParitySample({
+    recordedAt: "2026-12-02T11:59:59.999Z", kind: "spend", semonSnapshot: "old", semonValue: {}, nativeValue: {}, delta: {},
+  });
+  const reports = new Map<string, unknown>([
+    ["/api/analytics/spend", semonSpendFixture()],
+    ["/api/analytics/completeness", semonCompletenessFixture()],
+    ["/api/analytics/pilot-attempts?days=30", semonPilotFixture()],
+    ["/api/analytics/owner-interactions?days=35", semonOwnerFixture()],
+  ]);
+  const requested = new Set<string>();
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, semonFixtureUrl);
+    assert.equal(init?.method, "GET");
+    assert.equal(init?.redirect, "error");
+    assert(init.signal instanceof AbortSignal);
+    assert.equal(new Headers(init.headers).get("authorization"), `Bearer ${token}`);
+    const path = url.pathname + url.search;
+    assert(reports.has(path));
+    requested.add(path);
+    return Response.json(reports.get(path));
+  };
+  const result = await syncSemonAnalytics(store, options, { fetcher, now: () => new Date(semonFixtureTime) });
+  assert.deepEqual(requested, new Set(reports.keys()));
+  assert.equal(result.snapshots.length, 4);
+  assert.equal(result.paritySamples, 2);
+  assert.equal(store.getSemonAnalyticsSnapshot("pilot-attempts")?.asiSnapshot, null);
+  assert.deepEqual(JSON.parse(store.getSemonAnalyticsSnapshot("spend")!.payloadJson), semonSpendFixture());
+  assert.deepEqual(store.readOwnerInteractionSummary(), nativeBefore);
+
+  const [spend] = store.listSemonParitySamples({ kind: "spend" });
+  assert.deepEqual(spend?.semonValue, { today: 9, "24h": 16 });
+  assert.deepEqual(spend?.nativeValue, { today: 7, "24h": 11 });
+  assert.deepEqual(spend?.delta, { today: 2, "24h": 5 });
+  const [owner] = store.listSemonParitySamples({ kind: "owner_interactions", limit: 1 });
+  assert.deepEqual(owner?.semonValue, { alpha: { "7d": 14, "35d": 21 } });
+  assert.deepEqual(owner?.nativeValue, { alpha: { "7d": 16, "35d": 21 } });
+  assert.deepEqual(owner?.delta, { alpha: { "7d": -2, "35d": 0 } });
+  assert.equal(store.listSemonParitySamples().length, 2);
+});
+
+test("failed endpoints leave existing snapshots and parity untouched", async (t) => {
+  const { store, options } = fixture(t);
+  const endpoints = "spend,completeness";
+  const fetcher: typeof fetch = async () => Response.json(semonCompletenessFixture());
+  await syncSemonAnalytics(store, { ...options, endpoints: "completeness" }, { fetcher });
+  const previous = store.listSemonAnalyticsSnapshots();
+  for (const [response, errorType, message] of [
+    [() => new Response("invalid JSON"), SemonApiValidationError, "invalid JSON"],
+    [() => Response.json(semonPilotFixture()), SemonApiValidationError, "invalid schema"],
+    [() => new Response(null, { status: 503 }), SemonApiUpstreamError, "upstream HTTP 503"],
+  ] as const) {
+    await assert.rejects(syncSemonAnalytics(store, { ...options, endpoints }, {
+      fetcher: async (url) => String(url).endsWith("/completeness") ? response() : Response.json(semonSpendFixture()),
+    }), (error) => error instanceof errorType && error.endpoint === "completeness" && error.message.endsWith(message));
+    assert.deepEqual(store.listSemonAnalyticsSnapshots(), previous);
+    assert.equal(store.listSemonParitySamples().length, 0);
+  }
+});
+
+test("freshness uses live ingest timestamps only when the completeness report is newer", async (t) => {
+  const { store, options } = fixture(t);
+  const ingest = semonCompletenessFixture();
+  ingest.sources.antigravity.lag_minutes = 120.01;
+  ingest.alerts.kiro_silent_over_24h_with_t3_runs = true;
+  ingest.alerts.unpriced_exceeds_5pct = true;
+  const sync = (report: typeof ingest) => syncSemonAnalytics(store, { ...options, endpoints: "completeness" }, {
+    fetcher: async () => Response.json(report),
+  });
+  const read = (now = semonFixtureTime) => new Map(readSemonFreshness(store, now).map((source) => [source.key, source]));
+
+  await sync(ingest);
+  assert.equal(read().get("semon:codex")?.lastSuccessAt, ingest.sources.codex.last_ingest_utc);
+  assert.equal(read().get("semon:antigravity")?.status, "stale");
+  assert.equal(read().get("semon:claude")?.status, "coverage_unknown");
+  assert.equal(read().get("semon:claude")?.stale, false);
+  assert.equal(read().get("semon:kiro")?.status, "error");
+  assert.equal(read().get("semon:pricing")?.status, "error");
+  assert.equal(read().get("semon:t3")?.status, "fresh");
+
+  await sync(semonCompletenessFixture("2026-12-04T11:00:00Z"));
+  assert.equal(read().get("semon:codex")?.lastSuccessAt, ingest.sources.codex.last_ingest_utc);
+  assert.equal(read("2026-12-04T14:01:00Z").get("semon:t3")?.status, "stale");
+  store.recordSemonDigestCost(semonDigestCost("2026-12-04", "2026-12-04T12:30:00Z"));
+  assert.equal(read("2026-12-04T13:00:00Z").get("semon:codex"), undefined);
+  assert.equal(read("2026-12-04T13:00:00Z").get("semon:spend-steps")?.lastSuccessAt, "2026-12-04T00:40:00.123Z");
+});

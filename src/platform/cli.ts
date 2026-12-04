@@ -33,6 +33,7 @@ import { SemonCliSpendSource, querySemonTeamRollups, refreshSpendSnapshots } fro
 import { isDigestWindow } from "./digest.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
 import { runGoalDriftAudit } from "./goal-drift.ts";
+import { dryRunSemonAnalytics, syncSemonAnalytics } from "./semon-api.ts";
 import { startStatusMcp } from "./status-mcp.ts";
 import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from "./status-mcp-oauth.ts";
 import { PlatformNotFoundError, PlatformStore } from "./store.ts";
@@ -83,6 +84,8 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
   spend record-digest-cost --stdin-json
   spend record-pricing-pilot --stdin-json
   spend pricing-pilot
+  semon sync --base-url <https-url> --token-file <path> [--endpoints LIST] [--dry-run]
+  semon parity [--kind spend|owner_interactions] [--limit N]
   factory sync-merges [--tracked-repos-file <path>] [--days N]
   rollup interactions collect --host HOST_ID [--t3-db <path>] [--pilot-attempts]
   rollup interactions record --stdin-json
@@ -267,6 +270,8 @@ const commands = new Map<string, { operands: number; optionalOperand?: boolean; 
   ["spend record-digest-cost", { operands: 0, flags: "stdin-json" }],
   ["spend record-pricing-pilot", { operands: 0, flags: "stdin-json" }],
   ["spend pricing-pilot", { operands: 0, flags: "" }],
+  ["semon sync", { operands: 0, flags: "base-url token-file endpoints dry-run" }],
+  ["semon parity", { operands: 0, flags: "kind limit" }],
   ["factory sync-merges", { operands: 0, flags: "tracked-repos-file days" }],
   ["owner-interactions collect", { operands: 0, flags: "host t3-db pilot-attempts" }],
   ["owner-interactions record-rollup", { operands: 0, flags: "stdin-json" }],
@@ -303,7 +308,7 @@ const remoteCommands = new Set([
   "status", "digest", "goal get", "goal set", "goal complete", "goal audit",
   "goal-self set", "goal-self complete", "goal-self --stdin-json", "friction add", "friction list", "friction update",
   "lane list", "lane show", "decision create", "decision resolve", "decision list", "decision show", "decision verify", "budget list",
-  "spend summary", "spend pricing-pilot", "adoption summary", "policy list", "reminder list",
+  "spend summary", "spend pricing-pilot", "semon parity", "adoption summary", "policy list", "reminder list",
 ]);
 
 function validateCommand(args: string[], flags: Map<string, string>, allowT3Auth = false) {
@@ -708,6 +713,8 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       return { data: await call("POST", "/v1/spend/pricing-pilot", parseJson(await text(stdin), "stdin-json")) };
     case "spend pricing-pilot":
       return { data: await call("GET", "/v1/spend/pricing-pilot") };
+    case "semon parity":
+      return { data: await call("GET", withQuery("/v1/semon/parity", { kind: optional("kind"), limit: optional("limit") })) };
     case "factory sync-merges": {
       const days = parseNumber(optional("days"), "days") ?? 21;
       if (!Number.isSafeInteger(days) || days < 1) throw new UsageError("--days must be a positive integer");
@@ -1084,6 +1091,23 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       return 0;
     }
     const socketPath = socket ?? defaultPlatformSocketPath(env);
+    if (command === "semon sync") {
+      const { optional, required } = flagReaders(flags);
+      const options = { baseUrl: required("base-url"), tokenFile: resolve(required("token-file")), endpoints: optional("endpoints") };
+      const sync = async () => {
+        if (flags.has("--dry-run")) return dryRunSemonAnalytics(options, fetcher);
+        if (db === undefined) return new PlatformApiClient(socketPath).request("POST", "/v1/semon/sync", options);
+        const store = PlatformStore.open(db);
+        try {
+          return await syncSemonAnalytics(store, options, { fetcher });
+        } finally {
+          store.close();
+        }
+      };
+      const data = await sync();
+      stdout.write(`${json ? JSON.stringify(data) : inspect(data, { depth: null, colors: false })}\n`);
+      return 0;
+    }
     const implicitTransport = db === undefined && socket === undefined;
     const remote = unified && implicitTransport && remoteCommands.has(command)
       ? remoteTransport(socketPath, env, ssh)
