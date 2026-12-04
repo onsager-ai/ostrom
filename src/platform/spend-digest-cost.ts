@@ -1,4 +1,5 @@
 import { isAdoptionDay, offsetDay } from "./adoption.ts";
+import type { AnalyticsSpendDigest } from "./types.ts";
 
 export const semonDigestCostSchema = "semon-digest-cost/v1";
 
@@ -192,6 +193,62 @@ export function parseSemonDigestCost(value: unknown) {
 }
 
 export type SemonDigestCost = ReturnType<typeof parseSemonDigestCost>;
+
+function analyticsObject(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function numericField(value: unknown, accepts: (value: unknown) => value is number = amount): number | null {
+  return accepts(value) ? value : null;
+}
+
+export function analyticsSpendDigest(report: SemonDigestCost): AnalyticsSpendDigest {
+  const projection = analyticsObject(report.eod_projection);
+  const fraction = projection?.["elapsed_day_fraction"];
+  const fields: Record<string, unknown> = report;
+  const coverage: Record<string, unknown> = report.pricing_coverage;
+  const quota = analyticsObject(fields["antigravity_quota"]);
+  const reset = quota?.["next_known_weekly_reset_utc"];
+  const routes = fields["by_route"];
+  const routeRows: unknown[] = Array.isArray(routes) ? routes : [];
+  return {
+    dateUtc: report.date_utc,
+    generatedAtUtc: report.generated_at_utc,
+    eodProjection: projection && amount(fraction) && fraction <= 1 ? {
+      elapsedDayFraction: fraction,
+      exactProjectedUsd: numericField(projection["fact_step_projected_eod_usd_est"]),
+      exactPrev7dDailyUsd: numericField(projection["fact_step_exact_prev_7d_daily_usd"]),
+      exactVs7dRatio: numericField(projection["fact_step_projected_vs_7d_ratio"]),
+      combinedProjectedUsd: numericField(projection["combined_list_projected_eod_usd_est"]),
+      combinedVs7dRatio: numericField(projection["combined_projected_vs_7d_ratio"]),
+    } : null,
+    pricingCoverage: {
+      pricedPct: report.pricing_coverage.priced_pct,
+      exactPct: numericField(coverage["exact_pct"], percent),
+      proxyPct: numericField(coverage["proxy_pct"], percent),
+      rangePct: numericField(coverage["range_pct"], percent),
+      unpricedPct: numericField(coverage["unpriced_pct"], percent),
+    },
+    byLane: report.by_lane.flatMap(({ lane, usd_est, prev_7d_daily_avg }): AnalyticsSpendDigest["byLane"] =>
+      usd_est !== null && usd_est > 0 ? [{ lane, todayUsd: usd_est, prev7dDailyAvgUsd: prev_7d_daily_avg.usd_est }] : [])
+      .sort((a, b): number => b.todayUsd - a.todayUsd).slice(0, 10),
+    byModel: report.by_harness_model.flatMap(({ harness, model, usd_est, prev_7d_daily_avg }): AnalyticsSpendDigest["byModel"] =>
+      usd_est !== null && usd_est > 0 ? [{ harness, model, todayUsd: usd_est, prev7dDailyAvgUsd: prev_7d_daily_avg.usd_est }] : [])
+      .sort((a, b): number => b.todayUsd - a.todayUsd).slice(0, 10),
+    byRoute: routeRows.flatMap((value): AnalyticsSpendDigest["byRoute"] => {
+      const row = analyticsObject(value);
+      if (row === null) return [];
+      const { route, access, calls, usd_est } = row;
+      return text(route) && text(access) && count(calls) && amount(usd_est) && usd_est > 0
+        ? [{ route, access, calls, todayUsd: usd_est }] : [];
+    }).sort((a, b): number => b.todayUsd - a.todayUsd),
+    antigravityQuota: quota === null ? null : {
+      quotaPct: numericField(quota["ag_quota_pct"], percent),
+      limitHits24h: numericField(quota["ag_limit_hits_24h"], count),
+      nextWeeklyResetUtc: normalizeUtcTimestamp(typeof reset === "string" ? reset : null),
+    },
+  };
+}
 
 function planSpendForDay(report: SemonDigestCost | null, day: string) {
   if (report?.date_utc !== day) return null;

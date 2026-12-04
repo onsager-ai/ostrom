@@ -22,7 +22,7 @@ import { migrate } from "./migrations.ts";
 import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, PairingCredential, SendDeliveryMode } from "./orchestrator-adapter.ts";
 import { parseSemonPricingPilotReport } from "./spend.ts";
-import { normalizeDigestCostTime, parseSemonDigestCost, type SemonDigestCost } from "./spend-digest-cost.ts";
+import { analyticsSpendDigest, normalizeDigestCostTime, parseSemonDigestCost, type SemonDigestCost } from "./spend-digest-cost.ts";
 import { privateHostAgentIdentifiers } from "./status-mcp-redaction.ts";
 import { eligibleTelegramCard, positiveId, telegramActionDigest, type TelegramChoice } from "./telegram-protocol.ts";
 import { TelegramStore, type TelegramDeliveryStatus } from "./telegram-store.ts";
@@ -32,8 +32,8 @@ import {
   dashboardSpendWindows, isSemonKey, laneStatuses, runStatuses, spendSources, spendWindow,
 } from "./types.ts";
 import type {
-  AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
-  FactoryBucket, FactoryDay, FactoryMetrics, FactoryRangeMetrics, FactoryRangeOptions, FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendBucketRollup, SpendRollup, SpendSnapshot,
+  AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, AnalyticsSummary, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
+  FactoryBucket, FactoryDay, FactoryMetrics, FactoryRangeMetrics, FactoryRangeOptions, FactorySeriesBucket, FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendBucketRollup, SpendRollup, SpendSnapshot,
   GitHubPrCheck, GitHubPrObservation, SemonPricingPilotReport, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
   AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionPublicationEvent, AdoptionSocialProfileSnapshot,
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
@@ -869,6 +869,50 @@ function sumFactoryDays(days: FactoryDay[]) {
     secretPrompts: total.secretPrompts + day.secretPrompts,
     secretSaved: total.secretSaved + day.secretSaved,
   }), { mergedPrs: 0, completedGoals: 0, shippedUnits: 0, ownerInteractions: 0, ...emptyOwnerCounts });
+}
+
+function analyticsDailySeries(metrics: FactoryRangeMetrics, now: number): FactorySeriesBucket[] {
+  const start = Date.parse(metrics.from);
+  const end = Math.min(now, Date.parse(metrics.to));
+  return metrics.series.map((bucket): FactorySeriesBucket => {
+    const day = Date.parse(bucket.bucket);
+    return { ...bucket, partial: day < start || day + dayMs > end };
+  });
+}
+
+type AnalyticsTotalField = "shippedUnits" | "mergedPrs" | "completedGoals" | "ownerInteractions" | "decisionPrompts" | "pricedUsd";
+type AnalyticsTotals = Record<AnalyticsTotalField, number> & { costPerUnit: number | null; interactionsPerUnit: number | null };
+
+function analyticsTotals(series: FactorySeriesBucket[]): AnalyticsTotals {
+  const sum = (field: AnalyticsTotalField): number => series.reduce((total, bucket): number => total + (bucket[field] ?? 0), 0);
+  const shippedUnits = sum("shippedUnits");
+  const pricedUsd = sum("pricedUsd");
+  const ownerInteractions = sum("ownerInteractions");
+  return {
+    shippedUnits, pricedUsd, ownerInteractions, mergedPrs: sum("mergedPrs"),
+    completedGoals: sum("completedGoals"), decisionPrompts: sum("decisionPrompts"),
+    costPerUnit: series.some((bucket): boolean => bucket.pricedUsd !== null) ? ratio(pricedUsd, shippedUnits) : null,
+    interactionsPerUnit: series.some((bucket): boolean => bucket.ownerInteractions !== null) ? ratio(ownerInteractions, shippedUnits) : null,
+  };
+}
+
+function analyticsCompleteDelta(current: FactorySeriesBucket[], prior: FactorySeriesBucket[]): AnalyticsSummary["delivery"]["completeDelta"] {
+  const days: FactorySeriesBucket[] = [];
+  const priorDays: FactorySeriesBucket[] = [];
+  for (const [index, day] of current.entries()) {
+    const priorDay = prior[index];
+    if (day.partial || priorDay === undefined || priorDay.partial) continue;
+    days.push(day);
+    priorDays.push(priorDay);
+  }
+  if (!days.length) return null;
+  const previous = analyticsTotals(priorDays);
+  return {
+    completeDays: days.length, ...analyticsTotals(days),
+    priorShippedUnits: previous.shippedUnits, priorMergedPrs: previous.mergedPrs, priorCompletedGoals: previous.completedGoals,
+    priorOwnerInteractions: previous.ownerInteractions, priorDecisionPrompts: previous.decisionPrompts, priorPricedUsd: previous.pricedUsd,
+    priorCostPerUnit: previous.costPerUnit, priorInteractionsPerUnit: previous.interactionsPerUnit,
+  };
 }
 
 export function validateHostEndpoint(endpointUrl: string): string {
@@ -2781,6 +2825,73 @@ export class PlatformStore {
           coverage: ratio(observedMergedPrs, mergedPrs), rate: ratio(verifiedMergedPrs, observedMergedPrs) },
       };
     }, "read");
+  }
+
+  readAnalyticsSummary(options: FactoryRangeOptions = {}, nowIso: string = this.now()): AnalyticsSummary {
+    return this.transaction((): AnalyticsSummary => {
+      const current = this.readFactoryMetricsForRange(options, nowIso);
+      const { range, from, to, granularity } = current;
+      const fromMs = Date.parse(from);
+      const priorFrom = new Date(fromMs - (Date.parse(to) - fromMs)).toISOString();
+      const now = Date.parse(nowIso);
+      const priorRange = granularity === "day" && range !== "24h" ? {
+        from: priorFrom, to: from,
+        series: analyticsDailySeries(this.readFactoryMetricsForRange({ from: priorFrom, to: from, granularity }, nowIso), now),
+      } : null;
+      const completeDelta = priorRange === null ? null : analyticsCompleteDelta(analyticsDailySeries(current, now), priorRange.series);
+      const mergedPrsByRepo = this.all<AnalyticsSummary["delivery"]["mergedPrsByRepo"][number]>(`SELECT repository,
+        count(*) FILTER (WHERE merged_at >= ?) AS current, count(*) FILTER (WHERE merged_at < ?) AS prior
+        FROM github_merged_pr WHERE merged_at >= ? AND merged_at < ? GROUP BY repository
+        ORDER BY current DESC, prior DESC, repository ASC LIMIT 10`, from, from, priorFrom, to);
+      const digest = this.get<{ payload_json: string }>("SELECT payload_json FROM spend_digest_readout ORDER BY date_utc DESC LIMIT 1");
+      return {
+        range, from, to, granularity, delivery: { priorRange, completeDelta, mergedPrsByRepo },
+        cost: { digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))) },
+        quality: this.readAnalyticsQuality(from, to),
+        adoption: {
+          trafficDaily: this.all(`WITH recent AS (
+            SELECT day, sum(views) AS views, sum(unique_visitors) AS uniqueVisitors,
+              sum(clones) AS clones, sum(unique_cloners) AS uniqueCloners
+            FROM adoption_traffic_daily GROUP BY day ORDER BY day DESC LIMIT 14
+          ) SELECT day, views, uniqueVisitors, clones, uniqueCloners FROM recent ORDER BY day ASC`),
+          socialProfiles: this.all(`WITH ranked AS (
+            SELECT platform, handle, label, snapshot_date AS snapshotDate, followers_count AS followersCount, posts_count AS postsCount,
+              row_number() OVER (PARTITION BY platform, handle ORDER BY snapshot_date DESC, captured_at DESC, actor) AS rank
+            FROM adoption_social_profile WHERE handle IS NOT NULL
+          ) SELECT platform, handle, label, snapshotDate, followersCount, postsCount FROM ranked
+          WHERE rank = 1 ORDER BY platform, handle`),
+        },
+      };
+    }, "read");
+  }
+
+  private readAnalyticsQuality(from: string, to: string): AnalyticsSummary["quality"] {
+    type PilotSummary = AnalyticsSummary["quality"]["pilotSummary"];
+    const pilotCounts = this.get<Omit<PilotSummary, "byTier" | "byReason">>(`SELECT count(*) AS total,
+      count(*) FILTER (WHERE attempt_outcome = 'accepted') AS accepted, count(*) FILTER (WHERE attempt_outcome = 'failed') AS failed,
+      count(*) FILTER (WHERE attempt_outcome = 'early_stop') AS earlyStop, count(*) FILTER (WHERE attempt_outcome = 'blocked') AS blocked
+      FROM pilot_attempt WHERE recorded_at >= ? AND recorded_at < ?`, from, to)!;
+    return {
+      pilotSummary: {
+        ...pilotCounts,
+        byTier: this.all(`SELECT tier, count(*) AS total, count(*) FILTER (WHERE attempt_outcome = 'accepted') AS accepted,
+          count(*) FILTER (WHERE attempt_outcome = 'failed') AS failed FROM pilot_attempt
+          WHERE recorded_at >= ? AND recorded_at < ? GROUP BY tier ORDER BY total DESC, tier ASC`, from, to),
+        byReason: this.all(`SELECT failure_reason AS reason, count(*) AS count FROM pilot_attempt
+          WHERE recorded_at >= ? AND recorded_at < ? AND failure_reason IS NOT NULL
+          GROUP BY failure_reason ORDER BY count DESC, reason ASC`, from, to),
+      },
+      repoChecks: this.all(`SELECT repository, count(*) AS prs,
+        count(*) FILTER (WHERE failed_checks > 0 OR rollup_state = 'failure') AS failingPrs,
+        count(*) FILTER (WHERE consecutive_failures > 1) AS multiFailPrs FROM github_pr_check
+        WHERE updated_at >= ? AND updated_at < ? GROUP BY repository ORDER BY prs DESC, repository ASC LIMIT 10`, from, to),
+      policyEvents: this.all(`SELECT rule_code AS ruleCode,
+        count(*) FILTER (WHERE created_at >= ? AND created_at < ?) AS inRangeCount,
+        count(*) FILTER (WHERE resolved_at IS NULL) AS openCount FROM policy_event
+        GROUP BY rule_code ORDER BY inRangeCount DESC, openCount DESC, ruleCode ASC`, from, to),
+      openFriction: this.all(`SELECT id, kind, rule_code AS ruleCode, summary, lane_id AS laneId, created_at AS createdAt
+        FROM friction_entry WHERE status = 'open' ORDER BY created_at DESC, id ASC LIMIT 10`),
+    };
   }
 
   upsertBudget(input: UpsertBudgetInput): Budget {

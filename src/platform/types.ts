@@ -456,6 +456,79 @@ export interface FactoryRangeMetrics {
   ciVerifiedMergeRate: Omit<FactoryMetrics["ciVerifiedMergeRate"], "windowDays"> & { windowDays: number };
 }
 
+export type FactorySeriesBucket = FactoryBucket & { partial: boolean };
+
+export interface AnalyticsSpendDigest {
+  dateUtc: string;
+  generatedAtUtc: string;
+  eodProjection: {
+    elapsedDayFraction: number;
+    exactProjectedUsd: number | null;
+    exactPrev7dDailyUsd: number | null;
+    exactVs7dRatio: number | null;
+    combinedProjectedUsd: number | null;
+    combinedVs7dRatio: number | null;
+  } | null;
+  pricingCoverage: {
+    pricedPct: number | null;
+    exactPct: number | null;
+    proxyPct: number | null;
+    rangePct: number | null;
+    unpricedPct: number | null;
+  } | null;
+  byLane: { lane: string; todayUsd: number; prev7dDailyAvgUsd: number | null }[];
+  byModel: { harness: string; model: string; todayUsd: number; prev7dDailyAvgUsd: number | null }[];
+  byRoute: { route: string; access: string; calls: number; todayUsd: number }[];
+  antigravityQuota: { quotaPct: number | null; limitHits24h: number | null; nextWeeklyResetUtc: string | null } | null;
+}
+
+export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "from" | "to" | "granularity"> {
+  delivery: {
+    priorRange: { from: string; to: string; series: FactorySeriesBucket[] } | null;
+    completeDelta: {
+      completeDays: number;
+      shippedUnits: number;
+      priorShippedUnits: number;
+      mergedPrs: number;
+      priorMergedPrs: number;
+      completedGoals: number;
+      priorCompletedGoals: number;
+      ownerInteractions: number;
+      priorOwnerInteractions: number;
+      decisionPrompts: number;
+      priorDecisionPrompts: number;
+      pricedUsd: number;
+      priorPricedUsd: number;
+      costPerUnit: number | null;
+      priorCostPerUnit: number | null;
+      interactionsPerUnit: number | null;
+      priorInteractionsPerUnit: number | null;
+    } | null;
+    mergedPrsByRepo: { repository: string; current: number; prior: number }[];
+  };
+  cost: { digest: AnalyticsSpendDigest | null };
+  quality: {
+    pilotSummary: {
+      total: number;
+      accepted: number;
+      failed: number;
+      earlyStop: number;
+      blocked: number;
+      byTier: { tier: string; total: number; accepted: number; failed: number }[];
+      byReason: { reason: string; count: number }[];
+    };
+    repoChecks: { repository: string; prs: number; failingPrs: number; multiFailPrs: number }[];
+    policyEvents: { ruleCode: string; inRangeCount: number; openCount: number }[];
+    openFriction: { id: string; kind: string; ruleCode: string | null; summary: string; laneId: string | null; createdAt: string }[];
+  };
+  adoption: {
+    trafficDaily: { day: string; views: number; uniqueVisitors: number; clones: number; uniqueCloners: number }[];
+    socialProfiles: {
+      platform: string; handle: string; label: string | null; snapshotDate: string; followersCount: number | null; postsCount: number | null;
+    }[];
+  };
+}
+
 export interface GitHubMergedPrInput {
   prHost?: string;
   repository: string;

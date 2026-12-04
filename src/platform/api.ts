@@ -34,7 +34,7 @@ import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import type {
-  AdoptionCapture, AdoptionPublishedPostCapture, FrictionStatus, SpendRollup, SpendSummaryFilter,
+  AdoptionCapture, AdoptionPublishedPostCapture, FactoryRangeOptions, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput,
 } from "./types.ts";
 
@@ -177,8 +177,8 @@ export async function dispatchPlatformRequest(
       }));
     }
   }
-  if (get && route === "/v1/factory") {
-    const options: Partial<Record<"range" | "from" | "to" | "granularity", string>> = {};
+  if (get && (route === "/v1/factory" || route === "/v1/analytics/summary")) {
+    const options: FactoryRangeOptions = {};
     for (const [key, value] of query) {
       if (key !== "range" && key !== "from" && key !== "to" && key !== "granularity") {
         throw new PlatformValidationError("unexpected Factory query parameter");
@@ -186,6 +186,7 @@ export async function dispatchPlatformRequest(
       if (options[key] !== undefined) throw new PlatformValidationError(`duplicate ${key}`);
       options[key] = value;
     }
+    if (route === "/v1/analytics/summary") return ok(store.readAnalyticsSummary(options));
     const now = new Date();
     const metrics = store.readFactoryMetricsForRange(options);
     return ok({ ...metrics, sourceFreshness: readFactoryFreshness(store, now, metrics.ownerInteractionsPerUnit.source) });
