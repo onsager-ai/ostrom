@@ -3058,10 +3058,12 @@ export class PlatformStore {
     const localDays = !hourly && timeZone !== "UTC";
     const bucketLength = hourly ? 13 : localDays ? null : 10;
     const eventBucket = (key: string) => localDays ? zone.day(Date.parse(key)) : key;
+    const observedEnd = Math.min(end, now + 1);
+    const observedTo = new Date(observedEnd).toISOString();
     return this.transaction(() => {
-      const merges = this.factoryMergeBuckets(from, to, bucketLength);
+      const merges = this.factoryMergeBuckets(from, observedTo, bucketLength);
       const mergesByBucket = countsByBucket(merges, eventBucket);
-      const goalsByBucket = countsByBucket(this.factoryGoalBuckets(from, to, bucketLength), eventBucket);
+      const goalsByBucket = countsByBucket(this.factoryGoalBuckets(from, observedTo, bucketLength), eventBucket);
       const { source, coverageStartAt, hostCount } = this.factoryOwnerCoverage(hourly);
       const coverageStart = coverageStartAt === null ? null : Date.parse(coverageStartAt);
       const table = hourly ? "owner_interaction_hourly" : "owner_interaction_rollup";
@@ -3082,19 +3084,20 @@ export class PlatformStore {
 
       // UTC hour starts determine membership. Never split the counts in a UTC hour across local days.
       const firstWholeHour = (time: number) => Math.ceil(time / hourMs) * hourMs;
-      const localTodayStart = zone.start(zone.day(now));
+      const localToday = zone.day(now);
+      const localTodayStart = zone.start(localToday);
       const observedTodayEnd = now + 1;
       const todayHourStart = firstWholeHour(localTodayStart);
       const todayHourEnd = firstWholeHour(observedTodayEnd);
       const todayHourRows = todayHourStart < todayHourEnd
         ? this.factorySpendRows("hour", hourKey(todayHourStart), hourKey(todayHourEnd - hourMs))
-          .filter((row) => zone.day(Date.parse(`${row.bucket}:00:00Z`)) === zone.day(now)) : [];
+          .filter((row) => zone.day(Date.parse(`${row.bucket}:00:00Z`)) === localToday) : [];
       const pricedTodayHours = todayHourRows.filter((row) => row.pricedUsd !== null && Number.isFinite(row.pricedUsd));
       const todayPricedUsd = pricedTodayHours.length > 0
         ? pricedTodayHours.reduce((sum, row) => sum + row.pricedUsd!, 0)
         : this.factorySpendRows("day", utcDay(now), utcDay(now)).find((row) => row.pricedUsd !== null && Number.isFinite(row.pricedUsd))?.pricedUsd ?? null;
       const todayTimeZone = pricedTodayHours.length > 0 ? timeZone : "UTC";
-      const observedEnd = Math.min(end, now + 1);
+      const todaySpendDate = pricedTodayHours.length > 0 ? localToday : utcDay(now);
       const spendHourStart = firstWholeHour(start);
       const spendHourEnd = firstWholeHour(observedEnd);
       const spendHours = localDays && spendHourStart < spendHourEnd
@@ -3103,8 +3106,8 @@ export class PlatformStore {
       const utcSpendFallback = localDays && !localSpend;
       const spendTimeZone = utcSpendFallback ? "UTC" : timeZone;
       const spendByBucket = new Map<string, Pick<SpendBucketRollup, "pricedUsd" | "pricedSteps" | "unpricedSteps">>();
-      const spendRows = localDays ? (localSpend ? spendHours : [])
-        : this.factorySpendRows(granularity, buckets[0]!.bucket, buckets.at(-1)!.bucket);
+      const spendRows = range === "today" ? todayHourRows
+        : localDays ? (localSpend ? spendHours : []) : this.factorySpendRows(granularity, buckets[0]!.bucket, buckets.at(-1)!.bucket);
       for (const row of spendRows) {
         const bucket = localDays ? zone.day(Date.parse(`${row.bucket}:00:00Z`)) : row.bucket;
         const prior = spendByBucket.get(bucket);
@@ -3207,7 +3210,7 @@ export class PlatformStore {
       const verifiedMergedPrs = merges.reduce((total, { verified }) => total + verified, 0);
       const windowDays = (end - start) / dayMs;
       return {
-        range, from, to, granularity, series, timeZone, timeZoneOffset, spendTimeZone, todayPricedUsd, todayTimeZone,
+        range, from, to, granularity, series, timeZone, timeZoneOffset, spendTimeZone, todayPricedUsd, todayTimeZone, todaySpendDate,
         ...(spendSeries ? { spendSeries } : {}), s5BaselinePerBucket: hourly ? round1(s5PromptBaselinePerDay / 24) : s5PromptBaselinePerDay,
         spend: { pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
           costPerUnit: pricedUsd !== null && spendUnits > 0 ? pricedUsd / spendUnits : null,
@@ -3280,7 +3283,8 @@ export class PlatformStore {
         count(*) FILTER (WHERE merged_at >= ?) AS current, count(*) FILTER (WHERE merged_at < ?) AS prior
         FROM github_merged_pr WHERE merged_at >= ? AND merged_at < ? GROUP BY repository
         HAVING count(*) FILTER (WHERE merged_at >= ?) > 0 OR count(*) FILTER (WHERE merged_at < ?) > 0
-        ORDER BY current DESC, prior DESC, repository ASC LIMIT 10`, from, priorTo, priorFrom, to, from, priorTo);
+        ORDER BY current DESC, prior DESC, repository ASC LIMIT 10`, from, priorTo, priorFrom,
+      new Date(Math.min(Date.parse(to), now + 1)).toISOString(), from, priorTo);
       const digest = this.get<{ payload_json: string }>("SELECT payload_json FROM spend_digest_readout ORDER BY date_utc DESC LIMIT 1");
       return {
         range, from, to, granularity, timeZone, timeZoneOffset, spendTimeZone, delivery: { priorRange, completeDelta, mergedPrsByRepo },

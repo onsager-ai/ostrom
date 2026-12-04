@@ -202,6 +202,22 @@ function numericField(value: unknown, accepts: (value: unknown) => value is numb
   return accepts(value) ? value : null;
 }
 
+function analyticsModels(rows: SemonDigestCost["by_harness_model"]): AnalyticsSpendDigest["byModel"] {
+  const models = new Map<string, AnalyticsSpendDigest["byModel"][number]>();
+  for (const { harness, model, usd_est, prev_7d_daily_avg } of rows) {
+    // The digest can split one harness/model by whether cache usage is known.
+    const key = JSON.stringify([harness, model]);
+    const entry = models.get(key) ?? { harness, model, todayUsd: 0, prev7dDailyAvgUsd: null };
+    entry.todayUsd += usd_est ?? 0;
+    if (prev_7d_daily_avg.usd_est !== null) {
+      entry.prev7dDailyAvgUsd = (entry.prev7dDailyAvgUsd ?? 0) + prev_7d_daily_avg.usd_est;
+    }
+    models.set(key, entry);
+  }
+  return [...models.values()].filter(({ todayUsd }) => todayUsd > 0)
+    .sort((a, b) => b.todayUsd - a.todayUsd).slice(0, 10);
+}
+
 export function analyticsSpendDigest(report: SemonDigestCost): AnalyticsSpendDigest {
   const projection = analyticsObject(report.eod_projection);
   const fraction = projection?.["elapsed_day_fraction"];
@@ -233,9 +249,7 @@ export function analyticsSpendDigest(report: SemonDigestCost): AnalyticsSpendDig
     byLane: report.by_lane.flatMap(({ lane, usd_est, prev_7d_daily_avg }): AnalyticsSpendDigest["byLane"] =>
       usd_est !== null && usd_est > 0 ? [{ lane, todayUsd: usd_est, prev7dDailyAvgUsd: prev_7d_daily_avg.usd_est }] : [])
       .sort((a, b): number => b.todayUsd - a.todayUsd).slice(0, 10),
-    byModel: report.by_harness_model.flatMap(({ harness, model, usd_est, prev_7d_daily_avg }): AnalyticsSpendDigest["byModel"] =>
-      usd_est !== null && usd_est > 0 ? [{ harness, model, todayUsd: usd_est, prev7dDailyAvgUsd: prev_7d_daily_avg.usd_est }] : [])
-      .sort((a, b): number => b.todayUsd - a.todayUsd).slice(0, 10),
+    byModel: analyticsModels(report.by_harness_model),
     byRoute: routeRows.flatMap((value): AnalyticsSpendDigest["byRoute"] => {
       const row = analyticsObject(value);
       if (row === null) return [];
