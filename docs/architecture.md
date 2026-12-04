@@ -10,7 +10,7 @@ authorized Inbox decisions.
 
 ```mermaid
 flowchart TB
-  Owner["Owner PWA / mobile / desktop"] -->|"Cloudflare Tunnel; Access JWT verified at edge"| Dashboard["Control-plane host: ostrom-dashboard.service"]
+  Owner["Owner PWA / mobile / desktop"] -->|"Cloudflare Tunnel; Access JWT verified at edge and by dashboard"| Dashboard["Control-plane host: ostrom-dashboard.service"]
   Dashboard --> Platform["ostrom-platform.service: ConnectorHub; T3HostSupervisor; DecisionOutbox; Policy Observer; pollers"]
   Status["ostrom-status-mcp.service"] --> Platform
   Platform -->|"platform.sqlite, schema v39"| DB[("SQLite WAL database")]
@@ -20,11 +20,14 @@ flowchart TB
   Platform -.->|"optional loopback Prometheus / Alertmanager via hostMetricsReader"| Metrics["Host metrics services"]
 ```
 
-Access authenticates browser traffic at the edge. The platform APIs still enforce their own
-authorization and write policy. `ConnectorHub` maintains connections initiated outward by worker
-connectors, so workers behind NAT can receive approved actions. `T3HostSupervisor` reconciles host
-connectivity and T3 state. `DecisionOutbox` retries delivery of recorded Inbox decisions to the
-configured Chief PM or lane. Optional host metrics are fail-soft and never block dashboard reads.
+Cloudflare Access authenticates browser traffic at the edge, and `ostrom-dashboard.service` also
+verifies the edge-issued Access JWT locally with `cloudflareAccessVerifier`. The platform APIs still
+enforce their own authorization and write policy. `ConnectorHub` maintains connections initiated
+outward by worker connectors, so workers behind NAT can receive approved actions.
+`T3HostSupervisor` reconciles host connectivity and T3 state. `DecisionOutbox` retries delivery of
+recorded owner Inbox decisions to the single configured Chief PM / Chief of Staff session
+(`threadId` and `environmentId`), not arbitrary lanes. Optional host metrics are fail-soft and
+never block dashboard reads.
 
 ## Runtime and deployment
 

@@ -2,7 +2,8 @@
 
 The dashboard is a read-only operator view of platform state, with decision writes limited to
 explicitly authorized Inbox actions. It is a PWA served behind Cloudflare Access. The edge verifies
-the Access JWT (`data-auth="proxy"`); API routes retain their own authorization checks. See
+the Access JWT, and `ostrom-dashboard.service` verifies the edge-issued JWT locally with
+`cloudflareAccessVerifier` (`data-auth="proxy"`); API routes retain their own authorization checks. See
 [Architecture](architecture.md) for its place in the platform.
 
 ## Home: Traffic-Light Pulse
