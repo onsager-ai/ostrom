@@ -469,7 +469,7 @@ export interface FactoryRangeMetrics extends CalendarZone {
   ownerInteractionsPerUnit: FactoryInteractionTotals & Pick<FactoryDay, "mergedPrs" | "completedGoals" | "shippedUnits">
     & Pick<FactoryMetrics["ownerInteractionsPerUnit"], "value" | "responsesPerUnit" | "coverageStartAt" | "hostCount" | "source" | "s5BaselineSource">
     & { ownerResponses: number | null; observedDays: number; interactionsPerDay: number | null; decisionPromptsPerDay: number | null;
-      missingReason?: string; missingSince?: string | null };
+      observedThroughAt?: string | null; missingReason?: string; missingSince?: string | null };
   weeklyGoalsHit: Omit<FactoryMetrics["weeklyGoalsHit"], "weekStart">;
   goalCycleTime: Omit<FactoryMetrics["goalCycleTime"], "windowDays"> & { windowDays: number };
   ciFailureRate: FactoryMetrics["ciFailureRate"];

@@ -997,7 +997,7 @@ test("preview gives controls and their groups pill corners and keeps row corners
       ".info-btn > span", ".skel-bar.skel-btn"]],
     ["--radius-row", ["summary", ".ops-row a", "a.row", "a.data-row", "a.kpi-cell", ".mrow", ".inbox-item",
       ".cmd-item", ".fleet-item", ".fleet-lane-title", ".fleet-worker", ".fleet-idle-row", ".orchestration-session", ".control-list button",
-      ".pulse-row", ".pulse-problems-btn", ".pulse-pending-link", ".pulse-clear-btn", ".pulse-area", ".pulse-stat-tile", ".analytics-menu button", ".settings-nav-item"]],
+      ".pulse-row", ".pulse-problems-btn", ".pulse-pending-link", ".pulse-clear-btn", ".pulse-area", ".pulse-stat-tile", ".pulse-lane-row", ".analytics-menu button", ".settings-nav-item"]],
   ] as const) {
     const shared = css.match(new RegExp(`([^{}]+)\\{\\s*border-radius: var\\(${radius}\\);\\s*\\}`))?.[1];
     assert.ok(shared);
@@ -1101,7 +1101,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
     ({ read, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, routeChain, titleFor, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
-      number, percent, hoursText,
+      number, percent, hoursText, pulseLaneSummary,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
@@ -2009,6 +2009,31 @@ function analyticsFixture(t: TestContext, now = "2026-12-03T09:00:00.000Z") {
   return { responseFor, globals: { Date: FixedDate }, store };
 }
 
+test("Delivery marks the 08 hour unavailable when one of three hosts last synced at 07:56", async (t) => {
+  const now = "2026-12-04T08:23:00.000Z";
+  const fixture = analyticsFixture(t, now);
+  const zero = { cardAnswers: 1, secretPrompts: 0, secretSaved: 0 };
+  for (const hostId of ["example", "east", "west"]) fixture.store.upsertOwnerInteractionRollup({ hostId,
+    coverageStartAt: "2026-12-04T07:00:00Z", days: [], hours: [
+      { hourUtc: "2026-12-04T07", typedMessages: 1, ...zero },
+      ...(hostId === "example" ? [] : [{ hourUtc: "2026-12-04T08", typedMessages: 9, ...zero }]),
+    ] });
+  fixture.store.upsertGitHubMergedPrs([{ repository: "org/one", number: 40, mergedAt: "2026-12-04T07:10:00Z" }]);
+  const data = fixture.store.readFactoryMetricsForRange({ range: "24h" });
+  assert.equal(data.hourlyAvailable, false);
+  assert.equal(data.ownerInteractionsPerUnit.ownerInteractions, 6);
+  assert.equal(data.ownerInteractionsPerUnit.decisionPrompts, 3);
+  assert.equal(data.ownerInteractionsPerUnit.observedThroughAt, "2026-12-04T08:00:00.000Z");
+  const browser = await previewFunctions(true, fixture.responseFor, { hash: "#analytics", globals: fixture.globals });
+  await browserTurn();
+  const range = browser.element("view").querySelector(".seg")?.querySelectorAll("button");
+  range?.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
+  await browserTurn();
+  const cards = analyticsPanelsOf(browser.element("view"))[0]?.querySelectorAll(".kpi-cell") ?? [];
+  assert.match(previewText(cards[1]!), /6 owner interactions · through 08:00Z/);
+  assert.match(previewText(cards[2]!), /Fixed Nov baseline · 53\/day · through 08:00Z/);
+});
+
 test("phone Analytics menus share the active tab, time range and compare state with desktop", async (t) => {
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   const fixture = analyticsFixture(t);
@@ -2290,7 +2315,7 @@ test("Analytics draws partial bars and lines and only compares complete days in 
   const headlines = delivery.querySelectorAll(".kpi-cell").map(previewText);
   assert.match(headlines[0] ?? "", /Shipped Units 0% \(6d\) 3/);
   assert.match(headlines[1] ?? "", /Interactions \/ Unit -25% \(6d\)/);
-  assert.match(headlines[2] ?? "", /Decision Prompts 0% \(6d\).*\/ day.*Nov baseline 53\/day/);
+  assert.match(headlines[2] ?? "", /Decision Prompts 0% \(6d\).*\/ day.*Fixed Nov baseline · 53\/day/);
   assert.match(previewText(delivery), /Headline changes compare complete days in UTC/);
 });
 
@@ -2694,7 +2719,9 @@ test("Home puts the four compact metrics after its sparklines using already fetc
   const view = browser.element("view");
   const pulse = view.querySelector(".pulse");
   assert(pulse);
-  assert.deepEqual(pulse.children.slice(-2).map(({ className }) => className), ["pulse-tiles", "pulse-stats"]);
+  assert.deepEqual(pulse.children.map(({ className }) => className), ["pulse-hero", "pulse-desktop-grid"]);
+  assert.deepEqual(pulse.querySelector(".pulse-col-left")?.children.slice(-2).map(({ className }) => className),
+    ["pulse-stats", "pulse-clear-wrap"]);
   const tiles = () => pulse.querySelectorAll(".pulse-stat-tile");
   assert.deepEqual(tiles().map((tile) => [tile.href, previewText(tile)]), [
     ["#analytics/cost", "Today's spend $12.34"], ["#analytics/quality", "Failing open PRs 2 open"],
@@ -2713,6 +2740,46 @@ test("Home puts the four compact metrics after its sparklines using already fetc
   assert.match(html, /\.pulse-stats \{[^}]*repeat\(2, minmax\(0, 1fr\)\); gap: 8px/);
   assert.match(html, /@media \(min-width: 680px\) \{[^]*?\.pulse-stats \{[^}]*repeat\(4, minmax\(0, 1fr\)\)/);
   assert.match(html, /\.pulse-stat-tile \{[^}]*min-height: 60px; padding: 8px 12px;[^}]*font-size: 15px/);
+});
+
+test("desktop Home shows open alerts, six areas, and a sorted Lane Summary from loaded entries", async () => {
+  const fixture = operationsFixture();
+  const now = "2026-12-04T08:23:00Z";
+  class FixedDate extends Date { static override now() { return Date.parse(now); } }
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), hostMetrics: { observedAt: now,
+      hosts: [{ host: "hp-code-2", diskPct: 88, memPct: 60, tempC: 50, failedUnits: 0 }], alerts: [] } };
+    return fixture.responseFor(path);
+  }, { hash: "#home", globals: { Date: FixedDate } });
+  await browserTurn();
+  const view = browser.element("view");
+  assert(view.querySelector(".pulse-desktop-grid"));
+  assert.equal(view.querySelector(".pulse-problems-btn")?.getAttribute("aria-expanded"), "true");
+  assert.equal(view.querySelector(".pulse-problems")?.hidden, false);
+  assert.equal(view.querySelector(".pulse-areas")?.hidden, false);
+  assert.equal(view.querySelectorAll(".pulse-area").length, 6);
+  assert.equal(view.querySelectorAll(".pulse-stat-tile").length, 4);
+  assert.equal(view.querySelectorAll(".pulse-tile").length, 2);
+  assert(view.querySelector(".pulse-lanes"));
+  assert.equal(browser.calls.filter(({ path }) => path.startsWith("/v1/factory?")).length, 1);
+
+  const entries = ["Zulu", "Quiet", "Blocked", "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Paused"].map((name) => ({
+    lane: { id: name, slug: name.toLowerCase(), name, status: name === "Paused" ? "paused" : "active", createdAt: now },
+    goal: { updatedAt: name === "Quiet" ? "2026-12-02T08:00:00Z" : now,
+      statement: `${name} statement`, weeklyPlan: { nextStep: `${name} next step` }, metricCurrent: 2, metricTarget: 4 },
+    blocker: name === "Blocked" ? { label: "Waiting" } : null,
+  }));
+  const card: PreviewTestElement = browser.functions.pulseLaneSummary(entries, Date.parse(now));
+  const rows = card.querySelectorAll(".pulse-lane-row");
+  assert.deepEqual(rows.map(({ href }) => href), ["#lane/blocked", "#lane/quiet", "#lane/alpha", "#lane/bravo",
+    "#lane/charlie", "#lane/delta", "#lane/echo"]);
+  assert.match(previewText(rows[0]!), /Blocked.*2\/4.*Blocked next step/);
+  assert.match(previewText(rows[1]!), /Quiet >24h.*Quiet next step/);
+  assert.match(previewText(card), /8 active · 1 blocked · 1 quiet >24h.*\+1 more/);
+  assert.equal(card.querySelector(".pulse-lanes-head")?.querySelector("a")?.href, "#lanes");
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /@media \(min-width: 1024px\) \{[^]*?\.pulse-desktop-grid \{ grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1\.05fr\); gap: 16px; align-items: start \}/);
+  assert.match(html, /\.pulse-lanes \{ display: none/);
 });
 
 test("Home folds and deduplicates warnings and opens their details in place", async () => {
@@ -4449,7 +4516,7 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
     }
     if (path === "/v1/analytics/summary" || path.startsWith("/v1/analytics/summary?")) {
       const summary = Object(fixture.responseFor("/v1/analytics/summary")) as Record<string, any>;
-      return { ...summary, cost: { todayCompare: { currentUsd: 10, priorUsd: 20, mode: "same_time_yesterday" }, digest: { byLane: [], byModel: [], byRoute: [], pricingCoverage: { pricedPct: 100 }, eodProjection: { exactProjectedUsd: 1234.56 } } } };
+      return { ...summary, cost: { todayCompare: { currentUsd: 10, priorUsd: 20, mode: "same_time_yesterday" }, digest: { byLane: [], byModel: [], byRoute: [], pricingCoverage: { pricedPct: 100, exactPct: 46.3 }, eodProjection: { exactProjectedUsd: 1234.56 } } } };
     }
     return fixture.responseFor(path);
   };
@@ -4460,6 +4527,8 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
   const spend = analyticsPanelsOf(view)[1]!;
   const metered = () => spend.querySelectorAll(".kpi-cell").slice(0, 2).map((cell) => cell.querySelector(".kpi-val")?.textContent);
   assert.deepEqual(metered(), ["$7.00", "$28.00"]);
+  assert.match(previewText(spend), /Today So Far.*Exact-priced only · 46% of tokens/);
+  assert.match(previewText(spend), /Metered Spend.*Exact-priced only · 46% of tokens · 7d/);
   assert.doesNotMatch(previewText(spend), /\$1,234\.56/);
   const rangeButtons = view.querySelector(".seg")?.querySelectorAll("button") ?? [];
   rangeButtons.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
@@ -4477,7 +4546,7 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
   assert.equal(metered()[0], "—");
   assert.equal(spend.querySelectorAll(".kpi-cell")[0]?.querySelector(".pill"), undefined);
   assert(!previewText(spend.querySelectorAll(".kpi-cell")[0]!).includes("vs yest."));
-  assert.match(previewText(spend), /Exact metered · selected range/);
+  assert.match(previewText(spend), /Exact-priced only · 46% of tokens · selected range/);
 });
 
 test("Shanghai Analytics Cost shows four prior-period badges even with the UTC spend fallback", async (t) => {

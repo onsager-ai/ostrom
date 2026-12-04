@@ -77,7 +77,7 @@ button, .brand, .nav-btn, .circle-btn, .circle-btn::before, .icon-btn::before, .
 }
 summary, .ops-row a, a.row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-item,
 .fleet-item, .fleet-lane-title, .fleet-worker, .fleet-idle-row, .orchestration-session, .control-list button,
-.pulse-row, .pulse-problems-btn, .pulse-pending-link, .pulse-clear-btn, .pulse-area, .pulse-stat-tile, .analytics-menu button, .settings-nav-item {
+.pulse-row, .pulse-problems-btn, .pulse-pending-link, .pulse-clear-btn, .pulse-area, .pulse-stat-tile, .pulse-lane-row, .analytics-menu button, .settings-nav-item {
   border-radius: var(--radius-row);
 }
 button:disabled { cursor: not-allowed; opacity: .45 }
@@ -713,6 +713,7 @@ dialog.fleet-inspector {
 .pulse-tile-label { grid-column: 1 / -1; color: var(--ink); font-weight: 600 }
 .pulse-tile strong { font-size: 24px; line-height: 1.1; letter-spacing: -.025em }
 .pulse-spark { display: block; width: clamp(36px, 12vw, 88px); height: 28px }
+.pulse-range { display: none; grid-column: 1 / -1; color: var(--muted); font-size: 15px }
 .pulse-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
 .pulse-stat-tile {
   display: grid; align-content: center; gap: 2px; min-width: 0; min-height: 60px; padding: 8px 12px;
@@ -721,6 +722,37 @@ dialog.fleet-inspector {
 .pulse-stat-value { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; color: var(--muted) }
 .pulse-stat-value strong { color: var(--ink); font-size: 18px }
 .pulse-stat-tile.warn .pulse-stat-value { color: var(--amber) }
+.pulse-desktop-grid, .pulse-col-left, .pulse-col-right { display: grid; gap: 12px; min-width: 0 }
+@media (width < 1024px) {
+  .pulse-desktop-grid, .pulse-col-left, .pulse-col-right { display: contents }
+  .pulse-problems-wrap { order: 1 }
+  .pulse-pending { order: 2 }
+  .pulse-clear-wrap { order: 3 }
+  .pulse-tiles { order: 4 }
+  .pulse-stats { order: 5 }
+}
+.pulse-lanes { display: none; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0; padding: 12px }
+.pulse-lanes-head, .pulse-lanes-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px }
+.pulse-lanes-head a, .pulse-lanes-foot a { color: var(--pulse-blue); min-height: 44px; display: inline-flex; align-items: center }
+.pulse-lane-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 9px; align-items: center; min-height: 58px; padding: 6px 8px; border-top: 1px solid var(--line) }
+.pulse-lane-name, .pulse-lane-next { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.pulse-lane-next { grid-column: 2 / -1; color: var(--muted) }
+.pulse-lane-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--pulse-tone) }
+.pulse-lane-progress { color: var(--muted); white-space: nowrap }
+.pulse-lanes-foot { border-top: 1px solid var(--line); color: var(--muted); padding-top: 8px }
+.pulse-area-heading { display: none }
+@media (min-width: 1024px) {
+  .pulse { width: 100% }
+  .pulse-hero { display: flex; justify-content: space-between; align-items: center; gap: 16px }
+  .pulse-effort { border-top: 0; margin-top: 0; padding-top: 0; min-width: 190px }
+  .pulse-desktop-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 16px; align-items: start }
+  .pulse-areas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .pulse-clear-btn { display: none }
+  .pulse-clear-wrap { padding: 12px }
+  .pulse-area-heading { display: block; margin-bottom: 8px }
+  .pulse-lanes { display: grid; gap: 8px }
+  .pulse-range { display: block }
+}
 .analytics-switch-sticky {
   --analytics-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 52px);
   position: sticky; top: var(--analytics-top); z-index: 4; background: var(--canvas);
@@ -763,6 +795,9 @@ dialog.fleet-inspector {
   .analytics-grid, .analytics-panel .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .pulse-stats { grid-template-columns: repeat(4, minmax(0, 1fr)) }
   #analytics-quality .analytics-control-slot { display: none }
+}
+@media (min-width: 1024px) {
+  .pulse-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 @media (width < 680px) {
   .analytics-switch-sticky, .analytics-intro, .analytics-range,
@@ -2532,7 +2567,39 @@ dialog.fleet-inspector {
   function pulseTile(label, value, values, href, className = "") {
     const tile = link("", href, `pulse-tile ${className}`.trim());
     tile.append(el("span", label, "pulse-tile-label"), el("strong", value), pulseSpark(values));
+    const valid = values.filter(Number.isFinite);
+    if (valid.length && !compactQuery?.matches) {
+      const format = className === "pulse-tile-cost" ? money : number;
+      tile.append(el("span", `7d ${format(Math.min(...valid))}–${format(Math.max(...valid))}`, "pulse-range"));
+    }
     return tile;
+  }
+  function pulseLaneSummary(entries, now) {
+    const active = entries.filter(({ lane }) => lane.status === "active").map((entry) => ({
+      ...entry, quiet: now - Date.parse(entry.goal?.updatedAt ?? entry.lane.createdAt) > dayMs,
+    }));
+    active.sort((a, b) => Number(Boolean(b.blocker)) - Number(Boolean(a.blocker))
+      || Number(b.quiet) - Number(a.quiet) || a.lane.name.localeCompare(b.lane.name));
+    const blocked = active.filter(({ blocker }) => blocker).length;
+    const quiet = active.filter(({ quiet }) => quiet).length;
+    const card = group("section", "pulse-lanes",
+      group("div", "pulse-lanes-head", el("h3", "Lane Summary"), link(`All ${number(active.length)} lanes ›`, "#lanes")));
+    for (const { lane, goal, blocker, quiet: isQuiet } of active.slice(0, 7)) {
+      const tone = blocker ? "critical" : isQuiet ? "watch" : "all-clear";
+      const row = link("", `#lane/${lane.slug}`, "pulse-lane-row");
+      row.dataset.tone = tone;
+      const progress = Number.isFinite(goal?.metricCurrent) && Number.isFinite(goal?.metricTarget)
+        ? goal?.metricUnit === "%" ? percent(goal.metricCurrent / 100) : metricRatio(goal.metricCurrent, goal.metricTarget)
+        : "No goal";
+      row.append(el("span", "", "pulse-lane-dot"), group("span", "pulse-lane-name", el("strong", lane.name),
+        ...(blocker || isQuiet ? [pill(blocker ? "Blocked" : "Quiet >24h", blocker ? "err" : "warn")] : [])),
+      el("span", progress, "pulse-lane-progress"),
+      el("span", goal?.weeklyPlan?.nextStep || goal?.statement || "No next step recorded", "pulse-lane-next"));
+      card.append(row);
+    }
+    card.append(group("div", "pulse-lanes-foot", el("span", `${number(active.length)} active · ${number(blocked)} blocked · ${number(quiet)} quiet >24h`),
+      ...(active.length > 7 ? [link(`+${number(active.length - 7)} more ›`, "#lanes")] : [])));
+    return card;
   }
   function pulseStatTile(label, value, detail, href, warn = false) {
     if (value == null || String(value).includes("—") || value === "NaN") detail = detail || "Data has not synced yet";
@@ -2733,6 +2800,7 @@ dialog.fleet-inspector {
     const pulse = el("div", "", "pulse");
     target.append(pulse);
     let previous;
+    let desktopAlertsInitialized = false;
     const problemList = el("div", "", "pulse-problems");
     problemList.id = "pulse-problems-list";
     problemList.hidden = true;
@@ -2752,7 +2820,7 @@ dialog.fleet-inspector {
     }, "pulse-clear-btn");
     clearButton.setAttribute("aria-expanded", "false");
     clearButton.setAttribute("aria-controls", areasPanel.id);
-    const clearWrap = group("div", "pulse-clear-wrap", clearButton, areasPanel);
+    const clearWrap = group("div", "pulse-clear-wrap", clearButton, el("h3", "Area Status", "pulse-area-heading"), areasPanel);
 
     load(pulse, () => Promise.all([
       read(viewerPath("/v1/dashboard")), readLaneDirectory(), read(factoryPath({ range: "7d" })), read(decisionsPath),
@@ -2761,17 +2829,23 @@ dialog.fleet-inspector {
         .map((decision) => [decision.id, decision])).values()];
       updateBadge(pending);
       const data = pulseReadout(dashboard, entries, factory, Date.now());
-      const key = [data, pending.length];
+      const key = [data, pending.length, entries];
       if (sameData(previous, key)) return;
       previous = key;
 
       const { tone, headline, subline, areas, problems } = data;
+      const desktop = !compactQuery?.matches;
       const hero = group("section", "pulse-hero",
         group("div", "pulse-verdict", pulseIcon(tone), group("div", "", el("h2", headline), el("p", subline))),
         group("div", "pulse-effort", group("span", "", el("strong", data.interactions), el("span", " interactions")),
           el("span", "Today", "pulse-today")));
       hero.dataset.tone = tone;
       if (problems.length) {
+        if (desktop && !desktopAlertsInitialized) {
+          problemList.hidden = false;
+          problemsButton.setAttribute("aria-expanded", "true");
+        }
+        desktopAlertsInitialized = true;
         const { label, value } = problems[0];
         const count = `${number(problems.length)} ${problems.length === 1 ? "alert" : "alerts"}`;
         problemsButton.replaceChildren(pulseIcon(tone), group("span", "pulse-problems-summary",
@@ -2793,11 +2867,17 @@ dialog.fleet-inspector {
           el("span", value, "pulse-value"), pulseChevron());
         return row;
       }));
+      if (desktop) {
+        areasPanel.hidden = false;
+        clearButton.setAttribute("aria-expanded", "true");
+      }
       const tiles = group("div", "pulse-tiles", pulseTile("Shipped today", data.shipped, data.shippedSeries, "#analytics"),
         pulseTile("Cost / unit", data.cost, data.costSeries, "#analytics/cost", "pulse-tile-cost"));
       const stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
-      pulse.replaceChildren(hero, ...(problems.length ? [problemsWrap] : []),
-        ...(pending.length ? [group("div", "pulse-pending", pendingLink)] : []), clearWrap, tiles, stats);
+      const left = group("div", "pulse-col-left", ...(problems.length ? [problemsWrap] : []),
+        ...(pending.length ? [group("div", "pulse-pending", pendingLink)] : []), stats, clearWrap);
+      const right = group("div", "pulse-col-right", tiles, pulseLaneSummary(entries, Date.now()));
+      pulse.replaceChildren(hero, group("div", "pulse-desktop-grid", left, right));
     });
   }
 
@@ -3367,6 +3447,8 @@ dialog.fleet-inspector {
     : `Headline changes compare complete days in ${zoneLabel(factory.timeZone, factory.timeZoneOffset)}.`);
   function analyticsDelivery(factory, delivery, rows, prior, selection) {
     const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c } = factory;
+    const through = factory.hourlyAvailable === false && i.observedThroughAt
+      ? ` · through ${i.observedThroughAt.slice(11, 16)}Z` : "";
     const delta = prior.length ? delivery.completeDelta : null;
     const repoRows = delivery.mergedPrsByRepo.filter(({ current }) => prior.length || current > 0)
       .map(({ repository, current, prior: before }) => analyticsRow(repository,
@@ -3378,11 +3460,11 @@ dialog.fleet-inspector {
           { badge: completeDayBadge(delta, "shippedUnits", "priorShippedUnits") }),
         kpi("Interactions / Unit", number(i.value), i.value === null
           ? i.shippedUnits === 0 ? "No shipped units in this range" : `${i.missingReason ?? "No owner interactions in this range"}${i.missingSince ? ` since ${timestamp(i.missingSince)}` : ""}`
-          : `${number(i.ownerInteractions)} owner interactions`,
+          : `${number(i.ownerInteractions)} owner interactions${through}`,
           { badge: completeDayBadge(delta, "interactionsPerUnit", "priorInteractionsPerUnit", true) }),
         kpi("Decision Prompts", number(i.decisionPromptsPerDay), i.decisionPromptsPerDay === null
           ? `${i.missingReason ?? "No owner interactions in this range"}${i.missingSince ? ` since ${timestamp(i.missingSince)}` : ""}`
-          : `Nov baseline ${number(s5PerDay(factory))}/day`,
+          : `Fixed Nov baseline · ${number(s5PerDay(factory))}/day${through}`,
           { unit: "/ day", badge: completeDayBadge(delta, "decisionPrompts", "priorDecisionPrompts", true) }),
         kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} completed · ${hoursText(c.medianHours)} median cycle`)),
       analyticsMetaNote(bucketZoneLabel(factory)),
@@ -3443,6 +3525,9 @@ dialog.fleet-inspector {
     const { spend: estimate, sourceFreshness } = dashboard;
     const { spend } = factory;
     const { digest } = cost;
+    const exactCoverage = digest?.pricingCoverage?.exactPct;
+    const exactShare = Number.isFinite(exactCoverage) ? `${Math.round(exactCoverage)}% of tokens` : null;
+    const rangeLabel = factory.range === "custom" ? "selected range" : factory.range;
     const delta = cost.completeDelta === undefined && prior.length ? delivery.completeDelta : null;
     const costDelta = comparing ? cost.completeDelta ?? delta : null;
     const coverage = digest?.pricingCoverage?.pricedPct;
@@ -3467,13 +3552,13 @@ dialog.fleet-inspector {
     return [
       analyticsKpis(
         kpi("Today So Far", money(todayMetered(factory)), todayMetered(factory) === null
-          ? `No metered spend today${spendUpdate}` : "Exact metered today",
+          ? `No metered spend today${spendUpdate}` : `Exact-priced only · ${exactShare ?? "today"}`,
           { badge: todayMetered(factory) === null ? null : comparing
             ? factory.range === "today" ? completeDayBadge(costDelta, "pricedUsd", "priorPricedUsd", true) : todaySpendBadge(cost.todayCompare)
             : null }),
         kpi("Metered Spend", money(spend.pricedUsd), spend.pricedUsd === null
           ? `${spend.missingReason ?? "No metered spend in this range"}${spendUpdate}`
-          : `Exact metered · ${factory.range === "custom" ? "selected range" : factory.range}`,
+          : `Exact-priced only · ${exactShare ? `${exactShare} · ` : ""}${rangeLabel}`,
           { badge: periodBadge("pricedUsd", "priorPricedUsd") }),
         kpi("Cost / Shipped Unit", money(spend.costPerUnit), spend.costPerUnit === null
           ? `${spend.missingReason ?? "No shipped units or metered spend in this range"}${spendUpdate}`

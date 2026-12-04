@@ -2226,6 +2226,30 @@ test("Today compares completed local hours and a lagging host does not erase obs
   assert.equal(localDays.ownerInteractionsPerUnit.decisionPrompts !== null, true);
 });
 
+test("a host synced at 07:56 keeps the 08 hour out of hourly owner totals", (t) => {
+  let now = "2026-12-04T07:56:00.000Z";
+  const store = memory(t, () => now);
+  const zero = { cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
+  store.upsertOwnerInteractionRollup({ hostId: "late", coverageStartAt: "2026-12-04T07:00:00Z", days: [],
+    hours: [{ hourUtc: "2026-12-04T07", typedMessages: 3, ...zero }] });
+  now = "2026-12-04T08:23:00.000Z";
+  for (const hostId of ["east", "west"]) store.upsertOwnerInteractionRollup({ hostId,
+    coverageStartAt: "2026-12-04T07:00:00Z", days: [], hours: [
+      { hourUtc: "2026-12-04T07", typedMessages: 2, ...zero },
+      { hourUtc: "2026-12-04T08", typedMessages: 9, ...zero },
+    ] });
+  const result = store.readFactoryMetricsForRange({ from: "2026-12-04T07:00:00Z", to: "2026-12-04T09:00:00Z" });
+  assert.equal(result.hourlyAvailable, false);
+  assert.deepEqual(result.series.map(({ ownerInteractions }) => ownerInteractions), [7, null]);
+  assert.equal(result.ownerInteractionsPerUnit.ownerInteractions, 7);
+  assert.equal(result.ownerInteractionsPerUnit.decisionPrompts, 0);
+  assert.equal(result.ownerInteractionsPerUnit.observedDays, 0.04);
+  assert.equal(result.ownerInteractionsPerUnit.observedThroughAt, "2026-12-04T08:00:00.000Z");
+  const local = store.readFactoryMetricsForRange({ range: "7d", tz: "Asia/Shanghai" });
+  assert.equal(local.ownerInteractionsPerUnit.observedThroughAt, "2026-12-04T08:00:00.000Z");
+  assert.equal(local.ownerInteractionsPerUnit.ownerInteractions, 7);
+});
+
 test("daily Factory interaction rates use only measured time after collection begins", (t) => {
   const store = memory(t, () => "2026-11-30T12:00:00.000Z");
   const range = { from: "2026-11-27", to: "2026-11-30", granularity: "day" };

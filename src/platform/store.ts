@@ -2862,9 +2862,10 @@ export class PlatformStore {
     };
   }
 
-  private factoryPartialDayInteractions(start: number, end: number, hostCount: number): OwnerInteractionCounts | null {
+  private factoryPartialDayInteractions(start: number, end: number, hostCount: number) {
     if (start % hourMs !== 0 || end % hourMs !== 0) return null;
-    const row = this.get<OwnerInteractionCounts & { samples: number }>(`SELECT count(*) AS samples, ${ownerInteractionSums}
+    const row = this.get<OwnerInteractionCounts & { samples: number; hours: number; latestHour: string | null }>(`SELECT count(*) AS samples,
+      count(DISTINCT hour_utc) AS hours, max(hour_utc) AS latestHour, ${ownerInteractionSums}
       FROM owner_interaction_hourly WHERE hour_utc IN (
         SELECT hour_utc FROM owner_interaction_hourly WHERE hour_utc >= ? AND hour_utc < ?
         GROUP BY hour_utc HAVING count(*) = ?)`, hourKey(start), hourKey(end), hostCount)!;
@@ -2966,6 +2967,7 @@ export class PlatformStore {
         });
       }
       let observedMs = 0;
+      let observedThroughAt: string | null = null;
       const series: FactorySeriesBucket[] = buckets.map(({ bucket, time, until }) => {
         const label = hourly ? zone.hourLabel(time) : bucket.slice(5);
         const mergedPrs = mergesByBucket.get(bucket) ?? 0;
@@ -2978,16 +2980,28 @@ export class PlatformStore {
         const stored = interactionsByBucket.get(bucket);
         if (hourly && stored?.hosts !== hostCount) return { ...output, ...missingInteractions };
         let counts: OwnerInteractionCounts | null = stored ?? emptyOwnerCounts;
+        let completeHours: number | null = null;
+        let latestHour: string | null = null;
         if (source === "native_t3" && localDays) {
           const first = firstWholeHour(Math.max(time, start));
           const last = firstWholeHour(Math.min(until, observedEnd));
-          counts = first < last ? this.factoryPartialDayInteractions(first, last, hostCount) : null;
+          const observed = first < last ? this.factoryPartialDayInteractions(first, last, hostCount) : null;
+          completeHours = observed?.hours ?? null;
+          latestHour = observed?.latestHour ?? null;
+          counts = observed && (output.partial || observed.hours === (last - first) / hourMs) ? observed : null;
         } else if (source === "native_t3" && (time < start || until > end)) {
           // Whole hours can reconstruct a clipped UTC day. Native rollups have no finer timestamps.
-          counts = hourly ? null : this.factoryPartialDayInteractions(Math.max(time, start), Math.min(until, end), hostCount);
+          const observed = hourly ? null : this.factoryPartialDayInteractions(Math.max(time, start), Math.min(until, end), hostCount);
+          completeHours = observed?.hours ?? null;
+          counts = observed;
         }
         if (counts === null) return { ...output, ...missingInteractions };
-        observedMs += bucketObservedMs;
+        observedMs += completeHours === null ? bucketObservedMs : completeHours * hourMs;
+        if (hourly) observedThroughAt = new Date(until).toISOString();
+        if (localDays && latestHour && completeHours !== (firstWholeHour(Math.min(until, observedEnd)) - firstWholeHour(Math.max(time, start))) / hourMs) {
+          const endOfHour = Date.parse(`${latestHour}:00:00Z`) + hourMs;
+          observedThroughAt = new Date(endOfHour).toISOString();
+        }
         const { typedMessages, cardAnswers, secretPrompts, secretSaved } = counts;
         const cardPrompts = counts.cardPrompts ?? cardAnswers;
         const decisionPrompts = cardPrompts + secretPrompts;
@@ -3056,6 +3070,7 @@ export class PlatformStore {
         ...(hourly ? { hourlyAvailable: allObserved } : {}),
         ownerInteractionsPerUnit: { ...totals, mergedPrs, completedGoals, shippedUnits, ownerResponses,
           source, coverageStartAt, hostCount, s5BaselineSource: s5PromptBaselineSource, observedDays,
+          ...((hourly || localDays && observedThroughAt) ? { observedThroughAt } : {}),
           ...(!interactionsAvailable || shippedUnits === 0 ? {
             missingReason: !interactionsAvailable ? coverageStartAt === null ? "Owner interaction feed not synced yet"
                 : missingSince !== null && now - Date.parse(missingSince) > 2 * hourMs
