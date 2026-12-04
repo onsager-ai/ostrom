@@ -288,7 +288,7 @@ test("migration 31 adds an empty publication cache and keeps adoption snapshots"
   db.exec("DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 31");
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 42);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'adoption_publication_event'").get()?.["strict"], 1);
   const summary = upgraded.readAdoptionSummary();
   assert.deepEqual(summary.products[0]?.latest, { ...snapshot, historyDays: 0 });
@@ -302,7 +302,7 @@ test("migration 32 adds the strict Semon cache and replays do not replace newer 
   let now = "2026-12-02T01:00:00Z";
   const store = PlatformStore.open(path, { now: () => now });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 42);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_digest_readout'").get()?.["strict"], 1);
   const asOf = "2026-12-02T13:00:00.000Z";
   assert.equal(store.latestSemonDigestCost(asOf), null);
@@ -618,6 +618,41 @@ function laneWithOwner(store: PlatformStore, slug: string, externalRef: string) 
     externalRef, label: "Manager", status: "active" });
   return store.createLane({ slug, name: slug, ownerAgentId: owner.id });
 }
+
+test("lane owners can create and resolve only their own decisions", (t) => {
+  const store = memory(t);
+  const first = laneWithOwner(store, "first", "environment/thread-1");
+  const second = laneWithOwner(store, "second", "environment/thread-2");
+  const { requestedBy: _requestedBy, ...createInput } = decisionInput();
+  const created = store.createDecisionAsOwner("thread-1", { ...createInput, laneSlug: first.slug });
+  assert.equal(created.laneId, first.id);
+  assert.equal(created.requestedBy, "thread-1");
+  assert.throws(() => store.createDecisionAsOwner("thread-1", { ...decisionInput(), laneSlug: second.slug }), /caller|lane/i);
+  assert.throws(() => store.createDecisionAsOwner("thread-1", { ...decisionInput(), requestedBy: "thread-2" }), /requestedBy/i);
+  assert.equal(store.resolveDecisionAsOwner(created.id, "thread-1", "resolved", "Done").status, "resolved");
+  const other = store.createDecision({ ...decisionInput(), id: "other-lane-item", laneId: second.id });
+  assert.throws(() => store.resolveDecisionAsOwner(other.id, "thread-1", "retracted"), /caller lane/i);
+  const unscoped = store.createDecision({ ...decisionInput(), id: "unscoped-item" });
+  assert.throws(() => store.resolveDecisionAsOwner(unscoped.id, "thread-1", "retracted"), /caller lane/i);
+  assert.equal(store.resolveDecisionAsOwner(other.id, "thread-2", "retracted").status, "retracted");
+});
+
+test("lane self-resolution validates status and checks ownership and generic-write policy before state", (t) => {
+  const store = memory(t);
+  const first = laneWithOwner(store, "first", "environment/thread-1");
+  const second = laneWithOwner(store, "second", "environment/thread-2");
+  const owned = store.createDecision({ ...decisionInput("already-decided"), laneId: first.id });
+  store.answerDecision(owned.id, { status: "approved", decidedBy: "owner", answer: "yes" });
+  assert.throws(() => store.resolveDecisionAsOwner(owned.id, "thread-1", "resolved"), DecisionStateError);
+  assert.throws(() => store.resolveDecisionAsOwner(owned.id, "thread-2", "resolved"), PlatformForbiddenError);
+  for (const status of ["approved", "rejected"] as const) {
+    assert.throws(() => store.resolveDecisionAsOwner(owned.id, "thread-1", status as "resolved"), PlatformValidationError);
+  }
+  const external = store.createDecision({ ...decisionInput("external-decision"), laneId: first.id,
+    evidence: { kind: "external_action" } });
+  assert.throws(() => store.resolveDecisionAsOwner(external.id, "thread-1", "resolved"), PlatformForbiddenError);
+  assert.throws(() => store.resolveDecisionAsOwner("missing", "thread-1", "resolved"), PlatformNotFoundError);
+});
 
 test("the goal audit migration is idempotent and protects existing rows from mutation", (t) => {
   const { store, db, path } = disk(t);
@@ -1054,7 +1089,7 @@ test("migration 40 adds metric sources and seeds goal provenance rules", (t) => 
     DELETE FROM platform_schema_version WHERE version >= 40`);
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 42);
   assert.equal(upgraded.getLatestGoal(lane.id)?.id, original.id);
   assert.equal(upgraded.getLatestGoal(lane.id)?.metricSource, null);
   assert.deepEqual(upgraded.listPolicyRules().filter(({ code }) => code.startsWith("goal_"))
@@ -1419,7 +1454,7 @@ test("migrations 22–32 upgrade schema 21 and enforce pairing and audit constra
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 42);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -1469,7 +1504,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 42);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -1544,7 +1579,7 @@ test("migration 26 preserves inbound credentials and decision audit entries and 
       '2026-12-30T00:00:00.000Z', 'owner@example.test', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run();
   const store = PlatformStore.open(path, { now: () => "2026-12-01T00:00:00.000Z" });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 42);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
   assert.equal(insert.run("connector_pair_approve").lastInsertRowid, Number(existing.lastInsertRowid) + 1);
   assert.throws(() => insert.run("send"), /CHECK constraint failed/);
@@ -1573,7 +1608,7 @@ test("migration 27 retains decision and connector audits and permits connector-f
   assert.throws(() => insert.run("decision_reply", "intent"), /CHECK constraint failed/);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 42);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all(), before);
   assert.equal(insert.run("decision_reply", "intent").lastInsertRowid, actions.length + 1);
   for (const action of actions) insert.run(action, "intent");
@@ -2420,7 +2455,7 @@ test("migration 37 preserves legacy prompt counts and adds spend buckets", (t) =
     DELETE FROM platform_schema_version WHERE version >= 37`);
   const upgraded = PlatformStore.open(path, { now: () => "2026-11-30T00:00:00Z" });
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 41);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 42);
   assert.equal(db.prepare("SELECT card_prompts FROM owner_interaction_rollup").get()?.["card_prompts"], null);
   assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30", granularity: "day" }).series[0]?.decisionPrompts, 3);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_bucket_rollup'").get()?.["strict"], 1);

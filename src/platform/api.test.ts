@@ -720,6 +720,53 @@ test("the owner goal route enforces lane ownership and exposes a filterable audi
   await assert.rejects(client.request("GET", "/v1/goals/audit?lane=missing"), { status: 404 });
 });
 
+test("self decision routes derive lane and requester and restrict resolution to caller items", async (t) => {
+  const { client, store } = await fixture(t);
+  const firstOwner = store.upsertAgent({ id: "first-manager", role: "manager", connectorKind: "t3", hostId: "east",
+    externalRef: "environment/thread-1", label: "Manager", status: "active" });
+  const secondOwner = store.upsertAgent({ id: "second-manager", role: "manager", connectorKind: "t3", hostId: "east",
+    externalRef: "environment/thread-2", label: "Manager", status: "active" });
+  const first = store.createLane({ slug: "first", name: "First", ownerAgentId: firstOwner.id });
+  const second = store.createLane({ slug: "second", name: "Second", ownerAgentId: secondOwner.id });
+  const { requestedBy: _requestedBy, ...createInput } = entry;
+  const created = await client.request<Decision>("POST", "/v1/decisions/self/create", {
+    ...createInput, callerThread: "thread-1",
+  });
+  assert.equal(created.laneId, first.id);
+  assert.equal(created.requestedBy, "thread-1");
+  await assert.rejects(client.request("POST", "/v1/decisions/self/create", {
+    ...createInput, callerThread: "thread-1", laneSlug: second.slug,
+  }), { status: 403 });
+  const other = store.createDecision({ ...entry, id: "other-lane-decision", laneId: second.id });
+  await assert.rejects(client.request("POST", `/v1/decisions/${other.id}/self-resolve`, {
+    callerThread: "thread-1", status: "resolved",
+  }), { status: 403 });
+  for (const status of ["approved", "rejected"]) {
+    await assert.rejects(client.request("POST", `/v1/decisions/${created.id}/self-resolve`, {
+      callerThread: "thread-1", status,
+    }), { status: 400 });
+  }
+  const external = store.createDecision({ ...entry, id: "external-action-decision", laneId: first.id,
+    evidence: { kind: "external_action" } });
+  await assert.rejects(client.request("POST", `/v1/decisions/${external.id}/self-resolve`, {
+    callerThread: "thread-1", status: "resolved",
+  }), { status: 403 });
+  assert.equal((await client.request<Decision>("POST", `/v1/decisions/${created.id}/self-resolve`, {
+    callerThread: "thread-1", status: "retracted", note: "Obsolete",
+  })).status, "retracted");
+  await assert.rejects(client.request("POST", `/v1/decisions/${created.id}/self-resolve`, {
+    callerThread: "thread-1", status: "resolved",
+  }), { status: 409 });
+  const decidedOther = store.createDecision({ ...entry, id: "decided-other-lane-decision", laneId: second.id });
+  store.answerDecision(decidedOther.id, { status: "approved", decidedBy: "owner", answer: "Done" });
+  await assert.rejects(client.request("POST", `/v1/decisions/${decidedOther.id}/self-resolve`, {
+    callerThread: "thread-1", status: "resolved",
+  }), { status: 403 });
+  assert.equal((await client.request<Decision>("POST", `/v1/decisions/${other.id}/self-resolve`, {
+    callerThread: "thread-2", status: "resolved",
+  })).status, "resolved");
+});
+
 test("registry, policy, friction, budget, agent, and run endpoints use the same stored records", async (t) => {
   const { client, store } = await fixture(t);
   const lane = await client.request<Lane>("POST", "/v1/lanes", { slug: "platform", name: "Platform" });

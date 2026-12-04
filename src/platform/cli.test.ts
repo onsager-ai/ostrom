@@ -53,33 +53,70 @@ test("decision outbox commands validate their own options without connecting to 
   assert.equal(existsSync(join(directory, "ostrom")), false);
 });
 
-test("unified decision create routes remotely while decision resolution stays local", async (t) => {
+test("remote decision writes use caller attribution while decision answer stays local", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-remote-decision-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const config = join(directory, "remote.json");
   writeFileSync(config, JSON.stringify({ remoteCli: "/fixture/ostrom-platform" }));
-  const env = { XDG_RUNTIME_DIR: directory, OSTROM_GOAL_CONFIG: config, OSTROM_REMOTE: "fixture-target" };
+  const env = { XDG_RUNTIME_DIR: directory, OSTROM_GOAL_CONFIG: config, OSTROM_REMOTE: "fixture-target",
+    T3CODE_THREAD_ID: "thread-1" };
   const calls: string[][] = [];
-  const ssh = (args: string[]) => {
+  const inputs: string[] = [];
+  const ssh = (args: string[], input: string) => {
     calls.push(args);
+    inputs.push(input);
     return { pid: 0, signal: null, output: [], status: 0, stdout: "{}\n", stderr: "" };
   };
   const run = (args: string[]) => cli(args, undefined, runOstromCli, { env, ssh });
   const create = await run(["--json", "decision", "create", "--title", "Fixture", "--authority", "owner",
-    "--urgency", "digest", "--category", "release", "--recommendation", "Proceed", "--requested-by", "manager"]);
+    "--urgency", "digest", "--category", "release", "--recommendation", "Proceed"]);
   assert.equal(create.code, 0, create.stderr);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0]?.at(-1), "'/fixture/ostrom-platform' '--json' 'decision' 'create' '--title' 'Fixture' '--authority' 'owner' '--urgency' 'digest' '--category' 'release' '--recommendation' 'Proceed' '--requested-by' 'manager'");
+  assert.equal(calls[0]?.at(-1), "'/fixture/ostrom-platform' '--json' 'decision-self' '--stdin-json'");
+  assert.deepEqual(JSON.parse(inputs[0]!), { action: "create", callerThread: "thread-1", title: "Fixture", authority: "owner",
+    category: "release", urgency: "digest", recommendation: "Proceed" });
+
+  const resolve = await run(["--json", "decision", "resolve", "fixture-id", "--note", "No longer needed"]);
+  assert.equal(resolve.code, 0, resolve.stderr);
+  assert.equal(calls[1]?.at(-1), "'/fixture/ostrom-platform' '--json' 'decision-self' '--stdin-json'");
+  assert.deepEqual(JSON.parse(inputs[1]!), { action: "resolve", id: "fixture-id", callerThread: "thread-1",
+    status: "resolved", note: "No longer needed" });
 
   for (const args of [
     ["decision", "answer", "fixture-id", "--status", "approved", "--by", "owner", "--answer", "Proceed"],
-    ["decision", "supersede", "fixture-id", "--by-decision", "replacement-id", "--by", "manager"],
+    ["decision", "supersede", "fixture-id", "--by-decision", "next-id", "--by", "owner"],
   ]) {
     const result = await run(args);
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, /ENOENT/);
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
   }
+  const noThread = await cli(["decision", "create", "--title", "Fixture", "--authority", "owner", "--urgency", "digest",
+    "--category", "release", "--recommendation", "Proceed"], undefined, runOstromCli,
+  { env: { ...env, T3CODE_THREAD_ID: "" }, ssh });
+  assert.equal(noThread.code, 2);
+  assert.match(noThread.stderr, /T3CODE_THREAD_ID/);
+  assert.equal(calls.length, 2);
+});
+
+test("decision-self stdin JSON preserves SSH caller attribution and rejects a mismatched session", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-decision-self-stdin-"));
+  const db = join(directory, "platform.sqlite");
+  const store = PlatformStore.open(db);
+  const owner = store.upsertAgent({ id: "ssh-owner", role: "manager", connectorKind: "t3", hostId: "east",
+    externalRef: "thread-ssh", label: "Manager", status: "active" });
+  store.createLane({ slug: "ssh-lane", name: "SSH lane", ownerAgentId: owner.id });
+  store.close();
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const request = JSON.stringify({ action: "create", callerThread: "thread-ssh", title: "SSH decision", authority: "owner",
+    category: "release", urgency: "digest", recommendation: "Proceed" });
+  const received = await cli(["--db", db, "--json", "decision-self", "--stdin-json"], request, runPlatformCli, { env: {} });
+  assert.equal(received.code, 0, received.stderr);
+  assert.equal(JSON.parse(received.stdout).requestedBy, "thread-ssh");
+  const mismatch = await cli(["--db", db, "--json", "decision-self", "--stdin-json"], request,
+    runPlatformCli, { env: { T3CODE_THREAD_ID: "different-thread" } });
+  assert.equal(mismatch.code, 2);
+  assert.match(mismatch.stderr, /must match T3CODE_THREAD_ID/);
 });
 
 for (const transport of ["db", "socket"]) {

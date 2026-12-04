@@ -47,6 +47,7 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
                   --recommendation TEXT --requested-by ACTOR [--lane SLUG] [--evidence JSON] [--options JSON] [--expires-at ISO]
   decision list [--status STATUS] [--authority AUTHORITY] [--urgency URGENCY] [--lane SLUG]
   decision show <id>
+  decision resolve <id> [--status resolved|retracted] [--note TEXT]
   decision answer <id> --status approved|rejected --by ACTOR --answer TEXT_OR_JSON [--rationale TEXT]
   decision supersede <id> --by-decision ID --by ACTOR [--rationale TEXT]
   decision verify <decision-id>
@@ -212,7 +213,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
     const arg = argv[index]!;
     if (arg === "--json") {
       json = true;
-    } else if (arg.startsWith("--") && !(arg === "--stdin-json" && args[0] === "goal-self")) {
+    } else if (arg.startsWith("--") && !(arg === "--stdin-json" && (args[0] === "goal-self" || args[0] === "decision-self"))) {
       const equals = arg.indexOf("=");
       const name = equals < 0 ? arg : arg.slice(0, equals);
       const switchFlag = name === "--dry-run" || name === "--browser" || name === "--posts-only" || name === "--pages-only" ||
@@ -238,6 +239,8 @@ const commands = new Map<string, { operands: number; optionalOperand?: boolean; 
   ["decision create", { operands: 0, flags: "title authority category urgency recommendation requested-by lane evidence options expires-at" }],
   ["decision list", { operands: 0, flags: "status authority urgency lane" }],
   ["decision show", { operands: 1, flags: "" }],
+  ["decision resolve", { operands: 1, flags: "note status" }],
+  ["decision-self --stdin-json", { operands: 0, flags: "" }],
   ["decision answer", { operands: 1, flags: "status by answer rationale" }],
   ["decision supersede", { operands: 1, flags: "by-decision by rationale" }],
   ["decision verify", { operands: 1, optionalOperand: true, flags: "audit action" }],
@@ -299,7 +302,7 @@ const aliases = new Map([
 const remoteCommands = new Set([
   "status", "digest", "goal get", "goal set", "goal complete", "goal audit",
   "goal-self set", "goal-self complete", "goal-self --stdin-json", "friction add", "friction list", "friction update",
-  "lane list", "lane show", "decision create", "decision list", "decision show", "decision verify", "budget list",
+  "lane list", "lane show", "decision create", "decision resolve", "decision list", "decision show", "decision verify", "budget list",
   "spend summary", "spend pricing-pilot", "adoption summary", "policy list", "reminder list",
 ]);
 
@@ -559,6 +562,43 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         evidence: parseJson(optional("evidence"), "evidence"), options: parseJson(optional("options"), "options"),
         laneId: await laneId(), expiresAt: optional("expires-at"),
       }) };
+    case "decision resolve": {
+      const status = optional("status") ?? "resolved";
+      if (status !== "resolved" && status !== "retracted") throw new UsageError("--status must be resolved or retracted");
+      const callerThread = env["T3CODE_THREAD_ID"]?.trim();
+      if (!callerThread) throw new UsageError("T3CODE_THREAD_ID is required for decision resolve");
+      return { data: await call("POST", `/v1/decisions/${id}/self-resolve`, {
+        callerThread, status, note: optional("note"),
+      }) };
+    }
+    case "decision-self --stdin-json": {
+      const payload = parseJson(await text(stdin), "stdin-json");
+      if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+        throw new UsageError("--stdin-json requires a JSON object");
+      }
+      const request = payload as Record<string, unknown>;
+      const sessionThread = env["T3CODE_THREAD_ID"]?.trim();
+      if (typeof request["callerThread"] !== "string" || request["callerThread"] === ""
+        || request["callerThread"] !== request["callerThread"].trim()) {
+        throw new UsageError("callerThread must be a non-empty trimmed string");
+      }
+      if (sessionThread && request["callerThread"] !== sessionThread) {
+        throw new UsageError("callerThread must match T3CODE_THREAD_ID");
+      }
+      const callerThread = sessionThread || request["callerThread"];
+      if (request["action"] === "create") {
+        const { action: _action, ...input } = request;
+        return { data: await call("POST", "/v1/decisions/self/create", { ...input, callerThread }) };
+      }
+      if (request["action"] === "resolve" && typeof request["id"] === "string") {
+        if (request["status"] !== undefined && request["status"] !== "resolved" && request["status"] !== "retracted") {
+          throw new UsageError("status must be resolved or retracted");
+        }
+        const { action: _action, id: decisionId, ...input } = request;
+        return { data: await call("POST", `/v1/decisions/${encodeURIComponent(decisionId)}/self-resolve`, { ...input, callerThread }) };
+      }
+      throw new UsageError("--stdin-json action must be create or resolve");
+    }
     case "decision list":
       return { data: await call("GET", withQuery("/v1/decisions", {
         status: optional("status"), authority: optional("authority"), urgency: optional("urgency"), laneId: await laneId(),
@@ -1049,7 +1089,11 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       ? remoteTransport(socketPath, env, ssh)
       : undefined;
     const sessionThread = unified ? env["T3CODE_THREAD_ID"]?.trim() : undefined;
+    if (remote !== undefined && (command === "decision create" || command === "decision resolve") && !sessionThread) {
+      throw new UsageError("T3CODE_THREAD_ID is required for remote decision writes");
+    }
     let ownerRequest: GoalSelfRequest | undefined;
+    let decisionSelfRequest: Record<string, unknown> | undefined;
     if (implicitTransport && (sessionThread || remote) && (command === "goal set" || command === "goal complete")) {
       if (!sessionThread) throw new UsageError("T3CODE_THREAD_ID is required for remote goal writes");
       ownerRequest = goalSelfRequest(command === "goal set" ? "set" : "complete", operand, flags, sessionThread);
@@ -1061,10 +1105,29 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         throw new UsageError("callerThread must match T3CODE_THREAD_ID");
       }
     }
+    if (remote !== undefined && sessionThread && command === "decision create") {
+      const { optional, required } = flagReaders(flags);
+      decisionSelfRequest = {
+        action: "create", callerThread: sessionThread, title: required("title"), authority: required("authority"),
+        category: required("category"), urgency: required("urgency"), recommendation: required("recommendation"),
+        requestedBy: optional("requested-by"), laneSlug: optional("lane"),
+        evidence: parseJson(optional("evidence"), "evidence"), options: parseJson(optional("options"), "options"),
+        expiresAt: optional("expires-at"),
+      };
+      if (decisionSelfRequest["requestedBy"] === undefined) delete decisionSelfRequest["requestedBy"];
+    }
+    if (remote !== undefined && sessionThread && command === "decision resolve") {
+      const { optional } = flagReaders(flags);
+      const status = optional("status") ?? "resolved";
+      if (status !== "resolved" && status !== "retracted") throw new UsageError("--status must be resolved or retracted");
+      decisionSelfRequest = { action: "resolve", id: operand, callerThread: sessionThread, status, note: optional("note") };
+    }
     if (remote !== undefined) {
-      const result = ownerRequest === undefined
-        ? remote(argv)
-        : remote([...(json ? ["--json"] : []), "goal-self", "--stdin-json"], `${JSON.stringify(ownerRequest)}\n`);
+      const result = decisionSelfRequest !== undefined
+        ? remote([...(json ? ["--json"] : []), "decision-self", "--stdin-json"], `${JSON.stringify(decisionSelfRequest)}\n`)
+        : ownerRequest === undefined
+          ? remote(argv)
+          : remote([...(json ? ["--json"] : []), "goal-self", "--stdin-json"], `${JSON.stringify(ownerRequest)}\n`);
       stdout.write(result.stdout);
       stderr.write(result.stderr);
       return result.status ?? 1;

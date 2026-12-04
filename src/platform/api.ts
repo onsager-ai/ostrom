@@ -304,6 +304,15 @@ export async function dispatchPlatformRequest(
     if (get) return ok(store.listDecisions(Object.fromEntries(query) as DecisionFilter));
     if (post) return created(store.createDecision(await body<CreateDecisionInput>()));
   }
+  if (post && route === "/v1/decisions/self/create") {
+    const input = await body<{ callerThread: string; laneSlug?: string } & CreateDecisionInput>();
+    return ok(store.createDecisionAsOwner(input.callerThread, input));
+  }
+  const selfResolve = post ? /^\/v1\/decisions\/([^/]+)\/self-resolve$/.exec(route) : null;
+  if (selfResolve?.[1] !== undefined) {
+    const input = await body<{ callerThread: string; status: "resolved" | "retracted"; note?: string }>();
+    return ok(store.resolveDecisionAsOwner(decodeURIComponent(selfResolve[1]), input.callerThread, input.status, input.note));
+  }
   const auditId = get ? /^\/v1\/decisions\/audit\/([^/]+)$/.exec(route)?.[1] : undefined;
   if (auditId !== undefined) {
     const audit = store.verifyDecisionAudit(decodeURIComponent(auditId));
