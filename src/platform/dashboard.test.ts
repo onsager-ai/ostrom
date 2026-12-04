@@ -1128,7 +1128,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
     ({ read, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, routeChain, titleFor, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
-      number, percent, hoursText, pulseLaneSummary, pulseTile, chart, analyticsMultiples,
+      number, percent, hoursText, goalMetric, laneGoalContent, fleetCard, pulseLaneSummary, pulseTile, chart, analyticsMultiples,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
@@ -3637,6 +3637,91 @@ test("Lane goals disclose complete objectives and KR details while waiting state
   assert.match(previewText(view), /Publish the verification report/);
   milestones.events.get("click")?.();
   assert.doesNotMatch(previewText(view), /Publish the verification report/);
+});
+
+test("Goal details, Fleet, and Pulse agree on percentage scales", async () => {
+  const { functions } = await previewFunctions(true);
+  const { lane, goal, occurredAt } = operationsFixture();
+  const entry = { lane, alerts: [], decisions: [], live: [] };
+  const cases = [
+    ["pct_0_100", 66, 100, "66%", "66%"],
+    ["pct_0_100", 70, 100, "70% · on track", "70%"],
+    ["pct_0_100", 81, 100, "81% · on track", "81%"],
+    ["pct_0_100", 73, 70, "73% · target 70%", "73%"],
+    [" pct_0_100 ", 66, undefined, "66%", "66%"],
+    ["pct_0_100", 66, Infinity, "66%", "66%"],
+    ["%", 81, 100, "81% · on track", "81%"],
+    ["pct_0_1", 0.66, 1, "66% · target 100%", "66%"],
+    ["pct_0_1", 0.66, undefined, "66%", "66%"],
+    ["0-1", 0.73, 0.7, "73% · target 70%", "73%"],
+    ["score (0–1)", 0.73, undefined, "73%", "73%"],
+    [undefined, 0.73, 0.7, "73% · target 70%", "73%"],
+  ] as const;
+  for (const [metricUnit, metricCurrent, metricTarget, detail, compact] of cases) {
+    const metric = { ...goal, metricUnit, metricCurrent, metricTarget };
+    const card: PreviewTestElement = functions.fleetCard({ ...entry, goal: metric });
+    const pulse: PreviewTestElement = functions.pulseLaneSummary([{ ...entry, goal: metric }], Date.parse(occurredAt));
+    assert.equal(functions.goalMetric(metric, true), detail);
+    assert.equal(functions.goalMetric(metric, false), detail);
+    assert.equal(card.querySelector(".fleet-card-progress")?.querySelector("strong")?.textContent, compact);
+    assert.equal(pulse.querySelector(".pulse-lane-progress")?.textContent, compact);
+  }
+});
+
+test("Goal metrics preserve count labels and handle lanes without progress", async () => {
+  const { functions } = await previewFunctions(true);
+  const { lane, goal, occurredAt } = operationsFixture();
+  const entry = { lane, alerts: [], decisions: [], live: [] };
+  const cardProgress = (entry: object) => {
+    const card: PreviewTestElement = functions.fleetCard(entry);
+    return card.querySelector(".fleet-card-progress")?.querySelector("strong")?.textContent;
+  };
+  const pulseProgress = (entry: object) => {
+    const pulse: PreviewTestElement = functions.pulseLaneSummary([entry], Date.parse(occurredAt));
+    return pulse.querySelector(".pulse-lane-progress")?.textContent;
+  };
+  const units = [
+    ["PRs", "PRs"], ["milestones", "milestones"], ["items", "items"],
+    ["reviewed_items", "reviewed items"], ["reviewed-items", "reviewed items"],
+  ];
+  for (const [metricUnit, label] of units) {
+    const metric = { ...goal, metricUnit };
+    const laneWithGoal = { ...entry, goal: metric };
+    assert.equal(functions.goalMetric(metric, true), `Shipped units · 2/4 ${label}`);
+    assert.equal(functions.goalMetric(metric, false), `2/4 ${label}`);
+    assert.equal(cardProgress(laneWithGoal), `2 / 4 ${label}`);
+    assert.equal(pulseProgress(laneWithGoal), "2/4");
+  }
+  const noTarget = { ...goal, metricTarget: undefined };
+  assert.equal(functions.goalMetric(noTarget, true), "Shipped units · 2 PRs");
+  assert.equal(cardProgress({ ...entry, goal: noTarget }), "2 PRs");
+  assert.equal(pulseProgress({ ...entry, goal: noTarget }), "No goal");
+
+  for (const goalless of [entry, { ...entry, goal: null }]) {
+    assert.equal(cardProgress(goalless), "No goal");
+    assert.equal(pulseProgress(goalless), "No goal");
+  }
+  const missingCurrent = { ...goal, metricCurrent: NaN };
+  assert.equal(functions.goalMetric(missingCurrent), "");
+  assert.equal(cardProgress({ ...entry, goal: missingCurrent }), "Progress unavailable");
+  assert.equal(pulseProgress({ ...entry, goal: missingCurrent }), "No goal");
+  const completed = { ...missingCurrent, completedAt: occurredAt };
+  assert.equal(functions.goalMetric(completed), "");
+  assert.equal(cardProgress({ ...entry, goal: completed }), "100%");
+  assert.equal(pulseProgress({ ...entry, goal: completed }), "100%");
+
+  const laneMilestones = (metric: object) => {
+    const [summary]: PreviewTestElement[] = functions.laneGoalContent(metric, lane, new Set());
+    assert(summary);
+    return summary.querySelector(".goal-more")?.textContent;
+  };
+  const completedMilestones = { ...goal, metricUnit: "milestones", completedAt: occurredAt };
+  assert.equal(functions.goalMetric(completedMilestones), "2/4 milestones");
+  assert.equal(laneMilestones(completedMilestones), "2 / 4 milestones");
+  assert.equal(cardProgress({ ...entry, goal: completedMilestones }), "100%");
+  assert.equal(pulseProgress({ ...entry, goal: completedMilestones }), "100%");
+  assert.equal(laneMilestones({ ...completedMilestones, metricCurrent: undefined }), undefined);
+  assert.equal(laneMilestones({ ...goal, metricUnit: "milestones", metricCurrent: 0.5, metricTarget: 1 }), "0.5 / 1 milestones");
 });
 
 test("Lanes prefers the newest unfinished goal over older unfinished and completed goals", async () => {

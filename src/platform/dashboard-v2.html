@@ -2502,18 +2502,34 @@ dialog.fleet-inspector {
   const metricRatio = (a, b) => `${number(a)}/${number(b)}`;
   const hasMetric = (goal) => typeof goal?.metricName === "string" && goal.metricName.trim() !== "" && goal.metricName.trim().toLowerCase() !== "unknown";
   function goalMetric(goal, withName = false) {
-    if (!hasMetric(goal) || !Number.isFinite(goal.metricCurrent)) return "";
-    const { metricCurrent: current, metricTarget: target, metricUnit: unit, metricName: name } = goal;
-    if (unit?.trim() === "%") {
-      const percentCurrent = percent(current / 100);
-      if (target === 100) return current >= 70 ? `${percentCurrent} · on track` : percentCurrent;
-      return `${percentCurrent} · target ${percent(target / 100)}`;
+    return hasMetric(goal) ? goalMetricValue(goal, { withName }) : "";
+  }
+  function goalMetricValue(goal, { mode = "detail", withName = false } = {}) {
+    if (!goal) return "";
+    if (goal.completedAt && (mode === "card" || mode === "summary")) return "100%";
+    const { metricCurrent: current, metricTarget: target, metricName: name } = goal;
+    if (!Number.isFinite(current)) return "";
+    const unit = goal?.metricUnit?.trim() ?? "";
+    const hasTarget = Number.isFinite(target);
+    const milestonesOnly = mode === "milestones";
+    if (milestonesOnly && (!hasTarget || target <= 0 || !/milestones?/i.test(unit))) return "";
+
+    const hundredScale = unit === "%" || unit === "pct_0_100";
+    const unitScale = unit === "pct_0_1" || /\b0\s*[-–−…]\s*1\b/.test(unit) || (hasTarget && target > 0 && target <= 1
+      && current >= 0 && current <= 1 && (!Number.isInteger(target) || !Number.isInteger(current)));
+    if (!milestonesOnly && (hundredScale || unitScale)) {
+      const scale = hundredScale ? 100 : 1;
+      const value = percent(current / scale);
+      if (mode !== "detail" || !hasTarget) return value;
+      if (hundredScale && target === 100) return current >= 70 ? `${value} · on track` : value;
+      return `${value} · target ${percent(target / scale)}`;
     }
-    if (/\b0\s*[-–−…]\s*1\b/.test(unit ?? "") || (target > 0 && target <= 1
-      && current >= 0 && current <= 1 && (!Number.isInteger(target) || !Number.isInteger(current)))) {
-      return `${percent(current)} · target ${percent(target)}`;
-    }
-    return `${withName ? `${name} · ` : ""}${metricRatio(current, target)}${unit ? ` ${unit}` : ""}`;
+
+    if (mode === "summary") return hasTarget ? metricRatio(current, target) : "";
+    const label = milestonesOnly ? "milestones" : words(unit).replace(/(?<=[a-z])-(?=[a-z])/gi, " ");
+    const value = !hasTarget ? number(current) : mode === "card" || milestonesOnly
+      ? `${number(current)} / ${number(target)}` : metricRatio(current, target);
+    return `${mode === "detail" && withName ? `${name} · ` : ""}${value}${label ? ` ${label}` : ""}`;
   }
   function goalAge(goal) {
     const elapsed = Date.now() - Date.parse(goal?.updatedAt);
@@ -2759,9 +2775,7 @@ dialog.fleet-inspector {
       const tone = blocker ? "critical" : isQuiet ? "watch" : "all-clear";
       const row = link("", `#lane/${lane.slug}`, "pulse-lane-row");
       row.dataset.tone = tone;
-      const progress = Number.isFinite(goal?.metricCurrent) && Number.isFinite(goal?.metricTarget)
-        ? goal?.metricUnit === "%" ? percent(goal.metricCurrent / 100) : metricRatio(goal.metricCurrent, goal.metricTarget)
-        : "No goal";
+      const progress = goalMetricValue(goal, { mode: "summary" }) || "No goal";
       row.append(el("span", "", "pulse-lane-dot"), group("span", "pulse-lane-name", el("strong", lane.name),
         ...(blocker || isQuiet ? [pill(blocker ? "Blocked" : "Quiet >24h", blocker ? "err" : "warn")] : [])),
       el("span", progress, "pulse-lane-progress"),
@@ -5097,9 +5111,8 @@ dialog.fleet-inspector {
     const milestones = asList(plan?.milestones);
     const planItems = asList(Array.isArray(plan) && !keyResults.length ? plan : plan?.items ?? plan?.steps ?? plan?.tasks)
       .map((item) => planItem(item) ?? item);
-    const progress = goal.metricTarget > 0 && Number.isFinite(goal.metricCurrent) && /milestones?/i.test(goal.metricUnit ?? "")
-      ? `${number(goal.metricCurrent)} / ${number(goal.metricTarget)} milestones`
-      : milestones.length ? `${number(milestones.length)} milestones` : null;
+    const progress = goalMetricValue(goal, { mode: "milestones" })
+      || (milestones.length ? `${number(milestones.length)} milestones` : "");
     const content = el("div", "", "goal-content");
     content.id = `lane-goal-${lane.slug}`;
     const objective = button("", toggle, "goal-objective");
@@ -5146,11 +5159,7 @@ dialog.fleet-inspector {
       ? inputWait(current) ? inputWaitLabel(current.wait, current.run) : sessionStatus(current.status, current.agent, current.wait) : "Idle";
     const alertCount = entry.alerts.length;
     const next = shortGoalTitle(blocker?.summary ?? laneSteps(goal, entry.decisions, entry.alerts).next);
-    const progress = !goal ? "No goal" : goal.completedAt ? "100%" : !Number.isFinite(goal.metricCurrent) ? "Progress unavailable"
-      : goal.metricUnit?.trim() === "%" ? percent(goal.metricCurrent / 100)
-        : /\b0\s*[-–−…]\s*1\b/.test(goal.metricUnit ?? "") ? percent(goal.metricCurrent)
-        : Number.isFinite(goal.metricTarget) ? `${number(goal.metricCurrent)} / ${number(goal.metricTarget)}${goal.metricUnit ? ` ${goal.metricUnit}` : ""}`
-          : number(goal.metricCurrent);
+    const progress = goalMetricValue(goal, { mode: "card" }) || (goal ? "Progress unavailable" : "No goal");
     const card = link("", laneHref(lane), `fleet-box fleet-card${blocker ? " fleet-attention" : ""}`);
     card.append(
       group("div", "fleet-card-head", el("h3", lane.name, "fleet-lane-title"), group("span", "fleet-card-badges",
