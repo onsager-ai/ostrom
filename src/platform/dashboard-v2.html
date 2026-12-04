@@ -758,6 +758,14 @@ dialog.fleet-inspector {
 .data-health summary::-webkit-details-marker { display: none }
 .data-health[open] { padding-bottom: 12px }
 .data-health[open] summary .icon { transform: rotate(90deg) }
+.dated-quality-audit { overflow-wrap: anywhere }
+.dated-quality-audit .pill { white-space: normal }
+.dated-quality-audit summary { width: 100%; min-width: 44px }
+.dated-quality-audit .analytics-row { grid-template-columns: minmax(0, 1fr) fit-content(50%) }
+.dated-quality-audit .analytics-row:has(> :nth-child(3)) {
+  grid-template-columns: minmax(0, 1fr) fit-content(32%) fit-content(36%);
+}
+.dated-quality-audit .analytics-row > :not(:first-child) { min-width: 0; white-space: normal }
 @media (min-width: 1024px) {
   dialog.fleet-inspector { inset: 0 0 0 auto; width: min(480px, 100%); max-height: 100dvh; height: 100dvh; border-radius: 16px 0 0 16px }
   .inspector-content { padding: 24px }
@@ -3109,7 +3117,18 @@ dialog.fleet-inspector {
       analyticsSpendHealth(estimate, sourceFreshness ?? [], spendEstimateAt(estimate)),
     ];
   }
-  function analyticsQuality(factory, { pilotSummary: pilot, repoChecks, openFriction, policyEvents }) {
+  function datedQualityAudit({ title, asOf, windowLabel, summary, metrics, breakdown, notes }) {
+    return group("article", "band dated-quality-audit",
+      group("div", "lineup", el("h3", title), pill(`As of ${asOf}`), note(windowLabel)),
+      el("p", summary),
+      ...(metrics.length ? [analyticsKpis(...metrics.map(({ label, value, detail }) => kpi(label, value, detail)))] : []),
+      ...(breakdown.length ? [group("details", "card data-health",
+        group("summary", "", el("span", `Repository breakdown (${breakdown.length})`), icon("chev")),
+        ...breakdown.map(({ label, value, note }) => analyticsRow(label, value, note ? pill(note) : undefined)),
+      )] : []),
+      ...notes.map(note));
+  }
+  function analyticsQuality(factory, { pilotSummary: pilot, repoChecks, openFriction, policyEvents, datedAudits = [] }) {
     const { ciVerifiedMergeRate: merge, ciFailureRate: ci } = factory;
     const openAlerts = policyEvents.reduce((sum, event) => sum + event.openCount, 0);
     return [
@@ -3134,6 +3153,7 @@ dialog.fleet-inspector {
           ...policyEvents.filter(({ inRangeCount, openCount }) => inRangeCount > 0 || openCount > 0)
             .map(({ ruleCode, inRangeCount, openCount }) => analyticsRow(words(ruleCode), `${number(inRangeCount)} events`, pill(`${number(openCount)} open`))),
         ], "No open friction or policy activity.")),
+      ...(datedAudits.length ? [analyticsCard("Dated Quality Audits", ...datedAudits.map(datedQualityAudit))] : []),
       group("div", "analytics-links", link("Diagnostics ›", "#factory", "link-more")),
     ];
   }

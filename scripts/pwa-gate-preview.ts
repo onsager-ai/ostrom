@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { pathToFileURL } from "node:url";
 
+import { datedAuditFixture } from "../src/platform/quality-audits.fixture.ts";
 import { seedPreview } from "./pwa-gate/seed.ts";
 
 // CI runs the same fixture against both revisions, with each platform loaded from its own checkout.
@@ -27,7 +28,11 @@ try {
   try {
     seedPreview(store, now);
     const socketPath = join(directory, "api.sock");
-    const api = await startPlatformApiServer({ store, socketPath, env: { XDG_STATE_HOME: directory } });
+    const auditsPath = join(directory, "quality-audits.json");
+    await writeFile(auditsPath, JSON.stringify([datedAuditFixture]));
+    const api = await startPlatformApiServer({ store, socketPath, env: {
+      XDG_STATE_HOME: directory, OSTROM_QUALITY_AUDITS_PATH: auditsPath,
+    } });
     try {
       // Use the deployed dashboard's proxy mode. Only this loopback proxy holds the
       // disposable bearer, so browser URLs, network captures and reports are credential-free.

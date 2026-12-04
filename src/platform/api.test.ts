@@ -10,7 +10,7 @@ import type { TestContext } from "node:test";
 import { adoptionSnapshot, adoptionTraffic, blueskyPost, blueskyProfile, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
 import { offsetDay } from "./adoption.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
-import { dispatchPlatformRequest, PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
+import { dispatchPlatformRequest, PlatformApiClient, PlatformApiError, startPlatformApiServer, type AnalyticsSummaryResponse } from "./api.ts";
 import { availabilityReader } from "./availability.ts";
 import { unknownBuild } from "./build.ts";
 import type { generateOwnerDigest } from "./digest.ts";
@@ -22,12 +22,13 @@ import { fixtureAccess, fixtureEnvironment, fixturePairCode, fixtureProject, fix
 import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-policy.ts";
 import type { OrchestratorHost } from "./orchestrator-adapter.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
+import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
-import type { AdoptionDetail, AdoptionSummary, AnalyticsSummary, CalendarZone, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
+import type { AdoptionDetail, AdoptionSummary, CalendarZone, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -42,7 +43,9 @@ async function fixture(
   const socketPath = join(directory, "api.sock");
   const store = PlatformStore.open(":memory:", { now });
   const server = await startPlatformApiServer({ store, socketPath, fetchAccessJwks,
-    ...(env === undefined ? { env: { ...process.env, OSTROM_PROMETHEUS_URL: undefined, OSTROM_ALERTMANAGER_URL: undefined } }
+    ...(env === undefined ? { env: {
+      ...process.env, OSTROM_PROMETHEUS_URL: undefined, OSTROM_ALERTMANAGER_URL: undefined, OSTROM_QUALITY_AUDITS_PATH: undefined,
+    } }
       : { env: { XDG_STATE_HOME: directory, XDG_CONFIG_HOME: directory, ...env } }) });
   t.after(async () => {
     try {
@@ -65,6 +68,7 @@ test("dashboard and health summary include the optional host metrics readout", a
       observedAt: now.toISOString(), hosts: [{ host: "fixture", diskPct: 88, memPct: 50, tempC: null, failedUnits: 0 }],
       alerts: [],
     }),
+    readQualityAudits: async () => [],
   };
   for (const path of ["/v1/dashboard", "/v1/health/summary"]) {
     const disabled = await client.request<{ hostMetrics: HostMetricsReadout | null }>("GET", path);
@@ -159,7 +163,7 @@ test("dashboard, Factory and Analytics accept only named viewer time zones and d
   }
   const query = "tz=Asia%2FShanghai&from=2026-12-04&to=2026-12-05&granularity=day";
   const factory = await client.request<FactoryRangeMetrics>("GET", `/v1/factory?${query}`);
-  const analytics = await client.request<AnalyticsSummary>("GET", `/v1/analytics/summary?${query}`);
+  const analytics = await client.request<AnalyticsSummaryResponse>("GET", `/v1/analytics/summary?${query}`);
   assert.equal(factory.from, "2026-12-03T16:00:00.000Z");
   assert.equal(factory.to, "2026-12-04T16:00:00.000Z");
   assert.equal(factory.series[0]?.mergedPrs, 1);
@@ -397,7 +401,7 @@ test("Factory ingestion accepts verified merges and aggregate owner interactions
 test("Factory GET validates range, granularity and custom UTC boundaries", async (t) => {
   const { client } = await fixture(t);
   const get = (query = "") => client.request<FactoryRangeMetrics>("GET", `/v1/factory${query}`);
-  const getAnalytics = (query: string): Promise<AnalyticsSummary> => client.request("GET", `/v1/analytics/summary${query}`);
+  const getAnalytics = (query: string): Promise<AnalyticsSummaryResponse> => client.request("GET", `/v1/analytics/summary${query}`);
   for (const [query, range, granularity, count] of [
     ["", "7d", "day", 7], ["?range=24h", "24h", "hour", 24], ["?range=7d", "7d", "day", 7],
     ["?range=14d", "14d", "day", 14], ["?range=30d", "30d", "day", 30],
@@ -435,7 +439,7 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
   assert.deepEqual(summary.cost, { digest: null });
   assert.deepEqual(summary.quality, {
     pilotSummary: { total: 0, accepted: 0, failed: 0, earlyStop: 0, blocked: 0, byTier: [], byReason: [] },
-    repoChecks: [], policyEvents: [], openFriction: [],
+    repoChecks: [], policyEvents: [], openFriction: [], datedAudits: [],
   });
   assert.deepEqual(summary.adoption, { trafficDaily: [], socialProfiles: [] });
   await assert.rejects(client.request("POST", "/v1/analytics/summary", {}), { status: 404 });
@@ -450,6 +454,19 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
     await assert.rejects(get(query), { status: 400 }, query);
     await assert.rejects(getAnalytics(query), { status: 400 }, query);
   }
+});
+
+test("Analytics serves quality audits from the file configured at runtime", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-analytics-audits-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "audits.json");
+  const { client } = await fixture(t, undefined, { OSTROM_QUALITY_AUDITS_PATH: path });
+  const quality = async () => (await client.request<AnalyticsSummaryResponse>("GET", "/v1/analytics/summary")).quality;
+  assert.deepEqual((await quality()).datedAudits, []);
+  writeFileSync(path, JSON.stringify([datedAuditFixture]));
+  assert.deepEqual((await quality()).datedAudits, [datedAuditFixture]);
+  writeFileSync(path, "{malformed");
+  assert.deepEqual((await quality()).datedAudits, []);
 });
 
 test("the reminder API syncs active items and lists open reminders by source", async (t) => {
