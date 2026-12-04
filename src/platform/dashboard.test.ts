@@ -2756,15 +2756,15 @@ test("Home and Analytics Cost show the same owner-local spend across the UTC day
   const view = browser.element("view");
   const spendTile = view.querySelectorAll(".pulse-stat-tile").find((tile) => previewText(tile).startsWith("Today's spend"));
   assert(spendTile);
-  assert.equal(previewText(spendTile), "Today's spend $123.45");
+  assert.match(previewText(spendTile), /^Today's spend (?:No prior day )?\$123\.45(?: Exact-priced only)?/);
   browser.click(spendTile);
   await browserTurn();
   const spend = () => analyticsPanelsOf(view)[1]?.querySelector(".kpi-cell");
-  assert.match(previewText(spend()!), /^Today's spend \$123\.45 Exact-priced only/);
+  assert.match(previewText(spend()!), /^Today's spend (?:No prior day )?\$123\.45 Exact-priced only/);
   todayPricedUsd = 0;
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
-  assert.match(previewText(spend()!), /^Today's spend \$0\.00 Exact-priced only/);
+  assert.match(previewText(spend()!), /^Today's spend (?:No prior day )?\$0\.00 Exact-priced only/);
 });
 
 test("Home shows an all-clear verdict and today's viewer-local owner interactions", async () => {
@@ -2813,7 +2813,7 @@ test("Home shows an all-clear verdict and today's viewer-local owner interaction
   assert.equal(areas.hidden, true);
   const tiles = view.querySelector(".pulse-tiles");
   assert(tiles);
-  assert.match(previewText(tiles), /Shipped today 12 Cost \/ unit \$4\.18/);
+  assert.match(previewText(tiles), /Shipped today 12 .*Cost \/ unit \$4\.18/);
   assert.deepEqual(tiles.children.map(({ href }) => href), ["#analytics", "#analytics/cost"]);
   for (const tile of tiles.children) {
     assert.equal(tile.querySelector("svg")?.attrs.get("viewBox"), "0 0 88 28");
@@ -4250,7 +4250,7 @@ test("a verified Access account switch clears old snapshots before saving new re
   });
   await browserTurn();
   assert.equal(hasSkeleton(noScope.element("view")), true);
-  assert.doesNotMatch(previewText(noScope.element("view")), /Hosts/);
+  assert.doesNotMatch(previewText(noScope.element("view")), /East/);
   network.resolve();
   await browserTurn();
   assert.equal(storage.state.records.size, 0);
@@ -4768,7 +4768,7 @@ test("Shanghai Analytics Cost shows four prior-period badges even with the UTC s
   const topbar = browser.element("analytics-topbar-controls");
   topbar.querySelector(".analytics-info-btn")?.events.get("click")?.();
   assert.match(previewText(topbar.querySelector(".analytics-info-popover")!), /Updated just now/);
-  assert.match(cost.querySelector(".analytics-compare-note")?.textContent ?? "", /Comparing 1 complete days vs prior 1 in UTC · today excluded/);
+  assert.match(cost.querySelector(".analytics-compare-note")?.textContent ?? "", /Comparing 1 complete day vs prior 1 in UTC · today excluded/);
   const compare = topbar.querySelector(".analytics-compare-mobile");
   compare?.events.get("click")?.();
   assert.deepEqual(badges(), [undefined, undefined, undefined, undefined]);

@@ -113,6 +113,8 @@ a { color: inherit; text-decoration: none }
   .row:hover, .mrow:hover, .inbox-item:hover, a.data-row:hover { background-color: var(--hover) }
   .pulse a:hover, .pulse button:hover { background-color: var(--hover) }
   .link-more:hover, .back-link:hover, .ops-row a:hover { color: var(--ink) }
+  .fleet-card:hover { border-color: var(--muted); background: var(--hover) }
+  #more-popover [role="menuitem"]:hover { background: var(--nav-selection) }
   .cmd-item:hover { background-color: var(--raised) }
   .fleet-worker:hover, .fleet-idle-row:hover, .fleet-item:hover { background-color: var(--hover) }
   .orchestration-session:hover { background: var(--hover) }
@@ -437,7 +439,6 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .fleet-item > :first-child { min-width: 0 }
 .fleet-lane-title { min-width: 44px; min-height: 44px; text-align: start }
 .fleet-card { gap: 8px; padding-block: 12px }
-.fleet-card:hover { border-color: var(--muted); background: var(--hover) }
 .fleet-card-head > h3 { min-width: 0; min-height: 0 }
 .fleet-card-progress { display: grid; gap: 4px; min-width: 0 }
 .fleet-card-progress .goal-results { margin: 0 }
@@ -1004,7 +1005,7 @@ dialog.fleet-inspector {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 8px 12px; min-height: 44px; color: var(--ink); font-size: 15px; text-align: start;
   }
-  #more-popover [role="menuitem"]:is(:hover, [aria-current="page"]) { background: var(--nav-selection) }
+  #more-popover [role="menuitem"][aria-current="page"] { background: var(--nav-selection) }
   #more-popover [role="separator"] { border-top: 1px solid var(--border); margin: 4px 8px }
   .more-menu-hint { color: var(--muted) }
   .topbar {
@@ -2173,11 +2174,19 @@ dialog.fleet-inspector {
     const finePointer = window.matchMedia?.("(hover: hover) and (pointer: fine)");
     surface.addEventListener("pointermove", (event) => {
       if (!finePointer?.matches || event.pointerType === "touch") return;
-      const rect = surface.getBoundingClientRect();
-      if (rect.width <= 0) return;
+      const ctm = surface.getScreenCTM?.();
+      let vx;
+      if (ctm && typeof ctm.inverse === "function" && Number.isFinite(ctm.a) && ctm.a !== 0) {
+        const inv = ctm.inverse();
+        vx = event.clientX * inv.a + (event.clientY ?? 0) * inv.c + inv.e;
+      } else {
+        const rect = surface.getBoundingClientRect?.();
+        if (!rect || rect.width <= 0) return;
+        vx = ((event.clientX - rect.left) / rect.width) * viewBoxWidth;
+      }
       const start = typeof plotLeft === "function" ? plotLeft() : plotLeft;
       const end = typeof plotRight === "function" ? plotRight() : plotRight;
-      const vx = Math.max(start, Math.min(end, (event.clientX - rect.left) / rect.width * viewBoxWidth));
+      vx = Math.max(start, Math.min(end, vx));
       select(bounded(Math.floor((vx - start) / Math.max(1, end - start) * count)));
     });
     surface.addEventListener("pointerleave", (event) => {
@@ -2361,7 +2370,7 @@ dialog.fleet-inspector {
     });
     const controls = group("div", "trend-controls", pickerButton, normalizedButton);
     const legend = group("div", "trend-legend");
-    const plot = svg("svg", { class: "trend-plot", viewBox: "0 0 320 220", preserveAspectRatio: "none", role: "group",
+    const plot = svg("svg", { class: "trend-plot", viewBox: "0 0 320 220", role: "group",
       "aria-label": "Factory Activity trends. Select a bucket to inspect exact values." });
     const readout = group("div", "trend-readout");
     readout.setAttribute("aria-live", "polite");
@@ -3774,7 +3783,7 @@ dialog.fleet-inspector {
   const analyticsComparisonNote = (factory, delta, zone = zoneLabel(factory.timeZone, factory.timeZoneOffset)) =>
     el("p", factory.range === "today"
       ? `Partial day · ${delta.completeHours} complete hours so far (vs same time yesterday) · Partial hour excluded from delta`
-      : `Comparing ${delta.completeDays} complete days vs prior ${delta.completeDays} in ${zone} · today excluded`,
+      : `Comparing ${delta.completeDays} complete ${delta.completeDays === 1 ? "day" : "days"} vs prior ${delta.completeDays} in ${zone} · today excluded`,
     "muted description analytics-compare-note");
   function analyticsDelivery(factory, delivery, rows, prior, selection) {
     const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c } = factory;
@@ -5138,7 +5147,7 @@ dialog.fleet-inspector {
       const visible = expanded ? keyResults : keyResults.slice(0, 3);
       const children = [];
       if (visible.length) children.push(goalResultList(visible, expanded));
-      if (expanded && (milestones.length || planItems.length)) {
+      if ((expanded && (milestones.length || planItems.length)) || (!expanded && !keyResults.length && planItems.length)) {
         children.push(group("ul", "goal-plan", ...[...milestones, ...planItems].map((item) => group("li", "", detailValue(item)))));
       }
       if (expanded && statement && narrative !== statement) children.push(el("p", statement, "prewrap"));
@@ -6738,7 +6747,7 @@ dialog.fleet-inspector {
     const item = results.children[index];
     if (item?.id) {
       commandInput.setAttribute("aria-activedescendant", item.id);
-      item.scrollIntoView({ block: "nearest" });
+      item.scrollIntoView?.({ block: "nearest" });
     } else commandInput.removeAttribute("aria-activedescendant");
   }
   function renderCommands() {
