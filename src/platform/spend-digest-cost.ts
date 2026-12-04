@@ -224,6 +224,7 @@ export function analyticsSpendDigest(report: SemonDigestCost): AnalyticsSpendDig
     } : null,
     pricingCoverage: {
       pricedPct: report.pricing_coverage.priced_pct,
+      prev7dPricedPct: report.pricing_coverage.prev_7d_priced_pct,
       exactPct: numericField(coverage["exact_pct"], percent),
       proxyPct: numericField(coverage["proxy_pct"], percent),
       rangePct: numericField(coverage["range_pct"], percent),

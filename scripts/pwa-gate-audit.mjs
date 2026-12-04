@@ -112,7 +112,7 @@ function inspectPage() {
     if (![...range.getClientRects()].some(({ width, height }) => width > 0 && height > 0)) continue;
     const computed = style(element);
     const size = parseFloat(computed.fontSize);
-    if (size < 15 && element.closest(".analytics-switch[role=tablist], .analytics-mobile-bar, .analytics-panel")) {
+    if (size < 15 && element.closest(".analytics-switch[role=tablist], .analytics-topbar-view, .analytics-topbar-controls, .analytics-panel")) {
       issues.push({ rule: "analytics-text-size", element: name(element), label: label.slice(0, 100), size, minimum: 15 });
     }
     const large = size >= 24 || (size >= 18.6667 && Number(computed.fontWeight) >= 700);

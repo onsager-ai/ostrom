@@ -450,7 +450,7 @@ export interface CalendarZone {
 }
 
 export type FactorySpendBucket = Pick<FactoryBucket, "bucket" | "label" | "pricedUsd" | "pricedSteps" | "unpricedSteps" | "costPerUnit">
-  & { partial: boolean };
+  & { partial: boolean; shippedUnits: number };
 
 export interface FactoryRangeMetrics extends CalendarZone {
   range: typeof factoryRanges[number] | "custom";
@@ -493,6 +493,7 @@ export interface AnalyticsSpendDigest {
   } | null;
   pricingCoverage: {
     pricedPct: number | null;
+    prev7dPricedPct: number | null;
     exactPct: number | null;
     proxyPct: number | null;
     rangePct: number | null;
@@ -528,7 +529,19 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
     } | null;
     mergedPrsByRepo: { repository: string; current: number; prior: number }[];
   };
-  cost: { digest: AnalyticsSpendDigest | null };
+  cost: {
+    digest: AnalyticsSpendDigest | null;
+    completeDelta: {
+      completeDays: number;
+      pricedUsd: number | null;
+      priorPricedUsd: number | null;
+      costPerUnit: number | null;
+      priorCostPerUnit: number | null;
+      pricedShare: number | null;
+      priorPricedShare: number | null;
+    } | null;
+    todayCompare: { currentUsd: number | null; priorUsd: number | null; mode: "same_time_yesterday" | "yesterday" };
+  };
   quality: {
     pilotSummary: {
       total: number;

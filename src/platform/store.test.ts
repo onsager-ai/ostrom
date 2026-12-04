@@ -2027,7 +2027,8 @@ test("Analytics projects the latest stored Semon digest and omits unusable optio
   assert.equal(digest.generatedAtUtc, latest.generated_at_utc);
   assert.deepEqual(digest.eodProjection, { elapsedDayFraction: 0.5, exactProjectedUsd: 20, exactPrev7dDailyUsd: 10,
     exactVs7dRatio: 2, combinedProjectedUsd: 30, combinedVs7dRatio: null });
-  assert.deepEqual(digest.pricingCoverage, { pricedPct: latest.pricing_coverage.priced_pct, exactPct: 55, proxyPct: 20,
+  assert.deepEqual(digest.pricingCoverage, { pricedPct: latest.pricing_coverage.priced_pct,
+    prev7dPricedPct: latest.pricing_coverage.prev_7d_priced_pct, exactPct: 55, proxyPct: 20,
     rangePct: null, unpricedPct: 25 });
   assert.deepEqual(digest.byLane.map(({ todayUsd }) => todayUsd), [9, 8, 7, 6, 6, 5, 4, 4, 3, 2]);
   assert.deepEqual(digest.byLane[0], { lane: "lane-9", todayUsd: 9, prev7dDailyAvgUsd: 2 });
@@ -2445,6 +2446,51 @@ test("local spend uses a single series for full hourly coverage and otherwise us
   assert.equal(hourly.spendTimeZone, "Asia/Shanghai");
   assert.deepEqual(hourly.series.slice(-1).map(({ bucket, label, pricedUsd }) =>
     [bucket, label, pricedUsd]), [["2026-12-03T18", "12-04 02:00", 1]]);
+});
+
+test("Shanghai Cost compares paired UTC spend days and matching completed hours when available", (t) => {
+  const now = "2026-12-04T03:30:00Z";
+  const store = memory(t, () => now);
+  const rollup: SpendRollup = { scopeKind: "team", scopeId: null, period: "daily", source: "semon", ...spendWindow("daily", now),
+    observedAt: now, sessionCount: 1, unpricedCount: 0, incompleteCount: 0, usdEst: 50, sourceReportedUsd: null,
+    billedUsd: null, coverage: "partial", snapshotId: null, asOf: null };
+  const bucket = (key: string, granularity: "hour" | "day", pricedUsd: number, pricedSteps = 1, unpricedSteps = 0): SpendBucketRollup => ({
+    granularity, bucket: key, source: "semon", pricedSteps, unpricedSteps, pricedUsd, observedAt: now,
+  });
+  store.upsertGitHubMergedPrs(["2026-11-26T18:00:00Z", "2026-12-03T02:00:00Z", "2026-12-03T18:00:00Z"]
+    .map((mergedAt, index) => ({ repository: "org/cost", number: index + 1, mergedAt })));
+  store.upsertSpendRollup({ ...rollup, buckets: [
+    bucket("2026-11-20", "day", 900), bucket("2026-11-26", "day", 20, 1, 1), bucket("2026-11-27", "day", 800),
+    bucket("2026-11-29", "day", 700), bucket("2026-12-03", "day", 30, 3, 1), bucket("2026-12-04", "day", 12),
+    ...utcHours("2026-12-03T00:00:00Z", "2026-12-03T02:00:00Z").map((key) => bucket(key, "hour", 4)),
+    bucket("2026-12-04T00", "hour", 2), bucket("2026-12-04T02", "hour", 2),
+    bucket("2026-12-04T03", "hour", 99), bucket("2026-12-03T03", "hour", 999),
+  ] });
+  const options = { tz: "Asia/Shanghai" };
+  const { cost, spendTimeZone } = store.readAnalyticsSummary(options);
+  assert.equal(spendTimeZone, "UTC");
+  assert.deepEqual(cost.completeDelta, { completeDays: 1, pricedUsd: 30, priorPricedUsd: 20,
+    costPerUnit: 15, priorCostPerUnit: 20, pricedShare: 0.75, priorPricedShare: 0.5 });
+  assert.deepEqual(cost.todayCompare, { currentUsd: 12, priorUsd: 30, mode: "yesterday" });
+
+  store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-12-04T01", "hour", 2)] });
+  assert.deepEqual(store.readAnalyticsSummary(options).cost.todayCompare,
+    { currentUsd: 6, priorUsd: 12, mode: "same_time_yesterday" });
+
+  // Full hours for just the current range leave the prior range on UTC daily rollups.
+  store.upsertSpendRollup({ ...rollup, buckets: utcHours("2026-11-27T16:00:00Z", "2026-12-04T03:00:00Z")
+    .map((key) => bucket(key, "hour", 1)) });
+  const mixed = store.readAnalyticsSummary(options);
+  assert.equal(mixed.spendTimeZone, "Asia/Shanghai");
+  assert.equal(mixed.delivery.priorRange?.spendTimeZone, "UTC");
+  assert.deepEqual(mixed.cost.completeDelta, cost.completeDelta);
+
+  store.upsertSpendRollup({ ...rollup, buckets: utcHours("2026-11-20T16:00:00Z", "2026-11-27T15:00:00Z")
+    .map((key) => bucket(key, "hour", 2)) });
+  const local = store.readAnalyticsSummary(options);
+  assert.equal(local.delivery.priorRange?.spendTimeZone, "Asia/Shanghai");
+  assert.deepEqual(local.cost.completeDelta, { completeDays: 6, pricedUsd: 144, priorPricedUsd: 288,
+    costPerUnit: 144, priorCostPerUnit: null, pricedShare: 1, priorPricedShare: 1 });
 });
 
 test("syncing digest reminders updates open rows and resolves only omitted items from that source", (t) => {

@@ -436,7 +436,8 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
   assert.equal(summary.from, custom.from);
   assert.equal(summary.to, custom.to);
   assert.deepEqual(summary.delivery, { priorRange: null, completeDelta: null, mergedPrsByRepo: [] });
-  assert.deepEqual(summary.cost, { digest: null });
+  assert.deepEqual(summary.cost, { digest: null, completeDelta: null,
+    todayCompare: { currentUsd: null, priorUsd: null, mode: "yesterday" } });
   assert.deepEqual(summary.quality, {
     pilotSummary: { total: 0, accepted: 0, failed: 0, earlyStop: 0, blocked: 0, byTier: [], byReason: [] },
     repoChecks: [], policyEvents: [], openFriction: [], datedAudits: [],

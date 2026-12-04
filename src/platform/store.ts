@@ -953,6 +953,12 @@ function sumFactoryDays(days: FactoryDay[]) {
 type AnalyticsTotalField = "shippedUnits" | "mergedPrs" | "completedGoals" | "ownerInteractions" | "decisionPrompts" | "pricedUsd";
 type AnalyticsTotals = Record<AnalyticsTotalField, number> & { costPerUnit: number | null; interactionsPerUnit: number | null };
 
+function factorySpendValues(spend: Pick<SpendBucketRollup, "pricedUsd" | "pricedSteps" | "unpricedSteps"> | undefined, units: number) {
+  const pricedUsd = spend?.pricedSteps ? spend.pricedUsd : null;
+  return { pricedUsd, pricedSteps: spend?.pricedSteps ?? null, unpricedSteps: spend?.unpricedSteps ?? null,
+    costPerUnit: pricedUsd !== null && units > 0 ? pricedUsd / units : null };
+}
+
 function analyticsTotals(series: FactorySeriesBucket[]): AnalyticsTotals {
   const sum = (field: AnalyticsTotalField): number => series.reduce((total, bucket): number => total + (bucket[field] ?? 0), 0);
   const shippedUnits = sum("shippedUnits");
@@ -995,6 +1001,28 @@ function analyticsCompleteDelta(current: FactorySeriesBucket[], prior: FactorySe
     priorPricedUsd: spendAvailable ? previous.pricedUsd : null,
     priorCostPerUnit: spendAvailable ? previous.costPerUnit : null,
   };
+}
+
+function analyticsCostCompleteDelta(current: FactorySpendBucket[], prior: FactorySpendBucket[], daysBack: number): AnalyticsSummary["cost"]["completeDelta"] {
+  const priorByDay = new Map(prior.map((day) => [day.bucket, day]));
+  const pairs = current.flatMap((day) => {
+    const before = priorByDay.get(offsetDay(day.bucket, -daysBack));
+    return day.partial || day.pricedSteps === null || !before || before.partial || before.pricedSteps === null
+      ? [] : [[day, before] as const];
+  });
+  if (!pairs.length) return null;
+  const total = (index: 0 | 1) => {
+    const days = pairs.map((pair) => pair[index]);
+    const pricedUsd = days.some((day) => day.pricedUsd !== null)
+      ? days.reduce((sum, day) => sum + (day.pricedUsd ?? 0), 0) : null;
+    const shippedUnits = days.reduce((sum, day) => sum + day.shippedUnits, 0);
+    const pricedSteps = days.reduce((sum, day) => sum + (day.pricedSteps ?? 0), 0);
+    const unpricedSteps = days.reduce((sum, day) => sum + (day.unpricedSteps ?? 0), 0);
+    return { pricedUsd, costPerUnit: pricedUsd === null ? null : ratio(pricedUsd, shippedUnits),
+      pricedShare: ratio(pricedSteps, pricedSteps + unpricedSteps) };
+  };
+  const { pricedUsd: priorPricedUsd, costPerUnit: priorCostPerUnit, pricedShare: priorPricedShare } = total(1);
+  return { completeDays: pairs.length, ...total(0), priorPricedUsd, priorCostPerUnit, priorPricedShare };
 }
 
 export function validateHostEndpoint(endpointUrl: string): string {
@@ -2845,6 +2873,39 @@ export class PlatformStore {
       WHERE granularity = ? AND source = 'semon' AND bucket >= ? AND bucket <= ?`, granularity, first, last);
   }
 
+  private factoryUtcSpendSeries(first: string, last: string, now: number): FactorySpendBucket[] {
+    const from = new Date(first).toISOString();
+    const to = new Date(offsetDay(last, 1)).toISOString();
+    const merges = new Map(this.factoryMergeBuckets(from, to, 10).map(({ bucket, count }) => [bucket, count]));
+    const goals = new Map(this.factoryGoalBuckets(from, to, 10).map(({ bucket, count }) => [bucket, count]));
+    const spendRows = new Map(this.factorySpendRows("day", first, last).map((row) => [row.bucket, row]));
+    return dayBuckets(Date.parse(from), Date.parse(to), calendarZone()).map(({ bucket, until }) => {
+      const shippedUnits = (merges.get(bucket) ?? 0) + (goals.get(bucket) ?? 0);
+      return { bucket, label: bucket.slice(5), partial: until > now, shippedUnits, ...factorySpendValues(spendRows.get(bucket), shippedUnits) };
+    });
+  }
+
+  private analyticsTodaySpend(now: number): AnalyticsSummary["cost"]["todayCompare"] {
+    const today = utcDay(now);
+    const yesterday = offsetDay(today, -1);
+    const lastHour = Math.floor(now / hourMs) * hourMs - hourMs;
+    const elapsedHours = (lastHour + hourMs - Date.parse(today)) / hourMs;
+    const metered = (rows: SpendBucketRollup[]) => {
+      const prices = rows.flatMap(({ pricedUsd, pricedSteps }) => pricedUsd !== null && pricedSteps > 0 ? [pricedUsd] : []);
+      return prices.length ? prices.reduce((sum, price) => sum + price, 0) : null;
+    };
+    if (elapsedHours > 0) {
+      const current = this.factorySpendRows("hour", `${today}T00`, hourKey(lastHour));
+      const prior = this.factorySpendRows("hour", `${yesterday}T00`, hourKey(lastHour - dayMs));
+      if (current.length === elapsedHours && prior.length === elapsedHours) {
+        return { currentUsd: metered(current), priorUsd: metered(prior), mode: "same_time_yesterday" };
+      }
+    }
+    const days = this.factorySpendRows("day", yesterday, today);
+    return { currentUsd: metered(days.filter(({ bucket }) => bucket === today)),
+      priorUsd: metered(days.filter(({ bucket }) => bucket === yesterday)), mode: "yesterday" };
+  }
+
   readFactoryMetricsForRange(options: FactoryRangeOptions = {}, nowIso = this.now()): FactoryRangeMetrics {
     const now = Date.parse(isoTimestamp(nowIso, "nowIso"));
     const zone = calendarZone(options.tz);
@@ -2899,11 +2960,6 @@ export class PlatformStore {
           unpricedSteps: row.unpricedSteps + (prior?.unpricedSteps ?? 0),
         });
       }
-      const spendValues = (spend: Pick<SpendBucketRollup, "pricedUsd" | "pricedSteps" | "unpricedSteps"> | undefined, units: number) => {
-        const pricedUsd = spend?.pricedSteps ? spend.pricedUsd : null;
-        return { pricedUsd, pricedSteps: spend?.pricedSteps ?? null, unpricedSteps: spend?.unpricedSteps ?? null,
-          costPerUnit: pricedUsd !== null && units > 0 ? pricedUsd / units : null };
-      };
       let observedMs = 0;
       const series: FactorySeriesBucket[] = buckets.map(({ bucket, time, until }) => {
         const label = hourly ? zone.hourLabel(time) : bucket.slice(5);
@@ -2911,7 +2967,7 @@ export class PlatformStore {
         const completedGoals = goalsByBucket.get(bucket) ?? 0;
         const shippedUnits = mergedPrs + completedGoals;
         const output = { bucket, label, mergedPrs, completedGoals, shippedUnits,
-          partial: time < start || until > Math.min(end, now), ...spendValues(spendByBucket.get(bucket), shippedUnits) };
+          partial: time < start || until > Math.min(end, now), ...factorySpendValues(spendByBucket.get(bucket), shippedUnits) };
         const bucketObservedMs = Math.max(0, Math.min(until, end, now) - Math.max(time, start, coverageStart ?? start));
         if (!hourly && (coverageStart === null || bucketObservedMs === 0)) return { ...output, ...missingInteractions };
         const stored = interactionsByBucket.get(bucket);
@@ -2952,19 +3008,8 @@ export class PlatformStore {
         const utcToday = Date.parse(utcDay(now));
         const utcBuckets = range === "custom" ? dayBuckets(start, end, utc)
           : dayBuckets(utcToday - (buckets.length - 1) * dayMs, utcToday + dayMs, utc);
-        const first = utcBuckets[0]!.bucket;
-        const last = utcBuckets.at(-1)!.bucket;
-        const utcFrom = new Date(utcBuckets[0]!.time).toISOString();
-        const utcTo = new Date(utcBuckets.at(-1)!.until).toISOString();
-        const utcMerges = new Map(this.factoryMergeBuckets(utcFrom, utcTo, 10).map(({ bucket, count }) => [bucket, count]));
-        const utcGoals = new Map(this.factoryGoalBuckets(utcFrom, utcTo, 10).map(({ bucket, count }) => [bucket, count]));
-        const utcSpend = new Map(this.factorySpendRows("day", first, last).map((row) => [row.bucket, row]));
-        spendUnits = 0;
-        spendSeries = utcBuckets.map(({ bucket, until }) => {
-          const units = (utcMerges.get(bucket) ?? 0) + (utcGoals.get(bucket) ?? 0);
-          spendUnits += units;
-          return { bucket, label: bucket.slice(5), partial: until > now, ...spendValues(utcSpend.get(bucket), units) };
-        });
+        spendSeries = this.factoryUtcSpendSeries(utcBuckets[0]!.bucket, utcBuckets.at(-1)!.bucket, now);
+        spendUnits = spendSeries.reduce((sum, day) => sum + day.shippedUnits, 0);
       }
       const spendBuckets = spendSeries ?? series;
       const sumSpend = (key: "pricedSteps" | "unpricedSteps" | "pricedUsd") =>
@@ -3033,6 +3078,21 @@ export class PlatformStore {
         ...(localDays ? { spendTimeZone: prior.spendTimeZone } : {}),
       };
       const completeDelta = priorRange === null ? null : analyticsCompleteDelta(current.series, priorRange.series, localDays);
+      const now = Date.parse(nowIso);
+      let costDelta: AnalyticsSummary["cost"]["completeDelta"] = null;
+      if (prior !== null) {
+        const daysBack = (Date.parse(firstDay) - Date.parse(prior.series[0]!.bucket)) / dayMs;
+        let currentSpend = current.spendSeries ?? current.series;
+        let priorSpend = prior.spendSeries ?? prior.series;
+        if (spendTimeZone !== prior.spendTimeZone) {
+          // Compare both periods on UTC day rollups when only one has a full set of hourly rows.
+          const firstUtc = range === "custom" ? utcDay(fromMs) : offsetDay(utcDay(now), 1 - current.series.length);
+          const lastUtc = range === "custom" ? utcDay(Date.parse(to) - 1) : utcDay(now);
+          currentSpend = current.spendSeries ?? this.factoryUtcSpendSeries(firstUtc, lastUtc, now);
+          priorSpend = prior.spendSeries ?? this.factoryUtcSpendSeries(offsetDay(firstUtc, -daysBack), offsetDay(lastUtc, -daysBack), now);
+        }
+        costDelta = analyticsCostCompleteDelta(currentSpend, priorSpend, daysBack);
+      }
       const mergedPrsByRepo = this.all<AnalyticsSummary["delivery"]["mergedPrsByRepo"][number]>(`SELECT repository,
         count(*) FILTER (WHERE merged_at >= ?) AS current, count(*) FILTER (WHERE merged_at < ?) AS prior
         FROM github_merged_pr WHERE merged_at >= ? AND merged_at < ? GROUP BY repository
@@ -3040,7 +3100,8 @@ export class PlatformStore {
       const digest = this.get<{ payload_json: string }>("SELECT payload_json FROM spend_digest_readout ORDER BY date_utc DESC LIMIT 1");
       return {
         range, from, to, granularity, timeZone, timeZoneOffset, spendTimeZone, delivery: { priorRange, completeDelta, mergedPrsByRepo },
-        cost: { digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))) },
+        cost: { digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))),
+          completeDelta: costDelta, todayCompare: this.analyticsTodaySpend(now) },
         quality: this.readAnalyticsQuality(from, to),
         adoption: {
           trafficDaily: this.all(`WITH recent AS (

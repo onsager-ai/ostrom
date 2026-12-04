@@ -35,7 +35,7 @@
   --amber-wash: color-mix(in srgb, #e5a03c 14%, transparent);
   --risk: light-dark(#a02d2c, #ffaaa2);
   --risk-wash: color-mix(in srgb, #e5484d 14%, transparent);
-  --header-glass: light-dark(rgba(242, 242, 247, .82), rgba(0, 0, 0, .78));
+  --header-glass: light-dark(rgba(242, 242, 247, .88), rgba(0, 0, 0, .86));
   --nav-glass: light-dark(rgba(255, 255, 255, .82), rgba(28, 28, 30, .78));
   --control-glass: light-dark(rgba(120, 120, 128, .16), rgba(120, 120, 128, .24));
   --glass-line: light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .14));
@@ -52,7 +52,7 @@
   --trend-interactions: light-dark(#764f00, #e6ca53);
   --trend-spend: light-dark(#a3407a, #ef9bce);
   --trend-unit: light-dark(#475c9e, #99b5ff);
-  --tabbar: 52px;
+  --tabbar: 46px;
   --card-radius: 14px;
   --radius-row: 10px;
   --pill: 9999px;
@@ -76,7 +76,8 @@ button, .brand, .nav-btn, .circle-btn, .circle-btn::before, .icon-btn::before, .
   border-radius: var(--radius-button);
 }
 summary, .ops-row a, a.row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-item,
-.fleet-item, .fleet-lane-title, .fleet-worker, .fleet-idle-row, .orchestration-session, .control-list button {
+.fleet-item, .fleet-lane-title, .fleet-worker, .fleet-idle-row, .orchestration-session, .control-list button,
+.pulse-row, .pulse-problems-btn, .pulse-pending-link, .pulse-clear-btn, .pulse-area, .pulse-stat-tile, .analytics-menu button {
   border-radius: var(--radius-row);
 }
 button:disabled { cursor: not-allowed; opacity: .45 }
@@ -666,7 +667,6 @@ dialog.fleet-inspector {
 .pulse-effort strong { font-size: 20px; font-weight: 750 }
 .pulse-today { color: var(--pulse-green); font-weight: 650 }
 .pulse-row, .pulse-problems-btn, .pulse-pending-link, .pulse-clear-btn, .pulse-area {
-  border-radius: var(--radius-row);
   display: grid; align-items: center; gap: 9px; min-width: 0; min-height: 48px; padding: 5px 12px;
 }
 .pulse-row, .pulse-area { grid-template-columns: auto minmax(0, 1fr) auto auto; width: 100%; text-align: start }
@@ -701,6 +701,14 @@ dialog.fleet-inspector {
 .pulse-tile-label { grid-column: 1 / -1; color: var(--ink); font-weight: 600 }
 .pulse-tile strong { font-size: 24px; line-height: 1.1; letter-spacing: -.025em }
 .pulse-spark { display: block; width: clamp(36px, 12vw, 88px); height: 28px }
+.pulse-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+.pulse-stat-tile {
+  display: grid; align-content: center; gap: 2px; min-width: 0; min-height: 60px; padding: 8px 12px;
+  background: var(--surface); border: 1px solid var(--card-border); font-size: 15px; line-height: 1.25;
+}
+.pulse-stat-value { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; color: var(--muted) }
+.pulse-stat-value strong { color: var(--ink); font-size: 18px }
+.pulse-stat-tile.warn .pulse-stat-value { color: var(--amber) }
 .analytics-switch-sticky {
   --analytics-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 52px);
   position: sticky; top: var(--analytics-top); z-index: 4; background: var(--canvas);
@@ -714,7 +722,7 @@ dialog.fleet-inspector {
   min-width: 44px; min-height: 44px; font-size: 15px; color: light-dark(#48484A, #AEAEB2); white-space: nowrap;
 }
 .analytics-tab svg { width: 18px; height: 18px; flex: none }
-.analytics-mobile-bar { display: none }
+.analytics-topbar-view, .analytics-topbar-controls { display: none }
 .analytics-panel, .analytics-body, .analytics-controls { display: grid; gap: 12px; min-width: 0; font-size: 15px }
 .analytics-panel :is(.muted, .description, .pill, h3, .kpi-lbl, .kpi-foot, .unit, .formula-pop, button, .link-more, summary) { font-size: 15px }
 .analytics-panel h2 { font-size: 17px }
@@ -740,48 +748,53 @@ dialog.fleet-inspector {
 .analytics-grid { align-items: start }
 @media (min-width: 680px) {
   .analytics-grid, .analytics-panel .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .pulse-stats { grid-template-columns: repeat(4, minmax(0, 1fr)) }
   #analytics-quality .analytics-control-slot { display: none }
 }
 @media (width < 680px) {
-  .view:has(> .analytics-mobile-bar) { padding-top: 0 }
   .analytics-switch-sticky, .analytics-intro, .analytics-range,
   .analytics-panel .analytics-meta-note, .analytics-scrub-full,
-  .analytics-control-slot:has(.custom-bar[hidden]) { display: none }
+  .analytics-control-slot:not(:has(.custom-bar:not([hidden]))) { display: none }
   .analytics-scrub { flex-wrap: nowrap }
   .analytics-scrub-label { flex: 1 1 auto; min-width: 0; white-space: nowrap }
   .analytics-scrub-short { display: block; overflow: hidden; text-overflow: ellipsis }
   .analytics-scrub-nav { flex: none }
-  .analytics-mobile-bar {
-    display: block; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 56px); z-index: 5;
-    background: var(--canvas); border-bottom: 1px solid var(--line); font-size: 15px;
-    margin-inline: calc(-14px - env(safe-area-inset-left, 0px)) calc(-14px - env(safe-area-inset-right, 0px));
-    padding: 4px calc(14px + env(safe-area-inset-right, 0px)) 4px calc(14px + env(safe-area-inset-left, 0px));
+  .topbar:has(.analytics-topbar-view:not(:empty)) :is(#snapshot-age, #back-btn) { display: none }
+  .topbar:has(.analytics-topbar-view:not(:empty)) #page-title {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
-  .analytics-mobile-controls { display: flex; align-items: center; gap: 4px }
-  .analytics-mobile-controls button { min-width: 44px; min-height: 44px; font-size: 15px }
-  .analytics-picker { position: relative }
+  .analytics-topbar-view:not(:empty) { display: block; min-width: 0 }
+  .analytics-topbar-controls:not(:empty) { display: flex; align-items: center; gap: 2px; flex: none }
+  .topbar :is(.analytics-picker-btn, .analytics-topbar-controls button) { min-width: 44px; min-height: 44px }
+  .analytics-topbar-controls button { font-size: 15px }
   .analytics-picker-btn, .analytics-range-btn {
-    display: inline-flex; align-items: center; gap: 6px; padding-inline: 10px; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 4px; padding-inline: 6px; white-space: nowrap;
   }
-  .analytics-picker-btn { font-weight: 650 }
+  .topbar .analytics-picker-btn { font-size: 18px; font-weight: 700; max-width: 100% }
+  .analytics-picker-btn > span:first-child { overflow: hidden; text-overflow: ellipsis }
   .analytics-range-btn, .analytics-info-btn { color: var(--muted) }
-  .analytics-info-btn { width: 44px; height: 44px; margin-inline-start: auto }
+  .analytics-topbar-controls .analytics-info-btn { font-size: 20px }
   .analytics-menu, .analytics-info-popover {
-    padding: 4px; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--surface);
+    position: absolute; top: 100%; padding: 4px; border: 1px solid var(--line);
+    border-radius: var(--card-radius); background: var(--surface); box-shadow: 0 4px 12px var(--shadow-color);
   }
   .analytics-menu {
-    position: absolute; inset: 100% auto auto 0; z-index: 1; display: grid; min-width: 132px;
-    box-shadow: 0 4px 12px var(--shadow-color);
+    display: grid; min-width: 132px; max-height: min(65vh, 420px); overflow-y: auto; -webkit-overflow-scrolling: touch;
   }
+  .analytics-topbar-view .analytics-menu { inset-inline-start: max(12px, env(safe-area-inset-left, 0px)); min-width: 208px }
+  .analytics-topbar-controls .analytics-menu, .analytics-info-popover { inset-inline-end: max(12px, env(safe-area-inset-right, 0px)) }
+  .analytics-menu-group { display: grid }
+  .analytics-menu-group + .analytics-menu-group { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px }
+  .analytics-menu-heading { color: var(--muted); font-size: 15px; padding: 4px 10px }
   .analytics-menu button {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-inline: 10px;
-    text-align: start;
+    min-height: 44px; width: 100%; text-align: start; font-size: 15px;
   }
   .analytics-menu button[aria-current="true"] { background: var(--raised); font-weight: 650 }
   .analytics-menu button[aria-current="true"]::after { content: "✓" }
-  .analytics-info-popover { display: grid; gap: 4px; margin-block: 4px; padding: 8px 12px }
+  .analytics-info-popover { display: grid; gap: 4px; inset-inline-start: max(12px, env(safe-area-inset-left, 0px)); padding: 8px 12px; font-size: 15px }
   .analytics-info-popover .analytics-meta-note { font-size: 15px }
-  .analytics-info-popover .card-freshness { margin-inline: 0 }
+  .analytics-info-popover .card-freshness { margin-inline: 0; font-size: 15px }
 }
 @media (min-width: 1080px) {
   .analytics-panel .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) }
@@ -885,9 +898,8 @@ dialog.fleet-inspector {
   .mobile-bar {
     display: grid; position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; width: 100%;
     grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); align-items: center; gap: 2px;
-    height: calc(var(--tabbar) + env(safe-area-inset-bottom, 0px));
-    min-height: calc(var(--tabbar) + env(safe-area-inset-bottom, 0px));
-    padding: 4px max(12px, env(safe-area-inset-right, 0px)) calc(4px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+    height: auto; min-height: 0;
+    padding: 2px max(12px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(12px, env(safe-area-inset-left, 0px));
     border-radius: 0; border: 0; border-top: 1px solid var(--glass-line); background: var(--nav-glass);
     backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
     transform: translate3d(0, 0, 0); -webkit-transform: translate3d(0, 0, 0);
@@ -901,9 +913,9 @@ dialog.fleet-inspector {
   .mobile-bar .nav-badge { position: absolute; top: calc(50% - 12px); right: calc(50% - 16px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); color: transparent; overflow: hidden; box-shadow: 0 0 0 2px var(--surface) }
   .mobile-bar .nav-badge:empty { display: none }
   .topbar {
-    position: fixed; top: 0; left: 0; right: 0; z-index: 6; background: var(--canvas);
-    padding: calc(env(safe-area-inset-top, 0px) + 6px) calc(16px + env(safe-area-inset-right, 0px)) 6px calc(16px + env(safe-area-inset-left, 0px));
-    backdrop-filter: none; -webkit-backdrop-filter: none;
+    position: fixed; top: 0; left: 0; right: 0; z-index: 6; background: var(--header-glass); border-bottom: 1px solid var(--glass-line);
+    padding: calc(env(safe-area-inset-top, 0px) + 6px) calc(16px + env(safe-area-inset-right, 0px)) 5px calc(16px + env(safe-area-inset-left, 0px));
+    backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
     transform: translate3d(0, 0, 0); -webkit-transform: translate3d(0, 0, 0);
   }
   .topbar-left { min-height: 44px }
@@ -977,12 +989,14 @@ dialog.fleet-inspector {
           <rect x="11" y="11" width="10" height="10"/>
         </svg>
         <h1 id="page-title" class="page-title">Home</h1>
+        <div id="analytics-topbar-view" class="analytics-topbar-view"></div>
       </div>
       <div class="topbar-right">
         <button id="refresh-view" class="icon-btn" type="button" title="Refresh dashboard" aria-label="Refresh dashboard"></button>
         <a id="hosts" class="chip" href="#system" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span></a>
         <button id="cmd-open" class="circle-btn" type="button" aria-label="Command palette" aria-haspopup="dialog"></button>
       </div>
+      <div id="analytics-topbar-controls" class="analytics-topbar-controls"></div>
       <button type="button" id="snapshot-age" aria-live="polite" aria-haspopup="dialog" aria-controls="freshness-sheet"></button>
       <div id="sync-line" class="sync-line" aria-hidden="true" hidden></div>
     </header>
@@ -1364,6 +1378,7 @@ dialog.fleet-inspector {
     byId("cmd-results").replaceChildren();
     closeFleetDialogs();
     closePulseAlert();
+    clearAnalyticsTopbar();
     laneInspectorFocus = undefined;
     setTitle("Session ended");
     backButton.hidden = true;
@@ -1562,6 +1577,17 @@ dialog.fleet-inspector {
   const freshnessSheet = byId("freshness-sheet");
   const freshnessList = byId("freshness-sources");
   const compactQuery = window.matchMedia?.("(width < 1024px)");
+  const phoneQuery = window.matchMedia?.("(width < 680px)");
+  const analyticsTopbarView = byId("analytics-topbar-view");
+  const analyticsTopbarControls = byId("analytics-topbar-controls");
+  let analyticsTopbar;
+  function clearAnalyticsTopbar() {
+    if (!analyticsTopbar) return;
+    analyticsTopbar.close();
+    analyticsTopbar = undefined;
+    analyticsTopbarView.replaceChildren();
+    analyticsTopbarControls.replaceChildren();
+  }
   compactQuery?.addEventListener?.("change", updateSnapshotAge);
   const freshnessThresholdMs = 2 * 60 * 60 * 1000;
   const adoptionFreshnessThresholdMs = 26 * 60 * 60 * 1000;
@@ -1708,6 +1734,11 @@ dialog.fleet-inspector {
     if (snapshotAge.textContent !== concise) snapshotAge.textContent = concise;
     if (snapshotAge.getAttribute("aria-label") !== text) snapshotAge.setAttribute("aria-label", text);
     snapshotAge.dataset.state = offline ? "offline" : stale.length ? "stale" : "fresh";
+    if (analyticsTopbar) {
+      const freshness = offline ? text : elapsed === null ? "" : `Updated ${ago(elapsed)}`;
+      analyticsTopbar.freshness.textContent = freshness;
+      analyticsTopbar.freshness.hidden = !freshness;
+    }
     if (freshnessSheet.open) renderFreshnessSheet(sources);
     activeView?.updateCountdowns?.();
   }
@@ -2482,6 +2513,11 @@ dialog.fleet-inspector {
     tile.append(el("span", label, "pulse-tile-label"), el("strong", value), pulseSpark(values));
     return tile;
   }
+  function pulseStatTile(label, value, detail, href, warn = false) {
+    const tile = link("", href, warn ? "pulse-stat-tile warn" : "pulse-stat-tile");
+    tile.append(el("span", label), group("div", "pulse-stat-value", el("strong", value), ...(detail ? [el("span", detail)] : [])));
+    return tile;
+  }
   function pulseAlertName(name) {
     return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replaceAll("_", " ");
   }
@@ -2557,6 +2593,8 @@ dialog.fleet-inspector {
     const uptime = availability?.window24h?.uptimePct;
     const ci = factory.ciVerifiedMergeRate?.rate;
     const { active, blocked, running } = activeLaneGroups(entries);
+    const failures = dashboard.githubPrs?.filter(({ isDraft, rollupState }) => !isDraft && (rollupState === "failure" || rollupState === "error")).length;
+    const goals = factory.weeklyGoalsHit;
     const areas = new Map([
       ["Delivery", { value: Number.isFinite(today?.shippedUnits) ? `${number(today.shippedUnits)} shipped today` : "—", href: "#analytics" }],
       ["Cost", { value: cost === "—" ? cost : `${cost} / unit`, href: "#analytics/cost" }],
@@ -2656,6 +2694,12 @@ dialog.fleet-inspector {
     const subline = problems.length ? pulseAlertTitle(problems[0]) : "Shipping & cost healthy";
     return { tone, headline, subline, areas: [...areas.values()], problems,
       interactions: number(today?.ownerInteractions), shipped: number(today?.shippedUnits), cost,
+      metrics: [
+        ["Today's spend", money(todayMetered(factory, now)), "", "#analytics/cost"],
+        ["Failing open PRs", number(failures), failures === undefined ? "" : failures > 0 ? "open" : "all green", "#analytics/quality", failures > 0],
+        ["Active & blocked lanes", number(active.length), `${number(blocked.length)} blocked`, "#lanes", blocked.length > 0],
+        ["Weekly goals hit", percent(goals?.rate), goals?.rate == null ? "" : `${metricRatio(goals.completed, goals.total)} hit`, "#analytics"],
+      ],
       shippedSeries: factory.series.slice(-7).map(({ shippedUnits }) => shippedUnits),
       costSeries: (factory.spendSeries ?? factory.series).slice(-7).map(({ costPerUnit }) => costPerUnit) };
   }
@@ -2725,8 +2769,9 @@ dialog.fleet-inspector {
       }));
       const tiles = group("div", "pulse-tiles", pulseTile("Shipped today", data.shipped, data.shippedSeries, "#analytics"),
         pulseTile("Cost / unit", data.cost, data.costSeries, "#analytics/cost", "pulse-tile-cost"));
+      const stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
       pulse.replaceChildren(hero, ...(problems.length ? [problemsWrap] : []),
-        ...(pending.length ? [group("div", "pulse-pending", pendingLink)] : []), clearWrap, tiles);
+        ...(pending.length ? [group("div", "pulse-pending", pendingLink)] : []), clearWrap, tiles, stats);
     });
   }
 
@@ -3091,7 +3136,7 @@ dialog.fleet-inspector {
   function completeDayBadge(delta, key, priorKey, lowerIsBetter = false) {
     if (!delta) return null;
     const badge = analyticsDelta(delta[key], delta[priorKey], { lowerIsBetter, suffix: ` (${delta.completeDays}d)` });
-    if (badge) badge.title = `Compared with ${delta.completeDays} complete prior days`;
+    if (badge) badge.title = `Compared with ${delta.completeDays} complete prior ${delta.completeDays === 1 ? "day" : "days"}`;
     return badge;
   }
   function analyticsBuckets(factory, asOf) {
@@ -3307,20 +3352,44 @@ dialog.fleet-inspector {
       group("div", "spend-estimates", note("Combined list-equivalent rollups (incl. subscriptions & proxy pricing). Method shares are by token."), ...windows, freshness));
   }
   const spendEstimateAt = (estimate) => [estimate.asOf, estimate.observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
-  function analyticsCost(factory, { cost: { digest }, delivery }, dashboard, rows, prior, selection) {
-    const { spend: estimate, sourceFreshness } = dashboard;
-    const { spend } = factory;
-    const delta = prior.length ? delivery.completeDelta : null;
-    const spendRows = factory.spendSeries ?? rows;
+  function todayMetered(factory, now = Date.now()) {
+    const spendRows = factory.spendSeries ?? factory.series;
     const spendZone = factory.spendSeries ? "UTC" : (factory.timeZone ?? "UTC");
-    const today = zoneDay(Date.now(), spendZone);
+    const today = zoneDay(now, spendZone);
     const todayRows = factory.granularity === "hour"
       ? spendRows.filter((row) => zoneDay(bucketTime(row.bucket), spendZone) === today)
       : spendRows.filter((row) => row.bucket === today);
-    const todayMetered = todayRows.some((row) => row.pricedUsd !== null)
+    return todayRows.some((row) => Number.isFinite(row.pricedUsd))
       ? todayRows.reduce((total, row) => total + (row.pricedUsd ?? 0), 0) : null;
+  }
+  function todaySpendBadge(comparison) {
+    if (!Number.isFinite(comparison?.priorUsd)) return pill("No prior day");
+    const sameTime = comparison.mode === "same_time_yesterday";
+    const badge = analyticsDelta(comparison.currentUsd, comparison.priorUsd, { lowerIsBetter: true, suffix: sameTime ? " (vs yest.)" : " (full day)" })
+      ?? pill(`${money(comparison.priorUsd)} yest.`);
+    badge.title = sameTime ? "Compared with the same completed UTC hours yesterday" : "Compared with yesterday’s full UTC daily rollup";
+    return badge;
+  }
+  function coverageBadge(current, prior, suffix) {
+    if (!Number.isFinite(current) || !Number.isFinite(prior)) return pill("No prior coverage");
+    const change = Math.round((current - prior) * 10) / 10;
+    return pill(`${change > 0 ? "+" : ""}${number(change)} pp${suffix}`, change > 0 ? "good" : change < 0 ? "warn" : "");
+  }
+  function analyticsCost(factory, { cost, delivery }, dashboard, rows, prior, selection, comparing) {
+    const { spend: estimate, sourceFreshness } = dashboard;
+    const { spend } = factory;
+    const { digest } = cost;
+    const delta = cost.completeDelta === undefined && prior.length ? delivery.completeDelta : null;
+    const costDelta = comparing ? cost.completeDelta ?? delta : null;
     const coverage = digest?.pricingCoverage?.pricedPct;
     const pricedShare = Number.isFinite(coverage) ? coverage / 100 : Number.isFinite(spend.unpricedShare) ? 1 - spend.unpricedShare : null;
+    const periodBadge = (key, priorKey) => comparing ? completeDayBadge(costDelta, key, priorKey, true)
+      ?? pill(Number.isFinite(costDelta?.[priorKey]) ? `${money(costDelta[priorKey])} prior` : "No prior period") : null;
+    const pricingBadge = !comparing ? null : Number.isFinite(coverage)
+      ? coverageBadge(coverage, digest.pricingCoverage.prev7dPricedPct, " (7d)")
+      : coverageBadge((costDelta?.pricedShare ?? NaN) * 100, (costDelta?.priorPricedShare ?? NaN) * 100, costDelta ? ` (${costDelta.completeDays}d)` : "");
+    const comparisonZone = factory.spendTimeZone === "UTC" || delivery.priorRange?.spendTimeZone === "UTC"
+      ? "UTC" : zoneLabel(factory.timeZone, factory.timeZoneOffset);
     const drivers = (entries, name) => (entries ?? []).map((entry) => {
       const { todayUsd, prev7dDailyAvgUsd: average } = entry;
       return analyticsRow(name(entry), average == null ? money(todayUsd) : `${money(todayUsd)} (${money(average)})`,
@@ -3331,15 +3400,17 @@ dialog.fleet-inspector {
     const plan = estimate.planSpend;
     return [
       analyticsKpis(
-        kpi("Today So Far", money(todayMetered), "Exact metered today"),
+        kpi("Today So Far", money(todayMetered(factory)), "Exact metered today",
+          { badge: comparing ? todaySpendBadge(cost.todayCompare) : null }),
         kpi("Metered Spend", money(spend.pricedUsd), `Exact metered · ${factory.range === "custom" ? "selected range" : factory.range}`,
-          { badge: completeDayBadge(delta, "pricedUsd", "priorPricedUsd", true) }),
+          { badge: periodBadge("pricedUsd", "priorPricedUsd") }),
         kpi("Cost / Shipped Unit", money(spend.costPerUnit), "Metered spend per merged PR or completed goal",
-          { badge: completeDayBadge(delta, "costPerUnit", "priorCostPerUnit", true) }),
-        kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage) ? "Latest spend digest" : "Priced steps in selected range")),
+          { badge: periodBadge("costPerUnit", "priorCostPerUnit") }),
+        kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage) ? "Latest spend digest" : "Priced steps in selected range",
+          { badge: pricingBadge })),
       analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
-      ...(delta ? [analyticsComparisonNote(factory)] : []),
+      ...(costDelta ? [analyticsMetaNote(`Period spend and unit cost use ${costDelta.completeDays} complete ${costDelta.completeDays === 1 ? "day" : "days"} in ${comparisonZone}.`)] : []),
       analyticsMultiples(costSeries, factory.spendSeries ?? rows, prior, selection, factory.spendSeries ? {} : factory),
       analyticsGrid(
         analyticsList("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), unavailable,
@@ -3433,7 +3504,7 @@ dialog.fleet-inspector {
           link("Published posts ›", "#adoption/post", "link-more")))),
     ];
   }
-  function analyticsMenu(id, label, className, options, choose) {
+  function analyticsMenu(id, label, className, groups, choose) {
     const selectedLabel = el("span");
     const menu = group("div", "analytics-menu");
     menu.id = id;
@@ -3450,16 +3521,28 @@ dialog.fleet-inspector {
     const control = group("div", "analytics-picker", trigger, menu);
     let selectedIndex = 0;
     let outside;
-    const items = options.map(([key, name]) => {
-      const item = button(name, () => {
-        close(true);
-        choose(key);
-      });
-      item.tabIndex = -1;
-      item.setAttribute("role", "menuitem");
-      return item;
-    });
-    menu.append(...items);
+    const items = [];
+    for (const [heading, options] of groups) {
+      const section = heading ? group("div", "analytics-menu-group") : menu;
+      if (heading) {
+        section.setAttribute("role", "group");
+        section.setAttribute("aria-label", heading);
+        const title = el("span", heading, "analytics-menu-heading");
+        title.setAttribute("aria-hidden", "true");
+        section.append(title);
+        menu.append(section);
+      }
+      for (const [key, name] of options) {
+        const item = button(name, (event) => {
+          close(true);
+          choose(key, event);
+        });
+        item.tabIndex = -1;
+        item.setAttribute("role", "menuitem");
+        items.push({ key, name, item });
+        section.append(item);
+      }
+    }
 
     function close(restoreFocus) {
       outside?.abort();
@@ -3474,7 +3557,7 @@ dialog.fleet-inspector {
       }, { signal: outside.signal });
       menu.hidden = false;
       trigger.setAttribute("aria-expanded", "true");
-      items[index].focus({ preventScroll: true });
+      items[index].item.focus();
     }
     control.addEventListener("focusout", (event) => {
       if (!menu.hidden && event.relatedTarget && !control.contains(event.relatedTarget)) close(false);
@@ -3492,19 +3575,19 @@ dialog.fleet-inspector {
         close(true);
         return;
       }
-      const index = items.indexOf(event.target);
+      const index = items.findIndex(({ item }) => item === event.target);
       const next = {
         ArrowDown: (index + 1) % items.length, ArrowUp: (index + items.length - 1) % items.length,
         Home: 0, End: items.length - 1,
       }[event.key];
       if (next === undefined) return;
       event.preventDefault();
-      items[next].focus({ preventScroll: true });
+      items[next].item.focus();
     });
-    return { control, select(key) {
-      selectedIndex = options.findIndex(([value]) => key === value);
-      selectedLabel.textContent = options[selectedIndex][1];
-      items.forEach((item, index) => {
+    return { control, trigger, close, select(key) {
+      selectedIndex = items.findIndex((option) => key === option.key);
+      selectedLabel.textContent = items[selectedIndex].name;
+      items.forEach(({ item }, index) => {
         if (index === selectedIndex) item.setAttribute("aria-current", "true");
         else item.removeAttribute("aria-current");
       });
@@ -3577,13 +3660,14 @@ dialog.fleet-inspector {
     let comparable = false;
     function toggleCompare() {
       state.compare = !state.compare;
+      updateCompare();
       renderRangePanels();
     }
     const compare = button("Compare prior", toggleCompare, "analytics-toggle");
     const mobileCompare = button("Compare", toggleCompare, "analytics-toggle analytics-compare-mobile");
     function updateCompare() {
-      compare.hidden = !comparable;
-      mobileCompare.hidden = !comparable || state.active >= 2;
+      compare.hidden = state.active !== 1 && !comparable;
+      mobileCompare.hidden = compare.hidden || state.active >= 2;
       for (const toggle of [compare, mobileCompare]) toggle.setAttribute("aria-pressed", String(state.compare));
     }
     const custom = factoryRangeForm(setRange);
@@ -3602,22 +3686,39 @@ dialog.fleet-inspector {
     }
     const range = segments(analyticsRanges, state.range, selectRange, "Analytics time range");
     const tabMenu = analyticsMenu("analytics-mobile-tabs", "Analytics tab", "analytics-picker-btn",
-      analyticsTabs.map(([label], index) => [index, label]), (index) => selectTab(index, true));
-    const rangeMenu = analyticsMenu("analytics-mobile-ranges", "Analytics time range", "analytics-range-btn", analyticsRanges, (key) => {
+      [["Analytics", analyticsTabs.map(([label], index) => [index, label])],
+        ["System", [["#system", "System & Health"], ["#control", "Control"]]]],
+      (key, event) => typeof key === "number" ? selectTab(key, true) : openRoute(key, undefined, false, pointerActivation(event)));
+    const rangeMenu = analyticsMenu("analytics-mobile-ranges", "Analytics time range", "analytics-range-btn", [[null, analyticsRanges]], (key) => {
       selectRange(key);
       if (key === "custom") window.scrollTo(0, 0);
     });
     rangeMenu.select(state.range);
     const infoQuestion = el("p");
     const infoFreshness = cardFreshness();
+    const snapshotFreshness = el("p", "", "analytics-snapshot-age");
+    snapshotFreshness.hidden = true;
     const info = group("div", "analytics-info-popover", infoQuestion, infoFreshness);
     info.id = "analytics-mobile-info";
     const infoButton = button("ⓘ", () => toggleInfo(info.hidden), "analytics-info-btn");
     infoButton.setAttribute("aria-label", "About this tab");
     infoButton.setAttribute("aria-controls", info.id);
+    let infoEvents;
     function toggleInfo(open) {
+      infoEvents?.abort();
       info.hidden = !open;
       infoButton.setAttribute("aria-expanded", String(open));
+      if (!open) return;
+      infoEvents = new AbortController();
+      const options = { signal: infoEvents.signal };
+      document.addEventListener("pointerdown", (event) => {
+        if (!info.contains(event.target) && !infoButton.contains(event.target)) toggleInfo(false);
+      }, options);
+      document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        toggleInfo(false);
+        infoButton.focus({ preventScroll: true });
+      }, options);
     }
     function updateInfo() {
       infoQuestion.textContent = analyticsTabs[state.active][1];
@@ -3625,13 +3726,18 @@ dialog.fleet-inspector {
       infoFreshness.hidden = freshness.hidden;
       Object.assign(infoFreshness.dataset, freshness.dataset);
       infoFreshness.textContent = freshness.textContent;
-      info.replaceChildren(infoQuestion, infoFreshness, ...[...content[state.active].querySelectorAll(".analytics-meta-note")]
+      info.replaceChildren(infoQuestion, snapshotFreshness, infoFreshness, ...[...content[state.active].querySelectorAll(".analytics-meta-note")]
         .map(({ textContent }) => analyticsMetaNote(textContent)));
     }
     toggleInfo(false);
-    const mobileBar = group("div", "analytics-mobile-bar",
-      group("div", "analytics-mobile-controls", tabMenu.control, rangeMenu.control, mobileCompare, infoButton), info);
-    target.append(switcher, mobileBar, body);
+    analyticsTopbarView.append(tabMenu.control);
+    analyticsTopbarControls.append(rangeMenu.control, mobileCompare, infoButton, info);
+    analyticsTopbar = { trigger: tabMenu.trigger, freshness: snapshotFreshness, close() {
+      tabMenu.close(false);
+      rangeMenu.close(false);
+      toggleInfo(false);
+    } };
+    target.append(switcher, body);
     controls.append(group("div", "analytics-range", range, compare), custom);
     selectTab(state.active);
     function setRange(options) {
@@ -3653,7 +3759,7 @@ dialog.fleet-inspector {
       content[0].replaceChildren(...analyticsDelivery(factory, summary.delivery, rows, prior, deliverySelection));
       const costPrior = factory.spendSeries || (priorRange?.spendTimeZone && priorRange.spendTimeZone !== factory.spendTimeZone)
         ? [] : prior;
-      content[1].replaceChildren(...analyticsCost(factory, summary, dashboard, rows, costPrior, costSelection));
+      content[1].replaceChildren(...analyticsCost(factory, summary, dashboard, rows, costPrior, costSelection, state.compare));
       content[1].querySelector("details").open = detailsOpen;
       updateInfo();
     }
@@ -6251,6 +6357,7 @@ dialog.fleet-inspector {
   function renderPage(focus = false, restoreFocus = false) {
     closeFleetDialogs();
     closePulseAlert();
+    clearAnalyticsTopbar();
     const entry = currentPage();
     const selected = route(entry.hash);
     const parent = stacks[activeTab].at(-2);
@@ -6297,7 +6404,8 @@ dialog.fleet-inspector {
     if (focus) {
       window.scrollTo(0, entry.y);
       pageTitle.tabIndex = -1;
-      if (!restoreAnchor(opener)) pageTitle.focus({ preventScroll: true });
+      const title = phoneQuery?.matches && analyticsTopbar ? analyticsTopbar.trigger : pageTitle;
+      if (!restoreAnchor(opener)) title.focus({ preventScroll: true });
     }
   }
   function startNavigation() {
