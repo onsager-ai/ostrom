@@ -253,15 +253,15 @@ async function lanesAndWorkers(page) {
 async function uptimeAndBack(page) {
   const tileLink = tile(page, "Ostrom uptime");
   const { availability } = await fixtureJson(page, "/v1/dashboard");
-  const expected = availability?.window24h?.uptimePct;
-  fixture(Number.isFinite(expected), "Preview needs a populated 24-hour uptime measurement");
-  const uptime = await tileLink.locator("strong").innerText();
-  assert.match(uptime, /^\d+(?:\.\d+)?%$/);
-  assert(Math.abs(Number.parseFloat(uptime) - expected) <= 0.05, "Home should show the fixture's 24-hour uptime");
+  const expectedUptimePct = availability?.window24h?.uptimePct;
+  fixture(Number.isFinite(expectedUptimePct), "Preview needs a populated 24-hour uptime measurement");
+  const homeUptime = await tileLink.locator("strong").innerText();
+  assert.match(homeUptime, /^\d+(?:\.\d+)?%$/);
+  assert(Math.abs(Number.parseFloat(homeUptime) - expectedUptimePct) <= 0.05, "Home should show the fixture's 24-hour uptime");
   await tileLink.click();
   await at(page, "#system");
-  const availability = heading(page, "Ostrom Availability").locator("..");
-  assert((await availability.innerText()).includes(uptime), "System should show Home's uptime");
+  const availabilityCard = heading(page, "Ostrom Availability").locator("..");
+  assert((await availabilityCard.innerText()).includes(homeUptime), "System should show Home's uptime");
   await button(page, /^Hosts\b/).waitFor();
   await pressBack(page, "app", "Home");
   await at(page, "#home");
