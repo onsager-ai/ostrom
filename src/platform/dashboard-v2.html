@@ -2883,9 +2883,10 @@ dialog.fleet-inspector {
       const freshness = freshnessAge(entry, now);
       if (!isStaleFeed(freshness)) continue;
       const { status, timestamp, relative } = freshness;
-      const name = pulseAlertName(entry.source.replace(/^Semon · /, "").replace(/^(T3|Interactions) · (.+)$/, "$1 ($2)"));
+      const name = entry.source.replace(/^Semon · /, "").replace(/^(T3|Interactions) · (.+)$/, "$1 ($2)")
+        .replace(/_+/g, " ").trim();
       const label = timestamp === null ? `${name} data update failed` : `${name} data ${duration(Math.max(0, now - timestamp))} behind`;
-      const owner = ["semon", "t3", "interactions", "spend"].includes(entry.group) ? "Semon" : "Ostrom";
+      const owner = ["semon", "spend"].includes(entry.group) ? "Semon" : "Ostrom";
       add("watch", label, {
         href: "#freshness-sheet", owner, detail: entry.detail, at: timestamp, timeLabel: "Last successful update",
         summary: entry.error || (status === "error" ? `${name} reported an update error.` : `${name} is overdue for an update.`),

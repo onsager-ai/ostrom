@@ -3022,8 +3022,12 @@ test("Home shows lane issues below the all-clear owner inbox and opens their det
   class FixedDate extends Date {
     static override now() { return Date.parse(asOf); }
   }
-  const sourceFreshness = [{ key: "semon:codex", source: "Semon · Codex", group: "semon",
-    lastSuccessAt: "2026-12-04T07:00:00Z", status: "stale", stale: true }];
+  const sourceFreshness = [
+    { key: "semon:codex", source: "Semon · Codex", group: "semon", lastSuccessAt: "2026-12-04T07:00:00Z", status: "stale", stale: true },
+    { key: "github:prs", source: "GitHub PRs", group: "github", lastSuccessAt: "2026-12-04T07:00:00Z", status: "stale", stale: true },
+    { key: "t3:host", source: "T3 · Host", group: "t3", lastSuccessAt: "2026-12-04T07:00:00Z", status: "stale", stale: true },
+    { key: "interactions:rollup", source: "Interactions · Rollup", group: "interactions", lastSuccessAt: "2026-12-04T07:00:00Z", status: "stale", stale: true },
+  ];
   const hostMetrics = { observedAt: asOf, hosts: [
     { host: "worker-a", diskPct: 87.8, memPct: 60, tempC: 51, failedUnits: 0 },
   ], alerts: [{ host: "worker-a", name: "DiskUsageWarning", severity: "warning", summary: "Disk close to full", startsAt: asOf,
@@ -3043,16 +3047,16 @@ test("Home shows lane issues below the all-clear owner inbox and opens their det
   const hero = view.querySelector(".pulse-hero")!;
   assert.equal(hero.dataset.tone, "all-clear");
   assert.equal(hero.querySelector("h2")?.textContent, "Nothing needs you");
-  assert.equal(hero.querySelector("p")?.textContent, "153 shipped today · lanes handling 3 issues");
-  assert.equal(browser.element("snapshot-age").textContent, "Codex 2h old");
+  assert.equal(hero.querySelector("p")?.textContent, "153 shipped today · lanes handling 6 issues");
+  assert.equal(browser.element("snapshot-age").textContent, "4 sources stale");
   const disclosure = view.querySelector(".pulse-problems-btn");
   const list = view.querySelector(".pulse-problems");
   assert(disclosure && list);
   assert.equal(disclosure.getAttribute("aria-controls"), "pulse-problems-list");
   assert.equal(disclosure.getAttribute("aria-expanded"), "false");
   assert.equal(list.hidden, true);
-  assert.equal(previewText(disclosure), "worker-a disk 88% full · Deming +2 ›");
-  assert.equal(disclosure.getAttribute("aria-label"), "3 alerts: worker-a disk 88% full · Deming");
+  assert.equal(previewText(disclosure), "worker-a disk 88% full · Deming +5 ›");
+  assert.equal(disclosure.getAttribute("aria-label"), "6 alerts: worker-a disk 88% full · Deming");
   disclosure.events.get("click")?.();
   assert.equal(disclosure.getAttribute("aria-expanded"), "true");
   assert.equal(list.hidden, false);
@@ -3061,9 +3065,16 @@ test("Home shows lane issues below the all-clear owner inbox and opens their det
     "worker-a disk 88% full · Deming · by 22:30 ›",
     "Lane quiet · Platform · no ETA set ›",
     "Codex data 2h behind · Semon · no ETA set ›",
+    "GitHub PRs data 2h behind · Ostrom · no ETA set ›",
+    "T3 (Host) data 2h behind · Ostrom · no ETA set ›",
+    "Interactions (Rollup) data 2h behind · Ostrom · no ETA set ›",
   ]);
   assert(rows.every((row) => row.dataset.tone === "watch" && row.tag === "button"));
-  const [disk, quiet, stale] = rows;
+  const [disk, quiet, stale, github, t3, interactions] = rows;
+  assert.match(previewText(github!), /^GitHub PRs data 2h behind · Ostrom · no ETA set/);
+  assert.match(previewText(stale!), /^Codex data 2h behind · Semon · no ETA set/);
+  assert.match(previewText(t3!), /^T3 \(Host\) data 2h behind · Ostrom/);
+  assert.match(previewText(interactions!), /^Interactions \(Rollup\) data 2h behind · Ostrom/);
   const dialog = browser.element("pulse-alert-sheet");
   const details = () => previewText(browser.element("pulse-alert-details"));
   const actions = () => browser.element("pulse-alert-actions").children;
@@ -3098,8 +3109,8 @@ test("Home shows lane issues below the all-clear owner inbox and opens their det
   assert.equal(view.querySelector(".pulse-problems-btn"), disclosure);
   assert.equal(disclosure.getAttribute("aria-expanded"), "true");
   assert.equal(list.hidden, false);
-  assert.equal(previewText(disclosure), "worker-a disk 89% full · Deming +2 ›");
-  assert.equal(disclosure.getAttribute("aria-label"), "3 alerts: worker-a disk 89% full · Deming");
+  assert.equal(previewText(disclosure), "worker-a disk 89% full · Deming +5 ›");
+  assert.equal(disclosure.getAttribute("aria-label"), "6 alerts: worker-a disk 89% full · Deming");
   assert.equal(view.querySelector(".pulse-decision-action"), undefined);
 
   view.querySelector(".pulse-row")?.events.get("click")?.();
