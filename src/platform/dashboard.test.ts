@@ -2043,7 +2043,8 @@ test("local seven-day Delivery shows the observed-through hour when hourly cover
     if (!path.startsWith("/v1/factory?")) return data;
     const factory = Object(data);
     return { ...factory, hourlyAvailable: undefined, ownerInteractionsPerUnit: {
-      ...factory.ownerInteractionsPerUnit, observedThroughAt: "2026-12-03T08:00:00.000Z",
+      ...factory.ownerInteractionsPerUnit, ownerInteractions: 10, decisionPrompts: 5,
+      decisionPromptsPerDay: 5, value: 2, observedThroughAt: "2026-12-03T08:00:00.000Z",
     } };
   }, { hash: "#analytics", timeZone: "Asia/Shanghai", globals: fixture.globals });
   await browserTurn();
@@ -2250,7 +2251,7 @@ test("phone Analytics shortens scrub dates and moves the active tab’s metadata
   assert.deepEqual(meta(), ["Days in Asia/Shanghai, UTC+8", "Headline changes compare complete days in Asia/Shanghai, UTC+8."]);
   assert.deepEqual(delivery.querySelectorAll(".analytics-meta-note").map(({ textContent }) => textContent), meta());
   mobile.querySelector(".analytics-compare-mobile")?.events.get("click")?.();
-  assert.equal(short(), "Dec 4");
+  assert.equal(short(), "Dec 3");
   assert.deepEqual(meta(), ["Days in Asia/Shanghai, UTC+8"]);
 
   const tabs = analyticsTabsOf(view);
@@ -4588,7 +4589,7 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
   const spendChart = spend.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
   const partialHit = spendChart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-1);
   partialHit?.events.get("click")?.();
-  assert.match(previewText(spendChart.querySelector(".analytics-readout")!), /17:00–18:00 · \$0.00.*in progress · synced 09:00/);
+  assert.match(previewText(spendChart.querySelector(".analytics-readout")!), /17:00–18:00 · \$0.00.*in progress · synced 17:00/);
   assert(spendChart.querySelector("pattern"));
   rangeButtons.find(({ textContent }) => textContent === "Today")?.events.get("click")?.();
   await browserTurn();

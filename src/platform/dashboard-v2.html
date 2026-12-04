@@ -998,6 +998,7 @@ dialog.fleet-inspector {
   .topbar { padding-inline: max(20px, calc((100% - 1160px) / 2)) }
   .view { padding-inline: 20px }
   .snapshot-banner, .shell-reload { width: calc(100% - 40px); max-width: 1160px; margin-inline: auto }
+  .analytics-switch-sticky { margin-inline: -20px; padding-inline: 20px }
 }
 @media (540px < width <= 1100px) {
   .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
@@ -1265,22 +1266,34 @@ dialog.fleet-inspector {
     const start = bucketTime(row.bucket);
     return `${clock.format(start)}–${clock.format(start + 3_600_000)}`;
   }
-  function bindChartInteraction(svgEl, { count, defaultIndex, onSelect, onHoverLeave, label }) {
+  function bindChartInteraction(svgEl, { count, defaultIndex, onSelect, onHoverLeave, label, bounds = {} }) {
     svgEl.setAttribute("tabindex", "0");
     svgEl.setAttribute("role", "img");
     svgEl.setAttribute("aria-label", label);
+    const { leftRatio = 0, rightRatio = 1 } = bounds;
     const atPointer = (event) => {
+      if (!Number.isFinite(event?.clientX)) return null;
       const rect = svgEl.getBoundingClientRect();
-      return Math.max(0, Math.min(count - 1, Math.floor((event.clientX - rect.left) / (rect.width || 1) * count)));
+      const left = rect.left + rect.width * leftRatio;
+      const width = rect.width * (rightRatio - leftRatio) || 1;
+      return Math.max(0, Math.min(count - 1, Math.floor((event.clientX - left) / width * count)));
     };
     svgEl.addEventListener("pointermove", (event) => {
-      if (event.pointerType !== "touch" && window.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches) onSelect(atPointer(event));
+      if (event.pointerType !== "touch" && window.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches) {
+        const index = atPointer(event);
+        if (index !== null) onSelect(index);
+      }
     });
     svgEl.addEventListener("pointerleave", (event) => {
       if (event?.pointerType !== "touch" && window.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches)
         (onHoverLeave ?? onSelect)(defaultIndex);
     });
-    svgEl.addEventListener("click", (event) => { event.preventDefault?.(); onSelect(atPointer(event)); });
+    svgEl.addEventListener("click", (event) => {
+      const index = atPointer(event);
+      if (index === null) return;
+      event.preventDefault?.();
+      onSelect(index);
+    });
     svgEl.addEventListener("keydown", (event) => {
       const current = Number(svgEl.dataset.selectedIndex ?? defaultIndex);
       const next = event.key === "ArrowLeft" ? current - 1 : event.key === "ArrowRight" ? current + 1
@@ -2382,7 +2395,7 @@ dialog.fleet-inspector {
         const hit = svg("rect", { x: x(index) - (right - left) / Math.max(rows.length, 1) / 2,
           y: top, width: (right - left) / Math.max(rows.length, 1), height: bottom - top,
           class: "trend-hit" });
-        hit.addEventListener("click", () => { selected = index; draw(); });
+        hit.addEventListener("click", (event) => { event?.stopPropagation?.(); selected = index; draw(); });
         nodes.push(hit);
       });
       plot.replaceChildren(...nodes);
@@ -2398,6 +2411,7 @@ dialog.fleet-inspector {
     }
     draw();
     if (data.series.length) bindChartInteraction(plot, { count: data.series.length, defaultIndex: latestCompleteIndex(data.series),
+      bounds: { leftRatio: left / 320, rightRatio: right / 320 },
       label: "Factory Activity trends", onSelect: (index) => { selected = index; draw(); } });
     return root;
   }
@@ -3442,7 +3456,7 @@ dialog.fleet-inspector {
     if (Number.isFinite(baseline)) plot.append(horizontal(y(baseline), "var(--series-baseline)", { "stroke-dasharray": "1 3", "stroke-width": 2 }));
     rows.forEach((_, index) => {
       const hit = svg("rect", { class: "analytics-hit", x: spacing * index, y: 0, width: spacing, height });
-      hit.addEventListener("click", () => select(index));
+      hit.addEventListener("click", (event) => { event?.stopPropagation?.(); select(index); });
       plot.append(hit);
     });
     const tick = (row) => row.bucket.length === 13 ? bucketDisplay(row, timeZone).slice(-5) : row.bucket.slice(5);
@@ -3467,9 +3481,10 @@ dialog.fleet-inspector {
       const partial = row.partial || prior[index]?.partial;
       const badge = partial ? pill("partial") : analyticsDelta(values[index], previous[index], { neutral: true });
       const date = bucketDisplay(row, timeZone).slice(0, 10);
-      const synced = syncAt && Number.isFinite(Date.parse(syncAt)) ? new Intl.DateTimeFormat("en-GB", {
-        timeZone: viewerTimeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-      }).format(Date.parse(syncAt)) : null;
+      const syncZone = row.bucket.length === 13 ? timeZone : viewerTimeZone;
+      const synced = syncAt && Number.isFinite(Date.parse(syncAt)) ? `${new Intl.DateTimeFormat("en-GB", {
+        timeZone: syncZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      }).format(Date.parse(syncAt))}${syncZone === "UTC" ? "Z" : ""}` : null;
       const status = row.partial && key === "pricedUsd" ? `in progress · ${synced ? `synced ${synced}` : "excluded from delta"}` : row.partial
         ? row.bucket.length === 13 ? "Partial hour · excluded from delta"
           : date === zoneDay(Date.now(), timeZone) ? "Today (partial · excluded from delta)" : "Partial bucket · excluded from delta"
@@ -6423,17 +6438,21 @@ dialog.fleet-inspector {
       load(readouts, () => read("/v1/health/summary"), (summary) => {
         settingsReadouts(readouts, summary);
         healthHint.textContent = summary.availability?.latest?.ok === true ? "Healthy" : "Check status";
-      });
+      }, "Loading…", () => { healthHint.textContent = "Unavailable"; });
     } else {
       load(readouts, () => read("/v1/health/summary"), (summary) => {
         healthHint.textContent = summary.availability?.latest?.ok === true ? "Healthy" : "Check status";
-      });
+      }, "Loading…", () => { healthHint.textContent = "Unavailable"; });
     }
     // Control pairings are an owner read that is never cached; a lost session still signs out through read().
+    const setMoreHint = (value) => {
+      moreHint.textContent = value;
+      for (const hint of target.querySelectorAll?.('.settings-nav-item[href="#control"] .val') ?? []) hint.textContent = value;
+    };
     void read("/v1/m4/hosts").then(({ hosts }) => {
       const paired = hosts.filter(({ status }) => !["pending", "unlinked"].includes(status));
-      moreHint.textContent = `${number(paired.length)} paired${pairingExpiry(paired)}`;
-    }).catch(() => { moreHint.textContent = ""; });
+      setMoreHint(`${number(paired.length)} paired${pairingExpiry(paired)}`);
+    }).catch(() => { setMoreHint(""); });
   }
 
   const palette = byId("palette");
