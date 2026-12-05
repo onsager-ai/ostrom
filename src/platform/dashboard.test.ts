@@ -1380,8 +1380,11 @@ function pickPhoneMenu(root: PreviewTestElement, label: string, option: string) 
 test("Phone headings fold the remaining route controls and selecting an option changes its view", async () => {
   const fixture = operationsFixture();
   const respond = navigationFixture();
+  const { responses } = await v32Recording();
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/lanes") return [fixture.lane, { id: "qa-id", slug: "qa", name: "QA", status: "active" }];
+    if (path === "/v1/semon/analytics") return responses["/v1/semon/analytics"];
+    if (path.startsWith("/v1/checkpoints?")) return [{ id: "cp", kind: "status", summary: "Check preview", createdAt: fixture.occurredAt }];
     return respond(path);
   }, { hash: "#decisions", mobile: true });
   const view = browser.element("view");
@@ -1390,6 +1393,20 @@ test("Phone headings fold the remaining route controls and selecting an option c
   const go = async (hash: string) => { browser.navigate(hash); await browserTurn(); };
   await browserTurn();
   assert.match(previewText(pickPhoneMenu(title, "Decision folders", "Deferred")), /Deferred ▾/);
+
+  await go("#lanes");
+  assert.match(previewText(pickPhoneMenu(actions, "Lane filter", "All lanes")), /All lanes ▾/);
+  const tasks = view.querySelector(".task-board")!;
+  assert.equal(tasks.querySelector(".inline-header")?.children[0]?.textContent, "Tasks");
+  assert.match(previewText(pickPhoneMenu(tasks, "Task filter", "Past ETA")), /Past ETA ▾/);
+
+  await go("#lane/platform");
+  pickPhoneMenu(actions, "Lane detail", "Workers & Runs");
+  assert.match(previewText(view), /Assigned Agents/);
+  assert(actions.querySelectorAll("button").some((item) => item.getAttribute("aria-label") === "Inspect session"));
+  const checkpoint = view.querySelector(".lane-feed")!;
+  pickPhoneMenu(checkpoint, "Checkpoint filter", "Shipped");
+  assert.match(previewText(checkpoint), /No checkpoints match this filter/);
 
   await go("#system");
   const sectionPicker = title.querySelector(".analytics-picker-btn")!;
@@ -1449,27 +1466,27 @@ test("Duhem #6 keeps the lane filter, detail tab and scroll on Back and reopen",
   await browserTurn();
   const view = browser.element("view");
   const back = browser.element("back-btn");
-  controlTestButton(view, "All lanes").events.get("click")?.();
+  pickPhoneMenu(browser.element("analytics-topbar-controls"), "Lane filter", "All lanes");
   const card = () => view.querySelector(".fleet-card")!;
   browser.scrollTo(275);
   browser.click(card());
   await browserTurn();
-  controlTestButton(view, "Workers & Runs").events.get("click")?.();
+  pickPhoneMenu(browser.element("analytics-topbar-controls"), "Lane detail", "Workers & Runs");
   browser.scrollTo(108);
   browser.back();
   await browserTurn();
   assert.equal(browser.hash, "#lanes");
   assert.equal(browser.scrollY, 275);
-  assert.equal(controlTestButton(view, "All lanes").attrs.get("aria-pressed"), "true");
+  assert.match(previewText(browser.element("analytics-topbar-controls")), /All lanes ▾/);
   browser.click(card());
   await browserTurn();
   assert.equal(browser.scrollY, 108);
-  assert.equal(controlTestButton(view, "Workers & Runs").attrs.get("aria-pressed"), "true");
+  assert.match(previewText(browser.element("analytics-topbar-controls")), /Workers & Runs ▾/);
   back.events.get("click")?.();
   await browserTurn();
   assert.equal(browser.hash, "#lanes");
   assert.equal(browser.scrollY, 275);
-  assert.equal(controlTestButton(view, "All lanes").attrs.get("aria-pressed"), "true");
+  assert.match(previewText(browser.element("analytics-topbar-controls")), /All lanes ▾/);
 });
 
 test("Duhem #7 browser Back and Close dismiss the alert sheet before leaving Home", async () => {
@@ -3151,14 +3168,15 @@ test("Tasks restores the Past ETA filter after returning from a lane", async () 
   await browserTurn();
   const view = browser.element("view");
   const board = () => view.querySelector(".task-board")!;
-  const pastEta = () => controlTestButton(board().querySelector(".seg")!, "Past ETA");
-  pastEta().events.get("click")?.();
+  const header = () => board().querySelector(".inline-header")!;
+  assert.equal(header().children[0]?.textContent, "Tasks");
+  pickPhoneMenu(header(), "Task filter", "Past ETA");
   browser.click(view.querySelector(".fleet-card")!);
   await browserTurn();
   assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Lanes");
   browser.element("back-btn").events.get("click")?.();
   await browserTurn();
-  assert.equal(pastEta().attrs.get("aria-pressed"), "true");
+  assert.match(previewText(header()), /Past ETA ▾/);
   assert.equal(board().querySelectorAll(".task-row").length, 1);
   assert.match(previewText(board().querySelector(".task-row")!), /Documentation/);
 });
@@ -3331,7 +3349,7 @@ test("lane checkpoints are newest first, filter by kind, and keep evidence links
   const feed = browser.element("view").querySelector(".lane-feed");
   assert.ok(feed);
   assert(browser.calls.some(({ path: url }) => url === path));
-  assert.match(previewText(feed), /Checkpoints Append-only log · 5/);
+  assert.match(previewText(feed), /^Checkpoints\b.*Append-only log · 5/);
   const rows = previewNodes(feed).filter(({ tag }) => tag === "article");
   assert.match(previewText(rows[0]!), /Shipped .*<b>Candidate shipped<\/b> re=release-12/);
   assert.match(previewText(feed), /ETA .*Ready tomorrow Ack .*Review received/);
@@ -3341,17 +3359,19 @@ test("lane checkpoints are newest first, filter by kind, and keep evidence links
   assert.equal(links[0]?.rel, "noopener noreferrer");
   assert.equal(links[0]?.target, "_blank");
   assert.match(previewText(feed), /unsafe: javascript:void\(0\)/);
-  assert.deepEqual(previewNodes(feed).filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
+  const filters = feed.querySelector(".seg");
+  assert.ok(filters);
+  assert.deepEqual(previewNodes(filters).filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
     ["All", "Shipped", "Status", "Blocked"]);
   for (const [label, text] of [["Shipped", "Candidate shipped"], ["Status", "Review in progress"], ["Blocked", "Waiting on review"]] as const) {
-    const button = controlTestButton(feed, label);
+    const button = controlTestButton(filters, label);
     button.events.get("click")?.();
     assert.equal(button.getAttribute("aria-pressed"), "true");
     const visible: PreviewTestElement[] = previewNodes(feed).filter(({ tag }) => tag === "article");
     assert.equal(visible.length, 1);
     assert.equal(previewText(visible[0]!).includes(text), true);
   }
-  controlTestButton(feed, "All").events.get("click")?.();
+  controlTestButton(filters, "All").events.get("click")?.();
   assert.equal(previewNodes(feed).filter(({ tag }) => tag === "article").length, 5);
 });
 
@@ -4440,7 +4460,7 @@ test("Duhem #8 Lanes and Lane detail display readable metric units and key resul
   await browserTurn();
   const goalCard = previewNodes(view).find(({ className }) => className.includes("weekly-goal"));
   assert(goalCard);
-  assert.match(previewText(goalCard), /^Weekly Goal Week of 2026-11-30 Approved 66%/);
+  assert.match(previewText(goalCard), /^Weekly Goal Waiting on Worker Week of 2026-11-30 Approved 66%/);
   assert.doesNotMatch(previewText(goalCard), /on track/);
   assert(previewNodes(goalCard).some(({ className }) => className === "bar-fill"));
   assertGoalDisclosure(goalCard);
