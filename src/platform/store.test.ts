@@ -58,7 +58,22 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
   return { store, db, path };
 }
 
+const t3ReconcileIndexes = [
+  "idx_run_agent_id",
+  "idx_run_host_connector",
+  "idx_run_status",
+  "idx_agent_host_connector",
+  "idx_t3_pending_wait_host_thread",
+  "idx_t3_thread_pr_host_thread",
+];
+
+function dropT3ReconcileMigration(db: DatabaseSync): void {
+  for (const index of t3ReconcileIndexes) db.exec(`DROP INDEX ${index}`);
+  db.exec("DELETE FROM platform_schema_version WHERE version = 45");
+}
+
 function dropLaneFeedMigration(db: DatabaseSync): void {
+  dropT3ReconcileMigration(db);
   db.exec(`DROP TABLE announcement_reads; DROP TABLE announcements; DROP TABLE lane_checkpoints;
     DELETE FROM platform_schema_version WHERE version = 44`);
 }
@@ -104,6 +119,34 @@ function rewindMigrations(db: DatabaseSync, fromVersion: number): void {
   db.prepare("DELETE FROM platform_schema_version WHERE version >= ?").run(fromVersion);
 }
 
+test("migration 45 adds indexes for T3 reconciliation to an existing platform database", (t) => {
+  const { db, path } = disk(t);
+  dropT3ReconcileMigration(db);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 44);
+
+  const migrated = PlatformStore.open(path);
+  t.after(() => migrated.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 45);
+  const indexes = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'index'").all();
+  for (const name of t3ReconcileIndexes) assert(indexes.some((index) => index["name"] === name), name);
+
+  const plan = db.prepare(`EXPLAIN QUERY PLAN UPDATE run SET status = 'interrupted'
+    WHERE agent_id = ? AND status IN ('running', 'waiting_input', 'waiting_approval', 'stalled')`).all("agent");
+  const details = plan.map((row) => row["detail"]).join("\n");
+  assert.match(details, /SEARCH run USING INDEX idx_run_agent_id\b/);
+  assert.doesNotMatch(details, /SCAN run\b/);
+});
+
+test("lists agents for a single host in ID order", (t) => {
+  const store = memory(t);
+  for (const [id, hostId] of [["b", "east"], ["a", "east"], ["c", "west"]] as const) {
+    store.upsertAgent({ id, hostId, role: "worker", connectorKind: "t3", status: "idle", label: id, externalRef: id });
+  }
+  assert.deepEqual(store.listAgents("east").map(({ id }) => id), ["a", "b"]);
+  assert.deepEqual(store.listAgents("missing"), []);
+  assert.deepEqual(store.listAgents().map(({ id }) => id), ["a", "b", "c"]);
+});
+
 test("migration 43 adds empty Semon analytics tables to an existing platform database", (t) => {
   const { store, db, path } = disk(t);
   const lane = store.createLane({ slug: "example", name: "Example" });
@@ -111,7 +154,7 @@ test("migration 43 adds empty Semon analytics tables to an existing platform dat
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 42);
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 44);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 45);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(migrated.listSemonAnalyticsSnapshots(), []);
   assert.deepEqual(migrated.listSemonParitySamples(), []);
@@ -313,7 +356,7 @@ test("migration 31 adds an empty publication cache and keeps adoption snapshots"
   db.exec("DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 31");
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 44);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 45);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'adoption_publication_event'").get()?.["strict"], 1);
   const summary = upgraded.readAdoptionSummary();
   assert.deepEqual(summary.products[0]?.latest, { ...snapshot, historyDays: 0 });
@@ -327,7 +370,7 @@ test("migration 32 adds the strict Semon cache and replays do not replace newer 
   let now = "2026-12-02T01:00:00Z";
   const store = PlatformStore.open(path, { now: () => now });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 44);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 45);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_digest_readout'").get()?.["strict"], 1);
   const asOf = "2026-12-02T13:00:00.000Z";
   assert.equal(store.latestSemonDigestCost(asOf), null);
@@ -760,7 +803,7 @@ test("migration 44 preserves lanes and makes checkpoints append-only in SQLite",
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 43);
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 44);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 45);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(db.prepare(`SELECT strict FROM pragma_table_list
     WHERE name IN ('lane_checkpoints', 'announcements', 'announcement_reads')`).all().map(({ strict }) => strict), [1, 1, 1]);
@@ -1334,7 +1377,7 @@ test("migration 40 adds metric sources and seeds goal provenance rules", (t) => 
     DELETE FROM platform_schema_version WHERE version >= 40`);
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 44);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 45);
   assert.equal(upgraded.getLatestGoal(lane.id)?.id, original.id);
   assert.equal(upgraded.getLatestGoal(lane.id)?.metricSource, null);
   assert.deepEqual(upgraded.listPolicyRules().filter(({ code }) => code.startsWith("goal_"))
@@ -1699,7 +1742,7 @@ test("migrations 22–32 upgrade schema 21 and enforce pairing and audit constra
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 44);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 45);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -1749,7 +1792,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 44);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 45);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -1824,7 +1867,7 @@ test("migration 26 preserves inbound credentials and decision audit entries and 
       '2026-12-30T00:00:00.000Z', 'owner@example.test', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run();
   const store = PlatformStore.open(path, { now: () => "2026-12-01T00:00:00.000Z" });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 44);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 45);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
   assert.equal(insert.run("connector_pair_approve").lastInsertRowid, Number(existing.lastInsertRowid) + 1);
   assert.throws(() => insert.run("send"), /CHECK constraint failed/);
@@ -1853,7 +1896,7 @@ test("migration 27 retains decision and connector audits and permits connector-f
   assert.throws(() => insert.run("decision_reply", "intent"), /CHECK constraint failed/);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 44);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 45);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all(), before);
   assert.equal(insert.run("decision_reply", "intent").lastInsertRowid, actions.length + 1);
   for (const action of actions) insert.run(action, "intent");
@@ -2798,7 +2841,7 @@ test("migration 37 preserves legacy prompt counts and adds spend buckets", (t) =
     DELETE FROM platform_schema_version WHERE version >= 37`);
   const upgraded = PlatformStore.open(path, { now: () => "2026-11-30T00:00:00Z" });
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 44);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 45);
   assert.equal(db.prepare("SELECT card_prompts FROM owner_interaction_rollup").get()?.["card_prompts"], null);
   assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30", granularity: "day" }).series[0]?.decisionPrompts, 3);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_bucket_rollup'").get()?.["strict"], 1);

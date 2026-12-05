@@ -1142,6 +1142,14 @@ ${operatorAuditIndexesAndTriggers}
     PRIMARY KEY (announcement_id, lane_id)
   ) STRICT;
   `,
+  `
+  CREATE INDEX IF NOT EXISTS idx_run_agent_id ON run(agent_id);
+  CREATE INDEX IF NOT EXISTS idx_run_host_connector ON run(host_id, connector_kind);
+  CREATE INDEX IF NOT EXISTS idx_run_status ON run(status);
+  CREATE INDEX IF NOT EXISTS idx_agent_host_connector ON agent(host_id, connector_kind);
+  CREATE INDEX IF NOT EXISTS idx_t3_pending_wait_host_thread ON t3_pending_wait(host_id, thread_id);
+  CREATE INDEX IF NOT EXISTS idx_t3_thread_pr_host_thread ON t3_thread_pr(host_id, thread_id);
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
