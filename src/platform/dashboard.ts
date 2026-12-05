@@ -6,6 +6,7 @@ import { createServer, request } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { performance } from "node:perf_hooks";
 import { createGzip, gzipSync } from "node:zlib";
+import { dirname, join, resolve } from "node:path";
 
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
@@ -31,13 +32,14 @@ export function renderServiceWorker(swTemplate: Buffer | string, shellInputs: re
   return { body: Buffer.from(source.replace(declaration, `const shellCache = "${version}";`)), version };
 }
 
-export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, tokenFile, cfAccess, allowedDecisionOrigins = [] }: {
+export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, tokenFile, cfAccess, allowedDecisionOrigins = [], reviewDir = join(dirname(resolve(socketPath)), "review") }: {
   socketPath: string;
   port?: number;
   publicUrl?: string;
   tokenFile?: string;
   cfAccess?: CloudflareAccessOptions;
   allowedDecisionOrigins?: readonly string[];
+  reviewDir?: string;
 }) {
   const loopback = "127.0.0.1";
   if (tokenFile !== undefined && publicUrl === undefined) {
@@ -193,6 +195,39 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     if (access && access.sub !== undefined) {
       const scope = createHash("sha256").update(`ostrom-cache-scope-v1:${access.sub}`).digest("hex").slice(0, 24);
       outgoing.setHeader("X-Ostrom-Cache-Scope", scope);
+    }
+    if (pathname.startsWith("/review/")) {
+      outgoing.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; font-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+      outgoing.setHeader("X-Robots-Tag", "noindex, nofollow");
+      const parts = pathname.slice("/review/".length).split("/");
+      const slug = parts[0] ?? "";
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug) || parts.length > 2 || (parts.length === 2 && parts[1] !== "" && (!/^[a-z0-9][a-z0-9._-]{0,127}\.(html|png|svg|css|js|webp|jpg|jpeg)$/i.test(parts[1]) || parts[1].includes("..")))) return send(outgoing, 404, "Not found");
+      const directory = resolve(reviewDir);
+      const slugDir = join(directory, slug);
+      try {
+        if (lstatSync(directory).isSymbolicLink() || !lstatSync(directory).isDirectory() || lstatSync(slugDir).isSymbolicLink() || !lstatSync(slugDir).isDirectory()) return send(outgoing, 404, "Not found");
+        const index = parts.length === 1 || parts[1] === "";
+        const filename = index ? "index.html" : parts[1]!;
+        const file = join(slugDir, filename);
+        let stats;
+        try { stats = lstatSync(file); } catch { return send(outgoing, 404, "Not found"); }
+        if (stats.isSymbolicLink() || !stats.isFile()) return send(outgoing, 404, "Not found");
+        const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+        try {
+          const opened = fstatSync(fd);
+          if (!opened.isFile() || opened.size > 10 * 1024 * 1024) return send(outgoing, 404, "Not found");
+          if (parts.length === 1) {
+            outgoing.writeHead(302, { Location: `/review/${slug}/` }).end();
+            return;
+          }
+          const body = readFileSync(fd);
+          const ext = filename.split(".").pop()!.toLowerCase();
+          const types: Record<string, string> = { html: "text/html; charset=utf-8", png: "image/png", svg: "image/svg+xml", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8", webp: "image/webp", jpg: "image/jpeg", jpeg: "image/jpeg" };
+          if (ext === "html" && gzip) outgoing.setHeader("Content-Encoding", "gzip");
+          outgoing.writeHead(200, { "Content-Type": types[ext]! }).end(ext === "html" && gzip ? gzipSync(body) : body);
+          return;
+        } finally { closeSync(fd); }
+      } catch { return send(outgoing, 404, "Not found"); }
     }
     if (writeM4) {
       const missingWriteToken = access === undefined && !authorized(authorization);

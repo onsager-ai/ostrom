@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import type { OutgoingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
@@ -211,6 +211,34 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
   }
 });
 
+test("serves owner review files with containment and private response headers", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "ostrom-review-route-"));
+  const reviews = join(root, "reviews");
+  const lane = join(reviews, "lanes-home");
+  const socketPath = join(root, "platform.sock");
+  await mkdir(lane, { recursive: true });
+  await writeFile(join(lane, "index.html"), "<h1>Review</h1>");
+  await writeFile(join(lane, "shot.png"), Buffer.from([1, 2, 3]));
+  await writeFile(join(lane, "bad.json"), "{}");
+  await symlink(join(root, "outside.html"), join(lane, "escape.html"));
+  const dashboard = await startPlatformDashboard({ socketPath, reviewDir: reviews });
+  t.after(async () => { await dashboard.close(); await rm(root, { recursive: true, force: true }); });
+  const url = new URL(dashboard.url);
+  const page = await read(url, "/review/lanes-home/");
+  assert.equal(page.status, 200);
+  assert.equal(page.body, "<h1>Review</h1>");
+  assert.equal(page.headers["content-type"], "text/html; charset=utf-8");
+  assert.equal(page.headers["x-robots-tag"], "noindex, nofollow");
+  assert.equal(page.headers["cache-control"], "no-store");
+  assert.equal(page.headers["content-security-policy"], "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; font-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  assert.equal((await read(url, "/review/lanes-home")).headers.location, "/review/lanes-home/");
+  assert.equal((await read(url, "/review/missing")).status, 404);
+  assert.equal((await read(url, "/review/lanes-home/shot.png")).headers["content-type"], "image/png");
+  for (const path of ["/review/../secret", "/review/lanes-home/../../etc/passwd", "/review/lanes-home/bad.json", "/review/lanes-home/no.txt", "/review/lanes-home/escape.html", "/review/unknown/"]) {
+    assert.equal((await read(url, path)).status, 404, path);
+  }
+});
+
 const publicUrl = "https://dashboard.example";
 const teamDomain = "https://team.cloudflareaccess.com";
 const aud = "dashboard-audience";
@@ -269,6 +297,9 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   const scopeHeader = "x-ostrom-cache-scope";
   const scope = createHash("sha256").update(`ostrom-cache-scope-v1:${subject}`).digest("hex").slice(0, 24);
   const options = await publicOptions(t);
+  const reviewDir = join(options.directory, "reviews");
+  await mkdir(join(reviewDir, "lanes-home"), { recursive: true });
+  await writeFile(join(reviewDir, "lanes-home", "index.html"), "private review");
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());
   const api = await startPlatformApiServer({ store, socketPath: options.socketPath });
@@ -276,12 +307,16 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   const dashboard = await startPlatformDashboard({
     socketPath: options.socketPath,
     publicUrl: options.publicUrl,
+    reviewDir,
     cfAccess: { teamDomain, aud, async fetchJwks() { return { keys: [jwk] }; } },
   });
   t.after(() => dashboard.close());
   assert.match(dashboard.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   const url = new URL(dashboard.url);
   const headers = { host: "dashboard.example", "cf-access-jwt-assertion": signAssertion({ email, sub: subject }) };
+  assert.equal((await read(url, "/review/lanes-home/", { host: headers.host })).status, 403);
+  assert.equal((await read(url, "/review/lanes-home/", { ...headers, "cf-access-jwt-assertion": "invalid" })).status, 403);
+  assert.equal((await read(url, "/review/lanes-home/", headers)).status, 200);
   for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b", "/legacy", "/legacy/", "/dashboard.html", ...pwaPaths,
     "/v1/hosts", "/v1/m4/hosts", "/v1/m4/audit"]) {
     assert.equal((await read(url, path, { host: headers.host })).status, 403);
