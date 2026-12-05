@@ -41,7 +41,7 @@ import type {
   AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionPublicationEvent, AdoptionSocialProfileSnapshot,
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
   OwnerInteractionSummary, PilotAttemptReport, PilotMessage, PilotUnjoined, SyncDigestRemindersInput, UpdateFrictionInput,
-  DashboardSpendEstimate, DecisionAudit, DecisionAuditAction, DecisionDeliveryStatus, OwnerDecisionAction,
+  DashboardSpendEstimate, DecisionAudit, DecisionAuditAction, DecisionDeliveryStatus, OwnerActionSloSummary, OwnerActionSloWindow, OwnerDecisionAction,
   AddCheckpointInput, AnalyticsFeedbackLoops, Announcement, CreateAnnouncementInput, FeedbackLoopMetric, FeedbackLoopStats, LaneCheckpoint,
 } from "./types.ts";
 
@@ -133,6 +133,7 @@ type EnforceWritePolicyInput = HostOperatorInput & {
 );
 
 interface OperatorAuditDetail {
+  channel?: "hayek";
   decisionId?: string;
   deliveryId?: string;
   replyId?: string;
@@ -226,8 +227,15 @@ export interface CompleteGoalOptions {
 type GoalLaneReference = { laneId?: string; laneSlug?: string };
 
 export type CreateDecisionInput = Pick<Decision, "authority" | "category" | "urgency" | "title" | "recommendation" | "requestedBy">
-  & Partial<Pick<Decision, "id" | "laneId" | "evidence" | "options" | "expiresAt">>;
-export type DecisionFilter = Partial<Pick<Decision, "authority" | "urgency" | "laneId">> & { status?: DecisionStatus | "all" };
+  & Partial<Pick<Decision, "id" | "laneId" | "evidence" | "options" | "expiresAt" | "followUpGoalId">>;
+export type DecisionFilter = Partial<Pick<Decision, "authority" | "urgency" | "laneId">> & {
+  status?: DecisionStatus | "all";
+  ids?: readonly string[];
+};
+export interface OwnerDecisionRecordOptions {
+  source?: "dashboard_v2" | "hayek";
+  actorLabel?: string;
+}
 export interface AnswerDecisionInput {
   status: "approved" | "rejected";
   decidedBy: string;
@@ -505,7 +513,8 @@ const goalAuditColumns = `id, lane_id AS laneId, goal_id AS goalId, action, call
 const decisionColumns = `id, lane_id AS laneId, authority, category, urgency, title,
   evidence_json AS evidence, recommendation, options_json AS options, status, requested_by AS requestedBy,
   decided_by AS decidedBy, answer_json AS answer, rationale, superseded_by_id AS supersededById,
-  created_at AS createdAt, decided_at AS decidedAt, expires_at AS expiresAt`;
+  created_at AS createdAt, decided_at AS decidedAt, expires_at AS expiresAt,
+  follow_up_goal_id AS followUpGoalId, follow_up_goal_status AS followUpGoalStatus`;
 const policyEventColumns = `id, rule_code AS ruleCode, lane_id AS laneId, summary,
   detail_json AS detail, created_at AS createdAt`;
 const frictionColumns = `id, kind, summary, status, lane_id AS laneId, rule_code AS ruleCode,
@@ -541,7 +550,7 @@ const runColumns = `id, agent_id AS agentId, lane_id AS laneId, connector_kind A
   semon_session_uid AS semonSessionUid, semon_identity_json AS semonIdentity, updated_at AS updatedAt`;
 
 type JsonColumns<T, K extends keyof T> = Omit<T, K> & Record<K, string>;
-type DecisionRow = JsonColumns<Omit<Decision, "expiresAt" | "ownerDeliveryStatus">, "evidence" | "options" | "answer">
+type DecisionRow = JsonColumns<Omit<Decision, "expiresAt" | "ownerDeliveryStatus" | "chosenOption">, "evidence" | "options" | "answer">
   & { expiresAt: string | null; ownerDeliveryStatus?: DecisionDeliveryStatus | null };
 type GoalRow = JsonColumns<Goal, "weeklyPlan">;
 type GoalAuditRow = JsonColumns<GoalAuditEvent, "detail">;
@@ -820,7 +829,9 @@ function decode(value: string): JsonValue {
 
 function decisionFromRow(row: DecisionRow): Decision {
   const { expiresAt, ownerDeliveryStatus, ...decision } = row;
-  return { ...decision, evidence: decode(row.evidence), options: decode(row.options), answer: decode(row.answer),
+  const answer = decode(row.answer);
+  const chosenOption = typeof answer === "string" && answer.trim() !== "" ? answer : null;
+  return { ...decision, evidence: decode(row.evidence), options: decode(row.options), answer, chosenOption,
     ...(expiresAt === null ? {} : { expiresAt }),
     ...(ownerDeliveryStatus == null ? {} : { ownerDeliveryStatus }) };
 }
@@ -1730,6 +1741,7 @@ export class PlatformStore {
     if (reason !== null && reason.length > 500) throw new PlatformValidationError("reason must be at most 500 characters");
     // Persist only known audit metadata. Connector responses and credentials are never audit detail.
     const detail: OperatorAuditDetail = {};
+    if (input.detail?.channel === "hayek") detail.channel = "hayek";
     if (input.detail?.decisionId !== undefined) {
       pathIdentifier(input.detail.decisionId, "decision ID");
       detail.decisionId = input.detail.decisionId;
@@ -1773,6 +1785,42 @@ export class PlatformStore {
     const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
     return this.all<OperatorAuditRow>(`SELECT ${operatorAuditColumns} FROM operator_audit_log
       ${where} ORDER BY occurred_at DESC, id DESC LIMIT ?`, ...values, limit).map(operatorAuditFromRow);
+  }
+
+  readOwnerActionSlo(now = new Date()): OwnerActionSloSummary {
+    const targetPct = 99.5;
+    const errorBudgetTotalPct = 0.5;
+    const errorBudgetFraction = errorBudgetTotalPct / 100;
+    const until = now.toISOString();
+    const window = (days: number): OwnerActionSloWindow => {
+      const since = new Date(now.getTime() - days * 86_400_000).toISOString();
+      const operatorActions = this.write<OwnerActionSloWindow["operatorActions"]>(`SELECT
+        count(*) FILTER (WHERE outcome = 'succeeded') AS succeeded,
+        count(*) FILTER (WHERE outcome = 'failed') AS failed,
+        count(*) FILTER (WHERE outcome = 'denied') AS denied
+        FROM operator_audit_log WHERE occurred_at >= ? AND occurred_at <= ?`, since, until);
+      const decisionDeliveries = this.write<OwnerActionSloWindow["decisionDeliveries"]>(`SELECT
+        count(*) FILTER (WHERE o.delivery_status = 'delivered') AS delivered,
+        count(*) FILTER (WHERE o.delivery_status = 'failed') AS failed,
+        count(*) FILTER (WHERE o.delivery_status IN ('pending', 'pending_retry')) AS pending
+        FROM decision_outbox o JOIN decision_audit a ON a.audit_id = o.audit_id
+        WHERE a.confirmed_at >= ? AND a.confirmed_at <= ?`, since, until);
+      const good = operatorActions.succeeded + decisionDeliveries.delivered;
+      const bad = operatorActions.failed + decisionDeliveries.failed;
+      const total = good + bad;
+      const burnRate = total === 0 ? 0 : (bad / total) / errorBudgetFraction;
+      const errorBudgetRemainingPct = Math.max(0, 100 - burnRate * 100);
+      return {
+        operatorActions: { ...operatorActions }, decisionDeliveries: { ...decisionDeliveries }, good, bad, total,
+        successRatePct: total === 0 ? null : (100 * good) / total,
+        errorBudgetAllowedFailures: total * errorBudgetFraction,
+        burnRate,
+        errorBudgetConsumedPct: Math.min(100, burnRate * 100),
+        errorBudgetRemainingPct,
+        status: total === 0 ? "no_data" : errorBudgetRemainingPct <= 0 ? "exhausted" : burnRate >= 0.5 ? "burning" : "healthy",
+      };
+    };
+    return { targetPct, errorBudgetTotalPct, window24h: window(1), window7d: window(7), window30d: window(30) };
   }
 
   recordAdoptionSnapshot(snapshot: AdoptionSnapshot, dailyTraffic: AdoptionDailyTraffic[]): void {
@@ -2057,18 +2105,27 @@ export class PlatformStore {
     const id = input.id === undefined ? newId("dec") : input.id;
     pathIdentifier(id, "decision ID");
     const expiresAt = input.expiresAt === undefined ? null : isoTimestamp(input.expiresAt, "expiresAt");
+    const followUpGoalId = input.followUpGoalId ?? null;
     const time = this.now();
     return this.transaction(() => {
       this.validateLane(input.laneId);
-      const row = this.write<DecisionRow>(`INSERT INTO decision (
+      if (followUpGoalId !== null) {
+        nonEmpty(followUpGoalId, "follow-up goal ID");
+        if (this.get("SELECT 1 FROM goal WHERE id = ?", followUpGoalId) === null) {
+          throw new PlatformValidationError(`unknown follow-up goal ${followUpGoalId}`);
+        }
+      }
+      this.db.prepare(`INSERT INTO decision (
         id, lane_id, authority, category, urgency, title, evidence_json, recommendation,
         options_json, status, requested_by, answer_json, created_at, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'null', ?, ?) RETURNING ${decisionColumns}`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'null', ?, ?)`).run(
       id, input.laneId ?? null, input.authority, input.category, input.urgency, input.title,
       encode(input.evidence ?? null, "evidence"), input.recommendation,
       encode(input.options === undefined ? [] : input.options, "options"), input.requestedBy, time, expiresAt);
+      if (followUpGoalId !== null) this.db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at)
+        VALUES (?, ?, ?)`).run(id, followUpGoalId, time);
       this.appendDecisionEvent(id, "created", input.requestedBy, null, time);
-      return decisionFromRow(row);
+      return this.getDecision(id)!;
     });
   }
 
@@ -2137,7 +2194,8 @@ export class PlatformStore {
   }
 
   recordOwnerDecision(id: string, action: OwnerDecisionAction, actor: VerifiedDecisionOwner,
-    token: string, note: string | null, clientOrigin: string, explicitAnswer: string | null = null): Decision {
+    token: string, note: string | null, clientOrigin: string, explicitAnswer: string | null = null,
+    { source = "dashboard_v2", actorLabel = actor.email }: OwnerDecisionRecordOptions = {}): Decision {
     assertVerifiedOwnerActor(actor);
     return this.transaction(() => {
       const now = this.now();
@@ -2161,21 +2219,21 @@ export class PlatformStore {
         retracts = this.write<{ audit_id: string }>("SELECT audit_id FROM decision_audit WHERE decision_id = ? AND action <> 'retracted'", id).audit_id;
       } else {
         const result = this.db.prepare(`UPDATE decision SET status = ?, decided_by = ?, decided_at = ?, answer_json = ?, rationale = ?
-          WHERE id = ? AND status = 'pending'`).run(status, actor.email, now, encode(answer, "answer"), note, id);
+          WHERE id = ? AND status = 'pending'`).run(status, actorLabel, now, encode(answer, "answer"), note, id);
         if (result.changes !== 1) throw new DecisionStateError(id, decision.status, action);
       }
-      this.appendDecisionEvent(id, "answered", actor.email, { action, status, source: "dashboard_v2", resolution: answer, note }, now);
+      this.appendDecisionEvent(id, "answered", actorLabel, { action, status, source, resolution: answer, note }, now);
       this.db.prepare(`INSERT INTO decision_audit (audit_id, decision_id, actor_sub, actor_email, action, note,
         challenge_id, decision_sha256, confirmed_at, client_origin, retracts_audit_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(auditId, id, actor.sub, actor.email, status, note,
         challenge.id, decisionDigest(decision), now, clientOrigin, retracts);
       this.db.prepare("INSERT INTO decision_outbox (audit_id, client_request_id, wb_msg_id) VALUES (?, ?, ?)")
         .run(auditId, clientRequestId, randomUUID());
-      // Keep approvals and deferrals visible in the existing M4 audit. The decision audit records every action.
-      if (action === "approve" || action === "defer") {
+      if (action === "approve" || action === "defer" || (action === "reject" && source === "hayek")) {
         this.recordOperatorAudit({
-          actor: actor.email, action: `decision_${action}`,
-          connectorKind: null, clientRequestId, detail: { decisionId: id, deliveryId: auditId }, outcome: "succeeded",
+          actor: actorLabel, action: action === "reject" ? "decision_resolve" : `decision_${action}`,
+          connectorKind: null, clientRequestId, outcome: "succeeded",
+          detail: { decisionId: id, deliveryId: auditId, ...(source === "hayek" ? { channel: source } : {}) },
         });
       }
       return this.getDecision(id)!;
@@ -2235,12 +2293,11 @@ export class PlatformStore {
     status: AnswerDecisionInput["status"] | "resolved" | "deferred";
   }, detail: JsonValue): Decision {
     const time = this.now();
-    const row = this.write<DecisionRow>(`UPDATE decision
+    this.db.prepare(`UPDATE decision
       SET status = ?, decided_by = ?, answer_json = ?, rationale = ?, decided_at = ?
-      WHERE id = ? RETURNING ${decisionColumns}`,
-    input.status, input.decidedBy, encode(input.answer, "answer"), input.rationale ?? null, time, id);
+      WHERE id = ?`).run(input.status, input.decidedBy, encode(input.answer, "answer"), input.rationale ?? null, time, id);
     this.appendDecisionEvent(id, "answered", input.decidedBy, detail, time);
-    return decisionFromRow(row);
+    return this.getDecision(id)!;
   }
 
   supersedeDecision(id: string, input: SupersedeDecisionInput): Decision {
@@ -2253,11 +2310,10 @@ export class PlatformStore {
       if (this.getDecision(input.supersededById) === null) {
         throw new PlatformValidationError(`unknown replacement decision ${input.supersededById}`);
       }
-      const row = this.write<DecisionRow>(`UPDATE decision SET status = 'superseded', superseded_by_id = ?
-        WHERE id = ? RETURNING ${decisionColumns}`, input.supersededById, id);
+      this.db.prepare("UPDATE decision SET status = 'superseded', superseded_by_id = ? WHERE id = ?").run(input.supersededById, id);
       this.appendDecisionEvent(id, "superseded", input.actor,
         { supersededById: input.supersededById, rationale: input.rationale ?? null }, this.now());
-      return decisionFromRow(row);
+      return this.getDecision(id)!;
     });
   }
 
@@ -2267,10 +2323,9 @@ export class PlatformStore {
     return this.transaction(() => {
       const decision = this.requireDecisionState(id, ["pending", "deferred"], "expire");
       if (decision.ownerDeliveryStatus !== undefined) throw new DecisionStateError(id, decision.status, "expire");
-      const row = this.write<DecisionRow>(`UPDATE decision SET status = 'expired'
-        WHERE id = ? RETURNING ${decisionColumns}`, id);
+      this.db.prepare("UPDATE decision SET status = 'expired' WHERE id = ?").run(id);
       this.appendDecisionEvent(id, "expired", input.actor, { rationale: input.rationale ?? null }, this.now());
-      return decisionFromRow(row);
+      return this.getDecision(id)!;
     });
   }
 
@@ -2287,17 +2342,45 @@ export class PlatformStore {
     return row === null ? null : decisionFromRow(row);
   }
 
+  linkDecisionFollowUpGoal(decisionId: string, goalId: string | null): Decision {
+    return this.transaction(() => {
+      if (this.getDecision(decisionId) === null) throw new PlatformNotFoundError(`decision ${decisionId} not found`);
+      if (goalId !== null) {
+        pathIdentifier(goalId, "follow-up goal ID");
+        if (this.get("SELECT 1 FROM goal WHERE id = ?", goalId) === null) {
+          throw new PlatformNotFoundError(`goal ${goalId} not found`);
+        }
+      }
+      if (goalId === null) {
+        this.db.prepare("DELETE FROM decision_follow_up_goal WHERE decision_id = ?").run(decisionId);
+      } else {
+        this.db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at) VALUES (?, ?, ?)
+          ON CONFLICT(decision_id) DO UPDATE SET goal_id = excluded.goal_id, linked_at = excluded.linked_at`)
+          .run(decisionId, goalId, this.now());
+      }
+      return this.getDecision(decisionId)!;
+    });
+  }
+
   listDecisions(filter: DecisionFilter = {}): Decision[] {
-    const { status, authority, urgency, laneId } = filter;
+    const { status, authority, urgency, laneId, ids } = filter;
     if (status !== undefined && status !== "all") choice(status, decisionStatuses, "status");
     if (authority !== undefined) choice(authority, decisionAuthorities, "authority");
     if (urgency !== undefined) choice(urgency, decisionUrgencies, "urgency");
     optionalText(laneId, "laneId");
+    if (ids !== undefined) {
+      if (ids.length > 100) throw new PlatformValidationError("at most 100 decision IDs are allowed");
+      if (ids.length === 0) return [];
+      for (const id of ids) pathIdentifier(id, "decision ID");
+    }
+    const uniqueIds = [...new Set(ids)];
+    const idFilter = uniqueIds.length === 0 ? "" : `AND id IN (${uniqueIds.map(() => "?").join(", ")})`;
     return this.all<DecisionRow>(`SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus FROM decision_read
       WHERE status = coalesce(?, status) AND authority = coalesce(?, authority)
         AND urgency = coalesce(?, urgency) AND (? = 0 OR lane_id IS ?)
+        ${idFilter}
       ORDER BY created_at DESC, id`, status === "all" ? null : status ?? null, authority ?? null, urgency ?? null,
-    laneId === undefined ? 0 : 1, laneId ?? null).map(decisionFromRow);
+    laneId === undefined ? 0 : 1, laneId ?? null, ...uniqueIds).map(decisionFromRow);
   }
 
   listDecisionEvents(decisionId: string): DecisionEvent[] {
@@ -2488,6 +2571,11 @@ export class PlatformStore {
         RETURNING ${goalColumns}`, id, input.laneId, input.statement, input.metricName, metricUnit,
       input.metricSource ?? null, input.metricCurrent ?? null, input.metricTarget, week, weeklyPlan, approvedDecisionId, time,
       Number(input.metricSource !== undefined));
+      if (approvedDecisionId !== null) {
+        this.db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at) VALUES (?, ?, ?)
+          ON CONFLICT(decision_id) DO UPDATE SET goal_id = excluded.goal_id, linked_at = excluded.linked_at`)
+          .run(approvedDecisionId, row.id, time);
+      }
       return goalFromRow(row);
     });
   }
@@ -2698,12 +2786,12 @@ export class PlatformStore {
       this.assertGenericDecisionWrite(decision);
       if (decision.status !== "pending") throw new DecisionStateError(id, decision.status, "resolve");
       const time = this.now();
-      const row = this.write<DecisionRow>(`UPDATE decision SET status = ?, decided_by = ?,
-        answer_json = ?, rationale = ?, decided_at = ? WHERE id = ? RETURNING ${decisionColumns}`,
+      this.db.prepare(`UPDATE decision SET status = ?, decided_by = ?,
+        answer_json = ?, rationale = ?, decided_at = ? WHERE id = ?`).run(
       status, callerThread, encode(note ?? null, "answer"), note ?? null, time, id);
       this.appendDecisionEvent(id, "answered", callerThread,
         { source: "lane_self", note: note ?? null }, time);
-      return decisionFromRow(row);
+      return this.getDecision(id)!;
     });
   }
 

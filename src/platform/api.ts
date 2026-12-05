@@ -12,16 +12,17 @@ import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
 import { spendMethodShares } from "./dashboard-spend.ts";
 import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeServer } from "./connector-edge.ts";
-import { loadOrCreateServerSigningKey } from "./connector-protocol.ts";
+import { loadOrCreateServerSigningKey, sha256Hex } from "./connector-protocol.ts";
 import { defaultConnectorT3TokenPath } from "./config.ts";
 import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.ts";
 import { startDecisionOutbox } from "./decision-outbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { GoalDriftConfigError, GoalDriftJudgeError, runGoalDriftAudit } from "./goal-drift.ts";
+import { hayekAssertionHeader, hayekDecisionActionAllowed, hayekPrefix, hayekRequestIdHeader, hayekRouteMethod, hayekWriteBodyLimit } from "./hayek-routes.ts";
 import { hostMetricsReader } from "./host-metrics.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
-import { M4WritePolicyError, createServerWritePolicyConfig, verifyOwnerActor, type OwnerIdentity } from "./m4-write-policy.ts";
+import { M4WritePolicyError, createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor, type OwnerIdentity } from "./m4-write-policy.ts";
 import { adoptionFreshness, liveSemonSpendIngestAt, qualityAuditFreshness, readFactoryFreshness, readLiveSemonCompleteness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { qualityAuditsReader } from "./quality-audits.ts";
@@ -300,6 +301,7 @@ export async function dispatchPlatformRequest(
     ]);
     return ok({
       ...readPlatformHealth(store, { now, zone }),
+      ownerActionSlo: store.readOwnerActionSlo(now),
       displayConfig,
       hasSemonDigest: digest !== null,
       timeZone: zone.timeZone,
@@ -331,7 +333,7 @@ export async function dispatchPlatformRequest(
     ]);
     const digest = store.latestSemonDigestCost(generatedAt);
     const live = readLiveSemonCompleteness(store, digest);
-    return ok({ ...readPlatformHealth(store, { now, zone }), generatedAt, displayConfig,
+    return ok({ ...readPlatformHealth(store, { now, zone }), generatedAt, displayConfig, ownerActionSlo: store.readOwnerActionSlo(now),
       hasSemonDigest: digest !== null,
       sourceFreshness: readSourceFreshness(store, now, readSemonFreshness(store, now, digest, live), qualityAudits),
       availability, hostMetrics, build: readouts.build,
@@ -369,7 +371,13 @@ export async function dispatchPlatformRequest(
     return ok(store.markAnnouncementReadAsOwner(decodeURIComponent(announcementRead), callerThread));
   }
   if (route === "/v1/decisions") {
-    if (get) return ok(store.listDecisions(Object.fromEntries(query) as DecisionFilter));
+    if (get) {
+      const ids = query.getAll("ids").flatMap((batch) => batch.split(","));
+      if (ids.includes("")) throw new PlatformValidationError("ids must be a comma-separated list of decision IDs");
+      query.delete("ids");
+      const filter = Object.fromEntries(query) as DecisionFilter;
+      return ok(store.listDecisions(ids.length === 0 ? filter : { ...filter, ids }));
+    }
     if (post) return created(store.createDecision(await body<CreateDecisionInput>()));
   }
   if (post && route === "/v1/decisions/self/create") {
@@ -387,7 +395,7 @@ export async function dispatchPlatformRequest(
     if (audit === null) throw new PlatformNotFoundError("decision audit not found");
     return ok(audit);
   }
-  const decision = /^\/v1\/decisions\/([^/]+)(?:\/(verify|answer|decide|supersede))?$/.exec(route);
+  const decision = /^\/v1\/decisions\/([^/]+)(?:\/(verify|answer|decide|supersede|follow-up-goal))?$/.exec(route);
   if (decision?.[1] !== undefined) {
     const id = decodeURIComponent(decision[1]);
     const action = decision[2];
@@ -404,6 +412,10 @@ export async function dispatchPlatformRequest(
       return ok(store.answerDecision(id, await body<AnswerDecisionInput>()));
     }
     if (post && action === "supersede") return ok(store.supersedeDecision(id, await body<SupersedeDecisionInput>()));
+    if (post && action === "follow-up-goal") {
+      const { goalId } = await body<{ goalId: string | null }>();
+      return ok(store.linkDecisionFollowUpGoal(id, goalId));
+    }
   }
   if (route === "/v1/lanes") {
     if (get) return ok(store.listLanes());
@@ -508,14 +520,14 @@ export async function dispatchPlatformRequest(
   throw new PlatformNotFoundError("route not found");
 }
 
-async function requestBody(request: IncomingMessage, allowEmpty = false): Promise<unknown> {
-  const tooLarge = () => new PlatformApiError(413, "request body exceeds 1 MiB");
-  if (Number(request.headers["content-length"]) > bodyLimit) throw tooLarge();
+async function requestBody(request: IncomingMessage, allowEmpty = false, limit = bodyLimit): Promise<unknown> {
+  const tooLarge = () => new PlatformApiError(413, `request body exceeds ${limit === bodyLimit ? "1 MiB" : "16 KiB"}`);
+  if (Number(request.headers["content-length"]) > limit) throw tooLarge();
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > bodyLimit) throw tooLarge();
+    if (size > limit) throw tooLarge();
     chunks.push(chunk);
   }
   if (allowEmpty && size === 0) return undefined;
@@ -581,7 +593,8 @@ export interface PlatformApiServer {
 }
 
 export async function startPlatformApiServer({
-  store, socketPath, env = process.env, fetchAccessJwks, connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
+  store, socketPath, env = process.env, fetchAccessJwks, fetchHayekAccessJwks = fetchAccessJwks, now = Date.now,
+  connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
   connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback,
   kirznerFetch = fetch, adoptionFeedFetch = fetch, semonFetch = fetch,
   ownerSubPinPath = env["OSTROM_M4_OWNER_SUB_FILE"] ?? join(stateDirectory(env), "owner-sub.pin"),
@@ -590,6 +603,8 @@ export async function startPlatformApiServer({
   socketPath: string;
   env?: NodeJS.ProcessEnv;
   fetchAccessJwks?: CloudflareAccessOptions["fetchJwks"];
+  fetchHayekAccessJwks?: CloudflareAccessOptions["fetchJwks"];
+  now?: () => number;
   connectorListen?: string | undefined;
   connectorHost?: string | undefined;
   externalInboxTrialOwner?: string;
@@ -621,6 +636,45 @@ export async function startPlatformApiServer({
     }
   } catch (error) {
     console.error("M4 owner routes disabled due to invalid Cloudflare Access configuration.", (error as Error).message);
+  }
+  const hayekAud = env["OSTROM_HAYEK_ACCESS_AUD"];
+  let verifyHayekAccess: typeof verifyAccess;
+  try {
+    if (hayekAud !== undefined) {
+      if (hayekAud === aud) throw new Error("Hayek and dashboard Cloudflare Access require separate audiences");
+      verifyHayekAccess = cloudflareAccessVerifier({
+        teamDomain: env["OSTROM_HAYEK_ACCESS_TEAM_DOMAIN"]?.trim() || teamDomain || "",
+        aud: hayekAud, now, clockSkewSeconds: 0,
+        ...(fetchHayekAccessJwks === undefined ? {} : { fetchJwks: fetchHayekAccessJwks }),
+      });
+    }
+  } catch (error) {
+    console.error("Hayek routes disabled due to invalid Cloudflare Access configuration.", (error as Error).message);
+  }
+  const hayekWriteReplay = new Map<string, number>();
+  function reserveHayekWriteReplay(requestIds: string[] | undefined, claims: Exclude<AccessClaims, false>,
+    route: string, decisionId: string, action: string): () => void {
+    const time = now();
+    if (claims.exp !== undefined && claims.exp <= time / 1000) throw new PlatformForbiddenError("Forbidden");
+    const requestId = requestIds?.[0];
+    if (requestIds !== undefined && (requestIds.length !== 1 || requestId === undefined ||
+        !/^[^\p{Cc}\p{Cf}]{1,128}$/u.test(requestId))) {
+      throw new PlatformValidationError("expected a single Hayek request ID of 1–128 non-control characters");
+    }
+    const keys: string[] = [];
+    if (requestId !== undefined) keys.push(`request:${sha256Hex(requestId)}`);
+    if (claims.jti) keys.push(`jwt:${sha256Hex(JSON.stringify([route, decisionId, action, claims.jti]))}`);
+    for (const [key, expiry] of hayekWriteReplay) {
+      if (expiry <= time) hayekWriteReplay.delete(key);
+    }
+    if (keys.some((key) => hayekWriteReplay.has(key))) {
+      throw new PlatformApiError(409, "Replayed Hayek request", "replay_detected");
+    }
+    // Retain live entries when full so earlier requests cannot be replayed.
+    if (hayekWriteReplay.size + keys.length > 10_000) throw new PlatformApiError(503, "Hayek replay cache is full");
+    const expiry = claims.exp === undefined ? time + 10 * 60_000 : Math.min(claims.exp * 1000, time + 86_400_000);
+    for (const key of keys) hayekWriteReplay.set(key, expiry);
+    return () => { for (const key of keys) hayekWriteReplay.delete(key); };
   }
   function authenticate(claims: AccessClaims | undefined, decisionWrite = false): string | OwnerIdentity | M4WritePolicyError {
     if (decisionWrite) {
@@ -711,6 +765,45 @@ export async function startPlatformApiServer({
   await readouts.readAvailability();
   const server = createServer(async (request, response) => {
     try {
+      const path = request.url ?? "/";
+      const pathname = path.split("?", 1)[0]!;
+      if (pathname.startsWith(hayekPrefix)) {
+        const method = hayekRouteMethod(pathname);
+        if (method === undefined) return reply(response, 404, { error: "Not found" });
+        if (request.method !== method) {
+          response.setHeader("Allow", method);
+          return reply(response, 405, { error: "Method not allowed" });
+        }
+        const headers = request.headersDistinct;
+        const claims = await verifyHayekAccess?.(headers[hayekAssertionHeader]);
+        if (!claims || !claims.email || !claims.sub) throw new PlatformForbiddenError("Forbidden");
+        const owner = verifyDecisionOwner({ email: claims.email, sub: claims.sub }, policy);
+        if (method === "GET") {
+          const result = await dispatchPlatformRequest(store, method, `/v1/${path.slice(hayekPrefix.length)}`, () => requestBody(request));
+          return reply(response, result.status, result.body);
+        }
+        if (!/^application\/json\s*(?:;|$)/i.test(request.headers["content-type"] ?? "")) {
+          throw new PlatformApiError(415, "Expected application/json");
+        }
+        const body = objectBody<Record<string, unknown>>(await requestBody(request, false, hayekWriteBodyLimit));
+        if (!hayekDecisionActionAllowed(pathname, body.action)) throw new PlatformForbiddenError("Forbidden");
+        const route = `/v1/${pathname.slice(hayekPrefix.length)}`;
+        if (!isOwnerDecisionWrite(route, body.action)) throw new PlatformValidationError("invalid decision ID");
+        const decisionId = route === "/v1/m4/confirmations"
+          ? (typeof body.decisionId === "string" ? body.decisionId.trim() : "")
+          : decodeURIComponent(route.match(/^\/v1\/m4\/decisions\/([^/]+)\/resolve$/)?.[1] ?? "");
+        const releaseReplay = reserveHayekWriteReplay(headers[hayekRequestIdHeader], claims, route, decisionId,
+          typeof body.action === "string" ? body.action : "");
+        let result: unknown;
+        try {
+          result = await control.write(route, body, owner, "hayek");
+        } catch (error) {
+          releaseReplay();
+          throw error;
+        }
+        if (route !== "/v1/m4/confirmations") decisionOutbox?.wake();
+        return reply(response, 200, result);
+      }
       const assertions = request.headersDistinct["cf-access-jwt-assertion"];
       let access: Promise<AccessClaims> | undefined;
       const requestAccess = () => externalInboxTrialOwner === undefined ? (access ??= verifyAccess?.(assertions)) : undefined;

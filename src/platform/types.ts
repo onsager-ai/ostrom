@@ -124,6 +124,8 @@ export interface GoalAuditEvent {
   createdAt: string;
 }
 
+export type FollowUpGoalStatus = "active" | "completed";
+
 export interface Decision {
   id: string;
   laneId: string | null;
@@ -138,12 +140,37 @@ export interface Decision {
   requestedBy: string;
   decidedBy: string | null;
   answer: JsonValue;
+  chosenOption: string | null;
+  followUpGoalId: string | null;
+  followUpGoalStatus: FollowUpGoalStatus | null;
   rationale: string | null;
   supersededById: string | null;
   createdAt: string;
   decidedAt: string | null;
   expiresAt?: string;
   ownerDeliveryStatus?: DecisionDeliveryStatus;
+}
+
+export interface OwnerActionSloWindow {
+  operatorActions: { succeeded: number; failed: number; denied: number };
+  decisionDeliveries: { delivered: number; failed: number; pending: number };
+  good: number;
+  bad: number;
+  total: number;
+  successRatePct: number | null;
+  errorBudgetAllowedFailures: number;
+  burnRate: number;
+  errorBudgetConsumedPct: number;
+  errorBudgetRemainingPct: number;
+  status: "no_data" | "healthy" | "burning" | "exhausted";
+}
+
+export interface OwnerActionSloSummary {
+  targetPct: number;
+  errorBudgetTotalPct: number;
+  window24h: OwnerActionSloWindow;
+  window7d: OwnerActionSloWindow;
+  window30d: OwnerActionSloWindow;
 }
 
 export type DecisionDeliveryStatus = "pending" | "pending_retry" | "delivered" | "failed";

@@ -97,7 +97,7 @@ const operatorAuditIndexesAndTriggers = `
     BEGIN SELECT RAISE(ABORT, 'operator_audit_log is append-only'); END;
 `;
 
-const decisionReadView = `
+export const decisionReadView = `
   CREATE VIEW decision_read AS
     SELECT d.id, d.lane_id, d.authority, d.category, d.urgency, d.title, d.evidence_json, d.recommendation,
       d.options_json, CASE WHEN r.audit_id IS NULL THEN d.status ELSE 'retracted' END AS status, d.requested_by,
@@ -1149,6 +1149,42 @@ ${operatorAuditIndexesAndTriggers}
   CREATE INDEX IF NOT EXISTS idx_agent_host_connector ON agent(host_id, connector_kind);
   CREATE INDEX IF NOT EXISTS idx_t3_pending_wait_host_thread ON t3_pending_wait(host_id, thread_id);
   CREATE INDEX IF NOT EXISTS idx_t3_thread_pr_host_thread ON t3_thread_pr(host_id, thread_id);
+  `,
+  `
+  CREATE TABLE decision_follow_up_goal (
+    decision_id TEXT PRIMARY KEY REFERENCES decision(id),
+    goal_id TEXT NOT NULL REFERENCES goal(id),
+    linked_at TEXT NOT NULL
+  ) STRICT, WITHOUT ROWID;
+  CREATE INDEX idx_decision_follow_up_goal_id ON decision_follow_up_goal(goal_id);
+  DROP VIEW decision_read;
+  CREATE VIEW decision_read AS
+    SELECT d.id, d.lane_id, d.authority, d.category, d.urgency, d.title, d.evidence_json, d.recommendation,
+      d.options_json, CASE WHEN r.audit_id IS NULL THEN d.status ELSE 'retracted' END AS status, d.requested_by,
+      d.decided_by, d.answer_json, d.rationale, d.superseded_by_id, d.created_at, d.decided_at, d.expires_at,
+      o.delivery_status, fg.goal_id AS follow_up_goal_id,
+      CASE WHEN g.id IS NULL THEN NULL WHEN g.completed_at IS NOT NULL THEN 'completed' ELSE 'active' END AS follow_up_goal_status
+    FROM decision d
+    LEFT JOIN decision_audit a ON a.decision_id = d.id AND a.action <> 'retracted'
+    LEFT JOIN decision_audit r ON r.retracts_audit_id = a.audit_id
+    LEFT JOIN decision_outbox o ON o.audit_id = coalesce(r.audit_id, a.audit_id)
+    LEFT JOIN decision_follow_up_goal fg ON fg.decision_id = d.id
+    LEFT JOIN goal g ON g.id = fg.goal_id;
+
+  ALTER TABLE operator_audit_log RENAME TO operator_audit_log_v45;
+  ${operatorAuditTable(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))",
+    `, 'lifecycle', 'decision_approve', 'decision_defer', 'decision_resolve', 'connector_pair_approve', 'connector_pair_deny', 'credential_ttl_update', 'decision_reply', 'external_inbox_approve', 'external_inbox_reject', 'external_inbox_quarantine_drop', ${telegramActions}`,
+    "'intent', 'succeeded', 'blocked', 'failed', 'denied'",
+    ` OR action IN ('decision_approve', 'decision_defer', 'decision_reply') OR action IN ('credential_ttl_update', 'connector_pair_approve', 'connector_pair_deny') OR action IN ('external_inbox_approve', 'external_inbox_reject', 'external_inbox_quarantine_drop') OR action IN (${telegramActions})
+      OR (action = 'decision_resolve' AND json_extract(detail_json, '$.channel') IS 'hayek')`)}
+  INSERT INTO operator_audit_log
+    (id, occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode,
+      reason, client_request_id, outcome, detail_json)
+  SELECT id, occurred_at, actor, connector_kind, host_id, target_session_id, action, delivery_mode,
+    reason, client_request_id, outcome, detail_json
+  FROM operator_audit_log_v45;
+  DROP TABLE operator_audit_log_v45;
+  ${operatorAuditIndexesAndTriggers}
   `,
 ];
 
