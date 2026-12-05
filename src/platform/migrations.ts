@@ -1186,6 +1186,28 @@ ${operatorAuditIndexesAndTriggers}
   DROP TABLE operator_audit_log_v45;
   ${operatorAuditIndexesAndTriggers}
   `,
+  `
+  CREATE TABLE capability_write_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    occurred_at TEXT NOT NULL,
+    capability_id TEXT NOT NULL,
+    capability_name TEXT NOT NULL,
+    interface TEXT NOT NULL CHECK (interface IN ('cli', 'mcp', 'http', 'hayek')),
+    actor TEXT NOT NULL,
+    target_id TEXT,
+    outcome TEXT NOT NULL CHECK (outcome IN ('succeeded', 'failed')),
+    error_code TEXT
+  ) STRICT;
+  CREATE INDEX capability_write_audit_by_time ON capability_write_audit(occurred_at DESC, id DESC);
+  CREATE TRIGGER capability_write_audit_no_update BEFORE UPDATE ON capability_write_audit
+    BEGIN SELECT RAISE(ABORT, 'capability_write_audit is append-only'); END;
+  CREATE TRIGGER capability_write_audit_no_delete BEFORE DELETE ON capability_write_audit
+    BEGIN SELECT RAISE(ABORT, 'capability_write_audit is append-only'); END;
+  -- REPLACE can skip DELETE triggers when recursive triggers are disabled.
+  CREATE TRIGGER capability_write_audit_no_replace BEFORE INSERT ON capability_write_audit
+    WHEN EXISTS (SELECT 1 FROM capability_write_audit WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, 'capability_write_audit is append-only'); END;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

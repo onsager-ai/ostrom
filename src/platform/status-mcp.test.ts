@@ -181,13 +181,19 @@ test("status MCP OAuth, transport and tool discovery", async () => {
         const origin = "https://dashboard.example.test";
         store.recordOwnerDecision(decision.id, "defer", owner, confirmationToken, note, origin);
         const { audit_id, confirmed_at, decision_sha256 } = store.pendingDecisionDeliveries()[0]!;
-        const verify = async (id: string) => (await json<{ result: { isError?: boolean; content: [{ text: string }] } }>(
-          await rpc(token, "tools/call", { name: "decision_verify", arguments: { audit_id: id } }))).result;
+        const verify = async (id: string, expectedAction?: "approved" | "deferred") =>
+          (await json<{ result: { isError?: boolean; content: [{ text: string }] } }>(
+            await rpc(token, "tools/call", { name: "decision_verify", arguments: { audit_id: id, expected_action: expectedAction } }))).result;
         const found = await verify(audit_id);
         assert.equal(found.isError, undefined);
         assert.deepEqual(JSON.parse(found.content[0].text), {
           audit_id, decision_id: decision.id, action: "deferred", active: true, decision_sha256, created_at: confirmed_at,
         });
+        const expected = JSON.parse((await verify(audit_id, "deferred")).content[0].text);
+        assert.deepEqual(expected, { ...JSON.parse(found.content[0].text), valid: true });
+        const mismatch = JSON.parse((await verify(audit_id, "approved")).content[0].text);
+        assert.equal(mismatch.valid, false);
+        assert.match(mismatch.reason, /expected 'approved'/);
         const serialized = JSON.stringify(found);
         for (const value of ["actor", "sub", "email", "note", "client_origin", actor.sub, actor.email, note, origin]) {
           assert(!serialized.includes(value), `decision_verify exposed ${value}`);

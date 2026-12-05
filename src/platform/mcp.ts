@@ -1,0 +1,204 @@
+import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
+
+import { apiError, defaultPlatformSocketPath, dispatchPlatformRequest, platformCallerHeaders, PlatformApiClient, PlatformApiError } from "./api.ts";
+import {
+  callerIdentityFields, capabilities, mcpToolDefinitions, resolveCapabilityRoute,
+} from "./capabilities.ts";
+import type { Capability, JsonSchema } from "./capabilities.ts";
+import { remoteTransport } from "./cli-transport.ts";
+import type { SshRunner } from "./cli-transport.ts";
+import type { PlatformStore } from "./store.ts";
+
+const protocolVersion = "2025-06-18";
+const protocolVersions = [protocolVersion, "2026-07-28"];
+const tools = mcpToolDefinitions("operator");
+const operators = new Map(capabilities.flatMap((entry) =>
+  "tool" in entry.mcp ? [[entry.mcp.tool, entry] as const] : []));
+
+type RpcId = string | number | null;
+type JsonObject = Record<string, unknown>;
+type Handler = (request: unknown) => Promise<unknown>;
+
+function object(value: unknown): JsonObject | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as JsonObject : undefined;
+}
+
+function invalidValue(value: unknown, schema: JsonSchema, field: string): string | undefined {
+  if (schema === true) return;
+  if (schema.anyOf && !schema.anyOf.some((option) => invalidValue(value, option, field) === undefined)) {
+    return `${field} does not match the allowed types`;
+  }
+  switch (schema.type) {
+    case "object": {
+      const entries = object(value);
+      if (!entries) return `${field} must be an object`;
+      for (const required of schema.required ?? []) {
+        if (!Object.hasOwn(entries, required)) return `${field}.${required} is required`;
+      }
+      for (const [key, entry] of Object.entries(entries)) {
+        const property = schema.properties && Object.hasOwn(schema.properties, key) ? schema.properties[key] : undefined;
+        if (!property && schema.additionalProperties === false) return `Unknown argument: ${field}.${key}`;
+        const issue = property && invalidValue(entry, property, `${field}.${key}`);
+        if (issue) return issue;
+      }
+      break;
+    }
+    case "array": {
+      if (!Array.isArray(value)) return `${field} must be an array`;
+      if (schema.items) {
+        for (const [index, entry] of value.entries()) {
+          const issue = invalidValue(entry, schema.items, `${field}[${index}]`);
+          if (issue) return issue;
+        }
+      }
+      break;
+    }
+    case "string":
+      if (typeof value !== "string") return `${field} must be a string`;
+      if (schema.enum && !schema.enum.includes(value)) return `${field} must be one of: ${schema.enum.join(", ")}`;
+      if (value.length < (schema.minLength ?? 0) || value.length > (schema.maxLength ?? Infinity)) {
+        return `${field} has an invalid length`;
+      }
+      break;
+    case "number":
+    case "integer":
+      if (typeof value !== "number" || !Number.isFinite(value) || (schema.type === "integer" && !Number.isInteger(value))) {
+        return `${field} must be a finite ${schema.type}`;
+      }
+      if (schema.minimum !== undefined && value < schema.minimum) return `${field} must be at least ${schema.minimum}`;
+      break;
+    case "boolean":
+      if (typeof value !== "boolean") return `${field} must be boolean`;
+      break;
+    case "null":
+      if (value !== null) return `${field} must be null`;
+      break;
+  }
+  return undefined;
+}
+
+function operatorRequest(entry: Capability, args: JsonObject) {
+  if ("exception" in entry.http || "exception" in entry.mcp) throw new Error("Missing operator route");
+  const route = entry.name === "factory_analytics" && args.summary === true
+    ? entry.http.altPaths![0]! : entry.mcp.route ?? entry.http.path;
+  const { method, path } = resolveCapabilityRoute(entry.http.method, route);
+  const fields = { ...args };
+  const pathname = path.replace(/:([a-zA-Z_]+)/g, (_, key: string) => {
+    const value = String(fields[key]);
+    delete fields[key];
+    return encodeURIComponent(value);
+  });
+  if (method === "GET") {
+    if (entry.name === "factory_analytics") delete fields.summary;
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(fields)) query.set(key, String(value));
+    return { method, path: query.size ? `${pathname}?${query}` : pathname };
+  }
+  if (entry.http.action !== undefined) fields.action = entry.http.action;
+  if (entry.name === "decision_resolve") fields.status ??= "resolved";
+  return { method, path: pathname, body: fields };
+}
+
+function rpcError(id: RpcId, code: number, message: string, data?: unknown) {
+  return { jsonrpc: "2.0", id, error: { code, message, ...(data === undefined ? {} : { data }) } };
+}
+
+function content(data: unknown, isError = false) {
+  return { ...(isError ? { isError } : {}), content: [{ type: "text", text: JSON.stringify(data) }] };
+}
+
+interface OperatorOptions {
+  store?: PlatformStore | undefined;
+  socketPath?: string | undefined;
+  local?: boolean | undefined;
+  env?: NodeJS.ProcessEnv | undefined;
+  ssh?: SshRunner | undefined;
+}
+
+/** Operator-only MCP. The caller identity is bound to the process at creation. */
+export function createOperatorMcpHandler({
+  store, socketPath, local, env = process.env, ssh,
+}: OperatorOptions = {}): Handler {
+  const headers = platformCallerHeaders("mcp", env);
+  const callerThread = headers["x-ostrom-caller-thread"];
+  const socket = socketPath ?? defaultPlatformSocketPath(env);
+  const remote = store || socketPath !== undefined || local ? undefined : remoteTransport(socket, env, ssh);
+  const client = new PlatformApiClient(socket);
+  return async (value) => {
+    const rpc = object(value);
+    const rawId = rpc?.id;
+    if (rpc?.jsonrpc !== "2.0" || typeof rpc.method !== "string" ||
+      (rawId !== undefined && rawId !== null && typeof rawId !== "number" && typeof rawId !== "string")) {
+      return rpcError(null, -32600, "Invalid Request");
+    }
+    if (rawId === undefined) return undefined;
+    const result = (data: unknown) => ({ jsonrpc: "2.0", id: rawId, result: data });
+    const params = object(rpc.params);
+    switch (rpc.method) {
+      case "initialize": {
+        if (typeof params?.protocolVersion !== "string") return rpcError(rawId, -32602, "Invalid params");
+        return result({
+          protocolVersion: protocolVersions.includes(params.protocolVersion) ? params.protocolVersion : protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: "ostrom-operator", version: "1.0.0" },
+        });
+      }
+      case "ping": return result({});
+      case "tools/list": return result({ tools });
+      case "tools/call": {
+        const entry = typeof params?.name === "string" ? operators.get(params.name) : undefined;
+        if (!entry) return rpcError(rawId, -32602, "Unknown tool");
+        const args = params?.arguments === undefined ? {} : object(params.arguments);
+        if (!args) return rpcError(rawId, -32602, "Invalid tool arguments");
+        if (callerIdentityFields.some((key) => Object.hasOwn(args, key))) {
+          const failure = new PlatformApiError(403, "caller identity fields are supplied by the authenticated session",
+            "caller_identity_forbidden", "Remove identity fields from the tool arguments.");
+          return rpcError(rawId, -32602, failure.message, failure.payload());
+        }
+        const issue = invalidValue(args, entry.inputSchema, "arguments");
+        if (issue !== undefined) return rpcError(rawId, -32602, issue);
+        try {
+          if (entry.permission === "lane_owner" && callerThread === undefined) {
+            throw new PlatformApiError(403, "authenticated caller thread is required", "caller_identity_required",
+              "Start Ostrom from the registered lane owner’s T3 session.");
+          }
+          if (remote !== undefined) {
+            // Send the same validated call to the remote operator MCP over SSH stdin.
+            // Reusing its handler keeps self writes and audit attribution identical to local calls.
+            const response = remote(["--json", "mcp", "--local"], `${JSON.stringify(rpc)}\n`, callerThread ?? "");
+            if (response.status !== 0) {
+              throw new PlatformApiError(503, response.stderr.trim() || "Remote Ostrom MCP failed", "remote_unavailable",
+                "Check SSH access and the installed Ostrom version on the platform host.");
+            }
+            return JSON.parse(response.stdout) as unknown;
+          }
+          const { method, path, body } = operatorRequest(entry, args);
+          const data = store === undefined ? await client.request(method, path, body, headers)
+            : (await dispatchPlatformRequest(store, method, path, async () => body, undefined, undefined, { headers, env })).body;
+          return result(content(data));
+        } catch (error) {
+          return result(content(apiError(error).payload(), true));
+        }
+      }
+      default: return rpcError(rawId, -32601, "Method not found");
+    }
+  };
+}
+
+export async function runStdioMcp(handler: Handler, {
+  input = process.stdin, output = process.stdout,
+}: { input?: Readable; output?: { write(text: string): unknown } } = {}): Promise<void> {
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  for await (const line of lines) {
+    let request: unknown;
+    try {
+      request = JSON.parse(line);
+    } catch {
+      output.write(`${JSON.stringify(rpcError(null, -32700, "Parse error"))}\n`);
+      continue;
+    }
+    const response = await handler(request);
+    if (response !== undefined) output.write(`${JSON.stringify(response)}\n`);
+  }
+}

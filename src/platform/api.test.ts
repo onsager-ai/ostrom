@@ -815,7 +815,7 @@ test("invalid JSON, values, and oversized bodies return JSON errors", async (t) 
     await rawPost(socketPath, "/v1/decisions", " ".repeat(bytes)),
   ]) {
     assert.deepEqual(result, {
-      status: 413, contentType: "application/json", data: { error: "request body exceeds 1 MiB" },
+      status: 413, contentType: "application/json", data: { error: "request body exceeds 1 MiB", code: "payload_too_large", fix: "Reduce the request size and retry." },
     });
   }
   assert.deepEqual(store.listDecisions(), []);

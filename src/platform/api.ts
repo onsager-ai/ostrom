@@ -1,13 +1,15 @@
 import { chmodSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
 import { syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
 import { availabilityReader } from "./availability.ts";
 import { readSpendSummary } from "./budget-observer.ts";
 import { readPlatformBuild, unknownBuild, type PlatformBuild } from "./build.ts";
+import { callerIdentityFields, matchCapabilityWrite } from "./capabilities.ts";
+import type { CapabilityMethod as Method } from "./capabilities.ts";
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
 import { spendMethodShares } from "./dashboard-spend.ts";
@@ -41,7 +43,7 @@ import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import type {
   AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FactoryResponse, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
-  AddCheckpointInput, CreateAnnouncementInput,
+  AddCheckpointInput, CapabilityInterface, CreateAnnouncementInput, DecisionAudit,
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
@@ -58,21 +60,148 @@ const defaultReadouts: Readouts = {
   build: unknownBuild, readAvailability: availabilityReader(), readHostMetrics: async () => null,
   readQualityAudits: async () => [],
 };
-type Method = "GET" | "POST" | "PUT" | "PATCH";
 type AccessClaims = Awaited<ReturnType<ReturnType<typeof cloudflareAccessVerifier>>>;
 export const collectKirznerSocketPath = "/internal/adoption/collect-kirzner";
 export const collectFeedsSocketPath = "/internal/adoption/collect-feeds";
 
+const errorDefaults: Readonly<Record<number, readonly [string, string]>> = {
+  400: ["invalid_request", "Correct the request using the command help or capability reference."],
+  401: ["authentication_required", "Sign in with the authorized account and retry."],
+  403: ["forbidden", "Use the account or lane session authorized for this operation."],
+  404: ["not_found", "Check the route and the resource ID, or list the available resources."],
+  405: ["method_not_allowed", "Use the HTTP method listed for this capability."],
+  409: ["conflict", "Read the current resource state before trying again."],
+  410: ["expired", "Use an active resource or create a new request."],
+  413: ["payload_too_large", "Reduce the request size and retry."],
+  415: ["unsupported_media_type", "Send the request with Content-Type: application/json."],
+  502: ["upstream_error", "Check the upstream service and its configuration before retrying."],
+  503: ["platform_unavailable", "Check that the platform daemon is running and reachable."],
+};
+const identityFix = "Start Ostrom from the registered lane owner’s T3 session.";
+
 export class PlatformApiError extends Error {
   readonly status: number;
-  readonly code: string | undefined;
+  readonly code: string;
+  readonly fix: string;
 
-  constructor(status: number, message: string, code?: string) {
+  constructor(status: number, message: string, code?: string, fix?: string) {
     super(message);
     this.name = "PlatformApiError";
     this.status = status;
-    this.code = code;
+    const [defaultCode, defaultFix] = errorDefaults[status] ?? ["internal_error", "Check the platform daemon logs before retrying."];
+    this.code = code || defaultCode;
+    this.fix = fix || defaultFix;
   }
+
+  payload() {
+    return { error: this.message, code: this.code, fix: this.fix };
+  }
+}
+
+export function platformCallerHeaders(surface: "cli" | "mcp", env: NodeJS.ProcessEnv): Record<string, string> {
+  const thread = env["T3CODE_THREAD_ID"]?.trim();
+  return {
+    "x-ostrom-interface": surface,
+    ...(thread ? { "x-ostrom-caller-thread": thread } : {}),
+    "x-ostrom-caller-actor": thread || userInfo().username,
+  };
+}
+
+type RequestHeaders = Readonly<Record<string, string | readonly string[] | undefined>>;
+type RequestIdentity = {
+  interface: CapabilityInterface;
+  actor?: string;
+  thread?: string;
+  payload?: unknown;
+};
+
+function parseRequestIdentity(headers: RequestHeaders, identity: RequestIdentity): void {
+  const one = (name: string) => {
+    const values = Object.entries(headers).flatMap(([key, value]) =>
+      key.toLowerCase() !== name || value === undefined ? [] : typeof value === "string" ? [value] : value);
+    if (values.length > 1) throw new PlatformValidationError(`duplicate ${name}`);
+    return values[0]?.trim();
+  };
+  const surface = one("x-ostrom-interface") ?? "http";
+  if (surface !== "cli" && surface !== "mcp" && surface !== "http") {
+    throw new PlatformValidationError("X-Ostrom-Interface must be cli, mcp or http");
+  }
+  identity.interface = surface;
+  // The 0600 Unix socket is restricted to the operator account. The dashboard and
+  // Hayek proxies construct their own upstream headers and do not forward these fields.
+  const thread = one("x-ostrom-caller-thread");
+  const actor = one("x-ostrom-caller-actor");
+  if (thread) identity.thread = thread;
+  const principal = thread || actor;
+  if (principal) identity.actor = principal;
+}
+
+function callerThread(input: { callerThread?: string }, identity: RequestIdentity): string {
+  if (identity.thread !== undefined) {
+    if (input.callerThread !== undefined && input.callerThread !== identity.thread) {
+      throw new PlatformApiError(403, "callerThread does not match authenticated caller",
+        "caller_identity_forbidden", "Remove callerThread from the body or use the matching T3 session.");
+    }
+    return identity.thread;
+  }
+  if (identity.interface !== "mcp" && input.callerThread !== undefined) return input.callerThread;
+  throw new PlatformApiError(403, "authenticated caller thread is required", "caller_identity_required", identityFix);
+}
+
+function callerActor(identity: RequestIdentity): string {
+  if (identity.actor) return identity.actor;
+  throw new PlatformApiError(403, "authenticated caller actor is required", "caller_identity_required", "Start the operator MCP from an authenticated OS session.");
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown> : undefined;
+}
+
+function validateMcpWriteIdentity(payload: unknown, identity: RequestIdentity): void {
+  const input = record(payload);
+  if (identity.interface === "mcp" && input && callerIdentityFields.some((key) => Object.hasOwn(input, key))) {
+    throw new PlatformApiError(403, "caller identity fields are supplied by the authenticated session",
+      "caller_identity_forbidden", "Remove identity fields from the request body.");
+  }
+}
+
+type PlatformResponse = { status: number; body: unknown };
+async function auditCapabilityWrite(store: PlatformStore, method: string | undefined, path: string,
+  identity: RequestIdentity, operation: () => Promise<PlatformResponse>): Promise<PlatformResponse> {
+  if (matchCapabilityWrite(method, path) === undefined) return operation();
+  function append(outcome: "succeeded" | "failed", errorCode: string | null, result?: unknown) {
+    const payload = record(identity.payload);
+    const match = matchCapabilityWrite(method, path, payload?.action)!;
+    const reportedId = record(result)?.id ?? payload?.decisionId ?? payload?.hostId
+      ?? payload?.sessionId ?? payload?.slug ?? payload?.id ?? payload?.laneSlug;
+    const targetId = match.target === undefined
+      ? typeof reportedId === "string" ? reportedId : null
+      : decodeAuditTarget(match.target);
+    store.recordCapabilityWriteAudit({
+      capabilityId: match.capabilityId, capabilityName: match.capabilityName,
+      interface: identity.interface, actor: identity.actor ?? "operator socket", targetId, outcome, errorCode,
+    });
+  }
+  let result: PlatformResponse;
+  try {
+    result = await operation();
+  } catch (error) {
+    append("failed", apiError(error).code);
+    throw error;
+  }
+  try {
+    append("succeeded", null, result.body);
+  } catch {
+    throw new PlatformApiError(500, "The write succeeded, but the success audit could not be written",
+      "audit_write_failed", "Read the current state and inspect the audit store before retrying.");
+  }
+  return result;
+}
+
+function decodeAuditTarget(encoded: string): string {
+  try { return decodeURIComponent(encoded); }
+  catch { return encoded; }
 }
 
 function stateDirectory(env: NodeJS.ProcessEnv): string {
@@ -103,6 +232,12 @@ function objectBody<T extends object>(body: unknown): T {
   return body as T;
 }
 
+export function decisionAuditMismatch(audit: Pick<DecisionAudit, "active" | "action">, expected: "approved" | "deferred"): string | undefined {
+  if (!audit.active) return "Decision audit is inactive (retracted)";
+  if (audit.action !== expected) return `Decision audit action is '${audit.action}', expected '${expected}'`;
+  return undefined;
+}
+
 function feedLimit(query: URLSearchParams): number | undefined {
   const limit = query.get("limit");
   if (limit === null) return undefined;
@@ -117,16 +252,38 @@ function querySwitch(query: URLSearchParams, key: string): boolean {
   throw new PlatformValidationError(`invalid ${key}: expected a boolean`);
 }
 
+interface M4Dispatch {
+  control: M4Control;
+  authenticate: (decisionWrite?: boolean) => Promise<string | OwnerIdentity | M4WritePolicyError>;
+  headers?: IncomingMessage["headersDistinct"];
+  decisionRecorded?: () => void;
+}
+interface PlatformRequestOptions {
+  headers?: RequestHeaders;
+  env?: NodeJS.ProcessEnv;
+  semonFetch?: typeof fetch;
+}
+
 export async function dispatchPlatformRequest(
   store: PlatformStore, method: string | undefined, path: string, readBody: (allowEmpty?: boolean) => Promise<unknown>,
-  m4?: {
-    control: M4Control;
-    authenticate: (decisionWrite?: boolean) => Promise<string | OwnerIdentity | M4WritePolicyError>;
-    headers?: IncomingMessage["headersDistinct"];
-    decisionRecorded?: () => void;
-  },
-  readouts: Readouts = defaultReadouts,
-): Promise<{ status: number; body: unknown }> {
+  m4?: M4Dispatch, readouts: Readouts = defaultReadouts, options: PlatformRequestOptions = {},
+): Promise<PlatformResponse> {
+  const identity: RequestIdentity = { interface: "http" };
+  return auditCapabilityWrite(store, method, path, identity, () => {
+    parseRequestIdentity(options.headers ?? {}, identity);
+    return dispatch(store, method, path, async (allowEmpty) => {
+      const payload = await readBody(allowEmpty);
+      identity.payload = payload;
+      validateMcpWriteIdentity(payload, identity);
+      return payload;
+    }, m4, readouts, identity, options);
+  });
+}
+
+async function dispatch(
+  store: PlatformStore, method: string | undefined, path: string, readBody: (allowEmpty?: boolean) => Promise<unknown>,
+  m4: M4Dispatch | undefined, readouts: Readouts, identity: RequestIdentity, options: PlatformRequestOptions,
+): Promise<PlatformResponse> {
   // Split the query before decoding identifiers so dot segments reach store validation.
   const separator = path.indexOf("?");
   const route = separator === -1 ? path : path.slice(0, separator);
@@ -140,19 +297,22 @@ export async function dispatchPlatformRequest(
 
   if (get && route === "/v1/health") return ok({ ok: true });
   if (m4 !== undefined && post && isM4WriteRoute(route)) {
+    identity.actor = "unverified";
     const data = await body<Record<string, unknown>>();
     if (isOwnerDecisionWrite(route, data.action)) {
-      const identity = await m4.authenticate(true);
+      const owner = await m4.authenticate(true);
+      if (!(owner instanceof M4WritePolicyError)) identity.actor = typeof owner === "string" ? owner : owner.email;
       const headers = m4.headers ?? {};
       const dashboardOrigin = headers[dashboardOriginHeader];
       const origin = decisionRequestOrigin(headers, dashboardOrigin?.length === 1 ? dashboardOrigin[0] : undefined);
       if (origin === null) throw new PlatformForbiddenError("decision requires a same-origin dashboard request");
-      const record = await m4.control.write(route, data, identity, origin);
+      const record = await m4.control.write(route, data, owner, origin);
       if (route !== "/v1/m4/confirmations") m4.decisionRecorded?.();
       return ok(record);
     }
-    const identity = await m4.authenticate();
-    return ok(await m4.control.write(route, identity instanceof M4WritePolicyError ? { action: data.action } : data, identity));
+    const owner = await m4.authenticate();
+    if (!(owner instanceof M4WritePolicyError)) identity.actor = typeof owner === "string" ? owner : owner.email;
+    return ok(await m4.control.write(route, owner instanceof M4WritePolicyError ? { action: data.action } : data, owner));
   }
   const hostRead = get ? /^\/v1\/m4\/hosts\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(projects|models|sessions)$/.exec(route) : null;
   const auditRead = get && route === "/v1/m4/audit";
@@ -196,6 +356,24 @@ export async function dispatchPlatformRequest(
   if (get && route === "/v1/owner-interactions") return ok(store.readOwnerInteractionSummary());
   if (post && (route === "/v1/owner-interactions/rollups" || route === "/v1/owner-interactions/rollup")) {
     return ok(store.upsertOwnerInteractionRollup(await body<OwnerInteractionRollupInput>()));
+  }
+  if (post && route === "/v1/semon/sync") {
+    let input = await readBody();
+    if (identity.interface === "mcp") {
+      const env = options.env ?? process.env;
+      const baseUrl = env["OSTROM_SEMON_BASE_URL"];
+      const tokenFile = env["OSTROM_SEMON_TOKEN_FILE"];
+      if (!baseUrl || !tokenFile) {
+        throw new PlatformApiError(400, "Semon sync credentials are not configured", "semon_sync_unconfigured",
+          "Set OSTROM_SEMON_BASE_URL and OSTROM_SEMON_TOKEN_FILE on the platform host.");
+      }
+      const data = objectBody<Record<string, unknown>>(input);
+      if (Object.keys(data).some((key) => key !== "endpoints")) {
+        throw new PlatformValidationError("MCP Semon sync accepts only an endpoints filter");
+      }
+      input = { baseUrl, tokenFile, endpoints: data.endpoints };
+    }
+    return ok(await syncSemonAnalytics(store, input, { fetcher: options.semonFetch ?? fetch }));
   }
   if (get && route === "/v1/semon/analytics") return ok(readSemonAnalytics(store));
   if (get && route === "/v1/semon/parity") {
@@ -347,7 +525,7 @@ export async function dispatchPlatformRequest(
   }
   if (post && route === "/v1/checkpoints/self") {
     const input = await body<AddCheckpointInput & { callerThread: string }>();
-    return created(store.addCheckpointAsOwner(input.callerThread, input));
+    return created(store.addCheckpointAsOwner(callerThread(input, identity), input));
   }
   if (get && route === "/v1/checkpoints") {
     return ok(store.listCheckpoints({
@@ -357,18 +535,21 @@ export async function dispatchPlatformRequest(
   }
   if (post && route === "/v1/announcements/self") {
     const input = await body<CreateAnnouncementInput & { callerThread: string }>();
-    return created(store.createAnnouncementAsOwner(input.callerThread, input));
+    return created(store.createAnnouncementAsOwner(callerThread(input, identity), input));
   }
   if (get && route === "/v1/announcements") {
     return ok(store.listAnnouncements({
-      laneSlug: query.get("lane") ?? undefined, callerThread: query.get("callerThread") ?? undefined,
+      laneSlug: query.get("lane") ?? undefined,
+      callerThread: identity.interface === "mcp"
+        ? (querySwitch(query, "unread") && !query.has("lane") ? identity.thread : undefined)
+        : query.get("callerThread") ?? undefined,
       unreadOnly: querySwitch(query, "unread"), includeExpired: querySwitch(query, "includeExpired"), limit: feedLimit(query),
     }));
   }
   const announcementRead = post ? /^\/v1\/announcements\/([^/]+)\/self-read$/.exec(route)?.[1] : undefined;
   if (announcementRead !== undefined) {
-    const { callerThread } = await body<{ callerThread: string }>();
-    return ok(store.markAnnouncementReadAsOwner(decodeURIComponent(announcementRead), callerThread));
+    const input = await body<{ callerThread?: string }>();
+    return ok(store.markAnnouncementReadAsOwner(decodeURIComponent(announcementRead), callerThread(input, identity)));
   }
   if (route === "/v1/decisions") {
     if (get) {
@@ -382,18 +563,22 @@ export async function dispatchPlatformRequest(
   }
   if (post && route === "/v1/decisions/self/create") {
     const input = await body<{ callerThread: string; laneSlug?: string } & CreateDecisionInput>();
-    return ok(store.createDecisionAsOwner(input.callerThread, input));
+    return ok(store.createDecisionAsOwner(callerThread(input, identity), input));
   }
   const selfResolve = post ? /^\/v1\/decisions\/([^/]+)\/self-resolve$/.exec(route) : null;
   if (selfResolve?.[1] !== undefined) {
     const input = await body<{ callerThread: string; status: "resolved" | "retracted"; note?: string }>();
-    return ok(store.resolveDecisionAsOwner(decodeURIComponent(selfResolve[1]), input.callerThread, input.status, input.note));
+    return ok(store.resolveDecisionAsOwner(decodeURIComponent(selfResolve[1]), callerThread(input, identity), input.status, input.note));
   }
   const auditId = get ? /^\/v1\/decisions\/audit\/([^/]+)$/.exec(route)?.[1] : undefined;
   if (auditId !== undefined) {
     const audit = store.verifyDecisionAudit(decodeURIComponent(auditId));
     if (audit === null) throw new PlatformNotFoundError("decision audit not found");
-    return ok(audit);
+    const expected = query.get("expected_action");
+    if (expected === null) return ok(audit);
+    if (expected !== "approved" && expected !== "deferred") throw new PlatformValidationError("invalid expected_action");
+    const reason = decisionAuditMismatch(audit, expected);
+    return ok({ ...audit, valid: reason === undefined, ...(reason === undefined ? {} : { reason }) });
   }
   const decision = /^\/v1\/decisions\/([^/]+)(?:\/(verify|answer|decide|supersede|follow-up-goal))?$/.exec(route);
   if (decision?.[1] !== undefined) {
@@ -406,12 +591,13 @@ export async function dispatchPlatformRequest(
       return ok(entry);
     }
     if (post && (action === "answer" || action === "decide")) {
-      // M1 reserves the 0700-directory/0600 write socket and direct SQLite access for the
-      // operator/Chief PM OS account. decidedBy is an attestation. Derive caller identity
-      // before allowing Manager writes from other principals.
-      return ok(store.answerDecision(id, await body<AnswerDecisionInput>()));
+      const input = await body<AnswerDecisionInput>();
+      return ok(store.answerDecision(id, identity.interface === "mcp" ? { ...input, decidedBy: callerActor(identity) } : input));
     }
-    if (post && action === "supersede") return ok(store.supersedeDecision(id, await body<SupersedeDecisionInput>()));
+    if (post && action === "supersede") {
+      const input = await body<SupersedeDecisionInput>();
+      return ok(store.supersedeDecision(id, identity.interface === "mcp" ? { ...input, actor: callerActor(identity) } : input));
+    }
     if (post && action === "follow-up-goal") {
       const { goalId } = await body<{ goalId: string | null }>();
       return ok(store.linkDecisionFollowUpGoal(id, goalId));
@@ -438,10 +624,12 @@ export async function dispatchPlatformRequest(
   if (post && route === "/v1/goals/audit-drift") {
     const input = await body<{ dryRun?: boolean; judgeConfig?: string }>();
     if (input.dryRun !== undefined && typeof input.dryRun !== "boolean") throw new PlatformValidationError("dryRun must be boolean");
+    if (identity.interface === "mcp" && input.judgeConfig !== undefined) throw new PlatformValidationError("MCP goal drift uses the platform host judge configuration");
     if (input.judgeConfig !== undefined && typeof input.judgeConfig !== "string") throw new PlatformValidationError("judgeConfig must be a string");
     if (input.judgeConfig !== undefined && !isAbsolute(input.judgeConfig)) throw new PlatformValidationError("judgeConfig must be an absolute path");
     try {
       return ok(await runGoalDriftAudit(store, {
+        ...(options.env === undefined ? {} : { env: options.env }),
         ...(input.dryRun === undefined ? {} : { dryRun: input.dryRun }),
         ...(input.judgeConfig === undefined ? {} : { judgeConfig: input.judgeConfig }),
       }));
@@ -459,12 +647,11 @@ export async function dispatchPlatformRequest(
     const slug = decodeURIComponent(lane[1]);
     if (put && laneAction === undefined) return ok(store.updateLane(slug, await body<UpdateLaneInput>()));
     if (laneAction === "goal/self") {
-      // The private socket authenticates the OS account. The caller supplies its thread for the owner check and audit.
       const input = await body<{ callerThread: string; laneId?: string; laneSlug?: string } & (
         { action: "set" } & Omit<SetGoalInput, "laneId"> | { action: "complete" } & CompleteGoalOptions
       )>();
-      if (input.action === "set") return ok(store.setGoalAsOwner(slug, input.callerThread, input));
-      if (input.action === "complete") return ok(store.completeGoalAsOwner(slug, input.callerThread, input));
+      if (input.action === "set") return ok(store.setGoalAsOwner(slug, callerThread(input, identity), input));
+      if (input.action === "complete") return ok(store.completeGoalAsOwner(slug, callerThread(input, identity), input));
       throw new PlatformValidationError("action must be set or complete");
     }
     const entry = store.getLaneBySlug(slug);
@@ -495,7 +682,17 @@ export async function dispatchPlatformRequest(
     return ok(store.completeGoal(entry.id, payload === undefined ? undefined : objectBody<CompleteGoalOptions>(payload)));
   }
   if (get && route === "/v1/policy/rules") return ok(store.listPolicyRules());
-  if (get && route === "/v1/policy/events") return ok(store.listPolicyEvents(Object.fromEntries(query)));
+  if (get && route === "/v1/policy/events") {
+    const lane = query.get("lane");
+    const entry = lane === null ? null : store.getLaneBySlug(lane);
+    if (lane !== null && entry === null) throw new PlatformNotFoundError(`lane ${lane} not found`);
+    const limit = feedLimit(query);
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new PlatformValidationError("invalid limit");
+    return ok(store.listPolicyEvents({
+      ruleCode: query.get("rule") ?? query.get("ruleCode") ?? undefined,
+      laneId: entry?.id ?? query.get("laneId") ?? undefined, limit,
+    }));
+  }
   if (post && route === "/v1/reminders/sync") return ok(store.syncDigestReminders(await body<SyncDigestRemindersInput>()));
   if (get && route === "/v1/reminders") return ok(store.listDigestReminders(query.get("source") ?? undefined));
   if (route === "/v1/friction") {
@@ -558,7 +755,7 @@ function sqliteStatus(error: Error): number | undefined {
   }
 }
 
-function apiError(error: unknown): PlatformApiError {
+export function apiError(error: unknown): PlatformApiError {
   if (error instanceof PlatformApiError) return error;
   if (error instanceof ConnectorError) return new PlatformApiError(error.status, error.message, error.code);
   if (error instanceof M4WritePolicyError) return new PlatformApiError(403, error.message, error.code);
@@ -578,9 +775,13 @@ function apiError(error: unknown): PlatformApiError {
   }
   if (error instanceof PlatformNotFoundError) return new PlatformApiError(404, error.message);
   if (error instanceof PlatformForbiddenError) return new PlatformApiError(403, error.message);
+  if (error instanceof DecisionReplayError) return new PlatformApiError(409, error.message, "confirmation_consumed");
   if (error instanceof DecisionExpiredError) return new PlatformApiError(410, error.message, "decision_expired");
   if (error instanceof DecisionStateError) return new PlatformApiError(409, error.message);
   if (error instanceof Error) {
+    if ("code" in error && (error.code === "ENOENT" || error.code === "ECONNREFUSED")) {
+      return new PlatformApiError(503, error.message, "platform_unavailable", "Start the platform daemon or select a reachable socket.");
+    }
     const status = sqliteStatus(error);
     if (status !== undefined) return new PlatformApiError(status, error.message);
   }
@@ -769,40 +970,45 @@ export async function startPlatformApiServer({
       const pathname = path.split("?", 1)[0]!;
       if (pathname.startsWith(hayekPrefix)) {
         const method = hayekRouteMethod(pathname);
-        if (method === undefined) return reply(response, 404, { error: "Not found" });
+        if (method === undefined) throw new PlatformApiError(404, "Not found");
         if (request.method !== method) {
           response.setHeader("Allow", method);
-          return reply(response, 405, { error: "Method not allowed" });
+          throw new PlatformApiError(405, "Method not allowed");
         }
         const headers = request.headersDistinct;
-        const claims = await verifyHayekAccess?.(headers[hayekAssertionHeader]);
-        if (!claims || !claims.email || !claims.sub) throw new PlatformForbiddenError("Forbidden");
-        const owner = verifyDecisionOwner({ email: claims.email, sub: claims.sub }, policy);
-        if (method === "GET") {
-          const result = await dispatchPlatformRequest(store, method, `/v1/${path.slice(hayekPrefix.length)}`, () => requestBody(request));
-          return reply(response, result.status, result.body);
-        }
-        if (!/^application\/json\s*(?:;|$)/i.test(request.headers["content-type"] ?? "")) {
-          throw new PlatformApiError(415, "Expected application/json");
-        }
-        const body = objectBody<Record<string, unknown>>(await requestBody(request, false, hayekWriteBodyLimit));
-        if (!hayekDecisionActionAllowed(pathname, body.action)) throw new PlatformForbiddenError("Forbidden");
-        const route = `/v1/${pathname.slice(hayekPrefix.length)}`;
-        if (!isOwnerDecisionWrite(route, body.action)) throw new PlatformValidationError("invalid decision ID");
-        const decisionId = route === "/v1/m4/confirmations"
-          ? (typeof body.decisionId === "string" ? body.decisionId.trim() : "")
-          : decodeURIComponent(route.match(/^\/v1\/m4\/decisions\/([^/]+)\/resolve$/)?.[1] ?? "");
-        const releaseReplay = reserveHayekWriteReplay(headers[hayekRequestIdHeader], claims, route, decisionId,
-          typeof body.action === "string" ? body.action : "");
-        let result: unknown;
-        try {
-          result = await control.write(route, body, owner, "hayek");
-        } catch (error) {
-          releaseReplay();
-          throw error;
-        }
-        if (route !== "/v1/m4/confirmations") decisionOutbox?.wake();
-        return reply(response, 200, result);
+        const identity: RequestIdentity = { interface: "hayek", actor: "unverified" };
+        const result = await auditCapabilityWrite(store, method, path, identity, async () => {
+          const claims = await verifyHayekAccess?.(headers[hayekAssertionHeader]);
+          if (!claims?.email || !claims.sub) throw new PlatformForbiddenError("Forbidden");
+          const owner = verifyDecisionOwner({ email: claims.email, sub: claims.sub }, policy);
+          identity.actor = "owner via hayek";
+          if (method === "GET") {
+            return dispatchPlatformRequest(store, method, `/v1/${path.slice(hayekPrefix.length)}`, () => requestBody(request));
+          }
+          if (!/^application\/json\s*(?:;|$)/i.test(request.headers["content-type"] ?? "")) {
+            throw new PlatformApiError(415, "Expected application/json");
+          }
+          const body = objectBody<Record<string, unknown>>(await requestBody(request, false, hayekWriteBodyLimit));
+          identity.payload = body;
+          if (!hayekDecisionActionAllowed(pathname, body.action)) throw new PlatformForbiddenError("Forbidden");
+          const route = `/v1/${pathname.slice(hayekPrefix.length)}`;
+          if (!isOwnerDecisionWrite(route, body.action)) throw new PlatformValidationError("invalid decision ID");
+          const decisionId = route === "/v1/m4/confirmations"
+            ? (typeof body.decisionId === "string" ? body.decisionId.trim() : "")
+            : decodeURIComponent(route.match(/^\/v1\/m4\/decisions\/([^/]+)\/resolve$/)?.[1] ?? "");
+          const releaseReplay = reserveHayekWriteReplay(headers[hayekRequestIdHeader], claims, route, decisionId,
+            typeof body.action === "string" ? body.action : "");
+          let updated: unknown;
+          try {
+            updated = await control.write(route, body, owner, "hayek");
+          } catch (error) {
+            releaseReplay();
+            throw error;
+          }
+          if (route !== "/v1/m4/confirmations") decisionOutbox?.wake();
+          return { status: 200, body: updated };
+        });
+        return reply(response, result.status, result.body);
       }
       const assertions = request.headersDistinct["cf-access-jwt-assertion"];
       let access: Promise<AccessClaims> | undefined;
@@ -811,9 +1017,6 @@ export async function startPlatformApiServer({
 
       if (request.method === "GET" && request.url === telegramDeliveryStatusPath) {
         return reply(response, 200, { deliveries: store.listTelegramDeliveryStatuses() });
-      }
-      if (request.method === "POST" && request.url === "/v1/semon/sync") {
-        return reply(response, 200, await syncSemonAnalytics(store, await requestBody(request), { fetcher: semonFetch }));
       }
       if (request.method === "POST" && request.url === collectKirznerSocketPath) {
         // The private socket can request a pull. Publication records come from Kirzner or configured feeds.
@@ -850,12 +1053,12 @@ export async function startPlatformApiServer({
         store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty), {
           control, authenticate: async (decisionWrite) => authenticate(await requestAccess(), decisionWrite),
           headers: request.headersDistinct, decisionRecorded: () => decisionOutbox?.wake(),
-        }, readouts,
+        }, readouts, { headers: request.headersDistinct, env, semonFetch },
       );
       reply(response, result.status, result.body);
     } catch (error) {
       if (error instanceof DecisionReplayError) {
-        return reply(response, 409, { error: error.message, code: "confirmation_consumed",
+        return reply(response, 409, { ...apiError(error).payload(),
           outcome: error.audit.action, audit_id: error.audit.audit_id, delivery_status: error.audit.delivery_status });
       }
       const failure = apiError(error);
@@ -863,7 +1066,7 @@ export async function startPlatformApiServer({
         response.setHeader("connection", "close");
         request.resume();
       }
-      reply(response, failure.status, { error: failure.message, ...(failure.code === undefined ? {} : { code: failure.code }) });
+      reply(response, failure.status, failure.payload());
     }
   });
 
@@ -912,13 +1115,13 @@ export class PlatformApiClient {
     this.socketPath = socketPath;
   }
 
-  request<T = unknown>(method: Method, path: string, body?: unknown): Promise<T> {
+  request<T = unknown>(method: Method, path: string, body?: unknown, callerHeaders?: Record<string, string>): Promise<T> {
     return new Promise((resolve, reject) => {
       const encoded = body === undefined ? undefined : JSON.stringify(body);
-      const headers = encoded === undefined ? {} : {
+      const headers = { ...callerHeaders, ...(encoded === undefined ? {} : {
         "content-type": "application/json",
         "content-length": Buffer.byteLength(encoded),
-      };
+      }) };
       const request = httpRequest({ socketPath: this.socketPath, method, path, headers }, (response) => {
         let text = "";
         response.setEncoding("utf8");
@@ -934,7 +1137,9 @@ export class PlatformApiClient {
                 && typeof result.error === "string" ? result.error : `HTTP ${status}`;
               const code = typeof result === "object" && result !== null && "code" in result && typeof result.code === "string"
                 ? result.code : undefined;
-              reject(new PlatformApiError(status, message, code));
+              const fix = typeof result === "object" && result !== null && "fix" in result && typeof result.fix === "string"
+                ? result.fix : undefined;
+              reject(new PlatformApiError(status, message, code, fix));
             }
           } catch (error) {
             reject(error);

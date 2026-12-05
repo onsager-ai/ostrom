@@ -46,9 +46,10 @@ export function remoteTransport(socketPath: string, env: NodeJS.ProcessEnv, ssh 
   const remoteCli = config.remoteCli ?? "ostrom-platform";
   const executable = config.remoteNode === undefined ? [remoteCli] : [config.remoteNode, "--", remoteCli];
 
-  return (argv: readonly string[], input = "") => {
+  return (argv: readonly string[], input = "", callerThread?: string) => {
     // SSH joins the remote command into shell text. Quote every argument as a literal.
-    const remote = [...executable, ...argv].map(shellQuote).join(" ");
+    const command = [...executable, ...argv].map(shellQuote).join(" ");
+    const remote = callerThread === undefined ? command : `T3CODE_THREAD_ID=${shellQuote(callerThread)} ${command}`;
     const result = ssh(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
       "--", target, remote], input, env);
     if (result.error !== undefined) throw result.error;
