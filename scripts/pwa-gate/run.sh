@@ -74,22 +74,28 @@ start_preview "$root" candidate "$PWA_GATE_FIXTURE" "$PWA_GATE_NOW"
 candidate_origin="$origin"
 
 status=0
+if [[ -n "${PWA_SHARED_UI_CHECKER:-}" ]]; then
+  node --test scripts/pwa-gate/shared-ui-routes.test.mjs || status=1
+  node scripts/pwa-gate/shared-ui-audit.mjs "$candidate_origin" "$output" "$candidate_sha" || status=1
+fi
+
+duhem_status=0
 # Keep the pinned Duhem suite exercising the seeded API as a separate smoke check.
 start_preview "$root" duhem "" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 duhem run --file qa/ostrom-pwa.vd.yml --no-env-file --db "$work/duhem.db" --reporter json --capture always \
   --inputs "home_url=$origin/#home" --inputs "lanes_url=$origin/#lanes" \
   --inputs "analytics_url=$origin/#analytics" --inputs "detail_url=$origin/#lane/release-engineering" \
-  >"$output/duhem-verdict.json" || status=1
+  >"$output/duhem-verdict.json" || duhem_status=1
 
 if run_id=$(jq -er '.run_id | select(type == "string" and test("^[0-9A-HJKMNP-TV-Z]{26}$"))' "$output/duhem-verdict.json") &&
   duhem export "$run_id" --db "$work/duhem.db" --out "$work/bundle"; then
   cp "$work/bundle/events.jsonl" "$output/duhem-events.jsonl"
-  node scripts/pwa-gate/collect-evidence.mjs "$output" "$work/bundle" || status=1
+  node scripts/pwa-gate/collect-evidence.mjs "$output" "$work/bundle" || duhem_status=1
 else
   echo "Duhem did not export the candidate's evidence" >&2
-  status=1
+  duhem_status=1
 fi
 
-PWA_GATE_DUHEM_STATUS="$status" node scripts/pwa-gate-audit.mjs \
+PWA_GATE_DUHEM_STATUS="$duhem_status" node scripts/pwa-gate-audit.mjs \
   "$candidate_origin" "$output" "$candidate_sha" "$base_sha" "$base_origin" || status=1
 exit "$status"

@@ -85,12 +85,22 @@ jobs:
     needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      PWA_SHARED_UI_CHECKER_SHA: f15dba64f1c11b9bba8810fb4a97d64c6300c512
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check out the shared UI rule checker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: onsager-ai/onsager
+          ref: ${{ env.PWA_SHARED_UI_CHECKER_SHA }}
+          path: .shared-ui-rules
+          sparse-checkout: checks/ui
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
@@ -117,6 +127,7 @@ jobs:
       - name: Verify the populated mobile and desktop dashboard
         env:
           PWA_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PWA_SHARED_UI_CHECKER: ${{ github.workspace }}/.shared-ui-rules/checks/ui/shared.mjs
           GITHUB_SERVER_URL: ${{ github.server_url }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}

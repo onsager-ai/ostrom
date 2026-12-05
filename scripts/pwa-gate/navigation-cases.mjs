@@ -1,0 +1,25 @@
+export const navigationRoots = [
+  ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics"],
+  ["#analytics/cost", "Analytics"], ["#analytics/quality", "Analytics"],
+  ["#system", "System & Health"], ["#decisions", "Decisions"], ["#orchestration", "Orchestration"],
+  ["#control", "Control"], ["#control/pairing", "Control"], ["#control/audit", "Control"],
+  ["#settings", "Settings"],
+];
+export const navigationDrills = [
+  ["#decisions/decision/decision-1", "decisions", "#decisions", "Decisions"],
+  ["#decisions/reminder/reminder-1", "decisions", "#decisions", "Decisions"],
+  ["#lane/release-engineering", "lane-detail", "#lanes", "Lanes"],
+  ["#lane/release-engineering/workers", "lane-detail", "#lanes", "Lanes"],
+  ["#lane/release-engineering/session/fixture-session", "lane-detail", "#lanes", "Lanes"],
+  ["#lanes/topology/release-engineering", "lanes", "#lanes", "Lanes"],
+  ["#factory", "factory", "#analytics", "Analytics"],
+  ["#adoption", "adoption", "#analytics", "Analytics"],
+  ["#adoption/product", "adoption", "#analytics", "Analytics"],
+  ["#adoption/post", "adoption", "#analytics", "Analytics"],
+  ["#adoption/publication", "adoption", "#analytics", "Analytics"],
+  ["#adoption/page", "adoption", "#analytics", "Analytics"],
+  ["#adoption/product/release-kit", "adoption-detail", "#adoption/product", "Open-Source"],
+  ["#settings/appearance", "settings", "#settings", "Settings"],
+  ["#settings/health", "settings", "#settings", "Settings"],
+  ["#settings/session", "settings", "#settings", "Settings"],
+];

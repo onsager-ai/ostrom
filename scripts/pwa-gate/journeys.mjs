@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
+import { navigationDrills, navigationRoots } from "./navigation-cases.mjs";
+
 const MAX_POLLING_PAYLOAD_BYTES = 500_000;
 const internalTitle = "Approve the mobile release";
 const alertName = /Repeated failures on release #42/;
@@ -701,31 +703,6 @@ async function v32Surfaces(page, { phone }) {
 }
 
 async function navigationRule(page, { phone }) {
-  const roots = [
-    ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics"],
-    ["#analytics/cost", "Analytics"], ["#analytics/quality", "Analytics"],
-    ["#system", "System & Health"], ["#decisions", "Decisions"], ["#orchestration", "Orchestration"],
-    ["#control", "Control"], ["#control/pairing", "Control"], ["#control/audit", "Control"],
-    ["#settings", "Settings"],
-  ];
-  const drills = [
-    ["#decisions/decision/decision-1", "decisions", "#decisions", "Decisions"],
-    ["#decisions/reminder/reminder-1", "decisions", "#decisions", "Decisions"],
-    ["#lane/release-engineering", "lane-detail", "#lanes", "Lanes"],
-    ["#lane/release-engineering/workers", "lane-detail", "#lanes", "Lanes"],
-    ["#lane/release-engineering/session/fixture-session", "lane-detail", "#lanes", "Lanes"],
-    ["#lanes/topology/release-engineering", "lanes", "#lanes", "Lanes"],
-    ["#factory", "factory", "#analytics", "Analytics"],
-    ["#adoption", "adoption", "#analytics", "Analytics"],
-    ["#adoption/product", "adoption", "#analytics", "Analytics"],
-    ["#adoption/post", "adoption", "#analytics", "Analytics"],
-    ["#adoption/publication", "adoption", "#analytics", "Analytics"],
-    ["#adoption/page", "adoption", "#analytics", "Analytics"],
-    ["#adoption/product/release-kit", "adoption-detail", "#adoption/product", "Open-Source"],
-    ["#settings/appearance", "settings", "#settings", "Settings"],
-    ["#settings/health", "settings", "#settings", "Settings"],
-    ["#settings/session", "settings", "#settings", "Settings"],
-  ];
   const back = page.locator("#back-btn");
   const breadcrumbs = page.locator("#breadcrumbs");
   const current = breadcrumbs.locator('[aria-current="page"]');
@@ -755,7 +732,7 @@ async function navigationRule(page, { phone }) {
       assert.equal(overflow, undefined, `Horizontal overflow at ${new URL(page.url()).hash} (${colorScheme})`);
     }
   }
-  for (const [hash, title] of [...roots.slice(1), roots[0]]) {
+  for (const [hash, title] of [...navigationRoots.slice(1), navigationRoots[0]]) {
     await enter(hash, hash.slice(1).split("/")[0]);
     await back.waitFor({ state: "hidden" });
     await breadcrumbs.waitFor({ state: phone ? "hidden" : "visible" });
@@ -763,7 +740,7 @@ async function navigationRule(page, { phone }) {
     await layout();
   }
   const url = new URL(page.url());
-  for (const [hash, key, parent, title] of drills) {
+  for (const [hash, key, parent, title] of navigationDrills) {
     for (const direct of phone ? [true, false] : [true]) {
       if (direct) {
         const directUrl = new URL(hash, url);
