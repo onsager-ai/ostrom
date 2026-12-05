@@ -10,6 +10,8 @@ const homeVariants = [...variants.slice(0, 4), ...tablet, ...variants.slice(4)];
 const expected = new Map([
   ...homeVariants.map((variant, i) => [`AC-1.${i + 1}`, `home-${variant}.png`]),
   ["AC-1.9", "home-390-pointer-focus.png"],
+  ["AC-1.10", "home-390-drill-target.png"],
+  ["AC-2.9", "lanes-390-filter-reset.png"],
   ...destinations.slice(1).flatMap((destination, i) => {
     const viewports = ["lanes", "session-inspector"].includes(destination) ? [...variants, ...tablet] : variants;
     return viewports.map((variant, j) => [`AC-${i + 2}.${j + 1}`, `${destination}-${variant}.png`]);

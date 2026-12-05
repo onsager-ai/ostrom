@@ -19,7 +19,8 @@ function fixture(condition, message) {
 }
 
 async function at(page, hash, key = hash.slice(1)) {
-  await page.waitForURL((url) => url.hash === hash);
+  // Bare hashes name a surface. Some journeys enter one that already has saved filters.
+  await page.waitForURL((url) => hash.includes("?") ? url.hash === hash : url.hash.split("?")[0] === hash);
   await view(page, key).waitFor();
 }
 
@@ -81,12 +82,7 @@ async function homeDecision(page, kind, { phone }, state) {
   assert(scroll.before >= Math.min(scroll.max, 20),
     `The decision title should be reachable with Home scrolled (scrollY ${scroll.before}, max ${scroll.max})`);
   await openDetail(page, title, internalTitle);
-  await pressBack(page, kind, "Decisions");
-  await at(page, kind === "browser" ? "#home" : "#decisions");
-  if (kind !== "browser") {
-    await page.goBack();
-    await page.goBack();
-  }
+  await pressBack(page, kind, "Home");
   await at(page, "#home");
   await title.waitFor();
   try {
@@ -155,7 +151,7 @@ async function allDecisionTitles(page) {
     await at(page, "#home");
   }
   await link(view(page, "home"), /^All decisions\b/).click();
-  await at(page, "#decisions");
+  await at(page, "#decisions?status=all", "decisions");
 }
 
 async function externalShortcut(page) {
@@ -186,9 +182,9 @@ async function replyDraftAndReturn(page) {
   assert(await button(detail, "Send reply").isEnabled());
   await button(detail, "Cancel").click();
   await draft.waitFor({ state: "hidden" });
-  await pressBack(page, "app", "Decisions");
-  await at(page, "#decisions");
-  await page.locator(pendingRows).filter({ has: page.getByText(original.title, { exact: true }) }).waitFor();
+  await pressBack(page, "app", "Home");
+  await at(page, "#home");
+  await link(page.locator(".pulse-decisions"), original.title).waitFor();
   assert.deepEqual((await fixtureDecisions(page)).find(({ id }) => id === original.id), original,
     "Canceling a draft should leave the fixture decision unchanged");
 }
@@ -245,9 +241,9 @@ async function ownerDecisionExpiry(page, { now }) {
   await draft.waitFor();
   await button(detail, "Cancel").click();
 
-  await pressBack(page, "app", "Decisions");
-  await at(page, "#decisions");
-  await page.locator(pendingRows).filter({ has: page.getByText(original.title, { exact: true }) }).waitFor();
+  await pressBack(page, "app", "Home");
+  await at(page, "#home");
+  await link(page.locator(".pulse-decisions"), original.title).waitFor();
 }
 
 async function openHomeAlerts(page) {
@@ -265,7 +261,7 @@ async function alertSheet(page, dismiss) {
     "Preview needs the repeated failure summary and consecutive head count for release #42");
   const disclosure = await openHomeAlerts(page);
   const problems = page.locator("#pulse-problems-list");
-  const laneIssues = page.locator('.pulse-lane-issues[href="#lanes"]');
+  const laneIssues = page.locator('.pulse-lane-issues[href="#lanes?filter=attention"]');
   await laneIssues.waitFor();
   assert.equal(await laneIssues.count(), 1);
   assert.match(await laneIssues.innerText(), /^Lanes handling [\d,]+ issues? ›$/);
@@ -402,7 +398,7 @@ async function assertFeedLayout(page, selector, elements = "article, p, strong, 
 }
 
 async function wave3Feeds(page, { phone }) {
-  const strip = page.locator('.announcement-strip[href="#lanes"]');
+  const strip = page.locator('.announcement-strip[href="#lanes?target=announcements"]');
   const lane = page.locator('.fleet-card[href="#lane/release-engineering"]');
   const laneHash = "#lane/release-engineering";
 
@@ -427,7 +423,7 @@ async function wave3Feeds(page, { phone }) {
     await pressBack(page, kind, "Lanes");
     await at(page, "#lanes");
     if (kind === "browser") await pressBack(page, "browser");
-    else await page.locator(phone ? '#mobile-nav a[href="#home"]' : '#rail-nav a[href="#home"]').click();
+    else await pressBack(page, "app", "Home");
     await at(page, "#home");
     await strip.waitFor();
     if (kind === "browser") await page.waitForFunction((y) => Math.abs(window.scrollY - y) <= 2, originY);
@@ -893,7 +889,7 @@ async function mobileControls(page, { phone }) {
   await enter("#lanes/topology/release-engineering", "lanes");
   const lane = page.locator(".topbar").getByRole("combobox", { name: "Lane" });
   await lane.selectOption("documentation");
-  await at(page, "#lanes/topology/documentation", "lanes");
+  await at(page, "#lanes/topology?lane=documentation", "lanes");
   await layout();
 
   await enter("#factory");
@@ -928,7 +924,138 @@ async function mobileControls(page, { phone }) {
   }
 }
 
+async function filterPersistence(page, { phone }) {
+  const nav = page.locator(phone ? "#mobile-nav" : "#rail-nav");
+  const openDecisions = async () => {
+    if (phone) {
+      await moreButton(page).click();
+      await moreDecisions(page).click();
+    } else await link(page.locator("#rail-secondary"), "Decisions").click();
+  };
+  const cases = [
+    ["lanes", "Lane filter", "Blocked", "Active", "filter", "blocked", () => link(nav, "Lanes").click()],
+    ["decisions", "Decision folders", "Deferred", "Pending", "status", "deferred", openDecisions],
+  ];
+  for (const [surface, label, option, defaultOption, param, value, enter] of cases) {
+    const storageKey = `ostrom-filter-v1:${surface}`;
+    const reset = button(page, "Reset");
+    const saved = () => page.evaluate((key) => localStorage.getItem(key), storageKey);
+    const selected = (name) => phone ? button(page, label).filter({ hasText: name })
+      : page.getByRole("group", { name: label, exact: true }).getByRole("button", { name, exact: true, pressed: true });
+    const expected = `#${surface}?${param}=${value}`;
+    await enter();
+    await at(page, `#${surface}`);
+    await pick(page, label, option);
+    await at(page, expected, surface);
+    assert.equal(new URLSearchParams(await saved()).get(param), value);
+    const bounds = await reset.boundingBox();
+    assert(bounds?.width >= 44 && bounds?.height >= 44);
+    await page.reload();
+    await at(page, expected, surface);
+    await selected(option).waitFor();
+    await link(nav, "Home").click();
+    await at(page, "#home");
+    await enter();
+    await at(page, expected, surface);
+    await selected(option).waitFor();
+    await reset.click();
+    await page.waitForURL((url) => url.hash === `#${surface}`);
+    await selected(defaultOption).waitFor();
+    assert.equal(await saved(), null);
+    await reset.waitFor({ state: "hidden" });
+  }
+}
+
+async function homeDrillins(page, { phone }) {
+  const nav = page.locator(phone ? "#mobile-nav" : "#rail-nav");
+  async function lands(trigger, key, id, params, kind = "browser", alertRow) {
+    const source = alertRow ?? trigger;
+    await source.click({ trial: true });
+    const y = await page.evaluate(() => window.scrollY);
+    if (alertRow) await alertRow.click();
+    const href = await trigger.getAttribute("href");
+    assert(href?.startsWith("#"));
+    const query = new URLSearchParams(href.split("?")[1]);
+    for (const [name, value] of Object.entries(params)) assert.equal(query.get(name), value, href);
+    await trigger.click();
+    await at(page, href, key);
+    const target = page.locator(`[data-drill-target="${id}"][data-drill-highlight="true"]:visible`).first();
+    await target.waitFor();
+    const position = await target.evaluate((node) => {
+      const rect = node.getBoundingClientRect();
+      const top = document.querySelector(".topbar").getBoundingClientRect().bottom;
+      const nav = document.querySelector("#mobile-nav").getBoundingClientRect();
+      const bottom = nav.height ? nav.top : window.innerHeight;
+      const outline = getComputedStyle(node).outlineStyle;
+      return { y: rect.top, end: rect.bottom, top, bottom, outline };
+    });
+    assert(position.y >= position.top - 1 && position.y < position.bottom, JSON.stringify({ id, ...position }));
+    assert(position.end <= position.bottom + 1 || position.end - position.y > position.bottom - position.top,
+      `Target ${id} should fit above the bottom tabs when possible`);
+    assert.equal(position.outline, "none");
+    await pressBack(page, kind, "Home");
+    await at(page, "#home");
+    await page.waitForFunction((offset) => window.scrollY === offset, y);
+  }
+
+  const decision = link(page.locator(".pulse-decisions"), internalTitle);
+  await openHomeAlerts(page);
+  const decisionId = decodeURIComponent((await decision.getAttribute("href")).split("/").at(-1));
+  await lands(decision, "decisions", `decision:${decisionId}`, {}, "app");
+  await lands(page.locator(".pulse-lane-issues"), "lanes", "attention", { filter: "attention" });
+  await lands(page.locator(".pulse-decisions-link"), "decisions", "decisions", { status: "all" }, "app");
+  for (const [name, key, target, params] of [
+    ["Shipped today", "analytics", "shipped", { range: "today" }],
+    ["Cost / unit", "analytics", "cost-per-unit", {}],
+    ["Today's spend", "analytics", "spend", { range: "today" }],
+    ["Owner interactions", "analytics", "interactions", { range: "today" }],
+    ["Failing open PRs", "analytics", "failing-prs", { filter: "failing" }],
+    ["Weekly goals hit", "analytics", "goals", {}],
+    ["Ostrom uptime", "system", "uptime", {}],
+  ]) await lands(tile(page, name), key, target, { ...params, target });
+
+  const activeBlocked = tile(page, "Active & blocked lanes");
+  const laneFilter = new URLSearchParams((await activeBlocked.getAttribute("href")).split("?")[1]).get("filter");
+  assert(["active", "blocked"].includes(laneFilter));
+  await lands(activeBlocked, "lanes", laneFilter, { filter: laneFilter }, "app");
+
+  const problems = page.locator("#pulse-problems-list .pulse-row");
+  const alertDialog = page.locator("#pulse-alert-sheet");
+  async function alertDrill(row, label, key, targetPrefix) {
+    await row.click();
+    const action = link(alertDialog, label);
+    const href = await action.getAttribute("href");
+    const target = new URLSearchParams(href.split("?")[1]).get("target");
+    assert(target?.startsWith(targetPrefix), href);
+    await button(alertDialog, "Close alert").click();
+    await action.waitFor({ state: "hidden" });
+    await lands(action, key, target, { target }, "app", row);
+  }
+  await alertDrill(problems.filter({ hasText: /data (?:.+ behind|update failed)/ }).first(),
+    "Source freshness ›", "system", "source:");
+  await alertDrill(button(page.locator("#pulse-problems-list"), alertName), "View lane ›", "lane-detail", "alert:");
+  const hostAlert = problems.filter({ hasText: /(?:sign-in expired|is offline|failed service|disk .* full)/ }).first();
+  if (await hostAlert.isVisible()) await alertDrill(hostAlert, "Open System & Health ›", "system", "host:");
+
+  if (await page.locator(".pulse-lane-row").first().isVisible()) {
+    const lane = page.locator(".pulse-lane-row").first();
+    const id = new URLSearchParams((await lane.getAttribute("href")).split("?")[1]).get("target");
+    await lands(lane, "lane-detail", id, { target: id });
+    await lands(page.locator(".pulse-lanes-head a"), "lanes", "active", { filter: "active" });
+    const moreLanes = page.locator(".pulse-lanes-foot a");
+    if (await moreLanes.isVisible()) await lands(moreLanes, "lanes", "active", { filter: "active" });
+  }
+
+  await page.evaluate(() => { location.hash = "#system?target=source:resolved-example"; });
+  await view(page, "system").getByRole("status").filter({ hasText: /^This item was resolved$/ }).waitFor();
+  await link(nav, "Home").click();
+  await at(page, "#home");
+  await page.getByText("This item was resolved", { exact: true }).waitFor({ state: "hidden" });
+}
+
 const journeys = [
+  ["filter-persistence", "#home", filterPersistence],
+  ["home-drillins", "#home", homeDrillins],
   ["navigation-rule", "#home", navigationRule],
   ["mobile-controls", "#home", mobileControls],
   ["owner-home-app-back", "#home", (page, settings, state) => homeDecision(page, "app", settings, state)],
@@ -1006,7 +1133,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       page.setDefaultTimeout(4_000);
       finishPayloads = monitorPollingPayloads(page, app.origin);
       const errors = [];
-      if (check === wave3Feeds || check === v32Surfaces || check === ownerDecisionExpiry) {
+      if ([wave3Feeds, v32Surfaces, ownerDecisionExpiry, filterPersistence, homeDrillins].includes(check)) {
         page.on("pageerror", (error) => errors.push(error.message));
       }
       if (check === wave3Feeds || check === v32Surfaces) {
