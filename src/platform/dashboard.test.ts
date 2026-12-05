@@ -2864,6 +2864,7 @@ function operationsFixture() {
   store.close();
   function responseFor(path: string): unknown {
     if (path === "/v1/hosts" || path === "/v1/reminders") return [];
+    if (path === "/v1/announcements?limit=20" || path.startsWith("/v1/checkpoints?")) return [];
     if (path === "/v1/adoption") return { products: [], publishedPosts: { posts: [] }, pageViews: [], publications: [] };
     if (path.startsWith("/v1/decisions?")) return [decision];
     if (path === "/v1/health/summary") return health;
@@ -2888,6 +2889,95 @@ function operationsFixture() {
   }
   return { responseFor, occurredAt, expiry, goal, alerts, lane, health };
 }
+
+test("lane checkpoints are newest first, filter by kind, and keep evidence links safe", async () => {
+  const fixture = operationsFixture();
+  const path = "/v1/checkpoints?lane=platform&limit=20";
+  const checkpoints = [
+    { kind: "status", summary: "Review in progress", createdAt: fixture.occurredAt },
+    { kind: "blocked", summary: "Waiting on review", createdAt: fixture.occurredAt },
+    { kind: "shipped", summary: "<b>Candidate shipped</b>", createdAt: fixture.expiry, refId: "release-12",
+      evidence: { Notes: "https://example.test/release", unsafe: "javascript:void(0)" } },
+    { kind: "eta", summary: "Ready tomorrow", createdAt: fixture.occurredAt },
+    { kind: "ack", summary: "Review received", createdAt: fixture.occurredAt },
+  ];
+  const browser = await previewFunctions(true, (url) => url === path ? checkpoints : fixture.responseFor(url), { hash: "#lane/platform" });
+  await browserTurn();
+  const feed = browser.element("view").querySelector(".lane-feed");
+  assert.ok(feed);
+  assert(browser.calls.some(({ path: url }) => url === path));
+  assert.match(previewText(feed), /Checkpoints Append-only log · 5/);
+  const rows = previewNodes(feed).filter(({ tag }) => tag === "article");
+  assert.match(previewText(rows[0]!), /Shipped .*<b>Candidate shipped<\/b> re=release-12/);
+  assert.match(previewText(feed), /ETA .*Ready tomorrow Ack .*Review received/);
+  const links = previewNodes(feed).filter(({ tag }) => tag === "a");
+  assert.equal(links.length, 1);
+  assert.equal(links[0]?.href, "https://example.test/release");
+  assert.equal(links[0]?.rel, "noopener noreferrer");
+  assert.equal(links[0]?.target, "_blank");
+  assert.match(previewText(feed), /unsafe: javascript:void\(0\)/);
+  assert.deepEqual(previewNodes(feed).filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
+    ["All", "Shipped", "Status", "Blocked"]);
+  for (const [label, text] of [["Shipped", "Candidate shipped"], ["Status", "Review in progress"], ["Blocked", "Waiting on review"]] as const) {
+    const button = controlTestButton(feed, label);
+    button.events.get("click")?.();
+    assert.equal(button.getAttribute("aria-pressed"), "true");
+    const visible = previewNodes(feed).filter(({ tag }) => tag === "article");
+    assert.equal(visible.length, 1);
+    assert(previewText(visible[0]!).includes(text));
+  }
+  controlTestButton(feed, "All").events.get("click")?.();
+  assert.equal(previewNodes(feed).filter(({ tag }) => tag === "article").length, 5);
+});
+
+test("Home links to the active announcements and Lanes counts only readers within scope", async () => {
+  const fixture = operationsFixture();
+  const defaults = { authorLaneName: "Release Engineering", createdAt: fixture.occurredAt,
+    readByLaneSlugs: ["release-engineering", "platform"], readCount: 2, targetLaneCount: 1 };
+  const announcements = [
+    { ...defaults, title: "Review the release", body: "<b>Confirm the candidate</b>", priority: "action", scopeLanes: ["platform"] },
+    { ...defaults, title: "Release notes", body: "The review is ready.", priority: "info", scopeLanes: [] },
+    { ...defaults, title: "Update the checklist", body: "Check the candidate version.", priority: "action",
+      scopeLanes: ["platform"], readByLaneSlugs: ["release-engineering"], readCount: 1 },
+  ];
+  const browser = await previewFunctions(true, (path) => path === "/v1/announcements?limit=20" ? announcements : fixture.responseFor(path),
+    { hash: "#home" });
+  const view = browser.element("view");
+  await browserTurn();
+  const strip = view.querySelector(".announcement-strip");
+  assert.ok(strip);
+  assert.equal(strip.href, "#lanes");
+  assert.match(previewText(strip), /3 active announcements Action/);
+  browser.click(strip);
+  await browserTurn();
+  const feed = view.querySelector(".lane-feed");
+  assert.ok(feed);
+  assert.match(previewText(feed), /Announcements Pulled by lanes on wake/);
+  const rows = previewNodes(feed).filter(({ tag }) => tag === "article").map(previewText);
+  assert.match(rows[0]!, /Action Release Engineering .*Review the release <b>Confirm the candidate<\/b> Platform 1\/1 lanes read/);
+  assert.match(rows[1]!, /Notice .*All lanes 1\/1 lanes read/);
+  assert.match(rows[2]!, /Platform 0\/1 lanes read/);
+  assert.equal(previewNodes(feed).some(({ tag }) => tag === "button"), false);
+});
+
+test("feed errors leave Home and Lanes usable and show the lane checkpoint empty state", async () => {
+  const fixture = operationsFixture();
+  const browser = await previewFunctions(true, fixture.responseFor, {
+    hash: "#home",
+    respond: (path) => /^\/v1\/(checkpoints|announcements)\?/.test(path) ? { ok: false, status: 502 } : undefined,
+  });
+  const view = browser.element("view");
+  await browserTurn();
+  assert.match(previewText(view), /1 thing needs you/);
+  assert.equal(view.querySelector(".announcement-strip"), undefined);
+  browser.navigate("#lanes");
+  await browserTurn();
+  assert.equal(view.dataset.viewReady, "lanes");
+  assert.doesNotMatch(previewText(view), /Announcements/);
+  browser.navigate("#lane/platform");
+  await browserTurn();
+  assert.match(previewText(view), /Checkpoints Append-only log · 0 .*No checkpoints logged yet\./);
+});
 
 test("view readiness follows navigation and clears when the session ends", async () => {
   let expired = false;
@@ -4468,6 +4558,7 @@ test("only allowlisted dashboard GET paths reach IndexedDB", async () => {
 
   const allowed = [
     "/v1/adoption", "/v1/adoption/detail?kind=product&key=example", "/v1/decisions?status=all&authority=owner",
+    "/v1/announcements?limit=20", "/v1/checkpoints?lane=platform&limit=20",
     "/v1/digest?window=13%3A00Z", "/v1/factory?from=2026-11-28&to=2026-12-01&granularity=hour",
     "/v1/friction?status=open", "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes",
     "/v1/lanes/platform.2_ops/detail", "/v1/prs?limit=20", "/v1/reminders", "/v1/spend/summary?period=weekly",

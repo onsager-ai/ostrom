@@ -75,6 +75,23 @@ export function seedPreview(store: PlatformStore, now: Date) {
   for (const { agent } of snapshots) {
     if (agent.role === "manager" && agent.laneId) store.updateLane(agent.laneId, { ownerAgentId: agent.id });
   }
+  store.addCheckpointAsOwner("release-engineering-manager", {
+    kind: "shipped", summary: "Published the mobile candidate.", refId: "release-12",
+    evidence: { "Candidate notes": "https://example.test/release" },
+  });
+  store.addCheckpointAsOwner("release-engineering-manager", {
+    kind: "status", summary: "Narrow-screen review is in progress.",
+  });
+  store.addCheckpointAsOwner("documentation-manager", {
+    kind: "blocked", summary: "Waiting for the candidate version before finalizing release notes.",
+  });
+  store.createAnnouncementAsOwner("release-engineering-manager", {
+    title: "Review the release notes", body: "Confirm the candidate version before the handoff.",
+    scopeLanes: ["documentation"], priority: "action",
+  });
+  store.createAnnouncementAsOwner("documentation-manager", {
+    title: "Mobile QA is ready", body: "The browser checks are ready for review.", priority: "info",
+  });
   store.createDecision({ id: "mobile-release", title: "Approve the mobile release", laneId: "release-engineering",
     authority: "owner", category: "release", urgency: "blocking_today", requestedBy: "release-engineering-manager",
     recommendation: "Roll out the mobile candidate after the browser checks pass.",

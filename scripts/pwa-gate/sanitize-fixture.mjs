@@ -106,6 +106,24 @@ const decision = {
   options: [{ label: literal("Approve rollout", "Hold rollout"), recommended: flag }],
   requestedBy: agentId, createdAt: date, decidedAt: date, expiresAt: date,
 };
+const feedEvidence = scalar((value) => value === "The browser checks are ready for review."
+  || value === "https://example.test/sign-in", () => "The browser checks are ready for review.");
+const checkpoint = {
+  id: identity("checkpoint"), laneId, laneSlug,
+  laneName: scalar(laneName.accept, (value, context, row) => laneName.redact(value, context, { id: row.laneId })),
+  kind: choices("shipped", "status", "blocked", "eta", "ack"),
+  summary: literal("Complete mobile QA", "Verify narrow screens", "Confirm the rollback", "Review release notes"),
+  evidence: feedEvidence, refId: identity("ref"), createdAt: date,
+};
+const receiptCount = scalar((value) => Number.isSafeInteger(value) && value >= 0);
+const announcement = {
+  id: identity("announcement"), authorLaneId: laneId, authorLaneSlug: laneSlug,
+  authorLaneName: scalar(laneName.accept, (value, context, row) => laneName.redact(value, context, { id: row.authorLaneId })),
+  priority: choices("info", "action"), scopeLanes: [laneSlug], readByLaneSlugs: [laneSlug],
+  title: literal("Approve the mobile release", "Review release notes"),
+  body: literal("Roll out the mobile candidate after the browser checks pass.", "The browser checks are ready for review."),
+  evidence: feedEvidence, expiresAt: date, createdAt: date, readCount: receiptCount, targetLaneCount: receiptCount, readByCaller: flag,
+};
 const agent = {
   id: agentId, laneId, hostId: host, connectorKind: connector, externalRef: reference("thread"), label: threadTitle,
   role: choices("chief_pm", "manager", "worker", "sentinel"), status: choices("active", "idle", "waiting", "offline", "unknown"),
@@ -344,6 +362,8 @@ const routes = {
   "/v1/factory": factory,
   "/v1/analytics/summary": analytics,
   "/v1/decisions": [decision],
+  "/v1/checkpoints": [checkpoint],
+  "/v1/announcements": [announcement],
   "/v1/lanes": [lane],
   "/v1/goals": [goal],
   "/v1/agents": [agent],
@@ -469,13 +489,18 @@ function responseKey(requestPath) {
   return key;
 }
 
-// The owner and status filters apply to the sanitized decision collection.
 export function recordedResponse(fixture, requestPath) {
   const key = responseKey(requestPath);
   if (!Object.hasOwn(fixture.responses, key)) return undefined;
   const response = fixture.responses[key];
-  if (key !== "/v1/decisions") return response;
   const query = new URL(requestPath, "https://example.test").searchParams;
+  if (key === "/v1/checkpoints" || key === "/v1/announcements") {
+    const lane = query.get("lane");
+    const limit = Number(query.get("limit") ?? 50);
+    const rows = key === "/v1/checkpoints" && lane ? response.filter(({ laneSlug }) => laneSlug === lane) : response;
+    return rows.slice(0, limit);
+  }
+  if (key !== "/v1/decisions") return response;
   const status = query.get("status") ?? "pending";
   const authority = query.get("authority");
   return response.filter((entry) => (status === "all" || entry.status === status) && (!authority || entry.authority === authority));

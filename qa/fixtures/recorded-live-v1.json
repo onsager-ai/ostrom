@@ -1087,6 +1087,41 @@
       "timeZone": "Asia/Shanghai",
       "timeZoneOffset": "+08:00"
     },
+    "/v1/checkpoints": [
+      {
+        "id": "checkpoint-1", "laneId": "lane-1", "laneSlug": "release-engineering", "laneName": "Release Engineering",
+        "kind": "shipped", "summary": "Complete mobile QA", "evidence": "https://example.test/sign-in",
+        "refId": "ref-1", "createdAt": "2026-12-04T14:05:00.000Z"
+      },
+      {
+        "id": "checkpoint-2", "laneId": "lane-1", "laneSlug": "release-engineering", "laneName": "Release Engineering",
+        "kind": "status", "summary": "Verify narrow screens", "evidence": null,
+        "refId": null, "createdAt": "2026-12-04T13:50:00.000Z"
+      },
+      {
+        "id": "checkpoint-3", "laneId": "lane-2", "laneSlug": "documentation", "laneName": "Documentation",
+        "kind": "blocked", "summary": "Review release notes", "evidence": null,
+        "refId": null, "createdAt": "2026-12-04T13:25:00.000Z"
+      }
+    ],
+    "/v1/announcements": [
+      {
+        "id": "announcement-1", "title": "Approve the mobile release",
+        "body": "Roll out the mobile candidate after the browser checks pass.",
+        "scopeLanes": ["documentation"], "priority": "action",
+        "authorLaneId": "lane-1", "authorLaneSlug": "release-engineering", "authorLaneName": "Release Engineering",
+        "evidence": null, "expiresAt": null, "createdAt": "2026-12-04T14:10:00.000Z",
+        "readCount": 2, "targetLaneCount": 1, "readByLaneSlugs": ["release-engineering", "documentation"], "readByCaller": null
+      },
+      {
+        "id": "announcement-2", "title": "Review release notes",
+        "body": "The browser checks are ready for review.",
+        "scopeLanes": [], "priority": "info",
+        "authorLaneId": "lane-2", "authorLaneSlug": "documentation", "authorLaneName": "Documentation",
+        "evidence": null, "expiresAt": null, "createdAt": "2026-12-04T13:45:00.000Z",
+        "readCount": 1, "targetLaneCount": 4, "readByLaneSlugs": ["documentation"], "readByCaller": null
+      }
+    ],
     "/v1/decisions": [
       {
         "id": "decision-1",

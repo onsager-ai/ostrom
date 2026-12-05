@@ -297,6 +297,53 @@ async function lanesAndWorkers(page) {
   assert.equal(await workers.getAttribute("aria-pressed"), "true");
 }
 
+async function assertFeedLayout(page, selector) {
+  const findings = await page.locator(selector).evaluate((feed) => {
+    const root = document.documentElement;
+    const clipped = [...feed.querySelectorAll("article, p, strong, .pill, button")].filter((node) => {
+      const bounds = node.getBoundingClientRect();
+      return node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight
+        || bounds.left < 0 || bounds.right > root.clientWidth;
+    });
+    return { overflow: root.scrollWidth > root.clientWidth, clipped: clipped.map((node) => node.textContent) };
+  });
+  assert.deepEqual(findings, { overflow: false, clipped: [] });
+}
+
+async function wave3Feeds(page) {
+  const strip = link(page, /2 active announcements.*Action/s);
+  await strip.click();
+  await at(page, "#lanes");
+  const bulletin = heading(page, "Announcements").locator("..");
+  await bulletin.getByText("Pulled by lanes on wake", { exact: true }).waitFor();
+  await bulletin.getByText("1/1 lanes read", { exact: true }).waitFor();
+  await bulletin.getByText("1/4 lanes read", { exact: true }).waitFor();
+  await assertFeedLayout(page, ".lane-feed");
+
+  const lane = page.locator('.fleet-card[href="#lane/release-engineering"]');
+  await lane.click();
+  await at(page, "#lane/release-engineering", "lane-detail");
+  const checkpoints = heading(page, "Checkpoints").locator("..");
+  const filters = checkpoints.getByRole("group", { name: "Checkpoint filter" });
+  const shipped = checkpoints.getByText("Complete mobile QA", { exact: true });
+  const status = checkpoints.getByText("Verify narrow screens", { exact: true });
+  await shipped.waitFor();
+  await status.waitFor();
+  await assertFeedLayout(page, ".lane-feed");
+  await button(filters, "Shipped").click();
+  await status.waitFor({ state: "hidden" });
+  assert(await shipped.isVisible());
+  await button(filters, "Status").click();
+  await shipped.waitFor({ state: "hidden" });
+  assert(await status.isVisible());
+  await button(filters, "Blocked").click();
+  await checkpoints.getByText("No checkpoints match this filter.", { exact: true }).waitFor();
+  await button(filters, "All").click();
+  await shipped.waitFor();
+  await status.waitFor();
+  await assertFeedLayout(page, ".lane-feed");
+}
+
 async function uptimeAndBack(page) {
   const tileLink = tile(page, "Ostrom uptime");
   const { availability } = await fixtureJson(page, "/v1/dashboard");
@@ -377,6 +424,7 @@ const journeys = [
   ["delivery-today", "#home", deliveryToday],
   ["cost-from-home", "#home", costFromHome],
   ["lanes-workers", "#lanes", lanesAndWorkers],
+  ["wave-3-feeds", "#home", wave3Feeds],
   ["system-uptime", "#home", uptimeAndBack],
   ["system-source-freshness", "#home", sourceFreshness],
   ["phone-chrome", "#home", phoneChrome],
@@ -403,12 +451,22 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       context = await browser.newContext({ viewport, timezoneId: timeZone, locale: "en-US", baseURL: app.origin });
       page = await context.newPage();
       page.setDefaultTimeout(4_000);
+      const errors = [];
+      if (check === wave3Feeds) {
+        page.on("pageerror", (error) => errors.push(error.message));
+        page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+        page.on("requestfailed", (request) => errors.push(`${request.method()} ${request.url()} failed`));
+        page.on("response", (response) => {
+          if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
+        });
+      }
       await page.clock.setFixedTime(now);
       const response = await page.goto(new URL(hash, app).href, { timeout: 8_000 });
       if (!response?.ok()) throw new Error(`Preview navigation returned HTTP ${response?.status()}`);
       state.status = "product-failure";
       await at(page, hash);
       await check(page, { day, now, timeZone, phone }, state);
+      assert.deepEqual(errors, []);
       state.status = "passed";
     } catch (error) {
       if (error instanceof FixtureMissing) state.status = "setup-error";
