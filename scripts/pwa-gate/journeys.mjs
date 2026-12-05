@@ -964,6 +964,73 @@ async function filterPersistence(page, { phone }) {
     assert.equal(await saved(), null);
     await reset.waitFor({ state: "hidden" });
   }
+
+  if (!phone || page.viewportSize().width !== 390) return;
+  const reset = button(page, "Reset");
+  const range = (value) => button(page.locator("#analytics-topbar-controls"), new RegExp(`^${value}(?:$|,)`));
+  const analyticsTab = async (name) => {
+    await page.locator("#analytics-topbar-view .analytics-picker-btn").click();
+    await page.locator("#analytics-mobile-tabs").getByRole("menuitem", { name, exact: true }).click();
+  };
+  const analytics = link(nav, "Analytics");
+  await analytics.click();
+  await at(page, "#analytics");
+  await range("7d").click();
+  await page.locator("#analytics-mobile-ranges").getByRole("menuitem", { name: "30d", exact: true }).click();
+  await at(page, "#analytics?range=30d", "analytics");
+  await range("30d").waitFor();
+  await page.reload();
+  await at(page, "#analytics?range=30d", "analytics");
+  await range("30d").waitFor();
+  await analyticsTab("Cost");
+  await at(page, "#analytics?range=30d&tab=cost", "analytics");
+  await range("30d").waitFor();
+  await page.locator("#analytics-cost").waitFor();
+  await analyticsTab("Delivery");
+  await at(page, "#analytics?range=30d", "analytics");
+  await link(nav, "Home").click();
+  await at(page, "#home");
+  await analytics.click();
+  await at(page, "#analytics?range=30d", "analytics");
+  await range("30d").waitFor();
+  await link(nav, "Home").click();
+  await at(page, "#home");
+  await tile(page, "Today's spend").click();
+  await at(page, "#analytics/cost?range=today&target=spend", "analytics");
+  await requireTodayRange(page, phone);
+  await reset.click();
+  await at(page, "#analytics");
+  await range("7d").waitFor();
+  await reset.waitFor({ state: "hidden" });
+
+  await link(nav, "Lanes").click();
+  await at(page, "#lanes");
+  const lane = "#lane/release-engineering";
+  await page.locator(`.fleet-card[href="${lane}"]`).click();
+  await at(page, lane, "lane-detail");
+  const checkpoint = button(page, "Checkpoint filter");
+  const checkpoints = page.locator(".lane-feed").filter({ has: heading(page, "Checkpoints") });
+  const shipped = checkpoints.getByText("Complete mobile QA", { exact: true });
+  const status = checkpoints.getByText("Verify narrow screens", { exact: true });
+  await pick(page, "Checkpoint filter", "Shipped");
+  const filteredLane = `${lane}?checkpoint=shipped`;
+  await at(page, filteredLane, "lane-detail");
+  await page.reload();
+  await at(page, filteredLane, "lane-detail");
+  await checkpoint.filter({ hasText: "Shipped" }).waitFor();
+  await link(nav, "Home").click();
+  await at(page, "#home");
+  await pressBack(page, "browser");
+  await at(page, filteredLane, "lane-detail");
+  await checkpoint.filter({ hasText: "Shipped" }).waitFor();
+  await shipped.waitFor();
+  await status.waitFor({ state: "hidden" });
+  await reset.click();
+  await page.waitForURL((url) => url.hash === lane);
+  await checkpoint.filter({ hasText: "All" }).waitFor();
+  await shipped.waitFor();
+  await status.waitFor();
+  await reset.waitFor({ state: "hidden" });
 }
 
 async function homeDrillins(page, { phone }) {
@@ -983,7 +1050,8 @@ async function homeDrillins(page, { phone }) {
     await target.waitFor();
     const position = await target.evaluate((node) => {
       const rect = node.getBoundingClientRect();
-      const top = document.querySelector(".topbar").getBoundingClientRect().bottom;
+      const stickyTabs = document.querySelector(".analytics-switch-sticky")?.getBoundingClientRect();
+      const top = document.querySelector(".topbar").getBoundingClientRect().bottom + (stickyTabs?.height ?? 0);
       const nav = document.querySelector("#mobile-nav").getBoundingClientRect();
       const bottom = nav.height ? nav.top : window.innerHeight;
       const outline = getComputedStyle(node).outlineStyle;

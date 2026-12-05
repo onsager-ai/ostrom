@@ -1519,6 +1519,15 @@ test("Surface filters restore from storage, honor the URL, and reset without add
   assert.equal(browser.hash, "#decisions?status=resolved&lane=platform");
 });
 
+test("Filter edits keep path tabs out of the query and restore their titles", async () => {
+  const { responseFor } = operationsFixture();
+  const browser = await previewFunctions(true, responseFor, { hash: "#analytics/cost?range=today&tab=cost" });
+  await browserTurn();
+  controlTestButton(browser.element("view"), "30d").events.get("click")?.();
+  assert.equal(browser.hash, "#analytics/cost?range=30d");
+  assert.equal(browser.functions.titleFor("#adoption?tab=post"), "Published Posts");
+});
+
 test("An absent drill target reports resolution until the next navigation", async () => {
   const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#system?target=source:resolved-example" });
   await browserTurn();
@@ -2550,9 +2559,9 @@ test("phone Analytics shows a single title and shares range and comparison setti
 
 test("phone title menus contain only the views of their own page", async () => {
   const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#home", mobile: true });
-  for (const [hash, id, labels] of [
-    ["#analytics", "analytics-mobile-tabs", ["Delivery", "Cost", "Quality", "Adoption"]],
-    ["#system", "system-mobile-sections", ["Hosts", "Alerts & Friction", "Activity", "Digest"]],
+  for (const [hash, id, labels, tabs] of [
+    ["#analytics", "analytics-mobile-tabs", ["Delivery", "Cost", "Quality", "Adoption"], ["", "cost", "quality", "adoption"]],
+    ["#system", "system-mobile-sections", ["Hosts", "Alerts & Friction", "Activity", "Digest"], ["", "alerts", "activity", "digest"]],
   ] as const) {
     browser.navigate(hash);
     await browserTurn();
@@ -2564,10 +2573,10 @@ test("phone title menus contain only the views of their own page", async () => {
     assert(menu.children.every((item) => item.tag === "button" && item.getAttribute("role") === "menuitem"));
     assert.deepEqual(menu.querySelectorAll("a"), []);
     assert.deepEqual(menu.children.map(({ href }) => href), labels.map(() => undefined));
-    for (const item of menu.children) {
+    for (const [index, item] of menu.children.entries()) {
       topbar.querySelector(".analytics-picker-btn")!.events.get("click")?.();
       item.events.get("click")?.();
-      assert.equal(browser.hash, hash);
+      assert.equal(browser.hash, tabs[index] ? `${hash}?tab=${tabs[index]}` : hash);
     }
   }
 });
@@ -3904,7 +3913,7 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
     static override now() { return Date.parse(asOf); }
   }
   const sourceFreshness = [
-    { key: "semon:codex", source: "Semon · Codex", group: "semon", lastSuccessAt: "2026-12-04T07:00:00Z", status: "stale", stale: true },
+    { key: "semon:codex", source: "Semon · Codex", group: "semon", cause: "Writer backlog", error: "Update timed out", lastSuccessAt: "2026-12-04T07:00:00Z", status: "stale", stale: true },
     { key: "github:prs", source: "GitHub PRs", group: "github", lastSuccessAt: "2026-12-04T07:00:00Z", status: "stale", stale: true },
     { key: "t3:host", source: "T3 · Host", group: "t3", lastSuccessAt: "2026-12-04T07:00:00Z", status: "stale", stale: true },
     { key: "interactions:rollup", source: "Interactions · Rollup", group: "interactions", lastSuccessAt: "2026-12-04T07:00:00Z", status: "stale", stale: true },
@@ -3926,7 +3935,7 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   await browserTurn();
   const view = browser.element("view");
   const hero = view.querySelector(".pulse-hero")!;
-  assert.equal(hero.dataset.tone, "all-clear");
+  assert.equal(hero.dataset.tone, "watch");
   assert.equal(hero.querySelector("h2")?.textContent, "Nothing needs you");
   assert.equal(hero.querySelector("p")?.textContent, "153 shipped today");
   assert.deepEqual(hero.querySelectorAll(".pulse-lane-issues").map(({ textContent, href }) => [textContent, href]),
@@ -3972,7 +3981,7 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
 
   stale?.events.get("click")?.();
   assert.equal(dialog.open, true);
-  assert.match(details(), /Codex is overdue for an update.*Last successful update 2h ago/);
+  assert.match(details(), /Writer backlog.*Last successful update 2h ago/);
   assert.equal(actions()[0]?.textContent, "Source freshness ›");
   const sourceAction = actions()[0];
   assert(sourceAction);
@@ -3988,10 +3997,12 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   await browserTurn();
   assert.equal(browser.hash, "#home");
 
+  disclosure.focus();
   hostMetrics.hosts[0]!.diskPct = 88.8;
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
   assert.equal(view.querySelector(".pulse-problems-btn"), disclosure);
+  assert.equal(browser.focused, disclosure);
   assert.equal(disclosure.getAttribute("aria-expanded"), "true");
   assert.equal(list.hidden, false);
   assert.equal(previewText(disclosure), "worker-a disk 89% full · Deming +4 ›");
@@ -6159,11 +6170,24 @@ test("Appearance controls persist theme, sidebar and analytics comparison", asyn
   };
   click("Display mode", "Dark");
   assert.equal(storage.get("ostrom-preview-theme"), "dark");
+  assert.equal(browser.hash, "#settings/appearance?theme=dark");
   click("Desktop sidebar", "Collapsed");
   assert.equal(storage.get("ostrom-preview-sidebar"), "collapsed");
   click("Compare prior period", "Off");
   assert.equal(storage.get("ostrom-analytics-compare"), "off");
   assert.match(previewText(view), /Time zone Asia\/Shanghai Used for Home and Analytics daily buckets/);
+  const settingsKey = "ostrom-filter-v1:settings";
+  const saved = "theme=dark&rail=collapsed&compare=off";
+  assert.equal(storage.get(settingsKey), saved);
+  browser.navigate("#settings/health");
+  await browserTurn();
+  browser.click(browser.element("breadcrumbs").querySelectorAll("a")[0]!);
+  await browserTurn();
+  assert.equal(browser.hash, "#settings");
+  browser.navigate("#settings/appearance");
+  await browserTurn();
+  assert.equal(browser.hash, `#settings/appearance?${saved}`);
+  assert.equal(storage.get(settingsKey), saved);
   const reloaded = await previewFunctions(true, operationsFixture().responseFor, { hash: "#analytics", storage });
   await browserTurn();
   const compare = previewNodes(reloaded.element("view")).find(({ textContent }) => textContent === "Compare prior");

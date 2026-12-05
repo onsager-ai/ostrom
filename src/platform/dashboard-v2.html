@@ -768,6 +768,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .pulse-problems-more { flex: none; white-space: nowrap }
 .pulse-chevron { color: var(--muted); font-size: 20px; line-height: 1 }
 .pulse-problems-btn[aria-expanded="true"] .pulse-chevron { transform: rotate(90deg) }
+.pulse-problems { display: grid; gap: 4px }
 .pulse-problems > * { border-top: 1px solid var(--line) }
 .pulse-alert-sheet .inspector-content { gap: 16px; overflow-wrap: anywhere }
 .pulse-alert-summary { display: grid; gap: 4px }
@@ -1055,7 +1056,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .control-thread-grid { grid-template-areas: "live" "session" "start"; grid-template-rows: auto }
 }
 @media (width < 1024px) {
-  :root { --tabbar-inset: max(0px, calc(env(safe-area-inset-bottom, 0px) - 20px)) }
+  :root { --tabbar-inset: env(safe-area-inset-bottom, 0px) }
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); min-height: 100% }
   .app > div { padding-top: calc(env(safe-area-inset-top, 0px) + 56px) }
   .sidebar, .rail-toggle, .topbar-right { display: none }
@@ -1141,11 +1142,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .filter-reset { min-width: 44px; min-height: 44px; padding-inline: 5px; }
   @media (min-width: 721px) {
     #analytics-topbar-controls:has(.filter-reset:not([hidden])) { display: flex; }
+    #analytics-topbar-controls > :not(.filter-reset) { display: none; }
   }
-  [data-drill-highlight="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+  [data-drill-highlight="true"] { box-shadow: inset 0 0 0 2px var(--amber); }
   @media (prefers-reduced-motion: no-preference) {
     [data-drill-highlight="true"] { animation: drill-highlight 1.5s ease-out; }
-    @keyframes drill-highlight { from { background-color: color-mix(in srgb, var(--accent) 24%, transparent); } }
+    @keyframes drill-highlight { from { background-color: color-mix(in srgb, var(--amber) 24%, transparent); } }
   }
 </style>
 </head>
@@ -2940,7 +2942,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (keyboardInput()) (row.isConnected ? row : disclosure).focus({ preventScroll: true });
     pulseAlertSheet.showModal();
     pulseAlertSheet.addEventListener("close", () => {
-      if (keyboardInput() && !row.isConnected && disclosure.isConnected && document.activeElement === document.body) {
+      if (keyboardInput() && !view.contains(row) && view.contains(disclosure)
+        && (document.activeElement === document.body || document.activeElement === row)) {
         disclosure.focus({ preventScroll: true });
       }
     }, { once: true });
@@ -3122,8 +3125,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const policy = policyAlerts(dashboard.policyAlerts ?? dashboard.alerts ?? [], dashboard.githubPrs ?? []);
     const quiet = active.filter(({ blocker, goal, lane }) => !blocker && now - Date.parse(goal?.updatedAt ?? lane.createdAt) > dayMs);
     const staleLanes = new Set([...quiet, ...blocked].map(({ lane }) => lane.id));
-    const laneIssues = [...blocked, ...quiet, ...policy.filter((alert) => alert.detail?.ownerPage === false
-      && !(alert.ruleCode === "goal_stale" && staleLanes.has(alertLane(alert, active.map(({ lane }) => lane))?.id)))];
+    const lanes = entries.map(({ lane }) => lane);
+    const laneIssues = [...blocked, ...quiet, ...policy.filter((alert) => {
+      if (alert.detail?.ownerPage !== false) return false;
+      const lane = alertLane(alert, lanes);
+      return lane?.status === "active" && !(alert.ruleCode === "goal_stale" && staleLanes.has(lane.id));
+    })];
 
     for (const entry of sources) {
       const freshness = freshnessAge(entry, now);
@@ -3135,7 +3142,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const owner = ["semon", "spend"].includes(entry.group) ? "Semon" : "Ostrom";
       add("watch", label, {
         href: drillHref("#system", `source:${entry.key}`, { tab: "hosts" }), owner, detail: entry.detail, at: timestamp, timeLabel: "Last successful update",
-        summary: entry.error || entry.cause || (status === "error" ? `${name} reported an update error.` : `${name} is overdue for an update.`),
+        summary: firstText(entry.cause, entry.error) ?? (status === "error" ? `${name} reported an update error.` : `${name} is overdue for an update.`),
         context: timestamp === null ? "No successful update recorded" : `Last successful update ${relative}`,
       });
     }
@@ -3155,7 +3162,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       decision_delivery_failed: "Decision delivery failed", host_limits: "Host limit reached",
       registered_automation_only: "Unregistered automation",
     };
-    const lanes = entries.map(({ lane }) => lane);
     const budgets = new Set();
     for (const alert of policy) {
       const { ruleCode, detail, summary, createdAt } = alert;
@@ -3231,17 +3237,26 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const pulse = el("div", "", "pulse");
     target.append(pulse);
     let previous;
-    const problemList = el("div", "", "pulse-problems");
-    problemList.id = "pulse-problems-list";
-    function setAlertsExpanded(expanded) {
-      entry.alertsExpanded = expanded;
-      problemList.hidden = !expanded;
-      problemsButton.setAttribute("aria-expanded", String(expanded));
+    if (!entry.alertControls) {
+      const problemList = el("div", "", "pulse-problems");
+      problemList.id = "pulse-problems-list";
+      function setAlertsExpanded(expanded) {
+        problemList.hidden = !expanded;
+        problemsButton.setAttribute("aria-expanded", String(expanded));
+      }
+      const problemsButton = button("", () => setAlertsExpanded(problemList.hidden), "pulse-problems-btn");
+      setAlertsExpanded(!compactQuery?.matches);
+      problemsButton.setAttribute("aria-controls", problemList.id);
+      entry.alertControls = { problemList, problemsButton,
+        problemsWrap: group("section", "pulse-problems-wrap", problemsButton, problemList) };
     }
-    const problemsButton = button("", () => setAlertsExpanded(problemList.hidden), "pulse-problems-btn");
-    setAlertsExpanded(entry.alertsExpanded ?? !compactQuery?.matches);
-    problemsButton.setAttribute("aria-controls", problemList.id);
-    const problemsWrap = group("section", "pulse-problems-wrap", problemsButton, problemList);
+    const { problemList, problemsButton, problemsWrap } = entry.alertControls;
+    const left = el("div", "", "pulse-col-left");
+    const right = el("div", "", "pulse-col-right");
+    const grid = group("div", "pulse-desktop-grid", left, right);
+    let hero;
+    let stats;
+    let announcement;
 
     load(pulse, () => Promise.all([
       read(viewerPath("/v1/dashboard")), readLaneDirectory(), read(factoryPath({ range: "7d" })), read(decisionsPath),
@@ -3258,19 +3273,23 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 
       const { problems, laneIssues } = data;
       const desktop = !compactQuery?.matches;
-      const tone = pending.length ? "watch" : "all-clear";
+      const tone = pending.length || problems.length ? "watch" : "all-clear";
       const headline = pending.length === 1 ? "1 thing needs you"
         : pending.length > 1 ? `${number(pending.length)} things need you` : "Nothing needs you";
       const shipping = data.shipped === "—" ? "No shipping data today" : `${data.shipped} shipped today`;
-      const hero = group("section", "pulse-hero",
+      const nextHero = group("section", "pulse-hero",
         group("div", "pulse-verdict", pulseIcon(tone), group("div", "", el("h2", headline),
           ...(pending.length ? [] : [el("p", laneIssues.length ? shipping : `${shipping} · all lanes clear`)]))));
-      if (pending.length) hero.append(group("ul", "pulse-decisions", ...pending.map(pulseDecisionRow)));
+      if (pending.length) nextHero.append(group("ul", "pulse-decisions", ...pending.map(pulseDecisionRow)));
       if (laneIssues.length) {
-        hero.append(link(`Lanes handling ${number(laneIssues.length)} ${laneIssues.length === 1 ? "issue" : "issues"} ›`, "#lanes?filter=attention", "pulse-lane-issues"));
+        nextHero.append(link(`Lanes handling ${number(laneIssues.length)} ${laneIssues.length === 1 ? "issue" : "issues"} ›`, "#lanes?filter=attention", "pulse-lane-issues"));
       }
-      hero.append(link("All decisions ›", "#decisions?status=all", "pulse-decisions-link"));
-      hero.dataset.tone = tone;
+      nextHero.append(link("All decisions ›", "#decisions?status=all", "pulse-decisions-link"));
+      nextHero.dataset.tone = tone;
+      if (!pulse.contains(grid)) pulse.replaceChildren(grid);
+      hero?.remove();
+      pulse.prepend(nextHero);
+      hero = nextHero;
       if (problems.length) {
         const first = problems[0];
         const preview = `${first.label} · ${first.owner}`;
@@ -3279,15 +3298,22 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         problemsButton.setAttribute("aria-label", `${count}: ${preview}`);
         problemsButton.replaceChildren(pulseIcon(first.tone), group("span", "pulse-problems-preview",
           el("span", preview, "pulse-problems-summary"), ...(more ? [el("span", more, "pulse-problems-more")] : [])), pulseChevron());
+        const focusedRow = problemList.contains(document.activeElement);
         problemList.replaceChildren(...problems.map((problem) => pulseRow(problem, problemsButton)));
-      }
+        if (!left.contains(problemsWrap)) left.prepend(problemsWrap);
+        if (focusedRow) problemsButton.focus({ preventScroll: true });
+      } else problemsWrap.remove();
       const tiles = group("div", "pulse-tiles", pulseTile("Shipped today", data.shipped, data.shippedSeries, "#analytics?range=today&target=shipped"),
         pulseTile("Cost / unit", data.cost, data.costSeries, "#analytics/cost?target=cost-per-unit", "pulse-tile-cost"));
-      const stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
-      const left = group("div", "pulse-col-left", ...(problems.length ? [problemsWrap] : []), stats);
-      const right = group("div", "pulse-col-right", tiles, ...(desktop ? [pulseLaneSummary(entries, Date.now())] : []));
-      pulse.replaceChildren(hero, group("div", "pulse-desktop-grid", left, right));
-      if (announcements.items.length || announcements.unavailable) pulse.append(announcementStrip(announcements));
+      stats?.remove();
+      stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
+      left.append(stats);
+      right.replaceChildren(tiles, ...(desktop ? [pulseLaneSummary(entries, Date.now())] : []));
+      announcement?.remove();
+      if (announcements.items.length || announcements.unavailable) {
+        announcement = announcementStrip(announcements);
+        pulse.append(announcement);
+      }
     });
   }
 
@@ -3572,7 +3598,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const items = sections.map(([key, label], index) => [key, label, hints[index]]);
     const picker = analyticsMenu("system-mobile-sections", `${routes.system} section`, "analytics-picker-btn", items, select,
       undefined, routes.system);
-    entry.resetMenu = picker;
     picker.control.className += " system-picker";
     const panels = sections.map(([key, label], index) => {
       const panel = el("section", "", "stack system-panel");
@@ -4663,7 +4688,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       selectRange(key);
       if (key === "custom") window.scrollTo(0, 0);
     }, rangeCompare);
-    entry.resetMenu = tabMenu;
     rangeMenu.select(state.range);
     const infoQuestion = el("p");
     const infoFreshness = cardFreshness();
@@ -5122,7 +5146,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       list.replaceChildren();
       if (!entries?.length) list.append(drillTarget(note(entries ? `No ${tab === "resolved" ? "decided" : tab} items.` : "Loading…"), "decisions"));
       for (const record of page ?? []) {
-        const item = drillTarget(link("", decisionHref(reminderTab ? "reminder" : "decision", record.id), "inbox-item"), `decision:${record.id}`);
+        const item = link("", decisionHref(reminderTab ? "reminder" : "decision", record.id), "inbox-item");
+        if (!reading) drillTarget(item, `decision:${record.id}`);
         item.setAttribute("aria-current", String(record.id === selected));
         // Pending and Deferred already name the status; History shows each outcome.
         const entryLane = lanes.find(({ id }) => id === record.laneId)?.name;
@@ -5147,7 +5172,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       if (reading) setTitle(reminderTab ? active.summary : active.title);
       const laneName = lanes.find(({ id }) => id === active.laneId)?.name ?? active.laneId;
       if (reminderTab) {
-        pane.append(el("h2", active.summary), metadata([["Created", detailValue(timestamp(active.createdAt))],
+        pane.append(drillTarget(el("h2", active.summary), `decision:${active.id}`),
+          metadata([["Created", detailValue(timestamp(active.createdAt))],
           ["Lane", detailValue(laneName)], ["Details", detailValue(active.detail)]]));
       } else {
         // Actions sit under the recommendation they act on; the record details follow.
@@ -5898,6 +5924,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       });
 
     const reset = () => {
+      mobileTabs.close(true);
       scope = defaultScope;
       select(initialTab);
     };
@@ -6514,7 +6541,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     body.append(overview, tasks);
 
     function render(focusQuiet = false) {
-      const { blocked: attention, running, idle } = activeLaneGroups(entries);
+      const { active, blocked: attention, running, idle } = activeLaneGroups(entries);
       attention.sort((a, b) => b.blocker.rank - a.blocker.rank);
       const showAll = filter === "all";
       const inactive = showAll ? entries.filter(({ lane }) => lane.status !== "active") : [];
@@ -6540,8 +6567,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       } else if (!idle.length) quiet.append(el("p", "No idle lanes.", "fleet-meta"));
       if (filter === "attention" || filter === "blocked") {
         const now = Date.now();
-        const issues = filter === "blocked" ? attention : entries.filter(({ lane, blocker, goal, alerts }) =>
-          blocker || alerts?.length || lane.status === "active" && now - Date.parse(goal?.updatedAt ?? lane.createdAt) > dayMs);
+        const issues = filter === "blocked" ? attention : active.filter(({ lane, blocker, goal, alerts }) =>
+          blocker || alerts?.length || now - Date.parse(goal?.updatedAt ?? lane.createdAt) > dayMs);
         catalog.replaceChildren(section(filter === "blocked" ? "Blocked lanes" : "Lanes needing attention",
           issues, "No lanes match this filter.", filter));
         return;
@@ -6593,7 +6620,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         updateFilters(entry, { tab }, `#lane/${encodeURIComponent(slug)}`);
         panel.replaceChildren(...panels[tab]());
       }, "subtabs");
-    entry.resetMenu = tabs.picker;
     const tabArea = group("section", "band stack", tabs.desktop, panel);
     target.append(header, body);
 
@@ -7439,7 +7465,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 
   function settingsView(target, { section, entry } = {}) {
     const mobile = Boolean(phoneQuery?.matches);
-    const active = section ?? (!mobile && entry ? selection(entry, "section", Object.keys(settingsSections)) : undefined) ?? "appearance";
+    const active = section ?? "appearance";
     const healthHint = el("span", "", "val");
     const pageRow = (page, value) => {
       const row = link("", `#${page}`, "mrow page");
@@ -7662,8 +7688,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (page === "adoption" && !key) return [page, { tab: "product" }, kind];
     if (page === "factory") return [page, { range: "7d", from: "", to: "", chart: defaultTrendChart, scale: "raw" }];
     if (page === "orchestration") return [page, { runtime: "all" }];
-    if (page === "settings" && (section === "appearance" || !phoneQuery?.matches)) {
-      return [page, { section: "appearance", theme: "system", rail: "expanded", compare: "on" }];
+    if (page === "settings" && (section === "appearance" || !section && !phoneQuery?.matches)) {
+      return [page, { theme: "system", rail: "expanded", compare: "on" }];
     }
   }
   const hashParams = (hash) => new URLSearchParams(hash.split("?")[1]);
@@ -7683,15 +7709,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (!surface) return hash;
     const [key, defaults, pathTab] = surface;
     const params = hashParams(hash);
-    const { section: settingsSection, topologySlug } = route(hash);
-    if (pathTab || settingsSection || topologySlug || Object.keys(defaults).some((name) => params.has(name))) {
+    const { section, topologySlug } = route(hash);
+    if (key === "settings") params.delete("section");
+    if (pathTab || topologySlug || Object.keys(defaults).some((name) => params.has(name))) {
       const stored = new URLSearchParams(params);
       if (pathTab && !stored.has("tab")) stored.set("tab", pathTab);
-      if (settingsSection && !stored.has("section")) stored.set("section", settingsSection);
       if (topologySlug && !stored.has("lane")) stored.set("lane", topologySlug);
       saveFilters(key, stored, defaults);
     }
-    else if (!params.size) {
+    else if (!params.size && (key !== "settings" || section === "appearance")) {
       try {
         const saved = new URLSearchParams(localStorage.getItem(filterStorageKey(key)));
         for (const [name, value] of saved) if (Object.hasOwn(defaults, name)) params.set(name, value);
@@ -7706,29 +7732,37 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const surface = surfaceFilters(entry.hash);
     return (name === "tab" ? surface?.[2] : undefined) ?? surface?.[1][name];
   }
-  function updateFilters(entry, values, path = entry.hash.split("?")[0]) {
-    const [key, defaults] = surfaceFilters(entry.hash);
+  function updateFilters(entry, values, path) {
+    if (!entry) return;
+    path ??= entry.hash.split("?")[0];
+    const [key, defaults, previousTab] = surfaceFilters(entry.hash);
     const params = hashParams(entry.hash);
-    params.delete("target");
     const pathTab = surfaceFilters(path)?.[2];
-    const settingsSection = route(path).section;
-    if (settingsSection && !params.has("section")) params.set("section", settingsSection);
-    if (pathTab && !params.has("tab")) params.set("tab", pathTab);
+    params.delete("target");
+    if (key === "settings") params.delete("section");
+    if (previousTab && !params.has("tab")) params.set("tab", previousTab);
     for (const [name, value] of Object.entries(values)) {
-      if (value == null || value === defaults[name]) params.delete(name);
+      if (value == null) params.delete(name);
       else params.set(name, value);
     }
+    for (const [name, value] of Object.entries(defaults)) {
+      if (params.get(name) === (name === "tab" ? pathTab ?? value : value)) params.delete(name);
+    }
     entry.hash = withParams(path, params);
+    if (pathTab && !params.has("tab")) params.set("tab", pathTab);
     saveFilters(key, params, defaults);
     writeRoute("replaceState");
     updateFilterReset(entry);
   }
   function updateFilterReset(entry) {
+    if (!entry.resetControl) return;
     const surface = surfaceFilters(entry.hash);
     const params = hashParams(entry.hash);
-    const changed = surface && (Boolean(route(entry.hash).topologySlug) || route(entry.hash).section !== undefined && route(entry.hash).section !== "appearance"
-      || Object.entries(surface[1]).some(([key, value]) => (params.get(key) ?? (key === "tab" ? surface[2] : null) ?? value) !== value));
-    for (const control of entry.resetControls ?? []) control.hidden = !changed;
+    const settingsChanged = surface[0] === "settings" && (theme !== "system"
+      || byId("app").classList.contains("collapsed") || preference("ostrom-analytics-compare") === "off");
+    const changed = settingsChanged || Boolean(route(entry.hash).topologySlug)
+      || Object.entries(surface[1]).some(([key, value]) => (params.get(key) ?? (key === "tab" ? surface[2] : null) ?? value) !== value);
+    entry.resetControl.hidden = !changed;
   }
   function mountFilterReset(entry) {
     const surface = surfaceFilters(entry.hash);
@@ -7744,16 +7778,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       writeRoute("replaceState");
       renderPage(true);
     };
-    entry.resetControls = [button("Reset", reset, "btn-ghost filter-reset desktop-only"),
-      button("Reset", reset, "btn-ghost filter-reset phone-only")];
-    analyticsTopbarControls.append(entry.resetControls[0]);
-    const phoneReset = entry.resetControls[1];
-    if (entry.resetMenu) {
-      phoneReset.setAttribute("role", "menuitem");
-      phoneReset.tabIndex = -1;
-      entry.resetMenu.items.push(phoneReset);
-      entry.resetMenu.menu.append(phoneReset);
-    } else analyticsTopbarControls.append(phoneReset);
+    entry.resetControl = button("Reset", reset, "btn-ghost filter-reset");
+    analyticsTopbarControls.append(entry.resetControl);
     updateFilterReset(entry);
   }
   function pageEntry(hash, origin) {
@@ -7769,7 +7795,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (itemKind) return itemKind === "reminder" ? "Reminder" : "Decision";
     if (slug) return "Lane";
     if (topologySlug !== undefined) return "Lane topology";
-    if (page === "adoption" && !key) return adoptionTabs.find(([value]) => value === (kind ?? "product"))[1];
+    if (page === "adoption" && !key) return adoptionTabs.find(([value]) => value === (kind ?? hashParams(hash).get("tab")))?.[1] ?? adoptionTabs[0][1];
     return routes[page];
   }
   function parentRoute({ page, section, slug, topologySlug, itemKind, kind, key }) {
@@ -7855,7 +7881,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (!id) return;
     snapshot.drill = undefined;
     const target = [...view.querySelectorAll("[data-drill-target]")]
-      .find((node) => node.dataset.drillTarget === id && !node.closest?.("[hidden]"));
+      .find((node) => node.dataset.drillTarget === id && !node.closest?.("[hidden]")
+        && node.getClientRects?.().length !== 0);
     if (!target) {
       const notice = el("p", "This item was resolved", "notice drill-notice");
       notice.setAttribute("role", "status");
@@ -7866,7 +7893,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const header = document.querySelector(".topbar")?.getBoundingClientRect();
     if (header) {
       const footer = byId("mobile-nav").getBoundingClientRect();
-      const top = Math.max(0, header.bottom) + 8;
+      const stickyTabs = view.querySelector(".analytics-switch-sticky")?.getBoundingClientRect();
+      const top = Math.max(0, header.bottom) + (stickyTabs?.height ?? 0) + 8;
       const bottom = footer.height ? footer.top - 8 : window.innerHeight - 8;
       const rect = target.getBoundingClientRect();
       if (rect.top < top || rect.bottom > bottom) {
@@ -7956,7 +7984,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (!token && !proxyAuth) {
       view.append(note("Open the CLI’s dashboard URL with its token fragment."));
     } else {
-      entry.resetMenu = undefined;
       const viewKey = selected.slug ? "lane-detail" : selected.key ? "adoption-detail" : selected.page;
       const snapshot = { viewKey, updatedAt: null, drill: restoreFocus ? undefined : drillId(entry, selected),
         restore: focus ? { entry, anchor: opener } : undefined, loads: [{
