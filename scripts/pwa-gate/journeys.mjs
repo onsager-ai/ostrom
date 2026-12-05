@@ -23,9 +23,27 @@ async function at(page, hash, key = hash.slice(1)) {
   await view(page, key).waitFor();
 }
 
-async function pressBack(page, kind, origin) {
+async function pressBack(page, kind, parent) {
   if (kind === "browser") await page.goBack({ waitUntil: "commit" });
-  else await button(page, `Back to ${origin}`).click();
+  else if (page.viewportSize().width <= 720) await button(page, `Back to ${parent}`).click();
+  else await link(page.locator("#breadcrumbs"), parent).click();
+}
+
+async function pick(page, label, option, desktop = page) {
+  if (page.viewportSize().width <= 720) {
+    const trigger = button(page, label);
+    const menu = page.locator(`#${await trigger.getAttribute("aria-controls")}`);
+    const bounds = await trigger.boundingBox();
+    assert(bounds?.width >= 44 && bounds?.height >= 44, `${label} should be a 44 px touch target`);
+    await trigger.click();
+    const choice = menu.getByRole("menuitem", { name: option, exact: typeof option === "string" });
+    const optionBounds = await choice.boundingBox();
+    assert(optionBounds?.width >= 44 && optionBounds?.height >= 44, `${option} should be a 44 px touch target`);
+    await choice.click();
+    await menu.waitFor({ state: "hidden" });
+  } else {
+    await button(desktop, option).click();
+  }
 }
 
 function tile(page, name) {
@@ -63,7 +81,12 @@ async function homeDecision(page, kind, { phone }, state) {
   assert(scroll.before >= Math.min(scroll.max, 20),
     `The decision title should be reachable with Home scrolled (scrollY ${scroll.before}, max ${scroll.max})`);
   await openDetail(page, title, internalTitle);
-  await pressBack(page, kind, "Home");
+  await pressBack(page, kind, "Decisions");
+  if (kind === "app") {
+    await at(page, "#decisions");
+    await link(page.locator(".inbox-list"), new RegExp(internalTitle)).waitFor();
+    return;
+  }
   await at(page, "#home");
   await title.waitFor();
   try {
@@ -83,7 +106,8 @@ async function pendingDecision(page, kind, { phone }) {
   }
   await at(page, "#decisions");
   const folder = page.getByRole("group", { name: "Decision folders" });
-  const pending = folder.getByRole("button", { name: "Pending", exact: true, pressed: true });
+  const pending = phone ? button(page, "Decision folders").filter({ hasText: "Pending" })
+    : folder.getByRole("button", { name: "Pending", exact: true, pressed: true });
   await pending.waitFor();
   const row = page.locator(pendingRows).filter({ has: page.getByText(internalTitle, { exact: true }) });
   await openDetail(page, row, internalTitle);
@@ -127,7 +151,7 @@ async function allDecisionTitles(page) {
     const titleLink = link(home, title);
     assert.equal(await titleLink.getAttribute("href"), `#decisions/decision/${encodeURIComponent(id)}`);
     await openDetail(page, titleLink, title);
-    await pressBack(page, "app", "Home");
+    await pressBack(page, "browser");
     await at(page, "#home");
   }
   await link(view(page, "home"), /^All decisions\b/).click();
@@ -136,7 +160,7 @@ async function allDecisionTitles(page) {
 
 async function externalShortcut(page) {
   const { title, evidence, url } = externalFixture(await fixtureDecisions(page));
-  const row = page.locator(".pulse-decision").filter({ has: link(page, title) });
+  const row = page.locator(".pulse-decision").filter({ has: page.getByText(title, { exact: true }) });
   const actionLabel = evidence.actionLabel ?? "Open shortcut";
   const shortcut = link(row, `${actionLabel} · ${title}`).and(row.locator('[target="_blank"]'));
   assert.equal(await shortcut.getAttribute("href"), url.href);
@@ -162,9 +186,9 @@ async function replyDraftAndReturn(page) {
   assert(await button(detail, "Send reply").isEnabled());
   await button(detail, "Cancel").click();
   await draft.waitFor({ state: "hidden" });
-  await pressBack(page, "app", "Home");
-  await at(page, "#home");
-  await link(page.locator(".pulse-decisions"), original.title).waitFor();
+  await pressBack(page, "app", "Decisions");
+  await at(page, "#decisions");
+  await page.locator(pendingRows).filter({ has: page.getByText(original.title, { exact: true }) }).waitFor();
   assert.deepEqual((await fixtureDecisions(page)).find(({ id }) => id === original.id), original,
     "Canceling a draft should leave the fixture decision unchanged");
 }
@@ -221,9 +245,9 @@ async function ownerDecisionExpiry(page, { now }) {
   await draft.waitFor();
   await button(detail, "Cancel").click();
 
-  await pressBack(page, "app", "Home");
-  await at(page, "#home");
-  await title.click({ trial: true });
+  await pressBack(page, "app", "Decisions");
+  await at(page, "#decisions");
+  await page.locator(pendingRows).filter({ has: page.getByText(original.title, { exact: true }) }).waitFor();
 }
 
 async function openHomeAlerts(page) {
@@ -284,7 +308,7 @@ async function deliveryToday(page, { day, timeZone, phone }) {
     : await scrub.locator(".analytics-scrub-full").innerText();
   assert(inspected?.includes(day) && inspected.includes(timeZone),
     `Delivery chart should show ${day} in ${timeZone}. Saw ${inspected}`);
-  await pressBack(page, "app", "Home");
+  await pressBack(page, "browser");
   await at(page, "#home");
 }
 
@@ -322,15 +346,15 @@ async function costFromHome(page, { phone }) {
     await page.locator("#analytics-cost .analytics-meta-note").filter({ hasText: clockScope }).waitFor();
   }
   const byLane = page.locator("#analytics-cost .band, #analytics-cost .analytics-card").filter({
-    has: heading(page, "Spend by Lane"),
+    has: page.getByText("Spend by Lane", { exact: true }),
   });
   await byLane.getByText(/\d{4}-\d{2}-\d{2} UTC.*daily averages over the prior 7 UTC days/).waitFor();
-  await pressBack(page, "app", "Home");
+  await pressBack(page, "browser");
   await at(page, "#home");
 }
 
-async function lanesAndWorkers(page) {
-  await button(page, "All lanes").click();
+async function lanesAndWorkers(page, { phone }) {
+  await pick(page, "Lane filter", "All lanes");
   await page.getByText("Maintenance", { exact: true }).waitFor();
   const lane = page.locator(".fleet-card").filter({ has: page.getByText("Release Engineering", { exact: true }) });
   const hash = await lane.getAttribute("href");
@@ -341,18 +365,20 @@ async function lanesAndWorkers(page) {
   await goal.getByText(/Release readiness/i).waitFor();
   assert.doesNotMatch(await goal.innerText(), /\b(?:[A-Za-z]+_[A-Za-z_]+|usd_est|ratio_pct)\b/i,
     "Weekly Goal should use readable units");
-  const workers = button(page, "Workers & Runs");
-  await workers.click();
+  const workers = phone ? button(page, "Lane detail") : button(page, "Workers & Runs");
+  await pick(page, "Lane detail", "Workers & Runs");
   await heading(page, "Active Runs").waitFor();
   await page.getByText("Mobile QA Worker", { exact: true }).first().waitFor();
   await pressBack(page, "app", "Lanes");
   await at(page, "#lanes");
-  await page.getByRole("button", { name: "All lanes", exact: true, pressed: true }).waitFor();
+  await (phone ? button(page, "Lane filter").filter({ hasText: "All lanes" })
+    : page.getByRole("button", { name: "All lanes", exact: true, pressed: true })).waitFor();
   await page.getByText("Maintenance", { exact: true }).waitFor();
   await lane.click();
   await view(page, "lane-detail").waitFor();
   await heading(page, "Active Runs").waitFor();
-  assert.equal(await workers.getAttribute("aria-pressed"), "true");
+  if (phone) assert.match(await workers.innerText(), /Workers & Runs/);
+  else assert.equal(await workers.getAttribute("aria-pressed"), "true");
 }
 
 async function assertFeedLayout(page, selector, elements = "article, p, strong, .pill, button, .task-row, .analytics-detail-row, .notice") {
@@ -393,10 +419,11 @@ async function wave3Feeds(page, { phone }) {
   async function returnHome(kind, originY) {
     await pressBack(page, kind, "Lanes");
     await at(page, "#lanes");
-    await pressBack(page, kind, "Home");
+    if (kind === "browser") await pressBack(page, "browser");
+    else await link(page.locator(phone ? "#mobile-nav" : "#rail-nav"), "Home").click();
     await at(page, "#home");
     await strip.waitFor();
-    await page.waitForFunction((y) => Math.abs(window.scrollY - y) <= 2, originY);
+    if (kind === "browser") await page.waitForFunction((y) => Math.abs(window.scrollY - y) <= 2, originY);
   }
 
   assert.match(await strip.innerText(), /2 active announcements.*Action/s);
@@ -412,27 +439,27 @@ async function wave3Feeds(page, { phone }) {
   await assertFeedLayout(page, ".lane-feed");
 
   await openLane();
-  const checkpoints = heading(page, "Checkpoints").locator("..");
+  const checkpoints = page.locator(".lane-feed").filter({ has: page.getByText("Checkpoints", { exact: true }) });
   const filters = checkpoints.getByRole("group", { name: "Checkpoint filter" });
   const shipped = checkpoints.getByText("Complete mobile QA", { exact: true });
   const status = checkpoints.getByText("Verify narrow screens", { exact: true });
   await shipped.waitFor();
   await status.waitFor();
   await assertFeedLayout(page, ".lane-feed");
-  await button(filters, "Shipped").click();
+  await pick(page, "Checkpoint filter", "Shipped", filters);
   await status.waitFor({ state: "hidden" });
   assert(await shipped.isVisible());
-  await button(filters, "Status").click();
+  await pick(page, "Checkpoint filter", "Status", filters);
   await shipped.waitFor({ state: "hidden" });
   assert(await status.isVisible());
-  await button(filters, "Blocked").click();
+  await pick(page, "Checkpoint filter", "Blocked", filters);
   await checkpoints.getByText("No checkpoints match this filter.", { exact: true }).waitFor();
-  await button(filters, "All").click();
+  await pick(page, "Checkpoint filter", "All", filters);
   await shipped.waitFor();
   await status.waitFor();
   await assertFeedLayout(page, ".lane-feed");
 
-  await button(filters, "Shipped").click();
+  await pick(page, "Checkpoint filter", "Shipped", filters);
   const evidence = checkpoints.locator("article")
     .filter({ has: page.getByText("Complete mobile QA", { exact: true }) })
     .getByRole("link");
@@ -449,10 +476,12 @@ async function wave3Feeds(page, { phone }) {
     await heading(popup, "Checkpoint evidence").waitFor();
   } finally {
     if (popup && !popup.isClosed()) await popup.close();
+    await context.unroute(url);
   }
 
   await at(page, laneHash, "lane-detail");
-  await filters.getByRole("button", { name: "Shipped", exact: true, pressed: true }).waitFor();
+  await (phone ? button(page, "Checkpoint filter").filter({ hasText: "Shipped" })
+    : filters.getByRole("button", { name: "Shipped", exact: true, pressed: true })).waitFor();
   await shipped.waitFor();
   await status.waitFor({ state: "hidden" });
 
@@ -477,7 +506,7 @@ async function uptimeAndBack(page) {
   const systemUptime = await availabilityCard.getByText(/over 24h/).innerText();
   assert.equal(systemUptime.split(" over 24h")[0], homeUptime, "System should show Home's uptime");
   await heading(page.getByRole("tabpanel", { name: "Hosts", exact: true }), "Hosts").waitFor();
-  await pressBack(page, "app", "Home");
+  await pressBack(page, "browser");
   await at(page, "#home");
   await tileLink.waitFor();
 }
@@ -559,12 +588,13 @@ async function v32Surfaces(page, { phone }) {
     await board.getByText(pricing).waitFor();
   }
   const filters = board.getByRole("group", { name: "Task filter" });
-  for (const target of await filters.getByRole("button").all()) {
+  const filterButtons = phone ? [button(page, "Task filter")] : await filters.getByRole("button").all();
+  for (const target of filterButtons) {
     const bounds = await target.boundingBox();
     assert(bounds?.height >= 44 && bounds?.width >= 44, "Task filter controls should meet the minimum touch size");
   }
   await layout(".task-board");
-  await button(filters, "Past ETA").click();
+  await pick(page, "Task filter", "Past ETA", filters);
   assert.equal(await board.locator(".task-row").count(), 1);
   await board.getByText(/partly priced$/).waitFor();
 
@@ -572,7 +602,8 @@ async function v32Surfaces(page, { phone }) {
   await at(page, "#lane/release-engineering", "lane-detail");
   await pressBack(page, "app", "Lanes");
   await at(page, "#lanes");
-  await filters.getByRole("button", { name: "Past ETA", exact: true, pressed: true }).waitFor();
+  await (phone ? button(page, "Task filter").filter({ hasText: "Past ETA" })
+    : filters.getByRole("button", { name: "Past ETA", exact: true, pressed: true })).waitFor();
   assert.equal(await board.locator(".task-row").count(), 1);
   await board.getByText(/partly priced$/).waitFor();
 
@@ -611,7 +642,204 @@ async function v32Surfaces(page, { phone }) {
   await layout(".system-hosts");
 }
 
+async function navigationAndMobileControls(page, { phone }) {
+  const roots = [
+    ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics"],
+    ["#system", "System & Health"], ["#decisions", "Decisions"], ["#orchestration", "Orchestration"],
+    ["#control", "Control"], ["#settings", "Settings"],
+  ];
+  const drills = [
+    ["#decisions/decision/decision-1", "decisions", "#decisions", "Decisions"],
+    ["#decisions/reminder/reminder-1", "decisions", "#decisions", "Decisions"],
+    ["#lane/release-engineering", "lane-detail", "#lanes", "Lanes"],
+    ["#lane/release-engineering/workers", "lane-detail", "#lanes", "Lanes"],
+    ["#lane/release-engineering/session/fixture-session", "lane-detail", "#lanes", "Lanes"],
+    ["#lanes/topology/release-engineering", "lanes", "#lanes", "Lanes"],
+    ["#factory", "factory", "#analytics", "Analytics"],
+    ["#adoption", "adoption", "#analytics", "Analytics"],
+    ["#adoption/product", "adoption", "#analytics", "Analytics"],
+    ["#adoption/post", "adoption", "#analytics", "Analytics"],
+    ["#adoption/publication", "adoption", "#analytics", "Analytics"],
+    ["#adoption/page", "adoption", "#analytics", "Analytics"],
+    ["#adoption/product/release-kit", "adoption-detail", "#adoption/product", "Open-Source"],
+    ["#settings/appearance", "settings", "#settings", "Settings"],
+    ["#settings/health", "settings", "#settings", "Settings"],
+    ["#settings/session", "settings", "#settings", "Settings"],
+  ];
+  const back = page.locator("#back-btn");
+  const breadcrumbs = page.locator("#breadcrumbs");
+  const current = breadcrumbs.locator('[aria-current="page"]');
+  async function enter(hash, key) {
+    await page.evaluate((href) => {
+      const anchor = document.createElement("a");
+      anchor.href = href;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+    }, hash);
+    await at(page, hash, key);
+  }
+  async function layout() {
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      const overflow = await page.evaluate(() => {
+        const root = document.documentElement;
+        if (root.scrollWidth > root.clientWidth + 1) return "document";
+        const controls = document.querySelectorAll(".topbar button, .inline-header button, .filter-panel input, .filter-panel select, .inspector-head button");
+        for (const item of controls) {
+          const rect = item.getBoundingClientRect();
+          if (!rect.width || !rect.height) continue;
+          if (rect.left < -1 || rect.right > root.clientWidth + 1) return item.getAttribute("aria-label") ?? item.textContent;
+        }
+      });
+      assert.equal(overflow, undefined, `Horizontal overflow at ${new URL(page.url()).hash} (${colorScheme})`);
+    }
+  }
+  for (const [hash, title] of [...roots.slice(1), roots[0]]) {
+    await enter(hash);
+    await back.waitFor({ state: "hidden" });
+    await breadcrumbs.waitFor({ state: phone ? "hidden" : "visible" });
+    if (!phone) assert.equal(await current.innerText(), title);
+    await layout();
+  }
+  const url = new URL(page.url());
+  for (const [hash, key, parent, title] of drills) {
+    for (const direct of phone ? [true, false] : [true]) {
+      if (direct) {
+        const directUrl = new URL(hash, url);
+        directUrl.searchParams.set("direct", hash.slice(1));
+        await page.goto(directUrl);
+        await at(page, hash, key);
+      } else {
+        await enter("#home");
+        await enter(hash, key);
+      }
+      await back.waitFor({ state: phone ? "visible" : "hidden" });
+      if (phone) assert.equal(await back.getAttribute("aria-label"), `Back to ${title}`);
+      else {
+        const ancestor = breadcrumbs.locator(`a[href="${parent}"]`);
+        await ancestor.waitFor();
+        assert.equal(await ancestor.innerText(), title);
+        assert.equal(await current.innerText(), await page.locator("#page-title").innerText());
+      }
+      await layout();
+      await pressBack(page, "app", title);
+      await at(page, parent, parent.startsWith("#adoption/") ? "adoption" : undefined);
+    }
+  }
+  await enter("#lane/release-engineering/workers", "lane-detail");
+  const history = page.locator(".band").filter({ has: page.getByText("Session History", { exact: true }) });
+  await history.getByRole("button").click();
+  const laneSheet = page.locator("#fleet-lane-sheet[open]");
+  await laneSheet.waitFor();
+  if (phone) await pick(page, "Lane sessions", /^Live \(/);
+  else await laneSheet.getByRole("tab", { name: /^Live/ }).click();
+  await laneSheet.locator(".fleet-worker").first().click();
+  const inspector = page.locator("#session-inspector[open]");
+  await inspector.waitFor();
+  const inspectorBack = inspector.locator("#inspector-back");
+  const inspectorTrail = inspector.locator("#inspector-breadcrumbs");
+  await inspectorBack.waitFor({ state: phone ? "visible" : "hidden" });
+  await inspectorTrail.waitFor({ state: phone ? "hidden" : "visible" });
+  await layout();
+  if (phone) await inspectorBack.click();
+  else await button(inspectorTrail, "Lane sessions").click();
+  await inspector.waitFor({ state: "hidden" });
+  await laneSheet.waitFor();
+  await button(laneSheet, "Close lane sessions").click();
+  if (!phone) return;
+
+  await enter("#lanes");
+  await pick(page, "Lane filter", "All lanes");
+  await page.getByText("Maintenance", { exact: true }).waitFor();
+  await pick(page, "Task filter", "Past ETA");
+  assert.equal(await page.locator(".task-row").count(), 1);
+
+  await enter("#lane/release-engineering", "lane-detail");
+  await pick(page, "Lane detail", "Workers & Runs");
+  await heading(page, "Active Runs").waitFor();
+  await pick(page, "Checkpoint filter", "Shipped");
+  const checkpoints = page.locator(".lane-feed").filter({ has: page.getByText("Checkpoints", { exact: true }) });
+  await checkpoints.getByText("Complete mobile QA", { exact: true }).waitFor();
+  await checkpoints.getByText("Verify narrow screens", { exact: true }).waitFor({ state: "hidden" });
+
+  await enter("#decisions");
+  await pick(page, "Decision folders", "Deferred");
+  assert.match(await button(page, "Decision folders").innerText(), /Deferred/);
+  await pick(page, "Decision folders", "Pending");
+
+  await enter("#orchestration");
+  await button(page.locator(".topbar"), "Start work").waitFor();
+  const filters = page.locator("#orchestration-filters");
+  await filters.waitFor({ state: "hidden" });
+  await button(page, "Filter sessions").click();
+  await filters.waitFor();
+  await button(filters, "Orca").click();
+  await page.getByText("No Orca sessions connected", { exact: true }).waitFor();
+  await button(filters, "T3 Code").click();
+  const search = filters.getByRole("searchbox");
+  await search.fill("no matching fixture session");
+  await page.getByText("No sessions match your search.", { exact: true }).waitFor();
+  await layout();
+  await search.press("Escape");
+  await filters.waitFor({ state: "hidden" });
+
+  await enter("#control");
+  await button(page, "Filter live sessions").click();
+  await page.locator("#control-live-filters").getByRole("combobox", { name: "Host" }).waitFor();
+  await button(page.locator("#control-live-filters"), "Orca").click();
+  await layout();
+  await pick(page, "Control views", "Audit Trail");
+  await at(page, "#control/audit", "control");
+
+  await enter("#system");
+  await page.locator("#analytics-topbar-view button").first().click();
+  await page.locator("#system-mobile-sections").getByRole("menuitem", { name: /^Digest/ }).click();
+  await pick(page, "Digest window", "weekly");
+  await page.getByText(/^Weekly digest ·/).waitFor();
+  await button(page, "Copy Markdown").waitFor();
+  await layout();
+
+  await enter("#lanes/topology/release-engineering", "lanes");
+  const lane = page.locator(".topbar").getByRole("combobox", { name: "Lane" });
+  await lane.selectOption("documentation");
+  await at(page, "#lanes/topology/documentation", "lanes");
+  await layout();
+
+  await enter("#factory");
+  await pick(page, "Factory time range", "14d");
+  const activity = page.locator(".factory-activity-head");
+  await button(activity, /^Series \(/).click();
+  await page.getByRole("group", { name: "Chart series" }).waitFor();
+  await button(activity, "Normalized").click();
+  await layout();
+
+  await enter("#adoption/product", "adoption");
+  await pick(page, "Adoption data", "Blog Views");
+  await at(page, "#adoption/page", "adoption");
+  await layout();
+
+  if (page.viewportSize().width === 390) {
+    await enter("#decisions/decision/decision-1", "decisions");
+    const detail = page.locator(".inbox-pane");
+    await button(detail, "Reply…").click();
+    await detail.getByRole("textbox", { name: "Reply to decision" }).fill("Preview reply");
+    await layout();
+    await assertFeedLayout(page, ".inbox-pane", "h2, .acts, .decision-reply, button, textarea");
+    await button(detail, "Cancel").click();
+    await enter("#settings/session", "settings");
+    await button(page, "Command palette").click();
+    await page.getByRole("dialog", { name: "Command palette", exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await button(page, "Refresh now").click();
+    await view(page, "settings").waitFor();
+    await layout();
+    await assertFeedLayout(page, ".settings-pane", ".card, .mrow, button, a");
+  }
+}
+
 const journeys = [
+  ["navigation-and-mobile-controls", "#home", navigationAndMobileControls],
   ["owner-home-app-back", "#home", (page, settings, state) => homeDecision(page, "app", settings, state)],
   ["owner-home-browser-back", "#home", (page, settings, state) => homeDecision(page, "browser", settings, state)],
   ["owner-pending-app-back", "#home", (page, settings) => pendingDecision(page, "app", settings)],

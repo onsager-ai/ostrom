@@ -148,6 +148,57 @@ a { color: inherit; text-decoration: none }
 }
 .close-btn { font-size: 22px; line-height: 1 }
 .topbar .brand-mark { display: none }
+.breadcrumbs, .phone-only, .filter-toggle { display: none }
+.inline-header { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.inline-header > h2 { flex: 1 1 auto; min-width: 0 }
+.filter-header { position: relative; display: grid; gap: 8px; min-width: 0 }
+@media (max-width: 720px) {
+  .desktop-only, #fleet-sheet-tabs, .inbox-head, .control-tabs, .adoption-tabs { display: none !important }
+  .phone-only { display: block }
+  .inline-header { position: relative; justify-content: space-between; flex-wrap: nowrap }
+  .inline-header .analytics-menu, .inspector-head .analytics-menu {
+    z-index: 2; inset-inline-end: 0; max-width: 100%;
+  }
+  .inline-header .analytics-range-btn, .inspector-head .analytics-range-btn, .filter-toggle, .digest-copy {
+    min-width: 44px; min-height: 44px; font-size: 15px;
+  }
+  .filter-toggle { display: inline-flex; align-items: center; padding-inline: 10px; border: 1px solid var(--border) }
+  .filter-header .filter-panel {
+    position: absolute; z-index: 2; inset: 100% 0 auto; display: grid; gap: 8px;
+    min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: var(--card-radius);
+    background: var(--surface); box-shadow: 0 4px 12px var(--shadow-color);
+  }
+  .filter-header:not(:has(.filter-toggle[aria-expanded="true"])) .filter-panel { display: none }
+  .filter-panel .seg { flex-wrap: wrap }
+  .filter-panel .search { width: 100%; min-width: 0 }
+  .fleet-sheet .inspector-head { position: relative; gap: 6px }
+  .fleet-sheet .inspector-head h2 { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere }
+  .fleet-sheet .inspector-head .analytics-menu { inset-inline-end: 44px }
+  .lane-overview-head:empty { display: none }
+  .topbar .lane-inspect { width: 44px; height: 44px; display: grid; place-items: center }
+  .inline-header > h2 { font-size: 17px }
+  .topbar:has(.lane-inspect) #page-title { white-space: normal; overflow-wrap: anywhere; max-height: 2.3em }
+  .topbar .topology-phone-select { width: min(190px, 49vw); min-width: 0 }
+  .topbar .topology-phone-select select { min-height: 44px; font-size: 15px }
+  .digest-copy { padding-inline: 8px }
+  .factory-activity-head .trend-controls { flex: none; flex-wrap: nowrap; gap: 4px }
+  .factory-activity-head .trend-controls button { padding-inline: 6px; font-size: 15px }
+  .trend-inspect-nav.chart-step { display: grid; align-items: start }
+  .trend-inspect-nav .trend-readout { grid-template-columns: minmax(0, 1fr) }
+}
+.crumb-link { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; text-decoration: underline; text-underline-offset: 3px }
+@media (min-width: 721px) {
+  #back-btn, #inspector-back { display: none !important }
+}
+@media (width > 720px) {
+  .phone-only, .lane-overview-head { display: none !important }
+  #page-title, .inspector-head:has(#inspector-breadcrumbs:not([hidden])) #inspector-heading {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: 17px }
+  .breadcrumbs > * { min-width: 0; overflow-wrap: anywhere }
+  .crumb-current { font-weight: 700 }
+}
 .back-btn .icon { width: 18px; height: 18px }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; height: 44px; min-width: 0; max-width: 100%; padding: 0 11px;
@@ -387,7 +438,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .orchestration-card { display: grid; align-content: start; gap: 8px }
 .orchestration-section { display: grid; gap: 12px }
 .orchestration-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
-.orchestration-tools .search { flex: 1 1 220px; width: 100%; min-height: 44px; padding: 8px 16px }
+.orchestration-tools .search { border-color: var(--muted); flex: 1 1 220px; width: 100%; min-height: 44px; padding: 8px 16px }
 .fleet-box.orchestration-list { padding: 4px }
 .orchestration-session {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
@@ -598,7 +649,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .settings-field > .seg { width: 100% }
 .settings-field > .seg button { flex: 1 1 0; min-width: 0 }
 .settings-field .description { color: var(--muted) }
-@media (width < 680px) { .settings-shell { display: block } .settings-nav { display: none } }
+@media (max-width: 720px) { .settings-shell { display: block } .settings-nav { display: none } }
 dialog {
   width: min(460px, calc(100% - 28px)); margin: max(7vh, calc(12px + env(safe-area-inset-top))) auto 0; padding: 0; color: var(--ink);
   background: var(--surface); border: 1px solid var(--glass-line); border-radius: 20px; box-shadow: 0 20px 48px var(--shadow-color);
@@ -833,6 +884,12 @@ dialog.fleet-inspector {
   .pulse-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 @media (max-width: 720px) {
+  .topbar:has(.phone-only:not([hidden]), #back-btn:not([hidden])) #snapshot-age,
+  .topbar:has(.phone-only:not([hidden])) .brand-mark { display: none }
+  .topbar .phone-only.analytics-picker { min-width: 0 }
+  .topbar .phone-inline-controls { max-width: 52%; flex-shrink: 1 }
+  .topbar .phone-inline-controls .analytics-range-btn { max-width: 100%; white-space: normal }
+  .topbar .phone-inline-controls .analytics-range-btn > span:first-child { min-width: 0; overflow-wrap: anywhere }
   .system-switch { display: none }
   .topbar:has(.system-picker, #back-btn:not([hidden])) .brand-mark { display: none }
   .topbar:has(.system-picker) .system-freshness-label { display: none }
@@ -916,6 +973,11 @@ dialog.fleet-inspector {
 .trend-legend { color: var(--muted); font-size: 13px }
 .trend-readout { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 4px 12px; padding: 10px; border-radius: var(--radius-row); background: var(--raised) }
 .trend-readout strong { grid-column: 1 / -1 }
+@media (min-width: 721px) {
+  .trend-inspect-nav.chart-step { display: grid; grid-template-columns: 44px 44px minmax(0, 1fr); align-items: start }
+  .trend-inspect-nav .trend-readout { grid-column: 3; grid-row: 1 }
+  .trend-inspect-nav .trend-next { grid-column: 2; grid-row: 1 }
+}
 .trend-partial { color: var(--amber); font-weight: 650 }
 .spend-estimates { display: grid; gap: 10px }
 .rollup-window { display: grid; gap: 2px; border-top: 1px solid var(--line); padding-top: 10px }
@@ -1093,6 +1155,7 @@ dialog.fleet-inspector {
           <rect x="11" y="11" width="10" height="10"/>
         </svg>
         <h1 id="page-title" class="page-title">Home</h1>
+        <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"><span id="crumb-current" class="crumb-current" aria-current="page">Home</span></nav>
         <div id="analytics-topbar-view" class="analytics-topbar-view"></div>
       </div>
       <div class="topbar-right">
@@ -1145,6 +1208,7 @@ dialog.fleet-inspector {
   <div class="inspector-content">
     <div class="inspector-head">
       <h2 id="fleet-sheet-heading" tabindex="-1" autofocus></h2>
+      <div id="fleet-sheet-picker" class="phone-only"></div>
       <button id="fleet-sheet-close" class="circle-btn close-btn" type="button" aria-label="Close lane sessions">×</button>
     </div>
     <div id="fleet-sheet-tabs" class="seg fleet-sheet-tabs" role="tablist" aria-label="Lane sessions"></div>
@@ -1159,6 +1223,11 @@ dialog.fleet-inspector {
   <div class="inspector-content">
     <div class="inspector-head">
       <h2 id="inspector-heading">Session Inspector</h2>
+      <nav id="inspector-breadcrumbs" class="breadcrumbs inspector-breadcrumbs" aria-label="Inspector breadcrumb" hidden>
+        <button id="inspector-lane-sessions" type="button" class="crumb-link">Lane sessions</button>
+        <span aria-hidden="true">›</span>
+        <span class="crumb-current" aria-current="page">Session Inspector</span>
+      </nav>
       <div class="fleet-sheet-actions">
         <button id="inspector-back" class="circle-btn back-btn" type="button" aria-label="Back to lane sessions" hidden></button>
         <button id="inspector-close" class="circle-btn close-btn" type="button" aria-label="Close Session Inspector" autofocus>×</button>
@@ -1730,11 +1799,11 @@ dialog.fleet-inspector {
   const analyticsTopbarControls = byId("analytics-topbar-controls");
   let analyticsTopbar;
   function clearAnalyticsTopbar() {
-    if (!analyticsTopbar) return;
-    analyticsTopbar.close();
+    analyticsTopbar?.close();
     analyticsTopbar = undefined;
     analyticsTopbarView.replaceChildren();
     analyticsTopbarControls.replaceChildren();
+    analyticsTopbarControls.className = "analytics-topbar-controls";
   }
   const freshnessThresholdMs = 2 * 60 * 60 * 1000;
   const adoptionFreshnessThresholdMs = 26 * 60 * 60 * 1000;
@@ -2138,9 +2207,28 @@ dialog.fleet-inspector {
   const pageTitle = byId("page-title");
   const backButton = byId("back-btn");
   backButton.append(icon("back"));
-  backButton.addEventListener("click", goBack);
+  const breadcrumbs = byId("breadcrumbs");
+  const crumbCurrent = byId("crumb-current");
+  const crumbSeparator = () => {
+    const separator = el("span", "›");
+    separator.setAttribute("aria-hidden", "true");
+    return separator;
+  };
+  backButton.addEventListener("click", () => {
+    const parent = parentRoute(route(currentPage().hash));
+    if (parent) openRoute(parent.hash);
+  });
+  phoneQuery?.addEventListener("change", () => {
+    updateBackButton();
+    updateInspectorNavigation();
+    if (started && !sessionEnded && route(currentPage().hash).page === "settings") {
+      rememberPage();
+      renderPage();
+      window.scrollTo(0, currentPage().y);
+    }
+  });
   function setTitle(title) {
-    pageTitle.textContent = title;
+    pageTitle.textContent = crumbCurrent.textContent = title;
     document.title = title === "Home" ? "Ostrom" : `${title} · Ostrom`;
   }
   function preference(key) {
@@ -2435,12 +2523,13 @@ dialog.fleet-inspector {
       viewBoxWidth: 320, getSelected: () => selected, getDefault: () => latestCompleteIndex(data.series), onSelect: select });
     previous.setAttribute("aria-label", "Previous bucket");
     next.setAttribute("aria-label", "Next bucket");
-    const inspectNav = group("div", "trend-inspect-nav", previous, next);
+    next.className = "trend-next";
+    const inspectNav = group("div", "trend-inspect-nav chart-step", previous, readout, next);
     const coverage = data.spend?.unpricedShare;
     const coverageNote = coverage == null ? null : note(`${percent(coverage)} of recorded steps unpriced`);
     const backfillNote = data.spend?.partialBackfill ? pill("Partial spend history", "warn") : null;
     const spendNote = data.spendSeries ? note(`${dailySpendUtcNote} · see Analytics Cost`) : null;
-    root.append(controls, picker, ...(spendNote ? [spendNote] : []), ...(coverageNote ? [coverageNote] : []), ...(backfillNote ? [backfillNote] : []), legend, plot, inspectNav, readout);
+    root.append(group("div", "inline-header factory-activity-head", el("h2", "Factory Activity"), controls), picker, ...(spendNote ? [spendNote] : []), ...(coverageNote ? [coverageNote] : []), ...(backfillNote ? [backfillNote] : []), legend, plot, inspectNav);
     function draw() {
       const active = trendSeries.filter(({ key }) => trendSelection.has(key));
       pickerButton.textContent = `Series (${active.length})`;
@@ -2677,18 +2766,19 @@ dialog.fleet-inspector {
     const reload = load(output, () => read(factoryPath(options)), (result) => {
       const graph = flexibleFactoryChart(result);
       const coverage = result.hourlyAvailable === false ? note("Some hourly interaction buckets are unavailable.") : null;
-      const activity = band("Factory Activity", note(bucketZoneLabel(result)),
+      const activity = group("section", "band", note(bucketZoneLabel(result)),
         ...(coverage ? [coverage] : []), graph);
       output.replaceChildren(factoryKpis(result), activity);
     }, "Loading Factory activity…");
-    const controls = segments(ranges, initial, (range) => {
+    const controls = responsiveSegments("factory-range-menu", "Factory time range", ranges, initial, (range) => {
       custom.hidden = range !== "custom";
       if (range !== "custom") {
         options = { range };
         void reload();
       }
-    }, "Factory time range", "seg wide");
-    target.append(controls, custom, output);
+    }, "seg wide");
+    topbarMenu(controls.picker);
+    target.append(controls.desktop, custom, output);
   }
 
   const decisionHref = (kind, id) => `#decisions/${kind}/${encodeURIComponent(id)}`;
@@ -3476,35 +3566,50 @@ dialog.fleet-inspector {
     let copyTimer;
     const digestStatus = el("span", "Loading digest…", "muted");
     digestStatus.setAttribute("role", "status");
-    const copy = button("Copy Markdown", async () => {
+    function setCopyButtons(disabled, label) {
+      for (const control of [copy, phoneCopy]) {
+        control.disabled = disabled;
+        if (label) control.textContent = label;
+      }
+    }
+    const resetCopyLabel = () => {
+      copy.textContent = "Copy Markdown";
+      phoneCopy.textContent = "Copy";
+    };
+    async function copyMarkdown() {
       copying = true;
-      copy.disabled = true;
-      copy.textContent = "Copying…";
+      setCopyButtons(true, "Copying…");
       clearTimeout(copyTimer);
       try {
         await navigator.clipboard.writeText(markdown.textContent);
-        copy.textContent = "Copied";
+        setCopyButtons(true, "Copied");
       } catch {
-        copy.textContent = "Copy failed";
+        setCopyButtons(true, "Copy failed");
       } finally {
         copying = false;
-        copy.disabled = digestWindow !== renderedWindow;
-        copyTimer = setTimeout(() => { copy.textContent = "Copy Markdown"; }, 3000);
+        setCopyButtons(digestWindow !== renderedWindow);
+        copyTimer = setTimeout(resetCopyLabel, 3000);
       }
-    }, "btn-ghost");
-    copy.disabled = true;
-    const windows = segments(["01:00Z", "13:00Z", "weekly"].map((value) => [value, value]), digestWindow, (value) => {
-      if (value === digestWindow && renderedWindow === value) return;
-      digestWindowExplicit = true;
-      digestWindow = value;
-      digestStatus.textContent = "Loading digest…";
-      copy.disabled = true;
-      void reload();
-    }, "Digest window");
+    }
+    const copy = button("Copy Markdown", copyMarkdown, "btn-ghost desktop-only");
+    const phoneCopy = button("Copy", copyMarkdown, "btn-ghost digest-copy phone-only");
+    phoneCopy.setAttribute("aria-label", "Copy Markdown");
+    setCopyButtons(true);
+    const windows = responsiveSegments("digest-window-menu", "Digest window",
+      ["01:00Z", "13:00Z", "weekly"].map((value) => [value, value]), digestWindow, (value) => {
+        if (value === digestWindow && renderedWindow === value) return;
+        digestWindowExplicit = true;
+        digestWindow = value;
+        digestStatus.textContent = "Loading digest…";
+        setCopyButtons(true);
+        void reload();
+      });
     const preview = el("p", "", "muted");
     const reader = group("details", "", el("summary", "View full digest"), markdown);
     output.dataset.skeleton = "bands";
-    panels[3].append(band("Owner Digest", group("div", "lineup", windows, copy, digestStatus), preview, reader));
+    panels[3].append(group("section", "band-group",
+      group("div", "inline-header", el("h2", "Owner Digest", "band-title"), windows.picker.control, phoneCopy),
+      group("div", "band", group("div", "lineup desktop-only", windows.desktop, copy), digestStatus, preview, reader)));
     const reload = load(output, readOperations, (result) => {
       const { health, digest, friction, prs, alerts, stalledIds } = result;
       const { lanes } = digest.sections;
@@ -3546,12 +3651,13 @@ dialog.fleet-inspector {
         ...(digest.generatedAt ? [age(digest.generatedAt, "generated "), el("span", " · ")] : []),
         el("span", digest.summary || "Summary unavailable"));
       renderedWindow = digest.window;
+      windows.select(digestWindow);
       digestStatus.textContent = "";
-      copy.disabled = copying;
+      setCopyButtons(copying);
     }, "Loading…", () => {
       digestStatus.textContent = renderedWindow === undefined ? "Digest unavailable."
         : renderedWindow === digestWindow ? "" : `Showing the ${renderedWindow} digest; ${digestWindow} is unavailable.`;
-      copy.disabled = copying || renderedWindow === undefined;
+      setCopyButtons(copying || renderedWindow === undefined);
     });
   }
 
@@ -4298,7 +4404,7 @@ dialog.fleet-inspector {
     if (toggle) items.push(toggle);
     menu.append(...items);
     const { close, open } = bindMenu(trigger, menu, items, () => selectedIndex);
-    return { control, trigger, close, select(key) {
+    return { control, trigger, close, items, select(key) {
       selectedIndex = options.findIndex(([value]) => key === value);
       const selectedName = options[selectedIndex][1];
       selectedLabel.textContent = title ?? selectedName;
@@ -4308,6 +4414,58 @@ dialog.fleet-inspector {
         else item.removeAttribute("aria-current");
       });
     } };
+  }
+  function phoneMenu(id, label, options, selected, choose, { view = false } = {}) {
+    const picker = analyticsMenu(id, label, view ? "analytics-picker-btn" : "analytics-range-btn", options, choose);
+    picker.control.className += " phone-only";
+    picker.trigger.setAttribute("aria-label", label);
+    picker.select(selected);
+    return picker;
+  }
+  function topbarMenu(picker, asTitle = false) {
+    if (asTitle) {
+      analyticsTopbarView.append(picker.control);
+      analyticsTopbar = { trigger: picker.trigger, close: () => picker.close(false) };
+    } else {
+      analyticsTopbarControls.className = "analytics-topbar-controls phone-inline-controls";
+      analyticsTopbarControls.append(picker.control);
+    }
+  }
+  function responsiveSegments(id, label, options, selected, change, className) {
+    function select(value) {
+      picker.select(value);
+      for (const [index, [key]] of options.entries()) {
+        desktop.children[index].setAttribute("aria-pressed", String(key === value));
+      }
+    }
+    const choose = (value) => { select(value); change(value); };
+    const desktop = segments(options, selected, choose, label, className);
+    desktop.className += " desktop-only";
+    const picker = phoneMenu(id, label, options, selected, choose);
+    return { desktop, picker, select };
+  }
+  function filterHeader(title, id, label, panel) {
+    panel.id = id;
+    panel.className += " filter-panel";
+    const toggle = button("Filter ▾", () => setOpen(toggle.getAttribute("aria-expanded") !== "true"), "filter-toggle");
+    toggle.setAttribute("aria-label", label);
+    toggle.setAttribute("aria-controls", id);
+    const header = group("div", "filter-header", group("div", "inline-header", el("h2", title), toggle), panel);
+    function setOpen(open) {
+      toggle.setAttribute("aria-expanded", String(open));
+    }
+    setOpen(false);
+    header.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || toggle.getAttribute("aria-expanded") !== "true") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      toggle.focus();
+    });
+    header.addEventListener("focusout", (event) => {
+      if (event.relatedTarget && !header.contains(event.relatedTarget)) setOpen(false);
+    });
+    return header;
   }
   function analyticsView(target, { entry = {}, tab, range: initialRange = "7d" } = {}) {
     const tabList = group("div", "analytics-switch");
@@ -4814,22 +4972,21 @@ dialog.fleet-inspector {
     let reminders;
     let lanes = [];
     const folders = [["pending", "Pending"], ["deferred", "Deferred"], ["resolved", "History"], ["reminders", "Reminders"]];
-    const tabs = segments(folders, tab, (value) => {
+    const folderControls = responsiveSegments("decision-folders-menu", "Decision folders", folders, tab, (value) => {
       if (reading) {
-        if (entry?.origin?.hash === "#decisions") {
-          entry.origin.folder = value;
-          goBack();
-        } else {
-          openRoute("#decisions", { folder: value });
-        }
+        openRoute("#decisions", { folder: value });
         return;
       }
       if (entry) entry.folder = value;
       tab = value;
       selected = undefined;
       renderInbox();
-    }, "Decision folders", "seg wide");
-    const header = group("div", "inbox-head", tabs);
+    }, "seg wide");
+    if (!reading) {
+      folderControls.picker.trigger.className = "analytics-picker-btn";
+      topbarMenu(folderControls.picker, true);
+    }
+    const header = group("div", "inbox-head", folderControls.desktop);
     target.append(header, inbox);
     inbox.classList.toggle("reading", reading);
 
@@ -4889,6 +5046,7 @@ dialog.fleet-inspector {
         if (reading) pane.append(note(source ? "This decision or reminder could not be found." : "Loading…"));
         return;
       }
+      if (reading) setTitle(reminderTab ? active.summary : active.title);
       const laneName = lanes.find(({ id }) => id === active.laneId)?.name ?? active.laneId;
       if (reminderTab) {
         pane.append(el("h2", active.summary), metadata([["Created", detailValue(timestamp(active.createdAt))],
@@ -4900,7 +5058,7 @@ dialog.fleet-inspector {
           decisions = decisions.map((item) => item.id === record.id ? record : item);
           updateBadge(decisions);
           tab = record.status === "deferred" ? "deferred" : "resolved";
-          for (const [index, control] of [...tabs.children].entries()) control.setAttribute("aria-pressed", String(folders[index][0] === tab));
+          folderControls.select(tab);
           selected = record.id;
           renderInbox(true);
         });
@@ -5478,9 +5636,16 @@ dialog.fleet-inspector {
   const inspectorDetail = byId("inspector-detail");
   const inspectorTopology = byId("inspector-topology");
   const inspectorBack = byId("inspector-back");
+  const inspectorBreadcrumbs = byId("inspector-breadcrumbs");
+  function updateInspectorNavigation() {
+    inspectorBack.hidden = !inspected?.fromSheet || !phoneQuery?.matches;
+    inspectorBreadcrumbs.hidden = !inspected?.fromSheet || Boolean(phoneQuery?.matches);
+  }
   inspectorBack.append(icon("back"));
   const fleetSheet = byId("fleet-lane-sheet");
   const sheetTabs = byId("fleet-sheet-tabs");
+  const sheetPicker = byId("fleet-sheet-picker");
+  let closeSheetMenu;
   const sheetPanel = byId("fleet-sheet-panel");
   const sheetDetail = byId("fleet-sheet-detail");
   const sheetTopology = byId("fleet-sheet-topology");
@@ -5493,7 +5658,7 @@ dialog.fleet-inspector {
     inspectorHeading.textContent = "Session Inspector";
     inspectorDetail.removeAttribute("href");
     inspectorTopology.removeAttribute("href");
-    inspectorBack.hidden = true;
+    updateInspectorNavigation();
   }
   function closeInspector() {
     if (inspector.open) inspector.close();
@@ -5506,7 +5671,9 @@ dialog.fleet-inspector {
   };
   byId("inspector-close").addEventListener("click", closeFleetDialogs);
   inspectorBack.addEventListener("click", closeInspector);
+  byId("inspector-lane-sessions").addEventListener("click", closeInspector);
   byId("fleet-sheet-close").addEventListener("click", closeFleetSheet);
+  fleetSheet.addEventListener("close", () => { if (!fleetSheet.open) closeSheetMenu?.(); });
   inspector.addEventListener("close", () => { if (!inspector.open) clearInspector(); });
   let pressedBackdrop = false;
   inspector.addEventListener("pointerdown", (event) => { pressedBackdrop = event.target === inspector; });
@@ -5531,8 +5698,8 @@ dialog.fleet-inspector {
     openRoute(destination);
   });
   function showSessionInspector(lane, session, health, fromSheet = false) {
-    inspected = { lane, sessionId: session?.agent.id };
-    inspectorBack.hidden = !fromSheet;
+    inspected = { lane, sessionId: session?.agent.id, fromSheet };
+    updateInspectorNavigation();
     pressedBackdrop = false;
     renderInspector(lane, session, health);
     inspector.showModal();
@@ -5612,12 +5779,19 @@ dialog.fleet-inspector {
       });
       return tab;
     });
-    const historyFilters = segments([["finished", `Finished (${number(finished)})`], ["stale", `Stale (${number(stale)})`]], scope,
-      (value) => {
-        scope = value;
-        page = 0;
-        renderPanel();
-      }, "History status", "seg fleet-filter");
+    const statuses = [["finished", `Finished (${number(finished)})`], ["stale", `Stale (${number(stale)})`]];
+    const historyFilters = segments(statuses, scope, (value) => {
+      scope = value;
+      select("history");
+    }, "History status", "seg fleet-filter desktop-only");
+    const mobileTabs = phoneMenu("fleet-session-menu", "Lane sessions",
+      [...options.map(([key, label, count]) => [key, `${label} (${number(count)})`]), ...(stale && finished ? statuses : [])],
+      initialTab, (key) => {
+        if (key === "finished" || key === "stale") {
+          scope = key;
+          select("history");
+        } else select(key);
+      });
 
     function select(key) {
       selected = key;
@@ -5627,7 +5801,12 @@ dialog.fleet-inspector {
         tabs[index].setAttribute("aria-selected", String(active));
         tabs[index].tabIndex = active ? 0 : -1;
       }
-      sheetPanel.setAttribute("aria-labelledby", `fleet-tab-${key}`);
+      for (const item of mobileTabs.items.slice(options.length)) item.hidden = key !== "history";
+      mobileTabs.select(key === "history" && stale && finished ? scope : key);
+      for (const [index, [value]] of statuses.entries()) {
+        historyFilters.children[index].setAttribute("aria-pressed", String(scope === value));
+      }
+      sheetPanel.setAttribute("aria-label", options.find(([value]) => value === key)[1]);
       renderPanel();
     }
     function renderPanel() {
@@ -5676,6 +5855,9 @@ dialog.fleet-inspector {
     sheetDetail.href = laneHref(lane);
     sheetTopology.href = topologyHref(lane);
     sheetTabs.replaceChildren(...tabs);
+    closeSheetMenu?.();
+    closeSheetMenu = () => mobileTabs.close(false);
+    sheetPicker.replaceChildren(mobileTabs.control);
     select(initialTab);
     fleetSheet.showModal();
     heading.focus({ preventScroll: true });
@@ -5821,7 +6003,7 @@ dialog.fleet-inspector {
       }
     }
 
-    const start = button("+ Start work", () => {
+    function startWork() {
       const available = hosts.filter(startableT3);
       inspectorHeading.textContent = "Start work";
       inspectorNavigation.hidden = true;
@@ -5858,9 +6040,15 @@ dialog.fleet-inspector {
       }
       picker.addEventListener("change", () => void loadCatalog(Number(picker.value)));
       void loadCatalog(0);
-    }, "btn-primary");
+    }
+    const phoneStart = button("Start work", startWork, "btn-primary phone-only");
+    phoneStart.disabled = true;
+    analyticsTopbarControls.append(phoneStart);
     const header = group("div", "orchestration-header",
-      el("p", "View sessions across tools and act through approved controls.", "fleet-meta"), start);
+      el("p", "View sessions across tools and act through approved controls.", "fleet-meta"),
+      button("+ Start work", startWork, "btn-primary desktop-only"));
+    const sessionsHeader = filterHeader("Sessions", "orchestration-filters", "Filter sessions",
+      group("div", "orchestration-tools", filters, search));
     const capabilityCard = (title, observe, control) => group("article", "fleet-box orchestration-card", el("h3", title),
       el("p", observe), el("p", control, "fleet-meta"));
     const capabilities = group("section", "orchestration-section", el("h2", "Capabilities by tool"),
@@ -5872,6 +6060,7 @@ dialog.fleet-inspector {
       read("/v1/m4/hosts").catch((error) => { if (error.sessionEnded) throw error; return null; })]),
     ([nextHealth, lanes, pairing]) => {
       health = nextHealth;
+      phoneStart.disabled = false;
       hosts = pairing?.hosts ?? [];
       pairingAvailable = Boolean(pairing);
       ({ display, hostAliases } = orchestrationDisplay(health, hosts));
@@ -5889,7 +6078,7 @@ dialog.fleet-inspector {
         && host.accessCeiling === controlHost.accessCeiling && host.fullAccessOptIn === controlHost.fullAccessOptIn)) closeInspector();
       renderStream();
       if (content.children[0] !== header) content.replaceChildren(header, runtimeCards,
-        group("section", "orchestration-section", el("h2", "Sessions"), group("div", "orchestration-tools", filters, search), count, list),
+        group("section", "orchestration-section", sessionsHeader, count, list),
         capabilities);
     }, "Loading Orchestration…", () => {
       hosts = [];
@@ -5978,7 +6167,7 @@ dialog.fleet-inspector {
   }
 
   function tasksBoard(board, entry) {
-    let filter = entry.taskFilter ?? "all";
+    let filter = entry.taskFilter ?? entry.laneView.taskFilter ?? "all";
     let expanded = false;
     let previous;
     let snapshot;
@@ -5990,11 +6179,12 @@ dialog.fleet-inspector {
     }, "btn-ghost");
     list.id = "task-rows";
     toggle.setAttribute("aria-controls", list.id);
-    const filters = segments([["all", "All"], ["late", "Past ETA"], ["open", "Open"], ["done", "Done"]], filter, (key) => {
-      entry.taskFilter = filter = key;
+    const filters = responsiveSegments("task-filter-menu", "Task filter",
+      [["all", "All"], ["late", "Past ETA"], ["open", "Open"], ["done", "Done"]], filter, (key) => {
+      entry.taskFilter = entry.laneView.taskFilter = filter = key;
       expanded = false;
       render();
-    }, "Task filter");
+    });
     function render() {
       const rows = snapshot.tasks.filter((task) => filter === "all" || (filter === "late" ? task.isPastEta
         : filter === "done" ? task.status === "done" : task.status !== "done"));
@@ -6028,7 +6218,7 @@ dialog.fleet-inspector {
       const estimateSum = eligible.reduce((sum, task) => sum + task.estimateMinutes, 0);
       const observed = age(generatedAt);
       observed.dataset.at = generatedAt;
-      board.replaceChildren(heading, group("p", "muted description", el("span", `Semon tasks v1 · ${windowDays}d · Observed `), observed),
+      board.replaceChildren(group("div", "inline-header", heading, filters.picker.control), group("p", "muted description", el("span", `Semon tasks v1 · ${windowDays}d · Observed `), observed),
         ...(result.unavailable ? [savedFeedNote(result, "task data")] : []),
         analyticsKpis(
           kpi("Planned work", percent(totals.plannedShare), totals.taskCount
@@ -6037,7 +6227,7 @@ dialog.fleet-inspector {
             eligible.length ? `Actual vs estimate across ${number(eligible.length)} completed ${eligible.length === 1 ? "task" : "tasks"}`
               : "Insufficient data — no completed tasks with both actual and estimate"),
           kpi("Past ETA", number(pastEta), pastEta > 0 ? `${number(pastEta)} past target ETA, needs update` : "All tracked tasks within ETA")),
-        filters, list, empty, toggle);
+        filters.desktop, list, empty, toggle);
       render();
     };
   }
@@ -6110,12 +6300,14 @@ dialog.fleet-inspector {
           el("p", summary), ...(tags.length ? [group("div", "lineup", ...tags)] : []));
       }) : [note(ordered.length ? "No checkpoints match this filter." : "No checkpoints logged yet.")]));
     }
-    const filters = segments([["all", "All"], ["shipped", "Shipped"], ["status", "Status"], ["blocked", "Blocked"]],
-      selected, (kind) => { onSelect(kind); render(kind); }, "Checkpoint filter");
+    const filters = responsiveSegments("checkpoint-filter-menu", "Checkpoint filter",
+      [["all", "All"], ["shipped", "Shipped"], ["status", "Status"], ["blocked", "Blocked"]],
+      selected, (kind) => { onSelect(kind); render(kind); });
     render(selected);
-    const card = band("Checkpoints", note(`Append-only log · ${ordered.length}`),
-      ...(feed.cached ? [savedFeedNote(feed, "checkpoints")] : []), filters, list);
-    card.className += " lane-feed";
+    const card = group("section", "band-group lane-feed",
+      group("div", "inline-header", el("h2", "Checkpoints", "band-title"), filters.picker.control),
+      group("div", "band", note(`Append-only log · ${ordered.length}`),
+        ...(feed.cached ? [savedFeedNote(feed, "checkpoints")] : []), filters.desktop, list));
     return card;
   }
 
@@ -6128,18 +6320,24 @@ dialog.fleet-inspector {
     }
     if (selected.topologySlug) {
       const laneSelect = el("select");
-      const heading = group("div", "lineup", el("h2", "Lane topology"), group("label", "fleet-picker",
+      const phoneSelect = el("select");
+      phoneSelect.setAttribute("aria-label", "Lane");
+      phoneSelect.disabled = true;
+      analyticsTopbarControls.append(group("span", "fleet-select topology-phone-select phone-only", phoneSelect, icon("down")));
+      const heading = group("div", "lineup desktop-only", el("h2", "Lane topology"), group("label", "fleet-picker",
         el("span", "Lane"), group("span", "fleet-select", laneSelect, icon("down"))));
       const panels = el("div");
       const topology = group("section", "fleet fleet-topology", heading, panels);
       let slug = selected.topologySlug;
       let render;
-      laneSelect.addEventListener("change", () => {
-        slug = laneSelect.value;
-        currentPage().hash = `#lanes/topology/${slug}`;
-        writeRoute("replaceState");
-        render();
-      });
+      for (const select of [laneSelect, phoneSelect]) {
+        select.addEventListener("change", () => {
+          slug = select.value;
+          currentPage().hash = `#lanes/topology/${slug}`;
+          writeRoute("replaceState");
+          render();
+        });
+      }
       load(body, readLaneDirectory, (result) => {
         health = result.health;
         const { parents, laneByAgent } = fleetScope(result.directory.map(({ lane }) => lane), health.agents);
@@ -6156,13 +6354,15 @@ dialog.fleet-inspector {
         const dependencies = fleetDependencies(list, refs, parents, laneByAgent);
         render = () => {
           const entry = list.find(({ lane }) => lane.slug === slug) ?? list[0];
-          laneSelect.replaceChildren(...list.map(({ lane }) => {
-            const option = el("option", lane.name);
-            option.value = lane.slug;
-            return option;
-          }));
-          laneSelect.disabled = !entry;
-          if (entry) laneSelect.value = entry.lane.slug;
+          for (const select of [laneSelect, phoneSelect]) {
+            select.replaceChildren(...list.map(({ lane }) => {
+              const option = el("option", lane.name);
+              option.value = lane.slug;
+              return option;
+            }));
+            select.disabled = !entry;
+            if (entry) select.value = entry.lane.slug;
+          }
           panels.replaceChildren(entry ? topologyPanels(entry, parents, dependencies, inspect) : el("p", "No lanes recorded.", "fleet-meta"));
         };
         if (body.children[0] !== topology) body.replaceChildren(topology);
@@ -6179,13 +6379,14 @@ dialog.fleet-inspector {
     let showAll = filter === "all";
     let showQuiet = false;
     let entries;
-    const filters = segments([["active", "Active"], ["all", "All lanes"]], filter, (value) => {
+    const filters = responsiveSegments("lane-filter-menu", "Lane filter", [["active", "Active"], ["all", "All lanes"]], filter, (value) => {
       entry.laneFilter = entry.laneView.filter = value;
       showAll = value === "all";
       showQuiet = false;
-      render();
-    }, "Lane filter", "seg fleet-filter");
-    overview.append(group("div", "fleet-strip", status, filters), catalog);
+      if (entries) render();
+    }, "seg fleet-filter");
+    topbarMenu(filters.picker);
+    overview.append(group("div", "fleet-strip", status, filters.desktop), catalog);
     const bulletin = el("div");
     const tasks = group("section", "band stack task-board");
     tasks.hidden = true;
@@ -6242,7 +6443,8 @@ dialog.fleet-inspector {
   function laneDetail(target, { slug, session, workers, entry }) {
     setTitle("Lane");
     const stateBadge = el("span");
-    const header = group("div", "lineup", stateBadge);
+    const header = group("div", "lineup desktop-only");
+    const overviewHead = el("div", "", "lane-overview-head");
     const body = el("section", "", "stack");
     body.dataset.skeleton = "bands";
     const panel = el("div", "", "stack");
@@ -6254,12 +6456,13 @@ dialog.fleet-inspector {
     let checkpointCard;
     let lastCheckpoints;
     let panels;
-    const tabs = segments([["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]],
-      tab, (value) => {
+    let inspectLatest;
+    const tabs = responsiveSegments("lane-detail-menu", "Lane detail",
+      [["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]], tab, (value) => {
         tab = entry.laneTab = entry.laneView.tab = value;
         panel.replaceChildren(...panels[tab]());
-      }, "Lane detail", "subtabs");
-    const tabArea = group("section", "band stack", tabs, panel);
+      }, "subtabs");
+    const tabArea = group("section", "band stack", tabs.desktop, panel);
     target.append(header, body);
 
     const request = () => Promise.all([
@@ -6312,9 +6515,20 @@ dialog.fleet-inspector {
 
       setTitle(lane.name);
       stateBadge.textContent = state === "waiting" ? waiting.label : laneLabels[state];
-      stateBadge.className = `pill ${state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : ""}`;
+      const tone = state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : "";
+      stateBadge.className = `pill ${tone}`;
       const inspect = (session, fromSheet) => showSessionInspector(lane, session, health, fromSheet);
-      header.replaceChildren(stateBadge, fleetOpener("Inspect session", () => inspect(laneRuns.blocker?.session ?? fleetCurrent(laneRuns)), "fleet-action"));
+      const inspectCurrent = () => inspect(laneRuns.blocker?.session ?? fleetCurrent(laneRuns));
+      header.replaceChildren(pill(stateBadge.textContent, tone),
+        fleetOpener("Inspect session", inspectCurrent, "fleet-action"));
+      overviewHead.replaceChildren(stateBadge);
+      if (!analyticsTopbarControls.contains(tabs.picker.control)) {
+        topbarMenu(tabs.picker);
+        const action = fleetOpener("", () => inspectLatest(), "circle-btn lane-inspect phone-only", "session");
+        action.setAttribute("aria-label", "Inspect session");
+        analyticsTopbarControls.append(action);
+      }
+      inspectLatest = inspectCurrent;
       let selectedAgentRow;
       panels = {
         prs: () => [opsBand("GitHub PRs", prRows(scopedPrs, `lane:${slug}`), "No linked PRs or merges.")],
@@ -6343,7 +6557,8 @@ dialog.fleet-inspector {
         checkpointCard = checkpointsCard(checkpoints, checkpointFilter, (kind) => { checkpointFilter = kind; });
         lastCheckpoints = checkpointKey;
       }
-      body.replaceChildren(group("section", "band weekly-goal", el("h2", "Weekly Goal"), goalProgress(goal),
+      body.replaceChildren(group("section", "band weekly-goal",
+        group("div", "inline-header", el("h2", "Weekly Goal"), overviewHead), goalProgress(goal),
         ...(waiting?.detail ? [note(`${waiting.label} · ${waiting.detail}`)] : []),
         ...goalDetails(goal, lane, openGoals, decisions, scopedAlerts)),
         opsBand("Open Decisions", decisions.map((decision) => opsRow(decision.title, decision.recommendation,
@@ -6414,6 +6629,8 @@ dialog.fleet-inspector {
     })];
   }
   function adoptionView(target, { kind = "product" }) {
+    topbarMenu(phoneMenu("adoption-view-menu", "Adoption data", adoptionTabs, kind,
+      (value) => openRoute(`#adoption/${value}`), { view: true }), true);
     const tabs = group("nav", "subtabs adoption-tabs", ...adoptionTabs.map(([value, name]) => {
       const tab = link(name, `#adoption/${value}`);
       if (value === kind) tab.setAttribute("aria-current", "page");
@@ -6681,6 +6898,8 @@ dialog.fleet-inspector {
   }
 
   function controlView(target, { tab }) {
+    topbarMenu(phoneMenu("control-view-menu", "Control views", controlTabs, tab,
+      (value) => openRoute(value === "threads" ? "#control" : `#control/${value}`), { view: true }), true);
     const tabs = group("nav", "subtabs control-tabs", ...controlTabs.map(([key, label]) => {
       const item = link(label, key === "threads" ? "#control" : "#control/" + key);
       if (key === tab) item.setAttribute("aria-current", "page");
@@ -6728,7 +6947,9 @@ dialog.fleet-inspector {
         connector = value;
         updatePicker();
       }, "Connector");
-      const live = controlCard("Live sessions", filters, controlField("Host", picker), hostStatus, sessions);
+      const liveHeader = filterHeader("Live sessions", "control-live-filters", "Filter live sessions",
+        group("div", "stack", filters, controlField("Host", picker)));
+      const live = group("section", "control-card", liveHeader, hostStatus, sessions);
       live.className += " control-live";
       contents.replaceChildren(group("div", "control-grid control-thread-grid", live, sessionPanel, start));
       let currentSessions;
@@ -7082,7 +7303,7 @@ dialog.fleet-inspector {
   }
 
   function settingsView(target, { section } = {}) {
-    const mobile = window.matchMedia("(width < 680px)").matches;
+    const mobile = phoneQuery.matches;
     const active = section ?? "appearance";
     const healthHint = el("span", "", "val");
     const pageRow = (page, value) => {
@@ -7292,13 +7513,38 @@ dialog.fleet-inspector {
     return { hash, origin, y: laneView.y ?? 0, laneView };
   }
   function titleFor(hash) {
-    const { page, section, slug, topologySlug, itemKind, tab } = route(hash);
+    const { page, section, slug, topologySlug, itemKind, kind, key } = route(hash);
     if (page === "settings" && section) return settingsSections[section];
     if (itemKind) return itemKind === "reminder" ? "Reminder" : "Decision";
     if (slug) return "Lane";
     if (topologySlug) return "Lane topology";
-    if (page === "analytics" && tab) return tab === "cost" ? "Cost" : "Quality";
+    if (page === "adoption" && !key) return adoptionTabs.find(([value]) => value === (kind ?? "product"))[1];
     return routes[page];
+  }
+  function parentRoute({ page, section, slug, topologySlug, itemKind, kind, key }) {
+    if (slug || topologySlug) return { hash: "#lanes", title: routes.lanes };
+    if (itemKind) return { hash: "#decisions", title: routes.decisions };
+    if (section) return { hash: "#settings", title: routes.settings };
+    if (page === "adoption" && key) {
+      const hash = `#adoption/${kind}`;
+      return { hash, title: titleFor(hash) };
+    }
+    if (page === "factory" || page === "adoption") return { hash: "#analytics", title: routes.analytics };
+  }
+  function updateBackButton() {
+    if (!started) return;
+    const parent = parentRoute(route(currentPage().hash));
+    backButton.hidden = !parent || !phoneQuery?.matches;
+    if (parent) backButton.setAttribute("aria-label", `Back to ${parent.title}`);
+    else backButton.removeAttribute("aria-label");
+  }
+  function renderBreadcrumbs(selected) {
+    const trail = [];
+    for (let parent = parentRoute(selected); parent; parent = parentRoute(route(parent.hash))) {
+      trail.unshift(link(parent.title, parent.hash, "crumb-link"), crumbSeparator());
+    }
+    breadcrumbs.replaceChildren(...trail, crumbCurrent);
+    updateBackButton();
   }
   function anchorFor(node) {
     const href = node?.getAttribute?.("href");
@@ -7353,19 +7599,19 @@ dialog.fleet-inspector {
     if (destination === current.hash && !fromHashChange && !resetAnalytics) return;
     rememberPage(trigger, pointer);
     // An inspector can focus Workers & Runs within the same lane detail.
-    const slug = route(current.hash).slug;
-    const sameLane = slug && slug === route(destination).slug;
-    const replace = sameLane && !fromHashChange || destination === current.hash && !fromHashChange;
+    const previous = route(current.hash);
+    const next = route(destination);
+    const sameLane = previous.slug && previous.slug === next.slug;
+    const sameControl = previous.page === "control" && next.page === "control";
+    const sameDesktopSettings = !phoneQuery?.matches && previous.page === "settings" && next.page === "settings";
+    const replace = !fromHashChange && (sameLane || sameControl || sameDesktopSettings || destination === current.hash);
     const entry = pageEntry(destination, replace ? current.origin : current);
-    entry.folder = folder;
+    entry.folder = folder ?? (destination === "#decisions" && previous.itemKind
+      ? current.origin?.folder ?? (previous.itemKind === "reminder" ? "reminders" : undefined) : undefined);
     if (replace) entry.id = current.id;
     writeRoute(replace || fromHashChange ? "replaceState" : "pushState", entry);
     renderPage(true);
   }
-  function goBack() {
-    if (!sessionEnded && (navigationEntry.page || currentPage().origin)) history.back();
-  }
-
   function renderPage(focus = false, restoreFocus = false) {
     closeFleetDialogs();
     closePulseAlert();
@@ -7380,7 +7626,6 @@ dialog.fleet-inspector {
       if (page === selected.page) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
-    const parent = entry.origin;
     const opener = restoreFocus ? entry.anchor : undefined;
     if (selected.workers && laneInspectorFocus?.lane.slug === selected.slug) selected.session = laneInspectorFocus.sessionId;
     laneInspectorFocus = undefined;
@@ -7390,11 +7635,7 @@ dialog.fleet-inspector {
       else item.removeAttribute("aria-current");
     }
     setTitle(entry.title ?? titleFor(entry.hash));
-    backButton.hidden = !parent;
-    if (parent) {
-      backButton.title = `Back to ${parent.title ?? titleFor(parent.hash)}`;
-      backButton.setAttribute("aria-label", backButton.title);
-    }
+    renderBreadcrumbs(selected);
 
     view.classList.remove("flush");
     delete view.dataset.viewReady;

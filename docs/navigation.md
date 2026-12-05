@@ -1,26 +1,43 @@
 # Dashboard navigation
 
-1. **Top-level places.** The desktop sidebar and phone tab bar start with Home (`#home`),
-   Lanes (`#lanes`), and Analytics (`#analytics`), in that order. The phone tab bar ends with More.
-   The desktop sidebar’s lower group and phone More menu list the same places in this order.
+The desktop sidebar and phone tab bar start with Home (`#home`), Lanes (`#lanes`), and
+Analytics (`#analytics`). The phone tab bar ends with More. The desktop sidebar's lower group
+and phone More menu list System & Health (`#system`), Orchestration (`#orchestration`), Control
+(`#control`), Decisions (`#decisions`), and Settings (`#settings`) in the same order.
 
-   1. System & Health (`#system`)
-   2. Orchestration (`#orchestration`)
-   3. Control (`#control`)
-   4. Decisions (`#decisions`)
-   5. Settings (`#settings`)
+## Phone, up to 720 px
 
-2. **Page title menus switch views within the current place.** Analytics offers Delivery, Cost,
-   Quality, and Adoption. System & Health offers Hosts, Alerts & Friction, Activity, and Digest.
-   Use the sidebar or the phone tab bar and More menu to change places.
-3. **Show one title on phones.** When a page has a view menu, its selected view supplies the
-   visible title, such as `Delivery ▾`. The page heading remains available to screen readers,
-   and the active navigation item identifies the place.
-4. **Label header actions.** Use visible labels for page actions and give the back arrow an
-   accessible label that names its destination. In Analytics, the range menu includes **Compare
-   prior period** when the view supports it. The menu shows a checkmark when comparison is on.
-   Desktop Analytics keeps the **Compare prior** button alongside the range options.
+Top-level screens have no Back arrow, including when reached from another place. Every detail
+screen has a Back arrow labeled with its parent. It opens that parent from either a direct link
+or an in-app visit. Browser Back still traverses the actual pages visited. It dismisses the Home
+alert sheet before leaving Home.
 
-Existing hashes still resolve. `#more` opens Settings, `#lanes/orchestration` opens Orchestration,
-and `#overview`, `#report`, and `#digests` open Home. `#blog-views` opens `#adoption/page`.
-Deep links into lanes, decisions, Analytics, Control, and Settings still open their requested views.
+| Detail | Parent |
+| --- | --- |
+| Decision and reminder details | Decisions |
+| Lane detail, Workers & Runs, session links and lane topology | Lanes |
+| Factory Throughput and Adoption listings | Analytics |
+| Open-Source, Published Posts and Blog Views item details | Their Adoption listing |
+| Appearance, Availability & Version and Session & Actions | Settings |
+| Session Inspector opened from the lane sheet | Lane sessions sheet |
+
+Returning to Lanes restores its scroll position and Lane and Tasks filters. View and filter
+pickers sit in the top bar or in their section's heading row. Actions sit alongside their
+heading or inside the relevant form. When a view picker supplies the visible title, the page
+heading remains available to screen readers.
+
+## Desktop, above 720 px
+
+The heading area shows a breadcrumb with clickable ancestors and the current page at the end.
+Lane, decision and Adoption item names appear as data loads. The Session Inspector shows
+`Lane sessions › Session Inspector` when opened from a lane sheet. Click **Lane sessions** to
+return to the sheet. Control tab switches and desktop Settings section switches replace the
+current history entry.
+
+## Existing links
+
+`#overview`, `#report`, and `#digests` open Home. `#more` opens Settings.
+`#lanes/orchestration` opens Orchestration, and `#blog-views` opens the Blog Views listing.
+Analytics and Control tab links open the requested tab as part of their top-level place.
+Analytics keeps **Compare prior period** in the phone range menu and **Compare prior** beside
+the desktop range options.

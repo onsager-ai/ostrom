@@ -74,6 +74,16 @@ flows:
         with: { locator: { css: '#pulse-alert-sheet[open] a[href="https://github.com/example-org/release/pull/42"]' }, expected: visible }
       - uses: ui/click
         with: { locator: { css: '#pulse-alert-close' } }
+  lanes_filter_mobile:
+    steps:
+      - uses: ui/click
+        with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane filter"]' } }
+      - uses: ui/click
+        with: { locator: { css: '#lane-filter-menu [role="menuitem"]:text-is("All lanes")' } }
+  lanes_filter_desktop:
+    steps:
+      - uses: ui/click
+        with: { locator: { css: '#view button:text-is("All lanes")' } }
   lanes:
     steps:
       - uses: ui/assert-element
@@ -88,8 +98,6 @@ flows:
         with: { locator: { css: '#view .fleet-card-head .pill:text-is("Waiting on Worker")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .fleet-card-head .pill:text-is("Waiting on CI")' }, expected: visible }
-      - uses: ui/click
-        with: { locator: { css: '#view button:text-is("All lanes")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#view .fleet-lane-title:text-is("Maintenance")' }, expected: visible }
       - uses: ui/assert-element
@@ -234,8 +242,18 @@ flows:
         with: { locator: { css: '#view .weekly-goal .goal-result-title:text-is("Publish the candidate")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .weekly-goal .goal-plan li:has-text("Complete mobile QA")' }, expected: visible }
+  lane_detail_view_mobile:
+    steps:
+      - uses: ui/click
+        with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane detail"]' } }
+      - uses: ui/click
+        with: { locator: { css: '#lane-detail-menu [role="menuitem"]:text-is("Workers & Runs")' } }
+  lane_detail_view_desktop:
+    steps:
       - uses: ui/click
         with: { locator: { css: '#view button:text-is("Workers & Runs")' } }
+  lane_detail_workers:
+    steps:
       - uses: ui/assert-element
         with: { locator: { css: '#view h2:text-is("Assigned Agents")' }, expected: visible }
       - uses: ui/assert-element
@@ -249,7 +267,7 @@ flows:
       - uses: ui/click
         with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"]' } }
       - uses: ui/click
-        with: { locator: { css: '#view[data-view-ready="lane-detail"] button:text-is("Inspect session")' } }
+        with: { locator: { css: '#analytics-topbar-controls button[aria-label="Inspect session"]:visible, #view[data-view-ready="lane-detail"] button:text-is("Inspect session"):visible' } }
       - uses: ui/assert-element
         with: { locator: { css: '#session-inspector[open] h2:text-is("Session Inspector")' }, expected: visible }
       - uses: ui/assert-element
@@ -464,6 +482,7 @@ criteria:
             id: load
             uses: ui/navigate
             with: { url: $inputs.lanes_url }
+          - call: lanes_filter_mobile
           - call: lanes
           - *settled
           - *width
@@ -475,6 +494,7 @@ criteria:
         steps:
           - *small_dark
           - *load_lanes
+          - call: lanes_filter_mobile
           - call: lanes
           - *settled
           - *width
@@ -486,6 +506,7 @@ criteria:
         steps:
           - *large_light
           - *load_lanes
+          - call: lanes_filter_mobile
           - call: lanes
           - *settled
           - *width
@@ -497,6 +518,7 @@ criteria:
         steps:
           - *large_dark
           - *load_lanes
+          - call: lanes_filter_mobile
           - call: lanes
           - *settled
           - *width
@@ -508,6 +530,7 @@ criteria:
         steps:
           - *desktop_light
           - *load_lanes
+          - call: lanes_filter_desktop
           - call: lanes
           - *settled
           - *width
@@ -519,6 +542,7 @@ criteria:
         steps:
           - *desktop_dark
           - *load_lanes
+          - call: lanes_filter_desktop
           - call: lanes
           - *settled
           - *width
@@ -530,6 +554,7 @@ criteria:
         steps:
           - *tablet_light
           - *load_lanes
+          - call: lanes_filter_desktop
           - call: lanes
           - *settled
           - *width
@@ -541,6 +566,7 @@ criteria:
         steps:
           - *tablet_dark
           - *load_lanes
+          - call: lanes_filter_desktop
           - call: lanes
           - *settled
           - *width
@@ -631,6 +657,8 @@ criteria:
             uses: ui/navigate
             with: { url: $inputs.detail_url }
           - call: lane_detail
+          - call: lane_detail_view_mobile
+          - call: lane_detail_workers
           - *settled
           - *width
           - *theme
@@ -642,6 +670,8 @@ criteria:
           - *small_dark
           - *load_detail
           - call: lane_detail
+          - call: lane_detail_view_mobile
+          - call: lane_detail_workers
           - *settled
           - *width
           - *theme
@@ -653,6 +683,8 @@ criteria:
           - *large_light
           - *load_detail
           - call: lane_detail
+          - call: lane_detail_view_mobile
+          - call: lane_detail_workers
           - *settled
           - *width
           - *theme
@@ -664,6 +696,8 @@ criteria:
           - *large_dark
           - *load_detail
           - call: lane_detail
+          - call: lane_detail_view_mobile
+          - call: lane_detail_workers
           - *settled
           - *width
           - *theme
@@ -675,6 +709,8 @@ criteria:
           - *desktop_light
           - *load_detail
           - call: lane_detail
+          - call: lane_detail_view_desktop
+          - call: lane_detail_workers
           - *settled
           - *width
           - *theme
@@ -686,6 +722,8 @@ criteria:
           - *desktop_dark
           - *load_detail
           - call: lane_detail
+          - call: lane_detail_view_desktop
+          - call: lane_detail_workers
           - *settled
           - *width
           - *theme
