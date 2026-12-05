@@ -109,7 +109,7 @@ Proposed Tier 1 is single-owner token mode, with loopback as the default and exp
 | 3. Packaging and preview documentation | Dec 10–12 | Ship the global npm CLI, official Dockerfile and Compose setup, and systemd units. Rewrite `README.md` to state plainly that this is an early preview, still in development and not yet tested by outside users. Add `docs/self-hosting.md` and `SECURITY.md`; move legacy `ostromd` to a deprecated appendix. Capture synthetic PWA screenshots at 390×844 and 1280×800. Time a clean-room install against the under-15-minute target and prepare the before/after pack for preview sign-off. |
 | 4. Owner-gated release and dogfood | Owner-gated | The owner decides the preview date and tag (`v0.1.3` candidate), any public post, and dogfood cutover of live production. The internal production bar of 7/7 criteria held for seven consecutive days continues independently. |
 
-This release is an early preview under the `0.1.x` scheme — `v0.1.3` next because pre-restart tags `v0.1&#46;0`–`v0.1&#46;2` already exist; later previews use `0.1.x` or `0.2.x`. README and release notes must state plainly that this is an early preview, still in development and not yet tested by outside users. Only the owner decides when Ostrom leaves preview, after outside users have run it; no graduation date is proposed here.
+This release is an early preview under the `0.1.x` scheme — `v0.1.3` next because pre-restart tags `v0.1.0`–`v0.1.2` already exist; later previews use `0.1.x` or `0.2.x`. README and release notes must state plainly that this is an early preview, still in development and not yet tested by outside users. Only the owner decides when Ostrom leaves preview, after outside users have run it; no graduation date is proposed here.
 
 ## 7. Owner decisions recorded (2026-12-05) & remaining owner gates
 
@@ -129,7 +129,7 @@ Ship the Management Platform, including the T3 control plane, Home/Lanes/Decisio
 
 The 7/7 criteria held for seven consecutive days remain the internal production bar. They do not block an early preview once Phases 0–3 pass.
 
-### D5. Legacy internal docs and screenshots — C&#111;ase decided
+### D5. Legacy internal docs and screenshots — decided
 
 Remove legacy internal runbooks and logs under `docs/e2e-*` and `docs/pilot-*`, including real-handle captures in `docs/e2e-m3/*.png`, from the current checkout. Replace screenshots with synthetic platform PWA captures; historical material remains available in Git history.
 
