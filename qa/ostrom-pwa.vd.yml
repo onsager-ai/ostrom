@@ -488,27 +488,29 @@ criteria:
           - $steps.console.outputs.page_error_count == 0
           - $steps.console.outputs.console_error_count == 0
       - id: AC-1.9
-        description: Pointer activation leaves the freshness close button and chip without focus outlines at 390×844.
+        description: Pointer activation leaves the System freshness button and dialog close button without focus outlines at 390×844.
         steps:
           - *large_light
           - *load_home
+          - uses: ui/click
+            with: { locator: { css: '#snapshot-age' } }
           - id: open_freshness
             uses: ui/click
-            with: { locator: { css: '#snapshot-age' } }
+            with: { locator: { css: 'button[aria-label="Source freshness"]' } }
           - id: freshness_close_outline
             uses: ui/extract
             with: { locator: { css: '#freshness-sheet[open] #freshness-close' }, style: outline-style }
           - id: close_freshness
             uses: ui/click
             with: { locator: { css: '#freshness-close' } }
-          - id: freshness_chip_outline
+          - id: freshness_trigger_outline
             uses: ui/extract
-            with: { locator: { css: '#snapshot-age' }, style: outline-style }
+            with: { locator: { css: 'button[aria-label="Source freshness"]' }, style: outline-style }
           - *settled
           - *console
         assertions:
           - $steps.freshness_close_outline.outputs.value == 'none'
-          - $steps.freshness_chip_outline.outputs.value == 'none'
+          - $steps.freshness_trigger_outline.outputs.value == 'none'
           - $steps.console.outputs.complete == true
           - $steps.console.outputs.page_error_count == 0
           - $steps.console.outputs.console_error_count == 0

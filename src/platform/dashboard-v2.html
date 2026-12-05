@@ -220,6 +220,7 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .chip.err .dot { color: var(--risk) }
 #snapshot-age:empty { display: none }
 #snapshot-age {
+  display: inline-flex; align-items: center; justify-content: flex-end;
   background: transparent; border: 0; border-radius: 0; padding: 0; font-size: 13px;
   min-height: 44px; max-width: min(32vw, 360px); color: var(--muted); text-align: end; overflow-wrap: anywhere;
 }
@@ -768,7 +769,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .pulse-problems-more { flex: none; white-space: nowrap }
 .pulse-chevron { color: var(--muted); font-size: 20px; line-height: 1 }
 .pulse-problems-btn[aria-expanded="true"] .pulse-chevron { transform: rotate(90deg) }
-.pulse-problems { display: grid; gap: 4px }
+.pulse-problems { display: grid; gap: 4px; margin-top: 4px }
 .pulse-problems > * { border-top: 1px solid var(--line) }
 .pulse-alert-sheet .inspector-content { gap: 16px; overflow-wrap: anywhere }
 .pulse-alert-summary { display: grid; gap: 4px }
@@ -1100,7 +1101,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   .topbar .brand-mark { display: block }
   #page-title { font-size: 18px; line-height: 1.15; font-weight: 700 }
-  #snapshot-age { flex: none; max-width: 52%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  #snapshot-age { display: block; align-content: center; flex: none; max-width: 52%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   .view { padding: 16px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left)) }
   /* Reserve the tab bar, home indicator and clearance for the last row. */
   .view, .view.flush { padding-bottom: calc(var(--tabbar) + var(--tabbar-inset) + 40px) }
@@ -1189,7 +1190,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         <button id="cmd-open" class="circle-btn" type="button" aria-label="Command palette" aria-haspopup="dialog"></button>
       </div>
       <div id="analytics-topbar-controls" class="analytics-topbar-controls"></div>
-      <button type="button" id="snapshot-age" aria-live="polite" aria-haspopup="dialog" aria-controls="freshness-sheet"></button>
+      <a id="snapshot-age" aria-live="polite" href="#system?tab=hosts&target=freshness"></a>
       <div id="sync-line" class="sync-line" aria-hidden="true" hidden></div>
     </header>
     <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
@@ -1970,7 +1971,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (keyboardInput()) trigger.focus({ preventScroll: true });
     freshnessSheet.showModal();
   }
-  snapshotAge.addEventListener("click", () => openFreshnessSheet(snapshotAge));
   byId("freshness-close").addEventListener("click", () => freshnessSheet.close());
   let pressedFreshnessBackdrop = false;
   freshnessSheet.addEventListener("pointerdown", (event) => { pressedFreshnessBackdrop = event.target === freshnessSheet; });
@@ -1985,6 +1985,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const offline = activeView?.offline || navigator.onLine === false;
     const sources = sourceAges(now);
     const stale = sources.filter(isStaleFeed);
+    const target = stale.length ? `source:${stale[0].key}` : "freshness";
+    const href = drillHref("#system", target, { tab: "hosts" });
+    if (snapshotAge.getAttribute("href") !== href) snapshotAge.setAttribute("href", href);
     const names = stale.map(({ source, relative }) => `${source} ${relative.replace(/\s+ago$/i, "")} old`);
     const text = offline ? elapsed === null ? "Offline" : `Offline · cached ${ago(elapsed)}`
       : stale.length > 1 ? `${number(stale.length)} sources stale`
@@ -3710,7 +3713,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     panels[3].append(group("section", "band-group",
       group("div", "inline-header", el("h2", "Owner Digest", "band-title"), windows.picker.control, phoneCopy),
       group("div", "band", group("div", "lineup desktop-only", windows.desktop, copy), digestStatus, preview, reader)));
-    const sourceDrill = targetId?.startsWith("source:");
+    const sourceDrill = targetId === "freshness" || targetId?.startsWith("source:");
     const reload = load(output, () => Promise.all([readOperations(), ...(sourceDrill ? [
       read(viewerPath("/v1/dashboard")), read(factoryPath({ range: "7d" })),
     ] : [])]), ([{ health, digest, friction, prs, alerts, stalledIds }, dashboard, factory]) => {
@@ -3738,8 +3741,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       panels[0].replaceChildren(group("section", "band-group", el("h2", "Hosts", "band-title"), systemHostCards(health)),
         drillTarget(band("Ostrom Availability", note(Number.isFinite(uptime)
           ? `${uptimeLabel(uptime)} over 24h · ${uptimeLabel(availability.targetPct)} target` : "Uptime data unavailable.")), "uptime"),
-        band("Source Freshness", sources.length ? group("ul", "freshness-sources",
-          ...sources.map((entry) => freshnessRow(freshnessAge(entry, now), entry.source))) : note("Source freshness unavailable.")));
+        drillTarget(band("Source Freshness", sources.length ? group("ul", "freshness-sources",
+          ...sources.map((entry) => freshnessRow(freshnessAge(entry, now), entry.source, targetId === `source:${entry.key}`)))
+          : note("Source freshness unavailable.")), "freshness"));
       panels[1].replaceChildren(opsBand("Policy Alerts", alertRows(alerts, lanes, health.displayConfig?.repoAliases), "No active policy alerts."),
         ...(hostAlerts.length ? [drillTarget(opsBand("Host Alerts", hostAlertRows(hostAlerts)), "host-alerts")] : []),
         opsBand("Open Friction", frictionRows(friction), "No open friction."));
@@ -7885,11 +7889,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     entry.title = pageTitle.textContent;
     const source = trigger ?? document.activeElement;
     if (pointer) entry.anchor = undefined;
+    else if (source === snapshotAge) entry.anchor = snapshotAge;
     else if (source && (view.contains(source) || source === byId("hosts"))) entry.anchor = anchorFor(source) ?? entry.anchor;
   }
   function restoreAnchor(anchor) {
     if (!anchor) return false;
-    const destination = [...view.querySelectorAll("a"), byId("hosts")].find((link) => anchorFor(link) === anchor);
+    const destination = anchor === snapshotAge ? (snapshotAge.textContent ? snapshotAge : undefined)
+      : [...view.querySelectorAll("a"), byId("hosts")].find((link) => anchorFor(link) === anchor);
     destination?.focus({ preventScroll: true });
     return Boolean(destination);
   }
@@ -7961,7 +7967,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const current = currentPage();
     const destination = resolveFilters(routeHash(hash));
-    if (destination === current.hash && !fromHashChange) return;
+    if (destination === current.hash && !fromHashChange) {
+      if (trigger === snapshotAge && activeView) landDrill({ ...activeView, drill: hashParams(destination).get("target") });
+      return;
+    }
     if (!homeDrill) rememberPage(trigger, pointer);
     // An inspector can focus Workers & Runs within the same lane detail.
     const previous = route(current.hash);
@@ -7972,7 +7981,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const replace = !fromHashChange && (sameLane || sameControl || sameDesktopSettings || destination === current.hash);
     const entry = pageEntry(destination, replace ? current.origin : current);
 
-    entry.homeDrill = current.hash === "#home" && (homeDrill || Boolean(trigger && view.contains(trigger)));
+    entry.homeDrill = current.hash === "#home" && (homeDrill || Boolean(trigger && (view.contains(trigger) || trigger === snapshotAge)));
     if (replace) entry.id = current.id;
     writeRoute(replace || fromHashChange ? "replaceState" : "pushState", entry);
     renderPage(true);

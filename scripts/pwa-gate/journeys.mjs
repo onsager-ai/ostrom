@@ -515,44 +515,69 @@ async function uptimeAndBack(page) {
 
 async function sourceFreshness(page, { now, phone }) {
   const { sourceFreshness } = await fixtureJson(page, "/v1/dashboard");
-  const seeded = sourceFreshness?.find(({ status, stale, lastSuccessAt }) =>
-    (status === "stale" || stale === true) && Date.parse(lastSuccessAt) < now.getTime());
+  const seeded = sourceFreshness?.filter(({ status, stale, lastSuccessAt }) =>
+    (status === "stale" || stale === true) && Date.parse(lastSuccessAt) < now.getTime())
+    .sort((a, b) => Date.parse(a.lastSuccessAt) - Date.parse(b.lastSuccessAt))[0];
   fixture(seeded, "Preview needs a stale dashboard source with a past successful timestamp");
+  const target = `source:${seeded.key}`;
+  const hash = `#system?tab=hosts&target=${encodeURIComponent(target)}`;
   const chip = page.locator("#snapshot-age");
-  const close = page.locator("#freshness-close");
+  const stale = view(page, "system").locator(`[data-drill-target=${JSON.stringify(target)}]`);
+  const highlighted = stale.and(page.locator('[data-drill-highlight="true"]'));
   const tap = (locator) => phone ? locator.tap() : locator.click();
   const outline = (locator) => locator.evaluate((element) => {
     const { outlineStyle, outlineWidth } = getComputedStyle(element);
     return outlineStyle !== "none" && outlineWidth !== "0px";
   });
   const modality = () => page.locator("html").getAttribute("data-input-modality");
+  assert.equal(await chip.getAttribute("href"), hash);
   await tap(chip);
-  const sheet = page.getByRole("dialog", { name: "Source freshness" });
-  await sheet.waitFor();
+  await at(page, hash, "system");
+  await highlighted.waitFor();
   assert.equal(await modality(), "pointer");
-  assert.equal(await outline(close), false, "Touch and mouse should leave the dialog's close button without a focus outline");
-  const rows = sheet.locator(".freshness-source");
-  assert(await rows.count() > 0, "The sheet should name its sources");
-  const stale = rows.filter({ has: page.getByText(seeded.source, { exact: true }) });
-  await stale.getByText(/\b(?:stale|old)\b/i).waitFor();
+  assert.equal(await outline(stale), false, "The drilled row should have no pointer outline");
   const time = stale.locator("time[datetime]");
   const timestamp = Date.parse(await time.getAttribute("datetime"));
   assert.equal(timestamp, Date.parse(seeded.lastSuccessAt), "Stale source should expose its last successful timestamp");
   const text = await time.innerText();
   assert.match(text, /\bago\b/);
   assert.doesNotMatch(text, /\b(?:1 (?:seconds|minutes|hours|days)|(?:[02-9]|\d{2,}) (?:second|minute|hour|day))\b/i);
-  await tap(close);
-  await sheet.waitFor({ state: "hidden" });
-  assert.equal(await outline(chip), false, "The freshness chip should have no outline after dismissal by touch or mouse");
+  await pressBack(page, "browser", "Home");
+  await at(page, "#home");
+  await chip.waitFor();
+  assert.equal(await outline(chip), false, "The freshness chip should have no outline after pointer Back");
+
   await page.keyboard.press("Tab");
   assert.equal(await modality(), "keyboard");
-  // Reopen from the keyboard to check the outline on the same autofocus target.
   await chip.focus();
+  assert.equal(await outline(chip), true, "The freshness chip should show a keyboard focus outline");
   await page.keyboard.press("Enter");
-  await sheet.waitFor();
-  assert.equal(await outline(close), true, "The dialog's close button should show its keyboard focus outline");
-  await page.keyboard.press("Escape");
-  await sheet.waitFor({ state: "hidden" });
+  await at(page, hash, "system");
+  await highlighted.waitFor();
+
+  if (phone) {
+    const trigger = button(page, "Source freshness");
+    const sheet = page.getByRole("dialog", { name: "Source freshness" });
+    const close = sheet.locator("#freshness-close");
+    await tap(trigger);
+    await sheet.waitFor();
+    assert.equal(await modality(), "pointer");
+    assert.equal(await outline(close), false, "The close button should have no pointer outline");
+    await tap(close);
+    await sheet.waitFor({ state: "hidden" });
+    assert.equal(await outline(trigger), false, "The sheet trigger should have no pointer outline");
+    await page.keyboard.press("Tab");
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    await sheet.waitFor();
+    assert.equal(await outline(close), true, "The close button should show a keyboard focus outline");
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({ state: "hidden" });
+  }
+
+  await pressBack(page, "browser", "Home");
+  await at(page, "#home");
+  assert.equal(await chip.evaluate((element) => document.activeElement === element), true, "Keyboard Back should restore chip focus");
 }
 
 async function phoneChrome(page) {
