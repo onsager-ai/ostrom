@@ -643,7 +643,7 @@ export async function startPlatformApiServer({
     if (hayekAud !== undefined) {
       if (hayekAud === aud) throw new Error("Hayek and dashboard Cloudflare Access require separate audiences");
       verifyHayekAccess = cloudflareAccessVerifier({
-        teamDomain: env["OSTROM_HAYEK_ACCESS_TEAM_DOMAIN"] ?? teamDomain ?? "",
+        teamDomain: env["OSTROM_HAYEK_ACCESS_TEAM_DOMAIN"]?.trim() || teamDomain || "",
         aud: hayekAud, now, clockSkewSeconds: 0,
         ...(fetchHayekAccessJwks === undefined ? {} : { fetchJwks: fetchHayekAccessJwks }),
       });
@@ -652,7 +652,7 @@ export async function startPlatformApiServer({
     console.error("Hayek routes disabled due to invalid Cloudflare Access configuration.", (error as Error).message);
   }
   const hayekWriteReplay = new Map<string, number>();
-  function prepareHayekWriteReplay(requestIds: string[] | undefined, claims: Exclude<AccessClaims, false>,
+  function reserveHayekWriteReplay(requestIds: string[] | undefined, claims: Exclude<AccessClaims, false>,
     route: string, decisionId: string, action: string): () => void {
     const time = now();
     if (claims.exp !== undefined && claims.exp <= time / 1000) throw new PlatformForbiddenError("Forbidden");
@@ -673,7 +673,8 @@ export async function startPlatformApiServer({
     // Retain live entries when full so earlier requests cannot be replayed.
     if (hayekWriteReplay.size + keys.length > 10_000) throw new PlatformApiError(503, "Hayek replay cache is full");
     const expiry = claims.exp === undefined ? time + 10 * 60_000 : Math.min(claims.exp * 1000, time + 86_400_000);
-    return () => { for (const key of keys) hayekWriteReplay.set(key, expiry); };
+    for (const key of keys) hayekWriteReplay.set(key, expiry);
+    return () => { for (const key of keys) hayekWriteReplay.delete(key); };
   }
   function authenticate(claims: AccessClaims | undefined, decisionWrite = false): string | OwnerIdentity | M4WritePolicyError {
     if (decisionWrite) {
@@ -791,10 +792,15 @@ export async function startPlatformApiServer({
         const decisionId = route === "/v1/m4/confirmations"
           ? (typeof body.decisionId === "string" ? body.decisionId.trim() : "")
           : decodeURIComponent(route.match(/^\/v1\/m4\/decisions\/([^/]+)\/resolve$/)?.[1] ?? "");
-        const commitReplay = prepareHayekWriteReplay(headers[hayekRequestIdHeader], claims, route, decisionId,
+        const releaseReplay = reserveHayekWriteReplay(headers[hayekRequestIdHeader], claims, route, decisionId,
           typeof body.action === "string" ? body.action : "");
-        const result = await control.write(route, body, owner, "hayek");
-        commitReplay();
+        let result: unknown;
+        try {
+          result = await control.write(route, body, owner, "hayek");
+        } catch (error) {
+          releaseReplay();
+          throw error;
+        }
         if (route !== "/v1/m4/confirmations") decisionOutbox?.wake();
         return reply(response, 200, result);
       }

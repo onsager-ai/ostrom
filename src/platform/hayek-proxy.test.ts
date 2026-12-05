@@ -257,12 +257,31 @@ test("Hayek replay keys normalize decision IDs and commit only after successful 
 
   const retryDecision = f.store.createDecision({ ...decisionInput, id: "retry-id" });
   const retryHeaders = { [hayekAssertionHeader]: f.hayekToken({ jti: "retry-jti", exp: f.now() / 1000 + 60 }) };
-  const missing = await proxy("POST", confirmations, retryHeaders,
-    { action: "decision_approve", decisionId: "missing-decision" });
-  assert.equal(missing.status, 404);
-  const retry = await proxy("POST", confirmations, retryHeaders,
+  const retryRequestHeaders = { ...retryHeaders, [hayekRequestIdHeader]: "req-retry-same-key" };
+  const invalid = await proxy("POST", confirmations, retryRequestHeaders,
+    { action: "decision_approve", decisionId: retryDecision.id, secondStep: true });
+  assert.equal(invalid.status, 400);
+  const retry = await proxy("POST", confirmations, retryRequestHeaders,
     { action: "decision_approve", decisionId: retryDecision.id });
   assert.equal(retry.status, 200, retry.body);
+  const { confirmationToken } = JSON.parse(retry.body) as { confirmationToken: string };
+  const resolvePath = `/v1/hayek/m4/decisions/${retryDecision.id}/resolve`;
+  const resolveHeaders = { ...retryHeaders, [hayekRequestIdHeader]: "req-resolve-retry" };
+  const badResolve = await proxy("POST", resolvePath, resolveHeaders,
+    { action: "approve", confirmationToken: "bad-token" });
+  assert.equal(badResolve.status, 403);
+  const goodResolve = await proxy("POST", resolvePath, resolveHeaders,
+    { action: "approve", confirmationToken });
+  assert.equal(goodResolve.status, 200, goodResolve.body);
+
+  const concurrentDecision = f.store.createDecision({ ...decisionInput, id: "concurrent-retry-id" });
+  const concurrentHeaders = { ...retryHeaders, [hayekRequestIdHeader]: "req-concurrent-same-key" };
+  const concurrentBody = { action: "decision_approve", decisionId: concurrentDecision.id };
+  const concurrent = await Promise.all([
+    proxy("POST", confirmations, concurrentHeaders, concurrentBody),
+    proxy("POST", confirmations, concurrentHeaders, concurrentBody),
+  ]);
+  assert.deepEqual(concurrent.map((response) => response.status).sort(), [200, 409]);
 });
 
 test("Hayek fails closed on the socket with missing configuration or an unpinned owner", async (t) => {
