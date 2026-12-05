@@ -1,11 +1,13 @@
 import { normalizeUtcTimestamp, type SemonDigestCost } from "./spend-digest-cost.ts";
 import { parseSemonAnalytics, semonSources, type SemonCheckpoints, type SemonCompleteness } from "./semon-api.ts";
+import { parseQualityAuditAsOf, type DatedQualityAudit } from "./quality-audits.ts";
 import type { PlatformStore } from "./store.ts";
 import type { AdoptionSummary, FactoryRangeMetrics } from "./types.ts";
 
 export const STALE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
 export const SEMON_STALE_THRESHOLD_MS = 15 * 60 * 1000;
 export const ADOPTION_STALE_THRESHOLD_MS = 26 * 60 * 60 * 1000;
+export const QUALITY_AUDIT_STALE_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000;
 const goalStaleThresholdMs = 24 * 60 * 60 * 1000;
 
 export function semonStaleThresholdMs(env = process.env): number {
@@ -17,7 +19,7 @@ export function semonStaleThresholdMs(env = process.env): number {
 export type SourceFreshness = {
   key: string;
   source: string;
-  group: "t3" | "semon" | "github" | "goals" | "adoption" | "interactions";
+  group: "t3" | "semon" | "github" | "goals" | "adoption" | "interactions" | "quality";
   lastSuccessAt: string | null;
   status: "fresh" | "stale" | "error" | "coverage_unknown" | "quiet" | "missing";
   cause: string | null;
@@ -191,6 +193,21 @@ export function adoptionFreshness(adoption: AdoptionSummary, now: Date | string)
   return sourceFreshness("adoption", "Adoption", "adoption", lastSuccessAt, now);
 }
 
+export function qualityAuditFreshness(audits: readonly DatedQualityAudit[], now: Date | string): SourceFreshness {
+  let latest: { id: string; asOf: string } | undefined;
+  for (const { id, asOf } of audits) {
+    const timestamp = parseQualityAuditAsOf(asOf);
+    if (timestamp !== null && (latest === undefined || timestamp > latest.asOf)) latest = { id, asOf: timestamp };
+  }
+  const error = audits.length > 0 && latest === undefined ? "Dated quality audit has unreadable asOf timestamp" : null;
+  const entry = sourceFreshness("quality:audits", "Quality audits", "quality", latest?.asOf ?? null, now,
+    error, QUALITY_AUDIT_STALE_THRESHOLD_MS);
+  if (latest === undefined) return { ...entry, cause: error ?? "No dated quality audits configured or readable" };
+  const days = Math.floor((new Date(now).getTime() - Date.parse(latest.asOf)) / 86_400_000);
+  return { ...entry, cause: entry.stale ? `Latest audit (${latest.id}) is ${days}d old (7d limit)`
+    : `Latest audit (${latest.id}) within 7d limit` };
+}
+
 function hostFreshness(store: PlatformStore, now: Date | string): SourceFreshness[] {
   return store.listT3HostStates().map((host) => sourceFreshness(
     `t3:${host.hostId}`, `T3 · ${host.label || host.hostId}`, "t3", maxValidIso([host.lastReconciledAt, host.lastEventAt]), now,
@@ -218,10 +235,12 @@ export function readFactoryFreshness(store: PlatformStore, now: Date | string,
   ];
 }
 
-export function readSourceFreshness(store: PlatformStore, now: Date | string, semon = readSemonFreshness(store, now)): SourceFreshness[] {
+export function readSourceFreshness(store: PlatformStore, now: Date | string, semon = readSemonFreshness(store, now),
+  qualityAudits?: readonly DatedQualityAudit[]): SourceFreshness[] {
   const goalsAt = maxValidIso(store.listGoals().map(({ updatedAt }) => updatedAt));
   const entries = [...hostFreshness(store, now), ...semon, githubFreshness(store, now),
     sourceFreshness("goals", "Lane goals", "goals", goalsAt, now),
     adoptionFreshness(store.readAdoptionSummary(new Date(now).toISOString()), now), ...interactionFreshness(store, now)];
+  if (qualityAudits !== undefined) entries.push(qualityAuditFreshness(qualityAudits, now));
   return [...new Map(entries.map((entry) => [entry.key, entry])).values()];
 }

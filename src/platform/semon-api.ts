@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 
 import { isAdoptionDay, offsetDay } from "./adoption.ts";
 import type { PlatformStore } from "./store.ts";
-import type { OwnerInteractionCounts } from "./types.ts";
+import type { Lane, OwnerInteractionCounts } from "./types.ts";
 
 // Wire shapes from onsager-ai/semon@3932b059c24b35107aceedbc115f5976b10df656,
 // crates/semon-cli/src/analytics_{api,completeness,spend,pilot_attempts,owner_interactions,tasks,communication}.*.
@@ -418,6 +418,57 @@ function metadata({ payloadJson: _payload, ...metadata }: SemonAnalyticsSnapshot
   return metadata;
 }
 
+const taskStatusPriority = { late: 0, waiting_on_owner: 1, open: 2, done: 3 } as const;
+
+function taskPricingStatus({ tokens, costAttributionCoverage }: Pick<SemonTasks["tasks"][number], "tokens" | "costAttributionCoverage">):
+  "exact" | "partly_priced" | "not_priced" {
+  const { pricedTokens, pricedTokenFraction } = costAttributionCoverage;
+  if (tokens === 0 || pricedTokens === 0 || pricedTokenFraction === null || pricedTokenFraction <= 0) return "not_priced";
+  if (pricedTokens < tokens || pricedTokenFraction < 1) return "partly_priced";
+  return "exact";
+}
+
+function summarizeTasks(store: PlatformStore, report: SemonTasks) {
+  const agents = new Map(store.listAgents().map((agent) => [agent.id, agent]));
+  const hostThreadKey = (host: string, threadId: string) => JSON.stringify([host, threadId]);
+  const byHostThread = new Map<string, Lane | null>();
+  const byThread = new Map<string, Lane | null>();
+  const byExternalRef = new Map<string, Lane | null>();
+  const byOwner = new Map<string, Lane | null>();
+  const bySlug = new Map<string, string>();
+  const indexLane = (index: Map<string, Lane | null>, key: string, lane: Lane) => {
+    index.set(key, index.has(key) ? null : lane);
+  };
+  for (const lane of store.listLanes()) {
+    bySlug.set(lane.slug, lane.name);
+    if (lane.ownerAgentId === null) continue;
+    const agent = agents.get(lane.ownerAgentId);
+    if (agent === undefined) continue;
+    const threadId = agent.externalRef.slice(agent.externalRef.indexOf("/") + 1);
+    indexLane(byHostThread, hostThreadKey(agent.hostId, threadId), lane);
+    indexLane(byThread, threadId, lane);
+    if (agent.externalRef !== threadId) indexLane(byExternalRef, agent.externalRef, lane);
+    indexLane(byOwner, agent.id, lane);
+  }
+  const { schema, generatedAt, asiSnapshot, windowDays, totals, byLane, tasks } = report;
+  const entries = tasks.sort((a, b) => Number(b.isPastEta) - Number(a.isPastEta)
+    || taskStatusPriority[a.status] - taskStatusPriority[b.status]
+    || Date.parse(b.openedAt) - Date.parse(a.openedAt));
+  return {
+    schema, generatedAt, asiSnapshot, windowDays, totals, byLane: byLane.slice(0, 100),
+    tasks: entries.slice(0, 100).map(({ replies, ...task }) => {
+      const match = task.lane === "unattributed" || task.lane.trim() === ""
+        ? byHostThread.get(hostThreadKey(task.host, task.threadId)) ?? byThread.get(task.threadId)
+          ?? byExternalRef.get(task.threadId) ?? byOwner.get(task.threadId)
+        : undefined;
+      return {
+        ...task, lane: match?.slug ?? task.lane, laneName: match?.name ?? bySlug.get(task.lane) ?? null,
+        pricingStatus: taskPricingStatus(task), replyCount: replies.length,
+      };
+    }),
+  };
+}
+
 export function readSemonAnalytics(store: PlatformStore) {
   const snapshots = store.listSemonAnalyticsSnapshots();
   const payload = (endpoint: SemonEndpoint): unknown =>
@@ -425,9 +476,12 @@ export function readSemonAnalytics(store: PlatformStore) {
   const rawCompleteness = payload("completeness");
   const rawPilot = payload("pilot-attempts");
   const rawCheckpoints = payload("checkpoints");
+  const rawTasks = payload("tasks");
+  const rawSpend = payload("spend");
   const report = rawCompleteness === null ? null : parseSemonAnalytics("completeness", rawCompleteness);
   const pilot = rawPilot === null ? null : parseSemonAnalytics("pilot-attempts", rawPilot);
   const checkpointReport = rawCheckpoints === null ? null : parseSemonAnalytics("checkpoints", rawCheckpoints);
+  const spendReport = rawSpend === null ? null : parseSemonAnalytics("spend", rawSpend);
   return {
     snapshots: snapshots.map(metadata),
     completeness: report === null ? null : {
@@ -437,6 +491,11 @@ export function readSemonAnalytics(store: PlatformStore) {
     pilotAttempts: pilot === null ? null : {
       available: pilot.available, t3StoreAvailable: pilot.t3StoreAvailable, asiSnapshot: pilot.asiSnapshot,
       windowDays: pilot.windowDays, generatedAt: pilot.generatedAt, totals: pilot.totals, byCohort: pilot.byCohort.slice(0, 100),
+    },
+    tasks: rawTasks === null ? null : summarizeTasks(store, parseSemonAnalytics("tasks", rawTasks)),
+    spend: spendReport === null ? null : {
+      schema: spendReport.schema, dateUtc: spendReport.date_utc, generatedAt: spendReport.generated_at_utc,
+      snapshot: spendReport.snapshot, totals: spendReport.totals, pricingCoverage: spendReport.pricing_coverage,
     },
     parity: store.listSemonParitySamples({ limit: 10 }),
   };

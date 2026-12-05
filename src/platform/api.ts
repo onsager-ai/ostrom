@@ -22,9 +22,9 @@ import { hostMetricsReader } from "./host-metrics.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyOwnerActor, type OwnerIdentity } from "./m4-write-policy.ts";
-import { adoptionFreshness, liveSemonSpendIngestAt, readFactoryFreshness, readLiveSemonCompleteness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
+import { adoptionFreshness, liveSemonSpendIngestAt, qualityAuditFreshness, readFactoryFreshness, readLiveSemonCompleteness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
-import { qualityAuditsReader, type DatedQualityAudit } from "./quality-audits.ts";
+import { qualityAuditsReader } from "./quality-audits.ts";
 import { readSemonAnalytics, semonParityFilters, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError, syncSemonAnalytics } from "./semon-api.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
@@ -38,19 +38,20 @@ import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import type {
-  AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummary, FactoryRangeOptions, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
+  AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
   AddCheckpointInput, CreateAnnouncementInput,
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
-export type AnalyticsSummaryResponse = AnalyticsSummary & { quality: { datedAudits: DatedQualityAudit[] } };
+export type { AnalyticsSummaryResponse } from "./types.ts";
 
 type Readouts = {
   build: PlatformBuild;
   readAvailability: ReturnType<typeof availabilityReader>;
   readHostMetrics: ReturnType<typeof hostMetricsReader>;
   readQualityAudits: ReturnType<typeof qualityAuditsReader>;
+  qualityAuditsConfigured?: boolean;
 };
 const defaultReadouts: Readouts = {
   build: unknownBuild, readAvailability: availabilityReader(), readHostMetrics: async () => null,
@@ -222,9 +223,10 @@ export async function dispatchPlatformRequest(
     }
     if (route === "/v1/analytics/summary") {
       const summary = store.readAnalyticsSummary(options);
+      const datedAudits = await readouts.readQualityAudits();
       return ok({
         ...summary,
-        quality: { ...summary.quality, datedAudits: await readouts.readQualityAudits() },
+        quality: { ...summary.quality, datedAudits, auditFreshness: qualityAuditFreshness(datedAudits, new Date()) },
       } satisfies AnalyticsSummaryResponse);
     }
     const now = new Date();
@@ -288,7 +290,10 @@ export async function dispatchPlatformRequest(
     const digest = store.latestSemonDigestCost(generatedAt);
     const live = readLiveSemonCompleteness(store, digest);
     const ingestAt = liveSemonSpendIngestAt(live);
-    const [availability, hostMetrics] = await Promise.all([readouts.readAvailability(now), readouts.readHostMetrics(now)]);
+    const [availability, hostMetrics, qualityAudits] = await Promise.all([
+      readouts.readAvailability(now), readouts.readHostMetrics(now),
+      readouts.qualityAuditsConfigured ? readouts.readQualityAudits() : undefined,
+    ]);
     return ok({
       ...readPlatformHealth(store, { now, zone }),
       timeZone: zone.timeZone,
@@ -305,7 +310,7 @@ export async function dispatchPlatformRequest(
         planSpend: semonDashboardPlanSpend(digest, since.slice(0, 10)),
       },
       waits: store.listDashboardT3Waits(),
-      sourceFreshness: readSourceFreshness(store, now, readSemonFreshness(store, now, digest, live)),
+      sourceFreshness: readSourceFreshness(store, now, readSemonFreshness(store, now, digest, live), qualityAudits),
       staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000,
     });
   }
@@ -314,8 +319,11 @@ export async function dispatchPlatformRequest(
     const zone = calendarZone(query.get("tz") ?? undefined);
     const now = new Date();
     const generatedAt = now.toISOString();
-    const [availability, hostMetrics] = await Promise.all([readouts.readAvailability(now), readouts.readHostMetrics(now)]);
-    return ok({ ...readPlatformHealth(store, { now, zone }), generatedAt, sourceFreshness: readSourceFreshness(store, now),
+    const [availability, hostMetrics, qualityAudits] = await Promise.all([
+      readouts.readAvailability(now), readouts.readHostMetrics(now),
+      readouts.qualityAuditsConfigured ? readouts.readQualityAudits() : undefined,
+    ]);
+    return ok({ ...readPlatformHealth(store, { now, zone }), generatedAt, sourceFreshness: readSourceFreshness(store, now, undefined, qualityAudits),
       availability, hostMetrics, build: readouts.build,
       planSpend: semonDashboardPlanSpend(store.latestSemonDigestCost(generatedAt), generatedAt.slice(0, 10)),
       staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000 });
@@ -687,6 +695,7 @@ export async function startPlatformApiServer({
   const readouts: Readouts = {
     build: readPlatformBuild(), readAvailability: availabilityReader(env), readHostMetrics: hostMetricsReader(env),
     readQualityAudits: qualityAuditsReader(env),
+    qualityAuditsConfigured: Boolean(env["OSTROM_QUALITY_AUDITS_PATH"]?.trim()),
   };
   // Warm the bounded tail before serving requests. Later reads process newly appended lines.
   await readouts.readAvailability();

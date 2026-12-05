@@ -42,7 +42,7 @@ import type {
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
   OwnerInteractionSummary, PilotAttemptReport, PilotMessage, PilotUnjoined, SyncDigestRemindersInput, UpdateFrictionInput,
   DashboardSpendEstimate, DecisionAudit, DecisionAuditAction, DecisionDeliveryStatus, OwnerDecisionAction,
-  AddCheckpointInput, Announcement, CreateAnnouncementInput, LaneCheckpoint,
+  AddCheckpointInput, AnalyticsFeedbackLoops, Announcement, CreateAnnouncementInput, FeedbackLoopMetric, FeedbackLoopStats, LaneCheckpoint,
 } from "./types.ts";
 
 export class PlatformValidationError extends Error {}
@@ -1072,6 +1072,46 @@ function analyticsCompleteDelta(current: FactorySeriesBucket[], prior: FactorySe
     priorPricedUsd: spendAvailable ? previous.pricedUsd : null,
     priorCostPerUnit: spendAvailable ? previous.costPerUnit : null,
   };
+}
+
+function feedbackLoopStats(samples: readonly unknown[]): FeedbackLoopStats {
+  const sorted = samples.filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0)
+    .sort((a, b) => a - b);
+  const sampleCount = sorted.length;
+  if (sampleCount === 0) return { sampleCount, medianMinutes: null, p90Minutes: null };
+  const middle = Math.floor(sampleCount / 2);
+  const median = sampleCount % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!;
+  return {
+    sampleCount, medianMinutes: Math.round(median * 100) / 100,
+    p90Minutes: Math.round(sorted[Math.ceil(0.9 * sampleCount) - 1]! * 100) / 100,
+  };
+}
+
+function feedbackLoopMetric(source: string, currentSamples: readonly unknown[], priorSamples: readonly unknown[]): FeedbackLoopMetric {
+  const current = feedbackLoopStats(currentSamples);
+  const prior = feedbackLoopStats(priorSamples);
+  const deltaPct = current.medianMinutes !== null && prior.medianMinutes !== null && prior.medianMinutes > 0
+    ? Math.round(((current.medianMinutes - prior.medianMinutes) / prior.medianMinutes) * 1000) / 10 : null;
+  const { sampleCount } = current;
+  const sampleLabel = `${sampleCount} sample${sampleCount === 1 ? "" : "s"}`;
+  const cause = sampleCount === 0 ? "No timed samples in window"
+    : deltaPct === null ? `${sampleLabel} in window, no prior baseline`
+    : deltaPct === 0 ? `Unchanged vs prior window (${sampleLabel})`
+    : `${Math.abs(deltaPct)}% ${deltaPct < 0 ? "faster" : "slower"} than prior window (${sampleLabel})`;
+  return { current, prior, deltaPct, source, cause };
+}
+
+function semonFeedbackRows(snapshot: SemonAnalyticsSnapshot | null, key: "attempts" | "tasks"): Record<string, unknown>[] {
+  if (snapshot === null) return [];
+  try {
+    const report = JSON.parse(snapshot.payloadJson) as Record<string, unknown> | null;
+    const rows = report?.[key];
+    return Array.isArray(rows)
+      ? rows.filter((row): row is Record<string, unknown> => row !== null && typeof row === "object" && !Array.isArray(row))
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 function analyticsCostCompleteDelta(current: FactorySpendBucket[], prior: FactorySpendBucket[], daysBack: number, hourly = false): AnalyticsSummary["cost"]["completeDelta"] {
@@ -3508,7 +3548,7 @@ export class PlatformStore {
         range, from, to, granularity, timeZone, timeZoneOffset, spendTimeZone, delivery: { priorRange, completeDelta, mergedPrsByRepo },
         cost: { digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))),
           completeDelta: costDelta, todayCompare: this.analyticsTodaySpend(now) },
-        quality: this.readAnalyticsQuality(from, to),
+        quality: this.readAnalyticsQuality(from, to, priorFrom, priorTo),
         adoption: {
           trafficDaily: this.all(`WITH recent AS (
             SELECT day, sum(views) AS views, sum(unique_visitors) AS uniqueVisitors,
@@ -3526,13 +3566,14 @@ export class PlatformStore {
     }, "read");
   }
 
-  private readAnalyticsQuality(from: string, to: string): AnalyticsSummary["quality"] {
+  private readAnalyticsQuality(from: string, to: string, priorFrom: string, priorTo: string): AnalyticsSummary["quality"] {
     type PilotSummary = AnalyticsSummary["quality"]["pilotSummary"];
     const pilotCounts = this.get<Omit<PilotSummary, "byTier" | "byReason">>(`SELECT count(*) AS total,
       count(*) FILTER (WHERE attempt_outcome = 'accepted') AS accepted, count(*) FILTER (WHERE attempt_outcome = 'failed') AS failed,
       count(*) FILTER (WHERE attempt_outcome = 'early_stop') AS earlyStop, count(*) FILTER (WHERE attempt_outcome = 'blocked') AS blocked
       FROM pilot_attempt WHERE recorded_at >= ? AND recorded_at < ?`, from, to)!;
     return {
+      feedbackLoops: this.readFeedbackLoops(from, to, priorFrom, priorTo),
       pilotSummary: {
         ...pilotCounts,
         byTier: this.all(`SELECT tier, count(*) AS total, count(*) FILTER (WHERE attempt_outcome = 'accepted') AS accepted,
@@ -3552,6 +3593,55 @@ export class PlatformStore {
         GROUP BY rule_code ORDER BY inRangeCount DESC, openCount DESC, ruleCode ASC`, from, to),
       openFriction: this.all(`SELECT id, kind, rule_code AS ruleCode, summary, lane_id AS laneId, created_at AS createdAt
         FROM friction_entry WHERE status = 'open' AND kind != 'retro_action' ORDER BY created_at DESC, id ASC LIMIT 10`),
+    };
+  }
+
+  private readFeedbackLoops(from: string, to: string, priorFrom: string, priorTo: string): AnalyticsFeedbackLoops {
+    const inWindow = (start: string, end: string) => {
+      const startMs = Date.parse(start);
+      const endMs = Date.parse(end);
+      return (value: unknown) => {
+        const timestamp = typeof value === "string" ? Date.parse(value) : NaN;
+        return timestamp >= startMs && timestamp < endMs;
+      };
+    };
+    const inCurrent = inWindow(from, to);
+    const inPrior = inWindow(priorFrom, priorTo);
+    const attempts = semonFeedbackRows(this.getSemonAnalyticsSnapshot("pilot-attempts"), "attempts");
+    const sessionMinutes = ({ activeDurationMs }: Record<string, unknown>) =>
+      typeof activeDurationMs === "number" ? activeDurationMs / 60_000 : null;
+    const tasks = semonFeedbackRows(this.getSemonAnalyticsSnapshot("tasks"), "tasks");
+    const currentTasks = tasks.filter((task) => inCurrent(task["closedAt"] ?? task["openedAt"]));
+    const priorTasks = tasks.filter((task) => inPrior(task["closedAt"] ?? task["openedAt"]));
+    const decisions = this.all<{ at: string; minutes: number | null }>(
+      `SELECT decided_at AS at, (julianday(decided_at) - julianday(created_at)) * 1440 AS minutes
+        FROM decision WHERE authority = 'owner' AND decided_at >= ? AND decided_at < ? AND decided_at >= created_at`, priorFrom, to);
+    const merges = this.all<{ at: string; minutes: number | null }>(
+      `WITH dispatch AS (
+        SELECT head_sha, min(dispatched_at) AS dispatched_at FROM pilot_attempt WHERE head_sha IS NOT NULL GROUP BY head_sha
+      ) SELECT merged_at AS at, (julianday(merged_at) - julianday(dispatched_at)) * 1440 AS minutes
+        FROM github_merged_pr JOIN dispatch USING (head_sha)
+        WHERE merged_at >= ? AND merged_at < ? AND merged_at >= dispatched_at`, priorFrom, to);
+    const timedMetric = (source: string, rows: typeof decisions) => feedbackLoopMetric(source,
+      rows.filter(({ at }) => inCurrent(at)).map(({ minutes }) => minutes),
+      rows.filter(({ at }) => inPrior(at)).map(({ minutes }) => minutes));
+    return {
+      workerSession: feedbackLoopMetric("Semon pilot",
+        attempts.filter((row) => inCurrent(row["dispatchedAt"])).map(sessionMinutes),
+        attempts.filter((row) => inPrior(row["dispatchedAt"])).map(sessionMinutes)),
+      ownerDecisionWait: {
+        ...timedMetric("Ostrom decisions", decisions),
+        openCount: this.get<{ count: number }>(
+          "SELECT count(*) AS count FROM decision WHERE authority = 'owner' AND status = 'pending'")!.count,
+      },
+      taskTurnaround: {
+        ...feedbackLoopMetric("Semon tasks", currentTasks.map((task) => task["actualWallClockMinutes"]),
+          priorTasks.map((task) => task["actualWallClockMinutes"])),
+        workerActiveMedianMinutes: feedbackLoopStats(currentTasks.map((task) => task["workerActiveMinutes"])
+          .filter((value) => typeof value === "number" && value > 0)).medianMinutes,
+        pastEtaCount: tasks.filter((task) => task["isPastEta"] === true).length,
+      },
+      dispatchToMerge: timedMetric("GitHub + pilot", merges),
     };
   }
 

@@ -1,4 +1,6 @@
 import type { DispatchFields, HandbackFields, ReviewFields } from "../pilot/wire.ts";
+import type { SourceFreshness } from "./freshness.ts";
+import type { DatedQualityAudit } from "./quality-audits.ts";
 
 export const decisionAuthorities = ["owner", "chief_pm"] as const;
 export const decisionCategories = ["spending", "credentials", "infra_network", "release", "direction", "policy_exception", "weekly_plan", "owner_action", "routine"] as const;
@@ -561,6 +563,27 @@ export interface AnalyticsSpendDigest {
   antigravityQuota: { quotaPct: number | null; limitHits24h: number | null; nextWeeklyResetUtc: string | null } | null;
 }
 
+export interface FeedbackLoopStats {
+  sampleCount: number;
+  medianMinutes: number | null;
+  p90Minutes: number | null;
+}
+
+export interface FeedbackLoopMetric {
+  current: FeedbackLoopStats;
+  prior: FeedbackLoopStats;
+  deltaPct: number | null;
+  source: string;
+  cause: string;
+}
+
+export interface AnalyticsFeedbackLoops {
+  workerSession: FeedbackLoopMetric;
+  ownerDecisionWait: FeedbackLoopMetric & { openCount: number };
+  taskTurnaround: FeedbackLoopMetric & { workerActiveMedianMinutes: number | null; pastEtaCount: number };
+  dispatchToMerge: FeedbackLoopMetric;
+}
+
 export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "from" | "to" | "granularity" | "timeZone" | "timeZoneOffset" | "spendTimeZone"> {
   delivery: {
     priorRange: { from: string; to: string; series: FactorySeriesBucket[]; spendTimeZone?: string } | null;
@@ -603,6 +626,7 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
     todayCompare: { currentUsd: number | null; priorUsd: number | null; mode: "same_time_yesterday" | "yesterday" };
   };
   quality: {
+    feedbackLoops: AnalyticsFeedbackLoops;
     pilotSummary: {
       total: number;
       accepted: number;
@@ -623,6 +647,10 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
     }[];
   };
 }
+
+export type AnalyticsSummaryResponse = AnalyticsSummary & {
+  quality: { datedAudits: DatedQualityAudit[]; auditFreshness: SourceFreshness };
+};
 
 export interface GitHubMergedPrInput {
   prHost?: string;

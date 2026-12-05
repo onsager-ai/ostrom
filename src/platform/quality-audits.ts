@@ -1,6 +1,8 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 
+import { adoptionCaptureTime, isAdoptionDay } from "./adoption.ts";
+
 const maxAuditBytes = 256 * 1024;
 
 export type DatedQualityAuditMetric = {
@@ -23,6 +25,17 @@ export type DatedQualityAudit = {
   breakdown: DatedQualityAuditRow[];
   notes: string[];
 };
+
+export function parseQualityAuditAsOf(asOf: string): string | null {
+  const value = asOf.trim();
+  if (isAdoptionDay(value as unknown)) return new Date(value).toISOString();
+  const timestamp = value.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d(?::\d\d)?) UTC$/, "$1T$2Z");
+  try {
+    return adoptionCaptureTime(timestamp);
+  } catch {
+    return null;
+  }
+}
 
 function fields(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
