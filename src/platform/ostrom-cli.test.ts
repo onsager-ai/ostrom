@@ -126,7 +126,7 @@ test("unified CLI sends remote goal writes over stdin and quotes remote argv lit
     action: "complete", slug: "platform", callerThread: env.T3CODE_THREAD_ID, metricCurrent: 2,
   });
   assert.deepEqual(calls[2], { input: "", command:
-    "'/fixture path/ostrom' '--json' 'friction' 'log' '--kind' 'owner_intervention' '--summary' 'Ship $release; check `version`\nowner'\\''s plan'" });
+    "T3CODE_THREAD_ID='fixture-thread' '/fixture path/ostrom' '--json' 'friction' 'log' '--kind' 'owner_intervention' '--summary' 'Ship $release; check `version`\nowner'\\''s plan'" });
   assert.deepEqual(calls[3], { input: "", command: "'/fixture path/ostrom' '--json' 'goal' 'get' 'platform'" });
 
   const denied = await ostrom(["goal", "complete", "platform"], {

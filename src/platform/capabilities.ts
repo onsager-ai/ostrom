@@ -1,0 +1,638 @@
+import { digestWindows } from "./digest.ts";
+import {
+  announcementPriorities, budgetPeriods, budgetScopes, checkpointKinds, decisionAuthorities, decisionCategories,
+  decisionStatuses, decisionUrgencies, frictionKinds, frictionStatuses, laneStatuses, spendSources,
+} from "./types.ts";
+
+export const scopedExceptions = {
+  E01: { surface: "Verified-owner M4 operations and /v1/hayek/*", reason: "M4 owner controls require verified Access identity and owner-initiated confirmation for writes. The Hayek server proxy verifies the owner before forwarding its limited set of routes." },
+  E02: { surface: "Platform daemon", reason: "Starts the platform API and pollers." },
+  E03: { surface: "Dashboard process", reason: "Starts the dashboard proxy." },
+  E04: { surface: "MCP transports", reason: "Starts the external OAuth status listener or the operator stdio server." },
+  E05: { surface: "Status MCP approval and OAuth routes", reason: "Issues or exchanges external connector credentials." },
+  E06: { surface: "Connector daemon", reason: "Runs the outbound connector process." },
+  E07: { surface: "T3 auth", reason: "Saves a local read credential for a host." },
+  E08: { surface: "Connector pairing, renewal, diagnostics and edge protocol", reason: "Operates the local host connector. Owner-side approvals are covered by E01." },
+  E09: { surface: "Decision outbox auth and revocation", reason: "Provisions or revokes delivery credentials." },
+  E10: { surface: "Telegram loopback trial", reason: "Trial submission and delivery status." },
+  E11: { surface: "External-Agent Inbox trial", reason: "Private trial CLI, test-owner socket, and trial-only M4 action variants." },
+  E12: { surface: "Legacy ticket loop and daemon", reason: "The audit covers the current platform interfaces." },
+  E13: { surface: "Classic dashboard, browser shell and liveness probe", reason: "Legacy UI, browser-local state, static delivery and machine liveness." },
+  E14: { surface: "Raw telemetry and spend ingest", reason: "Local collectors and producer uploads are scoped out. Query views remain in scope." },
+  E15: { surface: "Raw PR and adoption ingest", reason: "Upload routes and internal source-specific collectors are scoped out. User-triggered collectors are covered by E17." },
+  E16: { surface: "Native iOS M1 preview", reason: "The read-only preview is paused and excluded from active UI coverage." },
+  E17: { surface: "Host-local CLI collectors", reason: "CAP-40, CAP-45 and CAP-48 depend on local commands or files. There is no HTTP or MCP trigger for the complete operation." },
+} as const;
+
+export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
+
+export type ExceptionId = keyof typeof scopedExceptions;
+interface ScopedException { exception: ExceptionId; reason: string }
+type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7}${Digit}` | "CAP-80" | "CAP-81";
+export type CapabilityMethod = "GET" | "POST" | "PUT" | "PATCH";
+type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "operator_socket" | "verified_owner";
+
+export type JsonSchema = true | {
+  type?: "string" | "boolean" | "number" | "integer" | "object" | "array" | "null";
+  enum?: readonly string[];
+  anyOf?: readonly JsonSchema[];
+  minLength?: number;
+  maxLength?: number;
+  minimum?: number;
+  items?: JsonSchema;
+  properties?: Readonly<Record<string, JsonSchema>>;
+  required?: readonly string[];
+  additionalProperties?: false;
+};
+interface InputSchema {
+  type: "object";
+  properties: Readonly<Record<string, JsonSchema>>;
+  required?: readonly string[];
+  additionalProperties: false;
+}
+export interface CliCapability {
+  command: string;
+  aliases?: readonly string[];
+  operands: number;
+  optionalOperand?: boolean;
+  flags: readonly string[];
+  remote?: boolean;
+  syntax: string;
+}
+interface McpAnnotations {
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
+}
+interface McpCapability {
+  tool: string;
+  publicStatus?: true;
+  publicTool?: string;
+  publicOrder?: number;
+  publicInput?: InputSchema;
+  annotations: McpAnnotations;
+  // A capability may use a self-attributed route on MCP and a privileged route on CLI.
+  route?: string;
+}
+interface HttpCapability {
+  method: CapabilityMethod;
+  path: string;
+  altPaths?: readonly string[];
+  action?: string;
+}
+export interface Capability {
+  id: CapabilityId;
+  name: string;
+  domain: string;
+  mode: "read" | "write";
+  permission: Permission;
+  description: string;
+  inputSchema: InputSchema;
+  cli: CliCapability | ScopedException;
+  mcp: McpCapability | ScopedException;
+  http: HttpCapability | ScopedException;
+  ui: { surface: string } | { status: "planned_p2" | "not_applicable"; exception?: ExceptionId; reason: string };
+}
+
+const ownerOnly: ScopedException = { exception: "E01", reason: "Requires the verified-owner flow." };
+const hostLocal: ScopedException = { exception: "E17", reason: "Requires a host-local collector." };
+const plannedUi = { status: "planned_p2", reason: "Dashboard control is outside the initial parity work." } as const;
+
+function cli(command: string, operands: number, flags: string, syntax: string,
+  options: Pick<CliCapability, "optionalOperand" | "aliases" | "remote"> = {}): CliCapability {
+  return { command, operands, flags: flags ? flags.split(" ") : [], syntax, ...options };
+}
+
+function schema(properties: InputSchema["properties"], required?: readonly string[]): InputSchema {
+  return { type: "object", properties, ...(required === undefined ? {} : { required }), additionalProperties: false };
+}
+
+const str = { type: "string", minLength: 1 } as const;
+const bool = { type: "boolean" } as const;
+const num = { type: "number" } as const;
+const integer = { type: "integer" } as const;
+const positiveInt = { ...integer, minimum: 1 } as const;
+const choice = (values: readonly string[]): JsonSchema => ({ type: "string", enum: values });
+const nullable = (value: JsonSchema): JsonSchema => ({ anyOf: [value, { type: "null" }] });
+const list = (items: JsonSchema): JsonSchema => ({ type: "array", items });
+const goalOptions = { weekStart: str, metricCurrent: nullable(num) };
+
+function capability(
+  id: CapabilityId, name: string, domain: string, mode: Capability["mode"], permission: Permission,
+  description: string, cli: Capability["cli"], http: Capability["http"], ui: Capability["ui"],
+  inputSchema: InputSchema, mcp: ScopedException | (Omit<McpCapability, "tool" | "annotations"> & {
+    destructive?: true; idempotent?: true; openWorld?: true;
+  }) = {},
+): Capability {
+  if ("exception" in mcp) return { id, name, domain, mode, permission, description, inputSchema, cli, http, ui, mcp };
+  const { destructive = false, idempotent = mode === "read", openWorld = false, ...tool } = mcp;
+  return {
+    id, name, domain, mode, permission, description, inputSchema, cli, http, ui,
+    mcp: { tool: name, ...tool, annotations: {
+      readOnlyHint: mode === "read", destructiveHint: destructive, idempotentHint: idempotent, openWorldHint: openWorld,
+    } },
+  };
+}
+
+const goalGetCli = cli("goal get", 1, "", "goal get [slug]", { optionalOperand: true, remote: true });
+const decisionVerifyCli = cli("decision verify", 1, "audit action", "decision verify <decision-id>", {
+  optionalOperand: true, remote: true,
+});
+
+export const capabilities: readonly Capability[] = [
+  capability("CAP-01", "status_summary", "Status & Digest", "read", "public_status",
+    "Read aggregate platform health, adoption counts, and spend availability.",
+    cli("status", 0, "", "status", { remote: true }), { method: "GET", path: "/v1/health/summary", altPaths: ["/v1/dashboard"] }, { surface: "Overview and health readouts" },
+    schema({}), { publicStatus: true, publicOrder: 1 }),
+  capability("CAP-02", "read_latest_digest", "Status & Digest", "read", "public_status",
+    "Read the digest for the requested window.",
+    cli("digest", 0, "window", "digest [--window 01:00Z|13:00Z|weekly]", { remote: true }), { method: "GET", path: "/v1/digest" }, { surface: "Digest window" },
+    schema({ window: choice(digestWindows) }), { publicStatus: true, publicOrder: 5 }),
+  capability("CAP-03", "list_lanes", "Lanes", "read", "public_status",
+    "List lanes and their current goals.",
+    cli("lane list", 0, "", "lane list", { remote: true }), { method: "GET", path: "/v1/lanes" }, { surface: "Lane directory" },
+    schema({}), { publicStatus: true, publicOrder: 2 }),
+  capability("CAP-04", "lane_show", "Lanes", "read", "authenticated_reader",
+    "Read one lane.",
+    cli("lane show", 1, "", "lane show <slug>", { remote: true }), { method: "GET", path: "/v1/lanes/:slug" }, { surface: "Lane profile" },
+    schema({ slug: str }, ["slug"])),
+  capability("CAP-05", "lane_detail", "Lanes", "read", "authenticated_reader",
+    "Read lane activity and linked PRs.",
+    cli("lane detail", 1, "", "lane detail <slug>", { remote: true }), { method: "GET", path: "/v1/lanes/:slug/detail" }, { surface: "Lane timeline and PRs" },
+    schema({ slug: str }, ["slug"])),
+  capability("CAP-06", "lane_create", "Lanes", "write", "operator_socket",
+    "Create lane.",
+    cli("lane create", 0, "slug name priority owner-agent", "lane create --slug SLUG --name NAME [--priority N] [--owner-agent ID]"), { method: "POST", path: "/v1/lanes" }, plannedUi,
+    schema({ id: str, slug: str, name: str, status: choice(laneStatuses), priorityRank: integer, ownerAgentId: nullable(str) }, ["slug", "name"])),
+  capability("CAP-07", "lane_update", "Lanes", "write", "operator_socket",
+    "Update lane.",
+    cli("lane update", 1, "name status owner-agent priority", "lane update <slug> [--name TEXT] [--status active|paused|archived] [--owner-agent ID] [--priority N]"), { method: "PUT", path: "/v1/lanes/:slug" }, plannedUi,
+    schema({ slug: str, name: str, status: choice(laneStatuses), priorityRank: integer, ownerAgentId: nullable(str) }, ["slug"])),
+  capability("CAP-08", "list_goals", "Goals", "read", "authenticated_reader",
+    "List goals.",
+    goalGetCli, { method: "GET", path: "/v1/goals" }, { surface: "Lane directory goals" },
+    schema({ lane: str })),
+  capability("CAP-09", "goal_get", "Goals", "read", "authenticated_reader",
+    "Read a lane goal and measured metric.",
+    { ...goalGetCli, syntax: "goal get <slug>" }, { method: "GET", path: "/v1/lanes/:slug/goal" }, { surface: "Lane goal from detail" },
+    schema({ slug: str }, ["slug"])),
+  capability("CAP-10", "goal_set", "Goals", "write", "lane_owner",
+    "Set goal.",
+    cli("goal set", 1, "statement metric target current unit week plan approved-decision metric-source", "goal set <slug> --statement TEXT --metric NAME --target N [--current N] [--unit TEXT]\n                  [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID] [--metric-source TEXT]", { remote: true }), { method: "PUT", path: "/v1/lanes/:slug/goal", altPaths: ["POST /v1/lanes/:slug/goal/self"], action: "set" }, plannedUi,
+    schema({ slug: str, statement: str, metricName: str, metricTarget: num, ...goalOptions, metricUnit: nullable(str), metricSource: nullable(str), weeklyPlan: true, approvedDecisionId: nullable(str) }, ["slug", "statement", "metricName", "metricTarget"]), { route: "POST /v1/lanes/:slug/goal/self" }),
+  capability("CAP-11", "goal_complete", "Goals", "write", "lane_owner",
+    "Complete goal.",
+    cli("goal complete", 1, "week current", "goal complete <slug> [--week YYYY-MM-DD] [--current N]", { remote: true }), { method: "POST", path: "/v1/lanes/:slug/goal/complete", altPaths: ["/v1/lanes/:slug/goal/self"], action: "complete" }, plannedUi,
+    schema({ slug: str, ...goalOptions }, ["slug"]), { route: "POST /v1/lanes/:slug/goal/self" }),
+  capability("CAP-12", "goal_audit", "Goals", "read", "operator_socket",
+    "Read goal audit history.",
+    cli("goal audit", 0, "lane", "goal audit [--lane <slug>]", { remote: true }), { method: "GET", path: "/v1/goals/audit" }, plannedUi,
+    schema({ lane: str })),
+  capability("CAP-13", "goal_audit_drift", "Goals", "write", "operator_socket",
+    "Run goal drift audit.",
+    cli("goal audit-drift", 0, "dry-run judge-config", "goal audit-drift [--dry-run] [--judge-config <path>]"), { method: "POST", path: "/v1/goals/audit-drift" }, plannedUi,
+    schema({ dryRun: bool }), { openWorld: true }),
+  capability("CAP-14", "list_open_decisions", "Decisions", "read", "public_status",
+    "List decisions and their options.",
+    cli("decision list", 0, "status authority urgency lane", "decision list [--status STATUS] [--authority AUTHORITY] [--urgency URGENCY] [--lane SLUG]", { remote: true }), { method: "GET", path: "/v1/decisions", altPaths: ["/v1/hayek/decisions"] }, { surface: "Owner inbox and history" },
+    schema({ status: choice([...decisionStatuses, "all"]), authority: choice(decisionAuthorities), urgency: choice(decisionUrgencies), laneId: str, ids: list(str) }), { publicStatus: true, publicOrder: 3, publicInput: schema({}) }),
+  capability("CAP-15", "decision_show", "Decisions", "read", "authenticated_reader",
+    "Read one decision.",
+    cli("decision show", 1, "", "decision show <id>", { remote: true }), { method: "GET", path: "/v1/decisions/:id", altPaths: ["/v1/hayek/decisions/:id"] }, { surface: "Selected decision from inbox records" },
+    schema({ id: str }, ["id"])),
+  capability("CAP-16", "decision_verify", "Decisions", "read", "authenticated_reader",
+    "Verify decision by decision ID.",
+    decisionVerifyCli, { method: "GET", path: "/v1/decisions/:id/verify" }, plannedUi,
+    schema({ id: str }, ["id"])),
+  capability("CAP-17", "decision_verify_audit", "Decisions", "read", "public_status",
+    "Read a recorded owner decision's action and whether it is still active, by audit ID.",
+    { ...decisionVerifyCli, syntax: "decision verify <audit-id> [--action approved|deferred]\n  decision verify --audit <audit-id> [--action approved|deferred]" }, { method: "GET", path: "/v1/decisions/audit/:audit_id" }, plannedUi,
+    schema({ audit_id: { type: "string", minLength: 1, maxLength: 128 }, expected_action: choice(["approved", "deferred"]) }, ["audit_id"]), { publicStatus: true, publicOrder: 4, publicTool: "decision_verify" }),
+  capability("CAP-18", "decision_create", "Decisions", "write", "lane_owner",
+    "Create decision.",
+    cli("decision create", 0, "title authority category urgency recommendation requested-by lane evidence options expires-at", "decision create --title TEXT --authority owner|chief_pm --category CATEGORY --urgency URGENCY\n                  --recommendation TEXT --requested-by ACTOR [--lane SLUG] [--evidence JSON] [--options JSON] [--expires-at ISO]", { remote: true }), { method: "POST", path: "/v1/decisions", altPaths: ["/v1/decisions/self/create"] }, plannedUi,
+    schema({ id: str, title: str, authority: choice(decisionAuthorities), category: choice(decisionCategories), urgency: choice(decisionUrgencies), recommendation: str, laneSlug: str, evidence: true, options: true, expiresAt: str, followUpGoalId: nullable(str) }, ["title", "authority", "category", "urgency", "recommendation"]), { route: "POST /v1/decisions/self/create" }),
+  capability("CAP-19", "decision_resolve", "Decisions", "write", "lane_owner",
+    "Resolve or retract a lane's own decision.",
+    cli("decision resolve", 1, "note status", "decision resolve <id> [--status resolved|retracted] [--note TEXT]", { remote: true }), { method: "POST", path: "/v1/decisions/:id/self-resolve" }, plannedUi,
+    schema({ id: str, status: choice(["resolved", "retracted"]), note: str }, ["id"]), { destructive: true }),
+  capability("CAP-20", "decision_answer", "Decisions", "write", "operator_socket",
+    "Record approval or rejection on privileged socket.",
+    cli("decision answer", 1, "status by answer rationale", "decision answer <id> --status approved|rejected [--by ACTOR] --answer TEXT_OR_JSON [--rationale TEXT]"), { method: "POST", path: "/v1/decisions/:id/answer", altPaths: ["/v1/decisions/:id/decide"] }, plannedUi,
+    schema({ id: str, status: choice(["approved", "rejected"]), answer: true, rationale: nullable(str) }, ["id", "status", "answer"]), { destructive: true }),
+  capability("CAP-21", "decision_supersede", "Decisions", "write", "operator_socket",
+    "Supersede decision.",
+    cli("decision supersede", 1, "by-decision by rationale", "decision supersede <id> --by-decision ID [--by ACTOR] [--rationale TEXT]"), { method: "POST", path: "/v1/decisions/:id/supersede" }, plannedUi,
+    schema({ id: str, supersededById: str, rationale: nullable(str) }, ["id", "supersededById"]), { destructive: true }),
+  capability("CAP-22", "checkpoint_list", "Checkpoints", "read", "authenticated_reader",
+    "List checkpoints.",
+    cli("checkpoint list", 0, "lane kind since limit", "checkpoint list [--lane SLUG] [--kind KIND] [--since ISO] [--limit N]", { remote: true }), { method: "GET", path: "/v1/checkpoints" }, { surface: "Lane activity feed" },
+    schema({ lane: str, kind: choice(checkpointKinds), since: str, limit: positiveInt })),
+  capability("CAP-23", "checkpoint_add", "Checkpoints", "write", "lane_owner",
+    "Add checkpoint.",
+    cli("checkpoint add", 0, "kind summary evidence ref", "checkpoint add --kind status|shipped|eta|blocked|ack --summary TEXT [--evidence JSON] [--ref ID]", { remote: true }), { method: "POST", path: "/v1/checkpoints/self" }, plannedUi,
+    schema({ kind: choice(checkpointKinds), summary: str, evidence: true, refId: str }, ["kind", "summary"])),
+  capability("CAP-24", "announcement_list", "Announcements", "read", "authenticated_reader",
+    "List announcements.",
+    cli("announcement list", 0, "unread lane include-expired limit", "announcement list [--unread] [--lane SLUG] [--include-expired] [--limit N]", { remote: true }), { method: "GET", path: "/v1/announcements" }, { surface: "Announcement feed" },
+    schema({ lane: str, unread: bool, includeExpired: bool, limit: positiveInt })),
+  capability("CAP-25", "announcement_create", "Announcements", "write", "lane_owner",
+    "Publish announcement.",
+    cli("announcement create", 0, "title body lanes priority evidence expires-at", "announcement create --title TEXT --body TEXT [--lanes a,b|all] [--priority info|action] [--evidence JSON] [--expires-at ISO]", { remote: true }), { method: "POST", path: "/v1/announcements/self" }, plannedUi,
+    schema({ title: str, body: str, scopeLanes: list(str), priority: choice(announcementPriorities), evidence: true, expiresAt: str }, ["title", "body"])),
+  capability("CAP-26", "announcement_read", "Announcements", "write", "lane_owner",
+    "Mark announcement read per lane.",
+    cli("announcement read", 1, "", "announcement read <id>", { remote: true }), { method: "POST", path: "/v1/announcements/:id/self-read" }, plannedUi,
+    schema({ id: str }, ["id"]), { idempotent: true }),
+  capability("CAP-27", "policy_list", "Policy & Reminders", "read", "authenticated_reader",
+    "List policy rules.",
+    cli("policy list", 0, "", "policy list", { remote: true }), { method: "GET", path: "/v1/policy/rules" }, plannedUi,
+    schema({})),
+  capability("CAP-28", "policy_events", "Policy & Reminders", "read", "authenticated_reader",
+    "Read policy events.",
+    cli("policy events", 0, "rule lane limit", "policy events [--rule CODE] [--lane SLUG] [--limit N]", { remote: true }), { method: "GET", path: "/v1/policy/events" }, { surface: "Open alerts from health" },
+    schema({ rule: str, lane: str, limit: positiveInt })),
+  capability("CAP-29", "reminder_list", "Policy & Reminders", "read", "authenticated_reader",
+    "List reminders.",
+    cli("reminder list", 0, "source", "reminder list [--source SOURCE]", { remote: true }), { method: "GET", path: "/v1/reminders" }, { surface: "Reminders inbox" },
+    schema({ source: str })),
+  capability("CAP-30", "reminder_sync", "Policy & Reminders", "write", "operator_socket",
+    "Sync reminders.",
+    cli("reminder sync", 0, "stdin-json", "reminder sync --stdin-json"), { method: "POST", path: "/v1/reminders/sync" }, plannedUi,
+    schema({ source: str, reminders: list(schema({ key: str, summary: str, laneSlug: nullable(str), detail: nullable({ type: "object" }) }, ["key", "summary"])) }, ["source", "reminders"])),
+  capability("CAP-31", "friction_list", "Friction", "read", "authenticated_reader",
+    "List friction.",
+    cli("friction list", 0, "status kind", "friction list [--status STATUS] [--kind KIND]", { remote: true }), { method: "GET", path: "/v1/friction" }, { surface: "Open friction" },
+    schema({ status: choice(frictionStatuses), kind: choice(frictionKinds) })),
+  capability("CAP-32", "friction_add", "Friction", "write", "operator_socket",
+    "Record friction.",
+    cli("friction add", 0, "kind summary lane rule due-date retro-date", "friction log --kind KIND --summary TEXT [--lane SLUG] [--rule CODE] [--due-date YYYY-MM-DD] [--retro-date YYYY-MM-DD]", { aliases: ["friction log"], remote: true }), { method: "POST", path: "/v1/friction" }, plannedUi,
+    schema({ id: str, kind: choice(frictionKinds), summary: str, laneId: nullable(str), ruleCode: nullable(str), status: choice(frictionStatuses), dueDate: nullable(str), retroDate: nullable(str) }, ["kind", "summary"])),
+  capability("CAP-33", "friction_update", "Friction", "write", "operator_socket",
+    "Update friction.",
+    cli("friction update", 1, "status kind due-date retro-date summary", "friction update <id> [--status open|kept|reverted] [--kind KIND] [--due-date YYYY-MM-DD]\n                  [--retro-date YYYY-MM-DD] [--summary TEXT] (at least one flag)", { remote: true }), { method: "PATCH", path: "/v1/friction/:id" }, plannedUi,
+    schema({ id: str, kind: choice(frictionKinds), summary: str, status: choice(frictionStatuses), dueDate: nullable(str), retroDate: nullable(str) }, ["id"]), { destructive: true }),
+  capability("CAP-34", "budget_list", "Budgets & Spend", "read", "authenticated_reader",
+    "List budgets.",
+    cli("budget list", 0, "", "budget list", { remote: true }), { method: "GET", path: "/v1/budgets" }, { surface: "Budget readout from health" },
+    schema({})),
+  capability("CAP-35", "budget_set", "Budgets & Spend", "write", "operator_socket",
+    "Set budget.",
+    cli("budget set", 0, "scope scope-id period cap-usd warn-pct source enabled", "budget set --scope team|lane|agent [--scope-id ID] --period daily|weekly|monthly\n             --cap-usd N --warn-pct N [--source semon|magpie] [--enabled true|false]"), { method: "PUT", path: "/v1/budgets" }, plannedUi,
+    schema({ id: str, scopeKind: choice(budgetScopes), scopeId: nullable(str), period: choice(budgetPeriods), capUsd: num, warnPct: num, spendSource: choice(spendSources), enabled: bool }, ["scopeKind", "period", "capUsd", "warnPct", "spendSource"]), { idempotent: true }),
+  capability("CAP-36", "spend_summary", "Budgets & Spend", "read", "authenticated_reader",
+    "Read spend summary.",
+    cli("spend summary", 0, "scope scope-id period source", "spend summary [--scope team|lane|agent] [--scope-id ID] [--period daily|weekly|monthly] [--source semon|magpie]", { remote: true }), { method: "GET", path: "/v1/spend/summary" }, { surface: "Spend by period" },
+    schema({ scopeKind: choice(budgetScopes), scopeId: str, period: choice(budgetPeriods), source: choice(spendSources), rollupOnly: bool, includeLanes: bool })),
+  capability("CAP-37", "spend_pricing_pilot", "Budgets & Spend", "read", "operator_socket",
+    "Read pricing pilot report.",
+    cli("spend pricing-pilot", 0, "", "spend pricing-pilot", { remote: true }), { method: "GET", path: "/v1/spend/pricing-pilot" }, plannedUi,
+    schema({})),
+  capability("CAP-38", "semon_analytics", "Semon & Factory", "read", "authenticated_reader",
+    "Read Semon analytics.",
+    cli("semon analytics", 0, "", "semon analytics", { remote: true }), { method: "GET", path: "/v1/semon/analytics" }, { surface: "Semon analytics" },
+    schema({})),
+  capability("CAP-39", "semon_parity", "Semon & Factory", "read", "operator_socket",
+    "Read Semon parity evidence.",
+    cli("semon parity", 0, "kind limit", "semon parity [--kind spend|owner_interactions] [--limit N]", { remote: true }), { method: "GET", path: "/v1/semon/parity" }, plannedUi,
+    schema({ kind: choice(["spend", "owner_interactions"]), limit: positiveInt })),
+  capability("CAP-40", "spend_query_semon", "Semon & Factory", "read", "operator_socket",
+    "Read native Semon team spend rollups.",
+    cli("spend query-semon", 0, "semon-bin", "spend query-semon [--semon-bin <path>]"), hostLocal, plannedUi,
+    schema({}), hostLocal),
+  capability("CAP-41", "semon_sync", "Semon & Factory", "write", "operator_socket",
+    "Sync Semon analytics using operator-configured credentials.",
+    cli("semon sync", 0, "base-url token-file endpoints dry-run", "semon sync --base-url <https-url> --token-file <path> [--endpoints LIST] [--dry-run]"), { method: "POST", path: "/v1/semon/sync" }, plannedUi,
+    schema({ endpoints: str }), { openWorld: true }),
+  capability("CAP-42", "factory_analytics", "Semon & Factory", "read", "authenticated_reader",
+    "Read factory analytics.",
+    cli("factory analytics", 0, "range from to granularity tz summary", "factory analytics [--range R] [--from ISO] [--to ISO] [--granularity G] [--tz TZ] [--summary]", { remote: true }), { method: "GET", path: "/v1/factory", altPaths: ["/v1/analytics/summary"] }, { surface: "Analytics views" },
+    schema({ range: str, from: str, to: str, granularity: str, tz: str, summary: bool })),
+  capability("CAP-43", "owner_interactions_summary", "Semon & Factory", "read", "authenticated_reader",
+    "Read owner interaction rollups.",
+    cli("owner-interactions summary", 0, "", "owner-interactions summary", { remote: true }), { method: "GET", path: "/v1/owner-interactions" }, { surface: "Owner interaction trend" },
+    schema({})),
+  capability("CAP-44", "pilot_attempts_list", "Semon & Factory", "read", "authenticated_reader",
+    "Read Worker pilot attempts.",
+    cli("pilot-attempts list", 0, "host job-kind tier bucket days", "pilot-attempts list [--host H] [--job-kind K] [--tier T] [--bucket B] [--days N]", { remote: true }), { method: "GET", path: "/v1/pilot-attempts" }, { surface: "Pilot aggregates from factory analytics" },
+    schema({ host: str, jobKind: str, tier: str, bucket: str, days: positiveInt })),
+  capability("CAP-45", "factory_sync_merges", "Semon & Factory", "write", "operator_socket",
+    "Sync merged PRs from tracked repositories.",
+    cli("factory sync-merges", 0, "tracked-repos-file days", "factory sync-merges [--tracked-repos-file <path>] [--days N]"), hostLocal, plannedUi,
+    schema({}), hostLocal),
+  capability("CAP-46", "adoption_summary", "Adoption", "read", "authenticated_reader",
+    "Read adoption summary.",
+    cli("adoption summary", 0, "", "adoption summary", { remote: true }), { method: "GET", path: "/v1/adoption" }, { surface: "Adoption panel" },
+    schema({})),
+  capability("CAP-47", "adoption_detail", "Adoption", "read", "authenticated_reader",
+    "Read adoption detail.",
+    cli("adoption detail", 0, "kind key", "adoption detail --kind K --key KEY", { remote: true }), { method: "GET", path: "/v1/adoption/detail" }, { surface: "Adoption drill-down" },
+    schema({ kind: str, key: str }, ["kind", "key"])),
+  capability("CAP-48", "adoption_collect", "Adoption", "write", "operator_socket",
+    "Collect adoption from configured sources.",
+    cli("adoption collect", 0, "products-config tokens-file first-party-file kirzner-config kirzner-token-file feeds-config posts-only pages-only now", "adoption collect [--products-config <path>] [--tokens-file <path>] [--first-party-file <path>]\n                   [--kirzner-config <path>] [--kirzner-token-file <path>] [--feeds-config <path>]\n                   [--posts-only | --pages-only] [--now <iso>]"), hostLocal, plannedUi,
+    schema({}), hostLocal),
+  capability("CAP-49", "host_list", "Runs & Hosts", "read", "authenticated_reader",
+    "Read fleet host status.",
+    cli("host list", 0, "", "host list", { remote: true }), { method: "GET", path: "/v1/hosts" }, { surface: "Fleet host readout" },
+    schema({})),
+  capability("CAP-50", "wait_list", "Runs & Hosts", "read", "authenticated_reader",
+    "Read open T3 waits.",
+    cli("wait list", 0, "", "wait list", { remote: true }), { method: "GET", path: "/v1/waits" }, { surface: "Wait list from health" },
+    schema({})),
+  capability("CAP-51", "pr_list", "Runs & Hosts", "read", "authenticated_reader",
+    "Read linked T3 PRs.",
+    cli("pr list", 0, "", "pr list", { remote: true }), { method: "GET", path: "/v1/prs" }, { surface: "Operations PR list" },
+    schema({})),
+  capability("CAP-52", "github_pr_list", "Runs & Hosts", "read", "authenticated_reader",
+    "Read GitHub PR checks.",
+    cli("github-pr list", 0, "", "github-pr list", { remote: true }), { method: "GET", path: "/v1/github/prs" }, { surface: "Operations PR status" },
+    schema({})),
+  capability("CAP-53", "agent_list", "Runs & Hosts", "read", "authenticated_reader",
+    "List agents.",
+    cli("agent list", 0, "", "agent list", { remote: true }), { method: "GET", path: "/v1/agents" }, { surface: "Fleet sessions from health" },
+    schema({})),
+  capability("CAP-54", "run_list", "Runs & Hosts", "read", "authenticated_reader",
+    "List runs.",
+    cli("run list", 0, "", "run list", { remote: true }), { method: "GET", path: "/v1/runs" }, { surface: "Active and stalled runs" },
+    schema({})),
+  capability("CAP-55", "run_link_semon", "Runs & Hosts", "write", "operator_socket",
+    "Link run to a Semon session.",
+    cli("run link-semon", 1, "session-uid", "run link-semon <run-id> --session-uid UID"), { method: "PUT", path: "/v1/runs/:id/semon-session" }, plannedUi,
+    schema({ id: str, sessionUid: str }, ["id", "sessionUid"]), { idempotent: true }),
+  capability("CAP-56", "m4_hosts", "M4 Owner Controls", "read", "authenticated_reader",
+    "List orchestrator hosts and capabilities.",
+    cli("m4 host list", 0, "", "m4 host list", { remote: true }), { method: "GET", path: "/v1/m4/hosts" }, { surface: "Control host list" },
+    schema({})),
+  capability("CAP-57", "m4_list_projects", "M4 Owner Controls", "read", "verified_owner",
+    "List projects on a host.",
+    ownerOnly, { method: "GET", path: "/v1/m4/hosts/:host/projects" }, { surface: "Project selector" },
+    schema({}), ownerOnly),
+  capability("CAP-58", "m4_list_models", "M4 Owner Controls", "read", "verified_owner",
+    "List models on a host.",
+    ownerOnly, { method: "GET", path: "/v1/m4/hosts/:host/models" }, { surface: "Model selector" },
+    schema({}), ownerOnly),
+  capability("CAP-59", "m4_list_sessions", "M4 Owner Controls", "read", "verified_owner",
+    "List live sessions on a host.",
+    ownerOnly, { method: "GET", path: "/v1/m4/hosts/:host/sessions" }, { surface: "Live session list" },
+    schema({}), ownerOnly),
+  capability("CAP-60", "m4_operator_audit", "M4 Owner Controls", "read", "verified_owner",
+    "Read operator audit.",
+    ownerOnly, { method: "GET", path: "/v1/m4/audit" }, { surface: "Audit feed" },
+    schema({}), ownerOnly),
+  capability("CAP-61", "m4_connector_settings", "M4 Owner Controls", "read", "verified_owner",
+    "Read connector credential policy.",
+    ownerOnly, { method: "GET", path: "/v1/m4/settings" }, { surface: "Settings card" },
+    schema({}), ownerOnly),
+  capability("CAP-62", "m4_list_connector_pairings", "M4 Owner Controls", "read", "verified_owner",
+    "List pending connector pairings.",
+    ownerOnly, { method: "GET", path: "/v1/m4/connector-pairings" }, { surface: "Pairing queue" },
+    schema({}), ownerOnly),
+  capability("CAP-63", "m4_request_confirmation", "M4 Owner Controls", "write", "verified_owner",
+    "Request a confirmation.",
+    ownerOnly, { method: "POST", path: "/v1/m4/confirmations", altPaths: ["/v1/hayek/m4/confirmations"] }, { surface: "Confirmation step" },
+    schema({}), ownerOnly),
+  capability("CAP-64", "m4_resolve_decision", "M4 Owner Controls", "write", "verified_owner",
+    "Resolve an owner decision (approve, defer, reject or reply).",
+    ownerOnly, { method: "POST", path: "/v1/m4/decisions/:id/resolve", altPaths: ["/v1/hayek/m4/decisions/:id/resolve"] }, { surface: "Decision quick actions" },
+    schema({}), ownerOnly),
+  capability("CAP-65", "m4_retract_decision", "M4 Owner Controls", "write", "verified_owner",
+    "Retract an owner decision.",
+    ownerOnly, { method: "POST", path: "/v1/m4/decisions/:id/retract" }, plannedUi,
+    schema({}), ownerOnly),
+  capability("CAP-66", "m4_start_pairing", "M4 Owner Controls", "write", "verified_owner",
+    "Start direct host pairing.",
+    ownerOnly, { method: "POST", path: "/v1/m4/hosts/pair/start" }, { surface: "Start pairing" },
+    schema({}), ownerOnly),
+  capability("CAP-67", "m4_complete_pairing", "M4 Owner Controls", "write", "verified_owner",
+    "Complete direct host pairing.",
+    ownerOnly, { method: "POST", path: "/v1/m4/hosts/:host/pair/complete" }, { surface: "Complete pairing" },
+    schema({}), ownerOnly),
+  capability("CAP-68", "m4_set_full_access", "M4 Owner Controls", "write", "verified_owner",
+    "Enable or revoke full host access.",
+    ownerOnly, { method: "POST", path: "/v1/m4/hosts/:host/full-access" }, { surface: "Full-access toggle" },
+    schema({}), ownerOnly),
+  capability("CAP-69", "m4_unlink_host", "M4 Owner Controls", "write", "verified_owner",
+    "Unlink host.",
+    ownerOnly, { method: "POST", path: "/v1/m4/hosts/:host/unlink" }, { surface: "Unlink host" },
+    schema({}), ownerOnly),
+  capability("CAP-70", "m4_update_settings", "M4 Owner Controls", "write", "verified_owner",
+    "Update connector credential expiry cap.",
+    ownerOnly, { method: "POST", path: "/v1/m4/settings" }, { surface: "Save expiry cap" },
+    schema({}), ownerOnly),
+  capability("CAP-71", "m4_approve_connector_pairing", "M4 Owner Controls", "write", "verified_owner",
+    "Approve connector pairing.",
+    ownerOnly, { method: "POST", path: "/v1/m4/connector-pairings/approve" }, { surface: "Approve pairing" },
+    schema({}), ownerOnly),
+  capability("CAP-72", "m4_deny_connector_pairing", "M4 Owner Controls", "write", "verified_owner",
+    "Deny connector pairing.",
+    ownerOnly, { method: "POST", path: "/v1/m4/connector-pairings/deny" }, { surface: "Deny pairing" },
+    schema({}), ownerOnly),
+  capability("CAP-73", "m4_start_session", "M4 Owner Controls", "write", "verified_owner",
+    "Start session.",
+    ownerOnly, { method: "POST", path: "/v1/m4/sessions/start" }, { surface: "Start thread" },
+    schema({}), ownerOnly),
+  capability("CAP-74", "m4_send_session", "M4 Owner Controls", "write", "verified_owner",
+    "Send to session.",
+    ownerOnly, { method: "POST", path: "/v1/m4/sessions/send" }, { surface: "Send message" },
+    schema({}), ownerOnly),
+  capability("CAP-75", "m4_interrupt_session", "M4 Owner Controls", "write", "verified_owner",
+    "Interrupt session.",
+    ownerOnly, { method: "POST", path: "/v1/m4/sessions/interrupt" }, { surface: "Interrupt" },
+    schema({}), ownerOnly),
+  capability("CAP-76", "m4_stop_session", "M4 Owner Controls", "write", "verified_owner",
+    "Stop session.",
+    ownerOnly, { method: "POST", path: "/v1/m4/sessions/stop" }, { surface: "Stop" },
+    schema({}), ownerOnly),
+  capability("CAP-77", "m4_settle_session", "M4 Owner Controls", "write", "verified_owner",
+    "Settle session.",
+    ownerOnly, { method: "POST", path: "/v1/m4/sessions/lifecycle", action: "settle" }, { surface: "Settle" },
+    schema({}), ownerOnly),
+  capability("CAP-78", "m4_unsettle_session", "M4 Owner Controls", "write", "verified_owner",
+    "Unsettle session.",
+    ownerOnly, { method: "POST", path: "/v1/m4/sessions/lifecycle", action: "unsettle" }, { surface: "Unsettle" },
+    schema({}), ownerOnly),
+  capability("CAP-79", "m4_archive_session", "M4 Owner Controls", "write", "verified_owner",
+    "Archive session.",
+    ownerOnly, { method: "POST", path: "/v1/m4/sessions/lifecycle", action: "archive" }, { surface: "Archive" },
+    schema({}), ownerOnly),
+  capability("CAP-80", "m4_unarchive_session", "M4 Owner Controls", "write", "verified_owner",
+    "Unarchive session.",
+    ownerOnly, { method: "POST", path: "/v1/m4/sessions/lifecycle", action: "unarchive" }, plannedUi,
+    schema({}), ownerOnly),
+  capability("CAP-81", "decision_link_goal", "Decisions", "write", "operator_socket",
+    "Link or clear a decision’s follow-up goal.",
+    cli("decision link-goal", 1, "goal", "decision link-goal <id> --goal <goal-id|none>", { remote: true }), { method: "POST", path: "/v1/decisions/:id/follow-up-goal" }, plannedUi,
+    schema({ id: str, goalId: nullable(str) }, ["id", "goalId"]), { destructive: true, idempotent: true }),
+];
+
+interface LifecycleCommand {
+  cli: CliCapability;
+  platformOnly?: true;
+  unifiedOnly?: true;
+  exception?: ExceptionId;
+  description?: string;
+  capabilityIds?: readonly CapabilityId[];
+}
+
+export const lifecycleCommands: readonly LifecycleCommand[] = [
+  { cli: cli("serve", 0, "hosts-config tokens-dir connector-listen connector-host github-poll-ms semon-bin tracked-repos-file t3-state-db local-host-id repo-merge-poll-ms owner-interaction-poll-ms", "daemon serve [--socket <path>] [--db <path>] [--hosts-config <path>] [--tokens-dir <path>]\n               [--connector-listen <loopback:port>] [--connector-host <hostname[,hostname...]>]\n               [--github-poll-ms N] [--semon-bin <path>]\n               [--tracked-repos-file <path>] [--t3-state-db <path>] [--local-host-id ID]\n               [--repo-merge-poll-ms N] [--owner-interaction-poll-ms N]", { aliases: ["daemon serve"] }), exception: "E02", description: "Start the platform API and pollers." },
+  { cli: cli("dashboard", 0, "port public-url token-file cf-access-team-domain cf-access-aud hayek-cf-access-aud allowed-decision-origins review-dir", "daemon dashboard [--socket <path>] [--port <port>]  (default 0: pick an available port)\n                   [--public-url <https://...> [--token-file <path>]\n                    [--cf-access-team-domain <https://...> --cf-access-aud <audience>]\n                    [--hayek-cf-access-aud <audience>]\n                    [--allowed-decision-origins <https://origin[,https://origin...]>]]\n                   [--review-dir <path>]\n                   (allowed decision origins default to OSTROM_ALLOWED_DECISION_ORIGINS; OSTROM_REVIEW_DIR overrides the review directory default)", { aliases: ["daemon dashboard"] }), exception: "E03", description: "Serve the dashboard proxy." },
+  { cli: cli("status-mcp", 0, "public-url port state-dir", "daemon status-mcp --public-url <https://...> [--socket <path>] [--port 0] [--state-dir <path>]", { aliases: ["daemon status-mcp"] }), exception: "E04", description: "Start the sanitized OAuth status MCP transport." },
+  { cli: cli("mcp", 0, "local", "mcp [--db <path> | --socket <path>] [--local]"), exception: "E04", description: "Start the operator MCP server over stdio." },
+  { cli: cli("status-mcp-approve", 0, "state-dir ttl-sec", "daemon status-mcp-approve [--state-dir <path>] [--ttl-sec 600]", { aliases: ["daemon status-mcp-approve"] }), exception: "E05", description: "Mint an approval for an external status connector." },
+  { cli: cli("auth t3", 1, "pairing-code browser hosts-config tokens-dir", "auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]"), exception: "E07", description: "Save a T3 read credential.", platformOnly: true },
+  { cli: cli("decision outbox-auth", 0, "t3-url t3-oauth-origin t3-token-path callback-port timeout-sec", "decision outbox-auth [--t3-url URL] [--t3-oauth-origin ORIGIN] [--t3-token-path PATH]\n                       [--callback-port PORT] [--timeout-sec SEC]"), exception: "E09", description: "Authorize decision outbox delivery." },
+  { cli: cli("decision outbox-revoke", 0, "t3-url t3-oauth-origin t3-token-path", "decision outbox-revoke [--t3-url URL] [--t3-oauth-origin ORIGIN] [--t3-token-path PATH]"), exception: "E09", description: "Revoke decision outbox delivery credentials." },
+  { cli: cli("owner-interactions collect", 0, "host t3-db pilot-attempts", "rollup interactions collect --host HOST_ID [--t3-db <path>] [--pilot-attempts]", { aliases: ["rollup interactions collect"] }), exception: "E14", description: "Collect local owner interaction telemetry." },
+  { cli: cli("owner-interactions record-rollup", 0, "stdin-json", "rollup interactions record --stdin-json", { aliases: ["rollup interactions record"] }), exception: "E14", description: "Record owner interaction telemetry." },
+  { cli: cli("pilot-attempts record", 0, "stdin-json", "rollup pilot-attempts record --stdin-json", { aliases: ["rollup pilot-attempts record"] }), exception: "E14", description: "Record Worker pilot telemetry." },
+  { cli: cli("spend record-rollup", 0, "rollup", "spend record-rollup --rollup JSON"), exception: "E14", description: "Record a spend rollup." },
+  { cli: cli("spend record-digest-cost", 0, "stdin-json", "spend record-digest-cost --stdin-json"), exception: "E14", description: "Record a Semon digest cost report." },
+  { cli: cli("spend record-pricing-pilot", 0, "stdin-json", "spend record-pricing-pilot --stdin-json"), exception: "E14", description: "Record a Semon pricing pilot report." },
+  { cli: cli("goal-self set", 1, "thread statement metric target current unit week plan approved-decision metric-source", "goal-self set <slug> --thread <threadId> --statement TEXT --metric NAME --target N\n                       [--current N] [--unit TEXT] [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID] [--metric-source TEXT]", { remote: true }), capabilityIds: ["CAP-10"] },
+  { cli: cli("goal-self complete", 1, "thread week current", "goal-self complete <slug> --thread <threadId> [--week YYYY-MM-DD] [--current N]", { remote: true }), capabilityIds: ["CAP-11"] },
+  { cli: cli("goal-self --stdin-json", 0, "", "goal-self --stdin-json", { remote: true }), capabilityIds: ["CAP-10", "CAP-11"] },
+  { cli: cli("decision-self --stdin-json", 0, "", "decision-self --stdin-json"), capabilityIds: ["CAP-18", "CAP-19"] },
+  { cli: cli("checkpoint-self --stdin-json", 0, "", "checkpoint-self --stdin-json"), capabilityIds: ["CAP-23"] },
+  { cli: cli("announcement-self --stdin-json", 0, "", "announcement-self --stdin-json"), capabilityIds: ["CAP-24", "CAP-25", "CAP-26"] },
+  { cli: cli("connect", 0, "", "connect --help (operator and systemd use only)"), exception: "E08", description: "Pair or renew the outbound connector.", unifiedOnly: true },
+  { cli: cli("connect --daemon", 0, "", "connect --daemon"), exception: "E06", description: "Run the outbound connector process.", unifiedOnly: true },
+  { cli: cli("connector check", 0, "", "connector check"), exception: "E08", description: "Check outbound connector configuration.", unifiedOnly: true },
+  { cli: cli("telegram", 0, "", "telegram --help (loopback trial)"), exception: "E10", description: "Open the Telegram loopback trial CLI.", unifiedOnly: true },
+];
+
+export const httpExceptions = [
+  { method: "GET", path: "/v1/health", exception: "E13" },
+  { method: "GET", path: "/v1/operator/telegram/deliveries", exception: "E10" },
+  { method: "POST", path: "/v1/owner-interactions/rollups", exception: "E14" },
+  { method: "POST", path: "/v1/owner-interactions/rollup", exception: "E14" },
+  { method: "POST", path: "/v1/pilot-attempts", exception: "E14" },
+  { method: "POST", path: "/v1/spend/rollups", exception: "E14" },
+  { method: "POST", path: "/v1/spend/pricing-pilot", exception: "E14" },
+  { method: "POST", path: "/v1/spend/digest-cost", exception: "E14" },
+  { method: "POST", path: "/v1/github/merged-prs", exception: "E15" },
+  { method: "POST", path: "/v1/adoption/snapshots", exception: "E15" },
+  { method: "POST", path: "/v1/adoption/published-posts", exception: "E15" },
+  { method: "POST", path: "/internal/adoption/collect-kirzner", exception: "E15" },
+  { method: "POST", path: "/internal/adoption/collect-feeds", exception: "E15" },
+] as const satisfies readonly (HttpCapability & { exception: ExceptionId })[];
+
+const byId = new Map(capabilities.map((entry) => [entry.id, entry]));
+
+function lifecycleDescription(entry: LifecycleCommand): string {
+  return entry.description ?? entry.capabilityIds?.map((id) => byId.get(id)!.description).join(" ") ?? "";
+}
+
+export function buildCliRegistry() {
+  const commands = new Map<string, CliCapability>();
+  const aliases = new Map<string, string>();
+  const remoteCommands = new Set<string>();
+  const help: { syntax: string; description: string; platformOnly?: true; unifiedOnly?: true }[] = [];
+  function register(spec: CliCapability, description: string, visibility?: Pick<LifecycleCommand, "platformOnly" | "unifiedOnly">) {
+    if (!visibility?.unifiedOnly && !commands.has(spec.command)) commands.set(spec.command, spec);
+    for (const alias of spec.aliases ?? []) aliases.set(alias, spec.command);
+    if (spec.remote) remoteCommands.add(spec.command);
+    help.push({ ...visibility, syntax: spec.syntax, description });
+  }
+  for (const entry of capabilities) {
+    if ("command" in entry.cli) register(entry.cli, entry.description);
+  }
+  for (const entry of lifecycleCommands) register(entry.cli, lifecycleDescription(entry), entry);
+  function renderUsage(program: "ostrom" | "ostrom-platform"): string {
+    const lines = help
+      .filter((item) => program === "ostrom" ? !item.platformOnly : !item.unifiedOnly)
+      .map(({ syntax, description }) => `  ${syntax}\n    ${description}`);
+    return `usage: ${program} [--db <path> | --socket <path>] [--json] <command>\n\n${lines.join("\n")}\n\nDecision categories: ${decisionCategories.join(", ")}`;
+  }
+  return { commands, aliases, remoteCommands, renderUsage };
+}
+
+type McpScope = "public_status" | "operator";
+export function mcpToolDefinitions(scope: McpScope) {
+  const catalog = scope === "public_status" ? [...capabilities].sort((a, b) => {
+    const order = ({ mcp }: Capability) => "publicOrder" in mcp ? mcp.publicOrder ?? 0 : 0;
+    return order(a) - order(b);
+  }) : capabilities;
+  return catalog.flatMap(({ mcp, description, inputSchema }) => {
+    if ("exception" in mcp || (scope === "public_status" && !mcp.publicStatus)) return [];
+    return [{
+      name: (scope === "public_status" ? mcp.publicTool : undefined) ?? mcp.tool,
+      description, annotations: mcp.annotations,
+      inputSchema: (scope === "public_status" ? mcp.publicInput : undefined) ?? inputSchema,
+    }];
+  });
+}
+
+export function resolveCapabilityRoute(method: CapabilityMethod, route: string) {
+  const separator = route.indexOf(" ");
+  return separator === -1 ? { method, path: route } : {
+    method: route.slice(0, separator) as CapabilityMethod, path: route.slice(separator + 1),
+  };
+}
+
+export function capabilityRoutes(http: HttpCapability): ReturnType<typeof resolveCapabilityRoute>[] {
+  return [http.path, ...http.altPaths ?? []].map((route) => resolveCapabilityRoute(http.method, route));
+}
+
+function routePattern(path: string) {
+  const pattern = path.split("/").map((segment) => segment.startsWith(":")
+    ? "([^/]+)" : segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("/");
+  return new RegExp(`^${pattern}$`);
+}
+
+const writeRoutes = capabilities.flatMap((entry) => {
+  if (entry.mode !== "write" || "exception" in entry.http) return [];
+  const { action } = entry.http;
+  return capabilityRoutes(entry.http).map(({ method, path }) => ({
+    method, pattern: routePattern(path), id: entry.id, name: entry.name, action,
+  }));
+});
+
+export function matchCapabilityWrite(method: string | undefined, path: string, action?: unknown) {
+  const pathname = path.split("?", 1)[0]!;
+  const matches = writeRoutes.flatMap((entry) => {
+    if (entry.method !== method) return [];
+    const match = entry.pattern.exec(pathname);
+    return match === null ? [] : [{ capabilityId: entry.id, capabilityName: entry.name, action: entry.action, target: match[1] }];
+  });
+  return matches.find((match) => match.action === action) ?? matches[0];
+}
+
+export function capabilityScorecard() {
+  return (["cli", "mcp", "http", "ui"] as const).map((surface) => {
+    const scored = capabilities.filter((entry) => !("exception" in entry[surface]));
+    const covered = scored.filter((entry) => surface !== "ui" || "surface" in entry.ui).length;
+    return { surface, covered, eligible: scored.length, scoped: capabilities.length - scored.length };
+  });
+}
+
+export function renderCapabilityReferenceMarkdown() {
+  const cell = (value: string) => value.replaceAll("|", "\\|").replaceAll("\n", "<br>");
+  const label = (value: string) => `\`${cell(value)}\``;
+  const scorecard = capabilityScorecard().map(({ surface, covered, eligible, scoped }) =>
+    `| ${{ cli: "CLI", mcp: "Operator MCP", http: "HTTP API", ui: "UI" }[surface]} | ${covered}/${eligible} | ${scoped} |`);
+  const rows = capabilities.map((entry) => {
+    const { id, domain, name, mode, permission, description, cli, mcp, http, ui } = entry;
+    return `| ${id} | ${domain} | ${label(name)} | ${mode} | ${label(permission)} | ${cell(description)} | ${"exception" in cli ? cli.exception : cli.syntax.split("\n").map(label).join("<br>")} | ${"exception" in mcp ? mcp.exception : label(mcp.tool)} | ${"exception" in http ? http.exception : capabilityRoutes(http).map(({ method, path }) => label(`${method} ${path}`)).join("<br>")} | ${"surface" in ui ? cell(ui.surface) : ui.exception ?? ui.status} |`;
+  });
+  return [
+    "# Platform capability reference", "",
+    "Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.", "",
+    "## Coverage", "", "| Interface | Coverage | Scoped rows |", "| --- | ---: | ---: |", ...scorecard, "",
+    "The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, or the configured SSH transport.",
+    "Configure `OSTROM_SEMON_BASE_URL` and `OSTROM_SEMON_TOKEN_FILE` on the API host to enable Semon sync through MCP. Goal drift uses the host’s `OSTROM_GOAL_DRIFT_CONFIG`.",
+    "", "## Capabilities", "",
+    "| ID | Domain | Name | Mode | Permission | Description | CLI | Operator MCP | HTTP API | UI |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |", ...rows, "",
+    "## External OAuth MCP tools", "", "| Tool | Description |", "| --- | --- |",
+    ...mcpToolDefinitions("public_status").map(({ name, description }) => `| ${label(name)} | ${cell(description)} |`), "",
+    "## Lifecycle and compatibility commands", "", "| CLI | Description | Scope |", "| --- | --- | --- |",
+    ...lifecycleCommands.map((entry) =>
+      `| ${entry.cli.syntax.split("\n").map(label).join("<br>")} | ${cell(lifecycleDescription(entry))} | ${entry.exception ?? entry.capabilityIds?.join(", ")} |`),
+    "", "## Scoped exceptions", "", "| ID | Surface | Rationale |", "| --- | --- | --- |",
+    ...Object.entries(scopedExceptions).map(([id, { surface, reason }]) => `| ${id} | ${cell(surface)} | ${cell(reason)} |`), "",
+  ].join("\n");
+}

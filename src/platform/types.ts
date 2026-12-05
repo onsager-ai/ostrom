@@ -1,3 +1,4 @@
+import type { CapabilityId } from "./capabilities.ts";
 import type { DispatchFields, HandbackFields, ReviewFields } from "../pilot/wire.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
@@ -38,6 +39,26 @@ export type AgentStatus = typeof agentStatuses[number];
 export type RunStatus = typeof runStatuses[number];
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+
+export type CapabilityInterface = "cli" | "mcp" | "http" | "hayek";
+
+export interface CapabilityWriteAuditEntry {
+  id: number;
+  occurredAt: string;
+  capabilityId: CapabilityId;
+  capabilityName: string;
+  interface: CapabilityInterface;
+  actor: string;
+  targetId: string | null;
+  outcome: "succeeded" | "failed";
+  errorCode: string | null;
+}
+
+export type RecordCapabilityWriteAuditInput = Omit<CapabilityWriteAuditEntry, "id" | "occurredAt" | "targetId" | "errorCode"> & {
+  targetId?: string | null;
+  errorCode?: string | null;
+};
+
 
 export interface Lane {
   id: string;

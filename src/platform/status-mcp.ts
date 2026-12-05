@@ -2,8 +2,9 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { PlatformApiError } from "./api.ts";
-import { digestWindows, isDigestWindow } from "./digest.ts";
+import { decisionAuditMismatch, PlatformApiError } from "./api.ts";
+import { mcpToolDefinitions } from "./capabilities.ts";
+import { isDigestWindow } from "./digest.ts";
 import { createStatusOAuth, statusPublicOrigin } from "./status-mcp-oauth.ts";
 import { createStatusReader } from "./status-mcp-sanitize.ts";
 
@@ -12,23 +13,7 @@ const rateWindow = 60_000;
 const resourceMetadataPath = "/.well-known/oauth-protected-resource/mcp";
 const defaultVersion = "2025-06-18";
 const versions = [defaultVersion, "2026-07-28"];
-const tools = [
-  { name: "status_summary", description: "Read aggregate platform health, adoption counts, and spend availability." },
-  { name: "list_lanes", description: "List lanes and their current goals." },
-  { name: "list_open_decisions", description: "List pending decisions and their options." },
-  { name: "decision_verify", description: "Read a recorded owner decision's action and whether it is still active, by audit ID." },
-  { name: "read_latest_digest", description: "Read a sanitized digest for the requested window." },
-].map((tool) => ({
-  ...tool,
-  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  inputSchema: {
-    type: "object",
-    properties: tool.name === "read_latest_digest" ? { window: { type: "string", enum: digestWindows } }
-      : tool.name === "decision_verify" ? { audit_id: { type: "string", maxLength: 128 } } : {},
-    ...(tool.name === "decision_verify" ? { required: ["audit_id"] } : {}),
-    additionalProperties: false,
-  },
-}));
+const tools = mcpToolDefinitions("public_status");
 
 class RequestError extends Error {
   readonly status: number;
@@ -109,10 +94,10 @@ async function handleRpc(value: unknown, response: ServerResponse, reader: Retur
       return result({ tools });
     case "tools/call": {
       const name = params?.["name"];
-      if (!tools.some((tool) => tool.name === name)) return fail(-32602, "Unknown tool");
+      const tool = tools.find((definition) => definition.name === name);
+      if (!tool) return fail(-32602, "Unknown tool");
       const args = params?.["arguments"] === undefined ? {} : object(params["arguments"]);
-      const acceptedArg = name === "read_latest_digest" ? "window" : name === "decision_verify" ? "audit_id" : undefined;
-      if (!args || Object.keys(args).some((key) => key !== acceptedArg)) {
+      if (!args || Object.keys(args).some((key) => !Object.hasOwn(tool.inputSchema.properties, key))) {
         return fail(-32602, "Invalid tool arguments");
       }
       const window = args["window"] === undefined ? "01:00Z" : args["window"];
@@ -121,13 +106,22 @@ async function handleRpc(value: unknown, response: ServerResponse, reader: Retur
       if (name === "decision_verify" && (typeof auditId !== "string" || !auditId || auditId.length > 128)) {
         return fail(-32602, "Invalid audit ID");
       }
+      const expected = args["expected_action"];
+      if (expected !== undefined && expected !== "approved" && expected !== "deferred") {
+        return fail(-32602, "Invalid expected action");
+      }
       try {
         let data: unknown;
         switch (name) {
           case "status_summary": data = await reader.statusSummary(); break;
           case "list_lanes": data = await reader.listLanes(); break;
           case "list_open_decisions": data = await reader.listOpenDecisions(); break;
-          case "decision_verify": data = await reader.decisionVerify(auditId as string); break;
+          case "decision_verify": {
+            const audit = await reader.decisionVerify(auditId as string);
+            const reason = expected === undefined ? undefined : decisionAuditMismatch(audit, expected);
+            data = expected === undefined ? audit : { ...audit, valid: reason === undefined, ...(reason === undefined ? {} : { reason }) };
+            break;
+          }
           case "read_latest_digest": data = await reader.readLatestDigest(window); break;
         }
         return result({ content: [{ type: "text", text: JSON.stringify(data) }] });

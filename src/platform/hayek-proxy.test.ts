@@ -214,6 +214,13 @@ test("Hayek proxy authenticates a pinned owner and exposes only decision reads a
     const replay = await proxy("POST", path, headers, body);
     assert.equal(replay.status, 409);
     assert.equal(JSON.parse(replay.body).code, "confirmation_consumed");
+    const writes = f.store.listCapabilityWriteAudit({ interface: "hayek", capabilityId: "CAP-64" })
+      .filter((entry) => entry.targetId === id);
+    assert.deepEqual(writes.slice(0, 2).map(({ capabilityName, actor, outcome, errorCode }) =>
+      ({ capabilityName, actor, outcome, errorCode })), [
+      { capabilityName: "m4_resolve_decision", actor: "owner via hayek", outcome: "failed", errorCode: "confirmation_consumed" },
+      { capabilityName: "m4_resolve_decision", actor: "owner via hayek", outcome: "succeeded", errorCode: null },
+    ]);
   }
 });
 

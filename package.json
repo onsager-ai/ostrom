@@ -16,6 +16,7 @@
   },
   "scripts": {
     "external-inbox-trial": "node src/platform/external-inbox-trial-cli.ts",
+    "docs:capabilities": "node scripts/generate-capability-docs.ts",
     "typecheck": "tsc",
     "test": "node --test --test-timeout=60000 \"src/**/*.test.ts\""
   },

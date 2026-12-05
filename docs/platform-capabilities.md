@@ -1,0 +1,162 @@
+# Platform capability reference
+
+Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
+
+## Coverage
+
+| Interface | Coverage | Scoped rows |
+| --- | ---: | ---: |
+| CLI | 57/57 | 24 |
+| Operator MCP | 54/54 | 27 |
+| HTTP API | 78/78 | 3 |
+| UI | 51/81 | 0 |
+
+The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, or the configured SSH transport.
+Configure `OSTROM_SEMON_BASE_URL` and `OSTROM_SEMON_TOKEN_FILE` on the API host to enable Semon sync through MCP. Goal drift uses the host’s `OSTROM_GOAL_DRIFT_CONFIG`.
+
+## Capabilities
+
+| ID | Domain | Name | Mode | Permission | Description | CLI | Operator MCP | HTTP API | UI |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CAP-01 | Status & Digest | `status_summary` | read | `public_status` | Read aggregate platform health, adoption counts, and spend availability. | `status` | `status_summary` | `GET /v1/health/summary`<br>`GET /v1/dashboard` | Overview and health readouts |
+| CAP-02 | Status & Digest | `read_latest_digest` | read | `public_status` | Read the digest for the requested window. | `digest [--window 01:00Z\|13:00Z\|weekly]` | `read_latest_digest` | `GET /v1/digest` | Digest window |
+| CAP-03 | Lanes | `list_lanes` | read | `public_status` | List lanes and their current goals. | `lane list` | `list_lanes` | `GET /v1/lanes` | Lane directory |
+| CAP-04 | Lanes | `lane_show` | read | `authenticated_reader` | Read one lane. | `lane show <slug>` | `lane_show` | `GET /v1/lanes/:slug` | Lane profile |
+| CAP-05 | Lanes | `lane_detail` | read | `authenticated_reader` | Read lane activity and linked PRs. | `lane detail <slug>` | `lane_detail` | `GET /v1/lanes/:slug/detail` | Lane timeline and PRs |
+| CAP-06 | Lanes | `lane_create` | write | `operator_socket` | Create lane. | `lane create --slug SLUG --name NAME [--priority N] [--owner-agent ID]` | `lane_create` | `POST /v1/lanes` | planned_p2 |
+| CAP-07 | Lanes | `lane_update` | write | `operator_socket` | Update lane. | `lane update <slug> [--name TEXT] [--status active\|paused\|archived] [--owner-agent ID] [--priority N]` | `lane_update` | `PUT /v1/lanes/:slug` | planned_p2 |
+| CAP-08 | Goals | `list_goals` | read | `authenticated_reader` | List goals. | `goal get [slug]` | `list_goals` | `GET /v1/goals` | Lane directory goals |
+| CAP-09 | Goals | `goal_get` | read | `authenticated_reader` | Read a lane goal and measured metric. | `goal get <slug>` | `goal_get` | `GET /v1/lanes/:slug/goal` | Lane goal from detail |
+| CAP-10 | Goals | `goal_set` | write | `lane_owner` | Set goal. | `goal set <slug> --statement TEXT --metric NAME --target N [--current N] [--unit TEXT]`<br>`                  [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID] [--metric-source TEXT]` | `goal_set` | `PUT /v1/lanes/:slug/goal`<br>`POST /v1/lanes/:slug/goal/self` | planned_p2 |
+| CAP-11 | Goals | `goal_complete` | write | `lane_owner` | Complete goal. | `goal complete <slug> [--week YYYY-MM-DD] [--current N]` | `goal_complete` | `POST /v1/lanes/:slug/goal/complete`<br>`POST /v1/lanes/:slug/goal/self` | planned_p2 |
+| CAP-12 | Goals | `goal_audit` | read | `operator_socket` | Read goal audit history. | `goal audit [--lane <slug>]` | `goal_audit` | `GET /v1/goals/audit` | planned_p2 |
+| CAP-13 | Goals | `goal_audit_drift` | write | `operator_socket` | Run goal drift audit. | `goal audit-drift [--dry-run] [--judge-config <path>]` | `goal_audit_drift` | `POST /v1/goals/audit-drift` | planned_p2 |
+| CAP-14 | Decisions | `list_open_decisions` | read | `public_status` | List decisions and their options. | `decision list [--status STATUS] [--authority AUTHORITY] [--urgency URGENCY] [--lane SLUG]` | `list_open_decisions` | `GET /v1/decisions`<br>`GET /v1/hayek/decisions` | Owner inbox and history |
+| CAP-15 | Decisions | `decision_show` | read | `authenticated_reader` | Read one decision. | `decision show <id>` | `decision_show` | `GET /v1/decisions/:id`<br>`GET /v1/hayek/decisions/:id` | Selected decision from inbox records |
+| CAP-16 | Decisions | `decision_verify` | read | `authenticated_reader` | Verify decision by decision ID. | `decision verify <decision-id>` | `decision_verify` | `GET /v1/decisions/:id/verify` | planned_p2 |
+| CAP-17 | Decisions | `decision_verify_audit` | read | `public_status` | Read a recorded owner decision's action and whether it is still active, by audit ID. | `decision verify <audit-id> [--action approved\|deferred]`<br>`  decision verify --audit <audit-id> [--action approved\|deferred]` | `decision_verify_audit` | `GET /v1/decisions/audit/:audit_id` | planned_p2 |
+| CAP-18 | Decisions | `decision_create` | write | `lane_owner` | Create decision. | `decision create --title TEXT --authority owner\|chief_pm --category CATEGORY --urgency URGENCY`<br>`                  --recommendation TEXT --requested-by ACTOR [--lane SLUG] [--evidence JSON] [--options JSON] [--expires-at ISO]` | `decision_create` | `POST /v1/decisions`<br>`POST /v1/decisions/self/create` | planned_p2 |
+| CAP-19 | Decisions | `decision_resolve` | write | `lane_owner` | Resolve or retract a lane's own decision. | `decision resolve <id> [--status resolved\|retracted] [--note TEXT]` | `decision_resolve` | `POST /v1/decisions/:id/self-resolve` | planned_p2 |
+| CAP-20 | Decisions | `decision_answer` | write | `operator_socket` | Record approval or rejection on privileged socket. | `decision answer <id> --status approved\|rejected [--by ACTOR] --answer TEXT_OR_JSON [--rationale TEXT]` | `decision_answer` | `POST /v1/decisions/:id/answer`<br>`POST /v1/decisions/:id/decide` | planned_p2 |
+| CAP-21 | Decisions | `decision_supersede` | write | `operator_socket` | Supersede decision. | `decision supersede <id> --by-decision ID [--by ACTOR] [--rationale TEXT]` | `decision_supersede` | `POST /v1/decisions/:id/supersede` | planned_p2 |
+| CAP-22 | Checkpoints | `checkpoint_list` | read | `authenticated_reader` | List checkpoints. | `checkpoint list [--lane SLUG] [--kind KIND] [--since ISO] [--limit N]` | `checkpoint_list` | `GET /v1/checkpoints` | Lane activity feed |
+| CAP-23 | Checkpoints | `checkpoint_add` | write | `lane_owner` | Add checkpoint. | `checkpoint add --kind status\|shipped\|eta\|blocked\|ack --summary TEXT [--evidence JSON] [--ref ID]` | `checkpoint_add` | `POST /v1/checkpoints/self` | planned_p2 |
+| CAP-24 | Announcements | `announcement_list` | read | `authenticated_reader` | List announcements. | `announcement list [--unread] [--lane SLUG] [--include-expired] [--limit N]` | `announcement_list` | `GET /v1/announcements` | Announcement feed |
+| CAP-25 | Announcements | `announcement_create` | write | `lane_owner` | Publish announcement. | `announcement create --title TEXT --body TEXT [--lanes a,b\|all] [--priority info\|action] [--evidence JSON] [--expires-at ISO]` | `announcement_create` | `POST /v1/announcements/self` | planned_p2 |
+| CAP-26 | Announcements | `announcement_read` | write | `lane_owner` | Mark announcement read per lane. | `announcement read <id>` | `announcement_read` | `POST /v1/announcements/:id/self-read` | planned_p2 |
+| CAP-27 | Policy & Reminders | `policy_list` | read | `authenticated_reader` | List policy rules. | `policy list` | `policy_list` | `GET /v1/policy/rules` | planned_p2 |
+| CAP-28 | Policy & Reminders | `policy_events` | read | `authenticated_reader` | Read policy events. | `policy events [--rule CODE] [--lane SLUG] [--limit N]` | `policy_events` | `GET /v1/policy/events` | Open alerts from health |
+| CAP-29 | Policy & Reminders | `reminder_list` | read | `authenticated_reader` | List reminders. | `reminder list [--source SOURCE]` | `reminder_list` | `GET /v1/reminders` | Reminders inbox |
+| CAP-30 | Policy & Reminders | `reminder_sync` | write | `operator_socket` | Sync reminders. | `reminder sync --stdin-json` | `reminder_sync` | `POST /v1/reminders/sync` | planned_p2 |
+| CAP-31 | Friction | `friction_list` | read | `authenticated_reader` | List friction. | `friction list [--status STATUS] [--kind KIND]` | `friction_list` | `GET /v1/friction` | Open friction |
+| CAP-32 | Friction | `friction_add` | write | `operator_socket` | Record friction. | `friction log --kind KIND --summary TEXT [--lane SLUG] [--rule CODE] [--due-date YYYY-MM-DD] [--retro-date YYYY-MM-DD]` | `friction_add` | `POST /v1/friction` | planned_p2 |
+| CAP-33 | Friction | `friction_update` | write | `operator_socket` | Update friction. | `friction update <id> [--status open\|kept\|reverted] [--kind KIND] [--due-date YYYY-MM-DD]`<br>`                  [--retro-date YYYY-MM-DD] [--summary TEXT] (at least one flag)` | `friction_update` | `PATCH /v1/friction/:id` | planned_p2 |
+| CAP-34 | Budgets & Spend | `budget_list` | read | `authenticated_reader` | List budgets. | `budget list` | `budget_list` | `GET /v1/budgets` | Budget readout from health |
+| CAP-35 | Budgets & Spend | `budget_set` | write | `operator_socket` | Set budget. | `budget set --scope team\|lane\|agent [--scope-id ID] --period daily\|weekly\|monthly`<br>`             --cap-usd N --warn-pct N [--source semon\|magpie] [--enabled true\|false]` | `budget_set` | `PUT /v1/budgets` | planned_p2 |
+| CAP-36 | Budgets & Spend | `spend_summary` | read | `authenticated_reader` | Read spend summary. | `spend summary [--scope team\|lane\|agent] [--scope-id ID] [--period daily\|weekly\|monthly] [--source semon\|magpie]` | `spend_summary` | `GET /v1/spend/summary` | Spend by period |
+| CAP-37 | Budgets & Spend | `spend_pricing_pilot` | read | `operator_socket` | Read pricing pilot report. | `spend pricing-pilot` | `spend_pricing_pilot` | `GET /v1/spend/pricing-pilot` | planned_p2 |
+| CAP-38 | Semon & Factory | `semon_analytics` | read | `authenticated_reader` | Read Semon analytics. | `semon analytics` | `semon_analytics` | `GET /v1/semon/analytics` | Semon analytics |
+| CAP-39 | Semon & Factory | `semon_parity` | read | `operator_socket` | Read Semon parity evidence. | `semon parity [--kind spend\|owner_interactions] [--limit N]` | `semon_parity` | `GET /v1/semon/parity` | planned_p2 |
+| CAP-40 | Semon & Factory | `spend_query_semon` | read | `operator_socket` | Read native Semon team spend rollups. | `spend query-semon [--semon-bin <path>]` | E17 | E17 | planned_p2 |
+| CAP-41 | Semon & Factory | `semon_sync` | write | `operator_socket` | Sync Semon analytics using operator-configured credentials. | `semon sync --base-url <https-url> --token-file <path> [--endpoints LIST] [--dry-run]` | `semon_sync` | `POST /v1/semon/sync` | planned_p2 |
+| CAP-42 | Semon & Factory | `factory_analytics` | read | `authenticated_reader` | Read factory analytics. | `factory analytics [--range R] [--from ISO] [--to ISO] [--granularity G] [--tz TZ] [--summary]` | `factory_analytics` | `GET /v1/factory`<br>`GET /v1/analytics/summary` | Analytics views |
+| CAP-43 | Semon & Factory | `owner_interactions_summary` | read | `authenticated_reader` | Read owner interaction rollups. | `owner-interactions summary` | `owner_interactions_summary` | `GET /v1/owner-interactions` | Owner interaction trend |
+| CAP-44 | Semon & Factory | `pilot_attempts_list` | read | `authenticated_reader` | Read Worker pilot attempts. | `pilot-attempts list [--host H] [--job-kind K] [--tier T] [--bucket B] [--days N]` | `pilot_attempts_list` | `GET /v1/pilot-attempts` | Pilot aggregates from factory analytics |
+| CAP-45 | Semon & Factory | `factory_sync_merges` | write | `operator_socket` | Sync merged PRs from tracked repositories. | `factory sync-merges [--tracked-repos-file <path>] [--days N]` | E17 | E17 | planned_p2 |
+| CAP-46 | Adoption | `adoption_summary` | read | `authenticated_reader` | Read adoption summary. | `adoption summary` | `adoption_summary` | `GET /v1/adoption` | Adoption panel |
+| CAP-47 | Adoption | `adoption_detail` | read | `authenticated_reader` | Read adoption detail. | `adoption detail --kind K --key KEY` | `adoption_detail` | `GET /v1/adoption/detail` | Adoption drill-down |
+| CAP-48 | Adoption | `adoption_collect` | write | `operator_socket` | Collect adoption from configured sources. | `adoption collect [--products-config <path>] [--tokens-file <path>] [--first-party-file <path>]`<br>`                   [--kirzner-config <path>] [--kirzner-token-file <path>] [--feeds-config <path>]`<br>`                   [--posts-only \| --pages-only] [--now <iso>]` | E17 | E17 | planned_p2 |
+| CAP-49 | Runs & Hosts | `host_list` | read | `authenticated_reader` | Read fleet host status. | `host list` | `host_list` | `GET /v1/hosts` | Fleet host readout |
+| CAP-50 | Runs & Hosts | `wait_list` | read | `authenticated_reader` | Read open T3 waits. | `wait list` | `wait_list` | `GET /v1/waits` | Wait list from health |
+| CAP-51 | Runs & Hosts | `pr_list` | read | `authenticated_reader` | Read linked T3 PRs. | `pr list` | `pr_list` | `GET /v1/prs` | Operations PR list |
+| CAP-52 | Runs & Hosts | `github_pr_list` | read | `authenticated_reader` | Read GitHub PR checks. | `github-pr list` | `github_pr_list` | `GET /v1/github/prs` | Operations PR status |
+| CAP-53 | Runs & Hosts | `agent_list` | read | `authenticated_reader` | List agents. | `agent list` | `agent_list` | `GET /v1/agents` | Fleet sessions from health |
+| CAP-54 | Runs & Hosts | `run_list` | read | `authenticated_reader` | List runs. | `run list` | `run_list` | `GET /v1/runs` | Active and stalled runs |
+| CAP-55 | Runs & Hosts | `run_link_semon` | write | `operator_socket` | Link run to a Semon session. | `run link-semon <run-id> --session-uid UID` | `run_link_semon` | `PUT /v1/runs/:id/semon-session` | planned_p2 |
+| CAP-56 | M4 Owner Controls | `m4_hosts` | read | `authenticated_reader` | List orchestrator hosts and capabilities. | `m4 host list` | `m4_hosts` | `GET /v1/m4/hosts` | Control host list |
+| CAP-57 | M4 Owner Controls | `m4_list_projects` | read | `verified_owner` | List projects on a host. | E01 | E01 | `GET /v1/m4/hosts/:host/projects` | Project selector |
+| CAP-58 | M4 Owner Controls | `m4_list_models` | read | `verified_owner` | List models on a host. | E01 | E01 | `GET /v1/m4/hosts/:host/models` | Model selector |
+| CAP-59 | M4 Owner Controls | `m4_list_sessions` | read | `verified_owner` | List live sessions on a host. | E01 | E01 | `GET /v1/m4/hosts/:host/sessions` | Live session list |
+| CAP-60 | M4 Owner Controls | `m4_operator_audit` | read | `verified_owner` | Read operator audit. | E01 | E01 | `GET /v1/m4/audit` | Audit feed |
+| CAP-61 | M4 Owner Controls | `m4_connector_settings` | read | `verified_owner` | Read connector credential policy. | E01 | E01 | `GET /v1/m4/settings` | Settings card |
+| CAP-62 | M4 Owner Controls | `m4_list_connector_pairings` | read | `verified_owner` | List pending connector pairings. | E01 | E01 | `GET /v1/m4/connector-pairings` | Pairing queue |
+| CAP-63 | M4 Owner Controls | `m4_request_confirmation` | write | `verified_owner` | Request a confirmation. | E01 | E01 | `POST /v1/m4/confirmations`<br>`POST /v1/hayek/m4/confirmations` | Confirmation step |
+| CAP-64 | M4 Owner Controls | `m4_resolve_decision` | write | `verified_owner` | Resolve an owner decision (approve, defer, reject or reply). | E01 | E01 | `POST /v1/m4/decisions/:id/resolve`<br>`POST /v1/hayek/m4/decisions/:id/resolve` | Decision quick actions |
+| CAP-65 | M4 Owner Controls | `m4_retract_decision` | write | `verified_owner` | Retract an owner decision. | E01 | E01 | `POST /v1/m4/decisions/:id/retract` | planned_p2 |
+| CAP-66 | M4 Owner Controls | `m4_start_pairing` | write | `verified_owner` | Start direct host pairing. | E01 | E01 | `POST /v1/m4/hosts/pair/start` | Start pairing |
+| CAP-67 | M4 Owner Controls | `m4_complete_pairing` | write | `verified_owner` | Complete direct host pairing. | E01 | E01 | `POST /v1/m4/hosts/:host/pair/complete` | Complete pairing |
+| CAP-68 | M4 Owner Controls | `m4_set_full_access` | write | `verified_owner` | Enable or revoke full host access. | E01 | E01 | `POST /v1/m4/hosts/:host/full-access` | Full-access toggle |
+| CAP-69 | M4 Owner Controls | `m4_unlink_host` | write | `verified_owner` | Unlink host. | E01 | E01 | `POST /v1/m4/hosts/:host/unlink` | Unlink host |
+| CAP-70 | M4 Owner Controls | `m4_update_settings` | write | `verified_owner` | Update connector credential expiry cap. | E01 | E01 | `POST /v1/m4/settings` | Save expiry cap |
+| CAP-71 | M4 Owner Controls | `m4_approve_connector_pairing` | write | `verified_owner` | Approve connector pairing. | E01 | E01 | `POST /v1/m4/connector-pairings/approve` | Approve pairing |
+| CAP-72 | M4 Owner Controls | `m4_deny_connector_pairing` | write | `verified_owner` | Deny connector pairing. | E01 | E01 | `POST /v1/m4/connector-pairings/deny` | Deny pairing |
+| CAP-73 | M4 Owner Controls | `m4_start_session` | write | `verified_owner` | Start session. | E01 | E01 | `POST /v1/m4/sessions/start` | Start thread |
+| CAP-74 | M4 Owner Controls | `m4_send_session` | write | `verified_owner` | Send to session. | E01 | E01 | `POST /v1/m4/sessions/send` | Send message |
+| CAP-75 | M4 Owner Controls | `m4_interrupt_session` | write | `verified_owner` | Interrupt session. | E01 | E01 | `POST /v1/m4/sessions/interrupt` | Interrupt |
+| CAP-76 | M4 Owner Controls | `m4_stop_session` | write | `verified_owner` | Stop session. | E01 | E01 | `POST /v1/m4/sessions/stop` | Stop |
+| CAP-77 | M4 Owner Controls | `m4_settle_session` | write | `verified_owner` | Settle session. | E01 | E01 | `POST /v1/m4/sessions/lifecycle` | Settle |
+| CAP-78 | M4 Owner Controls | `m4_unsettle_session` | write | `verified_owner` | Unsettle session. | E01 | E01 | `POST /v1/m4/sessions/lifecycle` | Unsettle |
+| CAP-79 | M4 Owner Controls | `m4_archive_session` | write | `verified_owner` | Archive session. | E01 | E01 | `POST /v1/m4/sessions/lifecycle` | Archive |
+| CAP-80 | M4 Owner Controls | `m4_unarchive_session` | write | `verified_owner` | Unarchive session. | E01 | E01 | `POST /v1/m4/sessions/lifecycle` | planned_p2 |
+| CAP-81 | Decisions | `decision_link_goal` | write | `operator_socket` | Link or clear a decision’s follow-up goal. | `decision link-goal <id> --goal <goal-id\|none>` | `decision_link_goal` | `POST /v1/decisions/:id/follow-up-goal` | planned_p2 |
+
+## External OAuth MCP tools
+
+| Tool | Description |
+| --- | --- |
+| `status_summary` | Read aggregate platform health, adoption counts, and spend availability. |
+| `list_lanes` | List lanes and their current goals. |
+| `list_open_decisions` | List decisions and their options. |
+| `decision_verify` | Read a recorded owner decision's action and whether it is still active, by audit ID. |
+| `read_latest_digest` | Read the digest for the requested window. |
+
+## Lifecycle and compatibility commands
+
+| CLI | Description | Scope |
+| --- | --- | --- |
+| `daemon serve [--socket <path>] [--db <path>] [--hosts-config <path>] [--tokens-dir <path>]`<br>`               [--connector-listen <loopback:port>] [--connector-host <hostname[,hostname...]>]`<br>`               [--github-poll-ms N] [--semon-bin <path>]`<br>`               [--tracked-repos-file <path>] [--t3-state-db <path>] [--local-host-id ID]`<br>`               [--repo-merge-poll-ms N] [--owner-interaction-poll-ms N]` | Start the platform API and pollers. | E02 |
+| `daemon dashboard [--socket <path>] [--port <port>]  (default 0: pick an available port)`<br>`                   [--public-url <https://...> [--token-file <path>]`<br>`                    [--cf-access-team-domain <https://...> --cf-access-aud <audience>]`<br>`                    [--hayek-cf-access-aud <audience>]`<br>`                    [--allowed-decision-origins <https://origin[,https://origin...]>]]`<br>`                   [--review-dir <path>]`<br>`                   (allowed decision origins default to OSTROM_ALLOWED_DECISION_ORIGINS; OSTROM_REVIEW_DIR overrides the review directory default)` | Serve the dashboard proxy. | E03 |
+| `daemon status-mcp --public-url <https://...> [--socket <path>] [--port 0] [--state-dir <path>]` | Start the sanitized OAuth status MCP transport. | E04 |
+| `mcp [--db <path> \| --socket <path>] [--local]` | Start the operator MCP server over stdio. | E04 |
+| `daemon status-mcp-approve [--state-dir <path>] [--ttl-sec 600]` | Mint an approval for an external status connector. | E05 |
+| `auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]` | Save a T3 read credential. | E07 |
+| `decision outbox-auth [--t3-url URL] [--t3-oauth-origin ORIGIN] [--t3-token-path PATH]`<br>`                       [--callback-port PORT] [--timeout-sec SEC]` | Authorize decision outbox delivery. | E09 |
+| `decision outbox-revoke [--t3-url URL] [--t3-oauth-origin ORIGIN] [--t3-token-path PATH]` | Revoke decision outbox delivery credentials. | E09 |
+| `rollup interactions collect --host HOST_ID [--t3-db <path>] [--pilot-attempts]` | Collect local owner interaction telemetry. | E14 |
+| `rollup interactions record --stdin-json` | Record owner interaction telemetry. | E14 |
+| `rollup pilot-attempts record --stdin-json` | Record Worker pilot telemetry. | E14 |
+| `spend record-rollup --rollup JSON` | Record a spend rollup. | E14 |
+| `spend record-digest-cost --stdin-json` | Record a Semon digest cost report. | E14 |
+| `spend record-pricing-pilot --stdin-json` | Record a Semon pricing pilot report. | E14 |
+| `goal-self set <slug> --thread <threadId> --statement TEXT --metric NAME --target N`<br>`                       [--current N] [--unit TEXT] [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID] [--metric-source TEXT]` | Set goal. | CAP-10 |
+| `goal-self complete <slug> --thread <threadId> [--week YYYY-MM-DD] [--current N]` | Complete goal. | CAP-11 |
+| `goal-self --stdin-json` | Set goal. Complete goal. | CAP-10, CAP-11 |
+| `decision-self --stdin-json` | Create decision. Resolve or retract a lane's own decision. | CAP-18, CAP-19 |
+| `checkpoint-self --stdin-json` | Add checkpoint. | CAP-23 |
+| `announcement-self --stdin-json` | List announcements. Publish announcement. Mark announcement read per lane. | CAP-24, CAP-25, CAP-26 |
+| `connect --help (operator and systemd use only)` | Pair or renew the outbound connector. | E08 |
+| `connect --daemon` | Run the outbound connector process. | E06 |
+| `connector check` | Check outbound connector configuration. | E08 |
+| `telegram --help (loopback trial)` | Open the Telegram loopback trial CLI. | E10 |
+
+## Scoped exceptions
+
+| ID | Surface | Rationale |
+| --- | --- | --- |
+| E01 | Verified-owner M4 operations and /v1/hayek/* | M4 owner controls require verified Access identity and owner-initiated confirmation for writes. The Hayek server proxy verifies the owner before forwarding its limited set of routes. |
+| E02 | Platform daemon | Starts the platform API and pollers. |
+| E03 | Dashboard process | Starts the dashboard proxy. |
+| E04 | MCP transports | Starts the external OAuth status listener or the operator stdio server. |
+| E05 | Status MCP approval and OAuth routes | Issues or exchanges external connector credentials. |
+| E06 | Connector daemon | Runs the outbound connector process. |
+| E07 | T3 auth | Saves a local read credential for a host. |
+| E08 | Connector pairing, renewal, diagnostics and edge protocol | Operates the local host connector. Owner-side approvals are covered by E01. |
+| E09 | Decision outbox auth and revocation | Provisions or revokes delivery credentials. |
+| E10 | Telegram loopback trial | Trial submission and delivery status. |
+| E11 | External-Agent Inbox trial | Private trial CLI, test-owner socket, and trial-only M4 action variants. |
+| E12 | Legacy ticket loop and daemon | The audit covers the current platform interfaces. |
+| E13 | Classic dashboard, browser shell and liveness probe | Legacy UI, browser-local state, static delivery and machine liveness. |
+| E14 | Raw telemetry and spend ingest | Local collectors and producer uploads are scoped out. Query views remain in scope. |
+| E15 | Raw PR and adoption ingest | Upload routes and internal source-specific collectors are scoped out. User-triggered collectors are covered by E17. |
+| E16 | Native iOS M1 preview | The read-only preview is paused and excluded from active UI coverage. |
+| E17 | Host-local CLI collectors | CAP-40, CAP-45 and CAP-48 depend on local commands or files. There is no HTTP or MCP trigger for the complete operation. |

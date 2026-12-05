@@ -43,7 +43,13 @@ import type {
   OwnerInteractionSummary, PilotAttemptReport, PilotMessage, PilotUnjoined, SyncDigestRemindersInput, UpdateFrictionInput,
   DashboardSpendEstimate, DecisionAudit, DecisionAuditAction, DecisionDeliveryStatus, OwnerActionSloSummary, OwnerActionSloWindow, OwnerDecisionAction,
   AddCheckpointInput, AnalyticsFeedbackLoops, Announcement, CreateAnnouncementInput, FeedbackLoopMetric, FeedbackLoopStats, LaneCheckpoint,
+  CapabilityWriteAuditEntry, RecordCapabilityWriteAuditInput,
 } from "./types.ts";
+
+export type { CapabilityWriteAuditEntry, CapabilityInterface, RecordCapabilityWriteAuditInput } from "./types.ts";
+
+const capabilityWriteAuditColumns = `id, occurred_at AS occurredAt, capability_id AS capabilityId,
+  capability_name AS capabilityName, interface, actor, target_id AS targetId, outcome, error_code AS errorCode`;
 
 export class PlatformValidationError extends Error {}
 export class PlatformNotFoundError extends Error {}
@@ -1340,6 +1346,23 @@ export class PlatformStore {
 
   close(): void {
     this.db.close();
+  }
+
+  recordCapabilityWriteAudit(input: RecordCapabilityWriteAuditInput): CapabilityWriteAuditEntry {
+    return this.write<CapabilityWriteAuditEntry>(`INSERT INTO capability_write_audit
+      (occurred_at, capability_id, capability_name, interface, actor, target_id, outcome, error_code)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${capabilityWriteAuditColumns}`,
+    this.now(), input.capabilityId, input.capabilityName, input.interface, input.actor,
+    input.targetId ?? null, input.outcome, input.errorCode ?? null);
+  }
+
+  listCapabilityWriteAudit(filter: Partial<Pick<CapabilityWriteAuditEntry,
+    "capabilityId" | "interface" | "actor" | "outcome">> & { limit?: number } = {}): CapabilityWriteAuditEntry[] {
+    return this.all<CapabilityWriteAuditEntry>(`SELECT ${capabilityWriteAuditColumns} FROM capability_write_audit
+      WHERE capability_id = coalesce(?, capability_id) AND interface = coalesce(?, interface)
+        AND actor = coalesce(?, actor) AND outcome = coalesce(?, outcome)
+      ORDER BY occurred_at DESC, id DESC LIMIT ?`,
+    filter.capabilityId ?? null, filter.interface ?? null, filter.actor ?? null, filter.outcome ?? null, filter.limit ?? -1);
   }
 
   private now(): string {
@@ -2893,10 +2916,10 @@ export class PlatformStore {
     return { ...row, detail: decode(row.detail) };
   }
 
-  listPolicyEvents(filter: { ruleCode?: string; laneId?: string } = {}): PolicyEvent[] {
+  listPolicyEvents(filter: { ruleCode?: string | undefined; laneId?: string | undefined; limit?: number | undefined } = {}): PolicyEvent[] {
     return this.all<PolicyEventRow>(`SELECT ${policyEventColumns} FROM policy_event
       WHERE rule_code = coalesce(?, rule_code) AND (? IS NULL OR lane_id = ?)
-      ORDER BY created_at DESC, rowid DESC`, filter.ruleCode ?? null, filter.laneId ?? null, filter.laneId ?? null)
+      ORDER BY created_at DESC, rowid DESC LIMIT ?`, filter.ruleCode ?? null, filter.laneId ?? null, filter.laneId ?? null, filter.limit ?? -1)
       .map((row) => ({ ...row, detail: decode(row.detail) }));
   }
 

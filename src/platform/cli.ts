@@ -15,10 +15,11 @@ import {
 
 import {
   collectFeedsSocketPath, collectKirznerSocketPath, defaultPlatformDbPath, defaultPlatformSocketPath, dispatchPlatformRequest,
-  PlatformApiClient, PlatformApiError, startPlatformApiServer,
+  apiError, decisionAuditMismatch, platformCallerHeaders, PlatformApiClient, PlatformApiError, startPlatformApiServer,
 } from "./api.ts";
 import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, pageViewTableRows, publishedPostLines, syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
 import type { KirznerCollectionOptions } from "./adoption.ts";
+import { buildCliRegistry } from "./capabilities.ts";
 import { remoteTransport } from "./cli-transport.ts";
 import type { SshRunner } from "./cli-transport.ts";
 import { defaultConnectorT3TokenPath, defaultHostsConfigPath, loadAdoptionProducts, loadAdoptionTokens,
@@ -32,99 +33,15 @@ import { defaultNativeT3DbPath, readNativeT3OwnerInteractions } from "./owner-in
 import { SemonCliSpendSource, querySemonTeamRollups, refreshSpendSnapshots } from "./spend.ts";
 import { isDigestWindow } from "./digest.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
-import { runGoalDriftAudit } from "./goal-drift.ts";
-import { dryRunSemonAnalytics, syncSemonAnalytics } from "./semon-api.ts";
+import { dryRunSemonAnalytics } from "./semon-api.ts";
+import { createOperatorMcpHandler, runStdioMcp } from "./mcp.ts";
 import { startStatusMcp } from "./status-mcp.ts";
 import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from "./status-mcp-oauth.ts";
 import { PlatformNotFoundError, PlatformStore } from "./store.ts";
 import { T3HostSupervisor } from "./t3-supervisor.ts";
-import { decisionCategories } from "./types.ts";
 import type { AdoptionSummary, DecisionAudit, DecisionVerification, Goal, Lane } from "./types.ts";
 
-function usage(program: "ostrom" | "ostrom-platform"): string {
-  return `usage: ${program} [--db <path> | --socket <path>] [--json] <command>
-
-  decision create --title TEXT --authority owner|chief_pm --category CATEGORY --urgency URGENCY
-                  --recommendation TEXT --requested-by ACTOR [--lane SLUG] [--evidence JSON] [--options JSON] [--expires-at ISO]
-  decision list [--status STATUS] [--authority AUTHORITY] [--urgency URGENCY] [--lane SLUG]
-  decision show <id>
-  decision resolve <id> [--status resolved|retracted] [--note TEXT]
-  decision answer <id> --status approved|rejected --by ACTOR --answer TEXT_OR_JSON [--rationale TEXT]
-  decision supersede <id> --by-decision ID --by ACTOR [--rationale TEXT]
-  decision verify <decision-id>
-  decision verify <audit-id> [--action approved|deferred]
-  decision verify --audit <audit-id> [--action approved|deferred]
-  decision outbox-auth [--t3-url URL] [--t3-oauth-origin ORIGIN] [--t3-token-path PATH]
-                       [--callback-port PORT] [--timeout-sec SEC]
-  decision outbox-revoke [--t3-url URL] [--t3-oauth-origin ORIGIN] [--t3-token-path PATH]
-  checkpoint add --kind status|shipped|eta|blocked|ack --summary TEXT [--evidence JSON] [--ref ID]
-  checkpoint list [--lane SLUG] [--kind KIND] [--since ISO] [--limit N]
-  announcement create --title TEXT --body TEXT [--lanes a,b|all] [--priority info|action] [--evidence JSON] [--expires-at ISO]
-  announcement list [--unread] [--lane SLUG] [--include-expired] [--limit N]
-  announcement read <id>
-  lane create --slug SLUG --name NAME [--priority N] [--owner-agent ID]
-  lane list
-  lane show <slug>
-  lane update <slug> [--name TEXT] [--status active|paused|archived] [--owner-agent ID] [--priority N]
-  goal get [slug]
-  goal set <slug> --statement TEXT --metric NAME --target N [--current N] [--unit TEXT]
-                  [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID] [--metric-source TEXT]
-  goal complete <slug> [--week YYYY-MM-DD] [--current N]
-  goal audit [--lane <slug>]
-  goal audit-drift [--dry-run] [--judge-config <path>]
-  goal-self set <slug> --thread <threadId> --statement TEXT --metric NAME --target N
-                       [--current N] [--unit TEXT] [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID] [--metric-source TEXT]
-  goal-self complete <slug> --thread <threadId> [--week YYYY-MM-DD] [--current N]
-  goal-self --stdin-json
-  policy list
-  reminder sync --stdin-json
-  reminder list [--source SOURCE]
-  budget set --scope team|lane|agent [--scope-id ID] --period daily|weekly|monthly
-             --cap-usd N --warn-pct N [--source semon|magpie] [--enabled true|false]
-  budget list
-  run link-semon <run-id> --session-uid UID
-  spend summary [--scope team|lane|agent] [--scope-id ID] [--period daily|weekly|monthly] [--source semon|magpie]
-  spend query-semon [--semon-bin <path>]
-  spend record-rollup --rollup JSON
-  spend record-digest-cost --stdin-json
-  spend record-pricing-pilot --stdin-json
-  spend pricing-pilot
-  semon sync --base-url <https-url> --token-file <path> [--endpoints LIST] [--dry-run]
-  semon parity [--kind spend|owner_interactions] [--limit N]
-  factory sync-merges [--tracked-repos-file <path>] [--days N]
-  rollup interactions collect --host HOST_ID [--t3-db <path>] [--pilot-attempts]
-  rollup interactions record --stdin-json
-  rollup pilot-attempts record --stdin-json
-  friction log --kind KIND --summary TEXT [--lane SLUG] [--rule CODE] [--due-date YYYY-MM-DD] [--retro-date YYYY-MM-DD]
-  friction list [--status STATUS] [--kind KIND]
-  friction update <id> [--status open|kept|reverted] [--kind KIND] [--due-date YYYY-MM-DD]
-                  [--retro-date YYYY-MM-DD] [--summary TEXT] (at least one flag)${program === "ostrom-platform" ? `
-  auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]` : ""}
-  adoption collect [--products-config <path>] [--tokens-file <path>] [--first-party-file <path>]
-                   [--kirzner-config <path>] [--kirzner-token-file <path>] [--feeds-config <path>]
-                   [--posts-only | --pages-only] [--now <iso>]
-  adoption summary${program === "ostrom" ? `
-  connect --help (operator and systemd use only)
-  telegram --help (loopback trial)` : ""}
-  status
-  digest [--window 01:00Z|13:00Z|weekly]
-  daemon status-mcp --public-url <https://...> [--socket <path>] [--port 0] [--state-dir <path>]
-  daemon status-mcp-approve [--state-dir <path>] [--ttl-sec 600]
-  daemon dashboard [--socket <path>] [--port <port>]  (default 0: pick an available port)
-                   [--public-url <https://...> [--token-file <path>]
-                    [--cf-access-team-domain <https://...> --cf-access-aud <audience>]
-                    [--hayek-cf-access-aud <audience>]
-                    [--allowed-decision-origins <https://origin[,https://origin...]>]]
-                   [--review-dir <path>]
-                   (allowed decision origins default to OSTROM_ALLOWED_DECISION_ORIGINS; OSTROM_REVIEW_DIR overrides the review directory default)
-  daemon serve [--socket <path>] [--db <path>] [--hosts-config <path>] [--tokens-dir <path>]
-               [--connector-listen <loopback:port>] [--connector-host <hostname[,hostname...]>]
-               [--github-poll-ms N] [--semon-bin <path>]
-               [--tracked-repos-file <path>] [--t3-state-db <path>] [--local-host-id ID]
-               [--repo-merge-poll-ms N] [--owner-interaction-poll-ms N]
-
-Decision categories: ${decisionCategories.join(", ")}`;
-}
+const { commands, aliases, remoteCommands, renderUsage: usage } = buildCliRegistry();
 
 type Call = (method: Parameters<PlatformApiClient["request"]>[0], path: string, body?: unknown) => Promise<unknown>;
 type Result = { data: unknown; exitCode?: number; text?: string };
@@ -221,6 +138,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
   const args: string[] = [];
   const flags = new Map<string, string>();
   let json = false;
+  const factoryAnalytics = argv.some((arg, index) => arg === "factory" && argv[index + 1] === "analytics");
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]!;
     if (arg === "--json") {
@@ -229,7 +147,8 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
       const equals = arg.indexOf("=");
       const name = equals < 0 ? arg : arg.slice(0, equals);
       const switchFlag = name === "--dry-run" || name === "--browser" || name === "--posts-only" || name === "--pages-only" ||
-        name === "--stdin-json" || name === "--pilot-attempts" || name === "--unread" || name === "--include-expired";
+        name === "--stdin-json" || name === "--pilot-attempts" || name === "--unread" || name === "--include-expired" ||
+        (name === "--summary" && factoryAnalytics) || name === "--local";
       const value = equals < 0 ? (switchFlag ? "" : argv[++index]) : arg.slice(equals + 1);
       if (switchFlag && equals >= 0) throw new UsageError(`${name} takes no value`);
       if (value === undefined || (equals < 0 && value.startsWith("--"))) {
@@ -244,103 +163,19 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
   return { args, flags, json };
 }
 
-const goalSetFlags = "statement metric target current unit week plan approved-decision metric-source";
-const goalCompleteFlags = "week current";
-const outboxAuthFlags = "t3-url t3-oauth-origin t3-token-path";
-const commands = new Map<string, { operands: number; optionalOperand?: boolean; flags: string }>([
-  ["decision create", { operands: 0, flags: "title authority category urgency recommendation requested-by lane evidence options expires-at" }],
-  ["decision list", { operands: 0, flags: "status authority urgency lane" }],
-  ["decision show", { operands: 1, flags: "" }],
-  ["decision resolve", { operands: 1, flags: "note status" }],
-  ["decision-self --stdin-json", { operands: 0, flags: "" }],
-  ["checkpoint add", { operands: 0, flags: "kind summary evidence ref" }],
-  ["checkpoint list", { operands: 0, flags: "lane kind since limit" }],
-  ["checkpoint-self --stdin-json", { operands: 0, flags: "" }],
-  ["announcement create", { operands: 0, flags: "title body lanes priority evidence expires-at" }],
-  ["announcement list", { operands: 0, flags: "unread lane include-expired limit" }],
-  ["announcement read", { operands: 1, flags: "" }],
-  ["announcement-self --stdin-json", { operands: 0, flags: "" }],
-  ["decision answer", { operands: 1, flags: "status by answer rationale" }],
-  ["decision supersede", { operands: 1, flags: "by-decision by rationale" }],
-  ["decision verify", { operands: 1, optionalOperand: true, flags: "audit action" }],
-  ["decision outbox-auth", { operands: 0, flags: `${outboxAuthFlags} callback-port timeout-sec` }],
-  ["decision outbox-revoke", { operands: 0, flags: outboxAuthFlags }],
-  ["lane create", { operands: 0, flags: "slug name priority owner-agent" }],
-  ["lane list", { operands: 0, flags: "" }],
-  ["lane show", { operands: 1, flags: "" }],
-  ["lane update", { operands: 1, flags: "name status owner-agent priority" }],
-  ["goal get", { operands: 1, optionalOperand: true, flags: "" }],
-  ["goal set", { operands: 1, flags: goalSetFlags }],
-  ["goal complete", { operands: 1, flags: goalCompleteFlags }],
-  ["goal audit", { operands: 0, flags: "lane" }],
-  ["goal audit-drift", { operands: 0, flags: "dry-run judge-config" }],
-  ["goal-self set", { operands: 1, flags: `thread ${goalSetFlags}` }],
-  ["goal-self complete", { operands: 1, flags: `thread ${goalCompleteFlags}` }],
-  ["goal-self --stdin-json", { operands: 0, flags: "" }],
-  ["budget set", { operands: 0, flags: "scope scope-id period cap-usd warn-pct source enabled" }],
-  ["run link-semon", { operands: 1, flags: "session-uid" }],
-  ["budget list", { operands: 0, flags: "" }],
-  ["spend summary", { operands: 0, flags: "scope scope-id period source" }],
-  ["spend query-semon", { operands: 0, flags: "semon-bin" }],
-  ["spend record-rollup", { operands: 0, flags: "rollup" }],
-  ["spend record-digest-cost", { operands: 0, flags: "stdin-json" }],
-  ["spend record-pricing-pilot", { operands: 0, flags: "stdin-json" }],
-  ["spend pricing-pilot", { operands: 0, flags: "" }],
-  ["semon sync", { operands: 0, flags: "base-url token-file endpoints dry-run" }],
-  ["semon parity", { operands: 0, flags: "kind limit" }],
-  ["factory sync-merges", { operands: 0, flags: "tracked-repos-file days" }],
-  ["owner-interactions collect", { operands: 0, flags: "host t3-db pilot-attempts" }],
-  ["owner-interactions record-rollup", { operands: 0, flags: "stdin-json" }],
-  ["pilot-attempts record", { operands: 0, flags: "stdin-json" }],
-  ["policy list", { operands: 0, flags: "" }],
-  ["reminder sync", { operands: 0, flags: "stdin-json" }],
-  ["reminder list", { operands: 0, flags: "source" }],
-  ["friction add", { operands: 0, flags: "kind summary lane rule due-date retro-date" }],
-  ["friction list", { operands: 0, flags: "status kind" }],
-  ["friction update", { operands: 1, flags: "status kind due-date retro-date summary" }],
-  ["auth t3", { operands: 1, flags: "pairing-code browser hosts-config tokens-dir" }],
-  ["adoption collect", { operands: 0, flags: "products-config tokens-file first-party-file kirzner-config kirzner-token-file feeds-config posts-only pages-only now" }],
-  ["adoption summary", { operands: 0, flags: "" }],
-  ["status", { operands: 0, flags: "" }],
-  ["digest", { operands: 0, flags: "window" }],
-  ["status-mcp", { operands: 0, flags: "public-url port state-dir" }],
-  ["status-mcp-approve", { operands: 0, flags: "state-dir ttl-sec" }],
-  ["dashboard", { operands: 0, flags: "port public-url token-file cf-access-team-domain cf-access-aud hayek-cf-access-aud allowed-decision-origins review-dir" }],
-  ["serve", { operands: 0, flags: "hosts-config tokens-dir connector-listen connector-host github-poll-ms semon-bin tracked-repos-file t3-state-db local-host-id repo-merge-poll-ms owner-interaction-poll-ms" }],
-]);
-
-const aliases = new Map([
-  ["friction log", "friction add"],
-  ["rollup interactions collect", "owner-interactions collect"],
-  ["rollup interactions record", "owner-interactions record-rollup"],
-  ["rollup pilot-attempts record", "pilot-attempts record"],
-  ["daemon serve", "serve"],
-  ["daemon dashboard", "dashboard"],
-  ["daemon status-mcp", "status-mcp"],
-  ["daemon status-mcp-approve", "status-mcp-approve"],
-]);
-
-const remoteCommands = new Set([
-  "status", "digest", "goal get", "goal set", "goal complete", "goal audit",
-  "goal-self set", "goal-self complete", "goal-self --stdin-json", "friction add", "friction list", "friction update",
-  "lane list", "lane show", "decision create", "decision resolve", "decision list", "decision show", "decision verify", "budget list",
-  "checkpoint add", "checkpoint list", "announcement create", "announcement list", "announcement read",
-  "spend summary", "spend pricing-pilot", "semon parity", "adoption summary", "policy list", "reminder list",
-]);
-
 function validateCommand(args: string[], flags: Map<string, string>, allowT3Auth = false) {
-  const words = commands.has(args[0] ?? "") ? 1 : args[0] === "rollup" ? 3 : 2;
-  const name = args.slice(0, words).join(" ");
+  const names = args.map((_, index) => args.slice(0, index + 1).join(" "));
+  const name = names.findLast((key) => commands.has(key) || aliases.has(key)) ?? "";
   const command = aliases.get(name) ?? name;
   const schema = commands.get(command);
-  const operands = args.slice(words);
+  const operands = args.slice(name.split(" ").length);
   if (schema === undefined || (command === "auth t3" && !allowT3Auth)
     || (operands.length !== schema.operands && !(schema.optionalOperand && operands.length === 0))
     || operands.some((arg) => arg.trim() === "")) {
     throw new UsageError("invalid command or operands");
   }
   for (const flag of flags.keys()) {
-    if (!schema.flags.split(" ").includes(flag.slice(2))) throw new UsageError(`unknown option ${flag}`);
+    if (!schema.flags.includes(flag.slice(2))) throw new UsageError(`unknown option ${flag}`);
   }
   if (command === "friction update") {
     if (flags.size === 0) throw new UsageError("friction update requires at least one update flag");
@@ -717,13 +552,17 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       return { data: await call("GET", `/v1/decisions/${id}`) };
     case "decision answer":
       return { data: await call("POST", `/v1/decisions/${id}/answer`, {
-        status: required("status"), decidedBy: required("by"), answer: parseAnswer(required("answer")),
+        status: required("status"), decidedBy: flags.has("--by") ? required("by") : platformCallerHeaders("cli", env)["x-ostrom-caller-actor"], answer: parseAnswer(required("answer")),
         rationale: optional("rationale"),
       }) };
     case "decision supersede":
       return { data: await call("POST", `/v1/decisions/${id}/supersede`, {
-        supersededById: required("by-decision"), actor: required("by"), rationale: optional("rationale"),
+        supersededById: required("by-decision"), actor: flags.has("--by") ? required("by") : platformCallerHeaders("cli", env)["x-ostrom-caller-actor"], rationale: optional("rationale"),
       }) };
+    case "decision link-goal": {
+      const goal = required("goal");
+      return { data: await call("POST", `/v1/decisions/${id}/follow-up-goal`, { goalId: goal === "none" ? null : goal }) };
+    }
     case "decision verify": {
       const explicitAuditId = flags.has("--audit") ? required("audit") : undefined;
       if (explicitAuditId !== undefined && operand !== "") throw new UsageError("provide only one ID for decision verify");
@@ -735,8 +574,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         if (action !== "approved" && action !== "deferred") throw new UsageError("--action must be approved or deferred");
         try {
           const audit = await call("GET", `/v1/decisions/audit/${encodeURIComponent(auditId)}`) as DecisionAudit;
-          const reason = audit.active !== true ? "Decision audit is inactive (retracted)"
-            : audit.action !== action ? `Decision audit action is '${audit.action}', expected '${action}'` : undefined;
+          const reason = decisionAuditMismatch(audit, action);
           return reason === undefined ? { data: audit } : { data: { ...audit, reason }, exitCode: 1, text: reason };
         } catch (error) {
           if (!(error instanceof PlatformNotFoundError || (error instanceof PlatformApiError && error.status === 404))) throw error;
@@ -757,6 +595,8 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       return { data: await call("GET", "/v1/lanes") };
     case "lane show":
       return { data: await call("GET", `/v1/lanes/${id}`) };
+    case "lane detail":
+      return { data: await call("GET", `/v1/lanes/${id}/detail`) };
     case "lane update":
       return { data: await call("PUT", `/v1/lanes/${id}`, {
         name: optional("name"), status: optional("status"), ownerAgentId: optional("owner-agent"),
@@ -836,6 +676,39 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       return { data: await recordPilotAttempts(call, parseJson(await text(stdin), "stdin-json")) };
     case "policy list":
       return { data: await call("GET", "/v1/policy/rules") };
+    case "policy events":
+      return { data: await call("GET", withQuery("/v1/policy/events", {
+        rule: optional("rule"), lane: optional("lane"), limit: optional("limit"),
+      })) };
+    case "semon analytics":
+      return { data: await call("GET", "/v1/semon/analytics") };
+    case "factory analytics":
+      return { data: await call("GET", withQuery(flags.has("--summary") ? "/v1/analytics/summary" : "/v1/factory", {
+        range: optional("range"), from: optional("from"), to: optional("to"),
+        granularity: optional("granularity"), tz: optional("tz"),
+      })) };
+    case "owner-interactions summary":
+      return { data: await call("GET", "/v1/owner-interactions") };
+    case "pilot-attempts list":
+      return { data: await call("GET", withQuery("/v1/pilot-attempts", {
+        host: optional("host"), jobKind: optional("job-kind"), tier: optional("tier"), bucket: optional("bucket"), days: optional("days"),
+      })) };
+    case "adoption detail":
+      return { data: await call("GET", withQuery("/v1/adoption/detail", { kind: required("kind"), key: required("key") })) };
+    case "host list":
+      return { data: await call("GET", "/v1/hosts") };
+    case "wait list":
+      return { data: await call("GET", "/v1/waits") };
+    case "pr list":
+      return { data: await call("GET", "/v1/prs") };
+    case "github-pr list":
+      return { data: await call("GET", "/v1/github/prs") };
+    case "agent list":
+      return { data: await call("GET", "/v1/agents") };
+    case "run list":
+      return { data: await call("GET", "/v1/runs") };
+    case "m4 host list":
+      return { data: await call("GET", "/v1/m4/hosts") };
     case "reminder sync":
       if (!flags.has("--stdin-json")) throw new UsageError("reminder sync requires --stdin-json");
       return { data: await call("POST", "/v1/reminders/sync", parseJson(await text(stdin), "stdin-json")) };
@@ -1001,7 +874,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
     stdout.write(`${usage(program)}\n`);
     return 0;
   }
-  let json = false;
+  let json = argv.includes("--json");
   try {
     const parsed = parse(argv);
     json = parsed.json;
@@ -1173,18 +1046,35 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
     }
 
     if (db !== undefined && socket !== undefined) throw new UsageError("choose --db or --socket");
+    if (command === "mcp") {
+      const store = db === undefined ? undefined : PlatformStore.open(db, loadPlatformDisplayConfig(env));
+      try {
+        const handler = createOperatorMcpHandler({ store, socketPath: socket, local: flags.has("--local"), env, ssh });
+        await runStdioMcp(handler, { input: stdin, output: stdout });
+        return 0;
+      } finally {
+        store?.close();
+      }
+    }
+    const headers = platformCallerHeaders("cli", env);
     if (command === "goal audit-drift") {
       if (flags.has("--judge-config") && flags.get("--judge-config")?.trim() === "") throw new UsageError("--judge-config requires a non-empty path");
       const judgeConfig = flags.get("--judge-config");
       const request = { dryRun: flags.has("--dry-run"), ...(judgeConfig === undefined ? {} : { judgeConfig: resolve(judgeConfig) }) };
-      if (socket !== undefined || db === undefined) {
-        const result = await new PlatformApiClient(socket ?? defaultPlatformSocketPath(env)).request("POST", "/v1/goals/audit-drift", request);
+      const path = "/v1/goals/audit-drift";
+      if (db === undefined) {
+        const result = await new PlatformApiClient(socket ?? defaultPlatformSocketPath(env)).request("POST", path, request, headers);
         stdout.write(`${JSON.stringify(result)}\n`);
         return 0;
       }
-      const auditStore = PlatformStore.open(db ?? defaultPlatformDbPath(env), loadPlatformDisplayConfig(env));
-      try { stdout.write(`${JSON.stringify(await runGoalDriftAudit(auditStore, { ...request, env }))}\n`); return 0; }
-      finally { auditStore.close(); }
+      const auditStore = PlatformStore.open(db, loadPlatformDisplayConfig(env));
+      try {
+        const result = await dispatchPlatformRequest(auditStore, "POST", path, async () => request, undefined, undefined, { headers, env });
+        stdout.write(`${JSON.stringify(result.body)}\n`);
+        return 0;
+      } finally {
+        auditStore.close();
+      }
     }
     if (command === "pilot-attempts record" && db !== undefined) throw new UsageError("pilot-attempts record requires the platform socket");
     if (command === "owner-interactions collect") {
@@ -1209,10 +1099,12 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       const options = { baseUrl: required("base-url"), tokenFile: resolve(required("token-file")), endpoints: optional("endpoints") };
       const sync = async () => {
         if (flags.has("--dry-run")) return dryRunSemonAnalytics(options, fetcher);
-        if (db === undefined) return new PlatformApiClient(socketPath).request("POST", "/v1/semon/sync", options);
+        if (db === undefined) return new PlatformApiClient(socketPath).request("POST", "/v1/semon/sync", options, headers);
         const store = PlatformStore.open(db);
         try {
-          return await syncSemonAnalytics(store, options, { fetcher });
+          const result = await dispatchPlatformRequest(store, "POST", "/v1/semon/sync", async () => options,
+            undefined, undefined, { headers, env, semonFetch: fetcher });
+          return result.body;
         } finally {
           store.close();
         }
@@ -1266,7 +1158,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         : decisionSelfRequest !== undefined
         ? remote([...(json ? ["--json"] : []), "decision-self", "--stdin-json"], `${JSON.stringify(decisionSelfRequest)}\n`)
         : ownerRequest === undefined
-          ? remote(argv)
+          ? remote(argv, "", command === "decision link-goal" || command === "friction add" || command === "friction update" ? sessionThread : undefined)
           : remote([...(json ? ["--json"] : []), "goal-self", "--stdin-json"], `${JSON.stringify(ownerRequest)}\n`);
       stdout.write(result.stdout);
       stderr.write(result.stderr);
@@ -1277,16 +1169,17 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
     try {
       const client = new PlatformApiClient(socketPath);
       const call: Call = store === undefined
-        ? (method, path, data) => client.request(method, path, data)
-        : async (method, path, data) => (await dispatchPlatformRequest(store, method, path, async () => data)).body;
+        ? (method, path, data) => client.request(method, path, data, headers)
+        : async (method, path, data) => (await dispatchPlatformRequest(store, method, path, async () => data,
+          undefined, undefined, { headers, env })).body;
       let result: Result;
       if (command === "adoption collect") {
         result = await collectAdoption(call, flags, env, fetcher, (options) => {
           if (store !== undefined) return syncKirznerAdoption(store, options, env, fetcher);
-          return client.request<Awaited<ReturnType<typeof syncKirznerAdoption>>>("POST", collectKirznerSocketPath, options);
+          return client.request<Awaited<ReturnType<typeof syncKirznerAdoption>>>("POST", collectKirznerSocketPath, options, headers);
         }, (configFile, capturedAt) => {
           if (store !== undefined) return syncFeedPublications(store, configFile, capturedAt, env, fetcher);
-          return client.request<Awaited<ReturnType<typeof syncFeedPublications>>>("POST", collectFeedsSocketPath, { configFile, capturedAt });
+          return client.request<Awaited<ReturnType<typeof syncFeedPublications>>>("POST", collectFeedsSocketPath, { configFile, capturedAt }, headers);
         });
       } else if (feedRequest !== undefined) {
         result = { data: await callLaneFeedSelf(call, feedRequest.command, feedRequest.body) };
@@ -1302,7 +1195,10 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    stderr.write(json ? `${JSON.stringify({ error: message })}\n` : `${program}: ${message}\n`);
+    const failure = error instanceof UsageError
+      ? new PlatformApiError(400, message, "invalid_usage", `Run ${program} --help for command syntax.`)
+      : apiError(error);
+    stderr.write(json ? `${JSON.stringify({ ...failure.payload(), error: message })}\n` : `${program}: ${message}\n`);
     return error instanceof UsageError ? 2 : 1;
   }
 }
