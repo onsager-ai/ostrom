@@ -1544,7 +1544,7 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.match(css, /--glass-line: light-dark\(rgba\(0, 0, 0, \.08\), rgba\(255, 255, 255, \.14\)\)/);
   assert.match(css, /\.topbar \{[^}]*background: var\(--canvas\); border-bottom: none/);
   assert.match(css, /\.mobile-bar \{[^}]*background: var\(--surface\)/);
-  assert.match(css, /\.topbar \{[^}]*position: fixed; top: 0; left: 0; right: 0; z-index: 6; background: var\(--canvas\);[^}]*transform: translate3d\(0, 0, 0\)/);
+  assert.match(css, /\.topbar \{[^}]*position: fixed; top: 0; left: 0; right: 0; z-index: 10; background: var\(--canvas\);[^}]*transform: translate3d\(0, 0, 0\)/);
   assert.doesNotMatch(css, /\.(?:topbar|mobile-bar) \{[^}]*backdrop-filter/);
   assert.match(html, /"stroke-width": name === "back" \? "1\.5"/);
   assert.doesNotMatch(css, /(?:^|\n)\s*(?:html|body|#app)\s*\{[^}]*backdrop-filter/);
