@@ -4272,7 +4272,8 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   assert(system.indexOf("Newer failure stop") < system.indexOf("Real failure stop"));
   assert(system.indexOf("Real failure stop") < system.indexOf("Budget warning"));
   assert.doesNotMatch(system, /Draft CI alert|Draft failure stop|Foreign PR|mcp:launch|delegated-task|%3A|agents/);
-  snapshotAge.events.get("click")?.();
+  assert.match(snapshotAge.getAttribute("href") ?? "", /^#system\?tab=hosts&target=source%3A/);
+  browser.element("analytics-topbar-controls").querySelector(".analytics-info-btn")?.events.get("click")?.();
   const freshness = previewNodes(browser.element("freshness-sources"));
   assert(freshness.some(({ className, textContent }) => className === "freshness-status" && textContent === "Claude 3d old"));
   browser.element("freshness-close").events.get("click")?.();
