@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
+const MAX_POLLING_PAYLOAD_BYTES = 500_000;
 const internalTitle = "Approve the mobile release";
 const alertName = /Repeated failures on release #42/;
 const pendingRows = ".inbox-list .inbox-item";
@@ -168,6 +169,57 @@ async function replyDraftAndReturn(page) {
     "Canceling a draft should leave the fixture decision unchanged");
 }
 
+async function ownerDecisionExpiry(page, { now }) {
+  const decisionsPath = "/v1/decisions?status=all&authority=owner";
+  const decisions = await fixtureJson(page, decisionsPath);
+  const original = Array.isArray(decisions) && decisions.find(({ title }) => title === internalTitle);
+  fixture(original?.status === "pending" && original.authority === "owner",
+    "Preview needs a pending owner decision to exercise confirmation expiry");
+  const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
+  const confirmationToken = "fixture-expired";
+  const context = page.context();
+  const decisionsUrl = new URL(decisionsPath, page.url()).href;
+  await context.route((url) => url.href === decisionsUrl, (route) => route.fulfill({
+    json: decisions.map((decision) => decision.id === original.id ? { ...decision, expiresAt } : decision),
+  }));
+  await context.route("/v1/m4/confirmations", (route) => route.fulfill({ json: { confirmationToken } }));
+  await context.route(`/v1/m4/decisions/${encodeURIComponent(original.id)}/resolve`, (route) => route.fulfill({
+    status: 410, json: { error: "Confirmation expired", code: "decision_expired" },
+  }));
+
+  const title = link(page.locator(".pulse-decisions"), original.title);
+  await openDetail(page, title, original.title);
+  const detail = page.locator(".inbox-pane");
+  const due = detail.locator(`summary time[datetime="${expiresAt}"]`);
+  await due.waitFor();
+  assert.equal(await due.innerText(), `Due ${expiresAt.replace("T", " ").slice(0, 16)} UTC`);
+  const layout = () => assertFeedLayout(page, ".inbox-pane", "h2, h3, p, summary, .metadata, .acts, .confirm-strip, button, textarea");
+  await layout();
+
+  const reply = button(detail, "Reply…");
+  const draft = detail.getByRole("textbox", { name: "Reply to decision" });
+  const answer = "Preview-only expiry check";
+  await reply.click();
+  await draft.fill(answer);
+  await button(detail, "Send reply").click();
+  const confirmation = detail.locator(".confirm-strip");
+  await confirmation.getByText(`Answer: ${answer}`, { exact: true }).waitFor();
+  await layout();
+  await button(confirmation, "Confirm answer").click();
+  await detail.getByRole("alert").and(page.getByText("Confirmation expired", { exact: true })).waitFor();
+  await confirmation.waitFor({ state: "hidden" });
+  assert.equal(await detail.locator(".decision-controls").getByRole("button", { disabled: true }).count(), 0,
+    "Decision controls should be enabled after an expired confirmation");
+  await layout();
+  await reply.click();
+  await draft.waitFor();
+  await button(detail, "Cancel").click();
+
+  await pressBack(page, "app", "Home");
+  await at(page, "#home");
+  await title.click({ trial: true });
+}
+
 async function openHomeAlerts(page) {
   const disclosure = page.locator(".pulse-problems-btn");
   if (await disclosure.getAttribute("aria-expanded") !== "true") await disclosure.click();
@@ -297,16 +349,16 @@ async function lanesAndWorkers(page) {
   assert.equal(await workers.getAttribute("aria-pressed"), "true");
 }
 
-async function assertFeedLayout(page, selector) {
-  const findings = await page.locator(selector).evaluate((feed) => {
+async function assertFeedLayout(page, selector, elements = "article, p, strong, .pill, button, .task-row, .analytics-detail-row, .notice") {
+  const findings = await page.locator(selector).evaluate((feed, elements) => {
     const root = document.documentElement;
-    const clipped = [...feed.querySelectorAll("article, p, strong, .pill, button, .task-row, .analytics-detail-row, .notice")].filter((node) => {
+    const clipped = [...feed.querySelectorAll(elements)].filter((node) => {
       const bounds = node.getBoundingClientRect();
       return node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight
         || bounds.left < 0 || bounds.right > root.clientWidth;
     });
     return { overflow: root.scrollWidth > root.clientWidth, clipped: clipped.map((node) => node.textContent) };
-  });
+  }, elements);
   assert.deepEqual(findings, { overflow: false, clipped: [] });
 }
 
@@ -561,6 +613,7 @@ const journeys = [
   ["owner-all-titles", "#home", allDecisionTitles],
   ["owner-external-tab", "#home", externalShortcut],
   ["owner-reply-draft", "#home", replyDraftAndReturn],
+  ["owner-decision-expiry", "#home", ownerDecisionExpiry],
   ["alert-close", "#home", (page) => alertSheet(page, "close")],
   ["alert-back", "#home", (page) => alertSheet(page, "back")],
   ["delivery-today", "#home", deliveryToday],
@@ -572,6 +625,30 @@ const journeys = [
   ["system-source-freshness", "#home", sourceFreshness],
   ["phone-chrome", "#home", phoneChrome],
 ];
+
+function monitorPollingPayloads(page, origin) {
+  const reads = [];
+  const violations = [];
+  let largest = null;
+  const onResponse = (response) => {
+    const { origin: responseOrigin, pathname } = new URL(response.url());
+    if (responseOrigin !== origin || !pathname.startsWith("/v1/") || response.status() !== 200) return;
+    reads.push(response.body().catch(() => undefined).then((body) => {
+      if (!body) return; // The request can be aborted after the response headers arrive.
+      const bytes = body.byteLength;
+      if (!largest || bytes > largest.bytes) largest = { path: pathname, bytes };
+      if (bytes >= MAX_POLLING_PAYLOAD_BYTES) {
+        violations.push(`${pathname} returned ${bytes} bytes (must be under ${MAX_POLLING_PAYLOAD_BYTES} bytes)`);
+      }
+    }));
+  };
+  page.on("response", onResponse);
+  return async () => {
+    page.off("response", onResponse);
+    await Promise.all(reads);
+    return { largest, violations };
+  };
+}
 
 export async function captureJourneys(browser, candidateUrl, output, { viewport, now, timeZone }) {
   const results = [];
@@ -590,13 +667,17 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
     results.push(state);
     let context;
     let page;
+    let finishPayloads;
     try {
       context = await browser.newContext({ viewport, timezoneId: timeZone, locale: "en-US", baseURL: app.origin });
       page = await context.newPage();
       page.setDefaultTimeout(4_000);
+      finishPayloads = monitorPollingPayloads(page, app.origin);
       const errors = [];
-      if (check === wave3Feeds || check === v32Surfaces) {
+      if (check === wave3Feeds || check === v32Surfaces || check === ownerDecisionExpiry) {
         page.on("pageerror", (error) => errors.push(error.message));
+      }
+      if (check === wave3Feeds || check === v32Surfaces) {
         page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
         page.on("requestfailed", (request) => errors.push(`${request.method()} ${request.url()} failed`));
         page.on("response", (response) => {
@@ -614,7 +695,17 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
     } catch (error) {
       if (error instanceof FixtureMissing) state.status = "setup-error";
       state.error = error.message;
-      if (page && !page.isClosed()) {
+    }
+    try {
+      if (finishPayloads) {
+        const { largest, violations } = await finishPayloads();
+        state.largestPollingPayload = largest;
+        if (violations.length) {
+          state.status = "product-failure";
+          state.error = [...violations, state.error].filter(Boolean).join("\n");
+        }
+      }
+      if (state.error && page && !page.isClosed()) {
         state.hash = new URL(page.url()).hash;
         const screenshot = `journeys/${browserName}/${name}-${viewport.width}.png`;
         try {
