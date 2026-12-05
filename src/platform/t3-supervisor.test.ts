@@ -14,6 +14,7 @@ import { runPlatformCli } from "./cli.ts";
 import { loadPlatformHosts } from "./config.ts";
 import { evaluatePolicyAndHealth, readPlatformHealth } from "./policy-observer.ts";
 import { PlatformStore, t3AgentId } from "./store.ts";
+import type { T3ThreadSnapshot } from "./store.ts";
 import { reconcileT3HostOnce, T3HostSupervisor } from "./t3-supervisor.ts";
 
 const time = "2026-11-27T01:00:00.000Z";
@@ -320,6 +321,70 @@ test("reconciles separate hosts, projects live milestones, and rebuilds after bo
     store.close();
     await Promise.all([east.close(), west.close(), rm(directory, { recursive: true, force: true })]);
   }
+});
+
+test("yields between T3 write batches and preserves the final projection", async (t) => {
+  const threads = Array.from({ length: 5 }, (_, index) => idleThread("thread-" + index));
+  const mock = await mockHost("batched", { threads });
+  const store = PlatformStore.open(":memory:", { now: () => time });
+  const singleBatch = PlatformStore.open(":memory:", { now: () => time });
+  t.after(async () => {
+    store.close();
+    singleBatch.close();
+    await mock.close();
+  });
+  const client = new T3McpClient(mock.host, "fixture");
+  const now = () => new Date(later);
+  const apply = store.applyT3ThreadBatch.bind(store);
+  const visibleCounts: number[] = [];
+  t.mock.method(store, "applyT3ThreadBatch", (snapshots: readonly T3ThreadSnapshot[], observedAt: string) => {
+    apply(snapshots, observedAt);
+    setImmediate(() => visibleCounts.push(store.listAgents().length));
+  });
+
+  const state = await reconcileT3HostOnce(client, store, mock.host, { now, writeBatchSize: 2 });
+  assert.deepEqual(visibleCounts, [2, 4, 5]);
+  assert.equal(store.listRuns().length, 5);
+  assert.equal(state.lastReconciledAt, later);
+  assert.equal(state.partialCoverage, false);
+
+  const expected = await reconcileT3HostOnce(client, singleBatch, mock.host, { now, writeBatchSize: 5 });
+  assert.deepEqual(store.listAgents(), singleBatch.listAgents());
+  assert.deepEqual(store.listRuns(), singleBatch.listRuns());
+  assert.deepEqual(state, expected);
+});
+
+test("aborting between T3 write batches leaves reconciliation time and cursors unchanged", async (t) => {
+  const threads = [idleThread("missing")];
+  const mock = await mockHost("abort-batch", { threads });
+  const store = PlatformStore.open(":memory:");
+  t.after(async () => {
+    store.close();
+    await mock.close();
+  });
+  const client = new T3McpClient(mock.host, "fixture");
+  await reconcileT3HostOnce(client, store, mock.host, { now: () => new Date(time) });
+  store.setT3Cursor(mock.host.id, "thread.run_settled", "original");
+  store.setT3Cursor(mock.host.id, "pr.watch_wake", "keep-on-abort");
+  threads.splice(0, 1, ...Array.from({ length: 5 }, (_, index) => idleThread("thread-" + index)));
+
+  const controller = new AbortController();
+  const apply = store.applyT3ThreadBatch.bind(store);
+  const writes = t.mock.method(store, "applyT3ThreadBatch", (snapshots: readonly T3ThreadSnapshot[], observedAt: string) => {
+    apply(snapshots, observedAt);
+    setImmediate(() => controller.abort());
+  });
+  await assert.rejects(reconcileT3HostOnce(client, store, mock.host, {
+    now: () => new Date(later), writeBatchSize: 2, signal: controller.signal,
+    anchors: new Map([["thread.run_settled", "replacement"]]), resetCursors: true,
+  }), { name: "AbortError" });
+
+  assert.equal(writes.mock.callCount(), 1);
+  assert.deepEqual(store.listAgents().map(({ label, status }) => [label, status]),
+    [["missing", "idle"], ["thread-0", "idle"], ["thread-1", "idle"]]);
+  assert.equal(store.listT3HostStates()[0]?.lastReconciledAt, time);
+  assert.equal(store.getT3Cursor(mock.host.id, "thread.run_settled"), "original");
+  assert.equal(store.getT3Cursor(mock.host.id, "pr.watch_wake"), "keep-on-abort");
 });
 
 test("reconciles newly settled runs after downtime", async () => {
