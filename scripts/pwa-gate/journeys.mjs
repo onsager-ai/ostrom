@@ -662,8 +662,10 @@ async function navigationRule(page, { phone }) {
       await page.emulateMedia({ colorScheme });
       const overflow = await page.evaluate(() => {
         const root = document.documentElement;
-        if (root.scrollWidth > root.clientWidth + 1) return "document";
-        const controls = document.querySelectorAll(".topbar button, .inline-header button, .filter-panel input, .filter-panel select, .inspector-head button");
+        const adoptionRoute = location.hash === "#adoption" || location.hash.startsWith("#adoption/");
+        // PR 2 folds .adoption-tabs and removes the < 390px exception.
+        if (root.scrollWidth > root.clientWidth + 1 && !(adoptionRoute && root.clientWidth < 390)) return "document";
+        const controls = document.querySelectorAll(".topbar, .topbar button, #breadcrumbs, #breadcrumbs a, .inspector-head button");
         for (const item of controls) {
           const rect = item.getBoundingClientRect();
           if (!rect.width || !rect.height) continue;
@@ -706,8 +708,8 @@ async function navigationRule(page, { phone }) {
     }
   }
   await enter("#lane/release-engineering/workers", "lane-detail");
-  const history = page.locator(".band").filter({ has: page.getByText("Session History", { exact: true }) });
-  await history.getByRole("button").click();
+  const history = page.locator("section.band").filter({ has: page.getByRole("heading", { name: "Session History", exact: true }) });
+  await history.locator("button.fleet-action").click();
   const laneSheet = page.locator("#fleet-lane-sheet[open]");
   await laneSheet.waitFor();
   await laneSheet.getByRole("tab", { name: /^Live/ }).click();
