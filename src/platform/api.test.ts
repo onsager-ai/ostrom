@@ -12,6 +12,7 @@ import { offsetDay } from "./adoption.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
 import { dispatchPlatformRequest, PlatformApiClient, PlatformApiError, startPlatformApiServer, type AnalyticsSummaryResponse } from "./api.ts";
 import { availabilityReader } from "./availability.ts";
+import { loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
 import { unknownBuild } from "./build.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
 import type { generateOwnerDigest } from "./digest.ts";
@@ -45,7 +46,7 @@ async function fixture(
 ) {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-api-"));
   const socketPath = join(directory, "api.sock");
-  const store = PlatformStore.open(":memory:", { now });
+  const store = PlatformStore.open(":memory:", { now, ...loadPlatformDisplayConfig(env ?? {}) });
   const server = await startPlatformApiServer({ store, socketPath, fetchAccessJwks, semonFetch,
     ...(env === undefined ? { env: {
       ...process.env, OSTROM_PROMETHEUS_URL: undefined, OSTROM_ALERTMANAGER_URL: undefined, OSTROM_QUALITY_AUDITS_PATH: undefined,
@@ -163,9 +164,34 @@ test("the platform health summary includes Factory metrics", async (t) => {
   const { client } = await fixture(t);
   const { factory } = await client.request<{ factory: FactoryMetrics }>("GET", "/v1/health/summary");
   assert.equal(factory.ownerInteractionsPerUnit.value, null);
-  assert.equal(factory.ownerInteractionsPerUnit.s5BaselinePerDay, 53);
-  assert.match(factory.ownerInteractionsPerUnit.s5BaselineSource, /Brief #17/);
+  assert.equal(factory.ownerInteractionsPerUnit.s5BaselinePerDay, null);
+  assert.equal(factory.ownerInteractionsPerUnit.s5BaselineSource, null);
+  assert.equal(factory.ownerInteractionsPerUnit.s5BaselineLabel, null);
+  const range = await client.request<FactoryRangeMetrics>("GET", "/v1/factory?range=24h");
+  assert.equal(range.s5BaselinePerDay, null);
+  assert.equal(range.s5BaselinePerBucket, null);
   assert.equal(factory.dailySeries14d.length, 14);
+});
+
+test("dashboard and health expose only the configured display fields", async (t) => {
+  const { client } = await fixture(t, undefined, {
+    OSTROM_HOST_ALERT_OWNER: "Fleet",
+    OSTROM_DEFAULT_POLICY_OWNER: "Operations",
+    OSTROM_DECISION_DELIVERY_TARGET: "Decision desk",
+    OSTROM_LANE_REPO_ALIASES: '{"ops":["operations"]}',
+    OSTROM_DIGEST_MERGE_OWNERS: "example",
+    OSTROM_PROMPT_BASELINE_PER_DAY: "53",
+    OSTROM_PROMPT_BASELINE_LABEL: "Nov",
+  });
+  for (const path of ["/v1/dashboard", "/v1/health/summary"]) {
+    const { displayConfig, factory } = await client.request<{ displayConfig: Partial<PlatformDisplayConfig>; factory: FactoryMetrics }>("GET", path);
+    assert.deepEqual(displayConfig, {
+      hostAlertOwner: "Fleet", defaultPolicyOwner: "Operations", decisionDeliveryTarget: "Decision desk",
+      repoAliases: { ops: ["operations"] },
+    });
+    assert.equal(factory.ownerInteractionsPerUnit.s5BaselinePerDay, 53);
+    assert.equal(factory.ownerInteractionsPerUnit.s5BaselineLabel, "Nov");
+  }
 });
 
 test("health exposes source freshness, spend exposes Semon freshness, and hosts stay an array", async (t) => {
@@ -478,7 +504,7 @@ test("Factory ingestion accepts verified merges and aggregate owner interactions
 });
 
 test("Factory GET validates range, granularity and custom UTC boundaries", async (t) => {
-  const { client } = await fixture(t, () => "2026-11-03T08:20:00Z");
+  const { client } = await fixture(t, () => "2026-11-03T08:20:00Z", { OSTROM_PROMPT_BASELINE_PER_DAY: "53" });
   const get = (query = "") => client.request<FactoryRangeMetrics>("GET", `/v1/factory${query}`);
   const getAnalytics = (query: string): Promise<AnalyticsSummaryResponse> => client.request("GET", `/v1/analytics/summary${query}`);
   for (const [query, range, granularity, count] of [
@@ -1005,7 +1031,7 @@ test("friction API records and updates retro actions and validates filters and p
 });
 
 test("lane detail returns scoped live records, joined PR checks and a bounded timeline", async (t) => {
-  const { client, store } = await fixture(t);
+  const { client, store } = await fixture(t, undefined, { OSTROM_LANE_REPO_ALIASES: '{"crawlab":["crawlab-pro","crawlab-docs"]}' });
   const now = new Date();
   const at = (hoursAgo: number) => new Date(now.getTime() - hoursAgo * 3_600_000).toISOString();
   const lane = store.createLane({ slug: "crawlab", name: "Crawlab" });
@@ -1253,7 +1279,7 @@ test("the Unix API upserts individual rollups and applies a batch atomically", a
 
 test("dashboard serves the recorded full spend estimate and only live T3 requests", async (t) => {
   const { store, client } = await fixture(t);
-  type PlanSpend = { name: string; monthlyUsd: number; dailyUsd: number; todayUsd: number };
+  type PlanSpend = { name: string; planName: string; monthlyUsd: number; dailyUsd: number; todayUsd: number };
   const getDashboard = () => client.request<{
     generatedAt: string;
     spend: { windows: (Omit<DashboardSpendWindow, "methodTokens"> & { methodShares: SpendMethodShares | null })[];
@@ -1279,7 +1305,7 @@ test("dashboard serves the recorded full spend estimate and only live T3 request
     antigravity_views: { plan_amortized: { plan_name: "Fixture plan", monthly_plan_usd: 300,
       daily_prorated_usd: 10, today_prorated_usd: 0.5 } },
   });
-  const planSpend = { name: "Fixture plan", monthlyUsd: 300, dailyUsd: 10, todayUsd: 0.5 };
+  const planSpend = { name: "Fixture plan", planName: "Fixture plan", monthlyUsd: 300, dailyUsd: 10, todayUsd: 0.5 };
   assert.deepEqual((await getDashboard()).spend.planSpend, planSpend);
   assert.deepEqual((await getHealth()).planSpend, planSpend);
 

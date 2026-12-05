@@ -442,8 +442,9 @@ export interface FactoryMetrics {
     coverageStartAt: string | null;
     hostCount: number;
     source: "native_t3" | "pending_wait_fallback";
-    s5BaselinePerDay: number;
-    s5BaselineSource: string;
+    s5BaselinePerDay: number | null;
+    s5BaselineSource: string | null;
+    s5BaselineLabel?: string | null;
     value: number | null;
     responsesPerUnit: number | null;
     prevValue: number | null;
@@ -510,7 +511,9 @@ export interface FactoryRangeMetrics extends CalendarZone {
   from: string;
   to: string;
   granularity: typeof factoryGranularities[number];
-  s5BaselinePerBucket: number;
+  s5BaselinePerDay: number | null;
+  s5BaselinePerBucket: number | null;
+  s5BaselineLabel?: string | null;
   hourlyAvailable?: boolean;
   series: FactorySeriesBucket[];
   spendTimeZone: string;

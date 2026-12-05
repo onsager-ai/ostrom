@@ -7,7 +7,9 @@ import { buildGoalDriftSnapshot, parseGoalDriftVerdicts, runGoalDriftAudit } fro
 import { PlatformStore } from "./store.ts";
 
 function fixture(t: import("node:test").TestContext) {
-  const store = PlatformStore.open(":memory:", { now: () => "2026-12-04T00:30:00.000Z" });
+  const store = PlatformStore.open(":memory:", {
+    now: () => "2026-12-04T00:30:00.000Z", repoAliases: { sample: ["sample-app"] },
+  });
   t.after(() => store.close());
   const lane = store.createLane({ slug: "sample", name: "Sample" });
   const goal = store.setGoal({ laneId: lane.id, statement: "Ship work", metricName: "PRs", metricCurrent: 1,
@@ -27,11 +29,12 @@ test("snapshot includes open goals with measured values and excludes parked, ina
   assert.deepEqual(result.goals, []);
   const open = store.setGoal({ laneId: lane.id, statement: "Ship work", metricName: "PRs", metricCurrent: 1,
     metricTarget: 3, metricSource: "github:merged_prs:team/sample", weekStart: "2026-12-01" });
+  store.upsertGitHubMergedPrs([{ repository: "team/sample-app", number: 5, mergedAt: "2026-12-03T01:00:00Z" }]);
   const snapshot = buildGoalDriftSnapshot(store, { now: "2026-12-04T00:00:00Z" }).goals[0]!;
   assert.equal(snapshot.goalId, open.id);
   assert.equal(snapshot.measuredMetric?.value, 1);
   assert.equal(snapshot.measuredGap, 0);
-  assert.equal(snapshot.recentMergedPrs[0]!.number, 4);
+  assert.deepEqual(snapshot.recentMergedPrs.map(({ number }) => number), [5, 4]);
   assert.equal(snapshot.laneSlug, "sample");
 });
 

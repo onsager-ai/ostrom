@@ -1,18 +1,16 @@
 import { readSpendSummary } from "./budget-observer.ts";
+import { invertRepoAliases, type RepoAliases } from "./repo-aliases.ts";
 import { isOwnerPageAlert } from "./policy-observer.ts";
 import { weekOf, type PlatformStore } from "./store.ts";
 import type { Agent, Lane, T3ThreadPr } from "./types.ts";
 
 const dayMs = 86_400_000;
 const clockGraceMs = 60_000;
-const repositoryAliases = new Map([
-  ["agent-workbench", "awb"], ["crawlab-pro", "crawlab"], ["crawlab-docs", "crawlab"],
-  ["marvinzhang.dev", "kirzner"],
-]);
 const prKey = (repository: string, number: number) => `${repository.toLowerCase()}#${number}`;
 const threadKey = (hostId: string, threadId: string) => JSON.stringify([hostId, threadId]);
 
-function linkedPullRequests(store: PlatformStore, lane: Lane, agents: Agent[]) {
+function linkedPullRequests(store: PlatformStore, lane: Lane, agents: Agent[], aliases: RepoAliases) {
+  const repositoryAliases = invertRepoAliases(aliases);
   const slug = lane.slug.toLowerCase();
   const threads = new Set<string>();
   for (const agent of agents) {
@@ -60,7 +58,7 @@ function linkedPullRequests(store: PlatformStore, lane: Lane, agents: Agent[]) {
 type TimelineKind = "goal_updated" | "goal_completed" | "decision_created" | "decision_answered" | "decision_deferred"
   | "policy_alert" | "pr_wake" | "pr_merged";
 
-export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date) {
+export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, aliases = store.displayConfig.repoAliases) {
   const timestamp = now.getTime();
   const timeLimit = timestamp + clockGraceMs;
   const recent = (at: string | null, days: number) => {
@@ -91,7 +89,7 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date) {
   const newestByAgent = new Map<string, typeof liveRuns[number]["view"]>();
   for (const { run, view } of liveRuns) if (!newestByAgent.has(run.agentId)) newestByAgent.set(run.agentId, view);
   const activeRuns = [...newestByAgent.values()];
-  const prs = linkedPullRequests(store, lane, laneAgents);
+  const prs = linkedPullRequests(store, lane, laneAgents, aliases);
   const decisions = store.listDecisions({ laneId: lane.id }).filter((decision) => decision.status === "pending"
     || recent(decision.createdAt, 7) || recent(decision.decidedAt, 7));
   // Non-owner alerts stay out of owner-facing alerts; the timeline below retains them.

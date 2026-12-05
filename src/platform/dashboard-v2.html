@@ -1358,10 +1358,10 @@ dialog.fleet-inspector {
     if (days) return restHours ? `${days}d ${restHours}h` : `${days}d`;
     return restMinutes ? `${restHours}h ${restMinutes}m` : `${restHours}h`;
   }
-  function baselineBadge(promptsPerDay, baselinePerDay) {
-    if (promptsPerDay == null || baselinePerDay === 0) return undefined;
+  function baselineBadge(promptsPerDay, baselinePerDay, baselineLabel) {
+    if (promptsPerDay == null || !Number.isFinite(baselinePerDay) || baselinePerDay === 0) return undefined;
     const delta = Math.round((promptsPerDay / baselinePerDay - 1) * 100);
-    return pill(`${delta > 0 ? "+" : ""}${delta}% vs Nov`, delta > 0 ? "warn" : "good");
+    return pill(`${delta > 0 ? "+" : ""}${delta}% vs ${baselineLabel || "baseline"}`, delta > 0 ? "warn" : "good");
   }
   const money = (value) => Number.isFinite(value) ? usd.format(value) : "—";
   const words = (value) => (value ?? "—").replaceAll("_", " ");
@@ -2564,7 +2564,7 @@ dialog.fleet-inspector {
         item.style.setProperty("--trend-color", series.color);
         return item;
       }), ...(trendSelection.has("decisionPrompts") && !trendNormalized && Number.isFinite(s5PerBucket(data))
-        ? [group("span", "", el("i", "", "trend-baseline"), el("span", "Nov baseline"))] : []));
+        ? [group("span", "", el("i", "", "trend-baseline"), el("span", data.s5BaselineLabel ? `${data.s5BaselineLabel} baseline` : "Baseline"))] : []));
       const rows = data.series;
       const hasCount = active.some((series) => series.axis === "Count");
       const hasUsd = active.some((series) => series.axis === "USD");
@@ -2665,8 +2665,9 @@ dialog.fleet-inspector {
     draw();
     return root;
   }
-  const s5PerDay = (data) => data?.s5BaselinePerDay ?? (data?.granularity === "day" ? data.s5BaselinePerBucket : undefined) ?? 53;
-  const s5PerBucket = (data) => data.s5BaselinePerBucket ?? (data.granularity === "hour" ? 2.2 : s5PerDay(data));
+  const s5PerDay = (data) => data?.s5BaselinePerDay ?? (data?.granularity === "day" ? data.s5BaselinePerBucket : null) ?? null;
+  const s5PerBucket = (data) => data?.s5BaselinePerBucket
+    ?? (data?.granularity === "hour" && Number.isFinite(s5PerDay(data)) ? Number((s5PerDay(data) / 24).toFixed(1)) : s5PerDay(data));
   const metricRatio = (a, b) => `${number(a)}/${number(b)}`;
   const hasMetric = (goal) => typeof goal?.metricName === "string" && goal.metricName.trim() !== "" && goal.metricName.trim().toLowerCase() !== "unknown";
   function goalMetric(goal, withName = false) {
@@ -2711,16 +2712,18 @@ dialog.fleet-inspector {
     const hourly = data.granularity === "hour";
     const baseline = `${number(s5PerBucket(data))}/${hourly ? "hr" : "day"}`;
     const hourlyReference = hourly ? ` or ${baseline} in hourly chart buckets` : "";
+    const baselineLabel = data.s5BaselineLabel ? `${data.s5BaselineLabel} baseline` : "baseline";
+    const hasBaseline = Number.isFinite(dailyBaseline);
     const metrics = [
       kpi("Interactions / Unit", number(i.value), `${number(i.ownerInteractions)} interactions · ${number(i.shippedUnits)} units`, {
         unit: "per unit",
         description: "Owner messages and prompts per merged PR or completed goal. Lower means less owner involvement.",
         info: "Typed messages + card answers + secret prompts, divided by merged PRs + completed goals. Daily data can have partial coverage. Hourly totals require complete coverage. Unavailable if interactions are unobserved or output is zero.",
       }),
-      kpi("Decision Prompts", number(i.decisionPromptsPerDay), `${number(i.decisionPrompts)} prompts · ${number(i.observedDays)}d · Nov baseline ${baseline}`, {
-        unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay, dailyBaseline),
+      kpi("Decision Prompts", number(i.decisionPromptsPerDay), `${number(i.decisionPrompts)} prompts · ${number(i.observedDays)}d${hasBaseline ? ` · ${baselineLabel} ${baseline}` : ""}`, {
+        unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay, dailyBaseline, data.s5BaselineLabel),
         description: "Decision cards answered and secret prompts per day. Lower means fewer owner interruptions.",
-        info: `(Card answers + secret prompts) ÷ observed days. The Nov baseline is ${number(dailyBaseline)}/day${hourlyReference}. Hourly totals require complete coverage. Partial daily coverage uses the observed time.`,
+        info: `(Card answers + secret prompts) ÷ observed days.${hasBaseline ? ` The ${baselineLabel} is ${number(dailyBaseline)}/day${hourlyReference}.` : ""} Hourly totals require complete coverage. Partial daily coverage uses the observed time.`,
       }),
       kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} goals done`, {
         info: "Goals completed inside the range ÷ goals scheduled for overlapping UTC weeks on active lanes. The denominator includes goals set before the end of the range. Unavailable when no goals qualify.",
@@ -2849,7 +2852,7 @@ dialog.fleet-inspector {
     const since = exact ? el("time", exact) : null;
     if (since) since.setAttribute("datetime", exact);
     const facts = group("dl", "pulse-alert-facts",
-      group("div", "", el("dt", "Owner"), el("dd", owner)),
+      ...(owner ? [group("div", "", el("dt", "Owner"), el("dd", owner))] : []),
       group("div", "", el("dt", "Fix ETA"), el("dd", eta)),
       group("div", "", el("dt", timeLabel ?? "Since"), group("dd", "", el("span", since ? relative : "Time unknown"),
         ...(since ? [since] : []))),
@@ -2888,7 +2891,7 @@ dialog.fleet-inspector {
   }
   function pulseRow(problem, disclosure) {
     const { tone, label, owner, eta } = problem;
-    const text = `${label} · ${owner} · ${eta}`;
+    const text = [label, owner, eta].filter(Boolean).join(" · ");
     const row = button("", () => openPulseAlert(problem, row, disclosure), "pulse-row");
     row.setAttribute("aria-haspopup", "dialog");
     row.setAttribute("aria-controls", "pulse-alert-sheet");
@@ -2991,6 +2994,7 @@ dialog.fleet-inspector {
     ].filter(Boolean).join(" · ");
   }
   function pulseHostProblems(dashboard, add) {
+    const hostAlertOwner = dashboard.displayConfig?.hostAlertOwner || "";
     const metrics = dashboard.hostMetrics;
     const byHost = new Map((metrics?.hosts ?? []).map((host) => [host.host, host]));
     for (const { hostId, label, connectionState, lastError, lastEventAt, consecutiveFailures, detail } of dashboard.hosts ?? []) {
@@ -2998,7 +3002,7 @@ dialog.fleet-inspector {
       const host = label || hostId;
       const expired = connectionState === "auth_expired";
       add("critical", expired ? `${host} sign-in expired` : `${host} is offline`, {
-        owner: "Deming", detail, at: lastEventAt, timeLabel: "Last event",
+        owner: hostAlertOwner, detail, at: lastEventAt, timeLabel: "Last event",
         summary: lastError || (expired ? "The host’s sign-in has expired." : "Ostrom lost its connection to this host."),
         context: consecutiveFailures > 0 ? `${number(consecutiveFailures)} consecutive connection failures` : pulseHostContext(byHost.get(hostId)),
       });
@@ -3014,7 +3018,7 @@ dialog.fleet-inspector {
       const { host, diskPct, failedUnits } = metric;
       if (diskPct >= 85) addDisk(host, diskPct >= 92 ? "critical" : "watch");
       if (failedUnits > 0) add("critical", `${number(failedUnits)} failed ${failedUnits === 1 ? "service" : "services"} on ${host}`, {
-        owner: "Deming", summary: `${host} has ${number(failedUnits)} failed systemd ${failedUnits === 1 ? "unit" : "units"}.`,
+        owner: hostAlertOwner, summary: `${host} has ${number(failedUnits)} failed systemd ${failedUnits === 1 ? "unit" : "units"}.`,
         at: metrics.observedAt, timeLabel: "Last measured", context: pulseHostContext(metric),
       });
     }
@@ -3027,7 +3031,7 @@ dialog.fleet-inspector {
       } else {
         const label = pulseAlertName(name);
         add(tone, host ? `${label} on ${host}` : label, {
-          owner: "Deming", detail, summary: summary || `Host monitoring reported ${label}.`,
+          owner: hostAlertOwner, detail, summary: summary || `Host monitoring reported ${label}.`,
           at: startsAt, timeLabel: "Alert active", context: pulseHostContext(byHost.get(host)),
         });
       }
@@ -3036,7 +3040,7 @@ dialog.fleet-inspector {
       const metric = byHost.get(host);
       const disk = Number.isFinite(metric?.diskPct) ? `${Math.round(metric.diskPct)}%` : "";
       add(tone, disk ? `${host} disk ${disk} full` : `Low disk space on ${host}`, {
-        owner: "Deming", detail: alert?.detail,
+        owner: hostAlertOwner, detail: alert?.detail,
         summary: alert?.summary || (disk ? `${host} is using ${disk} of its root disk.` : `Host monitoring reported low disk space on ${host}.`),
         at: alert?.startsAt ?? metrics.observedAt, timeLabel: alert?.startsAt ? "Alert active" : "Last measured",
         context: pulseHostContext(metric),
@@ -3119,11 +3123,12 @@ dialog.fleet-inspector {
         if (budgets.has(key)) continue;
         budgets.add(key);
       }
-      const lane = alertLane(alert, lanes) ?? lanes.find(({ slug }) => slug === detail?.laneSlug);
+      const lane = alertLane(alert, lanes, dashboard.displayConfig?.repoAliases) ?? lanes.find(({ slug }) => slug === detail?.laneSlug);
       const prUrl = githubPr(`https://github.com/${detail?.repository}/pull/${detail?.number}`);
       const pr = prUrl ? { href: prUrl, number: detail.number } : undefined;
       const label = isBudget ? tone === "critical" ? "Budget cap reached" : "Spend near budget cap" : policyLabels[ruleCode] ?? pulseAlertName(ruleCode);
-      const owner = ruleCode === "host_limits" ? "Deming" : lane?.name ?? "Coase";
+      const owner = ruleCode === "host_limits" ? dashboard.displayConfig?.hostAlertOwner || ""
+        : lane?.name ?? (dashboard.displayConfig?.defaultPolicyOwner || "");
       const context = detail?.consecutiveFailures > 0
         ? `${number(detail.consecutiveFailures)} consecutive failed heads`
         : detail?.failureCount > 0 ? `${number(detail.failureCount)} consecutive failures` : "";
@@ -3220,7 +3225,7 @@ dialog.fleet-inspector {
       hero.dataset.tone = tone;
       if (problems.length) {
         const first = problems[0];
-        const preview = `${first.label} · ${first.owner}`;
+        const preview = [first.label, first.owner].filter(Boolean).join(" · ");
         const more = problems.length > 1 ? `+${number(problems.length - 1)}` : "";
         const count = `${number(problems.length)} ${problems.length === 1 ? "alert" : "alerts"}`;
         problemsButton.setAttribute("aria-label", `${count}: ${preview}`);
@@ -3478,28 +3483,28 @@ dialog.fleet-inspector {
       return !(draft ?? detail?.isDraft);
     }).sort((a, b) => Number(policySeverity(a) === "warn") - Number(policySeverity(b) === "warn") || newestFirst(a, b));
   }
-  function alertRows(alerts, lanes) {
+  function alertRows(alerts, lanes, aliases) {
     return alerts.map((alert) => {
       const severity = policySeverity(alert);
-      const lane = lanes && alertLane(alert, lanes);
+      const lane = lanes && alertLane(alert, lanes, aliases);
       const { repository, number: prNumber } = alert.detail ?? {};
       const href = lanes && githubPr(`https://github.com/${repository}/pull/${prNumber}`);
       return opsRow(alert.summary, "", pill(severity === "err" ? "Critical" : "Warning", severity), age(alert.createdAt),
         ...(href ? [link(`Open PR #${prNumber}`, href)] : []), ...(lane ? [link(lane.name, laneHref(lane))] : []));
     });
   }
-  function repositoryLane(repository, lanes) {
+  function repositoryLane(repository, lanes, aliases = {}) {
     const basename = typeof repository === "string" ? repository.split("/").at(-1).toLowerCase() : "";
-    const aliases = { "agent-workbench": "awb", "crawlab-pro": "crawlab", "crawlab-docs": "crawlab" };
+    const byRepository = new Map(Object.entries(aliases).flatMap(([slug, repos]) => repos.map((repo) => [repo, slug])));
     return lanes.find(({ slug }) => slug.toLowerCase() === basename)
-      ?? lanes.find(({ slug }) => slug.toLowerCase() === aliases[basename]);
+      ?? lanes.find(({ slug }) => slug.toLowerCase() === byRepository.get(basename));
   }
-  function alertLane(alert, lanes) {
+  function alertLane(alert, lanes, aliases) {
     return lanes.find(({ id }) => id === alert.laneId)
       ?? lanes.find(({ ownerAgentId }) => ownerAgentId && ownerAgentId === alert.detail?.agentId)
-      ?? repositoryLane(alert.detail?.repository, lanes);
+      ?? repositoryLane(alert.detail?.repository, lanes, aliases);
   }
-  const laneAlerts = (lane, lanes, alerts) => alerts.filter((alert) => alertLane(alert, lanes)?.id === lane.id);
+  const laneAlerts = (lane, lanes, alerts, aliases) => alerts.filter((alert) => alertLane(alert, lanes, aliases)?.id === lane.id);
   async function readOperations(healthPath = "/v1/health/summary") {
     const [health, digest, friction, linkedPrs] = await Promise.all([
       read(healthPath), readDigest(), read("/v1/friction?status=open"), read("/v1/prs"),
@@ -3649,7 +3654,7 @@ dialog.fleet-inspector {
           ? `${uptimeLabel(uptime)} over 24h · ${uptimeLabel(availability.targetPct)} target` : "Uptime data unavailable.")),
         band("Source Freshness", sources.length ? group("ul", "freshness-sources",
           ...sources.map((entry) => freshnessRow(freshnessAge(entry, now), entry.source))) : note("Source freshness unavailable.")));
-      panels[1].replaceChildren(opsBand("Policy Alerts", alertRows(alerts, lanes), "No active policy alerts."),
+      panels[1].replaceChildren(opsBand("Policy Alerts", alertRows(alerts, lanes, health.displayConfig?.repoAliases), "No active policy alerts."),
         ...(hostAlerts.length ? [opsBand("Host Alerts", hostAlertRows(hostAlerts))] : []),
         opsBand("Open Friction", frictionRows(friction), "No open friction."));
       panels[2].replaceChildren(opsBand("Stalled Runs", runRows(health.stalledRuns, health.agents, stalledIds), "No stalled runs."),
@@ -3854,7 +3859,7 @@ dialog.fleet-inspector {
       }
     });
   }
-  function analyticsChart({ key, label, color, bars, format = number, coverageText, syncAt }, rows, prior, select, baseline, timeZone, defaultIndex) {
+  function analyticsChart({ key, label, color, bars, format = number, coverageText, syncAt }, rows, prior, select, baseline, timeZone, defaultIndex, baselineLabel) {
     const card = group("section", "band analytics-multiple", el("h2", label));
     if (coverageText) card.append(note(coverageText));
     card.dataset.metric = key;
@@ -3919,7 +3924,10 @@ dialog.fleet-inspector {
     const readout = el("div", "", "analytics-readout");
     readout.setAttribute("aria-live", "polite");
     card.append(group("div", "analytics-axes", yAxis, plot, xAxis), readout);
-    if (Number.isFinite(baseline)) card.append(note(`Dotted line · Fixed Nov baseline ${number(baseline)} per bucket`));
+    if (Number.isFinite(baseline)) {
+      const reference = baselineLabel ? `Fixed ${baselineLabel} baseline` : "Baseline";
+      card.append(note(`Dotted line · ${reference} ${number(baseline)} per bucket`));
+    }
     function inspect(index) {
       selected = index;
       const row = rows[index];
@@ -3946,7 +3954,7 @@ dialog.fleet-inspector {
     }
     return { card, inspect };
   }
-  function analyticsMultiples(definitions, rows, prior, selection, { timeZone = "UTC", timeZoneOffset, baseline } = {}) {
+  function analyticsMultiples(definitions, rows, prior, selection, { timeZone = "UTC", timeZoneOffset, baseline, s5BaselineLabel } = {}) {
     if (!rows.length) return analyticsGrid(...definitions.map((metric) => analyticsChart(metric, rows, prior).card));
     let index = rows.findIndex(({ bucket }) => bucket === selection.bucket);
     if (index < 0) index = latestCompleteIndex(rows);
@@ -3961,7 +3969,7 @@ dialog.fleet-inspector {
     const shortDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
     const day = (display) => shortDay.format(new Date(display.slice(0, 10)));
     const cards = definitions.map((metric) => analyticsChart(metric, rows, prior, select,
-      metric.key === "decisionPrompts" ? baseline : null, timeZone, latestCompleteIndex(rows)));
+      metric.key === "decisionPrompts" ? baseline : null, timeZone, latestCompleteIndex(rows), s5BaselineLabel));
     function inspect() {
       const row = rows[index];
       const priorBucket = prior[index];
@@ -3991,7 +3999,8 @@ dialog.fleet-inspector {
       : `Comparing ${delta.completeDays} complete ${delta.completeDays === 1 ? "day" : "days"} vs prior ${delta.completeDays} in ${zone} · today excluded`,
     "muted description analytics-compare-note");
   function analyticsDelivery(factory, delivery, rows, prior, selection) {
-    const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c } = factory;
+    const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c, s5BaselineLabel: label } = factory;
+    const baseline = s5PerDay(factory);
     const through = factory.hourlyAvailable !== true && i.observedThroughAt
       ? ` · through ${i.observedThroughAt.slice(11, 16)}Z` : "";
     const delta = prior.length ? delivery.completeDelta : null;
@@ -4009,7 +4018,9 @@ dialog.fleet-inspector {
           { badge: completeDayBadge(delta, "interactionsPerUnit", "priorInteractionsPerUnit", true) }),
         kpi("Decision Prompts", number(i.decisionPromptsPerDay), i.decisionPromptsPerDay === null
           ? `${i.missingReason ?? "No owner interactions in this range"}${i.missingSince ? ` since ${timestamp(i.missingSince)}` : ""}`
-          : `Fixed Nov baseline · ${number(s5PerDay(factory))}/day${through}`,
+          : Number.isFinite(baseline)
+            ? `${label ? `Fixed ${label} baseline` : "Baseline"} · ${number(baseline)}/day${through}`
+            : `Daily average${through}`,
           { unit: "/ day", badge: completeDayBadge(delta, "decisionPrompts", "priorDecisionPrompts", true) }),
         kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} completed · ${c.medianHours == null ? "no timed goals" : `${hoursText(c.medianHours)} median cycle`}`)),
       analyticsMetaNote(bucketZoneLabel(factory)),
@@ -4074,7 +4085,14 @@ dialog.fleet-inspector {
     const change = Math.round((current - prior) * 10) / 10 || 0;
     return pill(`${change > 0 ? "+" : ""}${number(change)} pp${suffix}`, change > 0 ? "good" : change < 0 ? "warn" : "");
   }
-  function liveSemonSpend(semonResult) {
+  function semonNotConnected(dashboard, result, digest) {
+    const data = result.data;
+    return !result.unavailable && !dashboard?.hasSemonDigest && !digest
+      && !dashboard?.sourceFreshness?.some(({ group }) => group === "semon")
+      && !data?.snapshots?.length && !data?.tasks && !data?.spend && !data?.checkpoints && !data?.completeness && !data?.pilotAttempts;
+  }
+  function liveSemonSpend(semonResult, notConnected) {
+    if (notConnected) return analyticsCard("Semon · Not connected (optional)");
     const title = "Live Semon Spend & Pricing Coverage";
     const spend = semonResult.data?.spend;
     if (!spend) return analyticsCard(title, note(semonResult.unavailable
@@ -4101,6 +4119,7 @@ dialog.fleet-inspector {
     const { spend: estimate, sourceFreshness } = dashboard;
     const { spend } = factory;
     const { digest } = cost;
+    const notConnected = semonNotConnected(dashboard, semonResult, digest);
     const exactCoverage = digest?.pricingCoverage?.exactPct;
     const exactShare = Number.isFinite(exactCoverage) ? `${number(exactCoverage)}% exact-priced` : null;
     const spendZone = factory.spendTimeZone ?? factory.timeZone ?? "UTC";
@@ -4155,7 +4174,8 @@ dialog.fleet-inspector {
         kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage)
           ? `Of all digest tokens priced by any method${exactShare ? ` · ${exactShare}` : ""} · ${digestWindow}`
           : pricedShare === null ? "cause unknown" : `Of all recorded steps priced · ${rangeScope}`, { badge: pricingBadge })),
-      ...(semonResult.unavailable || (!semonResult.missing && semonResult.data) ? [liveSemonSpend(semonResult)] : []),
+      ...(notConnected || semonResult.unavailable || (!semonResult.missing && semonResult.data)
+        ? [liveSemonSpend(semonResult, notConnected)] : []),
       analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
       ...(factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })]
@@ -4170,7 +4190,7 @@ dialog.fleet-inspector {
         breakdown("Top Models", drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), `${digestScope}. ${priorAverage}`),
         breakdown("By Route & Access", (digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
           `${route} · ${words(access)}`, money(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`))), digestScope),
-        analyticsCard("Google AI Ultra · plan allocation",
+        analyticsCard(plan?.planName ? `${plan.planName} · plan allocation` : "Plan allocation",
           note(plan ? `${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${money(plan.todayUsd)} today`
             : "Plan allocation unavailable."),
           ...(quota && Number.isFinite(quota.quotaPct) ? [note(`${number(quota.quotaPct)}% weekly quota used`)] : []),
@@ -4252,15 +4272,16 @@ dialog.fleet-inspector {
     const daemon = dashboard?.hostMetrics?.semonMaterializeDaemon;
     const freshness = audit && freshnessAge(audit, Date.now());
     const auditTone = { fresh: "good", stale: "err", missing: "warn", error: "err" };
+    const notConnected = !daemon && semonNotConnected(dashboard, semonResult);
     return analyticsCard("Pipeline & Audit Freshness",
-      daemon ? analyticsDetailRow("Semon materialize daemon",
+      ...(notConnected ? [note("Semon: Not connected (optional)")] : [daemon ? analyticsDetailRow("Semon materialize daemon",
         pill(daemon.restarts1h === null ? "Alert firing" : `${number(daemon.restarts1h)} ${daemon.restarts1h === 1 ? "restart" : "restarts"} / 1h`,
           daemon.alertActive ? "err" : daemon.exceedsThreshold ? "warn" : "good"),
         daemon.cause || "cause unknown",
         `Alert rule: ${daemon.alertRule}${daemon.alertThreshold1h == null ? "" : ` (>${daemon.alertThreshold1h}/1h)`}`)
         : analyticsDetailRow("Semon materialize daemon", pill("Not connected"),
           "Prometheus daemon telemetry is not reporting yet — restarts appear automatically once connected."),
-      checkpointLagRow(semonResult, dashboard?.sourceFreshness),
+      checkpointLagRow(semonResult, dashboard?.sourceFreshness)]),
       ...(freshness ? [analyticsDetailRow("Dated quality audit",
         pill(`${freshnessLabels[freshness.status] ?? "Fresh"}${freshness.timestamp === null ? "" : ` · ${freshness.relative}`}`, auditTone[freshness.status]),
         freshness.cause || "cause unknown", "Alerts after 7 days")] : []));
@@ -4670,6 +4691,7 @@ dialog.fleet-inspector {
       const [factory, summary, dashboard, adoption, semonResult] = result;
       if (data && sameData(data[0], factory) && sameData(data[1], summary)
         && sameData(data[2].spend, dashboard.spend) && sameData(data[2].sourceFreshness, dashboard.sourceFreshness)
+        && data[2].hasSemonDigest === dashboard.hasSemonDigest
         && sameData(data[2].hostMetrics?.semonMaterializeDaemon, dashboard.hostMetrics?.semonMaterializeDaemon)
         && sameData(data[3], adoption) && sameData(data[4], semonResult)) return;
       data = result;
@@ -4825,7 +4847,7 @@ dialog.fleet-inspector {
 
   const decisionConfirmLabels = { approve: "Confirm answer", defer: "Confirm defer", reject: "Confirm rejection" };
   const decisionDeliveryLabels = {
-    pending: "Delivery pending", pending_retry: "Delivery pending retry", delivered: "Delivered to Chief of Staff",
+    pending: "Delivery pending", pending_retry: "Delivery pending retry",
   };
   function decisionError(error) {
     if (error.code === "confirmation_required") return "Invalid confirmation. Start again.";
@@ -4840,8 +4862,10 @@ dialog.fleet-inspector {
     return Boolean(container.querySelector(".decision-reply"))
       || [...container.querySelectorAll("section")].some(({ dataset }) => dataset.confirming === "true");
   }
-  function decisionControls(decision, onRecorded) {
-    const delivery = decisionDeliveryLabels[decision.ownerDeliveryStatus];
+  function decisionControls(decision, onRecorded, decisionDeliveryTarget) {
+    const delivery = decision.ownerDeliveryStatus === "delivered"
+      ? decisionDeliveryTarget ? `Delivered to ${decisionDeliveryTarget}` : "Delivered"
+      : decisionDeliveryLabels[decision.ownerDeliveryStatus];
     const pending = proxyAuth && decision.authority === "owner" && decision.status === "pending";
     if (!pending && !delivery) return null;
     const controls = el("div", "", "acts");
@@ -4987,6 +5011,7 @@ dialog.fleet-inspector {
     let decisions;
     let reminders;
     let lanes = [];
+    let decisionDeliveryTarget;
     const folders = [["pending", "Pending"], ["deferred", "Deferred"], ["resolved", "History"], ["reminders", "Reminders"]];
     const folderControls = responsiveSegments("decision-folders-menu", "Decision folders", folders, tab, (value) => {
       if (reading) {
@@ -5077,7 +5102,7 @@ dialog.fleet-inspector {
           folderControls.select(tab);
           selected = record.id;
           renderInbox(true);
-        });
+        }, decisionDeliveryTarget);
         pane.append(header, recommendation, ...(controls ? [controls] : []), details);
       }
       if (focusPane) {
@@ -5088,9 +5113,12 @@ dialog.fleet-inspector {
     }
     renderInbox();
     list.dataset.skeleton = "inbox";
-    load(list, () => Promise.all([read("/v1/lanes"), read("/v1/reminders"), read(decisionsPath)]), (data) => {
+    load(list, () => Promise.all([read("/v1/lanes"), read("/v1/reminders"), read(decisionsPath),
+      read("/v1/health/summary").catch((error) => { if (error.sessionEnded) throw error; })]), (data) => {
       if (decisionConfirmationOpen(pane)) return;
+      const health = data[3];
       [lanes, reminders, decisions] = data;
+      decisionDeliveryTarget = health?.displayConfig?.decisionDeliveryTarget;
       if (itemKind === "decision") {
         const active = decisions.find(({ id }) => id === itemId);
         if (active) tab = active.status === "pending" || active.status === "deferred" ? active.status : "resolved";
@@ -5194,7 +5222,7 @@ dialog.fleet-inspector {
     }
     const alerts = policyAlerts(health.policyAlerts ?? [], githubPrs(health.githubPrs, linkedPrs));
     const directory = lanes.map((lane) => ({ lane, goal: unfinished.get(lane.id) ?? completed.get(lane.id),
-      decisions: openDecisions(decisions, lane), alerts: laneAlerts(lane, lanes, alerts) }));
+      decisions: openDecisions(decisions, lane), alerts: laneAlerts(lane, lanes, alerts, health.displayConfig?.repoAliases) }));
     const { laneByAgent } = fleetScope(lanes, health.agents);
     return { directory, health, entries: fleetFocus(directory, health, laneByAgent, now) };
   }
@@ -6210,18 +6238,21 @@ dialog.fleet-inspector {
       toggle.textContent = expanded ? "Show fewer" : `Show all (${number(rows.length)})`;
       toggle.setAttribute("aria-expanded", String(expanded));
     }
-    return (result) => {
-      if (previous && sameData(previous, result)) return;
-      previous = result;
+    return (result, health) => {
+      const notConnected = semonNotConnected(health, result);
+      const state = { ...result, notConnected };
+      if (previous && sameData(previous, state)) return;
+      previous = state;
       snapshot = result.data?.tasks;
-      board.hidden = !snapshot && !result.unavailable && !result.data;
+      board.hidden = !notConnected && !snapshot && !result.unavailable && !result.data;
       if (board.hidden) {
         board.replaceChildren();
         return;
       }
       const heading = el("h2", "Tasks");
       if (!snapshot) {
-        board.replaceChildren(heading, note(result.unavailable ? "Task summary unavailable right now." : "No task snapshot synced yet."));
+        board.replaceChildren(heading, note(notConnected ? "Not connected · optional Semon integration"
+          : result.unavailable ? "Task summary unavailable right now." : "No task snapshot synced yet."));
         if (result.unavailable && result.data) board.append(savedFeedNote(result, "Semon data"));
         return;
       }
@@ -6445,7 +6476,7 @@ dialog.fleet-inspector {
       } else {
         bulletin.remove();
       }
-      renderTasks(semon);
+      renderTasks(semon, result.health);
     }, "Loading…", () => renderTasks(savedSemonAnalytics(true)));
   }
   function isOwnerAlert({ ruleCode, detail }) {
@@ -6502,7 +6533,7 @@ dialog.fleet-inspector {
       const lanes = [...digest.sections.lanes.filter(({ id }) => id !== lane.id), lane];
       const goal = currentWeekGoal ?? digest.sections.lanes.find(({ id }) => id === lane.id)?.goal;
       const decisions = openDecisions([...new Map([...health.pendingOwnerDecisions, ...detail.decisions].map((item) => [item.id, item])).values()], lane);
-      const scopedAlerts = laneAlerts(lane, lanes, alerts);
+      const scopedAlerts = laneAlerts(lane, lanes, alerts, health.displayConfig?.repoAliases);
       const { laneByAgent } = fleetScope(lanes, health.agents);
       const agents = health.agents.filter(({ id, laneId }) => id === lane.ownerAgentId || laneId === lane.id || laneByAgent.get(id)?.id === lane.id)
         .sort((a, b) => Number(b.id === lane.ownerAgentId) - Number(a.id === lane.ownerAgentId) || a.label.localeCompare(b.label));
@@ -6511,14 +6542,14 @@ dialog.fleet-inspector {
       const runs = health.activeRuns.filter(({ agentId, laneId }) => laneId === lane.id || assigned.has(agentId));
       const labels = hostLabels(health);
       const linked = new Set(detail.prs.map(githubPrKey));
-      const scopedPrs = prs.filter((pr) => linked.has(githubPrKey(pr)) || repositoryLane(pr.repository, lanes)?.id === lane.id);
+      const scopedPrs = prs.filter((pr) => linked.has(githubPrKey(pr)) || repositoryLane(pr.repository, lanes, health.displayConfig?.repoAliases)?.id === lane.id);
       const now = Date.now();
       const { sessions, unmatched } = trackFleetSessions(health, now);
       const tracked = sessions.filter(({ agent }) => assigned.has(agent.id));
       const wait = unmatched.find((item) => waitOwner(item, health, lanes).laneId === lane.id);
       const laneRuns = fleetLaneSessions({ lane, goal, sessions: tracked, decisions,
         merged: new Set([
-          ...(health.mergedPrsToday ?? []).filter(({ repository }) => repositoryLane(repository, lanes)?.id === lane.id),
+          ...(health.mergedPrsToday ?? []).filter(({ repository }) => repositoryLane(repository, lanes, health.displayConfig?.repoAliases)?.id === lane.id),
           ...scopedPrs.filter(({ mergedAt, mergedCheckedAt }) => {
             const at = Date.parse(mergedAt ?? mergedCheckedAt);
             return at <= now && zoneDay(at, viewerTimeZone) === zoneDay(now, viewerTimeZone);

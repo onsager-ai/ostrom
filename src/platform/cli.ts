@@ -22,7 +22,7 @@ import type { KirznerCollectionOptions } from "./adoption.ts";
 import { remoteTransport } from "./cli-transport.ts";
 import type { SshRunner } from "./cli-transport.ts";
 import { defaultConnectorT3TokenPath, defaultHostsConfigPath, loadAdoptionProducts, loadAdoptionTokens,
-  loadPlatformHosts, loadTrackedRepos } from "./config.ts";
+  loadPlatformDisplayConfig, loadPlatformHosts, loadTrackedRepos } from "./config.ts";
 import type { PlatformT3Host } from "./config.ts";
 import { defaultLocalT3Url } from "./connector-state.ts";
 import { authorizeConnectorT3, defaultT3OAuthTimeoutMs, revokeConnectorT3Token } from "./connector-t3-oauth.ts";
@@ -905,7 +905,7 @@ function collectLocalOwnerInteractions(store: PlatformStore, { t3StateDb, localH
 async function serve(dbPath: string, socketPath: string, hosts: readonly PlatformT3Host[] | undefined,
   tokensDir: string, started: () => void, githubPollMs: number | undefined, semonBin: string | undefined,
   factory: FactoryPolling, env: NodeJS.ProcessEnv, connectorListen?: string, connectorHost?: string): Promise<void> {
-  const store = PlatformStore.open(dbPath);
+  const store = PlatformStore.open(dbPath, loadPlatformDisplayConfig(env));
   try {
     const server = await startPlatformApiServer({ store, socketPath, env, connectorListen, connectorHost });
     let supervisor: T3HostSupervisor | undefined;
@@ -1172,7 +1172,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         stdout.write(`${JSON.stringify(result)}\n`);
         return 0;
       }
-      const auditStore = PlatformStore.open(db ?? defaultPlatformDbPath(env));
+      const auditStore = PlatformStore.open(db ?? defaultPlatformDbPath(env), loadPlatformDisplayConfig(env));
       try { stdout.write(`${JSON.stringify(await runGoalDriftAudit(auditStore, { ...request, env }))}\n`); return 0; }
       finally { auditStore.close(); }
     }
@@ -1263,7 +1263,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       return result.status ?? 1;
     }
 
-    const store = db === undefined ? undefined : PlatformStore.open(db);
+    const store = db === undefined ? undefined : PlatformStore.open(db, loadPlatformDisplayConfig(env));
     try {
       const client = new PlatformApiClient(socketPath);
       const call: Call = store === undefined

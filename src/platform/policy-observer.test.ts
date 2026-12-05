@@ -11,7 +11,9 @@ test("maps the marvinzhang.dev repository to the Kirzner lane", (t) => {
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());
   const kirzner = store.createLane({ slug: "kirzner", name: "Kirzner" });
-  assert.equal(laneForRepositoryName("marvinzhang.dev", new Map([["kirzner", kirzner]])), kirzner);
+  const lanes = new Map([["kirzner", kirzner]]);
+  assert.equal(laneForRepositoryName("marvinzhang.dev", lanes), undefined);
+  assert.equal(laneForRepositoryName("marvinzhang.dev", lanes, { kirzner: ["marvinzhang.dev"] }), kirzner);
 });
 
 test("goal drift is always chief PM triage and never an owner page", () => {
@@ -322,7 +324,7 @@ test("GitHub draft state overrides linked T3 metadata and clears PR alerts", (t)
 
 test("refreshes open CI alert attribution without adding friction", (t) => {
   let clock = now;
-  const store = PlatformStore.open(":memory:", { now: () => clock });
+  const store = PlatformStore.open(":memory:", { now: () => clock, repoAliases: { crawlab: ["crawlab-pro"] } });
   t.after(() => store.close());
   const repository = "org/crawlab-pro";
   store.reconcileT3Host({ hostId: "east", label: "East", mcpUrl: "https://t3.example/mcp", originNamespace: null,

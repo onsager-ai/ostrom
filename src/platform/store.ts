@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { T3ThreadListItem } from "../connectors/t3/index.ts";
 import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
-import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
+import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
 import { canonicalJson, externalDecisionDigest, isExternalDecisionEvidence } from "./external-inbox-protocol.ts";
 import type { ExternalChoice } from "./external-inbox-protocol.ts";
@@ -76,10 +76,6 @@ interface PilotAttemptFilters {
   bucket?: string | undefined;
   days?: number | undefined;
 }
-
-const s5PromptBaselinePerDay = 53;
-const s5PromptBaselineSource =
-  "Brief #17 (vsm-agent-system-audit.md, Nov 26-29 UTC: 160 S5 prompts / 72h = 53.3/day; fact-check floor >=57.3/day)";
 
 export class DecisionStateError extends Error {
   constructor(id: string, status: DecisionStatus, action: string) {
@@ -1162,12 +1158,15 @@ export class PlatformStore {
   private readonly clock: () => Date | string;
   private inbox: ExternalInboxStore | undefined;
 
-  private constructor(db: DatabaseSync, clock: () => Date | string) {
+  readonly displayConfig: Readonly<PlatformDisplayConfig>;
+
+  private constructor(db: DatabaseSync, clock: () => Date | string, displayConfig: Partial<PlatformDisplayConfig> = {}) {
+    this.displayConfig = { ...loadPlatformDisplayConfig({}), ...displayConfig };
     this.db = db;
     this.clock = clock;
   }
 
-  static open(path: string, opts: { now?: () => Date | string } = {}): PlatformStore {
+  static open(path: string, opts: Partial<PlatformDisplayConfig> & { now?: () => Date | string } = {}): PlatformStore {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     const db = new DatabaseSync(path);
     try {
@@ -1175,7 +1174,8 @@ export class PlatformStore {
       if (isExternalInboxTrialDatabase(db)) throw new Error("Open the External-Agent Inbox trial through its dedicated store");
       db.exec("PRAGMA journal_mode = WAL");
       migrate(db);
-      return new PlatformStore(db, opts.now ?? (() => new Date()));
+      const { now = () => new Date(), ...displayConfig } = opts;
+      return new PlatformStore(db, now, displayConfig);
     } catch (error) {
       db.close();
       throw error;
@@ -3188,7 +3188,7 @@ export class PlatformStore {
     return { ...fallback, source: "pending_wait_fallback" as const };
   }
 
-  readFactoryMetrics(nowIso = this.now()): FactoryMetrics {
+  readFactoryMetrics(nowIso = this.now(), promptBaseline = this.displayConfig.promptBaseline): FactoryMetrics {
     const timestamp = isoTimestamp(nowIso, "nowIso");
     const today = timestamp.slice(0, 10);
     const weekStart = weekOf(today);
@@ -3242,7 +3242,8 @@ export class PlatformStore {
         typedMessages7d, cardAnswers7d, secretPrompts7d, secretSaved7d, observedDays7d, coverageStartAt, hostCount, source,
         interactionsPerDay7d: observedDays7d > 0 ? round1(ownerInteractions7d / observedDays7d) : null,
         decisionPrompts7d, decisionPromptsPerDay7d: observedDays7d > 0 ? round1(decisionPrompts7d / observedDays7d) : null,
-        s5BaselinePerDay: s5PromptBaselinePerDay, s5BaselineSource: s5PromptBaselineSource, value, prevValue,
+        s5BaselinePerDay: promptBaseline?.perDay ?? null, s5BaselineSource: promptBaseline?.source ?? null,
+        s5BaselineLabel: promptBaseline?.label ?? null, value, prevValue,
         responsesPerUnit: shippedUnits7d > 0 ? round2(ownerResponses7d / shippedUnits7d) : null,
         wowDelta: value === null || prevValue === null ? null : round2(value - prevValue) },
       weeklyGoalsHit: { ...weekly, rate: ratio(weekly.completed, weekly.total), weekStart },
@@ -3306,7 +3307,9 @@ export class PlatformStore {
       priorUsd: metered(days.filter(({ bucket }) => bucket === yesterday)), mode: "yesterday" };
   }
 
-  readFactoryMetricsForRange(options: FactoryRangeOptions = {}, nowIso = this.now()): FactoryRangeMetrics {
+  readFactoryMetricsForRange(
+    options: FactoryRangeOptions = {}, nowIso = this.now(), promptBaseline = this.displayConfig.promptBaseline,
+  ): FactoryRangeMetrics {
     const now = Date.parse(isoTimestamp(nowIso, "nowIso"));
     const zone = calendarZone(options.tz);
     const { timeZone } = zone;
@@ -3469,7 +3472,9 @@ export class PlatformStore {
       const windowDays = (end - start) / dayMs;
       return {
         range, from, to, granularity, series, timeZone, timeZoneOffset, spendTimeZone, todayPricedUsd, todayTimeZone, todaySpendDate,
-        ...(spendSeries ? { spendSeries } : {}), s5BaselinePerBucket: hourly ? round1(s5PromptBaselinePerDay / 24) : s5PromptBaselinePerDay,
+        ...(spendSeries ? { spendSeries } : {}),
+        s5BaselinePerDay: promptBaseline?.perDay ?? null, s5BaselineLabel: promptBaseline?.label ?? null,
+        s5BaselinePerBucket: promptBaseline === null ? null : hourly ? round1(promptBaseline.perDay / 24) : promptBaseline.perDay,
         spend: { pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
           costPerUnit: pricedUsd !== null && spendUnits > 0 ? pricedUsd / spendUnits : null,
           bucketsWithSpend, bucketsMissingSpend, partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0,
@@ -3478,7 +3483,7 @@ export class PlatformStore {
             missingSince: null } : {}) },
         ...(hourly ? { hourlyAvailable: allObserved } : {}),
         ownerInteractionsPerUnit: { ...totals, mergedPrs, completedGoals, shippedUnits, ownerResponses,
-          source, coverageStartAt, hostCount, s5BaselineSource: s5PromptBaselineSource, observedDays,
+          source, coverageStartAt, hostCount, s5BaselineSource: promptBaseline?.source ?? null, observedDays,
           ...((hourly || localDays && observedThroughAt) ? { observedThroughAt } : {}),
           ...(!interactionsAvailable || shippedUnits === 0 ? {
             missingReason: !interactionsAvailable ? coverageStartAt === null ? "Owner interaction feed not synced yet"

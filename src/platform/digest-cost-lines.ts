@@ -1,3 +1,4 @@
+import { isTrackedRepository, type PlatformDisplayConfig } from "./config.ts";
 import { offsetDay } from "./adoption.ts";
 import { laneForRepositoryName } from "./policy-observer.ts";
 import type { DigestCostUsage, SemonDigestCost } from "./spend-digest-cost.ts";
@@ -66,7 +67,11 @@ function costPerMerge(estimate: number | null, merges: number): string {
   return `${usd(estimate === null ? null : estimate / merges)} (${number.format(merges)} merged)`;
 }
 
-export function digestCostLines(store: PlatformStore, asOf: string, lanes: Lane[], clean: (text: string) => string): string[] {
+export function digestCostLines(
+  store: PlatformStore, asOf: string, lanes: Lane[], clean: (text: string) => string,
+  { digestMergeOwners = store.displayConfig.digestMergeOwners, repoAliases = store.displayConfig.repoAliases }:
+    Partial<Pick<PlatformDisplayConfig, "digestMergeOwners" | "repoAliases">> = {},
+): string[] {
   const report = store.latestSemonDigestCost(asOf);
   if (report === null) return ["Semon cost readout unavailable. No snapshot has been recorded for this digest."];
 
@@ -83,7 +88,7 @@ export function digestCostLines(store: PlatformStore, asOf: string, lanes: Lane[
   const bySlug = new Map(lanes.map((lane) => [lane.slug.toLowerCase(), lane]));
   const usageByLane = new Map<string, { label: string; usage: DigestCostUsage[] }>();
   for (const row of report.by_lane) {
-    const matched = laneForRepositoryName(row.lane, bySlug);
+    const matched = laneForRepositoryName(row.lane, bySlug, repoAliases);
     const laneKey = matched?.slug ?? row.lane.toLowerCase();
     const entry = usageByLane.get(laneKey) ?? { label: matched?.slug ?? row.lane, usage: [] };
     entry.usage.push(row);
@@ -93,10 +98,10 @@ export function digestCostLines(store: PlatformStore, asOf: string, lanes: Lane[
   const time = (day: string) => `${day}T00:00:00.000Z`;
   const until = asOf < dayEnd ? asOf : dayEnd;
   for (const { repository, today, prior } of store.countDigestMergedPrsByRepository(time(report.prev_7d_start_utc), time(date), until)) {
-    // Semon assigns repositories outside these GitHub owners to its unattributed bucket.
-    const [owner, repo] = repository.split("/");
-    if (repo === undefined || (owner !== "onsager-ai" && owner !== "tikazyq" && owner !== "crawlab-team")) continue;
-    const matched = laneForRepositoryName(repo, bySlug);
+    if (!isTrackedRepository(repository)) continue;
+    const [owner, repo] = repository.toLowerCase().split("/") as [string, string];
+    if (digestMergeOwners != null && !digestMergeOwners.includes(owner)) continue;
+    const matched = laneForRepositoryName(repo, bySlug, repoAliases);
     const laneKey = matched?.slug ?? repo.toLowerCase();
     const counts = merges.get(laneKey) ?? { today: 0, prior: 0 };
     counts.today += today;
