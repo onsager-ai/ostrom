@@ -320,7 +320,7 @@ function laneFeedRequest(command: string, operand: string, flags: Map<string, st
   switch (command) {
     case "checkpoint add":
       return { command: "checkpoint-self", body: {
-        callerThread: caller(), kind: required("kind"), summary: required("summary"),
+        callerThread: caller(), kind: required("kind"), summary: required("summary"), laneSlug: optional("lane"),
         evidence: parseJson(optional("evidence"), "evidence"), refId: optional("ref"),
       } };
     case "announcement create":

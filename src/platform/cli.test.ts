@@ -241,6 +241,10 @@ for (const transport of ["db", "socket", "ssh"]) {
         externalRef: `thread-${slug}`, label: "Manager", status: "active" });
       store.createLane({ slug, name: slug, ownerAgentId: owner.id });
     }
+    const multiOwner = store.upsertAgent({ id: "multi-owner", role: "manager", connectorKind: "t3", hostId: "east",
+      externalRef: "thread-multi", label: "Multi lane manager", status: "active" });
+    store.createLane({ slug: "lane-a", name: "Lane A", ownerAgentId: multiOwner.id });
+    store.createLane({ slug: "lane-b", name: "Lane B", ownerAgentId: multiOwner.id });
     const server = transport === "socket" ? await startPlatformApiServer({ store, socketPath }) : undefined;
     t.after(async () => {
       try {
@@ -277,6 +281,11 @@ for (const transport of ["db", "socket", "ssh"]) {
     assert.equal(checkpoint.summary, "It's ready");
     assert.deepEqual(checkpoint.evidence, { ready: true });
     assert.equal(checkpoint.refId, "run:12");
+    assert.notEqual((await invoke("thread-multi", "checkpoint", "add", "--kind", "status", "--summary", "Ready")).code, 0);
+    const selectedCheckpoint = await run<LaneCheckpoint>("thread-multi", "checkpoint", "add", "--lane", "lane-a",
+      "--kind", "status", "--summary", "Selected lane");
+    assert.equal(selectedCheckpoint.laneSlug, "lane-a");
+    assert.equal(selectedCheckpoint.actorThread, "thread-multi");
     assert.deepEqual(await run("thread-reader", "checkpoint", "list", "--lane", "author", "--kind", "status",
       "--since", checkpoint.createdAt, "--limit", "1"), [checkpoint]);
     const announcement = await run<Announcement>("thread-author", "announcement", "create", "--title", "Plan", "--body",
@@ -298,6 +307,8 @@ for (const transport of ["db", "socket", "ssh"]) {
     assert.equal((await invoke("", "checkpoint", "add", "--kind", "status", "--summary", "Ready")).code, 2);
     if (transport === "ssh") {
       assert.deepEqual(sent, [
+        "--json checkpoint-self --stdin-json",
+        "--json checkpoint-self --stdin-json",
         "--json checkpoint-self --stdin-json",
         `--json checkpoint list --lane author --kind status --since ${checkpoint.createdAt} --limit 1`,
         "--json announcement-self --stdin-json",

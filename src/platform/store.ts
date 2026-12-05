@@ -2837,9 +2837,10 @@ export class PlatformStore {
     return matches[0]!;
   }
 
-  addCheckpointAsOwner(callerThread: string, { kind, summary, evidence, refId }: AddCheckpointInput): LaneCheckpoint {
+  addCheckpointAsOwner(callerThread: string, { kind, summary, evidence, refId, laneSlug }: AddCheckpointInput & { laneSlug?: string }): LaneCheckpoint {
     return this.transaction(() => {
-      const lane = this.laneForOwnerThread(callerThread);
+      const lane = laneSlug === undefined ? this.laneForOwnerThread(callerThread)
+        : this.assertLaneOwnerThread(laneSlug, callerThread);
       choice(kind, checkpointKinds, "kind");
       nonEmpty(summary, "summary");
       const trimmedSummary = summary.trim();

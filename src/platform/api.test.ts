@@ -652,6 +652,27 @@ test("the Unix socket exposes append-only checkpoints under the caller's lane", 
   assert.deepEqual(await client.request("GET", route), [checkpoint]);
 });
 
+test("checkpoint owners can select one of their lanes explicitly", async (t) => {
+  const { store, client } = await fixture(t);
+  const owner = store.upsertAgent({ id: "multi-owner", role: "manager", connectorKind: "t3", hostId: "east",
+    externalRef: "environment/thread-multi", label: "Manager", status: "active" });
+  const first = store.createLane({ slug: "lane-a", name: "Lane A", ownerAgentId: owner.id });
+  store.createLane({ slug: "lane-b", name: "Lane B", ownerAgentId: owner.id });
+  const otherOwner = store.upsertAgent({ id: "other-owner", role: "manager", connectorKind: "t3", hostId: "west",
+    externalRef: "environment/thread-other", label: "Other manager", status: "active" });
+  store.createLane({ slug: "other-lane", name: "Other lane", ownerAgentId: otherOwner.id });
+  const route = "/v1/checkpoints/self";
+  const input = { callerThread: "thread-multi", kind: "status", summary: "Ready" };
+  await assert.rejects(client.request("POST", route, input), { status: 403, message: /exactly one owned lane/ });
+  const checkpoint = await client.request<LaneCheckpoint>("POST", route, { ...input, laneSlug: "lane-a" });
+  assert.equal(checkpoint.laneId, first.id);
+  assert.equal(checkpoint.laneSlug, "lane-a");
+  assert.equal(checkpoint.actorThread, input.callerThread);
+  await assert.rejects(client.request("POST", route, { ...input, laneSlug: "other-lane" }), { status: 403 });
+  await assert.rejects(client.request("POST", route, { ...input, laneSlug: "missing-lane" }), { status: 404 });
+  await assert.rejects(client.request("POST", route, { ...input, laneSlug: "bad/slug" }), { status: 400 });
+});
+
 test("the Unix socket lists scoped unread announcements and records idempotent receipts", async (t) => {
   let now = "2026-11-27T04:00:00Z";
   const { store, client } = await fixture(t, () => now);
