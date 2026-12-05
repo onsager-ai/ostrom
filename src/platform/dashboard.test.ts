@@ -2362,7 +2362,7 @@ test("Analytics switches between four accessible panels with shared range contro
   assert.equal(browser.focused, tabs[1]);
   assert.equal(cost.querySelector(".analytics-controls"), rangeControls);
   assert.deepEqual(cost.querySelectorAll(".analytics-multiple").map(({ dataset }) => dataset.metric), ["pricedUsd", "costPerGoalDone"]);
-  assert.match(previewText(cost), /Metered Spend.*Cost per goal done Not measured yet No metered spend in this range/);
+  assert.match(previewText(cost), /Metered Spend.*Cost per goal done No prior period Not measured yet No metered spend in this range/);
   assert.doesNotMatch(previewText(cost), /Drivers|Overview|Normalized/);
   for (const index of [2, 3, 0]) {
     tabs[index]?.events.get("click")?.();
@@ -5966,6 +5966,13 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
 test("Shanghai Cost keeps prior comparisons on their measured windows", async (t) => {
   const now = "2026-12-03T09:00:00.000Z";
   const { store, responseFor, globals } = analyticsFixture(t, now);
+  const goalLane = store.createLane({ slug: "analytics-cost-goals", name: "Analytics Cost Goals" });
+  for (const [weekStart, completedAt] of [["2026-11-16", "2026-11-21T12:00:00.000Z"], ["2026-11-23", "2026-11-28T12:00:00.000Z"]] as const) {
+    const goal = store.setGoal({ laneId: goalLane.id, weekStart, statement: `Complete goal ${weekStart}`, metricName: "Goals", metricTarget: 1 });
+    store.completeGoal(goalLane.id, { weekStart });
+    (store as unknown as { db: { prepare(sql: string): { run(...values: string[]): void } } }).db
+      .prepare("UPDATE goal SET completed_at = ? WHERE id = ?").run(completedAt, goal.id);
+  }
   const bucket = (key: string, granularity: "hour" | "day", pricedUsd: number, pricedSteps = 1, unpricedSteps = 0): SpendBucketRollup => ({
     granularity, bucket: key, source: "semon", pricedSteps, unpricedSteps, pricedUsd, observedAt: now,
   });
