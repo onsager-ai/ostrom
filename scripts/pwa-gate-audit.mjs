@@ -45,8 +45,8 @@ const flows = [
       .and(hero.locator(`.pulse-decision-title[href="${decisionRoute}"]`)).waitFor();
     await hero.getByRole("link", { name: "All decisions ›", exact: true }).waitFor();
     if (fixture) {
-      await page.locator(".pulse-tile").filter({ hasText: "Goals done" }).locator('strong:text-is("1")').waitFor();
-      await page.locator(".pulse-tile").filter({ hasText: "PRs merged" }).locator('strong:text-is("3")').waitFor();
+      await page.locator(".pulse-tile").filter({ hasText: "Goals done today" }).locator('strong:text-is("1")').waitFor();
+      await page.locator(".pulse-tile").filter({ hasText: "PRs merged today" }).locator('strong:text-is("3")').waitFor();
       const signIn = hero.getByRole("link", { name: "Sign in · Sign in to review the demo" });
       await signIn.waitFor();
       if (await signIn.getAttribute("href") !== "https://example.test/sign-in" ||

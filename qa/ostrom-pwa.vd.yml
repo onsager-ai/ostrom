@@ -23,13 +23,13 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-stats a[href="#analytics?range=today&target=interactions"]:has-text("Owner interactions")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today&target=goals-done"]:has-text("Goals done")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today&target=goals-done"]:has-text("Goals done today")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today&target=prs-merged"]:has-text("PRs merged")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today&target=prs-merged"]:has-text("PRs merged today")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-stat-tile[href="#analytics/cost?range=today&target=spend"]:has-text("Today")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-tiles :text-is("Cost per goal done")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-tiles :text-is("Cost per goal done (7d)")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '.pulse-problems-btn[aria-expanded="false"][aria-label*=" alert"] .pulse-problems-summary' }, expected: visible }
       - uses: ui/assert-element
@@ -70,11 +70,11 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-lanes' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today&target=goals-done"]:has-text("Goals done")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today&target=goals-done"]:has-text("Goals done today")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today&target=prs-merged"]:has-text("PRs merged")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today&target=prs-merged"]:has-text("PRs merged today")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-tiles :text-is("Cost per goal done")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-tiles :text-is("Cost per goal done (7d)")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '.pulse-problems-btn[aria-expanded="true"][aria-label*=" alert"] .pulse-problems-summary' }, expected: visible }
       - uses: ui/assert-element
