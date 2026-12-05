@@ -6,13 +6,15 @@ import { isAdoptionDay, offsetDay } from "./adoption.ts";
 import type { PlatformStore } from "./store.ts";
 import type { OwnerInteractionCounts } from "./types.ts";
 
-// Wire shapes from onsager-ai/semon@d91dd26a9577960ba527c1007c7ca91be5cc617f,
-// crates/semon-cli/src/analytics_{api,completeness,spend,pilot_attempts,owner_interactions}.*.
+// Wire shapes from onsager-ai/semon@3932b059c24b35107aceedbc115f5976b10df656,
+// crates/semon-cli/src/analytics_{api,completeness,spend,pilot_attempts,owner_interactions,tasks,communication}.*.
 const endpointPaths = {
   spend: "/api/analytics/spend",
   completeness: "/api/analytics/completeness",
   "pilot-attempts": "/api/analytics/pilot-attempts?days=30",
   "owner-interactions": "/api/analytics/owner-interactions?days=35",
+  tasks: "/api/analytics/tasks", // Semon defaults to 30 days.
+  communication: "/api/analytics/communication", // Semon defaults to 7 days.
 } as const;
 export type SemonEndpoint = keyof typeof endpointPaths;
 const allEndpoints = Object.keys(endpointPaths) as SemonEndpoint[];
@@ -196,9 +198,104 @@ const ownerInteractions = fields({
   })),
 });
 
-const validators = { spend, completeness, "pilot-attempts": pilotAttempts, "owner-interactions": ownerInteractions };
+const signedCount = checked((value): value is number => typeof value === "number" && Number.isSafeInteger(value));
+const signedAmount = checked((value): value is number => typeof value === "number" && Number.isFinite(value));
+const signedFraction = checked((value): value is number => typeof value === "number" && Math.abs(value) <= 1);
+const generation = checked((value): value is string => typeof value === "string" && /^\d+$/.test(value));
+// WbMessage::is_valid in crates/semon-asi/src/projection/t3.rs.
+const wbToken = checked((value): value is string => typeof value === "string" &&
+  value.length > 0 && Buffer.byteLength(value) <= 160 && !/[\p{Cc}\p{White_Space}]/u.test(value));
+const wbKind = checked((value): value is string => typeof value === "string" &&
+  /^[a-z][a-z-]{0,31}$/.test(value));
+
+const taskStatus = oneOf("open", "waiting_on_owner", "late", "done");
+const byTaskStatus: Validate<Partial<Record<ReturnType<typeof taskStatus>, number>>> = (value, at, invalid) =>
+  Object.fromEntries(Object.entries(record(value, at, invalid)).map(([status, total]) => {
+    const path = `${at}.${status}`;
+    return [taskStatus(status, path, invalid), count(total, path, invalid)];
+  }));
+const taskUsage = { workerActiveMinutes: amount, tokens: count, exactUsd: amount, exactPlusProxyUsd: amount };
+const taskTotals = fields({
+  taskCount: count, byStatus: byTaskStatus,
+  plannedCount: count, unplannedCount: count, plannedShare: nullable(fraction), unplannedShare: nullable(fraction),
+  ...taskUsage, estimateMinutes: amount, actualWallClockMinutes: amount, concurrentTaskOverlapCount: count,
+});
+const tasks = fields({
+  schema: oneOf("semon-analytics-tasks/v1"), generatedAt: timestamp, asiSnapshot: generation, windowDays: oneOf(30),
+  totals: taskTotals,
+  byGoal: rows(fields({ goalId: nullable(wbToken), planned: bool, totals: taskTotals })),
+  byLane: rows(fields({ lane: string, totals: taskTotals, calibratedTaskCount: count, calibrationRatio: nullable(amount) })),
+  tasks: rows(fields({
+    taskId: wbToken, goalId: nullable(wbToken), planned: bool, host: nonempty, lane: string, threadId: wbToken,
+    openedAt: timestamp, closedAt: nullable(timestamp), status: taskStatus,
+    initialEtaAt: nullable(timestamp), etaAt: nullable(timestamp), etaSource: nullable(oneOf("footer", "text_backfill")),
+    etaRevisionCount: count, estimateMinutes: nullable(amount), actualWallClockMinutes: nullable(amount),
+    deltaMinutes: nullable(signedAmount), isPastEta: bool,
+    etaCompliance: fields({
+      status: oneOf("footer_text_mismatch", "no_eta", "missing_footer_eta", "compliant"),
+      statusRepliesTotal: count, withFooterEta: count, withTextEtaOnly: count,
+      mismatchCount: count, maxMismatchMinutes: nullable(count),
+    }),
+    ...taskUsage, concurrentTaskOverlap: bool,
+    costAttributionCoverage: fields({
+      attributedUsageRows: count, pricedTokens: count, pricedTokenFraction: nullable(fraction),
+    }),
+    replies: rows(fields({
+      messageId: wbToken, kind: wbKind, host: nonempty, threadId: wbToken,
+      observedAt: timestamp, goalId: nullable(wbToken),
+    })),
+  })),
+});
+
+const communicationCounts = fields({
+  messages: count, directToChief: count, routineStatusDirect: count, routineStatusDirectShare: nullable(fraction),
+  pickupCount: count, meanPickupMinutes: nullable(amount), triageKeep: count, triageDropCandidate: count,
+  laneToCoaseCompleted: count, coaseToOwnerCompleted: count,
+});
+// Semon subtracts prior from current. Shares and means are null when either window lacks a value.
+const communicationDelta = fields({
+  messages: signedCount, directToChief: signedCount, routineStatusDirect: signedCount,
+  routineStatusDirectShare: nullable(signedFraction), pickupCount: signedCount, meanPickupMinutes: nullable(signedAmount),
+  triageKeep: signedCount, triageDropCandidate: signedCount, laneToCoaseCompleted: signedCount, coaseToOwnerCompleted: signedCount,
+});
+const turnaround = fields({ issued: count, open: count, completed: count, medianMinutes: nullable(amount) });
+const turnaroundWindows = { current: turnaround, prior: turnaround };
+const triageCounts = fields({ keep: count, dropCandidate: count });
+const communication = fields({
+  schema: oneOf("semon-analytics-communication/v1"), generatedAt: timestamp, asiSnapshot: generation,
+  window: fields({
+    days: oneOf(7), current: fields({ from: timestamp, through: timestamp }),
+    prior: fields({ from: timestamp, until: timestamp }),
+  }),
+  sources: fields({ telemetryHosts: rows(nonempty), chiefThreadId: nullable(wbToken), triageDirectoryAvailable: bool }),
+  summary: fields({ delta: communicationDelta, current: communicationCounts, prior: communicationCounts }),
+  byLaneDay: rows(fields({ host: string, lane: string, day: timestamp, current: communicationCounts, prior: communicationCounts })),
+  byPair: rows(fields({
+    fromHost: nonempty, fromLane: string, toHost: nonempty, toLane: string,
+    current: count, prior: count, routineStatusDirectCurrent: count, routineStatusDirectPrior: count,
+    turnaroundCurrent: turnaround, turnaroundPrior: turnaround,
+  })),
+  queueBacklog: rows(fields({
+    host: string, lane: string, status: oneOf("queued", "preparing", "starting"), count,
+    oldestRequestedAt: nullable(timestamp), oldestAgeMinutes: amount,
+  })),
+  triage: fields({ available: bool, hosts: rows(nonempty), current: triageCounts, prior: triageCounts }),
+  turnaround: fields({
+    laneToCoase: fields(turnaroundWindows),
+    coaseToOwner: fields({
+      ...turnaroundWindows,
+      openWaits: rows(fields({
+        host: string, threadId: string, requestId: nullable(string), issuedAt: nullable(timestamp), ageMinutes: amount,
+      })),
+    }),
+  }),
+});
+
+const validators = { spend, completeness, "pilot-attempts": pilotAttempts, "owner-interactions": ownerInteractions, tasks, communication };
 type Reports = { [K in SemonEndpoint]: ReturnType<typeof validators[K]> };
 export type SemonCompleteness = Reports["completeness"];
+export type SemonTasks = Reports["tasks"];
+export type SemonCommunication = Reports["communication"];
 
 export function parseSemonAnalytics<K extends SemonEndpoint>(endpoint: K, value: unknown): Reports[K] {
   return validators[endpoint](value, "", (at) => {
