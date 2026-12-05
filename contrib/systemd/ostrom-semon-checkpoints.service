@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll Semon checkpoints for Ostrom
+Requires=ostrom-platform.service
+After=ostrom-platform.service
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%E/ostrom/semon-sync.env
+TimeoutStartSec=30s
+ExecStart=/usr/bin/env ostrom semon sync --socket %t/ostrom/platform.sock --base-url ${OSTROM_SEMON_BASE_URL} --token-file %E/ostrom/semon-read-token.json --endpoints checkpoints

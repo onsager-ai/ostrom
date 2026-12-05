@@ -24,7 +24,7 @@ import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-poli
 import type { OrchestratorHost } from "./orchestrator-adapter.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
-import { semonCommunicationFixture, semonCompletenessFixture, semonFixtureToken, semonFixtureUrl, semonPilotFixture,
+import { semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureToken, semonFixtureUrl, semonPilotFixture,
   semonSpendFixture, semonTasksFixture } from "./semon-api.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
@@ -67,6 +67,7 @@ test("Semon sync stays on the private socket and reports configuration and upstr
   const calls: string[] = [];
   const complete = semonCompletenessFixture();
   const pilot = semonPilotFixture();
+  const checkpoints = semonCheckpointsFixture();
   const { socketPath, client } = await fixture(t, undefined, {}, undefined, async (input) => {
     const path = new URL(String(input)).pathname;
     calls.push(path);
@@ -75,6 +76,9 @@ test("Semon sync stays on the private socket and reports configuration and upstr
     if (path.endsWith("/pilot-attempts")) return Response.json({ ...pilot, attempts: Array(1001).fill(pilot.attempts[0]) });
     if (path.endsWith("/tasks")) return Response.json(semonTasksFixture());
     if (path.endsWith("/communication")) return Response.json(semonCommunicationFixture());
+    if (path.endsWith("/checkpoints")) return Response.json({ ...checkpoints, sources: [
+      ...checkpoints.sources, ...Array.from({ length: 100 }, (_, index) => ({ ...checkpoints.sources[0], host: `server-${index}` })),
+    ] });
     return new Response(null, { status: 503 });
   });
   const { tokenFile } = semonFixtureToken(dirname(socketPath));
@@ -88,17 +92,19 @@ test("Semon sync stays on the private socket and reports configuration and upstr
     status: 502, message: "Semon /api/analytics/owner-interactions?days=35: upstream HTTP 503",
   });
   assert.deepEqual(await client.request("GET", "/v1/semon/analytics"), {
-    snapshots: [], completeness: null, pilotAttempts: null, parity: [],
+    snapshots: [], completeness: null, checkpoints: null, pilotAttempts: null, parity: [],
   });
 
-  await client.request("POST", route, { ...config, endpoints: "spend,completeness,pilot-attempts" });
+  await client.request("POST", route, { ...config, endpoints: "spend,completeness,pilot-attempts,checkpoints" });
   const analytics = await client.request<{
-    snapshots: Record<string, unknown>[]; completeness: typeof complete;
+    snapshots: Record<string, unknown>[]; completeness: typeof complete; checkpoints: typeof checkpoints;
     pilotAttempts: { byCohort: unknown[]; totals: typeof pilot.totals }; parity: unknown[];
   }>("GET", "/v1/semon/analytics");
-  assert.equal(analytics.snapshots.length, 3);
+  assert.equal(analytics.snapshots.length, 4);
   assert(analytics.snapshots.every((snapshot) => !("payloadJson" in snapshot)));
   assert.equal(analytics.completeness.sources.codex.last_ingest_utc, complete.sources.codex.last_ingest_utc);
+  assert.equal(analytics.checkpoints.sources.length, 100);
+  assert.deepEqual(analytics.checkpoints.alerts, checkpoints.alerts);
   assert.deepEqual(analytics.pilotAttempts.totals, pilot.totals);
   assert.equal(analytics.pilotAttempts.byCohort.length, 1);
   assert(!("attempts" in analytics.pilotAttempts));
@@ -108,7 +114,7 @@ test("Semon sync stays on the private socket and reports configuration and upstr
   await assert.rejects(client.request("GET", "/v1/semon/parity?limit=601"), { status: 400 });
   const readout = await client.request<{ spend: { asOf: string }; sourceFreshness: SourceFreshness[] }>("GET", "/v1/dashboard");
   assert.equal(readout.spend.asOf, complete.sources.codex.last_ingest_utc);
-  assert.equal(readout.sourceFreshness.find(({ key }) => key === "semon:t3")?.lastSuccessAt, complete.sources.t3.last_ingest_utc);
+  assert.equal(readout.sourceFreshness.find(({ key }) => key === "semon:t3")?.lastSuccessAt, "2026-12-04T11:58:00.000Z");
 
   complete.schema = "semon-analytics-completeness/v2";
   await assert.rejects(client.request("POST", route, { ...config, endpoints: "completeness" }), {
