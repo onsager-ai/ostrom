@@ -1,6 +1,6 @@
 import type { Readable } from "node:stream";
 
-import { apiError, defaultPlatformSocketPath, dispatchPlatformRequest, platformCallerHeaders, PlatformApiClient, PlatformApiError } from "./api.ts";
+import { apiError, defaultPlatformSocketPath, dispatchPlatformRequest, mcpWritesEnabled, platformCallerHeaders, PlatformApiClient, PlatformApiError } from "./api.ts";
 import {
   callerIdentityFields, capabilities, mcpToolDefinitions, resolveCapabilityRoute,
 } from "./capabilities.ts";
@@ -118,8 +118,9 @@ interface OperatorOptions {
 
 /** Operator-only MCP. The caller identity is bound to the process at creation. */
 export function createOperatorMcpHandler({
-  store, socketPath, local, env = process.env, ssh,
-}: OperatorOptions = {}): Handler {
+  store, socketPath, local, env = process.env, ssh, allowWrites,
+}: OperatorOptions & { allowWrites?: boolean } = {}): Handler {
+  const writesEnabled = allowWrites ?? mcpWritesEnabled(env);
   const headers = platformCallerHeaders("mcp", env);
   const callerThread = headers["x-ostrom-caller-thread"];
   const socket = socketPath ?? defaultPlatformSocketPath(env);
@@ -145,10 +146,15 @@ export function createOperatorMcpHandler({
         });
       }
       case "ping": return result({});
-      case "tools/list": return result({ tools });
+      case "tools/list": return result({ tools: writesEnabled ? tools : tools.filter(({ name }) => operators.get(name)?.mode === "read") });
       case "tools/call": {
         const entry = typeof params?.name === "string" ? operators.get(params.name) : undefined;
         if (!entry) return rpcError(rawId, -32602, "Unknown tool", { error: "Unknown tool", code: "invalid_params", fix: "Choose a tool from tools/list." });
+        if (!writesEnabled && entry.mode === "write") return result(content({
+          error: "Operator MCP writes are disabled by default until verified Manager identity is in place.",
+          code: "mcp_writes_disabled",
+          fix: "Use ostrom CLI for writes, or set OSTROM_MCP_WRITES=1 once verified caller identity is enabled.",
+        }, true));
         const args = params?.arguments === undefined ? {} : object(params.arguments);
         if (!args) return rpcError(rawId, -32602, "Invalid tool arguments", { error: "Invalid tool arguments", code: "invalid_params", fix: "Pass arguments as a JSON object." });
         if (callerIdentityFields.some((key) => Object.hasOwn(args, key))) {

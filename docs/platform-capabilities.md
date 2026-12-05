@@ -12,6 +12,7 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 | UI | 51/81 | 0 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, or the configured SSH transport.
+Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
 Configure `OSTROM_SEMON_BASE_URL` and `OSTROM_SEMON_TOKEN_FILE` on the API host to enable Semon sync through MCP. Goal drift uses the host’s `OSTROM_GOAL_DRIFT_CONFIG`.
 
 ## Capabilities

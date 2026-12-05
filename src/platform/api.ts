@@ -107,6 +107,10 @@ export function platformCallerHeaders(surface: "cli" | "mcp", env: NodeJS.Proces
   };
 }
 
+export function mcpWritesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env["OSTROM_MCP_WRITES"] === "1";
+}
+
 type RequestHeaders = Readonly<Record<string, string | readonly string[] | undefined>>;
 type RequestIdentity = {
   interface: CapabilityInterface;
@@ -271,6 +275,13 @@ export async function dispatchPlatformRequest(
   const identity: RequestIdentity = { interface: "http" };
   return auditCapabilityWrite(store, method, path, identity, () => {
     parseRequestIdentity(options.headers ?? {}, identity);
+    if (identity.interface === "mcp" && matchCapabilityWrite(method, path) !== undefined
+      && !mcpWritesEnabled(options.env ?? {})) {
+      throw new PlatformApiError(403,
+        "Operator MCP writes are disabled by default until verified Manager identity is in place.",
+        "mcp_writes_disabled",
+        "Use ostrom CLI for writes, or set OSTROM_MCP_WRITES=1 on the platform daemon once verified caller identity is enabled.");
+    }
     return dispatch(store, method, path, async (allowEmpty) => {
       const payload = await readBody(allowEmpty);
       identity.payload = payload;
