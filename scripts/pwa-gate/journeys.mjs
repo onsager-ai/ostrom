@@ -291,21 +291,32 @@ async function requireTodayRange(page, phone) {
 }
 
 async function deliveryToday(page, { day, timeZone, phone }) {
-  const shipped = tile(page, "Shipped today");
+  const goals = tile(page, "Goals done");
+  const prs = tile(page, "PRs merged");
+  const cost = tile(page, "Cost per goal done");
   const factory = await fixtureJson(page, `/v1/factory?range=today&tz=${encodeURIComponent(timeZone)}`);
-  const fixtureCount = factory.ownerInteractionsPerUnit?.shippedUnits;
-  fixture(Number.isInteger(fixtureCount) && fixtureCount > 0, `Preview needs a shipped fixture item on ${day} in ${timeZone}`);
-  const count = await shipped.locator("strong").innerText();
-  assert.equal(Number(count.replaceAll(",", "")), fixtureCount, "Home should show the fixture's shipped units today");
-  assert.match(count, /^[1-9][\d,]*$/, "Fixture should show a populated shipped count");
-  await shipped.click();
+  const { completedGoals, mergedPrs } = factory.ownerInteractionsPerUnit;
+  fixture(Number.isInteger(completedGoals) && Number.isInteger(mergedPrs),
+    `Preview needs goals and PR counts for ${day} in ${timeZone}`);
+  const [goalCount, prCount] = await Promise.all([goals.locator("strong").innerText(), prs.locator("strong").innerText()]);
+  assert.equal(Number(goalCount.replaceAll(",", "")), completedGoals, "Home should show today's goals done");
+  assert.equal(Number(prCount.replaceAll(",", "")), mergedPrs, "Home should show today's PRs merged");
+
+  const [goalBox, prBox, costBox] = await Promise.all([goals.boundingBox(), prs.boundingBox(), cost.boundingBox()]);
+  assert(goalBox && prBox && costBox, "All three Home metric tiles should be visible");
+  assert.equal(goalBox.y, prBox.y, "Goals and PRs should share the first row");
+  assert(costBox.y >= goalBox.y + goalBox.height, "Cost should be on the next row");
+  assert.equal(costBox.x, goalBox.x, "Cost should span both columns");
+  assert(Math.abs(costBox.x + costBox.width - prBox.x - prBox.width) < 1, "Cost should span both columns");
+
+  await goals.click();
   await view(page, "analytics").waitFor();
   await requireTodayRange(page, phone);
-  const units = kpi(page, "delivery", "Shipped Units");
-  assert.equal(await units.locator(".kpi-val").innerText(), count);
-  assert.match(await units.innerText(), /merged PRs?.*completed goals?/s, "The count should describe what shipped");
-  const chart = page.locator('#analytics-delivery [data-metric="shippedUnits"]');
-  await chart.locator(".analytics-plot").waitFor();
+  assert.equal(await kpi(page, "delivery", "Goals done").locator(".kpi-val").innerText(), goalCount);
+  assert.equal(await kpi(page, "delivery", "PRs merged").locator(".kpi-val").innerText(), prCount);
+  for (const metric of ["completedGoals", "mergedPrs"]) {
+    await page.locator(`#analytics-delivery [data-metric="${metric}"] .analytics-plot`).waitFor();
+  }
   const scrub = page.locator("#analytics-delivery .analytics-scrub-label");
   const inspected = phone ? await scrub.locator(".analytics-scrub-short").getAttribute("title")
     : await scrub.locator(".analytics-scrub-full").innerText();
@@ -1101,8 +1112,9 @@ async function homeDrillins(page, { phone }) {
   await lands(page.locator(".pulse-lane-issues"), "lanes", "attention", { filter: "attention" });
   await lands(page.locator(".pulse-decisions-link"), "decisions", "decisions", { status: "all" }, "app");
   for (const [name, key, target, params] of [
-    ["Shipped today", "analytics", "shipped", { range: "today" }],
-    ["Cost / unit", "analytics", "cost-per-unit", {}],
+    ["Goals done", "analytics", "goals-done", { range: "today" }],
+    ["PRs merged", "analytics", "prs-merged", { range: "today" }],
+    ["Cost per goal done", "analytics", "cost-per-goal", {}],
     ["Today's spend", "analytics", "spend", { range: "today" }],
     ["Owner interactions", "analytics", "interactions", { range: "today" }],
     ["Failing open PRs", "analytics", "failing-prs", { filter: "failing" }],

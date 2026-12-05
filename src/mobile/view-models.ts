@@ -22,7 +22,7 @@ type AnalyticsInput = {
     goalCycleTime: Pick<FactoryDto["goalCycleTime"], "medianHours">;
     ciFailureRate: Pick<FactoryDto["ciFailureRate"], "rate" | "observedPrs">;
     ciVerifiedMergeRate: Pick<FactoryDto["ciVerifiedMergeRate"], "rate">;
-    ownerInteractionsPerUnit: Pick<FactoryDto["ownerInteractionsPerUnit"], "mergedPrs" | "shippedUnits">;
+    ownerInteractionsPerUnit: Pick<FactoryDto["ownerInteractionsPerUnit"], "mergedPrs" | "completedGoals">;
   } | null;
   spend: Pick<SpendSummaryDto, "observedAt" | "preferredUsd" | "coverage" | "lanes"> | null;
   adoption: {
@@ -191,8 +191,8 @@ export function buildAnalyticsViewModel({ lanes, spend, factory, adoption }: Ana
       ] },
     ],
     throughput: [{ title: "Throughput · 7 days", subtitle: factorySubtitle, metrics: [
-      { label: "Shipped units", value: count(factory?.ownerInteractionsPerUnit.shippedUnits) },
-      { label: "Merged PRs", value: count(factory?.ownerInteractionsPerUnit.mergedPrs) },
+      { label: "Goals done", value: count(factory?.ownerInteractionsPerUnit.completedGoals) },
+      { label: "PRs merged", value: count(factory?.ownerInteractionsPerUnit.mergedPrs) },
       { label: "Weekly goals met", value: rate(factory?.weeklyGoalsHit.rate) },
       { label: "Median goal cycle", value: factory?.goalCycleTime.medianHours == null ? "Unavailable" : `${factory.goalCycleTime.medianHours.toFixed(1)} hr` },
     ] }],

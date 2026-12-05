@@ -210,9 +210,9 @@ const budget = {
   spendSource: choices("semon", "magpie"), enabled: flag, updatedAt: date,
 };
 const totals = ["ownerInteractions", "decisionPrompts", "typedMessages", "cardAnswers", "cardPrompts",
-  "mergedPrs", "completedGoals", "shippedUnits"].join(" ");
+  "mergedPrs", "completedGoals"].join(" ");
 const bucket = {
-  bucket: date, label: date, partial: flag, ...fields(totals + " pricedUsd pricedSteps unpricedSteps costPerUnit", count),
+  bucket: date, label: date, partial: flag, ...fields(totals + " pricedUsd pricedSteps unpricedSteps costPerGoalDone costPerMergedPr", count),
 };
 const rangeInfo = {
   range: choices("today", "24h", "7d", "14d", "30d", "custom"), from: date, to: date, granularity: choices("day", "hour"),
@@ -222,10 +222,18 @@ const factory = {
   ...rangeInfo, ...fields("s5BaselinePerDay s5BaselinePerBucket", count), s5BaselineLabel: literal("Nov"),
   hourlyAvailable: flag, series: [bucket], spendSeries: [bucket],
   todayPricedUsd: count, todayTimeZone: choices("UTC", timeZone), sourceFreshness: [freshness],
-  spend: { ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare costPerUnit bucketsWithSpend bucketsMissingSpend", count), partialBackfill: flag },
+  spend: {
+    ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare costPerGoalDone costPerMergedPr bucketsWithSpend bucketsMissingSpend", count),
+    partialBackfill: flag,
+    missingReason: literal("No metered spend in this range", "not measured yet: attribution by 2026-12-08"),
+    missingSince: date,
+  },
   ownerInteractionsPerUnit: {
-    ...fields(totals + " value responsesPerUnit hostCount ownerResponses observedDays interactionsPerDay decisionPromptsPerDay", count),
-    ...fields("coverageStartAt observedThroughAt", date), source: choices("native_t3", "legacy"), s5BaselineSource: literal("November baseline"),
+    ...fields(totals + " value responsesPerMergedPr interactionsPerMergedPr interactionsPerGoalDone hostCount ownerResponses observedDays interactionsPerDay decisionPromptsPerDay", count),
+    ...fields("coverageStartAt observedThroughAt missingSince", date), source: choices("native_t3", "legacy"),
+    s5BaselineSource: literal("November baseline"),
+    missingReason: literal("No merged PRs in this range", "Owner interaction feed not synced yet",
+      "Owner interaction feed stopped", "Waiting for hourly sync"),
   },
   weeklyGoalsHit: fields("rate completed total", count),
   goalCycleTime: fields("medianHours sampleCount windowDays", count),
@@ -234,7 +242,7 @@ const factory = {
   ciVerifiedMergeRate: fields("rate verifiedMergedPrs observedMergedPrs totalMergedPrs windowDays", count),
 };
 const comparison = {
-  ...fields("completeDays completeHours pricedUsd priorPricedUsd costPerUnit priorCostPerUnit pricedShare priorPricedShare", count),
+  ...fields("completeDays completeHours pricedUsd priorPricedUsd costPerGoalDone costPerMergedPr priorCostPerGoalDone priorCostPerMergedPr pricedShare priorPricedShare", count),
   comparisonBasis: choices("same_time_yesterday"),
 };
 const traffic = { day: date, ...fields("views uniqueVisitors clones uniqueCloners", count) };
@@ -253,7 +261,7 @@ const analytics = {
   delivery: {
     priorRange: { from: date, to: date, series: [bucket], spendTimeZone: choices("UTC", timeZone) },
     completeDelta: { ...comparison,
-      ...fields("shippedUnits priorShippedUnits mergedPrs priorMergedPrs completedGoals priorCompletedGoals ownerInteractions priorOwnerInteractions decisionPrompts priorDecisionPrompts interactionsPerUnit priorInteractionsPerUnit", count) },
+      ...fields("mergedPrs priorMergedPrs completedGoals priorCompletedGoals ownerInteractions priorOwnerInteractions decisionPrompts priorDecisionPrompts interactionsPerMergedPr priorInteractionsPerMergedPr", count) },
     mergedPrsByRepo: [{ repository, current: count, prior: count }],
   },
   cost: {

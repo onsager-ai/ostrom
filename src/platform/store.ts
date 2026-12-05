@@ -1007,35 +1007,39 @@ function sumFactoryDays(days: FactoryDay[]) {
   return days.reduce((total, day) => ({
     mergedPrs: total.mergedPrs + day.mergedPrs,
     completedGoals: total.completedGoals + day.completedGoals,
-    shippedUnits: total.shippedUnits + day.shippedUnits,
     ownerInteractions: total.ownerInteractions + day.ownerInteractions,
     typedMessages: total.typedMessages + day.typedMessages,
     cardAnswers: total.cardAnswers + day.cardAnswers,
     cardPrompts: (total.cardPrompts ?? 0) + (day.cardPrompts ?? day.cardAnswers),
     secretPrompts: total.secretPrompts + day.secretPrompts,
     secretSaved: total.secretSaved + day.secretSaved,
-  }), { mergedPrs: 0, completedGoals: 0, shippedUnits: 0, ownerInteractions: 0, ...emptyOwnerCounts });
+  }), { mergedPrs: 0, completedGoals: 0, ownerInteractions: 0, ...emptyOwnerCounts });
 }
 
-type AnalyticsTotalField = "shippedUnits" | "mergedPrs" | "completedGoals" | "ownerInteractions" | "decisionPrompts" | "pricedUsd";
-type AnalyticsTotals = Record<AnalyticsTotalField, number> & { costPerUnit: number | null; interactionsPerUnit: number | null };
+type AnalyticsTotalField = "mergedPrs" | "completedGoals" | "ownerInteractions" | "decisionPrompts" | "pricedUsd";
+type AnalyticsTotals = Record<AnalyticsTotalField, number> & {
+  costPerGoalDone: number | null; costPerMergedPr: number | null; interactionsPerMergedPr: number | null;
+};
 
-function factorySpendValues(spend: Pick<SpendBucketRollup, "pricedUsd" | "pricedSteps" | "unpricedSteps"> | undefined, units: number) {
+function factorySpendValues(spend: Pick<SpendBucketRollup, "pricedUsd" | "pricedSteps" | "unpricedSteps"> | undefined, completedGoals: number, mergedPrs: number) {
   const pricedUsd = spend?.pricedSteps ? spend.pricedUsd : null;
   return { pricedUsd, pricedSteps: spend?.pricedSteps ?? null, unpricedSteps: spend?.unpricedSteps ?? null,
-    costPerUnit: pricedUsd !== null && units > 0 ? pricedUsd / units : null };
+    costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, completedGoals),
+    costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, mergedPrs) };
 }
 
 function analyticsTotals(series: FactorySeriesBucket[]): AnalyticsTotals {
   const sum = (field: AnalyticsTotalField): number => series.reduce((total, bucket): number => total + (bucket[field] ?? 0), 0);
-  const shippedUnits = sum("shippedUnits");
+  const completedGoals = sum("completedGoals");
+  const mergedPrs = sum("mergedPrs");
   const pricedUsd = sum("pricedUsd");
   const ownerInteractions = sum("ownerInteractions");
+  const spendAvailable = series.some((bucket) => bucket.pricedUsd !== null);
   return {
-    shippedUnits, pricedUsd, ownerInteractions, mergedPrs: sum("mergedPrs"),
-    completedGoals: sum("completedGoals"), decisionPrompts: sum("decisionPrompts"),
-    costPerUnit: series.some((bucket): boolean => bucket.pricedUsd !== null) ? ratio(pricedUsd, shippedUnits) : null,
-    interactionsPerUnit: series.some((bucket): boolean => bucket.ownerInteractions !== null) ? ratio(ownerInteractions, shippedUnits) : null,
+    pricedUsd, ownerInteractions, mergedPrs, completedGoals, decisionPrompts: sum("decisionPrompts"),
+    costPerGoalDone: spendAvailable ? ratio(pricedUsd, completedGoals) : null,
+    costPerMergedPr: spendAvailable ? ratio(pricedUsd, mergedPrs) : null,
+    interactionsPerMergedPr: series.some((bucket) => bucket.ownerInteractions !== null) ? ratio(ownerInteractions, mergedPrs) : null,
   };
 }
 
@@ -1058,15 +1062,17 @@ function analyticsCompleteDelta(current: FactorySeriesBucket[], prior: FactorySe
     completeDays: hourly ? 0 : days.length, ...(hourly ? { completeHours: days.length, comparisonBasis: "same_time_yesterday" as const } : {}), ...totals,
     ownerInteractions: interactionsAvailable ? totals.ownerInteractions : null,
     decisionPrompts: interactionsAvailable ? totals.decisionPrompts : null,
-    interactionsPerUnit: interactionsAvailable ? totals.interactionsPerUnit : null,
+    interactionsPerMergedPr: interactionsAvailable ? totals.interactionsPerMergedPr : null,
     pricedUsd: spendAvailable ? totals.pricedUsd : null,
-    costPerUnit: spendAvailable ? totals.costPerUnit : null,
-    priorShippedUnits: previous.shippedUnits, priorMergedPrs: previous.mergedPrs, priorCompletedGoals: previous.completedGoals,
+    costPerGoalDone: spendAvailable ? totals.costPerGoalDone : null,
+    costPerMergedPr: spendAvailable ? totals.costPerMergedPr : null,
+    priorMergedPrs: previous.mergedPrs, priorCompletedGoals: previous.completedGoals,
     priorOwnerInteractions: interactionsAvailable ? previous.ownerInteractions : null,
     priorDecisionPrompts: interactionsAvailable ? previous.decisionPrompts : null,
-    priorInteractionsPerUnit: interactionsAvailable ? previous.interactionsPerUnit : null,
+    priorInteractionsPerMergedPr: interactionsAvailable ? previous.interactionsPerMergedPr : null,
     priorPricedUsd: spendAvailable ? previous.pricedUsd : null,
-    priorCostPerUnit: spendAvailable ? previous.costPerUnit : null,
+    priorCostPerGoalDone: spendAvailable ? previous.costPerGoalDone : null,
+    priorCostPerMergedPr: spendAvailable ? previous.costPerMergedPr : null,
   };
 }
 
@@ -1122,16 +1128,19 @@ function analyticsCostCompleteDelta(current: FactorySpendBucket[], prior: Factor
     const days = pairs.map((pair) => pair[index]);
     const pricedUsd = days.some((day) => day.pricedUsd !== null)
       ? days.reduce((sum, day) => sum + (day.pricedUsd ?? 0), 0) : null;
-    const shippedUnits = days.reduce((sum, day) => sum + day.shippedUnits, 0);
+    const completedGoals = days.reduce((sum, day) => sum + day.completedGoals, 0);
+    const mergedPrs = days.reduce((sum, day) => sum + day.mergedPrs, 0);
     const pricedSteps = days.reduce((sum, day) => sum + (day.pricedSteps ?? 0), 0);
     const unpricedSteps = days.reduce((sum, day) => sum + (day.unpricedSteps ?? 0), 0);
-    return { pricedUsd, costPerUnit: pricedUsd === null ? null : ratio(pricedUsd, shippedUnits),
+    return { pricedUsd, costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, completedGoals),
+      costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, mergedPrs),
       pricedShare: ratio(pricedSteps, pricedSteps + unpricedSteps) };
   };
-  const { pricedUsd: priorPricedUsd, costPerUnit: priorCostPerUnit, pricedShare: priorPricedShare } = total(1);
+  const { pricedUsd: priorPricedUsd, costPerGoalDone: priorCostPerGoalDone,
+    costPerMergedPr: priorCostPerMergedPr, pricedShare: priorPricedShare } = total(1);
   return { completeDays: hourly ? 0 : pairs.length,
     ...(hourly ? { completeHours: pairs.length, comparisonBasis: "same_time_yesterday" as const } : {}),
-    ...total(0), priorPricedUsd, priorCostPerUnit, priorPricedShare };
+    ...total(0), priorPricedUsd, priorCostPerGoalDone, priorCostPerMergedPr, priorPricedShare };
 }
 
 export function validateHostEndpoint(endpointUrl: string): string {
@@ -3062,10 +3071,10 @@ export class PlatformStore {
           ...row, source: JSON.parse(source) as PilotMessage,
           ...(fields === null ? {} : { fields: JSON.parse(fields) as NonNullable<PilotUnjoined["fields"]> }),
         }));
-      const { totalInteractions, shippedUnits } = this.get<{ totalInteractions: number; shippedUnits: number }>(`
+      const { totalInteractions, mergedPrs } = this.get<{ totalInteractions: number; mergedPrs: number }>(`
         SELECT (SELECT coalesce(sum(typed_messages + card_answers + secret_prompts), 0)
           FROM owner_interaction_rollup WHERE day BETWEEN ? AND ?) AS totalInteractions,
-          (SELECT count(*) FROM (${trackedMergesSql}) WHERE merged_at >= ? AND merged_at <= ?) AS shippedUnits`,
+          (SELECT count(*) FROM (${trackedMergesSql}) WHERE merged_at >= ? AND merged_at <= ?) AS mergedPrs`,
       from, today, from, generatedAt)!;
       const byCohort = new Map<string, PilotCohort & { merges: Set<string> }>();
       const cohortFor = ({ jobKind: kind, tier: level }: DispatchFields) => {
@@ -3104,7 +3113,7 @@ export class PlatformStore {
           .sort((a, b) => a.jobKind.localeCompare(b.jobKind) || a.tier.localeCompare(b.tier))
           .map(({ merges, ...cohort }) => ({ ...cohort, ciVerifiedMerges: merges.size })),
         ownerInteractionsContext: {
-          windowDays, totalInteractions, shippedUnits, interactionsPerUnit: shippedUnits === 0 ? null : round2(totalInteractions / shippedUnits),
+          windowDays, totalInteractions, mergedPrs, interactionsPerMergedPr: mergedPrs === 0 ? null : round2(totalInteractions / mergedPrs),
           note: "Fleet-window context from owner_interaction_rollup + github_merged_pr (not per-attempt attributed)",
         },
         attempts, unjoined,
@@ -3212,10 +3221,10 @@ export class PlatformStore {
       const completedGoals = goalsByDay.get(day) ?? 0;
       const counts = interactionsByDay.get(day) ?? emptyOwnerCounts;
       const decisionPrompts = (counts.cardPrompts ?? counts.cardAnswers) + counts.secretPrompts;
-      return { day, mergedPrs, completedGoals, shippedUnits: mergedPrs + completedGoals, ...counts,
+      return { day, mergedPrs, completedGoals, ...counts,
         decisionPrompts, ownerInteractions: counts.typedMessages + decisionPrompts };
     });
-    const { mergedPrs: mergedPrs7d, completedGoals: completedGoals7d, shippedUnits: shippedUnits7d,
+    const { mergedPrs: mergedPrs7d, completedGoals: completedGoals7d,
       ownerInteractions: ownerInteractions7d, typedMessages: typedMessages7d, cardAnswers: cardAnswers7d,
       cardPrompts: cardPrompts7d,
       secretPrompts: secretPrompts7d, secretSaved: secretSaved7d } = sumFactoryDays(dailySeries14d.slice(7));
@@ -3224,8 +3233,8 @@ export class PlatformStore {
     const observedDays7d = observedDays(start7d, Date.parse(timestamp), coverageStartAt);
     const previous = sumFactoryDays(dailySeries14d.slice(0, 7));
     const prevObservedDays = observedDays(start14d, Date.parse(start7d), coverageStartAt);
-    const value = shippedUnits7d > 0 ? round2(ownerInteractions7d / shippedUnits7d) : null;
-    const prevValue = previous.shippedUnits > 0 && prevObservedDays > 0 ? round2(previous.ownerInteractions / previous.shippedUnits) : null;
+    const value = mergedPrs7d > 0 ? round2(ownerInteractions7d / mergedPrs7d) : null;
+    const prevValue = previous.mergedPrs > 0 && prevObservedDays > 0 ? round2(previous.ownerInteractions / previous.mergedPrs) : null;
 
     const weekly = this.get<{ completed: number; total: number }>(`SELECT count(completed_at) AS completed, count(*) AS total
       FROM goal JOIN lane ON lane.id = goal.lane_id WHERE lane.status = 'active' AND goal.week_start = ?`, weekStart)!;
@@ -3238,19 +3247,22 @@ export class PlatformStore {
     const verifiedMergedPrs = recentMerges.reduce((total, { verified }) => total + verified, 0);
 
     return {
-      ownerInteractionsPerUnit: { mergedPrs7d, completedGoals7d, shippedUnits7d, ownerInteractions7d, ownerResponses7d,
+      ownerInteractionsPerUnit: { mergedPrs7d, completedGoals7d, ownerInteractions7d, ownerResponses7d,
         typedMessages7d, cardAnswers7d, secretPrompts7d, secretSaved7d, observedDays7d, coverageStartAt, hostCount, source,
         interactionsPerDay7d: observedDays7d > 0 ? round1(ownerInteractions7d / observedDays7d) : null,
         decisionPrompts7d, decisionPromptsPerDay7d: observedDays7d > 0 ? round1(decisionPrompts7d / observedDays7d) : null,
         s5BaselinePerDay: promptBaseline?.perDay ?? null, s5BaselineSource: promptBaseline?.source ?? null,
         s5BaselineLabel: promptBaseline?.label ?? null, value, prevValue,
-        responsesPerUnit: shippedUnits7d > 0 ? round2(ownerResponses7d / shippedUnits7d) : null,
+        interactionsPerMergedPr: value,
+        interactionsPerGoalDone: completedGoals7d > 0 ? round2(ownerInteractions7d / completedGoals7d) : null,
+        ...(mergedPrs7d === 0 ? { missingReason: "No merged PRs in this range" } : {}),
+        responsesPerMergedPr: mergedPrs7d > 0 ? round2(ownerResponses7d / mergedPrs7d) : null,
         wowDelta: value === null || prevValue === null ? null : round2(value - prevValue) },
       weeklyGoalsHit: { ...weekly, rate: ratio(weekly.completed, weekly.total), weekStart },
       goalCycleTime: { ...cycle, windowDays: 14 },
       ciFailureRate: ci,
       ownerEscalationsPerOutput: { ownerPrompts7d: decisionPrompts7d, ownerDecisions7d, ownerPageAlerts7d, totalEscalations7d,
-        value: shippedUnits7d === 0 ? null : round1(totalEscalations7d / shippedUnits7d) },
+        value: mergedPrs7d === 0 ? null : round1(totalEscalations7d / mergedPrs7d) },
       ciVerifiedMergeRate: { verifiedMergedPrs, observedMergedPrs, totalMergedPrs: mergedPrs7d,
         coverage: ratio(observedMergedPrs, mergedPrs7d), rate: ratio(verifiedMergedPrs, observedMergedPrs), windowDays: 7 },
       dailySeries14d,
@@ -3281,8 +3293,10 @@ export class PlatformStore {
     const goals = new Map(this.factoryGoalBuckets(from, to, 10).map(({ bucket, count }) => [bucket, count]));
     const spendRows = new Map(this.factorySpendRows("day", first, last).map((row) => [row.bucket, row]));
     return dayBuckets(Date.parse(from), Date.parse(to), calendarZone()).map(({ bucket, until }) => {
-      const shippedUnits = (merges.get(bucket) ?? 0) + (goals.get(bucket) ?? 0);
-      return { bucket, label: bucket.slice(5), partial: until > now, shippedUnits, ...factorySpendValues(spendRows.get(bucket), shippedUnits) };
+      const mergedPrs = merges.get(bucket) ?? 0;
+      const completedGoals = goals.get(bucket) ?? 0;
+      return { bucket, label: bucket.slice(5), partial: until > now, mergedPrs, completedGoals,
+        ...factorySpendValues(spendRows.get(bucket), completedGoals, mergedPrs) };
     });
   }
 
@@ -3384,9 +3398,9 @@ export class PlatformStore {
         const label = hourly ? zone.hourLabel(time) : bucket.slice(5);
         const mergedPrs = mergesByBucket.get(bucket) ?? 0;
         const completedGoals = goalsByBucket.get(bucket) ?? 0;
-        const shippedUnits = mergedPrs + completedGoals;
-        const output = { bucket, label, mergedPrs, completedGoals, shippedUnits,
-          partial: time < start || until > Math.min(end, now), ...factorySpendValues(spendByBucket.get(bucket), shippedUnits) };
+        const output = { bucket, label, mergedPrs, completedGoals,
+          partial: time < start || until > Math.min(end, now),
+          ...factorySpendValues(spendByBucket.get(bucket), completedGoals, mergedPrs) };
         const bucketObservedMs = Math.max(0, Math.min(until, end, now) - Math.max(time, start, coverageStart ?? start));
         if (!hourly && (coverageStart === null || bucketObservedMs === 0)) return { ...output, ...missingInteractions };
         const stored = interactionsByBucket.get(bucket);
@@ -3430,9 +3444,7 @@ export class PlatformStore {
       } : missingInteractions;
       const mergedPrs = sum("mergedPrs");
       const completedGoals = sum("completedGoals");
-      const shippedUnits = mergedPrs + completedGoals;
       let spendSeries: FactorySpendBucket[] | undefined;
-      let spendUnits = shippedUnits;
       if (utcSpendFallback) {
         // Price and output use the same full UTC days when only UTC day rollups are available.
         const utc = calendarZone();
@@ -3440,11 +3452,12 @@ export class PlatformStore {
         const utcBuckets = range === "custom" ? dayBuckets(start, end, utc)
           : dayBuckets(utcToday - (buckets.length - 1) * dayMs, utcToday + dayMs, utc);
         spendSeries = this.factoryUtcSpendSeries(utcBuckets[0]!.bucket, utcBuckets.at(-1)!.bucket, now);
-        spendUnits = spendSeries.reduce((sum, day) => sum + day.shippedUnits, 0);
       }
       const spendBuckets = spendSeries ?? series;
-      const sumSpend = (key: "pricedSteps" | "unpricedSteps" | "pricedUsd") =>
+      const sumSpend = (key: "pricedSteps" | "unpricedSteps" | "pricedUsd" | "completedGoals" | "mergedPrs") =>
         spendBuckets.reduce((total, row) => total + (row[key] ?? 0), 0);
+      const spendGoals = sumSpend("completedGoals");
+      const spendMergedPrs = sumSpend("mergedPrs");
       const pricedSteps = sumSpend("pricedSteps");
       const unpricedSteps = sumSpend("unpricedSteps");
       const bucketsWithSpend = spendBuckets.filter((item) => item.pricedSteps !== null).length;
@@ -3455,8 +3468,11 @@ export class PlatformStore {
         ? this.get<{ lastSyncedAt: string | null }>("SELECT min(last_synced_at) AS lastSyncedAt FROM owner_interaction_source")?.lastSyncedAt ?? null
         : null;
       const observedDays = round2(observedMs / dayMs);
-      const perUnit = (count: number | null, round: (value: number) => number) =>
-        count === null || shippedUnits === 0 ? null : round(count / shippedUnits);
+      const perMergedPr = (count: number | null, round: (value: number) => number) =>
+        count === null || mergedPrs === 0 ? null : round(count / mergedPrs);
+      const interactionsPerMergedPr = perMergedPr(totals.ownerInteractions, round2);
+      const interactionsPerGoalDone = totals.ownerInteractions !== null && completedGoals > 0
+        ? round2(totals.ownerInteractions / completedGoals) : null;
 
       // Include scheduled weeks overlapping the window, with hits timestamped inside the window.
       const weekly = this.get<{ completed: number; total: number }>(`SELECT
@@ -3476,29 +3492,31 @@ export class PlatformStore {
         s5BaselinePerDay: promptBaseline?.perDay ?? null, s5BaselineLabel: promptBaseline?.label ?? null,
         s5BaselinePerBucket: promptBaseline === null ? null : hourly ? round1(promptBaseline.perDay / 24) : promptBaseline.perDay,
         spend: { pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
-          costPerUnit: pricedUsd !== null && spendUnits > 0 ? pricedUsd / spendUnits : null,
+          costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, spendGoals),
+          costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, spendMergedPrs),
           bucketsWithSpend, bucketsMissingSpend, partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0,
-          ...(pricedUsd === null || spendUnits === 0 ? {
-            missingReason: pricedUsd === null ? "No metered spend in this range" : "No shipped units in this range",
+          ...(pricedUsd === null || spendGoals === 0 ? {
+            missingReason: pricedUsd === null ? "No metered spend in this range" : "not measured yet: attribution by 2026-12-08",
             missingSince: null } : {}) },
         ...(hourly ? { hourlyAvailable: allObserved } : {}),
-        ownerInteractionsPerUnit: { ...totals, mergedPrs, completedGoals, shippedUnits, ownerResponses,
+        ownerInteractionsPerUnit: { ...totals, mergedPrs, completedGoals, ownerResponses,
           source, coverageStartAt, hostCount, s5BaselineSource: promptBaseline?.source ?? null, observedDays,
           ...((hourly || localDays && observedThroughAt) ? { observedThroughAt } : {}),
-          ...(!interactionsAvailable || shippedUnits === 0 ? {
+          ...(!interactionsAvailable || mergedPrs === 0 ? {
             missingReason: !interactionsAvailable ? coverageStartAt === null ? "Owner interaction feed not synced yet"
                 : missingSince !== null && now - Date.parse(missingSince) > 2 * hourMs
                   ? "Owner interaction feed stopped" : "Waiting for hourly sync"
-              : "No shipped units in this range",
+              : "No merged PRs in this range",
             missingSince } : {}),
           interactionsPerDay: totals.ownerInteractions === null || observedMs === 0 ? null : round1(totals.ownerInteractions * dayMs / observedMs),
           decisionPromptsPerDay: totals.decisionPrompts === null || observedMs === 0 ? null : round1(totals.decisionPrompts * dayMs / observedMs),
-          value: perUnit(totals.ownerInteractions, round2), responsesPerUnit: perUnit(ownerResponses, round2) },
+          value: interactionsPerMergedPr, interactionsPerMergedPr, interactionsPerGoalDone,
+          responsesPerMergedPr: perMergedPr(ownerResponses, round2) },
         weeklyGoalsHit: { ...weekly, rate: ratio(weekly.completed, weekly.total) },
         goalCycleTime: { ...this.factoryGoalCycle(from, to), windowDays },
         ciFailureRate: this.factoryCi(from, to),
         ownerEscalationsPerOutput: { ownerPrompts: totals.decisionPrompts, ownerDecisions, ownerPageAlerts,
-          totalEscalations, value: perUnit(totalEscalations, round1) },
+          totalEscalations, value: perMergedPr(totalEscalations, round1) },
         ciVerifiedMergeRate: { verifiedMergedPrs, observedMergedPrs, totalMergedPrs: mergedPrs, windowDays,
           coverage: ratio(observedMergedPrs, mergedPrs), rate: ratio(verifiedMergedPrs, observedMergedPrs) },
       };

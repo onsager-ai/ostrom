@@ -348,7 +348,7 @@ test("Analytics populates Spend, Throughput, Quality and Adoption as its only ta
     lanes: [lane],
     factory: {
       to: timestamp, series: [{ label: "Fri", pricedUsd: 6.5 }], spend: { pricedUsd: 32.5, unpricedShare: 0.25 },
-      ownerInteractionsPerUnit: { shippedUnits: 5, mergedPrs: 4 }, weeklyGoalsHit: { rate: 0.75 },
+      ownerInteractionsPerUnit: { completedGoals: 1, mergedPrs: 4 }, weeklyGoalsHit: { rate: 0.75 },
       goalCycleTime: { medianHours: 9.5 }, ciFailureRate: { rate: 0.2, observedPrs: 5 }, ciVerifiedMergeRate: { rate: 0.8 },
     },
     spend: { observedAt: timestamp, preferredUsd: 6.5, coverage: "complete",
@@ -368,7 +368,7 @@ test("Analytics populates Spend, Throughput, Quality and Adoption as its only ta
   assert.deepEqual(analytics.sections.spend[1]?.metrics, [{ label: "Platform", value: "$3.25" }]);
   assert.deepEqual(analytics.sections.spend[2]?.metrics, [{ label: "Unpriced activity", value: "25.0%" }]);
   assert.deepEqual(analytics.sections.throughput[0]?.metrics, [
-    { label: "Shipped units", value: "5" }, { label: "Merged PRs", value: "4" },
+    { label: "Goals done", value: "1" }, { label: "PRs merged", value: "4" },
     { label: "Weekly goals met", value: "75.0%" }, { label: "Median goal cycle", value: "9.5 hr" },
   ]);
   assert.deepEqual(analytics.sections.quality[0]?.metrics, [

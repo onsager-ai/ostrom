@@ -52,17 +52,17 @@ function factoryLines({ ownerInteractionsPerUnit: interactions, weeklyGoalsHit: 
   const baseline = interactions.s5BaselinePerDay == null ? ""
     : ` vs S5 ${interactions.s5BaselinePerDay}/day${label ? ` (${label})` : ""}`;
   return [
-    `Owner interactions / shipped unit: ${interactions.value?.toFixed(2) ?? "—"} · ${decimal(interactions.interactionsPerDay7d, "/day")} total `
+    `Owner interactions / merged PR: ${interactions.value?.toFixed(2) ?? "—"} · ${decimal(interactions.interactionsPerDay7d, "/day")} total `
       + `(${interactions.typedMessages7d} typed + ${interactions.cardAnswers7d} cards + ${interactions.secretPrompts7d} secrets; `
       + `${interactions.observedDays7d}d observed${since}) · `
       + `${decimal(interactions.decisionPromptsPerDay7d, "/day")} decision prompts${baseline} · `
-      + `${count(interactions.mergedPrs7d, "merged PR")} + `
-      + `${count(interactions.completedGoals7d, "goal")} = ${count(interactions.shippedUnits7d, "shipped unit")}${fallback}`,
+      + `${count(interactions.mergedPrs7d, "merged PR")} · `
+      + `${count(interactions.completedGoals7d, "goal")} done${fallback}`,
     `Weekly goals hit · ${goals.completed}/${goals.total} · ${percent(goals.rate)}`,
     `Goal cycle time · ${decimal(cycle.medianHours, "h median")} · n=${cycle.sampleSize} completed (${cycle.windowDays}d)`,
     `CI failure rate · ${percent(ci.rate)} · ${ci.failedPrs}/${ci.observedPrs} failed · `
       + `${coverage(ci.observedPrs, ci.totalPrs, ci.coverage)} · ${ci.twoFailureStops} 2-fail stops`,
-    `Escalations / unit · ${decimal(escalations.value)} · ${count(escalations.ownerPrompts7d, "prompt")} + `
+    `Escalations / merged PR · ${decimal(escalations.value)} · ${count(escalations.ownerPrompts7d, "prompt")} + `
       + `${count(escalations.ownerDecisions7d, "decision")} + ${count(escalations.ownerPageAlerts7d, "owner alert")}`,
     `CI-verified merges · ${percent(verified.rate)} · ${verified.verifiedMergedPrs}/${verified.observedMergedPrs} CI pass · `
       + coverage(verified.observedMergedPrs, verified.totalMergedPrs, verified.coverage),

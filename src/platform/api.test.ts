@@ -523,7 +523,7 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
     assert.equal(result.granularity, granularity);
     assert.equal(result.series.length, count);
     assert.equal(result.s5BaselinePerBucket, granularity === "hour" ? 2.2 : 53);
-    assert(result.series.every(({ shippedUnits }) => shippedUnits === 0));
+    assert(result.series.every(({ mergedPrs, completedGoals }) => mergedPrs === 0 && completedGoals === 0));
     if (granularity === "hour") {
       assert.equal(result.hourlyAvailable, false);
       assert(result.series.every(({ ownerInteractions }) => ownerInteractions === null));

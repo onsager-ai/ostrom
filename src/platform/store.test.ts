@@ -8,6 +8,7 @@ import type { TestContext } from "node:test";
 
 import { adoptionSnapshot, adoptionTraffic, blueskyPost, blueskyProfile, blueskyUri, publicationEvent, vercelPageView } from "./adoption.fixture.ts";
 import { offsetDay } from "./adoption.ts";
+import { dispatchPlatformRequest } from "./api.ts";
 import { sha256Hex } from "./connector-protocol.ts";
 import { canonicalJson } from "./external-inbox-protocol.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor } from "./m4-write-policy.ts";
@@ -22,7 +23,7 @@ import { repositoriesForLane } from "./repo-aliases.ts";
 import type { CreateDecisionInput, T3HostUpdate, T3PrInput } from "./store.ts";
 import { telegramAuditActions } from "./telegram-protocol.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
-import type { AddCheckpointInput, CreateAnnouncementInput, GitHubMergedPrInput, SpendBucketRollup, SpendRollup, SyncDigestRemindersInput } from "./types.ts";
+import type { AddCheckpointInput, CreateAnnouncementInput, FactoryRangeMetrics, GitHubMergedPrInput, SpendBucketRollup, SpendRollup, SyncDigestRemindersInput } from "./types.ts";
 
 const request = {
   title: "Approve the weekly plan",
@@ -2165,7 +2166,7 @@ test("pilot reports filter attempts and unjoined records and attribute only exac
   assert.deepEqual(report.attempts.map(({ ciVerifiedMerge }) => ciVerifiedMerge),
     [{ repo: repository, number: 1, mergedAt: at, sha: pilotSha }, null, null, null]);
   assert.deepEqual(report.ownerInteractionsContext, {
-    windowDays: 1, totalInteractions: 8, shippedUnits: 3, interactionsPerUnit: 2.67,
+    windowDays: 1, totalInteractions: 8, mergedPrs: 3, interactionsPerMergedPr: 2.67,
     note: "Fleet-window context from owner_interaction_rollup + github_merged_pr (not per-attempt attributed)",
   });
   assert.deepEqual(store.listPilotAttempts({ jobKind: "ci-log", tier: "sol", bucket: "provisional" }).attempts
@@ -2182,11 +2183,13 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   const store = memory(t, () => now);
   const asOf = "2026-11-30T00:00:00+08:00";
   const empty = store.readFactoryMetrics(asOf);
-  assert.deepEqual(empty.ownerInteractionsPerUnit, { mergedPrs7d: 0, completedGoals7d: 0, shippedUnits7d: 0,
+  assert.deepEqual(empty.ownerInteractionsPerUnit, { mergedPrs7d: 0, completedGoals7d: 0,
     ownerInteractions7d: 0, ownerResponses7d: 0, typedMessages7d: 0, cardAnswers7d: 0, secretPrompts7d: 0, secretSaved7d: 0,
     observedDays7d: 6.67, coverageStartAt: null, hostCount: 0, source: "pending_wait_fallback", interactionsPerDay7d: 0,
     decisionPrompts7d: 0, decisionPromptsPerDay7d: 0,
-    s5BaselinePerDay: null, s5BaselineSource: null, s5BaselineLabel: null, value: null, responsesPerUnit: null, prevValue: null, wowDelta: null });
+    s5BaselinePerDay: null, s5BaselineSource: null, s5BaselineLabel: null, value: null,
+    interactionsPerMergedPr: null, interactionsPerGoalDone: null, responsesPerMergedPr: null,
+    prevValue: null, wowDelta: null, missingReason: "No merged PRs in this range" });
   assert.deepEqual(empty.weeklyGoalsHit, { completed: 0, total: 0, rate: null, weekStart: "2026-11-23" });
   assert.deepEqual(empty.goalCycleTime, { medianHours: null, sampleSize: 0, windowDays: 14 });
   assert.deepEqual(empty.ciFailureRate, { totalPrs: 0, observedPrs: 0, failedPrs: 0, twoFailureStops: 0, coverage: null, rate: null });
@@ -2272,16 +2275,17 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Not owner paged", detail: { ownerPage: false } });
 
   const metrics = store.readFactoryMetrics(asOf);
-  assert.deepEqual(metrics.ownerInteractionsPerUnit, { mergedPrs7d: 3, completedGoals7d: 3, shippedUnits7d: 6,
+  assert.deepEqual(metrics.ownerInteractionsPerUnit, { mergedPrs7d: 3, completedGoals7d: 3,
     ownerInteractions7d: 4, ownerResponses7d: 4, typedMessages7d: 0, cardAnswers7d: 4, secretPrompts7d: 0, secretSaved7d: 0,
     observedDays7d: 6.67, coverageStartAt: "2026-11-15T23:59:59.999Z", hostCount: 1, source: "pending_wait_fallback",
     interactionsPerDay7d: 0.6, decisionPrompts7d: 4, decisionPromptsPerDay7d: 0.6, s5BaselinePerDay: null, s5BaselineSource: null, s5BaselineLabel: null,
-    value: 0.67, responsesPerUnit: 0.67, prevValue: 1, wowDelta: -0.33 });
+    value: 1.33, interactionsPerMergedPr: 1.33, interactionsPerGoalDone: 1.33, responsesPerMergedPr: 1.33,
+    prevValue: 1, wowDelta: 0.33 });
   assert.deepEqual(metrics.weeklyGoalsHit, { completed: 2, total: 3, rate: 2 / 3, weekStart: "2026-11-23" });
   assert.deepEqual(metrics.goalCycleTime, { medianHours: 24, sampleSize: 2, windowDays: 14 });
   assert.deepEqual(metrics.ciFailureRate, { totalPrs: 6, observedPrs: 3, failedPrs: 2, twoFailureStops: 1, coverage: 1 / 2, rate: 2 / 3 });
   assert.deepEqual(metrics.ownerEscalationsPerOutput, { ownerPrompts7d: 4, ownerDecisions7d: 1, ownerPageAlerts7d: 2,
-    totalEscalations7d: 7, value: 1.2 });
+    totalEscalations7d: 7, value: 2.3 });
   assert.deepEqual(metrics.ciVerifiedMergeRate, { verifiedMergedPrs: 1, observedMergedPrs: 1, totalMergedPrs: 3,
     coverage: 1 / 3, rate: 1, windowDays: 7 });
   const daily: Record<string, [number, number, number]> = {
@@ -2291,7 +2295,7 @@ test("factory metrics aggregate UTC days, distinct PRs, audited goals, CI checks
   assert.deepEqual(metrics.dailySeries14d, Array.from({ length: 14 }, (_, index) => {
     const day = `2026-11-${16 + index}`;
     const [mergedPrs, completedGoals, cardAnswers] = daily[day] ?? [0, 0, 0];
-    return { day, mergedPrs, completedGoals, shippedUnits: mergedPrs + completedGoals,
+    return { day, mergedPrs, completedGoals,
       typedMessages: 0, cardAnswers, secretPrompts: 0, secretSaved: 0, ownerInteractions: cardAnswers, decisionPrompts: cardAnswers };
   }));
 
@@ -2337,15 +2341,15 @@ test("Factory owner interactions use native counts across hosts and time since c
 
   const metrics = store.readFactoryMetrics();
   assert.deepEqual(metrics.ownerInteractionsPerUnit, {
-    mergedPrs7d: 2, completedGoals7d: 0, shippedUnits7d: 2, ownerInteractions7d: 12, ownerResponses7d: 9,
+    mergedPrs7d: 2, completedGoals7d: 0, ownerInteractions7d: 12, ownerResponses7d: 9,
     typedMessages7d: 5, cardAnswers7d: 3, secretPrompts7d: 4, secretSaved7d: 1, observedDays7d: 3.2,
     coverageStartAt, hostCount: 2, source: "native_t3", interactionsPerDay7d: 3.8,
     decisionPrompts7d: 7, decisionPromptsPerDay7d: 2.2, s5BaselinePerDay: null, s5BaselineSource: null, s5BaselineLabel: null,
-    value: 6, responsesPerUnit: 4.5, prevValue: null, wowDelta: null,
+    value: 6, interactionsPerMergedPr: 6, interactionsPerGoalDone: null, responsesPerMergedPr: 4.5, prevValue: null, wowDelta: null,
   });
   assert.equal(metrics.ownerEscalationsPerOutput.value, 3.5);
   assert.deepEqual(metrics.dailySeries14d.find((item) => item.day === day.day), {
-    ...day, cardPrompts: 2, mergedPrs: 0, completedGoals: 0, shippedUnits: 0, ownerInteractions: 9, decisionPrompts: 6,
+    ...day, cardPrompts: 2, mergedPrs: 0, completedGoals: 0, ownerInteractions: 9, decisionPrompts: 6,
   });
   store.upsertOwnerInteractionRollup({ ...east, coverageStartAt: now, days: [] });
   store.upsertOwnerInteractionRollup({ hostId: "west", days: [] });
@@ -2398,10 +2402,11 @@ test("Analytics compares complete daily buckets at matching indices and ranks tr
   assert.deepEqual(delivery.priorRange?.series.filter(({ partial }) => partial), []);
   assert.equal(delivery.priorRange?.series.at(-1)?.mergedPrs, 3);
   assert.deepEqual(delivery.completeDelta, {
-    completeDays: 6, shippedUnits: 3, priorShippedUnits: 4, mergedPrs: 2, priorMergedPrs: 3,
+    completeDays: 6, mergedPrs: 2, priorMergedPrs: 3,
     completedGoals: 1, priorCompletedGoals: 1, ownerInteractions: 6, priorOwnerInteractions: 3,
     decisionPrompts: 3, priorDecisionPrompts: 2, pricedUsd: 12, priorPricedUsd: 8,
-    costPerUnit: 4, priorCostPerUnit: 2, interactionsPerUnit: 2, priorInteractionsPerUnit: 0.75,
+    costPerGoalDone: 12, priorCostPerGoalDone: 8, costPerMergedPr: 6, priorCostPerMergedPr: 8 / 3,
+    interactionsPerMergedPr: 3, priorInteractionsPerMergedPr: 1,
   });
   assert.deepEqual(delivery.mergedPrsByRepo, [
     { repository: "org/a", current: 2, prior: 1 }, { repository: "org/b", current: 1, prior: 2 },
@@ -2665,34 +2670,41 @@ test("windowed Factory KPIs use half-open timestamps and retain hourly source co
   assert.equal(metrics.s5BaselinePerBucket, null);
   assert.equal(store.readFactoryMetricsForRange(options, undefined, { perDay: 53, label: "Nov", source: null }).s5BaselinePerBucket, 2.2);
   assert.deepEqual(metrics.series, [
-    { bucket: "2026-11-30T08", label: "11-30 08:00", partial: false, mergedPrs: 1, completedGoals: 0, shippedUnits: 1,
-      pricedUsd: null, pricedSteps: null, unpricedSteps: null, costPerUnit: null,
+    { bucket: "2026-11-30T08", label: "11-30 08:00", partial: false, mergedPrs: 1, completedGoals: 0,
+      pricedUsd: null, pricedSteps: null, unpricedSteps: null, costPerGoalDone: null, costPerMergedPr: null,
       typedMessages: 4, cardAnswers: 2, cardPrompts: 2, secretPrompts: 1, secretSaved: 1, decisionPrompts: 3, ownerInteractions: 7 },
-    { bucket: "2026-11-30T09", label: "11-30 09:00", partial: false, mergedPrs: 0, completedGoals: 1, shippedUnits: 1,
-      pricedUsd: null, pricedSteps: null, unpricedSteps: null, costPerUnit: null,
+    { bucket: "2026-11-30T09", label: "11-30 09:00", partial: false, mergedPrs: 0, completedGoals: 1,
+      pricedUsd: null, pricedSteps: null, unpricedSteps: null, costPerGoalDone: null, costPerMergedPr: null,
       ...zero, cardPrompts: 0, decisionPrompts: 0, ownerInteractions: 0 },
   ]);
-  assert.equal(metrics.ownerInteractionsPerUnit.value, 3.5);
+  assert.equal(metrics.ownerInteractionsPerUnit.value, 7);
   assert.equal(metrics.ownerInteractionsPerUnit.ownerResponses, 7);
   assert.deepEqual(metrics.weeklyGoalsHit, { completed: 1, total: 1, rate: 1 });
   assert.equal(metrics.goalCycleTime.sampleSize, 1);
   assert.equal(metrics.goalCycleTime.medianHours, 13 / 6);
   assert.deepEqual(metrics.ciFailureRate, { totalPrs: 2, observedPrs: 2, failedPrs: 1, twoFailureStops: 0, coverage: 1, rate: 0.5 });
   assert.deepEqual(metrics.ownerEscalationsPerOutput, {
-    ownerPrompts: 3, ownerDecisions: 1, ownerPageAlerts: 1, totalEscalations: 5, value: 2.5,
+    ownerPrompts: 3, ownerDecisions: 1, ownerPageAlerts: 1, totalEscalations: 5, value: 5,
   });
   assert.deepEqual(metrics.ciVerifiedMergeRate, { verifiedMergedPrs: 1, observedMergedPrs: 1, totalMergedPrs: 1,
     coverage: 1, rate: 1, windowDays: 1 / 12 });
   const grouped = store.readFactoryMetricsForRange({ ...options, granularity: "day" });
   assert.equal(grouped.series.length, 1);
   assert.equal(grouped.series[0]?.ownerInteractions, 7);
-  assert.equal(grouped.ownerInteractionsPerUnit.value, 3.5);
+  assert.equal(grouped.ownerInteractionsPerUnit.value, 7);
+
+  const goalsOnly = store.readFactoryMetricsForRange({ from: "2026-11-30T09:00:00Z", to });
+  assert.equal(goalsOnly.ownerInteractionsPerUnit.completedGoals, 1);
+  assert.equal(goalsOnly.ownerInteractionsPerUnit.interactionsPerGoalDone, 0);
+  assert.equal(goalsOnly.ownerInteractionsPerUnit.interactionsPerMergedPr, null);
+  assert.equal(goalsOnly.ownerInteractionsPerUnit.missingReason, "No merged PRs in this range");
+  assert.equal(goalsOnly.ownerEscalationsPerOutput.value, null);
 
   store.upsertOwnerInteractionRollup({ hostId: "west", days: [], hours: [{ hourUtc: "2026-11-30T08", ...zero }] });
   const partial = store.readFactoryMetricsForRange(options);
   assert.equal(partial.hourlyAvailable, false);
   assert.deepEqual(partial.series.map(({ ownerInteractions }) => ownerInteractions), [7, null]);
-  assert.equal(partial.ownerEscalationsPerOutput.value, 2.5);
+  assert.equal(partial.ownerEscalationsPerOutput.value, 5);
   const clipped = store.readFactoryMetricsForRange({ from: "2026-11-30T08:30:00Z", to });
   assert.equal(clipped.series[0]?.ownerInteractions, null);
   assert.equal(clipped.series[0]?.mergedPrs, 0);
@@ -2849,7 +2861,7 @@ test("migration 37 preserves legacy prompt counts and adds spend buckets", (t) =
   assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30", granularity: "day" }).series[0]?.decisionPrompts, 6);
 });
 
-test("Factory spend uses UTC buckets, step coverage and shipped units", (t) => {
+test("Factory spend uses UTC buckets, step coverage and separate delivery counts", (t) => {
   const now = "2026-12-03T12:00:00Z";
   const store = memory(t, () => now);
   const observedAt = now;
@@ -2863,20 +2875,90 @@ test("Factory spend uses UTC buckets, step coverage and shipped units", (t) => {
   store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-12-01", 2, 1, 8), bucket("2026-12-02", 0, 2, null)] });
   store.upsertGitHubMergedPrs([{ repository: "fixture/example", number: 1, mergedAt: "2026-12-01T12:00:00Z" }]);
   const result = store.readFactoryMetricsForRange({ from: "2026-12-01", to: "2026-12-04" });
-  assert.deepEqual(result.series.map(({ pricedUsd, pricedSteps, unpricedSteps, costPerUnit }) =>
-    [pricedUsd, pricedSteps, unpricedSteps, costPerUnit]), [[8, 2, 1, 8], [null, 0, 2, null], [null, null, null, null]]);
+  assert.deepEqual(result.series.map(({ pricedUsd, pricedSteps, unpricedSteps, costPerMergedPr }) =>
+    [pricedUsd, pricedSteps, unpricedSteps, costPerMergedPr]), [[8, 2, 1, 8], [null, 0, 2, null], [null, null, null, null]]);
   assert.deepEqual(result.spend, { pricedUsd: 8, pricedSteps: 2, unpricedSteps: 3, unpricedShare: 3 / 5,
-    costPerUnit: 8, bucketsWithSpend: 2, bucketsMissingSpend: 1, partialBackfill: true });
-  const zeroUnits = store.readFactoryMetricsForRange({ from: "2026-12-02", to: "2026-12-03", granularity: "day" });
-  assert.equal(zeroUnits.spend.pricedUsd, null);
-  assert.equal(zeroUnits.spend.costPerUnit, null);
-  assert.equal(zeroUnits.spend.unpricedShare, 1);
-  assert.equal(zeroUnits.spend.partialBackfill, false);
+    costPerGoalDone: null, costPerMergedPr: 8, bucketsWithSpend: 2, bucketsMissingSpend: 1, partialBackfill: true,
+    missingReason: "not measured yet: attribution by 2026-12-08", missingSince: null });
+  const unpriced = store.readFactoryMetricsForRange({ from: "2026-12-02", to: "2026-12-03", granularity: "day" });
+  assert.equal(unpriced.spend.pricedUsd, null);
+  assert.equal(unpriced.spend.costPerMergedPr, null);
+  assert.equal(unpriced.spend.costPerGoalDone, null);
+  assert.equal(unpriced.spend.missingReason, "No metered spend in this range");
+  assert.equal(unpriced.spend.unpricedShare, 1);
+  assert.equal(unpriced.spend.partialBackfill, false);
   store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-12-03", 1, 0, 4)] });
-  const pricedWithoutUnits = store.readFactoryMetricsForRange({ from: "2026-12-03", to: "2026-12-04", granularity: "day" });
-  assert.equal(pricedWithoutUnits.series[0]?.pricedUsd, 4);
-  assert.equal(pricedWithoutUnits.series[0]?.costPerUnit, null);
-  assert.equal(pricedWithoutUnits.spend.costPerUnit, null);
+  const pricedWithoutDelivery = store.readFactoryMetricsForRange({ from: "2026-12-03", to: "2026-12-04", granularity: "day" });
+  assert.equal(pricedWithoutDelivery.series[0]?.pricedUsd, 4);
+  assert.equal(pricedWithoutDelivery.series[0]?.costPerMergedPr, null);
+  assert.equal(pricedWithoutDelivery.spend.costPerMergedPr, null);
+  assert.equal(pricedWithoutDelivery.spend.costPerGoalDone, null);
+});
+
+test("Factory reports independent goals, merged PRs and ratios on store and API responses", async (t) => {
+  const day = "2026-12-03";
+  const now = `${day}T12:00:00Z`;
+  const store = memory(t, () => now);
+  store.upsertGitHubMergedPrs(Array.from({ length: 5 }, (_, index) => ({
+    repository: "fixture/project", number: index + 1, mergedAt: `${day}T10:00:00Z`,
+  })));
+  store.upsertOwnerInteractionRollup({ hostId: "fixture", coverageStartAt: `${day}T00:00:00Z`, days: [
+    { day, typedMessages: 8, cardAnswers: 2, secretPrompts: 0, secretSaved: 0 },
+  ] });
+  store.upsertSpendRollup({
+    scopeKind: "team", scopeId: null, period: "daily", source: "semon", ...spendWindow("daily", now),
+    observedAt: now, sessionCount: 1, unpricedCount: 0, incompleteCount: 0, usdEst: 100,
+    sourceReportedUsd: null, billedUsd: null, coverage: "partial", snapshotId: null, asOf: null,
+    buckets: [{ bucket: day, granularity: "day", source: "semon", pricedUsd: 100, pricedSteps: 1, unpricedSteps: 0, observedAt: now }],
+  });
+
+  const options = { from: day, to: "2026-12-04", granularity: "day" };
+  const noGoals = store.readFactoryMetricsForRange(options);
+  assert.equal(noGoals.spend.costPerGoalDone, null);
+  assert.equal(noGoals.spend.costPerMergedPr, 20);
+  assert.equal(noGoals.spend.missingReason, "not measured yet: attribution by 2026-12-08");
+  assert.equal(noGoals.series[0]?.costPerGoalDone, null);
+
+  for (const slug of ["first", "second"]) {
+    const lane = laneWithOwner(store, slug, `environment/${slug}-owner`);
+    store.setGoalAsOwner(lane.slug, `${slug}-owner`, { ...ownerGoalInput, weekStart: "2026-11-30" });
+    store.completeGoalAsOwner(lane.slug, `${slug}-owner`);
+  }
+
+  const removedFields = new Set(["shippedUnits", "shippedUnits7d", "costPerUnit", "interactionsPerUnit"]);
+  const assertSeparated = (object: unknown): void => {
+    if (object === null || typeof object !== "object") return;
+    for (const [key, value] of Object.entries(object)) {
+      assert(!removedFields.has(key), key);
+      if (typeof value === "number" && /(?:count|goals|prs|units)(?:7d)?$/i.test(key)) assert.notEqual(value, 7, key);
+      assertSeparated(value);
+    }
+  };
+  for (const path of ["/v1/factory", `/v1/factory?${new URLSearchParams(options)}`]) {
+    const { status, body } = await dispatchPlatformRequest(store, "GET", path, async (): Promise<null> => null);
+    assert.equal(status, 200);
+    assertSeparated(body);
+    const { series, spend, ownerInteractionsPerUnit } = body as FactoryRangeMetrics;
+    assert.equal(ownerInteractionsPerUnit.completedGoals, 2);
+    assert.equal(ownerInteractionsPerUnit.mergedPrs, 5);
+    assert.equal(ownerInteractionsPerUnit.ownerInteractions, 10);
+    assert.equal(ownerInteractionsPerUnit.interactionsPerMergedPr, 2);
+    assert.equal(ownerInteractionsPerUnit.interactionsPerGoalDone, 5);
+    assert.equal(ownerInteractionsPerUnit.value, 2);
+    assert.equal(spend.costPerGoalDone, 50);
+    assert.equal(spend.costPerMergedPr, 20);
+    const bucket = series.find(({ bucket }) => bucket === day);
+    assert.deepEqual(
+      [bucket?.completedGoals, bucket?.mergedPrs, bucket?.costPerGoalDone, bucket?.costPerMergedPr],
+      [2, 5, 50, 20],
+    );
+  }
+
+  const legacy = store.readFactoryMetrics();
+  assertSeparated(legacy);
+  assert.equal(legacy.ownerInteractionsPerUnit.completedGoals7d, 2);
+  assert.equal(legacy.ownerInteractionsPerUnit.mergedPrs7d, 5);
+  assert.equal(legacy.ownerInteractionsPerUnit.interactionsPerMergedPr, 2);
 });
 
 const zeroInteractions = { typedMessages: 0, cardAnswers: 0, secretPrompts: 0, secretSaved: 0 };
@@ -3032,17 +3114,20 @@ test("local spend uses a single series for full hourly coverage and otherwise us
   assert.equal(sevenDays.todayPricedUsd, today.todayPricedUsd);
   assert.equal(sevenDays.todayTimeZone, "Asia/Shanghai");
   assert.equal(today.todayTimeZone, "Asia/Shanghai");
-  assert(fallback.series.every(({ pricedUsd, costPerUnit }) => pricedUsd === null && costPerUnit === null));
-  assert.deepEqual(fallback.spendSeries?.filter(({ pricedUsd }) => pricedUsd !== null).map(({ bucket, pricedUsd, costPerUnit }) =>
-    [bucket, pricedUsd, costPerUnit]), [["2026-12-03", 50, 50]]);
+  assert(fallback.series.every(({ pricedUsd, costPerMergedPr }) => pricedUsd === null && costPerMergedPr === null));
+  const priced = fallback.spendSeries?.find(({ pricedUsd }) => pricedUsd !== null);
+  assert.deepEqual(
+    [priced?.bucket, priced?.pricedUsd, priced?.mergedPrs, priced?.completedGoals, priced?.costPerMergedPr, priced?.costPerGoalDone],
+    ["2026-12-03", 50, 1, 0, 50, null],
+  );
   assert.equal(fallback.spend.pricedUsd, 50);
 
   store.upsertSpendRollup({ ...rollup, buckets: hours.slice(0, 1) });
   const local = store.readFactoryMetricsForRange(options);
   assert.equal(local.spendTimeZone, "Asia/Shanghai");
   assert.equal(local.spendSeries, undefined);
-  assert.deepEqual(local.series.map(({ bucket, pricedUsd, costPerUnit }) =>
-    [bucket, pricedUsd, costPerUnit]), [["2026-12-03", 24, null], ["2026-12-04", 3, 3]]);
+  assert.deepEqual(local.series.map(({ bucket, pricedUsd, costPerMergedPr }) =>
+    [bucket, pricedUsd, costPerMergedPr]), [["2026-12-03", 24, null], ["2026-12-04", 3, 3]]);
   assert.equal(store.readAnalyticsSummary(options).spendTimeZone, "Asia/Shanghai");
   const hourly = store.readFactoryMetricsForRange({ range: "24h", tz: "Asia/Shanghai" });
   assert.equal(hourly.spendTimeZone, "Asia/Shanghai");
@@ -3072,7 +3157,7 @@ test("Shanghai Cost compares paired UTC spend days and matching completed hours 
   const { cost, spendTimeZone } = store.readAnalyticsSummary(options);
   assert.equal(spendTimeZone, "UTC");
   assert.deepEqual(cost.completeDelta, { completeDays: 1, pricedUsd: 30, priorPricedUsd: 20,
-    costPerUnit: 15, priorCostPerUnit: 20, pricedShare: 0.75, priorPricedShare: 0.5 });
+    costPerGoalDone: null, costPerMergedPr: 15, priorCostPerGoalDone: null, priorCostPerMergedPr: 20, pricedShare: 0.75, priorPricedShare: 0.5 });
   assert.deepEqual(cost.todayCompare, { currentUsd: 12, priorUsd: 30, mode: "yesterday" });
 
   store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-12-04T00", "hour", 2), bucket("2026-12-04T01", "hour", 2), bucket("2026-12-04T02", "hour", 2), bucket("2026-12-04T03", "hour", 99)] });
@@ -3098,7 +3183,7 @@ test("Shanghai Cost compares paired UTC spend days and matching completed hours 
   const local = store.readAnalyticsSummary(options);
   assert.equal(local.delivery.priorRange?.spendTimeZone, "Asia/Shanghai");
   assert.deepEqual(local.cost.completeDelta, { completeDays: 6, pricedUsd: 144, priorPricedUsd: 288,
-    costPerUnit: 144, priorCostPerUnit: null, pricedShare: 1, priorPricedShare: 1 });
+    costPerGoalDone: null, costPerMergedPr: 144, priorCostPerGoalDone: null, priorCostPerMergedPr: null, pricedShare: 1, priorPricedShare: 1 });
 });
 
 test("today spend falls back to the UTC daily bucket when local hourly spend is absent", (t) => {
