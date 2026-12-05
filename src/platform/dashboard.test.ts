@@ -1589,7 +1589,7 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.match(css, /\.mobile-bar \{[^}]*bottom: 0; z-index: 6; width: 100%[^}]*height: auto; min-height: 0;\s*padding: 4px max\(12px, env\(safe-area-inset-right, 0px\)\) var\(--tabbar-inset\) max\(12px, env\(safe-area-inset-left, 0px\)\);/);
   assert.doesNotMatch(css, /\.mobile-bar \{[^}]*transform:/);
   assert.match(css, /--tabbar: 49px/);
-  assert.match(css, /@media \(width < 1024px\) \{\s*:root \{ --tabbar-inset: max\(0px, calc\(env\(safe-area-inset-bottom, 0px\) - 20px\)\) \}/);
+  assert.match(css, /@media \(width < 1024px\) \{\s*:root \{ --tabbar-inset: env\(safe-area-inset-bottom, 0px\) \}/);
   assert.match(css, /\.view \{ padding: 16px calc\(14px \+ env\(safe-area-inset-right\)\)/);
   assert.match(css, /#more-popover:not\(\[hidden\]\) \{[^}]*bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-inset\) \+ 8px\)/);
   assert.match(css, /\.toast \{[^}]*bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-inset\) \+ 12px\)/);
