@@ -3,16 +3,16 @@ import { evaluateBudgets, readBudgetsAndSpend } from "./budget-observer.ts";
 import { calendarZone, goalExceededKey, goalStaleKey } from "./store.ts";
 import type { PlatformStore } from "./store.ts";
 import type { Agent, Decision, Lane, PolicyEvent, Run } from "./types.ts";
-import { repositoriesForLane } from "./repo-aliases.ts";
+import { repositoriesForLane, type RepoAliases } from "./repo-aliases.ts";
 
 const liveStatuses = new Set(["running", "waiting_input", "waiting_approval", "stalled"]);
 const ownerCategories = new Set<Decision["category"]>([
   "spending", "credentials", "infra_network", "release", "direction", "policy_exception", "weekly_plan", "owner_action",
 ]);
 const urgencyOrder = { incident: 0, blocking_today: 1, digest: 2 };
-export function laneForRepositoryName(name: string, lanes: ReadonlyMap<string, Lane>): Lane | undefined {
+export function laneForRepositoryName(name: string, lanes: ReadonlyMap<string, Lane>, aliases?: RepoAliases): Lane | undefined {
   const slug = name.toLowerCase();
-  return lanes.get(slug) ?? [...lanes.values()].find((lane) => repositoriesForLane(lane.slug).includes(slug));
+  return lanes.get(slug) ?? [...lanes.values()].find((lane) => repositoriesForLane(lane.slug, [], aliases).includes(slug));
 }
 
 function isParkedAgent(agent: Agent, lanes: readonly Lane[]): boolean {
@@ -226,7 +226,7 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
     if (target === undefined || pr.isDraft || pr.rollupState === "closed" || pr.rollupState === "success") continue;
     const key = `github:${name}`;
     const repositoryName = pr.repository.split("/").at(-1)?.toLocaleLowerCase() ?? "";
-    const lane = laneForRepositoryName(repositoryName, laneBySlug)
+    const lane = laneForRepositoryName(repositoryName, laneBySlug, store.displayConfig.repoAliases)
       ?? lanes.find((candidate) => candidate.id === threadLane.get(`${pr.repository.toLocaleLowerCase()}#${pr.number}`));
     if ((lane !== undefined && (lane.status === "paused" || lane.status === "archived" || /\bparked\b/i.test(lane.name)))
       || agents.some((agent) => agent.id === lane?.ownerAgentId && parkedAgentIds.has(agent.id))) continue;

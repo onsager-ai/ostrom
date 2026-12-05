@@ -31,7 +31,7 @@ export function buildGoalDriftSnapshot(store: PlatformStore, { now = new Date() 
     const measuredMetric = store.evaluateGoalMetricSource(goal);
     const metricCurrent = goal.metricCurrent;
     const explicitRepo = /^github:merged_prs:(.+)$/.exec(goal.metricSource ?? "")?.[1];
-    const lanePrs = store.listRecentMergedPrs(since, repositoriesForLane(lane.slug, explicitRepo === undefined ? [] : [explicitRepo]), 10);
+    const lanePrs = store.listRecentMergedPrs(since, repositoriesForLane(lane.slug, explicitRepo === undefined ? [] : [explicitRepo], store.displayConfig.repoAliases), 10);
     snapshot.push({ laneId: lane.id, laneSlug: lane.slug, laneName: lane.name, goalId: goal.id,
       weekStart: goal.weekStart, statement: goal.statement, metricName: goal.metricName, metricCurrent,
       metricTarget: goal.metricTarget, metricUnit: goal.metricUnit, metricSource: goal.metricSource,
