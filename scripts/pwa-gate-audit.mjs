@@ -67,7 +67,7 @@ const flows = [
   }],
   ["lanes", "#lanes", async (page, label) => {
     if (label === "candidate") {
-      const nav = page.viewportSize().width <= 720 ? "#mobile-nav" : "#rail-nav";
+      const nav = page.viewportSize().width < 1024 ? "#mobile-nav" : "#rail-nav";
       await page.locator(`${nav} a[href="#lanes"]`).click();
       await page.waitForURL((url) => url.hash === "#lanes");
     }
@@ -352,6 +352,7 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
 }
 
 async function inspectPhoneHeaders(page) {
+  await page.evaluate(() => localStorage.clear());
   const primary = [["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Delivery ▾"]];
   const secondary = [["#system", "System & Health ▾"], ["#orchestration", "Orchestration"], ["#control", "Threads ▾"],
     ["#decisions", "Pending ▾"], ["#settings", "Settings"]];
