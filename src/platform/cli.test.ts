@@ -426,7 +426,8 @@ for (const transport of ["db", "socket"]) {
     store.upsertAgent({ id: agentId, role: "worker", connectorKind: "t3", hostId: "east", externalRef: "thread-1",
       label: "Worker", status: "active" });
     const updated = await call<Lane>("lane", "update", "platform", "--owner-agent", agentId, "--status", "paused");
-    assert.deepEqual(updated, { ...lane, ownerAgentId: agentId, status: "paused", updatedAt: updated.updatedAt });
+    assert.deepEqual(updated, { ...lane, ownerAgentId: agentId, status: "paused", updatedAt: updated.updatedAt,
+      ownerHost: "east", ownerEnvId: "env-1", ownerThreadId: "thread-1" });
     assert.deepEqual(await call("lane", "show", "platform"), { ...updated, goal });
     const reprioritized = await call<Lane>("lane", "update", "platform", "--priority", "0", "--name", "Platform Work");
     assert.deepEqual(reprioritized, { ...updated, name: "Platform Work", priorityRank: 0, updatedAt: reprioritized.updatedAt });

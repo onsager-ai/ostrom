@@ -186,6 +186,7 @@ export interface PlatformDisplayConfig {
   hostAlertOwner: string | null;
   defaultPolicyOwner: string | null;
   decisionDeliveryTarget: string | null;
+  silentLaneHours: number;
 }
 
 export function loadPlatformDisplayConfig(
@@ -215,6 +216,10 @@ export function loadPlatformDisplayConfig(
   if (perDay !== null && (!Number.isFinite(rate) || rate <= 0)) {
     throw new Error("invalid OSTROM_PROMPT_BASELINE_PER_DAY: expected a positive finite number");
   }
+  const silentLaneHours = Number(optionalText("OSTROM_SILENT_LANE_HOURS") ?? 24);
+  if (!Number.isFinite(silentLaneHours) || silentLaneHours <= 0) {
+    throw new Error("invalid OSTROM_SILENT_LANE_HOURS: expected a positive finite number");
+  }
   return {
     digestMergeOwners: digestMergeOwners.length ? digestMergeOwners : null,
     repoAliases,
@@ -223,6 +228,7 @@ export function loadPlatformDisplayConfig(
     hostAlertOwner: optionalText("OSTROM_HOST_ALERT_OWNER"),
     defaultPolicyOwner: optionalText("OSTROM_DEFAULT_POLICY_OWNER"),
     decisionDeliveryTarget: optionalText("OSTROM_DECISION_DELIVERY_TARGET"),
+    silentLaneHours,
   };
 }
 

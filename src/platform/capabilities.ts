@@ -1,7 +1,7 @@
 import { digestWindows } from "./digest.ts";
 import {
   announcementPriorities, budgetPeriods, budgetScopes, checkpointKinds, decisionAuthorities, decisionCategories,
-  decisionStatuses, decisionUrgencies, frictionKinds, frictionStatuses, laneStatuses, spendSources,
+  decisionStatuses, decisionUrgencies, frictionKinds, frictionStatuses, laneRoles, laneStatuses, spendSources,
 } from "./types.ts";
 
 export const scopedExceptions = {
@@ -29,7 +29,7 @@ export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy
 export type ExceptionId = keyof typeof scopedExceptions;
 interface ScopedException { exception: ExceptionId; reason: string }
 type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
-export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7}${Digit}` | "CAP-80" | "CAP-81";
+export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7}${Digit}` | `CAP-8${0 | 1 | 2 | 3 | 4 | 5}`;
 export type CapabilityMethod = "GET" | "POST" | "PUT" | "PATCH";
 type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "operator_socket" | "verified_owner";
 
@@ -40,6 +40,7 @@ export type JsonSchema = true | {
   minLength?: number;
   maxLength?: number;
   minimum?: number;
+  exclusiveMinimum?: number;
   items?: JsonSchema;
   properties?: Readonly<Record<string, JsonSchema>>;
   required?: readonly string[];
@@ -75,6 +76,7 @@ interface McpCapability {
   annotations: McpAnnotations;
   // A capability may use a self-attributed route on MCP and a privileged route on CLI.
   route?: string;
+  queryNames?: Readonly<Record<string, string>>;
 }
 interface HttpCapability {
   method: CapabilityMethod;
@@ -114,6 +116,7 @@ const bool = { type: "boolean" } as const;
 const num = { type: "number" } as const;
 const integer = { type: "integer" } as const;
 const positiveInt = { ...integer, minimum: 1 } as const;
+const positiveNumber = { ...num, exclusiveMinimum: 0 } as const;
 const choice = (values: readonly string[]): JsonSchema => ({ type: "string", enum: values });
 const nullable = (value: JsonSchema): JsonSchema => ({ anyOf: [value, { type: "null" }] });
 const list = (items: JsonSchema): JsonSchema => ({ type: "array", items });
@@ -466,6 +469,29 @@ export const capabilities: readonly Capability[] = [
     "Link or clear a decision’s follow-up goal.",
     cli("decision link-goal", 1, "goal", "decision link-goal <id> --goal <goal-id|none>", { remote: true }), { method: "POST", path: "/v1/decisions/:id/follow-up-goal" }, plannedUi,
     schema({ id: str, goalId: nullable(str) }, ["id", "goalId"]), { destructive: true, idempotent: true }),
+  capability("CAP-82", "lane_set", "Lanes", "write", "operator_socket",
+    "Create or update a lane in the organization roster. Path and repository lists use commas.",
+    cli("lane set", 1, "name status role owner-agent owner-host owner-env-id owner-thread-id priority parked-reason project-paths repositories silent-hours",
+      "lane set <slug> [--name TEXT] [--status active|paused|archived] [--role chief_pm|lane|observer]\n         [--owner-agent ID|none] [--owner-host H] [--owner-env-id E] [--owner-thread-id T]\n         [--priority N] [--parked-reason TEXT|none] [--project-paths LIST] [--repositories LIST] [--silent-hours N|default]", { remote: true }),
+    { method: "PUT", path: "/v1/lanes/:slug/roster" }, plannedUi,
+    schema({ slug: str, name: str, status: choice(laneStatuses), role: choice(laneRoles), ownerAgentId: nullable(str),
+      ownerHost: str, ownerEnvId: str, ownerThreadId: str, priorityRank: integer, parkedReason: nullable({ type: "string" }),
+      projectPaths: list(str), repositories: list(str), silentThresholdHours: nullable(positiveNumber) }, ["slug"])),
+  capability("CAP-83", "lane_checkin", "Lanes", "read", "authenticated_reader",
+    "Read lane activity, goals, checkpoints, open owner items, and thread context. OSTROM_SILENT_LANE_HOURS defaults to 24.",
+    cli("lane checkin", 0, "silent-hours include-parked", "lane checkin [--silent-hours N] [--include-parked]", { remote: true }),
+    { method: "GET", path: "/v1/lanes/checkin" }, plannedUi,
+    schema({ silent_hours: positiveNumber, include_parked: bool }),
+    { queryNames: { silent_hours: "silentHours", include_parked: "includeParked" } }),
+  capability("CAP-84", "roster_render_peers", "Lanes", "read", "authenticated_reader",
+    "Render the roster as a peers.md table.",
+    cli("roster peers", 0, "", "roster peers", { remote: true }), { method: "GET", path: "/v1/roster/peers" }, plannedUi,
+    schema({})),
+  capability("CAP-85", "lane_nudge_candidates", "Lanes", "read", "authenticated_reader",
+    "List silent lanes with a registered owner thread and no active runs.",
+    cli("lane nudges", 0, "silent-hours", "lane nudges [--silent-hours N]", { remote: true }),
+    { method: "GET", path: "/v1/lanes/nudges" }, plannedUi,
+    schema({ silent_hours: positiveNumber }), { queryNames: { silent_hours: "silentHours" } }),
 ];
 
 interface LifecycleCommand {

@@ -5,6 +5,8 @@ import type { PlatformStore } from "./store.ts";
 import type { Agent, Decision, Lane, PolicyEvent, Run } from "./types.ts";
 import { repositoriesForLane, type RepoAliases } from "./repo-aliases.ts";
 
+export { isChiefPmTriageAlert, isDigestReminderAlert, isLaneManagerAlert, isOwnerPageAlert } from "./policy-alert-routing.ts";
+
 const liveStatuses = new Set(["running", "waiting_input", "waiting_approval", "stalled"]);
 const ownerCategories = new Set<Decision["category"]>([
   "spending", "credentials", "infra_network", "release", "direction", "policy_exception", "weekly_plan", "owner_action",
@@ -20,32 +22,6 @@ function isParkedAgent(agent: Agent, lanes: readonly Lane[]): boolean {
   const lane = lanes.find(({ id }) => id === agent.laneId)
     ?? lanes.find(({ ownerAgentId }) => ownerAgentId === agent.id);
   return lane !== undefined && (lane.status === "paused" || lane.status === "archived" || /\bparked\b/i.test(lane.name));
-}
-
-// Chief PM triage alerts measure a counter lag, not stopped work, so they never page the owner.
-export function isChiefPmTriageAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
-  const { detail } = event;
-  const fields = detail !== null && typeof detail === "object" && !Array.isArray(detail) ? detail : {};
-  return event.ruleCode === "goal_drift" || event.ruleCode === "goal_stale" || event.ruleCode === "goal_exceeded_unclosed"
-    || event.ruleCode === "goal_duplicate_open" || fields.routeTo === "chief_pm";
-}
-
-export function isLaneManagerAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
-  const { detail } = event;
-  const fields = detail !== null && typeof detail === "object" && !Array.isArray(detail) ? detail : {};
-  return event.ruleCode === "pr_green_ci" || fields.routeTo === "lane_manager";
-}
-
-export function isDigestReminderAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
-  const { detail } = event;
-  const fields = detail !== null && typeof detail === "object" && !Array.isArray(detail) ? detail : {};
-  return event.ruleCode === "digest_reminder" || fields.routeTo === "digest_reminder";
-}
-
-export function isOwnerPageAlert(event: Pick<PolicyEvent, "ruleCode" | "detail">): boolean {
-  const { detail } = event;
-  const fields = detail !== null && typeof detail === "object" && !Array.isArray(detail) ? detail : {};
-  return !isChiefPmTriageAlert(event) && !isLaneManagerAlert(event) && !isDigestReminderAlert(event) && fields.ownerPage !== false;
 }
 
 export function pendingDecisions(store: PlatformStore): Decision[] {

@@ -1,3 +1,7 @@
+import type { ThreadContextMetric } from "./types.ts";
+
+export type { ThreadContextMetric } from "./types.ts";
+
 const cacheTtlMs = 30_000;
 export const SEMON_MATERIALIZE_RESTART_ALERT_RULE = "SemonMaterializeDaemonRestartLoop";
 const semonMaterializeRestartsQuery = 'increase(fleet_systemd_unit_restarts_total{scope="user",unit="semon-materialize-daemon.service"}[1h])';
@@ -8,6 +12,12 @@ const queries = {
   tempC: "max by (host) (node_hwmon_temp_celsius)",
 } as const;
 type Metric = keyof typeof queries;
+const contextQueries = {
+  tokens: "fleet_thread_context_tokens",
+  maxTokens: "fleet_thread_context_max_tokens",
+  updatedAt: "fleet_thread_context_updated_timestamp_seconds",
+} as const;
+type ContextField = keyof typeof contextQueries;
 
 export type HostMetricSummary = {
   host: string;
@@ -27,6 +37,7 @@ export type HostMetricsReadout = {
   observedAt: string;
   hosts: HostMetricSummary[];
   alerts: HostAlertSummary[];
+  threadContexts: ThreadContextMetric[];
   semonMaterializeDaemon: SemonMaterializeDaemonMetrics | null;
 };
 export type SemonMaterializeDaemonMetrics = {
@@ -49,10 +60,20 @@ function label(value: unknown): string | null {
 
 function vectorSample(entry: unknown) {
   const row = fields(entry);
-  const host = label(fields(row?.["metric"])?.["host"]);
+  const metric = fields(row?.["metric"]);
+  const host = label(metric?.["host"]);
   const sample = row?.["value"];
   const raw = Array.isArray(sample) ? label(sample[1]) : null;
-  return { host, value: raw === null ? NaN : Number(raw) };
+  return { host, threadId: label(metric?.["thread"]), value: raw === null ? NaN : Number(raw) };
+}
+
+export function findThreadContext(contexts: readonly ThreadContextMetric[] | undefined,
+  ownerHost: string | null, ownerThreadId: string | null): ThreadContextMetric | null {
+  if (contexts === undefined || ownerThreadId === null) return null;
+  const exact = ownerHost === null ? undefined : contexts.find(({ host, threadId }) => host === ownerHost && threadId === ownerThreadId);
+  if (exact !== undefined) return exact;
+  const matches = contexts.filter(({ threadId }) => threadId === ownerThreadId);
+  return matches.length === 1 ? matches[0]! : null;
 }
 
 type RestartRule = { threshold: number | null; state: "inactive" | "pending" | "firing" | null };
@@ -166,14 +187,36 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
     return [...hosts.values()].sort((a, b) => a.host.localeCompare(b.host));
   }
 
+  async function readThreadContexts(): Promise<ThreadContextMetric[]> {
+    if (!prometheus) return [];
+    const vectors = await Promise.all((Object.keys(contextQueries) as ContextField[]).map(async (field) =>
+      [field, await vector(contextQueries[field]).catch(() => [])] as const));
+    const contexts = new Map<string, ThreadContextMetric>();
+    for (const [field, entries] of vectors) {
+      for (const entry of entries) {
+        const { host, threadId, value } = vectorSample(entry);
+        if (threadId === null || !Number.isFinite(value) || value < 0) continue;
+        const key = JSON.stringify([host, threadId]);
+        const context = contexts.get(key) ?? { host, threadId, tokens: null, maxTokens: null, pct: null, updatedAt: null };
+        if (field === "updatedAt") context.updatedAt = new Date(value * 1000).toJSON();
+        else context[field] = value;
+        contexts.set(key, context);
+      }
+    }
+    return [...contexts.values()].map((context) => {
+      const { tokens, maxTokens } = context;
+      return { ...context, pct: tokens !== null && maxTokens !== null && maxTokens > 0 ? Math.round(tokens / maxTokens * 1000) / 10 : null };
+    }).sort((a, b) => (a.host ?? "").localeCompare(b.host ?? "") || a.threadId.localeCompare(b.threadId));
+  }
+
   return async (now = new Date()): Promise<HostMetricsReadout | null> => {
     if (!prometheus && !alertmanager) return null;
     const at = now.getTime();
     if (cached && at >= cached.at && at - cached.at < cacheTtlMs) return cached.result;
-    pending ??= Promise.all([readHosts(), readAlerts(), prometheus ? vector(semonMaterializeRestartsQuery).catch(() => []) : [],
+    pending ??= Promise.all([readHosts(), readAlerts(), readThreadContexts().catch(() => []), prometheus ? vector(semonMaterializeRestartsQuery).catch(() => []) : [],
       prometheus ? readRestartRule().catch(() => null) : null])
-      .then(([hosts, alerts, restarts, rule]) => ({
-        observedAt: now.toISOString(), hosts, alerts, semonMaterializeDaemon: summarizeMaterializeRestarts(restarts, alerts, rule),
+      .then(([hosts, alerts, threadContexts, restarts, rule]) => ({
+        observedAt: now.toISOString(), hosts, alerts, threadContexts, semonMaterializeDaemon: summarizeMaterializeRestarts(restarts, alerts, rule),
       }), () => null)
       .then((result) => {
         cached = { at, result };

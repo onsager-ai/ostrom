@@ -13,6 +13,7 @@ export const frictionKinds = ["correction", "repeated_ask", "owner_intervention"
 export const frictionStatuses = ["open", "selected", "kept", "reverted"] as const;
 export const connectorKinds = ["t3", "semon", "github", "magpie", "kiro", "antigravity", "codex"] as const;
 export const laneStatuses = ["active", "paused", "archived"] as const;
+export const laneRoles = ["chief_pm", "lane", "observer"] as const;
 export const checkpointKinds = ["status", "shipped", "eta", "blocked", "ack"] as const;
 export const announcementPriorities = ["info", "action"] as const;
 export const budgetScopes = ["team", "lane", "agent"] as const;
@@ -31,6 +32,7 @@ export type FrictionKind = typeof frictionKinds[number];
 export type FrictionStatus = typeof frictionStatuses[number];
 export type ConnectorKind = typeof connectorKinds[number];
 export type LaneStatus = typeof laneStatuses[number];
+export type LaneRole = typeof laneRoles[number];
 export type BudgetScope = typeof budgetScopes[number];
 export type BudgetPeriod = typeof budgetPeriods[number];
 export type SpendSourceKind = typeof spendSources[number];
@@ -67,6 +69,14 @@ export interface Lane {
   status: LaneStatus;
   ownerAgentId: string | null;
   priorityRank: number;
+  role: LaneRole;
+  ownerHost: string | null;
+  ownerEnvId: string | null;
+  ownerThreadId: string | null;
+  parkedReason: string | null;
+  projectPaths: string[];
+  repositories: string[];
+  silentThresholdHours: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -89,6 +99,57 @@ export interface LaneCheckpoint {
   refId: string | null;
   actorThread: string;
   createdAt: string;
+}
+
+export type ThreadContextMetric = {
+  host: string | null;
+  threadId: string;
+  tokens: number | null;
+  maxTokens: number | null;
+  pct: number | null;
+  updatedAt: string | null;
+};
+
+export interface LaneCheckinEntry {
+  lane: Omit<Lane, "ownerAgentId" | "createdAt" | "updatedAt">;
+  goal: Pick<Goal, "id" | "statement" | "metricName" | "metricCurrent" | "metricTarget" | "metricUnit" | "weekStart" | "completedAt"> | null;
+  latestCheckpoint: Pick<LaneCheckpoint, "id" | "kind" | "summary" | "refId" | "createdAt"> | null;
+  lastActivityAt: string | null;
+  silentHours: number | null;
+  thresholdHours: number;
+  isSilent: boolean;
+  activeRuns: number;
+  pendingOwnerDecisions: number;
+  openAlerts: number;
+  context: ThreadContextMetric | null;
+}
+
+export interface LaneCheckinResponse {
+  generatedAt: string;
+  lanes: LaneCheckinEntry[];
+}
+
+export interface LaneNudgeCandidate extends Pick<Lane, "slug" | "name" | "ownerHost" | "ownerEnvId"> {
+  ownerThreadId: string;
+  lastActivityAt: string | null;
+  silentHours: number | null;
+  thresholdHours: number;
+  latestCheckpointAt: string | null;
+  reason: string;
+  suggestedMcpTool: "checkpoint_add";
+}
+
+export interface LaneNudgesResponse {
+  generatedAt: string;
+  candidates: LaneNudgeCandidate[];
+}
+
+export interface PeersMarkdownResponse {
+  generatedAt: string;
+  laneCount: number;
+  activeCount: number;
+  parkedCount: number;
+  markdown: string;
 }
 
 export interface CreateAnnouncementInput {

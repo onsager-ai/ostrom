@@ -67,6 +67,7 @@ function invalidValue(value: unknown, schema: JsonSchema, field: string): string
         return `${field} must be a finite ${schema.type}`;
       }
       if (schema.minimum !== undefined && value < schema.minimum) return `${field} must be at least ${schema.minimum}`;
+      if (schema.exclusiveMinimum !== undefined && value <= schema.exclusiveMinimum) return `${field} must be greater than ${schema.exclusiveMinimum}`;
       break;
     case "boolean":
       if (typeof value !== "boolean") return `${field} must be boolean`;
@@ -92,7 +93,7 @@ function operatorRequest(entry: Capability, args: JsonObject) {
   if (method === "GET") {
     if (entry.name === "factory_analytics") delete fields.summary;
     const query = new URLSearchParams();
-    for (const [key, value] of Object.entries(fields)) query.set(key, String(value));
+    for (const [key, value] of Object.entries(fields)) query.set(entry.mcp.queryNames?.[key] ?? key, String(value));
     return { method, path: query.size ? `${pathname}?${query}` : pathname };
   }
   if (entry.http.action !== undefined) fields.action = entry.http.action;

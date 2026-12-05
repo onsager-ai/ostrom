@@ -24,8 +24,8 @@ const publicTools = mcpToolDefinitions("public_status");
 
 test("all capability IDs, schemas, exceptions, and interfaces trace to the registry", async () => {
   assert.deepEqual(capabilities.map(({ id }) => id),
-    Array.from({ length: 81 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
-  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 81);
+    Array.from({ length: 85 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
+  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 85);
   assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 17 }, (_, index) =>
     `E${String(index + 1).padStart(2, "0")}`));
 
@@ -67,8 +67,8 @@ test("all capability IDs, schemas, exceptions, and interfaces trace to the regis
     }
   }
 
-  assert.equal(operatorTools.length, 54);
-  assert.equal(new Set(operatorTools.map(({ name }) => name)).size, 54);
+  assert.equal(operatorTools.length, 58);
+  assert.equal(new Set(operatorTools.map(({ name }) => name)).size, 58);
   assert.deepEqual(publicTools.map(({ name }) => name),
     ["status_summary", "list_lanes", "list_open_decisions", "decision_verify", "read_latest_digest"]);
   for (const tool of [...operatorTools, ...publicTools]) {
@@ -188,6 +188,7 @@ test("operator MCP is read-only by default and rejects identity arguments", asyn
   const writeHandle = createOperatorMcpHandler({ store, env: { OSTROM_MCP_WRITES: "1" } });
   const { execute: executeWrite } = toolClient(writeHandle);
   assert.deepEqual(await writeHandle(rpc("tools/list")), { jsonrpc: "2.0", id: 1, result: { tools: operatorTools } });
+  assert.equal((await toolClient(writeHandle).error("checkpoint_add", { kind: "ack", summary: "Seen" })).code, "caller_identity_required");
   for (const field of callerIdentityFields) {
     const reply = await executeWrite("checkpoint_add", { kind: "ack", summary: "Seen", [field]: "spoofed" });
     assert.equal(reply.error?.code, -32602);
@@ -219,7 +220,7 @@ test("operator MCP shares API data, lane checks, and audited writes", async (t) 
   const lane = store.createLane({ slug: "platform", name: "Platform", ownerAgentId: actor.id });
   const ownerThread = env.T3CODE_THREAD_ID;
   const handle = createOperatorMcpHandler({ socketPath, env });
-  assert.equal(((await handle(rpc("tools/list")) as { result: { tools: unknown[] } }).result.tools).length, 54);
+  assert.equal(((await handle(rpc("tools/list")) as { result: { tools: unknown[] } }).result.tools).length, 58);
   const { call, error } = toolClient(handle);
   const template = { title: "Check parity", authority: "chief_pm", category: "routine", urgency: "digest", recommendation: "Proceed" } as const;
 

@@ -403,6 +403,7 @@ function sendHtml(response: ServerResponse, gzip: boolean, plain: Buffer, compre
 function proxyLogPath(pathname: string): string {
   // Log known route names only. Path parameters and URLs supplied by clients may contain credentials or identities.
   if (pathname.startsWith(hayekPrefix)) return "/v1/hayek/[redacted]";
+  if (pathname === "/v1/lanes/checkin" || pathname === "/v1/lanes/nudges" || pathname === "/v1/roster/peers") return pathname;
   if (/^\/v1\/(?:health(?:\/summary)?|dashboard|hosts|waits|prs|github\/prs|owner-interactions|pilot-attempts|factory|adoption(?:\/detail)?|spend\/(?:summary|pricing-pilot)|digest|decisions|lanes|goals|policy\/(?:rules|events)|reminders|friction|budgets|agents|runs|m4\/(?:audit|settings|connector-pairings|hosts))$/.test(pathname)) {
     return pathname;
   }

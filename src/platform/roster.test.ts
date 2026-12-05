@@ -1,0 +1,292 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+
+import { dispatchPlatformRequest, PlatformApiClient, startPlatformApiServer } from "./api.ts";
+import { availabilityReader } from "./availability.ts";
+import { unknownBuild } from "./build.ts";
+import { loadPlatformDisplayConfig } from "./config.ts";
+import { hostMetricsReader } from "./host-metrics.ts";
+import type { readLaneDetail } from "./lane-detail.ts";
+import { createOperatorMcpHandler } from "./mcp.ts";
+import { runOstromCli } from "./ostrom-cli.ts";
+import { PlatformStore, t3AgentId } from "./store.ts";
+import type { CapabilityWriteAuditEntry, Lane, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, ThreadContextMetric } from "./types.ts";
+
+const coordinates = (threadId: string) => ({ ownerHost: "fixture-host", ownerEnvId: "fixture-env", ownerThreadId: threadId });
+
+async function fixture(t: TestContext, options: NodeJS.ProcessEnv = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-roster-"));
+  const socketPath = join(dir, "platform.sock");
+  const now = new Date();
+  let clock = now;
+  const env = { XDG_RUNTIME_DIR: dir, XDG_STATE_HOME: dir, T3CODE_THREAD_ID: "fixture-operator", OSTROM_MCP_WRITES: "1", ...options };
+  const store = PlatformStore.open(":memory:", { ...loadPlatformDisplayConfig(env), now: () => clock });
+  const server = await startPlatformApiServer({ store, socketPath, env });
+  t.after(async () => {
+    await server.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const handle = createOperatorMcpHandler({ socketPath, env });
+  const call = async (name: string, args: object = {}) => await handle({
+    jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args },
+  }) as { error?: { data: { code: string } }; result?: { isError?: boolean; content: { text: string }[] } };
+  async function mcp<T>(name: string, args?: object): Promise<T> {
+    const response = await call(name, args);
+    assert(response.result && !response.result.isError, JSON.stringify(response));
+    return JSON.parse(response.result.content[0]!.text) as T;
+  }
+  async function cli(...argv: string[]) {
+    let stdout = "", stderr = "";
+    const status = await runOstromCli(["--socket", socketPath, ...argv], {
+      env, stdout: { write: (text) => { stdout += text; } }, stderr: { write: (text) => { stderr += text; } },
+    });
+    assert.equal(status, 0, stderr);
+    return stdout;
+  }
+  async function cliJson<T>(...argv: string[]): Promise<T> {
+    return JSON.parse(await cli("--json", ...argv)) as T;
+  }
+  const at = (hoursAgo: number) => new Date(+now - hoursAgo * 3_600_000);
+  return { store, client: new PlatformApiClient(socketPath), now, setClock: (hoursAgo: number) => { clock = at(hoursAgo); },
+    at, cli, cliJson, call, mcp };
+}
+
+test("operator MCP keeps roster reads available while writes are disabled by default", async () => {
+  const store = PlatformStore.open(":memory:");
+  try {
+    const handle = createOperatorMcpHandler({ store, env: { T3CODE_THREAD_ID: "fixture-operator" } });
+    const listed = await handle({ jsonrpc: "2.0", id: 1, method: "tools/list" }) as {
+      result: { tools: { name: string }[] };
+    };
+    const names = listed.result.tools.map(({ name }) => name);
+    for (const name of ["lane_checkin", "roster_render_peers", "lane_nudge_candidates"]) assert(names.includes(name));
+    assert(!names.includes("lane_set"));
+
+    const called = await handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "lane_set", arguments: {} } }) as {
+      result: { isError: boolean; content: { text: string }[] };
+    };
+    assert.equal(called.result.isError, true);
+    assert.equal(JSON.parse(called.result.content[0]!.text).code, "mcp_writes_disabled");
+  } finally {
+    store.close();
+  }
+});
+
+test("roster upserts share owner resolution, validation and write audit across CLI, HTTP and MCP", async (t) => {
+  const { store, client, cliJson, call, mcp } = await fixture(t);
+  const path = "/v1/lanes/fixture-lane/roster";
+  const owner = coordinates("fixture-thread-1");
+  const created = await cliJson<Lane>("lane", "set", "fixture-lane", "--name", "Fixture Lane", "--priority", "4",
+    "--owner-host", owner.ownerHost, "--owner-env-id", owner.ownerEnvId, "--owner-thread-id", owner.ownerThreadId,
+    "--project-paths", "/fixture/project-a, /fixture/project-b", "--repositories", "fixture/org-a,fixture/org-b",
+    "--silent-hours", "36.5");
+  assert.deepEqual(created, {
+    id: created.id, slug: "fixture-lane", name: "Fixture Lane", status: "active", role: "lane",
+    priorityRank: 4, ...owner, ownerAgentId: t3AgentId(owner.ownerHost, owner.ownerEnvId, owner.ownerThreadId),
+    parkedReason: null, projectPaths: ["/fixture/project-a", "/fixture/project-b"], repositories: ["fixture/org-a", "fixture/org-b"],
+    silentThresholdHours: 36.5, createdAt: created.createdAt, updatedAt: created.createdAt,
+  });
+  assert.equal(store.getAgent(created.ownerAgentId!)?.lastSeenAt, null);
+  const parked = await client.request<Lane>("PUT", path, { status: "paused", parkedReason: "Awaiting a new assignment" });
+  assert.deepEqual(parked, { ...created, status: "paused", parkedReason: "Awaiting a new assignment" });
+  assert.equal((await client.request<Lane>("PUT", "/v1/lanes/fixture-http/roster", { name: "HTTP fixture" })).role, "lane");
+
+  const second = coordinates("fixture-thread-2");
+  const secondId = t3AgentId(second.ownerHost, second.ownerEnvId, second.ownerThreadId);
+  assert.deepEqual(await mcp<Lane>("lane_set", { slug: created.slug, ownerAgentId: secondId }), {
+    ...parked, ...second, ownerAgentId: secondId,
+  });
+  assert.deepEqual(await client.request<Lane>("PUT", path, { ...second, ownerAgentId: secondId }), store.getLaneBySlug(created.slug));
+  assert.equal((await mcp<Lane>("lane_set", { slug: "fixture-mcp", name: "MCP fixture", role: "observer" })).role, "observer");
+
+  const cleared = await mcp<Lane>("lane_set", { slug: created.slug, ownerAgentId: null, parkedReason: null, silentThresholdHours: null });
+  assert.deepEqual(cleared, { ...parked, ownerAgentId: null, ownerHost: null, ownerEnvId: null, ownerThreadId: null,
+    parkedReason: null, silentThresholdHours: null });
+  await client.request("PUT", path, { parkedReason: "Paused", silentThresholdHours: 12 });
+  assert.deepEqual(await cliJson<Lane>("lane", "set", created.slug, "--parked-reason", "none", "--silent-hours", "default",
+    "--project-paths", "", "--repositories", ""), { ...cleared, projectPaths: [], repositories: [] });
+
+  for (const input of [
+    { role: "manager" }, { silentThresholdHours: 0 }, { silentThresholdHours: "24" }, { priorityRank: 1.5 },
+    { status: "parked" }, { parkedReason: 12 }, { projectPaths: [" /fixture/project"] }, { repositories: [""] },
+    { ownerHost: second.ownerHost }, { ...second, ownerAgentId: created.ownerAgentId },
+  ]) await assert.rejects(client.request("PUT", path, input), { status: 400 });
+  await assert.rejects(client.request("PUT", "/v1/lanes/fixture-missing/roster", { role: "lane" }), { status: 400 });
+  await assert.rejects(client.request("PUT", "/v1/lanes/%2F/roster", { name: "Invalid slug" }), { status: 400 });
+  await assert.rejects(client.request("POST", "/v1/lanes", { slug: "checkin", name: "Reserved" }), { status: 400 });
+  assert.equal((await call("lane_set", { slug: created.slug, caller_thread: second.ownerThreadId })).error?.data.code, "caller_identity_forbidden");
+  assert.equal((await call("lane_set", { slug: created.slug, silentThresholdHours: 0 })).error?.data.code, "invalid_params");
+  for (const surface of ["cli", "mcp", "http"] as const) {
+    const entry: CapabilityWriteAuditEntry | undefined = store.listCapabilityWriteAudit({ interface: surface }).find(({ capabilityId, outcome, targetId }) =>
+      capabilityId === "CAP-82" && outcome === "succeeded" && targetId === created.slug);
+    assert(entry);
+    assert.equal(entry.capabilityName, "lane_set");
+    assert.equal(entry.actor, surface === "http" ? "operator socket" : "fixture-operator");
+  }
+  assert(store.listCapabilityWriteAudit({ interface: "http" }).some(({ capabilityId, outcome, errorCode }) =>
+    capabilityId === "CAP-82" && outcome === "failed" && errorCode === "invalid_request"));
+});
+
+test("check-in reports activity and owner work and joins thread context on both lane routes", async (t) => {
+  const { store, client, mcp, cli, cliJson, setClock, at, now } = await fixture(t);
+  const observed = at(1);
+  const context: ThreadContextMetric = { host: "fixture-host", threadId: "fixture-thread-chief", tokens: 350,
+    maxTokens: 512, pct: 68.4, updatedAt: observed.toISOString() };
+  const queries = new Map([
+    ["fleet_thread_context_tokens", "350"],
+    ["fleet_thread_context_max_tokens", "512"],
+    ["fleet_thread_context_updated_timestamp_seconds", String(+observed / 1000)],
+  ]);
+  const readHostMetrics = hostMetricsReader({ OSTROM_PROMETHEUS_URL: "https://fixture-prometheus.example.test" }, async (request) => {
+    const url = new URL(String(request));
+    const value = queries.get(url.searchParams.get("query") ?? "");
+    const result = value === undefined ? [] : [
+      { metric: { host: context.host, thread: context.threadId }, value: [+observed / 1000, value] },
+      { metric: { host: "fixture-other-host", thread: context.threadId }, value: [+observed / 1000, value === "350" ? "200" : value] },
+    ];
+    return Response.json({ status: "success", data: { resultType: "vector", result } });
+  });
+  const readWithMetrics = async <T>(path: string) => (await dispatchPlatformRequest(store, "GET", path, async () => undefined,
+    undefined, { readHostMetrics, build: unknownBuild, readAvailability: availabilityReader({}), readQualityAudits: async () => [] })).body as T;
+
+  setClock(40);
+  store.setLaneRoster("fixture-chief", { name: "Fixture Chief PM", role: "chief_pm", priorityRank: 100, ...coordinates(context.threadId) });
+  const lane = store.setLaneRoster("fixture-checkin", { name: "Fixture Check-in", ...coordinates("fixture-thread-1") });
+  store.setLaneRoster("fixture-parked", { name: "Fixture Parked", status: "archived", priorityRank: -2 });
+  const custom = store.setLaneRoster("fixture-custom", { name: "Fixture Custom", priorityRank: 2, silentThresholdHours: 48,
+    ...coordinates("fixture-thread-2") });
+  const goal = store.setGoal({ laneId: lane.id, statement: "Ship fixture", metricName: "releases", metricTarget: 2, metricCurrent: 1 });
+  const customGoal = store.setGoal({ laneId: custom.id, statement: "Check custom threshold", metricName: "checks", metricTarget: 1 });
+  store.upsertAgent({ id: lane.ownerAgentId!, hostId: lane.ownerHost!, connectorKind: "t3", role: "manager",
+    externalRef: "fixture-env/fixture-thread-1", label: lane.name, status: "idle", lastSeenAt: at(35).toISOString() });
+  setClock(30);
+  store.upsertRun({ id: "fixture-completed", agentId: lane.ownerAgentId!, connectorKind: "t3", hostId: lane.ownerHost!,
+    externalRunRef: "fixture-run", status: "completed", completedAt: at(30).toISOString() });
+  setClock(28.4);
+  const { id, kind, summary, refId, createdAt } = store.addCheckpointAsOwner("fixture-thread-1",
+    { kind: "status", summary: "Fixture update", refId: "fixture-ref" });
+  setClock(0);
+  store.recordPolicyEvent({ ruleCode: "two_failure_stop", laneId: lane.id, summary: "Fixture alert" });
+  store.recordPolicyEvent({ ruleCode: "goal_stale", laneId: lane.id, summary: "Fixture triage" });
+  store.createDecision({ authority: "owner", category: "release", urgency: "digest", title: "Approve fixture",
+    recommendation: "Approve", requestedBy: "fixture-manager", laneId: lane.id });
+
+  const active = await client.request<LaneCheckinResponse>("GET", "/v1/lanes/checkin");
+  await assert.rejects(client.request("PUT", "/v1/lanes/checkin"), { status: 404 });
+  assert.deepEqual(active.lanes.map(({ lane }) => lane.slug), ["fixture-chief", "fixture-checkin", "fixture-custom"]);
+  assert.equal(active.lanes[0]?.context, null);
+  assert.equal(active.lanes[0]?.isSilent, false);
+  assert.equal(active.lanes[2]?.lastActivityAt, customGoal.updatedAt);
+  assert.equal(active.lanes[2]?.silentHours, 40);
+  assert.equal(active.lanes[2]?.isSilent, false);
+  const checkin = active.lanes[1]!;
+  assert.deepEqual(checkin.goal, { id: goal.id, statement: goal.statement, metricName: goal.metricName,
+    metricCurrent: goal.metricCurrent, metricTarget: goal.metricTarget, metricUnit: goal.metricUnit,
+    weekStart: goal.weekStart, completedAt: goal.completedAt });
+  assert.deepEqual(checkin.latestCheckpoint, { id, kind, summary, refId, createdAt });
+  assert.equal(checkin.lastActivityAt, createdAt);
+  assert.equal(checkin.silentHours, 28.4);
+  assert.equal(checkin.thresholdHours, 24);
+  assert.equal(checkin.isSilent, true);
+  assert.equal(checkin.activeRuns, 0);
+  assert.equal(checkin.pendingOwnerDecisions, 1);
+  assert.equal(checkin.openAlerts, 1);
+  assert.equal(checkin.context, null);
+
+  const readAll = await mcp<LaneCheckinResponse>("lane_checkin", { include_parked: true, silent_hours: 32 });
+  assert.deepEqual(readAll.lanes.map(({ lane, thresholdHours }) => [lane.slug, thresholdHours]), [
+    ["fixture-chief", 32], ["fixture-checkin", 32], ["fixture-custom", 48], ["fixture-parked", 32],
+  ]);
+  assert.equal(readAll.lanes[1]?.isSilent, false);
+  assert.equal(readAll.lanes[3]?.isSilent, false);
+  assert.deepEqual((await cliJson<LaneCheckinResponse>("lane", "checkin", "--silent-hours", "32", "--include-parked")).lanes, readAll.lanes);
+  const table = await cli("lane", "checkin");
+  assert.match(table, /^Lane\tRole\tStatus/m);
+  assert.match(table, /fixture-chief\tchief_pm\tactive/);
+  assert.doesNotMatch(table, /fixture-parked/);
+  assert.equal(store.readLaneCheckin({ now }).lanes[1]?.lastActivityAt, createdAt);
+  const withMetrics = await readWithMetrics<LaneCheckinResponse>("/v1/lanes/checkin");
+  assert.deepEqual(withMetrics.lanes[0]?.context, context);
+  assert.equal(withMetrics.lanes[1]?.context, null);
+  const detail = await readWithMetrics<ReturnType<typeof readLaneDetail>>("/v1/lanes/fixture-chief/detail");
+  assert.deepEqual(detail.context, context);
+  await assert.rejects(client.request("GET", "/v1/lanes/checkin?silentHours=0"), { status: 400 });
+  await assert.rejects(client.request("GET", "/v1/lanes/checkin?includeParked=invalid"), { status: 400 });
+});
+
+test("peers render as a deterministic seven-column table on all three interfaces", async (t) => {
+  const { store, client, cli, cliJson, mcp, now } = await fixture(t);
+  store.setLaneRoster("fixture-z", { name: "Fixture | tools\r\nLane", priorityRank: 1, ...coordinates("fixture-thread-1"),
+    projectPaths: ["/fixture/project-a", "/fixture/project-b"], repositories: ["fixture/one", "fixture/two"] });
+  store.setLaneRoster("fixture-a", { name: "Fixture paused", status: "paused", priorityRank: 1, parkedReason: "Wait | later",
+    projectPaths: ["/fixture/hidden"], repositories: ["fixture/parked"] });
+  store.setLaneRoster("fixture-b", { name: "Fixture archived", status: "archived", priorityRank: 2, parkedReason: "Archived" });
+  store.setLaneRoster("fixture-chief", { name: "Fixture Chief PM", role: "chief_pm", priorityRank: 100 });
+  const expected: PeersMarkdownResponse = {
+    generatedAt: now.toISOString(), laneCount: 4, activeCount: 2, parkedCount: 2,
+    markdown: [
+      "| Name | Host | environmentId | threadId | State | Project | Repository |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+      "| Fixture Chief PM |  |  |  | active |  |  |",
+      "| Fixture paused |  |  |  | parked |  | fixture/parked (Wait \\| later) |",
+      "| Fixture \\| tools<br>Lane | fixture-host | fixture-env | fixture-thread-1 | active | /fixture/project-a;/fixture/project-b | fixture/one; fixture/two |",
+      "| Fixture archived |  |  |  | parked |  | Archived |",
+      "",
+    ].join("\n"),
+  };
+  assert.deepEqual(store.renderPeersMarkdown(now), expected);
+  for (const result of [await client.request<PeersMarkdownResponse>("GET", "/v1/roster/peers"),
+    await mcp<PeersMarkdownResponse>("roster_render_peers"), await cliJson<PeersMarkdownResponse>("roster", "peers")]) {
+    assert(Number.isFinite(Date.parse(result.generatedAt)));
+    assert.deepEqual(result, { ...expected, generatedAt: result.generatedAt });
+  }
+  assert.equal(await cli("roster", "peers"), expected.markdown);
+});
+
+test("the nudge feed selects silent active lanes with routable owners and no live runs", async (t) => {
+  const { store, client, mcp, cliJson, now, at, setClock } = await fixture(t, { OSTROM_SILENT_LANE_HOURS: "26" });
+  setClock(50);
+  const silent = store.setLaneRoster("fixture-silent", { name: "Fixture Silent", ...coordinates("fixture-thread-silent") });
+  store.setLaneRoster("fixture-never", { name: "Fixture Never", ...coordinates("fixture-thread-never"), priorityRank: 2 });
+  const recent = store.setLaneRoster("fixture-recent", { name: "Fixture Recent", ...coordinates("fixture-thread-recent") });
+  const busy = store.setLaneRoster("fixture-busy", { name: "Fixture Busy", ...coordinates("fixture-thread-busy") });
+  store.setLaneRoster("fixture-unowned", { name: "Fixture Unowned" });
+  store.setLaneRoster("fixture-chief", { name: "Fixture Chief PM", role: "chief_pm", ...coordinates("fixture-thread-chief") });
+  store.setLaneRoster("fixture-observer", { name: "Fixture Observer", role: "observer", ...coordinates("fixture-thread-observer") });
+  store.setLaneRoster("fixture-parked", { name: "Fixture Parked", status: "paused", ...coordinates("fixture-thread-parked") });
+  store.upsertRun({ id: "fixture-busy-run", agentId: busy.ownerAgentId!, connectorKind: "t3", hostId: busy.ownerHost!,
+    externalRunRef: "fixture-run", status: "waiting_input" });
+  setClock(28.4);
+  const checkpoint = store.addCheckpointAsOwner(silent.ownerThreadId!, { kind: "ack", summary: "Fixture ack" });
+  setClock(25);
+  store.upsertAgent({ id: recent.ownerAgentId!, role: "manager", connectorKind: "t3", hostId: recent.ownerHost!,
+    externalRef: "fixture-env/fixture-thread-recent", label: recent.name, status: "idle", lastSeenAt: at(25).toISOString() });
+  const busyCheckin = store.readLaneCheckin({ now }).lanes.find(({ lane }) => lane.slug === busy.slug);
+  assert.equal(busyCheckin?.isSilent, true);
+  assert.equal(busyCheckin?.activeRuns, 1);
+  const candidates = store.readLaneNudgeCandidates({ now }).candidates;
+  assert.deepEqual(candidates, [
+    { slug: silent.slug, name: silent.name, ...coordinates("fixture-thread-silent"), lastActivityAt: checkpoint.createdAt,
+      silentHours: 28.4, thresholdHours: 26, latestCheckpointAt: checkpoint.createdAt,
+      reason: "No checkpoint or agent activity in 28.4h (threshold 26h); no active runs.", suggestedMcpTool: "checkpoint_add" },
+    { slug: "fixture-never", name: "Fixture Never", ...coordinates("fixture-thread-never"), lastActivityAt: null,
+      silentHours: null, thresholdHours: 26, latestCheckpointAt: null,
+      reason: "No recorded activity yet (threshold 26h); no active runs.", suggestedMcpTool: "checkpoint_add" },
+  ]);
+  assert.deepEqual(store.readLaneNudgeCandidates({ now }).candidates, candidates);
+  assert.deepEqual((await client.request<LaneNudgesResponse>("GET", "/v1/lanes/nudges")).candidates, candidates);
+  for (const response of [
+    await client.request<LaneNudgesResponse>("GET", "/v1/lanes/nudges?silentHours=40"),
+    await mcp<LaneNudgesResponse>("lane_nudge_candidates", { silent_hours: 40 }),
+    await cliJson<LaneNudgesResponse>("lane", "nudges", "--silent-hours", "40"),
+  ]) assert.deepEqual(response.candidates, [{ ...candidates[1], thresholdHours: 40,
+    reason: "No recorded activity yet (threshold 40h); no active runs." }]);
+  assert.equal(store.listCheckpoints().length, 1);
+  assert.equal(store.listCapabilityWriteAudit().length, 0);
+});

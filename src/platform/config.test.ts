@@ -13,7 +13,7 @@ test("display configuration defaults to unrestricted digest owners and no aliase
   });
   assert.deepEqual(config, {
     digestMergeOwners: null, repoAliases: {}, promptBaseline: null,
-    hostAlertOwner: null, defaultPolicyOwner: null, decisionDeliveryTarget: null,
+    hostAlertOwner: null, defaultPolicyOwner: null, decisionDeliveryTarget: null, silentLaneHours: 24,
   });
   assert.deepEqual(repositoriesForLane("Ops", ["Org/Explicit"]), ["ops", "org/explicit"]);
   assert.equal(invertRepoAliases().size, 0);
@@ -29,11 +29,12 @@ test("display configuration normalizes owners and validates aliases and prompt b
     OSTROM_HOST_ALERT_OWNER: " Fleet ",
     OSTROM_DEFAULT_POLICY_OWNER: " Operations ",
     OSTROM_DECISION_DELIVERY_TARGET: " Decision desk ",
+    OSTROM_SILENT_LANE_HOURS: "36.5",
   });
   assert.deepEqual(config, {
     digestMergeOwners: ["first-org", "second"], repoAliases: { ops: ["operations", "status.example"] },
     promptBaseline: { perDay: 53.3, label: "Nov", source: "Historical measurements" },
-    hostAlertOwner: "Fleet", defaultPolicyOwner: "Operations", decisionDeliveryTarget: "Decision desk",
+    hostAlertOwner: "Fleet", defaultPolicyOwner: "Operations", decisionDeliveryTarget: "Decision desk", silentLaneHours: 36.5,
   });
   assert.deepEqual(repositoriesForLane("ops", [], config.repoAliases), ["ops", "operations", "status.example"]);
   assert.equal(invertRepoAliases(config.repoAliases).get("status.example"), "ops");
@@ -43,6 +44,7 @@ test("display configuration normalizes owners and validates aliases and prompt b
   }
   for (const input of ["0", "-1", "Infinity", "NaN"]) {
     assert.throws(() => loadPlatformDisplayConfig({ OSTROM_PROMPT_BASELINE_PER_DAY: input }), /OSTROM_PROMPT_BASELINE_PER_DAY/);
+    assert.throws(() => loadPlatformDisplayConfig({ OSTROM_SILENT_LANE_HOURS: input }), /OSTROM_SILENT_LANE_HOURS/);
   }
   assert.throws(() => loadPlatformDisplayConfig({ OSTROM_DIGEST_MERGE_OWNERS: "org/repo" }), /OSTROM_DIGEST_MERGE_OWNERS/);
 });

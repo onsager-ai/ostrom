@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { hostMetricsReader, SEMON_MATERIALIZE_RESTART_ALERT_RULE } from "./host-metrics.ts";
+import { findThreadContext, hostMetricsReader, SEMON_MATERIALIZE_RESTART_ALERT_RULE } from "./host-metrics.ts";
 
 const observed = new Date("2026-12-04T03:00:00Z");
 const env = { OSTROM_PROMETHEUS_URL: " https://prometheus.example.test/ ", OSTROM_ALERTMANAGER_URL: " https://alerts.example.test " };
@@ -19,6 +19,9 @@ const queries = new Map([
   ['count by (host) (node_systemd_unit_state{state="failed"} == 1)', [sample("hp-code-2", "2")]],
   ["max by (host) (node_hwmon_temp_celsius)", [sample("hp-code-2", "58.4")]],
   [materializeQuery, [sample("host-a", "0")]],
+  ["fleet_thread_context_tokens", []],
+  ["fleet_thread_context_max_tokens", []],
+  ["fleet_thread_context_updated_timestamp_seconds", []],
 ]);
 
 test("host metrics stay disabled with unset or blank URLs", async () => {
@@ -73,13 +76,14 @@ test("host metrics merge Prometheus vectors by host and cache concurrent reads f
       host: "host-a", restarts1h: 0, alertThreshold1h: 3, alertRule: "SemonMaterializeDaemonRestartLoop",
       alertActive: false, exceedsThreshold: false, cause: "0 restarts in 1h (alert fires above 3/1h)",
     },
+    threadContexts: [],
   });
-  assert.equal(new Set(calls).size, 7);
+  assert.equal(new Set(calls).size, 10);
   assert.equal(await read(new Date(+observed + 29_999)), result);
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 10);
   const refreshed = await read(new Date(+observed + 30_000));
   assert.equal(refreshed?.observedAt, new Date(+observed + 30_000).toISOString());
-  assert.equal(calls.length, 14);
+  assert.equal(calls.length, 20);
 });
 
 test("host metrics accept a single configured source and keep HTTP failures soft", async () => {
@@ -88,9 +92,50 @@ test("host metrics accept a single configured source and keep HTTP failures soft
     assert.equal(new URL(String(request)).pathname, "/api/v2/alerts");
     return Response.json([]);
   });
-  assert.deepEqual(await read(observed), { observedAt: observed.toISOString(), hosts: [], alerts: [], semonMaterializeDaemon: null });
+  assert.deepEqual(await read(observed), { observedAt: observed.toISOString(), hosts: [], alerts: [], semonMaterializeDaemon: null, threadContexts: [] });
   const unavailable = hostMetricsReader(env, async () => new Response(null, { status: 503 }));
   assert.equal(await unavailable(observed), null);
+});
+
+test("thread context vectors join by host and thread, preserving partial series", async () => {
+  const threadSample = (host: string, thread: string, value: string) => ({ ...sample(host, value), metric: { host, thread } });
+  const vectors = new Map([
+    ["fleet_thread_context_tokens", [threadSample("fixture-host-a", "fixture-thread-1", "334"),
+      threadSample("fixture-host-b", "fixture-thread-1", "12"), threadSample("", "fixture-thread-2", "50"),
+      threadSample("fixture-host-a", "", "12"), threadSample("fixture-host-a", "fixture-thread-3", "NaN")]],
+    ["fleet_thread_context_max_tokens", [threadSample("fixture-host-a", "fixture-thread-1", "768"),
+      threadSample("fixture-host-b", "fixture-thread-1", "0")]],
+    ["fleet_thread_context_updated_timestamp_seconds", [threadSample("fixture-host-a", "fixture-thread-1", String(+observed / 1000))]],
+  ]);
+  const read = hostMetricsReader({ OSTROM_PROMETHEUS_URL: env.OSTROM_PROMETHEUS_URL }, async (request) => {
+    const url = new URL(String(request));
+    if (url.pathname === "/api/v1/rules") return restartRules();
+    return Response.json({ status: "success", data: { resultType: "vector", result: vectors.get(url.searchParams.get("query") ?? "") ?? [] } });
+  });
+  const result = await read(observed);
+  assert(result);
+  const { threadContexts } = result;
+  assert.deepEqual(threadContexts, [
+    { host: null, threadId: "fixture-thread-2", tokens: 50, maxTokens: null, pct: null, updatedAt: null },
+    { host: "fixture-host-a", threadId: "fixture-thread-1", tokens: 334, maxTokens: 768, pct: 43.5, updatedAt: observed.toISOString() },
+    { host: "fixture-host-b", threadId: "fixture-thread-1", tokens: 12, maxTokens: 0, pct: null, updatedAt: null },
+  ]);
+  assert.equal(findThreadContext(threadContexts, "fixture-host-b", "fixture-thread-1"), threadContexts[2]);
+  assert.equal(findThreadContext(threadContexts, "fixture-moved-host", "fixture-thread-2"), threadContexts[0]);
+  assert.equal(findThreadContext(threadContexts, "fixture-moved-host", "fixture-thread-1"), null);
+  assert.equal(findThreadContext(threadContexts, null, "fixture-thread-1"), null);
+  assert.equal(findThreadContext(threadContexts, null, null), null);
+});
+
+test("unavailable context vectors keep host metrics available", async () => {
+  const read = hostMetricsReader({ OSTROM_PROMETHEUS_URL: env.OSTROM_PROMETHEUS_URL }, async (request) => {
+    const query = new URL(String(request)).searchParams.get("query") ?? "";
+    if (query.startsWith("fleet_thread_context_")) return new Response(null, { status: 503 });
+    return Response.json({ status: "success", data: { resultType: "vector", result: queries.get(query) ?? [] } });
+  });
+  const result = await read(observed);
+  assert.deepEqual(result?.threadContexts, []);
+  assert.equal(result?.hosts.length, 2);
 });
 
 test("materialize restarts use the largest valid sample and the live alert's state", async () => {

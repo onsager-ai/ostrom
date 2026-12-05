@@ -129,6 +129,17 @@ test("unified CLI sends remote goal writes over stdin and quotes remote argv lit
     "T3CODE_THREAD_ID='fixture-thread' '/fixture path/ostrom' '--json' 'friction' 'log' '--kind' 'owner_intervention' '--summary' 'Ship $release; check `version`\nowner'\\''s plan'" });
   assert.deepEqual(calls[3], { input: "", command: "'/fixture path/ostrom' '--json' 'goal' 'get' 'platform'" });
 
+  await run("lane", "set", "fixture-lane", "--repositories", "");
+  await run("lane", "checkin", "--include-parked");
+  await run("lane", "nudges", "--silent-hours", "36");
+  await run("roster", "peers");
+  assert.deepEqual(calls.slice(4), [
+    { input: "", command: "T3CODE_THREAD_ID='fixture-thread' '/fixture path/ostrom' '--json' 'lane' 'set' 'fixture-lane' '--repositories' ''" },
+    { input: "", command: "'/fixture path/ostrom' '--json' 'lane' 'checkin' '--include-parked'" },
+    { input: "", command: "'/fixture path/ostrom' '--json' 'lane' 'nudges' '--silent-hours' '36'" },
+    { input: "", command: "'/fixture path/ostrom' '--json' 'roster' 'peers'" },
+  ]);
+
   const denied = await ostrom(["goal", "complete", "platform"], {
     env: { ...env, T3CODE_THREAD_ID: "" }, ssh: () => assert.fail("remote goal writes require a session thread"),
   });

@@ -6,10 +6,10 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 
 | Interface | Coverage | Scoped rows |
 | --- | ---: | ---: |
-| CLI | 57/57 | 24 |
-| Operator MCP | 54/54 | 27 |
-| HTTP API | 78/78 | 3 |
-| UI | 51/81 | 0 |
+| CLI | 61/61 | 24 |
+| Operator MCP | 58/58 | 27 |
+| HTTP API | 82/82 | 3 |
+| UI | 51/85 | 0 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, or the configured SSH transport.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
@@ -100,6 +100,10 @@ Configure `OSTROM_SEMON_BASE_URL` and `OSTROM_SEMON_TOKEN_FILE` on the API host 
 | CAP-79 | M4 Owner Controls | `m4_archive_session` | write | `verified_owner` | Archive session. | E01 | E01 | `POST /v1/m4/sessions/lifecycle` | Archive |
 | CAP-80 | M4 Owner Controls | `m4_unarchive_session` | write | `verified_owner` | Unarchive session. | E01 | E01 | `POST /v1/m4/sessions/lifecycle` | planned_p2 |
 | CAP-81 | Decisions | `decision_link_goal` | write | `operator_socket` | Link or clear a decision’s follow-up goal. | `decision link-goal <id> --goal <goal-id\|none>` | `decision_link_goal` | `POST /v1/decisions/:id/follow-up-goal` | planned_p2 |
+| CAP-82 | Lanes | `lane_set` | write | `operator_socket` | Create or update a lane in the organization roster. Path and repository lists use commas. | `lane set <slug> [--name TEXT] [--status active\|paused\|archived] [--role chief_pm\|lane\|observer]`<br>`         [--owner-agent ID\|none] [--owner-host H] [--owner-env-id E] [--owner-thread-id T]`<br>`         [--priority N] [--parked-reason TEXT\|none] [--project-paths LIST] [--repositories LIST] [--silent-hours N\|default]` | `lane_set` | `PUT /v1/lanes/:slug/roster` | planned_p2 |
+| CAP-83 | Lanes | `lane_checkin` | read | `authenticated_reader` | Read lane activity, goals, checkpoints, open owner items, and thread context. OSTROM_SILENT_LANE_HOURS defaults to 24. | `lane checkin [--silent-hours N] [--include-parked]` | `lane_checkin` | `GET /v1/lanes/checkin` | planned_p2 |
+| CAP-84 | Lanes | `roster_render_peers` | read | `authenticated_reader` | Render the roster as a peers.md table. | `roster peers` | `roster_render_peers` | `GET /v1/roster/peers` | planned_p2 |
+| CAP-85 | Lanes | `lane_nudge_candidates` | read | `authenticated_reader` | List silent lanes with a registered owner thread and no active runs. | `lane nudges [--silent-hours N]` | `lane_nudge_candidates` | `GET /v1/lanes/nudges` | planned_p2 |
 
 ## External OAuth MCP tools
 
