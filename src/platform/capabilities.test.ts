@@ -385,12 +385,14 @@ test("stdio, direct database, CLI audit, and remote operator transport", async (
   assert(failure.fix);
 
   let dbOutput = "";
-  let disabledDbError = "";
+  let disabledDbOutput = "";
   assert.equal(await runPlatformCli(["mcp", "--db", ":memory:"], {
     env, stdin: Readable.from([JSON.stringify(toolRpc("lane_create", { slug: "fixture", name: "Fixture" })) + "\n"]),
-    stdout: { write: () => {} }, stderr: { write: (text) => { disabledDbError += text; } },
-  }), 1);
-  assert.equal(JSON.parse(disabledDbError).code, "mcp_writes_disabled");
+    stdout: { write: (text) => { disabledDbOutput += text; } },
+  }), 0);
+  const disabledReply = JSON.parse(disabledDbOutput) as ToolReply;
+  assert.equal(disabledReply.result?.isError, true);
+  assert.equal(JSON.parse(disabledReply.result!.content[0]!.text).code, "mcp_writes_disabled");
   assert.equal(await runPlatformCli(["mcp", "--db", ":memory:"], {
     env: { ...env, OSTROM_MCP_WRITES: "1" }, stdin: Readable.from([JSON.stringify(toolRpc("lane_create", { slug: "fixture", name: "Fixture" })) + "\n"]),
     stdout: { write: (text) => { dbOutput += text; } },
