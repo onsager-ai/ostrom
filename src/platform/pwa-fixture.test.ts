@@ -10,6 +10,16 @@ const fixture = validateSanitizedFixture(JSON.parse(readFileSync(
   new URL("../../qa/fixtures/recorded-live-v1.json", import.meta.url), "utf8",
 )));
 
+test("every recorded API response is under the polling payload limit", () => {
+  const MAX_POLLING_PAYLOAD_BYTES = 500_000;
+  for (const [path, response] of Object.entries(fixture.responses)) {
+    if (!path.startsWith("/v1/")) continue;
+    const bytes = Buffer.byteLength(JSON.stringify(response), "utf8");
+    assert(bytes < MAX_POLLING_PAYLOAD_BYTES,
+      `${path} serializes to ${bytes} bytes (must be under ${MAX_POLLING_PAYLOAD_BYTES} bytes)`);
+  }
+});
+
 test("the dashboard recording replays stable owner decisions and ranges", () => {
   assert.equal(fixture.capturedAt, "2026-12-04T14:20:00.000Z");
   assert.equal(fixture.timeZone, "Asia/Shanghai");
