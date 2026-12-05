@@ -148,6 +148,17 @@ a { color: inherit; text-decoration: none }
 }
 .close-btn { font-size: 22px; line-height: 1 }
 .topbar .brand-mark { display: none }
+.breadcrumbs { display: none }
+.crumb-link { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; text-decoration: underline; text-underline-offset: 3px }
+@media (min-width: 721px) {
+  #back-btn, #inspector-back { display: none !important }
+  #page-title, .inspector-head:has(#inspector-breadcrumbs:not([hidden])) #inspector-heading {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: 17px }
+  .breadcrumbs > * { min-width: 0; overflow-wrap: anywhere }
+  .crumb-current { font-weight: 700 }
+}
 .back-btn .icon { width: 18px; height: 18px }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; height: 44px; min-width: 0; max-width: 100%; padding: 0 11px;
@@ -598,7 +609,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .settings-field > .seg { width: 100% }
 .settings-field > .seg button { flex: 1 1 0; min-width: 0 }
 .settings-field .description { color: var(--muted) }
-@media (width < 680px) { .settings-shell { display: block } .settings-nav { display: none } }
+@media (max-width: 720px) { .settings-shell { display: block } .settings-nav { display: none } }
 dialog {
   width: min(460px, calc(100% - 28px)); margin: max(7vh, calc(12px + env(safe-area-inset-top))) auto 0; padding: 0; color: var(--ink);
   background: var(--surface); border: 1px solid var(--glass-line); border-radius: 20px; box-shadow: 0 20px 48px var(--shadow-color);
@@ -1093,6 +1104,7 @@ dialog.fleet-inspector {
           <rect x="11" y="11" width="10" height="10"/>
         </svg>
         <h1 id="page-title" class="page-title">Home</h1>
+        <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"><span id="crumb-current" class="crumb-current" aria-current="page">Home</span></nav>
         <div id="analytics-topbar-view" class="analytics-topbar-view"></div>
       </div>
       <div class="topbar-right">
@@ -1159,6 +1171,11 @@ dialog.fleet-inspector {
   <div class="inspector-content">
     <div class="inspector-head">
       <h2 id="inspector-heading">Session Inspector</h2>
+      <nav id="inspector-breadcrumbs" class="breadcrumbs inspector-breadcrumbs" aria-label="Inspector breadcrumb" hidden>
+        <button id="inspector-lane-sessions" type="button" class="crumb-link">Lane sessions</button>
+        <span aria-hidden="true">›</span>
+        <span class="crumb-current" aria-current="page">Session Inspector</span>
+      </nav>
       <div class="fleet-sheet-actions">
         <button id="inspector-back" class="circle-btn back-btn" type="button" aria-label="Back to lane sessions" hidden></button>
         <button id="inspector-close" class="circle-btn close-btn" type="button" aria-label="Close Session Inspector" autofocus>×</button>
@@ -2138,9 +2155,28 @@ dialog.fleet-inspector {
   const pageTitle = byId("page-title");
   const backButton = byId("back-btn");
   backButton.append(icon("back"));
-  backButton.addEventListener("click", goBack);
+  const breadcrumbs = byId("breadcrumbs");
+  const crumbCurrent = byId("crumb-current");
+  const crumbSeparator = () => {
+    const separator = el("span", "›");
+    separator.setAttribute("aria-hidden", "true");
+    return separator;
+  };
+  backButton.addEventListener("click", () => {
+    const parent = parentRoute(route(currentPage().hash));
+    if (parent) openRoute(parent.hash);
+  });
+  phoneQuery?.addEventListener("change", () => {
+    updateBackButton();
+    updateInspectorNavigation();
+    if (started && !sessionEnded && route(currentPage().hash).page === "settings") {
+      rememberPage();
+      renderPage();
+      window.scrollTo(0, currentPage().y);
+    }
+  });
   function setTitle(title) {
-    pageTitle.textContent = title;
+    pageTitle.textContent = crumbCurrent.textContent = title;
     document.title = title === "Home" ? "Ostrom" : `${title} · Ostrom`;
   }
   function preference(key) {
@@ -4816,12 +4852,7 @@ dialog.fleet-inspector {
     const folders = [["pending", "Pending"], ["deferred", "Deferred"], ["resolved", "History"], ["reminders", "Reminders"]];
     const tabs = segments(folders, tab, (value) => {
       if (reading) {
-        if (entry?.origin?.hash === "#decisions") {
-          entry.origin.folder = value;
-          goBack();
-        } else {
-          openRoute("#decisions", { folder: value });
-        }
+        openRoute("#decisions", { folder: value });
         return;
       }
       if (entry) entry.folder = value;
@@ -4889,6 +4920,7 @@ dialog.fleet-inspector {
         if (reading) pane.append(note(source ? "This decision or reminder could not be found." : "Loading…"));
         return;
       }
+      if (reading) setTitle(reminderTab ? active.summary : active.title);
       const laneName = lanes.find(({ id }) => id === active.laneId)?.name ?? active.laneId;
       if (reminderTab) {
         pane.append(el("h2", active.summary), metadata([["Created", detailValue(timestamp(active.createdAt))],
@@ -5478,6 +5510,7 @@ dialog.fleet-inspector {
   const inspectorDetail = byId("inspector-detail");
   const inspectorTopology = byId("inspector-topology");
   const inspectorBack = byId("inspector-back");
+  const inspectorBreadcrumbs = byId("inspector-breadcrumbs");
   inspectorBack.append(icon("back"));
   const fleetSheet = byId("fleet-lane-sheet");
   const sheetTabs = byId("fleet-sheet-tabs");
@@ -5485,6 +5518,10 @@ dialog.fleet-inspector {
   const sheetDetail = byId("fleet-sheet-detail");
   const sheetTopology = byId("fleet-sheet-topology");
   let inspected;
+  function updateInspectorNavigation() {
+    inspectorBack.hidden = !inspected?.fromSheet || !Boolean(phoneQuery?.matches);
+    inspectorBreadcrumbs.hidden = !inspected?.fromSheet || Boolean(phoneQuery?.matches);
+  }
   function clearInspector() {
     inspected = undefined;
     inspectorData.replaceChildren();
@@ -5493,7 +5530,7 @@ dialog.fleet-inspector {
     inspectorHeading.textContent = "Session Inspector";
     inspectorDetail.removeAttribute("href");
     inspectorTopology.removeAttribute("href");
-    inspectorBack.hidden = true;
+    updateInspectorNavigation();
   }
   function closeInspector() {
     if (inspector.open) inspector.close();
@@ -5506,6 +5543,7 @@ dialog.fleet-inspector {
   };
   byId("inspector-close").addEventListener("click", closeFleetDialogs);
   inspectorBack.addEventListener("click", closeInspector);
+  byId("inspector-lane-sessions").addEventListener("click", closeInspector);
   byId("fleet-sheet-close").addEventListener("click", closeFleetSheet);
   inspector.addEventListener("close", () => { if (!inspector.open) clearInspector(); });
   let pressedBackdrop = false;
@@ -5531,8 +5569,8 @@ dialog.fleet-inspector {
     openRoute(destination);
   });
   function showSessionInspector(lane, session, health, fromSheet = false) {
-    inspected = { lane, sessionId: session?.agent.id };
-    inspectorBack.hidden = !fromSheet;
+    inspected = { lane, sessionId: session?.agent.id, fromSheet };
+    updateInspectorNavigation();
     pressedBackdrop = false;
     renderInspector(lane, session, health);
     inspector.showModal();
@@ -7082,7 +7120,7 @@ dialog.fleet-inspector {
   }
 
   function settingsView(target, { section } = {}) {
-    const mobile = window.matchMedia("(width < 680px)").matches;
+    const mobile = Boolean(phoneQuery?.matches);
     const active = section ?? "appearance";
     const healthHint = el("span", "", "val");
     const pageRow = (page, value) => {
@@ -7292,13 +7330,38 @@ dialog.fleet-inspector {
     return { hash, origin, y: laneView.y ?? 0, laneView };
   }
   function titleFor(hash) {
-    const { page, section, slug, topologySlug, itemKind, tab } = route(hash);
+    const { page, section, slug, topologySlug, itemKind, kind, key } = route(hash);
     if (page === "settings" && section) return settingsSections[section];
     if (itemKind) return itemKind === "reminder" ? "Reminder" : "Decision";
     if (slug) return "Lane";
     if (topologySlug) return "Lane topology";
-    if (page === "analytics" && tab) return tab === "cost" ? "Cost" : "Quality";
+    if (page === "adoption" && !key) return adoptionTabs.find(([value]) => value === (kind ?? "product"))[1];
     return routes[page];
+  }
+  function parentRoute({ page, section, slug, topologySlug, itemKind, kind, key }) {
+    if (slug || topologySlug) return { hash: "#lanes", title: routes.lanes };
+    if (itemKind) return { hash: "#decisions", title: routes.decisions };
+    if (section) return { hash: "#settings", title: routes.settings };
+    if (page === "adoption" && key) {
+      const hash = `#adoption/${kind}`;
+      return { hash, title: titleFor(hash) };
+    }
+    if (page === "factory" || page === "adoption") return { hash: "#analytics", title: routes.analytics };
+  }
+  function updateBackButton() {
+    if (!started) return;
+    const parent = parentRoute(route(currentPage().hash));
+    backButton.hidden = !parent || !Boolean(phoneQuery?.matches);
+    if (parent) backButton.setAttribute("aria-label", `Back to ${parent.title}`);
+    else backButton.removeAttribute("aria-label");
+  }
+  function renderBreadcrumbs(selected) {
+    const trail = [];
+    for (let parent = parentRoute(selected); parent; parent = parentRoute(route(parent.hash))) {
+      trail.unshift(link(parent.title, parent.hash, "crumb-link"), crumbSeparator());
+    }
+    breadcrumbs.replaceChildren(...trail, crumbCurrent);
+    updateBackButton();
   }
   function anchorFor(node) {
     const href = node?.getAttribute?.("href");
@@ -7322,7 +7385,7 @@ dialog.fleet-inspector {
     const { entry, anchor } = snapshot.restore ?? {};
     if (!entry) return;
     window.scrollTo(0, entry.y);
-    if (anchor && (document.activeElement === pageTitle || document.activeElement === document.body)) restoreAnchor(anchor);
+    if (anchor && (document.activeElement === pageTitle || document.activeElement === analyticsTopbar?.trigger || document.activeElement === document.body)) restoreAnchor(anchor);
     if (done) snapshot.restore = undefined;
   }
   function writeRoute(method, entry = navigationEntry) {
@@ -7353,19 +7416,19 @@ dialog.fleet-inspector {
     if (destination === current.hash && !fromHashChange && !resetAnalytics) return;
     rememberPage(trigger, pointer);
     // An inspector can focus Workers & Runs within the same lane detail.
-    const slug = route(current.hash).slug;
-    const sameLane = slug && slug === route(destination).slug;
-    const replace = sameLane && !fromHashChange || destination === current.hash && !fromHashChange;
+    const previous = route(current.hash);
+    const next = route(destination);
+    const sameLane = previous.slug && previous.slug === next.slug;
+    const sameControl = previous.page === "control" && next.page === "control";
+    const sameDesktopSettings = !Boolean(phoneQuery?.matches) && previous.page === "settings" && next.page === "settings";
+    const replace = !fromHashChange && (sameLane || sameControl || sameDesktopSettings || destination === current.hash);
     const entry = pageEntry(destination, replace ? current.origin : current);
-    entry.folder = folder;
+    entry.folder = folder ?? (destination === "#decisions" && previous.itemKind
+      ? current.origin?.folder ?? (previous.itemKind === "reminder" ? "reminders" : undefined) : undefined);
     if (replace) entry.id = current.id;
     writeRoute(replace || fromHashChange ? "replaceState" : "pushState", entry);
     renderPage(true);
   }
-  function goBack() {
-    if (!sessionEnded && (navigationEntry.page || currentPage().origin)) history.back();
-  }
-
   function renderPage(focus = false, restoreFocus = false) {
     closeFleetDialogs();
     closePulseAlert();
@@ -7380,7 +7443,6 @@ dialog.fleet-inspector {
       if (page === selected.page) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
-    const parent = entry.origin;
     const opener = restoreFocus ? entry.anchor : undefined;
     if (selected.workers && laneInspectorFocus?.lane.slug === selected.slug) selected.session = laneInspectorFocus.sessionId;
     laneInspectorFocus = undefined;
@@ -7390,11 +7452,7 @@ dialog.fleet-inspector {
       else item.removeAttribute("aria-current");
     }
     setTitle(entry.title ?? titleFor(entry.hash));
-    backButton.hidden = !parent;
-    if (parent) {
-      backButton.title = `Back to ${parent.title ?? titleFor(parent.hash)}`;
-      backButton.setAttribute("aria-label", backButton.title);
-    }
+    renderBreadcrumbs(selected);
 
     view.classList.remove("flush");
     delete view.dataset.viewReady;
@@ -7426,7 +7484,7 @@ dialog.fleet-inspector {
     if (focus) {
       window.scrollTo(0, entry.y);
       pageTitle.tabIndex = -1;
-      const title = phoneQuery?.matches && analyticsTopbar ? analyticsTopbar.trigger : pageTitle;
+      const title = Boolean(phoneQuery?.matches) && analyticsTopbar?.trigger ? analyticsTopbar.trigger : pageTitle;
       if (!restoreAnchor(opener)) title.focus({ preventScroll: true });
     }
   }
