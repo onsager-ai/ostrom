@@ -5,6 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { parseEnv } from "node:util";
 
 import type { T3TargetConfig } from "../connectors/t3/index.ts";
+import type { RepoAliases } from "./repo-aliases.ts";
 import type { AdoptionProduct } from "./types.ts";
 
 export interface PlatformT3Host extends T3TargetConfig {
@@ -176,6 +177,53 @@ function parseConfigJson(encoded: string, field: string): unknown {
 
 function configJson(encoded: string, field: string): Record<string, unknown> {
   return configRecord(parseConfigJson(encoded, field), field);
+}
+
+export interface PlatformDisplayConfig {
+  digestMergeOwners: readonly string[] | null;
+  repoAliases: RepoAliases;
+  promptBaseline: { perDay: number; label: string | null; source: string | null } | null;
+  hostAlertOwner: string | null;
+  defaultPolicyOwner: string | null;
+  decisionDeliveryTarget: string | null;
+}
+
+export function loadPlatformDisplayConfig(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): PlatformDisplayConfig {
+  const optionalText = (key: string) => env[key]?.trim() || null;
+  const owners = optionalText("OSTROM_DIGEST_MERGE_OWNERS");
+  const digestMergeOwners = owners?.split(",").map((owner: string) => owner.trim().toLowerCase()).filter(Boolean) ?? [];
+  if (!digestMergeOwners.every((owner: string) => ownerPattern.test(owner))) {
+    throw new Error("invalid OSTROM_DIGEST_MERGE_OWNERS: expected comma-separated GitHub owners");
+  }
+
+  const aliasesKey = "OSTROM_LANE_REPO_ALIASES";
+  const encodedAliases = optionalText(aliasesKey);
+  const entries = encodedAliases === null ? [] : Object.entries(configJson(encodedAliases, aliasesKey));
+  const repoAliases = Object.fromEntries(entries.map(([slug, names]: [string, unknown]) => {
+    if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(slug) || !Array.isArray(names)
+      || !names.every((name): name is string => typeof name === "string" && /^[a-z0-9._-]{1,100}$/.test(name)
+        && name !== "." && name !== "..")) {
+      throw new Error(`invalid ${aliasesKey}: expected lowercase lane slugs mapped to arrays of lowercase repository basenames`);
+    }
+    return [slug, names] as const;
+  }));
+
+  const perDay = optionalText("OSTROM_PROMPT_BASELINE_PER_DAY");
+  const rate = Number(perDay);
+  if (perDay !== null && (!Number.isFinite(rate) || rate <= 0)) {
+    throw new Error("invalid OSTROM_PROMPT_BASELINE_PER_DAY: expected a positive finite number");
+  }
+  return {
+    digestMergeOwners: digestMergeOwners.length ? digestMergeOwners : null,
+    repoAliases,
+    promptBaseline: perDay === null ? null : { perDay: rate,
+      label: optionalText("OSTROM_PROMPT_BASELINE_LABEL"), source: optionalText("OSTROM_PROMPT_BASELINE_SOURCE") },
+    hostAlertOwner: optionalText("OSTROM_HOST_ALERT_OWNER"),
+    defaultPolicyOwner: optionalText("OSTROM_DEFAULT_POLICY_OWNER"),
+    decisionDeliveryTarget: optionalText("OSTROM_DECISION_DELIVERY_TARGET"),
+  };
 }
 
 export function isBlueskyPostUri(value: unknown): value is string {

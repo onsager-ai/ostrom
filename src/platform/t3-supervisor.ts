@@ -16,6 +16,7 @@ const concurrency = 3;
 const runLimit = 10;
 const detailPageLimit = 10;
 const activeRefreshMs = 5 * 60_000;
+const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 interface ReconcileOptions {
   signal?: AbortSignal;
@@ -26,6 +27,7 @@ interface ReconcileOptions {
   activeOnly?: boolean;
   threadLimit?: number;
   listPageLimit?: number;
+  writeBatchSize?: number;
 }
 
 interface ThreadContext {
@@ -229,7 +231,7 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
   // The unfiltered scan catches recent settling transitions and can prove a thread is missing.
   const fullCursor = opts.activeOnly ? null : await listThreads({});
 
-  const knownAgents = new Map(store.listAgents().filter((agent) => agent.hostId === host.id).map((agent) => [agent.id, agent]));
+  const knownAgents = new Map(store.listAgents(host.id).map((agent) => [agent.id, agent]));
   const previousWaits = new Set(store.listOpenT3Waits(host.id).map((wait) => wait.threadId));
   const previousActive = new Set([...knownAgents.values()].filter((agent) =>
     agent.status === "active" || agent.status === "waiting").map((agent) => agent.id));
@@ -274,12 +276,26 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
     }
   }
   signal?.throwIfAborted();
+  const observedAt = (opts.now?.() ?? new Date()).toISOString();
+  // A first reconciliation can write pending waits and PRs before the host is finalized.
+  // Those rows reference the host, so register it first when called outside the supervisor.
+  if (snapshots.length > 0 && !store.listT3HostStates().some((state) => state.hostId === host.id)) {
+    store.upsertT3HostState(hostUpdate(host, "connecting"));
+  }
+  const requestedBatchSize = opts.writeBatchSize ?? 25;
+  const batchSize = Number.isFinite(requestedBatchSize) ? Math.max(1, Math.trunc(requestedBatchSize)) : 25;
+  for (let index = 0; index < snapshots.length; index += batchSize) {
+    signal?.throwIfAborted();
+    store.applyT3ThreadBatch(snapshots.slice(index, index + batchSize), observedAt);
+    await yieldToEventLoop();
+  }
+  signal?.throwIfAborted();
   const state = store.reconcileT3Host({
     ...hostUpdate(host, "connected"), environmentId: environment.environmentId, serverVersion: environment.serverVersion,
     ...(opts.tokenExpiresAt === undefined ? {} : { tokenExpiresAt: opts.tokenExpiresAt }),
     ...(!opts.activeOnly || partialCoverage ? { partialCoverage } : {}),
-  }, snapshots, {
-    observedAt: (opts.now?.() ?? new Date()).toISOString(),
+  }, [], {
+    observedAt,
     removedThreads: removedThreadIds.map((threadId) => ({ threadId, agentId: idFor(threadId) })),
     ...(!opts.activeOnly && fullCursor === null ? {
       listedAgentIds: [...listed.keys()].map(idFor),
@@ -289,6 +305,8 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
     ...(opts.resetCursors === undefined ? {} : { resetCursors: opts.resetCursors }),
   });
   if (!opts.activeOnly && !partialCoverage) {
+    await yieldToEventLoop();
+    signal?.throwIfAborted();
     const statuses = new Map(snapshots.map(({ threadId, agent }) => [threadId, agent.status]));
     store.syncLaneOwnersFromT3(host.id, environment.environmentId, [...listed.values()].map((thread) => ({
       ...thread,

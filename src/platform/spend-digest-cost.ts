@@ -282,5 +282,5 @@ export function semonPlanSpend(report: SemonDigestCost | null, day: string) {
 
 export function semonDashboardPlanSpend(report: SemonDigestCost | null, day: string) {
   const plan = planSpendForDay(report, day);
-  return plan?.monthlyUsd == null ? null : { ...plan, monthlyUsd: plan.monthlyUsd };
+  return plan?.monthlyUsd == null ? null : { ...plan, planName: plan.name, monthlyUsd: plan.monthlyUsd };
 }
