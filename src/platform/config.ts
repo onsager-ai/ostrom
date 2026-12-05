@@ -188,18 +188,20 @@ export interface PlatformDisplayConfig {
   decisionDeliveryTarget: string | null;
 }
 
-export function loadPlatformDisplayConfig(env: NodeJS.ProcessEnv = process.env): PlatformDisplayConfig {
+export function loadPlatformDisplayConfig(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): PlatformDisplayConfig {
   const optionalText = (key: string) => env[key]?.trim() || null;
   const owners = optionalText("OSTROM_DIGEST_MERGE_OWNERS");
-  const digestMergeOwners = owners?.split(",").map((owner) => owner.trim().toLowerCase()).filter(Boolean) ?? [];
-  if (!digestMergeOwners.every((owner) => ownerPattern.test(owner))) {
+  const digestMergeOwners = owners?.split(",").map((owner: string) => owner.trim().toLowerCase()).filter(Boolean) ?? [];
+  if (!digestMergeOwners.every((owner: string) => ownerPattern.test(owner))) {
     throw new Error("invalid OSTROM_DIGEST_MERGE_OWNERS: expected comma-separated GitHub owners");
   }
 
   const aliasesKey = "OSTROM_LANE_REPO_ALIASES";
   const encodedAliases = optionalText(aliasesKey);
   const entries = encodedAliases === null ? [] : Object.entries(configJson(encodedAliases, aliasesKey));
-  const repoAliases = Object.fromEntries(entries.map(([slug, names]) => {
+  const repoAliases = Object.fromEntries(entries.map(([slug, names]: [string, unknown]) => {
     if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(slug) || !Array.isArray(names)
       || !names.every((name): name is string => typeof name === "string" && /^[a-z0-9._-]{1,100}$/.test(name)
         && name !== "." && name !== "..")) {
