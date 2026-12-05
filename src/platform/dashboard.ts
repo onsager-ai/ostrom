@@ -201,7 +201,8 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
       outgoing.setHeader("X-Robots-Tag", "noindex, nofollow");
       const parts = pathname.slice("/review/".length).split("/");
       const slug = parts[0] ?? "";
-      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug) || parts.length > 2 || (parts.length === 2 && parts[1] !== "" && (!/^[a-z0-9][a-z0-9._-]{0,127}\.(html|png|svg|css|js|webp|jpg|jpeg)$/i.test(parts[1]) || parts[1].includes("..")))) return send(outgoing, 404, "Not found");
+      const assetName = parts[1];
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug) || parts.length > 2 || (parts.length === 2 && assetName !== undefined && assetName !== "" && (!/^[a-z0-9][a-z0-9._-]{0,127}\.(html|png|svg|css|js|webp|jpg|jpeg)$/i.test(assetName) || assetName.includes("..")))) return send(outgoing, 404, "Not found");
       const directory = resolve(reviewDir);
       const slugDir = join(directory, slug);
       try {
@@ -223,8 +224,8 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
           const body = readFileSync(fd);
           const ext = filename.split(".").pop()!.toLowerCase();
           const types: Record<string, string> = { html: "text/html; charset=utf-8", png: "image/png", svg: "image/svg+xml", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8", webp: "image/webp", jpg: "image/jpeg", jpeg: "image/jpeg" };
-          if (ext === "html" && gzip) outgoing.setHeader("Content-Encoding", "gzip");
-          outgoing.writeHead(200, { "Content-Type": types[ext]! }).end(ext === "html" && gzip ? gzipSync(body) : body);
+          if (ext === "html") return sendHtml(outgoing, gzip, body, gzipSync(body));
+          outgoing.writeHead(200, { "Content-Type": types[ext]! }).end(body);
           return;
         } finally { closeSync(fd); }
       } catch { return send(outgoing, 404, "Not found"); }

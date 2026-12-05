@@ -1130,7 +1130,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       const tokenFile = flags.get("--token-file");
       const teamDomain = flags.get("--cf-access-team-domain");
       const aud = flags.get("--cf-access-aud");
-      const reviewDir = flags.get("--review-dir") ?? env["OSTROM_REVIEW_DIR"];
+      const reviewDir = (flags.get("--review-dir") ?? env["OSTROM_REVIEW_DIR"])?.trim() || undefined;
       const decisionOrigins = (flags.get("--allowed-decision-origins") ?? env["OSTROM_ALLOWED_DECISION_ORIGINS"] ?? "").trim();
       const allowedDecisionOrigins = decisionOrigins === "" ? [] : decisionOrigins.split(",").map((origin) => origin.trim());
       if (tokenFile !== undefined && publicUrl === undefined) {

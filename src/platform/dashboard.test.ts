@@ -297,7 +297,7 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   const scopeHeader = "x-ostrom-cache-scope";
   const scope = createHash("sha256").update(`ostrom-cache-scope-v1:${subject}`).digest("hex").slice(0, 24);
   const options = await publicOptions(t);
-  const reviewDir = join(options.directory, "reviews");
+  const reviewDir = join(dirname(options.socketPath), "reviews");
   await mkdir(join(reviewDir, "lanes-home"), { recursive: true });
   await writeFile(join(reviewDir, "lanes-home", "index.html"), "private review");
   const store = PlatformStore.open(":memory:");
