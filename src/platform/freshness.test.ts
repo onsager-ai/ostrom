@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { adoptionFreshness, isOlderThan2h, readLiveSemonCheckpoints, readSemonFreshness, readSourceFreshness,
+import { adoptionFreshness, isOlderThan2h, qualityAuditFreshness, readLiveSemonCheckpoints, readSemonFreshness, readSourceFreshness,
   semonSourceFreshness, semonStaleThresholdMs, STALE_THRESHOLD_MS, SEMON_STALE_THRESHOLD_MS, ADOPTION_STALE_THRESHOLD_MS } from "./freshness.ts";
 import { parseSemonAnalytics, type SemonCheckpoints } from "./semon-api.ts";
 import { semonCheckpointsFixture, semonCompletenessFixture, semonFixtureTime } from "./semon-api.fixture.ts";
@@ -8,6 +8,31 @@ import { parseSemonDigestCost } from "./spend-digest-cost.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
 import { publicationEvent } from "./adoption.fixture.ts";
+import { datedAuditFixture } from "./quality-audits.fixture.ts";
+
+test("quality freshness uses the newest readable audit and a strict seven-day threshold", () => {
+  const latest = { ...datedAuditFixture, id: "latest", asOf: "2026-12-04 00:01 UTC" };
+  const older = { ...datedAuditFixture, id: "older", asOf: "2026-12-03" };
+  const invalid = { ...datedAuditFixture, id: "invalid", asOf: "2026-02-30" };
+  const audits = [latest, older, invalid];
+  const now = "2026-12-10T12:00:00Z";
+  assert.deepEqual(qualityAuditFreshness(audits, now), {
+    key: "quality:audits", source: "Quality audits", group: "quality", lastSuccessAt: "2026-12-04T00:01:00.000Z",
+    status: "fresh", stale: false, error: null, cause: "Latest audit (latest) within 7d limit",
+  });
+  assert.equal(qualityAuditFreshness(audits, "2026-12-11T00:01:00.000Z").status, "fresh");
+  const stale = qualityAuditFreshness(audits, "2026-12-11T00:01:00.001Z");
+  assert.equal(stale.status, "stale");
+  assert.equal(stale.stale, true);
+  assert.equal(stale.cause, "Latest audit (latest) is 7d old (7d limit)");
+  const missing = qualityAuditFreshness([], now);
+  assert.deepEqual(missing, {
+    key: "quality:audits", source: "Quality audits", group: "quality", lastSuccessAt: null,
+    status: "missing", stale: true, error: null, cause: "No dated quality audits configured or readable",
+  });
+  const error = "Dated quality audit has unreadable asOf timestamp";
+  assert.deepEqual(qualityAuditFreshness([invalid], now), { ...missing, status: "error", cause: error, error });
+});
 
 test("the stale threshold is strict at two hours and unknown timestamps are stale", () => {
   const now = "2026-12-02T12:00:00.000Z";

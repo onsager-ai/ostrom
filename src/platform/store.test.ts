@@ -2480,6 +2480,101 @@ test("Analytics windows quality records and summarizes open friction and recent 
     snapshotDate: "2026-12-02", followersCount: 130, postsCount: 5 }]);
 });
 
+test("Analytics compares feedback loops using half-open windows and stored event times", (t) => {
+  const from = "2026-12-04T00:00:00.000Z";
+  const to = "2026-12-05T00:00:00.000Z";
+  let now = "2026-12-03T00:00:00.000Z";
+  const store = memory(t, () => now);
+  const recordDecision = (id: string, createdAt: string, decidedAt: string) => {
+    now = createdAt;
+    store.createDecision(decisionInput(id));
+    now = decidedAt;
+    store.answerDecision(id, { status: "approved", decidedBy: "owner", answer: "yes" });
+  };
+  recordDecision("prior", now, "2026-12-03T01:00:00.000Z");
+  recordDecision("current", "2026-12-03T23:30:00.000Z", from);
+  recordDecision("end", "2026-12-04T23:00:00.000Z", to);
+  store.createDecision(decisionInput("pending"));
+
+  const otherSha = "b".repeat(40);
+  store.recordPilotAttempts(pilotReport({ confirmed: [
+    pilotAttemptFixture(1, "2026-12-03T10:00:00.000Z"),
+    pilotAttemptFixture(2, "2026-12-04T10:00:00.000Z", { headSha: otherSha }),
+    pilotAttemptFixture(3, "2026-12-04T10:15:00.000Z", { headSha: otherSha }),
+  ] }));
+  const repository = "example/project";
+  store.upsertGitHubMergedPrs([
+    { repository, number: 1, mergedAt: "2026-12-03T10:45:00.000Z", headSha: pilotSha },
+    { repository, number: 2, mergedAt: "2026-12-04T10:45:00.000Z", headSha: otherSha },
+    { repository, number: 3, mergedAt: "2026-12-04T09:59:00.000Z", headSha: otherSha },
+    { repository, number: 4, mergedAt: to, headSha: otherSha },
+    { repository, number: 5, mergedAt: from, headSha: "c".repeat(40) },
+  ]);
+
+  const attempt = (dispatchedAt: string, minutes: number | null) =>
+    ({ dispatchedAt, activeDurationMs: minutes === null ? null : minutes * 60_000 });
+  const task = (openedAt: string, closedAt: string | null, actualWallClockMinutes: number | null,
+    workerActiveMinutes: number, isPastEta = false) =>
+    ({ openedAt, closedAt, actualWallClockMinutes, workerActiveMinutes, isPastEta });
+  const attempts = [
+    attempt("2026-12-03T12:00:00Z", 8), ...[9, 2, 0, 6, -1, null].map((minutes) => attempt(from, minutes)),
+    attempt(to, 80), attempt("invalid", 80),
+  ];
+  const tasks = [
+    task("2026-12-03T12:00:00Z", null, 10, 4),
+    task("2026-12-03T23:55:00Z", from, 15, 4),
+    task(from, null, 25, 8),
+    task(from, null, null, 0, true),
+    task(to, null, 300, 99, true),
+  ];
+  store.upsertSemonAnalyticsSnapshot({ endpoint: "pilot-attempts", schemaVersion: "semon-pilot-attempts/v1",
+    asiSnapshot: null, generatedAt: to, fetchedAt: to, payloadJson: JSON.stringify({ attempts }) });
+  store.upsertSemonAnalyticsSnapshot({ endpoint: "tasks", schemaVersion: "semon-analytics-tasks/v1",
+    asiSnapshot: "1", generatedAt: to, fetchedAt: to, payloadJson: JSON.stringify({ tasks }) });
+
+  const stats = (sampleCount: number, medianMinutes: number, p90Minutes = medianMinutes) =>
+    ({ sampleCount, medianMinutes, p90Minutes });
+  assert.deepEqual(store.readAnalyticsSummary({ from, to }).quality.feedbackLoops, {
+    workerSession: { current: stats(4, 4, 9), prior: stats(1, 8), deltaPct: -50,
+      source: "Semon pilot", cause: "50% faster than prior window (4 samples)" },
+    ownerDecisionWait: { current: stats(1, 30), prior: stats(1, 60), deltaPct: -50,
+      source: "Ostrom decisions", cause: "50% faster than prior window (1 samples)", openCount: 1 },
+    taskTurnaround: { current: stats(2, 20, 25), prior: stats(1, 10), deltaPct: 100,
+      source: "Semon tasks", cause: "100% slower than prior window (2 samples)", workerActiveMedianMinutes: 6, pastEtaCount: 2 },
+    dispatchToMerge: { current: stats(1, 45), prior: stats(1, 45), deltaPct: 0,
+      source: "GitHub + pilot", cause: "Unchanged vs prior window (1 samples)" },
+  });
+});
+
+test("Analytics reports empty feedback windows and tolerates absent or malformed Semon snapshots", (t) => {
+  const store = memory(t);
+  const options = { from: "2026-11-26", to: "2026-11-27" };
+  const read = () => store.readAnalyticsSummary(options).quality.feedbackLoops;
+  const empty = read();
+  for (const loop of Object.values(empty)) {
+    assert.deepEqual(loop.current, { sampleCount: 0, medianMinutes: null, p90Minutes: null });
+    assert.deepEqual(loop.prior, loop.current);
+    assert.equal(loop.deltaPct, null);
+    assert.equal(loop.cause, "No timed samples in window");
+  }
+  const generatedAt = "2026-11-27T00:00:00.000Z";
+  store.upsertSemonAnalyticsSnapshot({ endpoint: "pilot-attempts", schemaVersion: "semon-pilot-attempts/v1",
+    asiSnapshot: null, generatedAt, fetchedAt: generatedAt, payloadJson: "{broken" });
+  store.upsertSemonAnalyticsSnapshot({ endpoint: "tasks", schemaVersion: "semon-analytics-tasks/v1",
+    asiSnapshot: "1", generatedAt, fetchedAt: generatedAt, payloadJson: '{"tasks":[null,"unexpected"]}' });
+  assert.deepEqual(read(), empty);
+  store.upsertSemonAnalyticsSnapshot({ endpoint: "pilot-attempts", schemaVersion: "semon-pilot-attempts/v1",
+    asiSnapshot: null, generatedAt, fetchedAt: generatedAt, payloadJson: JSON.stringify({ attempts: [
+      { dispatchedAt: "2026-11-26T12:00:00Z", activeDurationMs: 90_630 },
+      { dispatchedAt: "2026-11-25T12:00:00Z", activeDurationMs: 0 },
+    ] }) });
+  assert.deepEqual(read().workerSession, {
+    current: { sampleCount: 1, medianMinutes: 1.51, p90Minutes: 1.51 },
+    prior: { sampleCount: 1, medianMinutes: 0, p90Minutes: 0 },
+    deltaPct: null, source: "Semon pilot", cause: "1 sample in window, no prior baseline",
+  });
+});
+
 test("windowed Factory KPIs use half-open timestamps and retain hourly source coverage", (t) => {
   let now = "2026-11-30T07:00:00.000Z";
   const store = memory(t, () => now);

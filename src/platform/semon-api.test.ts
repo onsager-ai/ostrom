@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { readSemonFreshness } from "./freshness.ts";
-import { dryRunSemonAnalytics, parseSemonAnalytics, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError,
+import { dryRunSemonAnalytics, parseSemonAnalytics, readSemonAnalytics, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError,
   syncSemonAnalytics } from "./semon-api.ts";
 import { interactionCount, semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureTime, semonFixtureToken,
   semonFixtureUrl, semonOwnerFixture, semonPilotFixture, semonSpendFixture, semonTasksFixture } from "./semon-api.fixture.ts";
@@ -46,6 +46,60 @@ test("validates all seven pinned analytics schemas and accepts upstream nulls an
   const checkpoints = semonCheckpointsFixture();
   assert.deepEqual(parseSemonAnalytics("checkpoints", checkpoints), checkpoints);
   assert.equal(parseSemonAnalytics("checkpoints", { ...checkpoints, storeUpdatedAt: null }).storeUpdatedAt, null);
+});
+
+test("analytics returns compact task rows with lanes, timestamps and pricing coverage", (t) => {
+  const { store } = fixture(t);
+  const report = semonTasksFixture();
+  const task = report.tasks[0]!;
+  store.createLane({ slug: "build", name: "Build", ownerAgentId: task.threadId });
+  store.createLane({ slug: "example", name: "Example" });
+  report.tasks = [
+    { ...task, taskId: "done", lane: "build", status: "done", tokens: 0 },
+    { ...task, taskId: "open", lane: "other", status: "open" },
+    { ...task, taskId: "waiting", status: "waiting_on_owner" },
+    { ...task, taskId: "late-older", status: "late", lane: "   ", openedAt: "2026-12-04T10:00:00Z" },
+    { ...task, taskId: "late-newer", status: "late", lane: "unattributed", costAttributionCoverage: {
+      ...task.costAttributionCoverage, pricedTokens: task.tokens, pricedTokenFraction: 1,
+    } },
+    { ...task, taskId: "past-eta", status: "open", isPastEta: true,
+      costAttributionCoverage: { ...task.costAttributionCoverage, pricedTokens: 0, pricedTokenFraction: null } },
+    ...Array.from({ length: 100 }, (_, i) => ({ ...task, taskId: `extra-${i}`, openedAt: "2026-12-03T00:00:00Z" })),
+  ];
+  report.byLane = Array.from({ length: 101 }, (_, i) => ({ ...report.byLane[0]!, lane: `lane-${i}` }));
+  store.upsertSemonAnalyticsSnapshot({
+    endpoint: "tasks", schemaVersion: report.schema, asiSnapshot: report.asiSnapshot,
+    generatedAt: report.generatedAt, fetchedAt: semonFixtureTime, payloadJson: JSON.stringify(report),
+  });
+  const { tasks } = readSemonAnalytics(store);
+  assert(tasks);
+  assert.equal(tasks.tasks.length, 100);
+  assert.deepEqual(tasks.byLane, report.byLane.slice(0, 100));
+  assert.deepEqual(tasks.totals, report.totals);
+  assert.deepEqual(tasks.tasks.slice(0, 6).map(({ taskId, lane, laneName, replyCount, pricingStatus }) =>
+    [taskId, lane, laneName, replyCount, pricingStatus]), [
+    ["past-eta", "example", "Example", 2, "not_priced"],
+    ["late-newer", "build", "Build", 2, "exact"],
+    ["late-older", "build", "Build", 2, "partly_priced"],
+    ["waiting", "example", "Example", 2, "partly_priced"],
+    ["open", "other", null, 2, "partly_priced"],
+    ["done", "build", "Build", 2, "not_priced"],
+  ]);
+  assert(tasks.tasks.every((row) => !("replies" in row)));
+});
+
+test("analytics exposes the stored spend totals and pricing coverage", (t) => {
+  const { store } = fixture(t);
+  assert.equal(readSemonAnalytics(store).spend, null);
+  const report = semonSpendFixture();
+  store.upsertSemonAnalyticsSnapshot({
+    endpoint: "spend", schemaVersion: report.schema, asiSnapshot: report.snapshot,
+    generatedAt: report.generated_at_utc, fetchedAt: semonFixtureTime, payloadJson: JSON.stringify(report),
+  });
+  assert.deepEqual(readSemonAnalytics(store).spend, {
+    schema: report.schema, dateUtc: report.date_utc, generatedAt: report.generated_at_utc,
+    snapshot: report.snapshot, totals: parseSemonAnalytics("spend", report).totals, pricingCoverage: report.pricing_coverage,
+  });
 });
 
 test("rejects the wrong endpoint shape, malformed dates, and invalid numerics in nested rows", () => {

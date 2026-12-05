@@ -1,4 +1,7 @@
 const cacheTtlMs = 30_000;
+export const SEMON_MATERIALIZE_RESTART_ALERT_RULE = "SemonMaterializeDaemonRestartLoop";
+export const SEMON_MATERIALIZE_RESTART_THRESHOLD_1H = 3;
+const semonMaterializeRestartsQuery = 'increase(fleet_systemd_unit_restarts_total{scope="user",unit="semon-materialize-daemon.service"}[1h])';
 const queries = {
   diskPct: '100*(1-node_filesystem_avail_bytes{mountpoint="/"}/node_filesystem_size_bytes{mountpoint="/"})',
   memPct: "100*(1-node_memory_MemAvailable_bytes/node_memory_MemTotal_bytes)",
@@ -25,6 +28,16 @@ export type HostMetricsReadout = {
   observedAt: string;
   hosts: HostMetricSummary[];
   alerts: HostAlertSummary[];
+  semonMaterializeDaemon: SemonMaterializeDaemonMetrics | null;
+};
+export type SemonMaterializeDaemonMetrics = {
+  host: string | null;
+  restarts1h: number;
+  alertThreshold1h: number;
+  alertRule: string;
+  alertActive: boolean;
+  exceedsThreshold: boolean;
+  cause: string;
 };
 
 function fields(value: unknown): Record<string, unknown> | undefined {
@@ -33,6 +46,34 @@ function fields(value: unknown): Record<string, unknown> | undefined {
 
 function label(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function vectorSample(entry: unknown) {
+  const row = fields(entry);
+  const host = label(fields(row?.["metric"])?.["host"]);
+  const sample = row?.["value"];
+  const raw = Array.isArray(sample) ? label(sample[1]) : null;
+  return { host, value: raw === null ? NaN : Number(raw) };
+}
+
+function summarizeMaterializeRestarts(entries: unknown[], alerts: HostAlertSummary[]): SemonMaterializeDaemonMetrics | null {
+  let max: ReturnType<typeof vectorSample> | undefined;
+  for (const entry of entries) {
+    const sample = vectorSample(entry);
+    if (Number.isFinite(sample.value) && sample.value >= 0 && (max === undefined || sample.value > max.value)) max = sample;
+  }
+  if (max === undefined) return null;
+  const { host, value } = max;
+  const alertThreshold1h = SEMON_MATERIALIZE_RESTART_THRESHOLD_1H;
+  const alertRule = SEMON_MATERIALIZE_RESTART_ALERT_RULE;
+  const alertActive = alerts.some((alert) => alert.name === alertRule);
+  const exceedsThreshold = value > alertThreshold1h;
+  const rounded = Math.round(value);
+  const cause = alertActive ? `Alert firing: exceeds ${alertThreshold1h} restarts in 1h`
+    : exceedsThreshold ? `Above ${alertThreshold1h} restarts/1h threshold (alert pending)`
+    : value > 0 ? `${rounded} restart${rounded === 1 ? "" : "s"} in 1h, below >${alertThreshold1h} alert threshold`
+    : `0 restarts in 1h (alert fires above ${alertThreshold1h}/1h)`;
+  return { host, restarts1h: Math.round(value * 100) / 100, alertThreshold1h, alertRule, alertActive, exceedsThreshold, cause };
 }
 
 export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch) {
@@ -85,11 +126,7 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
     const hosts = new Map<string, HostMetricSummary>();
     for (const [metric, entries] of vectors) {
       for (const entry of entries) {
-        const row = fields(entry);
-        const host = label(fields(row?.["metric"])?.["host"]);
-        const sample = row?.["value"];
-        const raw = Array.isArray(sample) ? label(sample[1]) : null;
-        const value = raw === null ? NaN : Number(raw);
+        const { host, value } = vectorSample(entry);
         if (!host || !Number.isFinite(value)) continue;
         const summary = hosts.get(host) ?? { host, diskPct: null, memPct: null, tempC: null, failedUnits: 0 };
         summary[metric] = Math.max(summary[metric] ?? -Infinity, value);
@@ -103,8 +140,10 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
     if (!prometheus && !alertmanager) return null;
     const at = now.getTime();
     if (cached && at >= cached.at && at - cached.at < cacheTtlMs) return cached.result;
-    pending ??= Promise.all([readHosts(), readAlerts()])
-      .then(([hosts, alerts]) => ({ observedAt: now.toISOString(), hosts, alerts }), () => null)
+    pending ??= Promise.all([readHosts(), readAlerts(), prometheus ? vector(semonMaterializeRestartsQuery).catch(() => []) : []])
+      .then(([hosts, alerts, restarts]) => ({
+        observedAt: now.toISOString(), hosts, alerts, semonMaterializeDaemon: summarizeMaterializeRestarts(restarts, alerts),
+      }), () => null)
       .then((result) => {
         cached = { at, result };
         pending = undefined;

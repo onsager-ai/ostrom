@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
-import { qualityAuditsReader } from "./quality-audits.ts";
+import { parseQualityAuditAsOf, qualityAuditsReader } from "./quality-audits.ts";
 
 function fixture(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-audits-"));
@@ -13,6 +13,16 @@ function fixture(t: TestContext) {
   const path = join(directory, "audits.json");
   return { path, read: qualityAuditsReader({ OSTROM_QUALITY_AUDITS_PATH: `  ${path}  ` }) };
 }
+
+test("audit timestamps accept ISO, human UTC and calendar dates", () => {
+  for (const value of ["2026-12-04 00:01 UTC", "2026-12-04 00:01:00 UTC", "2026-12-04T00:01:00Z", "2026-12-03T19:01:00-05:00"]) {
+    assert.equal(parseQualityAuditAsOf(value), "2026-12-04T00:01:00.000Z");
+  }
+  assert.equal(parseQualityAuditAsOf("2026-12-04"), "2026-12-04T00:00:00.000Z");
+  for (const value of ["2026-02-30", "2026-02-30 00:01 UTC", "2026-02-30T00:01:00Z", "2026-12-04 24:00 UTC", "yesterday"]) {
+    assert.equal(parseQualityAuditAsOf(value), null);
+  }
+});
 
 test("quality audits are disabled when the path is unset or blank", async () => {
   assert.deepEqual(await qualityAuditsReader({})(), []);

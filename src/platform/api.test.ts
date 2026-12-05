@@ -92,7 +92,7 @@ test("Semon sync stays on the private socket and reports configuration and upstr
     status: 502, message: "Semon /api/analytics/owner-interactions?days=35: upstream HTTP 503",
   });
   assert.deepEqual(await client.request("GET", "/v1/semon/analytics"), {
-    snapshots: [], completeness: null, checkpoints: null, pilotAttempts: null, parity: [],
+    snapshots: [], completeness: null, checkpoints: null, pilotAttempts: null, tasks: null, spend: null, parity: [],
   });
 
   await client.request("POST", route, { ...config, endpoints: "spend,completeness,pilot-attempts,checkpoints" });
@@ -144,13 +144,14 @@ test("dashboard and health summary include the optional host metrics readout", a
     readAvailability: availabilityReader({ OSTROM_AVAILABILITY_FILE: "/dev/null" }),
     readHostMetrics: async (now = new Date()): Promise<HostMetricsReadout> => ({
       observedAt: now.toISOString(), hosts: [{ host: "fixture", diskPct: 88, memPct: 50, tempC: null, failedUnits: 0 }],
-      alerts: [],
+      alerts: [], semonMaterializeDaemon: null,
     }),
     readQualityAudits: async () => [],
   };
   for (const path of ["/v1/dashboard", "/v1/health/summary"]) {
-    const disabled = await client.request<{ hostMetrics: HostMetricsReadout | null }>("GET", path);
+    const disabled = await client.request<{ hostMetrics: HostMetricsReadout | null; sourceFreshness: SourceFreshness[] }>("GET", path);
     assert.equal(disabled.hostMetrics, null);
+    assert(!disabled.sourceFreshness.some(({ key }) => key === "quality:audits"));
     const { status, body } = await dispatchPlatformRequest(store, "GET", path, async () => undefined, undefined, readouts);
     assert.equal(status, 200);
     const { generatedAt, hostMetrics } = body as { generatedAt: string; hostMetrics: HostMetricsReadout };
@@ -523,9 +524,23 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
   assert.deepEqual(summary.delivery, { priorRange: null, completeDelta: null, mergedPrsByRepo: [] });
   assert.deepEqual(summary.cost, { digest: null, completeDelta: null,
     todayCompare: { currentUsd: null, priorUsd: null, mode: "yesterday" } });
+  const emptyStats = { sampleCount: 0, medianMinutes: null, p90Minutes: null };
+  const emptyMetric = (source: string) => ({
+    current: emptyStats, prior: emptyStats, deltaPct: null, source, cause: "No timed samples in window",
+  });
   assert.deepEqual(summary.quality, {
     pilotSummary: { total: 0, accepted: 0, failed: 0, earlyStop: 0, blocked: 0, byTier: [], byReason: [] },
     repoChecks: [], policyEvents: [], openFriction: [], datedAudits: [],
+    feedbackLoops: {
+      workerSession: emptyMetric("Semon pilot"),
+      ownerDecisionWait: { ...emptyMetric("Ostrom decisions"), openCount: 0 },
+      taskTurnaround: { ...emptyMetric("Semon tasks"), workerActiveMedianMinutes: null, pastEtaCount: 0 },
+      dispatchToMerge: emptyMetric("GitHub + pilot"),
+    },
+    auditFreshness: {
+      key: "quality:audits", source: "Quality audits", group: "quality", lastSuccessAt: null,
+      status: "missing", stale: true, error: null, cause: "No dated quality audits configured or readable",
+    },
   });
   assert.deepEqual(summary.adoption, { trafficDaily: [], socialProfiles: [] });
   await assert.rejects(client.request("POST", "/v1/analytics/summary", {}), { status: 404 });
@@ -548,9 +563,19 @@ test("Analytics serves quality audits from the file configured at runtime", asyn
   const path = join(directory, "audits.json");
   const { client } = await fixture(t, undefined, { OSTROM_QUALITY_AUDITS_PATH: path });
   const quality = async () => (await client.request<AnalyticsSummaryResponse>("GET", "/v1/analytics/summary")).quality;
+  const auditSource = async (route: string) => {
+    const { sourceFreshness } = await client.request<{ sourceFreshness: SourceFreshness[] }>("GET", route);
+    return sourceFreshness.find(({ key }) => key === "quality:audits");
+  };
   assert.deepEqual((await quality()).datedAudits, []);
-  writeFileSync(path, JSON.stringify([datedAuditFixture]));
-  assert.deepEqual((await quality()).datedAudits, [datedAuditFixture]);
+  const routes = ["/v1/dashboard", "/v1/health/summary"];
+  for (const route of routes) assert.equal((await auditSource(route))?.status, "missing");
+  const audit = { ...datedAuditFixture, asOf: new Date(Date.now() - 86_400_000).toISOString() };
+  writeFileSync(path, JSON.stringify([audit]));
+  const { datedAudits, auditFreshness } = await quality();
+  assert.deepEqual(datedAudits, [audit]);
+  assert.equal(auditFreshness.status, "fresh");
+  for (const route of routes) assert.deepEqual(await auditSource(route), auditFreshness);
   writeFileSync(path, "{malformed");
   assert.deepEqual((await quality()).datedAudits, []);
 });
