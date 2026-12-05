@@ -6016,7 +6016,7 @@ dialog.fleet-inspector {
   }
 
   function tasksBoard(board, entry) {
-    let filter = entry.taskFilter ?? "all";
+    let filter = entry.taskFilter ?? entry.laneView.taskFilter ?? "all";
     let expanded = false;
     let previous;
     let snapshot;
@@ -6029,7 +6029,7 @@ dialog.fleet-inspector {
     list.id = "task-rows";
     toggle.setAttribute("aria-controls", list.id);
     const filters = segments([["all", "All"], ["late", "Past ETA"], ["open", "Open"], ["done", "Done"]], filter, (key) => {
-      entry.taskFilter = filter = key;
+      entry.taskFilter = entry.laneView.taskFilter = filter = key;
       expanded = false;
       render();
     }, "Task filter");

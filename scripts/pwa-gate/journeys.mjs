@@ -674,7 +674,7 @@ async function navigationRule(page, { phone }) {
     }
   }
   for (const [hash, title] of [...roots.slice(1), roots[0]]) {
-    await enter(hash);
+    await enter(hash, hash.slice(1).split("/")[0]);
     await back.waitFor({ state: "hidden" });
     await breadcrumbs.waitFor({ state: phone ? "hidden" : "visible" });
     if (!phone) assert.equal(await current.innerText(), title);
