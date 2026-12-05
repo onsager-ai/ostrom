@@ -279,6 +279,8 @@ export async function dispatchPlatformRequest(
     }
     return ok(summary);
   }
+  const { hostAlertOwner, defaultPolicyOwner, decisionDeliveryTarget, repoAliases } = store.displayConfig;
+  const displayConfig = { hostAlertOwner, defaultPolicyOwner, decisionDeliveryTarget, repoAliases };
   if (get && route === "/v1/dashboard") {
     if (query.getAll("tz").length > 1) throw new PlatformValidationError("duplicate tz");
     const zone = calendarZone(query.get("tz") ?? undefined);
@@ -296,6 +298,8 @@ export async function dispatchPlatformRequest(
     ]);
     return ok({
       ...readPlatformHealth(store, { now, zone }),
+      displayConfig,
+      hasSemonDigest: digest !== null,
       timeZone: zone.timeZone,
       timeZoneOffset: zone.offsetAt(now.getTime()),
       generatedAt,
@@ -323,15 +327,19 @@ export async function dispatchPlatformRequest(
       readouts.readAvailability(now), readouts.readHostMetrics(now),
       readouts.qualityAuditsConfigured ? readouts.readQualityAudits() : undefined,
     ]);
-    return ok({ ...readPlatformHealth(store, { now, zone }), generatedAt, sourceFreshness: readSourceFreshness(store, now, undefined, qualityAudits),
+    const digest = store.latestSemonDigestCost(generatedAt);
+    const live = readLiveSemonCompleteness(store, digest);
+    return ok({ ...readPlatformHealth(store, { now, zone }), generatedAt, displayConfig,
+      hasSemonDigest: digest !== null,
+      sourceFreshness: readSourceFreshness(store, now, readSemonFreshness(store, now, digest, live), qualityAudits),
       availability, hostMetrics, build: readouts.build,
-      planSpend: semonDashboardPlanSpend(store.latestSemonDigestCost(generatedAt), generatedAt.slice(0, 10)),
+      planSpend: semonDashboardPlanSpend(digest, generatedAt.slice(0, 10)),
       staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000 });
   }
   if (get && route === "/v1/digest") {
     const window = query.get("window") ?? "01:00Z";
     if (!isDigestWindow(window)) throw new PlatformValidationError("invalid digest window");
-    return ok(generateOwnerDigest(store, { window, now: new Date() }));
+    return ok(generateOwnerDigest(store, { window, now: new Date(), digestMergeOwners: store.displayConfig.digestMergeOwners, repoAliases }));
   }
   if (post && route === "/v1/checkpoints/self") {
     const input = await body<AddCheckpointInput & { callerThread: string }>();

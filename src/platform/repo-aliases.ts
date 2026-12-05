@@ -1,10 +1,11 @@
-const aliases: Readonly<Record<string, readonly string[]>> = {
-  awb: ["agent-workbench"],
-  crawlab: ["crawlab-pro", "crawlab-docs"],
-  kirzner: ["marvinzhang.dev"],
-};
+export type RepoAliases = Readonly<Record<string, readonly string[]>>;
 
-export function repositoriesForLane(slug: string, explicitRepositories: readonly string[] = []): string[] {
-  const names = new Set([slug.toLowerCase(), ...(aliases[slug.toLowerCase()] ?? []), ...explicitRepositories.map((repo) => repo.toLowerCase())]);
-  return [...names];
+export function repositoriesForLane(slug: string, explicitRepositories: readonly string[] = [], aliases: RepoAliases = {}): string[] {
+  const key = slug.toLowerCase();
+  const configured = Object.hasOwn(aliases, key) ? aliases[key] : undefined;
+  return [...new Set([key, ...(configured ?? []), ...explicitRepositories.map((repo) => repo.toLowerCase())])];
+}
+
+export function invertRepoAliases(aliases: RepoAliases = {}): Map<string, string> {
+  return new Map(Object.entries(aliases).flatMap(([slug, names]) => names.map((name) => [name, slug] as const)));
 }

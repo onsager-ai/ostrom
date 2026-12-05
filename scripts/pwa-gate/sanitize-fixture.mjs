@@ -219,7 +219,8 @@ const rangeInfo = {
   timeZone: literal(timeZone), timeZoneOffset: literal("+08:00"), spendTimeZone: choices("UTC", timeZone),
 };
 const factory = {
-  ...rangeInfo, s5BaselinePerBucket: count, hourlyAvailable: flag, series: [bucket], spendSeries: [bucket],
+  ...rangeInfo, ...fields("s5BaselinePerDay s5BaselinePerBucket", count), s5BaselineLabel: literal("Nov"),
+  hourlyAvailable: flag, series: [bucket], spendSeries: [bucket],
   todayPricedUsd: count, todayTimeZone: choices("UTC", timeZone), sourceFreshness: [freshness],
   spend: { ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare costPerUnit bucketsWithSpend bucketsMissingSpend", count), partialBackfill: flag },
   ownerInteractionsPerUnit: {
@@ -330,7 +331,7 @@ const health = {
   generatedAt: date, hosts: [hostState], agents: [agent], activeRuns: [run], stalledRuns: [run], latestRuns: [latestRun],
   laneAgentCounts: [{ laneId, finished: count, stale: count }], githubPrs: [check], mergedPrsToday: [merge], policyAlerts: [policyEvent],
   waits: [wait], unhealthyHosts: [hostState], pendingOwnerDecisions: [decision], sourceFreshness: [freshness],
-  staleThresholdMinutes: count, planSpend, budgets: [{ ...budget, spend }], spend,
+  staleThresholdMinutes: count, hasSemonDigest: flag, planSpend, budgets: [{ ...budget, spend }], spend,
   ownerQuestionCardsByDay: [dayCount],
   availability: {
     targetPct: count, observedHours: count, latest: { ts: date, ok: flag, latencyMs: count },

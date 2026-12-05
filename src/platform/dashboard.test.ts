@@ -1722,6 +1722,9 @@ test("owner cards show full recommendations, safe evidence, options and reply co
   const fallback: PreviewTestElement = functions.decisionControls({ ...decision, options: [] }, () => {});
   assert.deepEqual(fallback.querySelectorAll("button").map(({ textContent }) => textContent),
     ["Approve", "Reject", "Reply…", "Defer"]);
+  const delivered = { ...decision, status: "approved", ownerDeliveryStatus: "delivered" };
+  assert.equal(previewText(functions.decisionControls(delivered, () => {})), "Approved · Delivered");
+  assert.equal(previewText(functions.decisionControls(delivered, () => {}, "Chief of Staff")), "Approved · Delivered to Chief of Staff");
   for (const evidence of [undefined, null, {}, []]) {
     assert.equal(functions.decisionEvidence(evidence), null);
     const empty = { ...decision, evidence };
@@ -2331,7 +2334,7 @@ function analyticsFixture(t: TestContext, now = "2026-12-03T09:00:00.000Z") {
   class FixedDate extends Date {
     static override now() { return Date.parse(now); }
   }
-  const store = PlatformStore.open(":memory:", { now: () => now });
+  const store = PlatformStore.open(":memory:", { now: () => now, promptBaseline: { perDay: 53, label: "Nov", source: null } });
   t.after(() => store.close());
   const repository = "org/a-long-repository-name-for-the-mobile-layout";
   store.upsertGitHubMergedPrs(["2026-11-21", "2026-11-22", "2026-11-28", "2026-11-29", "2026-12-03"]
@@ -2763,7 +2766,7 @@ test("flexible Factory trends select eight series, retain exact values and persi
 });
 
 test("flexible Factory trends scale the Nov baseline and sub-dollar USD without a Count axis", async () => {
-  const data = { granularity: "day", s5BaselinePerBucket: 53, series: [
+  const data = { granularity: "day", s5BaselinePerBucket: 53, s5BaselineLabel: "Nov", series: [
     { bucket: "2026-11-27", label: "Nov 27", decisionPrompts: 1, pricedUsd: .25 },
     { bucket: "2026-11-28", label: "Nov 28", decisionPrompts: 2, pricedUsd: .5 },
   ] };
@@ -2932,8 +2935,11 @@ test("preview renders six Factory formulas and respects the observation baseline
     assert.equal(buttons[5]?.attrs.get("aria-expanded"), "true");
     assert.equal(formulas[5]?.hidden, false);
     assert.match(formulas[5]?.textContent ?? "", /zero checks count as unverified/);
-    const withBaselines = { ...data, s5BaselinePerDay: 40, s5BaselinePerBucket: 1.7,
-      ownerInteractionsPerUnit: { ...data.ownerInteractionsPerUnit, decisionPromptsPerDay: 20 } };
+    const withoutBaseline = { ...data, ownerInteractionsPerUnit: { ...data.ownerInteractionsPerUnit, decisionPromptsPerDay: 20 } };
+    assert.doesNotMatch(previewText(functions.factoryKpis(withoutBaseline)), /baseline|NaN%/);
+    const unnamedBaseline = { ...withoutBaseline, s5BaselinePerDay: 40, s5BaselinePerBucket: 1.7 };
+    assert.match(previewText(functions.factoryKpis(unnamedBaseline)), /-50% vs baseline/);
+    const withBaselines = { ...unnamedBaseline, s5BaselineLabel: "Nov" };
     const promptKpi = flatten(functions.factoryKpis(withBaselines)).map(({ textContent }) => textContent).join(" ");
     assert.match(promptKpi, /-50% vs Nov/);
     assert.match(promptKpi, /Nov baseline 1\.7\/hr/);
@@ -2948,7 +2954,7 @@ test("Factory tiles use concise summaries and matching weekly goal counts", asyn
   const store = PlatformStore.open(":memory:");
   try {
     const data = store.readFactoryMetricsForRange({ range: "7d" }, "2026-11-28T13:00:00Z");
-    const kpis: PreviewTestElement = functions.factoryKpis({ ...data, s5BaselinePerDay: 5.4, s5BaselinePerBucket: 5.4,
+    const kpis: PreviewTestElement = functions.factoryKpis({ ...data, s5BaselinePerDay: 5.4, s5BaselinePerBucket: 5.4, s5BaselineLabel: "Nov",
       ownerInteractionsPerUnit: { ...data.ownerInteractionsPerUnit, ownerInteractions: 52, shippedUnits: 14, decisionPrompts: 22, observedDays: 7 },
       weeklyGoalsHit: { completed: 4, total: 5, rate: 4 / 5 },
       goalCycleTime: { ...data.goalCycleTime, medianHours: 2.367, sampleSize: 6 },
@@ -3280,6 +3286,34 @@ test("Analytics shows saved Semon checkpoints and spend during an isolated outag
   assert.equal(checkpoints().querySelector(".pill")?.className.trim(), "pill");
   assert.match(previewText(checkpoints()), /Quiet · 1 source All 1 checkpoint source is quiet \(no recent activity\)/);
   assert.doesNotMatch(previewText(checkpoints()), /Showing saved Semon checkpoints/);
+});
+
+test("an unconfigured Semon integration shows optional states and generic plan allocation", async (t) => {
+  const fixture = analyticsFixture(t);
+  const browser = await previewFunctions(true, (path) => {
+    if (path.startsWith("/v1/factory?")) return fixture.store.readFactoryMetricsForRange(
+      Object.fromEntries(new URL(path, "https://ostrom.invalid").searchParams), undefined, null,
+    );
+    if (path === "/v1/semon/analytics") return { snapshots: [], spend: null, checkpoints: null, tasks: null };
+    if (path === "/v1/dashboard" || path === "/v1/health/summary") {
+      return { ...Object(fixture.responseFor(path)), hasSemonDigest: false, sourceFreshness: [] };
+    }
+    return fixture.responseFor(path);
+  }, { hash: "#lanes", globals: fixture.globals });
+  await browserTurn();
+  const view = browser.element("view");
+  const tasks = view.querySelector(".task-board")!;
+  assert.equal(tasks.hidden, false);
+  assert.match(previewText(tasks), /Not connected · optional Semon integration/);
+
+  browser.navigate("#analytics/cost");
+  await browserTurn();
+  const [delivery, cost, quality] = analyticsPanelsOf(view);
+  assert.match(previewText(delivery!), /Daily average/);
+  assert.doesNotMatch(previewText(delivery!), /Dotted line/);
+  assert.match(previewText(cost!), /Semon · Not connected \(optional\)/);
+  assert(cost!.querySelectorAll("h2").some(({ textContent }) => textContent === "Plan allocation"));
+  assert.match(previewText(quality!), /Semon: Not connected \(optional\)/);
 });
 
 test("Analytics distinguishes an uncached Semon outage from a successful empty snapshot", async (t) => {
@@ -3873,7 +3907,8 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   ], alerts: [{ host: "worker-a", name: "DiskUsageWarning", severity: "warning", summary: "Disk close to full", startsAt: asOf,
     detail: { fixBy: "22:30" } }] };
   const browser = await previewFunctions(true, (path) => {
-    if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), hostMetrics, sourceFreshness };
+    if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), hostMetrics, sourceFreshness,
+      displayConfig: { hostAlertOwner: "Deming" } };
     if (path === "/v1/health/summary") return { ...fixture.health, hostMetrics, sourceFreshness, agents: [], stalledRuns: [], activeRuns: [], waits: [] };
     if (path === "/v1/lanes") return [{ ...fixture.lane, ownerAgentId: null }];
     if (path === "/v1/goals") return [{ ...fixture.goal, updatedAt: "2026-12-02T08:00:00Z" }];
@@ -3972,6 +4007,7 @@ test("Home puts critical host and budget alerts ahead of watch rows", async () =
   const browser = await previewFunctions(true, (path) => path === "/v1/dashboard" ? {
     ...Object(fixture.responseFor(path)), sourceFreshness: [],
     hosts: fixture.health.hosts,
+    displayConfig: { hostAlertOwner: "Deming", defaultPolicyOwner: "Coase" },
     hostMetrics: { hosts: [
       { host: "critical-host", diskPct: 92, failedUnits: 2 }, { host: "warning-host", diskPct: 85, failedUnits: 0 },
     ], alerts: [] },
@@ -4010,8 +4046,9 @@ test("Home repeated failure details name the lane and link directly to its pull 
   const alert = { laneId: lane.id, ruleCode: "two_failure_stop", summary, createdAt: "2026-12-03T09:00:00Z",
     detail: { repository: "onsager-ai/semon", number: 818, consecutiveFailures: 4, eta: "by 22:30" } };
   let policyAlerts: object[] = [alert];
+  let defaultPolicyOwner: string | undefined = "Coase";
   const browser = await previewFunctions(true, (path) => {
-    if (path === "/v1/dashboard") return { policyAlerts, sourceFreshness: [] };
+    if (path === "/v1/dashboard") return { policyAlerts, sourceFreshness: [], displayConfig: { defaultPolicyOwner } };
     if (path === "/v1/lanes") return [lane];
     if (path === "/v1/goals" || path.startsWith("/v1/decisions?")) return [];
     if (path === "/v1/health/summary") return { ...fixture.health, sourceFreshness: [], agents: [], activeRuns: [], stalledRuns: [], waits: [] };
@@ -4055,11 +4092,22 @@ test("Home repeated failure details name the lane and link directly to its pull 
   await browserTurn();
   const rows = view.querySelectorAll(".pulse-row").map(previewText);
   assert.deepEqual(rows, [
-    "Decision delivery failed · Coase · tomorrow morning ›",
-    "Host limit reached · Deming · no ETA set ›",
+    "Decision delivery failed · tomorrow morning ›",
   ]);
   assert.deepEqual(view.querySelectorAll(".pulse-lane-issues").map(({ textContent, href }) => [textContent, href]),
     [["Lanes handling 3 issues ›", "#lanes"]]);
+
+  defaultPolicyOwner = undefined;
+  policyAlerts = [policyAlerts[3]!];
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.equal(disclosure.getAttribute("aria-label"), "1 alert: Decision delivery failed");
+  const genericRow = view.querySelector(".pulse-row")!;
+  assert.equal(previewText(genericRow), "Decision delivery failed · tomorrow morning ›");
+  assert.equal(genericRow.getAttribute("aria-label"), "Decision delivery failed · tomorrow morning · Critical");
+  genericRow.events.get("click")?.();
+  assert(!details.querySelectorAll("dt").some(({ textContent }) => textContent === "Owner"));
+  assert.doesNotMatch(rows.join("\n"), /\b\w+_\w+\b/);
 });
 
 test("Decisions History paginates 20 decisions at a time in newest resolution order", async () => {
@@ -5622,7 +5670,7 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
         if (window.key === "30d") return { ...window, usdEst: null, unpricedTokens: 2, methodShares: { exact: 0, proxy: 0, range: 0, unpriced: 100 } };
         return window;
       }),
-      planSpend: { name: "Fixture plan", monthlyUsd: 300, todayUsd: 0.29, dailyUsd: 8.06 } },
+      planSpend: { planName: "Google AI Ultra", monthlyUsd: 300, todayUsd: 0.29, dailyUsd: 8.06 } },
     };
     if (path === "/v1/adoption") return {
       products: [{ latest: { name: "Fixture product", slug: "fixture", capturedAt: recentCapture, stars: 12 } }],

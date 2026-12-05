@@ -9,6 +9,7 @@ import { PlatformStore } from "./store.ts";
 
 const now = "2026-11-27T13:00:00.000Z";
 const earlier = "2026-11-27T12:00:00.000Z";
+const promptBaseline = { perDay: 53, label: "Brief #17", source: null };
 
 const semonSection = (markdown: string) => markdown.split("### Semon cost readout\n\n")[1]?.split("\n") ?? [];
 
@@ -62,8 +63,14 @@ test("both daily digests render four Semon cost lines and use UTC merges from th
     { repository, number: 8, prHost: "github.example", mergedAt: "2026-12-02T00:30:00Z" },
   ]);
 
+  const unrestricted = generateOwnerDigest(store, { window: "01:00Z", now: "2026-12-02T01:00:00Z" });
+  assert.match(semonSection(unrestricted.markdown)[2]!, /agent-workbench \$2\.00 \(3 merged\)/);
+
   for (const window of ["01:00Z", "13:00Z"] as const) {
-    const lines = semonSection(generateOwnerDigest(store, { window, now: `2026-12-02T${window.slice(0, 2)}:00:00Z` }).markdown);
+    const lines = semonSection(generateOwnerDigest(store, {
+      window, now: `2026-12-02T${window.slice(0, 2)}:00:00Z`, digestMergeOwners: ["onsager-ai"],
+      repoAliases: { awb: ["agent-workbench"] },
+    }).markdown);
     assert.equal(lines.length, 4);
     const [tokens, coverage, units, drivers] = lines as [string, string, string, string];
     assert.match(tokens, /300 tokens \(190 in \/ 50 out \/ 50 cache read \/ 10 cache write\), \$10\.00 vs 130 tokens, \$5\.00/);
@@ -116,7 +123,7 @@ test("the daily digest displays additive estimate views and pricing methods on t
 });
 
 test("daily Semon cost joins Crawlab and Kirzner repository aliases and preserves unmatched lane labels", (t) => {
-  const store = PlatformStore.open(":memory:");
+  const store = PlatformStore.open(":memory:", { repoAliases: { crawlab: ["crawlab-pro", "crawlab-docs"], kirzner: ["marvinzhang.dev"] } });
   t.after(() => store.close());
   store.createLane({ slug: "crawlab", name: "Crawlab" });
   store.createLane({ slug: "kirzner", name: "Kirzner" });
@@ -160,7 +167,7 @@ test("pluralizes the counts in the owner digest summary", () => {
 });
 
 test("observes failures and authority mismatches once, reports health, and generates deterministic digests", () => {
-  const store = PlatformStore.open(":memory:", { now: () => now });
+  const store = PlatformStore.open(":memory:", { now: () => now, promptBaseline });
   try {
     const lane = store.createLane({ name: "Delivery", slug: "delivery" });
     store.setGoal({ laneId: lane.id, statement: "Ship updates weekly", metricName: "Releases", metricCurrent: 1,
@@ -261,7 +268,7 @@ test("the Factory digest reports separate interaction rates and flags low covera
   ] });
   const { markdown } = generateOwnerDigest(store, { window: "13:00Z", now });
   assert(markdown.includes("Owner interactions / shipped unit: 12.00 · 12.0/day total "
-    + "(5 typed + 3 cards + 4 secrets; 1d observed since 2026-11-26) · 7.0/day decision prompts vs S5 53/day (Brief #17) "
+    + "(5 typed + 3 cards + 4 secrets; 1d observed since 2026-11-26) · 7.0/day decision prompts "
     + "· 1 merged PR + 0 goals = 1 shipped unit"));
   assert.match(markdown, /CI failure rate · — · 0\/0 failed · 0\/1 observed, low coverage <80% · 0 2-fail stops/);
   assert.match(markdown, /CI-verified merges · — · 0\/0 CI pass · 0\/1 observed, low coverage <80%/);
