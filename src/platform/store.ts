@@ -1817,7 +1817,7 @@ export class PlatformStore {
         burnRate,
         errorBudgetConsumedPct: Math.min(100, burnRate * 100),
         errorBudgetRemainingPct,
-        status: total === 0 ? "no_data" : errorBudgetRemainingPct <= 0 ? "exhausted" : burnRate >= 1 ? "burning" : "healthy",
+        status: total === 0 ? "no_data" : errorBudgetRemainingPct <= 0 ? "exhausted" : burnRate >= 0.5 ? "burning" : "healthy",
       };
     };
     return { targetPct, errorBudgetTotalPct, window24h: window(1), window7d: window(7), window30d: window(30) };
@@ -2117,11 +2117,13 @@ export class PlatformStore {
       }
       this.db.prepare(`INSERT INTO decision (
         id, lane_id, authority, category, urgency, title, evidence_json, recommendation,
-        options_json, status, requested_by, answer_json, created_at, expires_at, follow_up_goal_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'null', ?, ?, ?)`).run(
+        options_json, status, requested_by, answer_json, created_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'null', ?, ?)`).run(
       id, input.laneId ?? null, input.authority, input.category, input.urgency, input.title,
       encode(input.evidence ?? null, "evidence"), input.recommendation,
-      encode(input.options === undefined ? [] : input.options, "options"), input.requestedBy, time, expiresAt, followUpGoalId);
+      encode(input.options === undefined ? [] : input.options, "options"), input.requestedBy, time, expiresAt);
+      if (followUpGoalId !== null) this.db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at)
+        VALUES (?, ?, ?)`).run(id, followUpGoalId, time);
       this.appendDecisionEvent(id, "created", input.requestedBy, null, time);
       return this.getDecision(id)!;
     });
@@ -2349,7 +2351,13 @@ export class PlatformStore {
           throw new PlatformNotFoundError(`goal ${goalId} not found`);
         }
       }
-      this.db.prepare("UPDATE decision SET follow_up_goal_id = ? WHERE id = ?").run(goalId, decisionId);
+      if (goalId === null) {
+        this.db.prepare("DELETE FROM decision_follow_up_goal WHERE decision_id = ?").run(decisionId);
+      } else {
+        this.db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at) VALUES (?, ?, ?)
+          ON CONFLICT(decision_id) DO UPDATE SET goal_id = excluded.goal_id, linked_at = excluded.linked_at`)
+          .run(decisionId, goalId, this.now());
+      }
       return this.getDecision(decisionId)!;
     });
   }
@@ -2564,7 +2572,9 @@ export class PlatformStore {
       input.metricSource ?? null, input.metricCurrent ?? null, input.metricTarget, week, weeklyPlan, approvedDecisionId, time,
       Number(input.metricSource !== undefined));
       if (approvedDecisionId !== null) {
-        this.db.prepare("UPDATE decision SET follow_up_goal_id = ? WHERE id = ?").run(row.id, approvedDecisionId);
+        this.db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at) VALUES (?, ?, ?)
+          ON CONFLICT(decision_id) DO UPDATE SET goal_id = excluded.goal_id, linked_at = excluded.linked_at`)
+          .run(approvedDecisionId, row.id, time);
       }
       return goalFromRow(row);
     });

@@ -652,7 +652,8 @@ export async function startPlatformApiServer({
     console.error("Hayek routes disabled due to invalid Cloudflare Access configuration.", (error as Error).message);
   }
   const hayekWriteReplay = new Map<string, number>();
-  function consumeHayekWrite(requestIds: string[] | undefined, claims: Exclude<AccessClaims, false>): void {
+  function consumeHayekWrite(requestIds: string[] | undefined, claims: Exclude<AccessClaims, false>,
+    route: string, decisionId: string, action: string): void {
     const time = now();
     if (claims.exp !== undefined && claims.exp <= time / 1000) throw new PlatformForbiddenError("Forbidden");
     const requestId = requestIds?.[0];
@@ -662,7 +663,7 @@ export async function startPlatformApiServer({
     }
     const keys: string[] = [];
     if (requestId !== undefined) keys.push(`request:${sha256Hex(requestId)}`);
-    if (claims.jti) keys.push(`jwt:${sha256Hex(claims.jti)}`);
+    if (claims.jti) keys.push(`jwt:${sha256Hex(JSON.stringify([route, decisionId, action, claims.jti]))}`);
     if (keys.length === 0) return;
     for (const [key, expiry] of hayekWriteReplay) {
       if (expiry <= time) hayekWriteReplay.delete(key);
@@ -788,7 +789,11 @@ export async function startPlatformApiServer({
         if (!hayekDecisionActionAllowed(pathname, body.action)) throw new PlatformForbiddenError("Forbidden");
         const route = `/v1/${pathname.slice(hayekPrefix.length)}`;
         if (!isOwnerDecisionWrite(route, body.action)) throw new PlatformValidationError("invalid decision ID");
-        consumeHayekWrite(headers[hayekRequestIdHeader], claims);
+        const decisionId = route === "/v1/m4/confirmations"
+          ? (typeof body.decisionId === "string" ? body.decisionId : "")
+          : decodeURIComponent(route.match(/^\/v1\/m4\/decisions\/([^/]+)\/resolve$/)?.[1] ?? "");
+        consumeHayekWrite(headers[hayekRequestIdHeader], claims, route, decisionId,
+          typeof body.action === "string" ? body.action : "");
         const result = await control.write(route, body, owner, "hayek");
         if (route !== "/v1/m4/confirmations") decisionOutbox?.wake();
         return reply(response, 200, result);

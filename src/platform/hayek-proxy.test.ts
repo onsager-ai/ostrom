@@ -214,33 +214,31 @@ test("Hayek proxy authenticates a pinned owner and exposes only decision reads a
   }
 });
 
-test("Hayek request IDs and JWT IDs are single-use across write routes until expiry", async (t) => {
+test("Hayek JWT jti scopes to decision actions while request IDs remain globally single-use", async (t) => {
   const f = await fixture(t);
   const proxy = await f.dashboard();
-  const decision = f.store.createDecision(decisionInput);
-  const challenge = { action: "decision_approve", decisionId: decision.id };
-  const resolve = `/v1/hayek/m4/decisions/${decision.id}/resolve`;
-  const assertion = f.hayekToken({ jti: "short-lived", exp: f.now() / 1000 + 1 });
-  const headers = { [hayekAssertionHeader]: assertion, [hayekRequestIdHeader]: "request-one" };
-  assert.equal((await proxy("POST", confirmations, { ...headers, [hayekRequestIdHeader]: "x".repeat(129) }, challenge)).status, 400);
-  assert.equal((await proxy("POST", confirmations, { ...headers, [hayekRequestIdHeader]: ["a", "b"] }, challenge)).status, 400);
-  const issued = await proxy("POST", confirmations, headers, challenge);
-  assert.equal(issued.status, 200, issued.body);
-  const body = { action: "approve", ...JSON.parse(issued.body) as { confirmationToken: string } };
-  for (const replayHeaders of [
-    { ...headers, [hayekAssertionHeader]: f.hayekToken({ jti: "different" }) },
-    { ...headers, [hayekRequestIdHeader]: "request-two" },
-  ]) {
-    const replay = await proxy("POST", resolve, replayHeaders, body);
-    assert.equal(replay.status, 409);
-    assert.deepEqual(JSON.parse(replay.body), { error: "Replayed Hayek request", code: "replay_detected" });
+  const decisions = [f.store.createDecision(decisionInput), f.store.createDecision(decisionInput)];
+  const headers = { [hayekAssertionHeader]: f.hayekToken({ jti: "session-jti", exp: f.now() / 1000 + 60 }) };
+  assert.equal((await proxy("POST", confirmations, { ...headers, [hayekRequestIdHeader]: "x".repeat(129) },
+    { action: "decision_approve", decisionId: decisions[0]!.id })).status, 400);
+  assert.equal((await proxy("POST", confirmations, { ...headers, [hayekRequestIdHeader]: ["a", "b"] },
+    { action: "decision_approve", decisionId: decisions[0]!.id })).status, 400);
+  for (const [index, decision] of decisions.entries()) {
+    const challenge = { action: "decision_approve", decisionId: decision.id };
+    const issued = await proxy("POST", confirmations, { ...headers, [hayekRequestIdHeader]: `confirm-${index}` }, challenge);
+    assert.equal(issued.status, 200, issued.body);
+    const replayConfirm = await proxy("POST", confirmations, { ...headers, [hayekRequestIdHeader]: `confirm-replay-${index}` }, challenge);
+    assert.equal(replayConfirm.status, 409);
+    assert.equal(JSON.parse(replayConfirm.body).code, "replay_detected");
+    const body = { action: "approve", ...JSON.parse(issued.body) as { confirmationToken: string } };
+    const resolve = `/v1/hayek/m4/decisions/${decision.id}/resolve`;
+    const resolved = await proxy("POST", resolve, { ...headers, [hayekRequestIdHeader]: `resolve-${index}` }, body);
+    assert.equal(resolved.status, 200, resolved.body);
   }
-  f.advance(2_000);
-  const fresh = { ...headers, [hayekAssertionHeader]: f.hayekToken({ jti: "new" }) };
-  assert.equal((await proxy("POST", resolve, fresh, body)).status, 200);
-  const replay = await proxy("POST", resolve, fresh, body);
-  assert.equal(replay.status, 409);
-  assert.equal(JSON.parse(replay.body).code, "replay_detected");
+  const requestReplay = await proxy("POST", confirmations, { ...headers, [hayekRequestIdHeader]: "confirm-0" },
+    { action: "decision_approve", decisionId: decisions[1]!.id });
+  assert.equal(requestReplay.status, 409);
+  assert.equal(JSON.parse(requestReplay.body).code, "replay_detected");
 });
 
 test("Hayek fails closed on the socket with missing configuration or an unpinned owner", async (t) => {
@@ -324,7 +322,7 @@ test("owner-action SLO uses inclusive rolling windows and ignores nonterminal ou
   assert.equal(window24h.successRatePct, 100);
   assert.deepEqual(window24h.decisionDeliveries, { delivered: 1, failed: 0, pending: 1 });
   assert.deepEqual(window7d.operatorActions, { succeeded: 199, failed: 1, denied: 1 });
-  assert.equal(window7d.status, "healthy");
+  assert.equal(window7d.status, "burning");
   assert.equal(window7d.successRatePct, (100 * 200) / 201);
   assert.equal(window7d.burnRate, (1 / 201) / 0.005);
   assert.equal(window7d.errorBudgetAllowedFailures, 201 * 0.005);

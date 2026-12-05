@@ -1151,20 +1151,25 @@ ${operatorAuditIndexesAndTriggers}
   CREATE INDEX IF NOT EXISTS idx_t3_thread_pr_host_thread ON t3_thread_pr(host_id, thread_id);
   `,
   `
-  ALTER TABLE decision ADD COLUMN follow_up_goal_id TEXT REFERENCES goal(id);
-  CREATE INDEX idx_decision_follow_up_goal_id ON decision(follow_up_goal_id);
+  CREATE TABLE decision_follow_up_goal (
+    decision_id TEXT PRIMARY KEY REFERENCES decision(id),
+    goal_id TEXT NOT NULL REFERENCES goal(id),
+    linked_at TEXT NOT NULL
+  ) STRICT, WITHOUT ROWID;
+  CREATE INDEX idx_decision_follow_up_goal_id ON decision_follow_up_goal(goal_id);
   DROP VIEW decision_read;
   CREATE VIEW decision_read AS
     SELECT d.id, d.lane_id, d.authority, d.category, d.urgency, d.title, d.evidence_json, d.recommendation,
       d.options_json, CASE WHEN r.audit_id IS NULL THEN d.status ELSE 'retracted' END AS status, d.requested_by,
       d.decided_by, d.answer_json, d.rationale, d.superseded_by_id, d.created_at, d.decided_at, d.expires_at,
-      o.delivery_status, d.follow_up_goal_id,
+      o.delivery_status, fg.goal_id AS follow_up_goal_id,
       CASE WHEN g.id IS NULL THEN NULL WHEN g.completed_at IS NOT NULL THEN 'completed' ELSE 'active' END AS follow_up_goal_status
     FROM decision d
     LEFT JOIN decision_audit a ON a.decision_id = d.id AND a.action <> 'retracted'
     LEFT JOIN decision_audit r ON r.retracts_audit_id = a.audit_id
     LEFT JOIN decision_outbox o ON o.audit_id = coalesce(r.audit_id, a.audit_id)
-    LEFT JOIN goal g ON g.id = d.follow_up_goal_id;
+    LEFT JOIN decision_follow_up_goal fg ON fg.decision_id = d.id
+    LEFT JOIN goal g ON g.id = fg.goal_id;
 
   ALTER TABLE operator_audit_log RENAME TO operator_audit_log_v45;
   ${operatorAuditTable(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))",
