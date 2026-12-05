@@ -773,6 +773,12 @@ async function mobileControls(page, { phone }) {
     }
   }
 
+  await enter("#home");
+  const moreCount = page.locator(".pulse-problems-more");
+  fixture(await moreCount.count() > 0, "Home fixture should include a +N alert count");
+  const countHeight = await moreCount.first().evaluate((node) => node.getBoundingClientRect().height);
+  fixture(countHeight <= 28, `Home alert count should stay on one line at ${page.viewportSize().width}px (height ${countHeight}px)`);
+
   await enter("#lanes");
   await pick(page, "Lane filter", "All lanes");
   await page.getByText("Maintenance", { exact: true }).waitFor();
@@ -783,6 +789,22 @@ async function mobileControls(page, { phone }) {
   await enter("#lane/release-engineering", "lane-detail");
   await pick(page, "Lane detail", "Workers & Runs");
   await heading(page, "Active Runs").waitFor();
+  const titleLayout = await page.evaluate(() => {
+    const title = document.querySelector("#page-title");
+    const back = document.querySelector("#back-btn");
+    const right = document.querySelector(".topbar-right");
+    const titleRect = title.getBoundingClientRect();
+    const backRect = back.getBoundingClientRect();
+    const rightRect = right.getBoundingClientRect();
+    return {
+      text: title.innerText.replace(/\s+/g, " ").trim(),
+      clipped: title.scrollHeight > title.clientHeight + 1 || title.scrollWidth > title.clientWidth + 1,
+      between: titleRect.left >= backRect.right - 1 && titleRect.right <= rightRect.left + 1,
+    };
+  });
+  fixture(titleLayout.text === "Release Engineering", "Lane title should retain its full text on phones");
+  fixture(!titleLayout.clipped, "Lane title should not clip at phone widths");
+  fixture(titleLayout.between, "Lane title should fit between back and right controls");
   await pick(page, "Checkpoint filter", "Shipped");
   const checkpoints = page.locator(".lane-feed").filter({ has: page.getByText("Checkpoints", { exact: true }) });
   await checkpoints.getByText("Complete mobile QA", { exact: true }).waitFor();

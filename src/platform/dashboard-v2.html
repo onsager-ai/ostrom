@@ -177,7 +177,16 @@ a { color: inherit; text-decoration: none }
   .lane-overview-head:empty { display: none }
   .topbar .lane-inspect { width: 44px; height: 44px; display: grid; place-items: center }
   .inline-header > h2 { font-size: 17px }
-  .topbar:has(.lane-inspect) #page-title { white-space: normal; overflow-wrap: anywhere; max-height: 2.3em }
+  .topbar:has(.lane-inspect) {
+    gap: 4px;
+    padding-inline: calc(10px + env(safe-area-inset-left, 0px)) calc(10px + env(safe-area-inset-right, 0px));
+  }
+  .topbar:has(.lane-inspect) :is(.topbar-left, .topbar-right, .phone-inline-controls) { gap: 4px }
+  .topbar:has(.lane-inspect) .analytics-range-btn { padding-inline: 8px; gap: 4px }
+  .topbar:has(.lane-inspect) #page-title {
+    font-size: 16px; line-height: 1.15; font-weight: 600;
+    white-space: normal; overflow-wrap: break-word; overflow: visible; max-height: none; text-overflow: clip;
+  }
   .topbar .topology-phone-select { width: min(190px, 49vw); min-width: 0 }
   .topbar .topology-phone-select select { min-height: 44px; font-size: 16px }
   .inline-header .digest-copy { font-size: 15px; padding-inline: 8px }
@@ -752,7 +761,9 @@ dialog.fleet-inspector {
 .pulse-row { overflow-wrap: anywhere }
 .announcement-strip { grid-template-columns: minmax(0, 1fr) auto; border-radius: var(--card-radius) }
 .announcement-strip p { margin: 0 }
-.pulse-problems-preview { display: flex; gap: 6px; min-width: 0 }
+.pulse-problems-preview { display: flex; align-items: center; gap: 6px; min-width: 0 }
+.pulse-problems-summary { flex: 1 1 auto }
+.pulse-problems-more { flex: none; white-space: nowrap }
 .pulse-chevron { color: var(--muted); font-size: 20px; line-height: 1 }
 .pulse-problems-btn[aria-expanded="true"] .pulse-chevron { transform: rotate(90deg) }
 .pulse-problems > * { border-top: 1px solid var(--line) }
@@ -3215,7 +3226,7 @@ dialog.fleet-inspector {
         const count = `${number(problems.length)} ${problems.length === 1 ? "alert" : "alerts"}`;
         problemsButton.setAttribute("aria-label", `${count}: ${preview}`);
         problemsButton.replaceChildren(pulseIcon(first.tone), group("span", "pulse-problems-preview",
-          el("span", preview, "pulse-problems-summary"), ...(more ? [el("span", more)] : [])), pulseChevron());
+          el("span", preview, "pulse-problems-summary"), ...(more ? [el("span", more, "pulse-problems-more")] : [])), pulseChevron());
         problemList.replaceChildren(...problems.map((problem) => pulseRow(problem, problemsButton)));
       }
       const tiles = group("div", "pulse-tiles", pulseTile("Shipped today", data.shipped, data.shippedSeries, "#analytics?range=today"),
