@@ -183,6 +183,72 @@
         }
       },
       "quality": {
+        "feedbackLoops": {
+          "workerSession": {
+            "current": {
+              "sampleCount": 8,
+              "medianMinutes": 5.33,
+              "p90Minutes": 14
+            },
+            "prior": {
+              "sampleCount": 8,
+              "medianMinutes": 6.83,
+              "p90Minutes": 16
+            },
+            "deltaPct": -22,
+            "source": "Semon pilot",
+            "cause": "22% faster than prior window (8 samples)"
+          },
+          "ownerDecisionWait": {
+            "current": {
+              "sampleCount": 4,
+              "medianMinutes": 23.6,
+              "p90Minutes": 41
+            },
+            "prior": {
+              "sampleCount": 4,
+              "medianMinutes": 20,
+              "p90Minutes": 35
+            },
+            "deltaPct": 18,
+            "source": "Ostrom decisions",
+            "cause": "18% slower than prior window (4 samples)",
+            "openCount": 2
+          },
+          "taskTurnaround": {
+            "current": {
+              "sampleCount": 2,
+              "medianMinutes": 72,
+              "p90Minutes": 102
+            },
+            "prior": {
+              "sampleCount": 0,
+              "medianMinutes": null,
+              "p90Minutes": null
+            },
+            "deltaPct": null,
+            "source": "Semon tasks",
+            "cause": "2 samples in window, no prior baseline",
+            "workerActiveMedianMinutes": 17,
+            "pastEtaCount": 1
+          },
+          "dispatchToMerge": {
+            "current": {
+              "sampleCount": 3,
+              "medianMinutes": 86,
+              "p90Minutes": 120
+            },
+            "prior": {
+              "sampleCount": 3,
+              "medianMinutes": 86,
+              "p90Minutes": 137
+            },
+            "deltaPct": 0,
+            "source": "GitHub + pilot",
+            "cause": "Unchanged vs prior window (3 samples)"
+          }
+        },
+        "auditFreshness": {"key": "quality:audits", "source": "Quality audits", "group": "quality", "lastSuccessAt": "2026-11-25T14:20:00.000Z", "status": "stale", "stale": true, "error": null, "cause": "Latest audit is 9d old (7d limit)"},
         "pilotSummary": {
           "total": 10,
           "accepted": 8,
@@ -210,7 +276,7 @@
         "datedAudits": [
           {
             "title": "Release reliability review",
-            "asOf": "2026-12-04",
+            "asOf": "2026-11-25",
             "windowLabel": "Past 7 days",
             "summary": "The candidate passed its first review.",
             "metrics": [
@@ -326,7 +392,7 @@
         "datedAudits": [
           {
             "title": "Release reliability review",
-            "asOf": "2026-12-04",
+            "asOf": "2026-11-25",
             "windowLabel": "Past 7 days",
             "summary": "The candidate passed its first review.",
             "metrics": [
@@ -459,7 +525,7 @@
         "datedAudits": [
           {
             "title": "Release reliability review",
-            "asOf": "2026-12-04",
+            "asOf": "2026-11-25",
             "windowLabel": "Past 7 days",
             "summary": "The candidate passed its first review.",
             "metrics": [
@@ -569,7 +635,7 @@
         "datedAudits": [
           {
             "title": "Release reliability review",
-            "asOf": "2026-12-04",
+            "asOf": "2026-11-25",
             "windowLabel": "Past 7 days",
             "summary": "The candidate passed its first review.",
             "metrics": [
@@ -681,7 +747,7 @@
         "datedAudits": [
           {
             "title": "Release reliability review",
-            "asOf": "2026-12-04",
+            "asOf": "2026-11-25",
             "windowLabel": "Past 7 days",
             "summary": "The candidate passed its first review.",
             "metrics": [
@@ -802,7 +868,7 @@
         "datedAudits": [
           {
             "title": "Release reliability review",
-            "asOf": "2026-12-04",
+            "asOf": "2026-11-25",
             "windowLabel": "Past 7 days",
             "summary": "The candidate passed its first review.",
             "metrics": [
@@ -1075,11 +1141,11 @@
         "window30d": { "uptimePct": 99.93, "samples": 8640, "failures": 6 }
       },
       "hostMetrics": {
+        "semonMaterializeDaemon": {"restarts1h": 0, "alertThreshold1h": 3, "alertRule": "SemonMaterializeDaemonRestartLoop", "alertActive": false, "exceedsThreshold": false, "cause": "0 restarts in 1h (alert fires above 3/1h)"},
         "observedAt": "2026-12-04T14:19:00.000Z",
         "hosts": [
           { "host": "host-alpha", "diskPct": 57, "memPct": 62, "tempC": 53, "failedUnits": 0 },
-          { "host": "host-beta", "diskPct": 49, "memPct": 57, "tempC": 47, "failedUnits": 0 },
-          { "host": "host-control", "diskPct": 34, "memPct": 38, "tempC": 42, "failedUnits": 0 }
+          { "host": "host-beta", "diskPct": 49, "memPct": 57, "tempC": 47, "failedUnits": 0 }
         ],
         "alerts": []
       },
@@ -2187,11 +2253,11 @@
         "window30d": { "uptimePct": 99.93, "samples": 8640, "failures": 6 }
       },
       "hostMetrics": {
+        "semonMaterializeDaemon": {"restarts1h": 0, "alertThreshold1h": 3, "alertRule": "SemonMaterializeDaemonRestartLoop", "alertActive": false, "exceedsThreshold": false, "cause": "0 restarts in 1h (alert fires above 3/1h)"},
         "observedAt": "2026-12-04T14:19:00.000Z",
         "hosts": [
           { "host": "host-alpha", "diskPct": 57, "memPct": 62, "tempC": 53, "failedUnits": 0 },
-          { "host": "host-beta", "diskPct": 49, "memPct": 57, "tempC": 47, "failedUnits": 0 },
-          { "host": "host-control", "diskPct": 34, "memPct": 38, "tempC": 42, "failedUnits": 0 }
+          { "host": "host-beta", "diskPct": 49, "memPct": 57, "tempC": 47, "failedUnits": 0 }
         ],
         "alerts": []
       },
@@ -2577,6 +2643,428 @@
       { "id": "run-3", "agentId": "agent-6", "laneId": "lane-2", "hostId": "host-beta", "connectorKind": "t3", "externalRunRef": "fixture/run-3", "status": "running", "model": "claude-sonnet-4-6", "startedAt": "2026-12-04T13:47:00.000Z", "completedAt": null, "updatedAt": "2026-12-04T13:47:00.000Z" },
       { "id": "run-4", "agentId": "agent-4", "laneId": "lane-4", "hostId": "host-control", "connectorKind": "t3", "externalRunRef": "fixture/run-4", "status": "completed", "model": "gpt-6.2-sol", "startedAt": "2026-12-04T09:20:00.000Z", "completedAt": "2026-12-04T10:19:00.000Z", "updatedAt": "2026-12-04T10:19:00.000Z" }
     ],
+    "/v1/semon/analytics": {
+      "snapshots": [
+        {
+          "endpoint": "tasks",
+          "schemaVersion": "semon-analytics-tasks/v1",
+          "asiSnapshot": "2643",
+          "generatedAt": "2026-12-04T14:16:00.000Z",
+          "fetchedAt": "2026-12-04T14:19:00.000Z"
+        },
+        {
+          "endpoint": "spend",
+          "schemaVersion": "semon-analytics-spend/v1",
+          "asiSnapshot": "2643",
+          "generatedAt": "2026-12-04T14:16:00.000Z",
+          "fetchedAt": "2026-12-04T14:19:00.000Z"
+        },
+        {
+          "endpoint": "checkpoints",
+          "schemaVersion": "semon-analytics-checkpoints/v1",
+          "asiSnapshot": "2643",
+          "generatedAt": "2026-12-04T14:16:00.000Z",
+          "fetchedAt": "2026-12-04T14:19:00.000Z"
+        },
+        {
+          "endpoint": "pilot-attempts",
+          "schemaVersion": "semon-pilot-attempts/v1",
+          "asiSnapshot": "2643",
+          "generatedAt": "2026-12-04T14:16:00.000Z",
+          "fetchedAt": "2026-12-04T14:19:00.000Z"
+        }
+      ],
+      "completeness": null,
+      "checkpoints": {
+        "schema": "semon-analytics-checkpoints/v1",
+        "observedAt": "2026-12-04T14:16:00.000Z",
+        "asiSnapshot": "2643",
+        "storeUpdatedAt": "2026-12-04T14:16:00.000Z",
+        "sources": [
+          {
+            "host": "host-alpha",
+            "source": "claude",
+            "kind": "harness",
+            "lastEventAt": "2026-12-04T14:15:00.000Z",
+            "lastIngestedAt": "2026-12-04T14:16:00.000Z",
+            "lagSeconds": 79,
+            "pendingBacklog": 0,
+            "status": "ok",
+            "cause": "Ingest is within the lag cap"
+          },
+          {
+            "host": "host-alpha",
+            "source": "antigravity",
+            "kind": "harness",
+            "lastEventAt": "2026-12-04T14:15:00.000Z",
+            "lastIngestedAt": "2026-12-04T14:16:00.000Z",
+            "lagSeconds": 54,
+            "pendingBacklog": 0,
+            "status": "ok",
+            "cause": "Ingest is within the lag cap"
+          },
+          {
+            "host": "host-beta",
+            "source": "kiro",
+            "kind": "harness",
+            "lastEventAt": "2026-12-04T14:15:00.000Z",
+            "lastIngestedAt": "2026-12-04T14:16:00.000Z",
+            "lagSeconds": 105,
+            "pendingBacklog": 0,
+            "status": "ok",
+            "cause": "Ingest is within the lag cap"
+          },
+          {
+            "host": "host-control",
+            "source": "t3",
+            "kind": "t3",
+            "lastEventAt": "2026-12-04T14:15:00.000Z",
+            "lastIngestedAt": "2026-12-04T14:16:00.000Z",
+            "lagSeconds": 61,
+            "pendingBacklog": 0,
+            "status": "ok",
+            "cause": "Ingest is within the lag cap"
+          }
+        ],
+        "alerts": {
+          "anyPendingOlderThan120s": false,
+          "missingHeartbeatSources": []
+        }
+      },
+      "pilotAttempts": {
+        "available": true,
+        "t3StoreAvailable": true,
+        "asiSnapshot": "2643",
+        "windowDays": 30,
+        "generatedAt": "2026-12-04T14:16:00.000Z",
+        "totals": {
+          "confirmed": 2,
+          "provisional": 0,
+          "inFlight": 0,
+          "unjoined": 0
+        },
+        "byCohort": [
+          {
+            "jobKind": "repo-change",
+            "tier": "sol",
+            "confirmed": 2,
+            "provisional": 0,
+            "inFlight": 0,
+            "outcomes": {
+              "accepted": 2
+            },
+            "failureReasons": {},
+            "timedAttempts": 2,
+            "medianActiveDurationMs": 320000,
+            "medianEstMin": 8
+          }
+        ]
+      },
+      "tasks": {
+        "schema": "semon-analytics-tasks/v1",
+        "generatedAt": "2026-12-04T14:16:00.000Z",
+        "asiSnapshot": "2643",
+        "windowDays": 30,
+        "totals": {
+          "taskCount": 3,
+          "byStatus": {
+            "late": 1,
+            "waiting_on_owner": 1,
+            "done": 1
+          },
+          "plannedCount": 2,
+          "unplannedCount": 1,
+          "plannedShare": 0.6666666666666666,
+          "unplannedShare": 0.3333333333333333,
+          "workerActiveMinutes": 41,
+          "tokens": 6250,
+          "exactUsd": 1.7,
+          "exactPlusProxyUsd": 1.7,
+          "estimateMinutes": 105,
+          "actualWallClockMinutes": 42,
+          "concurrentTaskOverlapCount": 0
+        },
+        "byLane": [
+          {
+            "lane": "documentation",
+            "totals": {
+              "taskCount": 1,
+              "byStatus": {
+                "late": 1
+              },
+              "plannedCount": 1,
+              "unplannedCount": 0,
+              "plannedShare": 1.0,
+              "unplannedShare": 0.0,
+              "workerActiveMinutes": 21,
+              "tokens": 2000,
+              "exactUsd": 0.42,
+              "exactPlusProxyUsd": 0.42,
+              "estimateMinutes": 60,
+              "actualWallClockMinutes": 0,
+              "concurrentTaskOverlapCount": 0
+            },
+            "calibratedTaskCount": 0,
+            "calibrationRatio": null
+          },
+          {
+            "lane": "integration",
+            "totals": {
+              "taskCount": 1,
+              "byStatus": {
+                "waiting_on_owner": 1
+              },
+              "plannedCount": 0,
+              "unplannedCount": 1,
+              "plannedShare": 0.0,
+              "unplannedShare": 1.0,
+              "workerActiveMinutes": 7,
+              "tokens": 650,
+              "exactUsd": 0,
+              "exactPlusProxyUsd": 0,
+              "estimateMinutes": 0,
+              "actualWallClockMinutes": 0,
+              "concurrentTaskOverlapCount": 0
+            },
+            "calibratedTaskCount": 0,
+            "calibrationRatio": null
+          },
+          {
+            "lane": "release-engineering",
+            "totals": {
+              "taskCount": 1,
+              "byStatus": {
+                "done": 1
+              },
+              "plannedCount": 1,
+              "unplannedCount": 0,
+              "plannedShare": 1.0,
+              "unplannedShare": 0.0,
+              "workerActiveMinutes": 13,
+              "tokens": 3600,
+              "exactUsd": 1.28,
+              "exactPlusProxyUsd": 1.28,
+              "estimateMinutes": 45,
+              "actualWallClockMinutes": 42,
+              "concurrentTaskOverlapCount": 0
+            },
+            "calibratedTaskCount": 1,
+            "calibrationRatio": 0.9333333333333333
+          }
+        ],
+        "tasks": [
+          {
+            "taskId": "task-2",
+            "goalId": "goal-2",
+            "planned": true,
+            "host": "host-beta",
+            "lane": "documentation",
+            "laneName": "Documentation",
+            "threadId": "thread-2",
+            "openedAt": "2026-12-04T11:08:00.000Z",
+            "closedAt": null,
+            "status": "late",
+            "initialEtaAt": "2026-12-04T12:08:00.000Z",
+            "etaAt": "2026-12-04T12:08:00.000Z",
+            "etaSource": "footer",
+            "etaRevisionCount": 0,
+            "estimateMinutes": 60,
+            "actualWallClockMinutes": null,
+            "deltaMinutes": null,
+            "isPastEta": true,
+            "etaCompliance": {
+              "status": "compliant",
+              "statusRepliesTotal": 1,
+              "withFooterEta": 1,
+              "withTextEtaOnly": 0,
+              "mismatchCount": 0,
+              "maxMismatchMinutes": null
+            },
+            "workerActiveMinutes": 21,
+            "tokens": 2000,
+            "exactUsd": 0.42,
+            "exactPlusProxyUsd": 0.42,
+            "concurrentTaskOverlap": false,
+            "costAttributionCoverage": {
+              "attributedUsageRows": 3,
+              "pricedTokens": 1100,
+              "pricedTokenFraction": 0.55
+            },
+            "pricingStatus": "partly_priced",
+            "replyCount": 1
+          },
+          {
+            "taskId": "task-3",
+            "goalId": null,
+            "planned": false,
+            "host": "host-beta",
+            "lane": "integration",
+            "laneName": "Integration",
+            "threadId": "thread-3",
+            "openedAt": "2026-12-04T12:32:00.000Z",
+            "closedAt": null,
+            "status": "waiting_on_owner",
+            "initialEtaAt": null,
+            "etaAt": null,
+            "etaSource": null,
+            "etaRevisionCount": 0,
+            "estimateMinutes": null,
+            "actualWallClockMinutes": null,
+            "deltaMinutes": null,
+            "isPastEta": false,
+            "etaCompliance": {
+              "status": "no_eta",
+              "statusRepliesTotal": 0,
+              "withFooterEta": 0,
+              "withTextEtaOnly": 0,
+              "mismatchCount": 0,
+              "maxMismatchMinutes": null
+            },
+            "workerActiveMinutes": 7,
+            "tokens": 650,
+            "exactUsd": 0,
+            "exactPlusProxyUsd": 0,
+            "concurrentTaskOverlap": false,
+            "costAttributionCoverage": {
+              "attributedUsageRows": 3,
+              "pricedTokens": 0,
+              "pricedTokenFraction": 0.0
+            },
+            "pricingStatus": "not_priced",
+            "replyCount": 1
+          },
+          {
+            "taskId": "task-1",
+            "goalId": "goal-1",
+            "planned": true,
+            "host": "host-alpha",
+            "lane": "release-engineering",
+            "laneName": "Release Engineering",
+            "threadId": "thread-1",
+            "openedAt": "2026-12-04T13:08:00.000Z",
+            "closedAt": "2026-12-04T13:50:00.000Z",
+            "status": "done",
+            "initialEtaAt": "2026-12-04T13:53:00.000Z",
+            "etaAt": "2026-12-04T13:53:00.000Z",
+            "etaSource": "footer",
+            "etaRevisionCount": 0,
+            "estimateMinutes": 45,
+            "actualWallClockMinutes": 42,
+            "deltaMinutes": -3,
+            "isPastEta": false,
+            "etaCompliance": {
+              "status": "compliant",
+              "statusRepliesTotal": 1,
+              "withFooterEta": 1,
+              "withTextEtaOnly": 0,
+              "mismatchCount": 0,
+              "maxMismatchMinutes": null
+            },
+            "workerActiveMinutes": 13,
+            "tokens": 3600,
+            "exactUsd": 1.28,
+            "exactPlusProxyUsd": 1.28,
+            "concurrentTaskOverlap": false,
+            "costAttributionCoverage": {
+              "attributedUsageRows": 3,
+              "pricedTokens": 3600,
+              "pricedTokenFraction": 1.0
+            },
+            "pricingStatus": "exact",
+            "replyCount": 2
+          }
+        ]
+      },
+      "spend": {
+        "schema": "semon-analytics-spend/v1",
+        "dateUtc": "2026-12-04",
+        "generatedAt": "2026-12-04T14:16:00.000Z",
+        "snapshot": "2643",
+        "totals": {
+          "today": {
+            "exact_usd": 52.65,
+            "metered_exact_usd": 52.65,
+            "metered_exact_plus_proxy_usd": 57.92,
+            "antigravity_list_usd": 5.79,
+            "exact_plus_proxy_usd": 63.71,
+            "total_tokens": 1000000,
+            "unpriced_tokens": 36000,
+            "priced_steps": 9640,
+            "unpriced_steps": 360
+          },
+          "24h": {
+            "exact_usd": 74.12,
+            "metered_exact_usd": 74.12,
+            "metered_exact_plus_proxy_usd": 81.53,
+            "antigravity_list_usd": 8.15,
+            "exact_plus_proxy_usd": 89.69,
+            "total_tokens": 1500000,
+            "unpriced_tokens": 54000,
+            "priced_steps": 14460,
+            "unpriced_steps": 540
+          },
+          "7d": {
+            "exact_usd": 403.86,
+            "metered_exact_usd": 403.86,
+            "metered_exact_plus_proxy_usd": 444.25,
+            "antigravity_list_usd": 44.42,
+            "exact_plus_proxy_usd": 488.67,
+            "total_tokens": 7200000,
+            "unpriced_tokens": 288000,
+            "priced_steps": 69120,
+            "unpriced_steps": 2880
+          },
+          "30d": {
+            "exact_usd": 1685.23,
+            "metered_exact_usd": 1685.23,
+            "metered_exact_plus_proxy_usd": 1853.75,
+            "antigravity_list_usd": 185.38,
+            "exact_plus_proxy_usd": 2039.13,
+            "total_tokens": 34000000,
+            "unpriced_tokens": 1360000,
+            "priced_steps": 326400,
+            "unpriced_steps": 13600
+          }
+        },
+        "pricingCoverage": {
+          "today": {
+            "total_tokens": 1000000,
+            "priced_tokens": 964000,
+            "unpriced_tokens": 36000,
+            "unpriced_pct": 3.6,
+            "priced_steps": 10000,
+            "unpriced_steps": 360
+          },
+          "prev_7d": {
+            "total_tokens": 7200000,
+            "priced_tokens": 6912000,
+            "unpriced_tokens": 288000,
+            "unpriced_pct": 4.0,
+            "priced_steps": 72000,
+            "unpriced_steps": 2880
+          }
+        }
+      },
+      "parity": [
+        {
+          "kind": "spend",
+          "recordedAt": "2026-12-04T14:19:00.000Z",
+          "semonSnapshot": "2643",
+          "semonValue": {
+            "today": 52.65,
+            "24h": 74.12
+          },
+          "nativeValue": {
+            "today": 52.65,
+            "24h": 74.12
+          },
+          "delta": {
+            "today": 0,
+            "24h": 0
+          }
+        }
+      ]
+    },
     "/v1/spend/summary": {
       "scopeKind": "team",
       "scopeId": null,

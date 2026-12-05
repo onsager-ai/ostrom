@@ -44,6 +44,49 @@ test("the recording replays lane checkpoints and capped announcements", () => {
   assert.deepEqual(recordedResponse(fixture, "/v1/announcements?limit=1"), announcements.slice(0, 1));
 });
 
+test("Semon analytics replays task pricing, spend and checkpoint summaries", () => {
+  const path = "/v1/semon/analytics";
+  const report = recordedResponse(fixture, path) as ReturnType<typeof import("./semon-api.ts").readSemonAnalytics>;
+  assert.deepEqual(report, fixture.responses[path]);
+  assert.deepEqual(report.tasks?.tasks.map(({ pricingStatus }) => pricingStatus), ["partly_priced", "not_priced", "exact"]);
+  assert.equal(report.spend?.pricingCoverage.today.unpriced_pct, 3.6);
+  assert.equal(report.checkpoints?.sources.length, 4);
+});
+
+test("Semon fixture projection aliases identities and strips arbitrary text and unexpected fields", () => {
+  const path = "/v1/semon/analytics";
+  const report = recordedResponse(fixture, path) as ReturnType<typeof import("./semon-api.ts").readSemonAnalytics>;
+  assert(report.tasks && report.checkpoints);
+  const responses = { ...fixture.responses, [path]: {
+    ...report, tasks: { ...report.tasks, tasks: [{
+      ...report.tasks.tasks[0], threadId: "raw-thread-ref", taskId: "raw-task-ref", host: "machine.invalid",
+      lane: "raw-lane-slug", laneName: "Private Lane", replies: [{ text: "Unapproved private text" }],
+    }] },
+    checkpoints: { ...report.checkpoints, sources: [{
+      ...report.checkpoints.sources[0], host: "machine.invalid", cause: "Unapproved private cause",
+    }], alerts: { anyPendingOlderThan120s: false, missingHeartbeatSources: ["machine.invalid/claude"] } },
+  } };
+  const sanitized = sanitizeFixture({ capturedAt: fixture.capturedAt, responses });
+  const projected = sanitized.responses[path] as typeof report;
+  const task = projected.tasks?.tasks[0];
+  const checkpoint = projected.checkpoints?.sources[0];
+  assert(task && checkpoint);
+  assert.match(task.threadId, /^thread-\d+$/);
+  assert.match(task.taskId, /^task-\d+$/);
+  assert.match(task.lane, /^lane-\d+$/);
+  assert.match(task.laneName ?? "", /^Lane \d+$/);
+  assert.match(task.host, /^host-(?:alpha|beta|control|\d+)$/);
+  assert.equal(checkpoint.host, task.host);
+  assert.equal(checkpoint.cause, "cause unknown");
+  assert.deepEqual(projected.checkpoints?.alerts.missingHeartbeatSources, [`${checkpoint.host}/claude`]);
+  assert.doesNotMatch(JSON.stringify(projected), /raw-|Private|private|machine\.invalid|Unapproved|replies/);
+  assert.throws(() => validateSanitizedFixture({
+    ...sanitized, responses: { ...sanitized.responses, [path]: {
+      ...projected, tasks: { ...projected.tasks, tasks: [{ ...task, privateNote: "extra" }] },
+    } },
+  }), /Unexpected field/);
+});
+
 test("feed projection strips thread IDs and replaces raw text, evidence, identities and timestamps", () => {
   const responses = {
     ...fixture.responses,
