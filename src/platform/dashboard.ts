@@ -195,7 +195,8 @@ export async function startPlatformDashboard({
           !trusted(host, origin)) return send(outgoing, 403, "Forbidden");
       const assertions = incoming.headersDistinct[hayekAssertionHeader];
       const assertion = assertions?.[0];
-      const claims = assertion === undefined ? false : await verifyHayekAccess?.(assertions);
+      if (assertion === undefined) return send(outgoing, 403, "Forbidden");
+      const claims = await verifyHayekAccess?.(assertions);
       if (!claims || !claims.email?.trim() || !claims.sub) return send(outgoing, 403, "Forbidden");
       const requestIds = incoming.headersDistinct[hayekRequestIdHeader];
       if ((requestIds?.length ?? 0) > 1) return send(outgoing, 400, "Expected a single Hayek request ID");
