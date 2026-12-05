@@ -30,7 +30,8 @@ type FixtureRun = { runId: string; status: string; startedAt: string; completedA
 
 function idleThread(threadId: string, latestRunId: string | null = "run") {
   return { threadId, title: threadId, status: "idle", settled: false, latestRunId,
-    parentThreadId: null, relationshipToParent: null, updatedAt: time, activeRunId: null, pendingRequestCount: 0 };
+    parentThreadId: null as string | null, relationshipToParent: null as string | null,
+    updatedAt: time, activeRunId: null, pendingRequestCount: 0 };
 }
 
 function frame(response: ServerResponse, name: string, params: unknown): void {
