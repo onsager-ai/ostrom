@@ -1360,6 +1360,7 @@ dialog.fleet-inspector {
     return age >= 0 && age < snapshotTtl;
   }
   let cacheOnly = false;
+  let cacheOffline = false;
   let cacheOldest = Infinity;
   let cacheScope = null;
   let scopeConfirmed = false;
@@ -1659,10 +1660,12 @@ dialog.fleet-inspector {
   // Paints a view from the snapshot cache before the network answers. Every request issues its reads up front,
   // so the cache-only window closes before this returns and the renders land in microtasks, ahead of the first paint.
   function renderCached(snapshot) {
+    const offline = Boolean(snapshot.offline || navigator.onLine === false);
     // A cold Access launch waits for the live identity unless the network is unavailable.
-    if (proxyAuth && !scopeConfirmed && !snapshot.offline && navigator.onLine !== false) return;
+    if (proxyAuth && !scopeConfirmed && !offline) return;
     if (!snapshots.size) return;
     cacheOnly = true;
+    cacheOffline = offline;
     cacheOldest = Infinity;
     let pending;
     try {
@@ -1671,10 +1674,12 @@ dialog.fleet-inspector {
       });
     } finally {
       cacheOnly = false;
+      cacheOffline = false;
     }
     const cachedAt = cacheOldest;
     return Promise.allSettled(pending).then((results) => {
-      if (snapshot !== activeView || snapshot.updatedAt != null || sessionEnded) return;
+      if (snapshot !== activeView || sessionEnded || (!offline && snapshot.offline)) return;
+      if (snapshot.updatedAt != null && !(offline && snapshot.optimisticCache)) return;
       results.forEach((result, index) => {
         if (result.status !== "fulfilled") return;
         snapshot.loads[index].render(result.value);
@@ -1684,6 +1689,7 @@ dialog.fleet-inspector {
         if (snapshot.loads.some(({ target, shown }) => target && shown)) byId("view").dataset.viewReady = snapshot.viewKey;
         trackedFreshness = extractFreshness(results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []));
         snapshot.updatedAt = cachedAt;
+        snapshot.optimisticCache = !offline;
         if (snapshot.retry) showRefreshFailure(snapshot, ...snapshot.retry);
         updateSnapshotAge();
         restorePage(snapshot, false);
@@ -1890,6 +1896,7 @@ dialog.fleet-inspector {
       byId("view").dataset.viewReady = snapshot.viewKey;
       trackedFreshness = extractFreshness(results);
       snapshot.updatedAt = Date.now();
+      snapshot.optimisticCache = false;
       snapshot.retry = undefined;
       snapshot.offline = false;
       retryIndex = 0;
@@ -1909,7 +1916,7 @@ dialog.fleet-inspector {
         fail?.(error, unavailable, shown);
         if (!shown) target?.replaceChildren(loadError(unavailable));
       }
-      if (snapshot.offline && snapshot.updatedAt == null) void renderCached(snapshot);
+      if (snapshot.offline && (snapshot.updatedAt == null || snapshot.optimisticCache)) void renderCached(snapshot);
       updateSnapshotAge();
     } finally {
       if (generation === refreshGeneration) {
@@ -5734,16 +5741,15 @@ dialog.fleet-inspector {
   }
 
   const announcementsPath = "/v1/announcements?limit=20";
-  function savedFeed(path) {
+  function savedFeed(path, unavailable) {
     const hit = cachedSnapshot(path);
     // Earlier versions stored the API array directly in the snapshot.
     const saved = Array.isArray(hit?.data) ? { items: hit.data, observedAt: hit.cachedAt } : hit?.data;
-    return Array.isArray(saved?.items) && saved.items.length
-      ? { ...saved, unavailable: true, cached: true }
-      : { items: [], unavailable: true, cached: false, observedAt: null };
+    const items = Array.isArray(saved?.items) ? saved.items : [];
+    return { items, unavailable, cached: unavailable && items.length > 0, observedAt: saved?.observedAt ?? null };
   }
   async function readFeed(path) {
-    if (cacheOnly) return savedFeed(path);
+    if (cacheOnly) return savedFeed(path, cacheOffline);
     try {
       const result = await readLive(path, { prepare(items) {
         if (!Array.isArray(items)) throw new Error("Invalid feed response.");
@@ -5753,14 +5759,21 @@ dialog.fleet-inspector {
     } catch (error) {
       if (error.sessionEnded) throw error;
       await hydrated;
-      return savedFeed(path);
+      return savedFeed(path, true);
     }
   }
   function feedRenderKey(feed) {
     return feed.unavailable ? feed : feed.items;
   }
   function savedFeedNote(feed, label) {
-    return note(`Showing saved ${label} · Updated ${observedAge(feed.observedAt).relative} · live update unavailable`);
+    const { timestamp, relative } = observedAge(feed.observedAt);
+    const time = el(timestamp === null ? "span" : "time", relative);
+    if (timestamp !== null) {
+      time.dataset.at = new Date(timestamp).toISOString();
+      time.setAttribute("datetime", time.dataset.at);
+    }
+    return group("p", "muted description", el("span", `Showing saved ${label} · Updated `), time,
+      el("span", " · live update unavailable"));
   }
 
   function announcementStrip({ items: announcements, cached }) {
@@ -7210,6 +7223,10 @@ dialog.fleet-inspector {
       updateSnapshotAge();
       const now = Date.now();
       for (const node of view.querySelectorAll(".card-freshness[data-observed-at]")) updateCardFreshness(node, now);
+      for (const node of view.querySelectorAll("time[data-at]")) {
+        const { relative } = observedAge(node.dataset.at, now);
+        if (node.textContent !== relative) node.textContent = relative;
+      }
     }, 1000);
     // Coming back to the app revalidates at once, so an expired sign-in is caught before stale data lingers.
     const revalidate = () => {

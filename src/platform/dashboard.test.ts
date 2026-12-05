@@ -1499,6 +1499,7 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     querySelectorAll(selector) {
       return children.flatMap(previewNodes).filter((node) => selector === ".card-freshness[data-observed-at]"
         ? node.className.split(" ").includes("card-freshness") && "observedAt" in node.dataset
+        : selector === "time[data-at]" ? node.tag === "time" && "at" in node.dataset
         : selector.startsWith(".") ? node.className.split(" ").includes(selector.slice(1)) : node.tag === selector);
     },
     focus() {},
@@ -3018,6 +3019,96 @@ const savedFeedViews = [
   ["#lanes", "lanes", ".lane-feed", /Review the release/, /Showing saved announcements · Updated .+ · live update unavailable/],
   ["#lane/platform", "lane-detail", ".lane-feed", /Candidate shipped/, /Showing saved checkpoints · Updated .+ · live update unavailable/],
 ] as const;
+
+for (const populated of [false, true]) {
+  test(`warm tab switches paint ${populated ? "populated" : "empty"} feeds while live reads are pending`, async () => {
+    const { feeds, responseFor } = populatedFeedFixture();
+    let pending: Promise<{ ok: false; status: number }> | undefined;
+    const browser = await previewFunctions(true, (path) => !populated && Object.hasOwn(feeds, path) ? [] : responseFor(path), {
+      hash: "#home",
+      globals: { navigator: { platform: "", onLine: true } },
+      respond: (path) => Object.hasOwn(feeds, path) ? pending : undefined,
+    });
+    const view = browser.element("view");
+    for (const [hash] of savedFeedViews) {
+      browser.navigate(hash);
+      await browserTurn();
+    }
+
+    for (const [hash, viewKey, selector, item, warning] of savedFeedViews) {
+      const held = Promise.withResolvers<{ ok: false; status: number }>();
+      pending = held.promise;
+      browser.navigate(hash);
+      await browserTurn();
+      assert.equal(view.dataset.viewReady, viewKey);
+      assert.equal(browser.element("sync-line").hidden, false);
+      assert.equal(hasSkeleton(view), false);
+      const feed = view.querySelector(selector);
+      if (populated) {
+        assert(feed, hash);
+        assert.match(previewText(feed), item, hash);
+        assert.doesNotMatch(previewText(feed), /unavailable/, hash);
+      } else if (viewKey === "lane-detail") {
+        assert(feed, hash);
+        assert.match(previewText(feed), /No checkpoints logged yet\./, hash);
+        assert.doesNotMatch(previewText(feed), /unavailable/, hash);
+      } else {
+        assert.equal(feed, undefined, `${hash} does not insert an Announcements card`);
+      }
+
+      held.resolve({ ok: false, status: 502 });
+      await browserTurn();
+      if (populated) {
+        const saved = view.querySelector(selector);
+        assert(saved, hash);
+        assert.match(previewText(saved), item, hash);
+        assert.match(previewText(saved), warning, hash);
+      }
+    }
+  });
+}
+
+test("a warm tab shows saved feed freshness when the view refresh fails before its feed responds", async () => {
+  const { feeds, responseFor } = populatedFeedFixture();
+  let now = Date.now();
+  class FixtureDate extends Date {
+    static override now() { return now; }
+  }
+  const held = Promise.withResolvers<{ ok: false; status: number }>();
+  let revalidating = false;
+  const browser = await previewFunctions(true, responseFor, {
+    hash: "#lanes",
+    globals: { Date: FixtureDate, navigator: { platform: "", onLine: true } },
+    respond: (path) => {
+      if (!revalidating) return;
+      if (path === "/v1/hosts") return held.promise;
+      if (Object.hasOwn(feeds, path)) return hang();
+    },
+  });
+  await browserTurn();
+  browser.navigate("#home");
+  await browserTurn();
+
+  const view = browser.element("view");
+  revalidating = true;
+  browser.navigate("#lanes");
+  await browserTurn();
+  assert.doesNotMatch(previewText(view), /live update unavailable/);
+  held.resolve({ ok: false, status: 502 });
+  await browserTurn();
+  const saved = view.querySelector(".lane-feed");
+  assert(saved);
+  assert.match(previewText(saved), /Showing saved announcements · Updated .+ · live update unavailable/);
+  assert.match(previewText(saved), /Review the release/);
+  const time = saved.querySelector("time[data-at]");
+  assert(time);
+  assert.equal(time.textContent, "just now");
+  now += 61_000;
+  const tick = browser.timers.get(1000);
+  assert(tick);
+  tick();
+  assert.equal(time.textContent, "1m ago");
+});
 
 test("a failed feed refresh keeps the items from the last successful load with a freshness warning", async () => {
   const { feeds, responseFor } = populatedFeedFixture();
