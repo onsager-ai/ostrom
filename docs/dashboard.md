@@ -27,19 +27,44 @@ The `#lanes` view lists active announcements. Each `#lane/<slug>` detail view in
 Checkpoints feed with filters by checkpoint kind and safe evidence links. Both feeds preserve saved
 content while offline or after a 502 response, and identify when the displayed data is saved.
 
+The `#lanes › Tasks` board reads Semon `tasks` v1. It summarizes planned work, estimate accuracy
+(actual wall time divided by estimates), and tasks past their ETA. Status filters show all tasks,
+Past ETA, open, or done. Each task shows a status pill, a Planned/Unplanned pill, its lane when it
+can be matched to a T3 lane owner, task ID, opened age, timing and worker active duration, plus
+canonical USD pricing status: `exact`, `partly priced`, or `not priced`. The API returns up to 100 tasks,
+prioritizing past-ETA tasks first,
+then `late`, `waiting_on_owner`, `open`, and `done` status, then the newest `openedAt`. The board
+shows 8 tasks initially and has a “Show all” toggle. It keeps cached data available offline or after
+a 502 response, with a notice when saved data is being shown.
+
 ## Analytics
 
 The `#analytics` page has four tabs:
 
 - **Delivery** — verified delivery and change flow.
-- **Cost** — “Today So Far” and one “Metered Spend” figure use exact metered amounts. The Data
-  Health list explains rollup coverage and limits.
-- **Quality** — reliability and failure signals.
+- **Cost** — “Today So Far” and one “Metered Spend” figure use exact metered amounts. A live Semon
+  spend and pricing coverage card shows exact metered USD for the last 24 hours and today, the
+  unpriced share against the 5% alert cap, and the Semon snapshot ID. The Data Health list explains
+  rollup coverage and limits.
+- **Quality** — reliability and failure signals, plus Feedback Loops and Pipeline & Audit
+  Freshness. Feedback Loops reports Worker session duration, Owner decision wait, Task turnaround,
+  and Dispatch → merge for the active analytics range (7 days by default), compared with the
+  immediately preceding window of equal length. Each shows the current window's median and p90,
+  plus the median change from the prior window and its cause, including when samples or a baseline
+  are missing.
+  Pipeline & Audit Freshness shows Semon materialize daemon restarts, Semon checkpoint lag, and
+  whether the latest Dated Quality Audit is within its seven-day limit.
 - **Adoption** — snapshots and traffic for configured products.
 
 The page detects the viewer’s local IANA zone with
 `Intl.DateTimeFormat().resolvedOptions().timeZone` and sends it to calendar-day API routes. Daily
 spend rollups remain labeled in UTC. Typography is sized for at least 15px accessible display.
+Every KPI and freshness card includes its cause, including when a sample or baseline is missing.
+The `quality` freshness group uses a seven-day threshold, matching Dated Quality Audit freshness.
+
+In `#system`, a host that is online in T3 but has no Prometheus host metrics displays the plain
+message “Metrics not connected yet.” and explains that disk, memory, and temperature will appear
+when telemetry is connected.
 
 ## Offline shell and verification
 
