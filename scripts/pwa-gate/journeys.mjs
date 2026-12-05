@@ -29,6 +29,23 @@ async function pressBack(page, kind, origin) {
   else await page.locator("#breadcrumbs").getByRole("link", { name: origin, exact: true }).click();
 }
 
+async function pick(page, label, option, desktop = page) {
+  if (page.viewportSize().width <= 720) {
+    const trigger = button(page, label);
+    const menu = page.locator(`#${await trigger.getAttribute("aria-controls")}`);
+    const bounds = await trigger.boundingBox();
+    assert(bounds?.width >= 44 && bounds?.height >= 44, `${label} should be a 44 px touch target`);
+    await trigger.click();
+    const choice = menu.getByRole("menuitem", { name: option, exact: typeof option === "string" });
+    const optionBounds = await choice.boundingBox();
+    assert(optionBounds?.width >= 44 && optionBounds?.height >= 44, `${option} should be a 44 px touch target`);
+    await choice.click();
+    await menu.waitFor({ state: "hidden" });
+  } else {
+    await button(desktop, option).click();
+  }
+}
+
 function tile(page, name) {
   return page.locator(".pulse-tile, .pulse-stat-tile").filter({ has: page.getByText(name, { exact: true }) });
 }
@@ -89,7 +106,8 @@ async function pendingDecision(page, kind, { phone }) {
   }
   await at(page, "#decisions");
   const folder = page.getByRole("group", { name: "Decision folders" });
-  const pending = folder.getByRole("button", { name: "Pending", exact: true, pressed: true });
+  const pending = phone ? button(page, "Decision folders").filter({ hasText: "Pending" })
+    : folder.getByRole("button", { name: "Pending", exact: true, pressed: true });
   await pending.waitFor();
   const row = page.locator(pendingRows).filter({ has: page.getByText(internalTitle, { exact: true }) });
   await openDetail(page, row, internalTitle);
@@ -662,10 +680,8 @@ async function navigationRule(page, { phone }) {
       await page.emulateMedia({ colorScheme });
       const overflow = await page.evaluate(() => {
         const root = document.documentElement;
-        const adoptionRoute = location.hash === "#adoption" || location.hash.startsWith("#adoption/");
-        // PR 2 folds .adoption-tabs and removes the < 390px exception.
-        if (root.scrollWidth > root.clientWidth + 1 && !(adoptionRoute && root.clientWidth < 390)) return "document";
-        const controls = document.querySelectorAll(".topbar, .topbar button, #breadcrumbs, #breadcrumbs a, .inspector-head button");
+        if (root.scrollWidth > root.clientWidth + 1) return "document";
+        const controls = document.querySelectorAll(".topbar, .topbar button, #breadcrumbs, #breadcrumbs a, .inline-header button, .filter-panel input, .filter-panel select, .inspector-head button");
         for (const item of controls) {
           const rect = item.getBoundingClientRect();
           if (!rect.width || !rect.height) continue;
@@ -712,7 +728,8 @@ async function navigationRule(page, { phone }) {
   await history.locator("button.fleet-action").click();
   const laneSheet = page.locator("#fleet-lane-sheet[open]");
   await laneSheet.waitFor();
-  await laneSheet.getByRole("tab", { name: /^Live/ }).click();
+  if (phone) await pick(page, "Lane sessions", /^Live \(/);
+  else await laneSheet.getByRole("tab", { name: /^Live/ }).click();
   await laneSheet.locator(".fleet-worker").first().click();
   const inspector = page.locator("#session-inspector[open]");
   await inspector.waitFor();
@@ -728,8 +745,120 @@ async function navigationRule(page, { phone }) {
   await button(laneSheet, "Close lane sessions").click();
 }
 
+async function mobileControls(page, { phone }) {
+  if (!phone || ![360, 390, 430].includes(page.viewportSize().width)) return;
+  async function enter(hash, key = hash.slice(1).split("/")[0]) {
+    await page.evaluate((href) => { location.hash = href; }, hash);
+    await at(page, hash, key);
+  }
+  async function layout() {
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      const overflow = await page.evaluate(() => {
+        const root = document.documentElement;
+        if (root.scrollWidth > root.clientWidth + 1) return "document";
+        const controls = document.querySelectorAll(".topbar, .topbar button, .inline-header button, .filter-panel input, .filter-panel select, .inspector-head button");
+        for (const item of controls) {
+          const rect = item.getBoundingClientRect();
+          if (!rect.width || !rect.height) continue;
+          if (rect.left < -1 || rect.right > root.clientWidth + 1) return item.getAttribute("aria-label") ?? item.textContent;
+        }
+      });
+      assert.equal(overflow, undefined, `Horizontal overflow at ${new URL(page.url()).hash} (${colorScheme})`);
+    }
+  }
+
+  await enter("#lane/release-engineering/workers", "lane-detail");
+  const history = page.locator("section.band").filter({ has: heading(page, "Session History") });
+  await history.locator("button.fleet-action").click();
+  const sheet = page.locator("#fleet-lane-sheet[open]");
+  await sheet.waitFor();
+  await pick(page, "Lane sessions", /^History \(/);
+  await sheet.locator("#fleet-sheet-panel").getByText("Includes worker sub-sessions").waitFor();
+  const statusOption = sheet.locator("#fleet-session-menu").getByRole("menuitem", { name: /^Stale \(/ });
+  if (await statusOption.count()) await pick(page, "Lane sessions", /^Stale \(/);
+  await layout();
+  await button(sheet, "Close lane sessions").click();
+
+  await enter("#decisions");
+  await pick(page, "Decision folders", "Deferred");
+  assert.match(await button(page, "Decision folders").innerText(), /Deferred/);
+  await pick(page, "Decision folders", "Pending");
+  await layout();
+
+  await enter("#orchestration");
+  await button(page.locator(".topbar"), "Start work").waitFor();
+  const filters = page.locator("#orchestration-filters");
+  await filters.waitFor({ state: "hidden" });
+  await button(page, "Filter sessions").click();
+  await filters.waitFor();
+  await button(filters, "Orca").click();
+  await page.getByText("No Orca sessions connected", { exact: true }).waitFor();
+  await button(filters, "T3 Code").click();
+  const search = filters.getByRole("searchbox");
+  await search.fill("no matching fixture session");
+  await page.getByText("No sessions match your search.", { exact: true }).waitFor();
+  await layout();
+  await search.press("Escape");
+  await filters.waitFor({ state: "hidden" });
+
+  await enter("#control");
+  await button(page, "Filter live sessions").click();
+  await page.locator("#control-live-filters").getByRole("combobox", { name: "Host" }).waitFor();
+  await button(page.locator("#control-live-filters"), "Orca").click();
+  await layout();
+  await pick(page, "Control views", "Audit Trail");
+  await at(page, "#control/audit", "control");
+
+  await enter("#system");
+  await page.locator("#analytics-topbar-view button").first().click();
+  await page.locator("#system-mobile-sections").getByRole("menuitem", { name: /^Digest/ }).click();
+  await pick(page, "Digest window", "weekly");
+  await page.getByText(/^Weekly digest ·/).waitFor();
+  await button(page, "Copy Markdown").waitFor();
+  await layout();
+
+  await enter("#lanes/topology/release-engineering", "lanes");
+  const lane = page.locator(".topbar").getByRole("combobox", { name: "Lane" });
+  await lane.selectOption("documentation");
+  await at(page, "#lanes/topology/documentation", "lanes");
+  await layout();
+
+  await enter("#factory");
+  await pick(page, "Factory time range", "14d");
+  const activity = page.locator(".factory-activity-head");
+  await button(activity, /^Series \(/).click();
+  await page.getByRole("group", { name: "Chart series" }).waitFor();
+  await button(activity, "Normalized").click();
+  await layout();
+
+  await enter("#adoption/product", "adoption");
+  await pick(page, "Adoption data", "Blog Views");
+  await at(page, "#adoption/page", "adoption");
+  await layout();
+
+  if (page.viewportSize().width === 390) {
+    await enter("#decisions/decision/decision-1", "decisions");
+    const detail = page.locator(".inbox-pane");
+    await button(detail, "Reply…").click();
+    await detail.getByRole("textbox", { name: "Reply to decision" }).fill("Preview reply");
+    await layout();
+    await assertFeedLayout(page, ".inbox-pane", "h2, .acts, .decision-reply, button, textarea");
+    await button(detail, "Cancel").click();
+    await enter("#settings/session", "settings");
+    await button(page, "Command palette").click();
+    await page.getByRole("dialog", { name: "Command palette", exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await button(page, "Refresh now").click();
+    await view(page, "settings").waitFor();
+    await layout();
+    await assertFeedLayout(page, ".settings-pane", ".card, .mrow, button, a");
+  }
+}
+
 const journeys = [
   ["navigation-rule", "#home", navigationRule],
+  ["mobile-controls", "#home", mobileControls],
   ["owner-home-app-back", "#home", (page, settings, state) => homeDecision(page, "app", settings, state)],
   ["owner-home-browser-back", "#home", (page, settings, state) => homeDecision(page, "browser", settings, state)],
   ["owner-pending-app-back", "#home", (page, settings) => pendingDecision(page, "app", settings)],
@@ -786,7 +915,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
   }).format(now);
 
   for (const [name, hash, check] of journeys) {
-    if (!phone && name === "phone-chrome") continue;
+    if (!phone && ["phone-chrome", "mobile-controls"].includes(name)) continue;
     const state = { name, browser: browserName, ...viewport, day, timeZone, status: "setup-error" };
     results.push(state);
     let context;

@@ -1364,6 +1364,86 @@ test("Control tab switches and desktop Settings sections replace history", async
   }
 });
 
+function pickPhoneMenu(root: PreviewTestElement, label: string, option: string) {
+  const trigger = root.querySelectorAll("button").find((node) => node.getAttribute("aria-label") === label);
+  assert(trigger, label);
+  const menu = previewNodes(root).find(({ id }) => id === trigger.getAttribute("aria-controls"));
+  assert(menu, label);
+  assert.equal(menu.hidden, true);
+  trigger.events.get("click")?.();
+  assert.equal(menu.hidden, false);
+  controlTestButton(menu, option).events.get("click")?.();
+  assert.equal(menu.hidden, true);
+  return trigger;
+}
+
+test("Phone headings fold the remaining route controls and selecting an option changes its view", async () => {
+  const fixture = operationsFixture();
+  const respond = navigationFixture();
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/lanes") return [fixture.lane, { id: "qa-id", slug: "qa", name: "QA", status: "active" }];
+    return respond(path);
+  }, { hash: "#decisions", mobile: true });
+  const view = browser.element("view");
+  const title = browser.element("analytics-topbar-view");
+  const actions = browser.element("analytics-topbar-controls");
+  const go = async (hash: string) => { browser.navigate(hash); await browserTurn(); };
+  await browserTurn();
+  assert.match(previewText(pickPhoneMenu(title, "Decision folders", "Deferred")), /Deferred ▾/);
+
+  await go("#system");
+  const sectionPicker = title.querySelector(".analytics-picker-btn")!;
+  sectionPicker.events.get("click")?.();
+  const section = title.querySelectorAll("button").find((item) => item.children[0]?.textContent === "Digest");
+  assert(section);
+  section.events.get("click")?.();
+  const digest = view.querySelectorAll(".system-panel")[3]!;
+  assert.equal(digest.hidden, false);
+  pickPhoneMenu(digest, "Digest window", "weekly");
+  await browserTurn();
+  assert.match(previewText(digest), /Weekly digest/);
+  await controlTestButton(digest, "Copy").events.get("click")?.();
+  assert.match(browser.clipboard.at(-1) ?? "", /^# Digest weekly/);
+
+  await go("#orchestration");
+  assert.equal(controlTestButton(actions, "Start work").disabled, false);
+  const filters = view.querySelector(".filter-header")!;
+  const filter = controlTestButton(filters, "Filter ▾");
+  assert.equal(filter.getAttribute("aria-expanded"), "false");
+  filter.events.get("click")?.();
+  assert.equal(filter.getAttribute("aria-expanded"), "true");
+  controlTestButton(filters, "Orca").events.get("click")?.();
+  assert.match(previewText(view), /No Orca sessions connected/);
+
+  await go("#control");
+  const live = view.querySelector(".control-live")!;
+  const liveFilter = controlTestButton(live, "Filter ▾");
+  liveFilter.events.get("click")?.();
+  assert.equal(liveFilter.getAttribute("aria-expanded"), "true");
+  const orca = controlTestButton(live, "Orca");
+  orca.events.get("click")?.();
+  assert.equal(orca.getAttribute("aria-pressed"), "true");
+  pickPhoneMenu(title, "Control views", "Audit Trail");
+  assert.equal(browser.hash, "#control/audit");
+
+  await go("#lanes/topology/platform");
+  const lane = actions.querySelector("select")!;
+  assert.equal(lane.value, "platform");
+  lane.value = "qa";
+  lane.events.get("change")?.();
+  assert.equal(browser.hash, "#lanes/topology/qa");
+
+  await go("#factory");
+  pickPhoneMenu(actions, "Factory time range", "14d");
+  await browserTurn();
+  assert(browser.calls.some(({ path }) => path.startsWith("/v1/factory?range=14d")));
+  assert(view.querySelector(".factory-activity-head"));
+
+  await go("#adoption/product");
+  pickPhoneMenu(title, "Adoption data", "Blog Views");
+  assert.equal(browser.hash, "#adoption/page");
+});
+
 test("Duhem #6 keeps the lane filter, detail tab and scroll on Back and reopen", async () => {
   const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#lanes", mobile: true });
   await browserTurn();
@@ -1455,7 +1535,7 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.match(css, /--glass-line: light-dark\(rgba\(0, 0, 0, \.08\), rgba\(255, 255, 255, \.14\)\)/);
   assert.match(css, /\.topbar \{[^}]*background: var\(--canvas\); border-bottom: none/);
   assert.match(css, /\.mobile-bar \{[^}]*background: var\(--surface\)/);
-  assert.match(css, /\.topbar \{[^}]*position: fixed; top: 0; left: 0; right: 0; z-index: 6; background: var\(--canvas\);[^}]*transform: translate3d\(0, 0, 0\)/);
+  assert.match(css, /\.topbar \{[^}]*position: fixed; top: 0; left: 0; right: 0; z-index: 10; background: var\(--canvas\);[^}]*transform: translate3d\(0, 0, 0\)/);
   assert.doesNotMatch(css, /\.(?:topbar|mobile-bar) \{[^}]*backdrop-filter/);
   assert.match(html, /"stroke-width": name === "back" \? "1\.5"/);
   assert.doesNotMatch(css, /(?:^|\n)\s*(?:html|body|#app)\s*\{[^}]*backdrop-filter/);
@@ -4692,17 +4772,20 @@ test("Fleet keeps finished and stale sessions out of the overview and pages thei
 
   const phone = await previewFunctions(true, respond, { hash: "#lane/platform/workers", mobile: true, globals: { Date: FixtureDate } });
   await browserTurn();
-  const phoneView = phone.element("view");
-  find(phoneView, "History (403)")?.events.get("click")?.();
-  const phoneTabs = phone.element("fleet-sheet-tabs");
-  find(phoneTabs, "Stale (1)")?.events.get("click")?.();
-  phone.element("fleet-sheet-panel").querySelector(".fleet-worker")?.events.get("click")?.();
+  controlTestButton(phone.element("view"), "History (403)").events.get("click")?.();
+  const phonePicker = phone.element("fleet-sheet-picker");
+  pickPhoneMenu(phonePicker, "Lane sessions", "Stale (1)");
+  const phonePanel = phone.element("fleet-sheet-panel");
+  assert.match(previewText(phonePanel), /Stale task Stale/);
+  phonePanel.querySelector(".fleet-worker")?.events.get("click")?.();
   assert.equal(phone.element("session-inspector").open, true);
   assert.equal(phone.element("inspector-back").hidden, false);
   assert.equal(phone.element("inspector-breadcrumbs").hidden, true);
   phone.element("inspector-back").events.get("click")?.();
   assert.equal(phone.element("session-inspector").open, false);
   assert.equal(phone.element("fleet-lane-sheet").open, true);
+  pickPhoneMenu(phonePicker, "Lane sessions", "Recent (10)");
+  assert.match(previewText(phonePanel), /1–6 of 10/);
 });
 
 test("Fleet Topology keeps unmatched sessions flat and only shows recorded cross-lane links", async () => {
