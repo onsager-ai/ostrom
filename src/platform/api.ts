@@ -40,6 +40,7 @@ import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import type {
   AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummary, FactoryRangeOptions, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
+  AddCheckpointInput, CreateAnnouncementInput,
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
@@ -97,6 +98,20 @@ function objectBody<T extends object>(body: unknown): T {
   }
   // The store validates domain fields on both the socket and direct database paths.
   return body as T;
+}
+
+function feedLimit(query: URLSearchParams): number | undefined {
+  const limit = query.get("limit");
+  if (limit === null) return undefined;
+  if (!/^[0-9]+$/.test(limit)) throw new PlatformValidationError("invalid limit");
+  return Number(limit);
+}
+
+function querySwitch(query: URLSearchParams, key: string): boolean {
+  const value = query.get(key);
+  if (value === null || value === "false" || value === "0") return false;
+  if (value === "true" || value === "1") return true;
+  throw new PlatformValidationError(`invalid ${key}: expected a boolean`);
 }
 
 export async function dispatchPlatformRequest(
@@ -308,6 +323,31 @@ export async function dispatchPlatformRequest(
     const window = query.get("window") ?? "01:00Z";
     if (!isDigestWindow(window)) throw new PlatformValidationError("invalid digest window");
     return ok(generateOwnerDigest(store, { window, now: new Date() }));
+  }
+  if (post && route === "/v1/checkpoints/self") {
+    const input = await body<AddCheckpointInput & { callerThread: string }>();
+    return created(store.addCheckpointAsOwner(input.callerThread, input));
+  }
+  if (get && route === "/v1/checkpoints") {
+    return ok(store.listCheckpoints({
+      laneSlug: query.get("lane") ?? undefined, kind: query.get("kind") ?? undefined,
+      since: query.get("since") ?? undefined, limit: feedLimit(query),
+    }));
+  }
+  if (post && route === "/v1/announcements/self") {
+    const input = await body<CreateAnnouncementInput & { callerThread: string }>();
+    return created(store.createAnnouncementAsOwner(input.callerThread, input));
+  }
+  if (get && route === "/v1/announcements") {
+    return ok(store.listAnnouncements({
+      laneSlug: query.get("lane") ?? undefined, callerThread: query.get("callerThread") ?? undefined,
+      unreadOnly: querySwitch(query, "unread"), includeExpired: querySwitch(query, "includeExpired"), limit: feedLimit(query),
+    }));
+  }
+  const announcementRead = post ? /^\/v1\/announcements\/([^/]+)\/self-read$/.exec(route)?.[1] : undefined;
+  if (announcementRead !== undefined) {
+    const { callerThread } = await body<{ callerThread: string }>();
+    return ok(store.markAnnouncementReadAsOwner(decodeURIComponent(announcementRead), callerThread));
   }
   if (route === "/v1/decisions") {
     if (get) return ok(store.listDecisions(Object.fromEntries(query) as DecisionFilter));

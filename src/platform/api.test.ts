@@ -31,7 +31,7 @@ import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-co
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
-import type { AdoptionDetail, AdoptionSummary, CalendarZone, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
+import type { AdoptionDetail, AdoptionSummary, Announcement, CalendarZone, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, LaneCheckpoint, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -575,7 +575,65 @@ test("the reminder API syncs active items and lists open reminders by source", a
   assert.deepEqual(await client.request("GET", "/v1/reminders"), []);
 });
 
-function rawRequest(socketPath: string, method: "GET" | "POST", path: string, headers: OutgoingHttpHeaders, body?: string):
+test("the Unix socket exposes append-only checkpoints under the caller's lane", async (t) => {
+  const { store, socketPath, client } = await fixture(t, () => "2026-11-27T04:00:00Z");
+  const owner = store.upsertAgent({ id: "fixture-owner", role: "manager", connectorKind: "t3", hostId: "east",
+    externalRef: "environment/thread-owner", label: "Manager", status: "active" });
+  const lane = store.createLane({ slug: "first", name: "First", ownerAgentId: owner.id });
+  const route = "/v1/checkpoints";
+  const input = { callerThread: "thread-owner", kind: "ack", summary: "Received", laneId: "ignored-lane", actorThread: "ignored-thread" };
+  const response = await rawRequest(socketPath, "POST", `${route}/self`, { "content-type": "application/json" }, JSON.stringify(input));
+  assert.equal(response.status, 201);
+  const checkpoint = response.data as LaneCheckpoint;
+  assert.equal(checkpoint.laneId, lane.id);
+  assert.equal(checkpoint.actorThread, input.callerThread);
+  assert.deepEqual(await client.request("GET", `${route}?lane=first&kind=ack&since=2026-11-27T04:00:00Z&limit=1`), [checkpoint]);
+  assert.deepEqual(await client.request("GET", `${route}?kind=status`), []);
+  await assert.rejects(client.request("POST", `${route}/self`, { ...input, callerThread: "unknown" }), { status: 403 });
+  await assert.rejects(client.request("POST", `${route}/self`, { ...input, kind: "invalid" }), { status: 400 });
+  await assert.rejects(client.request("GET", `${route}?limit=201`), { status: 400 });
+  for (const method of ["PUT", "PATCH", "DELETE"]) {
+    for (const path of [route, `${route}/self`, `${route}/${checkpoint.id}`]) {
+      assert.equal((await rawRequest(socketPath, method, path, {})).status, 404);
+    }
+  }
+  assert.deepEqual(await client.request("GET", route), [checkpoint]);
+});
+
+test("the Unix socket lists scoped unread announcements and records idempotent receipts", async (t) => {
+  let now = "2026-11-27T04:00:00Z";
+  const { store, client } = await fixture(t, () => now);
+  for (const slug of ["author", "reader", "other"]) {
+    const owner = store.upsertAgent({ id: `${slug}-owner`, role: "manager", connectorKind: "t3", hostId: "east",
+      externalRef: `thread-${slug}`, label: "Manager", status: "active" });
+    store.createLane({ slug, name: slug, ownerAgentId: owner.id });
+  }
+  const route = "/v1/announcements";
+  const input = { callerThread: "thread-author", title: "Review", body: "Review the plan", scopeLanes: ["reader"],
+    expiresAt: "2026-11-27T05:00:00Z" };
+  const announcement = await client.request<Announcement>("POST", `${route}/self`, input);
+  assert.equal(announcement.readByCaller, true);
+  assert.equal(announcement.readCount, 1);
+  assert.equal(announcement.targetLaneCount, 1);
+  assert.deepEqual(await client.request("GET", `${route}?callerThread=thread-reader&unread=true&limit=1`),
+    [{ ...announcement, readByCaller: false }]);
+  assert.deepEqual(await client.request("GET", `${route}?lane=other&unread=true`), []);
+  await assert.rejects(client.request("GET", `${route}?unread=true`), { status: 400 });
+  await assert.rejects(client.request("GET", `${route}?unread=bad`), { status: 400 });
+  await assert.rejects(client.request("POST", `${route}/self`, { ...input, callerThread: "unknown" }), { status: 403 });
+  const readPath = `${route}/${announcement.id}/self-read`;
+  await assert.rejects(client.request("POST", readPath, { callerThread: "unknown" }), { status: 403 });
+  await assert.rejects(client.request("POST", `${route}/missing/self-read`, { callerThread: "thread-reader" }), { status: 404 });
+  const read = await client.request("POST", readPath, { callerThread: "thread-reader" });
+  assert.deepEqual(read, { ...announcement, readCount: 2, readByLaneSlugs: ["author", "reader"], readByCaller: true });
+  assert.deepEqual(await client.request("POST", readPath, { callerThread: "thread-reader" }), read);
+  assert.deepEqual(await client.request("GET", `${route}?lane=reader&unread=true`), []);
+  now = "2026-11-27T05:00:00Z";
+  assert.deepEqual(await client.request("GET", route), []);
+  assert.deepEqual(await client.request("GET", `${route}?lane=reader&includeExpired=1`), [read]);
+});
+
+function rawRequest(socketPath: string, method: string, path: string, headers: OutgoingHttpHeaders, body?: string):
   Promise<{ status: number | undefined; contentType: string | undefined; data: unknown }> {
   return new Promise((resolve, reject) => {
     const req = request({ socketPath, method, path, headers }, (response) => {
