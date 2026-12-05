@@ -33,6 +33,59 @@ test("the dashboard recording replays stable owner decisions and ranges", () => 
   assert.equal(recordedResponse(fixture, "/v1/unrecorded"), undefined);
 });
 
+test("the recording replays lane checkpoints and capped announcements", () => {
+  const checkpoints = fixture.responses["/v1/checkpoints"] as Array<{ laneSlug: string }>;
+  assert.deepEqual(recordedResponse(fixture, "/v1/checkpoints?lane=release-engineering&limit=20"), checkpoints.slice(0, 2));
+  assert.deepEqual(recordedResponse(fixture, "/v1/checkpoints?lane=documentation"), checkpoints.slice(2));
+  assert.deepEqual(recordedResponse(fixture, "/v1/checkpoints?lane=maintenance"), []);
+  assert.deepEqual(recordedResponse(fixture, "/v1/checkpoints?lane=release-engineering&limit=1"), checkpoints.slice(0, 1));
+  const announcements = fixture.responses["/v1/announcements"] as unknown[];
+  assert.deepEqual(recordedResponse(fixture, "/v1/announcements?limit=20"), announcements);
+  assert.deepEqual(recordedResponse(fixture, "/v1/announcements?limit=1"), announcements.slice(0, 1));
+});
+
+test("feed projection strips thread IDs and replaces raw text, evidence, identities and timestamps", () => {
+  const responses = {
+    ...fixture.responses,
+    "/v1/lanes": [{ id: "raw-lane", slug: "raw-slug", name: "Private Lane" }],
+    "/v1/checkpoints": [{
+      id: "raw-checkpoint", laneId: "raw-lane", laneSlug: "raw-slug", laneName: "Private Lane",
+      kind: "shipped", summary: "Private summary", evidence: { url: "Private evidence" }, refId: "raw-ref",
+      actorThread: "raw-thread", createdAt: "2026-12-05T14:00:00.000Z",
+    }],
+    "/v1/announcements": [{
+      id: "raw-announcement", authorLaneId: "raw-lane", authorLaneSlug: "raw-slug", authorLaneName: "Private Lane",
+      priority: "action", title: "Private title", body: "Private body", scopeLanes: ["raw-slug"],
+      evidence: "Private evidence", authorThread: "raw-thread", createdAt: "2026-12-05T13:59:00.000Z",
+      expiresAt: "2026-12-06T14:20:00.000Z", readCount: 1, targetLaneCount: 1, readByLaneSlugs: ["raw-slug"],
+    }],
+  };
+  const sanitized = sanitizeFixture({ capturedAt: "2026-12-05T14:20:00.000Z", responses });
+  assert.deepEqual(sanitized.responses["/v1/checkpoints"], [{
+    id: "checkpoint-1", laneId: "lane-1", laneSlug: "release-engineering", laneName: "Release Engineering",
+    kind: "shipped", summary: "Complete mobile QA", evidence: "The browser checks are ready for review.",
+    refId: "ref-1", createdAt: "2026-12-04T14:00:00.000Z",
+  }]);
+  assert.deepEqual(sanitized.responses["/v1/announcements"], [{
+    id: "announcement-1", authorLaneId: "lane-1", authorLaneSlug: "release-engineering", authorLaneName: "Release Engineering",
+    priority: "action", title: "Approve the mobile release", body: "Roll out the mobile candidate after the browser checks pass.",
+    scopeLanes: ["release-engineering"], evidence: "The browser checks are ready for review.",
+    createdAt: "2026-12-04T13:59:00.000Z", expiresAt: "2026-12-05T14:20:00.000Z",
+    readCount: 1, targetLaneCount: 1, readByLaneSlugs: ["release-engineering"],
+  }]);
+  assert.doesNotMatch(JSON.stringify(sanitized), /raw-|Private|actorThread|authorThread/);
+
+  for (const [path, field] of [["/v1/checkpoints", "actorThread"], ["/v1/announcements", "authorThread"]] as const) {
+    const [entry] = sanitized.responses[path] as Array<Record<string, unknown>>;
+    assert.throws(() => validateSanitizedFixture({
+      ...sanitized, responses: { ...sanitized.responses, [path]: [{ ...entry, [field]: "thread-1" }] },
+    }), /Unexpected field/);
+    assert.throws(() => validateSanitizedFixture({
+      ...sanitized, responses: { ...sanitized.responses, [path]: [{ ...entry, evidence: { text: "private" } }] },
+    }), /Invalid value/);
+  }
+});
+
 test("validation rejects unknown paths and fields at any depth", () => {
   assert.throws(() => validateSanitizedFixture({ ...fixture, extras: {} }), /Invalid fixture metadata/);
   const responses = { ...fixture.responses, "/v1/unrecorded": {} };

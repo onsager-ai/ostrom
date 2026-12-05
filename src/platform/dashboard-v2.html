@@ -263,6 +263,10 @@ a { color: inherit; text-decoration: none }
 .band > .ops-row:first-child { padding-top: 0 }
 .ops-row:last-child, .band > details:last-child { border-bottom: 0; padding-bottom: 0 }
 .ops-row .lineup { gap: 4px 8px }
+.lane-feed { overflow-wrap: anywhere }
+.lane-feed .pill { max-width: 100%; white-space: normal }
+.lane-feed .seg { flex-wrap: wrap }
+.lane-feed a.pill { min-width: 44px; min-height: 44px; text-decoration: underline }
 .ops-row .muted { line-height: 1.35 }
 .ops-row a, .back-link { font-weight: 600; text-decoration: underline }
 .ops-row a { display: inline-flex; align-items: center; min-height: 44px }
@@ -695,6 +699,8 @@ dialog.fleet-inspector {
   padding: 5px 12px; width: 100%; text-align: start;
 }
 .pulse-row { overflow-wrap: anywhere }
+.announcement-strip { grid-template-columns: minmax(0, 1fr) auto; border-radius: var(--card-radius) }
+.announcement-strip p { margin: 0 }
 .pulse-problems-preview { display: flex; gap: 6px; min-width: 0 }
 .pulse-chevron { color: var(--muted); font-size: 20px; line-height: 1 }
 .pulse-problems-btn[aria-expanded="true"] .pulse-chevron { transform: rotate(90deg) }
@@ -735,6 +741,7 @@ dialog.fleet-inspector {
   .pulse-problems-wrap { order: 1 }
   .pulse-tiles { order: 2 }
   .pulse-stats { order: 3 }
+  .announcement-strip { order: 4 }
 }
 .pulse-lanes { display: none; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0; padding: 12px }
 .pulse-lanes-head, .pulse-lanes-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px }
@@ -1326,6 +1333,7 @@ dialog.fleet-inspector {
   const snapshots = new Map();
   const snapshotPaths = new Set([
     "/v1/adoption", "/v1/adoption/detail", "/v1/analytics/summary", "/v1/decisions", "/v1/digest", "/v1/factory", "/v1/friction",
+    "/v1/announcements", "/v1/checkpoints",
     "/v1/dashboard", "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes", "/v1/prs", "/v1/reminders", "/v1/spend/summary",
   ]);
   const decisionsPath = "/v1/decisions?status=all&authority=owner";
@@ -2991,18 +2999,16 @@ dialog.fleet-inspector {
       shippedSeries: factory.series.slice(-7).map(({ shippedUnits }) => shippedUnits),
       costSeries: (factory.spendSeries ?? factory.series).slice(-7).map(({ costPerUnit }) => costPerUnit) };
   }
+  function safeHttpsUrl(url) {
+    if (typeof url !== "string" || !/^https:\/\//i.test(url)) return;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === "https:" && !parsed.username && !parsed.password) return parsed.href;
+    } catch { /* Leave malformed links as text. */ }
+  }
   function pulseDecisionRow({ id, title, evidence }) {
     const actionEvidence = decodeDetail(evidence);
-    const url = firstText(actionEvidence?.actionUrl);
-    let destination;
-    if (url && /^https:\/\//i.test(url)) {
-      try {
-        const parsed = new URL(url);
-        if (parsed.protocol === "https:" && !parsed.username && !parsed.password) destination = parsed.href;
-      } catch {
-        // Malformed links open the decision in Ostrom instead.
-      }
-    }
+    const destination = safeHttpsUrl(firstText(actionEvidence?.actionUrl));
     const context = link("", decisionHref("decision", id), "pulse-decision-title");
     context.append(el("span", title));
     context.title = title;
@@ -3035,13 +3041,14 @@ dialog.fleet-inspector {
 
     load(pulse, () => Promise.all([
       read(viewerPath("/v1/dashboard")), readLaneDirectory(), read(factoryPath({ range: "7d" })), read(decisionsPath),
-    ]), ([dashboard, directory, factory, decisions]) => {
+      readFeed(announcementsPath),
+    ]), ([dashboard, directory, factory, decisions, announcements]) => {
       const { entries } = directory;
       const pending = [...new Map(decisions.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm")
         .map((decision) => [decision.id, decision])).values()];
       updateBadge(pending);
       const data = pulseReadout(dashboard, entries, factory, Date.now(), extractFreshness([dashboard, directory, factory]).values());
-      const key = [data, pending, entries];
+      const key = [data, pending, entries, announcements];
       if (sameData(previous, key)) return;
       previous = key;
 
@@ -3075,6 +3082,7 @@ dialog.fleet-inspector {
       const left = group("div", "pulse-col-left", ...(problems.length ? [problemsWrap] : []), stats);
       const right = group("div", "pulse-col-right", tiles, ...(desktop ? [pulseLaneSummary(entries, Date.now())] : []));
       pulse.replaceChildren(hero, group("div", "pulse-desktop-grid", left, right));
+      if (announcements.length) pulse.append(announcementStrip(announcements));
     });
   }
 
@@ -5718,6 +5726,80 @@ dialog.fleet-inspector {
     });
   }
 
+  const announcementsPath = "/v1/announcements?limit=20";
+  const readFeed = (path) => read(path).then((value) => Array.isArray(value) ? value : []).catch((error) => {
+    if (error.sessionEnded) throw error;
+    return [];
+  });
+
+  function announcementStrip(announcements) {
+    const count = announcements.length;
+    const action = announcements.some(({ priority }) => priority === "action");
+    const strip = link("", "#lanes", "card pulse-row announcement-strip");
+    strip.append(group("div", "", el("strong", `${count} active announcement${count === 1 ? "" : "s"}`),
+      ...(action ? [] : [note(announcements[0].title)])),
+      action ? pill("Action", "warn") : pulseChevron());
+    return strip;
+  }
+
+  function announcementsCard(announcements, directory) {
+    const names = new Map(directory.map(({ lane }) => [lane.slug, lane.name]));
+    const rows = announcements.map(({ priority, authorLaneName, createdAt, title, body,
+      scopeLanes, readByLaneSlugs, readCount, targetLaneCount }) => {
+      const scope = [...new Set(scopeLanes)];
+      const scoped = scope.length > 0;
+      const readers = new Set(readByLaneSlugs);
+      const scopedReadCount = scope.filter((slug) => readers.has(slug)).length;
+      const readLanes = scoped ? scopedReadCount : Math.min(readCount, targetLaneCount);
+      const targets = scoped ? scope.length : targetLaneCount;
+      return group("article", "ops-row",
+        group("div", "lineup", priority === "action" ? pill("Action", "warn") : pill("Notice"),
+          el("span", authorLaneName, "muted"), age(createdAt)),
+        el("strong", title), el("p", body),
+        group("div", "lineup", note(scoped ? scope.map((slug) => names.get(slug) ?? slug).join(", ") : "All lanes"),
+          note(`${readLanes}/${targets} lanes read`)));
+    });
+    const card = band("Announcements", note("Pulled by lanes on wake"), ...rows);
+    card.className += " lane-feed";
+    return card;
+  }
+
+  const checkpointLabels = { shipped: "Shipped", status: "Status", blocked: "Blocked", eta: "ETA", ack: "Ack" };
+  function evidenceTags(evidence) {
+    const entries = evidence && typeof evidence === "object" && !Array.isArray(evidence)
+      ? Object.entries(evidence) : asList(evidence).map((value) => ["", value]);
+    return entries.filter(([, value]) => typeof value !== "string" || value.trim() !== "").map(([key, value]) => {
+      const destination = safeHttpsUrl(value);
+      const label = key ? `${key}: ` : "";
+      if (!destination) return pill(label + (typeof value === "string" ? value : JSON.stringify(value)));
+      const item = link(key || value, destination, "pill");
+      item.target = "_blank";
+      item.rel = "noopener noreferrer";
+      item.title = destination;
+      return item;
+    });
+  }
+
+  function checkpointsCard(checkpoints, selected, onSelect) {
+    const ordered = [...checkpoints].sort(newestFirst);
+    const list = el("div", "", "stack");
+    function render(kind) {
+      const matches = kind === "all" ? ordered : ordered.filter((checkpoint) => checkpoint.kind === kind);
+      list.replaceChildren(...(matches.length ? matches.map(({ kind, createdAt, summary, refId, evidence }) => {
+        const tone = kind === "shipped" ? "good" : kind === "blocked" ? "err" : "";
+        const tags = [...(refId ? [pill(`re=${refId}`)] : []), ...evidenceTags(evidence)];
+        return group("article", "ops-row", group("div", "lineup", pill(checkpointLabels[kind] ?? words(kind), tone), age(createdAt)),
+          el("p", summary), ...(tags.length ? [group("div", "lineup", ...tags)] : []));
+      }) : [note(ordered.length ? "No checkpoints match this filter." : "No checkpoints logged yet.")]));
+    }
+    const filters = segments([["all", "All"], ["shipped", "Shipped"], ["status", "Status"], ["blocked", "Blocked"]],
+      selected, (kind) => { onSelect(kind); render(kind); }, "Checkpoint filter");
+    render(selected);
+    const card = band("Checkpoints", note(`Append-only log · ${ordered.length}`), filters, list);
+    card.className += " lane-feed";
+    return card;
+  }
+
   function lanesView(target, selected) {
     const body = el("div", "", "stack");
     target.append(body);
@@ -5785,6 +5867,7 @@ dialog.fleet-inspector {
       render();
     }, "Lane filter", "seg fleet-filter");
     overview.append(group("div", "fleet-strip", status, filters), catalog);
+    const bulletin = el("div");
     body.append(overview);
 
     function render(focusQuiet = false) {
@@ -5814,9 +5897,12 @@ dialog.fleet-inspector {
         ...(inactive.length ? [section("Paused and archived", inactive, "")] : []));
       if (focusQuiet) toggle?.focus({ preventScroll: true });
     }
-    load(catalog, readLaneDirectory, (result) => {
+    load(catalog, () => Promise.all([readLaneDirectory(), readFeed(announcementsPath)]), ([result, announcements]) => {
       entries = result.entries;
       render();
+      bulletin.replaceChildren(...(announcements.length ? [announcementsCard(announcements, result.directory)] : []));
+      if (announcements.length) body.prepend(bulletin);
+      else bulletin.remove();
     });
   }
   function isOwnerAlert({ ruleCode, detail }) {
@@ -5838,6 +5924,9 @@ dialog.fleet-inspector {
     let tab = session ? "workers" : entry.laneTab ?? (workers ? "workers" : entry.laneView.tab ?? "prs");
     entry.laneTab = entry.laneView.tab = tab;
     let focusSession = Boolean(session);
+    let checkpointFilter = "all";
+    let checkpointCard;
+    let lastCheckpoints;
     let panels;
     const tabs = segments([["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]],
       tab, (value) => {
@@ -5853,8 +5942,9 @@ dialog.fleet-inspector {
         throw error;
       }),
       readOperations(viewerPath("/v1/health/summary")),
+      readFeed(`/v1/checkpoints?lane=${encodeURIComponent(slug)}&limit=20`),
     ]);
-    load(body, request, ([detail, { health, digest, alerts, friction, prs, stalledIds }]) => {
+    load(body, request, ([detail, { health, digest, alerts, friction, prs, stalledIds }, checkpoints]) => {
       if (!detail) {
         setTitle("Lane unavailable");
         stateBadge.textContent = "";
@@ -5922,6 +6012,10 @@ dialog.fleet-inspector {
         activity: () => [note(`This week · ${money(spendAmount(spend))} · ${spend?.coverage ?? "spend unavailable"}`),
           rows(["Activity", "Kind", "Time"], timeline.map((event) => dataRow(event.summary, words(event.kind), timestamp(event.at))), "No recent activity.")],
       };
+      if (!checkpointCard || !sameData(lastCheckpoints, checkpoints)) {
+        checkpointCard = checkpointsCard(checkpoints, checkpointFilter, (kind) => { checkpointFilter = kind; });
+        lastCheckpoints = checkpoints;
+      }
       body.replaceChildren(group("section", "band weekly-goal", el("h2", "Weekly Goal"), goalProgress(goal),
         ...(waiting?.detail ? [note(`${waiting.label} · ${waiting.detail}`)] : []),
         ...goalDetails(goal, lane, openGoals, decisions, scopedAlerts)),
@@ -5929,7 +6023,7 @@ dialog.fleet-inspector {
           pill(words(decision.urgency)), pill(words(decision.status), "warn"), age(decision.createdAt))), "No open decisions."),
         opsBand("Policy Alerts", alertRows(scopedAlerts), "No active alerts."),
         opsBand("Open Friction", frictionRows(friction.filter(({ laneId }) => laneId === lane.id)), "No open friction."),
-        tabArea);
+        tabArea, checkpointCard);
       panel.replaceChildren(...panels[tab]());
       if (focusSession && selectedAgentRow) {
         selectedAgentRow.focus();
