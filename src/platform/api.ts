@@ -173,8 +173,8 @@ async function auditCapabilityWrite(store: PlatformStore, method: string | undef
   function append(outcome: "succeeded" | "failed", errorCode: string | null, result?: unknown) {
     const payload = record(identity.payload);
     const match = matchCapabilityWrite(method, path, payload?.action)!;
-    const reportedId = record(result)?.id ?? payload?.decisionId ?? payload?.hostId
-      ?? payload?.sessionId ?? payload?.slug ?? payload?.id ?? payload?.laneSlug;
+    const reportedId = record(result)?.id ?? payload?.decisionId ?? payload?.sessionId ?? payload?.hostId
+      ?? payload?.slug ?? payload?.id ?? payload?.laneSlug;
     const targetId = match.target === undefined
       ? typeof reportedId === "string" ? reportedId : null
       : decodeAuditTarget(match.target);
@@ -187,7 +187,7 @@ async function auditCapabilityWrite(store: PlatformStore, method: string | undef
   try {
     result = await operation();
   } catch (error) {
-    append("failed", apiError(error).code);
+    try { append("failed", apiError(error).code); } catch { /* preserve original error */ }
     throw error;
   }
   try {
@@ -525,7 +525,10 @@ async function dispatch(
   }
   if (post && route === "/v1/checkpoints/self") {
     const input = await body<AddCheckpointInput & { callerThread: string }>();
-    return created(store.addCheckpointAsOwner(callerThread(input, identity), input));
+    const thread = callerThread(input, identity);
+    const result = store.addCheckpointAsOwner(thread, input);
+    identity.actor = thread;
+    return created(result);
   }
   if (get && route === "/v1/checkpoints") {
     return ok(store.listCheckpoints({
@@ -535,7 +538,10 @@ async function dispatch(
   }
   if (post && route === "/v1/announcements/self") {
     const input = await body<CreateAnnouncementInput & { callerThread: string }>();
-    return created(store.createAnnouncementAsOwner(callerThread(input, identity), input));
+    const thread = callerThread(input, identity);
+    const result = store.createAnnouncementAsOwner(thread, input);
+    identity.actor = thread;
+    return created(result);
   }
   if (get && route === "/v1/announcements") {
     return ok(store.listAnnouncements({
@@ -549,7 +555,10 @@ async function dispatch(
   const announcementRead = post ? /^\/v1\/announcements\/([^/]+)\/self-read$/.exec(route)?.[1] : undefined;
   if (announcementRead !== undefined) {
     const input = await body<{ callerThread?: string }>();
-    return ok(store.markAnnouncementReadAsOwner(decodeURIComponent(announcementRead), callerThread(input, identity)));
+    const thread = callerThread(input, identity);
+    const result = store.markAnnouncementReadAsOwner(decodeURIComponent(announcementRead), thread);
+    identity.actor = thread;
+    return ok(result);
   }
   if (route === "/v1/decisions") {
     if (get) {
@@ -563,12 +572,18 @@ async function dispatch(
   }
   if (post && route === "/v1/decisions/self/create") {
     const input = await body<{ callerThread: string; laneSlug?: string } & CreateDecisionInput>();
-    return ok(store.createDecisionAsOwner(callerThread(input, identity), input));
+    const thread = callerThread(input, identity);
+    const result = store.createDecisionAsOwner(thread, input);
+    identity.actor = thread;
+    return ok(result);
   }
   const selfResolve = post ? /^\/v1\/decisions\/([^/]+)\/self-resolve$/.exec(route) : null;
   if (selfResolve?.[1] !== undefined) {
     const input = await body<{ callerThread: string; status: "resolved" | "retracted"; note?: string }>();
-    return ok(store.resolveDecisionAsOwner(decodeURIComponent(selfResolve[1]), callerThread(input, identity), input.status, input.note));
+    const thread = callerThread(input, identity);
+    const result = store.resolveDecisionAsOwner(decodeURIComponent(selfResolve[1]), thread, input.status, input.note);
+    identity.actor = thread;
+    return ok(result);
   }
   const auditId = get ? /^\/v1\/decisions\/audit\/([^/]+)$/.exec(route)?.[1] : undefined;
   if (auditId !== undefined) {
@@ -650,8 +665,17 @@ async function dispatch(
       const input = await body<{ callerThread: string; laneId?: string; laneSlug?: string } & (
         { action: "set" } & Omit<SetGoalInput, "laneId"> | { action: "complete" } & CompleteGoalOptions
       )>();
-      if (input.action === "set") return ok(store.setGoalAsOwner(slug, callerThread(input, identity), input));
-      if (input.action === "complete") return ok(store.completeGoalAsOwner(slug, callerThread(input, identity), input));
+      const thread = callerThread(input, identity);
+      if (input.action === "set") {
+        const result = store.setGoalAsOwner(slug, thread, input);
+        identity.actor = thread;
+        return ok(result);
+      }
+      if (input.action === "complete") {
+        const result = store.completeGoalAsOwner(slug, thread, input);
+        identity.actor = thread;
+        return ok(result);
+      }
       throw new PlatformValidationError("action must be set or complete");
     }
     const entry = store.getLaneBySlug(slug);

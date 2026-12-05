@@ -26,6 +26,7 @@ export function makeDemo(now: Date): DashboardSnapshot {
     options: ["Hold the release", { label: "Release after smoke check", recommended: true }],
     evidence: null, decidedBy: null, decidedAt: null, answer: null, rationale: null,
     createdAt: recent(2), supersededById: null,
+    chosenOption: null, followUpGoalId: null, followUpGoalStatus: null,
   };
 
   return {

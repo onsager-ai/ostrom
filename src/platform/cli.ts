@@ -1158,7 +1158,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         : decisionSelfRequest !== undefined
         ? remote([...(json ? ["--json"] : []), "decision-self", "--stdin-json"], `${JSON.stringify(decisionSelfRequest)}\n`)
         : ownerRequest === undefined
-          ? remote(argv, "", command === "decision link-goal" ? sessionThread : undefined)
+          ? remote(argv, "", command === "decision link-goal" || command === "friction add" || command === "friction update" ? sessionThread : undefined)
           : remote([...(json ? ["--json"] : []), "goal-self", "--stdin-json"], `${JSON.stringify(ownerRequest)}\n`);
       stdout.write(result.stdout);
       stderr.write(result.stderr);

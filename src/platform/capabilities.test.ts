@@ -176,6 +176,9 @@ test("operator JSON-RPC negotiates versions, lists tools, and rejects identity a
     assert.equal(reply.error?.code, -32602);
     assert.equal(reply.error?.data?.code, "caller_identity_forbidden");
   }
+  const unknown = await execute("not_a_tool");
+  assert.equal(unknown.error?.code, -32602);
+  assert(unknown.error?.data?.error && unknown.error.data.code && unknown.error.data.fix);
   for (const [name, args] of [
     ["checkpoint_add", { kind: "unknown", summary: "Seen" }],
     ["checkpoint_list", { limit: 1.5 }],
@@ -183,7 +186,11 @@ test("operator JSON-RPC negotiates versions, lists tools, and rejects identity a
     ["goal_set", { slug: "platform" }],
     ["host_list", { extra: true }],
     ["m4_stop_session", {}],
-  ] as const) assert.equal((await execute(name, args)).error?.code, -32602, name);
+  ] as const) {
+    const reply = await execute(name, args);
+    assert.equal(reply.error?.code, -32602, name);
+    assert(reply.error?.data?.error && reply.error.data.code && reply.error.data.fix, name);
+  }
   assert.equal((await error("checkpoint_add", { kind: "ack", summary: "Seen" })).code, "caller_identity_required");
 });
 
@@ -264,6 +271,12 @@ test("operator MCP shares API data, lane checks, and audited writes", async (t) 
   }
   await assert.rejects(client.request("POST", "/v1/checkpoints/self", { callerThread: "other", kind: "ack", summary: "Seen" },
     { "X-Ostrom-Caller-Thread": ownerThread }), { status: 403, code: "caller_identity_forbidden" });
+  const bodyAttributed = await client.request<LaneCheckpoint>("POST", "/v1/checkpoints/self",
+    { callerThread: ownerThread, kind: "ack", summary: "Direct HTTP owner write" });
+  assert.equal(store.listCapabilityWriteAudit({ interface: "http" }).find((entry) => entry.targetId === bodyAttributed.id)?.actor, ownerThread);
+  await assert.rejects(client.request("POST", "/v1/checkpoints/self",
+    { callerThread: "not-owner", kind: "ack", summary: "Rejected owner write" }));
+  assert.equal(store.listCapabilityWriteAudit({ interface: "http" }).find((entry) => entry.outcome === "failed")?.actor, "operator socket");
   await assert.rejects(client.request("GET", "/v1/health", undefined, { "X-Ostrom-Interface": "hayek" }),
     { status: 400, code: "invalid_request" });
 
@@ -374,4 +387,19 @@ test("stdio, direct database, CLI audit, and remote operator transport", async (
     },
   });
   assert.deepEqual(await toolClient(remote).call("host_list"), []);
+});
+
+test("stdio discards oversized frames and resumes at the next JSON-RPC line", async () => {
+  let output = "";
+  await runStdioMcp(async (request) => {
+    const value = request as { method?: string };
+    return value.method === "ping" ? { jsonrpc: "2.0", id: 2, result: {} } : undefined;
+  }, {
+    input: Readable.from([`${"x".repeat(1024 * 1024 + 1)}\n${JSON.stringify(rpc("ping"))}\n`]),
+    output: { write: (text) => { output += text; } },
+  });
+  const [tooLarge, ping] = output.trimEnd().split("\n").map((line) => JSON.parse(line));
+  assert.equal(tooLarge.error.code, -32600);
+  assert.equal(tooLarge.error.data.code, "request_too_large");
+  assert.deepEqual(ping, { jsonrpc: "2.0", id: 2, result: {} });
 });

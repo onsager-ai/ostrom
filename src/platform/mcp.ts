@@ -1,4 +1,3 @@
-import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 
 import { apiError, defaultPlatformSocketPath, dispatchPlatformRequest, platformCallerHeaders, PlatformApiClient, PlatformApiError } from "./api.ts";
@@ -11,6 +10,7 @@ import type { SshRunner } from "./cli-transport.ts";
 import type { PlatformStore } from "./store.ts";
 
 const protocolVersion = "2025-06-18";
+const maxStdioFrameBytes = 1024 * 1024;
 const protocolVersions = [protocolVersion, "2026-07-28"];
 const tools = mcpToolDefinitions("operator");
 const operators = new Map(capabilities.flatMap((entry) =>
@@ -148,16 +148,16 @@ export function createOperatorMcpHandler({
       case "tools/list": return result({ tools });
       case "tools/call": {
         const entry = typeof params?.name === "string" ? operators.get(params.name) : undefined;
-        if (!entry) return rpcError(rawId, -32602, "Unknown tool");
+        if (!entry) return rpcError(rawId, -32602, "Unknown tool", { error: "Unknown tool", code: "invalid_params", fix: "Choose a tool from tools/list." });
         const args = params?.arguments === undefined ? {} : object(params.arguments);
-        if (!args) return rpcError(rawId, -32602, "Invalid tool arguments");
+        if (!args) return rpcError(rawId, -32602, "Invalid tool arguments", { error: "Invalid tool arguments", code: "invalid_params", fix: "Pass arguments as a JSON object." });
         if (callerIdentityFields.some((key) => Object.hasOwn(args, key))) {
           const failure = new PlatformApiError(403, "caller identity fields are supplied by the authenticated session",
             "caller_identity_forbidden", "Remove identity fields from the tool arguments.");
           return rpcError(rawId, -32602, failure.message, failure.payload());
         }
         const issue = invalidValue(args, entry.inputSchema, "arguments");
-        if (issue !== undefined) return rpcError(rawId, -32602, issue);
+        if (issue !== undefined) return rpcError(rawId, -32602, issue, { error: issue, code: "invalid_params", fix: "Match the tool input schema." });
         try {
           if (entry.permission === "lane_owner" && callerThread === undefined) {
             throw new PlatformApiError(403, "authenticated caller thread is required", "caller_identity_required",
@@ -171,7 +171,8 @@ export function createOperatorMcpHandler({
               throw new PlatformApiError(503, response.stderr.trim() || "Remote Ostrom MCP failed", "remote_unavailable",
                 "Check SSH access and the installed Ostrom version on the platform host.");
             }
-            return JSON.parse(response.stdout) as unknown;
+            try { return JSON.parse(response.stdout) as unknown; }
+            catch { throw new PlatformApiError(502, "Remote Ostrom MCP returned invalid JSON", "upstream_error"); }
           }
           const { method, path, body } = operatorRequest(entry, args);
           const data = store === undefined ? await client.request(method, path, body, headers)
@@ -189,16 +190,46 @@ export function createOperatorMcpHandler({
 export async function runStdioMcp(handler: Handler, {
   input = process.stdin, output = process.stdout,
 }: { input?: Readable; output?: { write(text: string): unknown } } = {}): Promise<void> {
-  const lines = createInterface({ input, crlfDelay: Infinity });
-  for await (const line of lines) {
+  let chunks: Buffer[] = [];
+  let lineBytes = 0;
+  let oversized = false;
+  const processLine = async () => {
+    let line = Buffer.concat(chunks, lineBytes);
+    chunks = []; lineBytes = 0;
+    if (line.at(-1) === 13) line = line.subarray(0, -1);
+    if (oversized) {
+      oversized = false;
+      output.write(`${JSON.stringify(rpcError(null, -32600, "Request exceeds 1 MiB limit", { error: "Request exceeds 1 MiB limit", code: "request_too_large", fix: "Keep each JSON-RPC line under 1 MiB." }))}\n`);
+      return;
+    }
     let request: unknown;
     try {
-      request = JSON.parse(line);
+      request = JSON.parse(line.toString("utf8"));
     } catch {
       output.write(`${JSON.stringify(rpcError(null, -32700, "Parse error"))}\n`);
-      continue;
+      return;
     }
     const response = await handler(request);
     if (response !== undefined) output.write(`${JSON.stringify(response)}\n`);
+  };
+  for await (const raw of input) {
+    const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+    let start = 0;
+    for (let i = 0; i < chunk.length; i++) {
+      if (chunk[i] !== 10) continue;
+      const part = chunk.subarray(start, i);
+      if (!oversized) {
+        if (lineBytes + part.length > maxStdioFrameBytes) oversized = true;
+        else if (part.length) { chunks.push(part); lineBytes += part.length; }
+      }
+      await processLine();
+      start = i + 1;
+    }
+    const part = chunk.subarray(start);
+    if (!oversized && part.length) {
+      if (lineBytes + part.length > maxStdioFrameBytes) oversized = true;
+      else { chunks.push(part); lineBytes += part.length; }
+    }
   }
+  if (oversized || lineBytes > 0) await processLine();
 }
