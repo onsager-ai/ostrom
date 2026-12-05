@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
+import { dispatchPlatformRequest, PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import {
   buildCliRegistry, callerIdentityFields, capabilities, capabilityRoutes, httpExceptions, lifecycleCommands,
   mcpToolDefinitions, renderCapabilityReferenceMarkdown, resolveCapabilityRoute, scopedExceptions,
@@ -123,12 +123,13 @@ test("HTTP dispatch and scoped routes are covered in both directions", async (t)
   }
 });
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, writes = false) {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-capabilities-"));
   const socketPath = join(directory, "platform.sock");
   const now = new Date();
   const store = PlatformStore.open(":memory:", { now: () => now });
-  const env = { XDG_STATE_HOME: directory, XDG_RUNTIME_DIR: directory, T3CODE_THREAD_ID: "fixture-thread" };
+  const env = { XDG_STATE_HOME: directory, XDG_RUNTIME_DIR: directory, T3CODE_THREAD_ID: "fixture-thread",
+    ...(writes ? { OSTROM_MCP_WRITES: "1" } : {}) };
   const server = await startPlatformApiServer({ store, socketPath, env });
   t.after(async () => {
     await server.close();
@@ -160,8 +161,8 @@ function toolClient(handle: ReturnType<typeof createOperatorMcpHandler>) {
   return { execute, call, error };
 }
 
-test("operator JSON-RPC negotiates versions, lists tools, and rejects identity arguments", async (t) => {
-  const { store } = await fixture(t);
+test("operator MCP is read-only by default and rejects identity arguments", async (t) => {
+  const { store, env } = await fixture(t);
   const handle = createOperatorMcpHandler({ store, env: {} });
   const { execute, error } = toolClient(handle);
   for (const version of ["2025-06-18", "2026-07-28"]) {
@@ -170,9 +171,25 @@ test("operator JSON-RPC negotiates versions, lists tools, and rejects identity a
   }
   assert.equal(await handle({ jsonrpc: "2.0", method: "notifications/initialized" }), undefined);
   assert.deepEqual(await handle(rpc("ping")), { jsonrpc: "2.0", id: 1, result: {} });
-  assert.deepEqual(await handle(rpc("tools/list")), { jsonrpc: "2.0", id: 1, result: { tools: operatorTools } });
+  const readOnlyTools = operatorTools.filter(({ name }) => capabilities.find(({ mcp }) =>
+    "tool" in mcp && mcp.tool === name)?.mode === "read");
+  assert.deepEqual(await handle(rpc("tools/list")), { jsonrpc: "2.0", id: 1, result: { tools: readOnlyTools } });
+  assert.equal((await error("checkpoint_add", { kind: "ack", summary: "Seen" })).code, "mcp_writes_disabled");
+  await assert.rejects(dispatchPlatformRequest(store, "POST", "/v1/checkpoints/self",
+    async () => ({ kind: "ack", summary: "Denied MCP write" }), undefined, undefined,
+    { headers: { "X-Ostrom-Interface": "mcp" }, env }), {
+    status: 403,
+    code: "mcp_writes_disabled",
+    message: "Operator MCP writes are disabled by default until verified Manager identity is in place.",
+  });
+  const deniedAudit = store.listCapabilityWriteAudit({ interface: "mcp" }).at(-1);
+  assert.equal(deniedAudit?.outcome, "failed");
+  assert.equal(deniedAudit?.errorCode, "mcp_writes_disabled");
+  const writeHandle = createOperatorMcpHandler({ store, env: { OSTROM_MCP_WRITES: "1" } });
+  const { execute: executeWrite } = toolClient(writeHandle);
+  assert.deepEqual(await writeHandle(rpc("tools/list")), { jsonrpc: "2.0", id: 1, result: { tools: operatorTools } });
   for (const field of callerIdentityFields) {
-    const reply = await execute("checkpoint_add", { kind: "ack", summary: "Seen", [field]: "spoofed" });
+    const reply = await executeWrite("checkpoint_add", { kind: "ack", summary: "Seen", [field]: "spoofed" });
     assert.equal(reply.error?.code, -32602);
     assert.equal(reply.error?.data?.code, "caller_identity_forbidden");
   }
@@ -187,15 +204,14 @@ test("operator JSON-RPC negotiates versions, lists tools, and rejects identity a
     ["host_list", { extra: true }],
     ["m4_stop_session", {}],
   ] as const) {
-    const reply = await execute(name, args);
+    const reply = await executeWrite(name, args);
     assert.equal(reply.error?.code, -32602, name);
     assert(reply.error?.data?.error && reply.error.data.code && reply.error.data.fix, name);
   }
-  assert.equal((await error("checkpoint_add", { kind: "ack", summary: "Seen" })).code, "caller_identity_required");
 });
 
 test("operator MCP shares API data, lane checks, and audited writes", async (t) => {
-  const { store, env, socketPath, client } = await fixture(t);
+  const { store, env, socketPath, client } = await fixture(t, true);
   const actor = store.upsertAgent({
     id: "fixture-manager", role: "manager", connectorKind: "t3", hostId: "fixture",
     externalRef: `environment/${env.T3CODE_THREAD_ID}`, label: "Fixture manager", status: "active",
@@ -203,6 +219,7 @@ test("operator MCP shares API data, lane checks, and audited writes", async (t) 
   const lane = store.createLane({ slug: "platform", name: "Platform", ownerAgentId: actor.id });
   const ownerThread = env.T3CODE_THREAD_ID;
   const handle = createOperatorMcpHandler({ socketPath, env });
+  assert.equal(((await handle(rpc("tools/list")) as { result: { tools: unknown[] } }).result.tools).length, 54);
   const { call, error } = toolClient(handle);
   const template = { title: "Check parity", authority: "chief_pm", category: "routine", urgency: "digest", recommendation: "Proceed" } as const;
 
@@ -297,7 +314,7 @@ test("operator MCP shares API data, lane checks, and audited writes", async (t) 
 
 test("stdio, direct database, CLI audit, and remote operator transport", async (t) => {
   const { store, client, socketPath, env } = await fixture(t);
-  const handle = createOperatorMcpHandler({ store, env: {} });
+  const handle = createOperatorMcpHandler({ store, env: { OSTROM_MCP_WRITES: "1" } });
   const answerInput = {
     title: "Confirm parity", authority: "chief_pm", category: "routine", urgency: "digest",
     recommendation: "Proceed", requestedBy: "fixture-reviewer",
@@ -368,8 +385,16 @@ test("stdio, direct database, CLI audit, and remote operator transport", async (
   assert(failure.fix);
 
   let dbOutput = "";
+  let disabledDbOutput = "";
   assert.equal(await runPlatformCli(["mcp", "--db", ":memory:"], {
     env, stdin: Readable.from([JSON.stringify(toolRpc("lane_create", { slug: "fixture", name: "Fixture" })) + "\n"]),
+    stdout: { write: (text) => { disabledDbOutput += text; } },
+  }), 0);
+  const disabledReply = JSON.parse(disabledDbOutput) as ToolReply;
+  assert.equal(disabledReply.result?.isError, true);
+  assert.equal(JSON.parse(disabledReply.result!.content[0]!.text).code, "mcp_writes_disabled");
+  assert.equal(await runPlatformCli(["mcp", "--db", ":memory:"], {
+    env: { ...env, OSTROM_MCP_WRITES: "1" }, stdin: Readable.from([JSON.stringify(toolRpc("lane_create", { slug: "fixture", name: "Fixture" })) + "\n"]),
     stdout: { write: (text) => { dbOutput += text; } },
   }), 0);
   assert.equal(JSON.parse(JSON.parse(dbOutput).result.content[0].text).slug, "fixture");
