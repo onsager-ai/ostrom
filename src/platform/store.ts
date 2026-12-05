@@ -1093,10 +1093,11 @@ function feedbackLoopMetric(source: string, currentSamples: readonly unknown[], 
   const deltaPct = current.medianMinutes !== null && prior.medianMinutes !== null && prior.medianMinutes > 0
     ? Math.round(((current.medianMinutes - prior.medianMinutes) / prior.medianMinutes) * 1000) / 10 : null;
   const { sampleCount } = current;
+  const sampleLabel = `${sampleCount} sample${sampleCount === 1 ? "" : "s"}`;
   const cause = sampleCount === 0 ? "No timed samples in window"
-    : deltaPct === null ? `${sampleCount} sample${sampleCount === 1 ? "" : "s"} in window, no prior baseline`
-    : deltaPct === 0 ? `Unchanged vs prior window (${sampleCount} samples)`
-    : `${Math.abs(deltaPct)}% ${deltaPct < 0 ? "faster" : "slower"} than prior window (${sampleCount} samples)`;
+    : deltaPct === null ? `${sampleLabel} in window, no prior baseline`
+    : deltaPct === 0 ? `Unchanged vs prior window (${sampleLabel})`
+    : `${Math.abs(deltaPct)}% ${deltaPct < 0 ? "faster" : "slower"} than prior window (${sampleLabel})`;
   return { current, prior, deltaPct, source, cause };
 }
 
@@ -3614,7 +3615,7 @@ export class PlatformStore {
     const priorTasks = tasks.filter((task) => inPrior(task["closedAt"] ?? task["openedAt"]));
     const decisions = this.all<{ at: string; minutes: number | null }>(
       `SELECT decided_at AS at, (julianday(decided_at) - julianday(created_at)) * 1440 AS minutes
-        FROM decision WHERE decided_at >= ? AND decided_at < ? AND decided_at >= created_at`, priorFrom, to);
+        FROM decision WHERE authority = 'owner' AND decided_at >= ? AND decided_at < ? AND decided_at >= created_at`, priorFrom, to);
     const merges = this.all<{ at: string; minutes: number | null }>(
       `WITH dispatch AS (
         SELECT head_sha, min(dispatched_at) AS dispatched_at FROM pilot_attempt WHERE head_sha IS NOT NULL GROUP BY head_sha
@@ -3630,7 +3631,8 @@ export class PlatformStore {
         attempts.filter((row) => inPrior(row["dispatchedAt"])).map(sessionMinutes)),
       ownerDecisionWait: {
         ...timedMetric("Ostrom decisions", decisions),
-        openCount: this.get<{ count: number }>("SELECT count(*) AS count FROM decision WHERE status = 'pending'")!.count,
+        openCount: this.get<{ count: number }>(
+          "SELECT count(*) AS count FROM decision WHERE authority = 'owner' AND status = 'pending'")!.count,
       },
       taskTurnaround: {
         ...feedbackLoopMetric("Semon tasks", currentTasks.map((task) => task["actualWallClockMinutes"]),

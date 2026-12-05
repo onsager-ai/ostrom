@@ -69,9 +69,10 @@ function summarizeMaterializeRestarts(entries: unknown[], alerts: HostAlertSumma
   const alertActive = alerts.some((alert) => alert.name === alertRule);
   const exceedsThreshold = value > alertThreshold1h;
   const rounded = Math.round(value);
+  const restartCount = rounded === 0 ? "<1 restart" : `${rounded} restart${rounded === 1 ? "" : "s"}`;
   const cause = alertActive ? `Alert firing: exceeds ${alertThreshold1h} restarts in 1h`
     : exceedsThreshold ? `Above ${alertThreshold1h} restarts/1h threshold (alert pending)`
-    : value > 0 ? `${rounded} restart${rounded === 1 ? "" : "s"} in 1h, below >${alertThreshold1h} alert threshold`
+    : value > 0 ? `${restartCount} in 1h, below >${alertThreshold1h} alert threshold`
     : `0 restarts in 1h (alert fires above ${alertThreshold1h}/1h)`;
   return { host, restarts1h: Math.round(value * 100) / 100, alertThreshold1h, alertRule, alertActive, exceedsThreshold, cause };
 }

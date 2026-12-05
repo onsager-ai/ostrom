@@ -2485,16 +2485,18 @@ test("Analytics compares feedback loops using half-open windows and stored event
   const to = "2026-12-05T00:00:00.000Z";
   let now = "2026-12-03T00:00:00.000Z";
   const store = memory(t, () => now);
-  const recordDecision = (id: string, createdAt: string, decidedAt: string) => {
+  const recordDecision = (id: string, createdAt: string, decidedAt: string, authority: CreateDecisionInput["authority"] = "owner") => {
     now = createdAt;
-    store.createDecision(decisionInput(id));
+    store.createDecision({ ...decisionInput(id), authority });
     now = decidedAt;
-    store.answerDecision(id, { status: "approved", decidedBy: "owner", answer: "yes" });
+    store.answerDecision(id, { status: "approved", decidedBy: authority, answer: "yes" });
   };
   recordDecision("prior", now, "2026-12-03T01:00:00.000Z");
   recordDecision("current", "2026-12-03T23:30:00.000Z", from);
+  recordDecision("chief-approved", "2026-12-04T01:00:00.000Z", "2026-12-04T03:00:00.000Z", "chief_pm");
   recordDecision("end", "2026-12-04T23:00:00.000Z", to);
   store.createDecision(decisionInput("pending"));
+  store.createDecision({ ...decisionInput("chief-pending"), authority: "chief_pm" });
 
   const otherSha = "b".repeat(40);
   store.recordPilotAttempts(pilotReport({ confirmed: [
@@ -2538,11 +2540,11 @@ test("Analytics compares feedback loops using half-open windows and stored event
     workerSession: { current: stats(4, 4, 9), prior: stats(1, 8), deltaPct: -50,
       source: "Semon pilot", cause: "50% faster than prior window (4 samples)" },
     ownerDecisionWait: { current: stats(1, 30), prior: stats(1, 60), deltaPct: -50,
-      source: "Ostrom decisions", cause: "50% faster than prior window (1 samples)", openCount: 1 },
+      source: "Ostrom decisions", cause: "50% faster than prior window (1 sample)", openCount: 1 },
     taskTurnaround: { current: stats(2, 20, 25), prior: stats(1, 10), deltaPct: 100,
       source: "Semon tasks", cause: "100% slower than prior window (2 samples)", workerActiveMedianMinutes: 6, pastEtaCount: 2 },
     dispatchToMerge: { current: stats(1, 45), prior: stats(1, 45), deltaPct: 0,
-      source: "GitHub + pilot", cause: "Unchanged vs prior window (1 samples)" },
+      source: "GitHub + pilot", cause: "Unchanged vs prior window (1 sample)" },
   });
 });
 

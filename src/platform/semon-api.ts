@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 
 import { isAdoptionDay, offsetDay } from "./adoption.ts";
 import type { PlatformStore } from "./store.ts";
-import type { OwnerInteractionCounts } from "./types.ts";
+import type { Lane, OwnerInteractionCounts } from "./types.ts";
 
 // Wire shapes from onsager-ai/semon@3932b059c24b35107aceedbc115f5976b10df656,
 // crates/semon-cli/src/analytics_{api,completeness,spend,pilot_attempts,owner_interactions,tasks,communication}.*.
@@ -429,20 +429,38 @@ function taskPricingStatus({ tokens, costAttributionCoverage }: Pick<SemonTasks[
 }
 
 function summarizeTasks(store: PlatformStore, report: SemonTasks) {
-  const byOwner = new Map<string, { slug: string; name: string }>();
+  const agents = new Map(store.listAgents().map((agent) => [agent.id, agent]));
+  const hostThreadKey = (host: string, threadId: string) => JSON.stringify([host, threadId]);
+  const byHostThread = new Map<string, Lane | null>();
+  const byThread = new Map<string, Lane | null>();
+  const byExternalRef = new Map<string, Lane | null>();
+  const byOwner = new Map<string, Lane | null>();
   const bySlug = new Map<string, string>();
+  const indexLane = (index: Map<string, Lane | null>, key: string, lane: Lane) => {
+    index.set(key, index.has(key) ? null : lane);
+  };
   for (const lane of store.listLanes()) {
-    if (lane.ownerAgentId !== null) byOwner.set(lane.ownerAgentId, lane);
     bySlug.set(lane.slug, lane.name);
+    if (lane.ownerAgentId === null) continue;
+    const agent = agents.get(lane.ownerAgentId);
+    if (agent === undefined) continue;
+    const threadId = agent.externalRef.slice(agent.externalRef.indexOf("/") + 1);
+    indexLane(byHostThread, hostThreadKey(agent.hostId, threadId), lane);
+    indexLane(byThread, threadId, lane);
+    if (agent.externalRef !== threadId) indexLane(byExternalRef, agent.externalRef, lane);
+    indexLane(byOwner, agent.id, lane);
   }
   const { schema, generatedAt, asiSnapshot, windowDays, totals, byLane, tasks } = report;
   const entries = tasks.sort((a, b) => Number(b.isPastEta) - Number(a.isPastEta)
     || taskStatusPriority[a.status] - taskStatusPriority[b.status]
-    || b.openedAt.slice(0, -1).localeCompare(a.openedAt.slice(0, -1)));
+    || Date.parse(b.openedAt) - Date.parse(a.openedAt));
   return {
     schema, generatedAt, asiSnapshot, windowDays, totals, byLane: byLane.slice(0, 100),
     tasks: entries.slice(0, 100).map(({ replies, ...task }) => {
-      const match = task.lane === "unattributed" || task.lane.trim() === "" ? byOwner.get(task.threadId) : undefined;
+      const match = task.lane === "unattributed" || task.lane.trim() === ""
+        ? byHostThread.get(hostThreadKey(task.host, task.threadId)) ?? byThread.get(task.threadId)
+          ?? byExternalRef.get(task.threadId) ?? byOwner.get(task.threadId)
+        : undefined;
       return {
         ...task, lane: match?.slug ?? task.lane, laneName: match?.name ?? bySlug.get(task.lane) ?? null,
         pricingStatus: taskPricingStatus(task), replyCount: replies.length,

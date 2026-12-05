@@ -28,7 +28,7 @@ export type DatedQualityAudit = {
 
 export function parseQualityAuditAsOf(asOf: string): string | null {
   const value = asOf.trim();
-  if (isAdoptionDay(value)) return new Date(value).toISOString();
+  if (isAdoptionDay(value as unknown)) return new Date(value).toISOString();
   const timestamp = value.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d(?::\d\d)?) UTC$/, "$1T$2Z");
   try {
     return adoptionCaptureTime(timestamp);

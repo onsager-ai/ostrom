@@ -102,6 +102,17 @@ test("materialize restarts use the largest valid sample and the live alert's sta
   });
 });
 
+test("materialize restart copy reports a positive fractional estimate", async () => {
+  const read = hostMetricsReader({ OSTROM_PROMETHEUS_URL: env.OSTROM_PROMETHEUS_URL }, async (request) => {
+    const query = new URL(String(request)).searchParams.get("query");
+    const result = query === materializeQuery ? [sample("host-a", "0.25")] : [];
+    return Response.json({ status: "success", data: { resultType: "vector", result } });
+  });
+  const daemon = (await read(observed))?.semonMaterializeDaemon;
+  assert.equal(daemon?.restarts1h, 0.25);
+  assert.equal(daemon?.cause, "<1 restart in 1h, below >3 alert threshold");
+});
+
 test("missing materialize telemetry leaves other host vectors readable", async () => {
   for (const daemonResponse of [Response.json({ status: "success", data: { resultType: "vector", result: [] } }),
     new Response(null, { status: 500 })]) {

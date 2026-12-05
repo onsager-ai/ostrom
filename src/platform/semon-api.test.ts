@@ -10,7 +10,7 @@ import { dryRunSemonAnalytics, parseSemonAnalytics, readSemonAnalytics, SemonApi
 import { interactionCount, semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureTime, semonFixtureToken,
   semonFixtureUrl, semonOwnerFixture, semonPilotFixture, semonSpendFixture, semonTasksFixture } from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
-import { PlatformStore } from "./store.ts";
+import { PlatformStore, t3AgentId } from "./store.ts";
 
 function fixture(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-"));
@@ -50,18 +50,35 @@ test("validates all seven pinned analytics schemas and accepts upstream nulls an
 
 test("analytics returns compact task rows with lanes, timestamps and pricing coverage", (t) => {
   const { store } = fixture(t);
-  const report = semonTasksFixture();
-  const task = report.tasks[0]!;
-  store.createLane({ slug: "build", name: "Build", ownerAgentId: task.threadId });
-  store.createLane({ slug: "example", name: "Example" });
+  const report = parseSemonAnalytics("tasks", semonTasksFixture());
+  const task = { ...report.tasks[0]!, host: "host-a" };
+  const build = store.upsertAgent({
+    id: t3AgentId("host-a", "env-1", task.threadId), externalRef: `env-1/${task.threadId}`,
+    hostId: "host-a", role: "manager", connectorKind: "t3", label: "Build", status: "active",
+  });
+  const review = store.upsertAgent({
+    id: t3AgentId("host-b", "env-2", task.threadId), externalRef: `env-2/${task.threadId}`,
+    hostId: "host-b", role: "manager", connectorKind: "t3", label: "Review", status: "active",
+  });
+  const example = store.upsertAgent({
+    id: t3AgentId("host-a", "env-1", "thread-unique"), externalRef: "thread-unique",
+    hostId: "host-a", role: "manager", connectorKind: "t3", label: "Example", status: "active",
+  });
+  store.createLane({ slug: "build", name: "Build", ownerAgentId: build.id });
+  store.createLane({ slug: "review", name: "Review", ownerAgentId: review.id });
+  store.createLane({ slug: "example", name: "Example", ownerAgentId: example.id });
   report.tasks = [
     { ...task, taskId: "done", lane: "build", status: "done", tokens: 0 },
     { ...task, taskId: "open", lane: "other", status: "open" },
-    { ...task, taskId: "waiting", status: "waiting_on_owner" },
+    { ...task, taskId: "waiting", status: "waiting_on_owner", lane: "unattributed", host: "host-c", threadId: "thread-unique" },
     { ...task, taskId: "late-older", status: "late", lane: "   ", openedAt: "2026-12-04T10:00:00Z" },
-    { ...task, taskId: "late-newer", status: "late", lane: "unattributed", costAttributionCoverage: {
+    { ...task, taskId: "late-newer", status: "late", lane: "unattributed", openedAt: "2026-12-04T11:00:00Z", costAttributionCoverage: {
       ...task.costAttributionCoverage, pricedTokens: task.tokens, pricedTokenFraction: 1,
     } },
+    { ...task, taskId: "late-review", status: "late", lane: "unattributed", host: "host-b" },
+    { ...task, taskId: "late-ambiguous", status: "late", lane: "unattributed", host: "host-c" },
+    { ...task, taskId: "late-external-ref", status: "late", lane: "unattributed", threadId: review.externalRef },
+    { ...task, taskId: "late-agent-id", status: "late", lane: "unattributed", threadId: review.id },
     { ...task, taskId: "past-eta", status: "open", isPastEta: true,
       costAttributionCoverage: { ...task.costAttributionCoverage, pricedTokens: 0, pricedTokenFraction: null } },
     ...Array.from({ length: 100 }, (_, i) => ({ ...task, taskId: `extra-${i}`, openedAt: "2026-12-03T00:00:00Z" })),
@@ -76,10 +93,14 @@ test("analytics returns compact task rows with lanes, timestamps and pricing cov
   assert.equal(tasks.tasks.length, 100);
   assert.deepEqual(tasks.byLane, report.byLane.slice(0, 100));
   assert.deepEqual(tasks.totals, report.totals);
-  assert.deepEqual(tasks.tasks.slice(0, 6).map(({ taskId, lane, laneName, replyCount, pricingStatus }) =>
+  assert.deepEqual(tasks.tasks.slice(0, 10).map(({ taskId, lane, laneName, replyCount, pricingStatus }) =>
     [taskId, lane, laneName, replyCount, pricingStatus]), [
     ["past-eta", "example", "Example", 2, "not_priced"],
     ["late-newer", "build", "Build", 2, "exact"],
+    ["late-review", "review", "Review", 2, "partly_priced"],
+    ["late-ambiguous", "unattributed", null, 2, "partly_priced"],
+    ["late-external-ref", "review", "Review", 2, "partly_priced"],
+    ["late-agent-id", "review", "Review", 2, "partly_priced"],
     ["late-older", "build", "Build", 2, "partly_priced"],
     ["waiting", "example", "Example", 2, "partly_priced"],
     ["open", "other", null, 2, "partly_priced"],
