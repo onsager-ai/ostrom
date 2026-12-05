@@ -1,9 +1,64 @@
+import { readFileSync } from "node:fs";
 import { adoptionSnapshot, adoptionTraffic, blueskyProfile, publicationEvent, vercelPageView } from "../../src/platform/adoption.fixture.ts";
 import { offsetDay } from "../../src/platform/adoption.ts";
 import { pilotAttemptFixture, pilotReport } from "../../src/platform/pilot-attempts.fixture.ts";
+import { semonPilotFixture, semonSpendFixture } from "../../src/platform/semon-api.fixture.ts";
+import type { readSemonAnalytics, SemonAnalyticsSnapshot } from "../../src/platform/semon-api.ts";
 import { semonDigestCost } from "../../src/platform/spend-digest-cost.fixture.ts";
 import type { PlatformStore, T3ThreadSnapshot } from "../../src/platform/store.ts";
 import { dashboardSpendWindows, spendWindow } from "../../src/platform/types.ts";
+
+function seedSemonAnalytics(store: PlatformStore, now: Date) {
+  const { capturedAt, responses } = JSON.parse(readFileSync(
+    new URL("../../qa/fixtures/recorded-live-v1.json", import.meta.url), "utf8",
+  )) as { capturedAt: string; responses: { "/v1/semon/analytics": ReturnType<typeof readSemonAnalytics> } };
+  const { tasks, spend, checkpoints, pilotAttempts } = responses["/v1/semon/analytics"];
+  if (!tasks || !spend || !checkpoints || !pilotAttempts) throw new Error("Missing Semon preview snapshots");
+
+  const generatedAt = now.toISOString();
+  const shiftMs = now.getTime() - Date.parse(capturedAt);
+  const shift = (iso: string | null) => iso === null ? null : new Date(Date.parse(iso) + shiftMs).toISOString();
+  const spendScaffold = semonSpendFixture(generatedAt);
+  const pilotScaffold = semonPilotFixture(shift(pilotAttempts.generatedAt)!);
+  const [attempt] = pilotScaffold.attempts;
+  const day = generatedAt.slice(0, 10);
+  const reports = {
+    tasks: {
+      ...tasks, generatedAt, byGoal: [],
+      tasks: tasks.tasks.map(({ laneName: _laneName, pricingStatus: _pricingStatus, replyCount, ...task }) => ({
+        ...task, openedAt: shift(task.openedAt), closedAt: shift(task.closedAt),
+        initialEtaAt: shift(task.initialEtaAt), etaAt: shift(task.etaAt),
+        replies: Array.from({ length: replyCount }, (_, index) => ({
+          messageId: `${task.taskId}-reply-${index + 1}`, kind: "status", host: task.host, threadId: task.threadId,
+          observedAt: shift(task.closedAt ?? task.openedAt), goalId: task.goalId,
+        })),
+      })),
+    },
+    spend: {
+      ...spendScaffold, date_utc: day, snapshot: spend.snapshot, totals: spend.totals, pricing_coverage: spend.pricingCoverage,
+      completeness: undefined, by_lane: [], by_harness_model: [], buckets: { hourly_48h: [], daily_90d: [] },
+    },
+    checkpoints: {
+      ...checkpoints, observedAt: generatedAt, storeUpdatedAt: shift(checkpoints.storeUpdatedAt),
+      sources: checkpoints.sources.map((source) => ({
+        ...source, lastEventAt: shift(source.lastEventAt), lastIngestedAt: shift(source.lastIngestedAt),
+      })),
+    },
+    "pilot-attempts": {
+      ...pilotScaffold, ...pilotAttempts, generatedAt, unjoined: [],
+      attempts: [300_000, 340_000].map((activeDurationMs, index) => ({
+        ...attempt!, host: "host-alpha", lane: "release-engineering", bucket: "confirmed",
+        attemptId: `attempt-${index + 1}`, activeDurationMs, estMin: 8,
+      })),
+    },
+  };
+  const snapshots: SemonAnalyticsSnapshot[] = (Object.keys(reports) as (keyof typeof reports)[]).map((endpoint) => {
+    const report = reports[endpoint];
+    return { endpoint, schemaVersion: report.schema, asiSnapshot: tasks.asiSnapshot,
+      generatedAt, fetchedAt: generatedAt, payloadJson: JSON.stringify(report) };
+  });
+  store.recordSemonAnalyticsSync(snapshots, [], generatedAt);
+}
 
 export function seedPreview(store: PlatformStore, now: Date) {
   const observedAt = now.toISOString();
@@ -121,6 +176,7 @@ export function seedPreview(store: PlatformStore, now: Date) {
     pilotAttemptFixture(1, startedAt),
     pilotAttemptFixture(2, startedAt, { tier: "sol", outcome: "failed", failureReason: "ci_fail", verdict: "fail" }),
   ] }));
+  seedSemonAnalytics(store, now);
   store.recordAdoptionSnapshot(adoptionSnapshot(day, { capturedAt: observedAt, laneSlug: "release-engineering" }),
     Array.from({ length: 14 }, (_, index) => adoptionTraffic(offsetDay(day, index - 14), 5 + index, 3 + index % 4)));
   store.recordPublishedPostSnapshots([blueskyProfile(day, { capturedAt: observedAt })], []);

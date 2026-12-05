@@ -11,11 +11,13 @@ const boolean = (value) => typeof value === "boolean";
 const scalar = (accept, redact = (value) => accept(value) ? value : omitted) => ({ accept, redact });
 const choices = (...values) => scalar((value) => values.includes(value));
 const literal = (...values) => scalar((value) => values.includes(value), () => values[0]);
+const safeCause = (...values) => scalar((value) => value === "cause unknown" || values.includes(value),
+  (value) => values.includes(value) ? value : "cause unknown");
 const matches = (pattern) => (value) => typeof value === "string" && pattern.test(value);
 const fields = (names, rule) => Object.fromEntries(names.split(" ").map((name) => [name, rule]));
 
 const isoDate = matches(/^\d{4}-\d{2}-\d{2}$/);
-const isoInstant = matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/);
+const isoInstant = matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/);
 const isoHour = matches(/^\d{4}-\d{2}-\d{2}T\d{2}$/);
 const instant = (value) => isoInstant(value) && Number.isFinite(Date.parse(value));
 const calendar = (value) => instant(value) || isoDate(value) && Number.isFinite(Date.parse(value))
@@ -169,6 +171,8 @@ const reminder = {
 };
 const freshnessFields = new Map([
   ["semon:codex", "Semon · Codex"], ["semon:claude", "Semon · Claude"], ["semon:rollup", "Semon · Spend rollup"],
+  ["semon:t3", "Semon · T3"], ["semon:antigravity", "Semon · Antigravity"], ["semon:kiro", "Semon · Kiro"],
+  ["semon:heartbeats", "Semon · Heartbeats"], ["semon:pricing", "Semon · Pricing"], ["quality:audits", "Quality audits"],
   ["github:prs", "GitHub PRs"], ["goals", "Lane goals"], ["adoption", "Adoption"],
 ]);
 function freshnessIdentity(row, context) {
@@ -186,9 +190,10 @@ const freshness = {
   source: scalar((value) => [...freshnessFields.values()].includes(value)
     || matches(/^(?:T3|Interactions) · host-(?:alpha|beta|control|[1-9]\d*)$/)(value),
   (_value, context, row) => freshnessIdentity(row, context)[1] ?? omitted),
-  group: choices("t3", "semon", "github", "goals", "adoption", "interactions"),
+  group: choices("t3", "semon", "github", "goals", "adoption", "interactions", "quality"),
   lastSuccessAt: date, stale: flag, status: choices("fresh", "stale", "error", "coverage_unknown", "quiet", "missing"),
-  ...fields("cause error", literal("The last refresh failed.")), detail: { eta },
+  cause: safeCause("The last refresh failed.", "Latest audit is 9d old (7d limit)"),
+  error: literal("The last refresh failed."), detail: { eta },
 };
 const scope = choices("team", "lane", "agent");
 const period = choices("daily", "weekly", "monthly");
@@ -235,6 +240,12 @@ const social = {
   platform: choices("bluesky"), handle: literal("release-kit"), label: literal("Release Kit"),
   snapshotDate: date, followersCount: count, postsCount: count,
 };
+const feedbackStats = fields("sampleCount medianMinutes p90Minutes", count);
+const feedbackLoop = (source) => ({
+  current: feedbackStats, prior: feedbackStats, deltaPct: count, source: literal(source),
+  cause: safeCause("22% faster than prior window (8 samples)", "18% slower than prior window (4 samples)",
+    "2 samples in window, no prior baseline", "Unchanged vs prior window (3 samples)"),
+});
 const analytics = {
   ...rangeInfo,
   delivery: {
@@ -264,6 +275,13 @@ const analytics = {
     },
     repoChecks: [{ repository, ...fields("prs failingPrs multiFailPrs", count) }],
     policyEvents: [{ ruleCode: policyCode, inRangeCount: count, openCount: count }], openFriction: [friction],
+    feedbackLoops: {
+      workerSession: feedbackLoop("Semon pilot"),
+      ownerDecisionWait: { ...feedbackLoop("Ostrom decisions"), openCount: count },
+      taskTurnaround: { ...feedbackLoop("Semon tasks"), workerActiveMedianMinutes: count, pastEtaCount: count },
+      dispatchToMerge: feedbackLoop("GitHub + pilot"),
+    },
+    auditFreshness: freshness,
     datedAudits: [{ title: literal("Release reliability review"), asOf: date, windowLabel: literal("Past 7 days"),
       summary: literal("The candidate passed its first review."),
       metrics: [{ label: literal("Verified merges"), value: literal("8 of 9"), detail: literal("Over the past week") }],
@@ -319,6 +337,13 @@ const health = {
   },
   hostMetrics: {
     observedAt: date,
+    semonMaterializeDaemon: {
+      host,
+      ...fields("restarts1h alertThreshold1h", count),
+      ...fields("alertActive exceedsThreshold", flag),
+      alertRule: literal("SemonMaterializeDaemonRestartLoop"),
+      cause: safeCause("0 restarts in 1h (alert fires above 3/1h)"),
+    },
     hosts: [{ host, ...fields("diskPct memPct tempC failedUnits", count) }],
     alerts: [{ host, name: literal("Disk space"), severity: choices("warning", "critical"),
       summary: literal("Disk usage is above its warning threshold."), startsAt: date }],
@@ -355,12 +380,106 @@ const controlHost = {
   connectorConnected: flag, fullAccessOptIn: flag, capabilities: [choices("sessions", "projects", "models")],
 };
 
+const semonSchemas = {
+  spend: "semon-analytics-spend/v1", completeness: "semon-analytics-completeness/v1",
+  "pilot-attempts": "semon-pilot-attempts/v1", "owner-interactions": "semon-owner-interactions/v1",
+  checkpoints: "semon-analytics-checkpoints/v1", tasks: "semon-analytics-tasks/v1",
+  communication: "semon-analytics-communication/v1",
+};
+const snapshotId = scalar(matches(/^\d{1,20}$/));
+const semonSource = choices("antigravity", "claude", "codex", "kiro", "t3", "unknown");
+const heartbeatId = scalar((value) => typeof value === "string" && value.split("/").length === 2
+  && host.accept(value.split("/")[0]) && semonSource.accept(value.split("/")[1]), (value, context) => {
+  if (typeof value !== "string" || !value.includes("/")) return omitted;
+  const [name, source] = value.split("/");
+  return `${host.redact(name, context)}/${semonSource.accept(source) ? source : "unknown"}`;
+});
+const semonLane = scalar((value) => value === "unattributed" || laneSlug.accept(value),
+  (value, context) => value === "unattributed" || value === "" ? "unattributed" : laneSlug.redact(value, context));
+const semonLaneName = scalar(laneName.accept, (_value, context, row) => {
+  const slug = semonLane.redact(row.lane, context);
+  if (slug === omitted || slug === "unattributed") return null;
+  return lanes.find(([key]) => key === slug)?.[1] ?? `Lane ${slug.slice(5)}`;
+});
+const coverage = fields("total_tokens priced_tokens unpriced_tokens unpriced_pct priced_steps unpriced_steps", count);
+const costTotals = fields("exact_usd metered_exact_usd metered_exact_plus_proxy_usd antigravity_list_usd exact_plus_proxy_usd total_tokens unpriced_tokens priced_steps unpriced_steps", count);
+const sourceIngest = { lag_minutes: count, last_ingest_utc: date };
+const taskUsage = fields("workerActiveMinutes tokens exactUsd exactPlusProxyUsd", count);
+const taskTotals = {
+  ...taskUsage, ...fields("taskCount plannedCount unplannedCount plannedShare unplannedShare estimateMinutes actualWallClockMinutes concurrentTaskOverlapCount", count),
+  byStatus: fields("open waiting_on_owner late done", count),
+};
+const pilotCounts = fields("confirmed provisional inFlight", count);
+const parityWindows = fields("7d 35d", count);
+const parityValues = scalar((value) => isObject(value) && Object.entries(value).every(([key, row]) =>
+  key === "today" || key === "24h" ? row === null || number(row)
+    : host.accept(key) && isObject(row) && Object.entries(row).every(([window, total]) => Object.hasOwn(parityWindows, window) && (total === null || number(total)))),
+(value, context, parent) => {
+  if (!isObject(value)) return omitted;
+  if (parent.kind === "spend") return visit(fields("today 24h", count), value, "", context);
+  return Object.fromEntries(Object.entries(value).flatMap(([key, row]) => isObject(row)
+    ? [[host.redact(key, context), visit(parityWindows, row, "", context)]] : []));
+});
+const semonAnalytics = {
+  snapshots: [{ endpoint: choices(...Object.keys(semonSchemas)), schemaVersion: choices(...Object.values(semonSchemas)),
+    asiSnapshot: snapshotId, generatedAt: date, fetchedAt: date }],
+  completeness: {
+    schema: choices(semonSchemas.completeness), generated_at_utc: date, snapshot: snapshotId, asi_schema_version: count,
+    sources: fields("antigravity claude codex kiro t3", sourceIngest),
+    alerts: fields("claude_silent_over_24h_with_t3_runs kiro_silent_over_24h_with_t3_runs unpriced_exceeds_5pct", flag),
+    pricing_24h: coverage,
+    t3_sources: [{ host, ...fields("coverage_start_utc latest_interaction_utc latest_run_utc materialized_at_utc", date) }],
+    by_host_provider: [{ host, provider: semonSource,
+      ...fields("t3_runs_24h t3_runs_7d semon_sessions_24h semon_sessions_7d semon_steps_24h semon_steps_7d semon_turns_24h semon_turns_7d", count),
+      ...fields("t3_last_run_utc semon_last_seen_utc", date), silent_over_24h_with_t3_runs: flag }],
+  },
+  checkpoints: {
+    schema: choices(semonSchemas.checkpoints), asiSnapshot: snapshotId, observedAt: date, storeUpdatedAt: date,
+    sources: [{ host, source: semonSource, kind: choices("harness", "t3"),
+      lastEventAt: date, lastIngestedAt: date, lagSeconds: count, pendingBacklog: count,
+      status: choices("ok", "quiet", "lagging", "error", "thermal_paused"),
+      cause: safeCause("Ingest is within the lag cap") }],
+    alerts: { anyPendingOlderThan120s: flag, missingHeartbeatSources: [heartbeatId] },
+  },
+  pilotAttempts: {
+    available: flag, t3StoreAvailable: flag, asiSnapshot: snapshotId, windowDays: choices(30), generatedAt: date,
+    totals: { ...pilotCounts, unjoined: count },
+    byCohort: [{ ...pilotCounts, jobKind: choices("repo-change", "ci-log", "review"), tier: choices("luna", "sol", "terra"),
+      outcomes: fields("accepted failed early_stop blocked", count),
+      failureReasons: fields("review_finding ci_fail missed_requirement early_stop quota_or_route", count),
+      ...fields("timedAttempts medianActiveDurationMs medianEstMin", count) }],
+  },
+  tasks: {
+    schema: choices(semonSchemas.tasks), asiSnapshot: snapshotId, windowDays: choices(30), generatedAt: date,
+    totals: taskTotals,
+    byLane: [{ lane: semonLane, totals: taskTotals, calibratedTaskCount: count, calibrationRatio: count }],
+    tasks: [{
+      ...taskUsage, taskId: identity("task"), goalId: goal.id, planned: flag, host, lane: semonLane, laneName: semonLaneName, threadId,
+      ...fields("openedAt closedAt initialEtaAt etaAt", date), status: choices("open", "waiting_on_owner", "late", "done"),
+      etaSource: choices("footer", "text_backfill"), ...fields("etaRevisionCount estimateMinutes actualWallClockMinutes deltaMinutes replyCount", count),
+      isPastEta: flag, concurrentTaskOverlap: flag, pricingStatus: choices("exact", "partly_priced", "not_priced"),
+      etaCompliance: { status: choices("footer_text_mismatch", "no_eta", "missing_footer_eta", "compliant"),
+        ...fields("statusRepliesTotal withFooterEta withTextEtaOnly mismatchCount maxMismatchMinutes", count) },
+      costAttributionCoverage: fields("attributedUsageRows pricedTokens pricedTokenFraction", count),
+    }],
+  },
+  spend: {
+    schema: choices(semonSchemas.spend), snapshot: snapshotId, dateUtc: date, generatedAt: date,
+    totals: { ...fields("today 24h 7d 30d same_time_yesterday", costTotals),
+      eod_projection: fields("elapsed_day_fraction exact_projected_eod_usd exact_prev_7d_daily_usd exact_projected_vs_7d_ratio exact_plus_proxy_projected_eod_usd exact_plus_proxy_prev_7d_daily_usd exact_plus_proxy_projected_vs_7d_ratio", count) },
+    pricingCoverage: { today: coverage, prev_7d: coverage },
+  },
+  parity: [{ kind: choices("spend", "owner_interactions"), recordedAt: date, semonSnapshot: snapshotId,
+    ...fields("semonValue nativeValue delta", parityValues) }],
+};
+
 const routes = {
   "/v1/health": { ok: choices(true) },
   "/v1/dashboard": dashboard,
   "/v1/health/summary": health,
   "/v1/factory": factory,
   "/v1/analytics/summary": analytics,
+  "/v1/semon/analytics": semonAnalytics,
   "/v1/decisions": [decision],
   "/v1/checkpoints": [checkpoint],
   "/v1/announcements": [announcement],
@@ -443,7 +562,7 @@ const forbidden = [
   /\.ts\.net\b/i,
   /\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b/,
   /[\w.+-]+@[\w.-]+\.[a-z]{2,}/i,
-  /\b(?:bearer|token|secret|password|authorization|headers|cookie)|github_pat_|gh[pousr]_|sk-/i,
+  /\b(?:bearer|token(?!s":)|secret|password|authorization|headers|cookie|sk-)|github_pat_|gh[pousr]_/i,
   /(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi,
 ];
 

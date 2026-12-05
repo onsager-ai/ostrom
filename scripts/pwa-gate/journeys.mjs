@@ -300,7 +300,7 @@ async function lanesAndWorkers(page) {
 async function assertFeedLayout(page, selector) {
   const findings = await page.locator(selector).evaluate((feed) => {
     const root = document.documentElement;
-    const clipped = [...feed.querySelectorAll("article, p, strong, .pill, button")].filter((node) => {
+    const clipped = [...feed.querySelectorAll("article, p, strong, .pill, button, .task-row, .analytics-detail-row, .notice")].filter((node) => {
       const bounds = node.getBoundingClientRect();
       return node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight
         || bounds.left < 0 || bounds.right > root.clientWidth;
@@ -472,6 +472,56 @@ async function phoneChrome(page) {
   await lastTile.click({ trial: true });
 }
 
+async function v32Surfaces(page) {
+  async function layout(selector) {
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      await assertFeedLayout(page, selector);
+    }
+  }
+  async function navigate(hash, key) {
+    await page.evaluate((hash) => { location.hash = hash; }, hash);
+    await at(page, hash, key);
+  }
+  const board = page.locator(".task-board");
+  await heading(board, "Tasks").waitFor();
+  for (const name of ["Planned work", "Estimate accuracy", "Past ETA"]) {
+    await board.locator(".kpi-cell").filter({ has: page.getByText(name, { exact: true }) }).waitFor();
+  }
+  for (const pricing of [/^\$[\d.]+ exact$/, /^\$[\d.]+ · partly priced$/, /^not priced$/]) {
+    await board.getByText(pricing).waitFor();
+  }
+  const filters = board.getByRole("group", { name: "Task filter" });
+  for (const target of await filters.getByRole("button").all()) {
+    const bounds = await target.boundingBox();
+    assert(bounds?.height >= 44 && bounds?.width >= 44, "Task filter controls should meet the minimum touch size");
+  }
+  await layout(".task-board");
+  await button(filters, "Past ETA").click();
+  assert.equal(await board.locator(".task-row").count(), 1);
+  await board.getByText(/partly priced$/).waitFor();
+
+  await navigate("#analytics/quality", "analytics");
+  const feedback = heading(page, "Feedback Loops").locator("..");
+  for (const label of ["Worker session duration", "Owner decision wait", "Task turnaround", "Dispatch → merge"]) {
+    await feedback.getByText(label, { exact: true }).waitFor();
+  }
+  const pipeline = heading(page, "Pipeline & Audit Freshness").locator("..");
+  await pipeline.getByText("0 restarts / 1h", { exact: true }).waitFor();
+  await pipeline.getByText("Semon checkpoints lag", { exact: true }).waitFor();
+  await pipeline.getByText(/^Stale · 9d ago$/).waitFor();
+  await layout("#analytics-quality");
+
+  await navigate("#analytics/cost", "analytics");
+  const spend = heading(page, "Live Semon Spend & Pricing Coverage").locator("..");
+  await spend.getByText("3.6% unpriced (below 5% alert cap)", { exact: true }).waitFor();
+  await layout("#analytics-cost");
+
+  await navigate("#system", "system");
+  await page.locator(".system-host").filter({ has: page.getByText("Metrics not connected yet.", { exact: true }) }).waitFor();
+  await layout(".system-hosts");
+}
+
 const journeys = [
   ["owner-home-app-back", "#home", (page, settings, state) => homeDecision(page, "app", settings, state)],
   ["owner-home-browser-back", "#home", (page, settings, state) => homeDecision(page, "browser", settings, state)],
@@ -486,6 +536,7 @@ const journeys = [
   ["cost-from-home", "#home", costFromHome],
   ["lanes-workers", "#lanes", lanesAndWorkers],
   ["wave-3-feeds", "#home", wave3Feeds],
+  ["v32-surfaces", "#lanes", v32Surfaces],
   ["system-uptime", "#home", uptimeAndBack],
   ["system-source-freshness", "#home", sourceFreshness],
   ["phone-chrome", "#home", phoneChrome],
@@ -513,7 +564,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       page = await context.newPage();
       page.setDefaultTimeout(4_000);
       const errors = [];
-      if (check === wave3Feeds) {
+      if (check === wave3Feeds || check === v32Surfaces) {
         page.on("pageerror", (error) => errors.push(error.message));
         page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
         page.on("requestfailed", (request) => errors.push(`${request.method()} ${request.url()} failed`));

@@ -18,6 +18,7 @@ import type { SourceFreshness } from "./freshness.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
+import type { readSemonAnalytics } from "./semon-api.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
 import type { AnalyticsSummary, SpendBucketRollup } from "./types.ts";
@@ -1129,7 +1130,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
     ({ read, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, titleFor, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
-      number, percent, hoursText, goalMetric, laneGoalContent, fleetCard, pulseLaneSummary, pulseTile, chart, analyticsMultiples,
+      number, percent, hoursText, goalMetric, laneGoalContent, fleetCard, pulseLaneSummary, pulseTile, chart, analyticsMultiples, freshnessAge,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
       documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
@@ -2865,6 +2866,7 @@ function operationsFixture() {
   store.close();
   function responseFor(path: string): unknown {
     if (path === "/v1/hosts" || path === "/v1/reminders") return [];
+    if (path === "/v1/semon/analytics") return null;
     if (path === "/v1/announcements?limit=20" || path.startsWith("/v1/checkpoints?")) return [];
     if (path === "/v1/adoption") return { products: [], publishedPosts: { posts: [] }, pageViews: [], publications: [] };
     if (path.startsWith("/v1/decisions?")) return [decision];
@@ -2890,6 +2892,145 @@ function operationsFixture() {
   }
   return { responseFor, occurredAt, expiry, goal, alerts, lane, health };
 }
+
+async function v32Recording() {
+  return JSON.parse(await readFile(new URL("../../qa/fixtures/recorded-live-v1.json", import.meta.url), "utf8")) as {
+    capturedAt: string;
+    responses: {
+      "/v1/semon/analytics": ReturnType<typeof readSemonAnalytics>;
+      "/v1/analytics/summary": AnalyticsSummary;
+    };
+  };
+}
+
+test("Lanes labels Semon task pricing, filters rows, and distinguishes failed refreshes from missing data", async () => {
+  const fixture = operationsFixture();
+  const { capturedAt, responses } = await v32Recording();
+  const semon = responses["/v1/semon/analytics"];
+  let now = Date.parse(capturedAt);
+  class FixtureDate extends Date {
+    static override now() { return now; }
+  }
+  let failure = 0;
+  let data = semon;
+  const start = () => previewFunctions(true, (path) =>
+    path === "/v1/semon/analytics" ? data : fixture.responseFor(path), {
+    hash: "#lanes", globals: { Date: FixtureDate },
+    respond: (path) => path === "/v1/semon/analytics" && failure ? { ok: false, status: failure } : undefined,
+  });
+  const browser = await start();
+  const view = browser.element("view");
+  await browserTurn();
+  const board = view.querySelector(".task-board")!;
+  const rows = () => board.querySelectorAll(".task-row");
+  const choose = (label: string) => controlTestButton(board.querySelector(".seg")!, label).events.get("click")?.();
+  assert.equal(rows().length, 3);
+  assert.match(previewText(board), /Planned work 66\.7% 2 planned · 1 unplanned.*Estimate accuracy 0\.40×.*Past ETA 1 1 past target ETA, needs update/);
+  assert.match(previewText(rows()[0]!), /\$0\.42 · partly priced/);
+  assert.match(previewText(rows()[1]!), /not priced/);
+  assert.doesNotMatch(previewText(rows()[1]!), /\$0/);
+  assert.match(previewText(rows()[2]!), /\$1\.28 exact/);
+  choose("Past ETA");
+  assert.equal(rows().length, 1);
+  assert.match(previewText(rows()[0]!), /Documentation/);
+  choose("Done");
+  assert.equal(rows().length, 1);
+  assert.match(previewText(rows()[0]!), /Release Engineering/);
+  choose("Open");
+  assert.equal(rows().length, 2);
+  choose("All");
+
+  failure = 502;
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.equal(rows().length, 3);
+  assert.match(previewText(board), /Showing saved task data · Updated\s+just now\s+· live update unavailable/);
+  now += 61_000;
+  browser.timers.get(1000)?.();
+  assert.match(previewText(board), /Showing saved task data · Updated\s+1m ago/);
+  const cold = await start();
+  await browserTurn();
+  const coldBoard = cold.element("view").querySelector(".task-board")!;
+  assert.match(previewText(coldBoard), /Task summary unavailable right now\./);
+  assert.equal(coldBoard.querySelectorAll(".kpi-cell").length, 0);
+  failure = 0;
+  data = { ...semon, tasks: null };
+  cold.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(coldBoard), /No task snapshot synced yet\./);
+  failure = 404;
+  cold.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.equal(coldBoard.hidden, true);
+});
+
+test("Analytics Quality shows feedback, checkpoint health, daemon alerts and audit causes, and Cost shows live coverage", async (t) => {
+  const { capturedAt, responses } = await v32Recording();
+  const fixture = analyticsFixture(t, capturedAt);
+  const semon = responses["/v1/semon/analytics"];
+  const summary = responses["/v1/analytics/summary"];
+  let audit = { ...summary.quality.auditFreshness, lastSuccessAt: "2026-12-01T14:20:00.000Z", cause: "Reviewed within seven days" };
+  let daemon = { restarts1h: 0, alertThreshold1h: 3, alertRule: "SemonMaterializeDaemonRestartLoop", alertActive: false,
+    exceedsThreshold: false, cause: "0 restarts in 1h (alert fires above 3/1h)" };
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/semon/analytics") return semon;
+    if (path.startsWith("/v1/analytics/summary")) return { ...summary, quality: { ...summary.quality, auditFreshness: audit } };
+    if (path === "/v1/dashboard") return {
+      ...Object(fixture.responseFor(path)), sourceFreshness: [], hostMetrics: { semonMaterializeDaemon: daemon },
+    };
+    return fixture.responseFor(path);
+  }, { hash: "#analytics/quality", globals: fixture.globals });
+  await browserTurn();
+  const [, cost, quality] = analyticsPanelsOf(browser.element("view"));
+  const detail = (title: string) => quality!.querySelectorAll(".analytics-detail-row")
+    .find((row) => row.querySelector("strong")?.textContent === title)!;
+  assert.match(previewText(detail("Worker session duration")), /-22% faster.*Median 5m 20s · p90 14m.*Semon pilot · 22% faster than prior window/);
+  assert.match(previewText(detail("Owner decision wait")), /\+18% slower.*2 open.*Ostrom decisions · 18% slower/);
+  assert.match(previewText(detail("Task turnaround")), /Median 1h 12m.*worker median 17m · 1 past ETA.*no prior baseline/);
+  assert.match(previewText(detail("Dispatch → merge")), /Unchanged.*GitHub \+ pilot · Unchanged/);
+  const daemonRow = () => detail("Semon materialize daemon");
+  assert.match(previewText(daemonRow()), /0 restarts \/ 1h.*alert fires above 3\/1h.*SemonMaterializeDaemonRestartLoop \(>3\/1h\)/);
+  assert.equal(daemonRow().querySelector(".pill")?.className, "pill good");
+  assert.match(previewText(detail("Semon checkpoints lag")), /4\/4 active healthy.*0 pending backlog.*15m lag cap/);
+  assert.match(previewText(detail("Dated quality audit")), /Fresh · 3d ago Reviewed within seven days Alerts after 7 days/);
+
+  daemon = { ...daemon, restarts1h: 4, alertActive: true, exceedsThreshold: true, cause: "Restart alert firing" };
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(daemonRow()), /4 restarts \/ 1h.*Restart alert firing/);
+  assert.equal(daemonRow().querySelector(".pill")?.className, "pill err");
+  audit = { ...audit, lastSuccessAt: "2026-11-26T14:20:00.000Z", cause: "The last audit is eight days old" };
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(detail("Dated quality audit")), /Stale · 8d ago The last audit is eight days old/);
+  const liveSpend = cost!.querySelector(".live-semon-spend")!;
+  assert.match(previewText(liveSpend), /Semon snapshot 2643.*\$74\.12.*\$52\.65.*96\.4%.*3\.6% unpriced \(below 5% alert cap\)/);
+});
+
+test("quality source freshness uses a seven-day threshold even with a cached stale flag", async () => {
+  const { functions } = await previewFunctions(true);
+  const lastSuccessAt = "2026-11-26T14:20:00.000Z";
+  const entry = { group: "quality", lastSuccessAt, stale: true, status: "stale", cause: "Audit report" };
+  const fresh = functions.freshnessAge(entry, Date.parse("2026-11-29T14:20:00.000Z"));
+  const stale = functions.freshnessAge(entry, Date.parse("2026-12-04T14:20:00.000Z"));
+  assert.equal(fresh.status, "fresh");
+  assert.equal(stale.status, "stale");
+  assert.equal(stale.cause, entry.cause);
+});
+
+test("System keeps partial Prometheus meters and explains when a tracked host has no telemetry", async () => {
+  const fixture = operationsFixture();
+  const browser = await previewFunctions(true, (path) => path === "/v1/health/summary" ? {
+    ...fixture.health, hostMetrics: { alerts: [], hosts: [{ host: "east", diskPct: null, memPct: 34 }] },
+  } : fixture.responseFor(path), { hash: "#system" });
+  await browserTurn();
+  const [east, west] = browser.element("view").querySelectorAll(".system-host");
+  assert.match(previewText(east!), /East.*Disk — Memory 34%.*1 live run.*3 sessions tracked/);
+  assert.equal(east!.querySelector(".notice"), undefined);
+  assert.match(previewText(west!), /West.*Metrics not connected yet\..*Online in T3, but Prometheus host telemetry is not reporting/);
+  assert.equal(west!.querySelectorAll(".system-meter").length, 0);
+  assert.match(previewText(west!), /0 live runs.*0 sessions tracked/);
+});
 
 test("lane checkpoints are newest first, filter by kind, and keep evidence links safe", async () => {
   const fixture = operationsFixture();
@@ -5459,8 +5600,8 @@ test("the freshness sheet lists all sources, guards invalid ages and shows curre
   assert.equal(sheet.open, true);
   assert.equal(focused, true, "the trigger is focused before showModal so native dismissal can restore focus");
   assert.deepEqual(list.children.map((row) => previewText(row)), [
-    "T3 · Host alpha Missing", "Semon · Kiro Missing", "Adoption Missing",
-    `GitHub PRs Error · <fixture failure> Updated 1m ago · ${outageAt}`,
+    "T3 · Host alpha Missing cause unknown", "Semon · Kiro Missing cause unknown", "Adoption Missing cause unknown",
+    `GitHub PRs Error · <fixture failure> cause unknown Updated 1m ago · ${outageAt}`,
     "Lane goals Updated 2m ago · 2026-12-01T08:58:00.000Z",
   ]);
   assert.equal(list.children[3]?.querySelector("time")?.attrs.get("datetime"), outageAt);
@@ -5859,7 +6000,7 @@ test("Duhem #8 System & Health keeps its title and pluralizes live runs across i
   const labels = ["Hosts", "Alerts & Friction", "Activity", "Digest"];
   assert.deepEqual(tabs.map(({ textContent }) => textContent), labels);
   assert.deepEqual(sections.map(({ hidden }) => hidden), [false, true, true, true]);
-  assert.match(previewText(sections[0]!), /Hosts.*East.*Disk.*Memory.*Ostrom Availability.*Source Freshness/);
+  assert.match(previewText(sections[0]!), /Hosts.*East.*Metrics not connected yet\..*Ostrom Availability.*Source Freshness/);
   assert.match(previewText(sections[0]!), /1 live run\b/);
   assert.doesNotMatch(previewText(sections[0]!), /1 live runs/);
   const topbar = browser.element("analytics-topbar-controls");
