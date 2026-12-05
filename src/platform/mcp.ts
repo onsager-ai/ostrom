@@ -118,9 +118,9 @@ interface OperatorOptions {
 
 /** Operator-only MCP. The caller identity is bound to the process at creation. */
 export function createOperatorMcpHandler({
-  store, socketPath, local, env = process.env, ssh, allowWrites,
-}: OperatorOptions & { allowWrites?: boolean } = {}): Handler {
-  const writesEnabled = allowWrites ?? mcpWritesEnabled(env);
+  store, socketPath, local, env = process.env, ssh,
+}: OperatorOptions = {}): Handler {
+  const writesEnabled = mcpWritesEnabled(env);
   const headers = platformCallerHeaders("mcp", env);
   const callerThread = headers["x-ostrom-caller-thread"];
   const socket = socketPath ?? defaultPlatformSocketPath(env);

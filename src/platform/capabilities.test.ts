@@ -185,8 +185,11 @@ test("operator MCP is read-only by default and rejects identity arguments", asyn
   const deniedAudit = store.listCapabilityWriteAudit({ interface: "mcp" }).at(-1);
   assert.equal(deniedAudit?.outcome, "failed");
   assert.equal(deniedAudit?.errorCode, "mcp_writes_disabled");
+  const writeHandle = createOperatorMcpHandler({ store, env: { OSTROM_MCP_WRITES: "1" } });
+  const { execute: executeWrite } = toolClient(writeHandle);
+  assert.deepEqual(await writeHandle(rpc("tools/list")), { jsonrpc: "2.0", id: 1, result: { tools: operatorTools } });
   for (const field of callerIdentityFields) {
-    const reply = await execute("checkpoint_add", { kind: "ack", summary: "Seen", [field]: "spoofed" });
+    const reply = await executeWrite("checkpoint_add", { kind: "ack", summary: "Seen", [field]: "spoofed" });
     assert.equal(reply.error?.code, -32602);
     assert.equal(reply.error?.data?.code, "caller_identity_forbidden");
   }
@@ -201,7 +204,7 @@ test("operator MCP is read-only by default and rejects identity arguments", asyn
     ["host_list", { extra: true }],
     ["m4_stop_session", {}],
   ] as const) {
-    const reply = await execute(name, args);
+    const reply = await executeWrite(name, args);
     assert.equal(reply.error?.code, -32602, name);
     assert(reply.error?.data?.error && reply.error.data.code && reply.error.data.fix, name);
   }
@@ -311,7 +314,7 @@ test("operator MCP shares API data, lane checks, and audited writes", async (t) 
 
 test("stdio, direct database, CLI audit, and remote operator transport", async (t) => {
   const { store, client, socketPath, env } = await fixture(t);
-  const handle = createOperatorMcpHandler({ store, env: {}, allowWrites: true });
+  const handle = createOperatorMcpHandler({ store, env: { OSTROM_MCP_WRITES: "1" } });
   const answerInput = {
     title: "Confirm parity", authority: "chief_pm", category: "routine", urgency: "digest",
     recommendation: "Proceed", requestedBy: "fixture-reviewer",
@@ -382,8 +385,14 @@ test("stdio, direct database, CLI audit, and remote operator transport", async (
   assert(failure.fix);
 
   let dbOutput = "";
+  let disabledDbError = "";
   assert.equal(await runPlatformCli(["mcp", "--db", ":memory:"], {
     env, stdin: Readable.from([JSON.stringify(toolRpc("lane_create", { slug: "fixture", name: "Fixture" })) + "\n"]),
+    stdout: { write: () => {} }, stderr: { write: (text) => { disabledDbError += text; } },
+  }), 1);
+  assert.equal(JSON.parse(disabledDbError).code, "mcp_writes_disabled");
+  assert.equal(await runPlatformCli(["mcp", "--db", ":memory:"], {
+    env: { ...env, OSTROM_MCP_WRITES: "1" }, stdin: Readable.from([JSON.stringify(toolRpc("lane_create", { slug: "fixture", name: "Fixture" })) + "\n"]),
     stdout: { write: (text) => { dbOutput += text; } },
   }), 0);
   assert.equal(JSON.parse(JSON.parse(dbOutput).result.content[0].text).slug, "fixture");
