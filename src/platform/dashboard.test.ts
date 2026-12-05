@@ -3052,7 +3052,11 @@ test("Analytics shows saved Semon checkpoints and spend during an isolated outag
   }
   let data = responses["/v1/semon/analytics"];
   let unavailable = false;
-  const browser = await previewFunctions(true, (path) => path === "/v1/semon/analytics" ? data : fixture.responseFor(path), {
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/semon/analytics") return data;
+    if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), sourceFreshness: [] };
+    return fixture.responseFor(path);
+  }, {
     hash: "#analytics/quality", globals: { Date: FixtureDate },
     respond: (path) => unavailable && path === "/v1/semon/analytics" ? { ok: false, status: 502 } : undefined,
   });

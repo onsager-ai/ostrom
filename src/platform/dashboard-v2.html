@@ -3651,7 +3651,7 @@ dialog.fleet-inspector {
       const value = card.querySelector(".kpi-val")?.textContent;
       if (value != null && !value.includes("—") && value !== "NaN") continue;
       const foot = card.querySelector(".kpi-foot");
-      if (foot && /^(No |Waiting for |Owner interaction feed (stopped|not synced yet)|Adoption feed not synced)/.test(foot.textContent)) continue;
+      if (foot && /^(No |Insufficient data\b|Waiting for |Owner interaction feed (stopped|not synced yet)|Adoption feed not synced)/.test(foot.textContent)) continue;
       const reason = missingKpiReason[card.querySelector(".kpi-lbl")?.textContent] ?? "No data available in this range";
       if (foot) foot.textContent = `${reason} · ${foot.textContent}`;
       else card.append(el("p", reason, "kpi-foot"));
@@ -4113,7 +4113,8 @@ dialog.fleet-inspector {
     const healthy = active.filter((entry) => !unhealthy.includes(entry) && !missing.has(`${entry.host}/${entry.source}`)
       && !issues.some(({ key }) => key === `semon:${entry.source}`)).length;
     const quietCount = sources.length - active.length;
-    if (!active.length && !unhealthy.length && quietCount > 0) {
+    if (!active.length && !unhealthy.length && quietCount > 0
+      && !missing.size && !issues.length && !checkpoints.alerts?.anyPendingOlderThan120s) {
       return row(`Quiet · ${number(quietCount)} ${quietCount === 1 ? "source" : "sources"}`, "",
         `All ${number(quietCount)} checkpoint ${quietCount === 1 ? "source is" : "sources are"} quiet (no recent activity)`);
     }
