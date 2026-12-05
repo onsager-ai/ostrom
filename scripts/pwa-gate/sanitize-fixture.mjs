@@ -339,10 +339,11 @@ const health = {
     observedAt: date,
     semonMaterializeDaemon: {
       host,
+      // The visitor preserves null when a restart sample or rule threshold is absent.
       ...fields("restarts1h alertThreshold1h", count),
       ...fields("alertActive exceedsThreshold", flag),
       alertRule: literal("SemonMaterializeDaemonRestartLoop"),
-      cause: safeCause("0 restarts in 1h (alert fires above 3/1h)"),
+      cause: safeCause("0 restarts in 1h (alert fires above 3/1h)", "Alert firing: Semon materialize daemon restart loop"),
     },
     hosts: [{ host, ...fields("diskPct memPct tempC failedUnits", count) }],
     alerts: [{ host, name: literal("Disk space"), severity: choices("warning", "critical"),

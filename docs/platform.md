@@ -83,8 +83,9 @@ for Semon's materialize daemon:
 increase(fleet_systemd_unit_restarts_total{scope="user",unit="semon-materialize-daemon.service"}[1h])
 ```
 
-More than 3 restarts in an hour activates `SemonMaterializeDaemonRestartLoop`. A missing
-Prometheus result leaves this optional readout unavailable and does not block dashboard reads.
+Ostrom reads the restart threshold from the Prometheus alert rule
+`SemonMaterializeDaemonRestartLoop`. The dashboard shows a firing alert even when the restart
+counter has no sample. A missing rule leaves the threshold unknown without blocking host metrics.
 
 `GET /v1/semon/analytics` includes a bounded `tasks` summary from Semon `tasks` v1 (up to 100 task
 rows and 100 lane summaries) and a compact `spend` summary. Each task row is enriched with a matched
