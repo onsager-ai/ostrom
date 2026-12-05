@@ -3286,7 +3286,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const headline = pending.length === 1 ? "1 thing needs you"
         : pending.length > 1 ? `${number(pending.length)} things need you` : "Nothing needs you";
       const delivery = data.goalsDone === "—" && data.prsMerged === "—" ? "No delivery data today"
-        : `${data.goalsDone} goals done · ${data.prsMerged} PRs merged`;
+        : `${data.goalsDone} goals done · ${data.prsMerged} PRs merged today`;
       const nextHero = group("section", "pulse-hero",
         group("div", "pulse-verdict", pulseIcon(tone), group("div", "", el("h2", headline),
           ...(pending.length ? [] : [el("p", laneIssues.length ? delivery : `${delivery} · all lanes clear`)]))));
@@ -3314,9 +3314,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (focusedRow) problemsButton.focus({ preventScroll: true });
       } else problemsWrap.remove();
       const tiles = group("div", "pulse-tiles",
-        pulseTile("Goals done", data.goalsDone, data.goalsSeries, "#analytics?range=today&target=goals-done"),
-        pulseTile("PRs merged", data.prsMerged, data.prsSeries, "#analytics?range=today&target=prs-merged"),
-        pulseTile("Cost per goal done", data.cost === null ? "Not measured yet" : money(data.cost), data.costSeries,
+        pulseTile("Goals done today", data.goalsDone, data.goalsSeries, "#analytics?range=today&target=goals-done"),
+        pulseTile("PRs merged today", data.prsMerged, data.prsSeries, "#analytics?range=today&target=prs-merged"),
+        pulseTile("Cost per goal done (7d)", data.cost === null ? "Not measured yet" : money(data.cost), data.costSeries,
           "#analytics/cost?target=cost-per-goal", {
             className: "pulse-tile-cost pulse-tile-wide", format: money,
             reason: data.cost === null ? data.costMissingReason : undefined,
@@ -3824,7 +3824,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     return `${key} (${first}–${spendDay.format(new Date(Date.parse(until) - dayMs))})`;
   }
-  const costAttributionPending = "not measured yet: attribution by 2026-12-08";
+  const costAttributionPending = "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08";
   const costPerGoalMissingReason = (spend) => spend?.costPerGoalDone === undefined
     ? (spend?.pricedUsd === null ? "No metered spend in this range" : costAttributionPending)
     : (spend.missingReason ?? costAttributionPending);

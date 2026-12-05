@@ -2879,7 +2879,7 @@ test("Factory spend uses UTC buckets, step coverage and separate delivery counts
     [pricedUsd, pricedSteps, unpricedSteps, costPerMergedPr]), [[8, 2, 1, 8], [null, 0, 2, null], [null, null, null, null]]);
   assert.deepEqual(result.spend, { pricedUsd: 8, pricedSteps: 2, unpricedSteps: 3, unpricedShare: 3 / 5,
     costPerGoalDone: null, costPerMergedPr: 8, bucketsWithSpend: 2, bucketsMissingSpend: 1, partialBackfill: true,
-    missingReason: "not measured yet: attribution by 2026-12-08", missingSince: null });
+    missingReason: "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08", missingSince: null });
   const unpriced = store.readFactoryMetricsForRange({ from: "2026-12-02", to: "2026-12-03", granularity: "day" });
   assert.equal(unpriced.spend.pricedUsd, null);
   assert.equal(unpriced.spend.costPerMergedPr, null);
@@ -2916,7 +2916,9 @@ test("Factory reports independent goals, merged PRs and ratios on store and API 
   const noGoals = store.readFactoryMetricsForRange(options);
   assert.equal(noGoals.spend.costPerGoalDone, null);
   assert.equal(noGoals.spend.costPerMergedPr, 20);
-  assert.equal(noGoals.spend.missingReason, "not measured yet: attribution by 2026-12-08");
+  assert.equal(noGoals.spend.missingReason, "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08");
+  assert.match(noGoals.spend.missingReason, /No goals done in this range/);
+  assert.match(noGoals.spend.missingReason, /Ostrom measuring by 2026-12-08/);
   assert.equal(noGoals.series[0]?.costPerGoalDone, null);
 
   for (const slug of ["first", "second"]) {

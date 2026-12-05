@@ -3787,7 +3787,9 @@ test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", a
     const resource = path.split("?")[0]!;
     if (resource === "/v1/factory") {
       const factory = Object(fixture.responseFor(path));
-      return { ...factory, todayPricedUsd, todayTimeZone: "Asia/Shanghai", todaySpendDate: "2026-12-04", spendSeries: [
+      return { ...factory, spend: { ...factory.spend, pricedUsd: 123.45, costPerGoalDone: null,
+        missingReason: "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08" },
+        todayPricedUsd, todayTimeZone: "Asia/Shanghai", todaySpendDate: "2026-12-04", spendSeries: [
         { bucket: "2026-12-03", pricedUsd: 250, costPerGoalDone: 125 },
       ] };
     }
@@ -3796,8 +3798,8 @@ test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", a
   }, { hash: "#home", timeZone: "Asia/Shanghai", globals: fixture.globals });
   await browserTurn();
   const view = browser.element("view");
-  const goals = view.querySelectorAll(".pulse-tile").find((tile) => previewText(tile).startsWith("Goals done"));
-  const prs = view.querySelectorAll(".pulse-tile").find((tile) => previewText(tile).startsWith("PRs merged"));
+  const goals = view.querySelectorAll(".pulse-tile").find((tile) => previewText(tile).startsWith("Goals done today"));
+  const prs = view.querySelectorAll(".pulse-tile").find((tile) => previewText(tile).startsWith("PRs merged today"));
   assert(goals && prs);
   assert.equal(goals.href, "#analytics?range=today&target=goals-done");
   assert.equal(goals.querySelector("strong")?.textContent, "0");
@@ -3805,7 +3807,8 @@ test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", a
   assert.equal(prs.querySelector("strong")?.textContent, "2");
   const cost = view.querySelector(".pulse-tile-cost");
   assert.equal(cost?.querySelector("strong")?.textContent, "Not measured yet");
-  assert.equal(cost?.querySelector(".pulse-tile-reason")?.textContent, "No metered spend in this range");
+  assert.equal(cost?.querySelector(".pulse-tile-reason")?.textContent,
+    "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08");
   browser.click(goals);
   await browserTurn();
   const delivery = analyticsPanelsOf(view)[0]!;
@@ -3863,7 +3866,7 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   const hero = view.querySelector(".pulse-hero");
   assert(hero);
   assert.equal(hero.dataset.tone, "all-clear");
-  assert.equal(previewText(hero), "Nothing needs you 3 goals done · 9 PRs merged · all lanes clear All decisions ›");
+  assert.equal(previewText(hero), "Nothing needs you 3 goals done · 9 PRs merged today · all lanes clear All decisions ›");
   assert.doesNotMatch(previewText(hero), /interactions/i);
   assert.doesNotMatch(previewText(view), /corrections|of 6 clear|Area Status/);
   assert.equal(view.querySelector(".pulse-problems-wrap"), undefined);
@@ -3872,7 +3875,7 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   assert.equal(view.querySelector(".pulse-areas"), undefined);
   const tiles = view.querySelector(".pulse-tiles");
   assert(tiles);
-  assert.match(previewText(tiles), /Goals done 3 .*PRs merged 9 .*Cost per goal done \$4\.18/);
+  assert.match(previewText(tiles), /Goals done today 3 .*PRs merged today 9 .*Cost per goal done \(7d\) \$4\.18/);
   assert.deepEqual(tiles.children.map(({ href }) => href), [
     "#analytics?range=today&target=goals-done", "#analytics?range=today&target=prs-merged", "#analytics/cost?target=cost-per-goal",
   ]);
@@ -4020,7 +4023,7 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   const hero = view.querySelector(".pulse-hero")!;
   assert.equal(hero.dataset.tone, "watch");
   assert.equal(hero.querySelector("h2")?.textContent, "Nothing needs you");
-  assert.equal(hero.querySelector("p")?.textContent, "0 goals done · 153 PRs merged");
+  assert.equal(hero.querySelector("p")?.textContent, "0 goals done · 153 PRs merged today");
   assert.deepEqual(hero.querySelectorAll(".pulse-lane-issues").map(({ textContent, href }) => [textContent, href]),
     [["Lanes handling 1 issue ›", "#lanes?filter=attention"]]);
   assert.equal(browser.element("snapshot-age").textContent, "4 sources stale");

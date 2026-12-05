@@ -291,9 +291,9 @@ async function requireTodayRange(page, phone) {
 }
 
 async function deliveryToday(page, { day, timeZone, phone }) {
-  const goals = tile(page, "Goals done");
-  const prs = tile(page, "PRs merged");
-  const cost = tile(page, "Cost per goal done");
+  const goals = tile(page, "Goals done today");
+  const prs = tile(page, "PRs merged today");
+  const cost = tile(page, "Cost per goal done (7d)");
   const factory = await fixtureJson(page, `/v1/factory?range=today&tz=${encodeURIComponent(timeZone)}`);
   const { completedGoals, mergedPrs } = factory.ownerInteractionsPerUnit;
   fixture(Number.isInteger(completedGoals) && Number.isInteger(mergedPrs),
