@@ -45,7 +45,7 @@ PR 1 implementation (effort and turn records):
 - `docs/experience.md` and `docs/direction.md` describe tiers per repository, per label and per
   budget. None of that exists.
 
-Evidence from [the first real-repository pilot](pilot-1.md): `gpt-6-luna` merged all six tickets.
+Evidence from the first real-repository pilot in Git history: `gpt-6-luna` merged all six tickets.
 Every turn ran at `high` effort, including approval wake-ups that changed nothing (#725). The extra
 turns on duhem came from Ostrom's defects, not from the model failing the task.
 

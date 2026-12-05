@@ -6,7 +6,7 @@ none of the merge pass or configuration below exists yet.
 
 ## Starting point
 
-The milestone-1 loop ran with human merges ([e2e-m1.md](e2e-m1.md)). Its observed failures included
+The milestone-1 loop ran with human merges, as recorded in Git history. Its observed failures included
 taking a merge as a close (#676), and treating a Worker waiting for review as stuck (#684).
 Unattended merging must preserve those fixes. The policy options are the operator's explicit
 request, not a new governance layer.
@@ -283,7 +283,7 @@ one terminal outcome and one done reply, not just HTTP calls.
 
 ### Sandbox run
 
-Use `onsager-ai/ostrom-sandbox`, a throwaway store and cheap Workers as in `e2e-m1.md`. Record UTC
+Use `onsager-ai/ostrom-sandbox`, a throwaway store and cheap Workers as in the milestone-1 sandbox run in Git history. Record UTC
 times, daemon revision/config, ticket/assignment/native session IDs, store rows, tested head/base,
 workflow run/attempt URLs, review URLs and merge SHA. Add an evidence document only after the run.
 

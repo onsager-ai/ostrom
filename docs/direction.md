@@ -156,9 +156,9 @@ without selections the configured Worker model remains in use. See [model-select
 ## Milestone 2
 
 Done, 2026-11-16. [The merging design](merging.md) is implemented with unattended, human and
-approval policies, durable merge inhibition and reconciliation. [The first sandbox run](e2e-m2.md)
+approval policies, durable merge inhibition and reconciliation. The first sandbox run in Git history
 covered pause across restart, stop to draft and a human merge reconciled as external, but host
-overheating stopped it before an unattended merge. [The hp-code-2 run](e2e-m2-hp2.md) completed the
+overheating stopped it before an unattended merge. The follow-up sandbox run in Git history completed the
 rest as the GitHub App: an App-authored PR merged by the App after an operator approval, and a
 second merged unattended after a same-session review follow-up, each ending with a Done reply.
 Resume-to-merge after a pause, runtime protection gates and lost merge responses have unit tests
@@ -168,13 +168,13 @@ but no live run yet.
 
 Done, 2026-11-16. [The operator dashboard](dashboard.md) is a read-only local page on the CLI's
 daemon API: attention items, ticket progress, merge waits, failures, budgets and Watchdog health.
-[The hp-code-2 run](e2e-m3.md) passed every live acceptance step. It also found three defects,
+The follow-up sandbox run in Git history passed every live acceptance step. It also found three defects,
 fixed before it finished: a Codex reconnect notice ended a ticket and its reason was lost, a turn
 budget cancelled the last allowed turn, and several page gaps. Worker placement is deferred.
 
 ## First real-repository pilot
 
-Passed 2026-11-17. [Six issues on duhem and tolmap](pilot-1.md) became PRs that the App authored
+Passed 2026-11-17. Six issues on duhem and tolmap became PRs that the App authored
 and merged, under the approvals policy and tolmap's required check. The run found the defects to fix
 before wider use: #725 and #729 to #733.
 
@@ -227,7 +227,7 @@ overridden; with no such model, dispatch waits.
    good idea". Ostrom does not require a human merge. Then: "let's keep merging unattended by
    default, and with options of policy-based merging strategy". So Ostrom merges on its own by
    default, and a repository can choose a different merge strategy by policy. The milestone-1 run
-   used human merges ([`e2e-m1.md`](e2e-m1.md)), which the pass criterion allows. The default's
+   used human merges, as recorded in the milestone-1 sandbox run in Git history, which the pass criterion allows. The default's
    conditions and policy options are proposed in [`merging.md`](merging.md), for milestone 2;
    Journey 1 now points to that design. Rule 1 holds gates back until the loop runs and a real
    failure calls for them; the loop now runs, and this policy is the operator's call.
