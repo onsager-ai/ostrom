@@ -67,13 +67,16 @@ const flows = [
   }],
   ["lanes", "#lanes", async (page, label) => {
     if (label === "candidate") {
-      await page.locator('.pulse-stats a[href="#lanes"]').click();
+      const nav = page.viewportSize().width < 1024 ? "#mobile-nav" : "#rail-nav";
+      await page.locator(`${nav} a[href="#lanes"]`).click();
       await page.waitForURL((url) => url.hash === "#lanes");
     }
     await page.getByText("Waiting on Worker", { exact: true }).waitFor();
     await page.getByText("Waiting on CI", { exact: true }).waitFor();
     await pickResponsive(page, "Lane filter", "lane-filter-menu", "All lanes");
     await page.locator('.fleet-lane-title:text-is("Maintenance")').waitFor();
+    await pickResponsive(page, "Lane filter", "lane-filter-menu", "Active");
+    await page.locator('.fleet-lane-title:text-is("Maintenance")').waitFor({ state: "hidden" });
     if (label === "base") return;
     if (await page.locator("#view nav.subtabs").count()) throw new Error("Lanes still shows a secondary navigation bar");
     const card = page.locator(releaseCard);
@@ -349,6 +352,7 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
 }
 
 async function inspectPhoneHeaders(page) {
+  await page.evaluate(() => localStorage.clear());
   const primary = [["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Delivery ▾"]];
   const secondary = [["#system", "System & Health ▾"], ["#orchestration", "Orchestration"], ["#control", "Threads ▾"],
     ["#decisions", "Pending ▾"], ["#settings", "Settings"]];
@@ -400,16 +404,15 @@ async function inspectPhoneHeaders(page) {
 
 async function inspectHomeNavigation(page) {
   const home = page.locator('#view[data-view-ready="home"]');
-  const back = page.locator("#back-btn");
   for (const [hash, view] of [
-    ["#analytics?range=today", "analytics"],
-    ["#analytics/cost?range=today", "analytics"],
-    ["#system", "system"],
+    ["#analytics?range=today&target=shipped", "analytics"],
+    ["#analytics/cost?range=today&target=spend", "analytics"],
+    ["#system?target=uptime", "system"],
   ]) {
     await home.locator(`a[href="${hash}"]`).first().click();
     await page.waitForURL((url) => url.hash === hash);
     await page.locator(`#view[data-view-ready="${view}"]`).waitFor();
-    await back.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "Back to Home", exact: true }).waitFor();
     if (view === "analytics") {
       await page.locator(".analytics-range-btn").getByText("Today", { exact: true }).waitFor();
       if (hash.startsWith("#analytics/cost")) {
@@ -468,13 +471,9 @@ async function homeDecision(page) {
   await page.waitForURL((url) => url.hash === decisionRoute);
   await page.locator("#view .inbox-pane").getByRole("heading", { name: "Approve the mobile release", exact: true }).waitFor();
   await page.locator('.decision-evidence:not([open]) summary:text-is("Evidence & references")').waitFor();
-  await parentBack(page, "Decisions");
-  await page.waitForURL((url) => url.hash === "#decisions");
-  await page.locator('#view[data-view-ready="decisions"]').waitFor();
-  await page.goBack();
-  await page.goBack();
-  await page.locator('#view[data-view-ready="home"] .pulse-hero').getByRole("heading", { name: homeHeadline, exact: true }).waitFor();
+  await parentBack(page, "Home");
   await page.waitForURL((url) => url.hash === "#home");
+  await page.locator('#view[data-view-ready="home"] .pulse-hero').getByRole("heading", { name: homeHeadline, exact: true }).waitFor();
 }
 
 async function lanesRoundTrip(page) {
@@ -487,7 +486,7 @@ async function lanesRoundTrip(page) {
 }
 
 async function systemFreshness(page) {
-  await page.locator('.pulse-stats a[href="#system"]').click();
+  await page.locator('.pulse-stats a[href="#system?target=uptime"]').click();
   const visibleHosts = page.getByRole("tabpanel", { name: "Hosts", exact: true });
   for (const name of ["host-alpha", "host-beta", "host-control"]) {
     await visibleHosts.getByRole("heading", { name, exact: true }).waitFor();

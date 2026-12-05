@@ -16,16 +16,16 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-decision-action[href="https://example.test/release"][target="_blank"]' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-decisions-link[href="#decisions"]' }, expected: visible }
+        with: { locator: { css: '#view .pulse-decisions-link[href="#decisions?status=all"]' }, expected: visible }
       - &home_lane_issues
         uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-lane-issues[href="#lanes"]:has-text("Lanes handling")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-lane-issues[href="#lanes?filter=attention"]:has-text("Lanes handling")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-stats a[href="#analytics"]:has-text("Owner interactions")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-stats a[href="#analytics?range=today&target=interactions"]:has-text("Owner interactions")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today"]:has-text("Shipped today")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today&target=shipped"]:has-text("Shipped today")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-stat-tile[href="#analytics/cost?range=today"]:has-text("Today")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-stat-tile[href="#analytics/cost?range=today&target=spend"]:has-text("Today")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-tiles :text-is("Cost / unit")' }, expected: visible }
       - uses: ui/assert-element
@@ -64,11 +64,11 @@ flows:
         with: { locator: { css: '#view .pulse-decision-action[href="https://example.test/release"][target="_blank"]' }, expected: visible }
       - *home_lane_issues
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-stats a[href="#analytics"]:has-text("Owner interactions")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-stats a[href="#analytics?range=today&target=interactions"]:has-text("Owner interactions")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-lanes' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today"]:has-text("Shipped today")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today&target=shipped"]:has-text("Shipped today")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-tiles :text-is("Cost / unit")' }, expected: visible }
       - uses: ui/assert-element
@@ -512,6 +512,25 @@ criteria:
           - $steps.console.outputs.complete == true
           - $steps.console.outputs.page_error_count == 0
           - $steps.console.outputs.console_error_count == 0
+      - id: AC-1.10
+        description: Home opens Shipped Units on Today and highlights the target without a pointer outline.
+        steps:
+          - *large_light
+          - *load_home
+          - uses: ui/click
+            with: { locator: { css: '.pulse-tile[href="#analytics?range=today&target=shipped"]' } }
+          - uses: ui/assert-element
+            with: { locator: { css: '#analytics-delivery [data-drill-target="shipped"][data-drill-highlight="true"]' }, expected: visible }
+          - id: shipped_outline
+            uses: ui/extract
+            with: { locator: { css: '[data-drill-target="shipped"]' }, style: outline-style }
+          - *settled
+          - *console
+        assertions:
+          - $steps.shipped_outline.outputs.value == 'none'
+          - $steps.console.outputs.complete == true
+          - $steps.console.outputs.page_error_count == 0
+          - $steps.console.outputs.console_error_count == 0
   - id: AC-2
     description: Lanes loads the populated candidate at 360×800 and 390×844 (mobile), 728×900, and 1280×900 (desktop), in light and dark mode.
     checks:
@@ -614,6 +633,34 @@ criteria:
           - *theme
           - *console
         assertions: *assert_tablet_dark
+      - id: AC-2.9
+        description: Reopening bare Lanes restores the saved lane filter, and Reset restores Active.
+        steps:
+          - *large_light
+          - *load_lanes
+          - uses: ui/click
+            with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane filter"]' } }
+          - uses: ui/click
+            with: { locator: { css: '#lane-filter-menu [role="menuitem"]:text-is("Blocked")' } }
+          - uses: ui/assert-element
+            with: { locator: { css: '#analytics-topbar-controls button.filter-reset' }, expected: visible }
+          - id: reopen
+            uses: ui/navigate
+            with: { url: $inputs.lanes_url }
+          - uses: ui/assert-element
+            with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane filter"]:has-text("Blocked")' }, expected: visible }
+          - uses: ui/click
+            with: { locator: { css: '#analytics-topbar-controls button.filter-reset' } }
+          - uses: ui/assert-element
+            with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane filter"]:has-text("Active")' }, expected: visible }
+          - uses: ui/assert-element
+            with: { locator: { css: '#analytics-topbar-controls button.filter-reset' }, expected: hidden }
+          - *settled
+          - *console
+        assertions:
+          - $steps.console.outputs.complete == true
+          - $steps.console.outputs.page_error_count == 0
+          - $steps.console.outputs.console_error_count == 0
   - id: AC-3
     description: Analytics loads the populated candidate at 360×800 and 390×844 (mobile) and 1280×900 (desktop), in light and dark mode.
     checks:
