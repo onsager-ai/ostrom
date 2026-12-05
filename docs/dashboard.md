@@ -29,9 +29,12 @@ content while offline or after a 502 response, and identify when the displayed d
 
 The `#lanes › Tasks` board reads Semon `tasks` v1. It summarizes planned work, estimate accuracy
 (actual wall time divided by estimates), and tasks past their ETA. Status filters show all tasks,
-Past ETA, open, or done. Each task shows its lane when it can be matched to a T3 lane owner, its
-timing, replies, and canonical USD pricing status: `exact`, `partly priced`, or `not priced`.
-The board is bounded to the latest 100 tasks and keeps its cached data available offline or after
+Past ETA, open, or done. Each task shows a status pill, a Planned/Unplanned pill, its lane when it
+can be matched to a T3 lane owner, task ID, opened age, timing and worker active duration, plus
+canonical USD pricing status: `exact`, `partly priced`, or `not priced`. The API returns up to 100 tasks,
+prioritizing past-ETA tasks first,
+then `late`, `waiting_on_owner`, `open`, and `done` status, then the newest `openedAt`. The board
+shows 8 tasks initially and has a “Show all” toggle. It keeps cached data available offline or after
 a 502 response, with a notice when saved data is being shown.
 
 ## Analytics
@@ -43,11 +46,12 @@ The `#analytics` page has four tabs:
   spend and pricing coverage card shows exact metered USD for the last 24 hours and today, the
   unpriced share against the 5% alert cap, and the Semon snapshot ID. The Data Health list explains
   rollup coverage and limits.
-- **Quality** — reliability and failure signals, plus Short Feedback Loops and Pipeline & Audit
-  Freshness. Short Feedback Loops reports Worker session duration, Owner decision wait, Task
-  turnaround, and Dispatch → merge. In the 7-day view, each compares the current seven days with
-  the prior seven days' median and p90, with a cause such as the change from the prior window or
-  the lack of samples/baseline.
+- **Quality** — reliability and failure signals, plus Feedback Loops and Pipeline & Audit
+  Freshness. Feedback Loops reports Worker session duration, Owner decision wait, Task turnaround,
+  and Dispatch → merge for the active analytics range (7 days by default), compared with the
+  immediately preceding window of equal length. Each shows the current window's median and p90,
+  plus the median change from the prior window and its cause, including when samples or a baseline
+  are missing.
   Pipeline & Audit Freshness shows Semon materialize daemon restarts, Semon checkpoint lag, and
   whether the latest Dated Quality Audit is within its seven-day limit.
 - **Adoption** — snapshots and traffic for configured products.
