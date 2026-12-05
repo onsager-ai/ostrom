@@ -472,20 +472,29 @@ async function phoneChrome(page) {
   await lastTile.click({ trial: true });
 }
 
-async function v32Surfaces(page) {
+async function v32Surfaces(page, { phone }) {
   async function layout(selector) {
     for (const colorScheme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme });
       await assertFeedLayout(page, selector);
     }
   }
-  async function navigate(hash, key) {
-    await page.evaluate((hash) => { location.hash = hash; }, hash);
-    await at(page, hash, key);
+  async function analyticsTab(name) {
+    if (phone) {
+      await page.locator("#analytics-topbar-view .analytics-picker-btn").click();
+      await page.locator("#analytics-mobile-tabs").getByRole("menuitem", { name, exact: true }).click();
+    } else {
+      await page.getByRole("tab", { name, exact: true }).click();
+    }
   }
+  await link(page, "Lanes").click();
+  await at(page, "#lanes");
   const board = page.locator(".task-board");
   await heading(board, "Tasks").waitFor();
-  for (const name of ["Planned work", "Estimate accuracy", "Past ETA"]) {
+  const accuracy = board.locator(".kpi-cell").filter({ has: page.getByText("Estimate accuracy", { exact: true }) });
+  await accuracy.getByText("0.93×", { exact: true }).waitFor();
+  await accuracy.getByText("Actual vs estimate across 1 completed task", { exact: true }).waitFor();
+  for (const name of ["Planned work", "Past ETA"]) {
     await board.locator(".kpi-cell").filter({ has: page.getByText(name, { exact: true }) }).waitFor();
   }
   for (const pricing of [/^\$[\d.]+ exact$/, /^\$[\d.]+ · partly priced$/, /^not priced$/]) {
@@ -501,24 +510,46 @@ async function v32Surfaces(page) {
   assert.equal(await board.locator(".task-row").count(), 1);
   await board.getByText(/partly priced$/).waitFor();
 
-  await navigate("#analytics/quality", "analytics");
+  await page.locator('.fleet-card[href="#lane/release-engineering"]').click();
+  await at(page, "#lane/release-engineering", "lane-detail");
+  await pressBack(page, "app", "Lanes");
+  await at(page, "#lanes");
+  await filters.getByRole("button", { name: "Past ETA", exact: true, pressed: true }).waitFor();
+  assert.equal(await board.locator(".task-row").count(), 1);
+  await board.getByText(/partly priced$/).waitFor();
+
+  await link(page, "Analytics").click();
+  await at(page, "#analytics");
+  await analyticsTab("Quality");
   const feedback = heading(page, "Feedback Loops").locator("..");
   for (const label of ["Worker session duration", "Owner decision wait", "Task turnaround", "Dispatch → merge"]) {
     await feedback.getByText(label, { exact: true }).waitFor();
   }
   const pipeline = heading(page, "Pipeline & Audit Freshness").locator("..");
   await pipeline.getByText("0 restarts / 1h", { exact: true }).waitFor();
-  await pipeline.getByText("Semon checkpoints lag", { exact: true }).waitFor();
+  await pipeline.getByText(/^4\/4 active healthy · /).waitFor();
   await pipeline.getByText(/^Stale · 9d ago$/).waitFor();
+  await feedback.getByText(/Median 5m 20s · p90 14m/).waitFor();
   await layout("#analytics-quality");
 
-  await navigate("#analytics/cost", "analytics");
+  await analyticsTab("Cost");
   const spend = heading(page, "Live Semon Spend & Pricing Coverage").locator("..");
-  await spend.getByText("3.6% unpriced (below 5% alert cap)", { exact: true }).waitFor();
+  await spend.getByText("3.6% unpriced (360 of 10,360 steps unpriced; below 5% alert cap)", { exact: true }).waitFor();
   await layout("#analytics-cost");
 
-  await navigate("#system", "system");
-  await page.locator(".system-host").filter({ has: page.getByText("Metrics not connected yet.", { exact: true }) }).waitFor();
+  if (phone) {
+    await moreButton(page).click();
+    await page.locator("#more-popover").getByRole("menuitem", { name: /^System & Health\b/ }).click();
+  } else {
+    await link(page, "System & Health").click();
+  }
+  await at(page, "#system");
+  const fallback = page.locator(".system-host").filter({ has: page.getByText("Metrics not connected yet.", { exact: true }) });
+  await fallback.getByText(/^Connected in T3, but Prometheus host telemetry/).waitFor();
+  const metered = page.locator(".system-host").filter({ has: page.getByText("host-alpha", { exact: true }) });
+  await metered.getByText("connected", { exact: true }).waitFor();
+  await metered.getByText("57%", { exact: true }).waitFor();
+  await metered.getByText("62%", { exact: true }).waitFor();
   await layout(".system-hosts");
 }
 
@@ -536,7 +567,7 @@ const journeys = [
   ["cost-from-home", "#home", costFromHome],
   ["lanes-workers", "#lanes", lanesAndWorkers],
   ["wave-3-feeds", "#home", wave3Feeds],
-  ["v32-surfaces", "#lanes", v32Surfaces],
+  ["v32-surfaces", "#home", v32Surfaces],
   ["system-uptime", "#home", uptimeAndBack],
   ["system-source-freshness", "#home", sourceFreshness],
   ["phone-chrome", "#home", phoneChrome],

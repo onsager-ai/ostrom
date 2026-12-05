@@ -2,12 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { hostMetricsReader } from "./host-metrics.ts";
+import { hostMetricsReader, SEMON_MATERIALIZE_RESTART_ALERT_RULE } from "./host-metrics.ts";
 
 const observed = new Date("2026-12-04T03:00:00Z");
 const env = { OSTROM_PROMETHEUS_URL: " https://prometheus.example.test/ ", OSTROM_ALERTMANAGER_URL: " https://alerts.example.test " };
 const sample = (host: string, value: string) => ({ metric: { host }, value: [observed.getTime() / 1000, value] });
 const materializeQuery = 'increase(fleet_systemd_unit_restarts_total{scope="user",unit="semon-materialize-daemon.service"}[1h])';
+const restartRules = (state = "inactive", query = `${materializeQuery} > 3`) => Response.json({
+  status: "success",
+  data: { groups: [{ rules: [{ name: SEMON_MATERIALIZE_RESTART_ALERT_RULE, query, state }] }] },
+});
 const queries = new Map([
   ['100*(1-node_filesystem_avail_bytes{mountpoint="/"}/node_filesystem_size_bytes{mountpoint="/"})',
     [sample("hp-code-2", "88.2"), sample("hp-code-2", "70"), sample("t3-sg", "+Inf"), sample("", "84")]],
@@ -41,6 +45,10 @@ test("host metrics merge Prometheus vectors by host and cache concurrent reads f
       ]);
     }
     assert.equal(url.hostname, "prometheus.example.test");
+    if (url.pathname === "/api/v1/rules") {
+      assert.equal(url.searchParams.get("type"), "alert");
+      return restartRules();
+    }
     assert.equal(url.pathname, "/api/v1/query");
     const rows = queries.get(url.searchParams.get("query") ?? "");
     assert(rows, url.href);
@@ -66,12 +74,12 @@ test("host metrics merge Prometheus vectors by host and cache concurrent reads f
       alertActive: false, exceedsThreshold: false, cause: "0 restarts in 1h (alert fires above 3/1h)",
     },
   });
-  assert.equal(new Set(calls).size, 6);
+  assert.equal(new Set(calls).size, 7);
   assert.equal(await read(new Date(+observed + 29_999)), result);
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 7);
   const refreshed = await read(new Date(+observed + 30_000));
   assert.equal(refreshed?.observedAt, new Date(+observed + 30_000).toISOString());
-  assert.equal(calls.length, 12);
+  assert.equal(calls.length, 14);
 });
 
 test("host metrics accept a single configured source and keep HTTP failures soft", async () => {
@@ -91,6 +99,7 @@ test("materialize restarts use the largest valid sample and the live alert's sta
     if (url.pathname === "/api/v2/alerts") {
       return Response.json([{ labels: { alertname: "SemonMaterializeDaemonRestartLoop", host: "host-b" } }]);
     }
+    if (url.pathname === "/api/v1/rules") return restartRules();
     const result = url.searchParams.get("query") === materializeQuery
       ? [sample("host-a", "3.001"), sample("host-b", "4.126"), sample("host-c", "+Inf"), sample("host-d", "-1")]
       : [];
@@ -98,19 +107,58 @@ test("materialize restarts use the largest valid sample and the live alert's sta
   });
   assert.deepEqual((await read(observed))?.semonMaterializeDaemon, {
     host: "host-b", restarts1h: 4.13, alertThreshold1h: 3, alertRule: "SemonMaterializeDaemonRestartLoop",
-    alertActive: true, exceedsThreshold: true, cause: "Alert firing: exceeds 3 restarts in 1h",
+    alertActive: true, exceedsThreshold: true, cause: "Alert firing: rule triggers above 3 restarts in 1h",
   });
 });
 
 test("materialize restart copy reports a positive fractional estimate", async () => {
   const read = hostMetricsReader({ OSTROM_PROMETHEUS_URL: env.OSTROM_PROMETHEUS_URL }, async (request) => {
-    const query = new URL(String(request)).searchParams.get("query");
+    const url = new URL(String(request));
+    if (url.pathname === "/api/v1/rules") return restartRules("inactive", `${materializeQuery} > 2.5`);
+    const query = url.searchParams.get("query");
     const result = query === materializeQuery ? [sample("host-a", "0.25")] : [];
     return Response.json({ status: "success", data: { resultType: "vector", result } });
   });
   const daemon = (await read(observed))?.semonMaterializeDaemon;
   assert.equal(daemon?.restarts1h, 0.25);
-  assert.equal(daemon?.cause, "<1 restart in 1h, below >3 alert threshold");
+  assert.equal(daemon?.alertThreshold1h, 2.5);
+  assert.equal(daemon?.cause, "<1 restart in 1h (alert fires above 2.5/1h)");
+});
+
+test("materialize restart alert survives an empty vector from either alert source", async () => {
+  for (const fromAlertmanager of [true, false]) {
+    const read = hostMetricsReader(env, async (request) => {
+      const url = new URL(String(request));
+      if (url.pathname === "/api/v2/alerts") {
+        return Response.json(fromAlertmanager ? [{
+          labels: { alertname: SEMON_MATERIALIZE_RESTART_ALERT_RULE, host: "host-a" },
+          annotations: { summary: "Too many daemon restarts" },
+        }] : []);
+      }
+      if (url.pathname === "/api/v1/rules") return restartRules(fromAlertmanager ? "pending" : "firing");
+      return Response.json({ status: "success", data: { resultType: "vector", result: [] } });
+    });
+    assert.deepEqual((await read(observed))?.semonMaterializeDaemon, {
+      host: fromAlertmanager ? "host-a" : null, restarts1h: null, alertThreshold1h: 3,
+      alertRule: SEMON_MATERIALIZE_RESTART_ALERT_RULE, alertActive: true, exceedsThreshold: true,
+      cause: fromAlertmanager ? "Too many daemon restarts" : "Alert firing: Semon materialize daemon restart loop",
+    });
+  }
+});
+
+test("missing rules API keeps host metrics and reports no restart threshold", async () => {
+  const read = hostMetricsReader({ OSTROM_PROMETHEUS_URL: env.OSTROM_PROMETHEUS_URL }, async (request) => {
+    const url = new URL(String(request));
+    if (url.pathname === "/api/v1/rules") return new Response(null, { status: 404 });
+    const result = [sample("host-a", url.searchParams.get("query") === materializeQuery ? "4" : "50")];
+    return Response.json({ status: "success", data: { resultType: "vector", result } });
+  });
+  const result = await read(observed);
+  assert.deepEqual(result?.hosts, [{ host: "host-a", diskPct: 50, memPct: 50, tempC: 50, failedUnits: 50 }]);
+  assert.deepEqual(result?.semonMaterializeDaemon, {
+    host: "host-a", restarts1h: 4, alertThreshold1h: null, alertRule: SEMON_MATERIALIZE_RESTART_ALERT_RULE,
+    alertActive: false, exceedsThreshold: false, cause: "4 restarts in 1h (alert rule threshold unavailable)",
+  });
 });
 
 test("missing materialize telemetry leaves other host vectors readable", async () => {

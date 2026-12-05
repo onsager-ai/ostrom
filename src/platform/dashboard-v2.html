@@ -1778,7 +1778,12 @@ dialog.fleet-inspector {
       : entry.status === "error" || entry.error != null ? "error"
       : timestamp === null || entry.status === "missing" ? "missing"
       : reportedStale || now - timestamp > threshold ? "stale" : "fresh";
-    return { ...entry, timestamp, relative, status, stale: ["stale", "error", "missing"].includes(status) };
+    let cause = entry.cause;
+    if (status === "stale" && !reportedStale && (entry.status === "fresh" || !entry.stale)) {
+      if (entry.group === "quality") cause = `Latest audit is ${Math.floor((now - timestamp) / dayMs)}d old (exceeds 7d limit)`;
+      else if (cause == null || /\bwithin\b/i.test(cause)) cause = `Last update ${relative} (exceeds freshness limit)`;
+    }
+    return { ...entry, timestamp, relative, status, cause, stale: ["stale", "error", "missing"].includes(status) };
   }
   const isStaleFeed = ({ status }) => status === "stale" || status === "error";
   function sourceAges(now) {
@@ -3219,6 +3224,7 @@ dialog.fleet-inspector {
       const { total, live } = agentsByHost.get(host.hostId) ?? { total: 0, live: 0 };
       const { diskPct, memPct, tempC, failedUnits } = metric ?? {};
       const connection = host.connectionState;
+      const state = connection ? words(connection[0].toUpperCase() + connection.slice(1)) : "Tracked";
       const heading = group("div", "lineup", el("h3", host.label ?? host.hostId),
         pill(connection ? words(connection) : "Untracked connection", hostTones[connection]));
       const version = host.serverVersion?.replace(/^v/i, "");
@@ -3229,7 +3235,9 @@ dialog.fleet-inspector {
           Number.isFinite(failedUnits) ? `${number(failedUnits)} failed units` : "Failed units —", liveRuns].join(" · ")),
       ] : [
         group("div", "notice", el("strong", "Metrics not connected yet."),
-          note("Online in T3, but Prometheus host telemetry is not reporting for this machine yet. Disk, memory, and temperature will appear automatically once enrolled.")),
+          note(connection && connection !== "connected"
+            ? `${state} in T3, and Prometheus host telemetry is not reporting for this machine yet. Disk, memory, and temperature will appear once connected and enrolled.`
+            : `${state} in T3, but Prometheus host telemetry is not reporting for this machine yet. Disk, memory, and temperature will appear automatically once enrolled.`)),
         note(liveRuns),
       ]),
         note(`${number(total)} ${total === 1 ? "session" : "sessions"} tracked · ${number(live)} live${version ? ` · v${version}` : ""}`),
@@ -3949,20 +3957,30 @@ dialog.fleet-inspector {
     const change = Math.round((current - prior) * 10) / 10 || 0;
     return pill(`${change > 0 ? "+" : ""}${number(change)} pp${suffix}`, change > 0 ? "good" : change < 0 ? "warn" : "");
   }
-  function liveSemonSpend(spend) {
-    const unpriced = spend.pricingCoverage.today.unpriced_pct;
+  function liveSemonSpend(semonResult) {
+    const title = "Live Semon Spend & Pricing Coverage";
+    const spend = semonResult.data?.spend;
+    if (!spend) return analyticsCard(title, note(semonResult.unavailable
+      ? "Live Semon spend unavailable right now." : "No live Semon spend snapshot synced yet."));
+    const { unpriced_pct: unpriced, unpriced_steps: unpricedSteps, priced_steps: pricedSteps,
+      unpriced_tokens: unpricedTokens } = spend.pricingCoverage.today;
+    const totalSteps = pricedSteps + unpricedSteps;
+    const cause = Number.isFinite(pricedSteps) && Number.isFinite(unpricedSteps) && totalSteps > 0
+      ? `${number(unpricedSteps)} of ${number(totalSteps)} steps unpriced`
+      : unpricedTokens > 0 ? `${number(unpricedTokens)} tokens unpriced` : "step breakdown unavailable — cause unknown";
     const coverage = hostMeter("Priced tokens", 100 - unpriced);
     coverage.dataset.tone = unpriced > 5 ? "warn" : "good";
     const cap = unpriced > 5 ? "above" : unpriced === 5 ? "at" : "below";
-    return analyticsCard("Live Semon Spend & Pricing Coverage",
+    return analyticsCard(title,
       group("div", "stack live-semon-spend analytics-detail-row",
         note(`Semon snapshot ${spend.snapshot}`),
+        ...(semonResult.unavailable ? [savedFeedNote(semonResult, "Semon spend")] : []),
         analyticsKpis(
           kpi("Last 24h", money(spend.totals["24h"].metered_exact_usd), "Metered exact USD in the last 24 hours"),
           kpi("Today", money(spend.totals.today.metered_exact_usd), "Metered exact USD since midnight UTC")),
-        coverage, note(`${number(unpriced)}% unpriced (${cap} 5% alert cap)`)));
+        coverage, note(`${number(unpriced)}% unpriced (${cause}; ${cap} 5% alert cap)`)));
   }
-  function analyticsCost(factory, { cost, delivery }, dashboard, rows, prior, selection, comparing, semonAnalytics) {
+  function analyticsCost(factory, { cost, delivery }, dashboard, rows, prior, selection, comparing, semonResult) {
     const { spend: estimate, sourceFreshness } = dashboard;
     const { spend } = factory;
     const { digest } = cost;
@@ -4020,7 +4038,7 @@ dialog.fleet-inspector {
         kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage)
           ? `Of all digest tokens priced by any method${exactShare ? ` · ${exactShare}` : ""} · ${digestWindow}`
           : pricedShare === null ? "cause unknown" : `Of all recorded steps priced · ${rangeScope}`, { badge: pricingBadge })),
-      ...(semonAnalytics?.spend ? [liveSemonSpend(semonAnalytics.spend)] : []),
+      ...(semonResult.unavailable || (!semonResult.missing && semonResult.data) ? [liveSemonSpend(semonResult)] : []),
       analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
       ...(factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })]
@@ -4075,9 +4093,17 @@ dialog.fleet-inspector {
         ` · worker median ${minuteDuration(taskTurnaround.workerActiveMedianMinutes)} · ${number(taskTurnaround.pastEtaCount)} past ETA`),
       feedbackLoopRow("Dispatch → merge", dispatchToMerge));
   }
-  function checkpointLagRow(checkpoints, sourceFreshness = []) {
+  function checkpointLagRow(semonResult, sourceFreshness = []) {
     const title = "Semon checkpoints lag";
-    if (!checkpoints) return analyticsDetailRow(title, pill("Unavailable", "warn"), "Semon checkpoints snapshot not synced yet.");
+    const checkpoints = semonResult.data?.checkpoints;
+    if (!checkpoints) return semonResult.unavailable
+      ? analyticsDetailRow(title, pill("Unavailable", "err"), "Live Semon analytics unavailable right now.")
+      : analyticsDetailRow(title, pill("Not synced"), "Semon checkpoints snapshot not synced yet.");
+    function row(label, tone, detail) {
+      const result = analyticsDetailRow(title, pill(label, semonResult.unavailable ? "warn" : tone), detail);
+      if (semonResult.unavailable) result.append(savedFeedNote(semonResult, "Semon checkpoints"));
+      return result;
+    }
     const { sources, alerts: { missingHeartbeatSources, anyPendingOlderThan120s } } = checkpoints;
     const missing = new Set(missingHeartbeatSources);
     const active = sources.filter(({ status }) => status !== "quiet");
@@ -4086,6 +4112,11 @@ dialog.fleet-inspector {
     const unhealthy = sources.filter(({ status, pendingBacklog }) => !["ok", "quiet"].includes(status) || pendingBacklog > 0);
     const healthy = active.filter((entry) => !unhealthy.includes(entry) && !missing.has(`${entry.host}/${entry.source}`)
       && !issues.some(({ key }) => key === `semon:${entry.source}`)).length;
+    const quietCount = sources.length - active.length;
+    if (!active.length && !unhealthy.length && quietCount > 0) {
+      return row(`Quiet · ${number(quietCount)} ${quietCount === 1 ? "source" : "sources"}`, "",
+        `All ${number(quietCount)} checkpoint ${quietCount === 1 ? "source is" : "sources are"} quiet (no recent activity)`);
+    }
     const lags = active.map(({ lagSeconds }) => lagSeconds).filter(Number.isFinite);
     const lag = lags.length ? `${duration(Math.max(...lags) * 1000)} max lag` : "max lag unknown";
     const error = unhealthy.some(({ status }) => status === "error") || issues.some(({ status }) => status === "error");
@@ -4096,28 +4127,28 @@ dialog.fleet-inspector {
       ...(missing.size ? [`${number(missing.size)} missing heartbeats`] : []),
     ]);
     const backlog = sources.reduce((total, { pendingBacklog }) => total + pendingBacklog, 0);
-    return analyticsDetailRow(title,
-      pill(`${number(healthy)}/${number(active.length)} active healthy · ${lag}`, error ? "err" : warning ? "warn" : "good"),
+    return row(`${number(healthy)}/${number(active.length)} active healthy · ${lag}`, error ? "err" : warning ? "warn" : "good",
       `${number(backlog)} pending backlog · ${warning ? [...causes].slice(0, 3).join(" · ") || "cause unknown" : "All active sources within 15m lag cap"}`);
   }
-  function pipelineFreshnessCard(dashboard, semonAnalytics, audit) {
+  function pipelineFreshnessCard(dashboard, semonResult, audit) {
     const daemon = dashboard?.hostMetrics?.semonMaterializeDaemon;
     const freshness = audit && freshnessAge(audit, Date.now());
     const auditTone = { fresh: "good", stale: "err", missing: "warn", error: "err" };
     return analyticsCard("Pipeline & Audit Freshness",
       daemon ? analyticsDetailRow("Semon materialize daemon",
-        pill(`${number(daemon.restarts1h)} ${daemon.restarts1h === 1 ? "restart" : "restarts"} / 1h`,
+        pill(daemon.restarts1h === null ? "Alert firing" : `${number(daemon.restarts1h)} ${daemon.restarts1h === 1 ? "restart" : "restarts"} / 1h`,
           daemon.alertActive ? "err" : daemon.exceedsThreshold ? "warn" : "good"),
-        daemon.cause || "cause unknown", `Alert rule: ${daemon.alertRule} (>${daemon.alertThreshold1h}/1h)`)
+        daemon.cause || "cause unknown",
+        `Alert rule: ${daemon.alertRule}${daemon.alertThreshold1h == null ? "" : ` (>${daemon.alertThreshold1h}/1h)`}`)
         : analyticsDetailRow("Semon materialize daemon", pill("Not connected"),
           "Prometheus daemon telemetry is not reporting yet — restarts appear automatically once connected."),
-      checkpointLagRow(semonAnalytics?.checkpoints, dashboard?.sourceFreshness),
+      checkpointLagRow(semonResult, dashboard?.sourceFreshness),
       ...(freshness ? [analyticsDetailRow("Dated quality audit",
         pill(`${freshnessLabels[freshness.status] ?? "Fresh"}${freshness.timestamp === null ? "" : ` · ${freshness.relative}`}`, auditTone[freshness.status]),
         freshness.cause || "cause unknown", "Alerts after 7 days")] : []));
   }
   function analyticsQuality(factory, { pilotSummary: pilot, repoChecks, openFriction, policyEvents, datedAudits = [],
-    feedbackLoops, auditFreshness }, dashboard, semonAnalytics) {
+    feedbackLoops, auditFreshness }, dashboard, semonResult) {
     const { ciVerifiedMergeRate: merge, ciFailureRate: ci } = factory;
     const openAlerts = policyEvents.reduce((sum, event) => sum + event.openCount, 0);
     return [
@@ -4129,7 +4160,7 @@ dialog.fleet-inspector {
           `${metricRatio(pilot.accepted, pilot.total)} accepted · ${number(pilot.earlyStop)} early stops`),
         kpi("Open Friction & Alerts", `${number(openFriction.length)} / ${number(openAlerts)}`, "Open friction entries / policy alerts")),
       ...(feedbackLoops ? [feedbackLoopsCard(feedbackLoops)] : []),
-      pipelineFreshnessCard(dashboard, semonAnalytics, auditFreshness),
+      pipelineFreshnessCard(dashboard, semonResult, auditFreshness),
       analyticsGrid(
         analyticsList("Worker Acceptance by Tier", pilot.byTier.map(({ tier, accepted, total, failed }) =>
           analyticsRow(tier, `${metricRatio(accepted, total)} accepted`, pill(`${number(failed)} failed`))), "No worker attempts in this range."),
@@ -4441,7 +4472,7 @@ dialog.fleet-inspector {
     }
     function renderRangePanels() {
       if (!data) return;
-      const [factory, summary, dashboard, , semonAnalytics] = data;
+      const [factory, summary, dashboard, , semonResult] = data;
       const priorRange = summary.delivery.priorRange;
       comparable = priorRange !== null && (factory.range === "today" || priorRange.to === factory.from
         || (summary.from === factory.from && summary.to === factory.to));
@@ -4452,20 +4483,20 @@ dialog.fleet-inspector {
       content[0].replaceChildren(...analyticsDelivery(factory, summary.delivery, rows, prior, deliverySelection));
       const costPrior = factory.spendSeries || (priorRange?.spendTimeZone && priorRange.spendTimeZone !== factory.spendTimeZone)
         ? [] : prior;
-      content[1].replaceChildren(...analyticsCost(factory, summary, dashboard, rows, costPrior, costSelection, state.compare, semonAnalytics));
+      content[1].replaceChildren(...analyticsCost(factory, summary, dashboard, rows, costPrior, costSelection, state.compare, semonResult));
       content[1].querySelector("details").open = detailsOpen;
       updateInfo();
     }
     const reload = load(body, () => {
       const summaryPath = viewerPath("/v1/analytics/summary", state.options.range === "7d" ? {} : state.options);
       return Promise.all([read(factoryPath(state.options)), read(summaryPath), read(viewerPath("/v1/dashboard")), read("/v1/adoption"),
-        readSemonAnalytics().then(({ data }) => data)]);
+        readSemonAnalytics()]);
     }, (result) => {
-      const [factory, summary, dashboard, adoption, semonAnalytics] = result;
+      const [factory, summary, dashboard, adoption, semonResult] = result;
       if (data && sameData(data[0], factory) && sameData(data[1], summary)
         && sameData(data[2].spend, dashboard.spend) && sameData(data[2].sourceFreshness, dashboard.sourceFreshness)
         && sameData(data[2].hostMetrics?.semonMaterializeDaemon, dashboard.hostMetrics?.semonMaterializeDaemon)
-        && sameData(data[3], adoption) && sameData(data[4], semonAnalytics)) return;
+        && sameData(data[3], adoption) && sameData(data[4], semonResult)) return;
       data = result;
       showFactoryFreshness(analyticsFreshness[0], factory.sourceFreshness);
       const estimateAt = spendEstimateAt(dashboard.spend);
@@ -4473,7 +4504,7 @@ dialog.fleet-inspector {
       showFactoryFreshness(analyticsFreshness[2], factory.sourceFreshness, true);
       const source = cardSource(adoption.sourceFreshness, "adoption");
       showCardFreshness(analyticsFreshness[3], "Adoption collectors", source?.lastSuccessAt, adoptionFreshnessThresholdMs, source?.status);
-      content[2].replaceChildren(...analyticsQuality(factory, summary.quality, dashboard, semonAnalytics));
+      content[2].replaceChildren(...analyticsQuality(factory, summary.quality, dashboard, semonResult));
       content[3].replaceChildren(...analyticsAdoption(adoption, summary.adoption, adoptionSelection));
       renderRangePanels();
       if (body.children[0] !== panels[0]) body.replaceChildren(...panels);
@@ -5908,7 +5939,7 @@ dialog.fleet-inspector {
   const semonAnalyticsPath = "/v1/semon/analytics";
   function savedSemonAnalytics(unavailable) {
     const hit = cachedSnapshot(semonAnalyticsPath);
-    return { data: hit?.data ?? null, unavailable, observedAt: hit?.cachedAt ?? null };
+    return { data: hit?.data ?? null, unavailable, observedAt: hit?.cachedAt ?? null, missing: !unavailable && hit?.data === null };
   }
   async function readSemonAnalytics() {
     if (cacheOnly) {
@@ -5916,12 +5947,13 @@ dialog.fleet-inspector {
       return savedSemonAnalytics(cacheOffline);
     }
     try {
-      return { data: await readLive(semonAnalyticsPath), unavailable: false };
+      const data = await readLive(semonAnalyticsPath);
+      return { data, unavailable: false, observedAt: null, missing: false };
     } catch (error) {
       if (error.sessionEnded) throw error;
       if (error.status === 404) {
         remember(semonAnalyticsPath, null);
-        return { data: null, unavailable: false };
+        return { data: null, unavailable: false, observedAt: null, missing: true };
       }
       await hydrated;
       return savedSemonAnalytics(true);
@@ -5944,8 +5976,8 @@ dialog.fleet-inspector {
       group("div", "lineup", note(`${timing} · worker ${minuteDuration(task.workerActiveMinutes)}`), el("span", usd)));
   }
 
-  function tasksBoard(board) {
-    let filter = "all";
+  function tasksBoard(board, entry) {
+    let filter = entry.taskFilter ?? "all";
     let expanded = false;
     let previous;
     let snapshot;
@@ -5958,7 +5990,7 @@ dialog.fleet-inspector {
     list.id = "task-rows";
     toggle.setAttribute("aria-controls", list.id);
     const filters = segments([["all", "All"], ["late", "Past ETA"], ["open", "Open"], ["done", "Done"]], filter, (key) => {
-      filter = key;
+      entry.taskFilter = filter = key;
       expanded = false;
       render();
     }, "Task filter");
@@ -5988,6 +6020,11 @@ dialog.fleet-inspector {
       }
       const { totals, generatedAt, tasks, windowDays } = snapshot;
       const pastEta = tasks.filter(({ isPastEta }) => isPastEta).length;
+      const eligible = tasks.filter((task) => (task.status === "done" || task.closedAt != null)
+        && Number.isFinite(task.actualWallClockMinutes) && task.actualWallClockMinutes >= 0
+        && Number.isFinite(task.estimateMinutes) && task.estimateMinutes > 0);
+      const actualSum = eligible.reduce((sum, task) => sum + task.actualWallClockMinutes, 0);
+      const estimateSum = eligible.reduce((sum, task) => sum + task.estimateMinutes, 0);
       const observed = age(generatedAt);
       observed.dataset.at = generatedAt;
       board.replaceChildren(heading, group("p", "muted description", el("span", `Semon tasks v1 · ${windowDays}d · Observed `), observed),
@@ -5995,8 +6032,9 @@ dialog.fleet-inspector {
         analyticsKpis(
           kpi("Planned work", percent(totals.plannedShare), totals.taskCount
             ? `${number(totals.plannedCount)} planned · ${number(totals.unplannedCount)} unplanned` : "No tasks recorded yet"),
-          kpi("Estimate accuracy", totals.estimateMinutes > 0 ? `${(totals.actualWallClockMinutes / totals.estimateMinutes).toFixed(2)}×` : "—",
-            totals.estimateMinutes > 0 ? `Actual vs estimate across ${number(totals.taskCount)} tasks` : "No task estimates recorded yet"),
+          kpi("Estimate accuracy", eligible.length ? `${(actualSum / estimateSum).toFixed(2)}×` : "—",
+            eligible.length ? `Actual vs estimate across ${number(eligible.length)} completed ${eligible.length === 1 ? "task" : "tasks"}`
+              : "Insufficient data — no completed tasks with both actual and estimate"),
           kpi("Past ETA", number(pastEta), pastEta > 0 ? `${number(pastEta)} past target ETA, needs update` : "All tracked tasks within ETA")),
         filters, list, empty, toggle);
       render();
@@ -6150,7 +6188,7 @@ dialog.fleet-inspector {
     const bulletin = el("div");
     const tasks = group("section", "band stack task-board");
     tasks.hidden = true;
-    const renderTasks = tasksBoard(tasks);
+    const renderTasks = tasksBoard(tasks, entry);
     body.append(overview, tasks);
 
     function render(focusQuiet = false) {

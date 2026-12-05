@@ -28,8 +28,9 @@ Checkpoints feed with filters by checkpoint kind and safe evidence links. Both f
 content while offline or after a 502 response, and identify when the displayed data is saved.
 
 The `#lanes › Tasks` board reads Semon `tasks` v1. It summarizes planned work, estimate accuracy
-(actual wall time divided by estimates), and tasks past their ETA. Status filters show all tasks,
-Past ETA, open, or done. Each task shows a status pill, a Planned/Unplanned pill, its lane when it
+(total actual wall time divided by total estimated time for completed tasks with both values), and
+tasks past their ETA. Status filters show all tasks, Past ETA, open, or done. Each task shows a
+status pill, a Planned/Unplanned pill, its lane when it
 can be matched to a T3 lane owner, task ID, opened age, timing and worker active duration, plus
 canonical USD pricing status: `exact`, `partly priced`, or `not priced`. The API returns up to 100 tasks,
 prioritizing past-ETA tasks first,

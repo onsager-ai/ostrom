@@ -1,6 +1,5 @@
 const cacheTtlMs = 30_000;
 export const SEMON_MATERIALIZE_RESTART_ALERT_RULE = "SemonMaterializeDaemonRestartLoop";
-export const SEMON_MATERIALIZE_RESTART_THRESHOLD_1H = 3;
 const semonMaterializeRestartsQuery = 'increase(fleet_systemd_unit_restarts_total{scope="user",unit="semon-materialize-daemon.service"}[1h])';
 const queries = {
   diskPct: '100*(1-node_filesystem_avail_bytes{mountpoint="/"}/node_filesystem_size_bytes{mountpoint="/"})',
@@ -32,8 +31,8 @@ export type HostMetricsReadout = {
 };
 export type SemonMaterializeDaemonMetrics = {
   host: string | null;
-  restarts1h: number;
-  alertThreshold1h: number;
+  restarts1h: number | null;
+  alertThreshold1h: number | null;
   alertRule: string;
   alertActive: boolean;
   exceedsThreshold: boolean;
@@ -56,24 +55,35 @@ function vectorSample(entry: unknown) {
   return { host, value: raw === null ? NaN : Number(raw) };
 }
 
-function summarizeMaterializeRestarts(entries: unknown[], alerts: HostAlertSummary[]): SemonMaterializeDaemonMetrics | null {
+type RestartRule = { threshold: number | null; state: "inactive" | "pending" | "firing" | null };
+
+function summarizeMaterializeRestarts(entries: unknown[], alerts: HostAlertSummary[], ruleInfo: RestartRule | null): SemonMaterializeDaemonMetrics | null {
   let max: ReturnType<typeof vectorSample> | undefined;
   for (const entry of entries) {
     const sample = vectorSample(entry);
     if (Number.isFinite(sample.value) && sample.value >= 0 && (max === undefined || sample.value > max.value)) max = sample;
   }
-  if (max === undefined) return null;
-  const { host, value } = max;
-  const alertThreshold1h = SEMON_MATERIALIZE_RESTART_THRESHOLD_1H;
   const alertRule = SEMON_MATERIALIZE_RESTART_ALERT_RULE;
-  const alertActive = alerts.some((alert) => alert.name === alertRule);
-  const exceedsThreshold = value > alertThreshold1h;
+  const activeAlert = alerts.find((alert) => alert.name === alertRule);
+  const alertActive = Boolean(activeAlert) || ruleInfo?.state === "firing";
+  const alertThreshold1h = ruleInfo?.threshold ?? null;
+  const firingCause = activeAlert?.summary ?? "Alert firing: Semon materialize daemon restart loop";
+  if (max === undefined) {
+    return alertActive ? {
+      host: activeAlert?.host ?? null, restarts1h: null, alertThreshold1h, alertRule, alertActive, exceedsThreshold: true,
+      cause: firingCause,
+    } : null;
+  }
+  const { host, value } = max;
+  const aboveThreshold = alertThreshold1h !== null && value > alertThreshold1h;
+  const exceedsThreshold = alertActive || aboveThreshold;
   const rounded = Math.round(value);
-  const restartCount = rounded === 0 ? "<1 restart" : `${rounded} restart${rounded === 1 ? "" : "s"}`;
-  const cause = alertActive ? `Alert firing: exceeds ${alertThreshold1h} restarts in 1h`
-    : exceedsThreshold ? `Above ${alertThreshold1h} restarts/1h threshold (alert pending)`
-    : value > 0 ? `${restartCount} in 1h, below >${alertThreshold1h} alert threshold`
-    : `0 restarts in 1h (alert fires above ${alertThreshold1h}/1h)`;
+  const restartCount = rounded === 0 && value > 0 ? "<1 restart" : `${rounded} restart${rounded === 1 ? "" : "s"}`;
+  const cause = alertActive ? activeAlert?.summary ?? (alertThreshold1h === null ? firingCause
+    : `Alert firing: rule triggers above ${alertThreshold1h} restarts in 1h`)
+    : alertThreshold1h === null ? `${restartCount} in 1h (alert rule threshold unavailable)`
+    : aboveThreshold ? `Above ${alertThreshold1h} restarts/1h threshold${ruleInfo?.state === "pending" ? " (alert pending)" : ""}`
+    : `${restartCount} in 1h (alert fires above ${alertThreshold1h}/1h)`;
   return { host, restarts1h: Math.round(value * 100) / 100, alertThreshold1h, alertRule, alertActive, exceedsThreshold, cause };
 }
 
@@ -98,6 +108,25 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
       throw new Error("Expected a Prometheus instant vector");
     }
     return data["result"];
+  }
+
+  async function readRestartRule(): Promise<RestartRule | null> {
+    const response = fields(await getJson(`${prometheus}/api/v1/rules`, { type: "alert" }));
+    const groups = fields(response?.["data"])?.["groups"];
+    if (response?.["status"] !== "success" || !Array.isArray(groups)) return null;
+    for (const group of groups) {
+      const rules = fields(group)?.["rules"];
+      if (!Array.isArray(rules)) continue;
+      const rule = rules.map(fields).find((entry) => entry?.["name"] === SEMON_MATERIALIZE_RESTART_ALERT_RULE);
+      if (!rule) continue;
+      const threshold = Number(label(rule["query"])?.match(/>\s*(\d+(?:\.\d+)?)/)?.[1]);
+      const state = rule["state"];
+      return {
+        threshold: Number.isFinite(threshold) ? threshold : null,
+        state: state === "inactive" || state === "pending" || state === "firing" ? state : null,
+      };
+    }
+    return null;
   }
 
   async function readAlerts(): Promise<HostAlertSummary[]> {
@@ -141,9 +170,10 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
     if (!prometheus && !alertmanager) return null;
     const at = now.getTime();
     if (cached && at >= cached.at && at - cached.at < cacheTtlMs) return cached.result;
-    pending ??= Promise.all([readHosts(), readAlerts(), prometheus ? vector(semonMaterializeRestartsQuery).catch(() => []) : []])
-      .then(([hosts, alerts, restarts]) => ({
-        observedAt: now.toISOString(), hosts, alerts, semonMaterializeDaemon: summarizeMaterializeRestarts(restarts, alerts),
+    pending ??= Promise.all([readHosts(), readAlerts(), prometheus ? vector(semonMaterializeRestartsQuery).catch(() => []) : [],
+      prometheus ? readRestartRule().catch(() => null) : null])
+      .then(([hosts, alerts, restarts, rule]) => ({
+        observedAt: now.toISOString(), hosts, alerts, semonMaterializeDaemon: summarizeMaterializeRestarts(restarts, alerts, rule),
       }), () => null)
       .then((result) => {
         cached = { at, result };

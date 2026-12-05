@@ -232,14 +232,13 @@ if (!candidateUrl || !output || !candidateSha || !baseSha || !process.env.DUHEM_
 }
 
 const viewports = [[360, 800], [390, 844], [430, 932], [728, 900], [1280, 900]];
-const journeyViewports = viewports.filter(([width]) => [390, 430, 1280].includes(width));
+const journeyViewports = viewports.filter(([width]) => [360, 390, 430, 1280].includes(width));
 const colorSchemes = ["light", "dark"];
 function statesFor(selectedFlows, widths) {
   return selectedFlows.flatMap(([flow, hash, settle]) => widths.flatMap(([width, height]) =>
     colorSchemes.map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme }))));
 }
 const chromiumStates = statesFor(flows, viewports);
-const chromiumJourneyViewports = viewports.filter(([width]) => [360, 390, 430, 1280].includes(width));
 const webkitStates = statesFor(flows.filter(([flow]) => ["home", "lanes", "analytics"].includes(flow)), journeyViewports);
 
 // Earlier dashboard versions have one scrolling page. Their Analytics sample is already complete.
@@ -551,7 +550,7 @@ async function runBrowser(type, states, sizes, visual) {
 }
 
 const [{ candidate, base }, { candidate: webkitReport }] = await Promise.all([
-  runBrowser(chromium, chromiumStates, chromiumJourneyViewports, true),
+  runBrowser(chromium, chromiumStates, journeyViewports, true),
   runBrowser(webkit, webkitStates, journeyViewports, false),
 ]);
 const pairs = chromiumStates.map(({ flow, width, height, colorScheme }, index) => ({
