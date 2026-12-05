@@ -20,7 +20,7 @@ import {
   sanitizeClientRequestId, validateConfirmation, validatePairingTokenExpiry,
 } from "./m4-write-policy.ts";
 import type { OperatorAction, OperatorAuditAction, OperatorConfirmation, PolicyErrorCode, ServerWritePolicyConfig, VerifiedDecisionOwner, VerifiedOwnerActor } from "./m4-write-policy.ts";
-import { migrate } from "./migrations.ts";
+import { migrate, parseT3OwnerParts } from "./migrations.ts";
 import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, PairingCredential, SendDeliveryMode } from "./orchestrator-adapter.ts";
 import { isOwnerPageAlert } from "./policy-alert-routing.ts";
@@ -232,21 +232,11 @@ export function t3AgentId(hostId: string, environmentId: string, threadId: strin
   return JSON.stringify(["t3", hostId, environmentId, threadId]);
 }
 
-function t3OwnerParts(id: string): [string, string, string] | null {
-  let value: unknown;
-  try { value = JSON.parse(id); }
-  catch { return null; }
-  if (!Array.isArray(value) || value.length !== 4 || value[0] !== "t3") return null;
-  const [host, env, thread] = value.slice(1) as unknown[];
-  const valid = (part: unknown): part is string => typeof part === "string" && part !== "" && part === part.trim();
-  return valid(host) && valid(env) && valid(thread) ? [host, env, thread] : null;
-}
-
 function laneOwner({ ownerAgentId, ownerHost, ownerEnvId, ownerThreadId }: SetLaneRosterInput): LaneOwner | undefined {
   if (ownerAgentId != null) nonEmpty(ownerAgentId, "ownerAgentId");
   if (ownerHost === undefined && ownerEnvId === undefined && ownerThreadId === undefined) {
     if (ownerAgentId === undefined) return undefined;
-    const parts = ownerAgentId === null ? null : t3OwnerParts(ownerAgentId);
+    const parts = ownerAgentId === null ? null : parseT3OwnerParts(ownerAgentId);
     return { ownerAgentId, ownerHost: parts?.[0] ?? null, ownerEnvId: parts?.[1] ?? null, ownerThreadId: parts?.[2] ?? null };
   }
 
@@ -257,7 +247,7 @@ function laneOwner({ ownerAgentId, ownerHost, ownerEnvId, ownerThreadId }: SetLa
     throw new PlatformValidationError("ownerHost, ownerEnvId and ownerThreadId must be trimmed");
   }
   const id = t3AgentId(ownerHost, ownerEnvId, ownerThreadId);
-  const parts = typeof ownerAgentId === "string" ? t3OwnerParts(ownerAgentId) : null;
+  const parts = typeof ownerAgentId === "string" ? parseT3OwnerParts(ownerAgentId) : null;
   if (ownerAgentId !== undefined && (parts === null || t3AgentId(...parts) !== id)) {
     throw new PlatformValidationError("ownerAgentId must match ownerHost, ownerEnvId and ownerThreadId");
   }

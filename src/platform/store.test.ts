@@ -151,6 +151,9 @@ test("migration 48 preserves lane and goal rows and backfills legacy T3 owner co
     ["fixture-empty-env", JSON.stringify(["t3", "fixture-host", "", "fixture-thread-empty-env"])],
     ["fixture-numeric-thread", JSON.stringify(["t3", "fixture-host", "fixture-env", 42])],
     ["fixture-untrimmed", JSON.stringify(["t3", "fixture-host", " fixture-env ", "fixture-thread-untrimmed"])],
+    ["fixture-nbsp-host", JSON.stringify(["t3", "\u00a0fixture-host", "fixture-env", "fixture-thread-nbsp"])],
+    ["fixture-emspace-env", JSON.stringify(["t3", "fixture-host", "fixture-env\u2003", "fixture-thread-emspace"])],
+    ["fixture-bom-thread", JSON.stringify(["t3", "fixture-host", "fixture-env", "\ufefffixture-thread-bom"])],
   ] as const;
   const malformedLanes = malformedOwners.map(([slug, ownerId]) => {
     store.upsertAgent({ id: ownerId, hostId: "fixture-host", externalRef: slug, role: "manager", connectorKind: "t3", label: slug, status: "idle" });
