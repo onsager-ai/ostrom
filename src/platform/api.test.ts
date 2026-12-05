@@ -1031,7 +1031,7 @@ test("friction API records and updates retro actions and validates filters and p
 });
 
 test("lane detail returns scoped live records, joined PR checks and a bounded timeline", async (t) => {
-  const { client, store } = await fixture(t, undefined, { OSTROM_LANE_REPO_ALIASES: '{"crawlab":["crawlab-pro"]}' });
+  const { client, store } = await fixture(t, undefined, { OSTROM_LANE_REPO_ALIASES: '{"crawlab":["crawlab-pro","crawlab-docs"]}' });
   const now = new Date();
   const at = (hoursAgo: number) => new Date(now.getTime() - hoursAgo * 3_600_000).toISOString();
   const lane = store.createLane({ slug: "crawlab", name: "Crawlab" });

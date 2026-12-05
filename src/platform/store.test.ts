@@ -2619,7 +2619,8 @@ test("windowed Factory KPIs use half-open timestamps and retain hourly source co
   store.upsertOwnerInteractionRollup(input);
   const metrics = store.readFactoryMetricsForRange(options);
   assert.equal(metrics.hourlyAvailable, true);
-  assert.equal(metrics.s5BaselinePerBucket, 2.2);
+  assert.equal(metrics.s5BaselinePerBucket, null);
+  assert.equal(store.readFactoryMetricsForRange(options, undefined, { perDay: 53, label: "Nov", source: null }).s5BaselinePerBucket, 2.2);
   assert.deepEqual(metrics.series, [
     { bucket: "2026-11-30T08", label: "11-30 08:00", partial: false, mergedPrs: 1, completedGoals: 0, shippedUnits: 1,
       pricedUsd: null, pricedSteps: null, unpricedSteps: null, costPerUnit: null,
