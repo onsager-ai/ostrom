@@ -1361,6 +1361,7 @@ dialog.fleet-inspector {
   }
   let cacheOnly = false;
   let cacheOffline = false;
+  let optimisticFeedRead = false;
   let cacheOldest = Infinity;
   let cacheScope = null;
   let scopeConfirmed = false;
@@ -1659,13 +1660,16 @@ dialog.fleet-inspector {
   }
   // Paints a view from the snapshot cache before the network answers. Every request issues its reads up front,
   // so the cache-only window closes before this returns and the renders land in microtasks, ahead of the first paint.
-  function renderCached(snapshot) {
+  function renderCached(snapshot, downgrade = false) {
     const offline = Boolean(snapshot.offline || navigator.onLine === false);
     // A cold Access launch waits for the live identity unless the network is unavailable.
     if (proxyAuth && !scopeConfirmed && !offline) return;
     if (!snapshots.size) return;
+    const retry = snapshot.retry;
+    const unavailable = offline || Boolean(retry);
     cacheOnly = true;
-    cacheOffline = offline;
+    cacheOffline = unavailable;
+    optimisticFeedRead = false;
     cacheOldest = Infinity;
     let pending;
     try {
@@ -1677,19 +1681,25 @@ dialog.fleet-inspector {
       cacheOffline = false;
     }
     const cachedAt = cacheOldest;
+    const optimistic = optimisticFeedRead;
     return Promise.allSettled(pending).then((results) => {
-      if (snapshot !== activeView || sessionEnded || (!offline && snapshot.offline)) return;
-      if (snapshot.updatedAt != null && !(offline && snapshot.optimisticCache)) return;
+      if (snapshot !== activeView || sessionEnded || (!unavailable && snapshot.offline)) return;
+      if (snapshot.updatedAt != null && !(downgrade && snapshot.retry === retry)) return;
       results.forEach((result, index) => {
         if (result.status !== "fulfilled") return;
-        snapshot.loads[index].render(result.value);
-        snapshot.loads[index].shown = true;
+        const load = snapshot.loads[index];
+        try {
+          load.render(result.value);
+          load.shown = true;
+        } catch {
+          // A malformed saved response cannot be rendered by this load.
+        }
       });
       if (snapshot.loads.some(({ shown }) => shown)) {
         if (snapshot.loads.some(({ target, shown }) => target && shown)) byId("view").dataset.viewReady = snapshot.viewKey;
         trackedFreshness = extractFreshness(results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []));
         snapshot.updatedAt = cachedAt;
-        snapshot.optimisticCache = !offline;
+        snapshot.optimisticCache = optimistic;
         if (snapshot.retry) showRefreshFailure(snapshot, ...snapshot.retry);
         updateSnapshotAge();
         restorePage(snapshot, false);
@@ -1864,18 +1874,24 @@ dialog.fleet-inspector {
     if (freshnessSheet.open) renderFreshnessSheet(sources);
     activeView?.updateCountdowns?.();
   }
-  function showRefreshFailure(snapshot, error, delay) {
+  function showRefreshFailure(snapshot, error, delay, isRenderError) {
     const banner = byId("snapshot-banner");
     const cached = snapshot.updatedAt != null;
-    snapshot.offline = navigator.onLine === false || error.offline || !error.status || [502, 503, 504].includes(error.status);
+    snapshot.offline = !isRenderError &&
+      (navigator.onLine === false || error.offline || !error.status || [502, 503, 504].includes(error.status));
     const retryIn = `retrying in ${delay / 1000}s.`;
-    const failure = !error.status || error.status >= 500 ? "Could not reach the platform." : errorMessage(error);
+    const failure = isRenderError ? "Could not display the dashboard."
+      : !error.status || error.status >= 500 ? "Could not reach the platform." : errorMessage(error);
     const savedTime = cached && new Date(snapshot.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     banner.textContent = snapshot.offline && cached
       ? `Offline · data from ${savedTime} · ${retryIn}`
       : `${cached ? "Stale data" : "Dashboard unavailable"} — ${retryIn} ${failure}`;
     banner.classList.toggle("calm", cached);
     banner.hidden = false;
+    if (!isRenderError && snapshot.optimisticCache) {
+      snapshot.optimisticCache = false;
+      void renderCached(snapshot, true);
+    }
   }
   async function refreshView() {
     if (!activeView || sessionEnded) return;
@@ -1885,9 +1901,11 @@ dialog.fleet-inspector {
     lastRefresh = Date.now();
     scheduleRefresh(refreshInterval);
     byId("sync-line").hidden = false;
+    let isRenderError = false;
     try {
       const results = await Promise.all(snapshot.loads.map(({ request }) => request()));
       if (generation !== refreshGeneration) return;
+      isRenderError = true;
       const focused = document.activeElement;
       snapshot.loads.forEach((load, index) => {
         load.render(results[index]);
@@ -1909,14 +1927,14 @@ dialog.fleet-inspector {
       const delay = retryDelays[retryIndex];
       retryIndex = Math.min(retryIndex + 1, retryDelays.length - 1);
       scheduleRefresh(delay);
-      snapshot.retry = [error, delay];
-      showRefreshFailure(snapshot, error, delay);
+      snapshot.retry = [error, delay, isRenderError];
+      showRefreshFailure(snapshot, ...snapshot.retry);
       const unavailable = snapshot.offline ? "Unavailable offline." : `Unavailable — retrying in ${delay / 1000}s.`;
       for (const { target, shown, fail } of snapshot.loads) {
         fail?.(error, unavailable, shown);
         if (!shown) target?.replaceChildren(loadError(unavailable));
       }
-      if (snapshot.offline && (snapshot.updatedAt == null || snapshot.optimisticCache)) void renderCached(snapshot);
+      if (snapshot.offline && snapshot.updatedAt == null) void renderCached(snapshot);
       updateSnapshotAge();
     } finally {
       if (generation === refreshGeneration) {
@@ -5749,7 +5767,10 @@ dialog.fleet-inspector {
     return { items, unavailable, cached: unavailable && items.length > 0, observedAt: saved?.observedAt ?? null };
   }
   async function readFeed(path) {
-    if (cacheOnly) return savedFeed(path, cacheOffline);
+    if (cacheOnly) {
+      optimisticFeedRead = !cacheOffline;
+      return savedFeed(path, cacheOffline);
+    }
     try {
       const result = await readLive(path, { prepare(items) {
         if (!Array.isArray(items)) throw new Error("Invalid feed response.");

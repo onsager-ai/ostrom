@@ -3058,17 +3058,20 @@ for (const populated of [false, true]) {
 
       held.resolve({ ok: false, status: 502 });
       await browserTurn();
+      const saved = view.querySelector(selector);
+      assert(saved, hash);
       if (populated) {
-        const saved = view.querySelector(selector);
-        assert(saved, hash);
         assert.match(previewText(saved), item, hash);
         assert.match(previewText(saved), warning, hash);
+      } else {
+        assert.match(previewText(saved), /unavailable right now/, hash);
+        assert.doesNotMatch(previewText(saved), /No checkpoints logged yet\./, hash);
       }
     }
   });
 }
 
-test("a warm tab shows saved feed freshness when the view refresh fails before its feed responds", async () => {
+test("a warm tab shows saved feed freshness when another endpoint returns HTTP 500 before its feed responds", async () => {
   const { feeds, responseFor } = populatedFeedFixture();
   let now = Date.now();
   class FixtureDate extends Date {
@@ -3093,9 +3096,13 @@ test("a warm tab shows saved feed freshness when the view refresh fails before i
   revalidating = true;
   browser.navigate("#lanes");
   await browserTurn();
-  assert.doesNotMatch(previewText(view), /live update unavailable/);
-  held.resolve({ ok: false, status: 502 });
+  const optimistic = view.querySelector(".lane-feed");
+  assert(optimistic);
+  assert.match(previewText(optimistic), /Review the release/);
+  assert.doesNotMatch(previewText(optimistic), /live update unavailable/);
+  held.resolve({ ok: false, status: 500 });
   await browserTurn();
+  assert.match(previewText(browser.element("snapshot-banner")), /Stale data/);
   const saved = view.querySelector(".lane-feed");
   assert(saved);
   assert.match(previewText(saved), /Showing saved announcements · Updated .+ · live update unavailable/);
