@@ -1223,7 +1223,17 @@ ${operatorAuditIndexesAndTriggers}
     owner_thread_id = json_extract(owner_agent_id, '$[3]')
   WHERE CASE WHEN json_valid(owner_agent_id) THEN
     json_type(owner_agent_id) = 'array' AND json_array_length(owner_agent_id) = 4
+    AND json_type(owner_agent_id, '$[0]') = 'text'
     AND json_extract(owner_agent_id, '$[0]') = 't3'
+    AND json_type(owner_agent_id, '$[1]') = 'text'
+    AND json_extract(owner_agent_id, '$[1]') <> ''
+    AND json_extract(owner_agent_id, '$[1]') = trim(json_extract(owner_agent_id, '$[1]'), char(9, 10, 11, 12, 13, 32))
+    AND json_type(owner_agent_id, '$[2]') = 'text'
+    AND json_extract(owner_agent_id, '$[2]') <> ''
+    AND json_extract(owner_agent_id, '$[2]') = trim(json_extract(owner_agent_id, '$[2]'), char(9, 10, 11, 12, 13, 32))
+    AND json_type(owner_agent_id, '$[3]') = 'text'
+    AND json_extract(owner_agent_id, '$[3]') <> ''
+    AND json_extract(owner_agent_id, '$[3]') = trim(json_extract(owner_agent_id, '$[3]'), char(9, 10, 11, 12, 13, 32))
   ELSE 0 END;
   `,
 ];

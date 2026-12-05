@@ -147,6 +147,15 @@ test("migration 48 preserves lane and goal rows and backfills legacy T3 owner co
   const opaqueOwner = store.upsertAgent({ id: "fixture-opaque-owner", hostId: "fixture-host", externalRef: "fixture-thread-2",
     role: "manager", connectorKind: "codex", label: "Fixture opaque owner", status: "idle" });
   const legacy = store.createLane({ slug: "fixture-legacy", name: "Fixture legacy", ownerAgentId: opaqueOwner.id });
+  const malformedOwners = [
+    ["fixture-empty-env", JSON.stringify(["t3", "fixture-host", "", "fixture-thread-empty-env"])],
+    ["fixture-numeric-thread", JSON.stringify(["t3", "fixture-host", "fixture-env", 42])],
+    ["fixture-untrimmed", JSON.stringify(["t3", "fixture-host", " fixture-env ", "fixture-thread-untrimmed"])],
+  ] as const;
+  const malformedLanes = malformedOwners.map(([slug, ownerId]) => {
+    store.upsertAgent({ id: ownerId, hostId: "fixture-host", role: "manager", connectorKind: "t3", label: slug, status: "idle" });
+    return { ownerId, lane: store.createLane({ slug, name: slug, ownerAgentId: ownerId, status: "active" }) };
+  });
   const goal = store.setGoal({ laneId: lane.id, statement: "Preserve this goal", metricName: "checks", metricTarget: 1 });
   dropRosterMigration(db);
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 47);
@@ -159,6 +168,17 @@ test("migration 48 preserves lane and goal rows and backfills legacy T3 owner co
     parkedReason: null, projectPaths: [], repositories: [], silentThresholdHours: null,
   });
   assert.deepEqual(migrated.getLaneBySlug(legacy.slug), legacy);
+  for (const { ownerId, lane: malformedLane } of malformedLanes) {
+    const expected = { ...malformedLane, ownerAgentId: ownerId, ownerHost: null, ownerEnvId: null, ownerThreadId: null,
+      role: "lane", parkedReason: null, projectPaths: [], repositories: [], silentThresholdHours: null };
+    assert.deepEqual(migrated.getLaneBySlug(malformedLane.slug), expected);
+    migrated.setLaneRoster(malformedLane.slug, { ownerAgentId: ownerId });
+    assert.deepEqual(migrated.getLaneBySlug(malformedLane.slug), expected);
+  }
+  const nudgeCandidates = migrated.readLaneNudgeCandidates({ now: new Date(Date.now() + 48 * 3600_000) }).candidates;
+  for (const { lane: malformedLane } of malformedLanes) {
+    assert(!nudgeCandidates.some(({ slug }) => slug === malformedLane.slug));
+  }
   assert.deepEqual(migrated.getLatestGoal(lane.id), goal);
   assert(db.prepare("PRAGMA foreign_key_list(lane)").all().some((fk) => fk["from"] === "owner_agent_id" && fk["table"] === "agent"));
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
