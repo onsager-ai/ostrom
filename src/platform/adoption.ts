@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
 import {
   isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri,
   loadAdoptionKirznerConfig, loadAdoptionKirznerToken, validateAdoptionToken,
@@ -380,6 +383,7 @@ export interface KirznerCollectionOptions {
   tokenFile: string | undefined;
   capturedAt: string;
   mode: "full" | "posts" | "pages";
+  allowUnconfiguredPosts?: true;
 }
 
 export async function syncKirznerAdoption(
@@ -390,6 +394,7 @@ export async function syncKirznerAdoption(
   const includePosts = mode !== "pages" && config !== null && (config.actors.length > 0 || config.uris.length > 0);
   const includePages = mode !== "posts" && config !== null && config.projects.length > 0;
   if (config === null || (mode !== "full" && !includePosts && !includePages)) {
+    if (mode === "posts" && options.allowUnconfiguredPosts && configFile === undefined && tokenFile === undefined) return {};
     if (mode !== "full" || tokenFile !== undefined) throw new Error("Kirzner monitoring collection is unconfigured for this command");
     return {};
   }
@@ -420,4 +425,272 @@ export function publishedPostLines(
       + `${adoptionValue(latest.likeCount, wow?.likeCount)} likes · ${adoptionValue(latest.repostCount, wow?.repostCount)} reposts · `
       + `${adoptionValue(latest.replyCount, wow?.replyCount)} replies · ${adoptionValue(latest.quoteCount, wow?.quoteCount)} quotes`),
   ];
+}
+
+type RssFeed = { slug: string; label: string; url: string; lang: string };
+type BlueskyFeed = { actor: string; label: string; limit: number };
+type AdoptionFeedsConfig = { rss: RssFeed[]; bluesky: BlueskyFeed[] };
+
+const maxFeedItems = 100;
+const maxFeedBytes = 2 * 1024 * 1024;
+
+export async function loadAdoptionFeedsConfig(
+  path?: string, env: NodeJS.ProcessEnv = process.env,
+): Promise<AdoptionFeedsConfig | null> {
+  const file = path ?? env["OSTROM_ADOPTION_FEEDS_PATH"];
+  if (!file?.trim()) return null;
+  const encoded = await readFile(file, "utf8").catch(() => { throw new Error("cannot read adoption feeds config"); });
+  let value: unknown;
+  try {
+    value = JSON.parse(encoded);
+  } catch {
+    throw new Error("invalid JSON in adoption feeds config");
+  }
+  const { rss: rawRss = [], bluesky: rawBluesky = [] } = object(value);
+  const rss = array(rawRss);
+  const bluesky = array(rawBluesky);
+  if (rss.length + bluesky.length > 20) throw new Error("at most 20 adoption feeds are allowed");
+  const config = {
+    rss: rss.map((entry) => {
+      const { slug, label, url, lang } = object(entry);
+      if (!isAdoptionSlug(slug)) throw new Error("invalid RSS feed slug");
+      if (!isAdoptionPublicationUrl(url) || new URL(url).protocol !== "https:" || new URL(url).hash) {
+        throw new Error("invalid RSS feed URL: expected HTTPS without credentials or a fragment");
+      }
+      return { slug, url, label: requiredText(label), lang: requiredText(lang) };
+    }),
+    bluesky: bluesky.map((entry) => {
+      const { actor, label, limit = 20 } = object(entry);
+      if (!isBlueskyActor(actor)) throw new Error("invalid Bluesky feed actor");
+      if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > maxFeedItems) {
+        throw new Error("invalid Bluesky feed limit: expected an integer from 1 to 100");
+      }
+      return { actor: isBlueskyHandle(actor) ? actor.toLowerCase() : actor, label: requiredText(label), limit };
+    }),
+  };
+  if (new Set(config.rss.map(({ slug }) => slug)).size !== rss.length
+    || new Set(config.bluesky.map(({ actor }) => actor)).size !== bluesky.length) {
+    throw new Error("adoption feeds must have unique slugs or actors");
+  }
+  return config;
+}
+
+const xmlEntities: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+function xmlText(value: string): string {
+  return value.replace(/&(amp|lt|gt|quot|apos|#\d{1,7}|#x[\da-fA-F]{1,6});/g, (entity, key: string) => {
+    if (!key.startsWith("#")) return xmlEntities[key]!;
+    const hex = key.startsWith("#x");
+    const point = Number.parseInt(key.slice(hex ? 2 : 1), hex ? 16 : 10);
+    return point > 0 && point <= 0x10ffff && (point < 0xd800 || point > 0xdfff)
+      ? String.fromCodePoint(point) : entity;
+  });
+}
+
+function rssCampaign({ slug }: RssFeed): string {
+  return `feed:rss:${slug}`;
+}
+
+function blueskyCampaign({ actor }: BlueskyFeed): string {
+  return `feed:bluesky:${actor}`;
+}
+
+export function parseFeedPublications(xml: string, feed: RssFeed, capturedAt: string): AdoptionPublicationEvent[] {
+  const events = new Map<string, AdoptionPublicationEvent>();
+  const stack: string[] = [];
+  // Each repeated attribute starts with whitespace and consumes a complete quoted value.
+  const tag = /<(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
+  const attributes = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let entryPath: string[] = [];
+  let sawContainer = false;
+  let items = 0;
+  let fields = new Map<string, string>();
+  let field = "";
+  let atomLink = "";
+  let position = 0;
+
+  function append(value: string) {
+    if (field && items <= maxFeedItems) fields.set(field, (fields.get(field) ?? "") + value);
+  }
+
+  function finishEntry() {
+    if (items > maxFeedItems) return;
+    const rss = entryPath.length === 3;
+    const title = plainText(fields.get("title"));
+    const postedUrl = rss ? fields.get("link")?.trim() : atomLink.trim();
+    if (!title || !isAdoptionPublicationUrl(postedUrl)) return;
+    const identity = fields.get(rss ? "guid" : "id")?.trim() || postedUrl;
+    const postedAt = fields.get(rss ? "pubDate" : "published")?.trim() || fields.get("updated")?.trim();
+    const postId = createHash("sha256").update(identity).digest("hex");
+    const campaignId = rssCampaign(feed);
+    events.set(postId, {
+      externalId: `${campaignId}:${postId}`, campaignId, campaignSlug: feed.slug, postId, postSlug: postId,
+      title, channel: "blog", lang: feed.lang, mode: "rss", status: "posted", targetUrl: null, postedUrl,
+      postedAt: postedAt ? new Date(postedAt).toJSON() : null, capturedAt,
+    });
+  }
+
+  while (position < xml.length) {
+    if (xml[position] !== "<") {
+      const next = xml.indexOf("<", position);
+      const text = xml.slice(position, next === -1 ? xml.length : next);
+      if (stack.length === 0 && text.trim()) throw new Error("invalid RSS or Atom XML");
+      append(xmlText(text));
+      position += text.length;
+      continue;
+    }
+    const special = xml.startsWith("<![CDATA[", position) ? ["<![CDATA[", "]]>"] as const
+      : xml.startsWith("<!--", position) ? ["<!--", "-->"] as const
+      : xml.startsWith("<?", position) ? ["<?", "?>"] as const : null;
+    if (special !== null) {
+      const [open, close] = special;
+      const start = position + open.length;
+      const end = xml.indexOf(close, start);
+      if (end === -1 || (open === "<![CDATA[" && stack.length === 0)) throw new Error("invalid RSS or Atom XML");
+      if (open === "<![CDATA[") append(xml.slice(start, end));
+      position = end + close.length;
+      continue;
+    }
+    tag.lastIndex = position;
+    const match = tag.exec(xml);
+    if (match === null) throw new Error("invalid RSS or Atom XML");
+    const [, closing, name = "", rawAttributes = "", selfClosing] = match;
+    position = tag.lastIndex;
+    if (!closing) {
+      if (stack.length === 0) {
+        if (entryPath.length !== 0) throw new Error("invalid RSS or Atom XML");
+        if (name === "rss") entryPath = ["rss", "channel", "item"];
+        else if (name === "feed" || name.endsWith(":feed")) entryPath = [name, name.replace(/feed$/, "entry")];
+        else throw new Error("expected an RSS or Atom feed");
+      }
+      if (stack.length === 64) throw new Error("RSS or Atom nesting limit exceeded");
+      stack.push(name);
+      if (stack.length === entryPath.length - 1 && stack.every((part, index) => part === entryPath[index])) {
+        sawContainer = true;
+      }
+      if (stack.length === entryPath.length && stack.every((part, index) => part === entryPath[index])) {
+        items++;
+        fields = new Map();
+        atomLink = "";
+      }
+      if (items > 0 && items <= maxFeedItems && stack.length === entryPath.length + 1
+        && entryPath.every((part, index) => part === stack[index])) {
+        const prefix = entryPath[0]!.slice(0, entryPath[0]!.lastIndexOf(":") + 1);
+        field = name.startsWith(prefix) ? name.slice(prefix.length) : "";
+        if (field === "link" && entryPath.length === 2 && !atomLink) {
+          const attrs = new Map([...rawAttributes.matchAll(attributes)].map(([, key, double, single]) =>
+            [key!, xmlText(double ?? single ?? "")]));
+          const rel = attrs.get("rel");
+          const href = attrs.get("href")?.trim();
+          if ((rel === undefined || rel === "alternate") && isAdoptionPublicationUrl(href)) atomLink = href;
+        }
+      }
+    }
+    if (closing || selfClosing) {
+      if (stack[stack.length - 1] !== name || (closing && (rawAttributes || selfClosing))) {
+        throw new Error("invalid RSS or Atom XML");
+      }
+      if (stack.length === entryPath.length + 1) field = "";
+      if (stack.length === entryPath.length && stack.every((part, index) => part === entryPath[index])) finishEntry();
+      stack.pop();
+    }
+  }
+  if (!sawContainer || stack.length !== 0) throw new Error("invalid RSS or Atom XML");
+  return [...events.values()];
+}
+
+export function parseBlueskyFeedPublications(value: unknown, feed: BlueskyFeed, capturedAt: string): AdoptionPublicationEvent[] {
+  const entries = array(object(value)["feed"]).slice(0, feed.limit);
+  const campaignId = blueskyCampaign(feed);
+  const events = new Map<string, AdoptionPublicationEvent>();
+  for (const entry of entries) {
+    try {
+      const row = object(entry);
+      if (row["reason"] != null && object(row["reason"])["$type"] === "app.bsky.feed.defs#reasonRepost") continue;
+      const { uri, author, record } = object(row["post"]);
+      const { did, handle } = object(author);
+      if (!isBlueskyHandle(handle) || (isBlueskyHandle(feed.actor) ? handle.toLowerCase() !== feed.actor.toLowerCase() : did !== feed.actor)
+        || !isBlueskyPostUri(uri)) continue;
+      const rkey = uri.slice(uri.lastIndexOf("/") + 1);
+      if (!/^[\w.:-]{1,512}$/.test(rkey) || rkey === "." || rkey === "..") continue;
+      const { text, createdAt, langs, reply } = object(record);
+      if (reply != null) continue;
+      events.set(uri, {
+        externalId: uri, campaignId, campaignSlug: feed.actor, postId: uri, postSlug: rkey,
+        title: plainText(text) ?? feed.label, channel: "bluesky",
+        lang: Array.isArray(langs) && typeof langs[0] === "string" ? langs[0] : "und",
+        mode: "bluesky_feed", status: "posted", targetUrl: null,
+        postedUrl: `https://bsky.app/profile/${handle}/post/${rkey}`, postedAt: timestamp(createdAt), capturedAt,
+      });
+    } catch {
+      // Skip malformed entries while processing the remaining author posts.
+    }
+  }
+  return [...events.values()];
+}
+
+async function readFeed(fetcher: typeof fetch, url: string): Promise<string> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const response = await fetcher(url, { redirect: "error", signal });
+  if (!response.ok || Number(response.headers.get("content-length")) > maxFeedBytes) {
+    await response.body?.cancel();
+    throw new Error(response.ok ? "feed response exceeds 2 MiB" : `feed returned HTTP ${response.status}`);
+  }
+  if (!response.body) throw new Error("feed returned an empty body");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const chunks: string[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxFeedBytes) throw new Error("feed response exceeds 2 MiB");
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+export async function syncFeedPublications(
+  store: PlatformStore, configFile: string | undefined, capturedAt: string,
+  env: NodeJS.ProcessEnv = process.env, fetcher: typeof fetch = fetch,
+) {
+  const config = await loadAdoptionFeedsConfig(configFile, env);
+  if (config === null) return null;
+  const observedAt = adoptionCaptureTime(capturedAt);
+  const failed: { slug: string; reason: string }[] = [];
+  let publications = 0;
+  async function sync(campaignId: string, collect: () => Promise<AdoptionPublicationEvent[]>) {
+    try {
+      const events = await collect();
+      store.recordPublicationEvents(events, { feedCampaignId: campaignId });
+      publications += events.length;
+    } catch (error) {
+      failed.push({ slug: campaignId, reason: error instanceof Error ? error.message : "collection failed" });
+    }
+  }
+  for (const feed of config.rss) {
+    await sync(rssCampaign(feed), async () => parseFeedPublications(await readFeed(fetcher, feed.url), feed, observedAt));
+  }
+  for (const feed of config.bluesky) {
+    const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed");
+    url.search = new URLSearchParams({ actor: feed.actor, limit: String(feed.limit), filter: "posts_no_replies" }).toString();
+    await sync(blueskyCampaign(feed), async () => {
+      const body = await readFeed(fetcher, url.href);
+      let value: unknown;
+      try {
+        value = JSON.parse(body);
+      } catch {
+        throw new Error("invalid Bluesky feed JSON");
+      }
+      return parseBlueskyFeedPublications(value, feed, observedAt);
+    });
+  }
+  return { publications, failed };
 }

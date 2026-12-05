@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 
+import type { T3ThreadListItem } from "../connectors/t3/index.ts";
 import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository } from "./config.ts";
@@ -215,6 +216,12 @@ function operatorAuditFromRow(row: OperatorAuditRow): OperatorAuditEntry {
 
 export type CreateLaneInput = OptionalFields<Omit<Lane, "createdAt" | "updatedAt">, "id" | "status" | "ownerAgentId" | "priorityRank">;
 export type UpdateLaneInput = Partial<Pick<Lane, "name" | "status" | "ownerAgentId" | "priorityRank">>;
+type T3LaneOwnerThread = Pick<T3ThreadListItem, "threadId" | "title" | "parentThreadId" |
+  "relationshipToParent" | "delegatedFrom" | "settled"> & { archived?: boolean };
+
+export function t3AgentId(hostId: string, environmentId: string, threadId: string): string {
+  return JSON.stringify(["t3", hostId, environmentId, threadId]);
+}
 export type SetGoalInput = OptionalFields<Omit<Goal, "updatedAt" | "completedAt">, "id" | "metricUnit" | "metricCurrent" | "metricSource" | "weekStart" | "weeklyPlan" | "approvedDecisionId"> & { metricSource?: string | null };
 export interface CompleteGoalOptions {
   weekStart?: string;
@@ -1108,6 +1115,9 @@ function isExternalInboxTrialDatabase(db: DatabaseSync): boolean {
 }
 
 export class PlatformStore {
+  private readonly t3LaneOwnerLists = new Map<string, {
+    environmentId: string; threads: readonly T3LaneOwnerThread[]; completeThreadList: boolean;
+  }>();
   private readonly db: DatabaseSync;
   private readonly clock: () => Date | string;
   private inbox: ExternalInboxStore | undefined;
@@ -1807,8 +1817,13 @@ export class PlatformStore {
     });
   }
 
-  recordPublicationEvents(events: readonly AdoptionPublicationEvent[]): void {
+  recordPublicationEvents(events: readonly AdoptionPublicationEvent[], { feedCampaignId }: { feedCampaignId?: string } = {}): void {
     this.transaction(() => {
+      const feedPrefix = "feed:";
+      if ((feedCampaignId !== undefined && !feedCampaignId.startsWith(feedPrefix)) || events.some(({ campaignId }) =>
+        feedCampaignId === undefined ? campaignId.startsWith(feedPrefix) : campaignId !== feedCampaignId)) {
+        throw new PlatformValidationError("invalid campaign for publication replacement");
+      }
       const upsert = this.db.prepare(`INSERT INTO adoption_publication_event
         (external_id, campaign_id, campaign_slug, post_id, post_slug, title, channel, lang, mode, status,
           target_url, posted_url, posted_at, captured_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1823,9 +1838,10 @@ export class PlatformStore {
         upsert.run(event.externalId, event.campaignId, event.campaignSlug, event.postId, event.postSlug, event.title,
           event.channel, event.lang, event.mode, event.status, event.targetUrl, event.postedUrl, event.postedAt, event.capturedAt);
       }
-      this.db.prepare(`DELETE FROM adoption_publication_event WHERE (campaign_id, post_id, channel) NOT IN (
+      const scope = feedCampaignId === undefined ? "substr(campaign_id, 1, 5) <> ?" : "campaign_id = ?";
+      this.db.prepare(`DELETE FROM adoption_publication_event WHERE ${scope} AND (campaign_id, post_id, channel) NOT IN (
         SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?))`)
-        .run(JSON.stringify(events.map(({ campaignId, postId, channel }) => [campaignId, postId, channel])));
+        .run(feedCampaignId ?? feedPrefix, JSON.stringify(events.map(({ campaignId, postId, channel }) => [campaignId, postId, channel])));
     });
   }
 
@@ -2307,6 +2323,55 @@ export class PlatformStore {
 
   listLanes(): Lane[] {
     return this.all<Lane>(`SELECT ${laneColumns} FROM lane ORDER BY priority_rank, slug`);
+  }
+
+  syncLaneOwnersFromT3(hostId: string, environmentId: string, threads: readonly T3LaneOwnerThread[],
+    { completeThreadList = true } = {}):
+    { laneSlug: string; previousOwnerAgent: string | null; nextOwnerAgent: string }[] {
+    this.t3LaneOwnerLists.set(hostId, { environmentId, threads, completeThreadList });
+    return this.transaction(() => {
+      const hosts = this.listT3HostStates();
+      // Wait for the initial listings before deciding that a title is unique.
+      if (hosts.some((host) => host.connectionState === "connecting" || (host.connectionState === "connected"
+        && this.t3LaneOwnerLists.get(host.hostId)?.environmentId !== host.environmentId))) return [];
+      const online = new Map(hosts.filter((host) => host.connectionState === "connected")
+        .map((host) => [host.hostId, host.environmentId]));
+      const matches = new Map<string, string[]>();
+      for (const [listedHost, list] of this.t3LaneOwnerLists) {
+        if (listedHost !== hostId && online.get(listedHost) !== list.environmentId) continue;
+        for (const thread of list.threads) {
+          if (thread.archived || thread.settled || thread.parentThreadId !== null
+            || thread.relationshipToParent !== null || thread.delegatedFrom) continue;
+          const title = thread.title.trim().toLowerCase();
+          const candidates = matches.get(title) ?? [];
+          candidates.push(t3AgentId(listedHost, list.environmentId, thread.threadId));
+          matches.set(title, candidates);
+        }
+      }
+      const updates: { laneSlug: string; previousOwnerAgent: string | null; nextOwnerAgent: string }[] = [];
+      for (const lane of this.listLanes()) {
+        if (lane.status !== "active") continue;
+        const candidates = matches.get(lane.name.trim().toLowerCase());
+        if (candidates?.length !== 1) continue;
+        const nextOwnerAgent = candidates[0]!;
+        if (lane.ownerAgentId) {
+          const owner = this.getAgent(lane.ownerAgentId);
+          if (owner?.connectorKind !== "t3") continue;
+          const ownerList = this.t3LaneOwnerLists.get(owner.hostId);
+          if (ownerList === undefined) continue;
+          const ref = owner.externalRef;
+          const slash = ref.indexOf("/");
+          if (slash >= 0 && ref.slice(0, slash) !== ownerList.environmentId) continue;
+          const threadId = slash >= 0 ? ref.slice(slash + 1) : ref;
+          const previous = ownerList.threads.find((thread) => thread.threadId === threadId);
+          if (previous === undefined ? !ownerList.completeThreadList : !previous.archived && !previous.settled) continue;
+        }
+        if (this.getAgent(nextOwnerAgent) === null) continue;
+        this.updateLane(lane.slug, { ownerAgentId: nextOwnerAgent });
+        updates.push({ laneSlug: lane.slug, previousOwnerAgent: lane.ownerAgentId, nextOwnerAgent });
+      }
+      return updates;
+    });
   }
 
   updateLaneStatus(id: string, status: LaneStatus): Lane {

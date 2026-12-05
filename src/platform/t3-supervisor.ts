@@ -5,6 +5,7 @@ import type {
   T3MilestoneEvent, T3MilestoneName, T3ReadToolArgs, T3ThreadListItem, T3ThreadPR,
 } from "../connectors/t3/index.ts";
 import type { PlatformT3Host } from "./config.ts";
+import { t3AgentId } from "./store.ts";
 import type { PlatformStore, T3HostUpdate, T3PrInput, T3ThreadSnapshot, T3WaitInput } from "./store.ts";
 import type { AgentStatus, JsonValue, RunStatus, T3HostState } from "./types.ts";
 
@@ -41,10 +42,6 @@ function rpcSignal(signal?: AbortSignal): AbortSignal {
 function hostUpdate(host: PlatformT3Host, connectionState: T3HostState["connectionState"]): T3HostUpdate {
   return { hostId: host.id, label: host.label, mcpUrl: host.mcpUrl, webUrl: host.webUrl ?? null,
     originNamespace: host.originNamespace ?? null, connectionState };
-}
-
-function agentId(hostId: string, environmentId: string, threadId: string): string {
-  return JSON.stringify(["t3", hostId, environmentId, threadId]);
 }
 
 function runId(agent: string, externalRunId: string): string {
@@ -151,7 +148,7 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
   const status: AgentStatus = thread.archived ? "offline"
     : waitingFor !== null ? "waiting"
     : isRunning(thread.status) ? "active" : "idle";
-  const id = agentId(context.host.id, context.environmentId, threadId);
+  const id = t3AgentId(context.host.id, context.environmentId, threadId);
   const runs: T3ThreadSnapshot["runs"] = recentRuns.map((run) => {
     const runStatus: RunStatus = run.status === "waiting"
       ? waitingFor === null ? "interrupted" : waitingFor === "input" ? waitingStatus : "running"
@@ -208,7 +205,7 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
   const { signal, threadLimit = 500, listPageLimit = 40 } = opts;
   const environment = await client.readEnvironment({}, rpcSignal(signal));
   const context = contextFor(store, host, environment.environmentId);
-  const listed = new Map<string, T3ThreadListItem>();
+  const listed = new Map<string, T3ThreadListItem & { archived?: boolean }>();
   async function listThreads(filters: Pick<T3ReadToolArgs["t3_thread_list"], "settled" | "statuses">) {
     let cursor: number | null = null;
     for (let page = 0; page < listPageLimit; page++) {
@@ -238,7 +235,7 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
     agent.status === "active" || agent.status === "waiting").map((agent) => agent.id));
   const watched = new Set(store.listT3ThreadPrs(host.id).filter((pr) => pr.watching).map((pr) => pr.threadId));
   const previousLatest = store.listT3LatestRunRefs(host.id);
-  const idFor = (threadId: string) => agentId(host.id, environment.environmentId, threadId);
+  const idFor = (threadId: string) => t3AgentId(host.id, environment.environmentId, threadId);
   const active = (thread: T3ThreadListItem) => isRunning(thread.status) || thread.status === "waiting";
   const changed = (thread: T3ThreadListItem) => thread.latestRunId != null
     && previousLatest.get(idFor(thread.threadId)) !== thread.latestRunId;
@@ -277,7 +274,7 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
     }
   }
   signal?.throwIfAborted();
-  return store.reconcileT3Host({
+  const state = store.reconcileT3Host({
     ...hostUpdate(host, "connected"), environmentId: environment.environmentId, serverVersion: environment.serverVersion,
     ...(opts.tokenExpiresAt === undefined ? {} : { tokenExpiresAt: opts.tokenExpiresAt }),
     ...(!opts.activeOnly || partialCoverage ? { partialCoverage } : {}),
@@ -291,6 +288,15 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
     ...(opts.anchors === undefined ? {} : { anchors: opts.anchors }),
     ...(opts.resetCursors === undefined ? {} : { resetCursors: opts.resetCursors }),
   });
+  if (!opts.activeOnly && !partialCoverage) {
+    const statuses = new Map(snapshots.map(({ threadId, agent }) => [threadId, agent.status]));
+    store.syncLaneOwnersFromT3(host.id, environment.environmentId, [...listed.values()].map((thread) => ({
+      ...thread,
+      archived: thread.archived === true
+        || (statuses.get(thread.threadId) ?? knownAgents.get(idFor(thread.threadId))?.status) === "offline",
+    })), { completeThreadList: fullCursor === null });
+  }
+  return state;
 }
 
 class CursorGap extends Error {
@@ -501,7 +507,7 @@ async function applyEvent(client: T3McpClient, store: PlatformStore, context: Th
   store.applyT3Event(hostId, name, cursor, occurredAt, snapshot ?? undefined, () => {
     if (threadId === null) return;
     if (snapshot === null) {
-      store.markT3ThreadRemoved(hostId, threadId, agentId(hostId, context.environmentId, threadId));
+      store.markT3ThreadRemoved(hostId, threadId, t3AgentId(hostId, context.environmentId, threadId));
       return;
     }
     switch (event.type) {

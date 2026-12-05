@@ -7,7 +7,8 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import { adoptionSnapshot, adoptionTraffic, blueskyDid, blueskyHandle, blueskyPost, blueskyProfile, blueskyUri, publicationEvent, vercelPageView } from "./adoption.fixture.ts";
-import { collectAdoptionProduct, collectKirznerAdoption, offsetDay } from "./adoption.ts";
+import { collectAdoptionProduct, collectKirznerAdoption, loadAdoptionFeedsConfig, offsetDay,
+  parseBlueskyFeedPublications, parseFeedPublications, syncFeedPublications } from "./adoption.ts";
 import { collectKirznerSocketPath, PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { loadAdoptionKirznerConfig, loadAdoptionKirznerToken, loadAdoptionProducts, loadAdoptionTokens } from "./config.ts";
@@ -621,4 +622,117 @@ test("pages-only and posts-only collection preserve the SQLite cache on a failed
   assert.equal(await run("--posts-only", async () => Response.json({ ...emptyKirznerSummary, publications: [] }), flags), 0);
   assert.deepEqual(store.readAdoptionSummary(capturedAt), before);
   assert.doesNotMatch(output.join(""), /fixture-monitoring-token/);
+});
+
+const rssFeed = { slug: "blog", label: "Engineering Blog", url: "https://example.test/rss.xml", lang: "en" };
+const blueskyFeed = { actor: "example.bsky.social", label: "Official Bluesky", limit: 20 };
+const rssXml = `<?xml version="1.0"?>
+<rss version="2.0"><channel>
+  <item><title><![CDATA[Release <one> & two]]>
+    &amp; &#51;&#127;</title>
+    <link>https://example.test/post?a=1&amp;b=2</link><guid>stable-id</guid>
+    <pubDate>Mon, 30 Nov 2026 04:05:00 GMT</pubDate>
+  </item>
+  <item><title>Unsafe link</title><link>javascript:alert(1)</link></item>
+  <item><title>Credentials</title><link>https://fixture-user@example.test/post</link></item>
+</channel></rss>`;
+
+test("RSS publications decode XML text, validate links, and keep stable GUID identities", () => {
+  const events = parseFeedPublications(rssXml, rssFeed, capturedAt);
+  assert.equal(events.length, 1);
+  const [post] = events;
+  assert.equal(post?.title, "Release <one> & two & 3");
+  assert.equal(post?.postedUrl, "https://example.test/post?a=1&b=2");
+  assert.equal(post?.postedAt, "2026-11-30T04:05:00.000Z");
+  assert.equal(post?.campaignId, "feed:rss:blog");
+  assert.equal(post?.channel, "blog");
+  assert.equal(post?.mode, "rss");
+  assert.equal(parseFeedPublications(rssXml.replace("/post?", "/moved?"), rssFeed, capturedAt)[0]?.postId, post?.postId);
+  assert.throws(() => parseFeedPublications('<!DOCTYPE rss [<!ENTITY custom "value">]>' + rssXml, rssFeed, capturedAt),
+    /invalid RSS or Atom XML/);
+});
+
+test("Atom publications use the alternate link and fall back to the updated timestamp", () => {
+  const atom = `<a:feed xmlns:a="http://www.w3.org/2005/Atom">
+    <a:entry><a:title>Keeping &quot;names&quot; &#x1F680;</a:title><a:id>urn:example:entry</a:id>
+      <a:link rel="self" href="https://example.test/entry.xml" />
+      <a:link href='https://example.test/entry?x=1&amp;y=2' rel='alternate' />
+      <a:updated>2026-11-30T06:05:00+02:00</a:updated>
+    </a:entry>
+  </a:feed>`;
+  const [entry] = parseFeedPublications(atom, rssFeed, capturedAt);
+  assert.equal(entry?.title, 'Keeping "names" 🚀');
+  assert.equal(entry?.postedUrl, "https://example.test/entry?x=1&y=2");
+  assert.equal(entry?.postedAt, "2026-11-30T04:05:00.000Z");
+  assert.deepEqual(parseFeedPublications("<feed/>", rssFeed, capturedAt), []);
+  const items = Array.from({ length: 101 }, (_, index) =>
+    `<item><title>Post ${index}</title><link>https://example.test/${index}</link></item>`).join("");
+  assert.equal(parseFeedPublications(`<rss><channel>${items}</channel></rss>`, rssFeed, capturedAt).length, 100);
+});
+
+const authorPost = {
+  uri: "at://did:plc:example/app.bsky.feed.post/post-key",
+  author: { handle: blueskyFeed.actor, did: "did:plc:example" },
+  record: { text: " An original post ", langs: ["en"], createdAt: capturedAt },
+};
+
+test("Bluesky author publications exclude reposts, replies and other authors", () => {
+  const original = { post: authorPost };
+  const repost = { post: { ...authorPost, uri: authorPost.uri + "-repost" },
+    reason: { $type: "app.bsky.feed.defs#reasonRepost" } };
+  const reply = { post: { ...authorPost, record: { ...authorPost.record, reply: {} } } };
+  const other = { post: { ...authorPost, author: { ...authorPost.author, handle: "other.bsky.social" } } };
+  const malformed = { post: { ...authorPost, uri: authorPost.uri + "?" } };
+  const events = parseBlueskyFeedPublications({ feed: [repost, reply, other, malformed, original] }, blueskyFeed, capturedAt);
+  assert.equal(events.length, 1);
+  assert.equal(events[0]?.campaignId, "feed:bluesky:example.bsky.social");
+  assert.equal(events[0]?.mode, "bluesky_feed");
+  assert.equal(events[0]?.title, "An original post");
+  assert.equal(events[0]?.postedUrl, "https://bsky.app/profile/example.bsky.social/post/post-key");
+});
+
+test("direct feed configuration is optional and enforces source URL and size limits", async (t) => {
+  const path = join(await directory(t), "feeds.json");
+  assert.equal(await loadAdoptionFeedsConfig(undefined, {}), null);
+  const env = { OSTROM_ADOPTION_FEEDS_PATH: path };
+  const save = (config: unknown) => writeFile(path, JSON.stringify(config));
+  await save({ rss: [rssFeed], bluesky: [blueskyFeed] });
+  assert.deepEqual(await loadAdoptionFeedsConfig(undefined, env), { rss: [rssFeed], bluesky: [blueskyFeed] });
+  for (const url of ["http://example.test/feed", "https://fixture-user@example.test/feed", "javascript:alert(1)"]) {
+    await save({ rss: [{ ...rssFeed, url }] });
+    await assert.rejects(loadAdoptionFeedsConfig(path, {}), /invalid RSS feed URL/);
+  }
+  await save({ rss: Array(21).fill(rssFeed) });
+  await assert.rejects(loadAdoptionFeedsConfig(path, {}), /at most 20/);
+  for (const limit of [0, 1.5, 101]) {
+    await save({ bluesky: [{ ...blueskyFeed, limit }] });
+    await assert.rejects(loadAdoptionFeedsConfig(path, {}), /invalid Bluesky feed limit/);
+  }
+});
+
+test("direct feed sync preserves failed sources and still refreshes other sources", async (t) => {
+  const path = join(await directory(t), "feeds.json");
+  await writeFile(path, JSON.stringify({ rss: [rssFeed], bluesky: [blueskyFeed] }));
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  store.recordPublicationEvents([publicationEvent()]);
+  let oversized = false;
+  const fetcher: typeof fetch = async (input, init) => {
+    assert.equal(init?.redirect, "error");
+    assert.ok(init?.signal);
+    const url = new URL(String(input));
+    if (url.href === rssFeed.url) return new Response(oversized ? new Uint8Array(2 * 1024 * 1024 + 1) : rssXml);
+    assert.equal(url.origin, "https://public.api.bsky.app");
+    assert.equal(url.pathname, "/xrpc/app.bsky.feed.getAuthorFeed");
+    assert.equal(url.searchParams.get("actor"), blueskyFeed.actor);
+    assert.equal(url.searchParams.get("limit"), "20");
+    assert.equal(url.searchParams.get("filter"), "posts_no_replies");
+    return Response.json({ feed: oversized ? [] : [{ post: authorPost }] });
+  };
+  assert.deepEqual(await syncFeedPublications(store, path, capturedAt, {}, fetcher), { publications: 2, failed: [] });
+  oversized = true;
+  assert.deepEqual(await syncFeedPublications(store, path, capturedAt, {}, fetcher), {
+    publications: 0, failed: [{ slug: "feed:rss:blog", reason: "feed response exceeds 2 MiB" }],
+  });
+  assert.deepEqual(store.readAdoptionSummary().publications.map(({ campaignId }) => campaignId), ["launch", "feed:rss:blog"]);
 });

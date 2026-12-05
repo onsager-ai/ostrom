@@ -17,7 +17,7 @@ import { pilotAttemptFixture, pilotHost, pilotReport, pilotSha } from "./pilot-a
 import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
-import { DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError, calendarZone } from "./store.ts";
+import { DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformStore, PlatformValidationError, calendarZone, t3AgentId } from "./store.ts";
 import { repositoriesForLane } from "./repo-aliases.ts";
 import type { CreateDecisionInput, T3HostUpdate, T3PrInput } from "./store.ts";
 import { telegramAuditActions } from "./telegram-protocol.ts";
@@ -371,6 +371,22 @@ test("publication sync upserts by campaign, post and channel and prunes missing 
   assert.deepEqual(store.readAdoptionSummary().publications, []);
 });
 
+test("each direct feed replaces only its own rows while Kirzner replaces its own publications", (t) => {
+  const store = memory(t);
+  const kirzner = publicationEvent();
+  const rss = publicationEvent({ campaignId: "feed:rss:blog", channel: "blog", mode: "rss" });
+  const bluesky = publicationEvent({ campaignId: "feed:bluesky:example.bsky.social", mode: "bluesky_feed" });
+  store.recordPublicationEvents([kirzner]);
+  store.recordPublicationEvents([rss], { feedCampaignId: rss.campaignId });
+  store.recordPublicationEvents([bluesky], { feedCampaignId: bluesky.campaignId });
+  assert.deepEqual(store.readAdoptionSummary().publications, [bluesky, rss, kirzner]);
+  store.recordPublicationEvents([]);
+  assert.deepEqual(store.readAdoptionSummary().publications, [bluesky, rss]);
+  store.recordPublicationEvents([kirzner]);
+  store.recordPublicationEvents([], { feedCampaignId: rss.campaignId });
+  assert.deepEqual(store.readAdoptionSummary().publications, [bluesky, kirzner]);
+});
+
 test("migration 14 adds strict page view snapshots and keeps existing adoption data", (t) => {
   const { store, db, path } = disk(t);
   const snapshot = adoptionSnapshot();
@@ -643,6 +659,99 @@ function laneWithOwner(store: PlatformStore, slug: string, externalRef: string) 
     externalRef, label: "Manager", status: "active" });
   return store.createLane({ slug, name: slug, ownerAgentId: owner.id });
 }
+
+test("lane owners bind to unique T3 threads and hand over when their local thread closes", (t) => {
+  const store = memory(t);
+  store.createLane({ slug: "blog", name: " Blog " });
+  store.createLane({ slug: "paused", name: "Paused", status: "paused" });
+  const register = (threadId: string, title: string) => {
+    const id = t3AgentId("east", "env-east", threadId);
+    store.upsertAgent({ id, role: "manager", connectorKind: "t3", hostId: "east",
+      externalRef: `env-east/${threadId}`, label: title, status: "idle" });
+    return { id, threadId, title, parentThreadId: null, relationshipToParent: null, archived: false, settled: false };
+  };
+  const old = register("old", "BLOG");
+  const next = register("next", "blog");
+  const last = register("last", "blog");
+  const final = register("final", "blog");
+  const child = { ...register("child", "blog"), parentThreadId: "old" };
+  const paused = register("paused", "Paused");
+  const sync = (threads: Parameters<PlatformStore["syncLaneOwnersFromT3"]>[2]) =>
+    store.syncLaneOwnersFromT3("east", "env-east", threads);
+  assert.deepEqual(sync([old, child, paused]), [{ laneSlug: "blog", previousOwnerAgent: null, nextOwnerAgent: old.id }]);
+  assert.equal(store.assertLaneOwnerThread("blog", "env-east/old").ownerAgentId, old.id);
+  assert.equal(store.getLaneBySlug("paused")?.ownerAgentId, null);
+  // An owner can still be live after its title changes.
+  assert.deepEqual(sync([{ ...old, title: "Renamed" }, next]), []);
+  assert.deepEqual(sync([{ ...old, archived: true }, next]),
+    [{ laneSlug: "blog", previousOwnerAgent: old.id, nextOwnerAgent: next.id }]);
+  assert.deepEqual(sync([{ ...next, settled: true }, last]),
+    [{ laneSlug: "blog", previousOwnerAgent: next.id, nextOwnerAgent: last.id }]);
+  assert.deepEqual(sync([last, final]), []);
+  assert.deepEqual(store.syncLaneOwnersFromT3("east", "env-east", [final], { completeThreadList: false }), []);
+  assert.deepEqual(sync([final]), [{ laneSlug: "blog", previousOwnerAgent: last.id, nextOwnerAgent: final.id }]);
+});
+
+function laneOwnerHosts(store: PlatformStore) {
+  const register = (hostId: string, threadId: string) => {
+    const environmentId = `env-${hostId}`;
+    const id = t3AgentId(hostId, environmentId, threadId);
+    store.upsertAgent({ id, role: "manager", connectorKind: "t3", hostId,
+      externalRef: `${environmentId}/${threadId}`, label: "Blog", status: "idle" });
+    store.upsertT3HostState({ hostId, environmentId, label: hostId, originNamespace: null,
+      mcpUrl: `https://${hostId}.example.test/mcp`, connectionState: "connecting" });
+    return { id, threadId, title: "Blog", parentThreadId: null, relationshipToParent: null, settled: false };
+  };
+  const sync = (hostId: string, threads: Parameters<PlatformStore["syncLaneOwnersFromT3"]>[2]) => {
+    const host = store.listT3HostStates().find((state) => state.hostId === hostId)!;
+    store.upsertT3HostState({ ...host, connectionState: "connected" });
+    return store.syncLaneOwnersFromT3(hostId, `env-${hostId}`, threads);
+  };
+  return { register, sync };
+}
+
+test("lane owner sync respects duplicate titles across hosts and preserves an owner on another host", (t) => {
+  const store = memory(t);
+  const { register, sync } = laneOwnerHosts(store);
+  const east = register("east", "one");
+  const west = register("west", "two/manager");
+  store.createLane({ slug: "blog", name: "Blog" });
+  assert.deepEqual(sync("east", [east]), []);
+  assert.deepEqual(sync("west", [west]), []);
+  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, null);
+  assert.deepEqual(sync("east", [{ ...east, title: "Renamed" }]),
+    [{ laneSlug: "blog", previousOwnerAgent: null, nextOwnerAgent: west.id }]);
+  assert.deepEqual(sync("west", [{ ...west, title: "Renamed" }]), []);
+  assert.deepEqual(sync("east", [east]), []);
+  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, west.id);
+});
+
+test("the last host to reconcile binds a unique lane owner from the first host's listing", (t) => {
+  const store = memory(t);
+  const { register, sync } = laneOwnerHosts(store);
+  const east = register("east", "one");
+  register("west", "two");
+  store.createLane({ slug: "blog", name: "Blog" });
+
+  assert.deepEqual(sync("east", [east]), []);
+  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, null);
+  assert.deepEqual(sync("west", []),
+    [{ laneSlug: "blog", previousOwnerAgent: null, nextOwnerAgent: east.id }]);
+  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, east.id);
+});
+
+test("lane owner sync hands over to another host when the cached owner thread is archived", (t) => {
+  const store = memory(t);
+  const { register, sync } = laneOwnerHosts(store);
+  const east = register("east", "one/manager");
+  const west = register("west", "two");
+  store.createLane({ slug: "blog", name: "Blog", ownerAgentId: east.id });
+
+  assert.deepEqual(sync("east", [{ ...east, archived: true }]), []);
+  assert.deepEqual(sync("west", [west]),
+    [{ laneSlug: "blog", previousOwnerAgent: east.id, nextOwnerAgent: west.id }]);
+  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, west.id);
+});
 
 test("migration 44 preserves lanes and makes checkpoints append-only in SQLite", (t) => {
   const { store, db, path } = disk(t);
