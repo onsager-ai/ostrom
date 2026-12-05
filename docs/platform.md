@@ -76,6 +76,34 @@ The dashboard service verifies the edge-issued Cloudflare Access JWT locally wit
 `OSTROM_PROMETHEUS_URL` and `OSTROM_ALERTMANAGER_URL`; the `hostMetrics` readout is cached for 30
 seconds and unavailable metrics do not block dashboard reads.
 
+The optional `semonMaterializeDaemon` field in `hostMetrics` reads the Prometheus restart counter
+for Semon's materialize daemon:
+
+```promql
+increase(fleet_systemd_unit_restarts_total{scope="user",unit="semon-materialize-daemon.service"}[1h])
+```
+
+More than 3 restarts in an hour activates `SemonMaterializeDaemonRestartLoop`. A missing
+Prometheus result leaves this optional readout unavailable and does not block dashboard reads.
+
+`GET /v1/semon/analytics` includes a bounded `tasks` summary from Semon `tasks` v1 (up to 100 task
+rows and 100 lane summaries) and a compact `spend` summary. Task rows are enriched with a lane by
+matching T3 owner-agent `externalRef`, `replyCount`, and canonical `pricingStatus` (`exact`,
+`partly_priced`, or `not_priced`). The spend summary carries the snapshot, totals, and pricing
+coverage rather than returning the full source report.
+
+`AnalyticsSummary["quality"]["feedbackLoops"]` is computed from existing Semon task and pilot
+reports, Ostrom owner-decision records, and GitHub merge records joined to dispatches. It reports
+Worker session duration, owner decision wait, task turnaround, and dispatch-to-merge durations for
+the requested range and its prior comparison range, including median, p90, sample count, and a
+cause. No separate feedback-loop store is added.
+
+Provenance #5 adds seven-day freshness for dated quality audits. `parseQualityAuditAsOf` parses each
+audit's `asOf`; `qualityAuditFreshness` selects the latest valid timestamp and reports whether it is
+within seven days. `/v1/analytics/summary` exposes this as `quality.auditFreshness`. When
+`OSTROM_QUALITY_AUDITS_PATH` is set, `sourceFreshness` also includes `quality:audits` in the
+`quality` group, with the audit age or the reason it is missing, unreadable, or stale.
+
 The `#lane/<slug>` view includes that lane's Checkpoints, and `#lanes` includes active
 Announcements. Home has a compact announcement strip. Checkpoint and announcement feeds retain
 their saved data when offline or when a live request returns 502.
