@@ -4434,7 +4434,7 @@ export class PlatformStore {
         if (cursor === null) this.db.prepare("DELETE FROM t3_cursor WHERE host_id = ? AND event_type = ?").run(host.hostId, name);
         else this.setT3Cursor(host.hostId, name, cursor);
       }
-      this.applyT3ThreadBatch(snapshots, opts.observedAt);
+      if (snapshots.length > 0) this.applyT3ThreadBatch(snapshots, opts.observedAt);
       for (const { threadId, agentId } of opts.removedThreads ?? []) this.markT3ThreadRemoved(host.hostId, threadId, agentId);
       if (opts.listedAgentIds !== undefined) {
         const listed = JSON.stringify(opts.listedAgentIds);
