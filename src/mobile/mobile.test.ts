@@ -22,6 +22,7 @@ function fixtureDecision(fields: Partial<Decision> = {}): Decision {
     id: "release", laneId: null, authority: "owner", category: "release", urgency: "blocking_today", status: "pending",
     title: "Release approval", recommendation: "Ship after the smoke check.", options: [],
     evidence: null, requestedBy: "Platform", decidedBy: null, answer: null, rationale: null, supersededById: null,
+    chosenOption: null, followUpGoalId: null, followUpGoalStatus: null,
     createdAt: timestamp, decidedAt: null, ...fields,
   };
 }

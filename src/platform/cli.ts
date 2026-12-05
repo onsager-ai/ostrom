@@ -113,6 +113,7 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
   daemon dashboard [--socket <path>] [--port <port>]  (default 0: pick an available port)
                    [--public-url <https://...> [--token-file <path>]
                     [--cf-access-team-domain <https://...> --cf-access-aud <audience>]
+                    [--hayek-cf-access-aud <audience>]
                     [--allowed-decision-origins <https://origin[,https://origin...]>]]
                    [--review-dir <path>]
                    (allowed decision origins default to OSTROM_ALLOWED_DECISION_ORIGINS; OSTROM_REVIEW_DIR overrides the review directory default)
@@ -304,7 +305,7 @@ const commands = new Map<string, { operands: number; optionalOperand?: boolean; 
   ["digest", { operands: 0, flags: "window" }],
   ["status-mcp", { operands: 0, flags: "public-url port state-dir" }],
   ["status-mcp-approve", { operands: 0, flags: "state-dir ttl-sec" }],
-  ["dashboard", { operands: 0, flags: "port public-url token-file cf-access-team-domain cf-access-aud allowed-decision-origins review-dir" }],
+  ["dashboard", { operands: 0, flags: "port public-url token-file cf-access-team-domain cf-access-aud hayek-cf-access-aud allowed-decision-origins review-dir" }],
   ["serve", { operands: 0, flags: "hosts-config tokens-dir connector-listen connector-host github-poll-ms semon-bin tracked-repos-file t3-state-db local-host-id repo-merge-poll-ms owner-interaction-poll-ms" }],
 ]);
 
@@ -1130,22 +1131,27 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       const tokenFile = flags.get("--token-file");
       const teamDomain = flags.get("--cf-access-team-domain");
       const aud = flags.get("--cf-access-aud");
+      const hayekAud = flags.get("--hayek-cf-access-aud") ?? env["OSTROM_HAYEK_ACCESS_AUD"];
+      const hayekTeamDomain = teamDomain ?? env["OSTROM_HAYEK_ACCESS_TEAM_DOMAIN"] ?? env["OSTROM_CF_ACCESS_TEAM_DOMAIN"];
       const reviewDir = (flags.get("--review-dir") ?? env["OSTROM_REVIEW_DIR"])?.trim() || undefined;
       const decisionOrigins = (flags.get("--allowed-decision-origins") ?? env["OSTROM_ALLOWED_DECISION_ORIGINS"] ?? "").trim();
       const allowedDecisionOrigins = decisionOrigins === "" ? [] : decisionOrigins.split(",").map((origin) => origin.trim());
       if (tokenFile !== undefined && publicUrl === undefined) {
         throw new UsageError("--token-file requires --public-url");
       }
-      if ((teamDomain === undefined) !== (aud === undefined)) {
+      if (hayekAud !== undefined && (hayekTeamDomain === undefined || publicUrl === undefined)) {
+        throw new UsageError("Hayek Cloudflare Access requires a team domain and --public-url");
+      }
+      if ((aud !== undefined && teamDomain === undefined) || (teamDomain !== undefined && aud === undefined && hayekAud === undefined)) {
         throw new UsageError("--cf-access-team-domain and --cf-access-aud must be given together");
       }
-      if (teamDomain !== undefined && publicUrl === undefined) {
+      if (aud !== undefined && publicUrl === undefined) {
         throw new UsageError("--cf-access-team-domain and --cf-access-aud require --public-url");
       }
       if (allowedDecisionOrigins.length > 0 && publicUrl === undefined) {
         throw new UsageError("--allowed-decision-origins and OSTROM_ALLOWED_DECISION_ORIGINS require --public-url when set");
       }
-      if (publicUrl !== undefined && tokenFile === undefined && teamDomain === undefined) {
+      if (publicUrl !== undefined && tokenFile === undefined && aud === undefined) {
         throw new UsageError("--public-url requires --token-file or Cloudflare Access");
       }
       const dashboard = await startPlatformDashboard({
@@ -1154,6 +1160,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         ...(tokenFile !== undefined ? { tokenFile } : {}),
         ...(reviewDir !== undefined ? { reviewDir: resolve(reviewDir) } : {}),
         ...(teamDomain !== undefined && aud !== undefined ? { cfAccess: { teamDomain, aud } } : {}),
+        ...(hayekTeamDomain !== undefined && hayekAud !== undefined ? { hayekAccess: { teamDomain: hayekTeamDomain, aud: hayekAud } } : {}),
       });
       try {
         await waitForShutdown(() => {

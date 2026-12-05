@@ -6,6 +6,7 @@ export interface CloudflareAccessOptions {
   aud: string;
   fetchJwks?: (url: string) => Promise<unknown>;
   now?: () => number;
+  clockSkewSeconds?: number;
 }
 
 async function fetchAccessJwks(url: string): Promise<unknown> {
@@ -24,7 +25,9 @@ function decodeBase64url(segment: string): Buffer {
   return decoded;
 }
 
-export function cloudflareAccessVerifier({ teamDomain, aud, fetchJwks = fetchAccessJwks, now = Date.now }: CloudflareAccessOptions) {
+export function cloudflareAccessVerifier({
+  teamDomain, aud, fetchJwks = fetchAccessJwks, now = Date.now, clockSkewSeconds = 60,
+}: CloudflareAccessOptions) {
   const origin = /^(https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com)\/?$/.exec(teamDomain)?.[1];
   if (origin === undefined) {
     throw new Error("Cloudflare Access team domain must be an HTTPS origin for a team on cloudflareaccess.com");
@@ -69,7 +72,7 @@ export function cloudflareAccessVerifier({ teamDomain, aud, fetchJwks = fetchAcc
   }
 
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  return async (assertions: string[] | undefined): Promise<false | { email?: string; sub?: string }> => {
+  return async (assertions: string[] | undefined): Promise<false | { email?: string; sub?: string; jti?: string; exp?: number }> => {
     if (assertions?.length !== 1 || typeof assertions[0] !== "string") return false;
     const [encodedHeader, encodedPayload, encodedSignature, extra] = assertions[0].split(".");
     if (!encodedHeader || !encodedPayload || !encodedSignature || extra !== undefined) return false;
@@ -83,7 +86,7 @@ export function cloudflareAccessVerifier({ teamDomain, aud, fetchJwks = fetchAcc
           audience.includes(aud))) return false;
       const nowSec = now() / 1000;
       if (typeof exp !== "number" || !Number.isFinite(exp) || !(nowSec < exp)) return false;
-      if (nbf !== undefined && (typeof nbf !== "number" || !Number.isFinite(nbf) || !(nowSec + 60 >= nbf))) return false;
+      if (nbf !== undefined && (typeof nbf !== "number" || !Number.isFinite(nbf) || !(nowSec + clockSkewSeconds >= nbf))) return false;
       const signature = decodeBase64url(encodedSignature);
       const key = await findKey(header.kid);
       if (key === undefined || now() / 1000 >= exp) return false;
@@ -91,6 +94,8 @@ export function cloudflareAccessVerifier({ teamDomain, aud, fetchJwks = fetchAcc
       return {
         ...(typeof payload.email === "string" ? { email: payload.email } : {}),
         ...(typeof payload.sub === "string" && payload.sub.trim() ? { sub: payload.sub } : {}),
+        ...(typeof payload.jti === "string" ? { jti: payload.jti } : {}),
+        exp,
       };
     } catch {
       return false;

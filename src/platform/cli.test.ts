@@ -735,12 +735,15 @@ test("dashboard CLI requires the public and Access options in pairs", async () =
   const token = ["--token-file", "dashboard.token"];
   const team = ["--cf-access-team-domain", "https://team.cloudflareaccess.com"];
   const aud = ["--cf-access-aud", "dashboard-audience"];
+  const hayekAud = ["--hayek-cf-access-aud", "hayek-audience"];
   for (const [flags, error] of [
     [url, /--public-url requires --token-file or Cloudflare Access/],
     [token, /--token-file requires --public-url/],
     [[...url, ...token, ...team], /--cf-access-team-domain and --cf-access-aud must be given together/],
     [[...url, ...token, ...aud], /--cf-access-team-domain and --cf-access-aud must be given together/],
     [[...team, ...aud], /--cf-access-team-domain and --cf-access-aud require --public-url/],
+    [[...url, ...token, ...hayekAud], /Hayek Cloudflare Access requires a team domain and --public-url/],
+    [[...team, ...hayekAud], /Hayek Cloudflare Access requires a team domain and --public-url/],
   ] as const) {
     const result = await cli(["dashboard", ...flags]);
     assert.equal(result.code, 2, result.stderr);
@@ -749,6 +752,7 @@ test("dashboard CLI requires the public and Access options in pairs", async () =
   const help = await cli(["--help"]);
   assert.match(help.stdout, /daemon dashboard \[--socket <path>\] \[--port <port>\].*default 0: pick an available port/);
   assert.match(help.stdout, /dashboard[^\n]*\n\s+\[--public-url .*\[--token-file .*\]\n\s+\[--cf-access-team-domain .* --cf-access-aud /);
+  assert.match(help.stdout, /\[--hayek-cf-access-aud <audience>\]/);
 });
 
 test("dashboard CLI starts with Cloudflare Access and no token file", async (t) => {

@@ -287,7 +287,8 @@ export class M4Control {
     if (typeof body.confirmationToken !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(body.confirmationToken)) {
       throw new M4WritePolicyError("confirmation_required", "a valid confirmation token is required");
     }
-    return this.store.recordOwnerDecision(id!, action, owner, body.confirmationToken, body.note?.trim() || null, origin, answer);
+    return this.store.recordOwnerDecision(id!, action, owner, body.confirmationToken, body.note?.trim() || null, origin, answer,
+      origin === "hayek" ? { source: "hayek", actorLabel: "owner via hayek" } : undefined);
   }
 
   private writeConnectorControl(action: ConnectorOwnerAction, body: Record<string, unknown>, identity: M4Identity) {

@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
+import { hayekAssertionHeader, hayekDecisionActionAllowed, hayekPrefix, hayekRequestIdHeader, hayekRouteMethod, hayekWriteBodyLimit } from "./hayek-routes.ts";
 import { dashboardOriginHeader, decisionRequestOrigin, isM4DecisionWritePath, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 
@@ -32,12 +33,16 @@ export function renderServiceWorker(swTemplate: Buffer | string, shellInputs: re
   return { body: Buffer.from(source.replace(declaration, `const shellCache = "${version}";`)), version };
 }
 
-export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, tokenFile, cfAccess, allowedDecisionOrigins = [], reviewDir = join(dirname(resolve(socketPath)), "review") }: {
+export async function startPlatformDashboard({
+  socketPath, port = 0, publicUrl, tokenFile, cfAccess, hayekAccess, allowedDecisionOrigins = [],
+  reviewDir = join(dirname(resolve(socketPath)), "review"),
+}: {
   socketPath: string;
   port?: number;
   publicUrl?: string;
   tokenFile?: string;
   cfAccess?: CloudflareAccessOptions;
+  hayekAccess?: CloudflareAccessOptions;
   allowedDecisionOrigins?: readonly string[];
   reviewDir?: string;
 }) {
@@ -48,6 +53,12 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
   const publicOrigin = publicUrl === undefined ? undefined : httpsOrigin(publicUrl, "Dashboard public URL");
   if (cfAccess !== undefined && publicOrigin === undefined) {
     throw new Error("Dashboard Cloudflare Access requires a public URL");
+  }
+  if (hayekAccess !== undefined && publicOrigin === undefined) {
+    throw new Error("Hayek Cloudflare Access requires a public URL");
+  }
+  if (hayekAccess !== undefined && hayekAccess.aud === cfAccess?.aud) {
+    throw new Error("Hayek and dashboard Cloudflare Access require separate audiences");
   }
   if (allowedDecisionOrigins.length > 0 && publicOrigin === undefined) {
     throw new Error("Dashboard allowed decision origins require a public URL");
@@ -64,6 +75,8 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     throw new Error("Dashboard public URL requires a token file or Cloudflare Access");
   }
   const verifyAccess = cfAccess === undefined ? undefined : cloudflareAccessVerifier(cfAccess);
+  const verifyHayekAccess = hayekAccess === undefined ? undefined
+    : cloudflareAccessVerifier({ ...hayekAccess, clockSkewSeconds: 0 });
   const token = tokenFile === undefined && publicOrigin === undefined ? randomBytes(32).toString("hex")
     : tokenFile === undefined ? undefined : readTokenFile(tokenFile);
   const expectedToken = token === undefined ? undefined : Buffer.from(token);
@@ -97,7 +110,13 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
   let authority = "";
   const trusted = (host: string | undefined, origin: string | undefined) =>
     host === (publicOrigin?.host ?? authority) && (origin === undefined || origin === (publicOrigin?.origin ?? `http://${authority}`));
-  function proxy(outgoing: ServerResponse, path: string, gzip: boolean, body?: string, assertion?: string, decisionOrigin?: string) {
+  function proxy(outgoing: ServerResponse, path: string, gzip: boolean, options: {
+    body?: string;
+    assertion?: string | undefined;
+    decisionOrigin?: string | undefined;
+    hayek?: { assertion: string; requestId: string | undefined };
+  } = {}) {
+    const { body, assertion, decisionOrigin, hayek } = options;
     const started = performance.now();
     const method = body === undefined ? "GET" : "POST";
     const pathname = proxyLogPath(path.split("?", 1)[0]!);
@@ -111,6 +130,10 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(body) }),
         ...(assertion === undefined ? {} : { "cf-access-jwt-assertion": assertion }),
+        ...(hayek === undefined ? {} : {
+          [hayekAssertionHeader]: hayek.assertion,
+          ...(hayek.requestId === undefined ? {} : { [hayekRequestIdHeader]: hayek.requestId }),
+        }),
         ...(decisionOrigin === undefined ? {} : {
           host: new URL(decisionOrigin).host, origin: decisionOrigin, "sec-fetch-site": "same-origin", "x-ostrom-decision": "1",
           // This header is set only by the dashboard and travels over its private Unix socket.
@@ -161,6 +184,40 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
     const path = incoming.url ?? "/";
     const pathname = path.split("?", 1)[0]!;
     const gzip = acceptsGzip(incoming.headers["accept-encoding"]);
+    if (pathname.startsWith(hayekPrefix)) {
+      const method = hayekRouteMethod(pathname);
+      if (method === undefined) return send(outgoing, 404, "Not found");
+      if (incoming.method !== method) {
+        outgoing.setHeader("Allow", method);
+        return send(outgoing, 405, "Method not allowed");
+      }
+      if (incoming.headersDistinct.host?.length !== 1 || (incoming.headersDistinct.origin?.length ?? 0) > 1 ||
+          !trusted(host, origin)) return send(outgoing, 403, "Forbidden");
+      const assertions = incoming.headersDistinct[hayekAssertionHeader];
+      const assertion = assertions?.[0];
+      if (assertion === undefined || !(await verifyHayekAccess?.(assertions))) return send(outgoing, 403, "Forbidden");
+      const requestIds = incoming.headersDistinct[hayekRequestIdHeader];
+      if ((requestIds?.length ?? 0) > 1) return send(outgoing, 400, "Expected a single Hayek request ID");
+      const hayek = { assertion, requestId: requestIds?.[0] };
+      if (method === "GET") return proxy(outgoing, path, gzip, { hayek });
+      if (!/^application\/json\s*(?:;|$)/i.test(incoming.headers["content-type"] ?? "")) {
+        return send(outgoing, 415, "Expected application/json");
+      }
+      try {
+        const json = await readWriteBody(incoming, hayekWriteBodyLimit);
+        if (json === null) {
+          outgoing.setHeader("Connection", "close");
+          incoming.resume();
+          return send(outgoing, 413, "Hayek request exceeds 16 KiB");
+        }
+        const body: unknown = JSON.parse(json);
+        if (!isRecord(body)) return send(outgoing, 400, "Expected a JSON object");
+        if (!hayekDecisionActionAllowed(pathname, body.action)) return send(outgoing, 403, "Forbidden");
+        return proxy(outgoing, path, gzip, { body: json, hayek });
+      } catch {
+        return send(outgoing, 400, "Invalid Hayek request");
+      }
+    }
     const writeM4 = incoming.method === "POST" && isM4WriteRoute(pathname);
     const decisionReadPath = /^\/v1\/decisions(?:\/[^/]+)?$/.test(pathname);
     const decisionWritePath = isM4DecisionWritePath(pathname);
@@ -265,7 +322,7 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
           : null;
         if (decisionWrite && decisionOrigin === null) return send(outgoing, 403, "Forbidden");
         const assertion = access !== false && assertions?.length === 1 ? assertions[0] : undefined;
-        return proxy(outgoing, pathname, gzip, JSON.stringify(body), assertion, decisionOrigin ?? undefined);
+        return proxy(outgoing, pathname, gzip, { body: JSON.stringify(body), assertion, decisionOrigin: decisionOrigin ?? undefined });
       } catch {
         return invalidWrite(400, "Invalid M4 request");
       }
@@ -300,7 +357,7 @@ export async function startPlatformDashboard({ socketPath, port = 0, publicUrl, 
       return send(outgoing, 401, "Unauthorized");
     }
     const forwardAccess = pathname === "/v1/dashboard" || pathname === "/v1/health/summary" || pathname.startsWith("/v1/m4/");
-    proxy(outgoing, path, gzip, undefined, forwardAccess && assertions?.length === 1 ? assertions[0] : undefined);
+    proxy(outgoing, path, gzip, { assertion: forwardAccess && assertions?.length === 1 ? assertions[0] : undefined });
   });
   // Node delivers CONNECT outside the ordinary request handler.
   server.on("connect", (_incoming, socket) => {
@@ -343,6 +400,7 @@ function sendHtml(response: ServerResponse, gzip: boolean, plain: Buffer, compre
 
 function proxyLogPath(pathname: string): string {
   // Log known route names only. Path parameters and URLs supplied by clients may contain credentials or identities.
+  if (pathname.startsWith(hayekPrefix)) return "/v1/hayek/[redacted]";
   if (/^\/v1\/(?:health(?:\/summary)?|dashboard|hosts|waits|prs|github\/prs|owner-interactions|pilot-attempts|factory|adoption(?:\/detail)?|spend\/(?:summary|pricing-pilot)|digest|decisions|lanes|goals|policy\/(?:rules|events)|reminders|friction|budgets|agents|runs|m4\/(?:audit|settings|connector-pairings|hosts))$/.test(pathname)) {
     return pathname;
   }
@@ -350,8 +408,7 @@ function proxyLogPath(pathname: string): string {
   return collection === undefined ? "/v1/[redacted]" : `/v1/${collection}/[redacted]`;
 }
 
-async function readWriteBody(incoming: IncomingMessage): Promise<string | null> {
-  const limit = 16 * 1024;
+async function readWriteBody(incoming: IncomingMessage, limit = 16 * 1024): Promise<string | null> {
   if (Number(incoming.headers["content-length"]) > limit) return null;
   const chunks: Buffer[] = [];
   let size = 0;
