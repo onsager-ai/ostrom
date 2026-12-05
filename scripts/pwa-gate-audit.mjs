@@ -18,6 +18,14 @@ const decisionRoute = fixture ? "#decisions/decision/decision-1" : "#decisions/d
 const homeHeadline = fixture ? "2 things need you" : "1 thing needs you";
 const releaseRoute = "#lane/release-engineering";
 const releaseCard = `a.fleet-card[href="${releaseRoute}"]`;
+async function pickResponsive(page, label, id, option) {
+  const trigger = page.getByRole("button", { name: label, exact: true });
+  if (await trigger.isVisible()) {
+    await trigger.click();
+    await page.locator(`#${id}`).getByRole("menuitem", { name: option, exact: true }).click();
+  } else await page.getByRole("button", { name: option, exact: true }).click();
+}
+
 async function parentBack(page, label) {
   if (page.viewportSize().width <= 720) await page.getByRole("button", { name: `Back to ${label}`, exact: true }).click();
   else await page.locator("#breadcrumbs").getByRole("link", { name: label, exact: true }).click();
@@ -64,7 +72,7 @@ const flows = [
     }
     await page.getByText("Waiting on Worker", { exact: true }).waitFor();
     await page.getByText("Waiting on CI", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "All lanes", exact: true }).click();
+    await pickResponsive(page, "Lane filter", "lane-filter-menu", "All lanes");
     await page.locator('.fleet-lane-title:text-is("Maintenance")').waitFor();
     if (label === "base") return;
     if (await page.locator("#view nav.subtabs").count()) throw new Error("Lanes still shows a secondary navigation bar");
@@ -80,12 +88,13 @@ const flows = [
   ["lane-detail", releaseRoute, async (page) => {
     await page.getByRole("heading", { name: "Weekly Goal", exact: true }).waitFor();
     await page.getByRole("link", { name: /Prepare mobile release/ }).waitFor();
-    await page.getByRole("button", { name: "Workers & Runs", exact: true }).click();
+    await pickResponsive(page, "Lane detail", "lane-detail-menu", "Workers & Runs");
     await page.getByRole("heading", { name: "Active Runs", exact: true }).waitFor();
   }],
   ["session-inspector", "#lanes", async (page, label) => {
     await page.locator(releaseCard).click();
-    await page.locator('#view[data-view-ready="lane-detail"]').getByRole("button", { name: "Inspect session", exact: true }).click();
+    await page.locator('#view[data-view-ready="lane-detail"]').waitFor();
+    await page.getByRole("button", { name: "Inspect session", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Session Inspector", exact: true });
     await dialog.getByText("Release Engineering Manager", { exact: true }).waitFor();
     await dialog.getByText(/Prepare mobile release/).waitFor();

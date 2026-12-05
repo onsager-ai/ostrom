@@ -353,30 +353,32 @@ async function costFromHome(page, { phone }) {
   await at(page, "#home");
 }
 
-async function lanesAndWorkers(page) {
-  await button(page, "All lanes").click();
+async function lanesAndWorkers(page, { phone }) {
+  await pick(page, "Lane filter", "All lanes");
   await page.getByText("Maintenance", { exact: true }).waitFor();
   const lane = page.locator(".fleet-card").filter({ has: page.getByText("Release Engineering", { exact: true }) });
   const hash = await lane.getAttribute("href");
   await lane.click();
   await at(page, hash, "lane-detail");
   await heading(page, "Weekly Goal").waitFor();
-  const goal = heading(page, "Weekly Goal").locator("..");
+  const goal = page.locator(".band.weekly-goal");
   await goal.getByText(/Release readiness/i).waitFor();
   assert.doesNotMatch(await goal.innerText(), /\b(?:[A-Za-z]+_[A-Za-z_]+|usd_est|ratio_pct)\b/i,
     "Weekly Goal should use readable units");
-  const workers = button(page, "Workers & Runs");
-  await workers.click();
+  const workers = phone ? button(page, "Lane detail") : button(page, "Workers & Runs");
+  await pick(page, "Lane detail", "Workers & Runs");
   await heading(page, "Active Runs").waitFor();
   await page.getByText("Mobile QA Worker", { exact: true }).first().waitFor();
   await pressBack(page, "app", "Lanes");
   await at(page, "#lanes");
-  await page.getByRole("button", { name: "All lanes", exact: true, pressed: true }).waitFor();
+  await (phone ? button(page, "Lane filter").filter({ hasText: "All lanes" })
+    : page.getByRole("button", { name: "All lanes", exact: true, pressed: true })).waitFor();
   await page.getByText("Maintenance", { exact: true }).waitFor();
   await lane.click();
   await view(page, "lane-detail").waitFor();
   await heading(page, "Active Runs").waitFor();
-  assert.equal(await workers.getAttribute("aria-pressed"), "true");
+  if (phone) assert.match(await workers.innerText(), /Workers & Runs/);
+  else assert.equal(await workers.getAttribute("aria-pressed"), "true");
 }
 
 async function assertFeedLayout(page, selector, elements = "article, p, strong, .pill, button, .task-row, .analytics-detail-row, .notice") {
@@ -437,27 +439,27 @@ async function wave3Feeds(page, { phone }) {
   await assertFeedLayout(page, ".lane-feed");
 
   await openLane();
-  const checkpoints = heading(page, "Checkpoints").locator("..");
+  const checkpoints = page.locator(".lane-feed").filter({ has: page.getByText("Checkpoints", { exact: true }) });
   const filters = checkpoints.getByRole("group", { name: "Checkpoint filter" });
   const shipped = checkpoints.getByText("Complete mobile QA", { exact: true });
   const status = checkpoints.getByText("Verify narrow screens", { exact: true });
   await shipped.waitFor();
   await status.waitFor();
   await assertFeedLayout(page, ".lane-feed");
-  await button(filters, "Shipped").click();
+  await pick(page, "Checkpoint filter", "Shipped", filters);
   await status.waitFor({ state: "hidden" });
   assert(await shipped.isVisible());
-  await button(filters, "Status").click();
+  await pick(page, "Checkpoint filter", "Status", filters);
   await shipped.waitFor({ state: "hidden" });
   assert(await status.isVisible());
-  await button(filters, "Blocked").click();
+  await pick(page, "Checkpoint filter", "Blocked", filters);
   await checkpoints.getByText("No checkpoints match this filter.", { exact: true }).waitFor();
-  await button(filters, "All").click();
+  await pick(page, "Checkpoint filter", "All", filters);
   await shipped.waitFor();
   await status.waitFor();
   await assertFeedLayout(page, ".lane-feed");
 
-  await button(filters, "Shipped").click();
+  await pick(page, "Checkpoint filter", "Shipped", filters);
   const evidence = checkpoints.locator("article")
     .filter({ has: page.getByText("Complete mobile QA", { exact: true }) })
     .getByRole("link");
@@ -477,7 +479,8 @@ async function wave3Feeds(page, { phone }) {
   }
 
   await at(page, laneHash, "lane-detail");
-  await filters.getByRole("button", { name: "Shipped", exact: true, pressed: true }).waitFor();
+  await (phone ? button(page, "Checkpoint filter").filter({ hasText: "Shipped" })
+    : filters.getByRole("button", { name: "Shipped", exact: true, pressed: true })).waitFor();
   await shipped.waitFor();
   await status.waitFor({ state: "hidden" });
 
@@ -584,12 +587,13 @@ async function v32Surfaces(page, { phone }) {
     await board.getByText(pricing).waitFor();
   }
   const filters = board.getByRole("group", { name: "Task filter" });
-  for (const target of await filters.getByRole("button").all()) {
+  const filterButtons = phone ? [button(page, "Task filter")] : await filters.getByRole("button").all();
+  for (const target of filterButtons) {
     const bounds = await target.boundingBox();
     assert(bounds?.height >= 44 && bounds?.width >= 44, "Task filter controls should meet the minimum touch size");
   }
   await layout(".task-board");
-  await button(filters, "Past ETA").click();
+  await pick(page, "Task filter", "Past ETA", filters);
   assert.equal(await board.locator(".task-row").count(), 1);
   await board.getByText(/partly priced$/).waitFor();
 
@@ -597,7 +601,8 @@ async function v32Surfaces(page, { phone }) {
   await at(page, "#lane/release-engineering", "lane-detail");
   await pressBack(page, "app", "Lanes");
   await at(page, "#lanes");
-  await filters.getByRole("button", { name: "Past ETA", exact: true, pressed: true }).waitFor();
+  await (phone ? button(page, "Task filter").filter({ hasText: "Past ETA" })
+    : filters.getByRole("button", { name: "Past ETA", exact: true, pressed: true })).waitFor();
   assert.equal(await board.locator(".task-row").count(), 1);
   await board.getByText(/partly priced$/).waitFor();
 
@@ -724,7 +729,7 @@ async function navigationRule(page, { phone }) {
     }
   }
   await enter("#lane/release-engineering/workers", "lane-detail");
-  const history = page.locator("section.band").filter({ has: page.getByRole("heading", { name: "Session History", exact: true }) });
+  const history = page.locator("section.band-group").filter({ has: page.getByRole("heading", { name: "Session History", exact: true }) });
   await history.locator("button.fleet-action").click();
   const laneSheet = page.locator("#fleet-lane-sheet[open]");
   await laneSheet.waitFor();
@@ -768,14 +773,32 @@ async function mobileControls(page, { phone }) {
     }
   }
 
+  await enter("#lanes");
+  await pick(page, "Lane filter", "All lanes");
+  await page.getByText("Maintenance", { exact: true }).waitFor();
+  await pick(page, "Task filter", "Past ETA");
+  assert.equal(await page.locator(".task-row").count(), 1);
+  await layout();
+
+  await enter("#lane/release-engineering", "lane-detail");
+  await pick(page, "Lane detail", "Workers & Runs");
+  await heading(page, "Active Runs").waitFor();
+  await pick(page, "Checkpoint filter", "Shipped");
+  const checkpoints = page.locator(".lane-feed").filter({ has: page.getByText("Checkpoints", { exact: true }) });
+  await checkpoints.getByText("Complete mobile QA", { exact: true }).waitFor();
+  await checkpoints.getByText("Verify narrow screens", { exact: true }).waitFor({ state: "hidden" });
+  await pick(page, "Checkpoint filter", "Blocked");
+  await checkpoints.getByText("No checkpoints match this filter.", { exact: true }).waitFor();
+  await layout();
+
   await enter("#lane/release-engineering/workers", "lane-detail");
-  const history = page.locator("section.band").filter({ has: heading(page, "Session History") });
+  const history = page.locator("section.band-group").filter({ has: heading(page, "Session History") });
   await history.locator("button.fleet-action").click();
   const sheet = page.locator("#fleet-lane-sheet[open]");
   await sheet.waitFor();
   await pick(page, "Lane sessions", /^History \(/);
   await sheet.locator("#fleet-sheet-panel").getByText("Includes worker sub-sessions").waitFor();
-  const statusOption = sheet.locator("#fleet-session-menu").getByRole("menuitem", { name: /^Stale \(/ });
+  const statusOption = sheet.locator("#fleet-session-menu").getByRole("menuitem", { name: /^Stale \(/, includeHidden: true });
   if (await statusOption.count()) await pick(page, "Lane sessions", /^Stale \(/);
   await layout();
   await button(sheet, "Close lane sessions").click();

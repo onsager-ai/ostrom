@@ -174,10 +174,13 @@ a { color: inherit; text-decoration: none }
   .fleet-sheet .inspector-head { position: relative; gap: 6px }
   .fleet-sheet .inspector-head h2 { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere }
   .fleet-sheet .inspector-head .analytics-menu { inset-inline-end: 44px }
+  .lane-overview-head:empty { display: none }
+  .topbar .lane-inspect { width: 44px; height: 44px; display: grid; place-items: center }
   .inline-header > h2 { font-size: 17px }
+  .topbar:has(.lane-inspect) #page-title { white-space: normal; overflow-wrap: anywhere; max-height: 2.3em }
   .topbar .topology-phone-select { width: min(190px, 49vw); min-width: 0 }
   .topbar .topology-phone-select select { min-height: 44px; font-size: 16px }
-  .digest-copy { padding-inline: 8px }
+  .inline-header .digest-copy { font-size: 15px; padding-inline: 8px }
   .factory-activity-head .trend-controls { flex: none; flex-wrap: nowrap; gap: 4px }
   .factory-activity-head .trend-controls button { padding-inline: 6px; font-size: 15px }
   .trend-inspect-nav.chart-step { display: grid; align-items: start }
@@ -188,7 +191,7 @@ a { color: inherit; text-decoration: none }
   #back-btn, #inspector-back { display: none !important }
 }
 @media (width > 720px) {
-  .phone-only { display: none !important }
+  .phone-only, .lane-overview-head { display: none !important }
   #page-title, .inspector-head:has(#inspector-breadcrumbs:not([hidden])) #inspector-heading {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
@@ -6182,11 +6185,12 @@ dialog.fleet-inspector {
     }, "btn-ghost");
     list.id = "task-rows";
     toggle.setAttribute("aria-controls", list.id);
-    const filters = segments([["all", "All"], ["late", "Past ETA"], ["open", "Open"], ["done", "Done"]], filter, (key) => {
+    const filters = responsiveSegments("task-filter-menu", "Task filter",
+      [["all", "All"], ["late", "Past ETA"], ["open", "Open"], ["done", "Done"]], filter, (key) => {
       entry.taskFilter = entry.laneView.taskFilter = filter = key;
       expanded = false;
       render();
-    }, "Task filter");
+    });
     function render() {
       const rows = snapshot.tasks.filter((task) => filter === "all" || (filter === "late" ? task.isPastEta
         : filter === "done" ? task.status === "done" : task.status !== "done"));
@@ -6220,7 +6224,7 @@ dialog.fleet-inspector {
       const estimateSum = eligible.reduce((sum, task) => sum + task.estimateMinutes, 0);
       const observed = age(generatedAt);
       observed.dataset.at = generatedAt;
-      board.replaceChildren(heading, group("p", "muted description", el("span", `Semon tasks v1 · ${windowDays}d · Observed `), observed),
+      board.replaceChildren(group("div", "inline-header", heading, filters.picker.control), group("p", "muted description", el("span", `Semon tasks v1 · ${windowDays}d · Observed `), observed),
         ...(result.unavailable ? [savedFeedNote(result, "task data")] : []),
         analyticsKpis(
           kpi("Planned work", percent(totals.plannedShare), totals.taskCount
@@ -6229,7 +6233,7 @@ dialog.fleet-inspector {
             eligible.length ? `Actual vs estimate across ${number(eligible.length)} completed ${eligible.length === 1 ? "task" : "tasks"}`
               : "Insufficient data — no completed tasks with both actual and estimate"),
           kpi("Past ETA", number(pastEta), pastEta > 0 ? `${number(pastEta)} past target ETA, needs update` : "All tracked tasks within ETA")),
-        filters, list, empty, toggle);
+        filters.desktop, list, empty, toggle);
       render();
     };
   }
@@ -6302,12 +6306,14 @@ dialog.fleet-inspector {
           el("p", summary), ...(tags.length ? [group("div", "lineup", ...tags)] : []));
       }) : [note(ordered.length ? "No checkpoints match this filter." : "No checkpoints logged yet.")]));
     }
-    const filters = segments([["all", "All"], ["shipped", "Shipped"], ["status", "Status"], ["blocked", "Blocked"]],
-      selected, (kind) => { onSelect(kind); render(kind); }, "Checkpoint filter");
+    const filters = responsiveSegments("checkpoint-filter-menu", "Checkpoint filter",
+      [["all", "All"], ["shipped", "Shipped"], ["status", "Status"], ["blocked", "Blocked"]],
+      selected, (kind) => { onSelect(kind); render(kind); });
     render(selected);
-    const card = band("Checkpoints", note(`Append-only log · ${ordered.length}`),
-      ...(feed.cached ? [savedFeedNote(feed, "checkpoints")] : []), filters, list);
-    card.className += " lane-feed";
+    const card = group("section", "band-group lane-feed",
+      group("div", "inline-header", el("h2", "Checkpoints", "band-title"), filters.picker.control),
+      group("div", "band", note(`Append-only log · ${ordered.length}`),
+        ...(feed.cached ? [savedFeedNote(feed, "checkpoints")] : []), filters.desktop, list));
     return card;
   }
 
@@ -6379,13 +6385,14 @@ dialog.fleet-inspector {
     let showAll = filter === "all";
     let showQuiet = false;
     let entries;
-    const filters = segments([["active", "Active"], ["all", "All lanes"]], filter, (value) => {
+    const filters = responsiveSegments("lane-filter-menu", "Lane filter", [["active", "Active"], ["all", "All lanes"]], filter, (value) => {
       entry.laneFilter = entry.laneView.filter = value;
       showAll = value === "all";
       showQuiet = false;
-      render();
-    }, "Lane filter", "seg fleet-filter");
-    overview.append(group("div", "fleet-strip", status, filters), catalog);
+      if (entries) render();
+    }, "seg fleet-filter");
+    topbarMenu(filters.picker);
+    overview.append(group("div", "fleet-strip", status, filters.desktop), catalog);
     const bulletin = el("div");
     const tasks = group("section", "band stack task-board");
     tasks.hidden = true;
@@ -6442,7 +6449,8 @@ dialog.fleet-inspector {
   function laneDetail(target, { slug, session, workers, entry }) {
     setTitle("Lane");
     const stateBadge = el("span");
-    const header = group("div", "lineup", stateBadge);
+    const header = group("div", "lineup desktop-only");
+    const overviewHead = el("div", "", "lane-overview-head");
     const body = el("section", "", "stack");
     body.dataset.skeleton = "bands";
     const panel = el("div", "", "stack");
@@ -6454,12 +6462,13 @@ dialog.fleet-inspector {
     let checkpointCard;
     let lastCheckpoints;
     let panels;
-    const tabs = segments([["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]],
-      tab, (value) => {
+    let inspectLatest;
+    const tabs = responsiveSegments("lane-detail-menu", "Lane detail",
+      [["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]], tab, (value) => {
         tab = entry.laneTab = entry.laneView.tab = value;
         panel.replaceChildren(...panels[tab]());
-      }, "Lane detail", "subtabs");
-    const tabArea = group("section", "band stack", tabs, panel);
+      }, "subtabs");
+    const tabArea = group("section", "band stack", tabs.desktop, panel);
     target.append(header, body);
 
     const request = () => Promise.all([
@@ -6512,9 +6521,20 @@ dialog.fleet-inspector {
 
       setTitle(lane.name);
       stateBadge.textContent = state === "waiting" ? waiting.label : laneLabels[state];
-      stateBadge.className = `pill ${state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : ""}`;
+      const tone = state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : "";
+      stateBadge.className = `pill ${tone}`;
       const inspect = (session, fromSheet) => showSessionInspector(lane, session, health, fromSheet);
-      header.replaceChildren(stateBadge, fleetOpener("Inspect session", () => inspect(laneRuns.blocker?.session ?? fleetCurrent(laneRuns)), "fleet-action"));
+      const inspectCurrent = () => inspect(laneRuns.blocker?.session ?? fleetCurrent(laneRuns));
+      header.replaceChildren(pill(stateBadge.textContent, tone),
+        fleetOpener("Inspect session", inspectCurrent, "fleet-action"));
+      overviewHead.replaceChildren(stateBadge);
+      if (!analyticsTopbarControls.contains(tabs.picker.control)) {
+        topbarMenu(tabs.picker);
+        const action = fleetOpener("", () => inspectLatest(), "circle-btn lane-inspect phone-only", "session");
+        action.setAttribute("aria-label", "Inspect session");
+        analyticsTopbarControls.append(action);
+      }
+      inspectLatest = inspectCurrent;
       let selectedAgentRow;
       panels = {
         prs: () => [opsBand("GitHub PRs", prRows(scopedPrs, `lane:${slug}`), "No linked PRs or merges.")],
@@ -6543,7 +6563,8 @@ dialog.fleet-inspector {
         checkpointCard = checkpointsCard(checkpoints, checkpointFilter, (kind) => { checkpointFilter = kind; });
         lastCheckpoints = checkpointKey;
       }
-      body.replaceChildren(group("section", "band weekly-goal", el("h2", "Weekly Goal"), goalProgress(goal),
+      body.replaceChildren(group("section", "band weekly-goal",
+        group("div", "inline-header", el("h2", "Weekly Goal"), overviewHead), goalProgress(goal),
         ...(waiting?.detail ? [note(`${waiting.label} · ${waiting.detail}`)] : []),
         ...goalDetails(goal, lane, openGoals, decisions, scopedAlerts)),
         opsBand("Open Decisions", decisions.map((decision) => opsRow(decision.title, decision.recommendation,
