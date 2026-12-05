@@ -1112,9 +1112,9 @@ async function homeDrillins(page, { phone }) {
   await lands(page.locator(".pulse-lane-issues"), "lanes", "attention", { filter: "attention" });
   await lands(page.locator(".pulse-decisions-link"), "decisions", "decisions", { status: "all" }, "app");
   for (const [name, key, target, params] of [
-    ["Goals done", "analytics", "goals-done", { range: "today" }],
-    ["PRs merged", "analytics", "prs-merged", { range: "today" }],
-    ["Cost per goal done", "analytics", "cost-per-goal", {}],
+    ["Goals done today", "analytics", "goals-done", { range: "today" }],
+    ["PRs merged today", "analytics", "prs-merged", { range: "today" }],
+    ["Cost per goal done (7d)", "analytics", "cost-per-goal", {}],
     ["Today's spend", "analytics", "spend", { range: "today" }],
     ["Owner interactions", "analytics", "interactions", { range: "today" }],
     ["Failing open PRs", "analytics", "failing-prs", { filter: "failing" }],
