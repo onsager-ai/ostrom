@@ -390,7 +390,7 @@ async function wave3Feeds(page, { phone }) {
     await popup.waitForURL(url);
     await heading(popup, "Checkpoint evidence").waitFor();
   } finally {
-    await Promise.all([popup?.close(), context.unroute(url)]);
+    if (popup && !popup.isClosed()) await popup.close();
   }
 
   await at(page, laneHash, "lane-detail");
