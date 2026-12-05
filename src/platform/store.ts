@@ -3977,8 +3977,11 @@ export class PlatformStore {
     return agentFromRow(row);
   }
 
-  listAgents(): Agent[] {
-    return this.all<AgentRow>(`SELECT ${agentColumns} FROM agent ORDER BY id`).map(agentFromRow);
+  listAgents(hostId?: string): Agent[] {
+    const rows = hostId === undefined
+      ? this.all<AgentRow>(`SELECT ${agentColumns} FROM agent ORDER BY id`)
+      : this.all<AgentRow>(`SELECT ${agentColumns} FROM agent WHERE host_id = ? ORDER BY id`, hostId);
+    return rows.map(agentFromRow);
   }
 
   listHealthAgents(recentSince: string, liveAgentIds: readonly string[]): Agent[] {
@@ -4408,6 +4411,13 @@ export class PlatformStore {
     }
   }
 
+  applyT3ThreadBatch(snapshots: readonly T3ThreadSnapshot[], observedAt: string): void {
+    if (snapshots.length === 0) return;
+    this.transaction(() => {
+      for (const snapshot of snapshots) this.applyT3Thread(snapshot, observedAt);
+    });
+  }
+
   reconcileT3Host(host: T3HostUpdate, snapshots: T3ThreadSnapshot[], opts: {
     observedAt: string;
     listedAgentIds?: string[];
@@ -4424,7 +4434,7 @@ export class PlatformStore {
         if (cursor === null) this.db.prepare("DELETE FROM t3_cursor WHERE host_id = ? AND event_type = ?").run(host.hostId, name);
         else this.setT3Cursor(host.hostId, name, cursor);
       }
-      for (const snapshot of snapshots) this.applyT3Thread(snapshot, opts.observedAt);
+      if (snapshots.length > 0) this.applyT3ThreadBatch(snapshots, opts.observedAt);
       for (const { threadId, agentId } of opts.removedThreads ?? []) this.markT3ThreadRemoved(host.hostId, threadId, agentId);
       if (opts.listedAgentIds !== undefined) {
         const listed = JSON.stringify(opts.listedAgentIds);
