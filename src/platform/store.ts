@@ -31,6 +31,7 @@ import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
   decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
   dashboardSpendWindows, isSemonKey, laneStatuses, runStatuses, spendSources, spendWindow,
+  announcementPriorities, checkpointKinds,
 } from "./types.ts";
 import type {
   AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, AnalyticsSummary, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
@@ -40,6 +41,7 @@ import type {
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
   OwnerInteractionSummary, PilotAttemptReport, PilotMessage, PilotUnjoined, SyncDigestRemindersInput, UpdateFrictionInput,
   DashboardSpendEstimate, DecisionAudit, DecisionAuditAction, DecisionDeliveryStatus, OwnerDecisionAction,
+  AddCheckpointInput, Announcement, CreateAnnouncementInput, LaneCheckpoint,
 } from "./types.ts";
 
 export class PlatformValidationError extends Error {}
@@ -545,6 +547,36 @@ type PolicyRuleRow = JsonColumns<Omit<PolicyRule, "enabled"> & { enabled: number
 type PolicyEventRow = JsonColumns<PolicyEvent, "detail">;
 type BudgetRow = Omit<Budget, "enabled"> & { enabled: number };
 type RunRow = JsonColumns<Run, "waitingDetail" | "semonIdentity">;
+
+type CheckpointRow = Omit<LaneCheckpoint, "evidence"> & { evidenceJson: string | null };
+const checkpointColumns = `c.id, c.lane_id AS laneId, l.slug AS laneSlug, l.name AS laneName,
+  c.kind, c.summary, c.evidence_json AS evidenceJson, c.ref_id AS refId, c.actor_thread AS actorThread, c.created_at AS createdAt`;
+
+function checkpointFromRow({ evidenceJson, ...row }: CheckpointRow): LaneCheckpoint {
+  return { ...row, evidence: evidenceJson === null ? null : decode(evidenceJson) };
+}
+
+type AnnouncementRow = Omit<Announcement, "evidence" | "scopeLanes" | "readCount" | "readByLaneSlugs" | "readByCaller"> & {
+  evidenceJson: string | null;
+  scopeLanesJson: string;
+  readByLaneSlugsJson: string;
+};
+const announcementSelect = `SELECT a.id, a.title, a.body, a.priority,
+  a.author_lane_id AS authorLaneId, author.slug AS authorLaneSlug, author.name AS authorLaneName,
+  a.author_thread AS authorThread, a.evidence_json AS evidenceJson, a.scope_lanes_json AS scopeLanesJson,
+  a.expires_at AS expiresAt, a.created_at AS createdAt,
+  CASE WHEN a.scope_lanes_json = '[]' THEN (SELECT count(*) FROM lane WHERE status = 'active')
+    ELSE json_array_length(a.scope_lanes_json) END AS targetLaneCount,
+  (SELECT json_group_array(reader.slug ORDER BY reader.slug) FROM announcement_reads r
+    JOIN lane reader ON reader.id = r.lane_id WHERE r.announcement_id = a.id) AS readByLaneSlugsJson
+  FROM announcements a JOIN lane author ON author.id = a.author_lane_id`;
+
+function announcementFromRow({ evidenceJson, scopeLanesJson, readByLaneSlugsJson, ...row }: AnnouncementRow,
+  lane: Lane | null): Announcement {
+  const readByLaneSlugs = JSON.parse(readByLaneSlugsJson) as string[];
+  return { ...row, evidence: evidenceJson === null ? null : decode(evidenceJson), scopeLanes: JSON.parse(scopeLanesJson) as string[],
+    readByLaneSlugs, readCount: readByLaneSlugs.length, readByCaller: lane === null ? null : readByLaneSlugs.includes(lane.slug) };
+}
 
 function newId(prefix: string): string {
   return `${prefix}_${randomBytes(6).toString("hex")}`;
@@ -2401,6 +2433,127 @@ export class PlatformStore {
     });
     if (matches.length !== 1) throw new PlatformForbiddenError("caller thread must identify exactly one owned lane");
     return matches[0]!;
+  }
+
+  addCheckpointAsOwner(callerThread: string, { kind, summary, evidence, refId }: AddCheckpointInput): LaneCheckpoint {
+    return this.transaction(() => {
+      const lane = this.laneForOwnerThread(callerThread);
+      choice(kind, checkpointKinds, "kind");
+      nonEmpty(summary, "summary");
+      const trimmedSummary = summary.trim();
+      if (trimmedSummary.length > 1000) throw new PlatformValidationError("summary must be at most 1000 characters");
+      optionalText(refId, "refId");
+      const ref = refId?.trim() || null;
+      if (ref !== null && ref.length > 120) throw new PlatformValidationError("refId must be at most 120 characters");
+      const id = newId("chk");
+      const createdAt = this.now();
+      this.db.prepare(`INSERT INTO lane_checkpoints (id, lane_id, kind, summary, evidence_json, ref_id, actor_thread, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, lane.id, kind, trimmedSummary,
+        evidence === undefined ? null : encode(evidence, "evidence"), ref, callerThread, createdAt);
+      return checkpointFromRow(this.write<CheckpointRow>(`SELECT ${checkpointColumns}
+        FROM lane_checkpoints c JOIN lane l ON l.id = c.lane_id WHERE c.id = ?`, id));
+    });
+  }
+
+  listCheckpoints({ laneSlug, kind, since, limit = 50 }: {
+    laneSlug?: string | undefined; kind?: string | undefined; since?: string | undefined; limit?: number | undefined;
+  } = {}): LaneCheckpoint[] {
+    number(limit, "limit", { integer: true, min: 1, max: 200 });
+    const filters: string[] = [];
+    const params: SQLInputValue[] = [];
+    if (laneSlug !== undefined) {
+      pathIdentifier(laneSlug, "lane slug");
+      filters.push("l.slug = ?");
+      params.push(laneSlug);
+    }
+    if (kind !== undefined) {
+      choice(kind, checkpointKinds, "kind");
+      filters.push("c.kind = ?");
+      params.push(kind);
+    }
+    if (since !== undefined) {
+      filters.push("c.created_at >= ?");
+      params.push(isoTimestamp(since, "since"));
+    }
+    return this.all<CheckpointRow>(`SELECT ${checkpointColumns}
+      FROM lane_checkpoints c JOIN lane l ON l.id = c.lane_id
+      ${filters.length === 0 ? "" : `WHERE ${filters.join(" AND ")}`}
+      ORDER BY c.created_at DESC, c.id DESC LIMIT ?`, ...params, limit).map(checkpointFromRow);
+  }
+
+  createAnnouncementAsOwner(callerThread: string, {
+    title, body, scopeLanes = [], priority = "info", evidence, expiresAt,
+  }: CreateAnnouncementInput): Announcement {
+    return this.transaction(() => {
+      const lane = this.laneForOwnerThread(callerThread);
+      nonEmpty(title, "title");
+      nonEmpty(body, "body");
+      choice(priority, announcementPriorities, "priority");
+      if (!Array.isArray(scopeLanes)) throw new PlatformValidationError("scopeLanes must be an array of lane slugs");
+      const targets = scopeLanes.length === 1 && scopeLanes[0] === "all" ? [] : [...new Set(scopeLanes)];
+      for (const slug of targets) {
+        if (this.getLaneBySlug(slug) === null) throw new PlatformValidationError(`unknown lane slug ${slug}`);
+      }
+      const until = expiresAt === undefined ? null : isoTimestamp(expiresAt, "expiresAt");
+      const id = newId("ann");
+      const createdAt = this.now();
+      this.db.prepare(`INSERT INTO announcements (id, title, body, scope_lanes_json, priority, author_lane_id, author_thread,
+        evidence_json, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, title.trim(), body.trim(),
+        encode(targets, "scopeLanes"), priority, lane.id, callerThread,
+        evidence === undefined ? null : encode(evidence, "evidence"), until, createdAt);
+      // Authors have already read their own announcements, including those addressed to other lanes.
+      this.db.prepare("INSERT INTO announcement_reads (announcement_id, lane_id, read_at) VALUES (?, ?, ?)")
+        .run(id, lane.id, createdAt);
+      return announcementFromRow(this.write<AnnouncementRow>(`${announcementSelect} WHERE a.id = ?`, id), lane);
+    });
+  }
+
+  listAnnouncements({ laneSlug, callerThread, unreadOnly = false, includeExpired = false, limit = 50, now = this.now() }: {
+    laneSlug?: string | undefined; callerThread?: string | undefined; unreadOnly?: boolean; includeExpired?: boolean;
+    limit?: number | undefined; now?: string;
+  } = {}): Announcement[] {
+    number(limit, "limit", { integer: true, min: 1, max: 200 });
+    optionalBoolean(unreadOnly, "unreadOnly");
+    optionalBoolean(includeExpired, "includeExpired");
+    let lane = callerThread === undefined ? null : this.laneForOwnerThread(callerThread);
+    if (laneSlug !== undefined) {
+      if (lane !== null && lane.slug !== laneSlug) throw new PlatformForbiddenError("lane does not match caller lane");
+      lane ??= this.getLaneBySlug(laneSlug);
+      if (lane === null) throw new PlatformNotFoundError(`lane ${laneSlug} not found`);
+    }
+    if (unreadOnly && lane === null) throw new PlatformValidationError("unread announcements require a lane or callerThread");
+
+    const filters: string[] = [];
+    const params: SQLInputValue[] = [];
+    if (!includeExpired) {
+      filters.push("(a.expires_at IS NULL OR a.expires_at > ?)");
+      params.push(isoTimestamp(now, "now"));
+    }
+    if (lane !== null) {
+      filters.push(`((a.scope_lanes_json = '[]' AND ?) OR EXISTS (
+        SELECT 1 FROM json_each(a.scope_lanes_json) WHERE value = ?))`);
+      params.push(Number(lane.status === "active"), lane.slug);
+      if (unreadOnly) {
+        filters.push("NOT EXISTS (SELECT 1 FROM announcement_reads r WHERE r.announcement_id = a.id AND r.lane_id = ?)");
+        params.push(lane.id);
+      }
+    }
+    return this.all<AnnouncementRow>(`${announcementSelect}
+      ${filters.length === 0 ? "" : `WHERE ${filters.join(" AND ")}`}
+      ORDER BY a.created_at DESC, a.id DESC LIMIT ?`, ...params, limit).map((row) => announcementFromRow(row, lane));
+  }
+
+  markAnnouncementReadAsOwner(announcementId: string, callerThread: string): Announcement {
+    return this.transaction(() => {
+      const lane = this.laneForOwnerThread(callerThread);
+      pathIdentifier(announcementId, "announcement id");
+      if (this.get("SELECT id FROM announcements WHERE id = ?", announcementId) === null) {
+        throw new PlatformNotFoundError(`announcement ${announcementId} not found`);
+      }
+      this.db.prepare(`INSERT INTO announcement_reads (announcement_id, lane_id, read_at) VALUES (?, ?, ?)
+        ON CONFLICT (announcement_id, lane_id) DO NOTHING`).run(announcementId, lane.id, this.now());
+      return announcementFromRow(this.write<AnnouncementRow>(`${announcementSelect} WHERE a.id = ?`, announcementId), lane);
+    });
   }
 
   createDecisionAsOwner(callerThread: string, input: Omit<CreateDecisionInput, "laneId" | "requestedBy"> & {

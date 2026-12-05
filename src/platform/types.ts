@@ -10,6 +10,8 @@ export const frictionKinds = ["correction", "repeated_ask", "owner_intervention"
 export const frictionStatuses = ["open", "selected", "kept", "reverted"] as const;
 export const connectorKinds = ["t3", "semon", "github", "magpie", "kiro", "antigravity", "codex"] as const;
 export const laneStatuses = ["active", "paused", "archived"] as const;
+export const checkpointKinds = ["status", "shipped", "eta", "blocked", "ack"] as const;
+export const announcementPriorities = ["info", "action"] as const;
 export const budgetScopes = ["team", "lane", "agent"] as const;
 export const budgetPeriods = ["daily", "weekly", "monthly"] as const;
 export const spendSources = ["semon", "magpie"] as const;
@@ -44,6 +46,54 @@ export interface Lane {
   priorityRank: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AddCheckpointInput {
+  kind: typeof checkpointKinds[number];
+  summary: string;
+  evidence?: JsonValue;
+  refId?: string;
+}
+
+export interface LaneCheckpoint {
+  id: string;
+  laneId: string;
+  laneSlug: string;
+  laneName: string;
+  kind: AddCheckpointInput["kind"];
+  summary: string;
+  evidence: JsonValue;
+  refId: string | null;
+  actorThread: string;
+  createdAt: string;
+}
+
+export interface CreateAnnouncementInput {
+  title: string;
+  body: string;
+  scopeLanes?: string[];
+  priority?: typeof announcementPriorities[number];
+  evidence?: JsonValue;
+  expiresAt?: string;
+}
+
+export interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  scopeLanes: string[];
+  priority: NonNullable<CreateAnnouncementInput["priority"]>;
+  authorLaneId: string;
+  authorLaneSlug: string;
+  authorLaneName: string;
+  authorThread: string;
+  evidence: JsonValue;
+  expiresAt: string | null;
+  createdAt: string;
+  readCount: number;
+  targetLaneCount: number;
+  readByLaneSlugs: string[];
+  readByCaller: boolean | null;
 }
 
 export interface Goal {

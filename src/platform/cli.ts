@@ -57,6 +57,11 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
   decision outbox-auth [--t3-url URL] [--t3-oauth-origin ORIGIN] [--t3-token-path PATH]
                        [--callback-port PORT] [--timeout-sec SEC]
   decision outbox-revoke [--t3-url URL] [--t3-oauth-origin ORIGIN] [--t3-token-path PATH]
+  checkpoint add --kind status|shipped|eta|blocked|ack --summary TEXT [--evidence JSON] [--ref ID]
+  checkpoint list [--lane SLUG] [--kind KIND] [--since ISO] [--limit N]
+  announcement create --title TEXT --body TEXT [--lanes a,b|all] [--priority info|action] [--evidence JSON] [--expires-at ISO]
+  announcement list [--unread] [--lane SLUG] [--include-expired] [--limit N]
+  announcement read <id>
   lane create --slug SLUG --name NAME [--priority N] [--owner-agent ID]
   lane list
   lane show <slug>
@@ -208,6 +213,8 @@ interface OstromIO extends CliIO {
 
 class UsageError extends Error {}
 
+const stdinJsonCommands = new Set(["goal-self", "decision-self", "checkpoint-self", "announcement-self"]);
+
 function parse(argv: readonly string[]): { args: string[]; flags: Map<string, string>; json: boolean } {
   const args: string[] = [];
   const flags = new Map<string, string>();
@@ -216,11 +223,11 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
     const arg = argv[index]!;
     if (arg === "--json") {
       json = true;
-    } else if (arg.startsWith("--") && !(arg === "--stdin-json" && (args[0] === "goal-self" || args[0] === "decision-self"))) {
+    } else if (arg.startsWith("--") && !(arg === "--stdin-json" && stdinJsonCommands.has(args[0] ?? ""))) {
       const equals = arg.indexOf("=");
       const name = equals < 0 ? arg : arg.slice(0, equals);
       const switchFlag = name === "--dry-run" || name === "--browser" || name === "--posts-only" || name === "--pages-only" ||
-        name === "--stdin-json" || name === "--pilot-attempts";
+        name === "--stdin-json" || name === "--pilot-attempts" || name === "--unread" || name === "--include-expired";
       const value = equals < 0 ? (switchFlag ? "" : argv[++index]) : arg.slice(equals + 1);
       if (switchFlag && equals >= 0) throw new UsageError(`${name} takes no value`);
       if (value === undefined || (equals < 0 && value.startsWith("--"))) {
@@ -244,6 +251,13 @@ const commands = new Map<string, { operands: number; optionalOperand?: boolean; 
   ["decision show", { operands: 1, flags: "" }],
   ["decision resolve", { operands: 1, flags: "note status" }],
   ["decision-self --stdin-json", { operands: 0, flags: "" }],
+  ["checkpoint add", { operands: 0, flags: "kind summary evidence ref" }],
+  ["checkpoint list", { operands: 0, flags: "lane kind since limit" }],
+  ["checkpoint-self --stdin-json", { operands: 0, flags: "" }],
+  ["announcement create", { operands: 0, flags: "title body lanes priority evidence expires-at" }],
+  ["announcement list", { operands: 0, flags: "unread lane include-expired limit" }],
+  ["announcement read", { operands: 1, flags: "" }],
+  ["announcement-self --stdin-json", { operands: 0, flags: "" }],
   ["decision answer", { operands: 1, flags: "status by answer rationale" }],
   ["decision supersede", { operands: 1, flags: "by-decision by rationale" }],
   ["decision verify", { operands: 1, optionalOperand: true, flags: "audit action" }],
@@ -308,6 +322,7 @@ const remoteCommands = new Set([
   "status", "digest", "goal get", "goal set", "goal complete", "goal audit",
   "goal-self set", "goal-self complete", "goal-self --stdin-json", "friction add", "friction list", "friction update",
   "lane list", "lane show", "decision create", "decision resolve", "decision list", "decision show", "decision verify", "budget list",
+  "checkpoint add", "checkpoint list", "announcement create", "announcement list", "announcement read",
   "spend summary", "spend pricing-pilot", "semon parity", "adoption summary", "policy list", "reminder list",
 ]);
 
@@ -437,6 +452,74 @@ async function readGoalSelfRequest(stdin: Readable): Promise<GoalSelfRequest> {
 
 function callGoalSelf(call: Call, { slug, ...body }: GoalSelfRequest): Promise<unknown> {
   return call("POST", `/v1/lanes/${encodeURIComponent(slug)}/goal/self`, body);
+}
+
+async function readCallerRequest(stdin: Readable, env: NodeJS.ProcessEnv): Promise<Record<string, unknown> & { callerThread: string }> {
+  const payload = parseJson(await text(stdin), "stdin-json");
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+    throw new UsageError("--stdin-json requires a JSON object");
+  }
+  const { callerThread, ...request } = payload as Record<string, unknown>;
+  if (typeof callerThread !== "string" || callerThread === "" || callerThread !== callerThread.trim()) {
+    throw new UsageError("callerThread must be a non-empty trimmed string");
+  }
+  const sessionThread = env["T3CODE_THREAD_ID"]?.trim();
+  if (sessionThread && callerThread !== sessionThread) {
+    throw new UsageError("callerThread must match T3CODE_THREAD_ID");
+  }
+  return { ...request, callerThread };
+}
+
+type LaneFeedCommand = "checkpoint-self" | "announcement-self";
+
+function laneFeedRequest(command: string, operand: string, flags: Map<string, string>, env: NodeJS.ProcessEnv):
+  { command: LaneFeedCommand; body: Record<string, unknown> & { callerThread: string } } | undefined {
+  const { optional, required } = flagReaders(flags);
+  const caller = () => {
+    const callerThread = env["T3CODE_THREAD_ID"]?.trim();
+    if (!callerThread) throw new UsageError(`T3CODE_THREAD_ID is required for ${command}`);
+    return callerThread;
+  };
+  switch (command) {
+    case "checkpoint add":
+      return { command: "checkpoint-self", body: {
+        callerThread: caller(), kind: required("kind"), summary: required("summary"),
+        evidence: parseJson(optional("evidence"), "evidence"), refId: optional("ref"),
+      } };
+    case "announcement create":
+      return { command: "announcement-self", body: {
+        callerThread: caller(), action: "create", title: required("title"), body: required("body"),
+        scopeLanes: optional("lanes")?.split(",").map((slug) => slug.trim()), priority: optional("priority"),
+        evidence: parseJson(optional("evidence"), "evidence"), expiresAt: optional("expires-at"),
+      } };
+    case "announcement read":
+      return { command: "announcement-self", body: { callerThread: caller(), action: "read", id: operand } };
+    case "announcement list":
+      if (flags.has("--unread") && !flags.has("--lane")) {
+        return { command: "announcement-self", body: {
+          callerThread: caller(), action: "list", includeExpired: flags.has("--include-expired"), limit: optional("limit"),
+        } };
+      }
+  }
+  return undefined;
+}
+
+function callLaneFeedSelf(call: Call, command: LaneFeedCommand, request: Record<string, unknown> & { callerThread: string }) {
+  if (command === "checkpoint-self") return call("POST", "/v1/checkpoints/self", request);
+  const { action, id, ...input } = request;
+  if (action === "create") return call("POST", "/v1/announcements/self", input);
+  if (action === "read" && typeof id === "string") {
+    return call("POST", `/v1/announcements/${encodeURIComponent(id)}/self-read`, { callerThread: request.callerThread });
+  }
+  if (action === "list") {
+    const { limit, includeExpired } = input;
+    if (limit !== undefined && typeof limit !== "string") throw new UsageError("limit must be text");
+    if (includeExpired !== undefined && typeof includeExpired !== "boolean") throw new UsageError("includeExpired must be boolean");
+    return call("GET", withQuery("/v1/announcements", {
+      callerThread: request.callerThread, unread: "true", includeExpired: includeExpired ? "true" : undefined, limit,
+    }));
+  }
+  throw new UsageError("--stdin-json action must be create, list, or read with an id");
 }
 
 async function collectAdoption(
@@ -577,20 +660,8 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       }) };
     }
     case "decision-self --stdin-json": {
-      const payload = parseJson(await text(stdin), "stdin-json");
-      if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
-        throw new UsageError("--stdin-json requires a JSON object");
-      }
-      const request = payload as Record<string, unknown>;
-      const sessionThread = env["T3CODE_THREAD_ID"]?.trim();
-      if (typeof request["callerThread"] !== "string" || request["callerThread"] === ""
-        || request["callerThread"] !== request["callerThread"].trim()) {
-        throw new UsageError("callerThread must be a non-empty trimmed string");
-      }
-      if (sessionThread && request["callerThread"] !== sessionThread) {
-        throw new UsageError("callerThread must match T3CODE_THREAD_ID");
-      }
-      const callerThread = sessionThread || request["callerThread"];
+      const request = await readCallerRequest(stdin, env);
+      const { callerThread } = request;
       if (request["action"] === "create") {
         const { action: _action, ...input } = request;
         return { data: await call("POST", "/v1/decisions/self/create", { ...input, callerThread }) };
@@ -604,6 +675,19 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       }
       throw new UsageError("--stdin-json action must be create or resolve");
     }
+    case "checkpoint-self --stdin-json":
+      return { data: await callLaneFeedSelf(call, "checkpoint-self", await readCallerRequest(stdin, env)) };
+    case "announcement-self --stdin-json":
+      return { data: await callLaneFeedSelf(call, "announcement-self", await readCallerRequest(stdin, env)) };
+    case "checkpoint list":
+      return { data: await call("GET", withQuery("/v1/checkpoints", {
+        lane: optional("lane"), kind: optional("kind"), since: optional("since"), limit: optional("limit"),
+      })) };
+    case "announcement list":
+      return { data: await call("GET", withQuery("/v1/announcements", {
+        lane: optional("lane"), unread: flags.has("--unread") ? "true" : undefined,
+        includeExpired: flags.has("--include-expired") ? "true" : undefined, limit: optional("limit"),
+      })) };
     case "decision list":
       return { data: await call("GET", withQuery("/v1/decisions", {
         status: optional("status"), authority: optional("authority"), urgency: optional("urgency"), laneId: await laneId(),
@@ -1113,6 +1197,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       ? remoteTransport(socketPath, env, ssh)
       : undefined;
     const sessionThread = unified ? env["T3CODE_THREAD_ID"]?.trim() : undefined;
+    const feedRequest = laneFeedRequest(command, operand, flags, env);
     if (remote !== undefined && (command === "decision create" || command === "decision resolve") && !sessionThread) {
       throw new UsageError("T3CODE_THREAD_ID is required for remote decision writes");
     }
@@ -1147,7 +1232,9 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       decisionSelfRequest = { action: "resolve", id: operand, callerThread: sessionThread, status, note: optional("note") };
     }
     if (remote !== undefined) {
-      const result = decisionSelfRequest !== undefined
+      const result = feedRequest !== undefined
+        ? remote([...(json ? ["--json"] : []), feedRequest.command, "--stdin-json"], `${JSON.stringify(feedRequest.body)}\n`)
+        : decisionSelfRequest !== undefined
         ? remote([...(json ? ["--json"] : []), "decision-self", "--stdin-json"], `${JSON.stringify(decisionSelfRequest)}\n`)
         : ownerRequest === undefined
           ? remote(argv)
@@ -1169,10 +1256,12 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
           if (store !== undefined) return syncKirznerAdoption(store, options, env, fetcher);
           return client.request<Awaited<ReturnType<typeof syncKirznerAdoption>>>("POST", collectKirznerSocketPath, options);
         });
-      } else if (ownerRequest === undefined) {
-        result = await execute(call, command, operand, flags, stdin, env);
-      } else {
+      } else if (feedRequest !== undefined) {
+        result = { data: await callLaneFeedSelf(call, feedRequest.command, feedRequest.body) };
+      } else if (ownerRequest !== undefined) {
         result = { data: await callGoalSelf(call, ownerRequest) };
+      } else {
+        result = await execute(call, command, operand, flags, stdin, env);
       }
       stdout.write(`${json ? JSON.stringify(result.data) : result.text ?? inspect(result.data, { depth: null, colors: false })}\n`);
       return result.exitCode ?? 0;

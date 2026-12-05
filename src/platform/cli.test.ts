@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer, type AddressInfo } from "node:net";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -20,7 +20,7 @@ import { semonFixtureToken, semonFixtureUrl, semonSpendFixture } from "./semon-a
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore } from "./store.ts";
-import type { Decision, DecisionVerification, FrictionEntry, Goal, GoalAuditEvent, Lane, PolicyRule, SpendRollup } from "./types.ts";
+import type { Announcement, Decision, DecisionVerification, FrictionEntry, Goal, GoalAuditEvent, Lane, LaneCheckpoint, PolicyRule, SpendRollup } from "./types.ts";
 
 async function cli(argv: string[], input?: string, run = runPlatformCli,
   io: Omit<Parameters<typeof runPlatformCli>[1], "stdout" | "stderr" | "stdin"> = {}) {
@@ -186,6 +186,96 @@ test("decision-self stdin JSON preserves SSH caller attribution and rejects a mi
     runPlatformCli, { env: { T3CODE_THREAD_ID: "different-thread" } });
   assert.equal(mismatch.code, 2);
   assert.match(mismatch.stderr, /must match T3CODE_THREAD_ID/);
+});
+
+for (const transport of ["db", "socket", "ssh"]) {
+  test(`checkpoint and announcement commands roundtrip over ${transport}`, async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "ostrom-lane-feeds-"));
+    const db = join(directory, "platform.sqlite");
+    const socketPath = join(directory, "api.sock");
+    const config = join(directory, "remote.json");
+    const store = PlatformStore.open(db);
+    for (const slug of ["author", "reader"]) {
+      const owner = store.upsertAgent({ id: `${slug}-owner`, role: "manager", connectorKind: "t3", hostId: "east",
+        externalRef: `thread-${slug}`, label: "Manager", status: "active" });
+      store.createLane({ slug, name: slug, ownerAgentId: owner.id });
+    }
+    const server = transport === "socket" ? await startPlatformApiServer({ store, socketPath }) : undefined;
+    t.after(async () => {
+      try {
+        await server?.close();
+      } finally {
+        store.close();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    });
+    writeFileSync(config, JSON.stringify({ remoteCli: "ostrom-platform" }));
+    const env = { XDG_RUNTIME_DIR: directory, OSTROM_GOAL_CONFIG: config, OSTROM_REMOTE: "fixture-target" };
+    const prefix = transport === "db" ? ["--db", db] : transport === "socket" ? ["--socket", socketPath] : [];
+    const sent: string[] = [];
+    const ssh = (args: string[], input: string) => {
+      assert.equal(transport, "ssh");
+      assert.equal(args.at(-2), "fixture-target");
+      const words = [...args.at(-1)!.matchAll(/'([^']*)'/g)].map(([, word]) => word!);
+      assert.equal(words.shift(), "ostrom-platform");
+      sent.push(words.join(" "));
+      return spawnSync(process.execPath, [
+        fileURLToPath(new URL("./cli.ts", import.meta.url)), "--db", db, ...words,
+      ], { input, encoding: "utf8", env: {} });
+    };
+    const invoke = (callerThread: string, ...args: string[]) => cli([...prefix, "--json", ...args], undefined, runOstromCli,
+      { env: { ...env, T3CODE_THREAD_ID: callerThread }, ssh });
+    const run = async <T>(callerThread: string, ...args: string[]): Promise<T> => {
+      const result = await invoke(callerThread, ...args);
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout) as T;
+    };
+    const checkpoint = await run<LaneCheckpoint>("thread-author", "checkpoint", "add", "--kind", "status",
+      "--summary", "It's ready", "--evidence", '{"ready":true}', "--ref", "run:12");
+    assert.equal(checkpoint.actorThread, "thread-author");
+    assert.equal(checkpoint.summary, "It's ready");
+    assert.deepEqual(checkpoint.evidence, { ready: true });
+    assert.equal(checkpoint.refId, "run:12");
+    assert.deepEqual(await run("thread-reader", "checkpoint", "list", "--lane", "author", "--kind", "status",
+      "--since", checkpoint.createdAt, "--limit", "1"), [checkpoint]);
+    const announcement = await run<Announcement>("thread-author", "announcement", "create", "--title", "Plan", "--body",
+      "The plan is ready", "--lanes", "author,reader", "--priority", "action", "--evidence", '{"revision":2}',
+      "--expires-at", "2099-11-27T04:00:00Z");
+    assert.equal(announcement.authorThread, "thread-author");
+    assert.equal(announcement.readByCaller, true);
+    assert.equal(announcement.priority, "action");
+    assert.equal(announcement.expiresAt, "2099-11-27T04:00:00.000Z");
+    assert.deepEqual(announcement.evidence, { revision: 2 });
+    assert.deepEqual(await run("thread-author", "announcement", "list", "--unread"), []);
+    assert.deepEqual(await run("thread-reader", "announcement", "list", "--unread", "--limit", "1"),
+      [{ ...announcement, readByCaller: false }]);
+    const read = await run<Announcement>("thread-reader", "announcement", "read", announcement.id);
+    assert.equal(read.readByCaller, true);
+    assert.deepEqual(read.readByLaneSlugs, ["author", "reader"]);
+    assert.deepEqual(await run("", "announcement", "list", "--lane", "reader", "--unread", "--include-expired"), []);
+    assert.equal((await invoke("", "announcement", "list", "--unread")).code, 2);
+    assert.equal((await invoke("", "checkpoint", "add", "--kind", "status", "--summary", "Ready")).code, 2);
+    if (transport === "ssh") {
+      assert.deepEqual(sent, [
+        "--json checkpoint-self --stdin-json",
+        `--json checkpoint list --lane author --kind status --since ${checkpoint.createdAt} --limit 1`,
+        "--json announcement-self --stdin-json",
+        "--json announcement-self --stdin-json",
+        "--json announcement-self --stdin-json",
+        "--json announcement-self --stdin-json",
+        "--json announcement list --lane reader --unread --include-expired",
+      ]);
+    }
+  });
+}
+
+test("lane-feed stdin commands reject a caller that differs from the session", async () => {
+  for (const command of ["checkpoint-self", "announcement-self"]) {
+    const result = await cli(["--json", command, "--stdin-json"], JSON.stringify({ callerThread: "different-thread" }),
+      runPlatformCli, { env: { T3CODE_THREAD_ID: "thread-owner" } });
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /must match T3CODE_THREAD_ID/);
+  }
 });
 
 for (const transport of ["db", "socket"]) {

@@ -1100,6 +1100,48 @@ ${operatorAuditIndexesAndTriggers}
   ) STRICT;
   CREATE INDEX semon_parity_by_time ON semon_parity_log(recorded_at DESC, id DESC);
   `,
+  `
+  CREATE TABLE lane_checkpoints (
+    id TEXT PRIMARY KEY,
+    lane_id TEXT NOT NULL REFERENCES lane(id),
+    kind TEXT NOT NULL CHECK (kind IN ('status', 'shipped', 'eta', 'blocked', 'ack')),
+    summary TEXT NOT NULL,
+    evidence_json TEXT,
+    ref_id TEXT,
+    actor_thread TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  ) STRICT, WITHOUT ROWID;
+  CREATE INDEX lane_checkpoints_by_lane_time ON lane_checkpoints(lane_id, created_at DESC, id DESC);
+  CREATE TRIGGER lane_checkpoints_no_update BEFORE UPDATE ON lane_checkpoints
+    BEGIN SELECT RAISE(ABORT, 'lane_checkpoints is append-only'); END;
+  CREATE TRIGGER lane_checkpoints_no_delete BEFORE DELETE ON lane_checkpoints
+    BEGIN SELECT RAISE(ABORT, 'lane_checkpoints is append-only'); END;
+  -- REPLACE can remove a row without firing delete triggers when recursive triggers are off.
+  CREATE TRIGGER lane_checkpoints_no_replace BEFORE INSERT ON lane_checkpoints
+    WHEN EXISTS (SELECT 1 FROM lane_checkpoints WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, 'lane_checkpoints is append-only'); END;
+
+  CREATE TABLE announcements (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    scope_lanes_json TEXT NOT NULL,
+    priority TEXT NOT NULL CHECK (priority IN ('info', 'action')),
+    author_lane_id TEXT NOT NULL REFERENCES lane(id),
+    author_thread TEXT NOT NULL,
+    evidence_json TEXT,
+    expires_at TEXT,
+    created_at TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX announcements_by_time ON announcements(created_at DESC, id DESC);
+
+  CREATE TABLE announcement_reads (
+    announcement_id TEXT NOT NULL REFERENCES announcements(id),
+    lane_id TEXT NOT NULL REFERENCES lane(id),
+    read_at TEXT NOT NULL,
+    PRIMARY KEY (announcement_id, lane_id)
+  ) STRICT;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
