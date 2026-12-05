@@ -113,8 +113,10 @@ const flows = [
   ["orchestration", "#orchestration", async (page) => {
     await page.locator('#view[data-view-ready="orchestration"]').waitFor();
     const filter = page.getByRole("button", { name: "Filter sessions", exact: true });
-    if (await filter.isVisible()) await filter.click();
+    const folded = await filter.isVisible();
+    if (folded) await filter.click();
     await page.getByRole("searchbox", { name: "Find a session or lane" }).waitFor();
+    if (folded) await filter.click();
   }],
 ];
 

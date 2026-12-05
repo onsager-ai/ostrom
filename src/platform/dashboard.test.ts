@@ -3350,17 +3350,19 @@ test("lane checkpoints are newest first, filter by kind, and keep evidence links
   assert.equal(links[0]?.rel, "noopener noreferrer");
   assert.equal(links[0]?.target, "_blank");
   assert.match(previewText(feed), /unsafe: javascript:void\(0\)/);
-  assert.deepEqual(previewNodes(feed).filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
+  const filters = feed.querySelector(".seg");
+  assert.ok(filters);
+  assert.deepEqual(previewNodes(filters).filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
     ["All", "Shipped", "Status", "Blocked"]);
   for (const [label, text] of [["Shipped", "Candidate shipped"], ["Status", "Review in progress"], ["Blocked", "Waiting on review"]] as const) {
-    const button = controlTestButton(feed, label);
+    const button = controlTestButton(filters, label);
     button.events.get("click")?.();
     assert.equal(button.getAttribute("aria-pressed"), "true");
     const visible: PreviewTestElement[] = previewNodes(feed).filter(({ tag }) => tag === "article");
     assert.equal(visible.length, 1);
     assert.equal(previewText(visible[0]!).includes(text), true);
   }
-  controlTestButton(feed, "All").events.get("click")?.();
+  controlTestButton(filters, "All").events.get("click")?.();
   assert.equal(previewNodes(feed).filter(({ tag }) => tag === "article").length, 5);
 });
 

@@ -7573,7 +7573,7 @@ dialog.fleet-inspector {
     const { entry, anchor } = snapshot.restore ?? {};
     if (!entry) return;
     window.scrollTo(0, entry.y);
-    if (anchor && (document.activeElement === pageTitle || document.activeElement === document.body)) restoreAnchor(anchor);
+    if (anchor && (document.activeElement === pageTitle || document.activeElement === analyticsTopbar?.trigger || document.activeElement === document.body)) restoreAnchor(anchor);
     if (done) snapshot.restore = undefined;
   }
   function writeRoute(method, entry = navigationEntry) {
@@ -7672,7 +7672,7 @@ dialog.fleet-inspector {
     if (focus) {
       window.scrollTo(0, entry.y);
       pageTitle.tabIndex = -1;
-      const title = phoneQuery?.matches && analyticsTopbar ? analyticsTopbar.trigger : pageTitle;
+      const title = phoneQuery?.matches && analyticsTopbar?.trigger ? analyticsTopbar.trigger : pageTitle;
       if (!restoreAnchor(opener)) title.focus({ preventScroll: true });
     }
   }
