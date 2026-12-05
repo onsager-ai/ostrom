@@ -391,7 +391,7 @@ for (const transport of ["db", "socket"]) {
     const replacement = await create("Replace the plan");
     const superseded = await call<Decision>("decision", "supersede", pending.id, "--by-decision", replacement.id,
       "--by", "manager", "--rationale", "Changed scope");
-    assert.deepEqual(superseded, { ...approved, status: "superseded", supersededById: replacement.id });
+    assert.deepEqual(superseded, { ...approved, status: "superseded", supersededById: replacement.id, followUpGoalId: goal.id, followUpGoalStatus: "active" });
     await verify(pending.id, "superseded", 1);
     const rejected = await call<Decision>("decision", "answer", replacement.id, "--status", "rejected", "--by", "owner",
       "--answer", "Please revise");
