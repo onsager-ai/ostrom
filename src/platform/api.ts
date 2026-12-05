@@ -979,7 +979,7 @@ export async function startPlatformApiServer({
         const identity: RequestIdentity = { interface: "hayek", actor: "unverified" };
         const result = await auditCapabilityWrite(store, method, path, identity, async () => {
           const claims = await verifyHayekAccess?.(headers[hayekAssertionHeader]);
-          if (!claims?.email || !claims.sub) throw new PlatformForbiddenError("Forbidden");
+          if (!claims || !claims.email || !claims.sub) throw new PlatformForbiddenError("Forbidden");
           const owner = verifyDecisionOwner({ email: claims.email, sub: claims.sub }, policy);
           identity.actor = "owner via hayek";
           if (method === "GET") {
