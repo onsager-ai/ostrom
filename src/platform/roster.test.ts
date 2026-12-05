@@ -14,7 +14,7 @@ import type { readLaneDetail } from "./lane-detail.ts";
 import { createOperatorMcpHandler } from "./mcp.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
 import { PlatformStore, t3AgentId } from "./store.ts";
-import type { Lane, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, ThreadContextMetric } from "./types.ts";
+import type { CapabilityWriteAuditEntry, Lane, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, ThreadContextMetric } from "./types.ts";
 
 const coordinates = (threadId: string) => ({ ownerHost: "fixture-host", ownerEnvId: "fixture-env", ownerThreadId: threadId });
 
@@ -98,10 +98,11 @@ test("roster upserts share owner resolution, validation and write audit across C
   ]) await assert.rejects(client.request("PUT", path, input), { status: 400 });
   await assert.rejects(client.request("PUT", "/v1/lanes/fixture-missing/roster", { role: "lane" }), { status: 400 });
   await assert.rejects(client.request("PUT", "/v1/lanes/%2F/roster", { name: "Invalid slug" }), { status: 400 });
+  await assert.rejects(client.request("POST", "/v1/lanes", { slug: "checkin", name: "Reserved" }), { status: 400 });
   assert.equal((await call("lane_set", { slug: created.slug, caller_thread: second.ownerThreadId })).error?.data.code, "caller_identity_forbidden");
   assert.equal((await call("lane_set", { slug: created.slug, silentThresholdHours: 0 })).error?.data.code, "invalid_params");
   for (const surface of ["cli", "mcp", "http"] as const) {
-    const entry = store.listCapabilityWriteAudit({ interface: surface }).find(({ capabilityId, outcome, targetId }) =>
+    const entry: CapabilityWriteAuditEntry | undefined = store.listCapabilityWriteAudit({ interface: surface }).find(({ capabilityId, outcome, targetId }) =>
       capabilityId === "CAP-82" && outcome === "succeeded" && targetId === created.slug);
     assert(entry);
     assert.equal(entry.capabilityName, "lane_set");
@@ -156,6 +157,7 @@ test("check-in reports activity and owner work and joins thread context on both 
     recommendation: "Approve", requestedBy: "fixture-manager", laneId: lane.id });
 
   const active = await client.request<LaneCheckinResponse>("GET", "/v1/lanes/checkin");
+  await assert.rejects(client.request("PUT", "/v1/lanes/checkin"), { status: 404 });
   assert.deepEqual(active.lanes.map(({ lane }) => lane.slug), ["fixture-chief", "fixture-checkin", "fixture-custom"]);
   assert.equal(active.lanes[0]?.context, null);
   assert.equal(active.lanes[0]?.isSilent, false);

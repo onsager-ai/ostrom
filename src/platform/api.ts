@@ -635,7 +635,8 @@ async function dispatch(
     if (get) return ok(store.listLanes());
     if (post) return created(store.createLane(await body<CreateLaneInput>()));
   }
-  if (get && (route === "/v1/lanes/checkin" || route === "/v1/lanes/nudges")) {
+  if (route === "/v1/lanes/checkin" || route === "/v1/lanes/nudges") {
+    if (!get) throw new PlatformNotFoundError("route not found");
     const includeParked = route === "/v1/lanes/checkin" && querySwitch(query, "includeParked");
     const rawHours = query.get("silentHours");
     const silentHours = rawHours === null ? store.displayConfig.silentLaneHours : Number(rawHours);

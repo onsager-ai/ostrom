@@ -2509,6 +2509,9 @@ export class PlatformStore {
 
   createLane(input: CreateLaneInput): Lane {
     pathIdentifier(input.slug, "lane slug");
+    if (input.slug === "checkin" || input.slug === "nudges") {
+      throw new PlatformValidationError("lane slug is reserved");
+    }
     nonEmpty(input.name, "name");
     const { id = newId("lane"), status = "active", priorityRank = 0, role = "lane", parkedReason = null,
       projectPaths = [], repositories = [], silentThresholdHours = null } = input;
