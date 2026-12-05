@@ -18,6 +18,15 @@ and the 20-item paginated History are on `#decisions`. When there are no problem
 “All clear” row expands to show all six health areas. Two compact sparkline tiles show “Shipped
 today” and “Cost / unit”.
 
+A compact Announcements strip links to `#lanes`. When a live feed is unavailable, the strip keeps
+showing saved announcements and identifies that the live update failed.
+
+## Lanes and checkpoints
+
+The `#lanes` view lists active announcements. Each `#lane/<slug>` detail view includes a
+Checkpoints feed with filters by checkpoint kind and safe evidence links. Both feeds preserve saved
+content while offline or after a 502 response, and identify when the displayed data is saved.
+
 ## Analytics
 
 The `#analytics` page has four tabs:

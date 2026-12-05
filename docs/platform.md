@@ -19,7 +19,7 @@ Under this management core sit pluggable **connectors**—starting read-only wit
 
 ```
             ┌──────────────────────────────────────────────────────────┐
-            │            Ostrom Management Core (on t3-sg)             │
+            │            Ostrom Management Core (on the platform host)             │
             │  Decision Inbox · Lanes & Goals · Policy & Friction      │
             │  Budgets & Spend · Health & Stalls · 01:00Z/13:00Z Digest│
             │        SQLite WAL · Unix-Socket API · CLI · Loopback UI  │
@@ -53,6 +53,12 @@ which remains on its existing soak-cleanup removal plan.
 Connector setup and checks are commands on the `ostrom` CLI: `ostrom connect` and
 `ostrom connector check`. They are not `ostrom-platform` commands.
 
+Lane updates use caller-scoped `ostrom checkpoint add|list` and
+`ostrom announcement create|list|read` commands. Their Unix-socket API is
+`/v1/checkpoints` and `/v1/announcements`; the caller identity determines the lane for writes.
+Checkpoints are append-only: SQLite triggers reject updates, deletes, and replacement inserts.
+Announcements are pull-based, with per-lane read receipts in `announcement_reads`.
+
 ## Current implementation notes
 
 See [Architecture](architecture.md) for the current component map. `ConnectorHub` accepts
@@ -61,27 +67,35 @@ worker hosts and their T3 state. `DecisionOutbox` retries recorded owner Inbox d
 single configured Chief PM / Chief of Staff session, selected by `threadId` and `environmentId`;
 it does not route decisions to arbitrary lanes.
 
+On a complete T3 host reconciliation, lane owners can sync from matching T3 threads. Ostrom waits
+for host listings, uses only a unique live top-level thread whose title matches the active lane,
+and preserves a current live owner. Partial or ambiguous listings do not change ownership.
+
 The dashboard service verifies the edge-issued Cloudflare Access JWT locally with
 `cloudflareAccessVerifier`, in addition to edge verification. Optional host metrics are enabled by
 `OSTROM_PROMETHEUS_URL` and `OSTROM_ALERTMANAGER_URL`; the `hostMetrics` readout is cached for 30
 seconds and unavailable metrics do not block dashboard reads.
+
+The `#lane/<slug>` view includes that lane's Checkpoints, and `#lanes` includes active
+Announcements. Home has a compact announcement strip. Checkpoint and announcement feeds retain
+their saved data when offline or when a live request returns 502.
 
 Migration 39 adds `retro_action` as a friction-entry kind, with its due-date and retro-date fields.
 The dashboard detects the browser's local IANA timezone and sends it on calendar-day requests as
 `?tz=<IANA>`.
 
 ### How T3 Code fits as an element
-- T3 Code is one runtime connector (`src/connectors/t3/`) feeding normalized `agent`, `run`, `waiting_input`/`waiting_approval`, and `pr.watch_wake` facts from `t3-sg`, `hp-code-1`, and `hp-code-2` (all verified on T3 `v0.1.13`).
+- T3 Code is one runtime connector (`src/connectors/t3/`) feeding normalized `agent`, `run`, `waiting_input`/`waiting_approval`, and `pr.watch_wake` facts from configured hosts.
 - T3's `(environmentId, threadId, runId)` stays strictly separate from Ostrom's `agent.id` / `run.id` and Semon's `session_uid`. A long-lived T3 thread can switch native sessions across runs, so Ostrom never equates a T3 `threadId` with a provider native session ID.
-- Host `/mcp` origins remain strictly configuration-driven (never hardcoded in the repository). Infra Manager verified credential-free reachability and TLS from `t3-sg` (`t3` user) to existing HTTPS endpoints for `hp-code-1` and `hp-code-2` (port 443) and local loopback `http://127.0.0.1:3773/mcp`—requiring zero Tailscale Serve or T3 Connect changes. Node TLS + read-only OAuth remain to be exercised once owner approvals are granted at M1/M2.
+- Host `/mcp` origins remain strictly configuration-driven (never hardcoded in the repository). Node TLS + read-only OAuth remain to be exercised once owner approvals are granted at M1/M2.
 - The T3 connector restricts calls at compile time and runtime to read-only MCP tools (`t3_environment_read`, `t3_project_list`, `t3_thread_list`, `t3_thread_read`, `t3_pending_request` `list`/`read`, `list_thread_pull_requests`) plus outbound SEP-3415 `events/stream` and `events/poll`. Any write path (webhook alerts, `t3_thread_send`, launches) requires separate Chief PM approval.
 - Because T3's in-memory `MilestoneHub` holds 1,000 events and resets on server restart, any disconnect, `Gap`, or `truncated: true` triggers a full per-host reconciliation pass from thread reads.
 
 ### Isolation from `ostromd` and host footprint
-- Runs on **`t3-sg`** as a standalone user systemd unit (`ostrom-platform.service`, `Nice=10`, `MemoryMax=256M`, target `<60 MB` RSS, near-zero CPU).
+- Runs on the configured platform host as a standalone user systemd unit (`ostrom-platform.service`, `Nice=10`, `MemoryMax=256M`, target `<60 MB` RSS, near-zero CPU).
 - Uses Node `>=24.22.2` built-ins (`node:sqlite`, `node:http`, `node:crypto`, `fetch`), zero new runtime npm dependencies, and zero frontend build steps.
-- Uses its own SQLite WAL database (`$XDG_STATE_HOME/ostrom/platform.sqlite`) and Unix socket (`$XDG_RUNTIME_DIR/ostrom/platform.sock`, mode `0600`), completely isolated from `ostromd` on `hp-code-2`, `xray`, `nginx`, and headless T3.
-- Viewed via a loopback-only (`127.0.0.1`) web bridge over an SSH tunnel using the per-run 256-bit bearer-fragment and `Host`/`Origin` security model from [`docs/dashboard.md`](dashboard.md).
+- Uses its own SQLite WAL database (`$XDG_STATE_HOME/ostrom/platform.sqlite`) and Unix socket (`$XDG_RUNTIME_DIR/ostrom/platform.sock`, mode `0600`), completely isolated from other services.
+- Viewed via a loopback-only web bridge over an SSH tunnel using the per-run 256-bit bearer-fragment and `Host`/`Origin` security model from [`docs/dashboard.md`](dashboard.md).
 
 ## 3. Core data model
 
@@ -120,7 +134,7 @@ Use `ostrom decision verify <audit_id> --json` or the read-only status MCP tool 
 Agreed against `onsager-ai/semon@4dd600fc/docs/design/asi-store.md`:
 - Query only through supported Semon interfaces (`semon query schema` + `semon query sql` or local stdio MCP) against an authorized materialized ASI snapshot—never open private SQLite/DuckDB files directly.
 - Read `fact_session` per qualified session or `fact_step` exclusive rows for windows; never sum both and never count copied rows.
-- Verified materialized ASI data currently resides on `hp-code-2` (not `t3-sg`), and the Fly pilot is on hold. Therefore M1–M2 expose a read-only `SpendSource` interface returning `unavailable` until a scoped aggregate-only handoff from `hp-code-2` is approved (no general SQL/Viewer owner token or raw logs in Ostrom).
+- Verified materialized ASI data currently resides outside the platform host, and the Fly pilot is on hold. Therefore M1–M2 expose a read-only `SpendSource` interface returning `unavailable` until a scoped aggregate-only handoff is approved (no general SQL/Viewer owner token or raw logs in Ostrom).
 
 M3 enables GitHub polling with `serve --github-poll-ms 60000`. It reads open or watched GitHub.com PRs using the operator's existing `gh` credentials and reports polling errors as unavailable checks. The observer does not change GitHub state. A PR with no checks stays pending.
 
@@ -134,7 +148,7 @@ All typechecks (`npm run typecheck`) and tests (`npm test`) run in GitHub Action
 
 - **M0 (2026-11-27):** Read-only T3 connector (`src/connectors/t3/`)—MCP client, SEP-3415 poll/stream, PKCE OAuth, `0600` token store, CI tests.
 - **M1 (2026-11-28):** `docs/platform.md`, 7-entity SQLite store (`src/platform/store.ts`), Decision Inbox + Lane/Goal/Policy/Budget Unix-socket API (`src/platform/api.ts`) and CLI (`ostrom-platform`), CI tests. Deliver exact 3-host OAuth approval steps to Chief PM upon merge.
-- **M2 (2026-11-29 — First Live Demo on `t3-sg`):** T3 connector supervisor (3 hosts + restart/gap reconciliation), Policy Observer (`two_failure_stop`, authority routing, friction log), Health/Stall checks (absorbing Sentinel), 01:00Z/13:00Z Digest generator, loopback + SSH-tunnel static UI, and `ostrom-platform.service`.
+- **M2 (2026-11-29 — First Live Demo):** T3 connector supervisor (3 hosts + restart/gap reconciliation), Policy Observer (`two_failure_stop`, authority routing, friction log), Health/Stall checks (absorbing Sentinel), 01:00Z/13:00Z Digest generator, loopback + SSH-tunnel static UI, and `ostrom-platform.service`.
 - **M3 (2026-11-30 – 12-01):** GitHub CLI connector (PR/CI failure counts), Semon Spend adapter (once scoped aggregate handoff is approved), budget caps/alerts, soak ahead of 12-02 review.
 - **M4 (post-12-02, gated on Chief PM approval):** Write paths (webhook alerts, controlled sends, `gate` policy mode) plus Magpie, Kiro, Antigravity, and Codex connectors.
   - **M4a:** [Two-way Telegram bot proposal](telegram-hub-proposal.md), opt-in after the 2026-12-02 soak review.
@@ -199,6 +213,16 @@ The timer runs daily at 04:10 UTC with up to two minutes of jitter. A partial ru
 successful products and exits non-zero with the failed slugs. Fix the reported problem and rerun
 the same command. A same-day rerun updates the snapshot and overlapping daily buckets. Check
 `adoption summary --json` for the capture dates and history after a rerun.
+
+Optional direct RSS/Atom and Bluesky author feeds can be added alongside Kirzner publications.
+Pass `--feeds-config <path>` or set `OSTROM_ADOPTION_FEEDS_PATH`; this collection is additive and
+does not replace the Kirzner publication sync.
+
+Semon analytics can be polled with `ostrom semon sync`; requests for configured endpoints run
+sequentially across `spend`, `completeness`, `pilot-attempts`, `owner-interactions`, `tasks`,
+`communication`, and `checkpoints`. `ostrom semon parity` reports parity for imported data.
+Freshness defaults to 15 minutes and can be changed with
+`OSTROM_SEMON_STALE_THRESHOLD_MINUTES`.
 
 The guarded daily Semon pricing-pilot import is installed from
 `contrib/systemd/ostrom-pricing-pilot-import.{sh,service,timer}`. It reads a two-hour UTC window;
