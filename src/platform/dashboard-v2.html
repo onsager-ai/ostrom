@@ -3078,7 +3078,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     pulseHostProblems(dashboard, add);
     const policy = policyAlerts(dashboard.policyAlerts ?? dashboard.alerts ?? [], dashboard.githubPrs ?? []);
     const quiet = active.filter(({ blocker, goal, lane }) => !blocker && now - Date.parse(goal?.updatedAt ?? lane.createdAt) > dayMs);
-    const laneIssues = [...blocked, ...quiet, ...policy.filter(({ detail }) => detail?.ownerPage === false)];
+    const staleLanes = new Set([...quiet, ...blocked].map(({ lane }) => lane.id));
+    const laneIssues = [...blocked, ...quiet, ...policy.filter((alert) => alert.detail?.ownerPage === false
+      && !(alert.ruleCode === "goal_stale" && staleLanes.has(alertLane(alert, active.map(({ lane }) => lane))?.id)))];
 
     for (const entry of sources) {
       const freshness = freshnessAge(entry, now);

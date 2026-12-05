@@ -5364,7 +5364,8 @@ test("Home, Decisions, Fleet, Orchestration and Analytics reopen their IndexedDB
     if (hash === "#home") {
       assert.equal(view.dataset.viewReady, "home");
       assert.equal(view.querySelector(".pulse-decision-title")?.href, "#decisions/decision/decision");
-      assert.match(previewText(view), /Stalled run · Platform.*Shipped today/);
+      assert.match(previewText(view), /Approve cutover/);
+      assert.match(previewText(view), /Lanes handling 1 issue ›.*Shipped today/);
     }
     if (hash === "#decisions") {
       const item = view.querySelector(".inbox-item");
