@@ -892,8 +892,8 @@ test("serves installable dashboard assets before loopback bearer authorization",
 
   const page = await read(url, "/");
   assert.equal(page.status, 200);
-  assert.match(page.body, /<button type="button" id="snapshot-age" aria-live="polite" aria-haspopup="dialog" aria-controls="freshness-sheet"><\/button>/);
-  assert.match(page.body, /#snapshot-age \{\s*background: transparent; border: 0; border-radius: 0; padding: 0; font-size: 13px;\s*min-height: 44px;/);
+  assert.match(page.body, /<a id="snapshot-age" aria-live="polite" href="#system\?tab=hosts&target=freshness"><\/a>/);
+  assert.match(page.body, /#snapshot-age \{\s*display: inline-flex; align-items: center; justify-content: flex-end;[^}]*min-height: 44px;/);
   assert.match(page.body, /<dialog id="freshness-sheet"/);
   assert.doesNotMatch(page.body, /\.chip\[data-age=/);
   for (const tag of [
@@ -1611,8 +1611,8 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.match(css, /\.topbar:has\(\.lane-inspect\) #page-title \{[^}]*overflow-wrap: break-word; overflow: visible; max-height: none/);
   assert.match(css, /\.brand-mark \{ width: 22px; height: 22px/);
   assert.match(html, /<div class="topbar-left">[\s\S]*?<svg class="brand-mark"[\s\S]*?<h1 id="page-title"/);
-  assert.match(html, /<button type="button" id="snapshot-age"[^>]+aria-controls="freshness-sheet"><\/button>/);
-  assert.match(css, /#snapshot-age \{\s*background: transparent; border: 0; border-radius: 0;[^}]*min-height: 44px/);
+  assert.match(html, /<a id="snapshot-age"[^>]+href="#system\?tab=hosts&target=freshness"><\/a>/);
+  assert.match(css, /#snapshot-age \{[^}]*background: transparent; border: 0; border-radius: 0;[^}]*min-height: 44px/);
   // Segmented labels such as Reminders break between words, never mid-word.
   assert.match(css, /\.seg button, \.subtabs a, \.subtabs button \{[^}]*overflow-wrap: normal/);
   assert.match(css, /\.fleet-sheet-tabs\.seg \{ flex-wrap: nowrap \}/);
@@ -1728,7 +1728,7 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     },
     setAttribute(name: string, value: string) { attrs.set(name, value); },
     removeAttribute(name: string) { attrs.delete(name); },
-    getAttribute(name) { return name === "href" ? this.href ?? null : attrs.get(name) ?? null; },
+    getAttribute(name) { return attrs.get(name) ?? (name === "href" ? this.href ?? null : null); },
     getBoundingClientRect() { return { left: 0, width: 360 }; },
     contains(node) { return previewNodes(this).includes(node); },
     querySelector(selector) { return this.querySelectorAll(selector)[0]; },
@@ -5546,7 +5546,8 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
     assert.match(previewText(view), /East/, label);
     assert(storage.state.records.size > 0, label);
     const age = browser.element("snapshot-age");
-    age.events.get("click")?.();
+    const trigger = browser.element("analytics-topbar-controls").querySelector(".analytics-info-btn")!;
+    trigger.events.get("click")?.();
     assert.equal(browser.element("freshness-sheet").open, true, label);
     assert.equal(browser.element("freshness-sources").children.length, 2, label);
     const banner = browser.element("snapshot-banner");
@@ -5671,9 +5672,7 @@ test("Factory tracks each source once across health and all spend periods", asyn
   assert.match(age.getAttribute("aria-label") ?? "", /^Semon · Claude .* old, GitHub PRs .* old$/);
   assert.equal(browser.calls.filter(({ path }) => path.startsWith("/v1/spend/summary?")).length, 3);
   assert.doesNotMatch(previewText(browser.element("view")), /Source Freshness/i);
-  age.events.get("click")?.();
-  assert.deepEqual(browser.element("freshness-sources").children.map(({ children }) => children[0]?.textContent),
-    ["Semon · Claude", "GitHub PRs"]);
+  assert.equal(age.getAttribute("href"), "#system?tab=hosts&target=source%3Asemon%3Aclaude");
 });
 
 test("Analytics flags today's spend estimate only when its asOf is over six hours old", async () => {
@@ -5773,14 +5772,7 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   assert.match(previewText(health), /Semon · T3 Quiet · Fixture idle provider Updated 5h ago/);
   const snapshot = browser.element("snapshot-age");
   assert.equal(snapshot.textContent, "Updated just now");
-  snapshot.events.get("click")?.();
-  const sources = browser.element("freshness-sources");
-  for (const name of ["Claude", "Kiro"]) {
-    const row = sources.children.find(({ children }) => children[0]?.textContent === `Semon · ${name}`);
-    assert.equal(row?.dataset.state, "coverage_unknown");
-    assert.match(previewText(row!), /Coverage unverified/);
-  }
-  browser.element("freshness-close").events.get("click")?.();
+  assert.equal(snapshot.getAttribute("href"), "#system?tab=hosts&target=freshness");
 
   tabs[3]?.events.get("click")?.();
   assert.match(previewText(adoption), /Updated 6m ago · Adoption collectors.*Open-Source Products Fixture product 12 stars/);
@@ -6003,6 +5995,54 @@ test("Shanghai Cost keeps prior comparisons on their measured windows", async (t
   assert.deepEqual(badges().map((badge) => badge?.textContent), [undefined, "$0.00 prior", "$0.00 prior", "+25 pp vs prior 1d"]);
 });
 
+test("Home alert spacing and the snapshot link support freshness drills and keyboard Back", async () => {
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /\.pulse-problems \{[^}]*gap: 4px; margin-top: 4px/);
+
+  const fixture = operationsFixture();
+  const now = Date.parse("2026-12-01T09:00:00Z");
+  class FixedDate extends Date {
+    static override now() { return now; }
+  }
+  let stale = true;
+  const key = "semon:codex";
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/dashboard") {
+      const source: SourceFreshness = { key, source: "Semon · Codex", group: "semon",
+        lastSuccessAt: new Date(now - (stale ? 180 : 1) * 60_000).toISOString(), stale, error: null,
+        status: stale ? "stale" : "fresh", cause: null };
+      return { ...Object(fixture.responseFor(path)), sourceFreshness: [source] };
+    }
+    if (path === "/v1/health/summary" || path.startsWith("/v1/factory?")) {
+      return { ...Object(fixture.responseFor(path)), sourceFreshness: [] };
+    }
+    return fixture.responseFor(path);
+  }, { hash: "#home", mobile: true, globals: { Date: FixedDate } });
+  await browserTurn();
+
+  const chip = browser.element("snapshot-age");
+  const back = browser.element("back-btn");
+  const targetNode = (target: string) => previewNodes(browser.element("view")).find(({ dataset }) => dataset.drillTarget === target);
+  for (const target of [`source:${key}`, "freshness"]) {
+    const hash = `#system?tab=hosts&target=${encodeURIComponent(target)}`;
+    assert.equal(chip.getAttribute("href"), hash);
+    browser.fireDocument("keydown", { key: "Tab" });
+    browser.click(chip);
+    await browserTurn();
+    assert.equal(browser.hash, hash);
+    assert.equal(back.hidden, false);
+    assert.equal(back.getAttribute("aria-label"), "Back to Home");
+    assert.equal(targetNode(target)?.dataset.drillHighlight, "true");
+    assert.equal(targetNode("freshness")?.querySelector("h2")?.textContent, "Source Freshness");
+    assert.match(targetNode(`source:${key}`)?.querySelector("time")?.textContent ?? "", /ago/);
+    stale = false;
+    back.events.get("click")?.();
+    await browserTurn();
+    assert.equal(browser.hash, "#home");
+    assert.equal(browser.focused, chip);
+  }
+});
+
 test("the freshness sheet lists all sources, guards invalid ages and shows current age and errors", async () => {
   const fixture = operationsFixture();
   let now = Date.parse("2026-12-01T09:00:00Z");
@@ -6025,9 +6065,12 @@ test("the freshness sheet lists all sources, guards invalid ages and shows curre
   assert.equal(age.textContent, "GitHub PRs 1m old");
   const sheet = browser.element("freshness-sheet");
   const list = browser.element("freshness-sources");
+  assert.equal(age.getAttribute("href"), "#system?tab=hosts&target=source%3Agithub%3Aprs");
+  const trigger = browser.element("analytics-topbar-controls").querySelector(".analytics-info-btn")!;
+  assert.equal(trigger.getAttribute("aria-label"), "Source freshness");
   let focused = false;
-  age.focus = () => { focused = true; };
-  age.events.get("click")?.();
+  trigger.focus = () => { focused = true; };
+  trigger.events.get("click")?.();
   assert.equal(sheet.open, true);
   assert.equal(focused, false, "pointer activation needs no explicit trigger focus");
   assert.deepEqual(list.children.map((row) => previewText(row)), [
@@ -6044,12 +6087,12 @@ test("the freshness sheet lists all sources, guards invalid ages and shows curre
   browser.element("freshness-close").events.get("click")?.();
   assert.equal(sheet.open, false);
   browser.fireDocument("keydown", { key: "Tab" });
-  age.events.get("click")?.();
+  trigger.events.get("click")?.();
   assert.equal(focused, true, "keyboard activation restores focus through the native dialog");
   browser.element("freshness-close").events.get("click")?.();
   browser.fireDocument("touchstart", {});
   focused = false;
-  age.events.get("click")?.();
+  trigger.events.get("click")?.();
   assert.equal(focused, false, "touch switches the page back to pointer input");
   Reflect.apply(sheet.events.get("pointerdown")!, null, [{ target: sheet }]);
   Reflect.apply(sheet.events.get("click")!, null, [{ target: sheet }]);
@@ -6080,7 +6123,8 @@ test("the mobile snapshot pill counts stale sources and names them all in its ac
   browser.timers.get(1000)?.();
   assert.equal(age.textContent, "3 sources stale");
   assert.equal(age.attrs.get("aria-label"), "Semon · Codex 7h old, Semon · Kiro 5h old, GitHub PRs 4h old");
-  age.events.get("click")?.();
+  assert.equal(age.getAttribute("href"), "#system?tab=hosts&target=source%3Asemon%3Acodex");
+  browser.element("analytics-topbar-controls").querySelector(".analytics-info-btn")?.events.get("click")?.();
   assert.equal(browser.element("freshness-sheet").open, true);
   const freshnessRows = browser.element("freshness-sources").children;
   assert.match(previewText(freshnessRows.find((row) => previewText(row).startsWith("Semon · Codex"))!),

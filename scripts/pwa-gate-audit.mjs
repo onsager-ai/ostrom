@@ -153,6 +153,17 @@ function inspectPage() {
     }
   }
 
+  for (const disclosure of scope.querySelectorAll('.pulse-problems-btn[aria-expanded="true"]')) {
+    if (!participates(disclosure) || !disclosure.closest('#view[data-view-ready="home"]')) continue;
+    let bottom = disclosure.getBoundingClientRect().bottom;
+    for (const row of disclosure.parentElement.querySelectorAll(".pulse-problems > *")) {
+      const rect = row.getBoundingClientRect();
+      const gap = rect.top - bottom;
+      if (gap < 4) issues.push({ rule: "home-alert-gap", element: name(row), gap, minimum: 4 });
+      bottom = rect.bottom;
+    }
+  }
+
   // Chromium resolves computed light-dark(), color-mix(), and CSS colors to paintable
   // values. Read back sRGB, then composite translucent fills over ancestor surfaces.
   const canvas = document.createElement("canvas");
@@ -496,11 +507,21 @@ async function systemFreshness(page) {
   await visibleHosts.locator('.freshness-source[data-state="stale"]').getByText("GitHub PRs", { exact: true }).waitFor();
   await visibleHosts.locator('.freshness-source[data-state="fresh"]').getByText("T3 · host-beta", { exact: true }).waitFor();
   const phoneFreshness = page.getByRole("button", { name: "Source freshness", exact: true });
-  await (await phoneFreshness.isVisible() ? phoneFreshness : page.locator("#snapshot-age")).click();
-  const dialog = page.locator("#freshness-sheet[open]");
-  await dialog.getByText("Semon · Codex", { exact: true }).waitFor();
-  await dialog.locator("#freshness-close").click();
-  await dialog.waitFor({ state: "hidden" });
+  if (await phoneFreshness.isVisible()) {
+    await phoneFreshness.click();
+    const dialog = page.locator("#freshness-sheet[open]");
+    await dialog.getByText("Semon · Codex", { exact: true }).waitFor();
+    await dialog.locator("#freshness-close").click();
+    await dialog.waitFor({ state: "hidden" });
+  } else {
+    const chip = page.locator("#snapshot-age");
+    const href = await chip.getAttribute("href");
+    if (!href?.startsWith("#system?tab=hosts&target=")) throw new Error("The freshness chip must link to System Hosts");
+    const target = new URLSearchParams(href.split("?")[1]).get("target");
+    await chip.click();
+    await page.waitForURL((url) => url.hash === href);
+    await visibleHosts.locator(`[data-drill-target=${JSON.stringify(target)}][data-drill-highlight="true"]`).waitFor();
+  }
 }
 
 async function capture(browser, label, url, states, visual = true) {
