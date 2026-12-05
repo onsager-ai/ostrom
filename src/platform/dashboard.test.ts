@@ -4092,7 +4092,8 @@ test("Home repeated failure details name the lane and link directly to its pull 
   await browserTurn();
   const rows = view.querySelectorAll(".pulse-row").map(previewText);
   assert.deepEqual(rows, [
-    "Decision delivery failed · tomorrow morning ›",
+    "Decision delivery failed · Coase · tomorrow morning ›",
+    "Host limit reached · no ETA set ›",
   ]);
   assert.deepEqual(view.querySelectorAll(".pulse-lane-issues").map(({ textContent, href }) => [textContent, href]),
     [["Lanes handling 3 issues ›", "#lanes"]]);
