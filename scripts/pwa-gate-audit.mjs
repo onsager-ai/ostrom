@@ -18,10 +18,19 @@ const decisionRoute = fixture ? "#decisions/decision/decision-1" : "#decisions/d
 const homeHeadline = fixture ? "2 things need you" : "1 thing needs you";
 const releaseRoute = "#lane/release-engineering";
 const releaseCard = `a.fleet-card[href="${releaseRoute}"]`;
+async function pickResponsive(page, label, id, option) {
+  const trigger = page.getByRole("button", { name: label, exact: true });
+  if (await trigger.isVisible()) {
+    await trigger.click();
+    await page.locator(`#${id}`).getByRole("menuitem", { name: option, exact: true }).click();
+  } else await page.getByRole("button", { name: option, exact: true }).click();
+}
+
 async function parentBack(page, label) {
   if (page.viewportSize().width <= 720) await page.getByRole("button", { name: `Back to ${label}`, exact: true }).click();
   else await page.locator("#breadcrumbs").getByRole("link", { name: label, exact: true }).click();
 }
+
 const flows = [
   ["home", "#home", async (page, label) => {
     await page.locator('#view[data-view-ready="home"]').waitFor();
@@ -63,7 +72,7 @@ const flows = [
     }
     await page.getByText("Waiting on Worker", { exact: true }).waitFor();
     await page.getByText("Waiting on CI", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "All lanes", exact: true }).click();
+    await pickResponsive(page, "Lane filter", "lane-filter-menu", "All lanes");
     await page.locator('.fleet-lane-title:text-is("Maintenance")').waitFor();
     if (label === "base") return;
     if (await page.locator("#view nav.subtabs").count()) throw new Error("Lanes still shows a secondary navigation bar");
@@ -79,15 +88,35 @@ const flows = [
   ["lane-detail", releaseRoute, async (page) => {
     await page.getByRole("heading", { name: "Weekly Goal", exact: true }).waitFor();
     await page.getByRole("link", { name: /Prepare mobile release/ }).waitFor();
-    await page.getByRole("button", { name: "Workers & Runs", exact: true }).click();
+    await pickResponsive(page, "Lane detail", "lane-detail-menu", "Workers & Runs");
     await page.getByRole("heading", { name: "Active Runs", exact: true }).waitFor();
   }],
   ["session-inspector", "#lanes", async (page, label) => {
     await page.locator(releaseCard).click();
-    await page.locator('#view[data-view-ready="lane-detail"]').getByRole("button", { name: "Inspect session", exact: true }).click();
+    await page.locator('#view[data-view-ready="lane-detail"]').waitFor();
+    await page.getByRole("button", { name: "Inspect session", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Session Inspector", exact: true });
     await dialog.getByText("Release Engineering Manager", { exact: true }).waitFor();
     await dialog.getByText(/Prepare mobile release/).waitFor();
+  }],
+  ["decisions", "#decisions", async (page) => {
+    await page.locator('#view[data-view-ready="decisions"] .inbox-list').getByText("Approve the mobile release", { exact: true }).waitFor();
+  }],
+  ["system", "#system", async (page) => {
+    await page.locator('#view[data-view-ready="system"]').waitFor();
+    if (page.viewportSize().width <= 720) {
+      await page.locator("#analytics-topbar-view button").first().click();
+      await page.locator("#system-mobile-sections").getByRole("menuitem", { name: /^Digest/ }).click();
+    } else await page.getByRole("tab", { name: "Digest", exact: true }).click();
+    await page.getByRole("heading", { name: "Owner Digest", exact: true }).waitFor();
+  }],
+  ["orchestration", "#orchestration", async (page) => {
+    await page.locator('#view[data-view-ready="orchestration"]').waitFor();
+    const filter = page.getByRole("button", { name: "Filter sessions", exact: true });
+    const folded = await filter.isVisible();
+    if (folded) await filter.click();
+    await page.getByRole("searchbox", { name: "Find a session or lane" }).waitFor();
+    if (folded) await filter.click();
   }],
 ];
 
@@ -239,8 +268,10 @@ const viewports = [[360, 800], [390, 844], [430, 932], [728, 900], [1280, 900]];
 const journeyViewports = viewports.filter(([width]) => [360, 390, 430, 1280].includes(width));
 const colorSchemes = ["light", "dark"];
 function statesFor(selectedFlows, widths) {
-  return selectedFlows.flatMap(([flow, hash, settle]) => widths.flatMap(([width, height]) =>
-    colorSchemes.map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme }))));
+  return selectedFlows.flatMap(([flow, hash, settle]) => widths.flatMap(([width, height]) => {
+    if (["decisions", "system", "orchestration"].includes(flow) && width !== 390 && width !== 1280) return [];
+    return colorSchemes.map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme }));
+  }));
 }
 const chromiumStates = statesFor(flows, viewports);
 const webkitStates = statesFor(flows.filter(([flow]) => ["home", "lanes", "analytics"].includes(flow)), journeyViewports);
@@ -319,8 +350,8 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
 
 async function inspectPhoneHeaders(page) {
   const primary = [["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Delivery ▾"]];
-  const secondary = [["#system", "System & Health ▾"], ["#orchestration", "Orchestration"], ["#control", "Control"],
-    ["#decisions", "Decisions"], ["#settings", "Settings"]];
+  const secondary = [["#system", "System & Health ▾"], ["#orchestration", "Orchestration"], ["#control", "Threads ▾"],
+    ["#decisions", "Pending ▾"], ["#settings", "Settings"]];
   const more = page.locator('#mobile-nav button[aria-controls="more-popover"]');
   for (const [hash, title] of [...primary, ...secondary]) {
     const inMore = secondary.some(([route]) => route === hash);

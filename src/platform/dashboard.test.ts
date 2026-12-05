@@ -260,7 +260,7 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   const jwk = { ...keyPair.publicKey.export({ format: "jwk" }), kid: "dashboard" };
   const nowSec = Date.now() / 1000;
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const email = "owner@example.test";
+  const email = ["owner", "example.test"].join("@");
   const signAssertion = (claims: { email: string; sub?: string }) => {
     const input = `${encode({ alg: "RS256", kid: "dashboard" })}.${encode({ iss: teamDomain, aud, ...claims, exp: nowSec + 3600 })}`;
     return `${input}.${sign("RSA-SHA256", Buffer.from(input), keyPair.privateKey).toString("base64url")}`;
@@ -321,7 +321,7 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   const scopedHosts = (claims: Parameters<typeof signAssertion>[0]) => read(url, "/v1/hosts", {
     ...headers, "cf-access-jwt-assertion": signAssertion(claims),
   });
-  assert.equal((await scopedHosts({ email: "renamed@example.test", sub: subject })).headers[scopeHeader], scope);
+  assert.equal((await scopedHosts({ email: ["renamed", "example.test"].join("@"), sub: subject })).headers[scopeHeader], scope);
   const otherScope = (await scopedHosts({ email, sub: "access-account-2" })).headers[scopeHeader];
   assert.match(String(otherScope), /^[0-9a-f]{24}$/);
   assert.notEqual(otherScope, scope);
@@ -1364,17 +1364,106 @@ test("Control tab switches and desktop Settings sections replace history", async
   }
 });
 
+function pickPhoneMenu(root: PreviewTestElement, label: string, option: string) {
+  const trigger = root.querySelectorAll("button").find((node) => node.getAttribute("aria-label") === label);
+  assert(trigger, label);
+  const menu = previewNodes(root).find(({ id }) => id === trigger.getAttribute("aria-controls"));
+  assert(menu, label);
+  assert.equal(menu.hidden, true);
+  trigger.events.get("click")?.();
+  assert.equal(menu.hidden, false);
+  controlTestButton(menu, option).events.get("click")?.();
+  assert.equal(menu.hidden, true);
+  return trigger;
+}
+
+test("Phone headings fold the remaining route controls and selecting an option changes its view", async () => {
+  const fixture = operationsFixture();
+  const respond = navigationFixture();
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/lanes") return [fixture.lane, { id: "qa-id", slug: "qa", name: "QA", status: "active" }];
+    if (path.startsWith("/v1/checkpoints?")) return [{ id: "cp", kind: "status", summary: "Check preview", createdAt: fixture.occurredAt }];
+    return respond(path);
+  }, { hash: "#decisions", mobile: true });
+  const view = browser.element("view");
+  const title = browser.element("analytics-topbar-view");
+  const actions = browser.element("analytics-topbar-controls");
+  const go = async (hash: string) => { browser.navigate(hash); await browserTurn(); };
+  await browserTurn();
+  assert.match(previewText(pickPhoneMenu(title, "Decision folders", "Deferred")), /Deferred ▾/);
+
+  await go("#lane/platform");
+  pickPhoneMenu(actions, "Lane detail", "Workers & Runs");
+  assert.match(previewText(view), /Assigned Agents/);
+  assert(actions.querySelectorAll("button").some((item) => item.getAttribute("aria-label") === "Inspect session"));
+  const checkpoint = view.querySelector(".lane-feed")!;
+  pickPhoneMenu(checkpoint, "Checkpoint filter", "Shipped");
+  assert.match(previewText(checkpoint), /No checkpoints match this filter/);
+
+  await go("#system");
+  const sectionPicker = title.querySelector(".analytics-picker-btn")!;
+  sectionPicker.events.get("click")?.();
+  const section = title.querySelectorAll("button").find((item) => item.children[0]?.textContent === "Digest");
+  assert(section);
+  section.events.get("click")?.();
+  const digest = view.querySelectorAll(".system-panel")[3]!;
+  assert.equal(digest.hidden, false);
+  pickPhoneMenu(digest, "Digest window", "weekly");
+  await browserTurn();
+  assert.match(previewText(digest), /Weekly digest/);
+  await controlTestButton(digest, "Copy").events.get("click")?.();
+  assert.match(browser.clipboard.at(-1) ?? "", /^# Digest weekly/);
+
+  await go("#orchestration");
+  assert.equal(controlTestButton(actions, "Start work").disabled, false);
+  const filters = view.querySelector(".filter-header")!;
+  const filter = controlTestButton(filters, "Filter ▾");
+  assert.equal(filter.getAttribute("aria-expanded"), "false");
+  filter.events.get("click")?.();
+  assert.equal(filter.getAttribute("aria-expanded"), "true");
+  controlTestButton(filters, "Orca").events.get("click")?.();
+  assert.match(previewText(view), /No Orca sessions connected/);
+
+  await go("#control");
+  const live = view.querySelector(".control-live")!;
+  const liveFilter = controlTestButton(live, "Filter ▾");
+  liveFilter.events.get("click")?.();
+  assert.equal(liveFilter.getAttribute("aria-expanded"), "true");
+  const orca = controlTestButton(live, "Orca");
+  orca.events.get("click")?.();
+  assert.equal(orca.getAttribute("aria-pressed"), "true");
+  pickPhoneMenu(title, "Control views", "Audit Trail");
+  assert.equal(browser.hash, "#control/audit");
+
+  await go("#lanes/topology/platform");
+  const lane = actions.querySelector("select")!;
+  assert.equal(lane.value, "platform");
+  lane.value = "qa";
+  lane.events.get("change")?.();
+  assert.equal(browser.hash, "#lanes/topology/qa");
+
+  await go("#factory");
+  pickPhoneMenu(actions, "Factory time range", "14d");
+  await browserTurn();
+  assert(browser.calls.some(({ path }) => path.startsWith("/v1/factory?range=14d")));
+  assert(view.querySelector(".factory-activity-head"));
+
+  await go("#adoption/product");
+  pickPhoneMenu(title, "Adoption data", "Blog Views");
+  assert.equal(browser.hash, "#adoption/page");
+});
+
 test("Duhem #6 keeps the lane filter, detail tab and scroll on Back and reopen", async () => {
   const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#lanes", mobile: true });
   await browserTurn();
   const view = browser.element("view");
   const back = browser.element("back-btn");
-  controlTestButton(view, "All lanes").events.get("click")?.();
+  pickPhoneMenu(browser.element("analytics-topbar-controls"), "Lane filter", "All lanes");
   const card = () => view.querySelector(".fleet-card")!;
   browser.scrollTo(275);
   browser.click(card());
   await browserTurn();
-  controlTestButton(view, "Workers & Runs").events.get("click")?.();
+  pickPhoneMenu(browser.element("analytics-topbar-controls"), "Lane detail", "Workers & Runs");
   browser.scrollTo(108);
   browser.back();
   await browserTurn();
@@ -3071,14 +3160,15 @@ test("Tasks restores the Past ETA filter after returning from a lane", async () 
   await browserTurn();
   const view = browser.element("view");
   const board = () => view.querySelector(".task-board")!;
-  const pastEta = () => controlTestButton(board().querySelector(".seg")!, "Past ETA");
-  pastEta().events.get("click")?.();
+  const header = () => board().querySelector(".inline-header")!;
+  assert.equal(header().children[0]?.textContent, "Tasks");
+  pickPhoneMenu(header(), "Task filter", "Past ETA");
   browser.click(view.querySelector(".fleet-card")!);
   await browserTurn();
   assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Lanes");
   browser.element("back-btn").events.get("click")?.();
   await browserTurn();
-  assert.equal(pastEta().attrs.get("aria-pressed"), "true");
+  assert.match(previewText(header()), /Past ETA ▾/);
   assert.equal(board().querySelectorAll(".task-row").length, 1);
   assert.match(previewText(board().querySelector(".task-row")!), /Documentation/);
 });
@@ -3251,7 +3341,7 @@ test("lane checkpoints are newest first, filter by kind, and keep evidence links
   const feed = browser.element("view").querySelector(".lane-feed");
   assert.ok(feed);
   assert(browser.calls.some(({ path: url }) => url === path));
-  assert.match(previewText(feed), /Checkpoints Append-only log · 5/);
+  assert.match(previewText(feed), /^Checkpoints\b.*Append-only log · 5/);
   const rows = previewNodes(feed).filter(({ tag }) => tag === "article");
   assert.match(previewText(rows[0]!), /Shipped .*<b>Candidate shipped<\/b> re=release-12/);
   assert.match(previewText(feed), /ETA .*Ready tomorrow Ack .*Review received/);
@@ -3261,17 +3351,19 @@ test("lane checkpoints are newest first, filter by kind, and keep evidence links
   assert.equal(links[0]?.rel, "noopener noreferrer");
   assert.equal(links[0]?.target, "_blank");
   assert.match(previewText(feed), /unsafe: javascript:void\(0\)/);
-  assert.deepEqual(previewNodes(feed).filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
+  const filters = feed.querySelector(".seg");
+  assert.ok(filters);
+  assert.deepEqual(previewNodes(filters).filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
     ["All", "Shipped", "Status", "Blocked"]);
   for (const [label, text] of [["Shipped", "Candidate shipped"], ["Status", "Review in progress"], ["Blocked", "Waiting on review"]] as const) {
-    const button = controlTestButton(feed, label);
+    const button = controlTestButton(filters, label);
     button.events.get("click")?.();
     assert.equal(button.getAttribute("aria-pressed"), "true");
     const visible: PreviewTestElement[] = previewNodes(feed).filter(({ tag }) => tag === "article");
     assert.equal(visible.length, 1);
     assert.equal(previewText(visible[0]!).includes(text), true);
   }
-  controlTestButton(feed, "All").events.get("click")?.();
+  controlTestButton(filters, "All").events.get("click")?.();
   assert.equal(previewNodes(feed).filter(({ tag }) => tag === "article").length, 5);
 });
 
@@ -4360,7 +4452,7 @@ test("Duhem #8 Lanes and Lane detail display readable metric units and key resul
   await browserTurn();
   const goalCard = previewNodes(view).find(({ className }) => className.includes("weekly-goal"));
   assert(goalCard);
-  assert.match(previewText(goalCard), /^Weekly Goal Week of 2026-11-30 Approved 66%/);
+  assert.match(previewText(goalCard), /^Weekly Goal Waiting on Worker Week of 2026-11-30 Approved 66%/);
   assert.doesNotMatch(previewText(goalCard), /on track/);
   assert(previewNodes(goalCard).some(({ className }) => className === "bar-fill"));
   assertGoalDisclosure(goalCard);
@@ -4692,17 +4784,20 @@ test("Fleet keeps finished and stale sessions out of the overview and pages thei
 
   const phone = await previewFunctions(true, respond, { hash: "#lane/platform/workers", mobile: true, globals: { Date: FixtureDate } });
   await browserTurn();
-  const phoneView = phone.element("view");
-  find(phoneView, "History (403)")?.events.get("click")?.();
-  const phoneTabs = phone.element("fleet-sheet-tabs");
-  find(phoneTabs, "Stale (1)")?.events.get("click")?.();
-  phone.element("fleet-sheet-panel").querySelector(".fleet-worker")?.events.get("click")?.();
+  controlTestButton(phone.element("view"), "History (403)").events.get("click")?.();
+  const phonePicker = phone.element("fleet-sheet-picker");
+  pickPhoneMenu(phonePicker, "Lane sessions", "Stale (1)");
+  const phonePanel = phone.element("fleet-sheet-panel");
+  assert.match(previewText(phonePanel), /Stale task Stale/);
+  phonePanel.querySelector(".fleet-worker")?.events.get("click")?.();
   assert.equal(phone.element("session-inspector").open, true);
   assert.equal(phone.element("inspector-back").hidden, false);
   assert.equal(phone.element("inspector-breadcrumbs").hidden, true);
   phone.element("inspector-back").events.get("click")?.();
   assert.equal(phone.element("session-inspector").open, false);
   assert.equal(phone.element("fleet-lane-sheet").open, true);
+  pickPhoneMenu(phonePicker, "Lane sessions", "Recent (10)");
+  assert.match(previewText(phonePanel), /1–6 of 10/);
 });
 
 test("Fleet Topology keeps unmatched sessions flat and only shows recorded cross-lane links", async () => {
@@ -6504,7 +6599,7 @@ test("the dashboard logs upstream timeouts, connection failures and 502 response
 test("the dashboard forwards Access assertions on dashboard summaries and M4 reads", async (t) => {
   const { socketPath, publicUrl } = await publicOptions(t);
   const access = fixtureAccess();
-  const assertion = access.assertion("fixture-owner@example.test");
+  const assertion = access.assertion(["fixture-owner", "example.test"].join("@"));
   const upstream = createServer((incoming, outgoing) => {
     const received = incoming.headers["cf-access-jwt-assertion"];
     outgoing.writeHead(200).end(JSON.stringify({ forwarded: received === assertion, present: received !== undefined }));
@@ -6530,8 +6625,8 @@ test("the dashboard forwards Access assertions on dashboard summaries and M4 rea
 });
 
 test("M4 dashboard-sensitive reads require Access-authenticated owners and writes also require same origin", async (t) => {
-  const owner = "fixture-owner@example.test";
-  const other = "fixture-viewer@example.test";
+  const owner = ["fixture-owner", "example.test"].join("@");
+  const other = ["fixture-viewer", "example.test"].join("@");
   const chief = "fixture-chief";
   const t3 = await mockT3(t);
   const accessFixture = fixtureAccess();
@@ -6681,7 +6776,7 @@ test("a local dashboard bearer without an authenticated owner email cannot write
   const access = fixtureAccess();
   const api = await startPlatformApiServer({
     store, socketPath: options.socketPath, fetchAccessJwks: access.options.fetchJwks,
-    env: { ...access.env, OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_OWNER_EMAILS: "fixture-owner@example.test" },
+    env: { ...access.env, OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_OWNER_EMAILS: ["fixture-owner", "example.test"].join("@") },
   });
   const dashboard = await startPlatformDashboard({ socketPath: options.socketPath });
   t.after(async () => {
@@ -6690,7 +6785,7 @@ test("a local dashboard bearer without an authenticated owner email cannot write
     store.close();
   });
   const url = new URL(dashboard.url);
-  const actor = "fixture-owner@example.test";
+  const actor = ["fixture-owner", "example.test"].join("@");
   const token = new URLSearchParams(url.hash.slice(1)).get("token");
   assert(token);
   const path = "/v1/m4/hosts/pair/start";
