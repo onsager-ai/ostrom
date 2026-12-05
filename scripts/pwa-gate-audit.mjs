@@ -18,6 +18,10 @@ const decisionRoute = fixture ? "#decisions/decision/decision-1" : "#decisions/d
 const homeHeadline = fixture ? "2 things need you" : "1 thing needs you";
 const releaseRoute = "#lane/release-engineering";
 const releaseCard = `a.fleet-card[href="${releaseRoute}"]`;
+async function parentBack(page, label) {
+  if (page.viewportSize().width <= 720) await page.getByRole("button", { name: `Back to ${label}`, exact: true }).click();
+  else await page.locator("#breadcrumbs").getByRole("link", { name: label, exact: true }).click();
+}
 const flows = [
   ["home", "#home", async (page, label) => {
     await page.locator('#view[data-view-ready="home"]').waitFor();
@@ -365,24 +369,23 @@ async function inspectPhoneHeaders(page) {
 
 async function inspectHomeNavigation(page) {
   const home = page.locator('#view[data-view-ready="home"]');
-  const back = page.getByRole("button", { name: "Back to Home", exact: true });
-  for (const [hash, view, byBrowser] of [
-    ["#analytics?range=today", "analytics", true],
-    ["#analytics/cost?range=today", "analytics", false],
-    ["#system", "system", true],
+  const back = page.locator("#back-btn");
+  for (const [hash, view] of [
+    ["#analytics?range=today", "analytics"],
+    ["#analytics/cost?range=today", "analytics"],
+    ["#system", "system"],
   ]) {
     await home.locator(`a[href="${hash}"]`).first().click();
     await page.waitForURL((url) => url.hash === hash);
     await page.locator(`#view[data-view-ready="${view}"]`).waitFor();
-    await back.waitFor();
+    await back.waitFor({ state: "hidden" });
     if (view === "analytics") {
       await page.locator(".analytics-range-btn").getByText("Today", { exact: true }).waitFor();
       if (hash.startsWith("#analytics/cost")) {
         await page.locator(`#analytics-cost .kpi-lbl:text-is("Today's spend")`).waitFor();
       }
     }
-    if (byBrowser) await page.goBack();
-    else await back.click();
+    await page.goBack();
     await page.waitForURL((url) => url.hash === "#home");
     await home.waitFor();
     await home.locator('.pulse-problems-btn[aria-expanded="false"]').waitFor();
@@ -434,7 +437,11 @@ async function homeDecision(page) {
   await page.waitForURL((url) => url.hash === decisionRoute);
   await page.locator("#view .inbox-pane").getByRole("heading", { name: "Approve the mobile release", exact: true }).waitFor();
   await page.locator('.decision-evidence:not([open]) summary:text-is("Evidence & references")').waitFor();
-  await page.getByRole("button", { name: "Back to Home", exact: true }).click();
+  await parentBack(page, "Decisions");
+  await page.waitForURL((url) => url.hash === "#decisions");
+  await page.locator('#view[data-view-ready="decisions"]').waitFor();
+  await page.goBack();
+  await page.goBack();
   await page.locator('#view[data-view-ready="home"] .pulse-hero').getByRole("heading", { name: homeHeadline, exact: true }).waitFor();
   await page.waitForURL((url) => url.hash === "#home");
 }
@@ -443,7 +450,7 @@ async function lanesRoundTrip(page) {
   await page.locator(releaseCard).click();
   await page.waitForURL((url) => url.hash === releaseRoute);
   await page.getByRole("heading", { name: "Weekly Goal", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Back to Lanes", exact: true }).click();
+  await parentBack(page, "Lanes");
   await page.locator(`#view[data-view-ready="lanes"] ${releaseCard}`).waitFor();
   await page.waitForURL((url) => url.hash === "#lanes");
 }
