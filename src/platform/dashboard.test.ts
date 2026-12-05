@@ -1288,7 +1288,7 @@ test("Top-level navigation hides Back and Home drill-ins return to Home", async 
     assert.equal(browser.element("back-btn").hidden, true, hash);
   }
   const view = browser.element("view");
-  for (const hash of ["#analytics?range=today&target=shipped", "#analytics/cost?range=today&target=spend", "#system?target=uptime"]) {
+  for (const hash of ["#analytics?range=today&target=goals-done", "#analytics/cost?range=today&target=spend", "#system?target=uptime"]) {
     const trigger = view.querySelectorAll("a").find(({ href }) => href === hash);
     assert(trigger, hash);
     browser.scrollTo(160);
@@ -2361,8 +2361,8 @@ test("Analytics switches between four accessible panels with shared range contro
   assert.equal(browser.scrollY, 0);
   assert.equal(browser.focused, tabs[1]);
   assert.equal(cost.querySelector(".analytics-controls"), rangeControls);
-  assert.deepEqual(cost.querySelectorAll(".analytics-multiple").map(({ dataset }) => dataset.metric), ["pricedUsd", "costPerUnit"]);
-  assert.match(previewText(cost), /Metered Spend.*Cost \/ Shipped Unit/);
+  assert.deepEqual(cost.querySelectorAll(".analytics-multiple").map(({ dataset }) => dataset.metric), ["pricedUsd", "costPerGoalDone"]);
+  assert.match(previewText(cost), /Metered Spend.*Cost per goal done No prior period Not measured yet No metered spend in this range/);
   assert.doesNotMatch(previewText(cost), /Drivers|Overview|Normalized/);
   for (const index of [2, 3, 0]) {
     tabs[index]?.events.get("click")?.();
@@ -2431,8 +2431,8 @@ test("Delivery marks the 08 hour unavailable when one of three hosts last synced
   range?.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
   await browserTurn();
   const cards = analyticsPanelsOf(browser.element("view"))[0]?.querySelectorAll(".kpi-cell") ?? [];
-  assert.match(previewText(cards[1]!), /6 owner interactions · through 08:00Z/);
-  assert.match(previewText(cards[2]!), /Fixed Nov baseline · 53\/day · through 08:00Z/);
+  assert.match(previewText(cards[2]!), /6 interactions · 1 PRs merged · through 08:00Z/);
+  assert.match(previewText(cards[3]!), /Fixed Nov baseline · 53\/day · through 08:00Z/);
 });
 
 test("local seven-day Delivery shows the observed-through hour when hourly coverage is unavailable", async (t) => {
@@ -2443,7 +2443,7 @@ test("local seven-day Delivery shows the observed-through hour when hourly cover
     const factory = Object(data);
     return { ...factory, hourlyAvailable: undefined, ownerInteractionsPerUnit: {
       ...factory.ownerInteractionsPerUnit, ownerInteractions: 10, decisionPrompts: 5,
-      decisionPromptsPerDay: 5, value: 2, observedThroughAt: "2026-12-03T08:00:00.000Z",
+      decisionPromptsPerDay: 5, value: 2, interactionsPerMergedPr: 2, observedThroughAt: "2026-12-03T08:00:00.000Z",
     } };
   }, { hash: "#analytics", timeZone: "Asia/Shanghai", globals: fixture.globals });
   await browserTurn();
@@ -2591,14 +2591,14 @@ test("Analytics KPI cards explain unavailable values", async (t) => {
     if (!path.startsWith("/v1/factory?")) return result;
     const factory = Object(result);
     return { ...factory, ownerInteractionsPerUnit: { ...factory.ownerInteractionsPerUnit,
-      shippedUnits: 0, value: null, missingReason: "No shipped units in this range" } };
+      mergedPrs: 0, interactionsPerMergedPr: null, value: null, missingReason: "No merged PRs in this range" } };
   }, { hash: "#analytics", globals: fixture.globals });
   await browserTurn();
   const panels = analyticsPanelsOf(browser.element("view"));
   const missing = panels.flatMap((panel) => panel.querySelectorAll(".kpi-cell"))
     .filter((card) => card.querySelector(".kpi-val")?.textContent?.includes("—"));
   assert(missing.length > 0);
-  assert.match(previewText(panels[0]!), /Interactions \/ Unit.*— No shipped units in this range/);
+  assert.match(previewText(panels[0]!), /Interactions \/ merged PR.*— No merged PRs in this range/);
   for (const card of missing) {
     const detail = card.querySelector(".kpi-foot")?.textContent ?? "";
     assert.match(detail, /No |not synced|Waiting for |has not synced/);
@@ -2695,7 +2695,7 @@ test("phone Analytics shortens scrub dates and moves the active tab’s metadata
   assert.deepEqual(meta(), ["Days in UTC (GitHub Traffic API)", "Includes CI clones"]);
 });
 
-test("Delivery renders all seven measures once and scrubs every chart from any bucket or arrow", async (t) => {
+test("Delivery renders all six measures once and scrubs every chart from any bucket or arrow", async (t) => {
   const fixture = analyticsFixture(t);
   const browser = await previewFunctions(true, fixture.responseFor, { hash: "#analytics", globals: fixture.globals });
   await browserTurn();
@@ -2704,12 +2704,12 @@ test("Delivery renders all seven measures once and scrubs every chart from any b
   assert(delivery);
   const cards = delivery.querySelectorAll(".analytics-multiple");
   assert.deepEqual(cards.map(({ dataset }) => dataset.metric),
-    ["shippedUnits", "mergedPrs", "completedGoals", "interactionsPerUnit", "ownerInteractions", "typedMessages", "decisionPrompts"]);
+    ["completedGoals", "mergedPrs", "interactionsPerMergedPr", "ownerInteractions", "typedMessages", "decisionPrompts"]);
   assert.deepEqual(cards.map((card) => card.querySelector("h2")?.textContent),
-    ["Shipped Units", "Merged PRs", "Completed Goals", "Interactions / Unit", "Owner Interactions", "Typed Messages", "Decision Prompts"]);
+    ["Goals done", "PRs merged", "Interactions / merged PR", "Owner Interactions", "Typed Messages", "Decision Prompts"]);
   assert(cards.every((card) => card.querySelector(".analytics-y")?.tag === "div" && card.querySelector(".analytics-x")?.tag === "div"));
   assert(cards.every((card) => card.querySelector("svg")?.querySelectorAll("text").length === 0));
-  assert.match(previewText(cards[6]!), /Dotted line · Fixed Nov baseline 53 per bucket/);
+  assert.match(previewText(cards[5]!), /Dotted line · Fixed Nov baseline 53 per bucket/);
   const scrub = delivery.querySelector(".analytics-scrub-full");
   assert.match(scrub?.textContent ?? "", /Inspecting 2026-12-02 vs 2026-11-25 · UTC/);
   const hits = cards[4]?.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit") ?? [];
@@ -2747,7 +2747,7 @@ test("Analytics draws partial bars and lines and only compares complete days in 
   const [delivery] = analyticsPanelsOf(browser.element("view"));
   assert(delivery);
   const cards = delivery.querySelectorAll(".analytics-multiple");
-  assert.equal(cards.length, 7);
+  assert.equal(cards.length, 6);
   const lastHit = cards[0]?.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-1);
   lastHit?.events.get("click")?.();
   for (const card of cards) {
@@ -2755,43 +2755,44 @@ test("Analytics draws partial bars and lines and only compares complete days in 
     assert.match(text, /partial.*Today \(partial · excluded from delta\)/);
     assert.doesNotMatch(text, /%/);
   }
-  const bars = cards[0]?.querySelectorAll("rect") ?? [];
+  const bars = cards[1]?.querySelectorAll("rect") ?? [];
   const partial = bars.find(({ attrs }) => attrs.get("stroke-dasharray") === "3 2");
   assert.equal(partial?.attrs.get("fill"), "transparent");
   assert.equal(String(partial?.attrs.get("stroke-width")), "1.8");
-  const line = cards[4]?.querySelector("svg");
+  const line = cards[3]?.querySelector("svg");
   assert(line?.querySelectorAll("path").some(({ attrs }) => attrs.get("stroke") === "var(--trend-interactions)" && !attrs.has("stroke-dasharray")));
   assert(line?.querySelectorAll("path").some(({ attrs }) => attrs.get("stroke") === "var(--trend-interactions)" && attrs.get("stroke-dasharray") === "3 2"));
   assert(line?.querySelectorAll("circle").some(({ attrs }) => attrs.get("fill") === "var(--surface)"));
   const headlines = delivery.querySelectorAll(".kpi-cell").map(previewText);
-  assert.match(headlines[0] ?? "", /Shipped Units 0% vs prior 6d 3/);
-  assert.match(headlines[1] ?? "", /Interactions \/ Unit -25% vs prior 6d/);
-  assert.match(headlines[2] ?? "", /Decision Prompts 0% vs prior 6d.*\/ day.*Fixed Nov baseline · 53\/day/);
+  assert.equal(headlines[0], "Goals done 0");
+  assert.match(headlines[1] ?? "", /PRs merged 0% vs prior 6d 3/);
+  assert.match(headlines[2] ?? "", /Interactions \/ merged PR -25% vs prior 6d/);
+  assert.match(headlines[3] ?? "", /Decision Prompts 0% vs prior 6d.*\/ day.*Fixed Nov baseline · 53\/day/);
   assert.match(previewText(delivery), /Comparing 6 complete days vs prior 6 in UTC · today excluded/);
 });
 
-test("flexible Factory trends select eight series, retain exact values and persist only preferences", async () => {
+test("flexible Factory trends select seven series, retain exact values and persist only preferences", async () => {
   const storage = new Map<string, string>();
   const { functions } = await previewFunctions(true, undefined, { storage });
   const data = { granularity: "day", s5BaselinePerBucket: 2, spend: { unpricedShare: .2, partialBackfill: true },
     series: [
-      { bucket: "2026-11-27", shippedUnits: 2, mergedPrs: 1, completedGoals: 1, typedMessages: 4,
-        decisionPrompts: 2, ownerInteractions: 6, pricedUsd: 12.5, costPerUnit: 6.25 },
-      { bucket: "2026-11-28", shippedUnits: 3, mergedPrs: 2, completedGoals: 1, typedMessages: 2,
-        decisionPrompts: 1, ownerInteractions: 3, pricedUsd: null, costPerUnit: null },
+      { bucket: "2026-11-27", mergedPrs: 1, completedGoals: 1, typedMessages: 4,
+        decisionPrompts: 2, ownerInteractions: 6, pricedUsd: 12.5, costPerGoalDone: 12.5 },
+      { bucket: "2026-11-28", mergedPrs: 2, completedGoals: 1, typedMessages: 2,
+        decisionPrompts: 1, ownerInteractions: 3, pricedUsd: null, costPerGoalDone: null },
     ] };
   const chart: PreviewTestElement = functions.flexibleFactoryChart(data);
-  const pickerButton = previewNodes(chart).find((node) => node.tag === "button" && node.textContent === "Series (3)");
+  const pickerButton = previewNodes(chart).find((node) => node.tag === "button" && node.textContent === "Series (4)");
   assert(pickerButton);
   pickerButton.events.get("click")?.();
   const toggles = chart.children[1]?.children ?? [];
-  assert.equal(toggles.length, 8);
+  assert.equal(toggles.length, 7);
   assert.deepEqual(toggles.filter((node) => node.attrs.get("aria-pressed") === "true").map((node) => node.attrs.get("aria-label")),
-    ["Shipped", "Decision prompts", "Total interactions"]);
+    ["Goals done", "PRs merged", "Decision prompts", "Total interactions"]);
   assert.match(previewText(chart), /20% of recorded steps unpriced/);
   assert.match(previewText(chart), /Partial spend history/);
+  toggles[5]?.events.get("click")?.();
   toggles[6]?.events.get("click")?.();
-  toggles[7]?.events.get("click")?.();
   assert.match(previewText(chart.children[5]!), /\$[\d.]+/, "the USD axis appears for dollar series");
   const normalized = previewNodes(chart).find((node) => node.tag === "button" && node.textContent === "Normalized");
   normalized?.events.get("click")?.();
@@ -2801,17 +2802,17 @@ test("flexible Factory trends select eight series, retain exact values and persi
   assert.equal(spendPoints.length, 1, "unavailable spend leaves a gap");
   chart.children[6]?.children[0]?.events.get("click")?.();
   assert.match(previewText(chart), /Spend: \$12\.50/);
-  assert.match(previewText(chart), /Cost \/ unit: \$6\.25/);
+  assert.match(previewText(chart), /Cost per goal done: \$12\.50/);
   assert.equal(storage.get("ostrom-preview-trends-normalized"), "true");
   assert.deepEqual(JSON.parse(storage.get("ostrom-preview-trends-series") ?? "[]"),
-    ["shippedUnits", "decisionPrompts", "ownerInteractions", "pricedUsd", "costPerUnit"]);
+    ["completedGoals", "mergedPrs", "decisionPrompts", "ownerInteractions", "pricedUsd", "costPerGoalDone"]);
   assert(![...storage.keys()].some((key) => key.includes("snapshot") || key.includes("factory")));
   const rerender: PreviewTestElement = functions.flexibleFactoryChart(data);
-  assert.match(previewText(rerender), /Series \(5\)/);
+  assert.match(previewText(rerender), /Series \(6\)/);
   assert.equal(previewNodes(rerender).find((node) => node.textContent === "Normalized")?.attrs.get("aria-pressed"), "true");
   const reloaded = await previewFunctions(true, undefined, { storage });
   const restored: PreviewTestElement = reloaded.functions.flexibleFactoryChart(data);
-  assert.match(previewText(restored), /Series \(5\)/);
+  assert.match(previewText(restored), /Series \(6\)/);
   assert.equal(previewNodes(restored).find((node) => node.textContent === "Normalized")?.attrs.get("aria-pressed"), "true");
 });
 
@@ -2840,7 +2841,7 @@ test("flexible Factory trends scale the Nov baseline and sub-dollar USD without 
   assert.deepEqual(usdLabels.map((node) => node.textContent), ["$0", "$0.2", "$0.4", "$0.6", "$0.8"]);
   const hourly = await previewFunctions(true);
   const hourlyChart: PreviewTestElement = hourly.functions.flexibleFactoryChart({ granularity: "hour", series: [
-    { bucket: "2026-11-28T09", label: "09:00", shippedUnits: 1 },
+    { bucket: "2026-11-28T09", label: "09:00", mergedPrs: 1 },
   ] });
   const hourlyReadout = previewNodes(hourlyChart).find((node) => node.className === "trend-readout");
   assert(hourlyReadout);
@@ -2849,10 +2850,10 @@ test("flexible Factory trends scale the Nov baseline and sub-dollar USD without 
 
 test("flexible Factory trends round count and USD axes up to readable ticks", async () => {
   const { functions } = await previewFunctions(true, undefined, { storage: new Map([
-    ["ostrom-preview-trends-series", '["shippedUnits","pricedUsd"]'],
+    ["ostrom-preview-trends-series", '["mergedPrs","pricedUsd"]'],
   ]) });
   const chart: PreviewTestElement = functions.flexibleFactoryChart({ granularity: "day", series: [
-    { bucket: "2026-12-03", shippedUnits: 198, pricedUsd: 81.25 },
+    { bucket: "2026-12-03", mergedPrs: 198, pricedUsd: 81.25 },
   ] });
   const plot = previewNodes(chart).find((node) => node.attrs.get("class") === "trend-plot");
   assert(plot);
@@ -2863,16 +2864,16 @@ test("flexible Factory trends round count and USD axes up to readable ticks", as
 
 test("chart plots follow a fine pointer and offer keyboard selection with a reset", async () => {
   const { functions } = await previewFunctions(true, undefined, { finePointer: true,
-    storage: new Map([["ostrom-preview-trends-series", '["shippedUnits","pricedUsd"]']]) });
-  const rows = [7, 13, 29].map((shippedUnits, index) => ({
-    bucket: `2026-11-${20 + index}`, label: `Nov ${20 + index}`, shippedUnits, pricedUsd: shippedUnits,
+    storage: new Map([["ostrom-preview-trends-series", '["mergedPrs","pricedUsd"]']]) });
+  const rows = [7, 13, 29].map((mergedPrs, index) => ({
+    bucket: `2026-11-${20 + index}`, label: `Nov ${20 + index}`, mergedPrs, pricedUsd: mergedPrs,
     partial: index === 2,
   }));
-  const metric = { key: "shippedUnits", label: "Shipped", color: "--series-blue", bars: true };
+  const metric = { key: "mergedPrs", label: "PRs merged", color: "--trend-prs", bars: true };
   const analytics: PreviewTestElement = functions.analyticsMultiples([metric], rows, [], {});
   const flexible: PreviewTestElement = functions.flexibleFactoryChart({ series: rows, granularity: "day" });
-  const simple: PreviewTestElement = functions.chart(rows, [{ ...metric, field: metric.key, shape: "bar" }], "Shipped");
-  const spark: PreviewTestElement = functions.pulseTile("Shipped today", "29", [7, 13, 29], "#analytics");
+  const simple: PreviewTestElement = functions.chart(rows, [{ ...metric, field: metric.key, shape: "bar" }], "PRs merged");
+  const spark: PreviewTestElement = functions.pulseTile("PRs merged", "29", [7, 13, 29], "#analytics");
   const fire = (node: PreviewTestElement, event: string, data: object = {}) => {
     const handler = node.events.get(event);
     assert(handler, event);
@@ -3005,7 +3006,7 @@ test("Factory tiles use concise summaries and matching weekly goal counts", asyn
   try {
     const data = store.readFactoryMetricsForRange({ range: "7d" }, "2026-11-28T13:00:00Z");
     const kpis: PreviewTestElement = functions.factoryKpis({ ...data, s5BaselinePerDay: 5.4, s5BaselinePerBucket: 5.4, s5BaselineLabel: "Nov",
-      ownerInteractionsPerUnit: { ...data.ownerInteractionsPerUnit, ownerInteractions: 52, shippedUnits: 14, decisionPrompts: 22, observedDays: 7 },
+      ownerInteractionsPerUnit: { ...data.ownerInteractionsPerUnit, ownerInteractions: 52, mergedPrs: 12, completedGoals: 2, decisionPrompts: 22, observedDays: 7 },
       weeklyGoalsHit: { completed: 4, total: 5, rate: 4 / 5 },
       goalCycleTime: { ...data.goalCycleTime, medianHours: 2.367, sampleSize: 6 },
       ciFailureRate: { ...data.ciFailureRate, failedPrs: 1, observedPrs: 47, totalPrs: 48, twoFailureStops: 0 },
@@ -3013,10 +3014,11 @@ test("Factory tiles use concise summaries and matching weekly goal counts", asyn
     });
     const feet = previewNodes(kpis).filter(({ className }) => className === "kpi-foot");
     assert.deepEqual(Array.from(feet, ({ textContent }) => textContent), [
-      "52 interactions · 14 units", "Owner messages and prompts per merged PR or completed goal. Lower means less owner involvement.",
+      "52 interactions · 12 PRs merged · 2 goals done", "Owner messages and prompts per merged PR. Lower means less owner involvement.",
       "22 prompts · 7d · Nov baseline 5.4/day", "Decision cards answered and secret prompts per day. Lower means fewer owner interruptions.", "4/5 goals done",
       "6 timed goals", "1/47 failed · 0 stops", "30/31 verified",
     ]);
+    assert.equal(kpis.children[0]?.querySelector(".kpi-val")?.textContent, "4.3");
     assert.match(previewText(kpis.children[2]!), /80%/);
     assert.match(previewText(kpis.children[4]!), /47\/48 candidate PRs observed/);
     assert.match(previewText(kpis.children[5]!), /31\/32 merged PRs observed/);
@@ -3037,7 +3039,7 @@ function operationsFixture() {
   const lane = { id: "platform-id", slug: "platform", name: "Platform", status: "active", ownerAgentId: "manager" };
   const goal = {
     laneId: lane.id, weekStart: "2026-11-16", statement: "Ship the platform",
-    metricName: "Shipped units", metricCurrent: 2, metricTarget: 4, metricUnit: "PRs", approvedDecisionId: "approval-1",
+    metricName: "PRs merged", metricCurrent: 2, metricTarget: 4, metricUnit: "PRs", approvedDecisionId: "approval-1",
     weeklyPlan: { steps: [{ title: "Publish the spec" }, "Merge the follow-up"], nextStep: "Land the route swap" },
   };
   const decision = { id: "decision", laneId: lane.id, title: "Approve cutover", recommendation: "Approve the route swap",
@@ -3751,7 +3753,7 @@ test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", a
     if (resource === "/v1/factory") {
       const factory = Object(fixture.responseFor(path));
       return { ...factory, todayPricedUsd, todayTimeZone: "Asia/Shanghai", todaySpendDate: "2026-12-04", spendSeries: [
-        { bucket: "2026-12-03", pricedUsd: 250, costPerUnit: 125 },
+        { bucket: "2026-12-03", pricedUsd: 250, costPerGoalDone: 125 },
       ] };
     }
     if (resource === "/v1/analytics/summary") return fixture.responseFor(path);
@@ -3759,15 +3761,24 @@ test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", a
   }, { hash: "#home", timeZone: "Asia/Shanghai", globals: fixture.globals });
   await browserTurn();
   const view = browser.element("view");
-  const shipped = view.querySelectorAll(".pulse-tile").find((tile) => previewText(tile).startsWith("Shipped today"));
-  assert(shipped);
-  assert.equal(shipped.href, "#analytics?range=today&target=shipped");
-  assert.equal(shipped.querySelector("strong")?.textContent, "2");
-  browser.click(shipped);
+  const goals = view.querySelectorAll(".pulse-tile").find((tile) => previewText(tile).startsWith("Goals done"));
+  const prs = view.querySelectorAll(".pulse-tile").find((tile) => previewText(tile).startsWith("PRs merged"));
+  assert(goals && prs);
+  assert.equal(goals.href, "#analytics?range=today&target=goals-done");
+  assert.equal(goals.querySelector("strong")?.textContent, "0");
+  assert.equal(prs.href, "#analytics?range=today&target=prs-merged");
+  assert.equal(prs.querySelector("strong")?.textContent, "2");
+  const cost = view.querySelector(".pulse-tile-cost");
+  assert.equal(cost?.querySelector("strong")?.textContent, "Not measured yet");
+  assert.equal(cost?.querySelector(".pulse-tile-reason")?.textContent, "No metered spend in this range");
+  browser.click(goals);
   await browserTurn();
   const delivery = analyticsPanelsOf(view)[0]!;
   assert.equal(controlTestButton(view, "Today").attrs.get("aria-pressed"), "true");
-  assert.equal(delivery.querySelector(".kpi-val")?.textContent, "2");
+  const deliveryValue = (target: string) => delivery.querySelectorAll("[data-drill-target]")
+    .find(({ dataset }) => dataset.drillTarget === target)?.querySelector(".kpi-val")?.textContent;
+  assert.equal(deliveryValue("goals-done"), "0");
+  assert.equal(deliveryValue("prs-merged"), "2");
   assert(browser.calls.some(({ path }) => path === "/v1/factory?range=today&tz=Asia%2FShanghai"));
   browser.back();
   await browserTurn();
@@ -3804,10 +3815,10 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
       availability: { window24h: { uptimePct: 99.9 } } };
     if (path.startsWith("/v1/health/summary?")) return { ...fixture.health, sourceFreshness: [] };
     if (path.startsWith("/v1/factory?")) return { series: [
-      { bucket: "2026-12-02", ownerInteractions: 98, shippedUnits: 4, costPerUnit: 2 },
-      { bucket: "2026-12-03", ownerInteractions: 99, shippedUnits: 8, costPerUnit: 5 },
-      { bucket: "2026-12-04", ownerInteractions: todayInteractions, shippedUnits: 12, costPerUnit: 4 },
-    ], spend: { costPerUnit: 4.18 }, ciVerifiedMergeRate: { rate: 0.98 } };
+      { bucket: "2026-12-02", ownerInteractions: 98, completedGoals: 1, mergedPrs: 3, costPerGoalDone: 2 },
+      { bucket: "2026-12-03", ownerInteractions: 99, completedGoals: 2, mergedPrs: 6, costPerGoalDone: 5 },
+      { bucket: "2026-12-04", ownerInteractions: todayInteractions, completedGoals: 3, mergedPrs: 9, costPerGoalDone: 4 },
+    ], spend: { costPerGoalDone: 4.18 }, ciVerifiedMergeRate: { rate: 0.98 } };
     return fixture.responseFor(path);
   }, { hash: "#overview", timeZone: "Asia/Shanghai", mobile: true, finePointer: true, globals: { Date: FixedDate } });
   await browserTurn();
@@ -3817,7 +3828,7 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   const hero = view.querySelector(".pulse-hero");
   assert(hero);
   assert.equal(hero.dataset.tone, "all-clear");
-  assert.equal(previewText(hero), "Nothing needs you 12 shipped today · all lanes clear All decisions ›");
+  assert.equal(previewText(hero), "Nothing needs you 3 goals done · 9 PRs merged · all lanes clear All decisions ›");
   assert.doesNotMatch(previewText(hero), /interactions/i);
   assert.doesNotMatch(previewText(view), /corrections|of 6 clear|Area Status/);
   assert.equal(view.querySelector(".pulse-problems-wrap"), undefined);
@@ -3826,13 +3837,15 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   assert.equal(view.querySelector(".pulse-areas"), undefined);
   const tiles = view.querySelector(".pulse-tiles");
   assert(tiles);
-  assert.match(previewText(tiles), /Shipped today 12 .*Cost \/ unit \$4\.18/);
-  assert.deepEqual(tiles.children.map(({ href }) => href), ["#analytics?range=today&target=shipped", "#analytics/cost?target=cost-per-unit"]);
+  assert.match(previewText(tiles), /Goals done 3 .*PRs merged 9 .*Cost per goal done \$4\.18/);
+  assert.deepEqual(tiles.children.map(({ href }) => href), [
+    "#analytics?range=today&target=goals-done", "#analytics?range=today&target=prs-merged", "#analytics/cost?target=cost-per-goal",
+  ]);
   for (const tile of tiles.children) {
     assert.equal(tile.querySelector("svg")?.attrs.get("viewBox"), "0 0 88 28");
     assert.match(tile.querySelector("path")?.attrs.get("d") ?? "", /^M.*L.*L/);
   }
-  assert(tiles.children[1]?.className.includes("pulse-tile-cost"));
+  assert.match(tiles.children[2]?.className ?? "", /pulse-tile-cost pulse-tile-wide/);
   const stats = () => view.querySelectorAll(".pulse-stat-tile");
   assert.deepEqual(stats().map(previewText),
     ["Today's spend — No metered spend today; waiting for the spend feed", "Owner interactions 7 today",
@@ -3862,7 +3875,7 @@ test("Home fills six compact metric tiles using already fetched data", async () 
     if (basePath === "/v1/factory") return {
       ...Object(fixture.responseFor(path)), timeZone: "Asia/Shanghai", spendTimeZone: "UTC",
       todayPricedUsd: 12.34, todayTimeZone: "UTC", todaySpendDate: "2026-12-03",
-      series: [{ bucket: "2026-12-04", pricedUsd: null, ownerInteractions: 9, shippedUnits: 2 }],
+      series: [{ bucket: "2026-12-04", pricedUsd: null, ownerInteractions: 9, mergedPrs: 2 }],
       spendSeries: [{ bucket: "2026-12-02", pricedUsd: 100 }, { bucket: "2026-12-03", pricedUsd: 12.34 }],
       weeklyGoalsHit: { rate: 0.75, completed: 3, total: 4 },
     };
@@ -3914,7 +3927,7 @@ test("desktop Home shows open alerts and a sorted Lane Summary from loaded entri
   assert.equal(view.querySelector(".pulse-problems-btn")?.getAttribute("aria-expanded"), "true");
   assert.equal(view.querySelector(".pulse-problems")?.hidden, false);
   assert.equal(view.querySelectorAll(".pulse-stat-tile").length, 6);
-  assert.equal(view.querySelectorAll(".pulse-tile").length, 2);
+  assert.equal(view.querySelectorAll(".pulse-tile").length, 3);
   assert(view.querySelector(".pulse-lanes"));
   assert.equal(browser.calls.filter(({ path }) => path.startsWith("/v1/factory?")).length, 1);
 
@@ -3964,7 +3977,7 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
     if (path === "/v1/goals") return [{ ...fixture.goal, updatedAt: "2026-12-02T08:00:00Z" }];
     if (path.startsWith("/v1/decisions?")) return [];
     if (path.startsWith("/v1/factory?")) return { ...Object(fixture.responseFor(path)),
-      series: [{ bucket: "2026-12-04", shippedUnits: 153 }] };
+      series: [{ bucket: "2026-12-04", mergedPrs: 153, completedGoals: 0 }] };
     return fixture.responseFor(path);
   }, { hash: "#home", mobile: true, globals: { Date: FixedDate } });
   await browserTurn();
@@ -3972,7 +3985,7 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   const hero = view.querySelector(".pulse-hero")!;
   assert.equal(hero.dataset.tone, "watch");
   assert.equal(hero.querySelector("h2")?.textContent, "Nothing needs you");
-  assert.equal(hero.querySelector("p")?.textContent, "153 shipped today");
+  assert.equal(hero.querySelector("p")?.textContent, "0 goals done · 153 PRs merged");
   assert.deepEqual(hero.querySelectorAll(".pulse-lane-issues").map(({ textContent, href }) => [textContent, href]),
     [["Lanes handling 1 issue ›", "#lanes?filter=attention"]]);
   assert.equal(browser.element("snapshot-age").textContent, "4 sources stale");
@@ -4057,7 +4070,7 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   assert(cost);
   browser.click(cost);
   await browserTurn();
-  assert.equal(browser.hash, "#analytics/cost?target=cost-per-unit");
+  assert.equal(browser.hash, "#analytics/cost?target=cost-per-goal");
   assert.equal(analyticsTabsOf(view)[1]?.attrs.get("aria-selected"), "true");
 });
 
@@ -4112,13 +4125,13 @@ test("Home repeated failure details name the lane and link directly to its pull 
     if (path === "/v1/goals" || path.startsWith("/v1/decisions?")) return [];
     if (path === "/v1/health/summary") return { ...fixture.health, sourceFreshness: [], agents: [], activeRuns: [], stalledRuns: [], waits: [] };
     if (path.startsWith("/v1/factory?")) return { ...Object(fixture.responseFor(path)),
-      series: [{ bucket: "2026-12-04", shippedUnits: 2 }] };
+      series: [{ bucket: "2026-12-04", mergedPrs: 2, completedGoals: 0 }] };
     return fixture.responseFor(path);
   }, { hash: "#home", mobile: true, globals: { Date: FixedDate } });
   await browserTurn();
 
   const view = browser.element("view");
-  assert.equal(previewText(view.querySelector(".pulse-hero")!), "Nothing needs you 2 shipped today · all lanes clear All decisions ›");
+  assert.equal(previewText(view.querySelector(".pulse-hero")!), "Nothing needs you 0 goals done · 2 PRs merged · all lanes clear All decisions ›");
   const disclosure = view.querySelector(".pulse-problems-btn");
   assert(disclosure);
   assert.equal(previewText(disclosure), "Repeated failures on semon #818 · Semon · Telemetry ›");
@@ -4370,7 +4383,7 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   const browser = await previewFunctions(true, responseFor, { hash: "#lanes" });
   await browserTurn();
   const view = browser.element("view");
-  const goalLabels = ["Weekly Goal", "Week of 2026-11-16", goal.statement, "Shipped units · 2/4 PRs", "Approved", "Publish the spec", "Merge the follow-up",
+  const goalLabels = ["Weekly Goal", "Week of 2026-11-16", goal.statement, "PRs merged · 2/4 PRs", "Approved", "Publish the spec", "Merge the follow-up",
     "Next: Land the route swap", "Blocker: Approve cutover"];
   const card = view.querySelector(".fleet-card");
   assert(card);
@@ -4635,13 +4648,13 @@ test("Goal metrics preserve count labels and handle lanes without progress", asy
   for (const [metricUnit, label] of units) {
     const metric = { ...goal, metricUnit };
     const laneWithGoal = { ...entry, goal: metric };
-    assert.equal(functions.goalMetric(metric, true), `Shipped units · 2/4 ${label}`);
+    assert.equal(functions.goalMetric(metric, true), `PRs merged · 2/4 ${label}`);
     assert.equal(functions.goalMetric(metric, false), `2/4 ${label}`);
     assert.equal(cardProgress(laneWithGoal), `2 / 4 ${label}`);
     assert.equal(pulseProgress(laneWithGoal), "2/4");
   }
   const noTarget = { ...goal, metricTarget: undefined };
-  assert.equal(functions.goalMetric(noTarget, true), "Shipped units · 2 PRs");
+  assert.equal(functions.goalMetric(noTarget, true), "PRs merged · 2 PRs");
   assert.equal(cardProgress({ ...entry, goal: noTarget }), "2 PRs");
   assert.equal(pulseProgress({ ...entry, goal: noTarget }), "No goal");
 
@@ -5029,7 +5042,7 @@ test("Lanes shows lane cards and the standalone Orchestration view filters track
     ["#control", /Threads Machine Pairing Audit Trail/],
     ["#settings", /Appearance Availability & Version/],
     ["#decisions", /Approve cutover/],
-    ["#overview", /1 thing needs you.*Approve cutover.*Shipped today/],
+    ["#overview", /1 thing needs you.*Approve cutover.*Goals done/],
     ["#lanes/topology/platform", /Lane topology/],
     ["#lane/platform", /PRs & Merges.*Workers & Runs/],
   ] as const) {
@@ -5454,7 +5467,7 @@ test("Home, Decisions, Fleet, Orchestration and Analytics reopen their IndexedDB
 
   for (const [hash, status, label] of [
     ["#home", 502, "1 thing needs you"], ["#decisions", 502, "Approve cutover"], ["#lanes", 503, "Ship the platform"],
-    ["#lanes/orchestration", 504, "Sessions"], ["#analytics", 0, "Shipped Units"],
+    ["#lanes/orchestration", 504, "Sessions"], ["#analytics", 0, "Goals done"],
   ] as const) {
     let down = true;
     const browser = await previewFunctions(true, (path) => {
@@ -5474,7 +5487,7 @@ test("Home, Decisions, Fleet, Orchestration and Analytics reopen their IndexedDB
       assert.equal(view.dataset.viewReady, "home");
       assert.equal(view.querySelector(".pulse-decision-title")?.href, "#decisions/decision/decision");
       assert.match(previewText(view), /Approve cutover/);
-      assert.match(previewText(view), /Lanes handling 1 issue ›.*Shipped today/);
+      assert.match(previewText(view), /Lanes handling 1 issue ›.*Goals done/);
     }
     if (hash === "#decisions") {
       const item = view.querySelector(".inbox-item");
@@ -5486,7 +5499,7 @@ test("Home, Decisions, Fleet, Orchestration and Analytics reopen their IndexedDB
       const tabs = analyticsTabsOf(view);
       const panels = analyticsPanelsOf(view);
       assert.equal(tabs[0]?.attrs.get("aria-selected"), "true");
-      assert.match(previewText(panels[0]!), /Interactions \/ Unit.*Decision Prompts/);
+      assert.match(previewText(panels[0]!), /Interactions \/ merged PR.*Decision Prompts/);
       tabs[2]?.events.get("click")?.();
       assert.equal(panels[2]?.hidden, false);
       assert.match(previewText(panels[2]!), /CI-Verified Merges/);
@@ -5512,7 +5525,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
     const shellCaches = new Set(["ostrom-shell-v28", "ostrom-shell-v18", "unrelated"]);
     const sessionItems = new Map([["ostrom-m4-oauth", "pending pairing"], ["unrelated", "keep"]]);
     const preferences: [string, string][] = [["unrelated", "keep"], ["ostrom-preview-sidebar", "expanded"],
-      ["ostrom-preview-theme", "system"], ["ostrom-preview-trends-series", '["shippedUnits"]'],
+      ["ostrom-preview-theme", "system"], ["ostrom-preview-trends-series", '["mergedPrs"]'],
       ["ostrom-preview-trends-normalized", "true"]];
     const localItems = new Map([...preferences, ["ostrom-snapshot-v1:/v1/health/summary", "legacy snapshot"]]);
     const broadcasts: unknown[] = [];
@@ -5881,7 +5894,7 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
   const daily = Array.from({ length: 7 }, (_, index) => {
     const day = new Date(Date.parse("2026-11-27T00:00:00Z") + index * 86_400_000).toISOString().slice(0, 10);
     return { ...baseFactory.series[0], bucket: day, label: day.slice(5), partial: false,
-      pricedUsd: index + 1, pricedSteps: 1, unpricedSteps: 0, costPerUnit: null };
+      pricedUsd: index + 1, pricedSteps: 1, unpricedSteps: 0, costPerGoalDone: null, costPerMergedPr: null };
   });
   const hourly = [
     { ...daily[0], bucket: "2026-12-02T15", pricedUsd: 100 },
@@ -5953,6 +5966,13 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
 test("Shanghai Cost keeps prior comparisons on their measured windows", async (t) => {
   const now = "2026-12-03T09:00:00.000Z";
   const { store, responseFor, globals } = analyticsFixture(t, now);
+  const goalLane = store.createLane({ slug: "analytics-cost-goals", name: "Analytics Cost Goals" });
+  for (const [weekStart, completedAt] of [["2026-11-16", "2026-11-21T12:00:00.000Z"], ["2026-11-23", "2026-11-28T12:00:00.000Z"]] as const) {
+    const goal = store.setGoal({ laneId: goalLane.id, weekStart, statement: `Complete goal ${weekStart}`, metricName: "Goals", metricTarget: 1 });
+    store.completeGoal(goalLane.id, { weekStart });
+    (store as unknown as { db: { prepare(sql: string): { run(...values: string[]): void } } }).db
+      .prepare("UPDATE goal SET completed_at = ? WHERE id = ?").run(completedAt, goal.id);
+  }
   const bucket = (key: string, granularity: "hour" | "day", pricedUsd: number, pricedSteps = 1, unpricedSteps = 0): SpendBucketRollup => ({
     granularity, bucket: key, source: "semon", pricedSteps, unpricedSteps, pricedUsd, observedAt: now,
   });
@@ -6984,4 +7004,12 @@ test("a local dashboard bearer without an authenticated owner email cannot write
   const [denial] = store.listOperatorAudit({ action: "pair_start" });
   assert.equal(denial?.outcome, "denied");
   assert.equal(denial?.actor, "unverified");
+});
+
+test("Factory UI and digest name delivery metrics by their denominators", async () => {
+  for (const path of ["./dashboard-v2.html", "./digest.ts", "../mobile/view-models.ts"]) {
+    const source = await readFile(new URL(path, import.meta.url), "utf8");
+    assert.doesNotMatch(source,
+      /shipped units?|shipped today|cost \/ (?:shipped )?units?|interactions \/ unit|\b(?:shippedUnits(?:7d)?|costPer(?:Shipped)?Unit|interactionsPerUnit|responsesPerUnit)\b/i, path);
+  }
 });

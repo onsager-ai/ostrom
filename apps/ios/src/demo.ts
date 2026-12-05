@@ -48,7 +48,7 @@ export function makeDemo(now: Date): DashboardSnapshot {
       spend: { pricedUsd: 112.7, unpricedShare: 0.02 },
       weeklyGoalsHit: { rate: 0.8 }, goalCycleTime: { medianHours: 16 },
       ciFailureRate: { rate: 0.1, observedPrs: 20 }, ciVerifiedMergeRate: { rate: 0.95 },
-      ownerInteractionsPerUnit: { mergedPrs: 19, shippedUnits: 23 },
+      ownerInteractionsPerUnit: { mergedPrs: 19, completedGoals: 4 },
     },
     adoption: {
       observedAt: recent(23),

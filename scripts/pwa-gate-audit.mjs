@@ -45,7 +45,8 @@ const flows = [
       .and(hero.locator(`.pulse-decision-title[href="${decisionRoute}"]`)).waitFor();
     await hero.getByRole("link", { name: "All decisions ›", exact: true }).waitFor();
     if (fixture) {
-      await page.locator(".pulse-tile").filter({ hasText: "Shipped today" }).locator('strong:text-is("4")').waitFor();
+      await page.locator(".pulse-tile").filter({ hasText: "Goals done" }).locator('strong:text-is("1")').waitFor();
+      await page.locator(".pulse-tile").filter({ hasText: "PRs merged" }).locator('strong:text-is("3")').waitFor();
       const signIn = hero.getByRole("link", { name: "Sign in · Sign in to review the demo" });
       await signIn.waitFor();
       if (await signIn.getAttribute("href") !== "https://example.test/sign-in" ||
@@ -416,7 +417,8 @@ async function inspectPhoneHeaders(page) {
 async function inspectHomeNavigation(page) {
   const home = page.locator('#view[data-view-ready="home"]');
   for (const [hash, view] of [
-    ["#analytics?range=today&target=shipped", "analytics"],
+    ["#analytics?range=today&target=goals-done", "analytics"],
+    ["#analytics?range=today&target=prs-merged", "analytics"],
     ["#analytics/cost?range=today&target=spend", "analytics"],
     ["#system?target=uptime", "system"],
   ]) {

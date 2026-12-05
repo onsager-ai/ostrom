@@ -786,6 +786,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: end;
   min-height: 88px; padding: 9px 12px; color: var(--pulse-blue);
 }
+.pulse-tile-wide { grid-column: 1 / -1 }
 .pulse-tile-cost { color: var(--pulse-green) }
 .pulse-tile-label { grid-column: 1 / -1; color: var(--ink); font-weight: 600 }
 .pulse-tile strong { font-size: 24px; line-height: 1.1; letter-spacing: -.025em }
@@ -2499,18 +2500,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const ranges = [["24h", "24h"], ["7d", "7d"], ["14d", "14d"], ["30d", "30d"], ["custom", "Custom"]];
   const factoryPath = (options) => viewerPath("/v1/factory", options);
   const trendSeries = [
-    { key: "shippedUnits", label: "Shipped", color: "var(--series-blue)", axis: "Count", bar: true },
-    { key: "mergedPrs", label: "PRs", color: "var(--trend-prs)", axis: "Count" },
-    { key: "completedGoals", label: "Goals", color: "var(--trend-goals)", axis: "Count" },
+    { key: "completedGoals", label: "Goals done", color: "var(--trend-goals)", axis: "Count", bar: true },
+    { key: "mergedPrs", label: "PRs merged", color: "var(--trend-prs)", axis: "Count", bar: true },
     { key: "typedMessages", label: "Owner messages", color: "var(--trend-messages)", axis: "Count" },
     { key: "decisionPrompts", label: "Decision prompts", color: "var(--trend-prompts)", axis: "Count" },
     { key: "ownerInteractions", label: "Total interactions", color: "var(--trend-interactions)", axis: "Count" },
     { key: "pricedUsd", label: "Spend", color: "var(--trend-spend)", axis: "USD" },
-    { key: "costPerUnit", label: "Cost / unit", color: "var(--trend-unit)", axis: "USD" },
+    { key: "costPerGoalDone", label: "Cost per goal done", color: "var(--trend-unit)", axis: "USD" },
   ];
   const trendSeriesKey = "ostrom-preview-trends-series";
   const trendNormalizedKey = "ostrom-preview-trends-normalized";
-  const defaultTrendSeries = ["shippedUnits", "decisionPrompts", "ownerInteractions"];
+  const defaultTrendSeries = ["completedGoals", "mergedPrs", "decisionPrompts", "ownerInteractions"];
   const defaultTrendChart = trendSeries.filter(({ key }) => defaultTrendSeries.includes(key)).map(({ key }) => key).join(",");
   function selectedTrendSeries() {
     const saved = preference(trendSeriesKey);
@@ -2751,6 +2751,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   const pairingExpiry = (paired) => paired.some(({ expiryWarning }) => expiryWarning === "expired") ? " · Pairing expired"
     : paired.some(({ expiryWarning }) => expiryWarning === "expiring_soon") ? " · Expiring soon" : "";
+  const interactionsPerMerge = ({ ownerInteractions, mergedPrs }) =>
+    mergedPrs > 0 && Number.isFinite(ownerInteractions) ? ownerInteractions / mergedPrs : null;
   function factoryKpis(data) {
     const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c, ciFailureRate: f, ciVerifiedMergeRate: m } = data;
     const dailyBaseline = s5PerDay(data);
@@ -2760,10 +2762,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const baselineLabel = data.s5BaselineLabel ? `${data.s5BaselineLabel} baseline` : "baseline";
     const hasBaseline = Number.isFinite(dailyBaseline);
     const metrics = [
-      kpi("Interactions / Unit", number(i.value), `${number(i.ownerInteractions)} interactions · ${number(i.shippedUnits)} units`, {
-        unit: "per unit",
-        description: "Owner messages and prompts per merged PR or completed goal. Lower means less owner involvement.",
-        info: "Typed messages + card answers + secret prompts, divided by merged PRs + completed goals. Daily data can have partial coverage. Hourly totals require complete coverage. Unavailable if interactions are unobserved or output is zero.",
+      kpi("Interactions / merged PR", number(i.interactionsPerMergedPr ?? interactionsPerMerge(i)), `${number(i.ownerInteractions)} interactions · ${number(i.mergedPrs)} PRs merged · ${number(i.completedGoals)} goals done`, {
+        description: "Owner messages and prompts per merged PR. Lower means less owner involvement.",
+        info: "Typed messages and decision prompts divided by merged PRs. Daily data can have partial coverage. Hourly totals require complete coverage. Unavailable when interactions are unobserved or no PRs merged.",
       }),
       kpi("Decision Prompts", number(i.decisionPromptsPerDay), `${number(i.decisionPrompts)} prompts · ${number(i.observedDays)}d${hasBaseline ? ` · ${baselineLabel} ${baseline}` : ""}`, {
         unit: "/ day", badge: baselineBadge(i.decisionPromptsPerDay, dailyBaseline, data.s5BaselineLabel),
@@ -2983,15 +2984,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     chart.append(svg("path", { d: path }));
     return chart;
   }
-  function pulseTile(label, value, values, href, className = "") {
+  function pulseTile(label, value, values, href, { className = "", format = number, reason } = {}) {
     const tile = link("", href, `pulse-tile ${className}`.trim());
     const spark = pulseSpark(values);
     tile.append(el("span", label, "pulse-tile-label"), el("strong", value), spark);
-    if (value === "—") tile.append(el("span", className === "pulse-tile-cost"
-      ? "No metered spend or units in 7d" : "No shipped units recorded today", "pulse-tile-reason"));
+    if (reason) tile.append(el("span", reason, "pulse-tile-reason"));
     const valid = values.filter(Number.isFinite);
     if (valid.length) {
-      const format = className === "pulse-tile-cost" ? money : number;
       const summary = `7d ${format(Math.min(...valid))}–${format(Math.max(...valid))}`;
       const range = el("span", summary, "pulse-range");
       range.setAttribute("aria-live", "polite");
@@ -3117,7 +3116,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function pulseReadout(dashboard, entries, factory, now, sources) {
     const today = factory.series.find(({ bucket }) => bucket === zoneDay(now, viewerTimeZone));
-    const cost = money(factory.spend?.costPerShippedUnit ?? factory.spend?.costPerUnit);
+    const cost = factory.spend?.costPerGoalDone ?? null;
     const availability = dashboard.availability;
     const uptime = availability?.window24h?.uptimePct;
     const { active, blocked } = activeLaneGroups(entries);
@@ -3201,7 +3200,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const todaySpend = todayMetered(factory, now);
     const spendScope = todaySpendScope(factory, now);
     return { problems, laneIssues,
-      shipped: number(today?.shippedUnits), cost,
+      goalsDone: number(today?.completedGoals), prsMerged: number(today?.mergedPrs), cost,
+      costMissingReason: costPerGoalMissingReason(factory.spend),
       metrics: [
         ["Today's spend", money(todaySpend), todaySpend === null
           ? `No metered spend today; waiting for the spend feed${dashboard.spend?.observedAt
@@ -3214,8 +3214,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           : `${metricRatio(goals.completed, goals.total)} hit`, "#analytics?target=goals"],
         ["Ostrom uptime", uptimeLabel(uptime), "24h", "#system?target=uptime", lowUptime],
       ],
-      shippedSeries: factory.series.slice(-7).map(({ shippedUnits }) => shippedUnits),
-      costSeries: (factory.spendSeries ?? factory.series).slice(-7).map(({ costPerUnit }) => costPerUnit) };
+      goalsSeries: factory.series.slice(-7).map(({ completedGoals }) => completedGoals),
+      prsSeries: factory.series.slice(-7).map(({ mergedPrs }) => mergedPrs),
+      costSeries: (factory.spendSeries ?? factory.series).slice(-7).map(({ costPerGoalDone }) => costPerGoalDone) };
   }
   function safeHttpsUrl(url) {
     if (typeof url !== "string" || !/^https:\/\//i.test(url)) return;
@@ -3284,10 +3285,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const tone = pending.length || problems.length ? "watch" : "all-clear";
       const headline = pending.length === 1 ? "1 thing needs you"
         : pending.length > 1 ? `${number(pending.length)} things need you` : "Nothing needs you";
-      const shipping = data.shipped === "—" ? "No shipping data today" : `${data.shipped} shipped today`;
+      const delivery = data.goalsDone === "—" && data.prsMerged === "—" ? "No delivery data today"
+        : `${data.goalsDone} goals done · ${data.prsMerged} PRs merged`;
       const nextHero = group("section", "pulse-hero",
         group("div", "pulse-verdict", pulseIcon(tone), group("div", "", el("h2", headline),
-          ...(pending.length ? [] : [el("p", laneIssues.length ? shipping : `${shipping} · all lanes clear`)]))));
+          ...(pending.length ? [] : [el("p", laneIssues.length ? delivery : `${delivery} · all lanes clear`)]))));
       if (pending.length) nextHero.append(group("ul", "pulse-decisions", ...pending.map(pulseDecisionRow)));
       if (laneIssues.length) {
         nextHero.append(link(`Lanes handling ${number(laneIssues.length)} ${laneIssues.length === 1 ? "issue" : "issues"} ›`, "#lanes?filter=attention", "pulse-lane-issues"));
@@ -3311,8 +3313,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (!left.contains(problemsWrap)) left.prepend(problemsWrap);
         if (focusedRow) problemsButton.focus({ preventScroll: true });
       } else problemsWrap.remove();
-      const tiles = group("div", "pulse-tiles", pulseTile("Shipped today", data.shipped, data.shippedSeries, "#analytics?range=today&target=shipped"),
-        pulseTile("Cost / unit", data.cost, data.costSeries, "#analytics/cost?target=cost-per-unit", "pulse-tile-cost"));
+      const tiles = group("div", "pulse-tiles",
+        pulseTile("Goals done", data.goalsDone, data.goalsSeries, "#analytics?range=today&target=goals-done"),
+        pulseTile("PRs merged", data.prsMerged, data.prsSeries, "#analytics?range=today&target=prs-merged"),
+        pulseTile("Cost per goal done", data.cost === null ? "Not measured yet" : money(data.cost), data.costSeries,
+          "#analytics/cost?target=cost-per-goal", {
+            className: "pulse-tile-cost pulse-tile-wide", format: money,
+            reason: data.cost === null ? data.costMissingReason : undefined,
+          }));
       stats?.remove();
       stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
       left.append(stats);
@@ -3816,25 +3824,28 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     return `${key} (${first}–${spendDay.format(new Date(Date.parse(until) - dayMs))})`;
   }
+  const costAttributionPending = "not measured yet: attribution by 2026-12-08";
+  const costPerGoalMissingReason = (spend) => spend?.costPerGoalDone === undefined
+    ? (spend?.pricedUsd === null ? "No metered spend in this range" : costAttributionPending)
+    : (spend.missingReason ?? costAttributionPending);
   const analyticsTabs = [
     ["Delivery", "How much are we shipping, and how little does it interrupt me?"],
-    ["Cost", "What are we spending, what drives it, and is cost per shipped unit falling?"],
+    ["Cost", "What are we spending, what drives it, and is cost per goal done falling?"],
     ["Quality", "Is the factory shipping clean work on the first try, or looping on failures?"],
     ["Adoption", "Are people finding, installing, and reading what we ship?"],
   ];
   const analyticsRanges = [["today", "Today"], ...ranges.filter(([key]) => key !== "14d")];
   const deliverySeries = [
-    { key: "shippedUnits", label: "Shipped Units", color: "--series-blue", bars: true },
-    { key: "mergedPrs", label: "Merged PRs", color: "--trend-prs", bars: true },
-    { key: "completedGoals", label: "Completed Goals", color: "--trend-goals", bars: true },
-    { key: "interactionsPerUnit", label: "Interactions / Unit", color: "--trend-unit" },
+    { key: "completedGoals", label: "Goals done", color: "--trend-goals", bars: true },
+    { key: "mergedPrs", label: "PRs merged", color: "--trend-prs", bars: true },
+    { key: "interactionsPerMergedPr", label: "Interactions / merged PR", color: "--trend-unit" },
     { key: "ownerInteractions", label: "Owner Interactions", color: "--trend-interactions" },
     { key: "typedMessages", label: "Typed Messages", color: "--trend-messages" },
     { key: "decisionPrompts", label: "Decision Prompts", color: "--trend-prompts" },
   ];
   const costSeries = [
     { key: "pricedUsd", label: "Daily Metered Spend", color: "--trend-spend", bars: true, format: money },
-    { key: "costPerUnit", label: "Cost per Shipped Unit", color: "--trend-unit", format: money },
+    { key: "costPerGoalDone", label: "Cost per goal done", color: "--trend-unit", format: money },
   ];
   const trafficSeries = [
     { key: "views", label: "Daily GitHub Repo Views", color: "--series-blue", bars: true },
@@ -3842,13 +3853,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   ];
   const analyticsGrid = (...cards) => group("div", "analytics-grid", ...cards);
   const missingKpiReason = {
-    "Shipped Units": "No shipped units in this range",
-    "Interactions / Unit": "No shipped units or owner interactions in this range",
+    "Interactions / merged PR": "No merged PRs or owner interactions in this range",
     "Decision Prompts": "Owner interaction feed has not synced in this range",
     "Weekly Goals Hit": "No goals due in this range",
     "Today's spend": "No metered spend today",
     "Metered Spend": "No metered spend in this range",
-    "Cost / Shipped Unit": "No shipped units or metered spend in this range",
     "Pricing Coverage": "No pricing data in this range",
     "CI-Verified Merges": "No CI-verified merges in this range",
     "CI Failure Rate": "No PR checks in this range",
@@ -3957,10 +3966,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       card.append(note("No buckets recorded."));
       return { card, inspect: () => {} };
     }
-    const chartValue = (row) => {
-      if (key !== "interactionsPerUnit") return row[key];
-      return row.shippedUnits > 0 && Number.isFinite(row.ownerInteractions) ? row.ownerInteractions / row.shippedUnits : null;
-    };
+    const chartValue = key === "interactionsPerMergedPr" ? interactionsPerMerge : (row) => row[key];
     const values = rows.map(chartValue);
     const previous = prior.map(chartValue);
     const rawMax = Math.max(0, baseline ?? 0, ...[...values, ...previous].filter(Number.isFinite));
@@ -4094,20 +4100,25 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const through = factory.hourlyAvailable !== true && i.observedThroughAt
       ? ` · through ${i.observedThroughAt.slice(11, 16)}Z` : "";
     const delta = prior.length ? delivery.completeDelta : null;
+    const interactionsPerMergedPr = i.interactionsPerMergedPr ?? interactionsPerMerge(i);
+    const interactionDetail = `${i.missingReason ?? "No owner interactions in this range"}${i.missingSince ? ` since ${timestamp(i.missingSince)}` : ""}`;
     const repoRows = delivery.mergedPrsByRepo.filter(({ current }) => prior.length || current > 0)
       .map(({ repository, current, prior: before }) => analyticsRow(repository,
         prior.length ? `${number(current)} (${number(before)})` : number(current),
         prior.length ? analyticsDelta(current, before) ?? (current > 0 ? pill("New") : null) : null));
     return [
       analyticsKpis(
-        kpi("Shipped Units", number(i.shippedUnits), `${number(i.mergedPrs)} merged PRs · ${number(i.completedGoals)} completed goals`,
-          { target: "shipped", badge: completeDayBadge(delta, "shippedUnits", "priorShippedUnits") }),
-        kpi("Interactions / Unit", number(i.value), i.value === null
-          ? i.shippedUnits === 0 ? "No shipped units in this range" : `${i.missingReason ?? "No owner interactions in this range"}${i.missingSince ? ` since ${timestamp(i.missingSince)}` : ""}`
-          : `${number(i.ownerInteractions)} owner interactions${through}`,
-          { target: "interactions", badge: completeDayBadge(delta, "interactionsPerUnit", "priorInteractionsPerUnit", true) }),
+        kpi("Goals done", number(i.completedGoals), "",
+          { target: "goals-done", badge: completeDayBadge(delta, "completedGoals", "priorCompletedGoals") }),
+        kpi("PRs merged", number(i.mergedPrs), "",
+          { target: "prs-merged", badge: completeDayBadge(delta, "mergedPrs", "priorMergedPrs") }),
+        kpi("Interactions / merged PR", number(interactionsPerMergedPr), interactionsPerMergedPr === null
+          ? i.mergedPrs === 0 && Number.isFinite(i.ownerInteractions) ? "No merged PRs in this range"
+            : interactionDetail
+          : `${number(i.ownerInteractions)} interactions · ${number(i.mergedPrs)} PRs merged${through}`,
+          { target: "interactions", badge: completeDayBadge(delta, "interactionsPerMergedPr", "priorInteractionsPerMergedPr", true) }),
         kpi("Decision Prompts", number(i.decisionPromptsPerDay), i.decisionPromptsPerDay === null
-          ? `${i.missingReason ?? "No owner interactions in this range"}${i.missingSince ? ` since ${timestamp(i.missingSince)}` : ""}`
+          ? interactionDetail
           : Number.isFinite(baseline)
             ? `${label ? `Fixed ${label} baseline` : "Baseline"} · ${number(baseline)}/day${through}`
             : `Daily average${through}`,
@@ -4257,10 +4268,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           ? `${spend.missingReason ?? "No metered spend in this range"} · ${rangeScope}${spendUpdate}`
           : `Exact-priced only · ${rangeScope}`,
           { badge: periodBadge("pricedUsd", "priorPricedUsd") }),
-        kpi("Cost / Shipped Unit", money(spend.costPerUnit), spend.costPerUnit === null
-          ? `${spend.missingReason ?? "No shipped units or metered spend in this range"}${spendUpdate}`
-          : `Exact-priced spend per merged PR or completed goal · ${rangeScope}`,
-          { target: "cost-per-unit", badge: periodBadge("costPerUnit", "priorCostPerUnit") }),
+        kpi("Cost per goal done", spend.costPerGoalDone == null ? "Not measured yet" : money(spend.costPerGoalDone),
+          spend.costPerGoalDone == null ? costPerGoalMissingReason(spend) : `Exact-priced spend · ${rangeScope}`,
+          { target: "cost-per-goal", badge: periodBadge("costPerGoalDone", "priorCostPerGoalDone") }),
         kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage)
           ? `Of all digest tokens priced by any method${exactShare ? ` · ${exactShare}` : ""} · ${digestWindow}`
           : pricedShare === null ? "cause unknown" : `Of all recorded steps priced · ${rangeScope}`, { badge: pricingBadge })),

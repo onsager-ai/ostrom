@@ -38,7 +38,7 @@ import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import type {
-  AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
+  AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FactoryResponse, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
   AddCheckpointInput, CreateAnnouncementInput,
 } from "./types.ts";
@@ -231,7 +231,9 @@ export async function dispatchPlatformRequest(
     }
     const now = new Date();
     const metrics = store.readFactoryMetricsForRange(options);
-    return ok({ ...metrics, sourceFreshness: readFactoryFreshness(store, now, metrics.ownerInteractionsPerUnit.source) });
+    return ok({
+      ...metrics, sourceFreshness: readFactoryFreshness(store, now, metrics.ownerInteractionsPerUnit.source),
+    } satisfies FactoryResponse);
   }
   if (get && route === "/v1/adoption") {
     const adoption = store.readAdoptionSummary();

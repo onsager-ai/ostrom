@@ -428,7 +428,6 @@ export interface FactoryMetrics {
   ownerInteractionsPerUnit: {
     mergedPrs7d: number;
     completedGoals7d: number;
-    shippedUnits7d: number;
     ownerInteractions7d: number;
     ownerResponses7d: number;
     typedMessages7d: number;
@@ -446,7 +445,10 @@ export interface FactoryMetrics {
     s5BaselineSource: string | null;
     s5BaselineLabel?: string | null;
     value: number | null;
-    responsesPerUnit: number | null;
+    interactionsPerMergedPr: number | null;
+    interactionsPerGoalDone: number | null;
+    responsesPerMergedPr: number | null;
+    missingReason?: string;
     prevValue: number | null;
     wowDelta: number | null;
   };
@@ -469,7 +471,6 @@ export interface FactoryMetrics {
 export interface FactoryDay extends OwnerInteractionDay {
   mergedPrs: number;
   completedGoals: number;
-  shippedUnits: number;
   ownerInteractions: number;
   decisionPrompts: number;
 }
@@ -479,13 +480,14 @@ type FactoryInteractionTotals = { [K in keyof OwnerInteractionCounts]: number | 
   decisionPrompts: number | null;
 };
 
-export type FactoryBucket = FactoryInteractionTotals & Pick<FactoryDay, "mergedPrs" | "completedGoals" | "shippedUnits"> & {
+export type FactoryBucket = FactoryInteractionTotals & Pick<FactoryDay, "mergedPrs" | "completedGoals"> & {
   bucket: string;
   label: string;
   pricedUsd: number | null;
   pricedSteps: number | null;
   unpricedSteps: number | null;
-  costPerUnit: number | null;
+  costPerGoalDone: number | null;
+  costPerMergedPr: number | null;
 };
 
 export const factoryRanges = ["today", "24h", "7d", "14d", "30d"] as const;
@@ -503,8 +505,8 @@ export interface CalendarZone {
   timeZoneOffset: string;
 }
 
-export type FactorySpendBucket = Pick<FactoryBucket, "bucket" | "label" | "pricedUsd" | "pricedSteps" | "unpricedSteps" | "costPerUnit">
-  & { partial: boolean; shippedUnits: number };
+export type FactorySpendBucket = Pick<FactoryBucket, "bucket" | "label" | "pricedUsd" | "pricedSteps" | "unpricedSteps"
+  | "completedGoals" | "mergedPrs" | "costPerGoalDone" | "costPerMergedPr"> & { partial: boolean };
 
 export interface FactoryRangeMetrics extends CalendarZone {
   range: typeof factoryRanges[number] | "custom";
@@ -523,10 +525,11 @@ export interface FactoryRangeMetrics extends CalendarZone {
   /** Separate UTC buckets when hourly spend cannot reconstruct the delivery days. */
   spendSeries?: FactorySpendBucket[];
   spend: { pricedUsd: number | null; pricedSteps: number; unpricedSteps: number; unpricedShare: number | null;
-    costPerUnit: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean;
+    costPerGoalDone: number | null;
+    costPerMergedPr: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean;
     missingReason?: string; missingSince?: string | null };
-  ownerInteractionsPerUnit: FactoryInteractionTotals & Pick<FactoryDay, "mergedPrs" | "completedGoals" | "shippedUnits">
-    & Pick<FactoryMetrics["ownerInteractionsPerUnit"], "value" | "responsesPerUnit" | "coverageStartAt" | "hostCount" | "source" | "s5BaselineSource">
+  ownerInteractionsPerUnit: FactoryInteractionTotals & Pick<FactoryDay, "mergedPrs" | "completedGoals">
+    & Pick<FactoryMetrics["ownerInteractionsPerUnit"], "value" | "interactionsPerMergedPr" | "interactionsPerGoalDone" | "responsesPerMergedPr" | "coverageStartAt" | "hostCount" | "source" | "s5BaselineSource">
     & { ownerResponses: number | null; observedDays: number; interactionsPerDay: number | null; decisionPromptsPerDay: number | null;
       observedThroughAt?: string | null; missingReason?: string; missingSince?: string | null };
   weeklyGoalsHit: Omit<FactoryMetrics["weeklyGoalsHit"], "weekStart">;
@@ -540,6 +543,7 @@ export interface FactoryRangeMetrics extends CalendarZone {
 }
 
 export type FactorySeriesBucket = FactoryBucket & { partial: boolean };
+export type FactoryResponse = FactoryRangeMetrics & { sourceFreshness: SourceFreshness[] };
 
 export interface AnalyticsSpendDigest {
   dateUtc: string;
@@ -594,8 +598,6 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       completeDays: number;
       completeHours?: number;
       comparisonBasis?: "same_time_yesterday";
-      shippedUnits: number;
-      priorShippedUnits: number;
       mergedPrs: number;
       priorMergedPrs: number;
       completedGoals: number;
@@ -606,10 +608,12 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       priorDecisionPrompts: number | null;
       pricedUsd: number | null;
       priorPricedUsd: number | null;
-      costPerUnit: number | null;
-      priorCostPerUnit: number | null;
-      interactionsPerUnit: number | null;
-      priorInteractionsPerUnit: number | null;
+      costPerGoalDone: number | null;
+      costPerMergedPr: number | null;
+      priorCostPerGoalDone: number | null;
+      priorCostPerMergedPr: number | null;
+      interactionsPerMergedPr: number | null;
+      priorInteractionsPerMergedPr: number | null;
     } | null;
     mergedPrsByRepo: { repository: string; current: number; prior: number }[];
   };
@@ -621,8 +625,10 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       comparisonBasis?: "same_time_yesterday";
       pricedUsd: number | null;
       priorPricedUsd: number | null;
-      costPerUnit: number | null;
-      priorCostPerUnit: number | null;
+      costPerGoalDone: number | null;
+      costPerMergedPr: number | null;
+      priorCostPerGoalDone: number | null;
+      priorCostPerMergedPr: number | null;
       pricedShare: number | null;
       priorPricedShare: number | null;
     } | null;
