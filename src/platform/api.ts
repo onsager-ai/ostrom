@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
-import { syncKirznerAdoption } from "./adoption.ts";
+import { syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
 import { availabilityReader } from "./availability.ts";
 import { readSpendSummary } from "./budget-observer.ts";
 import { readPlatformBuild, unknownBuild, type PlatformBuild } from "./build.ts";
@@ -59,6 +59,7 @@ const defaultReadouts: Readouts = {
 type Method = "GET" | "POST" | "PUT" | "PATCH";
 type AccessClaims = Awaited<ReturnType<ReturnType<typeof cloudflareAccessVerifier>>>;
 export const collectKirznerSocketPath = "/internal/adoption/collect-kirzner";
+export const collectFeedsSocketPath = "/internal/adoption/collect-feeds";
 
 export class PlatformApiError extends Error {
   readonly status: number;
@@ -563,7 +564,8 @@ export interface PlatformApiServer {
 
 export async function startPlatformApiServer({
   store, socketPath, env = process.env, fetchAccessJwks, connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
-  connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback, kirznerFetch = fetch, semonFetch = fetch,
+  connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback,
+  kirznerFetch = fetch, adoptionFeedFetch = fetch, semonFetch = fetch,
   ownerSubPinPath = env["OSTROM_M4_OWNER_SUB_FILE"] ?? join(stateDirectory(env), "owner-sub.pin"),
 }: {
   store: PlatformStore;
@@ -575,6 +577,7 @@ export async function startPlatformApiServer({
   externalInboxTrialOwner?: string;
   telegramLoopback?: TelegramLoopbackOptions;
   kirznerFetch?: typeof fetch;
+  adoptionFeedFetch?: typeof fetch;
   semonFetch?: typeof fetch;
   ownerSubPinPath?: string;
 }): Promise<PlatformApiServer> {
@@ -702,18 +705,33 @@ export async function startPlatformApiServer({
       }
       if (request.method === "POST" && request.url === collectKirznerSocketPath) {
         // The private socket can request a pull. Only Kirzner supplies publication records.
-        const { configFile, tokenFile, capturedAt, mode, ...extra } =
+        const { configFile, tokenFile, capturedAt, mode, allowUnconfiguredPosts, ...extra } =
           objectBody<Record<string, unknown>>(await requestBody(request));
         if (Object.keys(extra).length || typeof capturedAt !== "string"
           || (mode !== "full" && mode !== "posts" && mode !== "pages")
+          || (allowUnconfiguredPosts !== undefined && (allowUnconfiguredPosts !== true || mode !== "posts"))
           || (configFile !== undefined && (typeof configFile !== "string" || !isAbsolute(configFile)))
           || (tokenFile !== undefined && (typeof tokenFile !== "string" || !isAbsolute(tokenFile)))) {
           throw new PlatformValidationError("invalid Kirzner collection options");
         }
         try {
-          return reply(response, 200, await syncKirznerAdoption(store, { configFile, tokenFile, capturedAt, mode }, env, kirznerFetch));
+          return reply(response, 200, await syncKirznerAdoption(store, { configFile, tokenFile, capturedAt, mode,
+            ...(allowUnconfiguredPosts === true ? { allowUnconfiguredPosts } : {}),
+          }, env, kirznerFetch));
         } catch (error) {
           throw new PlatformApiError(502, error instanceof Error ? error.message : "Kirzner collection failed");
+        }
+      }
+      if (request.method === "POST" && request.url === collectFeedsSocketPath) {
+        const { configFile, capturedAt, ...extra } = objectBody<Record<string, unknown>>(await requestBody(request));
+        if (Object.keys(extra).length || typeof capturedAt !== "string"
+          || typeof configFile !== "string" || !isAbsolute(configFile)) {
+          throw new PlatformValidationError("invalid feed collection options");
+        }
+        try {
+          return reply(response, 200, await syncFeedPublications(store, configFile, capturedAt, env, adoptionFeedFetch));
+        } catch (error) {
+          throw new PlatformApiError(502, error instanceof Error ? error.message : "Feed collection failed");
         }
       }
       const result = await dispatchPlatformRequest(

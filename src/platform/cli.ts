@@ -14,10 +14,10 @@ import {
 } from "../connectors/t3/index.ts";
 
 import {
-  collectKirznerSocketPath, defaultPlatformDbPath, defaultPlatformSocketPath, dispatchPlatformRequest,
+  collectFeedsSocketPath, collectKirznerSocketPath, defaultPlatformDbPath, defaultPlatformSocketPath, dispatchPlatformRequest,
   PlatformApiClient, PlatformApiError, startPlatformApiServer,
 } from "./api.ts";
-import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, pageViewTableRows, publishedPostLines, syncKirznerAdoption } from "./adoption.ts";
+import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, pageViewTableRows, publishedPostLines, syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
 import type { KirznerCollectionOptions } from "./adoption.ts";
 import { remoteTransport } from "./cli-transport.ts";
 import type { SshRunner } from "./cli-transport.ts";
@@ -101,7 +101,7 @@ function usage(program: "ostrom" | "ostrom-platform"): string {
                   [--retro-date YYYY-MM-DD] [--summary TEXT] (at least one flag)${program === "ostrom-platform" ? `
   auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]` : ""}
   adoption collect [--products-config <path>] [--tokens-file <path>] [--first-party-file <path>]
-                   [--kirzner-config <path>] [--kirzner-token-file <path>]
+                   [--kirzner-config <path>] [--kirzner-token-file <path>] [--feeds-config <path>]
                    [--posts-only | --pages-only] [--now <iso>]
   adoption summary${program === "ostrom" ? `
   connect --help (operator and systemd use only)
@@ -297,7 +297,7 @@ const commands = new Map<string, { operands: number; optionalOperand?: boolean; 
   ["friction list", { operands: 0, flags: "status kind" }],
   ["friction update", { operands: 1, flags: "status kind due-date retro-date summary" }],
   ["auth t3", { operands: 1, flags: "pairing-code browser hosts-config tokens-dir" }],
-  ["adoption collect", { operands: 0, flags: "products-config tokens-file first-party-file kirzner-config kirzner-token-file posts-only pages-only now" }],
+  ["adoption collect", { operands: 0, flags: "products-config tokens-file first-party-file kirzner-config kirzner-token-file feeds-config posts-only pages-only now" }],
   ["adoption summary", { operands: 0, flags: "" }],
   ["status", { operands: 0, flags: "" }],
   ["digest", { operands: 0, flags: "window" }],
@@ -525,6 +525,7 @@ function callLaneFeedSelf(call: Call, command: LaneFeedCommand, request: Record<
 async function collectAdoption(
   call: Call, flags: Map<string, string>, env: NodeJS.ProcessEnv, fetcher: typeof fetch,
   collectKirzner: (options: KirznerCollectionOptions) => ReturnType<typeof syncKirznerAdoption>,
+  collectFeeds: (configFile: string, capturedAt: string) => ReturnType<typeof syncFeedPublications>,
 ): Promise<Result> {
   const { optional } = flagReaders(flags);
   const capturedAt = adoptionCaptureTime(optional("now") ?? new Date().toISOString());
@@ -560,6 +561,22 @@ async function collectAdoption(
   let publishedPosts;
   let pageViews;
   let publications;
+  let feedPublications;
+  const feedsConfig = optional("feeds-config") ?? env["OSTROM_ADOPTION_FEEDS_PATH"];
+  if (!pagesOnly && feedsConfig?.trim()) {
+    try {
+      feedPublications = await collectFeeds(resolve(feedsConfig), capturedAt);
+      if (feedPublications !== null) {
+        failed.push(...feedPublications.failed);
+        lines.push(`Synced ${feedPublications.publications} publication events from feeds.`,
+          ...feedPublications.failed.map(({ slug, reason }) => `${slug}: ${reason}`));
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "collection failed";
+      failed.push({ slug: "feeds", reason });
+      lines.push(`Adoption feeds: ${reason}`);
+    }
+  }
   try {
     const tokenFile = optional("kirzner-token-file");
     const configFile = optional("kirzner-config");
@@ -567,6 +584,7 @@ async function collectAdoption(
       configFile: configFile === undefined ? undefined : resolve(configFile),
       tokenFile: tokenFile === undefined ? undefined : resolve(tokenFile),
       capturedAt, mode: postsOnly ? "posts" : pagesOnly ? "pages" : "full",
+      ...(postsOnly && feedPublications != null ? { allowUnconfiguredPosts: true as const } : {}),
     });
     ({ publishedPosts, pageViews, publications } = result);
     if (publishedPosts !== undefined) {
@@ -583,7 +601,8 @@ async function collectAdoption(
   }
   return {
     data: { capturedAt, recorded, failed, ...(publishedPosts === undefined ? {} : { publishedPosts }),
-      ...(pageViews === undefined ? {} : { pageViews }), ...(publications === undefined ? {} : { publications }) },
+      ...(pageViews === undefined ? {} : { pageViews }), ...(publications === undefined ? {} : { publications }),
+      ...(feedPublications == null ? {} : { feedPublications }) },
     exitCode: failed.length ? 1 : 0,
     text: lines.join("\n"),
   };
@@ -1255,6 +1274,9 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         result = await collectAdoption(call, flags, env, fetcher, (options) => {
           if (store !== undefined) return syncKirznerAdoption(store, options, env, fetcher);
           return client.request<Awaited<ReturnType<typeof syncKirznerAdoption>>>("POST", collectKirznerSocketPath, options);
+        }, (configFile, capturedAt) => {
+          if (store !== undefined) return syncFeedPublications(store, configFile, capturedAt, env, fetcher);
+          return client.request<Awaited<ReturnType<typeof syncFeedPublications>>>("POST", collectFeedsSocketPath, { configFile, capturedAt });
         });
       } else if (feedRequest !== undefined) {
         result = { data: await callLaneFeedSelf(call, feedRequest.command, feedRequest.body) };

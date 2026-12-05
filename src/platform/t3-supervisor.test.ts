@@ -13,7 +13,7 @@ import type { T3MilestoneEvent, T3MilestoneName } from "../connectors/t3/index.t
 import { runPlatformCli } from "./cli.ts";
 import { loadPlatformHosts } from "./config.ts";
 import { evaluatePolicyAndHealth, readPlatformHealth } from "./policy-observer.ts";
-import { PlatformStore } from "./store.ts";
+import { PlatformStore, t3AgentId } from "./store.ts";
 import { reconcileT3HostOnce, T3HostSupervisor } from "./t3-supervisor.ts";
 
 const time = "2026-11-27T01:00:00.000Z";
@@ -30,7 +30,7 @@ type FixtureRun = { runId: string; status: string; startedAt: string; completedA
 
 function idleThread(threadId: string, latestRunId: string | null = "run") {
   return { threadId, title: threadId, status: "idle", settled: false, latestRunId,
-    updatedAt: time, activeRunId: null, pendingRequestCount: 0 };
+    parentThreadId: null, relationshipToParent: null, updatedAt: time, activeRunId: null, pendingRequestCount: 0 };
 }
 
 function frame(response: ServerResponse, name: string, params: unknown): void {
@@ -402,6 +402,28 @@ test("reports partial coverage when the unsettled listing reaches its page limit
     store.close();
     await mock.close();
   }
+});
+
+test("full T3 reconciles bind and replace lane owners while active-only lists leave ownership alone", async (t) => {
+  const old = { ...idleThread("old"), title: " Blog " };
+  const next = { ...idleThread("next"), title: "BLOG", status: "running" };
+  const threads = [old];
+  const mock = await mockHost("owner-sync", { threads });
+  const store = PlatformStore.open(":memory:");
+  t.after(async () => {
+    await mock.close();
+    store.close();
+  });
+  const client = new T3McpClient(mock.host, "fixture");
+  store.createLane({ slug: "blog", name: "Blog" });
+  const id = (threadId: string) => t3AgentId("owner-sync", "env-owner-sync", threadId);
+  await reconcileT3HostOnce(client, store, mock.host);
+  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, id("old"));
+  threads.splice(0, 1, next);
+  await reconcileT3HostOnce(client, store, mock.host, { activeOnly: true });
+  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, id("old"));
+  await reconcileT3HostOnce(client, store, mock.host);
+  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, id("next"));
 });
 
 for (const [field, update] of [

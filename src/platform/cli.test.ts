@@ -35,6 +35,47 @@ async function cli(argv: string[], input?: string, run = runPlatformCli,
   return { code, stdout, stderr };
 }
 
+test("adoption collect polls configured publications in posts-only and full socket collection", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-adoption-feeds-cli-"));
+  const feedPath = join(directory, "feeds.json");
+  const productPath = join(directory, "products.json");
+  const url = "https://example.test/rss.xml";
+  writeFileSync(feedPath, JSON.stringify({ rss: [{ slug: "blog", label: "Blog", url, lang: "en" }] }));
+  writeFileSync(productPath, JSON.stringify({ products: [{ slug: "example", name: "Example", repository: "example-org/sdk" }] }));
+  const env = { XDG_CONFIG_HOME: directory, XDG_RUNTIME_DIR: directory, XDG_STATE_HOME: directory };
+  const store = PlatformStore.open(":memory:");
+  let pulls = 0;
+  const server = await startPlatformApiServer({
+    store, env, socketPath: defaultPlatformSocketPath(env),
+    adoptionFeedFetch: async (input) => {
+      assert.equal(String(input), url);
+      pulls++;
+      return new Response(`<rss><channel><item><title>Release ${pulls}</title>
+        <link>https://example.test/release</link></item></channel></rss>`);
+    },
+  });
+  t.after(async () => {
+    await server.close();
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const command = ["--json", "adoption", "collect", "--now", "2026-11-30T04:10:00Z"];
+  const posts = await cli([...command, "--posts-only", "--feeds-config", feedPath], undefined, runPlatformCli, {
+    env: { ...env, OSTROM_ADOPTION_FEEDS_PATH: join(directory, "unused.json") },
+  });
+  assert.equal(posts.code, 0);
+  assert.deepEqual(JSON.parse(posts.stdout).feedPublications, { publications: 1, failed: [] });
+  assert.equal(store.readAdoptionSummary().publications[0]?.title, "Release 1");
+  const full = await cli([...command, "--products-config", productPath], undefined, runPlatformCli, {
+    env: { ...env, OSTROM_ADOPTION_FEEDS_PATH: feedPath, OSTROM_ADOPTION_TOKENS_JSON: "{}" },
+  });
+  assert.equal(full.code, 1, "GitHub collection has no configured token");
+  assert.deepEqual(JSON.parse(full.stdout).feedPublications, { publications: 1, failed: [] });
+  assert.equal(store.readAdoptionSummary().publications[0]?.title, "Release 2");
+  await cli([...command, "--pages-only", "--feeds-config", feedPath], undefined, runPlatformCli, { env });
+  assert.equal(pulls, 2);
+});
+
 test("Semon sync validates dry-run locally and defaults to the platform socket", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-cli-"));
   const { tokenFile } = semonFixtureToken(directory);
