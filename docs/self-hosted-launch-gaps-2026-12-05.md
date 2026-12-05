@@ -6,7 +6,7 @@ A first-time user with their own T3 Code hosts should be able to follow `README.
 
 Source references are at the baseline commit. Live measurements and deploy dates come from the production audit summary. Dates are UTC.
 
-## 1. The 1.0 production-readiness bar
+## 1. The production bar
 
 **0/7 items have held for seven consecutive days as of 2026-12-05.** Uptime history covers 2.1 days, and four criteria rely on changes promoted today. The dates assume each criterion continues to pass throughout its hold.
 
@@ -18,7 +18,7 @@ Source references are at the baseline commit. Live measurements and deploy dates
 | B4 | Zero overlap or clipping at 360 and 390 px in light and dark modes | Implemented in `2ec29970`, promoted at `2026-12-05T11:29Z`. CI passed 78/78 Chromium journeys, 78/78 WebKit journeys and 36/36 sidecar checks across the mobile layouts. | 0 full days | 2026-12-12 | CI run [47512939093](https://github.com/onsager-ai/ostrom/actions/runs/47512939093) and artifact [15930232278](https://github.com/onsager-ai/ostrom/actions/runs/47512939093/artifacts/15930232278). |
 | B5 | Every deploy passes automated UX checks on the real deploy path | Enforced on three consecutive live deploys since December 3. The script requires a specific internal reviewer identity, so outside operators cannot use the same gate. | About 2 | 2026-12-10 | Live promotions of `f962c4fd`, `b172d359` and `2ec29970`. `scripts/promote-ostrom.mjs:65-66,89`. |
 | B6 | Drill rollback in under two minutes | The December 3 drill restored service in 2.04 seconds. The promotion flow leaves SQLite backups in place, so 36 files now occupy about 847 MB. | About 2 since the drill | 2026-12-10 | Live rollback timing and backup inventory. `scripts/promote-ostrom.mjs`, `scripts/promote-ostrom-host.sh:64-81`. |
-| B7 | Show the last data when offline or when a feed fails | `2ec29970` extended cached-feed preservation to the Tasks board at `/v1/semon/analytics`, avoiding a blank 502. Promoted at `2026-12-05T11:29Z`. | 0 full days | 2026-12-12 | Production promotion of `2ec29970` and Tasks board feed coverage. |
+| B7 | Show the last data when offline or when a feed fails | `2ec29970` extended cached-feed preservation to the Tasks board at the Semon analytics endpoint, avoiding a blank 502. Promoted at `2026-12-05T11:29Z`. | 0 full days | 2026-12-12 | Production promotion of `2ec29970` and Tasks board feed coverage. |
 
 ## 2. Master gap table
 
@@ -26,8 +26,8 @@ S is up to one day of work, M is two to three days, and L is four or more days. 
 
 | Gap | Evidence | Size | Blocks self-hosted launch? |
 | --- | --- | --- | --- |
-| [1.0 Bar] T3 reconciliation stalls the platform API | Live `availability.jsonl` shows 99.14% uptime (1,492/1,505 probes) against a 99.5% target. All 13 failures timed out at 5 seconds or more. The failure at `2026-12-05T11:55:01Z` aligns with `t3_host_state.last_reconciled_at` at 11:55:00Z. | M | Yes |
-| [1.0 Bar] Seven-day stability hold stands at 0/7 | Live `goal` record `goal_998b7c7914ac`, probe history starting `2026-12-03T08:51Z` and production v32 deploy at `2026-12-05T11:29Z`. The hold takes calendar time after B1 is fixed and all criteria pass. | S | Yes, if D4 makes the 1.0 bar a launch gate |
+| [Production Bar] T3 reconciliation stalls the platform API | Live `availability.jsonl` shows 99.14% uptime (1,492/1,505 probes) against a 99.5% target. All 13 failures timed out at 5 seconds or more. The failure at `2026-12-05T11:55:01Z` aligns with `t3_host_state.last_reconciled_at` at 11:55:00Z. | M | Yes |
+| [Production Bar] Seven-day stability hold stands at 0/7 | Live `goal` record `goal_998b7c7914ac`, probe history starting `2026-12-03T08:51Z` and production v32 deploy at `2026-12-05T11:29Z`. The hold takes calendar time after B1 is fixed and all criteria pass. | S | No (internal production bar; early preview ships once Phases 0–3 pass) |
 | [Personal/Hardcoded] Digest cost per merge filters to maintainer repositories | `src/platform/digest-cost-lines.ts:98` accepts repositories from three hardcoded GitHub owners and silently drops other owners' repositories. | S | Yes |
 | [Personal/Hardcoded] UI and store assume internal people and baselines | `src/platform/dashboard-v2.html:3001,3017,3030,3039,3126` names alert owners, `:4828` says “Delivered to Chief of Staff,” `:1364,4012` uses a fixed November baseline, and `:4173` assumes a Google AI Ultra plan. `src/platform/store.ts:80-82` sets `s5PromptBaselinePerDay = 53` from an internal brief, so a new install inherits someone else's benchmark. | S | Yes |
 | [Personal/Hardcoded] Personal repository aliases and product lists ship as defaults | `src/platform/repo-aliases.ts:2-4`, `src/platform/lane-detail.ts:9-10`, `src/platform/dashboard-v2.html:3493`, `src/platform/dashboard.html:262`, `contrib/adoption/products.json:3-8`. The separate iOS bundle ID is in `apps/ios/app.json:9`. | S | Yes (runtime aliases) / No (iOS bundle ID) |
@@ -103,30 +103,38 @@ Proposed Tier 1 is single-owner token mode, with loopback as the default and exp
 
 | Phase | Dates | Work and completion evidence |
 | --- | --- | --- |
-| 0. Uptime and scheduled parity cleanup | Dec 6–7, retirement Dec 9 | Move synchronous reconciliation work off the API event loop and check the existing production uptime probes to start the B1 hold. Run the Dec 7 Semon parity readout, add backup pruning to promotion and retire the failing legacy spend-rollup timer on Dec 9 after parity. |
-| 1. Remove internal defaults | Dec 7–9 | Remove the digest owner filter and the internal operator names, baselines, Google AI Ultra copy and repo aliases. Make the Chief PM hierarchy optional for a solo owner. A fresh database should hide unconfigured Semon and audit cards and show setup state for freshness. |
-| 2. Owner auth and first-run setup | Dec 9–11 | Implement local owner mode plus the public HTTPS option from D2. Add `ostrom.toml`, `ostrom init` and `ostrom connector fingerprint`. Use one T3 host connection path with setup prompts on empty screens. The write-auth gap is four or more days of work, so the window assumes parallel work or an earlier start. |
-| 3. Packaging and public docs | Dec 11–13 | Prepare the public CLI package and container, shipped systemd units and Node 24.22.2 check. Rewrite `README.md`, add `docs/self-hosting.md` using Kirzner's quickstart as a model, add `SECURITY.md` and scrub or archive legacy docs under D5. Capture synthetic PWA screenshots at 390×844 and 1280×800. Time a clean-room install on a fresh host against the under-15-minute target. |
-| 4. Dogfood cutover and readiness review | Dec 13–15 | Switch live production to the public release path and rehearse rollback under two minutes. Check the earliest holds for B5/B6 on Dec 10, B2/B3 (internal)/B4/B7 on Dec 12 and B1 around Dec 14. If D4 requires seven consecutive days on the corrected public B3 UI, a Dec 9 cleanup moves that hold to Dec 16 at the earliest. Record the actual clean dates before declaring readiness. |
+| 0. Reliability and parity cleanup | Dec 5–7, retirement Dec 9 | Fix the B1 reconciliation stall first and verify it live for two cycles. Prune backups. Run the Dec 7 Semon parity readout and retire the failing legacy spend-rollup service and timer on Dec 9 after parity. |
+| 1. Remove internal defaults | Dec 6–7 | Remove runtime hardcodes and aliases, and show an explicit “not connected” state for opt-in Semon, Prometheus and adoption integrations. Keep the owner's live configuration unchanged. |
+| 2. Owner auth and first-run setup | Dec 7–10 | Add `--owner-mode local` for loopback or explicit tailnet use, WebAuthn passkey auth with a seven-day / 24-hour-idle HttpOnly session, and keep Cloudflare Access as an adapter. Support solo-owner M4. Add `ostrom.toml`, `ostrom init` and `ostrom connector fingerprint`, with one T3 host connection path. |
+| 3. Packaging and preview documentation | Dec 10–12 | Ship the global npm CLI, official Dockerfile and Compose setup, and systemd units. Rewrite `README.md` to state plainly that this is an early preview, still in development and not yet tested by outside users. Add `docs/self-hosting.md` and `SECURITY.md`; move legacy `ostromd` to a deprecated appendix. Capture synthetic PWA screenshots at 390×844 and 1280×800. Time a clean-room install against the under-15-minute target and prepare the before/after pack for preview sign-off. |
+| 4. Owner-gated release and dogfood | Owner-gated | The owner decides the preview date and tag (`v0.1.3` candidate), any public post, and dogfood cutover of live production. The internal production bar of 7/7 criteria held for seven consecutive days continues independently. |
 
-## 7. Decisions only the owner can make
+This release is an early preview under the `0.1.x` scheme — `v0.1.3` next because pre-restart tags `v0.1&#46;0`–`v0.1&#46;2` already exist; later previews use `0.1.x` or `0.2.x`. README and release notes must state plainly that this is an early preview, still in development and not yet tested by outside users. Only the owner decides when Ostrom leaves preview, after outside users have run it; no graduation date is proposed here.
 
-### D1. Primary distribution format
+## 7. Owner decisions recorded (2026-12-05) & remaining owner gates
 
-**Recommended** — Publish a global npm CLI (`npx @onsager-ai/ostrom` or `npm i -g @onsager-ai/ostrom`), an official Dockerfile and Compose setup, and systemd user units. The native CLI needs Node 24.22.2 or later and no build step. Docker covers hosts with older Node versions. Alternatives are Docker-only, which narrows the native CLI path, and a standalone Node SEA binary, which adds a per-platform release path.
+### D1. Primary distribution format — decided
 
-### D2. Browser write authentication without Cloudflare Access
+Ship a global npm CLI, official Dockerfile and Compose setup, and systemd user units.
 
-**Recommended** — Offer `--owner-mode local` for single-owner loopback or explicit tailnet use, and use a built-in WebAuthn passkey plus an HttpOnly session cookie for public HTTPS. Cap the session at seven days with a 24-hour idle limit. Keep Cloudflare Access as an optional adapter. Budget about three days for the passkey work within the larger auth effort. A generic trusted reverse-proxy identity header or OIDC-only setup ships sooner and moves setup to the operator's proxy. Access-only keeps the current external dependency and blocks operators who do not use it.
+### D2. Browser write authentication — decided
 
-### D3. Product scope for self-hosted 1.0
+Offer `--owner-mode local` for single-owner loopback or explicit tailnet use, and built-in WebAuthn passkey authentication with an HttpOnly session capped at seven days and a 24-hour idle limit for public HTTPS. Keep Cloudflare Access as an adapter.
 
-**Recommended** — Ship the Management Platform, including the T3 control plane, Home/Lanes/Decisions/Orchestration/Control/System PWA, `ostrom` CLI and outbound T3 connector. Make Semon, Prometheus and GitHub adoption opt-in, and move legacy `ostromd` to an optional or deprecated appendix. This keeps the agent SDKs out of the default install and supports the 15-minute target. Bundling the GitHub-event runner alongside the platform adds a second setup path with a GitHub App and Claude/Codex SDKs.
+### D3. Product scope — decided
 
-### D4. Seven-day hold as a launch gate
+Ship the Management Platform, including the T3 control plane, Home/Lanes/Decisions/Orchestration/Control/System PWA, `ostrom` CLI and outbound T3 connector. Semon, Prometheus and GitHub adoption are opt-in. Move legacy `ostromd` to a deprecated appendix.
 
-**Recommended** — Hold public promotion until every launch blocker is closed, live production uses the public release, and 7/7 criteria have held for seven consecutive days. The internal estimate is around Dec 15 after the B1 fix. Public B3 can move that date. The alternative is an unlabeled v0.9 self-hosted preview on GitHub once Phase 3 and the B1 fix land. That gets the install path into users' hands before the hold completes.
+### D4. Seven-day hold — decided
 
-### D5. Legacy internal docs and screenshots
+The 7/7 criteria held for seven consecutive days remain the internal production bar. They do not block an early preview once Phases 0–3 pass.
 
-**Recommended** — Remove the legacy internal runbooks and logs under `docs/e2e-*` and `docs/pilot-*`, including the real-handle captures in `docs/e2e-m3/*.png`, from `main`. Replace the screenshots with synthetic platform PWA captures. This cleans the current checkout while retaining historical material in Git history. The alternative is to scrub the files in place and move them under `docs/archive/`, which keeps them easy to find and requires more review.
+### D5. Legacy internal docs and screenshots — C&#111;ase decided
+
+Remove legacy internal runbooks and logs under `docs/e2e-*` and `docs/pilot-*`, including real-handle captures in `docs/e2e-m3/*.png`, from the current checkout. Replace screenshots with synthetic platform PWA captures; historical material remains available in Git history.
+
+### Remaining owner gates
+
+- Decide the preview date and release tag, with `v0.1.3` as the candidate.
+- Decide whether to make any public post.
+- Decide when to cut over live production to dogfood the public release path.
