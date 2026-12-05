@@ -157,7 +157,9 @@ export function seedPreview(store: PlatformStore, now: Date) {
     rollupState: "pending", totalChecks: 2, failedChecks: 0 });
   store.recordPolicyEvent({ ruleCode: "two_failure_stop", laneId: "release-engineering",
     summary: "Release Engineering · example-org/release#42: 2/7 checks failed (4 consecutive heads)",
-    detail: { repository, number: 42, consecutiveFailures: 4 } });
+    detail: { repository, number: 42, consecutiveFailures: 4, ownerPage: true } });
+  store.recordPolicyEvent({ ruleCode: "goal_duplicate_open", laneId: "maintenance",
+    summary: "Maintenance has duplicate open goals", detail: { ownerPage: false } });
   store.upsertGitHubMergedPrs([{ repository, number: 11, mergedAt: startedAt, headSha: "b".repeat(40), baseRef: "main" }]);
   store.recordGitHubPrCheck(repository, 11, { headSha: "b".repeat(40), isDraft: false,
     rollupState: "success", totalChecks: 2, failedChecks: 0, mergedChecked: true });

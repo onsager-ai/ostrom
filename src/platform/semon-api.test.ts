@@ -328,7 +328,7 @@ test("failed endpoints leave existing snapshots and parity untouched", async (t)
 test("freshness uses live ingest timestamps only when the completeness report is newer", async (t) => {
   const { store, options } = fixture(t);
   const ingest = semonCompletenessFixture();
-  ingest.sources.antigravity.lag_minutes = 15.01;
+  ingest.sources.antigravity.lag_minutes = 30.01;
   ingest.sources.antigravity.last_ingest_utc = semonFixtureTime;
   ingest.alerts.kiro_silent_over_24h_with_t3_runs = true;
   ingest.alerts.unpriced_exceeds_5pct = true;
@@ -348,8 +348,8 @@ test("freshness uses live ingest timestamps only when the completeness report is
 
   await sync(semonCompletenessFixture("2026-12-04T11:00:00Z"));
   assert.equal(read().get("semon:codex")?.lastSuccessAt, ingest.sources.codex.last_ingest_utc);
-  assert.equal(read("2026-12-04T12:14:00Z").get("semon:t3")?.status, "fresh");
-  assert.equal(read("2026-12-04T12:14:01Z").get("semon:t3")?.status, "stale");
+  assert.equal(read("2026-12-04T12:29:00Z").get("semon:t3")?.status, "fresh");
+  assert.equal(read("2026-12-04T12:29:01Z").get("semon:t3")?.status, "stale");
   store.recordSemonDigestCost(semonDigestCost("2026-12-04", "2026-12-04T12:30:00Z"));
   assert.equal(read("2026-12-04T13:00:00Z").get("semon:codex"), undefined);
   assert.equal(read("2026-12-04T13:00:00Z").get("semon:spend-steps")?.lastSuccessAt, "2026-12-04T00:40:00.123Z");

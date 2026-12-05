@@ -78,7 +78,7 @@ const repository = literal("example-org/release", "example-org/integration", "ex
 const model = choices("gpt-6.2-sol", "claude-sonnet-4-6");
 const connector = choices("t3", "semon", "github", "magpie", "kiro", "antigravity", "codex");
 const runStatus = choices("running", "waiting_input", "waiting_approval", "completed", "failed", "interrupted", "cancelled", "stalled");
-const policyCode = choices("authority_routing", "two_failure_stop", "pr_green_ci", "goal_stale", "goal_duplicate_open",
+const policyCode = choices("authority_routing", "two_failure_stop", "pr_green_ci", "goal_stale", "goal_duplicate_open", "goal_exceeded_unclosed",
   "quiet_lane", "digest_reminder", "decision_delivery_failed", "host_limits", "registered_automation_only", "budget_cap", "budget_warning");
 const goalTitle = literal("Ship the mobile release", "Complete the Documentation review", "Complete the Integration review");
 const goal = {
@@ -159,7 +159,7 @@ const eta = literal("23:00", "23:30");
 const policyEvent = {
   id: identity("event"), ruleCode: policyCode, laneId,
   summary: literal("Two checks failed on four consecutive heads."),
-  detail: { repository, number: count, consecutiveFailures: count, eta }, createdAt: date,
+  detail: { repository, number: count, consecutiveFailures: count, eta, ownerPage: flag }, createdAt: date,
 };
 const friction = {
   id: identity("friction"), laneId, ruleCode: policyCode, kind: choices("correction", "repeated_ask", "gate_block", "retro_action"),
@@ -171,6 +171,7 @@ const reminder = {
 };
 const freshnessFields = new Map([
   ["semon:codex", "Semon · Codex"], ["semon:claude", "Semon · Claude"], ["semon:rollup", "Semon · Spend rollup"],
+  ["semon:spend", "Semon · Spend"],
   ["semon:t3", "Semon · T3"], ["semon:antigravity", "Semon · Antigravity"], ["semon:kiro", "Semon · Kiro"],
   ["semon:heartbeats", "Semon · Heartbeats"], ["semon:pricing", "Semon · Pricing"], ["quality:audits", "Quality audits"],
   ["github:prs", "GitHub PRs"], ["goals", "Lane goals"], ["adoption", "Adoption"],

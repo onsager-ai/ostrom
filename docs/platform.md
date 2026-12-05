@@ -251,7 +251,7 @@ does not replace the Kirzner publication sync.
 Semon analytics can be polled with `ostrom semon sync`; requests for configured endpoints run
 sequentially across `spend`, `completeness`, `pilot-attempts`, `owner-interactions`, `tasks`,
 `communication`, and `checkpoints`. `ostrom semon parity` reports parity for imported data.
-Freshness defaults to 15 minutes and can be changed with
+Live Semon freshness defaults to 30 minutes and can be changed with
 `OSTROM_SEMON_STALE_THRESHOLD_MINUTES`.
 
 The guarded daily Semon pricing-pilot import is installed from

@@ -259,11 +259,18 @@ async function openHomeAlerts(page) {
 async function alertSheet(page, dismiss) {
   const { policyAlerts } = await fixtureJson(page, "/v1/dashboard");
   const alert = policyAlerts?.find(({ ruleCode, detail }) =>
-    ruleCode === "two_failure_stop" && detail?.repository === "example-org/release" && detail?.number === 42);
+    ruleCode === "two_failure_stop" && detail?.ownerPage !== false
+    && detail?.repository === "example-org/release" && detail?.number === 42);
   fixture(alert?.summary && Number.isInteger(alert.detail.consecutiveFailures),
     "Preview needs the repeated failure summary and consecutive head count for release #42");
   const disclosure = await openHomeAlerts(page);
-  const row = button(page.locator("#pulse-problems-list"), alertName);
+  const problems = page.locator("#pulse-problems-list");
+  const laneIssues = page.locator('.pulse-lane-issues[href="#lanes"]');
+  await laneIssues.waitFor();
+  assert.equal(await laneIssues.count(), 1);
+  assert.match(await laneIssues.innerText(), /^Lanes handling [\d,]+ issues? ›$/);
+  assert.doesNotMatch(await problems.innerText(), /Lane quiet|Waiting for input|Stalled run|Duplicate open goals|Exceeded goal still open|Goal update overdue/);
+  const row = button(problems, alertName);
   await row.click();
   const sheet = page.getByRole("dialog", { name: alertName });
   await sheet.getByText(alert.summary, { exact: true }).waitFor();
@@ -510,14 +517,24 @@ async function uptimeAndBack(page) {
   await tileLink.waitFor();
 }
 
-async function sourceFreshness(page, { now }) {
+async function sourceFreshness(page, { now, phone }) {
   const { sourceFreshness } = await fixtureJson(page, "/v1/dashboard");
   const seeded = sourceFreshness?.find(({ status, stale, lastSuccessAt }) =>
     (status === "stale" || stale === true) && Date.parse(lastSuccessAt) < now.getTime());
   fixture(seeded, "Preview needs a stale dashboard source with a past successful timestamp");
-  await page.locator("#snapshot-age").click();
+  const chip = page.locator("#snapshot-age");
+  const close = page.locator("#freshness-close");
+  const tap = (locator) => phone ? locator.tap() : locator.click();
+  const outline = (locator) => locator.evaluate((element) => {
+    const { outlineStyle, outlineWidth } = getComputedStyle(element);
+    return outlineStyle !== "none" && outlineWidth !== "0px";
+  });
+  const modality = () => page.locator("html").getAttribute("data-input-modality");
+  await tap(chip);
   const sheet = page.getByRole("dialog", { name: "Source freshness" });
   await sheet.waitFor();
+  assert.equal(await modality(), "pointer");
+  assert.equal(await outline(close), false, "Touch and mouse should leave the dialog's close button without a focus outline");
   const rows = sheet.locator(".freshness-source");
   assert(await rows.count() > 0, "The sheet should name its sources");
   const stale = rows.filter({ has: page.getByText(seeded.source, { exact: true }) });
@@ -528,7 +545,17 @@ async function sourceFreshness(page, { now }) {
   const text = await time.innerText();
   assert.match(text, /\bago\b/);
   assert.doesNotMatch(text, /\b(?:1 (?:seconds|minutes|hours|days)|(?:[02-9]|\d{2,}) (?:second|minute|hour|day))\b/i);
-  await button(sheet, "Close source freshness").click();
+  await tap(close);
+  await sheet.waitFor({ state: "hidden" });
+  assert.equal(await outline(chip), false, "The freshness chip should have no outline after dismissal by touch or mouse");
+  await page.keyboard.press("Tab");
+  assert.equal(await modality(), "keyboard");
+  // Reopen from the keyboard to check the outline on the same autofocus target.
+  await chip.focus();
+  await page.keyboard.press("Enter");
+  await sheet.waitFor();
+  assert.equal(await outline(close), true, "The dialog's close button should show its keyboard focus outline");
+  await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "hidden" });
 }
 
@@ -969,6 +996,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
     try {
       context = await browser.newContext({
         viewport,
+        hasTouch: name === "system-source-freshness" && phone,
         timezoneId: timeZone,
         locale: "en-US",
         baseURL: app.origin,

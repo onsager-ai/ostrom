@@ -5,7 +5,7 @@ import type { PlatformStore } from "./store.ts";
 import type { AdoptionSummary, FactoryRangeMetrics } from "./types.ts";
 
 export const STALE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
-export const SEMON_STALE_THRESHOLD_MS = 15 * 60 * 1000;
+export const SEMON_STALE_THRESHOLD_MS = 30 * 60 * 1000;
 export const ADOPTION_STALE_THRESHOLD_MS = 26 * 60 * 60 * 1000;
 export const QUALITY_AUDIT_STALE_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000;
 const goalStaleThresholdMs = 24 * 60 * 60 * 1000;
@@ -109,7 +109,7 @@ function liveSemonSourceFreshness(report: SemonCompleteness, now: Date | string,
     const stale = entry.stale || (lag_minutes !== null && lag_minutes > thresholdMs / 60_000);
     if (stale && coverageUnverified) {
       return { ...entry, status: "coverage_unknown", stale: false,
-        cause: "Coverage unknown — Semon reported no provider silence with T3 activity" };
+        cause: `No recent ${semonLabels.get(key)} ingest; no silent-provider alert from Semon` };
     }
     return { ...entry, stale, status: entry.status === "fresh" && stale ? "stale" : entry.status };
   });
@@ -147,10 +147,12 @@ function checkpointFreshness(checkpoints: SemonCheckpoints, now: Date | string, 
     }
     const paused = hosts.filter(({ status }) => status === "thermal_paused");
     if (paused.length > 0) return stale(checkpointHostCause(paused, "Semon paused for host temperature"));
-    const lagging = hosts.filter(({ status, pendingBacklog }) => status === "lagging" || pendingBacklog > 0);
-    if (lagging.length > 0) return stale(checkpointHostCause(lagging, "Semon ingest has pending work"));
     const heartbeats = missing.get(key);
     if (heartbeats !== undefined) return stale(`Missing Semon heartbeat: ${heartbeats.join(", ")}`);
+    const lagging = hosts.filter(({ status, pendingBacklog }) => status === "lagging" || pendingBacklog > 0);
+    if (lagging.length > 0) return entry.stale
+      ? stale(checkpointHostCause(lagging, "Semon ingest has pending work"))
+      : { ...entry, status: "fresh", stale: false, cause: "Catching up on recent input" };
     if (entry.stale) return stale(`No Semon ingest in the last ${minutes} minutes`);
     return hosts.some(({ status }) => status === "ok") ? entry : { ...entry, status: "quiet" };
   });
@@ -177,8 +179,16 @@ export function readSemonFreshness(store: PlatformStore, now: Date | string,
     }
   }
   const rollupAt = store.latestSemonSpendRollupAt();
-  if (rollupAt !== null) {
+  const spendSnapshot = store.getSemonAnalyticsSnapshot("spend");
+  const spendAt = spendSnapshot === null ? null : maxValidIso([spendSnapshot.fetchedAt, spendSnapshot.generatedAt]);
+  if (spendAt !== null && (rollupAt === null || Date.parse(spendAt) >= Date.parse(rollupAt))) {
+    const spend = sourceFreshness("semon:spend", "Semon · Spend", "semon", spendAt, now, null, thresholdMs);
+    if (spend.stale) spend.cause = `No Semon spend API sync in the last ${thresholdMs / 60_000} minutes — Ostrom investigating`;
+    entries.delete("semon:rollup");
+    entries.set(spend.key, spend);
+  } else if (rollupAt !== null) {
     const rollup = sourceFreshness("semon:rollup", "Semon · Spend rollup", "semon", rollupAt, now);
+    if (rollup.stale) rollup.cause = "Legacy spend rollup overdue (awaiting Semon v10 API cutover) — Ostrom investigating";
     entries.set(rollup.key, rollup);
   }
   return [...entries.values()];
@@ -190,7 +200,9 @@ export function adoptionFreshness(adoption: AdoptionSummary, now: Date | string)
     ...[...products, ...profiles, ...posts, ...pageViews].map(({ latest }) => latest.capturedAt),
     ...publications.map(({ capturedAt }) => capturedAt),
   ]);
-  return sourceFreshness("adoption", "Adoption", "adoption", lastSuccessAt, now);
+  const entry = sourceFreshness("adoption", "Adoption", "adoption", lastSuccessAt, now);
+  if (entry.status === "stale") entry.cause = "Daily adoption snapshot is over 26 hours old — Ostrom investigating";
+  return entry;
 }
 
 export function qualityAuditFreshness(audits: readonly DatedQualityAudit[], now: Date | string): SourceFreshness {
