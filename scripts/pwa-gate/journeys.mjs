@@ -675,7 +675,13 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
     let page;
     let finishPayloads;
     try {
-      context = await browser.newContext({ viewport, timezoneId: timeZone, locale: "en-US", baseURL: app.origin });
+      context = await browser.newContext({
+        viewport,
+        timezoneId: timeZone,
+        locale: "en-US",
+        baseURL: app.origin,
+        ...(name === "owner-decision-expiry" ? { serviceWorkers: "block" } : {}),
+      });
       page = await context.newPage();
       page.setDefaultTimeout(4_000);
       finishPayloads = monitorPollingPayloads(page, app.origin);
