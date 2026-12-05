@@ -1115,7 +1115,9 @@ function isExternalInboxTrialDatabase(db: DatabaseSync): boolean {
 }
 
 export class PlatformStore {
-  private readonly t3LaneOwnerLists = new Map<string, { environmentId: string; threads: readonly T3LaneOwnerThread[] }>();
+  private readonly t3LaneOwnerLists = new Map<string, {
+    environmentId: string; threads: readonly T3LaneOwnerThread[]; completeThreadList: boolean;
+  }>();
   private readonly db: DatabaseSync;
   private readonly clock: () => Date | string;
   private inbox: ExternalInboxStore | undefined;
@@ -2326,7 +2328,7 @@ export class PlatformStore {
   syncLaneOwnersFromT3(hostId: string, environmentId: string, threads: readonly T3LaneOwnerThread[],
     { completeThreadList = true } = {}):
     { laneSlug: string; previousOwnerAgent: string | null; nextOwnerAgent: string }[] {
-    this.t3LaneOwnerLists.set(hostId, { environmentId, threads });
+    this.t3LaneOwnerLists.set(hostId, { environmentId, threads, completeThreadList });
     return this.transaction(() => {
       const hosts = this.listT3HostStates();
       // Wait for the initial listings before deciding that a title is unique.
@@ -2334,7 +2336,7 @@ export class PlatformStore {
         && this.t3LaneOwnerLists.get(host.hostId)?.environmentId !== host.environmentId))) return [];
       const online = new Map(hosts.filter((host) => host.connectionState === "connected")
         .map((host) => [host.hostId, host.environmentId]));
-      const matches = new Map<string, { hostId: string; agentId: string }[]>();
+      const matches = new Map<string, string[]>();
       for (const [listedHost, list] of this.t3LaneOwnerLists) {
         if (listedHost !== hostId && online.get(listedHost) !== list.environmentId) continue;
         for (const thread of list.threads) {
@@ -2342,30 +2344,31 @@ export class PlatformStore {
             || thread.relationshipToParent !== null || thread.delegatedFrom) continue;
           const title = thread.title.trim().toLowerCase();
           const candidates = matches.get(title) ?? [];
-          candidates.push({ hostId: listedHost, agentId: t3AgentId(listedHost, list.environmentId, thread.threadId) });
+          candidates.push(t3AgentId(listedHost, list.environmentId, thread.threadId));
           matches.set(title, candidates);
         }
       }
-      const listed = new Map(threads.map((thread) => [thread.threadId, thread]));
       const updates: { laneSlug: string; previousOwnerAgent: string | null; nextOwnerAgent: string }[] = [];
       for (const lane of this.listLanes()) {
         if (lane.status !== "active") continue;
         const candidates = matches.get(lane.name.trim().toLowerCase());
         if (candidates?.length !== 1) continue;
-        const candidate = candidates[0]!;
-        if (candidate.hostId !== hostId) continue;
+        const nextOwnerAgent = candidates[0]!;
         if (lane.ownerAgentId) {
           const owner = this.getAgent(lane.ownerAgentId);
-          if (owner?.connectorKind !== "t3" || owner.hostId !== hostId) continue;
-          const [ownerEnvironment, threadId] = owner.externalRef.includes("/")
-            ? owner.externalRef.split("/", 2) : [environmentId, owner.externalRef];
-          if (ownerEnvironment !== environmentId || threadId === undefined) continue;
-          const previous = listed.get(threadId);
-          if (previous === undefined ? !completeThreadList : !previous.archived && !previous.settled) continue;
+          if (owner?.connectorKind !== "t3") continue;
+          const ownerList = this.t3LaneOwnerLists.get(owner.hostId);
+          if (ownerList === undefined) continue;
+          const ref = owner.externalRef;
+          const slash = ref.indexOf("/");
+          if (slash >= 0 && ref.slice(0, slash) !== ownerList.environmentId) continue;
+          const threadId = slash >= 0 ? ref.slice(slash + 1) : ref;
+          const previous = ownerList.threads.find((thread) => thread.threadId === threadId);
+          if (previous === undefined ? !ownerList.completeThreadList : !previous.archived && !previous.settled) continue;
         }
-        if (this.getAgent(candidate.agentId) === null) continue;
-        this.updateLane(lane.slug, { ownerAgentId: candidate.agentId });
-        updates.push({ laneSlug: lane.slug, previousOwnerAgent: lane.ownerAgentId, nextOwnerAgent: candidate.agentId });
+        if (this.getAgent(nextOwnerAgent) === null) continue;
+        this.updateLane(lane.slug, { ownerAgentId: nextOwnerAgent });
+        updates.push({ laneSlug: lane.slug, previousOwnerAgent: lane.ownerAgentId, nextOwnerAgent });
       }
       return updates;
     });

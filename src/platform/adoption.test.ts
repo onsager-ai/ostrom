@@ -628,7 +628,8 @@ const rssFeed = { slug: "blog", label: "Engineering Blog", url: "https://example
 const blueskyFeed = { actor: "example.bsky.social", label: "Official Bluesky", limit: 20 };
 const rssXml = `<?xml version="1.0"?>
 <rss version="2.0"><channel>
-  <item><title><![CDATA[Release <one> & two]]> &amp; &#51;</title>
+  <item><title><![CDATA[Release <one> & two]]>
+    &amp; &#51;&#127;</title>
     <link>https://example.test/post?a=1&amp;b=2</link><guid>stable-id</guid>
     <pubDate>Mon, 30 Nov 2026 04:05:00 GMT</pubDate>
   </item>

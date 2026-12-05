@@ -414,12 +414,6 @@ export async function syncKirznerAdoption(
   };
 }
 
-from pathlib import Path
-p = Path('src/platform/adoption.ts')
-s = p.read_text()
-s = 'import { createHash } from "node:crypto";\nimport { readFile } from "node:fs/promises";\n\n' + s
-pos = s.index('export function publishedPostLines(')
-p.write_text(s[:pos] + Path('/dev/stdin').read_text() + s[pos:])
 export function publishedPostLines(
   { profiles, posts }: AdoptionSummary["publishedPosts"], text: (value: string) => string = (value) => value,
 ): string[] {
@@ -522,7 +516,7 @@ export function parseFeedPublications(xml: string, feed: RssFeed, capturedAt: st
   function finishEntry() {
     if (items > maxFeedItems) return;
     const rss = entryPath.length === 3;
-    const title = fields.get("title")?.trim();
+    const title = plainText(fields.get("title"));
     const postedUrl = rss ? fields.get("link")?.trim() : atomLink.trim();
     if (!title || !isAdoptionPublicationUrl(postedUrl)) return;
     const identity = fields.get(rss ? "guid" : "id")?.trim() || postedUrl;
@@ -659,7 +653,7 @@ async function readFeed(fetcher: typeof fetch, url: string): Promise<string> {
     chunks.push(decoder.decode());
     return chunks.join("");
   } finally {
-    await reader.cancel();
+    await reader.cancel().catch(() => undefined);
   }
 }
 

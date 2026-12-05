@@ -692,8 +692,7 @@ test("lane owners bind to unique T3 threads and hand over when their local threa
   assert.deepEqual(sync([final]), [{ laneSlug: "blog", previousOwnerAgent: last.id, nextOwnerAgent: final.id }]);
 });
 
-test("lane owner sync respects duplicate titles across hosts and preserves an owner on another host", (t) => {
-  const store = memory(t);
+function laneOwnerHosts(store: PlatformStore) {
   const register = (hostId: string, threadId: string) => {
     const environmentId = `env-${hostId}`;
     const id = t3AgentId(hostId, environmentId, threadId);
@@ -703,22 +702,54 @@ test("lane owner sync respects duplicate titles across hosts and preserves an ow
       mcpUrl: `https://${hostId}.example.test/mcp`, connectionState: "connecting" });
     return { id, threadId, title: "Blog", parentThreadId: null, relationshipToParent: null, settled: false };
   };
-  const east = register("east", "one");
-  const west = register("west", "two");
-  store.createLane({ slug: "blog", name: "Blog" });
   const sync = (hostId: string, threads: Parameters<PlatformStore["syncLaneOwnersFromT3"]>[2]) => {
     const host = store.listT3HostStates().find((state) => state.hostId === hostId)!;
     store.upsertT3HostState({ ...host, connectionState: "connected" });
     return store.syncLaneOwnersFromT3(hostId, `env-${hostId}`, threads);
   };
+  return { register, sync };
+}
+
+test("lane owner sync respects duplicate titles across hosts and preserves an owner on another host", (t) => {
+  const store = memory(t);
+  const { register, sync } = laneOwnerHosts(store);
+  const east = register("east", "one");
+  const west = register("west", "two/manager");
+  store.createLane({ slug: "blog", name: "Blog" });
   assert.deepEqual(sync("east", [east]), []);
   assert.deepEqual(sync("west", [west]), []);
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, null);
-  assert.deepEqual(sync("east", [{ ...east, title: "Renamed" }]), []);
-  assert.deepEqual(sync("west", [west]),
+  assert.deepEqual(sync("east", [{ ...east, title: "Renamed" }]),
     [{ laneSlug: "blog", previousOwnerAgent: null, nextOwnerAgent: west.id }]);
   assert.deepEqual(sync("west", [{ ...west, title: "Renamed" }]), []);
   assert.deepEqual(sync("east", [east]), []);
+  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, west.id);
+});
+
+test("the last host to reconcile binds a unique lane owner from the first host's listing", (t) => {
+  const store = memory(t);
+  const { register, sync } = laneOwnerHosts(store);
+  const east = register("east", "one");
+  register("west", "two");
+  store.createLane({ slug: "blog", name: "Blog" });
+
+  assert.deepEqual(sync("east", [east]), []);
+  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, null);
+  assert.deepEqual(sync("west", []),
+    [{ laneSlug: "blog", previousOwnerAgent: null, nextOwnerAgent: east.id }]);
+  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, east.id);
+});
+
+test("lane owner sync hands over to another host when the cached owner thread is archived", (t) => {
+  const store = memory(t);
+  const { register, sync } = laneOwnerHosts(store);
+  const east = register("east", "one/manager");
+  const west = register("west", "two");
+  store.createLane({ slug: "blog", name: "Blog", ownerAgentId: east.id });
+
+  assert.deepEqual(sync("east", [{ ...east, archived: true }]), []);
+  assert.deepEqual(sync("west", [west]),
+    [{ laneSlug: "blog", previousOwnerAgent: east.id, nextOwnerAgent: west.id }]);
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, west.id);
 });
 

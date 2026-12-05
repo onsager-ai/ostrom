@@ -704,7 +704,7 @@ export async function startPlatformApiServer({
         return reply(response, 200, await syncSemonAnalytics(store, await requestBody(request), { fetcher: semonFetch }));
       }
       if (request.method === "POST" && request.url === collectKirznerSocketPath) {
-        // The private socket can request a pull. Only Kirzner supplies publication records.
+        // The private socket can request a pull. Publication records come from Kirzner or configured feeds.
         const { configFile, tokenFile, capturedAt, mode, allowUnconfiguredPosts, ...extra } =
           objectBody<Record<string, unknown>>(await requestBody(request));
         if (Object.keys(extra).length || typeof capturedAt !== "string"
