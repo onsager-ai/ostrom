@@ -1,11 +1,18 @@
 import { normalizeUtcTimestamp, type SemonDigestCost } from "./spend-digest-cost.ts";
-import { parseSemonAnalytics, semonSources, type SemonCompleteness } from "./semon-api.ts";
+import { parseSemonAnalytics, semonSources, type SemonCheckpoints, type SemonCompleteness } from "./semon-api.ts";
 import type { PlatformStore } from "./store.ts";
 import type { AdoptionSummary, FactoryRangeMetrics } from "./types.ts";
 
 export const STALE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
+export const SEMON_STALE_THRESHOLD_MS = 15 * 60 * 1000;
 export const ADOPTION_STALE_THRESHOLD_MS = 26 * 60 * 60 * 1000;
 const goalStaleThresholdMs = 24 * 60 * 60 * 1000;
+
+export function semonStaleThresholdMs(env = process.env): number {
+  const raw = env["OSTROM_SEMON_STALE_THRESHOLD_MINUTES"]?.trim();
+  const minutes = raw !== undefined && /^\d+$/.test(raw) ? Number(raw) : NaN;
+  return minutes >= 1 && minutes <= 1440 ? minutes * 60_000 : SEMON_STALE_THRESHOLD_MS;
+}
 
 export type SourceFreshness = {
   key: string;
@@ -28,17 +35,20 @@ function maxValidIso(values: readonly (string | null)[]): string | null {
   return Number.isFinite(latest) ? new Date(latest).toISOString() : null;
 }
 
-export function isOlderThan2h(lastSuccessAt: string | null, now: Date | string): boolean {
+function isOlderThan(lastSuccessAt: string | null, now: Date | string, thresholdMs: number): boolean {
   const timestamp = lastSuccessAt === null ? NaN : Date.parse(lastSuccessAt);
-  return !Number.isFinite(timestamp) || new Date(now).getTime() - timestamp > STALE_THRESHOLD_MS;
+  return !Number.isFinite(timestamp) || new Date(now).getTime() - timestamp > thresholdMs;
+}
+
+export function isOlderThan2h(lastSuccessAt: string | null, now: Date | string): boolean {
+  return isOlderThan(lastSuccessAt, now, STALE_THRESHOLD_MS);
 }
 
 function sourceFreshness(key: string, source: string, group: SourceFreshness["group"], lastSuccessAt: string | null,
-  now: Date | string, error: string | null = null): SourceFreshness {
-  const threshold = group === "adoption" ? ADOPTION_STALE_THRESHOLD_MS
-    : group === "goals" ? goalStaleThresholdMs : STALE_THRESHOLD_MS;
+  now: Date | string, error: string | null = null, thresholdMs = group === "adoption" ? ADOPTION_STALE_THRESHOLD_MS
+    : group === "goals" ? goalStaleThresholdMs : STALE_THRESHOLD_MS): SourceFreshness {
   const status = error !== null ? "error" : lastSuccessAt === null ? "missing"
-    : !Number.isFinite(Date.parse(lastSuccessAt)) || new Date(now).getTime() - Date.parse(lastSuccessAt) > threshold ? "stale" : "fresh";
+    : isOlderThan(lastSuccessAt, now, thresholdMs) ? "stale" : "fresh";
   return { key, source, group, lastSuccessAt, status, cause: error, stale: status !== "fresh", error };
 }
 
@@ -74,21 +84,27 @@ export function readLiveSemonCompleteness(store: PlatformStore, digest: SemonDig
   return parseSemonAnalytics("completeness", JSON.parse(snapshot.payloadJson));
 }
 
+export function readLiveSemonCheckpoints(store: PlatformStore, digest: SemonDigestCost | null): SemonCheckpoints | null {
+  const snapshot = store.getSemonAnalyticsSnapshot("checkpoints");
+  if (snapshot === null || (digest !== null && Date.parse(snapshot.generatedAt) <= Date.parse(digest.generated_at_utc))) return null;
+  return parseSemonAnalytics("checkpoints", JSON.parse(snapshot.payloadJson));
+}
+
 export function liveSemonSpendIngestAt(report: SemonCompleteness | null): string | null {
   if (report === null) return null;
   return maxValidIso(semonSources.filter((key) => key !== "t3").map((key) => report.sources[key].last_ingest_utc));
 }
 
-function liveSemonSourceFreshness(report: SemonCompleteness, now: Date | string): SourceFreshness[] {
+function liveSemonSourceFreshness(report: SemonCompleteness, now: Date | string, thresholdMs: number): SourceFreshness[] {
   const entries = semonSources.map((key): SourceFreshness => {
     const { last_ingest_utc, lag_minutes } = report.sources[key];
     const coverageUnverified = key === "claude" || key === "kiro";
     const silent = coverageUnverified && report.alerts[`${key}_silent_over_24h_with_t3_runs`];
     const entry = sourceFreshness(`semon:${key}`, `Semon · ${semonLabels.get(key)}`, "semon",
       last_ingest_utc === null ? null : new Date(last_ingest_utc).toISOString(), now,
-      silent ? "Semon recorded T3 runs without provider ingest in the last 24 hours" : null);
+      silent ? "Semon recorded T3 runs without provider ingest in the last 24 hours" : null, thresholdMs);
     if (silent) return entry;
-    const stale = entry.stale || (lag_minutes !== null && lag_minutes > STALE_THRESHOLD_MS / 60_000);
+    const stale = entry.stale || (lag_minutes !== null && lag_minutes > thresholdMs / 60_000);
     if (stale && coverageUnverified) {
       return { ...entry, status: "coverage_unknown", stale: false,
         cause: "Coverage unknown — Semon reported no provider silence with T3 activity" };
@@ -101,10 +117,63 @@ function liveSemonSourceFreshness(report: SemonCompleteness, now: Date | string)
   return entries;
 }
 
+type CheckpointSource = SemonCheckpoints["sources"][number];
+
+function checkpointHostCause(hosts: CheckpointSource[], fallback: string): string {
+  return hosts.map(({ host, cause }) => `${host}: ${cause ?? fallback}`).join(", ");
+}
+
+function checkpointFreshness(checkpoints: SemonCheckpoints, now: Date | string, thresholdMs: number): SourceFreshness[] {
+  const minutes = thresholdMs / 60_000;
+  const pollCause = isOlderThan(checkpoints.observedAt, now, thresholdMs)
+    ? `Semon checkpoints poll is older than ${minutes} minutes` : null;
+  const groups = Map.groupBy(checkpoints.sources.filter(({ source }) => source !== "unknown"), ({ source }) => source);
+  const missing = Map.groupBy(checkpoints.alerts.missingHeartbeatSources, (id) => {
+    const separator = id.indexOf("/");
+    return separator > 0 ? id.slice(separator + 1) : "";
+  });
+  const entries = Array.from(groups, ([key, hosts]): SourceFreshness => {
+    const lastSuccessAt = maxValidIso(hosts.map(({ lastIngestedAt }) => lastIngestedAt)) ?? checkpoints.storeUpdatedAt;
+    const entry = sourceFreshness(`semon:${key}`, `Semon · ${semonLabels.get(key) ?? key}`, "semon", lastSuccessAt, now, null, thresholdMs);
+    const stale = (cause: string): SourceFreshness => ({ ...entry, status: "stale", stale: true, cause });
+    if (pollCause !== null) return stale(pollCause);
+
+    const errors = hosts.filter(({ status }) => status === "error");
+    if (errors.length > 0) {
+      const cause = checkpointHostCause(errors, "Semon ingest failed");
+      return { ...stale(cause), status: "error", error: cause };
+    }
+    const paused = hosts.filter(({ status }) => status === "thermal_paused");
+    if (paused.length > 0) return stale(checkpointHostCause(paused, "Semon paused for host temperature"));
+    const lagging = hosts.filter(({ status, pendingBacklog }) => status === "lagging" || pendingBacklog > 0);
+    if (lagging.length > 0) return stale(checkpointHostCause(lagging, "Semon ingest has pending work"));
+    const heartbeats = missing.get(key);
+    if (heartbeats !== undefined) return stale(`Missing Semon heartbeat: ${heartbeats.join(", ")}`);
+    if (entry.stale) return stale(`No Semon ingest in the last ${minutes} minutes`);
+    return hosts.some(({ status }) => status === "ok") ? entry : { ...entry, status: "quiet" };
+  });
+
+  const unmatched = [...missing].flatMap(([source, ids]) => groups.has(source) ? [] : ids);
+  if (unmatched.length > 0) {
+    entries.push({ key: "semon:heartbeats", source: "Semon · Heartbeats", group: "semon", lastSuccessAt: null,
+      status: "stale", stale: true, error: null, cause: pollCause ?? `Missing Semon heartbeat: ${unmatched.join(", ")}` });
+  }
+  return entries;
+}
+
 export function readSemonFreshness(store: PlatformStore, now: Date | string,
-  report = store.latestSemonDigestCost(new Date(now).toISOString()), live = readLiveSemonCompleteness(store, report)): SourceFreshness[] {
-  const entries = new Map((live === null ? semonSourceFreshness(report, now) : liveSemonSourceFreshness(live, now))
+  report = store.latestSemonDigestCost(new Date(now).toISOString()), live = readLiveSemonCompleteness(store, report),
+  checkpoints = readLiveSemonCheckpoints(store, report), thresholdMs = semonStaleThresholdMs()): SourceFreshness[] {
+  const fallback = live === null ? semonSourceFreshness(report, now) : liveSemonSourceFreshness(live, now, thresholdMs);
+  const entries = new Map((checkpoints === null ? fallback : checkpointFreshness(checkpoints, now, thresholdMs))
     .map((entry) => [entry.key, entry]));
+  if (checkpoints !== null) {
+    for (const entry of fallback) {
+      if ((entry.key === "semon:kiro" && !entries.has(entry.key)) || (live !== null && entry.key === "semon:pricing")) {
+        entries.set(entry.key, entry);
+      }
+    }
+  }
   const rollupAt = store.latestSemonSpendRollupAt();
   if (rollupAt !== null) {
     const rollup = sourceFreshness("semon:rollup", "Semon · Spend rollup", "semon", rollupAt, now);

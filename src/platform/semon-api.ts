@@ -15,6 +15,7 @@ const endpointPaths = {
   "owner-interactions": "/api/analytics/owner-interactions?days=35",
   tasks: "/api/analytics/tasks", // Semon defaults to 30 days.
   communication: "/api/analytics/communication", // Semon defaults to 7 days.
+  checkpoints: "/api/analytics/checkpoints",
 } as const;
 export type SemonEndpoint = keyof typeof endpointPaths;
 const allEndpoints = Object.keys(endpointPaths) as SemonEndpoint[];
@@ -291,11 +292,24 @@ const communication = fields({
   }),
 });
 
-const validators = { spend, completeness, "pilot-attempts": pilotAttempts, "owner-interactions": ownerInteractions, tasks, communication };
+// Wire shape from onsager-ai/semon@2aace2b0, crates/semon-cli/src/analytics_checkpoints.rs.
+const checkpoints = fields({
+  schema: oneOf("semon-analytics-checkpoints/v1"),
+  observedAt: timestamp, asiSnapshot: nonempty, storeUpdatedAt: nullable(timestamp),
+  sources: rows(fields({
+    host: nonempty, source: nonempty, kind: oneOf("harness", "t3"),
+    lastEventAt: nullable(timestamp), lastIngestedAt: nullable(timestamp), lagSeconds: nullable(count), pendingBacklog: count,
+    status: oneOf("ok", "quiet", "lagging", "error", "thermal_paused"), cause: nullable(nonempty),
+  })),
+  alerts: fields({ anyPendingOlderThan120s: bool, missingHeartbeatSources: rows(nonempty) }),
+});
+
+const validators = { spend, completeness, "pilot-attempts": pilotAttempts, "owner-interactions": ownerInteractions, tasks, communication, checkpoints };
 type Reports = { [K in SemonEndpoint]: ReturnType<typeof validators[K]> };
 export type SemonCompleteness = Reports["completeness"];
 export type SemonTasks = Reports["tasks"];
 export type SemonCommunication = Reports["communication"];
+export type SemonCheckpoints = Reports["checkpoints"];
 
 export function parseSemonAnalytics<K extends SemonEndpoint>(endpoint: K, value: unknown): Reports[K] {
   return validators[endpoint](value, "", (at) => {
@@ -410,13 +424,16 @@ export function readSemonAnalytics(store: PlatformStore) {
     JSON.parse(snapshots.find((snapshot) => snapshot.endpoint === endpoint)?.payloadJson ?? "null");
   const rawCompleteness = payload("completeness");
   const rawPilot = payload("pilot-attempts");
+  const rawCheckpoints = payload("checkpoints");
   const report = rawCompleteness === null ? null : parseSemonAnalytics("completeness", rawCompleteness);
   const pilot = rawPilot === null ? null : parseSemonAnalytics("pilot-attempts", rawPilot);
+  const checkpointReport = rawCheckpoints === null ? null : parseSemonAnalytics("checkpoints", rawCheckpoints);
   return {
     snapshots: snapshots.map(metadata),
     completeness: report === null ? null : {
       ...report, t3_sources: report.t3_sources.slice(0, 100), by_host_provider: report.by_host_provider?.slice(0, 100),
     },
+    checkpoints: checkpointReport === null ? null : { ...checkpointReport, sources: checkpointReport.sources.slice(0, 100) },
     pilotAttempts: pilot === null ? null : {
       available: pilot.available, t3StoreAvailable: pilot.t3StoreAvailable, asiSnapshot: pilot.asiSnapshot,
       windowDays: pilot.windowDays, generatedAt: pilot.generatedAt, totals: pilot.totals, byCohort: pilot.byCohort.slice(0, 100),
@@ -482,12 +499,17 @@ export async function syncSemonAnalytics(
   store: PlatformStore, input: unknown, { fetcher = fetch, now = () => new Date() }: { fetcher?: typeof fetch; now?: () => Date } = {},
 ) {
   const { url, endpoints, token } = await syncConfig(input, fetcher);
-  const reports = await Promise.all(endpoints.map((endpoint) => fetchReport(endpoint, url, token, fetcher)));
+  const reports: Awaited<ReturnType<typeof fetchReport>>[] = [];
+  // Parallel analytics requests can exceed Semon's in-flight DuckDB limit.
+  for (const endpoint of endpoints) {
+    reports.push(await fetchReport(endpoint, url, token, fetcher));
+  }
   const fetchedAt = now().toISOString();
   const snapshots = reports.map(({ endpoint, report, payloadJson }): SemonAnalyticsSnapshot => ({
     endpoint, schemaVersion: report.schema, payloadJson, fetchedAt,
     asiSnapshot: "snapshot" in report ? report.snapshot : report.asiSnapshot,
-    generatedAt: "generated_at_utc" in report ? report.generated_at_utc : report.generatedAt,
+    generatedAt: "generated_at_utc" in report ? report.generated_at_utc
+      : "observedAt" in report ? report.observedAt : report.generatedAt,
   }));
   const parity = reports.flatMap(({ report }) => {
     switch (report.schema) {

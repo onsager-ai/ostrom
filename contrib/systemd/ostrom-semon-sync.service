@@ -7,5 +7,5 @@ After=ostrom-platform.service
 Type=oneshot
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=-%E/ostrom/semon-sync.env
-TimeoutStartSec=60s
+TimeoutStartSec=120s
 ExecStart=/usr/bin/env ostrom semon sync --socket %t/ostrom/platform.sock --base-url ${OSTROM_SEMON_BASE_URL} --token-file %E/ostrom/semon-read-token.json

@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { readSemonFreshness } from "./freshness.ts";
 import { dryRunSemonAnalytics, parseSemonAnalytics, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError,
   syncSemonAnalytics } from "./semon-api.ts";
-import { interactionCount, semonCommunicationFixture, semonCompletenessFixture, semonFixtureTime, semonFixtureToken,
+import { interactionCount, semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureTime, semonFixtureToken,
   semonFixtureUrl, semonOwnerFixture, semonPilotFixture, semonSpendFixture, semonTasksFixture } from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
@@ -23,7 +23,7 @@ function fixture(t: TestContext) {
   return { store, token, options: { baseUrl: semonFixtureUrl, tokenFile } };
 }
 
-test("validates all six pinned analytics schemas and accepts upstream nulls and UTC precision", () => {
+test("validates all seven pinned analytics schemas and accepts upstream nulls and UTC precision", () => {
   const spend = parseSemonAnalytics("spend", semonSpendFixture());
   assert.equal(spend.totals["24h"].exact_usd, 16);
   assert.equal(spend.completeness?.sources.kiro.last_ingest_utc, null);
@@ -43,6 +43,9 @@ test("validates all six pinned analytics schemas and accepts upstream nulls and 
   assert.deepEqual(parseSemonAnalytics("tasks", tasks), tasks);
   const communication = semonCommunicationFixture();
   assert.deepEqual(parseSemonAnalytics("communication", communication), communication);
+  const checkpoints = semonCheckpointsFixture();
+  assert.deepEqual(parseSemonAnalytics("checkpoints", checkpoints), checkpoints);
+  assert.equal(parseSemonAnalytics("checkpoints", { ...checkpoints, storeUpdatedAt: null }).storeUpdatedAt, null);
 });
 
 test("rejects the wrong endpoint shape, malformed dates, and invalid numerics in nested rows", () => {
@@ -55,6 +58,7 @@ test("rejects the wrong endpoint shape, malformed dates, and invalid numerics in
   const { totals: _totals, ...tasksWithoutTotals } = tasks;
   const communication = semonCommunicationFixture();
   const { turnaround: _turnaround, ...communicationWithoutTurnaround } = communication;
+  const checkpoints = semonCheckpointsFixture();
   for (const [endpoint, raw, field] of [
     ["spend", { ...spend, schema: "semon-analytics-spend/v2" }, "schema"],
     ["spend", { ...spend, totals: { ...spend.totals, today: { ...spend.totals.today, exact_usd: 1 / 0 } } }, "totals.today.exact_usd"],
@@ -80,6 +84,13 @@ test("rejects the wrong endpoint shape, malformed dates, and invalid numerics in
     ["communication", { ...communication, summary: { ...communication.summary, current: { ...communication.summary.current, messages: -1 } } }, "summary.current.messages"],
     ["communication", { ...communication, generatedAt: "2026-12-04T12:00:00" }, "generatedAt"],
     ["communication", communicationWithoutTurnaround, "turnaround"],
+    ["checkpoints", { ...checkpoints, schema: "semon-analytics-checkpoints/v2" }, "schema"],
+    ["checkpoints", { ...checkpoints, observedAt: "2026-12-04T12:00:00" }, "observedAt"],
+    ["checkpoints", { ...checkpoints, asiSnapshot: "" }, "asiSnapshot"],
+    ["checkpoints", { ...checkpoints, sources: [{ ...checkpoints.sources[0], kind: "other" }] }, "sources[0].kind"],
+    ["checkpoints", { ...checkpoints, sources: [{ ...checkpoints.sources[0], status: "fresh" }] }, "sources[0].status"],
+    ["checkpoints", { ...checkpoints, sources: [{ ...checkpoints.sources[0], lagSeconds: -1 }] }, "sources[0].lagSeconds"],
+    ["checkpoints", { ...checkpoints, alerts: { ...checkpoints.alerts, missingHeartbeatSources: [""] } }, "alerts.missingHeartbeatSources[0]"],
   ] as const) {
     assert.throws(() => parseSemonAnalytics(endpoint, raw), (error) =>
       error instanceof SemonApiValidationError && error.endpoint === endpoint && error.message.endsWith(field));
@@ -104,13 +115,13 @@ test("dry-run validates origin and private bearer file without fetching", async 
   chmodSync(options.tokenFile, 0o600);
   for (const key of ["token", "bearerToken"]) {
     semonFixtureToken(dirname(options.tokenFile), key);
-    assert.equal((await dryRunSemonAnalytics(options)).endpoints.length, 6);
+    assert.equal((await dryRunSemonAnalytics(options)).endpoints.length, 7);
   }
   writeFileSync(options.tokenFile, "invalid JSON");
   await assert.rejects(dryRunSemonAnalytics(options), SemonSyncConfigError);
 });
 
-test("poll stores six payloads and logs UTC spend and overlapping owner interactions in shadow", async (t) => {
+test("poll stores seven payloads and logs UTC spend and overlapping owner interactions in shadow", async (t) => {
   const { store, token, options } = fixture(t);
   const prior = "2026-12-04T11:00:00Z";
   store.recordSemonDigestCost({
@@ -146,6 +157,7 @@ test("poll stores six payloads and logs UTC spend and overlapping owner interact
     ["/api/analytics/owner-interactions?days=35", semonOwnerFixture()],
     ["/api/analytics/tasks", semonTasksFixture()],
     ["/api/analytics/communication", semonCommunicationFixture()],
+    ["/api/analytics/checkpoints", semonCheckpointsFixture("2026-12-04T11:59:59Z")],
   ]);
   const requested = new Set<string>();
   const fetcher: typeof fetch = async (input, init) => {
@@ -162,10 +174,16 @@ test("poll stores six payloads and logs UTC spend and overlapping owner interact
   };
   const result = await syncSemonAnalytics(store, options, { fetcher, now: () => new Date(semonFixtureTime) });
   assert.deepEqual(requested, new Set(reports.keys()));
-  assert.equal(result.snapshots.length, 6);
-  assert.equal(store.listSemonAnalyticsSnapshots().length, 6);
+  assert.equal(result.snapshots.length, 7);
+  assert.equal(store.listSemonAnalyticsSnapshots().length, 7);
   assert.equal(result.paritySamples, 2);
   assert.equal(store.getSemonAnalyticsSnapshot("pilot-attempts")?.asiSnapshot, null);
+  const checkpointSnapshot = store.getSemonAnalyticsSnapshot("checkpoints");
+  assert(checkpointSnapshot);
+  assert.equal(checkpointSnapshot.generatedAt, "2026-12-04T11:59:59.000000000Z");
+  assert.equal(checkpointSnapshot.fetchedAt, semonFixtureTime);
+  assert.equal(checkpointSnapshot.asiSnapshot, "13");
+  assert.deepEqual(JSON.parse(checkpointSnapshot.payloadJson), reports.get("/api/analytics/checkpoints"));
   assert.deepEqual(JSON.parse(store.getSemonAnalyticsSnapshot("spend")!.payloadJson), semonSpendFixture());
   for (const [endpoint, payload] of [["tasks", semonTasksFixture()], ["communication", semonCommunicationFixture()]] as const) {
     const snapshot = store.getSemonAnalyticsSnapshot(endpoint);
@@ -187,6 +205,30 @@ test("poll stores six payloads and logs UTC spend and overlapping owner interact
   assert.deepEqual(owner?.nativeValue, { alpha: { "7d": 16, "35d": 21 } });
   assert.deepEqual(owner?.delta, { alpha: { "7d": -2, "35d": 0 } });
   assert.equal(store.listSemonParitySamples().length, 2);
+});
+
+test("poll reads each endpoint response before starting the next request", async (t) => {
+  const { store, options } = fixture(t);
+  const readingSpend = Promise.withResolvers<void>();
+  const spendBody = Promise.withResolvers<unknown>();
+  const requested: string[] = [];
+  const sync = syncSemonAnalytics(store, { ...options, endpoints: "spend,checkpoints" }, {
+    fetcher: async (url) => {
+      const path = new URL(String(url)).pathname;
+      requested.push(path);
+      if (path.endsWith("/checkpoints")) return Response.json(semonCheckpointsFixture());
+      return Object.assign(new Response(), { json: () => {
+        readingSpend.resolve();
+        return spendBody.promise;
+      } });
+    },
+  });
+  await readingSpend.promise;
+  const whileReading = [...requested];
+  spendBody.resolve(semonSpendFixture());
+  await sync;
+  assert.deepEqual(whileReading, ["/api/analytics/spend"]);
+  assert.deepEqual(requested, ["/api/analytics/spend", "/api/analytics/checkpoints"]);
 });
 
 test("failed endpoints leave existing snapshots and parity untouched", async (t) => {
@@ -211,7 +253,8 @@ test("failed endpoints leave existing snapshots and parity untouched", async (t)
 test("freshness uses live ingest timestamps only when the completeness report is newer", async (t) => {
   const { store, options } = fixture(t);
   const ingest = semonCompletenessFixture();
-  ingest.sources.antigravity.lag_minutes = 120.01;
+  ingest.sources.antigravity.lag_minutes = 15.01;
+  ingest.sources.antigravity.last_ingest_utc = semonFixtureTime;
   ingest.alerts.kiro_silent_over_24h_with_t3_runs = true;
   ingest.alerts.unpriced_exceeds_5pct = true;
   const sync = (report: typeof ingest) => syncSemonAnalytics(store, { ...options, endpoints: "completeness" }, {
@@ -230,7 +273,8 @@ test("freshness uses live ingest timestamps only when the completeness report is
 
   await sync(semonCompletenessFixture("2026-12-04T11:00:00Z"));
   assert.equal(read().get("semon:codex")?.lastSuccessAt, ingest.sources.codex.last_ingest_utc);
-  assert.equal(read("2026-12-04T14:01:00Z").get("semon:t3")?.status, "stale");
+  assert.equal(read("2026-12-04T12:14:00Z").get("semon:t3")?.status, "fresh");
+  assert.equal(read("2026-12-04T12:14:01Z").get("semon:t3")?.status, "stale");
   store.recordSemonDigestCost(semonDigestCost("2026-12-04", "2026-12-04T12:30:00Z"));
   assert.equal(read("2026-12-04T13:00:00Z").get("semon:codex"), undefined);
   assert.equal(read("2026-12-04T13:00:00Z").get("semon:spend-steps")?.lastSuccessAt, "2026-12-04T00:40:00.123Z");

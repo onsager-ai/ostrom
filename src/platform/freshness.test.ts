@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { adoptionFreshness, isOlderThan2h, readSourceFreshness, semonSourceFreshness, STALE_THRESHOLD_MS, ADOPTION_STALE_THRESHOLD_MS } from "./freshness.ts";
+import { adoptionFreshness, isOlderThan2h, readLiveSemonCheckpoints, readSemonFreshness, readSourceFreshness,
+  semonSourceFreshness, semonStaleThresholdMs, STALE_THRESHOLD_MS, SEMON_STALE_THRESHOLD_MS, ADOPTION_STALE_THRESHOLD_MS } from "./freshness.ts";
+import { parseSemonAnalytics, type SemonCheckpoints } from "./semon-api.ts";
+import { semonCheckpointsFixture, semonCompletenessFixture, semonFixtureTime } from "./semon-api.fixture.ts";
+import { parseSemonDigestCost } from "./spend-digest-cost.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
 import { publicationEvent } from "./adoption.fixture.ts";
@@ -88,7 +92,7 @@ test("source freshness deduplicates keys and uses the latest observed Semon spen
     claude: { last_ingest_utc: now, age_minutes: 0, status: "fresh", cause: null },
     rollup: { last_ingest_utc: null, age_minutes: null, status: "missing", cause: "Fixture missing data" },
   } } });
-  const rollupAt = "2026-12-02T11:59:00.000Z";
+  const rollupAt = "2026-12-02T10:30:00.000Z";
   store.upsertSpendRollup({
     scopeKind: "team", scopeId: null, period: "daily", source: "semon", since: "2026-12-02T00:00:00.000Z", until: now,
     sessionCount: 1, unpricedCount: 0, incompleteCount: 0, usdEst: 1, sourceReportedUsd: null, billedUsd: null,
@@ -121,4 +125,107 @@ test("coverage unknown and quiet provider ingest stay out of stale alerts", () =
     ["stale", true, "Fixture collector lag"],
   ]);
   assert.equal(entries[0]?.lastSuccessAt, "2026-12-01T23:00:00.000Z");
+});
+
+test("Semon freshness defaults to 15 minutes and accepts a whole-minute override", () => {
+  assert.equal(SEMON_STALE_THRESHOLD_MS, 900_000);
+  assert.equal(semonStaleThresholdMs({}), SEMON_STALE_THRESHOLD_MS);
+  for (const value of ["", "0", "-1", "5.5", "1e2", "1441", "Infinity"]) {
+    assert.equal(semonStaleThresholdMs({ OSTROM_SEMON_STALE_THRESHOLD_MINUTES: value }), SEMON_STALE_THRESHOLD_MS);
+  }
+  assert.equal(semonStaleThresholdMs({ OSTROM_SEMON_STALE_THRESHOLD_MINUTES: " 25 " }), 1_500_000);
+});
+
+test("live checkpoints must be newer than the digest", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const report = semonCheckpointsFixture();
+  assert.equal(readLiveSemonCheckpoints(store, null), null);
+  store.upsertSemonAnalyticsSnapshot({ endpoint: "checkpoints", schemaVersion: report.schema, asiSnapshot: report.asiSnapshot,
+    generatedAt: report.observedAt, fetchedAt: semonFixtureTime, payloadJson: JSON.stringify(report) });
+  assert.deepEqual(readLiveSemonCheckpoints(store, null), report);
+  const digest = (generated: string) => parseSemonDigestCost(semonDigestCost("2026-12-04", generated));
+  assert.deepEqual(readLiveSemonCheckpoints(store, digest("2026-12-04T11:59:59Z")), report);
+  for (const generated of [semonFixtureTime, "2026-12-04T12:01:00Z"]) {
+    assert.equal(readLiveSemonCheckpoints(store, digest(generated)), null);
+  }
+});
+
+test("checkpoints use the newest ingest and worst host status for each source", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const report = parseSemonAnalytics("checkpoints", semonCheckpointsFixture());
+  const ok = report.sources[0]!;
+  const row = (source: string, fields: Partial<SemonCheckpoints["sources"][number]> = {}) => ({ ...ok, source, ...fields });
+  report.sources.push(
+    row("codex", { host: "workstation-b", status: "quiet", lastIngestedAt: "2026-12-04T11:59:50Z" }),
+    row("codex", { host: "server-a", lastIngestedAt: "invalid" }),
+    row("antigravity", { host: "server-a", status: "error", cause: "Writer unavailable" }),
+    row("thermal", { status: "thermal_paused", cause: "Host temperature", pendingBacklog: 3 }),
+    row("backlog", { pendingBacklog: 1 }),
+    row("receiver"), row("unknown"), row("idle", { status: "ok", lastIngestedAt: "2026-12-04T11:44:59Z" }),
+  );
+  report.alerts.missingHeartbeatSources.push("workstation-b/receiver");
+  const read = (checkpoints = report) => new Map(readSemonFreshness(store, semonFixtureTime, null, null,
+    checkpoints, SEMON_STALE_THRESHOLD_MS).map((entry) => [entry.key, entry]));
+  const entries = read();
+  assert.deepEqual(entries.get("semon:codex"), {
+    key: "semon:codex", source: "Semon · Codex", group: "semon", lastSuccessAt: "2026-12-04T11:59:50.000Z",
+    status: "fresh", stale: false, cause: null, error: null,
+  });
+  assert.equal(entries.get("semon:claude")?.status, "quiet");
+  assert.equal(entries.get("semon:claude")?.stale, false);
+  assert.equal(entries.get("semon:claude")?.lastSuccessAt, report.storeUpdatedAt);
+  assert.equal(entries.get("semon:antigravity")?.status, "error");
+  assert.equal(entries.get("semon:antigravity")?.error, "workstation-b: Publishing failed, server-a: Writer unavailable");
+  assert.equal(entries.get("semon:antigravity")?.cause, entries.get("semon:antigravity")?.error);
+  for (const [key, cause] of [
+    ["t3", "server-a: More input to process"], ["thermal", "workstation-a: Host temperature"],
+    ["backlog", "workstation-a: Semon ingest has pending work"], ["receiver", "Missing Semon heartbeat: workstation-b/receiver"],
+    ["heartbeats", "Missing Semon heartbeat: server-b/unknown"], ["idle", "No Semon ingest in the last 15 minutes"],
+  ]) {
+    const entry = entries.get(`semon:${key}`);
+    assert.equal(entry?.status, "stale");
+    assert.equal(entry?.stale, true);
+    assert.equal(entry?.cause, cause);
+    assert.equal(entry?.error, null);
+  }
+  assert.equal(entries.has("semon:unknown"), false);
+  assert.equal(read({ ...report, storeUpdatedAt: null }).get("semon:claude")?.cause, "No Semon ingest in the last 15 minutes");
+
+  const atThreshold = read({ ...report, observedAt: "2026-12-04T11:45:00Z" });
+  assert.equal(atThreshold.get("semon:codex")?.status, "fresh");
+  for (const observedAt of ["2026-12-04T11:44:59Z", "invalid"]) {
+    const stale = read({ ...report, observedAt });
+    assert.equal(stale.get("semon:antigravity")?.status, "stale");
+    assert.equal(stale.get("semon:antigravity")?.error, null);
+    assert.equal(stale.get("semon:codex")?.cause, "Semon checkpoints poll is older than 15 minutes");
+  }
+});
+
+test("Semon preserves Kiro and pricing with checkpoints, and applies the override to live freshness", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const checkpoints = parseSemonAnalytics("checkpoints", semonCheckpointsFixture("2026-12-04T11:40:00Z"));
+  const completeness = parseSemonAnalytics("completeness", semonCompletenessFixture());
+  completeness.alerts.unpriced_exceeds_5pct = true;
+  completeness.alerts.kiro_silent_over_24h_with_t3_runs = true;
+  completeness.sources.codex = { lag_minutes: 20, last_ingest_utc: checkpoints.observedAt };
+  const override = semonStaleThresholdMs({ OSTROM_SEMON_STALE_THRESHOLD_MINUTES: "25" });
+  const read = (report: SemonCheckpoints | null, thresholdMs: number) =>
+    new Map(readSemonFreshness(store, semonFixtureTime, null, completeness, report, thresholdMs).map((entry) => [entry.key, entry]));
+  const current = read(checkpoints, override);
+  assert.equal(current.get("semon:codex")?.status, "fresh");
+  assert.equal(current.get("semon:kiro")?.status, "error");
+  assert.equal(current.get("semon:pricing")?.status, "error");
+  assert.equal(read(checkpoints, SEMON_STALE_THRESHOLD_MS).get("semon:codex")?.status, "stale");
+  assert.equal(read(null, SEMON_STALE_THRESHOLD_MS).get("semon:codex")?.status, "stale");
+  assert.equal(read(null, override).get("semon:codex")?.status, "fresh");
+
+  const digest = semonDigestCost("2026-12-04", "2026-12-04T11:30:00Z");
+  const withKiro = parseSemonDigestCost({ ...digest, freshness: { ...digest.freshness, sources: {
+    kiro: { last_ingest_utc: null, age_minutes: null, status: "quiet", cause: "No Kiro activity" },
+  } } });
+  assert.equal(readSemonFreshness(store, semonFixtureTime, withKiro, null, checkpoints, override)
+    .find(({ key }) => key === "semon:kiro")?.cause, "No Kiro activity");
 });

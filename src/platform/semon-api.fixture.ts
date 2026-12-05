@@ -42,6 +42,26 @@ export function semonCompletenessFixture(generated = semonFixtureTime) {
   };
 }
 
+export function semonCheckpointsFixture(observedAt = semonFixtureTime) {
+  const storeUpdatedAt = "2026-12-04T11:59:00Z";
+  const row = (host: string, source: string) => ({
+    host, source, kind: "harness", lastEventAt: storeUpdatedAt, lastIngestedAt: storeUpdatedAt,
+    lagSeconds: 60, pendingBacklog: 0, status: "ok", cause: null,
+  });
+  return {
+    schema: "semon-analytics-checkpoints/v1", observedAt, asiSnapshot: "13", storeUpdatedAt,
+    sources: [
+      row("workstation-a", "codex"),
+      { ...row("workstation-b", "claude"), status: "quiet", lastEventAt: null, lastIngestedAt: null, lagSeconds: null },
+      { ...row("server-a", "t3"), kind: "t3", lastIngestedAt: "2026-12-04T11:58:00Z", status: "lagging",
+        pendingBacklog: 2, cause: "More input to process" },
+      { ...row("workstation-a", "antigravity"), status: "thermal_paused", cause: "Host temperature" },
+      { ...row("workstation-b", "antigravity"), status: "error", cause: "Publishing failed" },
+    ],
+    alerts: { anyPendingOlderThan120s: true, missingHeartbeatSources: ["server-a/t3", "server-b/unknown"] },
+  };
+}
+
 export function semonSpendFixture(generated = semonFixtureTime) {
   const day = generated.slice(0, 10);
   return {
