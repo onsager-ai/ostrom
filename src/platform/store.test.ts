@@ -153,7 +153,7 @@ test("migration 48 preserves lane and goal rows and backfills legacy T3 owner co
     ["fixture-untrimmed", JSON.stringify(["t3", "fixture-host", " fixture-env ", "fixture-thread-untrimmed"])],
   ] as const;
   const malformedLanes = malformedOwners.map(([slug, ownerId]) => {
-    store.upsertAgent({ id: ownerId, hostId: "fixture-host", role: "manager", connectorKind: "t3", label: slug, status: "idle" });
+    store.upsertAgent({ id: ownerId, hostId: "fixture-host", externalRef: slug, role: "manager", connectorKind: "t3", label: slug, status: "idle" });
     return { ownerId, lane: store.createLane({ slug, name: slug, ownerAgentId: ownerId, status: "active" }) };
   });
   const goal = store.setGoal({ laneId: lane.id, statement: "Preserve this goal", metricName: "checks", metricTarget: 1 });
@@ -172,8 +172,8 @@ test("migration 48 preserves lane and goal rows and backfills legacy T3 owner co
     const expected = { ...malformedLane, ownerAgentId: ownerId, ownerHost: null, ownerEnvId: null, ownerThreadId: null,
       role: "lane", parkedReason: null, projectPaths: [], repositories: [], silentThresholdHours: null };
     assert.deepEqual(migrated.getLaneBySlug(malformedLane.slug), expected);
-    migrated.setLaneRoster(malformedLane.slug, { ownerAgentId: ownerId });
-    assert.deepEqual(migrated.getLaneBySlug(malformedLane.slug), expected);
+    const reapplied = migrated.setLaneRoster(malformedLane.slug, { ownerAgentId: ownerId });
+    assert.deepEqual(reapplied, { ...expected, updatedAt: reapplied.updatedAt });
   }
   const nudgeCandidates = migrated.readLaneNudgeCandidates({ now: new Date(Date.now() + 48 * 3600_000) }).candidates;
   for (const { lane: malformedLane } of malformedLanes) {
