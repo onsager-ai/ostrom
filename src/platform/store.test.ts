@@ -70,8 +70,7 @@ const t3ReconcileIndexes = [
 ];
 
 function dropFollowUpGoalMigration(db: DatabaseSync): void {
-  db.exec(`DROP VIEW decision_read; DROP INDEX idx_decision_follow_up_goal_id;
-    ALTER TABLE decision DROP COLUMN follow_up_goal_id;
+  db.exec(`DROP VIEW decision_read; DROP TABLE decision_follow_up_goal;
     ${decisionReadView}
     DELETE FROM platform_schema_version WHERE version = 46`);
 }
