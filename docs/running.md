@@ -12,8 +12,11 @@ Platform configuration and state use the platform user’s systemd environment a
 `OSTROM_PROMETHEUS_URL` and `OSTROM_ALERTMANAGER_URL`; the metrics reader caches for 30 seconds and
 fails soft when either service is unavailable.
 
-Periodic jobs include the health probe, adoption collector, and spend and owner-interaction
-rollups. The checked-in adoption collector timer is `contrib/systemd/ostrom-adoption-collect.timer`.
+Periodic jobs include the health probe, adoption collector, spend and owner-interaction
+rollups, and Semon analytics polling. Install `contrib/systemd/ostrom-semon-sync.{service,timer}`
+for the ten-minute poll and `contrib/systemd/ostrom-semon-checkpoints.{service,timer}` for the
+60-second checkpoints poll. The checked-in adoption collector timer is
+`contrib/systemd/ostrom-adoption-collect.timer`.
 Promotion and rollback use `scripts/promote-ostrom.mjs` and `scripts/rollback-ostrom.mjs` as
 described below. Promotion requires a successful push-to-`main` CI run with both `check` and
 `pwa-gate` passing for the exact commit, makes and verifies a SQLite backup, advances a clean
@@ -130,7 +133,8 @@ node scripts/promote-ostrom.mjs --repo onsager-ai/ostrom --sha <40-hex-sha> --dr
 
 Promotion requires `check` and `pwa-gate` to pass in the same successful `ci` push-to-`main`
 run for the exact SHA. The Duhem UX gate compares the deployed SHA with the candidate and requires
-`--duhem-pass <path>` for changes to the dashboard, PWA, or iOS app. The JSON file must contain
+`--duhem-pass <path>` when user-facing dashboard, PWA, or iOS files changed. Backend-only changes
+skip the gate automatically. The JSON file must contain
 `{"sha":"<candidate-sha>","verdict":"pass","reviewer":"duhem","messageId":"<id>"}`; the
 SHA must exactly match the candidate and the message ID must be non-empty. Backend-only changes are
 allowed without an attestation. A dry run queries the deployed SHA when `--target-dir` or
