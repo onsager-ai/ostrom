@@ -504,9 +504,14 @@ criteria:
           - id: freshness_chip_outline
             uses: ui/extract
             with: { locator: { css: '#snapshot-age' }, style: outline-style }
+          - *settled
+          - *console
         assertions:
           - $steps.freshness_close_outline.outputs.value == 'none'
           - $steps.freshness_chip_outline.outputs.value == 'none'
+          - $steps.console.outputs.complete == true
+          - $steps.console.outputs.page_error_count == 0
+          - $steps.console.outputs.console_error_count == 0
   - id: AC-2
     description: Lanes loads the populated candidate at 360×800 and 390×844 (mobile), 728×900, and 1280×900 (desktop), in light and dark mode.
     checks:
