@@ -21,7 +21,7 @@ import type { DatedQualityAudit } from "./quality-audits.ts";
 import type { readSemonAnalytics } from "./semon-api.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
-import type { AnalyticsSummary, SpendBucketRollup } from "./types.ts";
+import type { AnalyticsSummary, AnalyticsSummaryResponse, SpendBucketRollup } from "./types.ts";
 
 const pwaManifest = {
   name: "Ostrom",
@@ -2898,7 +2898,7 @@ async function v32Recording() {
     capturedAt: string;
     responses: {
       "/v1/semon/analytics": ReturnType<typeof readSemonAnalytics>;
-      "/v1/analytics/summary": AnalyticsSummary;
+      "/v1/analytics/summary": AnalyticsSummaryResponse;
     };
   };
 }
@@ -5601,7 +5601,7 @@ test("the freshness sheet lists all sources, guards invalid ages and shows curre
   assert.equal(focused, true, "the trigger is focused before showModal so native dismissal can restore focus");
   assert.deepEqual(list.children.map((row) => previewText(row)), [
     "T3 · Host alpha Missing cause unknown", "Semon · Kiro Missing cause unknown", "Adoption Missing cause unknown",
-    `GitHub PRs Error · <fixture failure> cause unknown Updated 1m ago · ${outageAt}`,
+    `GitHub PRs Error · <fixture failure> Updated 1m ago · ${outageAt}`,
     "Lane goals Updated 2m ago · 2026-12-01T08:58:00.000Z",
   ]);
   assert.equal(list.children[3]?.querySelector("time")?.attrs.get("datetime"), outageAt);

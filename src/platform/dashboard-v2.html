@@ -1835,7 +1835,7 @@ dialog.fleet-inspector {
       const detail = cause?.startsWith(label) ? cause : [state, cause].filter(Boolean).join(" · ");
       row.append(el("p", detail, "freshness-status"));
     } else if (cause) row.append(el("p", cause, "freshness-status"));
-    if (!entry.cause && ["stale", "error", "missing"].includes(entry.status)) row.append(note("cause unknown"));
+    if (!cause && ["stale", "error", "missing"].includes(entry.status)) row.append(note("cause unknown"));
     if (entry.timestamp !== null && !staleReadout) {
       const updated = entry.relative === "just now" ? "Updated just now" : `Updated ${entry.relative}`;
       const time = el("time", showExact ? `${updated} · ${entry.lastSuccessAt}` : updated, "muted");
