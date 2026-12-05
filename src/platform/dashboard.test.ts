@@ -1558,6 +1558,8 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.doesNotMatch(css, /(?:^|\n)\s*(?:html|body|#app)\s*\{[^}]*backdrop-filter/);
   assert.match(css, /\.app > div \{ padding-top: calc\(env\(safe-area-inset-top, 0px\) \+ 56px\)/);
   assert.match(css, /#page-title \{ font-size: 18px; line-height: 1\.15; font-weight: 700 \}/);
+  assert.match(css, /\.pulse-problems-more \{ flex: none; white-space: nowrap \}/);
+  assert.match(css, /\.topbar:has\(\.lane-inspect\) #page-title \{[^}]*overflow-wrap: break-word; overflow: visible; max-height: none/);
   assert.match(css, /\.brand-mark \{ width: 22px; height: 22px/);
   assert.match(html, /<div class="topbar-left">[\s\S]*?<svg class="brand-mark"[\s\S]*?<h1 id="page-title"/);
   assert.match(html, /<button type="button" id="snapshot-age"[^>]+aria-controls="freshness-sheet"><\/button>/);
