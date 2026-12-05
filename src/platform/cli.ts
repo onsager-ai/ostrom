@@ -39,7 +39,7 @@ import { startStatusMcp } from "./status-mcp.ts";
 import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from "./status-mcp-oauth.ts";
 import { PlatformNotFoundError, PlatformStore } from "./store.ts";
 import { T3HostSupervisor } from "./t3-supervisor.ts";
-import type { AdoptionSummary, DecisionAudit, DecisionVerification, Goal, Lane } from "./types.ts";
+import type { AdoptionSummary, DecisionAudit, DecisionVerification, Goal, Lane, LaneCheckinResponse, PeersMarkdownResponse } from "./types.ts";
 
 const { commands, aliases, remoteCommands, renderUsage: usage } = buildCliRegistry();
 
@@ -147,7 +147,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
       const equals = arg.indexOf("=");
       const name = equals < 0 ? arg : arg.slice(0, equals);
       const switchFlag = name === "--dry-run" || name === "--browser" || name === "--posts-only" || name === "--pages-only" ||
-        name === "--stdin-json" || name === "--pilot-attempts" || name === "--unread" || name === "--include-expired" ||
+        name === "--stdin-json" || name === "--pilot-attempts" || name === "--unread" || name === "--include-expired" || name === "--include-parked" ||
         (name === "--summary" && factoryAnalytics) || name === "--local";
       const value = equals < 0 ? (switchFlag ? "" : argv[++index]) : arg.slice(equals + 1);
       if (switchFlag && equals >= 0) throw new UsageError(`${name} takes no value`);
@@ -602,6 +602,40 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         name: optional("name"), status: optional("status"), ownerAgentId: optional("owner-agent"),
         priorityRank: parseNumber(optional("priority"), "priority"),
       }) };
+    case "lane set": {
+      const ownerAgent = optional("owner-agent");
+      const parkedReason = optional("parked-reason");
+      const silentHours = optional("silent-hours");
+      const list = (name: string) => {
+        const value = optional(name);
+        return value === "" ? [] : value?.split(",").map((item) => item.trim());
+      };
+      return { data: await call("PUT", `/v1/lanes/${id}/roster`, {
+        name: optional("name"), status: optional("status"), role: optional("role"),
+        ownerAgentId: ownerAgent === "none" ? null : ownerAgent,
+        ownerHost: optional("owner-host"), ownerEnvId: optional("owner-env-id"), ownerThreadId: optional("owner-thread-id"),
+        priorityRank: parseNumber(optional("priority"), "priority"), parkedReason: parkedReason === "none" ? null : parkedReason,
+        projectPaths: list("project-paths"), repositories: list("repositories"),
+        silentThresholdHours: silentHours === "default" ? null : parseNumber(silentHours, "silent-hours"),
+      }) };
+    }
+    case "lane checkin": {
+      const data = await call("GET", withQuery("/v1/lanes/checkin", {
+        silentHours: optional("silent-hours"), includeParked: flags.has("--include-parked") ? "true" : undefined,
+      })) as LaneCheckinResponse;
+      const header = ["Lane", "Role", "Status", "Inactive / threshold", "Runs", "Owner decisions", "Alerts", "Context"];
+      const rows = data.lanes.map(({ lane, silentHours, thresholdHours, isSilent, activeRuns, pendingOwnerDecisions, openAlerts, context }) => [
+        lane.slug, lane.role, lane.status, `${silentHours === null ? "never" : `${silentHours}h`} / ${thresholdHours}h${isSilent ? " (silent)" : ""}`,
+        activeRuns, pendingOwnerDecisions, openAlerts, context?.pct == null ? "—" : `${context.pct}%`,
+      ]);
+      return { data, text: [header, ...rows].map((row) => row.join("\t")).join("\n") };
+    }
+    case "lane nudges":
+      return { data: await call("GET", withQuery("/v1/lanes/nudges", { silentHours: optional("silent-hours") })) };
+    case "roster peers": {
+      const data = await call("GET", "/v1/roster/peers") as PeersMarkdownResponse;
+      return { data, text: data.markdown.trimEnd() };
+    }
     case "goal get": {
       if (operand !== "") {
         return { data: await call("GET", `/v1/lanes/${id}/goal`) };
@@ -1158,7 +1192,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         : decisionSelfRequest !== undefined
         ? remote([...(json ? ["--json"] : []), "decision-self", "--stdin-json"], `${JSON.stringify(decisionSelfRequest)}\n`)
         : ownerRequest === undefined
-          ? remote(argv, "", command === "decision link-goal" || command === "friction add" || command === "friction update" ? sessionThread : undefined)
+          ? remote(argv, "", command === "decision link-goal" || command === "friction add" || command === "friction update" || command === "lane set" ? sessionThread : undefined)
           : remote([...(json ? ["--json"] : []), "goal-self", "--stdin-json"], `${JSON.stringify(ownerRequest)}\n`);
       stdout.write(result.stdout);
       stderr.write(result.stderr);

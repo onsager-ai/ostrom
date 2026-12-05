@@ -1208,6 +1208,24 @@ ${operatorAuditIndexesAndTriggers}
     WHEN EXISTS (SELECT 1 FROM capability_write_audit WHERE id = NEW.id)
     BEGIN SELECT RAISE(ABORT, 'capability_write_audit is append-only'); END;
   `,
+  `
+  ALTER TABLE lane ADD COLUMN owner_host TEXT;
+  ALTER TABLE lane ADD COLUMN owner_env_id TEXT;
+  ALTER TABLE lane ADD COLUMN owner_thread_id TEXT;
+  ALTER TABLE lane ADD COLUMN role TEXT NOT NULL DEFAULT 'lane' CHECK (role IN ('chief_pm', 'lane', 'observer'));
+  ALTER TABLE lane ADD COLUMN parked_reason TEXT;
+  ALTER TABLE lane ADD COLUMN project_paths_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(project_paths_json));
+  ALTER TABLE lane ADD COLUMN repositories_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(repositories_json));
+  ALTER TABLE lane ADD COLUMN silent_threshold_hours REAL CHECK (silent_threshold_hours IS NULL OR silent_threshold_hours > 0);
+
+  UPDATE lane SET owner_host = json_extract(owner_agent_id, '$[1]'),
+    owner_env_id = json_extract(owner_agent_id, '$[2]'),
+    owner_thread_id = json_extract(owner_agent_id, '$[3]')
+  WHERE CASE WHEN json_valid(owner_agent_id) THEN
+    json_type(owner_agent_id) = 'array' AND json_array_length(owner_agent_id) = 4
+    AND json_extract(owner_agent_id, '$[0]') = 't3'
+  ELSE 0 END;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

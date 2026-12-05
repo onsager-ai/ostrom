@@ -146,6 +146,7 @@ test("dashboard and health summary include the optional host metrics readout", a
     readHostMetrics: async (now = new Date()): Promise<HostMetricsReadout> => ({
       observedAt: now.toISOString(), hosts: [{ host: "fixture", diskPct: 88, memPct: 50, tempC: null, failedUnits: 0 }],
       alerts: [], semonMaterializeDaemon: null,
+      threadContexts: [{ host: "fixture-host", threadId: "fixture-thread-1", tokens: 12, maxTokens: 100, pct: 12, updatedAt: null }],
     }),
     readQualityAudits: async () => [],
   };

@@ -85,6 +85,7 @@ test("mobile DTOs agree with the real platform GET responses through JSON", asyn
     assert.deepEqual(wireActivity.goal, goal);
     assert.deepEqual(wireActivity.prs, []);
     assert.deepEqual(wireActivity.activeRuns, []);
+    assert.equal(wireActivity.context, null);
     assert.deepEqual(await client.getGoals(), [goal]);
 
     const factory: FactoryDto = await client.getFactory("7d");
@@ -317,6 +318,8 @@ test("Pulse shows active lanes and their current weekly goals", (): void => {
   const active: Lane = {
     id: "lane-id", slug: "platform", name: "Platform", status: "active",
     ownerAgentId: null, createdAt: timestamp, updatedAt: timestamp, priorityRank: 1,
+    role: "lane", ownerHost: null, ownerEnvId: null, ownerThreadId: null, parkedReason: null,
+    projectPaths: [], repositories: [], silentThresholdHours: null,
   };
   const paused: Lane = { ...active, id: "paused-id", slug: "paused", status: "paused" };
   const goal: Goal = {
@@ -344,6 +347,8 @@ test("Analytics populates Spend, Throughput, Quality and Adoption as its only ta
   const lane: LaneDto = {
     id: "platform-id", slug: "platform", name: "Platform", status: "active", ownerAgentId: null,
     createdAt: timestamp, updatedAt: timestamp, priorityRank: 1,
+    role: "lane", ownerHost: null, ownerEnvId: null, ownerThreadId: null, parkedReason: null,
+    projectPaths: [], repositories: [], silentThresholdHours: null,
   };
   const input: Parameters<typeof buildAnalyticsViewModel>[0] = {
     lanes: [lane],

@@ -34,7 +34,7 @@ import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError
 import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
-  RecordFrictionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
+  RecordFrictionInput, SetGoalInput, SetLaneRosterInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
 } from "./store.ts";
 import { startTelegramLoopback, type TelegramLoopbackOptions } from "./telegram-loopback.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
@@ -270,9 +270,11 @@ interface PlatformRequestOptions {
 
 export async function dispatchPlatformRequest(
   store: PlatformStore, method: string | undefined, path: string, readBody: (allowEmpty?: boolean) => Promise<unknown>,
-  m4?: M4Dispatch, readouts: Readouts = defaultReadouts, options: PlatformRequestOptions = {},
+  m4?: M4Dispatch, readouts?: Readouts, options: PlatformRequestOptions = {},
 ): Promise<PlatformResponse> {
   const identity: RequestIdentity = { interface: "http" };
+  const inputs = readouts ?? (options.env === undefined ? defaultReadouts
+    : { ...defaultReadouts, readHostMetrics: hostMetricsReader(options.env) });
   return auditCapabilityWrite(store, method, path, identity, () => {
     parseRequestIdentity(options.headers ?? {}, identity);
     if (identity.interface === "mcp" && matchCapabilityWrite(method, path) !== undefined
@@ -287,7 +289,7 @@ export async function dispatchPlatformRequest(
       identity.payload = payload;
       validateMcpWriteIdentity(payload, identity);
       return payload;
-    }, m4, readouts, identity, options);
+    }, m4, inputs, identity, options);
   });
 }
 
@@ -633,6 +635,17 @@ async function dispatch(
     if (get) return ok(store.listLanes());
     if (post) return created(store.createLane(await body<CreateLaneInput>()));
   }
+  if (get && (route === "/v1/lanes/checkin" || route === "/v1/lanes/nudges")) {
+    const includeParked = route === "/v1/lanes/checkin" && querySwitch(query, "includeParked");
+    const rawHours = query.get("silentHours");
+    const silentHours = rawHours === null ? store.displayConfig.silentLaneHours : Number(rawHours);
+    if (!Number.isFinite(silentHours) || silentHours <= 0) throw new PlatformValidationError("silentHours must be a positive finite number");
+    const now = new Date();
+    const hostMetrics = await readouts.readHostMetrics(now);
+    const options = { now, silentHours, threadContexts: hostMetrics?.threadContexts ?? [] };
+    return ok(route === "/v1/lanes/checkin" ? store.readLaneCheckin({ ...options, includeParked }) : store.readLaneNudgeCandidates(options));
+  }
+  if (get && route === "/v1/roster/peers") return ok(store.renderPeersMarkdown());
   if (get && route === "/v1/goals") {
     const slug = query.get("lane");
     if (slug === null) return ok(store.listGoals());
@@ -665,13 +678,14 @@ async function dispatch(
       throw error;
     }
   }
-  const lane = /^\/v1\/lanes\/([^/]+)(?:\/(detail|goal|goal\/complete|goal\/self))?$/.exec(route);
+  const lane = /^\/v1\/lanes\/([^/]+)(?:\/(detail|roster|goal|goal\/complete|goal\/self))?$/.exec(route);
   const laneAction = lane?.[2];
   if (lane?.[1] !== undefined && ((laneAction === undefined && (get || put))
     || (get && (laneAction === "detail" || laneAction === "goal"))
-    || (put && laneAction === "goal") || (post && (laneAction === "goal/complete" || laneAction === "goal/self")))) {
+    || (put && (laneAction === "goal" || laneAction === "roster")) || (post && (laneAction === "goal/complete" || laneAction === "goal/self")))) {
     const slug = decodeURIComponent(lane[1]);
     if (put && laneAction === undefined) return ok(store.updateLane(slug, await body<UpdateLaneInput>()));
+    if (put && laneAction === "roster") return ok(store.setLaneRoster(slug, await body<SetLaneRosterInput>()));
     if (laneAction === "goal/self") {
       const input = await body<{ callerThread: string; laneId?: string; laneSlug?: string } & (
         { action: "set" } & Omit<SetGoalInput, "laneId"> | { action: "complete" } & CompleteGoalOptions
@@ -693,7 +707,8 @@ async function dispatch(
     if (entry === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
     if (get && laneAction === "detail") {
       const now = new Date();
-      const detail = readLaneDetail(store, entry, now);
+      const hostMetrics = await readouts.readHostMetrics(now);
+      const detail = readLaneDetail(store, entry, now, store.displayConfig.repoAliases, hostMetrics?.threadContexts);
       if (detail.goal?.metricSource !== "ostrom:uptime_24h") return ok(detail);
       const availability = await readouts.readAvailability(now);
       const measuredMetric = store.evaluateGoalMetricSource(detail.goal, {

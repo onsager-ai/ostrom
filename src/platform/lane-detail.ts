@@ -1,8 +1,9 @@
 import { readSpendSummary } from "./budget-observer.ts";
+import { findThreadContext } from "./host-metrics.ts";
 import { invertRepoAliases, type RepoAliases } from "./repo-aliases.ts";
 import { isOwnerPageAlert } from "./policy-observer.ts";
 import { weekOf, type PlatformStore } from "./store.ts";
-import type { Agent, Lane, T3ThreadPr } from "./types.ts";
+import type { Agent, Lane, T3ThreadPr, ThreadContextMetric } from "./types.ts";
 
 const dayMs = 86_400_000;
 const clockGraceMs = 60_000;
@@ -58,7 +59,8 @@ function linkedPullRequests(store: PlatformStore, lane: Lane, agents: Agent[], a
 type TimelineKind = "goal_updated" | "goal_completed" | "decision_created" | "decision_answered" | "decision_deferred"
   | "policy_alert" | "pr_wake" | "pr_merged";
 
-export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, aliases = store.displayConfig.repoAliases) {
+export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, aliases = store.displayConfig.repoAliases,
+  threadContexts?: readonly ThreadContextMetric[]) {
   const timestamp = now.getTime();
   const timeLimit = timestamp + clockGraceMs;
   const recent = (at: string | null, days: number) => {
@@ -122,5 +124,7 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, alia
     else add("pr_wake", pr.lastWakeAt, `PR watch woke · ${name}${pr.lastWakeOutcome ? ` · ${pr.lastWakeOutcome}` : ""}`);
   }
   timeline.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  return { lane, goal, currentWeekGoal, goalHistory, prs, activeRuns, recentAgents, spend, decisions, alerts, friction, timeline: timeline.slice(0, 25) };
+  const context = findThreadContext(threadContexts, lane.ownerHost, lane.ownerThreadId);
+  return { lane, goal, currentWeekGoal, goalHistory, prs, activeRuns, recentAgents, spend, decisions, alerts, friction,
+    timeline: timeline.slice(0, 25), context };
 }

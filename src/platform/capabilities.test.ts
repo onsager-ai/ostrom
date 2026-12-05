@@ -24,8 +24,8 @@ const publicTools = mcpToolDefinitions("public_status");
 
 test("all capability IDs, schemas, exceptions, and interfaces trace to the registry", async () => {
   assert.deepEqual(capabilities.map(({ id }) => id),
-    Array.from({ length: 81 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
-  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 81);
+    Array.from({ length: 85 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
+  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 85);
   assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 17 }, (_, index) =>
     `E${String(index + 1).padStart(2, "0")}`));
 
@@ -67,8 +67,8 @@ test("all capability IDs, schemas, exceptions, and interfaces trace to the regis
     }
   }
 
-  assert.equal(operatorTools.length, 54);
-  assert.equal(new Set(operatorTools.map(({ name }) => name)).size, 54);
+  assert.equal(operatorTools.length, 58);
+  assert.equal(new Set(operatorTools.map(({ name }) => name)).size, 58);
   assert.deepEqual(publicTools.map(({ name }) => name),
     ["status_summary", "list_lanes", "list_open_decisions", "decision_verify", "read_latest_digest"]);
   for (const tool of [...operatorTools, ...publicTools]) {
