@@ -310,19 +310,43 @@ async function assertFeedLayout(page, selector) {
   assert.deepEqual(findings, { overflow: false, clipped: [] });
 }
 
-async function wave3Feeds(page) {
-  const strip = link(page, /2 active announcements.*Action/s);
-  await strip.click();
-  await at(page, "#lanes");
+async function wave3Feeds(page, { phone }) {
+  const strip = page.locator('.announcement-strip[href="#lanes"]');
+  assert.match(await strip.innerText(), /2 active announcements.*Action/s);
+  if (phone) await openHomeAlerts(page);
+  const lane = page.locator('.fleet-card[href="#lane/release-engineering"]');
+  const laneHash = "#lane/release-engineering";
+  async function openAnnouncements() {
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await strip.click({ trial: true });
+    const originY = await page.evaluate(() => window.scrollY);
+    fixture(!phone || originY > 2, "Expanded Home alerts must allow scrolling to the announcement strip");
+    await strip.click();
+    await at(page, "#lanes");
+    return originY;
+  }
+  async function returnHome(kind, originY) {
+    await pressBack(page, kind, "Lanes");
+    await at(page, "#lanes");
+    await lane.waitFor();
+    await pressBack(page, kind, "Home");
+    await at(page, "#home");
+    await strip.waitFor();
+    await page.waitForFunction((y) => Math.abs(window.scrollY - y) <= (y > 2 ? 2 : 0), originY);
+  }
+
+  const appOriginY = await openAnnouncements();
   const bulletin = heading(page, "Announcements").locator("..");
   await bulletin.getByText("Pulled by lanes on wake", { exact: true }).waitFor();
-  await bulletin.getByText("1/1 lanes read", { exact: true }).waitFor();
-  await bulletin.getByText("1/4 lanes read", { exact: true }).waitFor();
+  for (const [scope, count] of [["Documentation", "1/1 lanes read"], ["All lanes", "1/4 lanes read"]]) {
+    const readership = bulletin.locator("article > .lineup:last-child")
+      .filter({ has: page.getByText(count, { exact: true }) });
+    await readership.getByText(scope, { exact: true }).waitFor();
+  }
   await assertFeedLayout(page, ".lane-feed");
 
-  const lane = page.locator('.fleet-card[href="#lane/release-engineering"]');
   await lane.click();
-  await at(page, "#lane/release-engineering", "lane-detail");
+  await at(page, laneHash, "lane-detail");
   const checkpoints = heading(page, "Checkpoints").locator("..");
   const filters = checkpoints.getByRole("group", { name: "Checkpoint filter" });
   const shipped = checkpoints.getByText("Complete mobile QA", { exact: true });
@@ -342,6 +366,29 @@ async function wave3Feeds(page) {
   await shipped.waitFor();
   await status.waitFor();
   await assertFeedLayout(page, ".lane-feed");
+
+  await button(filters, "Shipped").click();
+  const evidence = checkpoints.locator("article").filter({ has: shipped }).getByRole("link");
+  const url = await evidence.getAttribute("href");
+  assert.match(url ?? "", /^https:\/\/example\.test\//);
+  assert.equal(await evidence.getAttribute("target"), "_blank");
+  assert.equal(await evidence.getAttribute("rel"), "noopener noreferrer");
+  await page.context().route(url, (route) => route.fulfill({ contentType: "text/html", body: "<h1>Checkpoint evidence</h1>" }));
+  const [popup] = await Promise.all([page.context().waitForEvent("page"), evidence.click()]);
+  await popup.waitForURL(url);
+  await heading(popup, "Checkpoint evidence").waitFor();
+  await popup.close();
+  await at(page, laneHash, "lane-detail");
+  await filters.getByRole("button", { name: "Shipped", exact: true, pressed: true }).waitFor();
+  assert(await shipped.isVisible());
+  assert.equal(await status.isVisible(), false);
+  await returnHome("app", appOriginY);
+
+  const browserOriginY = await openAnnouncements();
+  await lane.click();
+  await at(page, laneHash, "lane-detail");
+  await returnHome("browser", browserOriginY);
+  await page.evaluate(() => window.scrollTo(0, 0));
 }
 
 async function uptimeAndBack(page) {
