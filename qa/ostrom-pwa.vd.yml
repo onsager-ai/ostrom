@@ -17,6 +17,9 @@ flows:
         with: { locator: { css: '#view .pulse-decision-action[href="https://example.test/release"][target="_blank"]' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-decisions-link[href="#decisions"]' }, expected: visible }
+      - &home_lane_issues
+        uses: ui/assert-element
+        with: { locator: { css: '#view .pulse-lane-issues[href="#lanes"]:has-text("Lanes handling")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-stats a[href="#analytics"]:has-text("Owner interactions")' }, expected: visible }
       - uses: ui/assert-element
@@ -31,6 +34,9 @@ flows:
         with: { locator: { css: '#pulse-problems-list' }, expected: hidden }
       - uses: ui/click
         with: { locator: { css: '.pulse-problems-btn' } }
+      - &home_owner_alerts
+        uses: ui/assert-element
+        with: { locator: { css: '#pulse-problems-list :is(button:has-text("Lane quiet"), button:has-text("Waiting for input"), button:has-text("Duplicate open goals"))' }, expected: not_exists }
       - uses: ui/click
         with: { locator: { css: '#pulse-problems-list button:has-text("Repeated failures")' } }
       - uses: ui/assert-element
@@ -56,6 +62,7 @@ flows:
         with: { locator: { css: '#view .pulse-hero .pulse-decision-title[href="#decisions/decision/mobile-release"]:has(> span:text-is("Approve the mobile release"))' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-decision-action[href="https://example.test/release"][target="_blank"]' }, expected: visible }
+      - *home_lane_issues
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-stats a[href="#analytics"]:has-text("Owner interactions")' }, expected: visible }
       - uses: ui/assert-element
@@ -68,6 +75,7 @@ flows:
         with: { locator: { css: '.pulse-problems-btn[aria-expanded="true"][aria-label*=" alert"] .pulse-problems-summary' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#pulse-problems-list' }, expected: visible }
+      - *home_owner_alerts
       - uses: ui/click
         with: { locator: { css: '#pulse-problems-list button:has-text("Repeated failures")' } }
       - uses: ui/assert-element
@@ -479,6 +487,26 @@ criteria:
           - $steps.console.outputs.complete == true
           - $steps.console.outputs.page_error_count == 0
           - $steps.console.outputs.console_error_count == 0
+      - id: AC-1.9
+        description: Pointer activation leaves the freshness close button and chip without focus outlines at 390×844.
+        steps:
+          - *large_light
+          - *load_home
+          - id: open_freshness
+            uses: ui/click
+            with: { locator: { css: '#snapshot-age' } }
+          - id: freshness_close_outline
+            uses: ui/extract
+            with: { locator: { css: '#freshness-sheet[open] #freshness-close' }, style: outline-style }
+          - id: close_freshness
+            uses: ui/click
+            with: { locator: { css: '#freshness-close' } }
+          - id: freshness_chip_outline
+            uses: ui/extract
+            with: { locator: { css: '#snapshot-age' }, style: outline-style }
+        assertions:
+          - $steps.freshness_close_outline.outputs.value == 'none'
+          - $steps.freshness_chip_outline.outputs.value == 'none'
   - id: AC-2
     description: Lanes loads the populated candidate at 360×800 and 390×844 (mobile), 728×900, and 1280×900 (desktop), in light and dark mode.
     checks:

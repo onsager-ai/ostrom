@@ -81,8 +81,9 @@ summary, .ops-row a, a.row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-ite
 }
 button:disabled { cursor: not-allowed; opacity: .45 }
 a { color: inherit; text-decoration: none }
-:focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px }
-:focus:not(:focus-visible) { outline: none }
+:focus { outline: none }
+html[data-input-modality="keyboard"] :focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px }
+button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color: transparent }
 .muted { color: var(--muted); font-size: 13px }
 .description { font-size: 14px }
 .prewrap { white-space: pre-wrap }
@@ -136,7 +137,7 @@ a { color: inherit; text-decoration: none }
 .topbar-left { flex: 1 1 auto; gap: 6px }
 .topbar-right { flex: 0 1 auto }
 .sync-line { display: none }
-.page-title:focus { outline: none }
+html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .page-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .circle-btn, .icon-btn {
   position: relative; isolation: isolate; width: 44px; height: 44px; flex: none; display: grid; place-items: center; color: var(--ink);
@@ -428,7 +429,8 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
   min-width: 0; min-height: 44px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
 }
 .search { width: 100%; border-radius: var(--pill); border-color: var(--card-border); padding-inline: 16px }
-.reply-input:focus-visible, .search:focus-visible, .custom-bar input:focus-visible { outline-offset: 0; border-color: var(--contrast) }
+.reply-input:focus, .search:focus, .custom-bar input:focus { border-color: var(--contrast) }
+html[data-input-modality="keyboard"] :is(.reply-input, .search, .custom-bar input):focus-visible { outline-offset: 0 }
 .reply-input { width: 100%; min-height: 72px; resize: vertical }
 .data-head { color: var(--muted); font-weight: 550; font-size: 13px }
 .fleet {
@@ -681,7 +683,7 @@ dialog.fleet-inspector {
 .freshness-sheet h2 { font-size: 16px }
 .fleet-sheet-actions { display: flex; flex-wrap: wrap; gap: 8px }
 .fleet-sheet .inspector-content { gap: 16px }
-.fleet-sheet-panel:focus-visible { outline-offset: 0 }
+html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-offset: 0 }
 .inspector-data, .inspector-run { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere }
 .inspector-data { gap: 12px }
 .inspector-data .inspector-run > h3 { font-size: 15px }
@@ -748,6 +750,7 @@ dialog.fleet-inspector {
 .pulse-decision-title { display: grid; align-items: center; min-height: 44px; color: var(--ink); text-decoration: underline; text-underline-offset: 2px }
 .pulse-decision-title > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere }
 .pulse-decisions-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--series-blue) }
+.pulse-lane-issues { display: flex; width: fit-content; align-items: center; min-height: 44px; color: var(--muted); font-size: 15px }
 .pulse-decision-action {
   justify-self: end; min-width: 44px; min-height: 44px; max-width: min(40vw, 240px); align-content: center;
   padding-inline: 10px; color: var(--pulse-amber); font-weight: 700; text-align: center;
@@ -1254,6 +1257,16 @@ dialog.fleet-inspector {
 </dialog>
 <p id="toast" class="toast" role="status" hidden></p>
 <script type="module">
+  const rootDataset = document.documentElement.dataset;
+  const keyboardInput = () => rootDataset.inputModality === "keyboard";
+  const markPointerInput = () => { rootDataset.inputModality = "pointer"; };
+  markPointerInput();
+  document.addEventListener("pointerdown", markPointerInput, { capture: true, passive: true });
+  document.addEventListener("touchstart", markPointerInput, { capture: true, passive: true });
+  document.addEventListener("keydown", (event) => {
+    if (!event.metaKey && !event.ctrlKey && !event.altKey) rootDataset.inputModality = "keyboard";
+  }, { capture: true });
+
   const proxyAuth = document.documentElement.dataset.auth === "proxy";
   const tokenFragment = location.hash.startsWith("#token=");
   const token = !proxyAuth && tokenFragment ? new URLSearchParams(location.hash.slice(1)).get("token") : null;
@@ -1861,6 +1874,7 @@ dialog.fleet-inspector {
     let cause = entry.cause;
     if (status === "stale" && !reportedStale && (entry.status === "fresh" || !entry.stale)) {
       if (entry.group === "quality") cause = `Latest audit is ${Math.floor((now - timestamp) / dayMs)}d old (exceeds 7d limit)`;
+      else if (entry.group === "adoption") cause = "Daily adoption snapshot is over 26 hours old — Ostrom investigating";
       else if (cause == null || /\bwithin\b/i.test(cause)) cause = `Last update ${relative} (exceeds freshness limit)`;
     }
     return { ...entry, timestamp, relative, status, cause, stale: ["stale", "error", "missing"].includes(status) };
@@ -1905,7 +1919,7 @@ dialog.fleet-inspector {
     showCardFreshness(node, chosen?.group === "github" || quality ? "GitHub" : "T3",
       chosen?.lastSuccessAt, freshnessThresholdMs, chosen?.status);
   }
-  const freshnessLabels = { coverage_unknown: "Coverage unknown", quiet: "Quiet", error: "Error", missing: "Missing", stale: "Stale" };
+  const freshnessLabels = { coverage_unknown: "Coverage unverified", quiet: "Quiet", error: "Error", missing: "Missing", stale: "Stale" };
   function freshnessReason(entry) {
     return `${String(entry.source).replace(/^Semon\s*·\s*/i, "")} ${String(entry.relative).replace(/\s+ago$/i, "")} old`;
   }
@@ -1913,14 +1927,17 @@ dialog.fleet-inspector {
     const row = group("li", "freshness-source", el("strong", name));
     row.dataset.state = entry.status;
     const label = freshnessLabels[entry.status];
-    const cause = entry.cause || entry.error;
+    const reportedCause = entry.cause || entry.error;
+    const cause = reportedCause === "cause unknown" ? null : reportedCause;
     const staleReadout = !showExact && entry.status === "stale" && entry.timestamp !== null;
     if (label) {
       const state = entry.status === "stale" ? freshnessReason(entry) : label;
       const detail = cause?.startsWith(label) ? cause : [state, cause].filter(Boolean).join(" · ");
       row.append(el("p", detail, "freshness-status"));
     } else if (cause) row.append(el("p", cause, "freshness-status"));
-    if (!cause && ["stale", "error", "missing"].includes(entry.status)) row.append(note("cause unknown"));
+    if (!cause && ["stale", "error", "missing"].includes(entry.status)) {
+      row.append(note(`cause unknown — ${entry.group === "semon" ? "Semon" : "Ostrom"} investigating`));
+    }
     if (entry.timestamp !== null && !staleReadout) {
       const updated = entry.relative === "just now" ? "Updated just now" : `Updated ${entry.relative}`;
       const time = el("time", showExact ? `${updated} · ${entry.lastSuccessAt}` : updated, "muted");
@@ -1938,7 +1955,7 @@ dialog.fleet-inspector {
   }
   function openFreshnessSheet(trigger) {
     renderFreshnessSheet(sourceAges(Date.now()));
-    trigger.focus({ preventScroll: true });
+    if (keyboardInput()) trigger.focus({ preventScroll: true });
     freshnessSheet.showModal();
   }
   snapshotAge.addEventListener("click", () => openFreshnessSheet(snapshotAge));
@@ -2880,10 +2897,12 @@ dialog.fleet-inspector {
       actions.push(actionLink(href === "#lanes" ? "Open Lanes ›" : `Open ${routes.system} ›`, href));
     }
     byId("pulse-alert-actions").replaceChildren(...actions);
-    (row.isConnected ? row : disclosure).focus({ preventScroll: true });
+    if (keyboardInput()) (row.isConnected ? row : disclosure).focus({ preventScroll: true });
     pulseAlertSheet.showModal();
     pulseAlertSheet.addEventListener("close", () => {
-      if (!row.isConnected && disclosure.isConnected && document.activeElement === document.body) disclosure.focus({ preventScroll: true });
+      if (keyboardInput() && !row.isConnected && disclosure.isConnected && document.activeElement === document.body) {
+        disclosure.focus({ preventScroll: true });
+      }
     }, { once: true });
   }
   function pulseRow(problem, disclosure) {
@@ -3058,23 +3077,8 @@ dialog.fleet-inspector {
 
     pulseHostProblems(dashboard, add);
     const policy = policyAlerts(dashboard.policyAlerts ?? dashboard.alerts ?? [], dashboard.githubPrs ?? []);
-    const staleGoals = new Map(policy.filter(({ ruleCode }) => ruleCode === "goal_stale").map((alert) => [alert.laneId, alert]));
-    const lastLaneUpdate = ({ goal, lane }) => goal?.updatedAt ?? lane.createdAt;
-    const quiet = active.filter((entry) => !entry.blocker && now - Date.parse(lastLaneUpdate(entry)) > dayMs);
-    for (const { lane, blocker } of blocked) {
-      add("watch", blocker.label, {
-        href: "#lanes", summary: blocker.summary, at: blocker.at, timeLabel: "Blocked since",
-        owner: lane.name, laneSlug: lane.slug,
-      });
-    }
-    for (const entry of quiet) {
-      const { lane } = entry;
-      add("watch", "Lane quiet", {
-        href: "#lanes", summary: "This lane has gone over 24 hours without a goal update.",
-        at: lastLaneUpdate(entry), timeLabel: "Last update", detail: staleGoals.get(lane.id)?.detail,
-        owner: lane.name, laneSlug: lane.slug,
-      });
-    }
+    const quiet = active.filter(({ blocker, goal, lane }) => !blocker && now - Date.parse(goal?.updatedAt ?? lane.createdAt) > dayMs);
+    const laneIssues = [...blocked, ...quiet, ...policy.filter(({ detail }) => detail?.ownerPage === false)];
 
     for (const entry of sources) {
       const freshness = freshnessAge(entry, now);
@@ -3086,7 +3090,7 @@ dialog.fleet-inspector {
       const owner = ["semon", "spend"].includes(entry.group) ? "Semon" : "Ostrom";
       add("watch", label, {
         href: "#freshness-sheet", owner, detail: entry.detail, at: timestamp, timeLabel: "Last successful update",
-        summary: entry.error || (status === "error" ? `${name} reported an update error.` : `${name} is overdue for an update.`),
+        summary: entry.error || entry.cause || (status === "error" ? `${name} reported an update error.` : `${name} is overdue for an update.`),
         context: timestamp === null ? "No successful update recorded" : `Last successful update ${relative}`,
       });
     }
@@ -3106,12 +3110,11 @@ dialog.fleet-inspector {
       decision_delivery_failed: "Decision delivery failed", host_limits: "Host limit reached",
       registered_automation_only: "Unregistered automation",
     };
-    const staleLanes = new Set([...quiet, ...blocked].map(({ lane }) => lane.id));
     const lanes = entries.map(({ lane }) => lane);
     const budgets = new Set();
     for (const alert of policy) {
-      const { ruleCode, detail, laneId, summary, createdAt } = alert;
-      if (ruleCode === "goal_stale" && staleLanes.has(laneId)) continue;
+      const { ruleCode, detail, summary, createdAt } = alert;
+      if (detail?.ownerPage === false) continue;
       const tone = policySeverity(alert) === "err" ? "critical" : "watch";
       const isBudget = ruleCode === "budget_cap" || ruleCode === "budget_warning";
       if (isBudget) {
@@ -3119,7 +3122,7 @@ dialog.fleet-inspector {
         if (budgets.has(key)) continue;
         budgets.add(key);
       }
-      const lane = alertLane(alert, lanes) ?? lanes.find(({ slug }) => slug === detail?.laneSlug);
+      const lane = alertLane(alert, lanes);
       const prUrl = githubPr(`https://github.com/${detail?.repository}/pull/${detail?.number}`);
       const pr = prUrl ? { href: prUrl, number: detail.number } : undefined;
       const label = isBudget ? tone === "critical" ? "Budget cap reached" : "Spend near budget cap" : policyLabels[ruleCode] ?? pulseAlertName(ruleCode);
@@ -3134,7 +3137,7 @@ dialog.fleet-inspector {
     problems.sort((a, b) => pulseRank[b.tone] - pulseRank[a.tone]);
     const todaySpend = todayMetered(factory, now);
     const spendScope = todaySpendScope(factory, now);
-    return { problems,
+    return { problems, laneIssues,
       shipped: number(today?.shippedUnits), cost,
       metrics: [
         ["Today's spend", money(todaySpend), todaySpend === null
@@ -3204,18 +3207,19 @@ dialog.fleet-inspector {
       if (sameData(previous, key)) return;
       previous = key;
 
-      const { problems } = data;
+      const { problems, laneIssues } = data;
       const desktop = !compactQuery?.matches;
       const tone = pending.length ? "watch" : "all-clear";
       const headline = pending.length === 1 ? "1 thing needs you"
         : pending.length > 1 ? `${number(pending.length)} things need you` : "Nothing needs you";
       const shipping = data.shipped === "—" ? "No shipping data today" : `${data.shipped} shipped today`;
-      const laneStatus = problems.length
-        ? `lanes handling ${number(problems.length)} ${problems.length === 1 ? "issue" : "issues"}` : "all lanes clear";
       const hero = group("section", "pulse-hero",
         group("div", "pulse-verdict", pulseIcon(tone), group("div", "", el("h2", headline),
-          ...(pending.length ? [] : [el("p", `${shipping} · ${laneStatus}`)]))));
+          ...(pending.length ? [] : [el("p", laneIssues.length ? shipping : `${shipping} · all lanes clear`)]))));
       if (pending.length) hero.append(group("ul", "pulse-decisions", ...pending.map(pulseDecisionRow)));
+      if (laneIssues.length) {
+        hero.append(link(`Lanes handling ${number(laneIssues.length)} ${laneIssues.length === 1 ? "issue" : "issues"} ›`, "#lanes", "pulse-lane-issues"));
+      }
       hero.append(link("All decisions ›", "#decisions", "pulse-decisions-link"));
       hero.dataset.tone = tone;
       if (problems.length) {
@@ -3497,7 +3501,8 @@ dialog.fleet-inspector {
   function alertLane(alert, lanes) {
     return lanes.find(({ id }) => id === alert.laneId)
       ?? lanes.find(({ ownerAgentId }) => ownerAgentId && ownerAgentId === alert.detail?.agentId)
-      ?? repositoryLane(alert.detail?.repository, lanes);
+      ?? repositoryLane(alert.detail?.repository, lanes)
+      ?? lanes.find(({ slug }) => slug === alert.detail?.laneSlug);
   }
   const laneAlerts = (lane, lanes, alerts) => alerts.filter((alert) => alertLane(alert, lanes)?.id === lane.id);
   async function readOperations(healthPath = "/v1/health/summary") {
@@ -4246,7 +4251,7 @@ dialog.fleet-inspector {
     ]);
     const backlog = sources.reduce((total, { pendingBacklog }) => total + pendingBacklog, 0);
     return row(`${number(healthy)}/${number(active.length)} active healthy · ${lag}`, error ? "err" : warning ? "warn" : "good",
-      `${number(backlog)} pending backlog · ${warning ? [...causes].slice(0, 3).join(" · ") || "cause unknown" : "All active sources within 15m lag cap"}`);
+      [`${number(backlog)} pending backlog`, warning ? [...causes].slice(0, 3).join(" · ") || "cause unknown" : ""].filter(Boolean).join(" · "));
   }
   function pipelineFreshnessCard(dashboard, semonResult, audit) {
     const daemon = dashboard?.hostMetrics?.semonMaterializeDaemon;
@@ -5568,12 +5573,14 @@ dialog.fleet-inspector {
     const status = current?.status === "running" ? "Running" : current?.status === "waiting"
       ? inputWait(current) ? inputWaitLabel(current.wait, current.run) : sessionStatus(current.status, current.agent, current.wait) : "Idle";
     const alertCount = entry.alerts.length;
+    const staleGoal = goalAge(goal);
     const next = shortGoalTitle(blocker?.summary ?? laneSteps(goal, entry.decisions, entry.alerts).next);
     const progress = goalMetricValue(goal, { mode: "card" }) || (goal ? "Progress unavailable" : "No goal");
     const card = link("", laneHref(lane), `fleet-box fleet-card${blocker ? " fleet-attention" : ""}`);
     card.append(
       group("div", "fleet-card-head", el("h3", lane.name, "fleet-lane-title"), group("span", "fleet-card-badges",
         pill(status, current?.status === "waiting" ? "warn" : status === "Running" ? "good" : ""),
+        ...(staleGoal ? [staleGoal] : []),
         ...(alertCount ? [pill(`${number(alertCount)} ${alertCount === 1 ? "alert" : "alerts"}`, "warn")] : []))),
       el("p", headline, "fleet-card-goal"),
       group("div", "fleet-card-progress", el("strong", progress), ...(keyResults.length ? [goalResultList(keyResults)] : [])),
