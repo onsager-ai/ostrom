@@ -643,18 +643,18 @@ criteria:
           - uses: ui/click
             with: { locator: { css: '#lane-filter-menu [role="menuitem"]:text-is("Blocked")' } }
           - uses: ui/assert-element
-            with: { locator: { css: '#analytics-topbar-controls button.filter-reset.phone-only' }, expected: visible }
+            with: { locator: { css: '#analytics-topbar-controls button.filter-reset' }, expected: visible }
           - id: reopen
             uses: ui/navigate
             with: { url: $inputs.lanes_url }
           - uses: ui/assert-element
             with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane filter"]:has-text("Blocked")' }, expected: visible }
           - uses: ui/click
-            with: { locator: { css: '#analytics-topbar-controls button.filter-reset.phone-only' } }
+            with: { locator: { css: '#analytics-topbar-controls button.filter-reset' } }
           - uses: ui/assert-element
             with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane filter"]:has-text("Active")' }, expected: visible }
           - uses: ui/assert-element
-            with: { locator: { css: '#analytics-topbar-controls button.filter-reset.phone-only' }, expected: hidden }
+            with: { locator: { css: '#analytics-topbar-controls button.filter-reset' }, expected: hidden }
           - *settled
           - *console
         assertions:
