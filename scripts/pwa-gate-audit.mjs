@@ -588,7 +588,7 @@ await writeJson("ci-journey-summary.json", {
     [browser, sizes.map(([width, height]) => ({ width, height, colorSchemes }))])),
   timeZone,
   journeys: {
-    chromium: { report: "audit.json", widths: chromiumJourneyViewports.map(([width]) => width) },
+    chromium: { report: "audit.json", widths: journeyViewports.map(([width]) => width) },
     webkit: { report: "webkit-audit.json", widths: journeyViewports.map(([width]) => width) },
   },
   verdict: passed ? "pass" : "fail",
