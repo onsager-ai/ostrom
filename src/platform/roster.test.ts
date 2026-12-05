@@ -23,7 +23,7 @@ async function fixture(t: TestContext, options: NodeJS.ProcessEnv = {}) {
   const socketPath = join(dir, "platform.sock");
   const now = new Date();
   let clock = now;
-  const env = { XDG_RUNTIME_DIR: dir, XDG_STATE_HOME: dir, T3CODE_THREAD_ID: "fixture-operator", ...options };
+  const env = { XDG_RUNTIME_DIR: dir, XDG_STATE_HOME: dir, T3CODE_THREAD_ID: "fixture-operator", OSTROM_MCP_WRITES: "1", ...options };
   const store = PlatformStore.open(":memory:", { ...loadPlatformDisplayConfig(env), now: () => clock });
   const server = await startPlatformApiServer({ store, socketPath, env });
   t.after(async () => {
@@ -56,6 +56,27 @@ async function fixture(t: TestContext, options: NodeJS.ProcessEnv = {}) {
   return { store, client: new PlatformApiClient(socketPath), now, setClock: (hoursAgo: number) => { clock = at(hoursAgo); },
     at, cli, cliJson, call, mcp };
 }
+
+test("operator MCP keeps roster reads available while writes are disabled by default", async () => {
+  const store = PlatformStore.open(":memory:");
+  try {
+    const handle = createOperatorMcpHandler({ store, env: { T3CODE_THREAD_ID: "fixture-operator" } });
+    const listed = await handle({ jsonrpc: "2.0", id: 1, method: "tools/list" }) as {
+      result: { tools: { name: string }[] };
+    };
+    const names = listed.result.tools.map(({ name }) => name);
+    for (const name of ["lane_checkin", "roster_render_peers", "lane_nudge_candidates"]) assert(names.includes(name));
+    assert(!names.includes("lane_set"));
+
+    const called = await handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "lane_set", arguments: {} } }) as {
+      result: { isError: boolean; content: { text: string }[] };
+    };
+    assert.equal(called.result.isError, true);
+    assert.equal(JSON.parse(called.result.content[0]!.text).code, "mcp_writes_disabled");
+  } finally {
+    store.close();
+  }
+});
 
 test("roster upserts share owner resolution, validation and write audit across CLI, HTTP and MCP", async (t) => {
   const { store, client, cliJson, call, mcp } = await fixture(t);

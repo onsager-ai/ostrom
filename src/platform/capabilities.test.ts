@@ -188,6 +188,7 @@ test("operator MCP is read-only by default and rejects identity arguments", asyn
   const writeHandle = createOperatorMcpHandler({ store, env: { OSTROM_MCP_WRITES: "1" } });
   const { execute: executeWrite } = toolClient(writeHandle);
   assert.deepEqual(await writeHandle(rpc("tools/list")), { jsonrpc: "2.0", id: 1, result: { tools: operatorTools } });
+  assert.equal((await toolClient(writeHandle).error("checkpoint_add", { kind: "ack", summary: "Seen" })).code, "caller_identity_required");
   for (const field of callerIdentityFields) {
     const reply = await executeWrite("checkpoint_add", { kind: "ack", summary: "Seen", [field]: "spoofed" });
     assert.equal(reply.error?.code, -32602);
