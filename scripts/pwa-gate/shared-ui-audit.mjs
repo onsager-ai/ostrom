@@ -8,9 +8,10 @@ import { navigationDrills } from "./navigation-cases.mjs";
 
 const [, , origin, output, headSha] = process.argv;
 const { DUHEM_SIDECAR_DIR, PWA_GATE_FIXTURE, PWA_SHARED_UI_CHECKER } = process.env;
-const { chromium } = await import(pathToFileURL(join(DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs")).href);
+const { chromium, devices, webkit } = await import(pathToFileURL(join(DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs")).href);
 const {
-  assertIcons, assertRouteCoverage, assertSharedShell, assertTopbar, assertTopbarAlignment,
+  assertBottomBarClearance, assertIcons, assertMobileTabs, assertRouteCoverage,
+  assertSharedShell, assertTopbar, assertTopbarAlignment,
 } = await import(pathToFileURL(PWA_SHARED_UI_CHECKER).href);
 
 const fixture = validateSanitizedFixture(JSON.parse(await readFile(PWA_GATE_FIXTURE, "utf8")));
@@ -18,6 +19,12 @@ const canonicalRoutes = await canonicalPages();
 const viewports = [[360, 800], [390, 844], [430, 932], [728, 900], [1280, 900]];
 const colorSchemes = ["light", "dark"];
 const iconSet = "ostrom";
+const bottomBarDesign = {
+  controlSelector: ":scope > :is(a, button)",
+  normalPadding: 4,
+  controlPadding: 4,
+};
+const simulatedIPhoneInset = 34;
 const chromeSelectors = [
   "#app", ".topbar", "#page-title", "#breadcrumbs", "#sidebar",
   "#rail-nav", "#rail-secondary", "#mobile-nav", "#more-popover",
@@ -64,11 +71,58 @@ async function chromeEvidence(page) {
   });
 }
 
-async function visit(browser, route, viewport, colorScheme, earlierBars) {
+async function bottomBarGeometry(page) {
+  return page.evaluate(() => {
+    const read = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      const box = element.getBoundingClientRect();
+      return {
+        bottom: box.bottom,
+        height: box.height,
+        paddingBottom: style.paddingBottom,
+        scrollPaddingBottom: style.scrollPaddingBottom,
+      };
+    };
+    return {
+      layoutViewportBottom: document.documentElement.clientHeight,
+      visualViewportBottom: visualViewport ? visualViewport.offsetTop + visualViewport.height : null,
+      html: read("html"),
+      body: read("body"),
+      shell: read("#app"),
+      routeOutlet: read("#view"),
+      bar: read("#mobile-nav"),
+    };
+  });
+}
+
+async function checkBottomBar(page, result) {
+  const bar = page.locator("#mobile-nav");
+  const measure = async (scope, options) => ({
+    measurements: await check(result, scope, () => assertBottomBarClearance(bar, options)),
+    geometry: page.viewportSize().width === 390 ? await bottomBarGeometry(page) : undefined,
+  });
+  result.bottomBar = { browserEnv: await measure("bottom bar clearance (browser inset)", bottomBarDesign) };
+  if (page.viewportSize().width !== 390) return;
+
+  const insetStyle = await page.addStyleTag({
+    content: `:root { --tabbar-inset: ${simulatedIPhoneInset}px !important; }`,
+  });
+  try {
+    result.bottomBar.simulated = await measure("bottom bar clearance (simulated 34 px inset)", {
+      ...bottomBarDesign, simulatedInset: simulatedIPhoneInset,
+    });
+  } finally {
+    await insetStyle.evaluate((element) => element.remove());
+  }
+}
+
+async function visit(browser, route, viewport, colorScheme, earlierBars, deviceOptions = {}) {
   const { hash, view } = route;
   const result = { hash, view, reached: false, failures: [] };
   const page = await browser.newPage({
-    viewport, colorScheme, timezoneId: fixture.timeZone, locale: "en-US",
+    ...deviceOptions, viewport, colorScheme, timezoneId: fixture.timeZone, locale: "en-US",
   });
   page.setDefaultTimeout(8_000);
   try {
@@ -108,11 +162,15 @@ async function visit(browser, route, viewport, colorScheme, earlierBars) {
       await check(result, "section heading icons", () => assertIcons(headings, { set: iconSet }));
     }
     if (viewport.width < 1024) {
-      const tabs = page.locator("#mobile-nav > :is(a, button)");
-      await check(result, "mobile tab icons and labels", () => assertIcons(tabs, { set: iconSet, tabs: true }));
+      await checkBottomBar(page, result);
+      const mobileNav = page.locator("#mobile-nav");
+      const tabs = mobileNav.locator(bottomBarDesign.controlSelector);
+      const more = mobileNav.getByRole("button", { name: "More", exact: true });
+      const menu = page.locator("#more-popover");
+      await check(result, "mobile tab icons and labels", () =>
+        assertMobileTabs(tabs, { set: iconSet, overflow: { trigger: more, panel: menu, name: "More" } }));
       await check(result, "mobile menu icons", async () => {
-        await page.locator("#mobile-nav").getByRole("button", { name: "More", exact: true }).click();
-        const menu = page.locator("#more-popover");
+        if (!await menu.isVisible()) await more.click();
         await assertIcons(menu.getByRole("menuitem"), { set: iconSet });
       });
     } else {
@@ -125,7 +183,12 @@ async function visit(browser, route, viewport, colorScheme, earlierBars) {
   }
 }
 
-const report = { headSha, checkerSha: process.env.PWA_SHARED_UI_CHECKER_SHA, canonicalRoutes, matrix: [] };
+const report = {
+  headSha, checkerSha: process.env.PWA_SHARED_UI_CHECKER_SHA, canonicalRoutes, matrix: [],
+  iPhoneWebKitReplay: [],
+  insetSimulation: { selector: ":root", property: "--tabbar-inset", cssPixels: simulatedIPhoneInset },
+  installedIPhoneEvidence: "pending owner look",
+};
 const browser = await chromium.launch();
 try {
   for (const [width, height] of viewports) {
@@ -143,7 +206,7 @@ try {
       report.matrix.push(group);
 
       const failures = group.routes.filter((route) => route.failures.length);
-      console.log(`UI-25/UI-26 ${width}px ${colorScheme}: ${group.routes.length - failures.length}/${group.routes.length} routes passed`);
+      console.log(`UI-12/UI-25/UI-26 Chromium ${width}px ${colorScheme}: ${group.routes.length - failures.length}/${group.routes.length} routes passed`);
       for (const { scope, message } of group.failures) console.error(`  ${scope}: ${message}`);
       const findings = new Map();
       for (const route of failures) {
@@ -162,7 +225,30 @@ try {
 } finally {
   await browser.close();
 }
+// Desktop WebKit with the Playwright iPhone profile still has no installed
+// Home Screen viewport or hardware inset. The CSS input above is synthetic.
+const iPhone = devices["iPhone 13"];
+const iPhoneOptions = {
+  deviceScaleFactor: iPhone.deviceScaleFactor,
+  hasTouch: iPhone.hasTouch,
+  isMobile: iPhone.isMobile,
+  userAgent: iPhone.userAgent,
+};
+const iPhoneBrowser = await webkit.launch();
+try {
+  for (const colorScheme of colorSchemes) {
+    const result = await visit(iPhoneBrowser, routeCases.find(({ hash }) => hash === "#home"),
+      iPhone.viewport, colorScheme, new Map(), iPhoneOptions);
+    report.iPhoneWebKitReplay.push({ colorScheme, ...result });
+    console.log(`UI-12/UI-26 WebKit iPhone replay ${colorScheme}: ${result.failures.length ? "fail" : "pass"}`);
+    for (const { scope, message } of result.failures) console.error(`  ${scope}: ${message}`);
+  }
+} finally {
+  await iPhoneBrowser.close();
+}
+
 report.passed = report.matrix.every(({ failures, routes }) =>
-  failures.length === 0 && routes.every((route) => route.failures.length === 0));
+  failures.length === 0 && routes.every((route) => route.failures.length === 0)) &&
+  report.iPhoneWebKitReplay.every(({ failures }) => failures.length === 0);
 await writeFile(join(output, "shared-ui-audit.json"), `${JSON.stringify(report, null, 2)}\n`);
 if (!report.passed) process.exitCode = 1;

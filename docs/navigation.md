@@ -34,6 +34,27 @@ Lane, decision and Adoption item names appear as data loads. The Session Inspect
 return to the sheet. Control tab switches and desktop Settings section switches replace the
 current history entry.
 
+## Mobile tab bar release check
+
+When a physical iPhone is unavailable, run the release candidate on build-sg using WebKit's
+iPhone profile at 390 CSS px in light and dark. Run the default browser-inset check, then set
+`:root { --tabbar-inset: 34px !important; }` for the 34 CSS px replay. Record the candidate SHA,
+profile, themes, browser and simulated inset, and the selector and CSS value used for simulation.
+Use the shared UI-12 and UI-26 results from the PWA gate for the bar.
+
+For the 34 CSS px replay, the bar ends at the viewport bottom. Computed bar padding and the
+distance from the lowest control to the bar edge are 38 CSS px, allowing the shared UI-12
+tolerance in either direction. The lowest rendered label or icon sits a further 4 CSS px above
+the control edge. Verify the document, body, and shell add no second inset to the fixed bar
+clearance. The route outlet may reserve scrolling space for its last row. Home, Lanes, and
+Analytics each have an icon and a readable single-line label. An icon-only More is acceptable
+when it is accessible and opens secondary navigation.
+
+Record the installed check as **pending owner look**. The owner checks the installed app
+during normal use after release, with the result tracked in Coase's 01:00 UTC digest. If the
+owner still sees the gap, Ostrom prepares the 14 CSS px cap variant and Duhem verifies it
+before promotion. The default release check uses the full OS inset.
+
 ## Existing links
 
 `#overview`, `#report`, and `#digests` open Home. `#more` opens Settings.
