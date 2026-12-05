@@ -46,16 +46,18 @@ S is up to one day of work, M is two to three days, and L is four or more days. 
 
 ## 3. Hardcoded and personal values inventory
 
-The audit summary gives the counts below. An em dash indicates an unavailable count. The categories count references or files as indicated and may overlap.
+The codebase scan at `2ec299704b54447342bed7cd47d9bae02b754c53` counted references across all git-tracked files, excluding `node_modules/`, `.git/` and `package-lock.json`. Buckets are Runtime (`src/`, `deploy/`, `scripts/`, `apps/`, `contrib/`, excluding tests, fixtures and `pwa-gate`), Docs (`docs/`, root documentation and license files, and `*/README.md`), Tests (test and fixture files, `fixtures/`, `__snapshots__/`, `qa/` and `scripts/pwa-gate*`), and Other (`.github/`, `.agents/`). Categories can overlap.
 
 | Scanned category | Total | Runtime | Docs | Tests | Other | Classification |
-| --- | --- | --- | --- | --- | --- | --- |
-| Internal hosts and IPs | 24 | 0 | 14 | 10 | 0 | References. Docs on the install path need generic examples. |
-| Personal names, handles and identifiers | — | — | 13 | — | — | Doc references. Runtime examples are listed below. |
-| Legacy screenshots with real sandbox identifiers | 11 | 0 | 11 | 0 | 0 | PNG files in `docs/e2e-m3/`. Replace public screenshots with synthetic captures. |
-| Internal Semon URLs in status-card snapshots | 11 | 0 | 0 | 11 | 0 | Snapshot files, counted once per file. |
-| Personal repository aliases and product defaults | — | — | — | — | — | Runtime behavior and sample configuration. |
-| Internal team, tooling and deployment assumptions | — | — | — | — | — | Runtime policy, UI defaults and maintainer-only deployment setup. |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Internal team & lane names (excluding Semon) | 377 | 82 | 124 | 164 | 7 | Runtime blockers (UI alert owners, internal deploy reviewer gate, mandatory Chief PM policy) plus optional adoption config. |
+| Semon references (binary, port 4823, SQLite/rollup/materialize) | 1,540 | 607 | 94 | 839 | 0 | Partial runtime coupling (`ostromd` default Watchdog, host-metrics unit/rule, pricing-pilot script, Cost/Tasks/Quality UI cards). |
+| Internal hostnames and Tailscale IPs | 24 | 0 | 14 | 10 | 0 | Doc and test hygiene only (zero runtime references). |
+| Personal handles, emails and domains | 117 | 9 | 13 | 94 | 1 | Runtime blockers (digest owner filter, repo aliases, lane-detail aliases, Cloudflare Access domain regex). |
+| Organization and operational domains (`onsager.ai`, `onsager-ai`, bundle IDs) | 267 | 16 | 138 | 106 | 7 | Runtime blockers in digest owner filter, deploy scripts, adoption defaults, and iOS bundle ID; docs/links elsewhere. |
+| Internal policy, AWB tooling and `/home/` paths | 48 | 13 | 10 | 25 | 0 | Runtime leaks (`team-policy.md` in migrations, `AWB` CLI text, pricing-pilot script). Zero matches for `peers.md` or `workbench-personal`. |
+
+- **Non-text/file inventories.** `11` legacy `docs/e2e-m3/*.png` captures contain real sandbox handles/UUIDs and should be replaced with synthetic PWA captures; `11` `src/github/__snapshots__/status-card-*.md` snapshot files contain internal Semon URLs.
 
 - **Repository and product defaults.** Remove the three-owner filter in `src/platform/digest-cost-lines.ts:98`. Make aliases and product defaults configurable in `src/platform/repo-aliases.ts:2-4`, `src/platform/lane-detail.ts:9-10`, `src/platform/dashboard-v2.html:3493`, `src/platform/dashboard.html:262` and `contrib/adoption/products.json:3-8`. The iOS bundle ID in `apps/ios/app.json:9` is outside the platform launch path.
 - **Operator and benchmark defaults.** Read names and baselines from the installation or omit them from the UI. See `src/platform/dashboard-v2.html:1364,3001,3017,3030,3039,3126,4012,4173,4828` and `src/platform/store.ts:80-82`.
