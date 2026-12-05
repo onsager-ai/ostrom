@@ -179,7 +179,7 @@ a { color: inherit; text-decoration: none }
   .inline-header > h2 { font-size: 17px }
   .topbar:has(.lane-inspect) #page-title { white-space: normal; overflow-wrap: anywhere; max-height: 2.3em }
   .topbar .topology-phone-select { width: min(190px, 49vw); min-width: 0 }
-  .topbar .topology-phone-select select { min-height: 44px; font-size: 15px }
+  .topbar .topology-phone-select select { min-height: 44px; font-size: 16px }
   .digest-copy { padding-inline: 8px }
   .factory-activity-head .trend-controls { flex: none; flex-wrap: nowrap; gap: 4px }
   .factory-activity-head .trend-controls button { padding-inline: 6px; font-size: 15px }
@@ -4423,9 +4423,14 @@ dialog.fleet-inspector {
     return picker;
   }
   function topbarMenu(picker, asTitle = false) {
+    const previous = analyticsTopbar;
+    analyticsTopbar = {
+      ...previous,
+      ...(asTitle ? { trigger: picker.trigger } : {}),
+      close: () => { previous?.close?.(); picker.close(false); },
+    };
     if (asTitle) {
       analyticsTopbarView.append(picker.control);
-      analyticsTopbar = { trigger: picker.trigger, close: () => picker.close(false) };
     } else {
       analyticsTopbarControls.className = "analytics-topbar-controls phone-inline-controls";
       analyticsTopbarControls.append(picker.control);
@@ -5078,7 +5083,7 @@ dialog.fleet-inspector {
       if (itemKind === "decision") {
         const active = decisions.find(({ id }) => id === itemId);
         if (active) tab = active.status === "pending" || active.status === "deferred" ? active.status : "resolved";
-        for (const [index, control] of [...tabs.children].entries()) control.setAttribute("aria-pressed", String(folders[index][0] === tab));
+        folderControls.select(tab);
       }
       renderInbox();
     });
@@ -7303,7 +7308,7 @@ dialog.fleet-inspector {
   }
 
   function settingsView(target, { section } = {}) {
-    const mobile = phoneQuery.matches;
+    const mobile = Boolean(phoneQuery?.matches);
     const active = section ?? "appearance";
     const healthHint = el("span", "", "val");
     const pageRow = (page, value) => {

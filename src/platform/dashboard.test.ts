@@ -3340,7 +3340,7 @@ test("lane checkpoints are newest first, filter by kind, and keep evidence links
   const feed = browser.element("view").querySelector(".lane-feed");
   assert.ok(feed);
   assert(browser.calls.some(({ path: url }) => url === path));
-  assert.match(previewText(feed), /Checkpoints Append-only log · 5/);
+  assert.match(previewText(feed), /^Checkpoints\b.*Append-only log · 5/);
   const rows = previewNodes(feed).filter(({ tag }) => tag === "article");
   assert.match(previewText(rows[0]!), /Shipped .*<b>Candidate shipped<\/b> re=release-12/);
   assert.match(previewText(feed), /ETA .*Ready tomorrow Ack .*Review received/);
@@ -4449,7 +4449,7 @@ test("Duhem #8 Lanes and Lane detail display readable metric units and key resul
   await browserTurn();
   const goalCard = previewNodes(view).find(({ className }) => className.includes("weekly-goal"));
   assert(goalCard);
-  assert.match(previewText(goalCard), /^Weekly Goal Week of 2026-11-30 Approved 66%/);
+  assert.match(previewText(goalCard), /^Weekly Goal Waiting on Worker Week of 2026-11-30 Approved 66%/);
   assert.doesNotMatch(previewText(goalCard), /on track/);
   assert(previewNodes(goalCard).some(({ className }) => className === "bar-fill"));
   assertGoalDisclosure(goalCard);

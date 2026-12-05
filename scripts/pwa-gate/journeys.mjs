@@ -708,7 +708,7 @@ async function navigationAndMobileControls(page, { phone }) {
       if (direct) {
         const directUrl = new URL(hash, url);
         directUrl.searchParams.set("direct", hash.slice(1));
-        await page.goto(directUrl);
+        await page.goto(directUrl.href);
         await at(page, hash, key);
       } else {
         await enter("#home");
