@@ -310,19 +310,50 @@ async function assertFeedLayout(page, selector) {
   assert.deepEqual(findings, { overflow: false, clipped: [] });
 }
 
-async function wave3Feeds(page) {
-  const strip = link(page, /2 active announcements.*Action/s);
-  await strip.click();
-  await at(page, "#lanes");
+async function wave3Feeds(page, { phone }) {
+  const strip = page.locator('.announcement-strip[href="#lanes"]');
+  const lane = page.locator('.fleet-card[href="#lane/release-engineering"]');
+  const laneHash = "#lane/release-engineering";
+
+  async function openBulletin() {
+    await strip.waitFor();
+    if (phone) await openHomeAlerts(page);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await strip.click({ trial: true });
+    const originY = await page.evaluate(() => window.scrollY);
+    assert(!phone || originY > 2, `Home should be scrolled at the announcement strip (scrollY ${originY})`);
+    await strip.click();
+    await at(page, "#lanes");
+    return originY;
+  }
+
+  async function openLane() {
+    await lane.click();
+    await at(page, laneHash, "lane-detail");
+  }
+
+  async function returnHome(kind, originY) {
+    await pressBack(page, kind, "Lanes");
+    await at(page, "#lanes");
+    await pressBack(page, kind, "Home");
+    await at(page, "#home");
+    await strip.waitFor();
+    await page.waitForFunction((y) => Math.abs(window.scrollY - y) <= 2, originY);
+  }
+
+  assert.match(await strip.innerText(), /2 active announcements.*Action/s);
+  const appOriginY = await openBulletin();
   const bulletin = heading(page, "Announcements").locator("..");
   await bulletin.getByText("Pulled by lanes on wake", { exact: true }).waitFor();
-  await bulletin.getByText("1/1 lanes read", { exact: true }).waitFor();
-  await bulletin.getByText("1/4 lanes read", { exact: true }).waitFor();
+  for (const [scope, readership] of [["Documentation", "1/1 lanes read"], ["All lanes", "1/4 lanes read"]]) {
+    await bulletin.locator("article .lineup")
+      .filter({ has: page.getByText(scope, { exact: true }) })
+      .filter({ has: page.getByText(readership, { exact: true }) })
+      .waitFor();
+  }
   await assertFeedLayout(page, ".lane-feed");
 
-  const lane = page.locator('.fleet-card[href="#lane/release-engineering"]');
-  await lane.click();
-  await at(page, "#lane/release-engineering", "lane-detail");
+  await openLane();
   const checkpoints = heading(page, "Checkpoints").locator("..");
   const filters = checkpoints.getByRole("group", { name: "Checkpoint filter" });
   const shipped = checkpoints.getByText("Complete mobile QA", { exact: true });
@@ -342,6 +373,36 @@ async function wave3Feeds(page) {
   await shipped.waitFor();
   await status.waitFor();
   await assertFeedLayout(page, ".lane-feed");
+
+  await button(filters, "Shipped").click();
+  const evidence = checkpoints.locator("article")
+    .filter({ has: page.getByText("Complete mobile QA", { exact: true }) })
+    .getByRole("link");
+  const url = await evidence.getAttribute("href");
+  assert.match(url ?? "", /^https:\/\/example\.test\//);
+  assert.equal(await evidence.getAttribute("target"), "_blank");
+  assert.equal(await evidence.getAttribute("rel"), "noopener noreferrer");
+  const context = page.context();
+  await context.route(url, (route) => route.fulfill({ contentType: "text/html", body: "<h1>Checkpoint evidence</h1>" }));
+  let popup;
+  try {
+    [popup] = await Promise.all([context.waitForEvent("page"), evidence.click()]);
+    await popup.waitForURL(url);
+    await heading(popup, "Checkpoint evidence").waitFor();
+  } finally {
+    if (popup && !popup.isClosed()) await popup.close();
+  }
+
+  await at(page, laneHash, "lane-detail");
+  await filters.getByRole("button", { name: "Shipped", exact: true, pressed: true }).waitFor();
+  await shipped.waitFor();
+  await status.waitFor({ state: "hidden" });
+
+  await returnHome("app", appOriginY);
+  const browserOriginY = await openBulletin();
+  await openLane();
+  await returnHome("browser", browserOriginY);
+  await page.evaluate(() => window.scrollTo(0, 0));
 }
 
 async function uptimeAndBack(page) {
