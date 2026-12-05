@@ -652,8 +652,8 @@ export async function startPlatformApiServer({
     console.error("Hayek routes disabled due to invalid Cloudflare Access configuration.", (error as Error).message);
   }
   const hayekWriteReplay = new Map<string, number>();
-  function consumeHayekWrite(requestIds: string[] | undefined, claims: Exclude<AccessClaims, false>,
-    route: string, decisionId: string, action: string): void {
+  function prepareHayekWriteReplay(requestIds: string[] | undefined, claims: Exclude<AccessClaims, false>,
+    route: string, decisionId: string, action: string): () => void {
     const time = now();
     if (claims.exp !== undefined && claims.exp <= time / 1000) throw new PlatformForbiddenError("Forbidden");
     const requestId = requestIds?.[0];
@@ -664,7 +664,6 @@ export async function startPlatformApiServer({
     const keys: string[] = [];
     if (requestId !== undefined) keys.push(`request:${sha256Hex(requestId)}`);
     if (claims.jti) keys.push(`jwt:${sha256Hex(JSON.stringify([route, decisionId, action, claims.jti]))}`);
-    if (keys.length === 0) return;
     for (const [key, expiry] of hayekWriteReplay) {
       if (expiry <= time) hayekWriteReplay.delete(key);
     }
@@ -674,7 +673,7 @@ export async function startPlatformApiServer({
     // Retain live entries when full so earlier requests cannot be replayed.
     if (hayekWriteReplay.size + keys.length > 10_000) throw new PlatformApiError(503, "Hayek replay cache is full");
     const expiry = claims.exp === undefined ? time + 10 * 60_000 : Math.min(claims.exp * 1000, time + 86_400_000);
-    for (const key of keys) hayekWriteReplay.set(key, expiry);
+    return () => { for (const key of keys) hayekWriteReplay.set(key, expiry); };
   }
   function authenticate(claims: AccessClaims | undefined, decisionWrite = false): string | OwnerIdentity | M4WritePolicyError {
     if (decisionWrite) {
@@ -790,11 +789,12 @@ export async function startPlatformApiServer({
         const route = `/v1/${pathname.slice(hayekPrefix.length)}`;
         if (!isOwnerDecisionWrite(route, body.action)) throw new PlatformValidationError("invalid decision ID");
         const decisionId = route === "/v1/m4/confirmations"
-          ? (typeof body.decisionId === "string" ? body.decisionId : "")
+          ? (typeof body.decisionId === "string" ? body.decisionId.trim() : "")
           : decodeURIComponent(route.match(/^\/v1\/m4\/decisions\/([^/]+)\/resolve$/)?.[1] ?? "");
-        consumeHayekWrite(headers[hayekRequestIdHeader], claims, route, decisionId,
+        const commitReplay = prepareHayekWriteReplay(headers[hayekRequestIdHeader], claims, route, decisionId,
           typeof body.action === "string" ? body.action : "");
         const result = await control.write(route, body, owner, "hayek");
+        commitReplay();
         if (route !== "/v1/m4/confirmations") decisionOutbox?.wake();
         return reply(response, 200, result);
       }

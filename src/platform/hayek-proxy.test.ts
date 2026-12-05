@@ -153,6 +153,9 @@ test("Hayek proxy authenticates a pinned owner and exposes only decision reads a
       assert.equal((await sendRequest("POST", confirmations, credentials, approval)).status, 403);
     }
   }
+  for (const missing of [{ email: undefined }, { sub: undefined }]) {
+    assert.equal((await proxy("GET", list, { [hayekAssertionHeader]: f.hayekToken(missing) })).status, 403);
+  }
   const noHayek = await f.dashboard(false);
   const headers = { ...mainHeader, [hayekAssertionHeader]: valid };
   assert.equal((await noHayek("GET", list, headers)).status, 403);
@@ -239,6 +242,27 @@ test("Hayek JWT jti scopes to decision actions while request IDs remain globally
     { action: "decision_approve", decisionId: decisions[1]!.id });
   assert.equal(requestReplay.status, 409);
   assert.equal(JSON.parse(requestReplay.body).code, "replay_detected");
+});
+
+test("Hayek replay keys normalize decision IDs and commit only after successful writes", async (t) => {
+  const f = await fixture(t);
+  const proxy = await f.dashboard();
+  const decision = f.store.createDecision({ ...decisionInput, id: "trimmed-id" });
+  const headers = { [hayekAssertionHeader]: f.hayekToken({ jti: "normalized-jti", exp: f.now() / 1000 + 60 }) };
+  const body = { action: "decision_approve", decisionId: decision.id };
+  assert.equal((await proxy("POST", confirmations, headers, body)).status, 200);
+  const padded = await proxy("POST", confirmations, headers, { ...body, decisionId: ` ${decision.id} ` });
+  assert.equal(padded.status, 409);
+  assert.equal(JSON.parse(padded.body).code, "replay_detected");
+
+  const retryDecision = f.store.createDecision({ ...decisionInput, id: "retry-id" });
+  const retryHeaders = { [hayekAssertionHeader]: f.hayekToken({ jti: "retry-jti", exp: f.now() / 1000 + 60 }) };
+  const missing = await proxy("POST", confirmations, retryHeaders,
+    { action: "decision_approve", decisionId: "missing-decision" });
+  assert.equal(missing.status, 404);
+  const retry = await proxy("POST", confirmations, retryHeaders,
+    { action: "decision_approve", decisionId: retryDecision.id });
+  assert.equal(retry.status, 200, retry.body);
 });
 
 test("Hayek fails closed on the socket with missing configuration or an unpinned owner", async (t) => {

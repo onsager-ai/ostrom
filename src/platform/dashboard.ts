@@ -195,7 +195,8 @@ export async function startPlatformDashboard({
           !trusted(host, origin)) return send(outgoing, 403, "Forbidden");
       const assertions = incoming.headersDistinct[hayekAssertionHeader];
       const assertion = assertions?.[0];
-      if (assertion === undefined || !(await verifyHayekAccess?.(assertions))) return send(outgoing, 403, "Forbidden");
+      const claims = assertion === undefined ? false : await verifyHayekAccess?.(assertions);
+      if (!claims || !claims.email?.trim() || !claims.sub) return send(outgoing, 403, "Forbidden");
       const requestIds = incoming.headersDistinct[hayekRequestIdHeader];
       if ((requestIds?.length ?? 0) > 1) return send(outgoing, 400, "Expected a single Hayek request ID");
       const hayek = { assertion, requestId: requestIds?.[0] };
@@ -213,7 +214,7 @@ export async function startPlatformDashboard({
         const body: unknown = JSON.parse(json);
         if (!isRecord(body)) return send(outgoing, 400, "Expected a JSON object");
         if (!hayekDecisionActionAllowed(pathname, body.action)) return send(outgoing, 403, "Forbidden");
-        return proxy(outgoing, path, gzip, { body: json, hayek });
+        return proxy(outgoing, path, gzip, { body: JSON.stringify(body), hayek });
       } catch {
         return send(outgoing, 400, "Invalid Hayek request");
       }
