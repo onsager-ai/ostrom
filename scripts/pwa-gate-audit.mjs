@@ -67,8 +67,8 @@ const flows = [
   }],
   ["lanes", "#lanes", async (page, label) => {
     if (label === "candidate") {
-      await page.locator('.pulse-stats a[href="#lanes"]').click();
-      await page.waitForURL((url) => url.hash === "#lanes");
+      await page.locator('.pulse-stats a[href^="#lanes"]').click();
+      await page.waitForURL((url) => url.hash.startsWith("#lanes"));
     }
     await page.getByText("Waiting on Worker", { exact: true }).waitFor();
     await page.getByText("Waiting on CI", { exact: true }).waitFor();

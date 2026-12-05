@@ -926,6 +926,8 @@ async function mobileControls(page, { phone }) {
 
 async function filterPersistence(page, { phone }) {
   const nav = page.locator(phone ? "#mobile-nav" : "#rail-nav");
+  const home = nav.locator('a[href="#home"]');
+  const lanes = nav.locator('a[href="#lanes"]');
   const openDecisions = async () => {
     if (phone) {
       await moreButton(page).click();
@@ -933,7 +935,7 @@ async function filterPersistence(page, { phone }) {
     } else await link(page.locator("#rail-secondary"), "Decisions").click();
   };
   const cases = [
-    ["lanes", "Lane filter", "Blocked", "Active", "filter", "blocked", () => link(nav, "Lanes").click()],
+    ["lanes", "Lane filter", "Blocked", "Active", "filter", "blocked", () => lanes.click()],
     ["decisions", "Decision folders", "Deferred", "Pending", "status", "deferred", openDecisions],
   ];
   for (const [surface, label, option, defaultOption, param, value, enter] of cases) {
@@ -953,7 +955,7 @@ async function filterPersistence(page, { phone }) {
     await page.reload();
     await at(page, expected, surface);
     await selected(option).waitFor();
-    await link(nav, "Home").click();
+    await home.click();
     await at(page, "#home");
     await enter();
     await at(page, expected, surface);
@@ -972,7 +974,7 @@ async function filterPersistence(page, { phone }) {
     await page.locator("#analytics-topbar-view .analytics-picker-btn").click();
     await page.locator("#analytics-mobile-tabs").getByRole("menuitem", { name, exact: true }).click();
   };
-  const analytics = link(nav, "Analytics");
+  const analytics = nav.locator('a[href="#analytics"]');
   await analytics.click();
   await at(page, "#analytics");
   await range("7d").click();
@@ -988,12 +990,12 @@ async function filterPersistence(page, { phone }) {
   await page.locator("#analytics-cost").waitFor();
   await analyticsTab("Delivery");
   await at(page, "#analytics?range=30d", "analytics");
-  await link(nav, "Home").click();
+  await home.click();
   await at(page, "#home");
   await analytics.click();
   await at(page, "#analytics?range=30d", "analytics");
   await range("30d").waitFor();
-  await link(nav, "Home").click();
+  await home.click();
   await at(page, "#home");
   await tile(page, "Today's spend").click();
   await at(page, "#analytics/cost?range=today&target=spend", "analytics");
@@ -1003,7 +1005,7 @@ async function filterPersistence(page, { phone }) {
   await range("7d").waitFor();
   await reset.waitFor({ state: "hidden" });
 
-  await link(nav, "Lanes").click();
+  await lanes.click();
   await at(page, "#lanes");
   const lane = "#lane/release-engineering";
   await page.locator(`.fleet-card[href="${lane}"]`).click();
@@ -1018,7 +1020,7 @@ async function filterPersistence(page, { phone }) {
   await page.reload();
   await at(page, filteredLane, "lane-detail");
   await checkpoint.filter({ hasText: "Shipped" }).waitFor();
-  await link(nav, "Home").click();
+  await home.click();
   await at(page, "#home");
   await pressBack(page, "browser");
   await at(page, filteredLane, "lane-detail");
@@ -1035,6 +1037,7 @@ async function filterPersistence(page, { phone }) {
 
 async function homeDrillins(page, { phone }) {
   const nav = page.locator(phone ? "#mobile-nav" : "#rail-nav");
+  const home = nav.locator('a[href="#home"]');
   async function lands(trigger, key, id, params, kind = "browser", alertRow) {
     const source = alertRow ?? trigger;
     await source.click({ trial: true });
@@ -1116,7 +1119,7 @@ async function homeDrillins(page, { phone }) {
 
   await page.evaluate(() => { location.hash = "#system?target=source:resolved-example"; });
   await view(page, "system").getByRole("status").filter({ hasText: /^This item was resolved$/ }).waitFor();
-  await link(nav, "Home").click();
+  await home.click();
   await at(page, "#home");
   await page.getByText("This item was resolved", { exact: true }).waitFor({ state: "hidden" });
 }
