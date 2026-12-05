@@ -4169,7 +4169,7 @@ test("Home repeated failure details name the lane and link directly to its pull 
   await browserTurn();
 
   const view = browser.element("view");
-  assert.equal(previewText(view.querySelector(".pulse-hero")!), "Nothing needs you 0 goals done · 2 PRs merged · all lanes clear All decisions ›");
+  assert.equal(previewText(view.querySelector(".pulse-hero")!), "Nothing needs you 0 goals done · 2 PRs merged today · all lanes clear All decisions ›");
   const disclosure = view.querySelector(".pulse-problems-btn");
   assert(disclosure);
   assert.equal(previewText(disclosure), "Repeated failures on semon #818 · Semon · Telemetry ›");
