@@ -741,6 +741,7 @@ dialog.fleet-inspector {
   .pulse-problems-wrap { order: 1 }
   .pulse-tiles { order: 2 }
   .pulse-stats { order: 3 }
+  .announcement-strip { order: 4 }
 }
 .pulse-lanes { display: none; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0; padding: 12px }
 .pulse-lanes-head, .pulse-lanes-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px }
@@ -5745,16 +5746,17 @@ dialog.fleet-inspector {
     const names = new Map(directory.map(({ lane }) => [lane.slug, lane.name]));
     const rows = announcements.map(({ priority, authorLaneName, createdAt, title, body,
       scopeLanes, readByLaneSlugs, readCount, targetLaneCount }) => {
-      const scoped = scopeLanes.length > 0;
+      const scope = [...new Set(scopeLanes)];
+      const scoped = scope.length > 0;
       const readers = new Set(readByLaneSlugs);
-      const scopedReadCount = scopeLanes.filter((slug) => readers.has(slug)).length;
+      const scopedReadCount = scope.filter((slug) => readers.has(slug)).length;
       const readLanes = scoped ? scopedReadCount : Math.min(readCount, targetLaneCount);
-      const targets = scoped ? scopeLanes.length : targetLaneCount;
+      const targets = scoped ? scope.length : targetLaneCount;
       return group("article", "ops-row",
         group("div", "lineup", priority === "action" ? pill("Action", "warn") : pill("Notice"),
           el("span", authorLaneName, "muted"), age(createdAt)),
         el("strong", title), el("p", body),
-        group("div", "lineup", note(scoped ? scopeLanes.map((slug) => names.get(slug) ?? slug).join(", ") : "All lanes"),
+        group("div", "lineup", note(scoped ? scope.map((slug) => names.get(slug) ?? slug).join(", ") : "All lanes"),
           note(`${readLanes}/${targets} lanes read`)));
     });
     const card = band("Announcements", note("Pulled by lanes on wake"), ...rows);
@@ -5766,7 +5768,7 @@ dialog.fleet-inspector {
   function evidenceTags(evidence) {
     const entries = evidence && typeof evidence === "object" && !Array.isArray(evidence)
       ? Object.entries(evidence) : asList(evidence).map((value) => ["", value]);
-    return entries.map(([key, value]) => {
+    return entries.filter(([, value]) => typeof value !== "string" || value.trim() !== "").map(([key, value]) => {
       const destination = safeHttpsUrl(value);
       const label = key ? `${key}: ` : "";
       if (!destination) return pill(label + (typeof value === "string" ? value : JSON.stringify(value)));
@@ -5786,7 +5788,7 @@ dialog.fleet-inspector {
       list.replaceChildren(...(matches.length ? matches.map(({ kind, createdAt, summary, refId, evidence }) => {
         const tone = kind === "shipped" ? "good" : kind === "blocked" ? "err" : "";
         const tags = [...(refId ? [pill(`re=${refId}`)] : []), ...evidenceTags(evidence)];
-        return group("article", "ops-row", group("div", "lineup", pill(checkpointLabels[kind], tone), age(createdAt)),
+        return group("article", "ops-row", group("div", "lineup", pill(checkpointLabels[kind] ?? words(kind), tone), age(createdAt)),
           el("p", summary), ...(tags.length ? [group("div", "lineup", ...tags)] : []));
       }) : [note(ordered.length ? "No checkpoints match this filter." : "No checkpoints logged yet.")]));
     }

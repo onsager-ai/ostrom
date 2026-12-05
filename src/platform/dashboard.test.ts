@@ -2922,9 +2922,9 @@ test("lane checkpoints are newest first, filter by kind, and keep evidence links
     const button = controlTestButton(feed, label);
     button.events.get("click")?.();
     assert.equal(button.getAttribute("aria-pressed"), "true");
-    const visible = previewNodes(feed).filter(({ tag }) => tag === "article");
+    const visible: PreviewTestElement[] = previewNodes(feed).filter(({ tag }) => tag === "article");
     assert.equal(visible.length, 1);
-    assert(previewText(visible[0]!).includes(text));
+    assert.equal(previewText(visible[0]!).includes(text), true);
   }
   controlTestButton(feed, "All").events.get("click")?.();
   assert.equal(previewNodes(feed).filter(({ tag }) => tag === "article").length, 5);
