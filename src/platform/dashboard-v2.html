@@ -2212,11 +2212,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       item.setAttribute("aria-label", label);
       if (page === "analytics") item.dataset.tab = page;
       const pageIcon = icon(page === "analytics" ? "factory" : page);
-      if (id === "mobile-nav") pageIcon.dataset.uiIcon = "ostrom";
+      if (id === "mobile-nav") pageIcon.setAttribute("data-ui-icon", "ostrom");
       item.append(pageIcon);
       if (id === "mobile-nav") {
         const text = el("span", label, "mobile-tab-label");
-        text.dataset.uiLabel = "";
+        text.setAttribute("data-ui-label", "");
         item.append(text);
       } else item.append(el("span", label, "rail-label"));
       if (page === "home") {
@@ -2232,7 +2232,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   moreButton.title = "More";
   moreButton.setAttribute("aria-label", "More");
   const moreIcon = icon("more");
-  moreIcon.dataset.uiIcon = "ostrom";
+  moreIcon.setAttribute("data-ui-icon", "ostrom");
   moreButton.append(moreIcon);
   byId("mobile-nav").append(moreButton);
   const moreLinks = Object.fromEntries(secondaryPages.map((page) => {
