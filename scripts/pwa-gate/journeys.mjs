@@ -177,13 +177,19 @@ async function ownerDecisionExpiry(page, { now }) {
     "Preview needs a pending owner decision to exercise confirmation expiry");
   const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
   const confirmationToken = "fixture-expired";
-  const context = page.context();
   const decisionsUrl = new URL(decisionsPath, page.url()).href;
-  await context.route((url) => url.href === decisionsUrl, (route) => route.fulfill({
-    json: decisions.map((decision) => decision.id === original.id ? { ...decision, expiresAt } : decision),
-  }));
-  await context.route("/v1/m4/confirmations", (route) => route.fulfill({ json: { confirmationToken } }));
-  await context.route(`/v1/m4/decisions/${encodeURIComponent(original.id)}/resolve`, (route) => route.fulfill({
+  const pendingDecisionsUrl = new URL("/v1/decisions?status=pending&authority=owner", page.url()).href;
+  const confirmationsUrl = new URL("/v1/m4/confirmations", page.url()).href;
+  const resolveUrl = new URL(`/v1/m4/decisions/${encodeURIComponent(original.id)}/resolve`, page.url()).href;
+  const expiresAtDecisions = decisions.map((decision) => decision.id === original.id ? { ...decision, expiresAt } : decision);
+  await page.route((url) => url.href === decisionsUrl || url.href === pendingDecisionsUrl, (route) => {
+    const list = new URL(route.request().url()).href === pendingDecisionsUrl
+      ? expiresAtDecisions.filter(({ status }) => status === "pending")
+      : expiresAtDecisions;
+    return route.fulfill({ json: list });
+  });
+  await page.route((url) => url.href === confirmationsUrl, (route) => route.fulfill({ json: { confirmationToken } }));
+  await page.route((url) => url.href === resolveUrl, (route) => route.fulfill({
     status: 410, json: { error: "Confirmation expired", code: "decision_expired" },
   }));
 
