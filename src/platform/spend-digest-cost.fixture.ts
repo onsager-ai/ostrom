@@ -66,3 +66,31 @@ export function semonDigestCostWithEstimates() {
       note: "End-of-day list estimate $288 at the current rate." },
   };
 }
+
+export function semonDigestCostWithBillingHeadline() {
+  return {
+    ...semonDigestCostWithEstimates(),
+    billing_headline: {
+      metered_cash: { today_usd: 0, prev_7d_daily_avg_usd: 0.0002,
+        routes: [{ route: "magpie:openrouter", today_usd: 0, prev_7d_daily_avg_usd: 0.0002 }] },
+      subscription_plans: [
+        { provider: "google_ai_ultra", label: "Google AI Ultra", monthly_usd: 250, daily_amortized_usd: 8.06, status: "recorded" },
+        ...["Copilot", "Kiro", "Codex"].map((label) => ({ provider: label.toLowerCase(), label,
+          monthly_usd: null, daily_amortized_usd: null, status: "price_not_recorded" })),
+      ],
+      subscription_list_equivalent: [
+        { route: "antigravity", label: "Antigravity", kind: "point", today_usd: 135.62, prev_7d_daily_avg_usd: 118.25 },
+        { route: "codex", label: "Codex", kind: "point", today_usd: 162.79, prev_7d_daily_avg_usd: 150.33 },
+        { route: "copilot", label: "Copilot", kind: "point", today_usd: 0, prev_7d_daily_avg_usd: null },
+        { route: "kiro", label: "Kiro", kind: "range", today_usd_min: 6.77, today_usd_max: 110.47,
+          prev_7d_daily_avg_usd_min: null, prev_7d_daily_avg_usd_max: null },
+      ],
+    },
+    quota_headroom: [
+      { provider: "copilot", label: "Copilot", summary: "98.1% used (1.9% remaining) until 2027-01-01",
+        used_pct: 98.1, remaining_pct: 1.9, reset_at_utc: "2027-01-01T00:00:00Z" },
+      { provider: "kiro", label: "Kiro", summary: "733.53 / 10,000 credits used (7.3%) until 2027-01-01",
+        used_pct: 7.3, remaining_pct: 92.7, reset_at_utc: "2027-01-01T00:00:00Z", credits_used: 733.53, credits_limit: 10000 },
+    ],
+  };
+}

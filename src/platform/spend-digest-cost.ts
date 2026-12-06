@@ -118,9 +118,73 @@ function usage(row: Record<string, unknown>, path: string) {
 
 export type DigestCostUsage = ReturnType<typeof usage>;
 
+function dailyUsd(row: Record<string, unknown>, path: string) {
+  return {
+    today_usd: field(row, "today_usd", nullable(amount), path),
+    prev_7d_daily_avg_usd: field(row, "prev_7d_daily_avg_usd", nullable(amount), path),
+  };
+}
+
+function parseBillingHeadline(value: unknown) {
+  const path = "billing_headline";
+  const headline = record(value, path);
+  const cashPath = `${path}.metered_cash`;
+  const cash = record(headline.metered_cash, cashPath);
+  return {
+    ...headline,
+    metered_cash: {
+      ...cash,
+      ...dailyUsd(cash, cashPath),
+      routes: rows(cash.routes, `${cashPath}.routes`, (row, path) => ({
+        ...row,
+        route: field(row, "route", text, path),
+        ...dailyUsd(row, path),
+      })),
+    },
+    subscription_plans: rows(headline.subscription_plans, `${path}.subscription_plans`, (row, path) => ({
+      ...row,
+      provider: field(row, "provider", text, path),
+      label: field(row, "label", text, path),
+      monthly_usd: field(row, "monthly_usd", nullable(amount), path),
+      daily_amortized_usd: field(row, "daily_amortized_usd", nullable(amount), path),
+      status: field(row, "status", (value) => value === "recorded" || value === "price_not_recorded", path),
+    })),
+    subscription_list_equivalent: rows(headline.subscription_list_equivalent, `${path}.subscription_list_equivalent`, (row, path) => {
+      const route = field(row, "route", text, path);
+      const label = field(row, "label", text, path);
+      const kind = field(row, "kind", (value) => value === "point" || value === "range", path);
+      return kind === "point" ? { ...row, route, label, kind: "point" as const, ...dailyUsd(row, path) } : {
+        ...row, route, label, kind: "range" as const,
+        today_usd_min: field(row, "today_usd_min", nullable(amount), path),
+        today_usd_max: field(row, "today_usd_max", nullable(amount), path),
+        prev_7d_daily_avg_usd_min: field(row, "prev_7d_daily_avg_usd_min", nullable(amount), path),
+        prev_7d_daily_avg_usd_max: field(row, "prev_7d_daily_avg_usd_max", nullable(amount), path),
+      };
+    }),
+  };
+}
+
+function parseQuotaHeadroom(value: unknown) {
+  return rows(value, "quota_headroom", (row, path) => ({
+    ...row,
+    provider: field(row, "provider", text, path),
+    label: field(row, "label", text, path),
+    summary: field(row, "summary", text, path),
+    used_pct: field(row, "used_pct", nullable(amount), path),
+    remaining_pct: field(row, "remaining_pct", nullable(amount), path),
+    reset_at_utc: field(row, "reset_at_utc", nullable(text), path),
+    ...(Object.hasOwn(row, "credits_used") ? { credits_used: field(row, "credits_used", nullable(amount), path) } : {}),
+    ...(Object.hasOwn(row, "credits_limit") ? { credits_limit: field(row, "credits_limit", nullable(amount), path) } : {}),
+  }));
+}
+
+export type SemonBillingHeadline = ReturnType<typeof parseBillingHeadline>;
+export type SemonQuotaHeadroom = ReturnType<typeof parseQuotaHeadroom>;
+
 // Semon scripts/pricing/digest_cost_readout.py at 064f53d0971af4d15bef6dbd16fe95a4f7857dec.
+// Billing headline and quota headroom were added at 24bce02a.
 export function parseSemonDigestCost(value: unknown) {
-  const report = record(value, "payload");
+  const { billing_headline: billingHeadline, quota_headroom: quotaHeadroom, ...report } = record(value, "payload");
   if (report["schema"] !== semonDigestCostSchema) return invalid("schema");
   const dateUtc = field(report, "date_utc", isAdoptionDay, "payload");
   const generatedAt = field(report, "generated_at_utc", generatedTime, "payload");
@@ -187,6 +251,8 @@ export function parseSemonDigestCost(value: unknown) {
       priced_tokens: field(row, "priced_tokens", count, path),
     })),
     top_drivers_today: topDrivers,
+    ...(billingHeadline == null ? {} : { billing_headline: parseBillingHeadline(billingHeadline) }),
+    ...(quotaHeadroom == null ? {} : { quota_headroom: parseQuotaHeadroom(quotaHeadroom) }),
     ...(eodProjection === undefined ? {} : { eod_projection: eodProjection }),
     ...(antigravityViews === undefined ? {} : { antigravity_views: antigravityViews }),
   };
@@ -230,6 +296,8 @@ export function analyticsSpendDigest(report: SemonDigestCost): AnalyticsSpendDig
   return {
     dateUtc: report.date_utc,
     generatedAtUtc: report.generated_at_utc,
+    billingHeadline: report.billing_headline ?? null,
+    quotaHeadroom: report.quota_headroom ?? [],
     eodProjection: projection && amount(fraction) && fraction <= 1 ? {
       elapsedDayFraction: fraction,
       exactProjectedUsd: numericField(projection["fact_step_projected_eod_usd_est"]),
