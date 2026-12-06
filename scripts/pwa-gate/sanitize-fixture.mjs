@@ -199,6 +199,7 @@ const freshness = {
 const scope = choices("team", "lane", "agent");
 const period = choices("daily", "weekly", "monthly");
 const spend = {
+  rollupPaused: flag,
   scopeKind: scope, scopeId: laneId, period, source: choices("semon", "magpie"),
   status: choices("available", "unavailable"), coverage: choices("full", "partial", "none", "unavailable"),
   ...fields("since until observedAt asOf", date),
@@ -224,7 +225,7 @@ const factory = {
   todayPricedUsd: count, todayTimeZone: choices("UTC", timeZone), sourceFreshness: [freshness],
   spend: {
     ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare costPerGoalDone costPerMergedPr bucketsWithSpend bucketsMissingSpend", count),
-    partialBackfill: flag,
+    rollupPaused: flag, observedAt: date, partialBackfill: flag,
     missingReason: literal("Not computed yet", "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08"),
     missingSince: date,
   },
@@ -364,7 +365,7 @@ const health = {
 const dashboard = {
   ...health, timeZone: literal(timeZone), timeZoneOffset: literal("+08:00"),
   spend: {
-    observedAt: date, planSpend, windows: [{ key: choices("today", "yesterday", "7d", "30d"),
+    rollupPaused: flag, observedAt: date, planSpend, windows: [{ key: choices("today", "yesterday", "7d", "30d"),
       ...fields("since until", date), usdEst: count, methodShares: fields("exact proxy range unpriced", count) }],
   },
 };

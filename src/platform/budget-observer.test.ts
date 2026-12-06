@@ -79,11 +79,18 @@ test("spend falls back to the matching rollup only when per-run snapshots are ab
   store.upsertSpendRollup(rollup);
   assert.deepEqual(read(), {
     ...filter, since: rollup.since, until: "2026-11-27T13:00:00.000Z", status: "available", coverage: "complete",
-    sourceCoverage: "complete", sessionCount: 5, snapshotCount: 5, staleSnapshotCount: 0, unpricedCount: 0,
+    rollupPaused: true, sourceCoverage: "complete", sessionCount: 5, snapshotCount: 5, staleSnapshotCount: 0, unpricedCount: 0,
     incompleteCount: 0, unlinkedRunCount: 0, missingSnapshotCount: 0, incompleteRunCount: 0,
     usdEst: 10, sourceReportedUsd: 8, billedUsd: 6, preferredUsd: 12, estimatedCount: 0, reportedCount: 0, billedCount: 0,
     snapshotId: rollup.snapshotId, asOf: rollup.asOf, observedAt: rollup.observedAt,
   });
+  store.upsertBudget({ ...policy, period: "monthly" });
+  store.upsertSpendRollup({ ...rollup, period: "monthly", since: "2026-11-01T00:00:00.000Z" });
+  for (const window of ["01:00Z", "13:00Z", "weekly"] as const) {
+    const lines = generateOwnerDigest(store, { now, window }).markdown.split("\n").filter((line) => line.includes("Estimated USD"));
+    assert.equal(lines.length, 2);
+    assert.ok(lines.every((line) => line.endsWith(`as of ${rollup.observedAt}, rollup paused`)));
+  }
   assert.equal(readSpendSummary(store, filter, "2026-11-28T12:00:00.000Z").coverage, "complete");
   const old = readSpendSummary(store, filter, "2026-11-28T12:00:00.001Z");
   assert.equal(old.status, "available");

@@ -3145,6 +3145,7 @@ function operationsFixture() {
   const store = PlatformStore.open(":memory:");
   const now = "2026-11-28T13:00:00Z";
   const factory = store.readFactoryMetricsForRange({ range: "7d" }, now);
+  factory.spend.rollupPaused = false;
   const analytics = store.readAnalyticsSummary({ range: "7d" }, now);
   store.close();
   function responseFor(path: string): unknown {
@@ -4067,6 +4068,7 @@ test("Home and Analytics Cost use the metered rollup clock independently of Semo
       const view = browser.element("view");
       const homeSpend = view.querySelectorAll(".pulse-stat-tile").find((node) => previewText(node).startsWith("Today's spend"));
       assert(homeSpend);
+      const paused = observedAt ? `as of ${observedAt.slice(0, 16).replace("T", " ")}Z, rollup paused` : "rollup paused";
       if (missing) assert.equal(previewText(homeSpend), `Today's spend — ${missing}`);
       else assert.match(previewText(homeSpend), /^Today's spend \$0\.00 Exact-priced only/);
       browser.click(homeSpend);
@@ -4086,7 +4088,7 @@ test("Home and Analytics Cost use the metered rollup clock independently of Semo
       }
       if (missing) {
         assert.equal(previewText(today), `Today's spend — ${missing}`);
-        assert.equal(previewText(metered), `Metered Spend — ${missing} · Today · UTC`);
+        assert.equal(previewText(metered), `Metered Spend — ${missing} · Today · UTC · ${paused}`);
         assert.equal(previewText(card("Cost per goal done")), `Cost per goal done — ${missing}`);
       } else {
         assert.match(previewText(metered), /Exact-priced only · Today · UTC/);
@@ -4095,7 +4097,7 @@ test("Home and Analytics Cost use the metered rollup clock independently of Semo
       assert(health);
       assert.match(previewText(health), /All Rollup Windows & Data Health/);
       assert.equal(health.querySelectorAll("h3").find(({ textContent }) => textContent.startsWith("Today"))?.textContent,
-        `Today (Dec 6 UTC, partial) · as of ${asOf.slice(11, 16)}Z${Date.parse(now) - Date.parse(asOf) > 6 * 60 * 60 * 1000 ? " · stale" : ""}`);
+        `Today (Dec 6 UTC, partial) · as of ${asOf.slice(11, 16)}Z${Date.parse(now) - Date.parse(asOf) > 6 * 60 * 60 * 1000 ? " · stale" : ""} · ${paused}`);
     });
   }
 });
@@ -7206,5 +7208,31 @@ test("Factory UI and digest name delivery metrics by their denominators", async 
     const source = await readFile(new URL(path, import.meta.url), "utf8");
     assert.doesNotMatch(source,
       /shipped units?|shipped today|cost \/ (?:shipped )?units?|interactions \/ unit|\b(?:shippedUnits(?:7d)?|costPer(?:Shipped)?Unit|interactionsPerUnit|responsesPerUnit)\b/i, path);
+  }
+});
+
+test("rollup spend views label paused figures with their UTC observation time", async () => {
+  const fixture = operationsFixture();
+  const observedAt = "2026-12-06T05:50:39Z";
+  for (const rollupPaused of [true, false]) {
+    const status = { rollupPaused, observedAt };
+    const responses = (path: string) => {
+      const data = fixture.responseFor(path);
+      const resource = path.split("?")[0];
+      if (resource === "/v1/spend/summary") return { ...Object(data), ...status };
+      if (["/v1/dashboard", "/v1/factory", "/v1/lanes/platform/detail"].includes(resource!)) {
+        return { ...Object(data), todayPricedUsd: 7, spend: { ...Object(data).spend, ...status, costPerGoalDone: 2 } };
+      }
+      return data;
+    };
+    for (const [hash, selector] of [["#home", ".pulse-tile-cost"], ["#analytics/cost", ".kpi-grid"],
+      ["#factory", ".stat-row"], ["#lane/platform?tab=activity", ".subtabs"]] as const) {
+      const browser = await previewFunctions(true, responses, { hash });
+      await browserTurn();
+      const view = browser.element("view");
+      assert(view.querySelector(selector), hash);
+      const text = previewText(view);
+      assert.equal(text.includes("as of 2026-12-06 05:50Z, rollup paused"), rollupPaused, hash);
+    }
   }
 });

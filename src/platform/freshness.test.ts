@@ -135,7 +135,7 @@ test("source freshness deduplicates keys and uses the latest observed Semon spen
   const later = "2026-12-02T12:31:00.000Z";
   const legacy = readSemonFreshness(store, later).find(({ key }) => key === "semon:rollup");
   assert.equal(legacy?.status, "stale");
-  assert.equal(legacy?.cause, "Legacy spend rollup overdue (awaiting Semon v10 API cutover) — Ostrom investigating");
+  assert.equal(legacy?.cause, `as of ${rollupAt}, rollup paused`);
 
   const saveSpend = (generatedAt: string, fetchedAt: string) => {
     const report = semonSpendFixture(generatedAt);

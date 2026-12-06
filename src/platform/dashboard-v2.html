@@ -3214,7 +3214,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     problems.sort((a, b) => pulseRank[b.tone] - pulseRank[a.tone]);
     const todaySpend = todayMetered(factory, now, dashboard.spend);
     const pausedLabel = spendPausedLabel(factory.spend) || spendPausedLabel(dashboard.spend);
-    const spendScope = pausedLabel || todaySpendScope(factory, now);
+    const spendScope = [todaySpendScope(factory, now), pausedLabel].filter(Boolean).join(" · ");
     return { problems, laneIssues,
       goalsDone: number(today?.completedGoals), prsMerged: number(today?.mergedPrs), cost,
       pausedLabel, costMissingReason: costPerGoalMissingReason(factory.spend, dashboard.spend),
@@ -4295,7 +4295,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return [
       analyticsKpis(
         kpi("Today's spend", money(todaySpend), todaySpend === null
-          ? spendRollupMissing(rollupAt) : pausedLabel || todaySpendScope(factory), { target: "spend", badge: compareToday }),
+          ? spendRollupMissing(rollupAt) : [todaySpendScope(factory), pausedLabel].filter(Boolean).join(" · "), { target: "spend", badge: compareToday }),
         kpi("Metered Spend", money(rangeSpend), rangeSpend === null
           ? `${missingTodaySpend ? spendRollupMissing(rollupAt) : (spend.missingReason ?? spendRollupMissing(rollupAt))} · ${rangeScope}`
           : `Exact-priced only · ${rangeScope}`,
