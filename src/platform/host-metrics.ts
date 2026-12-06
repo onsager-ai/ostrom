@@ -1,6 +1,6 @@
-import type { ThreadContextMetric } from "./types.ts";
+import type { HostAlertSummary, ThreadContextMetric } from "./types.ts";
 
-export type { ThreadContextMetric } from "./types.ts";
+export type { HostAlertSummary, ThreadContextMetric } from "./types.ts";
 
 const cacheTtlMs = 30_000;
 export const SEMON_MATERIALIZE_RESTART_ALERT_RULE = "SemonMaterializeDaemonRestartLoop";
@@ -25,13 +25,6 @@ export type HostMetricSummary = {
   memPct: number | null;
   tempC: number | null;
   failedUnits: number;
-};
-export type HostAlertSummary = {
-  name: string;
-  host: string | null;
-  severity: "critical" | "warning" | "info";
-  summary: string | null;
-  startsAt: string | null;
 };
 export type HostMetricsReadout = {
   observedAt: string;
@@ -151,21 +144,32 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
   }
 
   async function readAlerts(): Promise<HostAlertSummary[]> {
-    if (!alertmanager) return [];
-    const response = await getJson(`${alertmanager}/api/v2/alerts`, { active: "true", silenced: "false", inhibited: "false" });
-    if (!Array.isArray(response)) throw new Error("Expected a list of Alertmanager alerts");
-    return response.flatMap((entry: unknown): HostAlertSummary[] => {
+    let entries: unknown[];
+    if (alertmanager) {
+      const response = await getJson(`${alertmanager}/api/v2/alerts`, { active: "true", silenced: "false", inhibited: "false" });
+      if (!Array.isArray(response)) throw new Error("Expected a list of Alertmanager alerts");
+      entries = response;
+    } else {
+      if (!prometheus) return [];
+      const response = fields(await getJson(`${prometheus}/api/v1/alerts`, {}).catch(() => null));
+      const alerts = fields(response?.["data"])?.["alerts"];
+      if (response?.["status"] !== "success" || !Array.isArray(alerts)) return [];
+      entries = alerts.filter((entry: unknown) => fields(entry)?.["state"] === "firing");
+    }
+    return entries.flatMap((entry): HostAlertSummary[] => {
       const alert = fields(entry);
       const labels = fields(alert?.["labels"]);
       const name = label(labels?.["alertname"]);
       if (!name) return [];
+      const lane = label(labels?.["lane"]);
       const severity = label(labels?.["severity"]);
       return [{
         name,
         host: label(labels?.["host"]),
+        ...(lane ? { lane } : {}),
         severity: severity === "critical" || severity === "warning" ? severity : "info",
         summary: label(fields(alert?.["annotations"])?.["summary"]),
-        startsAt: label(alert?.["startsAt"]),
+        startsAt: label(alert?.[alertmanager ? "startsAt" : "activeAt"]),
       }];
     });
   }

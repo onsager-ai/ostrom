@@ -42,7 +42,7 @@ test("host metrics merge Prometheus vectors by host and cache concurrent reads f
       return Response.json([
         { labels: { alertname: "DiskUsageWarning", host: "hp-code-2", severity: "warning" },
           annotations: { summary: "Root disk is nearly full" }, startsAt: observed.toISOString() },
-        { labels: { alertname: "HostDown", host: "t3-sg", severity: "critical" } },
+        { labels: { alertname: "HostDown", host: "t3-sg", lane: "fixture-lane", severity: "critical" } },
         { labels: { alertname: "Watchdog", severity: "other" } },
         { labels: { severity: "warning" } },
       ]);
@@ -69,7 +69,7 @@ test("host metrics merge Prometheus vectors by host and cache concurrent reads f
     ],
     alerts: [
       { name: "DiskUsageWarning", host: "hp-code-2", severity: "warning", summary: "Root disk is nearly full", startsAt: observed.toISOString() },
-      { name: "HostDown", host: "t3-sg", severity: "critical", summary: null, startsAt: null },
+      { name: "HostDown", host: "t3-sg", lane: "fixture-lane", severity: "critical", summary: null, startsAt: null },
       { name: "Watchdog", host: null, severity: "info", summary: null, startsAt: null },
     ],
     semonMaterializeDaemon: {
@@ -95,6 +95,29 @@ test("host metrics accept a single configured source and keep HTTP failures soft
   assert.deepEqual(await read(observed), { observedAt: observed.toISOString(), hosts: [], alerts: [], semonMaterializeDaemon: null, threadContexts: [] });
   const unavailable = hostMetricsReader(env, async () => new Response(null, { status: 503 }));
   assert.equal(await unavailable(observed), null);
+});
+
+test("Prometheus supplies firing alerts when Alertmanager is unconfigured", async () => {
+  const activeAt = observed.toISOString();
+  const read = hostMetricsReader({ OSTROM_PROMETHEUS_URL: env.OSTROM_PROMETHEUS_URL }, async (request) => {
+    const url = new URL(String(request));
+    if (url.pathname === "/api/v1/alerts") {
+      return Response.json({ status: "success", data: { alerts: [
+        { state: "firing", labels: { alertname: "HostDown", host: "fixture-host", severity: "critical" },
+          annotations: { summary: "Host unreachable" }, activeAt },
+        { state: "firing", labels: { alertname: "LaneStalled", lane: "fixture-lane" } },
+        { state: "pending", labels: { alertname: "PendingAlert", host: "fixture-host" } },
+        { state: "inactive", labels: { alertname: "InactiveAlert", host: "fixture-host" } },
+      ] } });
+    }
+    if (url.pathname === "/api/v1/rules") return restartRules();
+    assert.equal(url.pathname, "/api/v1/query");
+    return Response.json({ status: "success", data: { resultType: "vector", result: [] } });
+  });
+  assert.deepEqual((await read(observed))?.alerts, [
+    { name: "HostDown", host: "fixture-host", severity: "critical", summary: "Host unreachable", startsAt: activeAt },
+    { name: "LaneStalled", host: null, lane: "fixture-lane", severity: "info", summary: null, startsAt: null },
+  ]);
 });
 
 test("thread context vectors join by host and thread, preserving partial series", async () => {
@@ -129,12 +152,15 @@ test("thread context vectors join by host and thread, preserving partial series"
 
 test("unavailable context vectors keep host metrics available", async () => {
   const read = hostMetricsReader({ OSTROM_PROMETHEUS_URL: env.OSTROM_PROMETHEUS_URL }, async (request) => {
-    const query = new URL(String(request)).searchParams.get("query") ?? "";
+    const url = new URL(String(request));
+    if (url.pathname === "/api/v1/alerts") return new Response(null, { status: 503 });
+    const query = url.searchParams.get("query") ?? "";
     if (query.startsWith("fleet_thread_context_")) return new Response(null, { status: 503 });
     return Response.json({ status: "success", data: { resultType: "vector", result: queries.get(query) ?? [] } });
   });
   const result = await read(observed);
   assert.deepEqual(result?.threadContexts, []);
+  assert.deepEqual(result?.alerts, []);
   assert.equal(result?.hosts.length, 2);
 });
 
