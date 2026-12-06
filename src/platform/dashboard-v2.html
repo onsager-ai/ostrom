@@ -4171,6 +4171,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const sources = sourceFreshness.map((entry) => freshnessAge(entry, now));
     const windows = estimate.windows.map((window) => {
       const { usdEst, methodShares } = window;
+      const observedAt = window.observedAt !== undefined ? window.observedAt : estimate.observedAt;
       const mix = methodShares ? [
         ...["exact", "proxy", "range"].map((method) => `${method} ${methodShares[method].toFixed(2)}%`),
         ...(methodShares.unpriced === undefined ? [] : [
@@ -4178,7 +4179,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ]),
       ].join(" · ") : "";
       return group("div", "rollup-window", el("h3", [spendWindowLabel(window),
-        spendObservationLabel(estimate, usdEst === null ? null : estimate.observedAt)].filter(Boolean).join(" · ")),
+        spendObservationLabel(estimate, usdEst === null ? null : observedAt, now)].filter(Boolean).join(" · ")),
         el("strong", spendMoney(usdEst), "rollup-amount"),
         ...(mix ? [note(mix)] : []));
     });
