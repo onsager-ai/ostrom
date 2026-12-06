@@ -931,7 +931,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   const page = await read(url, "/");
   assert.equal(page.status, 200);
   assert.match(page.body, /<a id="snapshot-age" aria-live="polite" href="#system\?tab=hosts&target=freshness"><\/a>/);
-  assert.match(page.body, /#snapshot-age \{\s*display: inline-flex; align-items: center; justify-content: flex-end;[^}]*min-height: 44px;/);
+  assert.match(page.body, /#snapshot-age \{[^}]*min-height: 44px/);
   assert.match(page.body, /<dialog id="freshness-sheet"/);
   assert.doesNotMatch(page.body, /\.chip\[data-age=/);
   for (const tag of [
@@ -1442,7 +1442,7 @@ test("Phone headings fold the remaining route controls and selecting an option c
   await go("#lane/platform");
   pickPhoneMenu(actions, "Lane detail", "Workers & Runs");
   assert.match(previewText(view), /Assigned Agents/);
-  assert(actions.querySelectorAll("button").some((item) => item.getAttribute("aria-label") === "Inspect session"));
+  assert.equal(controlTestButton(view, "Inspect session").disabled, false);
   const checkpoint = view.querySelector(".lane-feed")!;
   pickPhoneMenu(checkpoint, "Checkpoint filter", "Shipped");
   assert.match(previewText(checkpoint), /No checkpoints match this filter/);
@@ -1462,7 +1462,7 @@ test("Phone headings fold the remaining route controls and selecting an option c
   assert.match(browser.clipboard.at(-1) ?? "", /^# Digest weekly/);
 
   await go("#orchestration");
-  assert.equal(controlTestButton(actions, "Start work").disabled, false);
+  assert.equal(controlTestButton(view, "Start work").disabled, false);
   const filters = view.querySelector(".filter-header")!;
   const filter = controlTestButton(filters, "Filter ▾");
   assert.equal(filter.getAttribute("aria-expanded"), "false");
@@ -1539,7 +1539,7 @@ test("Surface filters restore from storage, honor the URL, and reset without add
   const controls = browser.element("analytics-topbar-controls");
   assert.equal(storage.get("ostrom-filter-v1:lanes"), "filter=all");
   assert.match(previewText(controls), /All lanes/);
-  const reset = controls.querySelectorAll(".filter-reset").find((node) => !node.hidden);
+  const reset = controls.querySelectorAll("button").filter(({ textContent }) => textContent === "Clear").find((node) => !node.hidden);
   assert(reset);
   const historyLength = browser.historyLength;
   reset.events.get("click")?.();
@@ -1547,7 +1547,7 @@ test("Surface filters restore from storage, honor the URL, and reset without add
   assert.equal(browser.hash, "#lanes");
   assert.equal(storage.has("ostrom-filter-v1:lanes"), false);
   assert.equal(browser.historyLength, historyLength);
-  assert(controls.querySelectorAll(".filter-reset").every(({ hidden }) => hidden));
+  assert(controls.querySelectorAll("button").filter(({ textContent }) => textContent === "Clear").every(({ hidden }) => hidden));
   browser.navigate("#decisions?status=resolved&lane=platform");
   await browserTurn();
   assert.equal(storage.get("ostrom-filter-v1:decisions"), "status=resolved&lane=platform");
@@ -1648,11 +1648,11 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.match(css, /\.app > div \{ padding-top: calc\(env\(safe-area-inset-top, 0px\) \+ 56px\)/);
   assert.match(css, /#page-title \{ font-size: 18px; line-height: 1\.15; font-weight: 700 \}/);
   assert.match(css, /\.pulse-problems-more \{ flex: none; white-space: nowrap \}/);
-  assert.match(css, /\.topbar:has\(\.lane-inspect\) #page-title \{[^}]*overflow-wrap: break-word; overflow: visible; max-height: none/);
+  assert.match(css, /\.topbar:has\(#lane-detail-menu\) #page-title \{[^}]*white-space: normal; overflow: visible; text-overflow: clip/);
   assert.match(css, /\.brand-mark \{ width: 22px; height: 22px/);
   assert.match(html, /<div class="topbar-left">[\s\S]*?<svg class="brand-mark"[\s\S]*?<h1 id="page-title"/);
   assert.match(html, /<a id="snapshot-age"[^>]+href="#system\?tab=hosts&target=freshness"><\/a>/);
-  assert.match(css, /#snapshot-age \{[^}]*background: transparent; border: 0; border-radius: 0;[^}]*min-height: 44px/);
+  assert.match(css, /#snapshot-age \{[^}]*display: block;[^}]*min-height: 44px/);
   // Segmented labels such as Reminders break between words, never mid-word.
   assert.match(css, /\.seg button, \.subtabs a, \.subtabs button \{[^}]*overflow-wrap: normal/);
   assert.match(css, /\.fleet-sheet-tabs\.seg \{ flex-wrap: nowrap \}/);
@@ -1734,6 +1734,7 @@ function mockPreviewElement(tag: string): PreviewTestElement {
       remove() {},
     },
     textContent: "", value: "", className: "", hidden: false, isConnected: true,
+    ...(tag === "button" ? { disabled: false } : {}),
     append(...nodes) {
       for (const node of nodes) {
         node.remove();
@@ -1777,7 +1778,7 @@ function mockPreviewElement(tag: string): PreviewTestElement {
         ? node.className.split(" ").includes("card-freshness") && "observedAt" in node.dataset
         : selector === "[data-drill-target]" ? "drillTarget" in node.dataset
         : selector === "time[data-at]" ? node.tag === "time" && "at" in node.dataset
-        : selector.startsWith(".") ? node.className.split(" ").includes(selector.slice(1)) : node.tag === selector);
+        : selector.startsWith(".") ? (node.attrs.get("class") ?? node.className).split(" ").includes(selector.slice(1)) : node.tag === selector);
     },
     focus() {},
     blur() {},
@@ -2415,7 +2416,7 @@ test("Analytics switches between four accessible panels with shared range contro
   assert.match(html, /\.analytics-switch button \{[^}]*min-width: 44px; min-height: 44px; font-size: 15px/);
   assert.doesNotMatch(html, /analytics-mobile-bar/);
   assert.match(html, /<header class="topbar">[^]*?<div id="analytics-topbar-view"[^]*?<div id="analytics-topbar-controls"[^]*?<\/header>/);
-  assert.match(html, /@media \(max-width: 720px\) \{[^]*?\.topbar:has\(\.analytics-topbar-view:not\(:empty\)\) #snapshot-age \{ display: none \}/);
+  assert.match(html, /<\/header>\s*<p id="snapshot-banner"[^]*?<a id="snapshot-age"[^]*?<main id="view"/);
   assert.match(html, /\.analytics-menu \{[^}]*max-height: min\(65vh, 420px\); overflow-y: auto; -webkit-overflow-scrolling: touch/);
   assert.match(html, /\.topbar \.analytics-picker-btn \{ font-size: 18px; font-weight: 700/);
 });
@@ -2506,8 +2507,8 @@ test("phone Analytics shows a single title and shares range and comparison setti
   const mobile = browser.element("analytics-topbar-controls");
   const picker = topbarView.querySelector(".analytics-picker-btn");
   const range = mobile.querySelector(".analytics-range-btn");
-  const about = mobile.querySelector(".analytics-info-btn");
-  const info = mobile.querySelector(".analytics-info-popover");
+  const about = browser.element("analytics-topbar-view").querySelector(".analytics-info-btn");
+  const info = browser.element("analytics-topbar-view").querySelector(".analytics-info-popover");
   const tabControl = topbarView.querySelector(".analytics-picker");
   const rangeControl = mobile.querySelector(".analytics-picker");
   const tabs = topbarView.querySelector(".analytics-menu");
@@ -2515,19 +2516,20 @@ test("phone Analytics shows a single title and shares range and comparison setti
   const [delivery, cost, quality, adoption] = analyticsPanelsOf(view);
   assert(picker && range && about && info && tabControl && rangeControl && tabs && ranges && delivery && cost && quality && adoption);
   const tabItems = tabs.querySelectorAll("button");
-  const rangeItems = ranges.children.filter((item) => item.getAttribute("role") === "menuitem");
+  const rangeItems = ranges.children.filter((item) => item.getAttribute("role") === "menuitem" && item.textContent !== "Clear");
   const compare = ranges.children.find((item) => item.getAttribute("role") === "menuitemcheckbox");
   assert(compare);
   assert.deepEqual(rangeItems.map(({ textContent }) => textContent), ["Today", "24h", "7d", "30d", "Custom"]);
   assert.equal(browser.element("page-title").textContent, "Analytics");
-  assert.equal(previewText(picker), "Delivery ▾");
-  assert.match(html, /@media \(max-width: 720px\) \{[^]*?\.topbar:has\(\.analytics-topbar-view:not\(:empty\)\) #page-title \{\s*position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset\(50%\)/);
+  assert.equal(previewText(picker), "Analytics · Delivery ▾");
+  assert.match(html, /\.topbar:has\(:is\(\.system-picker, \.analytics-page-picker\)\) #page-title \{\s*position: absolute/);
   assert.doesNotMatch(html, /analytics-compare-mobile/);
   assert.equal(previewText(range), "7d ▾");
   assert.equal(range.getAttribute("aria-label"), "7d, Compare prior period on");
   assert.equal(ranges.id, "analytics-mobile-ranges");
   assert.equal(previewText(compare), "Compare prior period");
-  assert.equal(previewText(about), "About");
+  assert.equal(previewText(about), "");
+  assert.equal(about.getAttribute("aria-label"), "About this tab");
   assert.equal(picker.attrs.get("aria-haspopup"), "menu");
   assert.equal(picker.attrs.get("aria-expanded"), "false");
   assert.equal(tabs.hidden, true);
@@ -2536,7 +2538,8 @@ test("phone Analytics shows a single title and shares range and comparison setti
   about.events.get("click")?.();
   assert.equal(info.hidden, false);
   assert.equal(about.attrs.get("aria-expanded"), "true");
-  assert.equal(info.querySelector(".analytics-snapshot-age")?.textContent, "Updated just now");
+  assert.equal(browser.element("snapshot-age").textContent, "2 sources stale");
+  assert.equal(browser.element("snapshot-age").dataset.state, "stale");
   assert.match(previewText(info), /How much are we shipping, and how little does it interrupt me\?.*Updated 7m ago · T3/);
   about.events.get("click")?.();
   assert.equal(info.hidden, true);
@@ -2553,7 +2556,7 @@ test("phone Analytics shows a single title and shares range and comparison setti
   tabItems[1]?.events.get("click")?.();
   assert.equal(tabs.hidden, true);
   assert.equal(cost.hidden, false);
-  assert.equal(previewText(picker), "Cost ▾");
+  assert.equal(previewText(picker), "Analytics · Cost ▾");
   assert.equal(analyticsTabsOf(view)[1]?.attrs.get("aria-selected"), "true");
   assert.equal(tabItems[1]?.attrs.get("aria-current"), "true");
   assert.equal(compare.attrs.get("aria-checked"), "true");
@@ -2590,7 +2593,7 @@ test("phone Analytics shows a single title and shares range and comparison setti
   assert.equal(compare.hidden, true);
   assert.equal(range.getAttribute("aria-label"), null);
   Reflect.apply(range.events.get("keydown")!, null, [{ key: "ArrowUp", target: range, preventDefault() {} }]);
-  assert.equal(browser.focused, rangeItems[4]);
+  assert.equal(browser.focused?.textContent, "Clear");
   picker.events.get("click")?.();
   tabItems[3]?.events.get("click")?.();
   assert.equal(adoption.hidden, false);
@@ -2598,6 +2601,39 @@ test("phone Analytics shows a single title and shares range and comparison setti
   browser.navigate("#home");
   assert.equal(topbarView.children.length, 0);
   assert.equal(mobile.children.length, 0);
+});
+
+test("Quality keeps its selected view when Clear restores the default range", async (t) => {
+  const fixture = analyticsFixture(t);
+  const browser = await previewFunctions(true, fixture.responseFor, {
+    hash: "#analytics/quality", mobile: true, globals: fixture.globals,
+  });
+  await browserTurn();
+  const controls = browser.element("analytics-topbar-controls");
+  const menu = controls.querySelector(".analytics-menu")!;
+  const clear = controlTestButton(menu, "Clear");
+  const range = controls.querySelector(".analytics-range-btn")!;
+  const quality = analyticsPanelsOf(browser.element("view"))[2];
+  assert.equal(previewText(range), "7d ▾");
+  assert.equal(clear.hidden, true);
+  const historyLength = browser.historyLength;
+
+  range.events.get("click")?.();
+  controlTestButton(menu, "30d").events.get("click")?.();
+  await browserTurn();
+  assert.equal(clear.hidden, false);
+  assert.equal(browser.hash, "#analytics/quality?range=30d");
+
+  range.events.get("click")?.();
+  clear.events.get("click")?.();
+  await browserTurn();
+  assert.equal(browser.hash, "#analytics/quality");
+  assert.equal(analyticsPanelsOf(browser.element("view"))[2], quality);
+  assert.equal(quality?.hidden, false);
+  assert.equal(analyticsPanelsOf(browser.element("view"))[0]?.hidden, true);
+  assert.equal(previewText(range), "7d ▾");
+  assert.equal(clear.hidden, true);
+  assert.equal(browser.historyLength, historyLength);
 });
 
 test("phone title menus contain only the views of their own page", async () => {
@@ -2612,11 +2648,12 @@ test("phone title menus contain only the views of their own page", async () => {
     const menu = topbar.querySelector(".analytics-menu");
     assert(menu);
     assert.equal(menu.id, id);
-    assert.deepEqual(menu.children.map((item) => item.children[0]?.textContent ?? item.textContent), labels);
-    assert(menu.children.every((item) => item.tag === "button" && item.getAttribute("role") === "menuitem"));
+    const views = menu.children.filter(({ textContent }) => textContent !== "Clear");
+    assert.deepEqual(views.map((item) => item.children[0]?.textContent ?? item.textContent), labels);
+    assert(views.every((item) => item.tag === "button" && item.getAttribute("role") === "menuitem"));
     assert.deepEqual(menu.querySelectorAll("a"), []);
-    assert.deepEqual(menu.children.map(({ href }) => href), labels.map(() => undefined));
-    for (const [index, item] of menu.children.entries()) {
+    assert.deepEqual(views.map(({ href }) => href), labels.map(() => undefined));
+    for (const [index, item] of views.entries()) {
       topbar.querySelector(".analytics-picker-btn")!.events.get("click")?.();
       item.events.get("click")?.();
       assert.equal(browser.hash, tabs[index] ? `${hash}?tab=${tabs[index]}` : hash);
@@ -2705,9 +2742,8 @@ test("phone Analytics shortens scrub dates and moves the active tab’s metadata
   const [delivery] = analyticsPanelsOf(view);
   assert(delivery);
   const short = () => delivery.querySelector(".analytics-scrub-short")?.textContent;
-  const mobile = browser.element("analytics-topbar-controls");
-  const info = mobile.querySelector(".analytics-info-popover");
-  const about = mobile.querySelector(".analytics-info-btn");
+  const info = browser.element("analytics-topbar-view").querySelector(".analytics-info-popover");
+  const about = browser.element("analytics-topbar-view").querySelector(".analytics-info-btn");
   assert(info && about);
   assert.equal(short(), "Dec 3 vs Nov 26");
   assert.equal(delivery.querySelector(".analytics-scrub-full")?.textContent,
@@ -2720,7 +2756,8 @@ test("phone Analytics shortens scrub dates and moves the active tab’s metadata
   assert.match(comparison?.textContent ?? "", /Comparing 6 complete days vs prior 6 in Asia\/Shanghai, UTC\+8 · today excluded/);
   assert.equal(comparison?.hidden, false);
   assert.deepEqual(delivery.querySelectorAll(".analytics-meta-note").map(({ textContent }) => textContent), meta());
-  mobile.querySelectorAll("button").find((item) => item.getAttribute("role") === "menuitemcheckbox")?.events.get("click")?.();
+  browser.element("analytics-topbar-controls").querySelectorAll("button")
+    .find((item) => item.getAttribute("role") === "menuitemcheckbox")?.events.get("click")?.();
   assert.equal(short(), "Dec 3");
   assert.deepEqual(meta(), ["Days in Asia/Shanghai, UTC+8"]);
   assert.equal(delivery.querySelector(".analytics-compare-note"), undefined);
@@ -2748,7 +2785,7 @@ test("Delivery renders all six measures once and scrubs every chart from any buc
   assert.deepEqual(cards.map((card) => card.querySelector("h2")?.textContent),
     ["Goals done", "PRs merged", "Interactions / merged PR", "Owner Interactions", "Typed Messages", "Decision Prompts"]);
   assert(cards.every((card) => card.querySelector(".analytics-y")?.tag === "div" && card.querySelector(".analytics-x")?.tag === "div"));
-  assert(cards.every((card) => card.querySelector("svg")?.querySelectorAll("text").length === 0));
+  assert(cards.every((card) => card.querySelector(".analytics-plot")?.querySelectorAll("text").length === 0));
   assert.match(previewText(cards[5]!), /Dotted line · Fixed Nov baseline 53 per bucket/);
   const scrub = delivery.querySelector(".analytics-scrub-full");
   assert.match(scrub?.textContent ?? "", /Inspecting 2026-12-02 vs 2026-11-25 · UTC/);
@@ -2799,7 +2836,7 @@ test("Analytics draws partial bars and lines and only compares complete days in 
   const partial = bars.find(({ attrs }) => attrs.get("stroke-dasharray") === "3 2");
   assert.equal(partial?.attrs.get("fill"), "transparent");
   assert.equal(String(partial?.attrs.get("stroke-width")), "1.8");
-  const line = cards[3]?.querySelector("svg");
+  const line = cards[3]?.querySelector(".analytics-plot");
   assert(line?.querySelectorAll("path").some(({ attrs }) => attrs.get("stroke") === "var(--trend-interactions)" && !attrs.has("stroke-dasharray")));
   assert(line?.querySelectorAll("path").some(({ attrs }) => attrs.get("stroke") === "var(--trend-interactions)" && attrs.get("stroke-dasharray") === "3 2"));
   assert(line?.querySelectorAll("circle").some(({ attrs }) => attrs.get("fill") === "var(--surface)"));
@@ -2920,8 +2957,8 @@ test("chart plots follow a fine pointer and offer keyboard selection with a rese
     Reflect.apply(handler, null, [{ preventDefault() {}, ...data }]);
   };
   const cases = [
-    { plot: analytics.querySelector("svg"), readout: analytics.querySelector(".analytics-readout"), first: 100 },
-    { plot: flexible.querySelector("svg"), readout: flexible.querySelector(".trend-readout"), first: 156 },
+    { plot: analytics.querySelector(".analytics-plot"), readout: analytics.querySelector(".analytics-readout"), first: 100 },
+    { plot: flexible.querySelector(".trend-plot"), readout: flexible.querySelector(".trend-readout"), first: 156 },
     { plot: simple.querySelector(".chart-plot"), readout: simple.querySelector(".chart-readout"), first: 100 },
   ];
   for (const { plot, readout, first } of cases) {
@@ -2946,7 +2983,7 @@ test("chart plots follow a fine pointer and offer keyboard selection with a rese
       assert.match(previewText(readout), new RegExp(label));
     }
   }
-  const trendPlot = flexible.querySelector("svg")!;
+  const trendPlot = flexible.querySelector(".trend-plot")!;
   const trendReadout = flexible.querySelector(".trend-readout")!;
   fire(trendPlot, "pointermove", { clientX: 165, pointerType: "mouse" });
   assert.match(previewText(trendReadout), /Nov 21/);
@@ -4478,7 +4515,7 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   assert(system.indexOf("Real failure stop") < system.indexOf("Budget warning"));
   assert.doesNotMatch(system, /Draft CI alert|Draft failure stop|Foreign PR|mcp:launch|delegated-task|%3A|agents/);
   assert.match(snapshotAge.getAttribute("href") ?? "", /^#system\?tab=hosts&target=source%3A/);
-  browser.element("analytics-topbar-controls").querySelector(".analytics-info-btn")?.events.get("click")?.();
+  browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
   const freshness = previewNodes(browser.element("freshness-sources"));
   assert(freshness.some(({ className, textContent }) => className === "freshness-status" && textContent === "Claude 3d old"));
   browser.element("freshness-close").events.get("click")?.();
@@ -5202,7 +5239,7 @@ test("Lanes shows lane cards and the standalone Orchestration view filters track
   assert.equal(view.dataset.viewReady, "orchestration");
   assert.equal(browser.element("page-title").textContent, "Orchestration");
   assert.equal(browser.element("back-btn").hidden, true);
-  assert.match(previewText(view), /1 of 2 tracked hosts connected 3 sessions tracked · 0 paired and reachable/);
+  assert.match(previewText(view), /1\/2 reporting telemetry 0 confirmed paired · 0 pending · 0 writable and ready for remote control 3 sessions tracked/);
   assert.match(previewText(view), /Orca Not connected Desktop runtime .*Paseo Not connected Agent daemon/);
   assert.match(previewText(view), /Observe available .*Observe planned Control requires approval/);
   assert.match(previewText(view), /Review cutover on Host 1/);
@@ -5275,7 +5312,7 @@ test("Orchestration sends Start, Steer and Stop through the existing M4 confirma
     assert(node && !node.disabled, label);
     node.events.get("click")?.();
   };
-  assert.match(previewText(view), /1 paired and reachable/);
+  assert.match(previewText(view), /1 confirmed paired · 0 pending · 1 writable and ready for remote control/);
   click(view, "+ Start work");
   await browserTurn();
   const project = inspector.querySelector("select");
@@ -5752,7 +5789,7 @@ test("a 401, 403 or login redirect wipes every cached copy, other tabs and the s
     assert.match(previewText(view), /East/, label);
     assert(storage.state.records.size > 0, label);
     const age = browser.element("snapshot-age");
-    const trigger = browser.element("analytics-topbar-controls").querySelector(".analytics-info-btn")!;
+    const trigger = browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")!;
     trigger.events.get("click")?.();
     assert.equal(browser.element("freshness-sheet").open, true, label);
     assert.equal(browser.element("freshness-sources").children.length, 2, label);
@@ -6020,8 +6057,8 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   assert.equal(previewText(spend).match(/exact 33\.34% · proxy 33\.33% · range 33\.33%(?! ·)/g)?.length, 2);
   assert.match(previewText(spend), /Combined list-equivalent rollups \(incl\. subscriptions & proxy pricing\)\. Method shares are by token/);
   assert.match(previewText(quality), /CI-Verified Merges.*CI Failure Rate/);
-  const health = spend.querySelector("details");
-  assert(health && !health.open);
+  const health = spend.querySelector(".data-health");
+  assert(health?.tag === "details" && !health.open);
   assert.match(previewText(health), /^All Rollup Windows & Data Health/);
   health.open = true;
   assert.match(previewText(spend), /Plan allocation Plan allocation unavailable\./);
@@ -6114,10 +6151,13 @@ test("Duhem #4 Cost identifies UTC digest estimates and groups cache variants un
   });
   await browserTurn();
   const cost = analyticsPanelsOf(browser.element("view"))[1]!;
-  const [today, metered, , coverage] = cost.querySelectorAll(".kpi-cell");
+  const cards = cost.querySelectorAll(".kpi-cell");
+  const [today, metered] = cards;
+  const coverage = cards.find((card) => card.querySelector(".kpi-lbl")?.textContent === "Pricing Coverage");
+  assert(coverage);
   assert.match(previewText(today!), /\$526\.58 Exact-priced only · 2026-12-04 Asia\/Shanghai so far/);
   assert.match(previewText(metered!), /\$526\.58 Exact-priced only · Today · Asia\/Shanghai/);
-  assert.match(previewText(coverage!), /100% Of all digest tokens priced by any method · 54% exact-priced · 2026-12-03 UTC/);
+  assert.match(previewText(coverage), /100% Of all digest tokens priced by any method · 54% exact-priced · 2026-12-03 UTC/);
   const card = (title: string) => cost.querySelectorAll(".band").find((node) => node.querySelector("h2")?.textContent === title)!;
   const routes = card("By Route & Access");
   assert.match(previewText(routes), /2026-12-03 UTC.*List-price estimate including proxy, range and subscription pricing.*fixture · subscription \$679\.73 1 call/);
@@ -6214,6 +6254,50 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
   assert.match(previewText(spend), /Exact-priced only · selected range · UTC/);
 });
 
+test("Today Cost keeps recorded zero, observation age, and comparison amounts independent", async (t) => {
+  const fixture = analyticsFixture(t, "2026-12-03T17:00:00Z");
+  for (const { todayObservedAt, observedAt, completeDays, summarySpend } of [
+    { todayObservedAt: "2026-12-03T10:00:00Z", observedAt: "2026-12-03T10:15:00Z", completeDays: 0, summarySpend: 0 },
+    { todayObservedAt: "2026-12-03T16:00:00Z", observedAt: "2026-12-03T16:15:00Z", completeDays: 0, summarySpend: 0 },
+    { todayObservedAt: "2026-12-03T16:00:00Z", observedAt: "2026-12-03T16:15:00Z", completeDays: 1, summarySpend: 61.68 },
+    { todayObservedAt: "2026-12-03T10:00:00Z", observedAt: "2026-12-03T16:15:00Z", completeDays: 0, summarySpend: 0 },
+  ]) {
+    const todayStale = todayObservedAt.includes("T10:");
+    const rangeStale = observedAt.includes("T10:");
+    const browser = await previewFunctions(true, (path) => {
+      const result = fixture.responseFor(path);
+      if (path.startsWith("/v1/factory?")) {
+        const factory = Object(result);
+        return { ...factory, todayPricedUsd: 0, todaySpendDate: "2026-12-04", todayTimeZone: "Asia/Shanghai",
+          spend: { ...factory.spend, rollupPaused: false, todayObservedAt, observedAt,
+            pricedUsd: 0, costPerGoalDone: 0, costPerMergedPr: 0 } };
+      }
+      if (path.startsWith("/v1/dashboard")) {
+        return { ...Object(result), spend: { ...Object(result).spend, observedAt: "2026-12-03T16:55:00Z" } };
+      }
+      if (path.startsWith("/v1/analytics/summary")) {
+        const summary = result as AnalyticsSummary;
+        return { ...summary, cost: { ...summary.cost, todayCompare: { currentUsd: 61.68, priorUsd: 0, mode: "same_time_yesterday" },
+          completeDelta: { completeDays, pricedUsd: summarySpend, priorPricedUsd: 10, costPerGoalDone: 0,
+            priorCostPerGoalDone: 5, costPerMergedPr: 0, priorCostPerMergedPr: 5 } } };
+      }
+      return result;
+    }, { hash: "#analytics/cost?range=today", mobile: true, timeZone: "Asia/Shanghai", globals: fixture.globals });
+    await browserTurn();
+    const spend = analyticsPanelsOf(browser.element("view"))[1]!.querySelector(".kpi-grid")!.children.slice(0, 4);
+    assert.deepEqual(spend.map((card) => card.querySelector(".kpi-lbl")?.textContent),
+      ["Today's spend", "Metered Spend", "Cost per goal done", "Cost per merged PR"]);
+    const [todayCard, ...rangeCards] = spend;
+    assert(todayCard);
+    assert(spend.every((card) => card.querySelector(".kpi-val")?.textContent === "$0.00"));
+    assert(spend.every((card) => !card.querySelector(".pill")));
+    assert.match(previewText(todayCard), todayStale ? /as of 2026-12-03 10:00Z · stale/ : /2026-12-04 Asia\/Shanghai so far · as of 2026-12-03 16:00Z/);
+    for (const card of rangeCards) {
+      assert.match(previewText(card), rangeStale ? /as of 2026-12-03 10:15Z · stale/ : /as of 2026-12-03 16:15Z/);
+    }
+  }
+});
+
 test("Shanghai Cost keeps prior comparisons on their measured windows", async (t) => {
   const now = "2026-12-03T09:00:00.000Z";
   const { store, responseFor, globals } = analyticsFixture(t, now);
@@ -6247,24 +6331,23 @@ test("Shanghai Cost keeps prior comparisons on their measured windows", async (t
   const cost = analyticsPanelsOf(browser.element("view"))[1];
   assert(cost && !cost.hidden);
   const badges = () => cost.querySelector(".kpi-grid")!.children.map((cell) => cell.querySelector(".pill"));
-  assert.deepEqual(badges().map((badge) => badge?.textContent), [undefined, "-40% vs prior 1d", "-40% vs prior 1d", "0 pp (7d)"]);
+  assert.deepEqual(badges().map((badge) => badge?.textContent), [undefined, undefined, undefined, undefined, "0 pp (7d)"]);
   assert(!badges().some((badge) => badge?.textContent === "-0 pp (7d)"));
-  assert(badges().slice(1, 3).every((badge) => badge?.className === "pill good"));
-  assert.equal(badges()[3]?.className.trim(), "pill");
+  assert.equal(badges()[4]?.className.trim(), "pill");
   const topbar = browser.element("analytics-topbar-controls");
-  topbar.querySelector(".analytics-info-btn")?.events.get("click")?.();
-  assert.match(previewText(topbar.querySelector(".analytics-info-popover")!), /Updated just now/);
+  assert.equal(browser.element("snapshot-age").textContent, "2 sources stale");
+  assert.equal(browser.element("snapshot-age").dataset.state, "stale");
   assert.match(cost.querySelector(".analytics-compare-note")?.textContent ?? "", /Comparing 1 complete day vs prior 1 in UTC · today excluded/);
   const compare = topbar.querySelectorAll("button").find((item) => item.getAttribute("role") === "menuitemcheckbox");
   assert(compare);
   compare.events.get("click")?.();
-  assert.deepEqual(badges(), [undefined, undefined, undefined, undefined]);
+  assert.deepEqual(badges(), [undefined, undefined, undefined, undefined, undefined]);
   compare.events.get("click")?.();
   useDigest = false;
   store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-11-21", "day", 0, 1, 1)] });
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
-  assert.deepEqual(badges().map((badge) => badge?.textContent), [undefined, "$0.00 prior", "$0.00 prior", "+25 pp vs prior 1d"]);
+  assert(badges().slice(0, 4).every((badge) => badge === undefined));
 });
 
 test("Home alert spacing and the snapshot link support freshness drills and keyboard Back", async () => {
@@ -6338,7 +6421,7 @@ test("the freshness sheet lists all sources, guards invalid ages and shows curre
   const sheet = browser.element("freshness-sheet");
   const list = browser.element("freshness-sources");
   assert.equal(age.getAttribute("href"), "#system?tab=hosts&target=source%3Agithub%3Aprs");
-  const trigger = browser.element("analytics-topbar-controls").querySelector(".analytics-info-btn")!;
+  const trigger = browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")!;
   assert.equal(trigger.getAttribute("aria-label"), "Source freshness");
   let focused = false;
   trigger.focus = () => { focused = true; };
@@ -6396,7 +6479,7 @@ test("the mobile snapshot pill counts stale sources and names them all in its ac
   assert.equal(age.textContent, "3 sources stale");
   assert.equal(age.attrs.get("aria-label"), "Semon · Codex 7h old, Semon · Kiro 5h old, GitHub PRs 4h old");
   assert.equal(age.getAttribute("href"), "#system?tab=hosts&target=source%3Asemon%3Acodex");
-  browser.element("analytics-topbar-controls").querySelector(".analytics-info-btn")?.events.get("click")?.();
+  browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
   assert.equal(browser.element("freshness-sheet").open, true);
   const freshnessRows = browser.element("freshness-sources").children;
   assert.match(previewText(freshnessRows.find((row) => previewText(row).startsWith("Semon · Codex"))!),
@@ -6630,7 +6713,7 @@ test("desktop and phone navigation share the canonical places and active states"
   assert.deepEqual(rail.map(({ href, title }) => [href, title]), primary);
   assert.deepEqual(railSecondary.map(({ href, title }) => [href, title]), secondary);
   assert.deepEqual(mobile.map(({ href, title }) => [href, title]), [...primary, [undefined, "More"]]);
-  assert.deepEqual(more.map(({ href, children }) => [href, children[0]?.textContent]), secondary);
+  assert.deepEqual(more.map(({ href, children }) => [href, children[1]?.textContent]), secondary);
   for (const item of [...rail, ...railSecondary]) {
     assert.equal(item.children.find(({ className }) => className === "rail-label")?.textContent, item.title);
     assert(item.querySelector("path")?.getAttribute("d"), item.title);
@@ -6652,6 +6735,41 @@ test("desktop and phone navigation share the canonical places and active states"
   await browserTurn();
   assert.equal(browser.hash, "#home");
   assert.deepEqual(current(mobile).map(({ title }) => title), ["Home"]);
+});
+
+test("Control separates pending hosts and both surfaces show unknown readiness on a failed host read", async () => {
+  const responseFor = navigationFixture();
+  const pending = { id: "waiting", hostLabel: "Waiting machine", status: "pending",
+    transport: "outbound_connector", connectorKind: "t3", capabilities: ["unlink"], accessCeiling: "approval-required" };
+  const ready = { ...pending, id: "ready", hostLabel: "Ready machine", status: "reachable", connectorConnected: true };
+  const summary = "Pairing status unknown · control readiness unavailable";
+  let unavailable = false;
+  let hosts = [pending, ready];
+  const browser = await previewFunctions(true, (path) => path === "/v1/m4/hosts" ? { hosts } : responseFor(path), {
+    hash: "#control/pairing",
+    respond: (path) => unavailable && path === "/v1/m4/hosts" ? { ok: false, status: 503 } : undefined,
+  });
+  const view = browser.element("view");
+  const card = (title: string) => view.querySelectorAll(".control-card").find((node) => node.querySelector("h2")?.textContent === title)!;
+  await browserTurn();
+  assert.match(previewText(card("Paired hosts")), /1 confirmed paired · 1 pending · 1 writable and ready for remote control.*Ready machine/);
+  assert.doesNotMatch(previewText(card("Paired hosts")), /Waiting machine/);
+  assert.match(previewText(card("Pending & Unlinked Hosts")), /Waiting machine/);
+  assert.doesNotMatch(previewText(card("Pending & Unlinked Hosts")), /Ready machine/);
+
+  hosts = [pending];
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(card("Paired hosts")), /0 confirmed paired · 1 pending · 0 writable and ready for remote control.*No paired hosts yet/);
+
+  unavailable = true;
+  for (const hash of ["#control/pairing", "#orchestration"]) {
+    browser.navigate(hash);
+    browser.element("refresh-view").events.get("click")?.();
+    await browserTurn();
+    assert(previewText(view).includes(summary), hash);
+    assert.doesNotMatch(previewText(view), /0 confirmed paired/);
+  }
 });
 
 test("Control and Settings preserve deep links and older Settings aliases", async () => {
@@ -6788,7 +6906,7 @@ test("Duhem #8 System & Health keeps its title and pluralizes live runs across i
   assert.equal(tabs[1]?.attrs.get("aria-selected"), "true");
   assert(sections[1]?.querySelectorAll("a").some(({ href }) => href === "#lane/platform"));
   assert(sections[1]?.querySelectorAll("a").some(({ href }) => href === "https://github.com/ORG/Platform/pull/1"));
-  topbar.querySelector(".analytics-info-btn")?.events.get("click")?.();
+  browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
   assert.equal(browser.element("freshness-sheet").open, true);
   browser.element("freshness-close").events.get("click")?.();
 
@@ -6798,7 +6916,7 @@ test("Duhem #8 System & Health keeps its title and pluralizes live runs across i
   assert.equal(picker.attrs.get("aria-label"), "System & Health · Alerts & Friction");
   picker.events.get("click")?.();
   const options = pickerHost.querySelector(".analytics-menu")!.querySelectorAll("button");
-  assert.deepEqual(options.map((option) => option.children[0]?.textContent), labels);
+  assert.deepEqual(options.slice(0, labels.length).map((option) => option.children[0]?.textContent), labels);
   assert.match(previewText(options[0]!), /1\/2 up/);
   options[2]?.events.get("click")?.();
   assert.match(previewText(sections[2]!), /Stalled Runs.*Open Waits.*Active Runs.*Open PRs/);

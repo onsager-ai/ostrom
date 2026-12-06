@@ -30,10 +30,12 @@ async function close(server) {
 
 test("Chromium keeps Home and Analytics Cost responsive through cold and expired slow Semon reads", { timeout: 35_000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ostrom-slow-semon-"));
+  // Keep the stale sample and its Today window on the same UTC day at any run time.
+  const wallClock = Date.parse("2026-12-06T18:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: wallClock });
   const store = PlatformStore.open(":memory:");
   const { token, tokenFile } = semonFixtureToken(directory);
   const socketPath = join(directory, "api.sock");
-  const wallClock = Date.now();
   const originalTime = new Date(wallClock - 7 * 3_600_000).toISOString();
   const planTime = new Date(Date.parse(originalTime) + 120_000).toISOString();
   const monthlyTime = new Date(Date.parse(originalTime) - 2 * 3_600_000).toISOString();
@@ -92,6 +94,7 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     const errors = [];
     async function pageFor(hash, width, selector) {
       const page = await browser.newPage({ viewport: { width, height: 900 }, timezoneId: "UTC", serviceWorkers: "block" });
+      await page.clock.setFixedTime(wallClock);
       const statuses = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
