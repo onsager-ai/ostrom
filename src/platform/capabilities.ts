@@ -1,11 +1,12 @@
 import { digestWindows } from "./digest.ts";
+import { hayekDeepRequestsPath } from "./hayek-routes.ts";
 import {
   announcementPriorities, budgetPeriods, budgetScopes, checkpointKinds, decisionAuthorities, decisionCategories,
   decisionStatuses, decisionUrgencies, frictionKinds, frictionStatuses, laneRoles, laneStatuses, spendSources,
 } from "./types.ts";
 
 export const scopedExceptions = {
-  E01: { surface: "Verified-owner M4 operations and /v1/hayek/*", reason: "M4 owner controls require verified Access identity and owner-initiated confirmation for writes. The Hayek server proxy verifies the owner before forwarding its limited set of routes." },
+  E01: { surface: "Verified-owner M4 operations and Hayek owner routes", reason: "M4 owner controls require verified Access identity and owner-initiated confirmation for writes. The Hayek server proxy verifies the owner before forwarding its limited set of routes." },
   E02: { surface: "Platform daemon", reason: "Starts the platform API and pollers." },
   E03: { surface: "Dashboard process", reason: "Starts the dashboard proxy." },
   E04: { surface: "MCP transports", reason: "Starts the external OAuth status listener or the operator stdio server." },
@@ -22,6 +23,7 @@ export const scopedExceptions = {
   E15: { surface: "Raw PR and adoption ingest", reason: "Upload routes and internal source-specific collectors are scoped out. User-triggered collectors are covered by E17." },
   E16: { surface: "Native iOS M1 preview", reason: "The read-only preview is paused and excluded from active UI coverage." },
   E17: { surface: "Host-local CLI collectors", reason: "CAP-40, CAP-45 and CAP-48 depend on local commands or files. There is no HTTP or MCP trigger for the complete operation." },
+  E18: { surface: "Hayek guest Deep Request intake and status", reason: "The Hayek portal calls these HTTP endpoints with its Cloudflare Access service token. The owner reviews the resulting card in the decision inbox." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
@@ -29,9 +31,9 @@ export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy
 export type ExceptionId = keyof typeof scopedExceptions;
 interface ScopedException { exception: ExceptionId; reason: string }
 type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
-export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7}${Digit}` | `CAP-8${0 | 1 | 2 | 3 | 4 | 5}`;
+export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7}${Digit}` | `CAP-8${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`;
 export type CapabilityMethod = "GET" | "POST" | "PUT" | "PATCH";
-type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "operator_socket" | "verified_owner";
+type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "operator_socket" | "verified_owner" | "hayek_service_token";
 
 export type JsonSchema = true | {
   type?: "string" | "boolean" | "number" | "integer" | "object" | "array" | "null";
@@ -101,6 +103,7 @@ export interface Capability {
 
 const ownerOnly: ScopedException = { exception: "E01", reason: "Requires the verified-owner flow." };
 const hostLocal: ScopedException = { exception: "E17", reason: "Requires a host-local collector." };
+const hayekServiceOnly: ScopedException = { exception: "E18", reason: "Requires the Hayek Access service token." };
 const plannedUi = { status: "planned_p2", reason: "Dashboard control is outside the initial parity work." } as const;
 
 function cli(command: string, operands: number, flags: string, syntax: string,
@@ -495,6 +498,20 @@ export const capabilities: readonly Capability[] = [
     cli("lane nudges", 0, "silent-hours limit", "lane nudges [--silent-hours N] [--limit N]", { remote: true }),
     { method: "GET", path: "/v1/lanes/nudges" }, plannedUi,
     schema({ silent_hours: positiveNumber, limit: listReadLimit }), { queryNames: { silent_hours: "silentHours" } }),
+  capability("CAP-86", "hayek_submit_deep_request", "Hayek", "write", "hayek_service_token",
+    "Submit an untrusted guest Deep Request for owner approval, or return the existing decision on retry.",
+    hayekServiceOnly, { method: "POST", path: hayekDeepRequestsPath }, { surface: "Owner inbox" },
+    schema({
+      request_id: { ...str, maxLength: 128 }, workspace: { ...str, maxLength: 32 },
+      caller_hash: { ...str, minLength: 16, maxLength: 64 }, request_text: { ...str, maxLength: 2048 },
+      untrusted_user_input: bool, untrusted_input: bool, page_key: nullable({ ...str, maxLength: 256 }),
+      thread_id: nullable({ ...str, maxLength: 128 }), created_at: nullable(str),
+    }, ["request_id", "workspace", "caller_hash", "request_text"]), hayekServiceOnly),
+  capability("CAP-87", "hayek_get_deep_request", "Hayek", "read", "hayek_service_token",
+    "Read the decision status of a guest Deep Request.",
+    hayekServiceOnly, { method: "GET", path: `${hayekDeepRequestsPath}/:request_id` },
+    { status: "not_applicable", ...hayekServiceOnly },
+    schema({ request_id: { ...str, maxLength: 128 } }, ["request_id"]), hayekServiceOnly),
 ];
 
 interface LifecycleCommand {

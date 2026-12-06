@@ -12,7 +12,7 @@ import { readPlatformBuild, unknownBuild, type PlatformBuild } from "./build.ts"
 import { callerIdentityFields, matchCapabilityWrite } from "./capabilities.ts";
 import type { CapabilityMethod as Method } from "./capabilities.ts";
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
-import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
+import type { AccessClaims, CloudflareAccessOptions } from "./cloudflare-access.ts";
 import { spendMethodShares } from "./dashboard-spend.ts";
 import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeServer } from "./connector-edge.ts";
 import { loadOrCreateServerSigningKey, sha256Hex } from "./connector-protocol.ts";
@@ -21,7 +21,11 @@ import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.t
 import { startDecisionOutbox } from "./decision-outbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { GoalDriftConfigError, GoalDriftJudgeError, runGoalDriftAudit } from "./goal-drift.ts";
-import { hayekAssertionHeader, hayekDecisionActionAllowed, hayekPrefix, hayekRequestIdHeader, hayekRouteMethod, hayekWriteBodyLimit } from "./hayek-routes.ts";
+import {
+  hayekAssertionHeader, hayekDecisionActionAllowed, hayekDeepRequestIdPattern, hayekDeepRequestPath, hayekDeepRequestsPath,
+  hayekPrefix, hayekRequestIdHeader, hayekRouteMethod, hayekServiceAssertionHeader, hayekServiceIdentity, hayekWriteBodyLimit,
+  mapDeepRequestStatus,
+} from "./hayek-routes.ts";
 import { alertSource, laneAlerts, hostMetricsReader } from "./host-metrics.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
@@ -60,7 +64,6 @@ const defaultReadouts: Readouts = {
   build: unknownBuild, readAvailability: availabilityReader(), readHostMetrics: hostMetricsReader({}),
   readQualityAudits: async () => ({ status: "unconfigured", audits: [] }),
 };
-type AccessClaims = Awaited<ReturnType<ReturnType<typeof cloudflareAccessVerifier>>>;
 export const collectKirznerSocketPath = "/internal/adoption/collect-kirzner";
 export const collectFeedsSocketPath = "/internal/adoption/collect-feeds";
 
@@ -177,7 +180,8 @@ async function auditCapabilityWrite(store: PlatformStore, method: string | undef
   function append(outcome: "succeeded" | "failed", errorCode: string | null, result?: unknown) {
     const payload = record(identity.payload);
     const match = matchCapabilityWrite(method, path, payload?.action)!;
-    const reportedId = record(result)?.id ?? payload?.decisionId ?? payload?.sessionId ?? payload?.hostId
+    const resultRecord = record(result);
+    const reportedId = resultRecord?.id ?? resultRecord?.decision_id ?? payload?.decisionId ?? payload?.sessionId ?? payload?.hostId
       ?? payload?.slug ?? payload?.id ?? payload?.laneSlug;
     const targetId = match.target === undefined
       ? typeof reportedId === "string" ? reportedId : null
@@ -977,6 +981,7 @@ export async function startPlatformApiServer({
     console.error("M4 owner routes disabled due to invalid Cloudflare Access configuration.", (error as Error).message);
   }
   const hayekAud = env["OSTROM_HAYEK_ACCESS_AUD"];
+  const expectedHayekServiceName = env["OSTROM_HAYEK_SERVICE_TOKEN_COMMON_NAME"]?.trim();
   let verifyHayekAccess: typeof verifyAccess;
   try {
     if (hayekAud !== undefined) {
@@ -1114,9 +1119,35 @@ export async function startPlatformApiServer({
         }
         const headers = request.headersDistinct;
         const identity: RequestIdentity = { interface: "hayek", actor: "unverified" };
+        const encodedRequestId = hayekDeepRequestPath.exec(pathname)?.[1];
         const result = await auditCapabilityWrite(store, method, path, identity, async () => {
+          if (pathname === hayekDeepRequestsPath || encodedRequestId !== undefined) {
+            const claims = await verifyHayekAccess?.(headers[hayekServiceAssertionHeader]);
+            const serviceName = hayekServiceIdentity(claims, expectedHayekServiceName);
+            if (!serviceName) throw new PlatformForbiddenError("Forbidden");
+            identity.actor = `service:${serviceName}`;
+            if (encodedRequestId !== undefined) {
+              const requestId = decodeURIComponent(encodedRequestId);
+              if (!hayekDeepRequestIdPattern.test(requestId)) throw new PlatformValidationError("invalid request_id");
+              const entry = store.getHayekDeepRequest(requestId);
+              if (entry === null) throw new PlatformNotFoundError("Deep Request not found");
+              const { decision, evidence } = entry;
+              return { status: 200, body: {
+                request_id: requestId, decision_id: decision.id, status: mapDeepRequestStatus(decision.status),
+                workspace: evidence.workspace, created_at: decision.createdAt, decided_at: decision.decidedAt,
+              } };
+            }
+            if (!/^application\/json\s*(?:;|$)/i.test(request.headers["content-type"] ?? "")) {
+              throw new PlatformApiError(415, "Expected application/json");
+            }
+            const body = objectBody<Record<string, unknown>>(await requestBody(request, false, hayekWriteBodyLimit));
+            const { decision, created, requestId } = store.createHayekDeepRequest(body, serviceName);
+            return { status: created ? 201 : 200, body: {
+              request_id: requestId, decision_id: decision.id, status: mapDeepRequestStatus(decision.status),
+            } };
+          }
           const claims = await verifyHayekAccess?.(headers[hayekAssertionHeader]);
-          if (!claims || !claims.email || !claims.sub) throw new PlatformForbiddenError("Forbidden");
+          if (!claims || claims.common_name || !claims.email || !claims.sub) throw new PlatformForbiddenError("Forbidden");
           const owner = verifyDecisionOwner({ email: claims.email, sub: claims.sub }, policy);
           identity.actor = "owner via hayek";
           if (method === "GET") {

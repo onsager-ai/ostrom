@@ -1151,6 +1151,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       const teamDomain = flags.get("--cf-access-team-domain");
       const aud = flags.get("--cf-access-aud");
       const hayekAud = flags.get("--hayek-cf-access-aud") ?? env["OSTROM_HAYEK_ACCESS_AUD"];
+      const hayekServiceTokenCommonName = env["OSTROM_HAYEK_SERVICE_TOKEN_COMMON_NAME"]?.trim();
       const hayekTeamDomain = env["OSTROM_HAYEK_ACCESS_TEAM_DOMAIN"]?.trim() || teamDomain || env["OSTROM_CF_ACCESS_TEAM_DOMAIN"]?.trim() || undefined;
       const reviewDir = (flags.get("--review-dir") ?? env["OSTROM_REVIEW_DIR"])?.trim() || undefined;
       const decisionOrigins = (flags.get("--allowed-decision-origins") ?? env["OSTROM_ALLOWED_DECISION_ORIGINS"] ?? "").trim();
@@ -1180,6 +1181,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         ...(reviewDir !== undefined ? { reviewDir: resolve(reviewDir) } : {}),
         ...(teamDomain !== undefined && aud !== undefined ? { cfAccess: { teamDomain, aud } } : {}),
         ...(hayekTeamDomain !== undefined && hayekAud !== undefined ? { hayekAccess: { teamDomain: hayekTeamDomain, aud: hayekAud } } : {}),
+        ...(hayekServiceTokenCommonName ? { hayekServiceTokenCommonName } : {}),
       });
       try {
         await waitForShutdown(() => {

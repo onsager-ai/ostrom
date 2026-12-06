@@ -9,8 +9,9 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
+import { sha256Hex } from "./connector-protocol.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
-import { hayekAssertionHeader, hayekRequestIdHeader } from "./hayek-routes.ts";
+import { hayekAssertionHeader, hayekDeepRequestsPath, hayekRequestIdHeader } from "./hayek-routes.ts";
 import { fixtureAccess } from "./m4-adapter.fixture.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "./m4-write-policy.ts";
 import { PlatformStore } from "./store.ts";
@@ -23,6 +24,7 @@ const list = "/v1/hayek/decisions";
 const confirmations = "/v1/hayek/m4/confirmations";
 const hayekAud = "fixture-hayek-owner";
 const cfAssertionHeader = "cf-access-jwt-assertion";
+const serviceName = "hayek-portal-client.access";
 
 const decisionInput = {
   authority: "owner", category: "weekly_plan", urgency: "digest", title: "Review the plan",
@@ -47,11 +49,15 @@ function send(target: RequestOptions, method: string, path: string, headers: Out
   });
 }
 
-async function fixture(t: TestContext, { pin = true, apiHayek = true }: { pin?: boolean; apiHayek?: boolean } = {}) {
+async function fixture(t: TestContext, { pin = true, apiHayek = true, servicePin }: {
+  pin?: boolean; apiHayek?: boolean; servicePin?: string;
+} = {}) {
   const dir = await mkdtemp(join(tmpdir(), "ostrom-hayek-"));
   const socketPath = join(dir, "api.sock");
   const ownerSubPinPath = join(dir, "owner-sub.pin");
-  const store = PlatformStore.open(":memory:");
+  let clock = Date.now();
+  const now = () => clock;
+  const store = PlatformStore.open(":memory:", { now: () => new Date(now()) });
   const close: (() => Promise<void>)[] = [];
   t.after(async () => {
     for (const stop of close.reverse()) await stop();
@@ -59,8 +65,6 @@ async function fixture(t: TestContext, { pin = true, apiHayek = true }: { pin?: 
     await rm(dir, { recursive: true, force: true });
   });
   const access = fixtureAccess();
-  let clock = Date.now();
-  const now = () => clock;
   const api = await startPlatformApiServer({
     store, socketPath, ownerSubPinPath, fetchAccessJwks: access.options.fetchJwks, now,
     env: {
@@ -68,14 +72,16 @@ async function fixture(t: TestContext, { pin = true, apiHayek = true }: { pin?: 
       OSTROM_M4_OWNER_EMAILS: owner.email,
       ...(pin ? { OSTROM_M4_OWNER_SUB: owner.sub } : {}),
       ...(apiHayek ? { OSTROM_HAYEK_ACCESS_AUD: hayekAud } : {}),
+      ...(servicePin === undefined ? {} : { OSTROM_HAYEK_SERVICE_TOKEN_COMMON_NAME: servicePin }),
       OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID: "fixture-environment",
     },
   });
   close.push(api.close);
-  async function dashboard(hayekConfigured = true) {
+  async function dashboard(hayekConfigured = true, dashboardServicePin = servicePin) {
     const server = await startPlatformDashboard({
       socketPath, publicUrl, cfAccess: access.options,
       ...(hayekConfigured ? { hayekAccess: { ...access.options, aud: hayekAud, now } } : {}),
+      ...(dashboardServicePin === undefined ? {} : { hayekServiceTokenCommonName: dashboardServicePin }),
     });
     close.push(server.close);
     const url = new URL(server.url);
@@ -83,14 +89,189 @@ async function fixture(t: TestContext, { pin = true, apiHayek = true }: { pin?: 
       send({ hostname: url.hostname, port: url.port }, method, path, { host: new URL(publicUrl).host, ...headers }, body);
   }
   const hayekToken = (overrides: Record<string, unknown> = {}) => access.assertion(owner.email, { sub: owner.sub, aud: hayekAud, ...overrides });
+  const serviceToken = (overrides: Record<string, unknown> = {}) =>
+    hayekToken({ email: undefined, sub: undefined, common_name: serviceName, ...overrides });
   return {
-    store, dashboard, hayekToken, ownerSubPinPath, now,
+    store, dashboard, hayekToken, serviceToken, ownerSubPinPath, now, mainAud: access.options.aud,
     advance: (ms: number) => { clock += ms; },
     mainToken: access.assertion(owner.email, { sub: owner.sub }),
     client: new PlatformApiClient(socketPath),
     direct: (method: string, path: string, headers: OutgoingHttpHeaders, body?: unknown) => send({ socketPath }, method, path, headers, body),
   };
 }
+
+const deepRequest = {
+  request_id: "guest/question #1", workspace: "research", caller_hash: "a1b2c3d4e5f6a7b8",
+  request_text: "  Could you research this?\n\tInclude sources.  ",
+  untrusted_user_input: true,
+};
+
+test("Hayek Deep Requests create one owner card per request and reflect owner decisions", async (t) => {
+  const f = await fixture(t, { servicePin: ` ${serviceName} ` });
+  const proxy = await f.dashboard();
+  const credentials = { [cfAssertionHeader]: f.serviceToken({ common_name: ` ${serviceName} ` }) };
+  const requestPath = (id: string) => `${hayekDeepRequestsPath}/${encodeURIComponent(id)}`;
+  const submit = (body: unknown) => proxy("POST", hayekDeepRequestsPath, credentials, body);
+  const status = (id: string) => proxy("GET", requestPath(id), credentials);
+  const concurrent = await Promise.all([submit(deepRequest), submit(deepRequest)]);
+  assert.deepEqual(concurrent.map(({ status }) => status).sort(), [200, 201]);
+  const id = `hayek_deep_${sha256Hex(deepRequest.request_id).slice(0, 24)}`;
+  const pending = { request_id: deepRequest.request_id, decision_id: id, status: "pending_approval" };
+  for (const response of concurrent) assert.deepEqual(JSON.parse(response.body), pending);
+  const decision = f.store.getDecision(id)!;
+  assert.deepEqual(f.store.listDecisions(), [decision]);
+  assert.deepEqual([decision.authority, decision.category, decision.urgency, decision.status, decision.laneId, decision.requestedBy],
+    ["owner", "owner_action", "blocking_today", "pending", null, "hayek-portal"]);
+  assert.equal(decision.title, "Guest Deep Request (research): Could you research this? Include sources.");
+  assert.deepEqual(decision.options, ["Approve and queue research", "Reject"]);
+  assert.deepEqual(decision.evidence, {
+    kind: "hayek_deep_request", untrusted_user_input: true, request_id: deepRequest.request_id,
+    workspace: "research", caller_hash: deepRequest.caller_hash, request_text: deepRequest.request_text.trim(),
+    page_key: null, thread_id: null, created_at: decision.createdAt, submitted_via: serviceName,
+  });
+  assert.deepEqual(f.store.listDecisionEvents(id).map(({ kind }) => kind), ["created"]);
+  assert.deepEqual(f.store.listRuns(), []);
+  assert.deepEqual(f.store.pendingDecisionDeliveries(), []);
+  const audit = f.store.listCapabilityWriteAudit({ interface: "hayek", capabilityId: "CAP-86" });
+  assert.equal(audit.length, 2);
+  for (const row of audit) assert.deepEqual([row.actor, row.targetId, row.outcome], [`service:${serviceName}`, id, "succeeded"]);
+
+  const lane = f.store.createLane({ slug: "hayek", name: "Hayek" });
+  const alternate = {
+    ...deepRequest, request_id: "spec-payload", untrusted_user_input: undefined, untrusted_input: true,
+    request_text: ("a".repeat(159) + "🦉").repeat(2), caller_hash: "a".repeat(64),
+    page_key: " article ", thread_id: " thread ", created_at: "2026-12-06T01:02:03Z",
+  };
+  const next = await submit(alternate);
+  assert.equal(next.status, 201, next.body);
+  const nextId = JSON.parse(next.body).decision_id as string;
+  const nextDecision = f.store.getDecision(nextId)!;
+  assert.equal(nextDecision.laneId, lane.id);
+  assert.equal(nextDecision.title, `Guest Deep Request (research): ${"a".repeat(159)}🦉…`);
+  assert.deepEqual(nextDecision.evidence, {
+    kind: "hayek_deep_request", untrusted_user_input: true, request_id: alternate.request_id,
+    workspace: "research", caller_hash: alternate.caller_hash, request_text: alternate.request_text,
+    page_key: "article", thread_id: "thread", created_at: alternate.created_at, submitted_via: serviceName,
+  });
+  const firstStatus = await status(deepRequest.request_id);
+  assert.equal(firstStatus.status, 200);
+  assert.deepEqual(JSON.parse(firstStatus.body), {
+    ...pending, workspace: "research", created_at: decision.createdAt, decided_at: null,
+  });
+
+  const ownerHeaders = { [hayekAssertionHeader]: f.hayekToken() };
+  for (const [action, expected, requestId, decisionId] of [
+    ["approve", "approved", deepRequest.request_id, id],
+    ["reject", "rejected", alternate.request_id, nextId],
+  ] as const) {
+    const challenge = await proxy("POST", confirmations, ownerHeaders, { action: `decision_${action}`, decisionId });
+    assert.equal(challenge.status, 200, challenge.body);
+    const resolved = await proxy("POST", `/v1/hayek/m4/decisions/${decisionId}/resolve`, ownerHeaders, {
+      action, ...JSON.parse(challenge.body) as { confirmationToken: string },
+    });
+    assert.equal(resolved.status, 200, resolved.body);
+    const current = f.store.getDecision(decisionId)!;
+    assert(current.decidedAt);
+    const read = await status(requestId);
+    assert.equal(read.status, 200);
+    assert.deepEqual(JSON.parse(read.body), {
+      request_id: requestId, decision_id: decisionId, status: expected,
+      workspace: "research", created_at: current.createdAt, decided_at: current.decidedAt,
+    });
+  }
+  const retry = await submit({ ...deepRequest, workspace: "another", request_text: "A different question" });
+  assert.equal(retry.status, 200);
+  assert.deepEqual(JSON.parse(retry.body), { ...pending, status: "approved" });
+  assert.deepEqual(f.store.getDecision(id)?.evidence, decision.evidence);
+  assert.equal(f.store.listDecisions().length, 2);
+  assert.equal((await status("missing")).status, 404);
+  f.store.createDecision({ ...decisionInput, id: `hayek_deep_${sha256Hex("unrelated").slice(0, 24)}` });
+  assert.equal((await status("unrelated")).status, 404);
+});
+
+test("Hayek Deep Request service authentication is enforced at both HTTP boundaries", async (t) => {
+  const f = await fixture(t, { servicePin: serviceName });
+  const proxy = await f.dashboard();
+  const token = f.serviceToken();
+  const tampered = token.replace(/\.(.)[^.]*$/, (signature, first: string) =>
+    `.${first === "A" ? "B" : "A"}${signature.slice(2)}`);
+  const statusPath = `${hayekDeepRequestsPath}/missing`;
+  for (const sendRequest of [proxy, f.direct]) {
+    for (const credentials of [
+      {}, { [hayekAssertionHeader]: token }, { [cfAssertionHeader]: [token, token] },
+      { [cfAssertionHeader]: f.serviceToken({ aud: f.mainAud }) },
+      { [cfAssertionHeader]: f.hayekToken() },
+      { [cfAssertionHeader]: f.serviceToken({ common_name: "another-client.access" }) },
+      { [cfAssertionHeader]: f.serviceToken({ exp: f.now() / 1000 - 1 }) },
+      { [cfAssertionHeader]: f.serviceToken({ nbf: f.now() / 1000 + 30 }) },
+      { [cfAssertionHeader]: tampered },
+    ]) {
+      assert.equal((await sendRequest("POST", hayekDeepRequestsPath, credentials, deepRequest)).status, 403);
+      assert.equal((await sendRequest("GET", statusPath, credentials)).status, 403);
+    }
+    for (const serviceJwt of [token, f.serviceToken(owner)]) {
+      const credentials = { [hayekAssertionHeader]: serviceJwt, [cfAssertionHeader]: serviceJwt };
+      assert.equal((await sendRequest("GET", list, credentials)).status, 403);
+      assert.equal((await sendRequest("GET", `${list}/example`, credentials)).status, 403);
+      assert.equal((await sendRequest("POST", confirmations, credentials, { action: "decision_approve" })).status, 403);
+      assert.equal((await sendRequest("POST", "/v1/hayek/m4/decisions/example/resolve", credentials, { action: "approve" })).status, 403);
+    }
+  }
+  const apiPinOnly = await f.dashboard(true, "");
+  const proxyPinMismatch = await f.dashboard(true, "proxy-only.access");
+  const noProxyAudience = await f.dashboard(false);
+  const credentials = { [cfAssertionHeader]: token };
+  assert.equal((await apiPinOnly("GET", statusPath, { [cfAssertionHeader]: f.serviceToken({ common_name: "wrong.access" }) })).status, 403);
+  assert.equal((await proxyPinMismatch("GET", statusPath, credentials)).status, 403);
+  assert.equal((await noProxyAudience("GET", statusPath, credentials)).status, 403);
+  const unconfigured = await fixture(t, { apiHayek: false });
+  const configuredProxy = await unconfigured.dashboard();
+  assert.equal((await configuredProxy("POST", hayekDeepRequestsPath, {
+    [cfAssertionHeader]: unconfigured.serviceToken(),
+  }, deepRequest)).status, 403);
+  assert.deepEqual(f.store.listDecisions(), []);
+});
+
+test("Hayek Deep Request validates wire fields, methods and body limits", async (t) => {
+  const f = await fixture(t);
+  const proxy = await f.dashboard();
+  const credentials = { [cfAssertionHeader]: f.serviceToken() };
+  for (const sendRequest of [proxy, f.direct]) {
+    const submit = (body: unknown) => sendRequest("POST", hayekDeepRequestsPath, credentials, body);
+    assert.equal((await submit([])).status, 400);
+    for (const overrides of [
+      { request_id: "" }, { request_id: "a".repeat(129) }, { request_id: "a\u200bb" },
+      { workspace: "Bad_Slug" }, { workspace: "a".repeat(33) }, { caller_hash: "ABCDEF1234567890" }, { caller_hash: "a".repeat(15) },
+      { request_text: " " }, { request_text: "bad\0input" }, { request_text: "é".repeat(1025) },
+      { untrusted_user_input: undefined }, { untrusted_user_input: false }, { untrusted_input: false },
+      { untrusted_user_input: false, untrusted_input: true },
+      { page_key: " " }, { page_key: "a".repeat(257) }, { thread_id: "abc\nxyz" }, { thread_id: "a".repeat(129) },
+      { created_at: "2026-02-30T10:00:00Z" }, { created_at: "2026-12-06T01:02:03+01:00" }, { created_at: 123 },
+    ]) {
+      const response = await submit({ ...deepRequest, ...overrides });
+      assert.equal(response.status, 400, JSON.stringify(overrides));
+    }
+    assert.equal((await submit({ ...deepRequest, padding: "x".repeat(16 * 1024) })).status, 413);
+    assert.equal((await sendRequest("POST", hayekDeepRequestsPath, { ...credentials, "content-type": "text/plain" }, deepRequest)).status, 415);
+    for (const [method, path, allowed] of [
+      ["GET", hayekDeepRequestsPath, "POST"], ["POST", `${hayekDeepRequestsPath}/missing`, "GET"],
+    ] as const) {
+      const response = await sendRequest(method, path, credentials);
+      assert.equal(response.status, 405);
+      assert.equal(response.headers.allow, allowed);
+    }
+    for (const badId of ["%00", "%E2%80%8B", "a".repeat(129), "%ZZ"]) {
+      assert.equal((await sendRequest("GET", `${hayekDeepRequestsPath}/${badId}`, credentials)).status, 400);
+    }
+  }
+  for (const headers of [{ host: "other.example" }, { origin: "https://other.example" }]) {
+    assert.equal((await proxy("POST", hayekDeepRequestsPath, { ...credentials, ...headers }, deepRequest)).status, 403);
+  }
+  assert.deepEqual(f.store.listDecisions(), []);
+  assert.equal((await proxy("POST", hayekDeepRequestsPath, credentials, {
+    ...deepRequest, request_text: "é".repeat(1024), page_key: null, thread_id: null, created_at: null,
+  })).status, 201);
+});
 
 test("decisions expose chosen options and follow-up goals and support bounded batch reads", async (t) => {
   const { store, client } = await fixture(t);

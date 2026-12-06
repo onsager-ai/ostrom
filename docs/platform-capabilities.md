@@ -6,10 +6,10 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 
 | Interface | Coverage | Scoped rows |
 | --- | ---: | ---: |
-| CLI | 61/61 | 24 |
-| Operator MCP | 58/58 | 27 |
-| HTTP API | 82/82 | 3 |
-| UI | 51/85 | 0 |
+| CLI | 61/61 | 26 |
+| Operator MCP | 58/58 | 29 |
+| HTTP API | 84/84 | 3 |
+| UI | 52/86 | 1 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, or the configured SSH transport.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
@@ -107,6 +107,8 @@ The CLI reports any byte-cap shortening on stderr. An explicit `--limit` request
 | CAP-83 | Lanes | `lane_checkin` | read | `authenticated_reader` | Read lane activity, goals, checkpoints, open owner items, and thread context. OSTROM_SILENT_LANE_HOURS defaults to 24. | `lane checkin [--silent-hours N] [--include-parked] [--limit N]` | `lane_checkin` | `GET /v1/lanes/checkin` | planned_p2 |
 | CAP-84 | Lanes | `roster_render_peers` | read | `authenticated_reader` | Render the roster as a peers.md table. | `roster peers [--limit N]` | `roster_render_peers` | `GET /v1/roster/peers` | planned_p2 |
 | CAP-85 | Lanes | `lane_nudge_candidates` | read | `authenticated_reader` | List silent lanes with a registered owner thread and no active runs. | `lane nudges [--silent-hours N] [--limit N]` | `lane_nudge_candidates` | `GET /v1/lanes/nudges` | planned_p2 |
+| CAP-86 | Hayek | `hayek_submit_deep_request` | write | `hayek_service_token` | Submit an untrusted guest Deep Request for owner approval, or return the existing decision on retry. | E18 | E18 | `POST /v1/hayek/m4/deep-requests` | Owner inbox |
+| CAP-87 | Hayek | `hayek_get_deep_request` | read | `hayek_service_token` | Read the decision status of a guest Deep Request. | E18 | E18 | `GET /v1/hayek/m4/deep-requests/:request_id` | E18 |
 
 ## External OAuth MCP tools
 
@@ -151,7 +153,7 @@ The CLI reports any byte-cap shortening on stderr. An explicit `--limit` request
 
 | ID | Surface | Rationale |
 | --- | --- | --- |
-| E01 | Verified-owner M4 operations and /v1/hayek/* | M4 owner controls require verified Access identity and owner-initiated confirmation for writes. The Hayek server proxy verifies the owner before forwarding its limited set of routes. |
+| E01 | Verified-owner M4 operations and Hayek owner routes | M4 owner controls require verified Access identity and owner-initiated confirmation for writes. The Hayek server proxy verifies the owner before forwarding its limited set of routes. |
 | E02 | Platform daemon | Starts the platform API and pollers. |
 | E03 | Dashboard process | Starts the dashboard proxy. |
 | E04 | MCP transports | Starts the external OAuth status listener or the operator stdio server. |
@@ -168,3 +170,4 @@ The CLI reports any byte-cap shortening on stderr. An explicit `--limit` request
 | E15 | Raw PR and adoption ingest | Upload routes and internal source-specific collectors are scoped out. User-triggered collectors are covered by E17. |
 | E16 | Native iOS M1 preview | The read-only preview is paused and excluded from active UI coverage. |
 | E17 | Host-local CLI collectors | CAP-40, CAP-45 and CAP-48 depend on local commands or files. There is no HTTP or MCP trigger for the complete operation. |
+| E18 | Hayek guest Deep Request intake and status | The Hayek portal calls these HTTP endpoints with its Cloudflare Access service token. The owner reviews the resulting card in the decision inbox. |

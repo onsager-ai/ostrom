@@ -10,7 +10,10 @@ import { dirname, join, resolve } from "node:path";
 
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
-import { hayekAssertionHeader, hayekDecisionActionAllowed, hayekPrefix, hayekRequestIdHeader, hayekRouteMethod, hayekWriteBodyLimit } from "./hayek-routes.ts";
+import {
+  hayekAssertionHeader, hayekDecisionActionAllowed, hayekDeepRequestPath, hayekDeepRequestsPath, hayekPrefix,
+  hayekRequestIdHeader, hayekRouteMethod, hayekServiceAssertionHeader, hayekServiceIdentity, hayekWriteBodyLimit,
+} from "./hayek-routes.ts";
 import { dashboardOriginHeader, decisionRequestOrigin, isM4DecisionWritePath, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 
@@ -34,7 +37,7 @@ export function renderServiceWorker(swTemplate: Buffer | string, shellInputs: re
 }
 
 export async function startPlatformDashboard({
-  socketPath, port = 0, publicUrl, tokenFile, cfAccess, hayekAccess, allowedDecisionOrigins = [],
+  socketPath, port = 0, publicUrl, tokenFile, cfAccess, hayekAccess, hayekServiceTokenCommonName, allowedDecisionOrigins = [],
   reviewDir = join(dirname(resolve(socketPath)), "review"),
 }: {
   socketPath: string;
@@ -43,6 +46,7 @@ export async function startPlatformDashboard({
   tokenFile?: string;
   cfAccess?: CloudflareAccessOptions;
   hayekAccess?: CloudflareAccessOptions;
+  hayekServiceTokenCommonName?: string;
   allowedDecisionOrigins?: readonly string[];
   reviewDir?: string;
 }) {
@@ -77,6 +81,7 @@ export async function startPlatformDashboard({
   const verifyAccess = cfAccess === undefined ? undefined : cloudflareAccessVerifier(cfAccess);
   const verifyHayekAccess = hayekAccess === undefined ? undefined
     : cloudflareAccessVerifier({ ...hayekAccess, clockSkewSeconds: 0 });
+  const expectedHayekServiceName = hayekServiceTokenCommonName?.trim();
   const token = tokenFile === undefined && publicOrigin === undefined ? randomBytes(32).toString("hex")
     : tokenFile === undefined ? undefined : readTokenFile(tokenFile);
   const expectedToken = token === undefined ? undefined : Buffer.from(token);
@@ -193,15 +198,17 @@ export async function startPlatformDashboard({
       }
       if (incoming.headersDistinct.host?.length !== 1 || (incoming.headersDistinct.origin?.length ?? 0) > 1 ||
           !trusted(host, origin)) return send(outgoing, 403, "Forbidden");
-      const assertions = incoming.headersDistinct[hayekAssertionHeader];
+      const deepRequest = pathname === hayekDeepRequestsPath || hayekDeepRequestPath.test(pathname);
+      const assertions = incoming.headersDistinct[deepRequest ? hayekServiceAssertionHeader : hayekAssertionHeader];
       const assertion = assertions?.[0];
       if (assertion === undefined) return send(outgoing, 403, "Forbidden");
       const claims = await verifyHayekAccess?.(assertions);
-      if (!claims || !claims.email?.trim() || !claims.sub) return send(outgoing, 403, "Forbidden");
-      const requestIds = incoming.headersDistinct[hayekRequestIdHeader];
+      if (deepRequest ? !hayekServiceIdentity(claims, expectedHayekServiceName)
+        : !claims || claims.common_name || !claims.email?.trim() || !claims.sub) return send(outgoing, 403, "Forbidden");
+      const requestIds = deepRequest ? undefined : incoming.headersDistinct[hayekRequestIdHeader];
       if ((requestIds?.length ?? 0) > 1) return send(outgoing, 400, "Expected a single Hayek request ID");
-      const hayek = { assertion, requestId: requestIds?.[0] };
-      if (method === "GET") return proxy(outgoing, path, gzip, { hayek });
+      const credentials = deepRequest ? { assertion } : { hayek: { assertion, requestId: requestIds?.[0] } };
+      if (method === "GET") return proxy(outgoing, path, gzip, credentials);
       if (!/^application\/json\s*(?:;|$)/i.test(incoming.headers["content-type"] ?? "")) {
         return send(outgoing, 415, "Expected application/json");
       }
@@ -214,8 +221,8 @@ export async function startPlatformDashboard({
         }
         const body: unknown = JSON.parse(json);
         if (!isRecord(body)) return send(outgoing, 400, "Expected a JSON object");
-        if (!hayekDecisionActionAllowed(pathname, body.action)) return send(outgoing, 403, "Forbidden");
-        return proxy(outgoing, path, gzip, { body: JSON.stringify(body), hayek });
+        if (!deepRequest && !hayekDecisionActionAllowed(pathname, body.action)) return send(outgoing, 403, "Forbidden");
+        return proxy(outgoing, path, gzip, { body: JSON.stringify(body), ...credentials });
       } catch {
         return send(outgoing, 400, "Invalid Hayek request");
       }

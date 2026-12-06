@@ -9,6 +9,8 @@ export interface CloudflareAccessOptions {
   clockSkewSeconds?: number;
 }
 
+export type AccessClaims = false | { email?: string; sub?: string; jti?: string; exp?: number; common_name?: string };
+
 async function fetchAccessJwks(url: string): Promise<unknown> {
   const response = await fetch(url, { signal: AbortSignal.timeout(5_000), cache: "no-store", redirect: "error" });
   if (!response.ok) throw new Error("Could not fetch Cloudflare Access keys");
@@ -72,7 +74,7 @@ export function cloudflareAccessVerifier({
   }
 
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  return async (assertions: string[] | undefined): Promise<false | { email?: string; sub?: string; jti?: string; exp?: number }> => {
+  return async (assertions: string[] | undefined): Promise<AccessClaims> => {
     if (assertions?.length !== 1 || typeof assertions[0] !== "string") return false;
     const [encodedHeader, encodedPayload, encodedSignature, extra] = assertions[0].split(".");
     if (!encodedHeader || !encodedPayload || !encodedSignature || extra !== undefined) return false;
@@ -94,6 +96,7 @@ export function cloudflareAccessVerifier({
       return {
         ...(typeof payload.email === "string" ? { email: payload.email } : {}),
         ...(typeof payload.sub === "string" && payload.sub.trim() ? { sub: payload.sub } : {}),
+        ...(typeof payload.common_name === "string" && payload.common_name.trim() ? { common_name: payload.common_name.trim() } : {}),
         ...(typeof payload.jti === "string" ? { jti: payload.jti } : {}),
         exp,
       };
