@@ -75,7 +75,7 @@ candidate_origin="$origin"
 
 status=0
 if [[ -n "${PWA_SHARED_UI_CHECKER:-}" ]]; then
-  node --test scripts/pwa-gate/shared-ui-routes.test.mjs || status=1
+  PWA_GATE_ORIGIN="$candidate_origin" node --test --test-timeout=60000 scripts/pwa-gate/shared-ui-routes.test.mjs || status=1
   node scripts/pwa-gate/shared-ui-audit.mjs "$candidate_origin" "$output" "$candidate_sha" || status=1
   duhem run --file duhem-pwa.yml \
     --no-env-file --db "$work/shared-ui-25.db" --reporter json --capture on-failure \

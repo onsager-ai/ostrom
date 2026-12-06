@@ -10,7 +10,7 @@ export const navigationDrills = [
   ["#decisions/reminder/reminder-1", "decisions", "#decisions", "Decisions"],
   ["#lane/release-engineering", "lane-detail", "#lanes", "Lanes"],
   ["#lane/release-engineering/workers", "lane-detail", "#lanes", "Lanes"],
-  ["#lane/release-engineering/session/fixture-session", "lane-detail", "#lanes", "Lanes"],
+  ["#lane/release-engineering/session/agent-1", "lane-detail", "#lanes", "Lanes"],
   ["#lanes/topology/release-engineering", "lanes", "#lanes", "Lanes"],
   ["#factory", "factory", "#analytics", "Analytics"],
   ["#adoption", "adoption", "#analytics", "Analytics"],

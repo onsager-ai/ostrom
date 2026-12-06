@@ -68,7 +68,28 @@ limited to exercised routes, states and assertions.
 | UI-24 | Review consistent metric units and named ratio denominators. |
 | UI-25 | Existing shell, slot, alignment and selector-menu checks remain. The released manifest runs row and filter checks. The candidate adds rendered title geometry. |
 | UI-26 | Existing checks cover headings, navigation, menu icons, label and icon placement, and More. The candidate covers bound mobile labels, marker family and More behavior. |
-| UI-25/26 route completeness | Existing audit compares scheduled and reached routes with the router inventory by width and theme. The associated test adds a page only to the router and requires a coverage failure. |
+| UI-25/26 route coverage | The Chromium audit compares the schedule with the router and fixture inventories described below. Each scheduled visit must reach its expected hash and view, including a child-specific marker where one is available. |
+
+## Router and fixture coverage
+
+The independent inventory reads canonical top-level pages, Analytics path tabs,
+Control and Adoption tabs, and Settings sections from the dashboard source.
+Control Threads uses the canonical Control root. Legacy aliases and redirects
+do not add required visits. Dynamic coverage requires one recorded decision and
+reminder for the router's respective detail kinds, plus the detail responses
+present in the recorded Adoption fixture.
+
+The existing schedule also exercises a recorded lane's detail, Workers & Runs,
+session focus, and topology. The router implements those branches directly and
+has no separate list of lane path patterns, so the gate checks their rendered
+destinations when scheduled and cannot discover a new lane child automatically.
+The recorded Adoption fixture has a Product detail response. Post and Page
+detail have no recorded detail responses in this preview. Query-only filter
+states continue to be covered by the existing journeys where exercised.
+
+The regression checks reject an unscheduled top-level page, an unscheduled
+Analytics child, a missing fixture detail case, and a Cost URL that renders
+the Delivery panel under the same route hash and Analytics ready marker.
 
 ## Baseline comparison
 
@@ -78,8 +99,7 @@ check reported no omissions. The old shared checks still reported UI defects
 in all 300 cases, including the missing marked page title and mobile labels.
 Both WebKit themes reached Home and reported failures. The released manifest
 returned two failed checks at this same dashboard source and exported its
-child run successfully. The independent added-router-page control rejects
-`#synthetic` when the route has no scheduled journey.
+child run successfully.
 
 The shared fixture suite has passing positive fixture controls. Product
 adoption also needs a passing comparison on the applicable approved Ostrom

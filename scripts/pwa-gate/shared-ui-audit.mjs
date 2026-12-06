@@ -4,8 +4,8 @@ import { pathToFileURL } from "node:url";
 
 import { validateSanitizedFixture } from "./sanitize-fixture.mjs";
 import {
-  bottomBarDesign, canonicalPages, colorSchemes, iconSet, isPage, routeCases,
-  simulatedIPhoneInset, ui25Inputs, viewports,
+  assertReachedRoute, bottomBarDesign, canonicalRoutes, colorSchemes, iconSet, routeCases,
+  scheduledInventoryRoutes, simulatedIPhoneInset, ui25Inputs, viewports,
 } from "./shared-ui-routes.mjs";
 import { navigationDrills } from "./navigation-cases.mjs";
 
@@ -18,7 +18,10 @@ const {
 } = await import(pathToFileURL(PWA_SHARED_UI_CHECKER).href);
 
 const fixture = validateSanitizedFixture(JSON.parse(await readFile(PWA_GATE_FIXTURE, "utf8")));
-const canonicalRoutes = await canonicalPages();
+const inventoriedRoutes = await canonicalRoutes(fixture);
+const scheduledRoutes = routeCases.map(({ hash }) => hash);
+const inventoriedSchedule = scheduledInventoryRoutes(inventoriedRoutes, scheduledRoutes);
+const requiredVisits = [...new Set([...inventoriedRoutes, ...scheduledRoutes])];
 const chromeSelectors = [
   "#app", ".topbar", "#page-title", "#breadcrumbs", "#sidebar",
   "#rail-nav", "#rail-secondary", "#mobile-nav", "#more-popover",
@@ -124,8 +127,7 @@ async function visit(browser, route, viewport, colorScheme, earlierBars, deviceO
       await page.clock.setFixedTime(Date.parse(fixture.capturedAt));
       const response = await page.goto(new URL(hash, origin).href);
       if (!response?.ok()) throw new Error(`Preview navigation returned ${response?.status()}`);
-      await page.waitForURL((url) => url.hash.split("?")[0] === hash);
-      await page.locator(`#view[data-view-ready="${view}"]`).waitFor();
+      await assertReachedRoute(page, route);
       await page.evaluate(async () => { await document.fonts.ready; });
       result.reached = true;
     });
@@ -182,7 +184,7 @@ async function visit(browser, route, viewport, colorScheme, earlierBars, deviceO
 }
 
 const report = {
-  headSha, checkerSha: process.env.PWA_SHARED_UI_CHECKER_SHA, canonicalRoutes, matrix: [],
+  headSha, checkerSha: process.env.PWA_SHARED_UI_CHECKER_SHA, canonicalRoutes: inventoriedRoutes, matrix: [],
   iPhoneWebKitReplay: [],
   insetSimulation: { selector: ":root", property: "--tabbar-inset", cssPixels: simulatedIPhoneInset },
   installedIPhoneEvidence: "pending owner look",
@@ -196,12 +198,12 @@ try {
       const earlierBars = new Map();
       // Check the schedule even if all current UI assertions fail.
       await check(group, "scheduled page coverage", () =>
-        assertRouteCoverage(canonicalRoutes, routeCases.map(({ hash }) => hash).filter(isPage)));
+        assertRouteCoverage(inventoriedRoutes, inventoriedSchedule));
       for (const route of routeCases) {
         group.routes.push(await visit(browser, route, { width, height }, colorScheme, earlierBars));
       }
       await check(group, "rendered page coverage", () =>
-        assertRouteCoverage(canonicalRoutes, group.routes.filter(({ hash, reached }) => reached && isPage(hash)).map(({ hash }) => hash)));
+        assertRouteCoverage(requiredVisits, group.routes.filter(({ reached }) => reached).map(({ hash }) => hash)));
       report.matrix.push(group);
 
       const failures = group.routes.filter((route) => route.failures.length);
