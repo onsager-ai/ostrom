@@ -1603,16 +1603,16 @@ test("goal metric sources validate, round-trip, and read existing local snapshot
   const goal = store.setGoal({ ...base, metricSource: "github:merged_prs:onsager-ai/ostrom" });
   store.upsertGitHubMergedPrs([{ repository: "onsager-ai/ostrom", number: 1, mergedAt: "2026-12-01T10:00:00.000Z" }]);
   assert.deepEqual(store.evaluateGoalMetricSource(goal), {
-    source: goal.metricSource, value: 1, observedAt: "2026-12-01T10:00:00.000Z",
+    metricInputStatus: "observed", measuredMetric: { source: goal.metricSource, value: 1, observedAt: "2026-12-01T10:00:00.000Z" },
   });
   store.recordAdoptionSnapshot(adoptionSnapshot("2026-12-01", { npmPackage: "pkg", npmDownloads7d: 123 }), []);
   const adoptionGoal = store.setGoal({ ...base, weekStart: "2026-12-07", metricSource: "adoption:npm_7d:pkg" });
   assert.deepEqual(store.evaluateGoalMetricSource(adoptionGoal), {
-    source: "adoption:npm_7d:pkg", value: 123, observedAt: "2026-12-01T04:10:00.000Z",
+    metricInputStatus: "observed", measuredMetric: { source: "adoption:npm_7d:pkg", value: 123, observedAt: "2026-12-01T04:10:00.000Z" },
   });
   const uptimeGoal = store.setGoal({ ...base, metricSource: "ostrom:uptime_24h" });
   assert.deepEqual(store.evaluateGoalMetricSource(uptimeGoal, { availabilityUptime24h: 99.9, availabilityObservedAt: "2026-12-01T11:00:00Z" }), {
-    source: "ostrom:uptime_24h", value: 99.9, observedAt: "2026-12-01T11:00:00Z",
+    metricInputStatus: "observed", measuredMetric: { source: "ostrom:uptime_24h", value: 99.9, observedAt: "2026-12-01T11:00:00Z" },
   });
 });
 

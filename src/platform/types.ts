@@ -780,8 +780,17 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
   };
 }
 
+export type ObservationStatus = "observed" | "unavailable" | "unconfigured";
+export type GoalMetricInput = {
+  metricInputStatus: ObservationStatus;
+  metricInputReason?: string;
+  measuredMetric: { source: string; value: number | null; observedAt: string | null } | null;
+};
+export type LaneDetailResponse = ReturnType<typeof import("./lane-detail.ts").readLaneDetail>;
+export type LaneMonitoringAlerts = { alertSourceStatus: ObservationStatus; monitoringAlerts: HostAlertSummary[] };
+
 export type AnalyticsSummaryResponse = AnalyticsSummary & {
-  quality: { datedAudits: DatedQualityAudit[]; auditFreshness: SourceFreshness };
+  quality: { qualityAuditsStatus: ObservationStatus; datedAudits: DatedQualityAudit[]; auditFreshness: SourceFreshness };
 };
 
 export interface GitHubMergedPrInput {

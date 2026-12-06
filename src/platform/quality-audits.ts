@@ -95,41 +95,47 @@ function audit(entry: unknown): DatedQualityAudit | undefined {
   };
 }
 
-export function qualityAuditsReader(env: NodeJS.ProcessEnv = process.env): () => Promise<DatedQualityAudit[]> {
+export type QualityAuditObservation = { status: "observed" | "unconfigured"; audits: DatedQualityAudit[] }
+  | { status: "unavailable"; audits: DatedQualityAudit[]; error: string };
+
+export function qualityAuditsReader(env: NodeJS.ProcessEnv = process.env): () => Promise<QualityAuditObservation> {
   const path = env["OSTROM_QUALITY_AUDITS_PATH"]?.trim();
-  if (!path) return async () => [];
-  let cached: { mtimeMs: number; size: number; audits: DatedQualityAudit[] } | undefined;
+  if (!path) return async () => ({ status: "unconfigured", audits: [] });
+  let cached: { contents: string; audits: DatedQualityAudit[] } | undefined;
 
   return async () => {
     try {
       const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
       try {
         const info = await file.stat();
-        const { mtimeMs, size } = info;
-        if (info.isFile() && size <= maxAuditBytes) {
-          if (cached?.mtimeMs === mtimeMs && cached.size === size) return cached.audits;
-          // Read at most one byte past the stat size to detect growth while reading.
-          const buffer = Buffer.alloc(size + 1);
-          let offset = 0;
-          while (offset < buffer.length) {
-            const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
-            if (bytesRead === 0) break;
-            offset += bytesRead;
-          }
-          if (offset === size) {
-            const parsed: unknown = JSON.parse(buffer.toString("utf8", 0, size));
-            const audits = Array.isArray(parsed) ? validEntries(parsed, audit, 10) : [];
-            cached = { mtimeMs, size, audits };
-            return audits;
-          }
+        const { size } = info;
+        if (!info.isFile()) throw new Error("expected a regular file");
+        if (size > maxAuditBytes) throw new Error("file exceeds size limit");
+        // Read at most one byte past the stat size to detect growth while reading.
+        const buffer = Buffer.alloc(size + 1);
+        let offset = 0;
+        while (offset < buffer.length) {
+          const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
+          if (bytesRead === 0) break;
+          offset += bytesRead;
         }
+        if (offset !== size) throw new Error("file changed during read");
+        const contents = buffer.toString("utf8", 0, size);
+        if (cached?.contents === contents) return { status: "observed", audits: cached.audits };
+        const parsed: unknown = JSON.parse(contents);
+        if (!Array.isArray(parsed)) throw new Error("expected an array");
+        const audits = validEntries(parsed, audit, 10);
+        cached = { contents, audits };
+        return { status: "observed", audits };
       } finally {
         await file.close();
       }
-    } catch {
-      // Optional data can be absent or invalid without affecting Analytics.
+    } catch (error) {
+      cached = undefined;
+      const reason = error instanceof SyntaxError ? "invalid JSON"
+        : error instanceof Error && "code" in error ? String(error.code)
+        : error instanceof Error ? error.message : "read failed";
+      return { status: "unavailable", audits: [], error: `Quality audits file unavailable: ${reason}` };
     }
-    cached = undefined;
-    return [];
   };
 }

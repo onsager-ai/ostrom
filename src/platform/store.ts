@@ -13,7 +13,8 @@ import { canonicalJson, externalDecisionDigest, isExternalDecisionEvidence } fro
 import type { ExternalChoice } from "./external-inbox-protocol.ts";
 import { ExternalInboxStore, externalInboxSchema } from "./external-inbox-store.ts";
 import type { TrialPrincipal } from "./external-inbox-store.ts";
-import { findThreadContext } from "./host-metrics.ts";
+import type { GoalMetricInput } from "./types.ts";
+import { laneAlerts, findThreadContext } from "./host-metrics.ts";
 import {
   M4WritePolicyError, assertHostAccessForAction, assertVerifiedOwnerActor, assertWritePolicyConfigured, assertWriteTargetAllowed, evaluateTokenExpiry,
   isVerifiedOwnerActor, operatorAuditActions, pendingQuestionGuard, policyErrorCodes, resolveSendDeliveryMode,
@@ -2695,11 +2696,7 @@ export class PlatformStore {
         }
         const hours = lastActivityAt === null ? null : Math.round(Math.max(0, now.getTime() - latestActivityMs) / 360_000) / 10;
         const thresholdHours = lane.silentThresholdHours ?? silentHours;
-        const slug = lane.slug.toLowerCase();
-        const ownerHost = lane.ownerHost?.toLowerCase();
-        const firingAlerts = hostAlerts.filter((alert) => alert.lane
-          ? alert.lane.toLowerCase() === slug
-          : Boolean(alert.host && alert.host.toLowerCase() === ownerHost));
+        const firingAlerts = laneAlerts(lane, hostAlerts);
         return {
           lane,
           goal: goal === null ? null : { id: goal.id, statement: goal.statement, metricName: goal.metricName,
@@ -3148,26 +3145,30 @@ export class PlatformStore {
       ORDER BY m.merged_at DESC, m.repository, m.number DESC LIMIT ?`, since, ...params, limit);
   }
 
-  evaluateGoalMetricSource(goal: Goal, options?: { availabilityUptime24h?: number | null; availabilityObservedAt?: string | null }) {
+  evaluateGoalMetricSource(goal: Goal, options?: { availabilityUptime24h?: number | null; availabilityObservedAt?: string | null }): GoalMetricInput {
     const source = goal.metricSource;
-    if (!source) return null;
-    if (source === "ostrom:uptime_24h") return {
-      source, value: options?.availabilityUptime24h ?? null, observedAt: options?.availabilityObservedAt ?? null,
-    };
+    if (!source) return { metricInputStatus: "unconfigured", measuredMetric: null };
+    function measurement(value: number | null, observedAt: string | null, missingReason: string): GoalMetricInput {
+      const measuredMetric = { source: source!, value, observedAt };
+      return value === null ? { metricInputStatus: "unavailable", metricInputReason: missingReason, measuredMetric }
+        : { metricInputStatus: "observed", measuredMetric };
+    }
+    if (source === "ostrom:uptime_24h") return measurement(options?.availabilityUptime24h ?? null,
+      options?.availabilityObservedAt ?? null, "No uptime measurement for the last 24 hours");
     const github = /^github:merged_prs:(.+)$/.exec(source);
     if (github !== null) {
       const since = `${goal.weekStart}T00:00:00.000Z`;
       const row = this.get<{ value: number; observedAt: string | null }>(`SELECT count(*) AS value, max(merged_at) AS observedAt
         FROM github_merged_pr WHERE repository = ? AND merged_at >= ?`, github[1]!.toLowerCase(), since)!;
-      return { source, value: row.value, observedAt: row.observedAt };
+      return { metricInputStatus: "observed", measuredMetric: { source, value: row.value, observedAt: row.observedAt } };
     }
     const npm = /^adoption:npm_7d:(.+)$/.exec(source);
     if (npm !== null) {
       const row = this.get<{ value: number | null; observedAt: string | null }>(`SELECT npm_downloads_7d AS value, captured_at AS observedAt
         FROM adoption_snapshot WHERE npm_package = ? ORDER BY captured_at DESC, snapshot_date DESC LIMIT 1`, npm[1]!);
-      return { source, value: row?.value ?? null, observedAt: row?.observedAt ?? null };
+      return measurement(row?.value ?? null, row?.observedAt ?? null, "No adoption snapshot with a download count");
     }
-    return null;
+    return { metricInputStatus: "unavailable", metricInputReason: "Unsupported metric source", measuredMetric: null };
   }
 
   listPolicyRules(): PolicyRule[] {

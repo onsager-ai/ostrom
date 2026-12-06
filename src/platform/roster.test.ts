@@ -154,7 +154,7 @@ test("check-in reports activity and owner work and joins thread context on both 
     return Response.json({ status: "success", data: { resultType: "vector", result } });
   });
   const readWithMetrics = async <T>(path: string) => (await dispatchPlatformRequest(store, "GET", path, async () => undefined,
-    undefined, { readHostMetrics, build: unknownBuild, readAvailability: availabilityReader({}), readQualityAudits: async () => [] })).body as T;
+    undefined, { readHostMetrics, build: unknownBuild, readAvailability: availabilityReader({}), readQualityAudits: async () => ({ status: "unconfigured", audits: [] }) })).body as T;
 
   setClock(40);
   store.setLaneRoster("fixture-chief", { name: "Fixture Chief PM", role: "chief_pm", priorityRank: 100, ...coordinates(context.threadId) });
@@ -180,6 +180,9 @@ test("check-in reports activity and owner work and joins thread context on both 
 
   const active = await client.request<LaneCheckinResponse>("GET", "/v1/lanes/checkin");
   assert.equal(active.alertSourceStatus, "unconfigured");
+  const alertDetail = await client.request<import("./types.ts").LaneDetailResponse>("GET", "/v1/lanes/fixture-checkin/detail");
+  assert.equal(alertDetail.alertSourceStatus, active.alertSourceStatus);
+  assert.deepEqual(alertDetail.monitoringAlerts, []);
   await assert.rejects(client.request("PUT", "/v1/lanes/checkin"), { status: 404 });
   assert.deepEqual(active.lanes.map(({ lane }) => lane.slug), ["fixture-chief", "fixture-checkin", "fixture-custom"]);
   assert.equal(active.lanes[0]?.context, null);
@@ -279,6 +282,9 @@ test("check-in counts firing alerts by lane or host and reports alert availabili
   ] as const) {
     const entry = bySlug.get(slug);
     assert(entry);
+    const detail = await client.request<import("./types.ts").LaneDetailResponse>("GET", `/v1/lanes/${slug}/detail`);
+    assert.equal(detail.alertSourceStatus, alertSourceStatus);
+    assert.deepEqual(detail.monitoringAlerts, entry.firingAlerts);
     assert.equal(entry.openAlerts, openAlerts);
     assert.deepEqual(entry.firingAlerts.map(({ name }) => name), names);
   }
@@ -305,6 +311,9 @@ test("check-in counts firing alerts by lane or host and reports alert availabili
     t.mock.timers.tick(30_000);
     const result = await checkin();
     assert.equal(result.alertSourceStatus, status, mode);
+    const detail = await client.request<import("./types.ts").LaneDetailResponse>("GET", "/v1/lanes/fixture-checkin/detail");
+    assert.equal(detail.alertSourceStatus, status);
+    assert.deepEqual(detail.monitoringAlerts, []);
     assert.deepEqual(result.lanes.map(({ openAlerts, firingAlerts }) => [openAlerts, firingAlerts]), [[1, []], [0, []], [0, []]], mode);
     assert.equal((await cliJson<LaneCheckinResponse>("lane", "checkin")).alertSourceStatus, status, mode);
     assert.equal((await mcp<LaneCheckinResponse>("lane_checkin")).alertSourceStatus, status, mode);

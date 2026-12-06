@@ -62,6 +62,19 @@ function vectorSample(entry: unknown) {
   return { host, threadId: label(metric?.["thread"]), value: raw === null ? NaN : Number(raw) };
 }
 
+export function alertSource(configured: boolean, metrics: HostMetricsReadout | null) {
+  const alertSourceStatus = !configured ? "unconfigured" as const
+    : metrics?.alertsAvailable ? "observed" as const : "unavailable" as const;
+  return { alertSourceStatus, hostAlerts: metrics?.alertsAvailable ? metrics.alerts : [] };
+}
+
+export function laneAlerts(lane: { slug: string; ownerHost: string | null }, alerts: readonly HostAlertSummary[]) {
+  const slug = lane.slug.toLowerCase();
+  const host = lane.ownerHost?.toLowerCase();
+  return alerts.filter((alert) => alert.lane ? alert.lane.toLowerCase() === slug
+    : Boolean(alert.host && alert.host.toLowerCase() === host));
+}
+
 export function findThreadContext(contexts: readonly ThreadContextMetric[] | undefined,
   ownerHost: string | null, ownerThreadId: string | null): ThreadContextMetric | null {
   if (contexts === undefined || ownerThreadId === null) return null;

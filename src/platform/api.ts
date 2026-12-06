@@ -21,7 +21,7 @@ import { startDecisionOutbox } from "./decision-outbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { GoalDriftConfigError, GoalDriftJudgeError, runGoalDriftAudit } from "./goal-drift.ts";
 import { hayekAssertionHeader, hayekDecisionActionAllowed, hayekPrefix, hayekRequestIdHeader, hayekRouteMethod, hayekWriteBodyLimit } from "./hayek-routes.ts";
-import { hostMetricsReader } from "./host-metrics.ts";
+import { alertSource, laneAlerts, hostMetricsReader } from "./host-metrics.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor, type OwnerIdentity } from "./m4-write-policy.ts";
@@ -54,11 +54,10 @@ type Readouts = {
   readAvailability: ReturnType<typeof availabilityReader>;
   readHostMetrics: ReturnType<typeof hostMetricsReader>;
   readQualityAudits: ReturnType<typeof qualityAuditsReader>;
-  qualityAuditsConfigured?: boolean;
 };
 const defaultReadouts: Readouts = {
   build: unknownBuild, readAvailability: availabilityReader(), readHostMetrics: hostMetricsReader({}),
-  readQualityAudits: async () => [],
+  readQualityAudits: async () => ({ status: "unconfigured", audits: [] }),
 };
 type AccessClaims = Awaited<ReturnType<ReturnType<typeof cloudflareAccessVerifier>>>;
 export const collectKirznerSocketPath = "/internal/adoption/collect-kirzner";
@@ -467,10 +466,10 @@ async function dispatch(
     }
     if (route === "/v1/analytics/summary") {
       const summary = cachedRead(store, route, query, () => store.readAnalyticsSummary(options));
-      const datedAudits = await readouts.readQualityAudits();
+      const observation = await readouts.readQualityAudits();
       return ok({
         ...summary,
-        quality: { ...summary.quality, datedAudits, auditFreshness: qualityAuditFreshness(datedAudits, new Date()) },
+        quality: { ...summary.quality, datedAudits: observation.audits, qualityAuditsStatus: observation.status, auditFreshness: qualityAuditFreshness(observation, new Date()) },
       } satisfies AnalyticsSummaryResponse);
     }
     const now = new Date();
@@ -534,7 +533,7 @@ async function dispatch(
     const generatedAt = now.toISOString();
     const [availability, hostMetrics, qualityAudits] = await Promise.all([
       readouts.readAvailability(now), readouts.readHostMetrics(now),
-      readouts.qualityAuditsConfigured ? readouts.readQualityAudits() : undefined,
+      readouts.readQualityAudits(),
     ]);
     const data = cachedRead(store, route, query, () => {
       const { since } = spendWindow("daily", now);
@@ -563,8 +562,7 @@ async function dispatch(
         staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000,
       };
     });
-    return ok({ ...data, generatedAt, availability, hostMetrics, build: readouts.build, sourceFreshness: qualityAudits === undefined
-      ? data.sourceFreshness : [...data.sourceFreshness, qualityAuditFreshness(qualityAudits, now)] });
+    return ok({ ...data, generatedAt, availability, hostMetrics, build: readouts.build, sourceFreshness: [...data.sourceFreshness, qualityAuditFreshness(qualityAudits, now)] });
   }
   if (get && route === "/v1/health/summary") {
     if (query.getAll("tz").length > 1) throw new PlatformValidationError("duplicate tz");
@@ -588,7 +586,7 @@ async function dispatch(
     }
     const [availability, hostMetrics, qualityAudits] = await Promise.all([
       readouts.readAvailability(now), readouts.readHostMetrics(now),
-      readouts.qualityAuditsConfigured ? readouts.readQualityAudits() : undefined,
+      readouts.readQualityAudits(),
     ]);
     const data = cachedRead(store, route, query, () => {
       const digest = store.latestSemonDigestCost(generatedAt);
@@ -599,8 +597,7 @@ async function dispatch(
         planSpend: semonDashboardPlanSpend(digest, generatedAt.slice(0, 10)),
         staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000 };
     });
-    return ok({ ...data, generatedAt, availability, hostMetrics, build: readouts.build, sourceFreshness: qualityAudits === undefined
-      ? data.sourceFreshness : [...data.sourceFreshness, qualityAuditFreshness(qualityAudits, now)] });
+    return ok({ ...data, generatedAt, availability, hostMetrics, build: readouts.build, sourceFreshness: [...data.sourceFreshness, qualityAuditFreshness(qualityAudits, now)] });
   }
   if (get && route === "/v1/digest") {
     const window = query.get("window") ?? "01:00Z";
@@ -717,9 +714,7 @@ async function dispatch(
     const options = { now, silentHours, threadContexts: hostMetrics?.threadContexts ?? [] };
     const limit = readLimit(query);
     if (route === "/v1/lanes/checkin") {
-      const alertSourceStatus = !readouts.readHostMetrics.configured ? "unconfigured"
-        : hostMetrics?.alertsAvailable ? "observed" : "unavailable";
-      const result = store.readLaneCheckin({ ...options, includeParked, hostAlerts: hostMetrics?.alerts ?? [], alertSourceStatus });
+      const result = store.readLaneCheckin({ ...options, includeParked, ...alertSource(readouts.readHostMetrics.configured, hostMetrics) });
       return ok({ ...result, lanes: result.lanes.slice(0, limit) });
     }
     const result = store.readLaneNudgeCandidates(options);
@@ -747,7 +742,10 @@ async function dispatch(
     if (input.judgeConfig !== undefined && typeof input.judgeConfig !== "string") throw new PlatformValidationError("judgeConfig must be a string");
     if (input.judgeConfig !== undefined && !isAbsolute(input.judgeConfig)) throw new PlatformValidationError("judgeConfig must be an absolute path");
     try {
+      const now = new Date();
+      const availability = await readouts.readAvailability(now);
       return ok(await runGoalDriftAudit(store, {
+        now, availability: { availabilityUptime24h: availability.window24h.uptimePct, availabilityObservedAt: availability.latest?.ts ?? null },
         ...(options.env === undefined ? {} : { env: options.env }),
         ...(input.dryRun === undefined ? {} : { dryRun: input.dryRun }),
         ...(input.judgeConfig === undefined ? {} : { judgeConfig: input.judgeConfig }),
@@ -788,20 +786,22 @@ async function dispatch(
     if (get && laneAction === "detail") {
       const now = new Date();
       const hostMetrics = await readouts.readHostMetrics(now);
-      const detail = readLaneDetail(store, entry, now, store.displayConfig.repoAliases, hostMetrics?.threadContexts, readLimit(query, 100));
+      const { alertSourceStatus, hostAlerts } = alertSource(readouts.readHostMetrics.configured, hostMetrics);
+      const detail = readLaneDetail(store, entry, now, store.displayConfig.repoAliases, hostMetrics?.threadContexts, readLimit(query, 100),
+        { alertSourceStatus, monitoringAlerts: laneAlerts(entry, hostAlerts) });
       if (detail.goal?.metricSource !== "ostrom:uptime_24h") return ok(detail);
       const availability = await readouts.readAvailability(now);
-      const measuredMetric = store.evaluateGoalMetricSource(detail.goal, {
+      const metricInput = store.evaluateGoalMetricSource(detail.goal, {
         availabilityUptime24h: availability.window24h.uptimePct,
         availabilityObservedAt: availability.latest?.ts ?? null,
       });
-      return ok({ ...detail, goal: { ...detail.goal, measuredMetric } });
+      return ok({ ...detail, goal: { ...detail.goal, ...metricInput } });
     }
     if (get && laneAction === "goal") {
       const goal = store.getLatestGoal(entry.id);
       if (goal === null) return ok(null);
       const availability = goal.metricSource === "ostrom:uptime_24h" ? await readouts.readAvailability(new Date()) : null;
-      return ok({ ...goal, measuredMetric: store.evaluateGoalMetricSource(goal, availability === null ? undefined : {
+      return ok({ ...goal, ...store.evaluateGoalMetricSource(goal, availability === null ? undefined : {
         availabilityUptime24h: availability.window24h.uptimePct,
         availabilityObservedAt: availability.latest?.ts ?? null,
       }) });
@@ -1096,7 +1096,6 @@ export async function startPlatformApiServer({
   const readouts: Readouts = {
     build: readPlatformBuild(), readAvailability: availabilityReader(env), readHostMetrics: hostMetricsReader(env),
     readQualityAudits: qualityAuditsReader(env),
-    qualityAuditsConfigured: Boolean(env["OSTROM_QUALITY_AUDITS_PATH"]?.trim()),
   };
   // Warm the bounded tail before serving requests. Later reads process newly appended lines.
   await readouts.readAvailability();
