@@ -106,6 +106,10 @@ test("installed dashboard applies safely across two builds at the same origin", 
       runtimeCeiling: "approval-required", capabilities: host.capabilities };
     const other = { ...session, sessionId: "other", title: "Other session" };
     const target = { ...host, id: "replacement", transport: "outbound_connector", status: "unlinked" };
+    const replacement = { ...host, id: "host-2", hostLabel: "Second host" };
+    let hosts = [host, target];
+    let catalogFailure;
+    let sendAck;
     let sessions = [session];
     let pairings = [];
     let starts = 0;
@@ -113,7 +117,13 @@ test("installed dashboard applies safely across two builds at the same origin", 
     const api = createServer(async (incoming, outgoing) => {
       const path = incoming.url;
       let payload;
-      if (path === "/v1/m4/hosts") payload = { hosts: [host, target] };
+      if (path === catalogFailure) {
+        outgoing.writeHead(503, { "Content-Type": "application/json" });
+        outgoing.end(JSON.stringify({ error: "Unavailable" }));
+        return;
+      }
+      if (path === "/v1/m4/hosts") payload = { hosts };
+      else if (path === "/v1/m4/hosts/host-2/sessions") payload = { sessions: [{ ...other, hostId: replacement.id }] };
       else if (path === "/v1/m4/hosts/" + host.id + "/sessions") payload = { sessions };
       else if (path === "/v1/m4/hosts/" + host.id + "/projects") payload = { projects: [{ id: "project", title: "Project" }] };
       else if (path === "/v1/m4/hosts/" + host.id + "/models") payload = { providers: [{ driverKind: "codex",
@@ -128,6 +138,7 @@ test("installed dashboard applies safely across two builds at the same origin", 
         const chunks = [];
         for await (const chunk of incoming) chunks.push(chunk);
         sent.push(JSON.parse(Buffer.concat(chunks).toString()));
+        if (sendAck) await sendAck.pause();
         payload = {};
       } else if (incoming.method === "GET") payload = recordedResponse(fixture, path);
       else if (path === "/v1/m4/confirmations") payload = { confirmationToken: "test-confirmation" };
@@ -300,6 +311,91 @@ test("installed dashboard applies safely across two builds at the same origin", 
         assert.deepEqual(sent.slice(submissions).map(({ message }) => message), [draft]);
       });
     });
+
+    for (const edited of [false, true]) {
+      await t.test("a detached Send acknowledgment " + (edited ? "preserves a subsequent edit" : "releases the submitted draft"), async () => {
+        deployed = a;
+        sessions = [session, other];
+        const count = sent.length;
+        sendAck = hold();
+        try {
+          await openApp(browser, origin, "#control/threads", async (page) => {
+            const message = page.getByLabel("Message", { exact: true });
+            await message.fill(draft);
+            await message.blur();
+            await stage(page);
+            const send = { name: "Send message", exact: true };
+            await page.getByRole("button", send).click();
+            await page.locator(".control-confirm").getByRole("button", send).click();
+            await sendAck.arrived();
+            await page.getByRole("button", { name: other.title }).click();
+            if (edited) {
+              await page.getByRole("button", { name: session.title }).click();
+              await message.fill("Newer draft");
+              await message.blur();
+            }
+            const response = page.waitForResponse(r => r.url().endsWith("/sessions/send"));
+            sendAck.release();
+            assert.equal((await response).status(), 200);
+            if (edited) {
+              await page.getByRole("button", { name: other.title }).click();
+              await page.getByRole("button", { name: session.title }).click();
+              assert.equal(await message.inputValue(), "Newer draft");
+              assert.equal(await page.evaluate(() => window.testRegistration.waiting?.state), "installed");
+            } else {
+              await expectBuild(page, "b", bVersion, 2);
+              await page.getByRole("button", { name: session.title }).click();
+              assert.equal(await message.inputValue(), "");
+            }
+            assert.deepEqual(sent.slice(count).map(send => send.message), [draft]);
+          });
+        } finally {
+          sendAck.release();
+          sendAck = undefined;
+        }
+      });
+    }
+
+    for (const outcome of ["unlinked", "omitted", "hosts 503", "sessions 503"]) {
+      await t.test("a waiting update handles a host catalog refresh with " + outcome, async () => {
+        deployed = a;
+        sessions = [session];
+        try {
+          await openApp(browser, origin, "#control/threads", async (page) => {
+            const message = page.getByLabel("Message", { exact: true });
+            await message.fill(draft);
+            await message.blur();
+            await stage(page);
+            if (outcome === "unlinked") hosts = [{ ...host, status: "unlinked" }];
+            else if (outcome === "omitted") hosts = [replacement];
+            else catalogFailure = outcome === "hosts 503" ? "/v1/m4/hosts" : "/v1/m4/hosts/" + host.id + "/sessions";
+            const failed = catalogFailure && page.waitForResponse(r => new URL(r.url()).pathname === catalogFailure && r.status() === 503);
+            await refresh(page);
+            if (failed) {
+              await failed;
+              catalogFailure = undefined;
+              await refresh(page);
+              assert.equal(await message.inputValue(), draft);
+              assert.equal(await page.evaluate(() => window.testRegistration.waiting?.state), "installed");
+              assert.equal(await page.evaluate(() => sessionStorage.getItem("loads")), "1");
+            } else {
+              await expectBuild(page, "b", bVersion, 2);
+              if (outcome === "unlinked") {
+                await page.getByText("Pair a reachable host to make changes.", { exact: true }).first().waitFor();
+                assert.equal(await message.count(), 0);
+              } else {
+                await page.getByRole("heading", { name: other.title }).waitFor();
+                assert.equal(await page.locator("#control-live-filters select").inputValue(), replacement.id);
+                assert.equal(await message.inputValue(), "");
+              }
+            }
+          });
+        } finally {
+          hosts = [host, target];
+          catalogFailure = undefined;
+        }
+      });
+    }
 
     await t.test("removing the selected session releases its draft", async () => {
       deployed = a;

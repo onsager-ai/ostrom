@@ -5303,10 +5303,12 @@ test("Orchestration sends Start, Steer and Stop through the existing M4 confirma
   assert(message && delivery);
   message.value = "Continue the review";
   delivery.value = "steer";
+  message.events.get("input")?.();
   click(inspector, "Send message");
   await browserTurn();
   click(inspector, "Send message");
   await browserTurn();
+  assert.equal(message.value, "");
   click(inspector, "Stop");
   const reason = inspector.querySelector("input");
   assert(reason);
