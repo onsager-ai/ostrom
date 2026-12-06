@@ -78,7 +78,10 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
         outgoing.writeHead(response.statusCode, response.headers);
         response.pipe(outgoing);
       });
-      upstream.once("error", () => outgoing.writeHead(502).end());
+      upstream.once("error", () => {
+        if (!outgoing.headersSent) outgoing.writeHead(502);
+        outgoing.end();
+      });
       outgoing.once("close", () => upstream.destroy());
       upstream.end();
     });

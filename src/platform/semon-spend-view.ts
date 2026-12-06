@@ -1,7 +1,7 @@
 import { offsetDay } from "./adoption.ts";
 import { readSpendSummary, type SpendSummaryReader } from "./budget-observer.ts";
 import type { SemonSpendV2 } from "./semon-api.ts";
-import type { SemonSpendQuery } from "./semon-spend-client.ts";
+import { semonSpendDayLimit, type SemonSpendQuery } from "./semon-spend-client.ts";
 import { calendarZone, type PlatformStore } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import type { AnalyticsSpendDigest, AnalyticsSummary, FactoryRangeMetrics, FactorySeriesBucket } from "./types.ts";
@@ -12,11 +12,14 @@ const hourMs = 3_600_000;
 
 export function factorySpendQuery(
   { range, from, to, granularity }: Pick<FactoryRangeMetrics, "range" | "from" | "to" | "granularity">, tz: string,
-): SemonSpendQuery {
+): SemonSpendQuery | null {
   if (range !== "custom") return { range, granularity, tz };
   const zone = calendarZone(tz);
   // Factory's upper bound is exclusive, while Semon takes inclusive calendar dates.
-  return { from: zone.day(Date.parse(from)), to: zone.day(Date.parse(to) - 1), granularity, tz };
+  const firstDay = zone.day(Date.parse(from));
+  const lastDay = zone.day(Date.parse(to) - 1);
+  const days = (Date.parse(lastDay) - Date.parse(firstDay)) / dayMs + 1;
+  return days > semonSpendDayLimit(granularity) ? null : { from: firstDay, to: lastDay, granularity, tz };
 }
 
 export function livePlanSpend(report: SemonSpendV2 | null) {
@@ -41,7 +44,7 @@ export function liveDashboardSpend(report: SemonSpendV2 | null, now: Date) {
       const cost = window.key === "yesterday" ? yesterdayCost : report?.totals[window.key];
       const days = window.key === "7d" ? 7 : window.key === "30d" ? 30 : 0;
       const rolling = at !== undefined && days > 0;
-      return { ...window, usdEst: cost?.exact_plus_proxy_usd ?? null,
+      return { ...window, usdEst: cost?.exact_plus_proxy_usd ?? (window.key === "yesterday" && report ? 0 : null),
         ...(rolling && { since: new Date(Date.parse(at) - dayMs * days).toISOString(), until: at, rolling }),
         ...(window.key === "today" && coverage ? { methodShares: {
           exact: coverage.exact_pct, proxy: coverage.proxy_pct, range: coverage.range_pct, unpriced: coverage.unpriced_pct,
@@ -52,20 +55,23 @@ export function liveDashboardSpend(report: SemonSpendV2 | null, now: Date) {
 }
 
 export const spendRanges = { daily: "today", weekly: "7d", monthly: "30d" } as const;
+const zeroSpend = { exact_usd: 0, priced_steps: 0, unpriced_steps: 0 };
 
 export function liveSpendSummary(
   report: SemonSpendV2 | null, filter: Parameters<SpendSummaryReader>[0], now: Date | string, laneSlug?: string,
 ): ReturnType<SpendSummaryReader> {
   const { period, scopeKind, source } = filter;
   const scopedReport = source === "semon" ? report : null;
+  const lanes = period === "daily" ? scopedReport?.by_lane
+    : scopedReport?.window.range === spendRanges[period] ? scopedReport.window.by_lane : undefined;
   const cost = scopeKind === "team" ? scopedReport?.totals[spendRanges[period]]
-    : scopeKind === "lane" && scopedReport?.window.range === spendRanges[period]
-      ? scopedReport.window.by_lane.find(({ lane }) => lane.toLowerCase() === laneSlug?.toLowerCase()) : undefined;
+    : scopeKind === "lane" && lanes !== undefined && laneSlug !== undefined
+      ? lanes.find(({ lane }) => lane.toLowerCase() === laneSlug.toLowerCase()) ?? zeroSpend : undefined;
   const preferredUsd = cost?.exact_usd ?? null;
   const until = scopedReport?.generated_at_utc;
-  const since = scopedReport === null || until === undefined ? undefined : scopeKind === "lane"
-    ? `${scopedReport.window.from_date}T00:00:00.000Z`
+  const since = scopedReport === null || until === undefined ? undefined
     : period === "daily" ? `${scopedReport.date_utc}T00:00:00.000Z`
+      : scopeKind === "lane" ? `${scopedReport.window.from_date}T00:00:00.000Z`
       : new Date(Date.parse(until) - (period === "weekly" ? 7 : 30) * dayMs).toISOString();
   return {
     ...filter, ...spendWindow(period, now), rollupPaused: false,
@@ -91,20 +97,36 @@ export function liveSpendReader(store: PlatformStore, now: Date | string, report
 }
 
 function spendBucketTime(bucket: string) {
-  const offset = bucket.slice(-6);
+  const offset = bucket.endsWith("Z") ? "Z" : bucket.slice(-6);
   return Date.parse(`${bucket.slice(0, 13)}:00:00${offset}`);
+}
+
+function partialCustomSpendWindow({ range, from, to, timeZone }: FactoryRangeMetrics) {
+  if (range !== "custom") return null;
+  const zone = calendarZone(timeZone);
+  const start = Date.parse(from);
+  const end = Date.parse(to);
+  return start === zone.start(zone.day(start)) && end === zone.start(zone.day(end)) ? null : { start, end, zone };
 }
 
 export function projectFactorySpend(metrics: FactoryRangeMetrics, report: SemonSpendV2 | null): FactoryRangeMetrics {
   const at = report?.generated_at_utc ?? null;
   const hourly = metrics.granularity === "hour";
   const window = report?.window;
+  const partialWindow = partialCustomSpendWindow(metrics);
   const buckets = new Map(window?.buckets.map((row) =>
     [row.bucket.length > 10 ? new Date(spendBucketTime(row.bucket)).toISOString().slice(0, 13) : row.bucket, row]));
   const history = new Map((hourly ? report?.buckets.hourly_48h : window?.tz === "UTC" ? report?.buckets.daily_90d : [])
     ?.map((row) => [row.bucket, row]));
   const series = metrics.series.map((row) => {
     const measured = buckets.get(row.bucket);
+    if (measured && partialWindow) {
+      const { start, end, zone } = partialWindow;
+      const bucketStart = hourly ? spendBucketTime(measured.bucket) : zone.start(measured.bucket);
+      const bucketEnd = hourly ? bucketStart + hourMs : zone.start(offsetDay(measured.bucket, 1));
+      // An aggregate bucket cannot isolate spend across a custom boundary inside it.
+      if (bucketStart < start || bucketEnd > end) return row;
+    }
     const utc = history.get(row.bucket);
     const aligned = !hourly || (measured !== undefined && spendBucketTime(measured.bucket) % hourMs === 0);
     const steps = aligned && utc?.total_tokens === measured?.total_tokens ? utc : undefined;
@@ -120,12 +142,15 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, report: SemonS
       costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, row.mergedPrs),
     };
   });
-  const pricedUsd = window?.current.exact_usd ?? null;
-  const pricedSteps = window?.current.priced_steps ?? 0;
-  const unpricedSteps = window?.current.unpriced_steps ?? 0;
-  const { completedGoals, mergedPrs } = metrics.ownerInteractionsPerUnit;
   const bucketsWithSpend = series.filter(({ pricedUsd }) => pricedUsd !== null).length;
   const bucketsMissingSpend = series.length - bucketsWithSpend;
+  const totals = metrics.range === "24h" ? report?.totals["24h"] : window?.current;
+  const pricedUsd = partialWindow
+    ? bucketsWithSpend === 0 ? null : series.reduce((sum, row) => sum + (row.pricedUsd ?? 0), 0)
+    : totals?.exact_usd ?? null;
+  const pricedSteps = partialWindow ? series.reduce((sum, row) => sum + (row.pricedSteps ?? 0), 0) : totals?.priced_steps ?? 0;
+  const unpricedSteps = partialWindow ? series.reduce((sum, row) => sum + (row.unpricedSteps ?? 0), 0) : totals?.unpriced_steps ?? 0;
+  const { completedGoals, mergedPrs } = metrics.ownerInteractionsPerUnit;
   return {
     ...metrics, series, spendTimeZone: metrics.timeZone,
     todayPricedUsd: report?.totals.today.metered_exact_usd ?? null, todayTimeZone: "UTC",
@@ -184,7 +209,7 @@ export function liveAnalyticsCost(
     digest: liveAnalyticsSpendDigest(report),
     todayCompare: { currentUsd: report.totals.today.metered_exact_usd,
       priorUsd: report.totals.same_time_yesterday?.metered_exact_usd ?? null, mode: "same_time_yesterday" },
-    completeDelta: {
+    completeDelta: metrics.range === "24h" || partialCustomSpendWindow(metrics) ? null : {
       comparisonBasis: "semon_window",
       completeDays: (Date.parse(to_date) - Date.parse(from_date)) / dayMs + 1,
       ...(granularity === "hour" && { completeHours: buckets.filter(({ partial }) => !partial).length }),

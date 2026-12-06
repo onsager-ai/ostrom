@@ -1023,7 +1023,7 @@ export function calendarZone(tz = "UTC") {
   } catch {
     throw new PlatformValidationError("tz must be a valid IANA time zone");
   }
-  const timeZone = date.resolvedOptions().timeZone === "UTC" ? "UTC" : tz;
+  const { timeZone } = date.resolvedOptions();
   const day = timeZone === "UTC" ? utcDay : (time: number) => date.format(time);
   const start = (key: string): number => {
     const midnight = Date.parse(key);

@@ -48,7 +48,11 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   const day = now.toISOString().slice(0, 10);
   const at = new Date(now.getTime() - 7 * 3_600_000).toISOString();
   const store = PlatformStore.open(":memory:", { now: () => now });
-  store.createLane({ slug: "example", name: "Example" });
+  const example = store.createLane({ slug: "example", name: "Example" });
+  const quiet = store.createLane({ slug: "quiet", name: "Quiet" });
+  for (const lane of [example, quiet]) {
+    store.upsertBudget({ scopeKind: "lane", scopeId: lane.id, period: "daily", spendSource: "semon", capUsd: 50, warnPct: 80 });
+  }
   seedSpendObservation(store, "unequal");
   const socketPath = join(directory, "api.sock");
   const requested = new Set<string>();
@@ -62,10 +66,12 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
     assert(!requested.has(key), `duplicate Semon request ${key}`);
     requested.add(key);
     await ready;
-    return Response.json(semonSpendV2Fixture(at, {
+    const report = semonSpendV2Fixture(at, {
       range: params.get("range"), tz: params.get("tz")!,
       granularity: params.get("granularity") === "hour" ? "hour" : "day", windowDay: params.get("from") ?? day,
-    }));
+    });
+    report.by_lane[0]!.exact_usd = 6;
+    return Response.json(report);
   } });
   t.after(async () => {
     await api.close();
@@ -73,7 +79,7 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   });
   const get = <T>(path: string) => new PlatformApiClient(socketPath).request<T>("GET", path);
   const targets = {
-    dashboard: "/v1/dashboard", factory: "/v1/factory?range=7d", analytics: "/v1/analytics/summary",
+    dashboard: "/v1/dashboard?tz=Asia%2FShanghai", factory: "/v1/factory?range=7d", analytics: "/v1/analytics/summary",
     semon: "/v1/semon/analytics", team: "/v1/spend/summary?period=weekly&includeLanes=true",
     health: "/v1/health/summary", lane: "/v1/lanes/example/detail", digest: "/v1/digest",
   };
@@ -95,11 +101,13 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
     assert.equal(summary.rollupPaused, false);
   }
   assert.match(cold.digest?.markdown, /Spend: unavailable\.[\s\S]*Semon cost readout unavailable\./);
-  assert.equal(requested.size, 2);
+  assert.deepEqual(requested, new Set(["range=today&granularity=hour&tz=UTC", "range=7d&granularity=day&tz=UTC"]));
   publish();
   // Join the background reads that outlived the cold HTTP responses.
   const warm = await readAll();
   assert.equal(warm.dashboard?.spend.observedAt, at);
+  assert.equal(warm.dashboard?.timeZone, "Asia/Shanghai");
+  assert.equal(warm.dashboard?.spend.windows.find(({ key }: DashboardSpendWindow) => key === "yesterday").usdEst, 0);
   assert.equal(warm.dashboard?.spend.planSpend.monthlyUsd, 250);
   assert.equal(warm.dashboard?.spend.planSpend.observedAt, at);
   assert.equal(warm.factory?.todayPricedUsd, 0);
@@ -116,13 +124,27 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.equal(warm.semon?.spend.schema, "semon-analytics-spend/v2");
   assert.equal(warm.semon?.spend.pricingCoverage.today.priced_steps, undefined);
   assert.equal(warm.team?.preferredUsd, 44);
+  assert.deepEqual(warm.team?.lanes.find(({ laneId }: { laneId: string }) => laneId === quiet.id),
+    { laneId: quiet.id, preferredUsd: 0, coverage: "complete" });
+  for (const endpoint of [warm.dashboard, warm.health]) {
+    const daily = endpoint?.budgets.find(({ scopeId }: { scopeId: string }) => scopeId === example.id).spend;
+    assert.equal(daily.preferredUsd, 6);
+    assert.equal(daily.since, `${at.slice(0, 10)}T00:00:00.000Z`);
+    const zero = endpoint?.budgets.find(({ scopeId }: { scopeId: string }) => scopeId === quiet.id).spend;
+    assert.deepEqual({
+      status: zero.status, preferredUsd: zero.preferredUsd, usdEst: zero.usdEst, observedAt: zero.observedAt,
+      coverage: zero.coverage, rollupPaused: zero.rollupPaused,
+    }, { status: "available", preferredUsd: 0, usdEst: 0, observedAt: at, coverage: "complete", rollupPaused: false });
+  }
   assert.equal(warm.health?.spend.preferredUsd, 126);
   assert.equal(warm.lane?.spend.preferredUsd, 4);
   assert.equal(warm.lane?.spend.observedAt, at);
   assert(warm.digest?.markdown.includes(at));
+  assert.match(warm.digest?.markdown, /daily cap USD 50 · Estimated USD 6 · as of/);
   assert.doesNotMatch(warm.digest?.markdown, /rollup paused/);
   const historicalDay = offsetDay(day, -1);
-  const hourly = await get<FactoryRangeMetrics>(`/v1/factory?from=${historicalDay}&to=${day}&tz=Asia%2FShanghai&granularity=hour`);
+  const hourly = await get<FactoryRangeMetrics>(`/v1/factory?from=${historicalDay}&to=${day}&tz=asia%2Fshanghai&granularity=hour`);
+  assert(requested.has(`from=${historicalDay}&to=${historicalDay}&granularity=hour&tz=Asia%2FShanghai`));
   const pricedHour = hourly.series.find(({ bucket }) => bucket === `${historicalDay}T06`);
   const unpricedHour = hourly.series.find(({ bucket }) => bucket === `${historicalDay}T07`);
   assert.equal(pricedHour?.pricedUsd, 4);
@@ -130,6 +152,62 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.equal(unpricedHour?.partial, true);
   assert.equal(unpricedHour?.pricedUsd, null);
   assert.equal(unpricedHour?.spendObservedAt, null);
+});
+
+test("live Factory and Analytics spend respect rolling and custom range boundaries", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-live-range-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { tokenFile } = semonFixtureToken(directory);
+  const at = new Date(Date.now() - 3_600_000).toISOString();
+  const requested: string[] = [];
+  const { store, client } = await fixture(t, () => at, {
+    OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile,
+  }, undefined, async (url) => {
+    const params = new URL(String(url)).searchParams;
+    requested.push(params.toString());
+    const report = semonSpendV2Fixture(at, { range: null, granularity: "hour", windowDay: params.get("from")! });
+    report.window.current.exact_usd = 90;
+    report.totals["24h"].unpriced_steps = 7;
+    report.window.buckets = report.window.buckets.map((row, index) => ({
+      ...row, exact_usd: index === 0 ? 4 : 80, bucket: row.bucket.replace("+00:00", "Z"),
+    }));
+    return Response.json(report);
+  });
+  const lane = store.createLane({ slug: "range", name: "Range" });
+  store.setGoal({ laneId: lane.id, statement: "Ship", metricName: "Releases", metricTarget: 1, weekStart: weekOf(at) });
+  store.completeGoal(lane.id, { metricCurrent: 1 });
+  store.upsertGitHubMergedPrs([{ repository: "example/range", number: 1, mergedAt: at }]);
+  for (const query of [
+    "from=2026-11-01T12:00:00Z&to=2026-11-08T12:00:00Z&granularity=hour",
+    "from=2026-08-01T12:00:00Z&to=2026-10-30T12:00:00Z&granularity=day",
+  ]) {
+    const factory = await client.request<FactoryRangeMetrics>("GET", `/v1/factory?${query}`);
+    assert.equal(factory.spend.pricedUsd, null);
+    const summary = await client.request<AnalyticsSummaryResponse>("GET", `/v1/analytics/summary?${query}`);
+    assert.equal(summary.spend.pricedUsd, null);
+    assert.equal(summary.cost.completeDelta, null);
+    assert(summary.delivery && summary.quality && summary.adoption);
+  }
+  assert.equal(requested.length, 0);
+
+  const rolling = await client.request<FactoryRangeMetrics>("GET", "/v1/factory?range=24h");
+  assert.equal(rolling.spend.pricedUsd, 16);
+  assert.equal(rolling.spend.pricedSteps, 3);
+  assert.equal(rolling.spend.unpricedSteps, 7);
+  assert.equal(rolling.spend.costPerGoalDone, 16);
+  assert.equal(rolling.spend.costPerMergedPr, 16);
+  const rollingAnalytics = await client.request<AnalyticsSummaryResponse>("GET", "/v1/analytics/summary?range=24h");
+  assert.equal(rollingAnalytics.spend.pricedUsd, 16);
+  assert.equal(rollingAnalytics.cost.completeDelta, null);
+
+  const subDay = "from=2026-12-01T14:00:00Z&to=2026-12-01T15:00:00Z";
+  const factory = await client.request<FactoryRangeMetrics>("GET", `/v1/factory?${subDay}`);
+  assert.deepEqual(factory.series.map(({ bucket, pricedUsd }) => ({ bucket, pricedUsd })),
+    [{ bucket: "2026-12-01T14", pricedUsd: 4 }]);
+  assert.equal(factory.spend.pricedUsd, 4);
+  const analytics = await client.request<AnalyticsSummaryResponse>("GET", `/v1/analytics/summary?${subDay}`);
+  assert.equal(analytics.spend.pricedUsd, 4);
+  assert.equal(analytics.cost.completeDelta, null);
 });
 
 async function fixture(

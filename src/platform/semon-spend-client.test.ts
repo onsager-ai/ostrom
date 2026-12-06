@@ -12,7 +12,7 @@ test("normalizes Semon spend queries and enforces calendar limits", () => {
   const now = Date.parse("2026-12-05T20:00:00Z");
   const params = (query: Parameters<typeof semonSpendParams>[0]) => semonSpendParams(query, now).toString();
   assert.equal(params({ range: "today" }), "range=today&granularity=hour&tz=UTC");
-  assert.equal(params({ range: "24h", tz: "Asia/Shanghai" }), "from=2026-12-05&to=2026-12-06&granularity=hour&tz=Asia%2FShanghai");
+  assert.equal(params({ range: "24h", tz: "asia/shanghai" }), "from=2026-12-05&to=2026-12-06&granularity=hour&tz=Asia%2FShanghai");
   assert.equal(params({ range: "14d", tz: "Asia/Shanghai" }), "from=2026-11-23&to=2026-12-06&granularity=day&tz=Asia%2FShanghai");
   for (const range of ["7d", "30d", "90d"] as const) assert.equal(params({ range }), `range=${range}&granularity=day&tz=UTC`);
   assert.equal(params({ date: "2026-12-01" }), "date=2026-12-01&granularity=hour&tz=UTC");

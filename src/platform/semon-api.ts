@@ -177,7 +177,7 @@ const coverageV2 = fields({
 const laneV2 = { lane: string, ...costFields, ...estimates, prev_7d_daily_avg_usd: nullable(amount) };
 const modelV2 = { harness: nonempty, model: nullable(string), cache_unknown: bool, ...costFields, ...estimates, prev_7d_daily_avg_usd: nullable(amount) };
 const windowBucket = checked((value): value is string => isAdoptionDay(value) || typeof value === "string"
-  && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3])(?::00)?[+-](?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+  && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3])(?::00)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)
   && isAdoptionDay(value.slice(0, 10)));
 function billingField<T>(parse: (value: unknown) => T): Validate<T> {
   return (value, at, invalid) => {

@@ -475,7 +475,8 @@ async function dispatch(
     const now = new Date();
     const live = semonSpend && (() => {
       const zone = calendarZone(options.tz);
-      return readLiveSpend(semonSpend, factorySpendQuery(factoryWindow(options, now.getTime(), zone), zone.timeZone));
+      const spendQuery = factorySpendQuery(factoryWindow(options, now.getTime(), zone), zone.timeZone);
+      return spendQuery === null ? null : readLiveSpend(semonSpend, spendQuery);
     })();
     if (route === "/v1/analytics/summary") {
       const [report, observation] = await Promise.all([live, readouts.readQualityAudits()]);
@@ -563,7 +564,7 @@ async function dispatch(
     const generatedAt = now.toISOString();
     const [availability, hostMetrics, qualityAudits, report] = await Promise.all([
       readouts.readAvailability(now), readouts.readHostMetrics(now),
-      readouts.readQualityAudits(), semonSpend && readLiveSpend(semonSpend, { range: "today", tz: zone.timeZone }),
+      readouts.readQualityAudits(), semonSpend && readLiveSpend(semonSpend, { range: "today", tz: "UTC" }),
     ]);
     const project = () => {
       if (report !== undefined) return {

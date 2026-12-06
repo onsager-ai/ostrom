@@ -3870,6 +3870,7 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
     static override now() { return Date.parse(asOf); }
   }
   let todayInteractions: number | null = 7;
+  let rangeSpendAvailable = true;
   const browser = await previewFunctions(true, (path) => {
     if (path.startsWith("/v1/decisions?") || path === "/v1/lanes" || path === "/v1/goals") return [];
     if (path.startsWith("/v1/dashboard?")) return { generatedAt: asOf, sourceFreshness: [], budgets: [], policyAlerts: [],
@@ -3879,7 +3880,8 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
       { bucket: "2026-12-02", ownerInteractions: 98, completedGoals: 1, mergedPrs: 3, costPerGoalDone: 2 },
       { bucket: "2026-12-03", ownerInteractions: 99, completedGoals: 2, mergedPrs: 6, costPerGoalDone: 5 },
       { bucket: "2026-12-04", ownerInteractions: todayInteractions, completedGoals: 3, mergedPrs: 9, costPerGoalDone: 4 },
-    ], spend: { costPerGoalDone: 4.18 }, ciVerifiedMergeRate: { rate: 0.98 } };
+    ], spend: { pricedUsd: rangeSpendAvailable ? 25.08 : null, costPerGoalDone: rangeSpendAvailable ? 4.18 : null },
+    ciVerifiedMergeRate: { rate: 0.98 } };
     return fixture.responseFor(path);
   }, { hash: "#overview", timeZone: "Asia/Shanghai", mobile: true, finePointer: true, globals: { Date: FixedDate } });
   await browserTurn();
@@ -3916,9 +3918,13 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   assert.equal(stats()[5]?.href, "#system?target=uptime");
   assert(browser.calls.some(({ path }) => path === "/v1/factory?range=7d&tz=Asia%2FShanghai"));
   todayInteractions = null;
+  rangeSpendAvailable = false;
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
   assert.equal(previewText(stats()[1]!), "Owner interactions — today");
+  const costTile = view.querySelector(".pulse-tile-cost");
+  assert.equal(costTile?.querySelector("strong")?.textContent, "—");
+  assert.equal(costTile?.querySelector(".pulse-tile-reason")?.textContent, "Unavailable");
 });
 
 test("Home fills six compact metric tiles using already fetched data", async () => {

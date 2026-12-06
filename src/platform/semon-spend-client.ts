@@ -32,6 +32,10 @@ const ttlMs = 60_000;
 const maxEntries = 64;
 const dayMs = 86_400_000;
 
+export function semonSpendDayLimit(granularity: "hour" | "day") {
+  return granularity === "hour" ? 7 : 90;
+}
+
 export function semonSpendParams(query: SemonSpendQuery, now: number): URLSearchParams {
   const { day, timeZone } = calendarZone(query.tz);
   const range = query.range ?? (query.from === undefined ? "today" : "custom");
@@ -49,7 +53,7 @@ export function semonSpendParams(query: SemonSpendQuery, now: number): URLSearch
     params.set("date", query.date);
   } else if (from !== undefined && to !== undefined) {
     const days = (Date.parse(to) - Date.parse(from)) / dayMs + 1;
-    const limit = granularity === "hour" ? 7 : 90;
+    const limit = semonSpendDayLimit(granularity);
     if (!isAdoptionDay(from) || !isAdoptionDay(to) || days < 1 || days > limit) {
       throw new PlatformValidationError(`Semon spend requires 1 to ${limit} calendar days for ${granularity} buckets`);
     }
