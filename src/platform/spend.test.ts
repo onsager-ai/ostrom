@@ -57,7 +57,7 @@ const factColumns = [
 ];
 const dimColumns = ["session_uid", "origin_namespace", "native_harness", "native_session_id"];
 const schemaRelations = (relations: Record<string, string[]>) => Object.entries(relations).map(([name, cols]) =>
-  ({ name, columns: cols.map((column) => ({ name: column })) });
+  ({ name, columns: cols.map((column) => ({ name: column })) }));
 const schema = (tables: Record<string, string[]>, views: Record<string, string[]> = {}) =>
   ({ tables: schemaRelations(tables), views: schemaRelations(views) });
 
