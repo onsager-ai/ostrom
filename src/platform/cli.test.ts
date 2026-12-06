@@ -567,8 +567,23 @@ test("spend query-semon emits a JSON array through a local Semon binary", async 
   const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-"));
   t.after(() => { rmSync(directory, { recursive: true, force: true }); });
   const path = join(directory, "mock semon");
-  const schema = { tables: [{ name: "fact_step", columns: ["session_uid", "ts", "usage_owner", "price_status", "usd_est",
-    "price_version"].map((name) => ({ name })) }] };
+  const relation = (name: string, columns: string[]) => ({ name, columns: columns.map((name) => ({ name })) });
+  const tokens = ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens"];
+  const schema = {
+    tables: [
+      relation("dim_session", ["session_uid", "harness_key"]),
+      relation("dim_price", ["provider", "model", "rate_kind", "threshold_tokens", "unit", "usd_per_unit",
+        "valid_from", "valid_to", "speed", "service_tier"]),
+    ],
+    views: [
+      relation("v_step_cost", ["session_uid", "ts", "usage_owner", "price_basis", "exact_usd", "price_version",
+        "date_key", "model_key", "cache_unknown", "prompt_size_tokens", ...tokens]),
+      relation("v_turn_cost", ["session_uid", "started_at", "run_id", "executed_model", "selected_model", "input_tokens",
+        "output_tokens", "cached_input_tokens", "cache_creation_tokens", "usd_est"]),
+      relation("fact_session", ["session_uid", ...tokens, "usd_est", "reported_usd", "usage_complete",
+        "source_status", "computation_status"]),
+    ],
+  };
   writeFileSync(path, `#!/bin/sh
 [ "$1" = "query" ] || exit 1
 case "$2" in
@@ -589,6 +604,7 @@ esac
   assert.deepEqual(rollups.map(({ period }) => period), ["daily", "weekly", "monthly"]);
   assert(rollups.every(({ scopeKind, scopeId, source, coverage, preferredUsd }) =>
     scopeKind === "team" && scopeId === null && source === "semon" && coverage === "partial" && preferredUsd === 1.75));
+  assert(rollups[0]?.dashboardEstimate);
   const failure = await cli(["spend", "query-semon", "--semon-bin", join(directory, "missing")]);
   assert.equal(failure.code, 1);
   assert.equal(failure.stdout, "");

@@ -137,10 +137,23 @@ interface SemonQuery {
 }
 
 async function readSemonSchema(bin: string, run: SemonRunner): Promise<Map<string, Set<string>>> {
+  type Relation = { name: string; columns: { name: string }[] };
   const result = JSON.parse(await run(bin, ["query", "schema"])) as {
-    tables: { name: string; columns: { name: string }[] }[];
-  };
-  return new Map(result.tables.map(({ name, columns }) => [name, new Set(columns.map((column) => column.name))]));
+    tables?: Relation[];
+    views?: Relation[];
+  } | null;
+  const { tables, views } = result ?? {};
+  if (!Array.isArray(tables) && !Array.isArray(views)) throw new Error("unsupported Semon schema");
+  const schema = new Map<string, Set<string>>();
+  for (const relations of [tables, views]) {
+    if (!Array.isArray(relations)) continue;
+    for (const { name, columns } of relations) {
+      const fields = schema.get(name) ?? new Set<string>();
+      for (const column of columns) fields.add(column.name);
+      schema.set(name, fields);
+    }
+  }
+  return schema;
 }
 
 function requireSemonFields(schema: Map<string, Set<string>>, table: string, required: readonly string[]): Set<string> {
@@ -166,19 +179,19 @@ async function readSemonQuery(bin: string, run: SemonRunner, sql: string, params
 const rollupSql = `SELECT
   count(DISTINCT session_uid) AS session_count,
   count(*) FILTER (WHERE usage_owner = 'exclusive') AS exclusive_steps,
-  count(*) FILTER (WHERE usage_owner = 'exclusive' AND price_status = 'priced') AS priced_steps,
-  count(*) FILTER (WHERE usage_owner = 'exclusive' AND price_status = 'unpriced') AS unpriced_steps,
+  count(*) FILTER (WHERE usage_owner = 'exclusive' AND price_basis = 'exact') AS priced_steps,
+  count(*) FILTER (WHERE usage_owner = 'exclusive' AND price_basis <> 'exact') AS unpriced_steps,
   count(*) FILTER (WHERE usage_owner <> 'exclusive') AS non_exclusive_steps,
-  sum(usd_est) FILTER (WHERE usage_owner = 'exclusive' AND price_status = 'priced') AS priced_usd_est
-FROM fact_step
+  sum(exact_usd) FILTER (WHERE usage_owner = 'exclusive' AND price_basis = 'exact') AS priced_usd_est
+FROM v_step_cost
 WHERE epoch_ms(ts) >= ? AND epoch_ms(ts) < ?`;
 
 const bucketSql = (granularity: "day" | "hour") => `SELECT
   strftime(ts, '${granularity === "day" ? "%Y-%m-%d" : "%Y-%m-%dT%H"}') AS bucket,
-  count(*) FILTER (WHERE price_status = 'priced') AS priced_steps,
-  count(*) FILTER (WHERE price_status = 'unpriced') AS unpriced_steps,
-  sum(usd_est) FILTER (WHERE price_status = 'priced') AS priced_usd_est
-FROM fact_step WHERE usage_owner = 'exclusive' AND epoch_ms(ts) >= ? AND epoch_ms(ts) < ?
+  count(*) FILTER (WHERE price_basis = 'exact') AS priced_steps,
+  count(*) FILTER (WHERE price_basis <> 'exact') AS unpriced_steps,
+  sum(exact_usd) FILTER (WHERE price_basis = 'exact') AS priced_usd_est
+FROM v_step_cost WHERE usage_owner = 'exclusive' AND epoch_ms(ts) >= ? AND epoch_ms(ts) < ?
 GROUP BY bucket ORDER BY bucket`;
 
 const priceFields = ["provider", "model", "rate_kind", "threshold_tokens", "unit", "usd_per_unit",
@@ -193,8 +206,8 @@ GROUP BY ALL`;
 
 export async function querySemonTeamRollups(bin: string, now: Date | string, run: SemonRunner = runSemon): Promise<SpendRollup[]> {
   const schema = await readSemonSchema(bin, run);
-  requireSemonFields(schema, "fact_step", [
-    "session_uid", "ts", "usage_owner", "price_status", "usd_est", "price_version",
+  requireSemonFields(schema, "v_step_cost", [
+    "session_uid", "ts", "usage_owner", "price_basis", "exact_usd", "price_version",
   ]);
   const rollups: SpendRollup[] = [];
   for (const period of budgetPeriods) {
@@ -244,9 +257,9 @@ export async function querySemonTeamRollups(bin: string, now: Date | string, run
   }
   rollups.find(({ period }) => period === "daily")!.buckets = buckets;
   const fullEstimateFields = [
-    ["fact_step", ["date_key", "model_key", "cache_unknown", "prompt_size_tokens", ...factFields.slice(0, 5)]],
+    ["v_step_cost", ["date_key", "model_key", "cache_unknown", "prompt_size_tokens", "exact_usd", ...factFields.slice(0, 5)]],
     ["dim_session", ["session_uid", "harness_key"]],
-    ["fact_turn", ["session_uid", "started_at", "run_id", "executed_model", "selected_model", "input_tokens",
+    ["v_turn_cost", ["session_uid", "started_at", "run_id", "executed_model", "selected_model", "input_tokens",
       "output_tokens", "cached_input_tokens", "cache_creation_tokens", "usd_est"]],
     ["dim_price", priceFields],
   ] as const;

@@ -56,10 +56,12 @@ const factColumns = [
   "cache_write_1h_tokens", "usd_est", "reported_usd", "usage_complete", "coverage", "as_of", "billed_usd",
 ];
 const dimColumns = ["session_uid", "origin_namespace", "native_harness", "native_session_id"];
-const schema = (...tables: [string, string[]][]) => ({ tables: tables.map(([name, cols]) =>
-  ({ name, columns: cols.map((column) => ({ name: column })) })) });
+const schemaRelations = (relations: Record<string, string[]>) => Object.entries(relations).map(([name, cols]) =>
+  ({ name, columns: cols.map((column) => ({ name: column })) }));
+const schema = (tables: Record<string, string[]>, views: Record<string, string[]> = {}) =>
+  ({ tables: schemaRelations(tables), views: schemaRelations(views) });
 
-const stepColumns = ["session_uid", "ts", "usage_owner", "price_status", "usd_est", "price_version"];
+const stepColumns = ["session_uid", "ts", "usage_owner", "price_basis", "exact_usd", "price_version"];
 
 test("Semon queries priced exclusive steps over half-open UTC spend windows", async () => {
   const now = "2026-12-03T03:15:45.678+08:00";
@@ -68,18 +70,22 @@ test("Semon queries priced exclusive steps over half-open UTC spend windows", as
   const sql = `SELECT
   count(DISTINCT session_uid) AS session_count,
   count(*) FILTER (WHERE usage_owner = 'exclusive') AS exclusive_steps,
-  count(*) FILTER (WHERE usage_owner = 'exclusive' AND price_status = 'priced') AS priced_steps,
-  count(*) FILTER (WHERE usage_owner = 'exclusive' AND price_status = 'unpriced') AS unpriced_steps,
+  count(*) FILTER (WHERE usage_owner = 'exclusive' AND price_basis = 'exact') AS priced_steps,
+  count(*) FILTER (WHERE usage_owner = 'exclusive' AND price_basis <> 'exact') AS unpriced_steps,
   count(*) FILTER (WHERE usage_owner <> 'exclusive') AS non_exclusive_steps,
-  sum(usd_est) FILTER (WHERE usage_owner = 'exclusive' AND price_status = 'priced') AS priced_usd_est
-FROM fact_step
+  sum(exact_usd) FILTER (WHERE usage_owner = 'exclusive' AND price_basis = 'exact') AS priced_usd_est
+FROM v_step_cost
 WHERE epoch_ms(ts) >= ? AND epoch_ms(ts) < ?`;
   const calls: string[][] = [];
   const rollups = await querySemonTeamRollups("/path/with spaces/semon", now, async (bin, args) => {
     assert.equal(bin, "/path/with spaces/semon");
     calls.push(args);
-    if (args[1] === "schema") return JSON.stringify(schema(["fact_step", stepColumns]));
+    if (args[1] === "schema") return JSON.stringify(schema({}, { v_step_cost: stepColumns }));
     if (args[2]?.includes("GROUP BY bucket")) {
+      assert.match(args[2], /FROM v_step_cost/);
+      assert.match(args[2], /count\(\*\) FILTER \(WHERE price_basis = 'exact'\)/);
+      assert.match(args[2], /count\(\*\) FILTER \(WHERE price_basis <> 'exact'\)/);
+      assert.match(args[2], /sum\(exact_usd\) FILTER \(WHERE price_basis = 'exact'\)/);
       assert.match(args[2], /usage_owner = 'exclusive'/);
       assert.match(args[2], args[2].includes("%H") ? /strftime\(ts, '%Y-%m-%dT%H'\)/ : /strftime\(ts, '%Y-%m-%d'\)/);
       assert.deepEqual(args.slice(3, 5), ["--limit", args[2].includes("%H") ? "60" : "100"]);
@@ -107,9 +113,9 @@ WHERE epoch_ms(ts) >= ? AND epoch_ms(ts) < ?`;
 });
 
 test("Semon bucket query failures do not expose raw SQL", async () => {
-  const rawSql = "CLI failed on SELECT secret_sql FROM fact_step";
+  const rawSql = "CLI failed on SELECT secret_sql FROM v_step_cost";
   await assert.rejects(querySemonTeamRollups("semon", "2026-12-03T00:00:00Z", async (_bin, args) => {
-    if (args[1] === "schema") return JSON.stringify(schema(["fact_step", stepColumns]));
+    if (args[1] === "schema") return JSON.stringify(schema({}, { v_step_cost: stepColumns }));
     if (args[2]?.includes("GROUP BY bucket")) throw new Error(rawSql);
     return JSON.stringify({ truncated: false, rows: [[0, 0, 0, 0, 0, null]] });
   }), (error: unknown) => {
@@ -120,14 +126,16 @@ test("Semon bucket query failures do not expose raw SQL", async () => {
   });
 });
 
-const dashboardSchema = schema(
-  ["fact_step", [...stepColumns, ...factColumns, "date_key", "model_key", "cache_unknown", "prompt_size_tokens"]],
-  ["dim_session", ["session_uid", "harness_key"]],
-  ["fact_turn", ["session_uid", "started_at", "run_id", "executed_model", "selected_model", "input_tokens",
-    "output_tokens", "cached_input_tokens", "cache_creation_tokens", "usd_est"]],
-  ["dim_price", ["provider", "model", "rate_kind", "threshold_tokens", "unit", "usd_per_unit", "valid_from",
-    "valid_to", "speed", "service_tier"]],
-);
+const dashboardSchema = schema({
+  dim_session: ["session_uid", "harness_key"],
+  dim_price: ["provider", "model", "rate_kind", "threshold_tokens", "unit", "usd_per_unit", "valid_from",
+    "valid_to", "speed", "service_tier"],
+}, {
+  v_step_cost: [...stepColumns, ...factColumns.slice(1, 6), "date_key", "model_key", "cache_unknown", "prompt_size_tokens"],
+  v_turn_cost: ["session_uid", "started_at", "run_id", "executed_model", "selected_model", "input_tokens",
+    "output_tokens", "cached_input_tokens", "cache_creation_tokens", "usd_est"],
+  fact_session: factColumns,
+});
 
 test("the dashboard loads Semon rates alongside unchanged calendar rollups", async () => {
   const now = "2026-12-03T03:39:00.000Z";
@@ -156,6 +164,11 @@ test("the dashboard loads Semon rates alongside unchanged calendar rollups", asy
     assert.deepEqual(args.slice(3), ["--limit", "10000", "--params",
       JSON.stringify([20261103, 20261203, now, "2026-11-03T00:00:00.000Z", now])]);
     assert.match(args[2]!, /usage_owner = 'exclusive'/);
+    assert.match(args[2]!, /FROM v_step_cost f JOIN dim_session/);
+    assert.match(args[2]!, /f\.exact_usd/);
+    assert.match(args[2]!, /sum\(exact_usd\)/);
+    assert.match(args[2]!, /context_threshold, exact_usd IS NOT NULL/);
+    assert.match(args[2]!, /FROM v_turn_cost t JOIN dim_session/);
     assert.match(args[2]!, /t.run_id IS NOT NULL/);
     assert.match(args[2]!, /prompt_size_tokens > 200000/);
     const yesterday = at - 86_400_000;
@@ -214,7 +227,7 @@ test("an optional dashboard query failure preserves all standard Semon rollups",
   for (const failure of ["sql", "cap", "malformed", "schema"]) {
     const rollups = await querySemonTeamRollups("semon", now, async (_bin, args) => {
       if (args[1] === "schema") return JSON.stringify(failure === "schema"
-        ? { tables: dashboardSchema.tables.filter(({ name }) => name !== "dim_price") } : dashboardSchema);
+        ? { ...dashboardSchema, tables: dashboardSchema.tables.filter(({ name }) => name !== "dim_price") } : dashboardSchema);
       if (args[2]?.includes("GROUP BY bucket")) return JSON.stringify({ truncated: false, rows: [] });
       if (args[3] === "--params") return JSON.stringify({ truncated: false, rows: [[1, 1, 1, 0, 0, 3]] });
       if (args[2]?.includes("FROM dim_price")) return JSON.stringify({ truncated: false, rows: [] });
@@ -232,23 +245,35 @@ test("an optional dashboard query failure preserves all standard Semon rollups",
   ]);
 });
 
-test("Semon rollups reject an unsupported schema or truncated result", async () => {
+test("Semon rollups reject schemas missing the v10 step view or required pricing fields", async () => {
   const now = "2026-11-27T13:00:00Z";
-  await assert.rejects(querySemonTeamRollups("semon", now, async (_bin, args) => {
-    assert.deepEqual(args, ["query", "schema"]);
-    return JSON.stringify(schema(["fact_step", stepColumns.slice(0, -1)]));
-  }), /unsupported Semon schema/);
+  const tables = { dim_session: dimColumns };
+  for (const unsupported of [
+    {},
+    schema(tables, { fact_session: factColumns }),
+    ...["price_basis", "exact_usd"].map((missing) =>
+      schema(tables, { v_step_cost: stepColumns.filter((column) => column !== missing) })),
+  ]) {
+    await assert.rejects(querySemonTeamRollups("semon", now, async (_bin, args) => {
+      assert.deepEqual(args, ["query", "schema"]);
+      return JSON.stringify(unsupported);
+    }), /unsupported Semon schema/);
+  }
+});
+
+test("Semon rollups reject a truncated result", async () => {
+  const now = "2026-11-27T13:00:00Z";
   await assert.rejects(querySemonTeamRollups("semon", now, async (_bin, args) => JSON.stringify(args[1] === "schema"
-    ? schema(["fact_step", stepColumns])
+    ? schema({}, { v_step_cost: stepColumns })
     : { truncated: true, rows: [[2, 4, 1, 3, 2, 1.75]] })), /Semon query exceeded its row limit/);
 });
 
-test("Semon validates schema, resolves exact native identity and loads only the session aggregate", async () => {
+test("Semon reads the session dimension table and session aggregate view from the same schema", async () => {
   const calls: string[][] = [];
   const source = new SemonCliSpendSource("/path/with spaces/semon", async (bin, args) => {
     assert.equal(bin, "/path/with spaces/semon");
     calls.push(args);
-    if (args[1] === "schema") return JSON.stringify(schema(["dim_session", dimColumns], ["fact_session", factColumns]));
+    if (args[1] === "schema") return JSON.stringify(schema({ dim_session: dimColumns }, { fact_session: factColumns }));
     assert.equal(args.length, 3);
     assert.equal(args[1], "sql");
     const query = args[2] ?? "";
@@ -257,7 +282,7 @@ test("Semon validates schema, resolves exact native identity and loads only the 
       return JSON.stringify({ truncated: false, rows: [["uid-1"]] });
     }
     assert.match(query, /FROM fact_session WHERE session_uid = 'uid-1' LIMIT 2/);
-    assert(!query.includes("fact_step"));
+    assert(!query.includes("v_step_cost"));
     return JSON.stringify({ snapshot: "generation", truncated: false,
       rows: [[2, 3, 5, 7, 11, null, 0, false, 1.25, "partial", "2026-11-26T00:00:00Z"]] });
   });
@@ -282,13 +307,13 @@ test("Semon validates schema, resolves exact native identity and loads only the 
 test("Semon gracefully refuses missing or ambiguous identity and unavailable schema or CLI", async () => {
   const missing = new SemonCliSpendSource("semon", async (_bin, args) => {
     assert.deepEqual(args, ["query", "schema"]);
-    return JSON.stringify(schema(["dim_session", ["session_uid"]]));
+    return JSON.stringify(schema({ dim_session: ["session_uid"] }));
   });
   const identity = { originNamespace: "origin", nativeHarness: "codex", nativeSessionId: "native" };
   assert.equal(await missing.resolveSessionUid(identity), null);
   assert.equal((await missing.getSnapshot("uid")).status, "unavailable");
   const duplicate = new SemonCliSpendSource("semon", async (_bin, args) => JSON.stringify(args[1] === "schema"
-    ? schema(["dim_session", dimColumns])
+    ? schema({ dim_session: dimColumns })
     : { truncated: false, rows: [["uid-1"], ["uid-2"]] }));
   assert.equal(await duplicate.resolveSessionUid(identity), null);
   const absent = new SemonCliSpendSource("missing-cli", async () => { throw new Error("ENOENT"); });
@@ -298,7 +323,7 @@ test("Semon gracefully refuses missing or ambiguous identity and unavailable sch
 test("Semon supports the released fact schema without billed USD or an as-of timestamp", async () => {
   let rows: unknown[][] = [[0, 0, 0, 0, 0, null, null, true, null, null, null]];
   const source = new SemonCliSpendSource("semon", async (_bin, args) => {
-    if (args[1] === "schema") return JSON.stringify(schema(["fact_session", factColumns.slice(0, 9)]));
+    if (args[1] === "schema") return JSON.stringify({ views: schemaRelations({ fact_session: factColumns.slice(0, 9) }) });
     assert.match(args[2] ?? "", /usage_complete, NULL, NULL, NULL/);
     return JSON.stringify({ snapshot: "generation", truncated: false, rows });
   });
@@ -332,7 +357,7 @@ test("refresh links only exact native identities and skips a bad UID before a va
   let missLinkedSession = false;
   const makeSource = () => new SemonCliSpendSource("semon", async (_bin, args) => {
     if (args[1] === "schema") return JSON.stringify(schema(
-      ["dim_session", omitIdentitySchema ? ["session_uid"] : dimColumns], ["fact_session", factColumns]));
+      { dim_session: omitIdentitySchema ? ["session_uid"] : dimColumns }, { fact_session: factColumns }));
     const sql = args[2] ?? "";
     queries.push(sql);
     if (sql.includes("dim_session")) {

@@ -8,10 +8,10 @@ export function dashboardSpendSql(rates: DashboardRate[]): string {
   const contextBand = thresholds.length === 0 ? "0" : `CASE ${thresholds.map((threshold) =>
     `WHEN f.prompt_size_tokens > ${threshold} THEN ${threshold}`).join(" ")} ELSE 0 END`;
   return `WITH steps AS (
-  SELECT f.date_key, f.ts, f.model_key, f.cache_unknown, f.usd_est,
+  SELECT f.date_key, f.ts, f.model_key, f.cache_unknown, f.exact_usd,
     ${contextBand} AS context_threshold,
     f.input_tokens, f.output_tokens, f.cache_read_tokens, f.cache_write_5m_tokens, f.cache_write_1h_tokens
-  FROM fact_step f JOIN dim_session s USING (session_uid)
+  FROM v_step_cost f JOIN dim_session s USING (session_uid)
   WHERE f.usage_owner = 'exclusive' AND s.harness_key IN ('claude', 'codex')
     AND f.date_key BETWEEN CAST(? AS INTEGER) AND CAST(? AS INTEGER)
     AND f.ts < CAST(? AS TIMESTAMPTZ)
@@ -24,17 +24,17 @@ export function dashboardSpendSql(rates: DashboardRate[]): string {
     coalesce(t.output_tokens, 0) AS output_tokens,
     coalesce(t.cached_input_tokens, 0) AS cache_read_tokens,
     coalesce(t.cache_creation_tokens, 0) AS cache_creation_tokens
-  FROM fact_turn t JOIN dim_session s USING (session_uid)
+  FROM v_turn_cost t JOIN dim_session s USING (session_uid)
   WHERE s.harness_key = 'antigravity' AND t.run_id IS NOT NULL
     AND t.started_at >= CAST(? AS TIMESTAMPTZ) AND t.started_at < CAST(? AS TIMESTAMPTZ)
 )
 SELECT 'step', date_key, model_key, coalesce(cache_unknown, false), context_threshold, true,
   sum(coalesce(input_tokens, 0)), sum(coalesce(output_tokens, 0)),
   sum(coalesce(cache_read_tokens, 0)), sum(coalesce(cache_write_5m_tokens, 0)),
-  sum(coalesce(cache_write_1h_tokens, 0)), sum(usd_est), epoch_ms(min(ts)), epoch_ms(max(ts)),
+  sum(coalesce(cache_write_1h_tokens, 0)), sum(exact_usd), epoch_ms(min(ts)), epoch_ms(max(ts)),
   sum(coalesce(input_tokens, 0) + coalesce(output_tokens, 0) + coalesce(cache_read_tokens, 0)
     + coalesce(cache_write_5m_tokens, 0) + coalesce(cache_write_1h_tokens, 0))
-FROM steps GROUP BY date_key, model_key, cache_unknown, context_threshold, usd_est IS NOT NULL
+FROM steps GROUP BY date_key, model_key, cache_unknown, context_threshold, exact_usd IS NOT NULL
 UNION ALL
 SELECT 'antigravity', date_key, model_key, false, 0, has_executed_model,
   sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), 0, 0, sum(usd_est), epoch_ms(min(started_at)), epoch_ms(max(started_at)),
