@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { validateSanitizedFixture } from "./sanitize-fixture.mjs";
-import { canonicalPages, isPage, routeCases } from "./shared-ui-routes.mjs";
+import { canonicalPages, isPage, routeCases, ui25Inputs } from "./shared-ui-routes.mjs";
 import { navigationDrills } from "./navigation-cases.mjs";
 
 const [, , origin, output, headSha] = process.argv;
@@ -11,7 +11,7 @@ const { DUHEM_SIDECAR_DIR, PWA_GATE_FIXTURE, PWA_SHARED_UI_CHECKER } = process.e
 const { chromium, devices, webkit } = await import(pathToFileURL(join(DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs")).href);
 const {
   assertBottomBarClearance, assertIcons, assertMobileTabs, assertRouteCoverage,
-  assertSharedShell, assertTopbar, assertTopbarAlignment,
+  assertSharedShell, assertTopbar, assertTopbarAlignment, assertTopbarContents,
 } = await import(pathToFileURL(PWA_SHARED_UI_CHECKER).href);
 
 const fixture = validateSanitizedFixture(JSON.parse(await readFile(PWA_GATE_FIXTURE, "utf8")));
@@ -139,6 +139,10 @@ async function visit(browser, route, viewport, colorScheme, earlierBars, deviceO
 
     result.chrome = await chromeEvidence(page);
     await check(result, "shared shell", () => assertSharedShell(page, { chromeSelectors }));
+    await check(result, "page topbar contents", () => assertTopbarContents(page, {
+      bar: page.locator("[data-ui-topbar], header.topbar:not(:has([data-ui-topbar]))"),
+      shellNavigation: ["#back-btn", "#rail-toggle", "#breadcrumbs"],
+    }));
     const bar = await check(result, "topbar slots", () => assertTopbar(page, {
       brand: "ostrom", back: viewport.width <= 720 && backRoutes.has(hash),
     }));
@@ -189,6 +193,7 @@ const report = {
   insetSimulation: { selector: ":root", property: "--tabbar-inset", cssPixels: simulatedIPhoneInset },
   installedIPhoneEvidence: "pending owner look",
 };
+await writeFile(join(output, "shared-ui-25-inputs.json"), `${JSON.stringify(ui25Inputs(origin), null, 2)}\n`);
 const browser = await chromium.launch();
 try {
   for (const [width, height] of viewports) {

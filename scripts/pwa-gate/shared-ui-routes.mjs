@@ -11,6 +11,35 @@ export const routeCases = [
   ["#lanes/topology", "lanes"],
 ].map(([hash, view]) => ({ hash, view }));
 
+// Bind the shared VD to Ostrom's router and to real selectable menu choices.
+const ready = (view) => `#view[data-view-ready="${view}"]`;
+const filterCases = [
+  ["#lanes", "lanes", "lane-filter-menu", "Active", "Blocked"],
+  ["#decisions", "decisions", "decision-folders-menu", "Pending", "Deferred"],
+  ["#lane/release-engineering", "lane-detail", "checkpoint-filter-menu", "All", "Shipped"],
+  ...["#analytics", "#analytics/cost", "#analytics/quality"].map((hash) =>
+    [`${hash}?range=7d`, "analytics", "analytics-mobile-ranges", "7d", "Today"]),
+];
+
+export function ui25Inputs(origin) {
+  const viewport = { width: 390, height: 844 };
+  const url = (hash) => new URL(hash, origin).href;
+  return {
+    pages: routeCases.flatMap(({ hash, view }) => [viewport, { width: 1280, height: 900 }]
+      .map((size) => ({ url: url(hash), ready: ready(view), ...size }))),
+    filters: filterCases.map(([hash, view, menu, defaultChoice, changedChoice]) => {
+      const choice = (name) => `:is([role="menuitem"], [role="menuitemradio"]):has-text("${name}")`;
+      const selected = (name) => `${choice(name)}:is([aria-current="true"], [aria-checked="true"])`;
+      return {
+        url: url(hash), ready: ready(view), ...viewport,
+        trigger: `button[aria-controls="${menu}"]`, menu: `#${menu}`,
+        change: choice(changedChoice), clear: "[data-ui-filter-clear]",
+        default_selection: selected(defaultChoice), changed_selection: selected(changedChoice),
+      };
+    }),
+  };
+}
+
 export const dashboardSource = new URL("../../src/platform/dashboard-v2.html", import.meta.url);
 export const isPage = (hash) => !hash.includes("/");
 

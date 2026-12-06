@@ -353,14 +353,14 @@ async function costFromHome(page, { phone }) {
   await heading(chart, /(?:Hourly|Daily) Metered Spend/).waitFor();
   await chart.locator(".analytics-plot").waitFor();
   const clockScope = /(?:hours|days|rollups?).*(?:UTC|GMT|\/)/i;
-  if (phone) {
-    const about = button(page, "About this tab");
-    await about.click();
-    await page.locator(".analytics-info-popover").getByText(clockScope).waitFor();
-    await about.click();
-  } else {
-    await page.locator("#analytics-cost .analytics-meta-note").filter({ hasText: clockScope }).waitFor();
-  }
+  const contextNote = page.locator("#analytics-cost .analytics-meta-note, #analytics-mobile-info .analytics-meta-note")
+    .filter({ hasText: clockScope }).filter({ visible: true });
+  const explanation = page.locator('button[aria-controls="analytics-mobile-info"]:visible');
+  if (phone && !await contextNote.count() && await explanation.count()) {
+    await explanation.click();
+    await contextNote.first().waitFor();
+    await explanation.click();
+  } else await contextNote.first().waitFor();
   const byLane = page.locator("#analytics-cost .band, #analytics-cost .analytics-card").filter({
     has: heading(page, "Spend by Lane"),
   });
@@ -953,7 +953,6 @@ async function filterPersistence(page, { phone }) {
   ];
   for (const [surface, label, option, defaultOption, param, value, enter] of cases) {
     const storageKey = `ostrom-filter-v1:${surface}`;
-    const reset = button(page, "Reset");
     const saved = () => page.evaluate((key) => localStorage.getItem(key), storageKey);
     const selected = (name) => phone ? button(page, label).filter({ hasText: name })
       : page.getByRole("group", { name: label, exact: true }).getByRole("button", { name, exact: true, pressed: true });
@@ -963,8 +962,6 @@ async function filterPersistence(page, { phone }) {
     await pick(page, label, option);
     await at(page, expected, surface);
     assert.equal(new URLSearchParams(await saved()).get(param), value);
-    const bounds = await reset.boundingBox();
-    assert(bounds?.width >= 44 && bounds?.height >= 44);
     await page.reload();
     await at(page, expected, surface);
     await selected(option).waitFor();
@@ -973,15 +970,13 @@ async function filterPersistence(page, { phone }) {
     await enter();
     await at(page, expected, surface);
     await selected(option).waitFor();
-    await reset.click();
+    await pick(page, label, defaultOption);
     await page.waitForURL((url) => url.hash === `#${surface}`);
     await selected(defaultOption).waitFor();
     assert.equal(await saved(), null);
-    await reset.waitFor({ state: "hidden" });
   }
 
   if (!phone || page.viewportSize().width !== 390) return;
-  const reset = button(page, "Reset");
   const range = (value) => button(page.locator("#analytics-topbar-controls"), new RegExp(`^${value}(?:$|,)`));
   const analyticsTab = async (name) => {
     await page.locator("#analytics-topbar-view .analytics-picker-btn").click();
@@ -1013,10 +1008,6 @@ async function filterPersistence(page, { phone }) {
   await tile(page, "Today's spend").click();
   await at(page, "#analytics/cost?range=today&target=spend", "analytics");
   await requireTodayRange(page, phone);
-  await reset.click();
-  await at(page, "#analytics");
-  await range("7d").waitFor();
-  await reset.waitFor({ state: "hidden" });
 
   await lanes.click();
   await at(page, "#lanes");
@@ -1040,12 +1031,11 @@ async function filterPersistence(page, { phone }) {
   await checkpoint.filter({ hasText: "Shipped" }).waitFor();
   await shipped.waitFor();
   await status.waitFor({ state: "hidden" });
-  await reset.click();
+  await pick(page, "Checkpoint filter", "All");
   await page.waitForURL((url) => url.hash === lane);
   await checkpoint.filter({ hasText: "All" }).waitFor();
   await shipped.waitFor();
   await status.waitFor();
-  await reset.waitFor({ state: "hidden" });
 }
 
 async function homeDrillins(page, { phone }) {

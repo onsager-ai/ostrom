@@ -22,9 +22,16 @@ alert sheet before leaving Home.
 | Session Inspector opened from the lane sheet | Lane sessions sheet |
 
 Returning to Lanes restores its scroll position and Lane and Tasks filters. View and filter
-pickers sit in the top bar or in their section's heading row. Actions sit alongside their
-heading or inside the relevant form. When a view picker supplies the visible title, the page
-heading remains available to screen readers.
+pickers sit beside the page title in the topbar or with their section. Keep Back and the product
+mark in the shared shell. A small, named info icon beside the title or a note at the bottom of
+the page can explain the view. Keep freshness with the data it describes. Show Clear only inside
+the filter it affects, and only while that filter differs from its default.
+
+The populated PWA gate runs the pinned shared UI-25 VD on every scheduled route at 390 and
+1280 CSS px. The filter cases select and clear a non-default choice in Lanes, Decisions, lane
+checkpoints, and Analytics Delivery, Cost, and Quality. Adoption has no time range. The wider
+Playwright matrix also checks rendered control locations and menu ownership. The artifact
+`ostrom-shared-ui-audit` contains the shared VD verdict and events alongside that matrix.
 
 ## Desktop, above 720 px
 
