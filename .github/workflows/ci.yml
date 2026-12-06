@@ -86,7 +86,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      PWA_SHARED_UI_CHECKER_SHA: 6f7e4d539b99836a265a660b33916ead1665a1fc
+      PWA_SHARED_UI_CHECKER_SHA: fbcf8eb33f97d030a3b292f68f3a526995600131
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
