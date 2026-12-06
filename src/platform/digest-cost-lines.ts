@@ -1,3 +1,4 @@
+import { pausedRollupLabel, spendRollupPaused } from "./spend-rollup-status.ts";
 import { isTrackedRepository, type PlatformDisplayConfig } from "./config.ts";
 import { offsetDay } from "./adoption.ts";
 import { laneForRepositoryName } from "./policy-observer.ts";
@@ -152,7 +153,8 @@ export function digestCostLines(
     Partial<Pick<PlatformDisplayConfig, "digestMergeOwners" | "repoAliases">> = {},
 ): string[] {
   const report = store.latestSemonDigestCost(asOf);
-  if (report === null) return ["Semon cost readout unavailable. No snapshot has been recorded for this digest."];
+  const suffix = spendRollupPaused() ? ` · ${pausedRollupLabel(report?.generated_at_utc)}` : "";
+  if (report === null) return [`Semon cost readout unavailable. No snapshot has been recorded for this digest.${suffix}`];
 
   const asOfMs = Date.parse(asOf);
   const date = report.date_utc;
@@ -161,7 +163,7 @@ export function digestCostLines(
   const freshness = `snapshot ${clean(snapshot ?? "unknown")} · fact-step lag ${lag === null ? "unknown" : `${number.format(lag)} min`} · `
     + `repo known for ${number.format(repoKnownPct)}% of step tokens · generated ${report.generated_at_utc}`;
   if (asOfMs - Math.min(Date.parse(report.generated_at_utc), Date.parse(dayEnd)) > maxAgeMs) {
-    return [`Semon cost readout stale (over 36 hours old) · ${date} UTC · ${freshness}`];
+    return [`Semon cost readout stale (over 36 hours old) · ${date} UTC · ${freshness}${suffix}`];
   }
 
   const bySlug = new Map(lanes.map((lane) => [lane.slug.toLowerCase(), lane]));
@@ -223,5 +225,5 @@ export function digestCostLines(
     `**Estimated cost per merged PR** · ${unitCosts.join(" · ") || "No lane usage"}`,
     ...quotaHeadroomLines(report, clean),
     `**Top 3 cost drivers** · ${drivers.join(" / ") || "none"}`,
-  ];
+  ].map((line) => line + suffix);
 }

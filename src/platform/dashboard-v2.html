@@ -2857,7 +2857,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const reload = load(output, () => read(factoryPath(options)), (result) => {
       const graph = flexibleFactoryChart(result, entry);
       const coverage = result.hourlyAvailable === false ? note("Some hourly interaction buckets are unavailable.") : null;
-      const activity = group("section", "band", note(bucketZoneLabel(result)),
+      const activity = group("section", "band", note([bucketZoneLabel(result), spendPausedLabel(result.spend)].filter(Boolean).join(" · ")),
         ...(coverage ? [coverage] : []), graph);
       output.replaceChildren(factoryKpis(result), activity);
     }, "Loading Factory activity…");
@@ -3213,10 +3213,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     problems.sort((a, b) => pulseRank[b.tone] - pulseRank[a.tone]);
     const todaySpend = todayMetered(factory, now, dashboard.spend);
-    const spendScope = todaySpendScope(factory, now);
+    const pausedLabel = spendPausedLabel(factory.spend) || spendPausedLabel(dashboard.spend);
+    const spendScope = [todaySpendScope(factory, now), pausedLabel].filter(Boolean).join(" · ");
     return { problems, laneIssues,
       goalsDone: number(today?.completedGoals), prsMerged: number(today?.mergedPrs), cost,
-      costMissingReason: costPerGoalMissingReason(factory.spend, dashboard.spend),
+      pausedLabel, costMissingReason: costPerGoalMissingReason(factory.spend, dashboard.spend),
       metrics: [
         ["Today's spend", money(todaySpend), todaySpend === null
           ? spendRollupMissing(dashboard.spend?.observedAt) : spendScope, "#analytics/cost?range=today&target=spend"],
@@ -3333,7 +3334,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         pulseTile("Cost per goal done (7d)", data.cost === null ? "Not measured yet" : money(data.cost), data.costSeries,
           "#analytics/cost?target=cost-per-goal", {
             className: "pulse-tile-cost pulse-tile-wide", format: money,
-            reason: data.cost === null ? data.costMissingReason : undefined,
+            reason: [data.cost === null ? data.costMissingReason : "", data.pausedLabel].filter(Boolean).join(" · "),
           }));
       stats?.remove();
       stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
@@ -3789,6 +3790,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
   }
 
+  function spendPausedLabel(spend, at = spend?.observedAt) {
+    if (!spend?.rollupPaused) return "";
+    return at ? `as of ${new Date(at).toISOString().slice(0, 16).replace("T", " ")}Z, rollup paused` : "rollup paused";
+  }
   function spendAmount(spend) {
     return spend?.status === "available" ? spend.preferredUsd : null;
   }
@@ -3804,8 +3809,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       `Estimated USD ${money(spend.usdEst)}`, `Reported USD ${money(spend.sourceReportedUsd)}`,
       `Billed USD ${money(spend.billedUsd)}`, `Coverage ${spend.coverage}`, unpriced,
       `${spend.unlinkedRunCount} unlinked runs`, `${spend.missingSnapshotCount} runs missing a snapshot`,
-      `${spend.staleSnapshotCount} stale snapshots`,
-    ].join(" · "));
+      `${spend.staleSnapshotCount} stale snapshots`, spendPausedLabel(spend),
+    ].filter(Boolean).join(" · "));
   }
   function monthlySpend({ budgets, spend }) {
     const budget = budgets.find(({ enabled, scopeKind, period }) => enabled && scopeKind === "team" && period === "monthly");
@@ -3814,7 +3819,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const cap = budget?.capUsd;
     const readout = amount == null ? summary.status === "unavailable" ? spendUnavailable : noPricedSpend(summary)
       : `Monthly spend ${money(amount)}${cap == null ? "" : ` / ${money(cap)} cap`}`;
-    const result = group("div", "stack", note(readout));
+    const result = group("div", "stack", note([readout, spendPausedLabel(summary)].filter(Boolean).join(" · ")));
     if (amount != null && cap > 0) {
       const meter = el("progress", "", "spend-meter");
       meter.max = cap;
@@ -4158,7 +4163,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           `${methodShares.unpriced.toLocaleString("en-US", { maximumFractionDigits: 2 })}% unpriced`,
         ]),
       ].join(" · ") : usdEst === null ? "Full estimate unavailable" : "No metered tokens";
-      return group("div", "rollup-window", el("h3", spendWindowLabel(window, estimateAt, now)),
+      return group("div", "rollup-window", el("h3", [spendWindowLabel(window, estimate.rollupPaused ? undefined : estimateAt, now), spendPausedLabel(estimate)].filter(Boolean).join(" · ")),
         el("strong", usdEst === null && (window.unpricedTokens > 0 || estimateAt !== undefined) ? "unpriced" : money(usdEst), "rollup-amount"),
         note(mix));
     });
@@ -4248,10 +4253,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const exactShare = Number.isFinite(exactCoverage) ? `${number(exactCoverage)}% exact-priced` : null;
     const spendZone = factory.spendTimeZone ?? factory.timeZone ?? "UTC";
     const rangeLabel = factory.range === "today" ? "Today" : factory.range === "custom" ? "selected range" : factory.range;
-    const rangeScope = `${rangeLabel} · ${spendZone}`;
+    const pausedLabel = spendPausedLabel(spend) || spendPausedLabel(estimate);
+    const rangeScope = [rangeLabel, spendZone, pausedLabel].filter(Boolean).join(" · ");
     const digestWindow = digest?.dateUtc ? `${digest.dateUtc} UTC` : "UTC digest day";
     const digestTime = digest?.generatedAtUtc ? ` · report generated ${timestamp(digest.generatedAtUtc)}` : "";
-    const digestScope = `${digestWindow}${digestTime} · List-price estimate including proxy, range and subscription pricing`;
+    const digestLabel = spendPausedLabel(estimate, digest?.generatedAtUtc);
+    const digestScope = [`${digestWindow}${digestTime} · List-price estimate including proxy, range and subscription pricing`, digestLabel].filter(Boolean).join(" · ");
     const priorAverage = "Values in parentheses are daily averages over the prior 7 UTC days.";
     const delta = cost.completeDelta === undefined && prior.length ? delivery.completeDelta : null;
     const costDelta = comparing ? cost.completeDelta ?? delta : null;
@@ -4288,7 +4295,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return [
       analyticsKpis(
         kpi("Today's spend", money(todaySpend), todaySpend === null
-          ? spendRollupMissing(rollupAt) : todaySpendScope(factory), { target: "spend", badge: compareToday }),
+          ? spendRollupMissing(rollupAt) : [todaySpendScope(factory), pausedLabel].filter(Boolean).join(" · "), { target: "spend", badge: compareToday }),
         kpi("Metered Spend", money(rangeSpend), rangeSpend === null
           ? `${missingTodaySpend ? spendRollupMissing(rollupAt) : (spend.missingReason ?? spendRollupMissing(rollupAt))} · ${rangeScope}`
           : `Exact-priced only · ${rangeScope}`,
@@ -4298,7 +4305,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             : spend.costPerGoalDone == null ? costPerGoalMissingReason(spend, estimate) : `Exact-priced spend · ${rangeScope}`,
           { target: "cost-per-goal", badge: missingTodaySpend ? null : periodBadge("costPerGoalDone", "priorCostPerGoalDone") }),
         kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage)
-          ? `Of all digest tokens priced by any method${exactShare ? ` · ${exactShare}` : ""} · ${digestWindow}`
+          ? `Of all digest tokens priced by any method${exactShare ? ` · ${exactShare}` : ""} · ${digestWindow}${digestLabel ? " · " + digestLabel : ""}`
           : pricedShare === null ? "cause unknown" : `Of all recorded steps priced · ${rangeScope}`, { badge: pricingBadge })),
       ...(notConnected || semonResult.unavailable || (!semonResult.missing && semonResult.data)
         ? [liveSemonSpend(semonResult, notConnected)] : []),
@@ -4308,16 +4315,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         : costDelta ? [analyticsComparisonNote(factory, costDelta, comparisonZone)] : []),
       analyticsMultiples(costSeries.map((metric) => metric.key === "pricedUsd" ? {
         ...metric, label: factory.granularity === "hour" ? "Hourly Metered Spend" : "Daily Metered Spend",
-        coverageText: `Exact-priced only · ${spendZone}`,
+        coverageText: [`Exact-priced only · ${spendZone}`, pausedLabel].filter(Boolean).join(" · "),
         syncAt: rollupAt,
-      } : metric), factory.spendSeries ?? rows, prior, selection, factory.spendSeries ? {} : factory),
+      } : { ...metric, coverageText: pausedLabel || metric.coverageText }), factory.spendSeries ?? rows, prior, selection, factory.spendSeries ? {} : factory),
       analyticsGrid(
         breakdown("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), `${digestScope}. ${priorAverage}`),
         breakdown("Top Models", drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), `${digestScope}. ${priorAverage}`),
         breakdown("By Route & Access", (digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
           `${route} · ${words(access)}`, money(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`))), digestScope),
         analyticsCard(plan?.planName ? `${plan.planName} · plan allocation` : "Plan allocation",
-          note(plan ? `${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${money(plan.todayUsd)} today`
+          note(plan ? `${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${money(plan.todayUsd)} today${digestLabel ? " · " + digestLabel : ""}`
             : "Plan allocation unavailable."),
           ...(quota && Number.isFinite(quota.quotaPct) ? [note(`${number(quota.quotaPct)}% weekly quota used`)] : []),
           ...(quota && Number.isFinite(quota.limitHits24h) ? [note(`${number(quota.limitHits24h)} limit hits in 24h`)] : []))),
@@ -4865,7 +4872,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const totals = group("div", "stat-row", ...spendPeriods.map(([, label], index) => {
         const rollup = rollups[index];
         return kpi(label, money(spendAmount(rollup)), rollup.status === "unavailable" ? "Semon unavailable"
-          : spendAmount(rollup) == null ? noPricedSpend(rollup) : `${words(rollup.coverage)} coverage`);
+          : spendAmount(rollup) == null ? noPricedSpend(rollup) : spendPausedLabel(rollup) || `${words(rollup.coverage)} coverage`);
       }));
       const stalledIds = new Set(health.stalledRuns.map(({ id }) => id));
       const recent = new Map();
@@ -6778,7 +6785,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           opsBand("Session History", [fleetOpener(fleetHistoryLabel(laneRuns), () => openFleetSheet(laneRuns, "history",
             (_entry, session, _trigger, _blocker, fromSheet) => inspect(session, fromSheet)), "fleet-action")]),
         ],
-        activity: () => [note(`This week · ${money(spendAmount(spend))} · ${spend?.coverage ?? "spend unavailable"}`),
+        activity: () => [note(`This week · ${money(spendAmount(spend))} · ${[spend?.coverage ?? "spend unavailable", spendPausedLabel(spend)].filter(Boolean).join(" · ")}`),
           rows(["Activity", "Kind", "Time"], timeline.map((event) => dataRow(event.summary, words(event.kind), timestamp(event.at))), "No recent activity.")],
       };
       const checkpointKey = feedRenderKey(checkpoints);

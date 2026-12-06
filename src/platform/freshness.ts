@@ -1,3 +1,4 @@
+import { pausedRollupLabel, spendRollupPaused } from "./spend-rollup-status.ts";
 import { normalizeUtcTimestamp, type SemonDigestCost } from "./spend-digest-cost.ts";
 import { parseSemonAnalytics, semonSources, type SemonCheckpoints, type SemonCompleteness } from "./semon-api.ts";
 import { parseQualityAuditAsOf, type QualityAuditObservation } from "./quality-audits.ts";
@@ -188,7 +189,8 @@ export function readSemonFreshness(store: PlatformStore, now: Date | string,
     entries.set(spend.key, spend);
   } else if (rollupAt !== null) {
     const rollup = sourceFreshness("semon:rollup", "Semon · Spend rollup", "semon", rollupAt, now);
-    if (rollup.stale) rollup.cause = "Legacy spend rollup overdue (awaiting Semon v10 API cutover) — Ostrom investigating";
+    if (rollup.stale) rollup.cause = spendRollupPaused() ? pausedRollupLabel(rollupAt)
+      : "Legacy spend rollup overdue (awaiting Semon v10 API cutover) — Ostrom investigating";
     entries.set(rollup.key, rollup);
   }
   return [...entries.values()];

@@ -2989,7 +2989,7 @@ test("Factory spend uses UTC buckets, step coverage and separate delivery counts
   const result = store.readFactoryMetricsForRange({ from: "2026-12-01", to: "2026-12-04" });
   assert.deepEqual(result.series.map(({ pricedUsd, pricedSteps, unpricedSteps, costPerMergedPr }) =>
     [pricedUsd, pricedSteps, unpricedSteps, costPerMergedPr]), [[8, 2, 1, 8], [null, 0, 2, null], [null, null, null, null]]);
-  assert.deepEqual(result.spend, { pricedUsd: 8, pricedSteps: 2, unpricedSteps: 3, unpricedShare: 3 / 5,
+  assert.deepEqual(result.spend, { rollupPaused: true, observedAt: new Date(observedAt).toISOString(), pricedUsd: 8, pricedSteps: 2, unpricedSteps: 3, unpricedShare: 3 / 5,
     costPerGoalDone: null, costPerMergedPr: 8, bucketsWithSpend: 2, bucketsMissingSpend: 1, partialBackfill: true,
     missingReason: "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08", missingSince: null });
   const unpriced = store.readFactoryMetricsForRange({ from: "2026-12-02", to: "2026-12-03", granularity: "day" });

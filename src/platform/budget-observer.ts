@@ -1,3 +1,4 @@
+import { spendRollupPaused } from "./spend-rollup-status.ts";
 import type { PlatformStore } from "./store.ts";
 import type { PolicyEvent, SpendSummaryFilter } from "./types.ts";
 
@@ -5,6 +6,7 @@ type SpendSummary = Omit<ReturnType<PlatformStore["summarizeSpend"]>, "coverage"
   status: "available" | "unavailable";
   coverage: "complete" | "partial" | "unknown";
   sourceCoverage: string | null;
+  rollupPaused: boolean;
   observedAt?: string;
   asOf?: string | null;
   snapshotId?: string | null;
@@ -21,7 +23,7 @@ export function readSpendSummary(store: PlatformStore, filter: SpendSummaryFilte
       const preferredUsd = rollup.preferredUsd ?? rollup.billedUsd ?? rollup.sourceReportedUsd ?? rollup.usdEst;
       const complete = !stale && rollup.incompleteCount === 0 && rollup.unpricedCount === 0 && rollup.coverage === "complete";
       return {
-        ...summary, status: "available", sessionCount: rollup.sessionCount, snapshotCount: rollup.sessionCount,
+        ...summary, rollupPaused: spendRollupPaused(), status: "available", sessionCount: rollup.sessionCount, snapshotCount: rollup.sessionCount,
         unpricedCount: rollup.unpricedCount, incompleteCount: rollup.incompleteCount,
         staleSnapshotCount: stale ? rollup.sessionCount : 0,
         usdEst: rollup.usdEst, sourceReportedUsd: rollup.sourceReportedUsd, billedUsd: rollup.billedUsd,
@@ -32,7 +34,7 @@ export function readSpendSummary(store: PlatformStore, filter: SpendSummaryFilte
   }
   const status = summary.snapshotCount === 0 ? "unavailable" as const : "available" as const;
   return {
-    ...summary, status, sourceCoverage: summary.coverage,
+    ...summary, rollupPaused: summary.snapshotCount === 0 && filter.source === "semon" && spendRollupPaused(), status, sourceCoverage: summary.coverage,
     coverage: summary.preferredUsd === null ? "unknown" as const
       : summary.incompleteCount > 0 || summary.unpricedCount > 0 || summary.incompleteRunCount > 0
         ? "partial" as const : "complete" as const,

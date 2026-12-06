@@ -2335,3 +2335,32 @@ test("goal drift uses the same uptime observation as lane goal and detail", asyn
   const detail = await client.request<{ goal: Input }>("GET", "/v1/lanes/uptime/detail");
   for (const read of [current, detail.goal]) assert.deepEqual(read.measuredMetric, goal.measuredMetric);
 });
+
+test("rollup-backed API spend carries the pause setting and recorded time", async (t) => {
+  const previous = process.env["OSTROM_SPEND_ROLLUP_PAUSED"];
+  t.after(() => {
+    if (previous === undefined) delete process.env["OSTROM_SPEND_ROLLUP_PAUSED"];
+    else process.env["OSTROM_SPEND_ROLLUP_PAUSED"] = previous;
+  });
+  for (const paused of [true, false]) {
+    if (paused) delete process.env["OSTROM_SPEND_ROLLUP_PAUSED"];
+    else process.env["OSTROM_SPEND_ROLLUP_PAUSED"] = "0";
+    const { store, client } = await fixture(t);
+    const lane = store.createLane({ slug: "cost", name: "Cost" });
+    const now = new Date();
+    const observedAt = now.toISOString();
+    for (const period of ["monthly", "weekly"] as const) {
+      const team = period === "monthly";
+      store.upsertSpendRollup({ scopeKind: team ? "team" : "lane", scopeId: team ? null : lane.id, period,
+        source: "semon", ...spendWindow(period, now), observedAt, sessionCount: 1, unpricedCount: 0,
+        incompleteCount: 0, usdEst: 1, billedUsd: null, sourceReportedUsd: null, coverage: "complete", asOf: null, snapshotId: null });
+    }
+    for (const route of ["dashboard", "health/summary", "factory", "analytics/summary", "lanes/cost/detail", "spend/summary"]) {
+      type Status = { rollupPaused: boolean; observedAt: string };
+      const response = await client.request<Status & { spend?: Status }>("GET", `/v1/${route}`);
+      const spend = response.spend ?? response;
+      assert.equal(spend.rollupPaused, paused, route);
+      assert.equal(spend.observedAt, observedAt, route);
+    }
+  }
+});

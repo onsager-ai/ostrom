@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join } from "node:path";
 
 import { syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
 import { availabilityReader } from "./availability.ts";
+import { spendRollupPaused } from "./spend-rollup-status.ts";
 import { readSpendSummary } from "./budget-observer.ts";
 import { readPlatformBuild, unknownBuild, type PlatformBuild } from "./build.ts";
 import { callerIdentityFields, matchCapabilityWrite } from "./capabilities.ts";
@@ -551,6 +552,7 @@ async function dispatch(
         timeZone: zone.timeZone,
         timeZoneOffset: zone.offsetAt(now.getTime()),
         spend: {
+          rollupPaused: spendRollupPaused(),
           windows: (estimate?.windows ?? dashboardSpendWindows(now)).map(({ methodTokens, ...window }) =>
             ({ ...window, methodShares: spendMethodShares(methodTokens, window.unpricedTokens) })),
           ...(observedAt === null ? {} : { observedAt }),

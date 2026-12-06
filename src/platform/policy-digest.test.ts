@@ -73,6 +73,7 @@ test("both daily digests render four Semon cost lines and use UTC merges from th
       repoAliases: { awb: ["agent-workbench"] },
     }).markdown);
     assert.equal(lines.length, 4);
+    assert.ok(lines.every((line) => line.endsWith("as of 2026-12-02T00:50:00.123456Z, rollup paused")));
     const [tokens, coverage, units, drivers] = lines as [string, string, string, string];
     assert.match(tokens, /300 tokens \(190 in \/ 50 out \/ 50 cache read \/ 10 cache write\), \$10\.00 vs 130 tokens, \$5\.00/);
     assert.match(tokens, /Lanes \(awb/);
@@ -94,7 +95,7 @@ test("daily digests date a prior-day Semon fallback and show one status line for
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());
   const lines = (now: string) => semonSection(generateOwnerDigest(store, { window: "01:00Z", now }).markdown);
-  assert.deepEqual(lines("2026-12-02T01:00:00Z"), ["- Semon cost readout unavailable. No snapshot has been recorded for this digest."]);
+  assert.deepEqual(lines("2026-12-02T01:00:00Z"), ["- Semon cost readout unavailable. No snapshot has been recorded for this digest. · rollup paused (no rollup recorded)"]);
   store.recordSemonDigestCost(semonDigestCost("2026-12-01"));
   store.recordSemonDigestCost(semonDigestCost("2026-12-02", "2026-12-02T12:50:00Z"));
   store.upsertGitHubMergedPrs([
@@ -108,6 +109,7 @@ test("daily digests date a prior-day Semon fallback and show one status line for
   assert.match(lines("2026-12-02T13:00:00Z")[0]!, /2026-12-02 UTC vs prior 7-day daily average/);
   const stale = lines("2026-12-04T01:00:00Z");
   assert.equal(stale.length, 1);
+  assert.ok(stale[0]!.endsWith("as of 2026-12-02T12:50:00Z, rollup paused"));
   assert.match(stale[0]!, /stale \(over 36 hours old\) · 2026-12-02 UTC · snapshot fixture-snapshot/);
 });
 
@@ -147,11 +149,11 @@ test("the daily digest leads with billing modes and retains unit costs and quota
 
   const { markdown } = digest();
   const [cash, plans, usage, goalCost] = semonSection(markdown);
-  assert.equal(cash, "- **Metered cash (access=api)** · 2026-12-02 UTC vs prior 7-day daily average · $0 vs $0.0002/day · magpie:openrouter $0 vs $0.0002/day");
-  assert.equal(plans, "- **Subscription plan cost** · Google AI Ultra $250/mo ($8.06/day) · Copilot price not recorded · Kiro price not recorded · Codex price not recorded");
-  assert.equal(usage, "- **Subscription usage (list-equivalent value)** · Antigravity $135.62 vs $118.25/day · Codex $162.79 vs $150.33/day · Copilot $0 vs unavailable · Kiro $6.77–$110.47");
+  assert.equal(cash, "- **Metered cash (access=api)** · 2026-12-02 UTC vs prior 7-day daily average · $0 vs $0.0002/day · magpie:openrouter $0 vs $0.0002/day" + ` · as of ${report.generated_at_utc}, rollup paused`);
+  assert.equal(plans, "- **Subscription plan cost** · Google AI Ultra $250/mo ($8.06/day) · Copilot price not recorded · Kiro price not recorded · Codex price not recorded" + ` · as of ${report.generated_at_utc}, rollup paused`);
+  assert.equal(usage, "- **Subscription usage (list-equivalent value)** · Antigravity $135.62 vs $118.25/day · Codex $162.79 vs $150.33/day · Copilot $0 vs unavailable · Kiro $6.77–$110.47" + ` · as of ${report.generated_at_utc}, rollup paused`);
   assert.equal(store.readFactoryMetricsForRange({ range: "7d" }, now).spend.costPerGoalDone, 24);
-  assert.equal(goalCost, "- **Estimated cost per goal done** · $24.00 (7-day Analytics Cost)");
+  assert.equal(goalCost, "- **Estimated cost per goal done** · $24.00 (7-day Analytics Cost)" + ` · as of ${report.generated_at_utc}, rollup paused`);
   assert.match(markdown, /\*\*Estimated cost per merged PR\*\*/);
   assert.ok(markdown.includes("**Quota headroom** · Copilot: 98.1% used (1.9% remaining) until 2027-01-01"
     + " · Kiro: 733.53 / 10,000 credits used (7.3%) until 2027-01-01"
@@ -191,7 +193,7 @@ test("morning and evening digests qualify a partial metered cash baseline", (t) 
     assert.doesNotMatch(markdown, /\$5 vs \$1\.25\/day/, window);
     assert.equal(cash, "- **Metered cash (access=api)** · 2026-12-06 UTC · $5 today across 2 routes"
       + " · partial 7-day baseline $1.25/day (magpie:openrouter only; magpie:copilot baseline unavailable)"
-      + " · magpie:openrouter $2 vs $1.25/day · magpie:copilot $3 (baseline unavailable)", window);
+      + " · magpie:openrouter $2 vs $1.25/day · magpie:copilot $3 (baseline unavailable) · as of 2026-12-06T00:50:00.123456Z, rollup paused", window);
   }
 });
 
@@ -261,7 +263,7 @@ test("morning and evening digests compare metered cash using route coverage and 
       for (const window of ["01:00Z", "13:00Z"] as const) {
         const { markdown } = generateOwnerDigest(store, { window, now: `2026-12-06T${window.slice(0, 2)}:00:00Z` });
         const [line] = semonSection(markdown);
-        assert.equal(line, `- **Metered cash (access=api)** · 2026-12-06 UTC${expected}`, window);
+        assert.equal(line, `- **Metered cash (access=api)** · 2026-12-06 UTC${expected} · as of ${report.generated_at_utc}, rollup paused`, window);
         assert.doesNotMatch(markdown, /matched routes only|\$3 vs \$0\/day/, window);
         if (unexpected) assert.doesNotMatch(markdown, unexpected, window);
       }
