@@ -511,8 +511,7 @@ async function dispatch(
     const { since } = spendWindow("daily", now);
     const rollup = store.getSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon" }, since);
     const estimate = rollup?.dashboardEstimate;
-    const observedAt = estimate?.windows.find(({ key }) => key === "today")?.until
-      ?? rollup?.observedAt ?? store.latestMeteredSpendAt();
+    const observedAt = store.latestMeteredSpendAt();
     const digest = store.latestSemonDigestCost(generatedAt);
     const live = readLiveSemonCompleteness(store, digest);
     const ingestAt = liveSemonSpendIngestAt(live);
