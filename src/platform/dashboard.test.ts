@@ -2628,17 +2628,21 @@ test("phone Analytics shows a single title and shares range and comparison setti
   assert.equal(mobile.children.length, 0);
 });
 
-test("Quality keeps its selected view when Clear restores the default range", async (t) => {
+test("Analytics range, tab, and Quality filter each own their Clear", async (t) => {
   const fixture = analyticsFixture(t);
   const browser = await previewFunctions(true, fixture.responseFor, {
-    hash: "#analytics/quality", mobile: true, globals: fixture.globals,
+    hash: "#analytics", mobile: true, globals: fixture.globals,
   });
   await browserTurn();
   const controls = browser.element("analytics-topbar-controls");
   const menu = controls.querySelector(".analytics-menu")!;
   const clear = controlTestButton(menu, "Clear");
   const range = controls.querySelector(".analytics-range-btn")!;
-  const quality = analyticsPanelsOf(browser.element("view"))[2];
+  const quality = analyticsPanelsOf(browser.element("view"))[2]!;
+  const qualityMenu = previewNodes(quality).find(({ id }) => id === "analytics-quality-filter-menu")!;
+  const qualityClear = controlTestButton(qualityMenu, "Clear");
+  const tabMenu = browser.element("analytics-topbar-view").querySelector(".analytics-menu")!;
+  const tabClear = controlTestButton(tabMenu, "Clear");
   assert.equal(previewText(range), "7d ▾");
   assert.equal(clear.hidden, true);
   const historyLength = browser.historyLength;
@@ -2647,18 +2651,112 @@ test("Quality keeps its selected view when Clear restores the default range", as
   controlTestButton(menu, "30d").events.get("click")?.();
   await browserTurn();
   assert.equal(clear.hidden, false);
-  assert.equal(browser.hash, "#analytics/quality?range=30d");
+  assert.equal(browser.hash, "#analytics?range=30d");
+  assert.equal(tabClear.hidden, true);
+  assert.equal(qualityClear.hidden, true);
+
+  controlTestButton(tabMenu, "Quality").events.get("click")?.();
+  assert.equal(tabClear.hidden, false);
+  assert.equal(qualityClear.hidden, true);
+  pickPhoneMenu(quality, "Quality filter", "Failing open PRs");
+  assert.equal(qualityClear.hidden, false);
 
   range.events.get("click")?.();
   clear.events.get("click")?.();
   await browserTurn();
-  assert.equal(browser.hash, "#analytics/quality");
+  assert.equal(browser.hash, "#analytics?tab=quality&filter=failing");
   assert.equal(analyticsPanelsOf(browser.element("view"))[2], quality);
   assert.equal(quality?.hidden, false);
   assert.equal(analyticsPanelsOf(browser.element("view"))[0]?.hidden, true);
   assert.equal(previewText(range), "7d ▾");
   assert.equal(clear.hidden, true);
+  assert.equal(tabClear.hidden, false);
+  assert.equal(qualityClear.hidden, false);
+  pickPhoneMenu(quality, "Quality filter", "Clear");
+  assert.equal(browser.hash, "#analytics?tab=quality");
+  assert.equal(qualityClear.hidden, true);
+  assert.equal(tabClear.hidden, false);
+  controlTestButton(tabMenu, "Clear").events.get("click")?.();
+  assert.equal(browser.hash, "#analytics");
+  assert.equal(tabClear.hidden, true);
   assert.equal(browser.historyLength, historyLength);
+});
+
+test("System section and Digest window clear their own selections", async () => {
+  const storage = new Map<string, string>();
+  const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#system", mobile: true, storage });
+  await browserTurn();
+  const topbar = browser.element("analytics-topbar-view");
+  const view = browser.element("view");
+  const sectionMenu = topbar.querySelector(".analytics-menu")!;
+  const sectionClear = controlTestButton(sectionMenu, "Clear");
+  const digestMenu = previewNodes(view).find(({ id }) => id === "digest-window-menu")!;
+  const digestClear = controlTestButton(digestMenu, "Clear");
+  assert.equal(sectionClear.hidden, true);
+  assert.equal(digestClear.hidden, true);
+
+  const sectionButton = topbar.querySelector(".analytics-picker-btn")!;
+  const digestItem = sectionMenu.children.find((item) => item.children[0]?.textContent === "Digest")!;
+  sectionButton.events.get("click")?.();
+  digestItem.events.get("click")?.();
+  assert.equal(sectionClear.hidden, false);
+  assert.equal(digestClear.hidden, true);
+  pickPhoneMenu(view, "Digest window", "weekly");
+  assert.equal(digestClear.hidden, false);
+  assert.equal(browser.hash, "#system?tab=digest&window=weekly");
+
+  sectionButton.events.get("click")?.();
+  sectionClear.events.get("click")?.();
+  assert.equal(browser.hash, "#system?window=weekly");
+  assert.equal(storage.get("ostrom-filter-v1:system"), "window=weekly");
+  assert.equal(sectionClear.hidden, true);
+  assert.equal(digestClear.hidden, false);
+
+  sectionButton.events.get("click")?.();
+  digestItem.events.get("click")?.();
+  pickPhoneMenu(view, "Digest window", "Clear");
+  assert.equal(browser.hash, "#system?tab=digest");
+  assert.equal(storage.get("ostrom-filter-v1:system"), "tab=digest");
+  assert.equal(sectionClear.hidden, false);
+  assert.equal(digestClear.hidden, true);
+});
+
+test("Lane Detail and Checkpoint clear their own selections without remounting", async () => {
+  const storage = new Map<string, string>();
+  const fixture = operationsFixture();
+  const browser = await previewFunctions(true, (path) => path.startsWith("/v1/checkpoints?")
+    ? [{ id: "cp", kind: "shipped", summary: "Preview shipped", createdAt: fixture.occurredAt }]
+    : fixture.responseFor(path), { hash: `#lane/${fixture.lane.slug}`, mobile: true, storage });
+  await browserTurn();
+  const view = browser.element("view");
+  const lane = `#lane/${fixture.lane.slug}`;
+  const tabMenu = previewNodes(view).find(({ id }) => id === "lane-detail-menu")!;
+  const checkpointMenu = previewNodes(view).find(({ id }) => id === "checkpoint-filter-menu")!;
+  const tabClear = controlTestButton(tabMenu, "Clear");
+  const checkpointClear = controlTestButton(checkpointMenu, "Clear");
+  assert.equal(tabClear.hidden, true);
+  assert.equal(checkpointClear.hidden, true);
+
+  pickPhoneMenu(view, "Checkpoint filter", "Shipped");
+  assert.equal(browser.hash, lane + "?checkpoint=shipped");
+  assert.equal(tabClear.hidden, true);
+  assert.equal(checkpointClear.hidden, false);
+
+  pickPhoneMenu(view, "Lane detail", "Workers & Runs");
+  assert.equal(tabClear.hidden, false);
+  assert.equal(checkpointClear.hidden, false);
+  assert.equal(browser.hash, lane + "?checkpoint=shipped&tab=workers");
+  const checkpoint = pickPhoneMenu(view, "Checkpoint filter", "Clear");
+  assert.equal(browser.hash, lane + "?tab=workers");
+  assert.equal(storage.get("ostrom-filter-v1:lane/" + fixture.lane.slug), "tab=workers");
+  assert.equal(previewText(checkpoint), "All ▾");
+  assert.equal(tabClear.hidden, false);
+  assert.equal(checkpointClear.hidden, true);
+
+  const tab = pickPhoneMenu(view, "Lane detail", "Clear");
+  assert.equal(browser.hash, lane);
+  assert.equal(previewText(tab), "PRs & Merges ▾");
+  assert.equal(tabClear.hidden, true);
 });
 
 test("phone title menus contain only the views of their own page", async () => {
@@ -3566,7 +3664,7 @@ test("lane checkpoints are newest first, filter by kind, and keep evidence links
   assert.match(previewText(feed), /unsafe: javascript:void\(0\)/);
   const filters = feed.querySelector(".seg");
   assert.ok(filters);
-  assert.deepEqual(previewNodes(filters).filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
+  assert.deepEqual(filters.children.filter(({ tag }) => tag === "button").map(({ textContent }) => textContent),
     ["All", "Shipped", "Status", "Blocked"]);
   for (const [label, text] of [["Shipped", "Candidate shipped"], ["Status", "Review in progress"], ["Blocked", "Waiting on review"]] as const) {
     const button = controlTestButton(filters, label);
