@@ -313,6 +313,7 @@ export type T3HostUpdate = Pick<T3HostState, "hostId" | "label" | "mcpUrl" | "or
   & Partial<Omit<T3HostState, "hostId" | "label" | "mcpUrl" | "originNamespace" | "connectionState" | "updatedAt">>;
 export type T3WaitInput = Omit<T3PendingWait, "resolvedAt" | "resolution">;
 export type PrReadFilter = { state?: "open" | "closed" | "merged" | undefined; lane?: Lane | undefined; limit?: number | undefined };
+type GitHubPrCheckFilter = PrReadFilter & { attentionOnly?: boolean; numbers?: readonly number[] };
 
 export type T3PrInput = Omit<T3ThreadPr, "lastWakeOutcome" | "lastWakeSummary" | "lastWakeAt" | "mergedAt">;
 export type T3PrWake = Pick<T3ThreadPr, "hostId" | "threadId" | "prHost" | "repository" | "number"> & {
@@ -521,6 +522,11 @@ const t3PrColumns = `host_id AS hostId, thread_id AS threadId, pr_host AS prHost
   url, source, state, watching, title, head_branch AS headBranch, base_branch AS baseBranch, is_draft AS isDraft,
   last_wake_outcome AS lastWakeOutcome, last_wake_summary AS lastWakeSummary, last_wake_at AS lastWakeAt,
   merged_at AS mergedAt`;
+const t3PrOrder = "last_wake_at DESC, host_id, thread_id, pr_host, repository, number";
+type T3PrRow = Omit<T3ThreadPr, "watching" | "isDraft"> & { watching: number; isDraft: number | null };
+function t3PrFromRow(row: T3PrRow): T3ThreadPr {
+  return { ...row, watching: row.watching === 1, isDraft: row.isDraft === null ? null : row.isDraft === 1 };
+}
 const lanePrThreadSql = `(
   (pr.host_id = ? AND pr.thread_id = ?) OR EXISTS (
     SELECT 1 FROM agent WHERE connector_kind = 't3' AND agent.host_id = pr.host_id
@@ -615,6 +621,14 @@ const runColumns = `id, agent_id AS agentId, lane_id AS laneId, connector_kind A
   host_id AS hostId, external_run_ref AS externalRunRef, status, model, started_at AS startedAt,
   completed_at AS completedAt, failure_count AS failureCount, waiting_detail_json AS waitingDetail,
   semon_session_uid AS semonSessionUid, semon_identity_json AS semonIdentity, updated_at AS updatedAt`;
+
+type PolicyRunOrder = [time: string, completedAt: string, id: string];
+
+function comparePolicyRunOrder(a: PolicyRunOrder, b: PolicyRunOrder): number {
+  // When localeCompare ties, the old stable sort kept the SQL ORDER BY id order.
+  return a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]) || a[2].localeCompare(b[2])
+    || Buffer.compare(Buffer.from(a[2]), Buffer.from(b[2]));
+}
 
 type JsonColumns<T, K extends keyof T> = Omit<T, K> & Record<K, string>;
 type DecisionRow = JsonColumns<Omit<Decision, "expiresAt" | "ownerDeliveryStatus" | "chosenOption">, "evidence" | "options" | "answer">
@@ -1272,6 +1286,21 @@ export class PlatformStore {
     this.displayConfig = { ...loadPlatformDisplayConfig({}), ...displayConfig };
     this.db = db;
     this.clock = clock;
+    db.aggregate<string | null>("last_policy_run", {
+      start: null,
+      step: (latest, time, completedAt, id) => {
+        const order: PolicyRunOrder = [time as string, completedAt as string, id as string];
+        return latest === null || comparePolicyRunOrder(order, JSON.parse(latest) as PolicyRunOrder) > 0
+          ? JSON.stringify(order) : latest;
+      },
+      result: (latest) => latest === null ? null : (JSON.parse(latest) as PolicyRunOrder)[2],
+      directOnly: true,
+    });
+    db.function("policy_run_is_after", { deterministic: true, directOnly: true },
+      (time, completedAt, id, priorTime, priorCompletedAt, priorId) => Number(comparePolicyRunOrder(
+        [time as string, completedAt as string, id as string],
+        [priorTime as string, priorCompletedAt as string, priorId as string],
+      ) > 0));
   }
 
   static open(path: string, opts: Partial<PlatformDisplayConfig> & { now?: () => Date | string } = {}): PlatformStore {
@@ -3146,12 +3175,15 @@ export class PlatformStore {
     input.dueDate ?? null, input.retroDate ?? null);
   }
 
-  listFriction({ status, kind, limit }: { status?: FrictionStatus; kind?: FrictionKind; limit?: number | undefined } = {}): FrictionEntry[] {
+  listFriction({ status, kind, laneId, limit }: {
+    status?: FrictionStatus; kind?: FrictionKind; laneId?: string; limit?: number | undefined;
+  } = {}): FrictionEntry[] {
     if (status !== undefined) choice(status, frictionStatuses, "status");
     if (kind !== undefined) choice(kind, frictionKinds, "kind");
     return this.all<FrictionEntry>(`SELECT ${frictionColumns} FROM friction_entry
       WHERE status = coalesce(?, status) AND kind = coalesce(?, kind)
-      ORDER BY created_at DESC, rowid DESC LIMIT ?`, status ?? null, kind ?? null, limit ?? -1);
+        AND (? IS NULL OR lane_id = ?)
+      ORDER BY created_at DESC, rowid DESC LIMIT ?`, status ?? null, kind ?? null, laneId ?? null, laneId ?? null, limit ?? -1);
   }
 
   updateFriction(id: string, { status, kind, dueDate, retroDate, summary }: UpdateFrictionInput): FrictionEntry {
@@ -4331,6 +4363,12 @@ export class PlatformStore {
     return rows.map(agentFromRow);
   }
 
+  listLaneDetailAgents(lane: Lane): Agent[] {
+    return this.all<AgentRow>(`SELECT ${agentColumns} FROM agent WHERE lane_id = ? OR id = ? OR id IN (
+      SELECT agent_id FROM run WHERE lane_id = ? AND status IN (${liveRunStatuses}) AND completed_at IS NULL
+    ) ORDER BY id`, lane.id, lane.ownerAgentId, lane.id).map(agentFromRow);
+  }
+
   listHealthAgents(recentSince: string, liveAgentIds: readonly string[]): Agent[] {
     return this.all<AgentRow>(`WITH required AS MATERIALIZED (
       SELECT id FROM agent
@@ -4440,6 +4478,24 @@ export class PlatformStore {
 
   listLiveRuns(): Run[] {
     return this.all<RunRow>(`SELECT ${runColumns} FROM run WHERE status IN (${liveRunStatuses}) ORDER BY id`).map(runFromRow);
+  }
+
+  listFailureRuleSettledRuns(): Run[] {
+    // The latest settled run is either the last reset or the last failure after it.
+    // Keep only those rows and the trailing failures needed to identify the start of the streak.
+    return this.all<RunRow>(`WITH resets AS MATERIALIZED (
+      SELECT agent_id, last_policy_run(coalesce(started_at, completed_at, updated_at), coalesce(completed_at, ''), id) AS id
+      FROM run WHERE status NOT IN (${liveRunStatuses}, 'failed') GROUP BY agent_id
+    )
+    SELECT ${runColumns} FROM run WHERE id IN (
+      SELECT id FROM resets
+      UNION ALL
+      SELECT failed.id FROM run AS failed
+      LEFT JOIN resets USING (agent_id) LEFT JOIN run AS prior ON prior.id = resets.id
+      WHERE failed.status = 'failed' AND (prior.id IS NULL OR policy_run_is_after(
+        coalesce(failed.started_at, failed.completed_at, failed.updated_at), coalesce(failed.completed_at, ''), failed.id,
+        coalesce(prior.started_at, prior.completed_at, prior.updated_at), coalesce(prior.completed_at, ''), prior.id))
+    ) ORDER BY id`).map(runFromRow);
   }
 
   listLatestHealthRuns(agentIds: readonly string[]): Pick<Run, "id" | "agentId" | "status" | "model" | "startedAt" | "completedAt" | "updatedAt">[] {
@@ -4645,10 +4701,10 @@ export class PlatformStore {
       FROM github_pr_check`)!;
   }
 
-  listGitHubPrChecks(filter: PrReadFilter & { includeState: true }): (GitHubPrCheck & { state: NonNullable<PrReadFilter["state"]> })[];
-  listGitHubPrChecks(filter?: PrReadFilter): GitHubPrCheck[];
-  listGitHubPrChecks(filter: PrReadFilter & { includeState?: boolean } = {}): GitHubPrCheck[] {
-    const { state, lane, limit, includeState } = filter;
+  listGitHubPrChecks(filter: GitHubPrCheckFilter & { includeState: true }): (GitHubPrCheck & { state: NonNullable<PrReadFilter["state"]> })[];
+  listGitHubPrChecks(filter?: GitHubPrCheckFilter): GitHubPrCheck[];
+  listGitHubPrChecks(filter: GitHubPrCheckFilter & { includeState?: boolean } = {}): GitHubPrCheck[] {
+    const { state, lane, limit, includeState, attentionOnly, numbers } = filter;
     const links = `SELECT 1 FROM t3_thread_pr AS pr WHERE lower(pr.pr_host) = 'github.com'
       AND lower(pr.repository) = ci.repository AND pr.number = ci.number`;
     const prState = `CASE
@@ -4666,14 +4722,17 @@ export class PlatformStore {
       ${includeState ? `, ${prState} AS state` : ""}
       FROM github_pr_check AS ci
       WHERE (? IS NULL OR ${prState} = ?)
+        ${attentionOnly ? "AND is_draft <> 1 AND rollup_state IN ('failure', 'error', 'pending')" : ""}
         AND (? IS NULL OR EXISTS (
           SELECT 1 FROM json_each(?) AS repo
           WHERE repo.value = ci.repository OR repo.value = substr(ci.repository, instr(ci.repository, '/') + 1)
         )
           OR EXISTS (${links} AND ${lanePrThreadSql}))
+        ${numbers === undefined ? "" : "AND number IN (SELECT value FROM json_each(?))"}
       ORDER BY ${limit === undefined ? "" : "updated_at DESC, "}repository, number LIMIT ?`,
     state ?? null, state ?? null, lane?.id ?? null, JSON.stringify(lane?.repositories.map((repo) => repo.toLowerCase()) ?? []),
-    ...lanePrThreadParams(lane), limit ?? -1).map((row) => ({ ...row, isDraft: row.isDraft === 1 }));
+    ...lanePrThreadParams(lane), ...(numbers === undefined ? [] : [JSON.stringify(numbers)]), limit ?? -1)
+      .map((row) => ({ ...row, isDraft: row.isDraft === 1 }));
   }
 
   listHealthGitHubPrChecks(recentSince: string, recentLimit = 50): GitHubPrCheck[] {
@@ -4765,14 +4824,30 @@ export class PlatformStore {
   }
 
   listT3ThreadPrs(hostId?: string, threadId?: string, { state, lane, limit }: PrReadFilter = {}): T3ThreadPr[] {
-    type Row = Omit<T3ThreadPr, "watching" | "isDraft"> & { watching: number; isDraft: number | null };
-    return this.all<Row>(`SELECT ${t3PrColumns} FROM t3_thread_pr AS pr
+    return this.all<T3PrRow>(`SELECT ${t3PrColumns} FROM t3_thread_pr AS pr
       WHERE host_id = coalesce(?, host_id) AND thread_id = coalesce(?, thread_id)
         AND (? IS NULL OR state = ?)
         AND (? IS NULL OR ${lanePrThreadSql})
-      ORDER BY last_wake_at DESC, host_id, thread_id, pr_host, repository, number LIMIT ?`,
+      ORDER BY ${t3PrOrder} LIMIT ?`,
     hostId ?? null, threadId ?? null, state ?? null, state ?? null, lane?.id ?? null, ...lanePrThreadParams(lane), limit ?? -1)
-      .map((row) => ({ ...row, watching: row.watching === 1, isDraft: row.isDraft === null ? null : row.isDraft === 1 }));
+      .map(t3PrFromRow);
+  }
+
+  listGitHubThreadPrMappings(numbers: readonly number[]): Pick<T3ThreadPr, "hostId" | "threadId" | "prHost" | "repository" | "number">[] {
+    return this.all(`SELECT host_id AS hostId, thread_id AS threadId, pr_host AS prHost, repository, number
+      FROM t3_thread_pr WHERE lower(pr_host) = 'github.com' AND number IN (SELECT value FROM json_each(?))
+      ORDER BY ${t3PrOrder}`, JSON.stringify(numbers));
+  }
+
+  listLaneGitHubThreadPrs(lane: Lane, repositories: readonly string[]): T3ThreadPr[] {
+    return this.all<T3PrRow>(`SELECT ${t3PrColumns} FROM t3_thread_pr
+      WHERE lower(pr_host) = 'github.com' AND (
+        lower(substr(repository, instr(repository, '/') + 1)) IN (SELECT value FROM json_each(?))
+        OR (host_id, thread_id) IN (
+          SELECT host_id, substr(external_ref, instr(external_ref, '/') + 1) FROM agent
+          WHERE connector_kind = 't3' AND (lane_id = ? OR id = ?)
+        )
+      ) ORDER BY ${t3PrOrder}`, JSON.stringify(repositories), lane.id, lane.ownerAgentId).map(t3PrFromRow);
   }
 
   private applyT3Thread(snapshot: T3ThreadSnapshot, observedAt: string): void {
@@ -4988,8 +5063,9 @@ export class PlatformStore {
 
   resolvePolicyEventsForAgents(agentIds: readonly string[], at: string): void {
     if (agentIds.length === 0) return;
+    const parked = new Set(agentIds);
     const ids = this.listOpenPolicyEvents().filter(({ detail }) => detail !== null && typeof detail === "object"
-      && !Array.isArray(detail) && typeof detail.agentId === "string" && agentIds.includes(detail.agentId)).map(({ id }) => id);
+      && !Array.isArray(detail) && typeof detail.agentId === "string" && parked.has(detail.agentId)).map(({ id }) => id);
     if (ids.length === 0) return;
     this.transaction(() => {
       this.db.prepare(`UPDATE policy_event SET resolved_at = ? WHERE id IN (SELECT value FROM json_each(?))`)
@@ -5002,9 +5078,10 @@ export class PlatformStore {
     });
   }
 
-  listOpenPolicyEvents(): PolicyEvent[] {
+  listOpenPolicyEvents(laneId?: string): PolicyEvent[] {
     return this.all<PolicyEventRow>(`SELECT ${policyEventColumns} FROM policy_event WHERE resolved_at IS NULL
-      ORDER BY created_at DESC, rowid DESC`).map((row) => ({ ...row, detail: decode(row.detail) }));
+      AND (? IS NULL OR lane_id = ?) ORDER BY created_at DESC, rowid DESC`, laneId ?? null, laneId ?? null)
+      .map((row) => ({ ...row, detail: decode(row.detail) }));
   }
 
 }

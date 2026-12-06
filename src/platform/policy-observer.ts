@@ -2,12 +2,12 @@ import { offsetDay } from "./adoption.ts";
 import { evaluateBudgets, readBudgetsAndSpend } from "./budget-observer.ts";
 import { calendarZone, goalExceededKey, goalStaleKey } from "./store.ts";
 import type { PlatformStore } from "./store.ts";
-import type { Agent, Decision, Lane, PolicyEvent, Run } from "./types.ts";
+import type { Agent, Decision, Lane, Run } from "./types.ts";
 import { repositoriesForLane, type RepoAliases } from "./repo-aliases.ts";
 
 export { isChiefPmTriageAlert, isDigestReminderAlert, isLaneManagerAlert, isOwnerPageAlert } from "./policy-alert-routing.ts";
 
-const liveStatuses = new Set(["running", "waiting_input", "waiting_approval", "stalled"]);
+const threadKey = (hostId: string, threadId: string) => JSON.stringify([hostId, threadId]);
 const ownerCategories = new Set<Decision["category"]>([
   "spending", "credentials", "infra_network", "release", "direction", "policy_exception", "weekly_plan", "owner_action",
 ]);
@@ -17,11 +17,31 @@ export function laneForRepositoryName(name: string, lanes: ReadonlyMap<string, L
   return lanes.get(slug) ?? [...lanes.values()].find((lane) => repositoriesForLane(lane.slug, [], aliases).includes(slug));
 }
 
-function isParkedAgent(agent: Agent, lanes: readonly Lane[]): boolean {
-  if (/\bparked\b/i.test(agent.label)) return true;
-  const lane = lanes.find(({ id }) => id === agent.laneId)
-    ?? lanes.find(({ ownerAgentId }) => ownerAgentId === agent.id);
+function isParkedLane(lane: Lane | undefined): boolean {
   return lane !== undefined && (lane.status === "paused" || lane.status === "archived" || /\bparked\b/i.test(lane.name));
+}
+
+function lanesByThreadPr(store: PlatformStore, agents: readonly Agent[], laneById: ReadonlyMap<string, Lane>,
+  laneByOwner: ReadonlyMap<string, Lane>, prNumbersByKey: ReadonlyMap<string, number>): Map<string, Lane> {
+  const result = new Map<string, Lane>();
+  if (prNumbersByKey.size === 0) return result;
+  const agentByThread = new Map<string, Agent>();
+  for (const agent of agents) {
+    const slash = agent.externalRef.indexOf("/");
+    if (slash < 0) continue;
+    const key = threadKey(agent.hostId, agent.externalRef.slice(slash + 1));
+    if (!agentByThread.has(key)) agentByThread.set(key, agent);
+  }
+  // Retain the first link in store order whose first matching agent has a lane.
+  for (const pr of store.listGitHubThreadPrMappings([...new Set(prNumbersByKey.values())])) {
+    const key = `${pr.repository.toLocaleLowerCase()}#${pr.number}`;
+    if (!prNumbersByKey.has(key) || result.has(key) || pr.prHost.toLocaleLowerCase() !== "github.com") continue;
+    const agent = agentByThread.get(threadKey(pr.hostId, pr.threadId));
+    if (agent === undefined) continue;
+    const lane = agent.laneId === null ? laneByOwner.get(agent.id) : laneById.get(agent.laneId);
+    if (lane !== undefined) result.set(key, lane);
+  }
+  return result;
 }
 
 export function pendingDecisions(store: PlatformStore): Decision[] {
@@ -105,7 +125,8 @@ function runTime(run: Run): string {
 export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOptions & { markStalled?: boolean }) {
   const now = new Date(options.now).toISOString();
   const timestamp = Date.parse(now);
-  const enabled = new Set(store.listPolicyRules().filter((rule) => rule.enabled && rule.mode === "observe").map((rule) => rule.code));
+  const rules = store.listPolicyRules();
+  const enabled = new Set(rules.filter((rule) => rule.enabled && rule.mode === "observe").map((rule) => rule.code));
   const failureRule = "two_failure_stop";
   const authorityRule = "authority_routing";
   const failureKeys: string[] = [];
@@ -117,18 +138,20 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
   const events = [];
   const lanes = store.listLanes();
   const agents = store.listAgents();
-  const parkedAgentIds = new Set(agents.filter((agent) => isParkedAgent(agent, lanes)).map(({ id }) => id));
+  const laneById = new Map(lanes.map((lane) => [lane.id, lane]));
+  const laneByOwner = new Map<string, Lane>();
+  for (const lane of lanes) {
+    if (lane.ownerAgentId !== null && !laneByOwner.has(lane.ownerAgentId)) laneByOwner.set(lane.ownerAgentId, lane);
+  }
+  const parkedAgentIds = new Set(agents.filter((agent) => /\bparked\b/i.test(agent.label)
+    || isParkedLane(laneById.get(agent.laneId ?? "") ?? laneByOwner.get(agent.id))).map(({ id }) => id));
 
   if (enabled.has(failureRule)) {
-    const currentRuns: Run[] = [];
+    const currentRuns = store.listLiveRuns();
     const settledByAgent = new Map<string, Run[]>();
-    for (const run of store.listRuns()) {
-      if (liveStatuses.has(run.status)) {
-        currentRuns.push(run);
-      } else {
-        if (!settledByAgent.has(run.agentId)) settledByAgent.set(run.agentId, []);
-        settledByAgent.get(run.agentId)!.push(run);
-      }
+    for (const run of store.listFailureRuleSettledRuns()) {
+      if (!settledByAgent.has(run.agentId)) settledByAgent.set(run.agentId, []);
+      settledByAgent.get(run.agentId)!.push(run);
     }
     for (const agent of agents) {
       if (parkedAgentIds.has(agent.id)) continue;
@@ -137,7 +160,7 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
       settled.sort((a, b) => runTime(a).localeCompare(runTime(b))
         || (a.completedAt ?? "").localeCompare(b.completedAt ?? "") || a.id.localeCompare(b.id));
       currentRuns.push(settled.at(-1)!);
-      const start = settled.findLastIndex((run) => run.status !== "failed") + 1;
+      const start = settled[0]!.status === "failed" ? 0 : 1;
       const first = settled[start];
       const second = settled[start + 1];
       if (first === undefined || second === undefined) continue;
@@ -179,33 +202,25 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
   const ciRule = "pr_green_ci";
   // Merged PR backfills contribute to Factory metrics only.
   const targets = new Map(store.listGitHubPrTargets(now, 0).map((pr) => [`${pr.repository}#${pr.number}`, pr]));
-  const laneBySlug = new Map(lanes.map((lane) => [lane.slug.toLowerCase(), lane]));
-  const threadLane = new Map<string, string>();
-  for (const pr of store.listT3ThreadPrs()) {
-    if (pr.prHost.toLocaleLowerCase() !== "github.com") continue;
-    const prKey = `${pr.repository.toLocaleLowerCase()}#${pr.number}`;
-    if (threadLane.has(prKey)) continue;
-    const agent = agents.find((candidate) => {
-      const slash = candidate.externalRef.indexOf("/");
-      return candidate.hostId === pr.hostId && slash >= 0
-        && candidate.externalRef.slice(slash + 1) === pr.threadId;
-    });
-    if (agent === undefined) continue;
-    const lane = agent.laneId === null
-      ? lanes.find((candidate) => candidate.ownerAgentId === agent.id)
-      : lanes.find((candidate) => candidate.id === agent.laneId);
-    if (lane !== undefined) threadLane.set(prKey, lane.id);
+  const laneByRepository = new Map(lanes.map((lane) => [lane.slug.toLowerCase(), lane]));
+  for (const lane of [...laneByRepository.values()]) {
+    for (const repo of repositoriesForLane(lane.slug, [], store.displayConfig.repoAliases)) {
+      if (!laneByRepository.has(repo)) laneByRepository.set(repo, lane);
+    }
   }
-  for (const pr of store.listGitHubPrChecks()) {
+  const checks = targets.size === 0 ? [] : store.listGitHubPrChecks({ attentionOnly: true }).filter((pr) =>
+    targets.has(`${pr.repository}#${pr.number}`));
+  const repositoryName = (repository: string) => (repository.split("/").at(-1)?.toLocaleLowerCase() ?? "").toLowerCase();
+  const prNumbersByKey = new Map(checks.filter((pr) => !laneByRepository.has(repositoryName(pr.repository)))
+    .map((pr) => [`${pr.repository.toLocaleLowerCase()}#${pr.number}`, pr.number]));
+  const threadLane = lanesByThreadPr(store, agents, laneById, laneByOwner, prNumbersByKey);
+  for (const pr of checks) {
     const name = `${pr.repository}#${pr.number}`;
-    const target = targets.get(name);
-    if (target === undefined || pr.isDraft || pr.rollupState === "closed" || pr.rollupState === "success") continue;
+    const target = targets.get(name)!;
     const key = `github:${name}`;
-    const repositoryName = pr.repository.split("/").at(-1)?.toLocaleLowerCase() ?? "";
-    const lane = laneForRepositoryName(repositoryName, laneBySlug, store.displayConfig.repoAliases)
-      ?? lanes.find((candidate) => candidate.id === threadLane.get(`${pr.repository.toLocaleLowerCase()}#${pr.number}`));
-    if ((lane !== undefined && (lane.status === "paused" || lane.status === "archived" || /\bparked\b/i.test(lane.name)))
-      || agents.some((agent) => agent.id === lane?.ownerAgentId && parkedAgentIds.has(agent.id))) continue;
+    const lane = laneByRepository.get(repositoryName(pr.repository))
+      ?? threadLane.get(`${pr.repository.toLocaleLowerCase()}#${pr.number}`);
+    if (isParkedLane(lane) || (lane?.ownerAgentId != null && parkedAgentIds.has(lane.ownerAgentId))) continue;
     const detail = { ...pr, laneSlug: lane?.slug ?? null };
     const cause = pr.rollupState === "error"
       ? (pr.lastError ? `CI error: ${pr.lastError}` : "CI could not be checked")
@@ -239,12 +254,12 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
     }
   }
   if (enabled.has("goal_stale")) {
-    const configuredHours = store.listPolicyRules().find((rule) => rule.code === "goal_stale")?.params;
+    const configuredHours = rules.find((rule) => rule.code === "goal_stale")?.params;
     const policyHours = configuredHours !== null && typeof configuredHours === "object" && !Array.isArray(configuredHours)
       ? configuredHours.staleHours : undefined;
     const staleHours = options.goalStaleHours ?? (typeof policyHours === "number" && Number.isFinite(policyHours) && policyHours > 0
       ? policyHours : 24);
-    for (const lane of store.listLanes()) {
+    for (const lane of lanes) {
       if (lane.status !== "active" || /\bparked\b/i.test(lane.name)
         || (lane.ownerAgentId !== null && parkedAgentIds.has(lane.ownerAgentId))) continue;
       const goal = store.getLatestGoal(lane.id);
@@ -267,7 +282,7 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
   }
   store.resolveInactivePolicyEvents("goal_stale", goalKeys, now);
   if (enabled.has("goal_exceeded_unclosed") || enabled.has("goal_duplicate_open")) {
-    const exceededRule = store.listPolicyRules().find((rule) => rule.code === "goal_exceeded_unclosed")?.params;
+    const exceededRule = rules.find((rule) => rule.code === "goal_exceeded_unclosed")?.params;
     const graceHoursValue = exceededRule !== null && typeof exceededRule === "object" && !Array.isArray(exceededRule)
       ? exceededRule.graceHours : undefined;
     const graceHours = options.goalExceededGraceHours ?? (typeof graceHoursValue === "number" && Number.isFinite(graceHoursValue) && graceHoursValue > 0
