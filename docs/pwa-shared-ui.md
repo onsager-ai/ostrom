@@ -22,7 +22,8 @@ Build the browser-primitive binary and sidecar from the same Duhem Git revision.
 The development comparison pins both to
 `db3a114dbc7f229eaa43693328ed939010cdf056`. The released gate still uses
 v0.9.7. The additional manifest records its own reports and exported leaf
-events under `pwa-evidence/shared-ui-candidate/`.
+events under `pwa-evidence/shared-ui-candidate/`. The comparison uses
+structured observations. Screenshot capture stays with the existing PWA gate.
 
 The candidate observes titles at the 30 scheduled URLs across all five
 Chromium widths and both themes. It also checks the bound Home tab's safe-area

@@ -17,7 +17,7 @@ for engine in chromium webkit; do
   mkdir -p "$folder"
   node scripts/pwa-gate/shared-ui-candidate.mjs "$origin" "$engine" >"$folder/inputs.json"
   "$duhem" run --file duhem-pwa-candidate.yml --no-env-file --db "$folder/verdict.db" \
-    --reporter json --capture on-failure --inputs "@$folder/inputs.json" "${browser[@]}" \
+    --reporter json --capture off --inputs "@$folder/inputs.json" "${browser[@]}" \
     >"$folder/verdict.json" || status=1
   if run_ids=$(jq -er '.runs[] | .run_id | select(type == "string" and test("^[0-9A-HJKMNP-TV-Z]{26}$"))' "$folder/verdict.json"); then
     while IFS= read -r run_id; do
