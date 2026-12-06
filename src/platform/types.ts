@@ -110,6 +110,15 @@ export type ThreadContextMetric = {
   updatedAt: string | null;
 };
 
+export type HostAlertSummary = {
+  name: string;
+  host: string | null;
+  lane?: string;
+  severity: "critical" | "warning" | "info";
+  summary: string | null;
+  startsAt: string | null;
+};
+
 export interface LaneCheckinEntry {
   lane: Omit<Lane, "ownerAgentId" | "createdAt" | "updatedAt">;
   goal: Pick<Goal, "id" | "statement" | "metricName" | "metricCurrent" | "metricTarget" | "metricUnit" | "weekStart" | "completedAt"> | null;
@@ -121,6 +130,7 @@ export interface LaneCheckinEntry {
   activeRuns: number;
   pendingOwnerDecisions: number;
   openAlerts: number;
+  firingAlerts: HostAlertSummary[];
   context: ThreadContextMetric | null;
 }
 

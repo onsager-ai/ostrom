@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -197,6 +198,7 @@ test("check-in reports activity and owner work and joins thread context on both 
   assert.equal(checkin.activeRuns, 0);
   assert.equal(checkin.pendingOwnerDecisions, 1);
   assert.equal(checkin.openAlerts, 1);
+  assert.deepEqual(checkin.firingAlerts, []);
   assert.equal(checkin.context, null);
 
   const readAll = await mcp<LaneCheckinResponse>("lane_checkin", { include_parked: true, silent_hours: 32 });
@@ -209,6 +211,7 @@ test("check-in reports activity and owner work and joins thread context on both 
   const table = await cli("lane", "checkin");
   assert.match(table, /^Lane\tRole\tStatus/m);
   assert.match(table, /fixture-chief\tchief_pm\tactive/);
+  assert.equal(table.split("\n").find((row) => row.startsWith("fixture-checkin\t"))?.split("\t")[6], "1");
   assert.doesNotMatch(table, /fixture-parked/);
   assert.equal(store.readLaneCheckin({ now }).lanes[1]?.lastActivityAt, createdAt);
   const withMetrics = await readWithMetrics<LaneCheckinResponse>("/v1/lanes/checkin");
@@ -218,6 +221,60 @@ test("check-in reports activity and owner work and joins thread context on both 
   assert.deepEqual(detail.context, context);
   await assert.rejects(client.request("GET", "/v1/lanes/checkin?silentHours=0"), { status: 400 });
   await assert.rejects(client.request("GET", "/v1/lanes/checkin?includeParked=invalid"), { status: 400 });
+});
+
+test("check-in counts firing alerts by lane or host and summarizes unique names in the CLI", async (t) => {
+  const prometheus = createServer((request, response) => {
+    const path = request.url?.split("?")[0];
+    response.setHeader("Content-Type", "application/json");
+    if (path === "/api/v1/alerts") {
+      const alerts = [
+        { alertname: "FixtureHostAlert", host: "FIXTURE-HOST" },
+        { alertname: "FixtureLaneAlert", lane: "FIXTURE-CHECKIN", host: "fixture-host" },
+        { alertname: "FixtureLaneAlert", lane: "fixture-checkin", instance: "second" },
+        { alertname: "FixtureLaneOtherAlert", lane: "fixture-checkin" },
+        { alertname: "UnrelatedHostAlert", host: "other-host" },
+        { alertname: "UnrelatedLaneAlert", lane: "other-lane", host: "fixture-host" },
+      ].map((labels) => ({ state: "firing", labels }));
+      response.end(JSON.stringify({ status: "success", data: { alerts } }));
+    } else {
+      response.end(JSON.stringify({ status: "success", data: { resultType: "vector", result: [] } }));
+    }
+  });
+  await new Promise<void>((resolve) => { prometheus.listen(0, "127.0.0.1", resolve); });
+  t.after(() => new Promise<void>((resolve, reject) => {
+    prometheus.close((error) => error ? reject(error) : resolve());
+  }));
+  const address = prometheus.address();
+  assert(address && typeof address !== "string");
+  const { store, client, cli } = await fixture(t, { OSTROM_PROMETHEUS_URL: `http://127.0.0.1:${address.port}` });
+  const lane = store.setLaneRoster("fixture-checkin", { name: "Fixture Check-in", ...coordinates("fixture-thread-1") });
+  store.setLaneRoster("fixture-shared", { name: "Fixture Shared", ...coordinates("fixture-thread-2") });
+  store.setLaneRoster("fixture-unowned", { name: "Fixture Unowned" });
+  store.recordPolicyEvent({ ruleCode: "two_failure_stop", laneId: lane.id, summary: "Fixture policy alert" });
+
+  const { lanes } = await client.request<LaneCheckinResponse>("GET", "/v1/lanes/checkin");
+  const bySlug = new Map(lanes.map((entry) => [entry.lane.slug, entry]));
+  for (const [slug, openAlerts, names] of [
+    ["fixture-checkin", 5, ["FixtureHostAlert", "FixtureLaneAlert", "FixtureLaneAlert", "FixtureLaneOtherAlert"]],
+    ["fixture-shared", 1, ["FixtureHostAlert"]],
+    ["fixture-unowned", 0, []],
+  ] as const) {
+    const entry = bySlug.get(slug);
+    assert(entry);
+    assert.equal(entry.openAlerts, openAlerts);
+    assert.deepEqual(entry.firingAlerts.map(({ name }) => name), names);
+  }
+
+  const table = await cli("lane", "checkin");
+  assert(Buffer.byteLength(table) < 20 * 1024);
+  const [header, ...rows] = table.trimEnd().split("\n").map((row) => row.split("\t"));
+  const alertsColumn = header!.indexOf("Alerts");
+  assert.deepEqual(Object.fromEntries(rows.map((row) => [row[0], row[alertsColumn]])), {
+    "fixture-checkin": "5 (FixtureHostAlert, FixtureLaneAlert +1)",
+    "fixture-shared": "1 (FixtureHostAlert)",
+    "fixture-unowned": "0",
+  });
 });
 
 test("peers render as a deterministic seven-column table on all three interfaces", async (t) => {

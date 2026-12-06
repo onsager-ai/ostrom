@@ -46,7 +46,7 @@ import type {
   DashboardSpendEstimate, DecisionAudit, DecisionAuditAction, DecisionDeliveryStatus, OwnerActionSloSummary, OwnerActionSloWindow, OwnerDecisionAction,
   AddCheckpointInput, AnalyticsFeedbackLoops, Announcement, CreateAnnouncementInput, FeedbackLoopMetric, FeedbackLoopStats, LaneCheckpoint,
   CapabilityWriteAuditEntry, RecordCapabilityWriteAuditInput,
-  LaneCheckinEntry, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, ThreadContextMetric,
+  HostAlertSummary, LaneCheckinEntry, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, ThreadContextMetric,
 } from "./types.ts";
 
 export type { CapabilityWriteAuditEntry, CapabilityInterface, RecordCapabilityWriteAuditInput } from "./types.ts";
@@ -225,7 +225,13 @@ type LaneOwner = Pick<Lane, "ownerAgentId" | "ownerHost" | "ownerEnvId" | "owner
 export type SetLaneRosterInput = Partial<Omit<Lane, "id" | "slug" | "createdAt" | "updatedAt">>;
 export type CreateLaneInput = SetLaneRosterInput & Pick<Lane, "slug" | "name"> & { id?: string };
 export type UpdateLaneInput = SetLaneRosterInput;
-type LaneCheckinOptions = { now?: Date; silentHours?: number; includeParked?: boolean; threadContexts?: readonly ThreadContextMetric[] };
+type LaneCheckinOptions = {
+  now?: Date;
+  silentHours?: number;
+  includeParked?: boolean;
+  threadContexts?: readonly ThreadContextMetric[];
+  hostAlerts?: readonly HostAlertSummary[];
+};
 type T3LaneOwnerThread = Pick<T3ThreadListItem, "threadId" | "title" | "parentThreadId" |
   "relationshipToParent" | "delegatedFrom" | "settled"> & { archived?: boolean };
 
@@ -2589,7 +2595,7 @@ export class PlatformStore {
   }
 
   readLaneCheckin({ now = new Date(this.now()), silentHours = this.displayConfig.silentLaneHours, includeParked = false,
-    threadContexts }: LaneCheckinOptions = {}): LaneCheckinResponse {
+    threadContexts, hostAlerts = [] }: LaneCheckinOptions = {}): LaneCheckinResponse {
     positiveHours(silentHours, "silentHours");
     return this.transaction(() => {
       const lanes = this.listLanes().filter((lane) => includeParked || lane.status === "active")
@@ -2621,6 +2627,11 @@ export class PlatformStore {
         }
         const hours = lastActivityAt === null ? null : Math.round(Math.max(0, now.getTime() - latestActivityMs) / 360_000) / 10;
         const thresholdHours = lane.silentThresholdHours ?? silentHours;
+        const slug = lane.slug.toLowerCase();
+        const ownerHost = lane.ownerHost?.toLowerCase();
+        const firingAlerts = hostAlerts.filter((alert) => alert.lane
+          ? alert.lane.toLowerCase() === slug
+          : Boolean(alert.host && alert.host.toLowerCase() === ownerHost));
         return {
           lane,
           goal: goal === null ? null : { id: goal.id, statement: goal.statement, metricName: goal.metricName,
@@ -2633,7 +2644,8 @@ export class PlatformStore {
           isSilent: lane.status === "active" && lane.role === "lane" && (hours === null || hours >= thresholdHours),
           activeRuns: run?.activeRuns ?? 0,
           pendingOwnerDecisions: decisions.filter(({ laneId }) => laneId === lane.id).length,
-          openAlerts: alerts.filter(({ laneId }) => laneId === lane.id).length,
+          openAlerts: alerts.filter(({ laneId }) => laneId === lane.id).length + firingAlerts.length,
+          firingAlerts,
           context: findThreadContext(threadContexts, lane.ownerHost, lane.ownerThreadId),
         };
       });

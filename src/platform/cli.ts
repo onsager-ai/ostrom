@@ -716,11 +716,16 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         silentHours: optional("silent-hours"), includeParked: flags.has("--include-parked") ? "true" : undefined, limit,
       })) as LaneCheckinResponse;
       const header = ["Lane", "Role", "Status", "Inactive / threshold", "Runs", "Owner decisions", "Alerts", "Context"];
-      const rows = data.lanes.map(({ lane, silentHours, thresholdHours, isSilent, activeRuns, pendingOwnerDecisions, openAlerts, context }) => [
-        lane.slug, lane.role, lane.status, `${silentHours === null ? "never" : `${silentHours}h`} / ${thresholdHours}h${isSilent ? " (silent)" : ""}`,
-        activeRuns, pendingOwnerDecisions, openAlerts, context?.pct == null ? "—" : `${context.pct}%`,
-      ]);
-      return { data, text: [header, ...rows].map((row) => row.join("\t")).join("\n") };
+      const rows = data.lanes.map(({ lane, silentHours, thresholdHours, isSilent, activeRuns, pendingOwnerDecisions, openAlerts, firingAlerts = [], context }) => {
+        const names = [...new Set(firingAlerts.map(({ name }) => name))];
+        const alerts = names.length === 0 ? openAlerts
+          : `${openAlerts} (${names.slice(0, 2).join(", ")}${names.length > 2 ? ` +${names.length - 2}` : ""})`;
+        return [
+          lane.slug, lane.role, lane.status, `${silentHours === null ? "never" : `${silentHours}h`} / ${thresholdHours}h${isSilent ? " (silent)" : ""}`,
+          activeRuns, pendingOwnerDecisions, alerts, context?.pct == null ? "—" : `${context.pct}%`,
+        ];
+      });
+      return { data, text: tsv([header, ...rows]) };
     }
     case "lane nudges":
       return { data: await call("GET", withQuery("/v1/lanes/nudges", { silentHours: optional("silent-hours"), limit })) };

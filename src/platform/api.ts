@@ -690,7 +690,7 @@ async function dispatch(
     const options = { now, silentHours, threadContexts: hostMetrics?.threadContexts ?? [] };
     const limit = readLimit(query);
     if (route === "/v1/lanes/checkin") {
-      const result = store.readLaneCheckin({ ...options, includeParked });
+      const result = store.readLaneCheckin({ ...options, includeParked, hostAlerts: hostMetrics?.alerts ?? [] });
       return ok({ ...result, lanes: result.lanes.slice(0, limit) });
     }
     const result = store.readLaneNudgeCandidates(options);
