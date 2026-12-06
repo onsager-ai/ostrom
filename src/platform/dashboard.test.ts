@@ -5560,6 +5560,41 @@ test("a late shell update waits for search edits, dialogs and concurrent writes 
   assert.equal(browser.reloads, 1);
 });
 
+test("a shell update preserves a cleared custom range date after blur until the range is applied", async () => {
+  const app = await shellUpdateBrowser({ hash: "#analytics?range=custom&from=2026-12-01&to=2026-12-03" });
+  const { browser } = app;
+  const form = browser.element("view").querySelector(".custom-bar");
+  assert(form && !form.hidden);
+  const [from, through] = form.querySelectorAll("input");
+  assert(from && through);
+  assert.equal(from.value, "2026-12-01");
+  assert.equal(from.defaultValue, from.value);
+  from.focus();
+  browser.fireDocument("focusin", { target: from });
+  from.value = "";
+  browser.fireDocument("focusin", { target: from });
+  browser.fireDocument("input", { target: from });
+  browser.fireDocument("change", { target: from });
+  from.blur();
+  browser.fireDocument("focusout", { target: from });
+
+  browser.setVisibility("visible");
+  app.discover("build-b");
+  assert.deepEqual(app.applied, []);
+  assert.equal(browser.reloads, 0);
+  assert.equal(from.value, "");
+
+  from.value = through.value;
+  browser.fireDocument("input", { target: from });
+  assert.deepEqual(app.applied, []);
+  Reflect.apply(form.events.get("submit")!, null, [{ preventDefault() {} }]);
+  app.finishSafetyCheck();
+  assert.equal(from.defaultValue, "2026-12-02");
+  assert.deepEqual(app.applied, ["build-b"]);
+  app.claim("build-b");
+  assert.equal(browser.reloads, 1);
+});
+
 test("a controller replacement defers reload while an editable field gains focus or a decision confirmation is open", async () => {
   const fixture = operationsFixture();
   const app = await shellUpdateBrowser({ hash: "#decisions/decision/decision",

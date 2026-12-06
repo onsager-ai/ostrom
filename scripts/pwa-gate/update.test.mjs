@@ -184,6 +184,37 @@ test("installed dashboard applies safely across two builds at the same origin", 
       });
     });
 
+    await t.test("the waiting build preserves a cleared custom range date until Apply", async () => {
+      deployed = a;
+      await openApp(browser, origin, "#analytics", async (page) => {
+        await expectBuild(page, "a", aVersion, 1);
+        await page.locator(".analytics-range-btn").click();
+        await page.getByRole("menu", { name: "Analytics time range" }).getByRole("menuitem", { name: "Custom" }).click();
+        const from = page.getByLabel("From", { exact: true });
+        const through = page.getByLabel("Through", { exact: true });
+        const initial = await from.inputValue();
+        const lastDay = await through.inputValue();
+        assert.match(initial, /^\d{4}-\d{2}-\d{2}$/);
+        assert(lastDay > initial);
+        await from.fill("");
+        await from.blur();
+        assert.equal(await from.inputValue(), "");
+
+        deployed = b;
+        await page.evaluate(async () => { window.testRegistration = await navigator.serviceWorker.getRegistration(); });
+        await foreground(page);
+        await page.waitForFunction(() => window.testRegistration.waiting?.state === "installed", null, { timeout: 10_000 });
+        assert.equal(await from.inputValue(), "");
+        assert.equal(await page.evaluate(() => sessionStorage.getItem("loads")), "1");
+        assert.equal(await page.evaluate(() => sessionStorage.getItem("apply-states")), null);
+
+        await from.fill(lastDay);
+        await page.getByRole("button", { name: "Apply", exact: true }).click();
+        await expectBuild(page, "b", bVersion, 2);
+        assert.equal(await from.inputValue(), lastDay);
+      });
+    });
+
     await t.test("the waiting build preserves the decision draft and holds through the write", async () => {
       deployed = a;
       await openApp(browser, origin, "#decisions/decision/" + decisionId, async (page) => {

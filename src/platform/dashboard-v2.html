@@ -2821,8 +2821,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const to = el("input");
     from.type = to.type = "date";
     from.required = to.required = true;
-    to.value = zoneDay(Date.now(), viewerTimeZone);
-    from.value = utcDay(Date.parse(to.value) - 6 * dayMs);
+    to.defaultValue = to.value = zoneDay(Date.now(), viewerTimeZone);
+    from.defaultValue = from.value = utcDay(Date.parse(to.value) - 6 * dayMs);
     const apply = el("button", "Apply", "btn-primary");
     apply.type = "submit";
     const hint = note(`Dates in ${viewerTimeZone}, inclusive.`);
@@ -2838,6 +2838,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         return;
       }
       error.textContent = "";
+      from.defaultValue = from.value;
+      to.defaultValue = to.value;
       applyRange({ from: from.value, to: utcDay(Date.parse(to.value) + dayMs), granularity: "day" });
       clearShellEdits(custom);
     });
@@ -2852,8 +2854,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     if (form) {
       const [start, end] = form.querySelectorAll("input");
-      start.value = from;
-      end.value = utcDay(Date.parse(to) - dayMs);
+      start.defaultValue = start.value = from;
+      end.defaultValue = end.value = utcDay(Date.parse(to) - dayMs);
     }
     return { from, to, granularity: "day" };
   }
@@ -4744,8 +4746,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     custom.hidden = state.range !== "custom";
     if (state.options.from) {
       const [from, to] = custom.querySelectorAll("input");
-      from.value = state.options.from;
-      to.value = utcDay(Date.parse(state.options.to) - dayMs);
+      from.defaultValue = from.value = state.options.from;
+      to.defaultValue = to.value = utcDay(Date.parse(state.options.to) - dayMs);
     }
     function selectRange(key) {
       state.range = key;
@@ -8218,7 +8220,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         || document.querySelector("dialog[open], .control-confirm")) return false;
       for (const [field, initial] of dirtyFields) {
         const value = fieldValue(field);
-        if (!field.isConnected || value === "" || value === initial) dirtyFields.delete(field);
+        if (!field.isConnected || value === initial) dirtyFields.delete(field);
       }
       const focused = document.activeElement;
       return !dirtyFields.size && !editableField(focused) && !focused?.closest?.('[contenteditable="true"]');
@@ -8273,13 +8275,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       maybeApplyUpdate();
     }
     document.addEventListener("focusin", ({ target }) => {
-      if (editableField(target) && !dirtyFields.has(target)) initialValues.set(target, fieldValue(target));
+      // A date's internal segments can move focus after its value changes, before the input event.
+      if (editableField(target) && target.type !== "date" && !dirtyFields.has(target)) initialValues.set(target, fieldValue(target));
     });
     trackShellEdit = (field) => {
       if (!editableField(field)) return;
       const initial = dirtyFields.has(field) ? dirtyFields.get(field) : initialValues.get(field) ?? defaultValue(field);
       const value = fieldValue(field);
-      if (value === "" || value === initial) dirtyFields.delete(field);
+      if (value === initial) dirtyFields.delete(field);
       else dirtyFields.set(field, initial);
       scheduleShellUpdate();
     };
