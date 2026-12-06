@@ -36,6 +36,8 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
   const wallClock = Date.now();
   const originalTime = new Date(wallClock - 7 * 3_600_000).toISOString();
   const planTime = new Date(Date.parse(originalTime) + 120_000).toISOString();
+  const monthlyTime = new Date(Date.parse(originalTime) - 2 * 3_600_000).toISOString();
+  const observedTimes = { today: planTime, "7d": originalTime, "30d": monthlyTime };
   const nextTime = new Date(wallClock).toISOString();
   const windowDay = nextTime.slice(0, 10);
   let cacheOffset = 0;
@@ -52,7 +54,7 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     started.set(range, (started.get(range) ?? 0) + 1);
     const replacement = cacheOffset > 0;
     await delay(upstreamDelay);
-    const report = semonSpendV2Fixture(replacement ? nextTime : range === "today" ? planTime : originalTime, {
+    const report = semonSpendV2Fixture(replacement ? nextTime : observedTimes[range], {
       range, windowDay, tz: searchParams.get("tz"), granularity: searchParams.get("granularity"),
       todayUsd: replacement ? 42 : 0,
     });
@@ -128,6 +130,17 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     for (const range of ranges) assert.equal(started.get(range), 1);
     while (finished.size < ranges.length) await delay(50);
     await loadBoth("warm", "$0.00", planTime);
+    const health = cost.page.locator("#analytics-cost details.data-health");
+    await health.locator("summary").click();
+    for (const [range, heading] of [["today", /^Today \(/], ["7d", /^7d \(/], ["30d", /^30d \(/]]) {
+      const row = health.locator(".rollup-window").filter({ hasText: heading });
+      await row.waitFor({ state: "visible" });
+      const label = await row.innerText();
+      for (const [otherRange, observation] of Object.entries(observedTimes)) {
+        const observationLabel = `as of ${stamp(observation)}`;
+        assert.equal(label.includes(observationLabel), range === otherRange, label);
+      }
+    }
     assert.match(await home.page.locator(".pulse-stat-tile").first().innerText(), /· stale/);
     assert.match(await cost.page.locator("#analytics-cost .kpi-cell").first().innerText(), /· stale/);
     const plan = await cost.page.locator("#analytics-cost .band").filter({ hasText: "Google AI Ultra · plan allocation" }).last().innerText();
