@@ -20,6 +20,7 @@ const endpointPaths = {
 } as const;
 export type SemonEndpoint = keyof typeof endpointPaths;
 const allEndpoints = Object.keys(endpointPaths) as SemonEndpoint[];
+const defaultEndpoints = allEndpoints.filter((endpoint) => endpoint !== "pilot-attempts");
 const parityKinds = ["spend", "owner_interactions"] as const;
 export type SemonParityKind = typeof parityKinds[number];
 
@@ -159,7 +160,6 @@ const spendV1 = fields({
   by_harness_model: rows(fields({ harness: nonempty, model: nullable(string), ...costFields })),
 });
 
-// Spend v2 from onsager-ai/semon@c6aae69b7, analytics_spend.rs and analytics_spend_window.rs.
 function entries<T>(validate: Validate<T>): Validate<Record<string, T>> {
   return (value, at, invalid) => Object.fromEntries(Object.entries(record(value, at, invalid))
     .map(([key, entry]) => [key, validate(entry, `${at}.${key}`, invalid)]));
@@ -174,7 +174,9 @@ const coverageV2 = fields({
   exact_tokens: count, exact_pct: percent, proxy_tokens: count, proxy_pct: percent, range_tokens: count, range_pct: percent,
   priced_steps: optional(count), unpriced_steps: optional(count), by_method: methods, unpriced_by_cause: entries(count),
 });
-const laneV2 = { lane: string, ...costFields, ...estimates, prev_7d_daily_avg_usd: nullable(amount) };
+const scopeKeys = { host: nullable(string), workspace: nullable(string), repo: nullable(string), thread_id: nullable(string) };
+const scopeV2 = { ...scopeKeys, ...costFields, ...estimates, prev_7d_daily_avg_usd: nullable(amount) };
+const scopeModelV2 = { ...scopeKeys, harness: nonempty, model: string, total_tokens: count, unpriced_tokens: count, ...estimates };
 const modelV2 = { harness: nonempty, model: nullable(string), cache_unknown: bool, ...costFields, ...estimates, prev_7d_daily_avg_usd: nullable(amount) };
 const windowBucket = checked((value): value is string => isAdoptionDay(value) || typeof value === "string"
   && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3])(?::00)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)
@@ -189,6 +191,7 @@ function billingField<T>(parse: (value: unknown) => T): Validate<T> {
     }
   };
 }
+// Spend v2 from onsager-ai/semon@8ca34aa62, analytics_spend.rs and analytics_spend_window.rs.
 const spendV2 = fields({
   schema: oneOf("semon-analytics-spend/v2"),
   ...spendFields,
@@ -198,13 +201,13 @@ const spendV2 = fields({
     granularity: oneOf("hour", "day"), tz: nonempty, current: cost, prior_comparable: cost,
     buckets: rows(fields({ bucket: windowBucket, exact_usd: amount, metered_exact_plus_proxy_usd: amount,
       antigravity_list_usd: amount, exact_plus_proxy_usd: amount, total_tokens: count, partial: bool })),
-    by_lane: rows(fields({ ...laneV2, prior_exact_usd: amount })),
+    by_scope: rows(fields({ ...scopeV2, prior_exact_usd: amount })),
     by_harness_model: rows(fields({ ...modelV2, prior_exact_usd: amount })),
   }),
-  by_lane: rows(fields(laneV2)),
+  by_scope: rows(fields(scopeV2)),
   by_harness_model: rows(fields(modelV2)),
   by_route: rows(fields({ route: nonempty, access: nonempty, calls: count, tokens: count, ...estimates, by_method: methods })),
-  top_drivers_today: rows(fields({ lane: string, harness: nonempty, model: string, total_tokens: count, tokens: count, ...estimates })),
+  by_scope_model: rows(fields(scopeModelV2)),
   billing_headline: billingField(parseBillingHeadline),
   quota_headroom: billingField(parseQuotaHeadroom),
   digest: fields({
@@ -409,7 +412,7 @@ export function semonParityFilters(kind: string | null, rawLimit: string | null)
 }
 
 function selectedEndpoints(value: unknown): readonly SemonEndpoint[] {
-  if (value === undefined) return allEndpoints;
+  if (value === undefined) return defaultEndpoints;
   if (typeof value !== "string") throw new SemonSyncConfigError("endpoints must be a comma-separated list");
   const names = value.split(",").map((name) => name.trim());
   if (names.some((name) => !Object.hasOwn(endpointPaths, name)) || new Set(names).size !== names.length) {

@@ -248,9 +248,10 @@ Optional direct RSS/Atom and Bluesky author feeds can be added alongside Kirzner
 Pass `--feeds-config <path>` or set `OSTROM_ADOPTION_FEEDS_PATH`; this collection is additive and
 does not replace the Kirzner publication sync.
 
-Semon analytics can be polled with `ostrom semon sync`; requests for configured endpoints run
-sequentially across `spend`, `completeness`, `pilot-attempts`, `owner-interactions`, `tasks`,
-`communication`, and `checkpoints`. `ostrom semon parity` reports parity for imported data.
+By default, `ostrom semon sync` polls `spend`, `completeness`, `owner-interactions`, `tasks`,
+`communication`, and `checkpoints` in sequence. Semon retired the pilot-attempts endpoint.
+Ostrom can still read previously imported pilot-attempt snapshots.
+`ostrom semon parity` reports parity for imported data.
 Live Semon freshness defaults to 30 minutes and can be changed with
 `OSTROM_SEMON_STALE_THRESHOLD_MINUTES`.
 
