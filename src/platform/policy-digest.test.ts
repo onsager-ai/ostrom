@@ -24,15 +24,18 @@ test("the live digest uses Semon's report time and never substitutes an old dige
   store.setGoal({ laneId: lane.id, statement: "Ship one", metricName: "Goals", metricTarget: 1 });
   store.completeGoal(lane.id);
   const report = parseSemonSpendV2(semonSpendV2Fixture(earlier));
-  const digest = generateOwnerDigest(store, { window: "13:00Z", now, liveSpend: report });
+  const weeklyAt = "2026-11-27T12:05:00.000Z";
+  const weekly = parseSemonSpendV2(semonSpendV2Fixture(weeklyAt, { range: "7d" }));
+  const digest = generateOwnerDigest(store, { window: "13:00Z", now,
+    liveSpend: { today: report, "7d": weekly, "30d": report } });
   assert.match(digest.markdown, /Team monthly \(30d\) · Estimated USD 126 · as of 2026-11-27T12:00:00.000Z/);
-  assert.match(digest.markdown, /Estimated cost per goal done.*\$4\.00/);
+  assert.match(digest.markdown, /Estimated cost per goal done.*\$4\.00.*2026-11-27T12:05:00.000Z/);
   assert.match(digest.markdown, /Google AI Ultra/);
   assert.match(digest.markdown, /direct-api \/ api \$4/);
   assert.match(digest.markdown, /Codex · 50% used/);
   assert.match(digest.markdown, /End-of-day estimate from Semon.*2026-11-27T12:00:00.000Z/);
   assert.doesNotMatch(digest.markdown, /rollup paused/);
-  const cold = generateOwnerDigest(store, { window: "weekly", now, liveSpend: null });
+  const cold = generateOwnerDigest(store, { window: "weekly", now, liveSpend: { today: null, "7d": null, "30d": null } });
   assert.match(cold.markdown, /Spend: unavailable\./);
   assert.match(cold.markdown, /Semon cost readout unavailable\./);
   assert.doesNotMatch(cold.markdown, /rollup paused/);

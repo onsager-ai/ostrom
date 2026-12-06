@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
 import type { OutgoingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { adoptionSnapshot, adoptionTraffic, blueskyPost, blueskyProfile, blueskyUri, vercelPageView } from "./adoption.fixture.ts";
 import { offsetDay } from "./adoption.ts";
@@ -47,11 +48,16 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   const now = new Date();
   const day = now.toISOString().slice(0, 10);
   const at = new Date(now.getTime() - 7 * 3_600_000).toISOString();
+  const weeklyAt = new Date(Date.parse(at) + 60_000).toISOString();
+  const monthlyAt = new Date(Date.parse(at) + 120_000).toISOString();
   const store = PlatformStore.open(":memory:", { now: () => now });
   const example = store.createLane({ slug: "example", name: "Example" });
   const quiet = store.createLane({ slug: "quiet", name: "Quiet" });
   for (const lane of [example, quiet]) {
     store.upsertBudget({ scopeKind: "lane", scopeId: lane.id, period: "daily", spendSource: "semon", capUsd: 50, warnPct: 80 });
+  }
+  for (const period of ["weekly", "monthly"] as const) {
+    store.upsertBudget({ scopeKind: "lane", scopeId: example.id, period, spendSource: "semon", capUsd: 50, warnPct: 80 });
   }
   seedSpendObservation(store, "unequal");
   const socketPath = join(directory, "api.sock");
@@ -66,11 +72,16 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
     assert(!requested.has(key), `duplicate Semon request ${key}`);
     requested.add(key);
     await ready;
-    const report = semonSpendV2Fixture(at, {
-      range: params.get("range"), tz: params.get("tz")!,
+    const range = params.get("range");
+    const report = semonSpendV2Fixture(range === "7d" ? weeklyAt : range === "30d" ? monthlyAt : at, {
+      range, tz: params.get("tz")!,
       granularity: params.get("granularity") === "hour" ? "hour" : "day", windowDay: params.get("from") ?? day,
     });
     report.by_lane[0]!.exact_usd = 6;
+    report.window.by_lane[0]!.exact_usd = range === "7d" ? 13 : 29;
+    // A headline copied from another report would carry the wrong totals.
+    if (range !== "7d") report.totals["7d"].exact_usd = 999;
+    if (range !== "30d") report.totals["30d"].exact_usd = 999;
     return Response.json(report);
   } });
   t.after(async () => {
@@ -81,7 +92,8 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   const targets = {
     dashboard: "/v1/dashboard?tz=Asia%2FShanghai", factory: "/v1/factory?range=7d", analytics: "/v1/analytics/summary",
     semon: "/v1/semon/analytics", team: "/v1/spend/summary?period=weekly&includeLanes=true",
-    health: "/v1/health/summary", lane: "/v1/lanes/example/detail", digest: "/v1/digest",
+    health: "/v1/health/summary", lane: "/v1/lanes/example/detail", digest: "/v1/digest?window=13:00Z",
+    compact: "/v1/health/summary?compact=true", monthly: "/v1/spend/summary?period=monthly&includeLanes=true",
   };
   const readAll = async () => Object.fromEntries(await Promise.all(Object.entries(targets)
     .map(async ([name, path]) => [name, await get<Record<string, any>>(path)])));
@@ -101,7 +113,9 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
     assert.equal(summary.rollupPaused, false);
   }
   assert.match(cold.digest?.markdown, /Spend: unavailable\.[\s\S]*Semon cost readout unavailable\./);
-  assert.deepEqual(requested, new Set(["range=today&granularity=hour&tz=UTC", "range=7d&granularity=day&tz=UTC"]));
+  assert.equal(cold.compact?.spendAvailable, false);
+  assert.deepEqual(requested, new Set(["range=today&granularity=hour&tz=UTC", "range=7d&granularity=day&tz=UTC",
+    "range=30d&granularity=day&tz=UTC"]));
   publish();
   // Join the background reads that outlived the cold HTTP responses.
   const warm = await readAll();
@@ -113,7 +127,7 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.equal(warm.factory?.todayPricedUsd, 0);
   assert.equal(warm.factory?.spend.pricedUsd, 4);
   assert.equal(warm.factory?.spend.todayObservedAt, at);
-  assert.equal(warm.factory?.series.find(({ pricedUsd }: { pricedUsd: unknown }) => pricedUsd === 4).spendObservedAt, at);
+  assert.equal(warm.factory?.series.find(({ pricedUsd }: { pricedUsd: unknown }) => pricedUsd === 4).spendObservedAt, weeklyAt);
   assert.equal(warm.factory?.series.at(-1).spendObservedAt, null);
   assert.equal(warm.factory?.series.at(-1).pricedUsd, null);
   assert.equal(warm.analytics?.cost.digest.generatedAtUtc, at);
@@ -124,10 +138,27 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.equal(warm.semon?.spend.schema, "semon-analytics-spend/v2");
   assert.equal(warm.semon?.spend.pricingCoverage.today.priced_steps, undefined);
   assert.equal(warm.team?.preferredUsd, 44);
+  assert.equal(warm.team?.observedAt, weeklyAt);
+  assert.equal(warm.monthly?.preferredUsd, 126);
+  assert.equal(warm.monthly?.observedAt, monthlyAt);
   assert.deepEqual(warm.team?.lanes.find(({ laneId }: { laneId: string }) => laneId === quiet.id),
-    { laneId: quiet.id, preferredUsd: 0, coverage: "complete" });
+    { laneId: quiet.id, preferredUsd: 0, coverage: "complete", observedAt: weeklyAt });
+  for (const [period, endpoint, preferredUsd, observedAt] of [
+    ["weekly", warm.team, 13, weeklyAt], ["monthly", warm.monthly, 29, monthlyAt],
+  ] as const) {
+    assert.deepEqual(endpoint?.lanes.find(({ laneId }: { laneId: string }) => laneId === example.id),
+      { laneId: example.id, preferredUsd, coverage: "complete", observedAt });
+    for (const view of [warm.dashboard, warm.health, warm.digest?.sections, warm.lane]) {
+      const matches = view?.budgets.filter((budget: { scopeId: string; period: string }) =>
+        budget.scopeId === example.id && budget.period === period);
+      assert.equal(matches.length, 1);
+      assert.equal(matches[0].spend.preferredUsd, preferredUsd);
+      assert.equal(matches[0].spend.observedAt, observedAt);
+    }
+  }
   for (const endpoint of [warm.dashboard, warm.health]) {
-    const daily = endpoint?.budgets.find(({ scopeId }: { scopeId: string }) => scopeId === example.id).spend;
+    const daily = endpoint?.budgets.find(({ scopeId, period }: { scopeId: string; period: string }) =>
+      scopeId === example.id && period === "daily").spend;
     assert.equal(daily.preferredUsd, 6);
     assert.equal(daily.since, `${at.slice(0, 10)}T00:00:00.000Z`);
     const zero = endpoint?.budgets.find(({ scopeId }: { scopeId: string }) => scopeId === quiet.id).spend;
@@ -137,10 +168,14 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
     }, { status: "available", preferredUsd: 0, usdEst: 0, observedAt: at, coverage: "complete", rollupPaused: false });
   }
   assert.equal(warm.health?.spend.preferredUsd, 126);
-  assert.equal(warm.lane?.spend.preferredUsd, 4);
-  assert.equal(warm.lane?.spend.observedAt, at);
+  assert.equal(warm.health?.spend.observedAt, monthlyAt);
+  assert.equal(warm.compact?.spendAvailable, true);
+  assert.equal(warm.lane?.spend.preferredUsd, 13);
+  assert.equal(warm.lane?.spend.observedAt, weeklyAt);
   assert(warm.digest?.markdown.includes(at));
   assert.match(warm.digest?.markdown, /daily cap USD 50 · Estimated USD 6 · as of/);
+  assert(warm.digest?.markdown.includes(`weekly cap USD 50 · Estimated USD 13 · as of ${weeklyAt}`));
+  assert(warm.digest?.markdown.includes(`monthly cap USD 50 · Estimated USD 29 · as of ${monthlyAt}`));
   assert.doesNotMatch(warm.digest?.markdown, /rollup paused/);
   const historicalDay = offsetDay(day, -1);
   const hourly = await get<FactoryRangeMetrics>(`/v1/factory?from=${historicalDay}&to=${day}&tz=asia%2Fshanghai&granularity=hour`);
@@ -165,7 +200,8 @@ test("live Factory and Analytics spend respect rolling and custom range boundari
   }, undefined, async (url) => {
     const params = new URL(String(url)).searchParams;
     requested.push(params.toString());
-    const report = semonSpendV2Fixture(at, { range: null, granularity: "hour", windowDay: params.get("from")! });
+    const report = semonSpendV2Fixture(at, { range: params.get("range"),
+      granularity: params.get("granularity") === "hour" ? "hour" : "day", windowDay: params.get("from") ?? at.slice(0, 10) });
     report.window.current.exact_usd = 90;
     report.totals["24h"].unpriced_steps = 7;
     report.window.buckets = report.window.buckets.map((row, index) => ({
@@ -188,7 +224,9 @@ test("live Factory and Analytics spend respect rolling and custom range boundari
     assert.equal(summary.cost.completeDelta, null);
     assert(summary.delivery && summary.quality && summary.adoption);
   }
-  assert.equal(requested.length, 0);
+  assert.deepEqual(requested.sort(), [
+    "range=30d&granularity=day&tz=UTC", "range=7d&granularity=day&tz=UTC", "range=today&granularity=hour&tz=UTC",
+  ]);
 
   const rolling = await client.request<FactoryRangeMetrics>("GET", "/v1/factory?range=24h");
   assert.equal(rolling.spend.pricedUsd, 16);
@@ -210,15 +248,93 @@ test("live Factory and Analytics spend respect rolling and custom range boundari
   assert.equal(analytics.cost.completeDelta, null);
 });
 
+test("five cold Semon analytics requests share one two-second wait even when the response bodies are slow", async (t) => {
+  for (const timeoutSource of ["environment", "option"] as const) {
+    await t.test(timeoutSource, async (t) => {
+      const calls = new Map<string, number>();
+      const upstream = await spendLoopback(t, async (range) => {
+        calls.set(range, (calls.get(range) ?? 0) + 1);
+        await delay(3_500, undefined, { ref: false });
+        return semonSpendV2Fixture(undefined, { range });
+      }, timeoutSource === "option" ? 3_000 : undefined);
+      const started = performance.now();
+      const reads = await Promise.all(Array.from({ length: 5 }, () =>
+        upstream.client.request<{ spend: unknown }>("GET", "/v1/semon/analytics")));
+      const elapsed = performance.now() - started;
+      assert(elapsed >= 1_850 && elapsed <= 2_300, `five cold reads took ${elapsed.toFixed(0)} ms`);
+      assert(reads.every(({ spend }) => spend === null));
+      assert.deepEqual(calls, new Map([["today", 1], ["7d", 1], ["30d", 1]]));
+    });
+  }
+});
+
+test("a slow monthly spend window leaves the live daily and weekly budgets available", async (t) => {
+  const todayAt = "2026-12-06T12:00:00.000Z";
+  const weeklyAt = "2026-12-06T12:03:00.000Z";
+  const { store, client } = await spendLoopback(t, async (range) => {
+    if (range === "30d") await delay(4_000, undefined, { ref: false });
+    const report = semonSpendV2Fixture(range === "today" ? todayAt : weeklyAt, { range });
+    report.by_lane[0]!.exact_usd = 6;
+    report.window.by_lane[0]!.exact_usd = 13;
+    return report;
+  });
+  const lane = store.createLane({ slug: "example", name: "Example" });
+  for (const period of ["daily", "weekly", "monthly"] as const) {
+    store.upsertBudget({ scopeKind: "lane", scopeId: lane.id, period, spendSource: "semon", capUsd: 50, warnPct: 80 });
+  }
+  const started = performance.now();
+  const [dashboard, health, compact] = await Promise.all([
+    client.request<ReturnType<typeof readPlatformHealth>>("GET", "/v1/dashboard"),
+    client.request<ReturnType<typeof readPlatformHealth>>("GET", "/v1/health/summary"),
+    client.request<{ spendAvailable: boolean }>("GET", "/v1/health/summary?compact=true"),
+  ]);
+  const elapsed = performance.now() - started;
+  assert(elapsed <= 2_300, `partial reads took ${elapsed.toFixed(0)} ms`);
+  for (const view of [dashboard, health]) {
+    assert.deepEqual(view.budgets.map(({ period, spend }) => [period, spend.preferredUsd, spend.observedAt, spend.status]), [
+      ["daily", 6, todayAt, "available"], ["monthly", null, undefined, "unavailable"], ["weekly", 13, weeklyAt, "available"],
+    ]);
+  }
+  assert.equal(health.spend.status, "unavailable");
+  assert.equal(compact.spendAvailable, false);
+});
+
+async function spendLoopback(t: TestContext, report: (range: string) => Promise<ReturnType<typeof semonSpendV2Fixture>>,
+  requestTimeoutMs?: number) {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-loopback-"));
+  const { tokenFile } = semonFixtureToken(directory);
+  const upstream = createServer(async (incoming, outgoing) => {
+    const params = new URL(incoming.url!, "http://127.0.0.1").searchParams;
+    outgoing.writeHead(200, { "content-type": "application/json" });
+    outgoing.flushHeaders();
+    const payload = await report(params.get("range")!);
+    outgoing.end(JSON.stringify(payload));
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    upstream.closeAllConnections();
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const address = upstream.address();
+  assert(address && typeof address === "object");
+  return fixture(t, undefined, {
+    OSTROM_SEMON_BASE_URL: `http://127.0.0.1:${address.port}`, OSTROM_SEMON_TOKEN_FILE: tokenFile,
+    ...(requestTimeoutMs === undefined && { OSTROM_SEMON_SPEND_TIMEOUT_MS: "3000" }),
+  }, undefined, (...args) => fetch(...args), requestTimeoutMs === undefined ? undefined : { requestTimeoutMs });
+}
+
 async function fixture(
   t: TestContext, now: () => Date | string = () => new Date(), env?: NodeJS.ProcessEnv,
   fetchAccessJwks?: NonNullable<Parameters<typeof startPlatformApiServer>[0]["fetchAccessJwks"]>,
   semonFetch = fetch,
+  semonSpendOptions?: Parameters<typeof startPlatformApiServer>[0]["semonSpendOptions"],
 ) {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-api-"));
   const socketPath = join(directory, "api.sock");
   const store = PlatformStore.open(":memory:", { now, ...loadPlatformDisplayConfig(env ?? {}) });
   const server = await startPlatformApiServer({ store, socketPath, fetchAccessJwks, semonFetch,
+    ...(semonSpendOptions && { semonSpendOptions }),
     ...(env === undefined ? { env: {
       ...process.env, OSTROM_PROMETHEUS_URL: undefined, OSTROM_ALERTMANAGER_URL: undefined, OSTROM_QUALITY_AUDITS_PATH: undefined,
     } }

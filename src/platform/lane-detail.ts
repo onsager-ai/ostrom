@@ -1,4 +1,4 @@
-import { readSpendSummary } from "./budget-observer.ts";
+import { readBudgetSpend, readSpendSummary, type SpendSummaryReader } from "./budget-observer.ts";
 import { findThreadContext } from "./host-metrics.ts";
 import { invertRepoAliases, type RepoAliases } from "./repo-aliases.ts";
 import { isOwnerPageAlert } from "./policy-observer.ts";
@@ -56,7 +56,7 @@ type TimelineKind = "goal_updated" | "goal_completed" | "decision_created" | "de
 export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, aliases = store.displayConfig.repoAliases,
   threadContexts?: readonly ThreadContextMetric[], limit?: number,
   monitoring: LaneMonitoringAlerts = { alertSourceStatus: "unconfigured", monitoringAlerts: [] },
-  liveSpend?: ReturnType<typeof readSpendSummary>) {
+  readLiveSpend?: SpendSummaryReader) {
   const timestamp = now.getTime();
   const timeLimit = timestamp + clockGraceMs;
   const recent = (at: string | null, days: number) => {
@@ -94,7 +94,11 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, alia
   const openAlerts = store.listOpenPolicyEvents(lane.id);
   const alerts = openAlerts.filter(isOwnerPageAlert);
   const friction = store.listFriction({ status: "open", laneId: lane.id });
-  const spend = liveSpend ?? readSpendSummary(store, { scopeKind: "lane", scopeId: lane.id, period: "weekly", source: "semon" }, now, { rollupOnly: true });
+  const spendFilter = { scopeKind: "lane", scopeId: lane.id, period: "weekly", source: "semon" } as const;
+  const spend = readLiveSpend?.(spendFilter) ?? readSpendSummary(store, spendFilter, now, { rollupOnly: true });
+  const budgets = readLiveSpend && store.listBudgets()
+    .filter(({ scopeKind, scopeId }) => scopeKind === "lane" && scopeId === lane.id)
+    .map((budget) => readBudgetSpend(budget, readLiveSpend));
 
   const timeline: { kind: TimelineKind; at: string; summary: string }[] = [];
   function add(kind: TimelineKind, at: string | null, summary: string) {
@@ -123,10 +127,10 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, alia
   const context = findThreadContext(threadContexts, lane.ownerHost, lane.ownerThreadId);
   if (limit === undefined) {
     return { ...monitoring, lane, goal, currentWeekGoal, goalHistory, prs, activeRuns, recentAgents, spend, decisions, alerts, friction,
-      timeline: timeline.slice(0, 25), context };
+      timeline: timeline.slice(0, 25), context, ...(budgets && { budgets }) };
   }
   return {
-    ...monitoring, lane, goal, currentWeekGoal, spend, context,
+    ...monitoring, lane, goal, currentWeekGoal, spend, context, ...(budgets && { budgets }),
     goalHistory: goalHistory.slice(0, limit),
     prs: prs.slice(0, limit),
     activeRuns: activeRuns.slice(0, limit),
