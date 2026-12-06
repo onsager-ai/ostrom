@@ -264,14 +264,16 @@ flows:
         with: { locator: { css: '#view .weekly-goal .goal-plan li:has-text("Complete mobile QA")' }, expected: visible }
   lane_detail_view_mobile:
     steps:
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .lane-detail-head time:has-text("Lane data updated")' }, expected: visible }
       - uses: ui/click
-        with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane detail"]' } }
+        with: { locator: { css: '#view .lane-detail-tabs button[aria-label="Lane detail"]' } }
       - uses: ui/click
         with: { locator: { css: '#lane-detail-menu [role="menuitem"]:text-is("Workers & Runs")' } }
   lane_detail_view_desktop:
     steps:
       - uses: ui/click
-        with: { locator: { css: '#view button:text-is("Workers & Runs")' } }
+        with: { locator: { css: '#view .lane-detail-tabs .desktop-only button:text-is("Workers & Runs")' } }
   lane_detail_workers:
     steps:
       - uses: ui/assert-element

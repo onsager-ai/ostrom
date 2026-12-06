@@ -379,7 +379,29 @@ async function lanesAndWorkers(page, { phone }) {
   await goal.getByText(/Release readiness/i).waitFor();
   assert.doesNotMatch(await goal.innerText(), /\b(?:[A-Za-z]+_[A-Za-z_]+|usd_est|ratio_pct)\b/i,
     "Weekly Goal should use readable units");
-  const workers = phone ? button(page, "Lane detail") : button(page, "Workers & Runs");
+  const paths = await Promise.all(["Weekly Goal", "Open Decisions", "Policy Alerts", "Open Friction", "GitHub PRs", "Checkpoints"]
+    .map((title) => heading(page, title).locator('svg[data-ui-icon="ostrom"] path').getAttribute("d")));
+  assert(paths.every((path) => path && path !== "M3 6h18M3 12h18M3 18h18") && new Set(paths).size === paths.length,
+    "Lane detail section headings should have distinct icons");
+  const laneTabs = page.locator("#view .lane-detail-tabs");
+  const workers = phone ? button(laneTabs, "Lane detail") : button(laneTabs, "Workers & Runs");
+  if (phone) {
+    await workers.waitFor();
+    assert.equal(await button(page.locator(".topbar"), "Lane detail").count(), 0);
+    await heading(page.locator(".topbar"), "Release Engineering").waitFor();
+    await page.locator(".topbar #back-btn").waitFor();
+    await page.locator("#snapshot-age").waitFor({ state: "hidden" });
+    await page.locator(".lane-detail-head time").filter({ hasText: /^Lane data updated / }).waitFor();
+    assert.match(await workers.innerText(), /PRs & Merges\s*▾/);
+    const style = await workers.evaluate((node) => {
+      const css = getComputedStyle(node);
+      return { border: `${css.borderTopWidth} ${css.borderTopStyle}`, background: css.backgroundColor,
+        height: node.getBoundingClientRect().height, clipped: node.scrollWidth > node.clientWidth };
+    });
+    assert.equal(style.border, "1px solid");
+    assert.notEqual(style.background, "rgba(0, 0, 0, 0)");
+    assert(style.height >= 44 && !style.clipped, "Lane detail picker should fit its label and have a 44 px touch target");
+  }
   await pick(page, "Lane detail", "Workers & Runs");
   await heading(page, "Active Runs").waitFor();
   await page.getByText("Mobile QA Worker", { exact: true }).first().waitFor();
@@ -871,14 +893,15 @@ async function mobileControls(page, { phone }) {
   const titleLayout = await page.evaluate(() => {
     const title = document.querySelector("#page-title");
     const back = document.querySelector("#back-btn");
-    const right = document.querySelector("#analytics-topbar-controls");
+    const topbar = document.querySelector(".topbar");
     const titleRect = title.getBoundingClientRect();
     const backRect = back.getBoundingClientRect();
-    const rightRect = right.getBoundingClientRect();
+    const barRect = topbar.getBoundingClientRect();
     return {
       text: title.innerText.replace(/\s+/g, " ").trim(),
       clipped: title.scrollHeight > title.clientHeight + 1 || title.scrollWidth > title.clientWidth + 1,
-      between: backRect.width > 0 && rightRect.width > 0 && titleRect.left >= backRect.right - 1 && titleRect.right <= rightRect.left + 1,
+      fits: backRect.width >= 44 && titleRect.left >= backRect.right - 1 && titleRect.right <= barRect.right,
+      controls: [...topbar.querySelectorAll("button, a, select")].filter((node) => node.getClientRects().length).map(({ id }) => id),
     };
   });
   assert(titleLayout.text === "Release Engineering", "Lane title should retain its full text on phones");
@@ -886,7 +909,8 @@ async function mobileControls(page, { phone }) {
   assert.equal(await page.locator("#back-btn").innerText(), "Back");
   const inspect = await button(view(page, "lane-detail"), "Inspect session").boundingBox();
   assert(inspect?.width >= 44 && inspect?.height >= 44);
-  assert(titleLayout.between, "Lane title should fit between back and right controls");
+  assert(titleLayout.fits, "Lane title should fit beside Back");
+  assert.deepEqual(titleLayout.controls, ["back-btn"]);
   await pick(page, "Checkpoint filter", "Shipped");
   const checkpoints = page.locator(".lane-feed").filter({ has: page.getByText("Checkpoints", { exact: true }) });
   await checkpoints.getByText("Complete mobile QA", { exact: true }).waitFor();
