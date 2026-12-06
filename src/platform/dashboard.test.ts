@@ -3817,7 +3817,7 @@ test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", a
   const cost = view.querySelector(".pulse-tile-cost");
   assert.equal(cost?.querySelector("strong")?.textContent, "Not measured yet");
   assert.equal(cost?.querySelector(".pulse-tile-reason")?.textContent,
-    "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08");
+    "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08 · rollup paused");
   browser.click(goals);
   await browserTurn();
   const delivery = analyticsPanelsOf(view)[0]!;
@@ -4097,7 +4097,7 @@ test("Home and Analytics Cost use the metered rollup clock independently of Semo
       assert(health);
       assert.match(previewText(health), /All Rollup Windows & Data Health/);
       assert.equal(health.querySelectorAll("h3").find(({ textContent }) => textContent.startsWith("Today"))?.textContent,
-        `Today (Dec 6 UTC, partial) · as of ${asOf.slice(11, 16)}Z${Date.parse(now) - Date.parse(asOf) > 6 * 60 * 60 * 1000 ? " · stale" : ""} · ${paused}`);
+        `Today (Dec 6 UTC, partial) · ${paused}`);
     });
   }
 });

@@ -23,6 +23,8 @@ function data(value: JsonValue): string {
 }
 
 function spendLine(spend: ReturnType<typeof readPlatformHealth>["spend"]): string {
+  const suffix = spend.rollupPaused ? ` · ${pausedRollupLabel(spend.observedAt)}` : "";
+  if (spend.status === "unavailable") return "Spend unavailable" + suffix;
   const unpriced = spend.source === "semon" && spend.observedAt !== undefined
     ? `${spend.unpricedCount} unpriced steps across ${spend.sessionCount} sessions`
     : `${spend.unpricedCount} of ${spend.sessionCount} sessions unpriced`;
@@ -30,8 +32,7 @@ function spendLine(spend: ReturnType<typeof readPlatformHealth>["spend"]): strin
     + `Billed USD ${spend.billedUsd ?? "unknown"} · Coverage ${markdownText(spend.coverage ?? "unknown")} · `
     + `${unpriced} · `
     + `${spend.unlinkedRunCount} unlinked runs · ${spend.missingSnapshotCount} runs missing a snapshot · `
-    + `${spend.staleSnapshotCount} stale snapshots`
-    + (spend.rollupPaused ? ` · ${pausedRollupLabel(spend.observedAt)}` : "");
+    + `${spend.staleSnapshotCount} stale snapshots` + suffix;
 }
 
 function bullets(lines: string[]): string {
@@ -180,8 +181,8 @@ ${pageViewTableRows(adoption.pageViews, markdownText).map((row) => `| ${row.join
     "## Budgets & Spend",
     bullets(sections.budgets.map((budget) => `${budget.scopeKind} ${markdownText(budget.scopeId ?? "")} · `
       + `${budget.period} cap USD ${budget.capUsd}${budget.enabled ? "" : " · disabled"} · `
-      + (budget.spend.status === "available" ? spendLine(budget.spend) : "Spend unavailable"))),
-    spend.status === "available" ? `Team monthly · ${spendLine(spend)}` : "Spend: unavailable.",
+      + spendLine(budget.spend))),
+    spend.status === "available" ? `Team monthly · ${spendLine(spend)}` : `Spend: unavailable.${spend.rollupPaused ? " · " + pausedRollupLabel() : ""}`,
     ...(window === "weekly" ? [] : ["### Semon cost readout", bullets(digestCostLines(store, generatedAt, lanes, markdownText, costOptions))]),
   ].join("\n\n");
   return { generatedAt, window, summary, markdown, sections };

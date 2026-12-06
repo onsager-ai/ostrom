@@ -3334,7 +3334,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         pulseTile("Cost per goal done (7d)", data.cost === null ? "Not measured yet" : money(data.cost), data.costSeries,
           "#analytics/cost?target=cost-per-goal", {
             className: "pulse-tile-cost pulse-tile-wide", format: money,
-            reason: data.cost === null ? data.costMissingReason : data.pausedLabel,
+            reason: [data.cost === null ? data.costMissingReason : "", data.pausedLabel].filter(Boolean).join(" · "),
           }));
       stats?.remove();
       stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
@@ -4163,7 +4163,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           `${methodShares.unpriced.toLocaleString("en-US", { maximumFractionDigits: 2 })}% unpriced`,
         ]),
       ].join(" · ") : usdEst === null ? "Full estimate unavailable" : "No metered tokens";
-      return group("div", "rollup-window", el("h3", [spendWindowLabel(window, estimateAt, now), spendPausedLabel(estimate)].filter(Boolean).join(" · ")),
+      return group("div", "rollup-window", el("h3", [spendWindowLabel(window, estimate.rollupPaused ? undefined : estimateAt, now), spendPausedLabel(estimate)].filter(Boolean).join(" · ")),
         el("strong", usdEst === null && (window.unpricedTokens > 0 || estimateAt !== undefined) ? "unpriced" : money(usdEst), "rollup-amount"),
         note(mix));
     });
