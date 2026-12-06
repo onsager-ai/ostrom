@@ -195,15 +195,27 @@ test("morning and evening digests qualify a partial metered cash baseline", (t) 
   }
 });
 
-test("morning and evening digests distinguish empty, unavailable, and unmatched metered cash baselines", async (t) => {
+test("morning and evening digests compare metered cash using route coverage and activity", async (t) => {
   const { billing_headline } = semonDigestCostWithBillingHeadline();
   const report = semonDigestCost("2026-12-06");
   const copilotOnly = [{ route: "magpie:copilot", today_usd: 3, prev_7d_daily_avg_usd: null }];
-  for (const { name, cash, expected } of [
+  for (const { name, cash, expected, unexpected } of [
     {
       name: "observed empty",
       cash: { today_usd: 0, prev_7d_daily_avg_usd: 0, routes: [] },
       expected: " vs prior 7-day daily average · $0 vs $0/day",
+    },
+    {
+      name: "measured zero on a covered route",
+      cash: { today_usd: 0, prev_7d_daily_avg_usd: 0.00022955,
+        routes: [{ route: "magpie:openrouter", today_usd: 0, prev_7d_daily_avg_usd: 0.00022955 }] },
+      expected: " vs prior 7-day daily average · $0 vs $0.00022955/day · magpie:openrouter $0 vs $0.00022955/day",
+    },
+    {
+      name: "full coverage with positive spend",
+      cash: { today_usd: 2, prev_7d_daily_avg_usd: 1.25,
+        routes: [{ route: "magpie:openrouter", today_usd: 2, prev_7d_daily_avg_usd: 1.25 }] },
+      expected: " vs prior 7-day daily average · $2 vs $1.25/day · magpie:openrouter $2 vs $1.25/day",
     },
     {
       name: "unavailable",
@@ -216,6 +228,31 @@ test("morning and evening digests distinguish empty, unavailable, and unmatched 
       expected: " · $3 today · comparable 7-day baseline unavailable (magpie:copilot baseline unavailable)"
         + " · magpie:copilot $3 (baseline unavailable)",
     },
+    {
+      name: "covered route with zero spend and disjoint activity",
+      cash: { today_usd: 3, prev_7d_daily_avg_usd: 1.25,
+        routes: [...copilotOnly, { route: "magpie:openrouter", today_usd: 0, prev_7d_daily_avg_usd: 1.25 }] },
+      expected: " · $3 today · comparable 7-day baseline unavailable (magpie:copilot baseline unavailable)"
+        + " · magpie:copilot $3 (baseline unavailable) · magpie:openrouter $0 vs $1.25/day",
+      unexpected: /partial 7-day baseline|\$3 vs \$1\.25\/day/,
+    },
+    {
+      name: "covered route with unknown activity",
+      cash: { today_usd: 3, prev_7d_daily_avg_usd: 1.25,
+        routes: [...copilotOnly, { route: "magpie:openrouter", today_usd: null, prev_7d_daily_avg_usd: 1.25 }] },
+      expected: " · $3 today · comparable 7-day baseline unavailable (magpie:copilot baseline unavailable)"
+        + " · magpie:copilot $3 (baseline unavailable) · magpie:openrouter unavailable vs $1.25/day",
+    },
+    {
+      name: "positive spend without route coverage",
+      cash: { today_usd: 4, prev_7d_daily_avg_usd: 1.25, routes: [] },
+      expected: " · $4 today · comparable 7-day baseline unavailable (route coverage not reported)",
+    },
+    {
+      name: "unknown spend without route coverage",
+      cash: { today_usd: null, prev_7d_daily_avg_usd: 1.25, routes: [] },
+      expected: " · unavailable today · comparable 7-day baseline unavailable (route coverage not reported)",
+    },
   ]) {
     await t.test(name, (t) => {
       const store = PlatformStore.open(":memory:");
@@ -226,6 +263,7 @@ test("morning and evening digests distinguish empty, unavailable, and unmatched 
         const [line] = semonSection(markdown);
         assert.equal(line, `- **Metered cash (access=api)** · 2026-12-06 UTC${expected}`, window);
         assert.doesNotMatch(markdown, /matched routes only|\$3 vs \$0\/day/, window);
+        if (unexpected) assert.doesNotMatch(markdown, unexpected, window);
       }
     });
   }
