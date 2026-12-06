@@ -225,7 +225,7 @@ const factory = {
   spend: {
     ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare costPerGoalDone costPerMergedPr bucketsWithSpend bucketsMissingSpend", count),
     partialBackfill: flag,
-    missingReason: literal("No metered spend in this range", "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08"),
+    missingReason: literal("Not computed yet", "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08"),
     missingSince: date,
   },
   ownerInteractionsPerUnit: {

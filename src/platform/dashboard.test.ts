@@ -2399,7 +2399,7 @@ test("Analytics switches between four accessible panels with shared range contro
   assert.equal(browser.focused, tabs[1]);
   assert.equal(cost.querySelector(".analytics-controls"), rangeControls);
   assert.deepEqual(cost.querySelectorAll(".analytics-multiple").map(({ dataset }) => dataset.metric), ["pricedUsd", "costPerGoalDone"]);
-  assert.match(previewText(cost), /Metered Spend.*Cost per goal done No prior period Not measured yet No metered spend in this range/);
+  assert.match(previewText(cost), /Metered Spend.*Cost per goal done No prior period Not measured yet Not computed yet/);
   assert.doesNotMatch(previewText(cost), /Drivers|Overview|Normalized/);
   for (const index of [2, 3, 0]) {
     tabs[index]?.events.get("click")?.();
@@ -3888,7 +3888,7 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   assert.match(tiles.children[2]?.className ?? "", /pulse-tile-cost pulse-tile-wide/);
   const stats = () => view.querySelectorAll(".pulse-stat-tile");
   assert.deepEqual(stats().map(previewText),
-    ["Today's spend — No metered spend today; waiting for the spend feed", "Owner interactions 7 today",
+    ["Today's spend — Not computed yet", "Owner interactions 7 today",
       "Failing open PRs — GitHub PR checks have not synced yet", "Active & blocked lanes 0 0 blocked",
       "Weekly goals hit — No goals due in this range", "Ostrom uptime 99.9% 24h"]);
   assert.equal(stats()[1]?.href, "#analytics?range=today&target=interactions");
@@ -3950,6 +3950,30 @@ test("Home fills six compact metric tiles using already fetched data", async () 
   assert.match(html, /\.pulse-stats \{[^}]*repeat\(2, minmax\(0, 1fr\)\); gap: 8px/);
   assert.match(html, /@media \(min-width: 680px\) \{[^]*?\.pulse-stats \{[^}]*repeat\(3, minmax\(0, 1fr\)\)/);
   assert.match(html, /\.pulse-stat-tile \{[^}]*min-height: 60px; padding: 8px 12px;[^}]*font-size: 15px/);
+});
+
+test("missing and stale zero today spend show the last rollup instead of zero spend", async () => {
+  const fixture = operationsFixture();
+  const now = Date.parse("2026-12-03T17:00:00Z");
+  class FixedDate extends Date { static override now() { return now; } }
+  for (const { todayPricedUsd, observedAt } of [
+    { todayPricedUsd: null, observedAt: "2026-12-03T12:00:00Z" },
+    { todayPricedUsd: 0, observedAt: "2026-12-03T10:00:00Z" },
+  ]) {
+    const browser = await previewFunctions(true, (path) => {
+      const basePath = path.split("?")[0];
+      if (basePath === "/v1/dashboard") return { generatedAt: new Date(now).toISOString(), waits: [],
+        sourceFreshness: [], spend: { observedAt, asOf: observedAt, windows: [] } };
+      if (basePath === "/v1/factory") return { ...Object(fixture.responseFor(path)), todayPricedUsd,
+        todayTimeZone: "UTC", todaySpendDate: "2026-12-03", spend: { pricedUsd: null, costPerGoalDone: null } };
+      return fixture.responseFor(path);
+    }, { hash: "#home", globals: { Date: FixedDate } });
+    await browserTurn();
+    const homeSpend = browser.element("view").querySelectorAll(".pulse-stat-tile")[0];
+    const lastRollup = `${observedAt.replace("T", " ").slice(0, 16)} UTC`;
+    assert.equal(previewText(homeSpend!), `Today's spend — Not computed yet · last rollup ${lastRollup}`);
+    assert.doesNotMatch(previewText(browser.element("view")), /No metered spend|Today's spend \$0\.00/);
+  }
 });
 
 test("desktop Home shows open alerts and a sorted Lane Summary from loaded entries", async () => {
@@ -5805,7 +5829,7 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   const [, spend, quality, adoption] = analyticsPanelsOf(view);
   assert(spend && quality && adoption);
   tabs[1]?.events.get("click")?.();
-  assert.match(previewText(spend), /Today's spend — No metered spend today.*Metered Spend No prior period — No metered spend in this range/);
+  assert.match(previewText(spend), /Today's spend — Not computed yet.*Metered Spend No prior period — Not computed yet/);
   assert.doesNotMatch(previewText(spend), /Projected Today \(EOD\)|\$1,\d{3}(?:\.\d{2})?/);
   assert.doesNotMatch(previewText(spend), /7d rollup/);
   assert.match(previewText(spend), /Yesterday \(Nov 30, final\) \$14\.00/);

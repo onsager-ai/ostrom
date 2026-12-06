@@ -3785,7 +3785,7 @@ export class PlatformStore {
           costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, spendMergedPrs),
           bucketsWithSpend, bucketsMissingSpend, partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0,
           ...(pricedUsd === null || spendGoals === 0 ? {
-            missingReason: pricedUsd === null ? "No metered spend in this range" : "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08",
+            missingReason: pricedUsd === null ? "Not computed yet" : "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08",
             missingSince: null } : {}) },
         ...(hourly ? { hourlyAvailable: allObserved } : {}),
         ownerInteractionsPerUnit: { ...totals, mergedPrs, completedGoals, ownerResponses,

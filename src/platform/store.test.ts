@@ -2996,7 +2996,7 @@ test("Factory spend uses UTC buckets, step coverage and separate delivery counts
   assert.equal(unpriced.spend.pricedUsd, null);
   assert.equal(unpriced.spend.costPerMergedPr, null);
   assert.equal(unpriced.spend.costPerGoalDone, null);
-  assert.equal(unpriced.spend.missingReason, "No metered spend in this range");
+  assert.equal(unpriced.spend.missingReason, "Not computed yet");
   assert.equal(unpriced.spend.unpricedShare, 1);
   assert.equal(unpriced.spend.partialBackfill, false);
   store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-12-03", 1, 0, 4)] });
