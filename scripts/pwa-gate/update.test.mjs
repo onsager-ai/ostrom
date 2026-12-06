@@ -110,6 +110,7 @@ test("installed dashboard applies safely across two builds at the same origin", 
     let hosts = [host, target];
     let catalogFailure;
     let sendAck;
+    const firstPair = hold();
     let sessions = [session];
     let pairings = [];
     let starts = 0;
@@ -129,6 +130,13 @@ test("installed dashboard applies safely across two builds at the same origin", 
       else if (path === "/v1/m4/hosts/" + host.id + "/models") payload = { providers: [{ driverKind: "codex",
         providerInstanceId: "codex", models: [{ id: "model" }] }] };
       else if (path === "/v1/m4/connector-pairings") payload = { pairings };
+      else if (path === "/v1/m4/hosts/pair/start" && incoming.method === "POST") {
+        const chunks = [];
+        for await (const chunk of incoming) chunks.push(chunk);
+        const { hostLabel, endpointUrl, method } = JSON.parse(Buffer.concat(chunks).toString());
+        if (hostLabel === "Machine A") await firstPair.pause();
+        payload = { host: { id: hostLabel, hostLabel, endpointUrl }, challenge: { id: hostLabel, method, instructions: "Enter code" } };
+      }
       else if (path === "/v1/m4/sessions/start" && incoming.method === "POST") {
         starts++;
         sessions = [session, other];
@@ -424,6 +432,44 @@ test("installed dashboard applies safely across two builds at the same origin", 
         await expectBuild(page, "b", bVersion, 2);
         assert.equal(await page.locator(".control-confirm").count(), 0);
       });
+    });
+
+    await t.test("a late pairing response preserves the newer machine's challenge", async () => {
+      deployed = a;
+      try {
+        await openApp(browser, origin, "#control/pairing", async (page) => {
+          // Observe the next task after the app consumes A's JSON so the assertion
+          // runs after the confirmation callback, including when it does nothing.
+          await page.evaluate(() => {
+            const json = Response.prototype.json;
+            Response.prototype.json = async function () {
+              const data = await json.call(this);
+              if (this.url.endsWith("/hosts/pair/start") && data.host.hostLabel === "Machine A") {
+                window.setTimeout(() => { window.firstPairConsumed = true; }, 0);
+              }
+              return data;
+            };
+          });
+          async function start(machine) {
+            await page.getByLabel("Label", { exact: true }).fill("Machine " + machine);
+            await page.getByLabel("HTTPS endpoint URL").fill("https://" + machine.toLowerCase() + ".example.test");
+            await page.getByLabel("Pairing method").selectOption("code");
+            await page.getByRole("button", { name: "Pair machine" }).click();
+            await page.getByRole("button", { name: "Start pairing" }).click();
+          }
+          await start("A");
+          await firstPair.arrived();
+          await start("B");
+          const challenge = page.getByText("Machine B · Enter code", { exact: true });
+          await challenge.waitFor();
+          firstPair.release();
+          await page.waitForFunction(() => window.firstPairConsumed);
+          assert.equal(await challenge.isVisible(), true);
+          assert.equal(await page.getByText("Machine A · Enter code", { exact: true }).count(), 0);
+        });
+      } finally {
+        firstPair.release();
+      }
     });
 
     await t.test("a pairing redraw restores the selection until the request disappears", async () => {

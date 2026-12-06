@@ -7013,7 +7013,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       scheduleShellUpdate();
     };
     async function confirm(label, path, action, payload, onSuccess,
-      { hostId = payload.hostId, secondStep = false, targetLabel, keyFingerprint } = {}) {
+      { hostId = payload.hostId, secondStep = false, targetLabel, keyFingerprint, onAck } = {}) {
       if (!confirmation.hidden) clearConfirmation();
       const scope = { action, ...(hostId ? { hostId } : {}), ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
         ...(payload.userCode ? { userCode: payload.userCode } : {}),
@@ -7036,9 +7036,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         try {
           const { confirmationToken } = issued ?? await requestControlConfirmation(scope);
           const result = await read(path, { ...payload, confirmationToken, ...(secondStep ? { reason: reason.value.trim() } : {}) });
-          if (card.isConnected) clearConfirmation();
+          const active = card.isConnected;
+          if (active) clearConfirmation();
+          onAck?.(result);
+          if (!active) return;
           onSuccess?.(result);
-          if (!confirmation.isConnected) return;
           toast(label + " completed.");
           void refreshView();
         } catch (error) {
@@ -7144,7 +7146,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const send = controlAction("Send message", () => {
       if (!message.value.trim()) { message.reportValidity(); return; }
       const submitted = { message: message.value, mode: mode.value };
-      void confirm("Send message", "/v1/m4/sessions/send", "send", { ...payload, ...submitted }, () => {
+      void confirm("Send message", "/v1/m4/sessions/send", "send", { ...payload, ...submitted }, undefined, { targetLabel: title, onAck() {
         const current = sessionDrafts.get(draftKey);
         if (current?.message === submitted.message && current.mode === submitted.mode) {
           sessionDrafts.delete(draftKey);
@@ -7156,7 +7158,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           }
         }
         scheduleShellUpdate();
-      }, { targetLabel: title });
+      } });
     }, blocked("send") || (queue && blocked("queue")), "btn-primary");
     const unsupported = [blocked("send"), ...actions.map(([, , capability]) => blocked(capability))].filter(Boolean);
     const card = controlCard(inspectorMode ? "Session controls" : title,
@@ -7472,11 +7474,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             const target = eligible.find(({ id }) => id === hostId);
             const targetLabel = userCode + (target ? " · Re-pair " + target.hostLabel : "");
             return confirm(label, connectorPairingsPath + "/" + operation, "connector_pair_" + operation,
-              { userCode, ...(hostId ? { hostId } : {}) }, () => {
+              { userCode, ...(hostId ? { hostId } : {}) }, undefined, { targetLabel, keyFingerprint, onAck() {
                 pairingDrafts.delete(userCode);
                 if (rePair.isConnected) clearShellEdits(rePair);
                 scheduleShellUpdate();
-              }, { targetLabel, keyFingerprint });
+              } });
           }
           const approve = controlAction("Approve pairing", () => review("approve", "Approve pairing"), authRequired, "btn-primary");
           const deny = controlAction("Deny", () => review("deny", "Deny pairing"), authRequired, "btn-ghost btn-danger");
@@ -7609,10 +7611,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
               void confirm(buttonLabel, hostPath + "/full-access", enabled ? "full_access_enable" : "full_access_revoke",
                 { enabled, method: method.value }, (result) => { if (method.isConnected) clearShellEdits(method); showChallenge(result, enabled); }, { hostId: host.id });
             }, fullAccessDisabled)]), controlAction("Unlink host", () => confirm("Unlink host", hostPath + "/unlink",
-              "unlink", {}, () => {
+              "unlink", {}, undefined, { hostId: host.id, secondStep: true, onAck() {
                 for (const key of sessionDrafts.keys()) if (key.startsWith(host.id + "\0")) sessionDrafts.delete(key);
                 scheduleShellUpdate();
-              }, { hostId: host.id, secondStep: true }),
+              } }),
             disabled || (!host.capabilities.includes("unlink") ? "This connector does not support unlinking." :
               host.status === "unlinked" ? "This host is already unlinked." : ""))),
             ...(disabled || (!outbound && fullAccessDisabled) ? [note(disabled || fullAccessDisabled)] : []));
