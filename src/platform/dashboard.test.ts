@@ -3404,9 +3404,22 @@ test("an unconfigured Semon integration shows optional states and generic plan a
   const [delivery, cost, quality] = analyticsPanelsOf(view);
   assert.match(previewText(delivery!), /Daily average/);
   assert.doesNotMatch(previewText(delivery!), /Dotted line/);
-  assert.match(previewText(cost!), /Live Semon Spend & Pricing Coverage No live Semon spend snapshot synced yet\./);
+  assert.match(previewText(cost!), /Semon · Not connected \(optional\)/);
+  assert.doesNotMatch(previewText(cost!), /Live Semon Spend & Pricing Coverage/);
   assert(cost!.querySelectorAll("h2").some(({ textContent }) => textContent === "Plan allocation"));
   assert.match(previewText(quality!), /Semon: Not connected \(optional\)/);
+
+  const connected = await previewFunctions(true, (path) => {
+    if (path === "/v1/semon/analytics") return { snapshots: [], completeness: {}, spend: null, checkpoints: null, tasks: null };
+    if (path === "/v1/dashboard" || path === "/v1/health/summary") {
+      return { ...Object(fixture.responseFor(path)), hasSemonDigest: false, sourceFreshness: [{ group: "semon" }] };
+    }
+    return fixture.responseFor(path);
+  }, { hash: "#analytics/cost", globals: fixture.globals });
+  await browserTurn();
+  const connectedCost = analyticsPanelsOf(connected.element("view"))[1];
+  assert.match(previewText(connectedCost!), /Live Semon Spend & Pricing Coverage No live Semon spend snapshot synced yet\./);
+  assert.doesNotMatch(previewText(connectedCost!), /\$52\.65/);
 });
 
 test("Analytics distinguishes an uncached Semon outage from a successful empty snapshot", async (t) => {
@@ -3432,7 +3445,7 @@ test("Analytics distinguishes an uncached Semon outage from a successful empty s
   failure = 404;
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
-  assert.match(previewText(cost!), /Live Semon Spend & Pricing Coverage No live Semon spend snapshot synced yet\./);
+  assert.doesNotMatch(previewText(cost!), /Live Semon Spend & Pricing Coverage/);
 });
 
 test("quality source freshness uses a seven-day threshold even with a cached stale flag", async () => {
@@ -7282,7 +7295,10 @@ test("spend views preserve each backing source's observation time and availabili
             assert.doesNotMatch(health, /as of|\bunpriced\b|\$/);
             assert.match(previewText(cost), /Spend by Lane Spend digest unavailable\..*Top Models Spend digest unavailable\..*By Route & Access Spend digest unavailable\..*Plan allocation Plan allocation unavailable\./);
           }
-          if (scenario === "empty") assert.match(previewText(cost), /No live Semon spend snapshot synced yet\./);
+          if (scenario === "empty") {
+            assert.match(previewText(cost), /Semon · Not connected \(optional\)/);
+            assert.doesNotMatch(previewText(cost), /\$52\.65/);
+          }
           else {
             const live = previewText(cost.querySelector(".live-semon-spend")!);
             assert.match(live, /Semon API snapshot 12 · as of 2026-12-04 14:18Z/);

@@ -4222,7 +4222,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       && !dashboard?.sourceFreshness?.some(({ group }) => group === "semon")
       && !data?.snapshots?.length && !data?.tasks && !data?.spend && !data?.checkpoints && !data?.completeness && !data?.pilotAttempts;
   }
-  function liveSemonSpend(semonResult) {
+  function liveSemonSpend(semonResult, notConnected) {
+    if (notConnected) return analyticsCard("Semon · Not connected (optional)");
     const title = "Live Semon Spend & Pricing Coverage";
     const spend = semonResult.data?.spend;
     if (!spend) return analyticsCard(title, note(semonResult.unavailable
@@ -4251,6 +4252,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const { spend: estimate, sourceFreshness } = dashboard;
     const { spend } = factory;
     const { digest } = cost;
+    const notConnected = semonNotConnected(dashboard, semonResult, digest);
     const exactCoverage = digest?.pricingCoverage?.exactPct;
     const exactShare = Number.isFinite(exactCoverage) ? `${number(exactCoverage)}% exact-priced` : null;
     const spendZone = factory.spendTimeZone ?? factory.timeZone ?? "UTC";
@@ -4309,7 +4311,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage)
           ? `Of all digest tokens priced by any method${exactShare ? ` · ${exactShare}` : ""} · ${digestWindow}${digestLabel ? " · " + digestLabel : ""}`
           : pricedShare === null ? "Unavailable" : `Of all recorded steps priced · ${rangeScope}`, { badge: pricingBadge })),
-      liveSemonSpend(semonResult),
+      ...(notConnected || semonResult.unavailable || (!semonResult.missing && semonResult.data)
+        ? [liveSemonSpend(semonResult, notConnected)] : []),
       analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
       ...(factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })]
