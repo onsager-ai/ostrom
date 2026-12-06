@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { existsSync } from "node:fs";
+import { isIP } from "node:net";
 import { hostname } from "node:os";
 import { resolve } from "node:path";
 import type { Readable } from "node:stream";
@@ -219,7 +220,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
       const switchFlag = name === "--dry-run" || name === "--browser" || name === "--posts-only" || name === "--pages-only" ||
         name === "--stdin-json" || name === "--pilot-attempts" || name === "--unread" || name === "--include-expired" || name === "--include-parked" ||
         name === "--active" || name === "--all" || name === "--full" ||
-        (name === "--summary" && factoryAnalytics) || name === "--local";
+        (name === "--summary" && factoryAnalytics) || name === "--local" || name === "--read-only";
       const value = equals < 0 ? (switchFlag ? "" : argv[++index]) : arg.slice(equals + 1);
       if (switchFlag && equals >= 0) throw new UsageError(`${name} takes no value`);
       if (value === undefined || (equals < 0 && value.startsWith("--"))) {
@@ -1146,11 +1147,18 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       if (db !== undefined) throw new UsageError("dashboard requires a Unix socket");
       const port = parseNumber(flags.get("--port"), "port") ?? 0;
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new UsageError("--port must be an integer from 0 to 65535");
+      const listenHost = (flags.get("--host") ?? env["OSTROM_DASHBOARD_HOST"])?.trim() || undefined;
+      const readOnly = flags.has("--read-only") || env["OSTROM_DASHBOARD_READONLY"] === "1";
       const publicUrl = flags.get("--public-url");
+      if (listenHost !== undefined && isIP(listenHost) === 0) throw new UsageError("--host must be an IP address");
+      if (listenHost !== undefined && listenHost !== "127.0.0.1" && listenHost !== "::1" && publicUrl === undefined) {
+        throw new UsageError("A non-loopback --host requires --public-url");
+      }
       const tokenFile = flags.get("--token-file");
       const teamDomain = flags.get("--cf-access-team-domain");
       const aud = flags.get("--cf-access-aud");
-      const hayekAud = flags.get("--hayek-cf-access-aud") ?? env["OSTROM_HAYEK_ACCESS_AUD"];
+      if (readOnly && flags.has("--hayek-cf-access-aud")) throw new UsageError("--read-only cannot be combined with --hayek-cf-access-aud");
+      const hayekAud = readOnly ? undefined : flags.get("--hayek-cf-access-aud") ?? env["OSTROM_HAYEK_ACCESS_AUD"];
       const hayekTeamDomain = env["OSTROM_HAYEK_ACCESS_TEAM_DOMAIN"]?.trim() || teamDomain || env["OSTROM_CF_ACCESS_TEAM_DOMAIN"]?.trim() || undefined;
       const reviewDir = (flags.get("--review-dir") ?? env["OSTROM_REVIEW_DIR"])?.trim() || undefined;
       const decisionOrigins = (flags.get("--allowed-decision-origins") ?? env["OSTROM_ALLOWED_DECISION_ORIGINS"] ?? "").trim();
@@ -1174,7 +1182,8 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         throw new UsageError("--public-url requires --token-file or Cloudflare Access");
       }
       const dashboard = await startPlatformDashboard({
-        socketPath: socket ?? defaultPlatformSocketPath(env), port, allowedDecisionOrigins,
+        socketPath: socket ?? defaultPlatformSocketPath(env), port, readOnly, allowedDecisionOrigins,
+        ...(listenHost !== undefined ? { listenHost } : {}),
         ...(publicUrl !== undefined ? { publicUrl } : {}),
         ...(tokenFile !== undefined ? { tokenFile } : {}),
         ...(reviewDir !== undefined ? { reviewDir: resolve(reviewDir) } : {}),
