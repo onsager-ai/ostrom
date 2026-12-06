@@ -11,7 +11,7 @@ import { runInNewContext } from "node:vm";
 import { createGunzip } from "node:zlib";
 
 import { adoptionSnapshot, publicationEvent } from "./adoption.fixture.ts";
-import { startPlatformApiServer } from "./api.ts";
+import { dispatchPlatformRequest, startPlatformApiServer } from "./api.ts";
 import { renderServiceWorker, startPlatformDashboard } from "./dashboard.ts";
 import { dashboardSpendWindows } from "./types.ts";
 import type { SourceFreshness } from "./freshness.ts";
@@ -19,6 +19,7 @@ import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adap
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
 import type { readSemonAnalytics } from "./semon-api.ts";
+import { semonCompletenessFixture } from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
 import type { AnalyticsSummary, AnalyticsSummaryResponse, SpendBucketRollup } from "./types.ts";
@@ -3795,6 +3796,10 @@ test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", a
         { bucket: "2026-12-03", pricedUsd: 250, costPerGoalDone: 125 },
       ] };
     }
+    if (resource === "/v1/dashboard") {
+      const dashboard = Object(ops.responseFor(resource));
+      return { ...dashboard, spend: { ...dashboard.spend, observedAt: now } };
+    }
     if (resource === "/v1/analytics/summary") return fixture.responseFor(path);
     return ops.responseFor(resource === "/v1/dashboard" || resource === "/v1/health/summary" ? resource : path);
   }, { hash: "#home", timeZone: "Asia/Shanghai", globals: fixture.globals });
@@ -3976,30 +3981,67 @@ test("missing and stale zero today spend show the last rollup instead of zero sp
   }
 });
 
-test("Analytics Cost shows consistent Today UTC spend for stale and fresh zero rollups", async (t) => {
-  const fixture = operationsFixture();
-  const now = Date.parse("2026-12-06T17:00:00Z");
-  class FixedDate extends Date { static override now() { return now; } }
-  for (const { stale, observedAt } of [
-    { stale: true, observedAt: "2026-12-06T10:00:00Z" },
-    { stale: false, observedAt: "2026-12-06T16:45:00Z" },
+test("Home and Analytics Cost use the metered rollup clock independently of Semon completeness", async (t) => {
+  const now = "2026-12-06T17:00:00.000Z";
+  for (const { name, observedAt, asOf, todayPricedUsd, missing } of [
+    { name: "stale zero with fresh completeness", observedAt: "2026-12-06T10:00:00.000Z",
+      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: 0, missing: "Not computed yet · last rollup 2026-12-06 10:00 UTC" },
+    { name: "fresh zero with stale completeness", observedAt: "2026-12-06T16:45:00.000Z",
+      asOf: "2026-12-06T10:00:00.000Z", todayPricedUsd: 0, missing: null },
+    { name: "no metered rollup with fresh completeness", observedAt: undefined,
+      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: null, missing: "Not computed yet" },
+    { name: "current rollup without buckets or a dashboard estimate", observedAt: "2026-12-06T10:00:00.000Z",
+      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: null, missing: "Not computed yet · last rollup 2026-12-06 10:00 UTC" },
+    { name: "prior-day rollup without buckets or a dashboard estimate", observedAt: "2026-12-05T23:00:00.000Z",
+      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: null, missing: "Not computed yet · last rollup 2026-12-05 23:00 UTC" },
   ]) {
-    await t.test(stale ? "stale zero" : "fresh measured zero", async () => {
+    await t.test(name, async (subtest) => {
+      subtest.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
+      const { store, responseFor, globals } = analyticsFixture(subtest, now);
+      const completeness = semonCompletenessFixture(now);
+      completeness.sources.codex = { last_ingest_utc: asOf, lag_minutes: (Date.parse(now) - Date.parse(asOf)) / 60_000 };
+      completeness.sources.antigravity = { ...completeness.sources.codex };
+      completeness.sources.claude = { ...completeness.sources.codex };
+      store.upsertSemonAnalyticsSnapshot({ endpoint: "completeness", schemaVersion: completeness.schema,
+        asiSnapshot: completeness.snapshot, generatedAt: now, fetchedAt: now, payloadJson: JSON.stringify(completeness) });
+      if (observedAt) {
+        store.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon",
+          since: `${observedAt.slice(0, 10)}T00:00:00.000Z`, until: observedAt, observedAt,
+          sessionCount: todayPricedUsd === null ? 0 : 1, unpricedCount: 0, incompleteCount: 0, usdEst: todayPricedUsd,
+          sourceReportedUsd: null, billedUsd: null, preferredUsd: todayPricedUsd, coverage: "complete", snapshotId: null, asOf: null,
+          ...(todayPricedUsd === null ? {} : { dashboardEstimate: { windows: dashboardSpendWindows(observedAt) } }),
+          buckets: todayPricedUsd === null ? [] : [{ granularity: "hour", bucket: observedAt.slice(0, 13),
+            source: "semon", pricedSteps: 1, unpricedSteps: 0, pricedUsd: todayPricedUsd, observedAt }],
+        });
+      }
+      const get = async (path: string) => {
+        const response = await dispatchPlatformRequest(store, "GET", path, async () => undefined);
+        assert.equal(response.status, 200, path);
+        return response.body;
+      };
+      const dashboard = await get("/v1/dashboard") as { spend: { asOf?: string; observedAt?: string } };
+      assert.equal(dashboard.spend.asOf, asOf);
+      assert.equal(dashboard.spend.observedAt, observedAt);
+      assert.equal(Object.hasOwn(dashboard.spend, "observedAt"), observedAt !== undefined);
+      const todayFactory = await get("/v1/factory?range=today") as { todayPricedUsd: number | null };
+      assert.equal(todayFactory.todayPricedUsd, todayPricedUsd);
+      const homeFactory = await get("/v1/factory?range=7d");
       const browser = await previewFunctions(true, (path) => {
-        const basePath = path.split("?")[0];
-        if (basePath === "/v1/dashboard") return { generatedAt: new Date(now).toISOString(), waits: [],
-          sourceFreshness: [], spend: { observedAt, asOf: observedAt, windows: [] } };
-        if (basePath === "/v1/factory") {
-          const factory = Object(fixture.responseFor(path));
-          return { ...factory, range: "today", granularity: "hour", timeZone: "UTC",
-            spendTimeZone: "UTC", todayTimeZone: "UTC", todaySpendDate: "2026-12-06", todayPricedUsd: 0,
-            spend: { ...factory.spend, pricedUsd: 0, costPerGoalDone: 0 },
-            spendSeries: [{ ...factory.series[0], bucket: observedAt.slice(0, 13), pricedUsd: 0, pricedSteps: 1 }] };
-        }
-        return fixture.responseFor(path);
-      }, { hash: "#analytics/cost?range=today", globals: { Date: FixedDate } });
+        if (path === "/v1/dashboard") return dashboard;
+        if (path === "/v1/factory?range=today") return todayFactory;
+        if (path === "/v1/factory?range=7d") return homeFactory;
+        return responseFor(path);
+      }, { hash: "#home", globals });
       await browserTurn();
-      const cost = analyticsPanelsOf(browser.element("view"))[1]!;
+      const view = browser.element("view");
+      const homeSpend = view.querySelectorAll(".pulse-stat-tile").find((node) => previewText(node).startsWith("Today's spend"));
+      assert(homeSpend);
+      if (missing) assert.equal(previewText(homeSpend), `Today's spend — ${missing}`);
+      else assert.match(previewText(homeSpend), /^Today's spend \$0\.00 Exact-priced only/);
+      browser.click(homeSpend);
+      await browserTurn();
+      assert(browser.calls.some(({ path }) => path === "/v1/factory?range=today"));
+      const cost = analyticsPanelsOf(view)[1]!;
       const card = (label: string) => {
         const cell = cost.querySelectorAll(".kpi-cell").find((node) => node.querySelector(".kpi-lbl")?.textContent === label);
         assert(cell, label);
@@ -4008,15 +4050,19 @@ test("Analytics Cost shows consistent Today UTC spend for stale and fresh zero r
       const today = card("Today's spend");
       const metered = card("Metered Spend");
       for (const cell of [today, metered]) {
-        assert.equal(cell.querySelector(".kpi-val")?.textContent, stale ? "—" : "$0.00");
-        if (!stale) assert.doesNotMatch(previewText(cell), /Not computed yet/);
+        assert.equal(cell.querySelector(".kpi-val")?.textContent, missing ? "—" : "$0.00");
+        if (!missing) assert.doesNotMatch(previewText(cell), /Not computed yet/);
       }
-      if (stale) {
-        const missing = "Not computed yet · last rollup 2026-12-06 10:00 UTC";
+      if (missing) {
         assert.equal(previewText(today), `Today's spend — ${missing}`);
         assert.equal(previewText(metered), `Metered Spend — ${missing} · Today · UTC`);
         assert.equal(previewText(card("Cost per goal done")), `Cost per goal done — ${missing}`);
       }
+      const health = cost.querySelector(".data-health");
+      assert(health);
+      assert.match(previewText(health), /All Rollup Windows & Data Health/);
+      assert.equal(health.querySelectorAll("h3").find(({ textContent }) => textContent.startsWith("Today"))?.textContent,
+        `Today (Dec 6 UTC, partial) · as of ${asOf.slice(11, 16)}Z${Date.parse(now) - Date.parse(asOf) > 6 * 60 * 60 * 1000 ? " · stale" : ""}`);
     });
   }
 });

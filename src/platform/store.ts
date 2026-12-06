@@ -4233,6 +4233,14 @@ export class PlatformStore {
       "SELECT max(observed_at) AS observedAt FROM spend_rollup WHERE source = 'semon'")?.observedAt ?? null;
   }
 
+  latestMeteredSpendAt(): string | null {
+    return this.get<{ observedAt: string | null }>(`SELECT max(observedAt) AS observedAt FROM (
+      SELECT max(observed_at) AS observedAt FROM spend_rollup WHERE source = 'semon' AND scope_kind = 'team'
+      UNION ALL
+      SELECT max(observed_at) AS observedAt FROM spend_bucket_rollup WHERE source = 'semon'
+    )`)?.observedAt ?? null;
+  }
+
   markSemonRefreshFailed(sessionUids: readonly string[]): void {
     this.db.prepare(`UPDATE spend_snapshot SET refresh_failed = 1
       WHERE source = 'semon' AND session_uid IN (SELECT value FROM json_each(?))`)
