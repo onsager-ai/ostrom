@@ -3,6 +3,7 @@ import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
 import { isAdoptionDay, offsetDay } from "./adoption.ts";
+import { parseBillingHeadline, parseQuotaHeadroom, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
 import type { PlatformStore } from "./store.ts";
 import type { Lane, OwnerInteractionCounts } from "./types.ts";
 
@@ -124,8 +125,7 @@ const costFields = {
   total_tokens: count, unpriced_tokens: count, priced_steps: count, unpriced_steps: count,
 };
 const cost = fields(costFields);
-const spend = fields({
-  schema: oneOf("semon-analytics-spend/v1"),
+const spendFields = {
   date_utc: day, generated_at_utc: timestamp, snapshot: nonempty, asi_schema_version: optional(count),
   totals: fields({
     today: cost, "24h": cost, "7d": cost, "30d": cost, same_time_yesterday: optional(cost),
@@ -136,14 +136,11 @@ const spend = fields({
       exact_plus_proxy_projected_vs_7d_ratio: nullable(amount),
     })),
   }),
-  pricing_coverage: fields({ today: coverage, prev_7d: coverage }),
   freshness: fields({
     date_utc: day, generated_at_utc: timestamp, latest_activity_utc: nullable(timestamp),
     latest_step_utc: nullable(timestamp), latest_turn_utc: nullable(timestamp), elapsed_day_fraction: nullable(fraction),
   }),
   completeness: optional(completeness),
-  by_lane: rows(fields({ lane: string, ...costFields })),
-  by_harness_model: rows(fields({ harness: nonempty, model: nullable(string), ...costFields })),
   buckets: fields({ hourly_48h: rows(fields({ bucket: hour, ...costFields })), daily_90d: rows(fields({ bucket: day, ...costFields })) }),
   antigravity_quota: fields({
     source: oneOf("cache", "unavailable"), fetched_at_utc: nullable(timestamp), stale: bool,
@@ -153,7 +150,81 @@ const spend = fields({
       used_pct: percent, reset_time: nullable(timestamp),
     })) })),
   }),
+};
+const spendV1 = fields({
+  schema: oneOf("semon-analytics-spend/v1"),
+  ...spendFields,
+  pricing_coverage: fields({ today: coverage, prev_7d: coverage }),
+  by_lane: rows(fields({ lane: string, ...costFields })),
+  by_harness_model: rows(fields({ harness: nonempty, model: nullable(string), ...costFields })),
 });
+
+// Spend v2 from onsager-ai/semon@c6aae69b7, analytics_spend.rs and analytics_spend_window.rs.
+function entries<T>(validate: Validate<T>): Validate<Record<string, T>> {
+  return (value, at, invalid) => Object.fromEntries(Object.entries(record(value, at, invalid))
+    .map(([key, entry]) => [key, validate(entry, `${at}.${key}`, invalid)]));
+}
+
+const usdRange = checked((value): value is [number, number] => Array.isArray(value) && value.length === 2
+  && value.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0));
+const estimates = { usd_est: nullable(amount), usd_range: nullable(usdRange) };
+const methods = entries(fields({ tokens: count, ...estimates }));
+const coverageV2 = fields({
+  total_tokens: count, priced_tokens: count, unpriced_tokens: count, unpriced_pct: percent, priced_pct: percent,
+  exact_tokens: count, exact_pct: percent, proxy_tokens: count, proxy_pct: percent, range_tokens: count, range_pct: percent,
+  priced_steps: optional(count), unpriced_steps: optional(count), by_method: methods, unpriced_by_cause: entries(count),
+});
+const laneV2 = { lane: string, ...costFields, ...estimates, prev_7d_daily_avg_usd: nullable(amount) };
+const modelV2 = { harness: nonempty, model: nullable(string), cache_unknown: bool, ...costFields, ...estimates, prev_7d_daily_avg_usd: nullable(amount) };
+const windowBucket = checked((value): value is string => isAdoptionDay(value) || typeof value === "string"
+  && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3])(?::00)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)
+  && isAdoptionDay(value.slice(0, 10)));
+function billingField<T>(parse: (value: unknown) => T): Validate<T> {
+  return (value, at, invalid) => {
+    try {
+      return parse(value);
+    } catch (error) {
+      if (error instanceof SemonDigestCostValidationError) return invalid(at);
+      throw error;
+    }
+  };
+}
+const spendV2 = fields({
+  schema: oneOf("semon-analytics-spend/v2"),
+  ...spendFields,
+  pricing_coverage: fields({ today: coverageV2, prev_7d: coverageV2 }),
+  window: fields({
+    range: nullable(oneOf("today", "7d", "30d", "90d")), from_date: day, to_date: day,
+    granularity: oneOf("hour", "day"), tz: nonempty, current: cost, prior_comparable: cost,
+    buckets: rows(fields({ bucket: windowBucket, exact_usd: amount, metered_exact_plus_proxy_usd: amount,
+      antigravity_list_usd: amount, exact_plus_proxy_usd: amount, total_tokens: count, partial: bool })),
+    by_lane: rows(fields({ ...laneV2, prior_exact_usd: amount })),
+    by_harness_model: rows(fields({ ...modelV2, prior_exact_usd: amount })),
+  }),
+  by_lane: rows(fields(laneV2)),
+  by_harness_model: rows(fields(modelV2)),
+  by_route: rows(fields({ route: nonempty, access: nonempty, calls: count, tokens: count, ...estimates, by_method: methods })),
+  top_drivers_today: rows(fields({ lane: string, harness: nonempty, model: string, total_tokens: count, tokens: count, ...estimates })),
+  billing_headline: billingField(parseBillingHeadline),
+  quota_headroom: billingField(parseQuotaHeadroom),
+  digest: fields({
+    kiro_range: fields({ today_tokens: count, today_usd_midpoint: nullable(amount), today_usd_range: nullable(usdRange),
+      prev_7d_daily_tokens: amount, prev_7d_daily_usd_midpoint: nullable(amount), prev_7d_daily_usd_range: nullable(usdRange),
+      by_day: entries(fields(estimates)), excluded_from_ratio: bool }),
+    eod_note: string, markdown_lines: rows(string),
+  }),
+});
+export type SemonSpendV2 = ReturnType<typeof spendV2>;
+
+export function parseSemonSpendV2(value: unknown): SemonSpendV2 {
+  return spendV2(value, "", (at) => { throw new SemonApiValidationError("spend", `invalid ${at || "response"}`); });
+}
+
+const spend: Validate<ReturnType<typeof spendV1> | SemonSpendV2> = (value, at, invalid) => {
+  const row = record(value, at, invalid);
+  const schema = oneOf("semon-analytics-spend/v1", "semon-analytics-spend/v2")(row.schema, "schema", invalid);
+  return (schema === "semon-analytics-spend/v2" ? spendV2 : spendV1)(value, at, invalid);
+};
 
 const pilotCounts = { confirmed: count, provisional: count, inFlight: count };
 const outcomeCounts = fields({
@@ -347,7 +418,7 @@ function selectedEndpoints(value: unknown): readonly SemonEndpoint[] {
   return names as SemonEndpoint[];
 }
 
-async function readToken(path: string): Promise<string> {
+export async function readSemonReadToken(path: string): Promise<string> {
   try {
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
@@ -366,6 +437,16 @@ async function readToken(path: string): Promise<string> {
   }
 }
 
+export function semonOrigin(baseUrl: unknown, allowTestLoopback: boolean): URL {
+  const url = typeof baseUrl === "string" && /^https?:\/\/[^/?#@\\\s]+\/?$/.test(baseUrl) ? URL.parse(baseUrl) : null;
+  const testLoopback = allowTestLoopback && url?.protocol === "http:" &&
+    (url.hostname === "localhost" || url.hostname === "127.0.0.1");
+  if (url === null || (url.protocol !== "https:" && !testLoopback)) {
+    throw new SemonSyncConfigError("baseUrl must be an HTTPS origin");
+  }
+  return url;
+}
+
 async function syncConfig(input: unknown, fetcher: typeof fetch) {
   const { baseUrl, tokenFile, endpoints, ...extra } = record(input, "", () => {
     throw new SemonSyncConfigError("expected Semon sync options as a JSON object");
@@ -374,14 +455,9 @@ async function syncConfig(input: unknown, fetcher: typeof fetch) {
   if (typeof tokenFile !== "string" || !isAbsolute(tokenFile) || tokenFile.includes("\0")) {
     throw new SemonSyncConfigError("tokenFile must be an absolute path");
   }
-  const url = typeof baseUrl === "string" && /^https?:\/\/[^/?#@\\\s]+\/?$/.test(baseUrl) ? URL.parse(baseUrl) : null;
-  const testLoopback = fetcher !== fetch && url?.protocol === "http:" &&
-    (url.hostname === "localhost" || url.hostname === "127.0.0.1");
-  if (url === null || (url.protocol !== "https:" && !testLoopback)) {
-    throw new SemonSyncConfigError("baseUrl must be an HTTPS origin");
-  }
+  const url = semonOrigin(baseUrl, fetcher !== fetch);
   const selected = selectedEndpoints(endpoints);
-  return { url, endpoints: selected, token: await readToken(tokenFile) };
+  return { url, endpoints: selected, token: await readSemonReadToken(tokenFile) };
 }
 
 export async function dryRunSemonAnalytics(input: unknown, fetcher = fetch) {
@@ -390,7 +466,7 @@ export async function dryRunSemonAnalytics(input: unknown, fetcher = fetch) {
 }
 
 async function fetchReport(endpoint: SemonEndpoint, url: URL, token: string, fetcher: typeof fetch) {
-  const signal = AbortSignal.timeout(15_000);
+  const signal = AbortSignal.timeout(30_000);
   let response: Response;
   try {
     response = await fetcher(new URL(endpointPaths[endpoint], url), {
@@ -469,7 +545,7 @@ function summarizeTasks(store: PlatformStore, report: SemonTasks) {
   };
 }
 
-export function readSemonAnalytics(store: PlatformStore) {
+export function readSemonAnalytics(store: PlatformStore, liveSpend?: SemonSpendV2 | null) {
   const snapshots = store.listSemonAnalyticsSnapshots();
   const payload = (endpoint: SemonEndpoint): unknown =>
     JSON.parse(snapshots.find((snapshot) => snapshot.endpoint === endpoint)?.payloadJson ?? "null");
@@ -477,13 +553,13 @@ export function readSemonAnalytics(store: PlatformStore) {
   const rawPilot = payload("pilot-attempts");
   const rawCheckpoints = payload("checkpoints");
   const rawTasks = payload("tasks");
-  const rawSpend = payload("spend");
   const report = rawCompleteness === null ? null : parseSemonAnalytics("completeness", rawCompleteness);
   const pilot = rawPilot === null ? null : parseSemonAnalytics("pilot-attempts", rawPilot);
   const checkpointReport = rawCheckpoints === null ? null : parseSemonAnalytics("checkpoints", rawCheckpoints);
-  const spendReport = rawSpend === null ? null : parseSemonAnalytics("spend", rawSpend);
+  const rawSpend = liveSpend === undefined ? payload("spend") : null;
+  const spendReport = rawSpend === null ? liveSpend ?? null : parseSemonAnalytics("spend", rawSpend);
   return {
-    snapshots: snapshots.map(metadata),
+    snapshots: snapshots.filter(({ endpoint }) => liveSpend === undefined || endpoint !== "spend").map(metadata),
     completeness: report === null ? null : {
       ...report, t3_sources: report.t3_sources.slice(0, 100), by_host_provider: report.by_host_provider?.slice(0, 100),
     },
@@ -572,7 +648,8 @@ export async function syncSemonAnalytics(
   }));
   const parity = reports.flatMap(({ report }) => {
     switch (report.schema) {
-      case "semon-analytics-spend/v1": return [spendParity(store, report, fetchedAt)];
+      case "semon-analytics-spend/v1":
+      case "semon-analytics-spend/v2": return [spendParity(store, report, fetchedAt)];
       case "semon-owner-interactions/v1": return [ownerInteractionParity(store, report, fetchedAt)];
       default: return [];
     }

@@ -168,7 +168,8 @@ function checkpointFreshness(checkpoints: SemonCheckpoints, now: Date | string, 
 
 export function readSemonFreshness(store: PlatformStore, now: Date | string,
   report = store.latestSemonDigestCost(new Date(now).toISOString()), live = readLiveSemonCompleteness(store, report),
-  checkpoints = readLiveSemonCheckpoints(store, report), thresholdMs = semonStaleThresholdMs()): SourceFreshness[] {
+  checkpoints = readLiveSemonCheckpoints(store, report), thresholdMs = semonStaleThresholdMs(),
+  liveSpendAt?: string | null): SourceFreshness[] {
   const fallback = live === null ? semonSourceFreshness(report, now) : liveSemonSourceFreshness(live, now, thresholdMs);
   const entries = new Map((checkpoints === null ? fallback : checkpointFreshness(checkpoints, now, thresholdMs))
     .map((entry) => [entry.key, entry]));
@@ -178,6 +179,11 @@ export function readSemonFreshness(store: PlatformStore, now: Date | string,
         entries.set(entry.key, entry);
       }
     }
+  }
+  if (liveSpendAt !== undefined) {
+    const spend = sourceFreshness("semon:spend", "Semon · Spend", "semon", liveSpendAt, now, null, thresholdMs);
+    entries.set(spend.key, spend);
+    return [...entries.values()];
   }
   const rollupAt = store.latestSemonSpendRollupAt();
   const spendSnapshot = store.getSemonAnalyticsSnapshot("spend");

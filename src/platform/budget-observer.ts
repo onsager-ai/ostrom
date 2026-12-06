@@ -10,7 +10,9 @@ type SpendSummary = Omit<ReturnType<PlatformStore["summarizeSpend"]>, "coverage"
   observedAt?: string;
   asOf?: string | null;
   snapshotId?: string | null;
+  pricedSteps?: number;
 };
+export type SpendSummaryReader = (filter: SpendSummaryFilter) => SpendSummary;
 
 export function readSpendSummary(store: PlatformStore, filter: SpendSummaryFilter, now: Date | string,
   { rollupOnly = false }: { rollupOnly?: boolean } = {}): SpendSummary {
@@ -41,11 +43,12 @@ export function readSpendSummary(store: PlatformStore, filter: SpendSummaryFilte
   };
 }
 
-export function readBudgetsAndSpend(store: PlatformStore, now: Date | string) {
-  const budgets = store.listBudgets().map((budget) => ({ ...budget, spend: readSpendSummary(store, {
+export function readBudgetsAndSpend(store: PlatformStore, now: Date | string,
+  readSpend: SpendSummaryReader = (filter) => readSpendSummary(store, filter, now)) {
+  const budgets = store.listBudgets().map((budget) => ({ ...budget, spend: readSpend({
     scopeKind: budget.scopeKind, scopeId: budget.scopeId, period: budget.period, source: budget.spendSource,
-  }, now) }));
-  const team = readSpendSummary(store, { scopeKind: "team", scopeId: null, period: "monthly", source: "semon" }, now);
+  }) }));
+  const team = readSpend({ scopeKind: "team", scopeId: null, period: "monthly", source: "semon" });
   return { budgets, spend: team };
 }
 

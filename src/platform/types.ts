@@ -605,13 +605,14 @@ export type FactoryBucket = FactoryInteractionTotals & Pick<FactoryDay, "mergedP
   bucket: string;
   label: string;
   pricedUsd: number | null;
+  spendObservedAt?: string | null;
   pricedSteps: number | null;
   unpricedSteps: number | null;
   costPerGoalDone: number | null;
   costPerMergedPr: number | null;
 };
 
-export const factoryRanges = ["today", "24h", "7d", "14d", "30d"] as const;
+export const factoryRanges = ["today", "24h", "7d", "14d", "30d", "90d"] as const;
 export const factoryGranularities = ["hour", "day"] as const;
 export interface FactoryRangeOptions {
   range?: string;
@@ -627,7 +628,7 @@ export interface CalendarZone {
 }
 
 export type FactorySpendBucket = Pick<FactoryBucket, "bucket" | "label" | "pricedUsd" | "pricedSteps" | "unpricedSteps"
-  | "completedGoals" | "mergedPrs" | "costPerGoalDone" | "costPerMergedPr"> & { partial: boolean };
+  | "spendObservedAt" | "completedGoals" | "mergedPrs" | "costPerGoalDone" | "costPerMergedPr"> & { partial: boolean };
 
 export interface FactoryRangeMetrics extends CalendarZone {
   range: typeof factoryRanges[number] | "custom";
@@ -687,9 +688,9 @@ export interface AnalyticsSpendDigest {
     rangePct: number | null;
     unpricedPct: number | null;
   } | null;
-  byLane: { lane: string; todayUsd: number; prev7dDailyAvgUsd: number | null }[];
-  byModel: { harness: string; model: string; todayUsd: number; prev7dDailyAvgUsd: number | null }[];
-  byRoute: { route: string; access: string; calls: number; todayUsd: number }[];
+  byLane: { lane: string; todayUsd: number | null; prev7dDailyAvgUsd: number | null }[];
+  byModel: { harness: string; model: string; todayUsd: number | null; prev7dDailyAvgUsd: number | null }[];
+  byRoute: { route: string; access: string; calls: number; todayUsd: number | null }[];
   antigravityQuota: { quotaPct: number | null; limitHits24h: number | null; nextWeeklyResetUtc: string | null } | null;
 }
 
@@ -714,8 +715,9 @@ export interface AnalyticsFeedbackLoops {
   dispatchToMerge: FeedbackLoopMetric;
 }
 
-export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "from" | "to" | "granularity" | "timeZone" | "timeZoneOffset" | "spendTimeZone"> {
-  spend: Pick<FactoryRangeMetrics["spend"], "rollupPaused" | "observedAt">;
+export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "from" | "to" | "granularity" | "timeZone" | "timeZoneOffset" | "spendTimeZone">,
+  Partial<Pick<FactoryRangeMetrics, "todayPricedUsd" | "series" | "spendSeries">> {
+  spend: Pick<FactoryRangeMetrics["spend"], "rollupPaused" | "observedAt"> & Partial<FactoryRangeMetrics["spend"]>;
   delivery: {
     priorRange: { from: string; to: string; series: FactorySeriesBucket[]; spendTimeZone?: string } | null;
     completeDelta: {
@@ -746,7 +748,7 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
     completeDelta: {
       completeDays: number;
       completeHours?: number;
-      comparisonBasis?: "same_time_yesterday";
+      comparisonBasis?: "same_time_yesterday" | "semon_window";
       pricedUsd: number | null;
       priorPricedUsd: number | null;
       costPerGoalDone: number | null;
