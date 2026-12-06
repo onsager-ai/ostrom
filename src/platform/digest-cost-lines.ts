@@ -28,21 +28,24 @@ function billingHeadlineLines(
 ): string[] {
   const missingBaselineRoutes = cash.routes.filter((row) => row.prev_7d_daily_avg_usd === null);
   const matchedBaselineRoutes = cash.routes.filter((row) => row.prev_7d_daily_avg_usd !== null);
+  const activeMatchedRoutes = matchedBaselineRoutes.filter((row) => row.today_usd !== null && row.today_usd > 0);
   const cashToday = headlineUsd(cash.today_usd);
   let cashHeadline = `**Metered cash (access=api)** · ${date} UTC`;
   if (cash.prev_7d_daily_avg_usd === null) {
     cashHeadline += ` · ${cashToday} today (7-day baseline unavailable)`;
-  } else if (missingBaselineRoutes.length > 0) {
+  } else if (cash.routes.length === 0 && (cash.today_usd === null || cash.today_usd > 0)) {
+    cashHeadline += ` · ${cashToday} today · comparable 7-day baseline unavailable (route coverage not reported)`;
+  } else if (missingBaselineRoutes.length === 0) {
+    cashHeadline += ` vs prior 7-day daily average · ${dailyComparison(cash.today_usd, cash.prev_7d_daily_avg_usd)}`;
+  } else {
     const missingLabel = missingBaselineRoutes.map((row) => clean(row.route)).join(", ");
-    if (matchedBaselineRoutes.length === 0) {
+    if (activeMatchedRoutes.length === 0) {
       cashHeadline += ` · ${cashToday} today · comparable 7-day baseline unavailable (${missingLabel} baseline unavailable)`;
     } else {
       const matchedLabel = matchedBaselineRoutes.map((row) => clean(row.route)).join(", ");
       cashHeadline += ` · ${cashToday} today across ${cash.routes.length} routes · partial 7-day baseline `
         + `${headlineUsd(cash.prev_7d_daily_avg_usd)}/day (${matchedLabel} only; ${missingLabel} baseline unavailable)`;
     }
-  } else {
-    cashHeadline += ` vs prior 7-day daily average · ${dailyComparison(cash.today_usd, cash.prev_7d_daily_avg_usd)}`;
   }
   const routes = cash.routes.map((row) => `${clean(row.route)} ${row.prev_7d_daily_avg_usd === null
     ? `${headlineUsd(row.today_usd)} (baseline unavailable)` : dailyComparison(row.today_usd, row.prev_7d_daily_avg_usd)}`);
