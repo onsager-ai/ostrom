@@ -50,7 +50,7 @@
   --trend-interactions: light-dark(#764f00, #e6ca53);
   --trend-spend: light-dark(#a3407a, #ef9bce);
   --trend-unit: light-dark(#475c9e, #99b5ff);
-  --tabbar: 49px;
+  --tabbar: 56px;
   --card-radius: 14px;
   --radius-row: 10px;
   --pill: 9999px;
@@ -1059,6 +1059,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 }
 @media (width < 1024px) {
   :root { --tabbar-inset: env(safe-area-inset-bottom, 0px) }
+  :root[data-qa-tabbar-cap="14"] { --tabbar-inset: min(env(safe-area-inset-bottom, 0px), 14px) }
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); min-height: 100% }
   .app > div { padding-top: calc(env(safe-area-inset-top, 0px) + 56px) }
   .sidebar, .rail-toggle, .topbar-right { display: none }
@@ -1066,16 +1067,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     display: grid; position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; width: 100%;
     grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); align-items: center; gap: 2px;
     height: auto; min-height: 0;
-    padding: 4px max(12px, env(safe-area-inset-right, 0px)) var(--tabbar-inset) max(12px, env(safe-area-inset-left, 0px));
+    padding: 4px max(12px, env(safe-area-inset-right, 0px)) calc(4px + var(--tabbar-inset)) max(12px, env(safe-area-inset-left, 0px));
     border-radius: 0; border: 0; border-top: 1px solid var(--glass-line); background: var(--surface);
   }
   .mobile-bar .nav-btn {
-    position: relative; display: grid; place-items: center;
-    height: 44px; min-height: 44px; padding: 0; color: var(--ink);
+    position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    height: 48px; min-height: 48px; padding: 4px 2px; color: var(--ink);
   }
   .mobile-bar .nav-btn[aria-current="page"] { background: var(--nav-selection); color: var(--contrast) }
-  .mobile-bar .icon { width: 24px; height: 24px }
-  .mobile-bar .nav-badge { position: absolute; top: calc(50% - 12px); right: calc(50% - 16px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); color: transparent; overflow: hidden; box-shadow: 0 0 0 2px var(--surface) }
+  .mobile-bar .icon { width: 20px; height: 20px }
+  .mobile-bar button.nav-btn .icon { width: 24px; height: 24px }
+  .mobile-bar .mobile-tab-label { font-size: 13px; line-height: 1.1; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100% }
+  .mobile-bar .nav-badge { position: absolute; top: 4px; right: calc(50% - 14px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); color: transparent; overflow: hidden; box-shadow: 0 0 0 2px var(--surface) }
   .mobile-bar .nav-badge:empty { display: none }
   #more-popover:not([hidden]) {
     display: grid; position: fixed; z-index: 9; bottom: calc(var(--tabbar) + var(--tabbar-inset) + 8px);
@@ -1271,6 +1274,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 <p id="toast" class="toast" role="status" hidden></p>
 <script type="module">
   const rootDataset = document.documentElement.dataset;
+  if (new URLSearchParams(location.search).get("qa_tabbar_cap") === "14"
+    || new URLSearchParams((location.hash.split("?")[1] ?? "")).get("qa_tabbar_cap") === "14") {
+    rootDataset.qaTabbarCap = "14";
+  }
   const keyboardInput = () => rootDataset.inputModality === "keyboard";
   const markPointerInput = () => { rootDataset.inputModality = "pointer"; };
   markPointerInput();
@@ -2204,8 +2211,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       item.title = label;
       item.setAttribute("aria-label", label);
       if (page === "analytics") item.dataset.tab = page;
-      item.append(icon(page === "analytics" ? "factory" : page));
-      if (id !== "mobile-nav") item.append(el("span", label, "rail-label"));
+      const pageIcon = icon(page === "analytics" ? "factory" : page);
+      if (id === "mobile-nav") pageIcon.setAttribute("data-ui-icon", "ostrom");
+      item.append(pageIcon);
+      if (id === "mobile-nav") {
+        const text = el("span", label, "mobile-tab-label");
+        text.setAttribute("data-ui-label", "");
+        item.append(text);
+      } else item.append(el("span", label, "rail-label"));
       if (page === "home") {
         badge.setAttribute("aria-hidden", "true");
         item.append(badge);
@@ -2218,7 +2231,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const moreButton = button("", () => morePopover.hidden ? moreMenu.open() : moreMenu.close(true), "nav-btn");
   moreButton.title = "More";
   moreButton.setAttribute("aria-label", "More");
-  moreButton.append(icon("more"));
+  const moreIcon = icon("more");
+  moreIcon.setAttribute("data-ui-icon", "ostrom");
+  moreButton.append(moreIcon);
   byId("mobile-nav").append(moreButton);
   const moreLinks = Object.fromEntries(secondaryPages.map((page) => {
     const item = link("", `#${page}`);
