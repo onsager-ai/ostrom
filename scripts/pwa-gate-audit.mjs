@@ -325,7 +325,7 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
     }
     const info = page.getByRole("button", { name: "About this tab" });
     await info.click();
-    await inspectTab("Delivery · about this tab");
+    await inspectTab("Delivery · tab information");
     await info.click();
   }
   await selectRange("Custom");
