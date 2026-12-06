@@ -1,3 +1,4 @@
+import { spendRollupPaused } from "./spend-rollup-status.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
@@ -3878,7 +3879,7 @@ export class PlatformStore {
         ...(spendSeries ? { spendSeries } : {}),
         s5BaselinePerDay: promptBaseline?.perDay ?? null, s5BaselineLabel: promptBaseline?.label ?? null,
         s5BaselinePerBucket: promptBaseline === null ? null : hourly ? round1(promptBaseline.perDay / 24) : promptBaseline.perDay,
-        spend: { pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
+        spend: { rollupPaused: spendRollupPaused(), observedAt: this.latestMeteredSpendAt(), pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
           costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, spendGoals),
           costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, spendMergedPrs),
           bucketsWithSpend, bucketsMissingSpend, partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0,
@@ -3955,7 +3956,7 @@ export class PlatformStore {
       new Date(Math.min(Date.parse(to), now + 1)).toISOString(), from, priorTo);
       const digest = this.get<{ payload_json: string }>("SELECT payload_json FROM spend_digest_readout ORDER BY date_utc DESC LIMIT 1");
       return {
-        range, from, to, granularity, timeZone, timeZoneOffset, spendTimeZone, delivery: { priorRange, completeDelta, mergedPrsByRepo },
+        range, from, to, granularity, timeZone, timeZoneOffset, spendTimeZone, spend: { rollupPaused: current.spend.rollupPaused, observedAt: current.spend.observedAt }, delivery: { priorRange, completeDelta, mergedPrsByRepo },
         cost: { digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))),
           completeDelta: costDelta, todayCompare: this.analyticsTodaySpend(now) },
         quality: this.readAnalyticsQuality(from, to, priorFrom, priorTo),

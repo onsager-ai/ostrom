@@ -1,5 +1,6 @@
 import { adoptionValue, pageViewTableRows, publishedPostLines } from "./adoption.ts";
 import type { PlatformDisplayConfig } from "./config.ts";
+import { pausedRollupLabel } from "./spend-rollup-status.ts";
 import { digestCostLines } from "./digest-cost-lines.ts";
 import { isChiefPmTriageAlert, isDigestReminderAlert, isLaneManagerAlert, isOwnerPageAlert,
   ownerQuestionCardsByDay as questionCardsByDay, pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
@@ -29,7 +30,8 @@ function spendLine(spend: ReturnType<typeof readPlatformHealth>["spend"]): strin
     + `Billed USD ${spend.billedUsd ?? "unknown"} · Coverage ${markdownText(spend.coverage ?? "unknown")} · `
     + `${unpriced} · `
     + `${spend.unlinkedRunCount} unlinked runs · ${spend.missingSnapshotCount} runs missing a snapshot · `
-    + `${spend.staleSnapshotCount} stale snapshots`;
+    + `${spend.staleSnapshotCount} stale snapshots`
+    + (spend.rollupPaused ? ` · ${pausedRollupLabel(spend.observedAt)}` : "");
 }
 
 function bullets(lines: string[]): string {
