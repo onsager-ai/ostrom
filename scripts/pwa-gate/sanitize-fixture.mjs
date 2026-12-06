@@ -203,7 +203,7 @@ const spend = {
   scopeKind: scope, scopeId: laneId, period, source: choices("semon", "magpie"),
   status: choices("available", "unavailable"), coverage: choices("full", "partial", "none", "unavailable"),
   ...fields("since until observedAt asOf", date),
-  ...fields("usdEst preferredUsd billedUsd sourceReportedUsd sessionCount unpricedCount incompleteCount", count),
+  ...fields("usdEst preferredUsd billedUsd sourceReportedUsd sessionCount unpricedCount incompleteCount pricedSteps", count),
   providerFreshness: [freshness],
 };
 const budget = {
@@ -213,10 +213,11 @@ const budget = {
 const totals = ["ownerInteractions", "decisionPrompts", "typedMessages", "cardAnswers", "cardPrompts",
   "mergedPrs", "completedGoals"].join(" ");
 const bucket = {
-  bucket: date, label: date, partial: flag, ...fields(totals + " pricedUsd pricedSteps unpricedSteps costPerGoalDone costPerMergedPr", count),
+  bucket: date, label: date, partial: flag, spendObservedAt: date,
+  ...fields(totals + " pricedUsd pricedSteps unpricedSteps costPerGoalDone costPerMergedPr", count),
 };
 const rangeInfo = {
-  range: choices("today", "24h", "7d", "14d", "30d", "custom"), from: date, to: date, granularity: choices("day", "hour"),
+  range: choices("today", "24h", "7d", "14d", "30d", "90d", "custom"), from: date, to: date, granularity: choices("day", "hour"),
   timeZone: literal(timeZone), timeZoneOffset: literal("+08:00"), spendTimeZone: choices("UTC", timeZone),
 };
 const factory = {
@@ -333,7 +334,7 @@ const adoption = {
 const dayCount = { day: date, count };
 const availabilityWindow = fields("uptimePct samples failures", count);
 const planSpend = {
-  planName: literal("Google AI Ultra"), method: choices("plan-amortized"),
+  planName: literal("Google AI Ultra"), method: choices("plan-amortized"), observedAt: date,
   ...fields("monthlyUsd dailyUsd todayUsd", count),
 };
 const health = {

@@ -125,7 +125,7 @@ function dailyUsd(row: Record<string, unknown>, path: string) {
   };
 }
 
-function parseBillingHeadline(value: unknown) {
+export function parseBillingHeadline(value: unknown) {
   const path = "billing_headline";
   const headline = record(value, path);
   const cashPath = `${path}.metered_cash`;
@@ -164,7 +164,7 @@ function parseBillingHeadline(value: unknown) {
   };
 }
 
-function parseQuotaHeadroom(value: unknown) {
+export function parseQuotaHeadroom(value: unknown) {
   return rows(value, "quota_headroom", (row, path) => ({
     ...row,
     provider: field(row, "provider", text, path),
@@ -269,7 +269,7 @@ function numericField(value: unknown, accepts: (value: unknown) => value is numb
 }
 
 function analyticsModels(rows: SemonDigestCost["by_harness_model"]): AnalyticsSpendDigest["byModel"] {
-  const models = new Map<string, AnalyticsSpendDigest["byModel"][number]>();
+  const models = new Map<string, AnalyticsSpendDigest["byModel"][number] & { todayUsd: number }>();
   for (const { harness, model, usd_est, prev_7d_daily_avg } of rows) {
     // The digest can split one harness/model by whether cache usage is known.
     const key = JSON.stringify([harness, model]);
@@ -314,11 +314,11 @@ export function analyticsSpendDigest(report: SemonDigestCost): AnalyticsSpendDig
       rangePct: numericField(coverage["range_pct"], percent),
       unpricedPct: numericField(coverage["unpriced_pct"], percent),
     },
-    byLane: report.by_lane.flatMap(({ lane, usd_est, prev_7d_daily_avg }): AnalyticsSpendDigest["byLane"] =>
+    byLane: report.by_lane.flatMap(({ lane, usd_est, prev_7d_daily_avg }) =>
       usd_est !== null && usd_est > 0 ? [{ lane, todayUsd: usd_est, prev7dDailyAvgUsd: prev_7d_daily_avg.usd_est }] : [])
       .sort((a, b): number => b.todayUsd - a.todayUsd).slice(0, 10),
     byModel: analyticsModels(report.by_harness_model),
-    byRoute: routeRows.flatMap((value): AnalyticsSpendDigest["byRoute"] => {
+    byRoute: routeRows.flatMap((value) => {
       const row = analyticsObject(value);
       if (row === null) return [];
       const { route, access, calls, usd_est } = row;
@@ -350,5 +350,6 @@ export function semonPlanSpend(report: SemonDigestCost | null, day: string) {
 
 export function semonDashboardPlanSpend(report: SemonDigestCost | null, day: string) {
   const plan = planSpendForDay(report, day);
-  return plan?.monthlyUsd == null ? null : { ...plan, planName: plan.name, monthlyUsd: plan.monthlyUsd };
+  return plan?.monthlyUsd == null ? null : { ...plan, planName: plan.name, monthlyUsd: plan.monthlyUsd,
+    observedAt: report?.generated_at_utc };
 }

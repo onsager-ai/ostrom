@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+
+import { startPlatformApiServer } from "../../src/platform/api.ts";
+import { startPlatformDashboard } from "../../src/platform/dashboard.ts";
+import { semonFixtureToken, semonSpendV2Fixture } from "../../src/platform/semon-api.fixture.ts";
+import { PlatformStore } from "../../src/platform/store.ts";
+
+// DUHEM_SIDECAR_DIR=... node --test scripts/pwa-gate/slow-semon.test.mjs
+const { chromium } = await import(pathToFileURL(join(process.env.DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs")).href);
+const stamp = (iso) => iso.slice(0, 16).replace("T", " ") + "Z";
+
+async function listen(server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+async function close(server) {
+  server.closeAllConnections();
+  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+}
+
+test("Chromium keeps Home and Analytics Cost responsive through cold and expired slow Semon reads", { timeout: 35_000 }, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ostrom-slow-semon-"));
+  const store = PlatformStore.open(":memory:");
+  const { token, tokenFile } = semonFixtureToken(directory);
+  const socketPath = join(directory, "api.sock");
+  const wallClock = Date.now();
+  const originalTime = new Date(wallClock - 7 * 3_600_000).toISOString();
+  const planTime = new Date(Date.parse(originalTime) + 120_000).toISOString();
+  const nextTime = new Date(wallClock).toISOString();
+  const windowDay = nextTime.slice(0, 10);
+  let cacheOffset = 0;
+  let upstreamDelay = 3500;
+  const started = new Map();
+  const finished = new Map();
+  const semon = createServer(async (incoming, outgoing) => {
+    const { pathname, searchParams } = new URL(incoming.url, "http://127.0.0.1");
+    if (pathname !== "/api/analytics/spend" || incoming.headers.authorization !== `Bearer ${token}`) {
+      outgoing.writeHead(403).end();
+      return;
+    }
+    const range = searchParams.get("range");
+    started.set(range, (started.get(range) ?? 0) + 1);
+    const replacement = cacheOffset > 0;
+    await delay(upstreamDelay);
+    const report = semonSpendV2Fixture(replacement ? nextTime : range === "today" ? planTime : originalTime, {
+      range, windowDay, tz: searchParams.get("tz"), granularity: searchParams.get("granularity"),
+      todayUsd: replacement ? 42 : 0,
+    });
+    outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(report));
+    finished.set(range, (finished.get(range) ?? 0) + 1);
+  });
+  let api, dashboard, proxy, browser;
+  try {
+    const baseUrl = await listen(semon);
+    api = await startPlatformApiServer({
+      socketPath, store, env: {}, semonFetch: (...args) => fetch(...args),
+      semonSpendOptions: { baseUrl, tokenFile, now: () => Date.now() + cacheOffset },
+    });
+    const dashboardToken = "1".repeat(64);
+    const dashboardTokenFile = join(directory, "dashboard-token");
+    await writeFile(dashboardTokenFile, dashboardToken, { mode: 0o600 });
+    const publicUrl = new URL("https://dashboard.example.test");
+    dashboard = await startPlatformDashboard({ socketPath, publicUrl: publicUrl.origin, tokenFile: dashboardTokenFile });
+    proxy = createServer((incoming, outgoing) => {
+      const upstream = request(new URL(incoming.url, dashboard.url), {
+        headers: { host: publicUrl.host, authorization: `Bearer ${dashboardToken}` },
+      }, (response) => {
+        outgoing.writeHead(response.statusCode, response.headers);
+        response.pipe(outgoing);
+      });
+      upstream.once("error", () => outgoing.writeHead(502).end());
+      outgoing.once("close", () => upstream.destroy());
+      upstream.end();
+    });
+    const origin = await listen(proxy);
+    browser = await chromium.launch();
+    const errors = [];
+    async function pageFor(hash, width, selector) {
+      const page = await browser.newPage({ viewport: { width, height: 900 }, timezoneId: "UTC", serviceWorkers: "block" });
+      const statuses = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+      page.on("response", (response) => {
+        if (new URL(response.url()).pathname.startsWith("/v1/")) statuses.push(response.status());
+      });
+      return {
+        page,
+        async load(phase, expectedValue, observation) {
+          statuses.length = 0;
+          const start = performance.now();
+          const document = phase === "cold" ? await page.goto(origin + hash, { waitUntil: "domcontentloaded" })
+            : await page.reload({ waitUntil: "domcontentloaded" });
+          await page.waitForFunction(({ selector, expectedValue }) =>
+            window.document.querySelector(selector)?.textContent?.includes(expectedValue), { selector, expectedValue });
+          const elapsed = performance.now() - start;
+          const label = await page.locator(selector).first().innerText();
+          const observationLabel = observation && `as of ${stamp(observation)}`;
+          if (observationLabel) assert(label.includes(observationLabel), label);
+          else assert.doesNotMatch(label, /as of|\$/);
+          assert.doesNotMatch(await page.locator("#view").innerText(), /rollup paused/);
+          assert.equal(document.status(), 200);
+          assert(statuses.length > 0 && statuses.every((status) => status === 200), JSON.stringify(statuses));
+          assert(elapsed < 2500, `${hash} ${phase} took ${elapsed.toFixed(0)}ms`);
+          t.diagnostic(`${hash} ${width}px ${phase} ${elapsed.toFixed(0)}ms, document 200, API ${statuses.join(",")}, ${label.replace(/\s+/g, " ")}`);
+        },
+      };
+    }
+    const home = await pageFor("#home", 390, ".pulse-stat-tile:first-child");
+    const cost = await pageFor("#analytics/cost?range=7d", 728, "#analytics-cost .kpi-cell:first-child");
+    const loadBoth = (phase, value, observation) => Promise.all([
+      home.load(phase, value, observation), cost.load(phase, value, observation),
+    ]);
+    await loadBoth("cold", "Unavailable");
+    assert.equal(started.get("7d"), 1);
+    assert.equal(started.get("today"), 1);
+    while (finished.size < 2) await delay(50);
+    await loadBoth("warm", "$0.00", originalTime);
+    assert.match(await home.page.locator(".pulse-stat-tile").first().innerText(), /· stale/);
+    assert.match(await cost.page.locator("#analytics-cost .kpi-cell").first().innerText(), /· stale/);
+    const plan = await cost.page.locator("#analytics-cost .band").filter({ hasText: "Google AI Ultra · plan allocation" }).last().innerText();
+    assert(plan.includes(`as of ${stamp(planTime)} · stale`), plan);
+    const chart = cost.page.locator('#analytics-cost [data-metric="pricedUsd"]');
+    const inspection = chart.locator(".analytics-readout");
+    const hits = chart.locator(".analytics-hit");
+    await hits.nth(await hits.count() - 2).dispatchEvent("click");
+    const priced = await inspection.innerText();
+    assert.match(priced, /\$4\.00/);
+    assert(priced.includes(`synced ${originalTime.slice(11, 16)}Z`), priced);
+    await hits.last().dispatchEvent("click");
+    const unpriced = await inspection.innerText();
+    assert.match(unpriced, /Unavailable.*in progress/s);
+    assert.doesNotMatch(unpriced, /synced/);
+    t.diagnostic(`Priced bucket ${priced.replace(/\s+/g, " ")}. Unpriced bucket ${unpriced.replace(/\s+/g, " ")}.`);
+    cacheOffset = 60_001;
+    upstreamDelay = 4000;
+    await loadBoth("expired", "$0.00", originalTime);
+    assert.equal(started.get("7d"), 2);
+    assert.equal(started.get("today"), 2);
+    while (finished.get("7d") !== 2 || finished.get("today") !== 2) await delay(50);
+    await loadBoth("refreshed", "$42.00", nextTime);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    if (proxy) await close(proxy);
+    await dashboard?.close();
+    await api?.close();
+    await close(semon);
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

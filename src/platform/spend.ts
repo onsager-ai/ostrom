@@ -1,9 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-import { dashboardSpendSql, estimateDashboardSpend, parseDashboardRates, spendDateKey } from "./dashboard-spend.ts";
 import type { PlatformStore } from "./store.ts";
-import { budgetPeriods, dashboardSpendWindows, isSemonKey, spendWindow } from "./types.ts";
+import { budgetPeriods, isSemonKey, spendWindow } from "./types.ts";
 import type { SemonPricingPilotReport, SemonSessionIdentity, SpendBucketRollup, SpendRollup, SpendSnapshot } from "./types.ts";
 
 export class SemonPricingPilotValidationError extends Error {}
@@ -194,16 +193,6 @@ const bucketSql = (granularity: "day" | "hour") => `SELECT
 FROM v_step_cost WHERE usage_owner = 'exclusive' AND epoch_ms(ts) >= ? AND epoch_ms(ts) < ?
 GROUP BY bucket ORDER BY bucket`;
 
-const priceFields = ["provider", "model", "rate_kind", "threshold_tokens", "unit", "usd_per_unit",
-  "valid_from", "valid_to", "speed", "service_tier"] as const;
-const dashboardPriceSql = `SELECT provider, model, rate_kind, threshold_tokens, unit, usd_per_unit,
-  epoch_ms(valid_from), epoch_ms(valid_to)
-FROM dim_price
-WHERE unit = 'mtok' AND rate_kind IN ('input', 'output', 'cache_read', 'cache_write_5m', 'cache_write_1h')
-  AND speed IS NULL AND (service_tier IS NULL OR service_tier = 'standard')
-  AND (valid_to IS NULL OR valid_to > CAST(? AS TIMESTAMPTZ)) AND valid_from < CAST(? AS TIMESTAMPTZ)
-GROUP BY ALL`;
-
 export async function querySemonTeamRollups(bin: string, now: Date | string, run: SemonRunner = runSemon): Promise<SpendRollup[]> {
   const schema = await readSemonSchema(bin, run);
   requireSemonFields(schema, "v_step_cost", [
@@ -256,36 +245,6 @@ export async function querySemonTeamRollups(bin: string, now: Date | string, run
     }
   }
   rollups.find(({ period }) => period === "daily")!.buckets = buckets;
-  const fullEstimateFields = [
-    ["v_step_cost", ["date_key", "model_key", "cache_unknown", "prompt_size_tokens", "exact_usd", ...factFields.slice(0, 5)]],
-    ["dim_session", ["session_uid", "harness_key"]],
-    ["v_turn_cost", ["session_uid", "started_at", "run_id", "executed_model", "selected_model", "input_tokens",
-      "output_tokens", "cached_input_tokens", "cache_creation_tokens", "usd_est"]],
-    ["dim_price", priceFields],
-  ] as const;
-  try {
-    for (const [table, fields] of fullEstimateFields) {
-      requireSemonFields(schema, table, fields);
-    }
-    const observedAt = new Date(now).toISOString();
-    const start = dashboardSpendWindows(observedAt).find(({ key }) => key === "30d")!.since;
-    const limit = 10_000;
-    // A CLI error can include raw SQL output. Keep it out of logs.
-    const query = (label: string, sql: string, params: string) => readSemonQuery(bin, async (bin, args) => {
-      try {
-        return await run(bin, args);
-      } catch {
-        throw new Error(`Semon ${label} query failed`);
-      }
-    }, sql, ["--limit", String(limit), "--params", params], limit);
-    const prices = await query("dashboard price", dashboardPriceSql, JSON.stringify([start, observedAt]));
-    const rates = parseDashboardRates(prices.rows);
-    const params = JSON.stringify([spendDateKey(start), spendDateKey(observedAt), observedAt, start, observedAt]);
-    const result = await query("dashboard usage", dashboardSpendSql(rates), params);
-    rollups.find(({ period }) => period === "daily")!.dashboardEstimate = estimateDashboardSpend(observedAt, result.rows, rates);
-  } catch (error) {
-    console.warn(`Dashboard spend estimate unavailable: ${error instanceof Error ? error.message : "unknown error"}`);
-  }
   return rollups;
 }
 

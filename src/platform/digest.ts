@@ -1,10 +1,12 @@
 import { adoptionValue, pageViewTableRows, publishedPostLines } from "./adoption.ts";
 import type { PlatformDisplayConfig } from "./config.ts";
 import { pausedRollupLabel } from "./spend-rollup-status.ts";
-import { digestCostLines } from "./digest-cost-lines.ts";
+import { digestCostLines, liveDigestCostLines } from "./digest-cost-lines.ts";
 import { isChiefPmTriageAlert, isDigestReminderAlert, isLaneManagerAlert, isOwnerPageAlert,
   ownerQuestionCardsByDay as questionCardsByDay, pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
 import type { PlatformStore } from "./store.ts";
+import type { SemonSpendV2 } from "./semon-api.ts";
+import { liveSpendReader } from "./semon-spend-view.ts";
 import type { FactoryMetrics, JsonValue } from "./types.ts";
 
 export const digestWindows = ["01:00Z", "13:00Z", "weekly"] as const;
@@ -73,13 +75,13 @@ function factoryLines({ ownerInteractionsPerUnit: interactions, weeklyGoalsHit: 
 }
 
 export function generateOwnerDigest(
-  store: PlatformStore, { window, now, ...costOptions }: { window: DigestWindow; now: Date | string }
+  store: PlatformStore, { window, now, liveSpend, ...costOptions }: { window: DigestWindow; now: Date | string; liveSpend?: SemonSpendV2 | null }
     & Partial<Pick<PlatformDisplayConfig, "digestMergeOwners" | "repoAliases">>,
 ) {
   const generatedAt = new Date(now).toISOString();
   const decisions = pendingDecisions(store);
   const lanes = store.listLanes().map((lane) => ({ ...lane, goal: store.getLatestGoal(lane.id) }));
-  const health = readPlatformHealth(store, { now });
+  const health = readPlatformHealth(store, { now, ...(liveSpend !== undefined && { readSpend: liveSpendReader(store, now, liveSpend) }) });
   const prs = store.listT3ThreadPrs().filter((pr) => pr.lastWakeAt !== null);
   const { policyAlerts, githubPrs, budgets, spend, factory } = health;
   const ownerAlerts = policyAlerts.filter(isOwnerPageAlert);
@@ -181,9 +183,14 @@ ${pageViewTableRows(adoption.pageViews, markdownText).map((row) => `| ${row.join
     "## Budgets & Spend",
     bullets(sections.budgets.map((budget) => `${budget.scopeKind} ${markdownText(budget.scopeId ?? "")} · `
       + `${budget.period} cap USD ${budget.capUsd}${budget.enabled ? "" : " · disabled"} · `
-      + spendLine(budget.spend))),
-    spend.status === "available" ? `Team monthly · ${spendLine(spend)}` : `Spend: unavailable.${spend.rollupPaused ? " · " + pausedRollupLabel() : ""}`,
-    ...(window === "weekly" ? [] : ["### Semon cost readout", bullets(digestCostLines(store, generatedAt, lanes, markdownText, costOptions))]),
+      + (liveSpend === undefined || budget.spend.source !== "semon" ? spendLine(budget.spend)
+        : budget.spend.preferredUsd === null ? "Spend unavailable" : `Estimated USD ${budget.spend.preferredUsd} · as of ${budget.spend.observedAt}`))),
+    spend.status === "available" ? liveSpend === undefined ? `Team monthly · ${spendLine(spend)}`
+      : `Team monthly (30d) · Estimated USD ${spend.usdEst} · as of ${spend.observedAt}`
+      : `Spend: unavailable.${spend.rollupPaused ? " · " + pausedRollupLabel() : ""}`,
+    ...(window === "weekly" && liveSpend === undefined ? [] : ["### Semon cost readout", bullets(liveSpend === undefined
+      ? digestCostLines(store, generatedAt, lanes, markdownText, costOptions)
+      : liveDigestCostLines(liveSpend, factory.ownerInteractionsPerUnit.completedGoals7d, markdownText))]),
   ].join("\n\n");
   return { generatedAt, window, summary, markdown, sections };
 }

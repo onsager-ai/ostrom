@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { offsetDay } from "./adoption.ts";
 
 export const semonFixtureUrl = "https://semon.example.test";
 export const semonFixtureTime = "2026-12-04T12:00:00.000Z";
@@ -79,6 +80,57 @@ export function semonSpendFixture(generated = semonFixtureTime) {
     antigravity_quota: {
       source: "unavailable", fetched_at_utc: null, stale: false,
       burn_proxy_5h_turns: 0, burn_proxy_5h_tokens: 0, burn_proxy_7d_tokens: 0, burn_proxy_as_of_utc: null, groups: [],
+    },
+  };
+}
+
+export function semonSpendV2Fixture(generated = semonFixtureTime, {
+  range = "7d", tz = "UTC", granularity = "day", todayUsd = 0, windowDay = generated.slice(0, 10),
+}: { range?: string | null; tz?: string; granularity?: "hour" | "day"; todayUsd?: number; windowDay?: string } = {}) {
+  const v1 = semonSpendFixture(generated);
+  const { priced_steps: _priced, unpriced_steps: _unpriced, ...tokenCoverage } = coverage;
+  const estimate = { usd_est: 4, usd_range: null, prev_7d_daily_avg_usd: 2 };
+  const lane = { lane: "EXAMPLE", ...cost(4), ...estimate };
+  const model = { harness: "codex", model: "example-model", cache_unknown: false, ...cost(4), ...estimate };
+  const detail = { usd_est: 4, usd_range: null, tokens: 10 };
+  const methods = { "exact:catalog": detail };
+  const pricing = { ...tokenCoverage, priced_pct: 100, exact_pct: 100, exact_tokens: 10,
+    proxy_pct: 0, proxy_tokens: 0, range_pct: 0, range_tokens: 0, unpriced_by_cause: {}, by_method: methods };
+  const start = offsetDay(windowDay, range === "today" ? 0 : -6);
+  const offset = tz === "Asia/Shanghai" ? "+08:00" : "+00:00";
+  const pricedKey = granularity === "hour" ? `${windowDay}T14:00${offset}` : offsetDay(windowDay, -1);
+  const partialKey = granularity === "hour" ? `${windowDay}T15:00${offset}` : windowDay;
+  return {
+    ...v1, schema: "semon-analytics-spend/v2",
+    totals: { ...v1.totals, today: cost(todayUsd), same_time_yesterday: cost(2) },
+    window: {
+      range, tz, granularity, from_date: start, to_date: windowDay,
+      current: { ...cost(4), total_tokens: 18, unpriced_tokens: 8, unpriced_steps: 2 }, prior_comparable: cost(3),
+      by_lane: [{ ...lane, prior_exact_usd: 3 }], by_harness_model: [{ ...model, prior_exact_usd: 3 }],
+      buckets: [
+        { bucket: pricedKey, exact_usd: 4, metered_exact_plus_proxy_usd: 4, antigravity_list_usd: 0,
+          exact_plus_proxy_usd: 4, total_tokens: 10, partial: false },
+        { bucket: partialKey, exact_usd: 0, metered_exact_plus_proxy_usd: 0, antigravity_list_usd: 0,
+          exact_plus_proxy_usd: 0, total_tokens: 8, partial: true },
+      ],
+    },
+    by_lane: [lane], by_harness_model: [model],
+    by_route: [{ route: "direct-api", access: "api", calls: 1, ...detail, by_method: methods }],
+    top_drivers_today: [{ lane: lane.lane, harness: model.harness, model: model.model, total_tokens: 10, ...detail }],
+    pricing_coverage: { today: pricing, prev_7d: pricing },
+    billing_headline: {
+      metered_cash: { today_usd: 4, prev_7d_daily_avg_usd: null, routes: [] },
+      subscription_plans: [{ provider: "google_ai_ultra", label: "Google AI Ultra", monthly_usd: 250, daily_amortized_usd: 8,
+        status: "recorded" }],
+      subscription_list_equivalent: [{ route: "kiro", label: "Kiro", kind: "range",
+        today_usd_min: 0, today_usd_max: 1, prev_7d_daily_avg_usd_min: 0, prev_7d_daily_avg_usd_max: 1 }],
+    },
+    quota_headroom: [{ provider: "codex", label: "Codex", summary: "50% used", used_pct: 50,
+      remaining_pct: 50, reset_at_utc: null }],
+    digest: {
+      kiro_range: { today_tokens: 0, today_usd_midpoint: 0, today_usd_range: [0, 0], prev_7d_daily_tokens: 0,
+        prev_7d_daily_usd_midpoint: 0, prev_7d_daily_usd_range: [0, 0], by_day: {}, excluded_from_ratio: true },
+      eod_note: "End-of-day estimate from Semon.", markdown_lines: ["Semon spend"],
     },
   };
 }

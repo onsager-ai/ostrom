@@ -28,6 +28,8 @@ import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, Orchestrato
 import { isOwnerPageAlert } from "./policy-alert-routing.ts";
 import type { SemonAnalyticsSnapshot, SemonEndpoint, SemonParityFilters, SemonParitySample } from "./semon-api.ts";
 import { parseSemonPricingPilotReport } from "./spend.ts";
+import type { SemonSpendV2 } from "./semon-api.ts";
+import { liveAnalyticsCost, projectFactorySpend } from "./semon-spend-view.ts";
 import { analyticsSpendDigest, normalizeDigestCostTime, parseSemonDigestCost, type SemonDigestCost } from "./spend-digest-cost.ts";
 import { privateHostAgentIdentifiers } from "./status-mcp-redaction.ts";
 import { eligibleTelegramCard, positiveId, telegramActionDigest, type TelegramChoice } from "./telegram-protocol.ts";
@@ -900,7 +902,7 @@ function pilotUnjoined(value: unknown): PilotUnjoined {
   }
 }
 
-function validateSpendFilter({ scopeKind, scopeId, period, source }: SpendSummaryFilter): void {
+export function validateSpendFilter({ scopeKind, scopeId, period, source }: SpendSummaryFilter): void {
   choice(scopeKind, budgetScopes, "scopeKind");
   choice(period, budgetPeriods, "period");
   choice(source, spendSources, "source");
@@ -986,7 +988,7 @@ function ownerCounts({ typedMessages, cardAnswers, cardPrompts, secretPrompts, s
   return { typedMessages, cardAnswers, ...(cardPrompts === undefined ? {} : { cardPrompts }), secretPrompts, secretSaved };
 }
 
-const rangeHours = { "24h": 24, "7d": 7 * 24, "14d": 14 * 24, "30d": 30 * 24 } as const;
+const rangeHours = { "24h": 24, "7d": 7 * 24, "14d": 14 * 24, "30d": 30 * 24, "90d": 90 * 24 } as const;
 const missingInteractions = {
   typedMessages: null, cardAnswers: null, cardPrompts: null, secretPrompts: null, secretSaved: null, ownerInteractions: null, decisionPrompts: null,
 };
@@ -1080,10 +1082,10 @@ function factoryBoundary(value: string, field: string, zone: Calendar): number {
   }
 }
 
-function factoryWindow(options: FactoryRangeOptions, now: number, zone: Calendar) {
+export function factoryWindow(options: FactoryRangeOptions, now: number, zone: Calendar) {
   const custom = options.from !== undefined || options.to !== undefined;
   const preset = factoryRanges.find((range) => range === (options.range ?? "7d"));
-  if (preset === undefined && !(custom && options.range === "custom")) throw new PlatformValidationError("range must be today, 24h, 7d, 14d, or 30d");
+  if (preset === undefined && !(custom && options.range === "custom")) throw new PlatformValidationError("range must be today, 24h, 7d, 14d, 30d, or 90d");
   if (custom && ((options.range !== undefined && options.range !== "custom") || options.from === undefined || options.to === undefined)) {
     throw new PlatformValidationError("provide either range or both from and to");
   }
@@ -1146,9 +1148,11 @@ function latestPricedObservation(rows: readonly SpendBucketRollup[]): string | n
     Number.isFinite(pricedUsd) && (latest === null || observedAt > latest) ? observedAt : latest, null);
 }
 
-function factorySpendValues(spend: Pick<SpendBucketRollup, "pricedUsd" | "pricedSteps" | "unpricedSteps"> | undefined, completedGoals: number, mergedPrs: number) {
+function factorySpendValues(spend: Pick<SpendBucketRollup, "pricedUsd" | "pricedSteps" | "unpricedSteps">
+  & { observedAt: string | null } | undefined, completedGoals: number, mergedPrs: number) {
   const pricedUsd = spend?.pricedSteps && Number.isFinite(spend.pricedUsd) ? spend.pricedUsd : null;
-  return { pricedUsd, pricedSteps: spend?.pricedSteps ?? null, unpricedSteps: spend?.unpricedSteps ?? null,
+  return { pricedUsd, spendObservedAt: pricedUsd === null ? null : spend?.observedAt ?? null,
+    pricedSteps: spend?.pricedSteps ?? null, unpricedSteps: spend?.unpricedSteps ?? null,
     costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, completedGoals),
     costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, mergedPrs) };
 }
@@ -3718,6 +3722,7 @@ export class PlatformStore {
 
   readFactoryMetricsForRange(
     options: FactoryRangeOptions = {}, nowIso = this.now(), promptBaseline = this.displayConfig.promptBaseline,
+    includeRollupSpend = true,
   ): FactoryRangeMetrics {
     const now = Date.parse(isoTimestamp(nowIso, "nowIso"));
     const zone = calendarZone(options.tz);
@@ -3759,11 +3764,11 @@ export class PlatformStore {
       const observedTodayEnd = now + 1;
       const todayHourStart = firstWholeHour(localTodayStart);
       const todayHourEnd = firstWholeHour(observedTodayEnd);
-      const todayHourRows = todayHourStart < todayHourEnd
+      const todayHourRows = includeRollupSpend && todayHourStart < todayHourEnd
         ? this.factorySpendRows("hour", hourKey(todayHourStart), hourKey(todayHourEnd - hourMs))
           .filter((row) => zone.day(Date.parse(`${row.bucket}:00:00Z`)) === localToday) : [];
       const pricedTodayHours = todayHourRows.filter((row) => Number.isFinite(row.pricedUsd));
-      const pricedTodayDay = pricedTodayHours.length === 0
+      const pricedTodayDay = includeRollupSpend && pricedTodayHours.length === 0
         ? this.factorySpendRows("day", utcDay(now), utcDay(now)).find((row) => Number.isFinite(row.pricedUsd)) : undefined;
       const todayPricedUsd = pricedTodayHours.length > 0
         ? pricedTodayHours.reduce((sum, row) => sum + row.pricedUsd!, 0)
@@ -3773,20 +3778,22 @@ export class PlatformStore {
       const todaySpendDate = pricedTodayHours.length > 0 ? localToday : utcDay(now);
       const spendHourStart = firstWholeHour(start);
       const spendHourEnd = firstWholeHour(observedEnd);
-      const spendHours = localDays && spendHourStart < spendHourEnd
+      const spendHours = includeRollupSpend && localDays && spendHourStart < spendHourEnd
         ? this.factorySpendRows("hour", hourKey(spendHourStart), hourKey(spendHourEnd - hourMs)) : [];
       const localSpend = spendHours.length > 0 && spendHours.length === (spendHourEnd - spendHourStart) / hourMs;
-      const utcSpendFallback = localDays && !localSpend;
+      const utcSpendFallback = includeRollupSpend && localDays && !localSpend;
       const spendTimeZone = utcSpendFallback ? "UTC" : timeZone;
-      const spendByBucket = new Map<string, Pick<SpendBucketRollup, "pricedUsd" | "pricedSteps" | "unpricedSteps">>();
-      const spendRows = range === "today" ? todayHourRows
+      const spendByBucket = new Map<string, NonNullable<Parameters<typeof factorySpendValues>[0]>>();
+      const spendRows = !includeRollupSpend ? [] : range === "today" ? todayHourRows
         : localDays ? (localSpend ? spendHours : []) : this.factorySpendRows(granularity, buckets[0]!.bucket, buckets.at(-1)!.bucket);
       for (const row of spendRows) {
         const bucket = localDays ? zone.day(Date.parse(`${row.bucket}:00:00Z`)) : row.bucket;
         const prior = spendByBucket.get(bucket);
         const pricedUsd = Number.isFinite(row.pricedUsd) ? row.pricedUsd : null;
+        const previousAt = prior?.observedAt ?? null;
         spendByBucket.set(bucket, {
           pricedUsd: pricedUsd === null && prior?.pricedUsd == null ? null : (pricedUsd ?? 0) + (prior?.pricedUsd ?? 0),
+          observedAt: pricedUsd !== null && (previousAt === null || row.observedAt > previousAt) ? row.observedAt : previousAt,
           pricedSteps: row.pricedSteps + (prior?.pricedSteps ?? 0),
           unpricedSteps: row.unpricedSteps + (prior?.unpricedSteps ?? 0),
         });
@@ -3833,7 +3840,7 @@ export class PlatformStore {
         return { ...output, typedMessages, cardAnswers, cardPrompts, secretPrompts, secretSaved,
           decisionPrompts, ownerInteractions: typedMessages + decisionPrompts };
       });
-      const sum = (field: Exclude<keyof FactoryBucket, "bucket" | "label">) =>
+      const sum = (field: Exclude<keyof FactoryBucket, "bucket" | "label" | "spendObservedAt">) =>
         series.reduce((total, item) => total + (item[field] ?? 0), 0);
       const allObserved = series.every((item) => item.ownerInteractions !== null);
       const interactionsAvailable = observedMs > 0;
@@ -3895,7 +3902,7 @@ export class PlatformStore {
         ...(spendSeries ? { spendSeries } : {}),
         s5BaselinePerDay: promptBaseline?.perDay ?? null, s5BaselineLabel: promptBaseline?.label ?? null,
         s5BaselinePerBucket: promptBaseline === null ? null : hourly ? round1(promptBaseline.perDay / 24) : promptBaseline.perDay,
-        spend: { rollupPaused: spendRollupPaused(), observedAt, todayObservedAt, pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
+        spend: { rollupPaused: includeRollupSpend && spendRollupPaused(), observedAt, todayObservedAt, pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
           costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, spendGoals),
           costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, spendMergedPrs),
           bucketsWithSpend, bucketsMissingSpend, partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0,
@@ -3927,9 +3934,11 @@ export class PlatformStore {
     }, "read");
   }
 
-  readAnalyticsSummary(options: FactoryRangeOptions = {}, nowIso: string = this.now()): AnalyticsSummary {
+  readAnalyticsSummary(options: FactoryRangeOptions = {}, nowIso: string = this.now(), liveSpend?: SemonSpendV2 | null): AnalyticsSummary {
     return this.transaction((): AnalyticsSummary => {
-      const current = this.readFactoryMetricsForRange(options, nowIso);
+      const includeRollupSpend = liveSpend === undefined;
+      const base = this.readFactoryMetricsForRange(options, nowIso, undefined, includeRollupSpend);
+      const current = liveSpend === undefined ? base : projectFactorySpend(base, liveSpend);
       const { range, from, to, granularity, timeZone, timeZoneOffset, spendTimeZone } = current;
       const fromMs = Date.parse(from);
       const localDays = granularity === "day" && timeZone !== "UTC";
@@ -3943,15 +3952,16 @@ export class PlatformStore {
       const priorTo = today ? new Date(Date.parse(to) - dayMs).toISOString() : from;
       const priorOptions = priorDay === null ? { from: priorFrom, to: priorTo } : { from: priorDay, to: firstDay };
       const prior = (today || granularity === "day" && range !== "24h" && (!localDays || priorDay !== null))
-        ? this.readFactoryMetricsForRange({ ...priorOptions, granularity, tz: timeZone }, nowIso) : null;
+        ? this.readFactoryMetricsForRange({ ...priorOptions, granularity, tz: timeZone }, nowIso, undefined, includeRollupSpend) : null;
       const priorRange = prior === null ? null : {
         from: prior.from, to: prior.to, series: prior.series,
         ...(localDays ? { spendTimeZone: prior.spendTimeZone } : {}),
       };
-      const completeDelta = priorRange === null ? null : analyticsCompleteDelta(current.series, priorRange.series, localDays, today);
+      const completeDelta = priorRange === null ? null : analyticsCompleteDelta(
+        includeRollupSpend ? current.series : base.series, priorRange.series, localDays || !includeRollupSpend, today);
       const now = Date.parse(nowIso);
       let costDelta: AnalyticsSummary["cost"]["completeDelta"] = null;
-      if (prior !== null) {
+      if (prior !== null && includeRollupSpend) {
         const daysBack = today ? 1 : (Date.parse(firstDay) - Date.parse(prior.series[0]!.bucket)) / dayMs;
         let currentSpend = current.spendSeries ?? current.series;
         let priorSpend = prior.spendSeries ?? prior.series;
@@ -3970,10 +3980,15 @@ export class PlatformStore {
         HAVING count(*) FILTER (WHERE merged_at >= ?) > 0 OR count(*) FILTER (WHERE merged_at < ?) > 0
         ORDER BY current DESC, prior DESC, repository ASC LIMIT 10`, from, priorTo, priorFrom,
       new Date(Math.min(Date.parse(to), now + 1)).toISOString(), from, priorTo);
-      const digest = this.get<{ payload_json: string }>("SELECT payload_json FROM spend_digest_readout ORDER BY date_utc DESC LIMIT 1");
+      const digest = includeRollupSpend
+        ? this.get<{ payload_json: string }>("SELECT payload_json FROM spend_digest_readout ORDER BY date_utc DESC LIMIT 1") : null;
       return {
-        range, from, to, granularity, timeZone, timeZoneOffset, spendTimeZone, spend: { rollupPaused: current.spend.rollupPaused, observedAt: current.spend.observedAt }, delivery: { priorRange, completeDelta, mergedPrsByRepo },
-        cost: { digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))),
+        range, from, to, granularity, timeZone, timeZoneOffset, spendTimeZone,
+        spend: includeRollupSpend ? { rollupPaused: current.spend.rollupPaused, observedAt: current.spend.observedAt } : current.spend,
+        ...(!includeRollupSpend && { todayPricedUsd: current.todayPricedUsd, series: current.series }),
+        delivery: { priorRange, completeDelta, mergedPrsByRepo },
+        cost: liveSpend !== undefined ? liveAnalyticsCost(liveSpend, current, prior?.series) : {
+          digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))),
           completeDelta: costDelta, todayCompare: this.analyticsTodaySpend(now) },
         quality: this.readAnalyticsQuality(from, to, priorFrom, priorTo),
         adoption: {

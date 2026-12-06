@@ -2402,7 +2402,7 @@ test("Analytics switches between four accessible panels with shared range contro
   assert.equal(browser.focused, tabs[1]);
   assert.equal(cost.querySelector(".analytics-controls"), rangeControls);
   assert.deepEqual(cost.querySelectorAll(".analytics-multiple").map(({ dataset }) => dataset.metric), ["pricedUsd", "costPerGoalDone"]);
-  assert.match(previewText(cost), /Metered Spend — Unavailable.*Cost per goal done — Unavailable/);
+  assert.match(previewText(cost), /Metered Spend Unavailable.*Cost per goal done Unavailable/);
   assert.doesNotMatch(previewText(cost), /Drivers|Overview|Normalized/);
   for (const index of [2, 3, 0]) {
     tabs[index]?.events.get("click")?.();
@@ -3418,7 +3418,7 @@ test("an unconfigured Semon integration shows optional states and generic plan a
   }, { hash: "#analytics/cost", globals: fixture.globals });
   await browserTurn();
   const connectedCost = analyticsPanelsOf(connected.element("view"))[1];
-  assert.match(previewText(connectedCost!), /Live Semon Spend & Pricing Coverage No live Semon spend snapshot synced yet\./);
+  assert.match(previewText(connectedCost!), /Live Semon Spend & Pricing Coverage Unavailable/);
   assert.doesNotMatch(previewText(connectedCost!), /\$52\.65/);
 });
 
@@ -3432,14 +3432,14 @@ test("Analytics distinguishes an uncached Semon outage from a successful empty s
   });
   await browserTurn();
   const [, cost, quality] = analyticsPanelsOf(browser.element("view"));
-  assert.match(previewText(cost!), /Live Semon Spend & Pricing Coverage Live Semon spend unavailable right now\./);
+  assert.match(previewText(cost!), /Live Semon Spend & Pricing Coverage Unavailable/);
   assert.match(previewText(quality!), /Semon checkpoints lag Unavailable Live Semon analytics unavailable right now\./);
   assert.doesNotMatch(previewText(quality!), /checkpoints snapshot not synced/);
 
   failure = 0;
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
-  assert.match(previewText(cost!), /Live Semon Spend & Pricing Coverage No live Semon spend snapshot synced yet\./);
+  assert.match(previewText(cost!), /Live Semon Spend & Pricing Coverage Unavailable/);
   assert.match(previewText(quality!), /Semon checkpoints lag Not synced Semon checkpoints snapshot not synced yet\./);
 
   failure = 404;
@@ -3909,7 +3909,7 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   assert.match(tiles.children[2]?.className ?? "", /pulse-tile-cost pulse-tile-wide/);
   const stats = () => view.querySelectorAll(".pulse-stat-tile");
   assert.deepEqual(stats().map(previewText),
-    ["Today's spend — Unavailable", "Owner interactions 7 today",
+    ["Today's spend Unavailable", "Owner interactions 7 today",
       "Failing open PRs — GitHub PR checks have not synced yet", "Active & blocked lanes 0 0 blocked",
       "Weekly goals hit — No goals due in this range", "Ostrom uptime 99.9% 24h"]);
   assert.equal(stats()[1]?.href, "#analytics?range=today&target=interactions");
@@ -3973,11 +3973,13 @@ test("Home fills six compact metric tiles using already fetched data", async () 
   assert.match(html, /\.pulse-stat-tile \{[^}]*min-height: 60px; padding: 8px 12px;[^}]*font-size: 15px/);
 });
 
-test("Home and Analytics Cost use the metered rollup clock independently of Semon completeness", async (t) => {
+test("Home and Analytics Cost keep recorded zero and its observation age separately", async (t) => {
   const now = "2026-12-06T17:00:00.000Z";
-  for (const { name, observedAt, asOf, todayPricedUsd, missing, initialObservedAt } of [
-    { name: "stale zero with fresh completeness", observedAt: "2026-12-06T10:00:00.000Z",
-      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: 0, missing: true },
+  for (const { name, observedAt, asOf, todayPricedUsd, missing, initialObservedAt, unpaused } of [
+    { name: "aged recorded zero from paused rollup", observedAt: "2026-12-06T10:00:00.000Z",
+      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: 0 },
+    { name: "aged recorded zero from unpaused source", observedAt: "2026-12-06T10:00:00.000Z",
+      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: 0, unpaused: true },
     { name: "fresh zero with stale completeness", observedAt: "2026-12-06T16:45:00.000Z",
       asOf: "2026-12-06T10:00:00.000Z", todayPricedUsd: 0, missing: null },
     { name: "same-day replacement retains the estimate and advances the metered clock",
@@ -4046,7 +4048,12 @@ test("Home and Analytics Cost use the metered rollup clock independently of Semo
         assert.equal(todayFactory.spend.pricedUsd, 0);
         assert.equal(todayFactory.ownerInteractionsPerUnit.completedGoals, 2);
       }
-      const homeFactory = await get("/v1/factory?range=7d");
+      const homeFactory = await get("/v1/factory?range=7d") as FactoryResponse;
+      if (unpaused) {
+        todayFactory.spend.rollupPaused = false;
+        homeFactory.spend.rollupPaused = false;
+        Object.assign(dashboard.spend, { rollupPaused: false });
+      }
       const { responseFor } = operationsFixture();
       const browser = await previewFunctions(true, (path) => {
         if (path === "/v1/dashboard") return dashboard;
@@ -4059,10 +4066,15 @@ test("Home and Analytics Cost use the metered rollup clock independently of Semo
       const view = browser.element("view");
       const homeSpend = view.querySelectorAll(".pulse-stat-tile").find((node) => previewText(node).startsWith("Today's spend"));
       assert(homeSpend);
-      const paused = dailyObservedAt ? `as of ${dailyObservedAt.slice(0, 16).replace("T", " ")}Z, rollup paused` : "rollup paused";
-      const todayPaused = todayFactory.spend.todayObservedAt ? paused : "rollup paused";
-      if (missing) assert.equal(previewText(homeSpend), `Today's spend — Unavailable · ${todayPaused}`);
-      else assert.match(previewText(homeSpend), /^Today's spend \$0\.00 Exact-priced only/);
+      const suffix = unpaused ? " · stale" : ", rollup paused";
+      const observed = todayFactory.spend.todayObservedAt;
+      const observation = observed ? `as of ${observed.slice(0, 16).replace("T", " ")}Z${suffix}` : "rollup paused";
+      if (missing) assert.equal(previewText(homeSpend), "Today's spend Unavailable rollup paused");
+      else {
+        assert.match(previewText(homeSpend), /^Today's spend \$0\.00 Exact-priced only/);
+        assert(previewText(homeSpend).includes(observation));
+        assert(!previewText(homeSpend).includes(asOf.slice(11, 16)));
+      }
       browser.click(homeSpend);
       await browserTurn();
       assert(browser.calls.some(({ path }) => path === "/v1/factory?range=today"));
@@ -4075,21 +4087,13 @@ test("Home and Analytics Cost use the metered rollup clock independently of Semo
       const today = card("Today's spend");
       const metered = card("Metered Spend");
       for (const cell of [today, metered]) {
-        assert.equal(cell.querySelector(".kpi-val")?.textContent, missing ? "—" : "$0.00");
-        if (!missing) assert.doesNotMatch(previewText(cell), /Unavailable/);
-      }
-      if (missing) {
-        assert.equal(previewText(today), `Today's spend — Unavailable · ${todayPaused}`);
-        assert.equal(previewText(metered), `Metered Spend — Unavailable · Today · UTC · ${todayPaused}`);
-        assert.equal(previewText(card("Cost per goal done")), `Cost per goal done — Unavailable · ${todayPaused}`);
-      } else {
-        assert.match(previewText(metered), /Exact-priced only · Today · UTC/);
+        assert.equal(cell.querySelector(".kpi-val")?.textContent, missing ? "Unavailable" : "$0.00");
+        if (missing) assert.doesNotMatch(previewText(cell), /as of/);
+        else assert(previewText(cell).includes(observation), previewText(cell));
       }
       const health = cost.querySelector(".data-health");
       assert(health);
       assert.match(previewText(health), /All Rollup Windows & Data Health/);
-      assert.equal(health.querySelectorAll("h3").find(({ textContent }) => textContent.startsWith("Today"))?.textContent,
-        `Today (Dec 6 UTC, partial) · ${paused}`);
     });
   }
 });
@@ -5879,8 +5883,8 @@ test("Analytics flags today's spend estimate only when its observation is over s
   }
   const windows = dashboardSpendWindows(now).map((window) => ({ ...window, usdEst: 12, methodShares: null }));
   for (const [observedAt, label] of [
-    ["2026-12-03T03:00:00.000Z", "Today (Dec 3 UTC, partial) · as of 03:00Z"],
-    ["2026-12-03T02:59:59.999Z", "Today (Dec 3 UTC, partial) · as of 02:59Z · stale"],
+    ["2026-12-03T03:00:00.000Z", "Today (Dec 3 UTC, partial) · as of 2026-12-03 03:00Z"],
+    ["2026-12-03T02:59:59.999Z", "Today (Dec 3 UTC, partial) · as of 2026-12-03 02:59Z · stale"],
   ] as const) {
     const browser = await previewFunctions(true, (path) => path === "/v1/dashboard"
       ? { generatedAt: now, waits: [], sourceFreshness: [], spend: { asOf: now, observedAt, windows } }
@@ -5893,7 +5897,7 @@ test("Analytics flags today's spend estimate only when its observation is over s
     const headings = previewNodes(spend)
       .filter(({ tag }) => tag === "h3").map(({ textContent }) => textContent);
     assert.equal(headings.find((heading) => heading.startsWith("Today")), label);
-    assert.equal(headings.filter((heading) => heading.endsWith(" · stale")).length, label.endsWith(" · stale") ? 1 : 0);
+    assert.equal(headings.filter((heading) => heading.endsWith(" · stale")).length, label.endsWith(" · stale") ? windows.length : 0);
   }
 });
 
@@ -5947,13 +5951,13 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   const [, spend, quality, adoption] = analyticsPanelsOf(view);
   assert(spend && quality && adoption);
   tabs[1]?.events.get("click")?.();
-  assert.match(previewText(spend), /Today's spend — Unavailable.*Metered Spend — Unavailable/);
+  assert.match(previewText(spend), /Today's spend Unavailable.*Metered Spend Unavailable/);
   assert.doesNotMatch(previewText(spend), /Projected Today \(EOD\)|\$1,\d{3}(?:\.\d{2})?/);
   assert.doesNotMatch(previewText(spend), /7d rollup/);
-  assert.match(previewText(spend), /Yesterday \(Nov 30, final\) \$14\.00/);
-  assert.match(previewText(spend), /7d \(Nov 24–Nov 30\) \$15\.00.*30d \(Nov 1–Nov 30\) unpriced.*Today \(Dec 1 UTC, partial\) · as of 08:54Z \$17\.00/);
+  assert.match(previewText(spend), /Yesterday \(Nov 30, final\) · as of 2026-12-01 08:54Z \$14\.00/);
+  assert.match(previewText(spend), /7d \(Nov 24–Nov 30\) · as of 2026-12-01 08:54Z \$15\.00.*30d \(Nov 1–Nov 30\) Unavailable.*Today \(Dec 1 UTC, partial\) · as of 2026-12-01 08:54Z \$17\.00/);
   assert.match(previewText(spend), /\$15\.00 exact 20\.00% · proxy 20\.00% · range 20\.00% · 40% unpriced/);
-  assert.match(previewText(spend), /unpriced exact 0\.00% · proxy 0\.00% · range 0\.00% · 100% unpriced/);
+  assert.match(previewText(spend), /Unavailable exact 0\.00% · proxy 0\.00% · range 0\.00% · 100% unpriced/);
   assert.equal(previewText(spend).match(/exact 33\.34% · proxy 33\.33% · range 33\.33%(?! ·)/g)?.length, 2);
   assert.match(previewText(spend), /Combined list-equivalent rollups \(incl\. subscriptions & proxy pricing\)\. Method shares are by token/);
   assert.match(previewText(quality), /CI-Verified Merges.*CI Failure Rate/);
@@ -6082,7 +6086,8 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
     { ...daily[0], bucket: "2026-12-02T15", pricedUsd: 100 },
     { ...daily[0], bucket: "2026-12-02T16", pricedUsd: 2 },
     { ...daily[0], bucket: "2026-12-03T08", pricedUsd: 3 },
-    { ...daily[0], bucket: "2026-12-03T09", pricedUsd: 0, partial: true },
+    { ...daily[0], bucket: "2026-12-03T09", pricedUsd: null, spendObservedAt: null, partial: true },
+    { ...daily[0], bucket: "2026-12-03T10", pricedUsd: 0, spendObservedAt: "2026-12-03T08:54:00Z", partial: true },
   ];
   const historical = ["2026-12-01", "2026-12-02"].map((bucket, index) => ({ ...daily[index], bucket, pricedUsd: 10 }));
   const responseFor = (path: string) => {
@@ -6125,7 +6130,12 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
   const spendChart = spend.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
   const partialHit = spendChart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-1);
   partialHit?.events.get("click")?.();
-  assert.match(previewText(spendChart.querySelector(".analytics-readout")!), /17:00–18:00 · \$0.00.*in progress · synced 17:00/);
+  assert.match(previewText(spendChart.querySelector(".analytics-readout")!), /18:00–19:00 · \$0.00.*in progress · synced 16:54/);
+  const unpricedHit = spendChart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-2);
+  unpricedHit?.events.get("click")?.();
+  const unpriced = previewText(spendChart.querySelector(".analytics-readout")!);
+  assert.match(unpriced, /17:00–18:00 · Unavailable.*in progress/);
+  assert.doesNotMatch(unpriced, /synced/);
   assert(spendChart.querySelector("pattern"));
   rangeButtons.find(({ textContent }) => textContent === "Today")?.events.get("click")?.();
   await browserTurn();
@@ -6139,7 +6149,7 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
   dates[1]!.value = "2026-12-02";
   Reflect.apply(form!.events.get("submit")!, null, [{ preventDefault() {} }]);
   await browserTurn();
-  assert.equal(metered()[0], "—");
+  assert.equal(metered()[0], "Unavailable");
   assert.equal(spend.querySelectorAll(".kpi-cell")[0]?.querySelector(".pill"), undefined);
   assert(!previewText(spend.querySelectorAll(".kpi-cell")[0]!).includes("vs yest."));
   assert.match(previewText(spend), /Exact-priced only · selected range · UTC/);
@@ -7268,7 +7278,7 @@ test("spend views preserve each backing source's observation time and availabili
             assert.match(today, /Today's spend \$52\.65 .*as of 2026-12-04 11:10Z, rollup paused/);
             assert.match(goal, /\$52\.65 .*as of 2026-12-04 11:20Z, rollup paused/);
           } else {
-            assert.equal(today, "Today's spend — Unavailable · rollup paused");
+            assert.equal(today, "Today's spend Unavailable rollup paused");
             assert.match(goal, /Unavailable · rollup paused/);
           }
         } else if (hash.startsWith("#analytics")) {
@@ -7281,13 +7291,13 @@ test("spend views preserve each backing source's observation time and availabili
           const kpis = previewText(cost.querySelector(".kpi-grid")!);
           if (unequal) {
             assert.match(kpis, /Today's spend .*\$52\.65 .*11:10Z.*Metered Spend .*\$52\.65 .*11:20Z/);
-            assert.match(charts[0]!, /Exact-priced only · UTC · as of 2026-12-04 11:20Z/);
+            assert.match(charts[0]!, /Exact-priced only · UTC · rollup paused/);
             assert.match(charts[1]!, /as of 2026-12-04 11:20Z/);
             assert.match(health, /Today .*as of 2026-12-04 10:20Z, rollup paused \$52\.65/);
             assert.match(previewText(cost), /Spend by Lane .*report generated 2026-12-04 13:40 UTC/);
             assert.doesNotMatch(previewText(cost), /12:20Z|14:19Z/);
           } else {
-            assert.match(kpis, /Today's spend — Unavailable · rollup paused.*Metered Spend — Unavailable · 7d · UTC · rollup paused.*Cost per goal done — Unavailable · rollup paused/);
+            assert.match(kpis, /Today's spend Unavailable rollup paused.*Metered Spend Unavailable 7d · UTC · rollup paused.*Cost per goal done Unavailable rollup paused/);
             assert.match(charts[0]!, /Unavailable · UTC · rollup paused/);
             assert.match(charts[1]!, /Unavailable · rollup paused/);
             assert.doesNotMatch(charts[0]!, /Exact-priced only|synced/);
@@ -7310,7 +7320,7 @@ test("spend views preserve each backing source's observation time and availabili
             assert.match(text, /Today \$52\.65 as of 2026-12-04 10:20Z, rollup paused/);
             assert.match(text, /Month \$0\.00 as of 2026-12-04 12:20Z, rollup paused/);
           } else {
-            assert.match(text, /Today — Unavailable · rollup paused.*This Week — Unavailable · rollup paused.*Month — Unavailable · rollup paused/);
+            assert.match(text, /Today Unavailable rollup paused.*This Week Unavailable rollup paused.*Month Unavailable rollup paused/);
             assert.doesNotMatch(text, /as of .*rollup paused/);
           }
         } else {

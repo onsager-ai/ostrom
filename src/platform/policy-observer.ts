@@ -1,5 +1,5 @@
 import { offsetDay } from "./adoption.ts";
-import { evaluateBudgets, readBudgetsAndSpend } from "./budget-observer.ts";
+import { evaluateBudgets, readBudgetsAndSpend, type SpendSummaryReader } from "./budget-observer.ts";
 import { calendarZone, goalExceededKey, goalStaleKey } from "./store.ts";
 import type { PlatformStore } from "./store.ts";
 import type { Agent, Decision, Lane, Run } from "./types.ts";
@@ -67,10 +67,11 @@ interface HealthOptions {
   goalStaleHours?: number;
   goalExceededGraceHours?: number;
   zone?: ReturnType<typeof calendarZone>;
+  readSpend?: SpendSummaryReader;
 }
 
 export function readPlatformHealth(store: PlatformStore, {
-  now, stallIdleMinutes = 30, tokenWarnDays = 7, zone = calendarZone(),
+  now, stallIdleMinutes = 30, tokenWarnDays = 7, zone = calendarZone(), readSpend,
 }: HealthOptions) {
   const timestamp = new Date(now).getTime();
   const hosts = store.listT3HostStates();
@@ -111,7 +112,7 @@ export function readPlatformHealth(store: PlatformStore, {
     githubPrs: store.listHealthGitHubPrChecks(new Date(timestamp - 7 * 86_400_000).toISOString()),
     mergedPrsToday: store.listGitHubMergesToday(new Date(now).toISOString(), zone),
     policyAlerts: store.listOpenPolicyEvents(),
-    ...readBudgetsAndSpend(store, now),
+    ...readBudgetsAndSpend(store, now, readSpend),
     waits: store.listOpenT3Waits(),
     unhealthyHosts: hosts.filter((host) => ["stale", "disconnected", "auth_expired"].includes(host.connectionState)),
     pendingOwnerDecisions: pending.filter((decision) => decision.authority === "owner"),

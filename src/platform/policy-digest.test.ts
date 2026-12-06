@@ -4,6 +4,8 @@ import { test } from "node:test";
 import { adoptionSnapshot, blueskyPost, blueskyProfile, vercelPageView } from "./adoption.fixture.ts";
 import { generateOwnerDigest } from "./digest.ts";
 import { evaluatePolicyAndHealth, isOwnerPageAlert } from "./policy-observer.ts";
+import { semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { parseSemonSpendV2 } from "./semon-api.ts";
 import { semonDigestCost, semonDigestCostWithBillingHeadline, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
 import { spendWindow } from "./types.ts";
@@ -13,6 +15,28 @@ const earlier = "2026-11-27T12:00:00.000Z";
 const promptBaseline = { perDay: 53, label: "Brief #17", source: null };
 
 const semonSection = (markdown: string) => markdown.split("### Semon cost readout\n\n")[1]?.split("\n") ?? [];
+
+test("the live digest uses Semon's report time and never substitutes an old digest", (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  store.recordSemonDigestCost(semonDigestCost());
+  const lane = store.createLane({ slug: "example", name: "Example" });
+  store.setGoal({ laneId: lane.id, statement: "Ship one", metricName: "Goals", metricTarget: 1 });
+  store.completeGoal(lane.id);
+  const report = parseSemonSpendV2(semonSpendV2Fixture(earlier));
+  const digest = generateOwnerDigest(store, { window: "13:00Z", now, liveSpend: report });
+  assert.match(digest.markdown, /Team monthly \(30d\) · Estimated USD 126 · as of 2026-11-27T12:00:00.000Z/);
+  assert.match(digest.markdown, /Estimated cost per goal done.*\$4\.00/);
+  assert.match(digest.markdown, /Google AI Ultra/);
+  assert.match(digest.markdown, /direct-api \/ api \$4/);
+  assert.match(digest.markdown, /Codex · 50% used/);
+  assert.match(digest.markdown, /End-of-day estimate from Semon.*2026-11-27T12:00:00.000Z/);
+  assert.doesNotMatch(digest.markdown, /rollup paused/);
+  const cold = generateOwnerDigest(store, { window: "weekly", now, liveSpend: null });
+  assert.match(cold.markdown, /Spend: unavailable\./);
+  assert.match(cold.markdown, /Semon cost readout unavailable\./);
+  assert.doesNotMatch(cold.markdown, /rollup paused/);
+});
 
 test("the digest flags open actions from earlier retros without counting them as daily friction", (t) => {
   const store = PlatformStore.open(":memory:", { now: () => now });

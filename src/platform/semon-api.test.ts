@@ -5,10 +5,10 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { readSemonFreshness } from "./freshness.ts";
-import { dryRunSemonAnalytics, parseSemonAnalytics, readSemonAnalytics, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError,
+import { dryRunSemonAnalytics, parseSemonAnalytics, parseSemonSpendV2, readSemonAnalytics, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError,
   syncSemonAnalytics } from "./semon-api.ts";
 import { interactionCount, semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureTime, semonFixtureToken,
-  semonFixtureUrl, semonOwnerFixture, semonPilotFixture, semonSpendFixture, semonTasksFixture } from "./semon-api.fixture.ts";
+  semonFixtureUrl, semonOwnerFixture, semonPilotFixture, semonSpendFixture, semonSpendV2Fixture, semonTasksFixture } from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore, t3AgentId } from "./store.ts";
 
@@ -46,6 +46,27 @@ test("validates all seven pinned analytics schemas and accepts upstream nulls an
   const checkpoints = semonCheckpointsFixture();
   assert.deepEqual(parseSemonAnalytics("checkpoints", checkpoints), checkpoints);
   assert.equal(parseSemonAnalytics("checkpoints", { ...checkpoints, storeUpdatedAt: null }).storeUpdatedAt, null);
+});
+
+test("validates live spend v2 while preserving historical v1 snapshots", async (t) => {
+  const { store, options } = fixture(t);
+  const raw = semonSpendV2Fixture(semonFixtureTime, { granularity: "hour", tz: "Asia/Shanghai" });
+  const report = parseSemonSpendV2(raw);
+  assert.equal(report.pricing_coverage.today.priced_steps, undefined);
+  assert.equal(report.totals.today.priced_steps, 3);
+  assert.equal(report.window.buckets[0]?.bucket, "2026-12-04T14:00+08:00");
+  assert.equal(report.by_route[0]?.by_method["exact:catalog"]?.tokens, 10);
+  assert.equal(report.billing_headline.subscription_plans[0]?.monthly_usd, 250);
+  assert.equal(report.quota_headroom[0]?.used_pct, 50);
+  assert.equal(report.digest.kiro_range.excluded_from_ratio, true);
+  for (const key of ["window", "by_route", "billing_headline", "quota_headroom", "digest"] as const) {
+    assert.throws(() => parseSemonSpendV2({ ...raw, [key]: undefined }), new RegExp(key));
+  }
+  assert.throws(() => parseSemonSpendV2(semonSpendFixture()), /invalid schema/);
+  assert.equal(parseSemonAnalytics("spend", semonSpendFixture()).pricing_coverage.today.priced_steps, 3);
+  await syncSemonAnalytics(store, { ...options, endpoints: "spend" }, { fetcher: async () => Response.json(raw) });
+  assert.equal(readSemonAnalytics(store).spend?.schema, "semon-analytics-spend/v2");
+  assert.equal(readSemonAnalytics(store, null).spend, null);
 });
 
 test("analytics returns compact task rows with lanes, timestamps and pricing coverage", (t) => {
@@ -135,7 +156,7 @@ test("rejects the wrong endpoint shape, malformed dates, and invalid numerics in
   const { turnaround: _turnaround, ...communicationWithoutTurnaround } = communication;
   const checkpoints = semonCheckpointsFixture();
   for (const [endpoint, raw, field] of [
-    ["spend", { ...spend, schema: "semon-analytics-spend/v2" }, "schema"],
+    ["spend", { ...spend, schema: "semon-analytics-spend/v3" }, "schema"],
     ["spend", { ...spend, totals: { ...spend.totals, today: { ...spend.totals.today, exact_usd: 1 / 0 } } }, "totals.today.exact_usd"],
     ["spend", { ...spend, date_utc: "2026-02-30" }, "date_utc"],
     ["spend", { ...spend, buckets: { ...spend.buckets, hourly_48h: [{ ...spend.buckets.hourly_48h[0], bucket: "2026-12-04T24" }] } }, "hourly_48h[0].bucket"],
