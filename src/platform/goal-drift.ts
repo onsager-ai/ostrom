@@ -1,13 +1,13 @@
 import { readFileSync, statSync } from "node:fs";
-import type { JsonValue } from "./types.ts";
+import type { GoalMetricInput, JsonValue } from "./types.ts";
 import { repositoriesForLane } from "./repo-aliases.ts";
 import type { PlatformStore } from "./store.ts";
 
 type Confidence = "high" | "medium" | "low";
 type Verdict = { laneSlug: string; goalId: string; verdict: "aligned" | "drifted" | "unverifiable"; confidence: Confidence; evidence: string[]; suggestedFix: string };
-type SnapshotItem = { laneId: string; laneSlug: string; laneName: string; goalId: string; weekStart: string; statement: string;
+export type GoalDriftInput = GoalMetricInput & { laneId: string; laneSlug: string; laneName: string; goalId: string; weekStart: string; statement: string;
   metricName: string; metricCurrent: number | null; metricTarget: number; metricUnit: string | null; metricSource: string | null;
-  measuredMetric: { source: string; value: number | null; observedAt: string | null } | null; measuredGap: number | null;
+  measuredGap: number | null;
   updatedAt: string; nextStep: string | null; recentMergedPrs: { title: string; number: number }[];
   openAlertCount: number; pendingDecisionCount: number; activeRunCount: number };
 export type GoalDriftConfig = { provider: "openai" | "anthropic"; baseUrl?: string; apiKey: string; model: string };
@@ -18,7 +18,7 @@ function detailRecord(value: JsonValue): Record<string, JsonValue> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
 
-export function buildGoalDriftSnapshot(store: PlatformStore, { now = new Date() }: { now?: Date | string } = {}) {
+export function buildGoalDriftSnapshot(store: PlatformStore, { now = new Date(), availability }: { now?: Date | string; availability?: Parameters<PlatformStore["evaluateGoalMetricSource"]>[1] } = {}) {
   const timestamp = new Date(now).toISOString();
   const since = new Date(new Date(timestamp).getTime() - 7 * 86400000).toISOString();
   const lanes = store.listLanes().filter((lane) => lane.status === "active" && !/\bparked\b/i.test(lane.name));
@@ -26,16 +26,17 @@ export function buildGoalDriftSnapshot(store: PlatformStore, { now = new Date() 
   const runs = store.listLiveRuns();
   const alerts = store.listOpenPolicyEvents();
   const pendingDecisions = store.listDecisions({ status: "pending" });
-  const snapshot: SnapshotItem[] = [];
+  const snapshot: GoalDriftInput[] = [];
   for (const lane of lanes) for (const goal of goals.filter((item) => item.laneId === lane.id)) {
-    const measuredMetric = store.evaluateGoalMetricSource(goal);
+    const metricInput = store.evaluateGoalMetricSource(goal, availability);
+    const { measuredMetric } = metricInput;
     const metricCurrent = goal.metricCurrent;
     const explicitRepo = /^github:merged_prs:(.+)$/.exec(goal.metricSource ?? "")?.[1];
     const lanePrs = store.listRecentMergedPrs(since, repositoriesForLane(lane.slug, explicitRepo === undefined ? [] : [explicitRepo], store.displayConfig.repoAliases), 10);
     snapshot.push({ laneId: lane.id, laneSlug: lane.slug, laneName: lane.name, goalId: goal.id,
       weekStart: goal.weekStart, statement: goal.statement, metricName: goal.metricName, metricCurrent,
       metricTarget: goal.metricTarget, metricUnit: goal.metricUnit, metricSource: goal.metricSource,
-      measuredMetric, measuredGap: measuredMetric?.value != null && metricCurrent !== null ? metricCurrent - measuredMetric.value : null,
+      ...metricInput, measuredGap: measuredMetric?.value != null && metricCurrent !== null ? metricCurrent - measuredMetric.value : null,
       updatedAt: goal.updatedAt, nextStep: goal.weeklyPlan !== null && typeof goal.weeklyPlan === "object"
         && !Array.isArray(goal.weeklyPlan) && typeof goal.weeklyPlan.nextStep === "string" ? goal.weeklyPlan.nextStep : null,
       recentMergedPrs: lanePrs.map(({ title, number }) => ({ title, number })),
@@ -80,7 +81,7 @@ function readConfig(path: string): GoalDriftConfig {
   return c as GoalDriftConfig;
 }
 
-export async function runGoalDriftAudit(store: PlatformStore, options: { now?: Date | string; dryRun?: boolean; judgeConfig?: string; env?: NodeJS.ProcessEnv; fetcher?: typeof fetch } = {}) {
+export async function runGoalDriftAudit(store: PlatformStore, options: { availability?: Parameters<PlatformStore["evaluateGoalMetricSource"]>[1]; now?: Date | string; dryRun?: boolean; judgeConfig?: string; env?: NodeJS.ProcessEnv; fetcher?: typeof fetch } = {}) {
   const snapshot = buildGoalDriftSnapshot(store, options);
   if (options.dryRun) return { dryRun: true, snapshot, verdicts: [], recorded: [], resolved: 0 };
   const rule = store.listPolicyRules().find(({ code }) => code === "goal_drift");

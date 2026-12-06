@@ -49,8 +49,8 @@ test("unified CLI reads goals and checks the calling Manager on the local socket
   assert.deepEqual(await read(...set), { goal: store.getLatestGoal(lane.id), audit: store.listGoalAuditEvents()[0] });
   const goal = store.getLatestGoal(lane.id);
   assert.equal(goal?.statement, "Ship");
-  assert.deepEqual(await read("goal", "get", lane.slug), { ...goal, measuredMetric: null });
-  assert.deepEqual(await read("goal", "get"), [{ ...goal, measuredMetric: null }]);
+  assert.deepEqual(await read("goal", "get", lane.slug), { ...goal, metricInputStatus: "unconfigured", measuredMetric: null });
+  assert.deepEqual(await read("goal", "get"), [{ ...goal, metricInputStatus: "unconfigured", measuredMetric: null }]);
   assert.equal((await run("goal", "get", "missing")).code, 1);
 
   const wrong = { ...env, T3CODE_THREAD_ID: "other-thread" };
@@ -63,7 +63,7 @@ test("unified CLI reads goals and checks the calling Manager on the local socket
   assert.match(spoof.stderr, /callerThread must match T3CODE_THREAD_ID/);
   await read("goal", "complete", lane.slug, "--current", "1");
   assert.deepEqual(await read("goal", "get"), []);
-  assert.deepEqual(await read("goal", "get", lane.slug), { ...store.getLatestGoal(lane.id)!, measuredMetric: null });
+  assert.deepEqual(await read("goal", "get", lane.slug), { ...store.getLatestGoal(lane.id)!, metricInputStatus: "unconfigured", measuredMetric: null });
   assert.deepEqual(store.listGoalAuditEvents().map(({ callerThread, action }) => [callerThread, action]),
     [["fixture-thread", "complete"], ["fixture-thread", "set"]]);
 

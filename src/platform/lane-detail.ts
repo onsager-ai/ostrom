@@ -3,7 +3,7 @@ import { findThreadContext } from "./host-metrics.ts";
 import { invertRepoAliases, type RepoAliases } from "./repo-aliases.ts";
 import { isOwnerPageAlert } from "./policy-observer.ts";
 import { weekOf, type PlatformStore } from "./store.ts";
-import type { Agent, Lane, T3ThreadPr, ThreadContextMetric } from "./types.ts";
+import type { Agent, Lane, LaneMonitoringAlerts, T3ThreadPr, ThreadContextMetric } from "./types.ts";
 
 const dayMs = 86_400_000;
 const clockGraceMs = 60_000;
@@ -54,7 +54,8 @@ type TimelineKind = "goal_updated" | "goal_completed" | "decision_created" | "de
   | "policy_alert" | "pr_wake" | "pr_merged";
 
 export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, aliases = store.displayConfig.repoAliases,
-  threadContexts?: readonly ThreadContextMetric[], limit?: number) {
+  threadContexts?: readonly ThreadContextMetric[], limit?: number,
+  monitoring: LaneMonitoringAlerts = { alertSourceStatus: "unconfigured", monitoringAlerts: [] }) {
   const timestamp = now.getTime();
   const timeLimit = timestamp + clockGraceMs;
   const recent = (at: string | null, days: number) => {
@@ -120,11 +121,11 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, alia
   timeline.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const context = findThreadContext(threadContexts, lane.ownerHost, lane.ownerThreadId);
   if (limit === undefined) {
-    return { lane, goal, currentWeekGoal, goalHistory, prs, activeRuns, recentAgents, spend, decisions, alerts, friction,
+    return { ...monitoring, lane, goal, currentWeekGoal, goalHistory, prs, activeRuns, recentAgents, spend, decisions, alerts, friction,
       timeline: timeline.slice(0, 25), context };
   }
   return {
-    lane, goal, currentWeekGoal, spend, context,
+    ...monitoring, lane, goal, currentWeekGoal, spend, context,
     goalHistory: goalHistory.slice(0, limit),
     prs: prs.slice(0, limit),
     activeRuns: activeRuns.slice(0, limit),

@@ -25,20 +25,24 @@ test("audit timestamps accept ISO, human UTC and calendar dates", () => {
 });
 
 test("quality audits are disabled when the path is unset or blank", async () => {
-  assert.deepEqual(await qualityAuditsReader({})(), []);
-  assert.deepEqual(await qualityAuditsReader({ OSTROM_QUALITY_AUDITS_PATH: " \t " })(), []);
+  assert.deepEqual(await qualityAuditsReader({})(), { status: "unconfigured", audits: [] });
+  assert.deepEqual(await qualityAuditsReader({ OSTROM_QUALITY_AUDITS_PATH: " \t " })(), { status: "unconfigured", audits: [] });
 });
 
 test("missing, malformed and oversized quality audit files return no audits", async (t) => {
   const { path, read } = fixture(t);
-  assert.deepEqual(await read(), []);
+  assert.equal((await read()).status, "unavailable");
   writeFileSync(path, JSON.stringify([datedAuditFixture]));
-  assert.deepEqual(await read(), [datedAuditFixture]);
+  assert.deepEqual(await read(), { status: "observed", audits: [datedAuditFixture] });
+  writeFileSync(path, "[]");
+  assert.deepEqual(await read(), { status: "observed", audits: [] });
+  writeFileSync(path, "{}");
+  assert.equal((await read()).status, "unavailable");
   writeFileSync(path, "{malformed");
-  assert.deepEqual(await read(), []);
+  assert.equal((await read()).status, "unavailable");
   writeFileSync(path, JSON.stringify([datedAuditFixture]));
   truncateSync(path, 256 * 1024 + 1);
-  assert.deepEqual(await read(), []);
+  assert.equal((await read()).status, "unavailable");
 });
 
 test("normalizes audits and caps each list after dropping invalid entries", async (t) => {
@@ -57,7 +61,7 @@ test("normalizes audits and caps each list after dropping invalid entries", asyn
     null, { ...entry, title: " " }, { ...entry, metrics: null }, entry,
     ...Array.from({ length: 10 }, (_, i) => ({ ...datedAuditFixture, id: `example-audit-${i}` })),
   ]));
-  const audits = await read();
+  const { audits } = await read();
   assert.deepEqual(audits.map(({ id }) => id), [datedAuditFixture.id, ...Array.from({ length: 9 }, (_, i) => `example-audit-${i}`)]);
   assert.deepEqual(audits[0], {
     ...datedAuditFixture,
@@ -67,27 +71,27 @@ test("normalizes audits and caps each list after dropping invalid entries", asyn
   });
 });
 
-test("quality audit cache hits until the file's modification time or size changes", async (t) => {
+test("quality audit cache reuses parsed entries until the file contents change", async (t) => {
   const { path, read } = fixture(t);
   const before = 1_800_000_000;
   const contents = JSON.stringify([datedAuditFixture]);
   writeFileSync(path, contents);
   utimesSync(path, before, before);
   const first = await read();
-  assert.strictEqual(await read(), first);
+  assert.strictEqual((await read()).audits, first.audits);
 
   const updated = { ...datedAuditFixture, summary: datedAuditFixture.summary.replace("Most", "Some") };
   const sameSize = JSON.stringify([updated]);
   assert.equal(sameSize.length, contents.length);
   writeFileSync(path, sameSize);
-  utimesSync(path, before + 1, before + 1);
+  utimesSync(path, before, before);
   const second = await read();
-  assert.deepEqual(second, [updated]);
+  assert.deepEqual(second, { status: "observed", audits: [updated] });
 
   const resized = { ...updated, summary: "More data arrived." };
   writeFileSync(path, JSON.stringify([resized]));
   utimesSync(path, before + 1, before + 1);
-  assert.deepEqual(await read(), [resized]);
+  assert.deepEqual(await read(), { status: "observed", audits: [resized] });
   rmSync(path);
-  assert.deepEqual(await read(), []);
+  assert.equal((await read()).status, "unavailable");
 });

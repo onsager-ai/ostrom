@@ -747,8 +747,8 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       const slugByLaneId = new Map(lanes.map(({ id, slug }) => [id, slug]));
       return { data: await Promise.all(current.map(async (goal) => {
         const slug = slugByLaneId.get(goal.laneId)!;
-        const measured = await call("GET", `/v1/lanes/${encodeURIComponent(slug)}/goal`) as (Goal & { measuredMetric: unknown }) | null;
-        return { ...goal, measuredMetric: measured?.measuredMetric ?? null };
+        const measured = await call("GET", `/v1/lanes/${encodeURIComponent(slug)}/goal`) as (Goal & import("./types.ts").GoalMetricInput) | null;
+        return measured?.id === goal.id ? measured : { ...goal, measuredMetric: null };
       })) };
     }
     case "goal set":

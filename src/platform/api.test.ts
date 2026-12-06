@@ -148,12 +148,12 @@ test("dashboard and health summary include the optional host metrics readout", a
       hostsAvailable: true, alerts: [], alertsAvailable: true, semonMaterializeDaemon: null,
       threadContexts: [{ host: "fixture-host", threadId: "fixture-thread-1", tokens: 12, maxTokens: 100, pct: 12, updatedAt: null }],
     }), { configured: true }),
-    readQualityAudits: async () => [],
+    readQualityAudits: async () => ({ status: "unconfigured" as const, audits: [] }),
   };
   for (const path of ["/v1/dashboard", "/v1/health/summary"]) {
     const disabled = await client.request<{ hostMetrics: HostMetricsReadout | null; sourceFreshness: SourceFreshness[] }>("GET", path);
     assert.equal(disabled.hostMetrics, null);
-    assert(!disabled.sourceFreshness.some(({ key }) => key === "quality:audits"));
+    assert.equal(disabled.sourceFreshness.find(({ key }) => key === "quality:audits")?.status, "unconfigured");
     const { status, body } = await dispatchPlatformRequest(store, "GET", path, async () => undefined, undefined, readouts);
     assert.equal(status, 200);
     const { generatedAt, hostMetrics } = body as { generatedAt: string; hostMetrics: HostMetricsReadout };
@@ -557,7 +557,7 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
   });
   assert.deepEqual(summary.quality, {
     pilotSummary: { total: 0, accepted: 0, failed: 0, earlyStop: 0, blocked: 0, byTier: [], byReason: [] },
-    repoChecks: [], policyEvents: [], openFriction: [], datedAudits: [],
+    repoChecks: [], policyEvents: [], openFriction: [], datedAudits: [], qualityAuditsStatus: "unconfigured",
     feedbackLoops: {
       workerSession: emptyMetric("Semon pilot"),
       ownerDecisionWait: { ...emptyMetric("Ostrom decisions"), openCount: 0 },
@@ -566,7 +566,7 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
     },
     auditFreshness: {
       key: "quality:audits", source: "Quality audits", group: "quality", lastSuccessAt: null,
-      status: "missing", stale: true, error: null, cause: "No dated quality audits configured or readable",
+      status: "unconfigured", stale: false, error: null, cause: "Quality audits path is unconfigured",
     },
   });
   assert.deepEqual(summary.adoption, { trafficDaily: [], socialProfiles: [] });
@@ -596,7 +596,15 @@ test("Analytics serves quality audits from the file configured at runtime", asyn
   };
   assert.deepEqual((await quality()).datedAudits, []);
   const routes = ["/v1/dashboard", "/v1/health/summary"];
-  for (const route of routes) assert.equal((await auditSource(route))?.status, "missing");
+  async function assertStatus(status: "observed" | "unavailable") {
+    const result = await quality();
+    assert.equal(result.qualityAuditsStatus, status);
+    assert.equal(result.auditFreshness.status, status);
+    for (const route of routes) assert.deepEqual(await auditSource(route), result.auditFreshness);
+  }
+  await assertStatus("unavailable");
+  writeFileSync(path, "[]");
+  await assertStatus("observed");
   const audit = { ...datedAuditFixture, asOf: new Date(Date.now() - 86_400_000).toISOString() };
   writeFileSync(path, JSON.stringify([audit]));
   const { datedAudits, auditFreshness } = await quality();
@@ -604,7 +612,9 @@ test("Analytics serves quality audits from the file configured at runtime", asyn
   assert.equal(auditFreshness.status, "fresh");
   for (const route of routes) assert.deepEqual(await auditSource(route), auditFreshness);
   writeFileSync(path, "{malformed");
-  assert.deepEqual((await quality()).datedAudits, []);
+  await assertStatus("unavailable");
+  writeFileSync(path, " ".repeat(256 * 1024 + 1));
+  await assertStatus("unavailable");
 });
 
 test("the reminder API syncs active items and lists open reminders by source", async (t) => {
@@ -2294,4 +2304,34 @@ test("malformed Cloudflare Access configuration leaves reads running and denies 
     assert.equal(entry?.outcome, "denied");
     assert.equal(entry?.reason, "policy_unconfigured");
   }
+});
+
+test("goal drift uses the same uptime observation as lane goal and detail", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-drift-uptime-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "availability.jsonl");
+  const { store, client } = await fixture(t, undefined, { OSTROM_AVAILABILITY_FILE: path });
+  for (const [slug, metricSource] of [["uptime", "ostrom:uptime_24h"], ["adoption", "adoption:npm_7d:sample"], ["manual", null]] as const) {
+    const lane = store.createLane({ slug, name: slug });
+    store.setGoal({ laneId: lane.id, statement: slug, metricName: slug, metricTarget: 1, metricSource });
+  }
+  type Input = import("./goal-drift.ts").GoalDriftInput;
+  const snapshot = async () => (await client.request<{ snapshot: { goals: Input[] } }>("POST", "/v1/goals/audit-drift", { dryRun: true })).snapshot.goals;
+  const missing = await snapshot();
+  for (const slug of ["uptime", "adoption"]) {
+    const goal = missing.find((item) => item.laneSlug === slug);
+    assert.equal(goal?.metricInputStatus, "unavailable");
+    assert.ok(goal?.metricInputReason);
+  }
+  assert.equal(missing.find((item) => item.laneSlug === "manual")?.metricInputStatus, "unconfigured");
+  const ts = new Date(Date.now() - 1000).toISOString();
+  const check = { ok: true, status: 200, latency_ms: 1 };
+  writeFileSync(path, JSON.stringify({ schema: "ostrom-availability/v1", ts, source: "fixture", ...check,
+    checks: { platform_api: check, dashboard: check, status_mcp: check } }) + "\n");
+  const goal = (await snapshot()).find((item) => item.laneSlug === "uptime")!;
+  assert.equal(goal.metricInputStatus, "observed");
+  assert.deepEqual(goal.measuredMetric, { source: "ostrom:uptime_24h", value: 100, observedAt: ts });
+  const current = await client.request<Input>("GET", "/v1/lanes/uptime/goal");
+  const detail = await client.request<{ goal: Input }>("GET", "/v1/lanes/uptime/detail");
+  for (const read of [current, detail.goal]) assert.deepEqual(read.measuredMetric, goal.measuredMetric);
 });
