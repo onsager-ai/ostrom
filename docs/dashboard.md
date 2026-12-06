@@ -74,4 +74,6 @@ The service worker in `src/platform/pwa/sw.js` caches the application shell in t
 subject to Access authentication. The `pwa-gate` CI job runs Duhem and Playwright checks at 360,
 390, 728, and 1280 pixel widths in light and dark themes.
 
+For the shared-check manifests and rule coverage, see [Shared UI verification](pwa-shared-ui.md).
+
 For deployment and promotion details, see [Running Ostrom](running.md).

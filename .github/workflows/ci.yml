@@ -85,30 +85,40 @@ jobs:
     needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      PWA_SHARED_UI_CHECKER_SHA: d982e344aac27b858f34d0c0744f79d1c1c74df7
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check out the shared UI rule checker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: onsager-ai/onsager
+          ref: ${{ env.PWA_SHARED_UI_CHECKER_SHA }}
+          path: .shared-ui-rules
+          sparse-checkout: checks/ui
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
-      - name: Install Duhem v0.9.7 and its pinned Chromium and WebKit
+      - name: Install Duhem v0.9.8 and its pinned Chromium and WebKit
         shell: bash
         run: |
-          install_dir="$RUNNER_TEMP/duhem-0.9.7"
+          install_dir="$RUNNER_TEMP/duhem-0.9.8"
           mkdir -p "$install_dir"
           cd "$install_dir"
-          archive=duhem-0.9.7-linux-x64.tar.gz
+          archive=duhem-0.9.8-linux-x64.tar.gz
           curl --fail --silent --show-error --location --retry 2 \
-            "https://github.com/onsager-ai/duhem/releases/download/v0.9.7/$archive" -o "$archive"
-          printf '%s  %s\n' 17917df93f0a7eccdba393de32e9114a44a854851f7ae0c0b735c4d41b21095a "$archive" | sha256sum --check
+            "https://github.com/onsager-ai/duhem/releases/download/v0.9.8/$archive" -o "$archive"
+          printf '%s  %s\n' 3692131f29118ad0a44851505e036fc2c467d9ff707b9f55268d847a0bcde309 "$archive" | sha256sum --check
           tar -xzf "$archive" ./duhem
           echo "$install_dir" >> "$GITHUB_PATH"
-          ./duhem --version | grep -E '^duhem 0[.]9[.]7([+][^ ]+)? [(]schema v0[.]9[.]7[)]$'
+          ./duhem --version | grep -Fx 'duhem 0.9.8+3665bed (schema v0.9.8)'
           ./duhem browser install --with-deps | tee browser-install.log
           sidecar=$(sed -n 's/^Sidecar: //p' browser-install.log)
           test -f "$sidecar/node_modules/playwright/index.mjs"
@@ -117,6 +127,7 @@ jobs:
       - name: Verify the populated mobile and desktop dashboard
         env:
           PWA_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PWA_SHARED_UI_CHECKER: ${{ github.workspace }}/.shared-ui-rules/checks/ui/shared.mjs
           GITHUB_SERVER_URL: ${{ github.server_url }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
@@ -125,5 +136,19 @@ jobs:
         if: always()
         with:
           name: ostrom-pwa-gate
-          path: pwa-evidence/
+          path: |
+            pwa-evidence/
+            !pwa-evidence/shared-ui-audit.json
+            !pwa-evidence/shared-ui-25-*.json
+            !pwa-evidence/shared-ui-25-events.jsonl
+          if-no-files-found: error
+      - name: Upload shared UI rule findings
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: ostrom-shared-ui-audit
+          path: |
+            pwa-evidence/shared-ui-audit.json
+            pwa-evidence/shared-ui-25-verdict.json
+            pwa-evidence/shared-ui-25-events.jsonl
           if-no-files-found: error
