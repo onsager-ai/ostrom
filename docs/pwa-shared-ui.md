@@ -9,21 +9,16 @@ The seeded API smoke check has its own definition and evidence.
 
 [The browser-primitive manifest](../duhem-pwa-candidate.yml) adds complete shared
 definitions for UI-12, UI-25 title geometry and UI-26. To compare it on the same
-populated preview, run the usual PWA gate prerequisites using the released tool
-on `PATH` and set these additional inputs before running the gate:
+populated preview, run the usual PWA gate prerequisites using Duhem v0.9.8
+on `PATH` and its installed sidecar in `DUHEM_SIDECAR_DIR`:
 
 ```sh
-PWA_SHARED_UI_CANDIDATE_DUHEM=/path/to/candidate/duhem \
-PWA_SHARED_UI_CANDIDATE_SIDECAR_DIR=/path/to/candidate/sidecar \
-bash scripts/pwa-gate/run.sh
+PWA_SHARED_UI_CANDIDATE=1 bash scripts/pwa-gate/run.sh
 ```
 
-Build the browser-primitive binary and sidecar from the same Duhem Git revision.
-The development comparison pins both to
-`db3a114dbc7f229eaa43693328ed939010cdf056`. The released gate still uses
-v0.9.7. The additional manifest records its own reports and exported leaf
-events under `pwa-evidence/shared-ui-candidate/`. The comparison uses
-structured observations. Screenshot capture stays with the existing PWA gate.
+The additional manifest records its own reports and exported leaf events under
+`pwa-evidence/shared-ui-candidate/`. The comparison uses structured observations.
+Screenshot capture stays with the existing PWA gate.
 
 The candidate observes titles at the 30 scheduled URLs across all five
 Chromium widths and both themes. It also checks the bound Home tab's safe-area

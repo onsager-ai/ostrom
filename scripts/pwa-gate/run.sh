@@ -88,7 +88,7 @@ if [[ -n "${PWA_SHARED_UI_CHECKER:-}" ]]; then
   fi
 fi
 
-if [[ -n "${PWA_SHARED_UI_CANDIDATE_DUHEM:-}" ]]; then
+if [[ "${PWA_SHARED_UI_CANDIDATE:-}" == 1 ]]; then
   bash scripts/pwa-gate/shared-ui-candidate.sh "$candidate_origin" "$output/shared-ui-candidate" || status=1
 fi
 
