@@ -970,7 +970,29 @@ async function mobileControls(page, { phone }) {
   await layout();
 
   await enter("#lanes/topology/release-engineering", "lanes");
-  const lane = page.locator(".topbar").getByRole("combobox", { name: "Lane" });
+  const lane = page.locator(".fleet-topology").getByRole("combobox", { name: "Lane", exact: true });
+  await lane.waitFor();
+  assert.equal(await page.locator(".topbar select").count(), 0);
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    const title = page.locator("#page-title");
+    await title.waitFor();
+    assert.equal(await title.innerText(), "Lane Topology");
+    const geometry = await title.evaluate((node) => {
+      const back = document.querySelector("#back-btn").getBoundingClientRect();
+      const bar = document.querySelector(".topbar").getBoundingClientRect();
+      const rect = node.getBoundingClientRect();
+      return {
+        unclipped: node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight,
+        besideBack: back.width >= 44 && rect.left >= back.right && rect.right <= bar.right,
+        availableWidth: bar.right - rect.left - parseFloat(getComputedStyle(node.closest(".topbar")).paddingRight),
+      };
+    });
+    assert(geometry.unclipped && geometry.besideBack && geometry.availableWidth >= 138,
+      `Lane Topology must fit beside Back at ${page.viewportSize().width}px (${colorScheme})`);
+    assert((await lane.boundingBox())?.height >= 44, "Lane picker should be at least 44 px tall");
+    assert.equal(await lane.evaluate((node) => getComputedStyle(node).fontSize), "16px");
+  }
   await lane.selectOption("documentation");
   await at(page, "#lanes/topology?lane=documentation", "lanes");
   await layout();

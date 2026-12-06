@@ -181,8 +181,6 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
   .fleet-sheet .inspector-head h2 { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere }
   .fleet-sheet .inspector-head .analytics-menu { inset-inline-end: 44px }
   .inline-header > h2 { font-size: 17px }
-  .topbar .topology-phone-select { width: min(190px, 49vw); min-width: 0 }
-  .topbar .topology-phone-select select { min-height: 44px; font-size: 16px }
   .inline-header .digest-copy { font-size: 15px; padding-inline: 8px }
   .factory-activity-head .trend-controls { flex: none; flex-wrap: nowrap; gap: 4px }
   .factory-activity-head .trend-controls button { padding-inline: 6px; font-size: 15px }
@@ -544,6 +542,10 @@ html[data-input-modality="keyboard"] :is(.reply-input, .search, .custom-bar inpu
   border: 1px solid var(--muted); border-radius: 8px; background: var(--surface); text-overflow: ellipsis;
 }
 .fleet-select .icon { position: absolute; inset-inline-end: 12px; top: 50%; transform: translateY(-50%); pointer-events: none }
+@media (max-width: 720px) {
+  .fleet-topology .fleet-picker { width: 100% }
+  .fleet-topology .fleet-select select { font-size: 16px }
+}
 .fleet-tree, .fleet-tree ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none }
 .fleet-tree ul { margin-block-start: 8px; padding-inline-start: 12px; border-inline-start: 1px solid var(--border) }
 .fleet-tree ul ul ul ul { padding-inline-start: 0; border-inline-start: 0 }
@@ -1154,7 +1156,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .topbar #page-title > [data-ui-icon="ostrom"] { display: none }
   .topbar #back-btn { order: 1 }
   .app > div:has(> #view[data-lane-detail]) :is(.topbar .brand-mark, #snapshot-age) { display: none }
-  .app > div:has(> #view[data-lane-detail]) .topbar #back-btn { order: 0 }
+  .app > div:has(> #view[data-lane-topology]) .topbar .brand-mark { display: none }
+  .app > div:has(> #view:is([data-lane-detail], [data-lane-topology])) .topbar #back-btn { order: 0 }
   .app > div:has(> #view[data-lane-detail]) #page-title {
     font-size: 18px; line-height: 1.15; font-weight: 600;
     white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
@@ -6663,23 +6666,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     if (selected.topologySlug !== undefined) {
       const laneSelect = el("select");
-      const phoneSelect = el("select");
-      phoneSelect.setAttribute("aria-label", "Lane");
-      phoneSelect.disabled = true;
-      analyticsTopbarControls.append(group("span", "fleet-select topology-phone-select phone-only", phoneSelect, icon("down")));
-      const heading = group("div", "lineup desktop-only", el("h2", "Lane topology"), group("label", "fleet-picker",
+      laneSelect.setAttribute("aria-label", "Lane");
+      const heading = group("div", "lineup", el("h2", "Lane topology", "desktop-only"), group("label", "fleet-picker",
         el("span", "Lane"), group("span", "fleet-select", laneSelect, icon("down"))));
       const panels = el("div");
       const topology = group("section", "fleet fleet-topology", heading, panels);
       let slug = selection(selected.entry, "lane") || selected.topologySlug;
       let render;
-      for (const select of [laneSelect, phoneSelect]) {
-        select.addEventListener("change", () => {
-          slug = select.value;
-          updateFilters(selected.entry, { lane: slug }, "#lanes/topology");
-          render();
-        });
-      }
+      laneSelect.addEventListener("change", () => {
+        slug = laneSelect.value;
+        updateFilters(selected.entry, { lane: slug }, "#lanes/topology");
+        render();
+      });
       load(body, readLaneDirectory, (result) => {
         health = result.health;
         const { parents, laneByAgent } = fleetScope(result.directory.map(({ lane }) => lane), health.agents);
@@ -6696,15 +6694,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const dependencies = fleetDependencies(list, refs, parents, laneByAgent);
         render = () => {
           const entry = list.find(({ lane }) => lane.slug === slug) ?? list[0];
-          for (const select of [laneSelect, phoneSelect]) {
-            select.replaceChildren(...list.map(({ lane }) => {
-              const option = el("option", lane.name);
-              option.value = lane.slug;
-              return option;
-            }));
-            select.disabled = !entry;
-            if (entry) select.value = entry.lane.slug;
-          }
+          laneSelect.replaceChildren(...list.map(({ lane }) => {
+            const option = el("option", lane.name);
+            option.value = lane.slug;
+            return option;
+          }));
+          laneSelect.disabled = !entry;
+          if (entry) laneSelect.value = entry.lane.slug;
           panels.replaceChildren(entry ? topologyPanels(entry, parents, dependencies, inspect) : el("p", "No lanes recorded.", "fleet-meta"));
         };
         if (body.children[0] !== topology) body.replaceChildren(topology);
@@ -8059,7 +8055,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (page === "settings" && section) return settingsSections[section];
     if (itemKind) return itemKind === "reminder" ? "Reminder" : "Decision";
     if (slug) return "Lane";
-    if (topologySlug !== undefined) return "Lane topology";
+    if (topologySlug !== undefined) return "Lane Topology";
     if (page === "adoption" && !key) return adoptionTabs.find(([value]) => value === (kind ?? hashParams(hash).get("tab")))?.[1] ?? adoptionTabs[0][1];
     return routes[page];
   }
@@ -8243,6 +8239,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     view.dataset.page = selected.page;
     if (selected.slug) view.dataset.laneDetail = "";
     else delete view.dataset.laneDetail;
+    if (selected.topologySlug !== undefined) view.dataset.laneTopology = "";
+    else delete view.dataset.laneTopology;
     setTitle(entry.title ?? titleFor(entry.hash));
     renderBreadcrumbs(selected);
 
