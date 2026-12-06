@@ -3219,7 +3219,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       costMissingReason: costPerGoalMissingReason(factory.spend, dashboard.spend),
       metrics: [
         ["Today's spend", money(todaySpend), todaySpend === null
-          ? spendRollupMissing(dashboard.spend?.observedAt ?? dashboard.spend?.asOf) : spendScope, "#analytics/cost?range=today&target=spend"],
+          ? spendRollupMissing(dashboard.spend?.observedAt) : spendScope, "#analytics/cost?range=today&target=spend"],
         ["Owner interactions", number(today?.ownerInteractions), "today", "#analytics?range=today&target=interactions"],
         ["Failing open PRs", number(failures), failures === undefined ? "GitHub PR checks have not synced yet"
           : failures > 0 ? "open" : "all green", "#analytics/quality?filter=failing&target=failing-prs", failures > 0],
@@ -3840,7 +3840,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   const costAttributionPending = "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08";
   const costPerGoalMissingReason = (spend, estimate) => spend?.costPerGoalDone === undefined
-    ? (spend?.pricedUsd === null ? spendRollupMissing(estimate?.observedAt ?? estimate?.asOf) : costAttributionPending)
+    ? (spend?.pricedUsd === null ? spendRollupMissing(estimate?.observedAt) : costAttributionPending)
     : (spend.missingReason ?? costAttributionPending);
   const analyticsTabs = [
     ["Delivery", "How much are we shipping, and how little does it interrupt me?"],
@@ -4169,6 +4169,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       group("div", "spend-estimates", note("Combined list-equivalent rollups (incl. subscriptions & proxy pricing). Method shares are by token."), ...windows, freshness));
   }
   const spendEstimateAt = (estimate) => [estimate.asOf, estimate.observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
+  const meteredRollupAt = (estimate) => {
+    const at = Date.parse(estimate?.observedAt);
+    return Number.isFinite(at) ? at : undefined;
+  };
   const spendRollupMissing = (at) => `Not computed yet${at ? ` · last rollup ${timestamp(at)}` : ""}`;
   function todayMetered(factory, now = Date.now(), estimate = factory.spend) {
     const todaySpend = factory.todayPricedUsd !== undefined ? factory.todayPricedUsd : (() => {
@@ -4181,8 +4185,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       return todayRows.some((row) => Number.isFinite(row.pricedUsd))
         ? todayRows.reduce((total, row) => total + (row.pricedUsd ?? 0), 0) : null;
     })();
-    const rollupAt = spendEstimateAt(estimate ?? {});
-    return todaySpend === null || (todaySpend === 0 && rollupAt !== undefined && now - rollupAt > 6 * 60 * 60 * 1000)
+    const rollupAt = meteredRollupAt(estimate ?? {});
+    return todaySpend === null || (todaySpend === 0 && (rollupAt === undefined || now - rollupAt > 6 * 60 * 60 * 1000))
       ? null : todaySpend;
   }
   function todaySpendZone(factory) {
@@ -4280,7 +4284,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         : todaySpendZone(factory) === "UTC" && money(todaySpend) === money(cost.todayCompare?.currentUsd)
           ? todaySpendBadge(cost.todayCompare) : null
       : null;
-    const rollupAt = estimate?.observedAt ?? estimate?.asOf;
+    const rollupAt = estimate?.observedAt;
     return [
       analyticsKpis(
         kpi("Today's spend", money(todaySpend), todaySpend === null
@@ -4305,7 +4309,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       analyticsMultiples(costSeries.map((metric) => metric.key === "pricedUsd" ? {
         ...metric, label: factory.granularity === "hour" ? "Hourly Metered Spend" : "Daily Metered Spend",
         coverageText: `Exact-priced only · ${spendZone}`,
-        syncAt: estimate?.observedAt ?? estimate?.asOf,
+        syncAt: rollupAt,
       } : metric), factory.spendSeries ?? rows, prior, selection, factory.spendSeries ? {} : factory),
       analyticsGrid(
         breakdown("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), `${digestScope}. ${priorAverage}`),

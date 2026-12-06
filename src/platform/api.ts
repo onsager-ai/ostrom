@@ -511,6 +511,8 @@ async function dispatch(
     const { since } = spendWindow("daily", now);
     const rollup = store.getSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon" }, since);
     const estimate = rollup?.dashboardEstimate;
+    const observedAt = estimate?.windows.find(({ key }) => key === "today")?.until
+      ?? rollup?.observedAt ?? store.latestMeteredSpendAt();
     const digest = store.latestSemonDigestCost(generatedAt);
     const live = readLiveSemonCompleteness(store, digest);
     const ingestAt = liveSemonSpendIngestAt(live);
@@ -532,7 +534,7 @@ async function dispatch(
       spend: {
         windows: (estimate?.windows ?? dashboardSpendWindows(now)).map(({ methodTokens, ...window }) =>
           ({ ...window, methodShares: spendMethodShares(methodTokens, window.unpricedTokens) })),
-        ...(estimate ? { observedAt: estimate.windows.find(({ key }) => key === "today")?.until } : {}),
+        ...(observedAt === null ? {} : { observedAt }),
         ...(ingestAt === null ? {} : { asOf: ingestAt }),
         planSpend: semonDashboardPlanSpend(digest, since.slice(0, 10)),
       },
