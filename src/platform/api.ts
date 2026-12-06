@@ -537,7 +537,7 @@ async function dispatch(
     return ok(generateOwnerDigest(store, { window, now: new Date(), digestMergeOwners: store.displayConfig.digestMergeOwners, repoAliases }));
   }
   if (post && route === "/v1/checkpoints/self") {
-    const input = await body<AddCheckpointInput & { callerThread: string }>();
+    const input = await body<AddCheckpointInput & { callerThread: string; laneSlug?: string }>();
     const thread = callerThread(input, identity);
     const result = store.addCheckpointAsOwner(thread, input);
     identity.actor = thread;
