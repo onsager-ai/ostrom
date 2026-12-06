@@ -1498,7 +1498,17 @@ test("Phone headings fold the remaining route controls and selecting an option c
   assert.equal(browser.hash, "#control/audit");
 
   await go("#lanes/topology/platform");
-  const lane = actions.querySelector("select")!;
+  assert.equal(actions.querySelector(".topology-phone-select"), undefined);
+  assert.equal(actions.querySelector("select"), undefined);
+  const topology = view.querySelector(".fleet-topology");
+  assert(topology);
+  const picker = topology.querySelector(".fleet-picker");
+  assert(picker);
+  const lane = picker.querySelector("select");
+  assert(lane);
+  assert.equal(topology.querySelectorAll("select").length, 1);
+  assert.equal(lane.getAttribute("aria-label"), "Lane");
+  assert.equal(browser.element("page-title").textContent, "Lane Topology");
   assert.equal(lane.value, "platform");
   lane.value = "qa";
   lane.events.get("change")?.();
