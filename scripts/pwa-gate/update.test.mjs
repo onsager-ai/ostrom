@@ -406,18 +406,19 @@ test("installed dashboard applies safely across two builds at the same origin", 
       }
     }
 
+    const label = "Credential expiry cap (days)";
+    async function saveCap(tab, value) {
+      await tab.getByLabel(label).fill(value);
+      const save = { name: "Save expiry cap", exact: true };
+      await tab.getByRole("button", save).click();
+      await tab.locator(".control-confirm").getByRole("button", save).click();
+      await tab.getByText(`Current cap · ${value} days`, { exact: true }).waitFor();
+    }
+
     for (const edit of ["reverted edit", "selected preset", "discard after save"]) {
       await t.test(`refresh adopts another tab's cap after a ${edit}`, async () => {
         deployed = a;
         savedDays = 14;
-        const label = "Credential expiry cap (days)";
-        async function saveCap(tab, value) {
-          await tab.getByLabel(label).fill(value);
-          const save = { name: "Save expiry cap", exact: true };
-          await tab.getByRole("button", save).click();
-          await tab.locator(".control-confirm").getByRole("button", save).click();
-          await tab.getByText(`Current cap · ${value} days`, { exact: true }).waitFor();
-        }
         await openApp(browser, origin, "#control/pairing", async (page) => {
           const days = page.getByLabel(label);
           if (edit === "selected preset") {
@@ -446,6 +447,54 @@ test("installed dashboard applies safely across two builds at the same origin", 
         });
       });
     }
+
+    await t.test("refresh preserves an edit made during a retried cap save", async () => {
+      deployed = a;
+      savedDays = 14;
+      const retry = hold();
+      try {
+        await openApp(browser, origin, "#control/pairing", async (page) => {
+          // Keep the other writer independent of the installed app’s update lifecycle.
+          const writer = await browser.newPage({ serviceWorkers: "block" });
+          await writer.goto(origin + "/#control/pairing");
+          const field = page.getByLabel(label);
+          const save = { name: "Save expiry cap", exact: true };
+          const confirm = page.locator(".control-confirm").getByRole("button", save);
+          assert.equal(await field.inputValue(), "14");
+          await field.fill("30");
+          await stage(page);
+          await page.getByRole("button", save).click();
+          actionStatus = 500;
+          const failed = page.waitForResponse(r => new URL(r.url()).pathname === "/v1/m4/settings" && r.request().method() === "POST");
+          await confirm.click();
+          assert.equal((await failed).status(), 500);
+          actionStatus = 200;
+          actionAck = retry;
+          await confirm.click();
+          assert.equal(await retry.arrived(), 30);
+          actionAck = undefined; // Only the retry is held. The second tab can save normally.
+          await field.fill("14");
+          await saveCap(writer, "7");
+          await writer.close();
+          await refresh(page);
+          await page.getByText("Current cap · 7 days", { exact: true }).waitFor();
+          assert.equal(await field.inputValue(), "14");
+          retry.release();
+          await page.getByText("Current cap · 30 days", { exact: true }).waitFor();
+          await field.blur();
+          assert.equal(await field.inputValue(), "14");
+          assert.equal(await field.evaluate(input => input.defaultValue), "30");
+          assert.equal(await page.evaluate(() => window.testRegistration.waiting?.state), "installed");
+          await field.fill("30");
+          await field.blur();
+          await expectBuild(page, "b", bVersion, 2);
+        });
+      } finally {
+        retry.release();
+        actionAck = undefined;
+        actionStatus = undefined;
+      }
+    });
 
     for (const timing of ["before", "after"]) {
       for (const resolution of ["apply", "discard"]) {

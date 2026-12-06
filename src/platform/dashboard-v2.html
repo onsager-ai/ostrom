@@ -7006,10 +7006,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const controlAuthRequired = proxyAuth ? "" : "Sign in through Cloudflare Access to make changes.";
   function controlConfirmation(confirmation, { hostLabel = () => undefined, onShow, onClear,
     failureMessage = (error) => error.code === "owner_identity_required" ? errorMessage(error) : error.message } = {}) {
-    let settleOnClear;
     const clearConfirmation = () => {
-      settleOnClear?.();
-      settleOnClear = undefined;
       clearShellEdits(confirmation);
       confirmation.hidden = true;
       onClear?.();
@@ -7017,15 +7014,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       scheduleShellUpdate();
     };
     async function confirm(label, path, action, payload, onSuccess,
-      { hostId = payload.hostId, secondStep = false, targetLabel, keyFingerprint, onAck, onSettle } = {}) {
+      { hostId = payload.hostId, secondStep = false, targetLabel, keyFingerprint, onAck, onAttempt } = {}) {
       if (!confirmation.hidden) clearConfirmation();
-      let settled = false;
-      const settle = () => {
-        if (settled) return;
-        settled = true;
-        onSettle?.();
-      };
-      settleOnClear = settle;
       const scope = { action, ...(hostId ? { hostId } : {}), ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
         ...(payload.userCode ? { userCode: payload.userCode } : {}),
         ...(secondStep ? { secondStep } : {}) };
@@ -7042,9 +7032,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           reason.focus();
           return;
         }
-        settleOnClear = undefined;
         submit.disabled = cancel.disabled = true;
         status.textContent = "Submitting…";
+        const endAttempt = onAttempt?.();
         try {
           const { confirmationToken } = issued ?? await requestControlConfirmation(scope);
           const result = await read(path, { ...payload, confirmationToken, ...(secondStep ? { reason: reason.value.trim() } : {}) });
@@ -7062,7 +7052,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           submit.title = "";
           submit.disabled = cancel.disabled = false;
         } finally {
-          settle();
+          endAttempt?.();
         }
       }, secondStep ? "" : "Requesting confirmation", "btn-primary");
       const cancel = button("Cancel", clearConfirmation, "btn-ghost");
@@ -7541,8 +7531,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             return;
           }
           capError.textContent = "";
-          const submission = { seq: daysEditSeq };
-          pendingCapSubmits.add(submission);
+          const submittedSeq = daysEditSeq;
           void confirm("Save expiry cap", controlSettingsPath, "credential_ttl_update", { credentialTtlDays },
             (data) => {
               if (days.isConnected) renderSettings(data);
@@ -7550,9 +7539,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
               const saved = String(data.credentialTtlDays);
               currentCap = data.credentialTtlDays;
               days.defaultValue = saved;
-              if (daysEditSeq === submission.seq && days.value === submitted) days.value = saved;
+              if (daysEditSeq === submittedSeq && days.value === submitted) days.value = saved;
               syncShellBaseline(days, saved);
-            }, onSettle() { pendingCapSubmits.delete(submission); } });
+            }, onAttempt() {
+              const attempt = { seq: submittedSeq };
+              pendingCapSubmits.add(attempt);
+              return () => pendingCapSubmits.delete(attempt);
+            } });
         }, authRequired, "btn-primary"));
       days.disabled = Boolean(authRequired);
       function renderSettings({ credentialTtlDays, minDays, maxDays, updatedBy, updatedAt }) {
