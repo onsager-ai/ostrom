@@ -352,10 +352,10 @@ async function costFromHome(page, { phone }) {
   await chart.locator(".analytics-plot").waitFor();
   const clockScope = /(?:hours|days|rollups?).*(?:UTC|GMT|\/)/i;
   if (phone) {
-    const about = button(page, "About this tab");
-    await about.click();
+    const info = button(page.locator("#analytics-topbar-view"), "About this tab");
+    await info.click();
     await page.locator(".analytics-info-popover").getByText(clockScope).waitFor();
-    await about.click();
+    await info.click();
   } else {
     await page.locator("#analytics-cost .analytics-meta-note").filter({ hasText: clockScope }).waitFor();
   }
@@ -533,6 +533,8 @@ async function sourceFreshness(page, { now, phone }) {
   const target = `source:${seeded.key}`;
   const hash = `#system?tab=hosts&target=${encodeURIComponent(target)}`;
   const chip = page.locator("#snapshot-age");
+  await chip.waitFor();
+  assert.equal(await chip.evaluate((node) => Boolean(node.closest(".topbar"))), false);
   const stale = view(page, "system").locator(`[data-drill-target=${JSON.stringify(target)}]`);
   const highlighted = stale.and(page.locator('[data-drill-highlight="true"]'));
   const tap = (locator) => phone ? locator.tap() : locator.click();
@@ -760,6 +762,24 @@ async function navigationRule(page, { phone }) {
     await back.waitFor({ state: "hidden" });
     await breadcrumbs.waitFor({ state: phone ? "hidden" : "visible" });
     if (!phone) assert.equal(await current.innerText(), title);
+    else if (page.viewportSize().width === 390) {
+      const leading = await page.evaluate(() => {
+        const label = document.querySelector(".topbar :is(.analytics-page-picker, .system-picker) .analytics-picker-btn span")
+          ?? document.querySelector("#page-title");
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        return { x: range.getBoundingClientRect().left, text: label.textContent };
+      });
+      assert.equal(leading.x, 32, `${hash} title should start at x=32`);
+      assert(leading.text.startsWith(title));
+      if (hash === "#control/pairing") {
+        const card = page.locator(".control-card").filter({ has: heading(page, "Pair new machine") });
+        const pair = button(card, /^(Pair machine|Start pairing)$/);
+        await pair.scrollIntoViewIfNeeded();
+        const [action, tabbar] = await Promise.all([pair.boundingBox(), page.locator("#mobile-nav").boundingBox()]);
+        assert(action && tabbar && action.y + action.height <= tabbar.y, "Pairing action should clear the bottom tab bar");
+      }
+    }
     await layout();
   }
   const url = new URL(page.url());
@@ -863,6 +883,9 @@ async function mobileControls(page, { phone }) {
   });
   assert(titleLayout.text === "Release Engineering", "Lane title should retain its full text on phones");
   assert(!titleLayout.clipped, "Lane title should not clip at phone widths");
+  assert.equal(await page.locator("#back-btn").innerText(), "Back");
+  const inspect = await button(view(page, "lane-detail"), "Inspect session").boundingBox();
+  assert(inspect?.width >= 44 && inspect?.height >= 44);
   assert(titleLayout.between, "Lane title should fit between back and right controls");
   await pick(page, "Checkpoint filter", "Shipped");
   const checkpoints = page.locator(".lane-feed").filter({ has: page.getByText("Checkpoints", { exact: true }) });
@@ -891,7 +914,7 @@ async function mobileControls(page, { phone }) {
   await layout();
 
   await enter("#orchestration");
-  await button(page.locator(".topbar"), "Start work").waitFor();
+  await button(view(page, "orchestration"), "Start work").waitFor();
   const filters = page.locator("#orchestration-filters");
   await filters.waitFor({ state: "hidden" });
   await button(page, "Filter sessions").click();
@@ -976,7 +999,9 @@ async function filterPersistence(page, { phone }) {
   ];
   for (const [surface, label, option, defaultOption, param, value, enter] of cases) {
     const storageKey = `ostrom-filter-v1:${surface}`;
-    const reset = button(page, "Reset");
+    const desktopFilters = page.locator("#view .clear-filters");
+    const clear = phone ? page.getByRole("menuitem", { name: "Clear", exact: true }) : button(desktopFilters, "Clear");
+    const openFilters = () => phone ? button(page, label).click() : desktopFilters.locator("summary").click();
     const saved = () => page.evaluate((key) => localStorage.getItem(key), storageKey);
     const selected = (name) => phone ? button(page, label).filter({ hasText: name })
       : page.getByRole("group", { name: label, exact: true }).getByRole("button", { name, exact: true, pressed: true });
@@ -986,8 +1011,6 @@ async function filterPersistence(page, { phone }) {
     await pick(page, label, option);
     await at(page, expected, surface);
     assert.equal(new URLSearchParams(await saved()).get(param), value);
-    const bounds = await reset.boundingBox();
-    assert(bounds?.width >= 44 && bounds?.height >= 44);
     await page.reload();
     await at(page, expected, surface);
     await selected(option).waitFor();
@@ -996,15 +1019,18 @@ async function filterPersistence(page, { phone }) {
     await enter();
     await at(page, expected, surface);
     await selected(option).waitFor();
-    await reset.click();
+    await openFilters();
+    const bounds = await clear.boundingBox();
+    assert(bounds?.width >= 44 && bounds?.height >= 44);
+    await clear.click();
     await page.waitForURL((url) => url.hash === `#${surface}`);
     await selected(defaultOption).waitFor();
     assert.equal(await saved(), null);
-    await reset.waitFor({ state: "hidden" });
+    await clear.waitFor({ state: "hidden" });
   }
 
   if (!phone || page.viewportSize().width !== 390) return;
-  const reset = button(page, "Reset");
+  const clearRange = page.locator("#analytics-mobile-ranges").getByRole("menuitem", { name: "Clear", exact: true });
   const range = (value) => button(page.locator("#analytics-topbar-controls"), new RegExp(`^${value}(?:$|,)`));
   const analyticsTab = async (name) => {
     await page.locator("#analytics-topbar-view .analytics-picker-btn").click();
@@ -1036,10 +1062,19 @@ async function filterPersistence(page, { phone }) {
   await tile(page, "Today's spend").click();
   await at(page, "#analytics/cost?range=today&target=spend", "analytics");
   await requireTodayRange(page, phone);
-  await reset.click();
-  await at(page, "#analytics");
+  await range("Today").click();
+  await clearRange.click();
+  await at(page, "#analytics/cost");
+  await analyticsTab("Quality");
+  await at(page, "#analytics?tab=quality");
+  await range("7d").click();
+  await clearRange.waitFor({ state: "hidden" });
+  await page.locator("#analytics-mobile-ranges").getByRole("menuitem", { name: "30d", exact: true }).click();
+  await range("30d").click();
+  await clearRange.click();
+  await at(page, "#analytics?tab=quality");
+  await page.locator("#analytics-quality").waitFor();
   await range("7d").waitFor();
-  await reset.waitFor({ state: "hidden" });
 
   await lanes.click();
   await at(page, "#lanes");
@@ -1063,12 +1098,12 @@ async function filterPersistence(page, { phone }) {
   await checkpoint.filter({ hasText: "Shipped" }).waitFor();
   await shipped.waitFor();
   await status.waitFor({ state: "hidden" });
-  await reset.click();
+  await pick(page, "Lane detail", "Clear");
   await page.waitForURL((url) => url.hash === lane);
   await checkpoint.filter({ hasText: "All" }).waitFor();
   await shipped.waitFor();
   await status.waitFor();
-  await reset.waitFor({ state: "hidden" });
+  await page.locator("#lane-detail-menu").getByRole("menuitem", { name: "Clear", exact: true }).waitFor({ state: "hidden" });
 }
 
 async function homeDrillins(page, { phone }) {
