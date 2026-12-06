@@ -88,7 +88,7 @@ async function expectBuild(page, build, version, loads) {
   assert.equal(await page.getByRole("button", { name: /updated.*reload/i }).count(), 0);
 }
 
-test("installed dashboard applies safely across two builds at the same origin", { timeout: 150_000 }, async (t) => {
+test("installed dashboard applies safely across two builds at the same origin", { timeout: 210_000 }, async (t) => {
   const directory = await mkdtemp(join(root, ".pwa-update-"));
   const cleanup = [() => rm(directory, { recursive: true, force: true })];
   const write = hold();
@@ -101,7 +101,7 @@ test("installed dashboard applies safely across two builds at the same origin", 
     const decision = recordedResponse(fixture, "/v1/decisions").find(({ id }) => id === decisionId);
     assert(decision, "The fixture must contain the owner decision used for the test");
     const host = { ...recordedResponse(fixture, "/v1/m4/hosts").hosts[0], status: "reachable",
-      accessCeiling: "approval-required", capabilities: ["send", "queue", "start", "stop", "interrupt"] };
+      accessCeiling: "approval-required", capabilities: ["send", "queue", "start", "stop", "interrupt", "unlink"] };
     const session = { hostId: host.id, sessionId: "draft-session", title: "Before refresh", driver: "codex",
       runtimeCeiling: "approval-required", capabilities: host.capabilities };
     const other = { ...session, sessionId: "other", title: "Other session" };
@@ -110,6 +110,9 @@ test("installed dashboard applies safely across two builds at the same origin", 
     let hosts = [host, target];
     let catalogFailure;
     let sendAck;
+    let actionAck;
+    let actionStatus;
+    let savedDays = 14;
     const firstPair = hold();
     let sessions = [session];
     let pairings = [];
@@ -123,7 +126,17 @@ test("installed dashboard applies safely across two builds at the same origin", 
         outgoing.end(JSON.stringify({ error: "Unavailable" }));
         return;
       }
-      if (path === "/v1/m4/hosts") payload = { hosts };
+      if (path === "/v1/m4/settings") {
+        if (incoming.method === "POST") {
+          const chunks = [];
+          for await (const chunk of incoming) chunks.push(chunk);
+          const { credentialTtlDays } = JSON.parse(Buffer.concat(chunks).toString());
+          await actionAck.pause(credentialTtlDays);
+          if (actionStatus === 200) savedDays = credentialTtlDays;
+        }
+        payload = { ...recordedResponse(fixture, path), credentialTtlDays: savedDays };
+      }
+      else if (path === "/v1/m4/hosts") payload = { hosts };
       else if (path === "/v1/m4/hosts/host-2/sessions") payload = { sessions: [{ ...other, hostId: replacement.id }] };
       else if (path === "/v1/m4/hosts/" + host.id + "/sessions") payload = { sessions };
       else if (path === "/v1/m4/hosts/" + host.id + "/projects") payload = { projects: [{ id: "project", title: "Project" }] };
@@ -139,6 +152,11 @@ test("installed dashboard applies safely across two builds at the same origin", 
       }
       else if (path === "/v1/m4/sessions/start" && incoming.method === "POST") {
         starts++;
+        if (actionAck) {
+          const chunks = [];
+          for await (const chunk of incoming) chunks.push(chunk);
+          await actionAck.pause(JSON.parse(Buffer.concat(chunks).toString()).prompt);
+        }
         sessions = [session, other];
         payload = { session: other };
       }
@@ -156,7 +174,8 @@ test("installed dashboard applies safely across two builds at the same origin", 
         await write.pause(JSON.parse(Buffer.concat(chunks).toString()));
         payload = { ...decision, status: "approved" };
       }
-      outgoing.writeHead(payload === undefined ? 404 : 200, { "Content-Type": "application/json" });
+      const actionPost = incoming.method === "POST" && ["/v1/m4/settings", "/v1/m4/sessions/start"].includes(path);
+      outgoing.writeHead(payload === undefined ? 404 : actionPost ? actionStatus ?? 200 : 200, { "Content-Type": "application/json" });
       outgoing.end(JSON.stringify(payload ?? { error: "No recorded response" }));
     });
     cleanup.push(await listen(api, socketPath));
@@ -319,6 +338,73 @@ test("installed dashboard applies safely across two builds at the same origin", 
         assert.deepEqual(sent.slice(submissions).map(({ message }) => message), [draft]);
       });
     });
+
+    for (const action of ["Save expiry cap", "Start thread"]) {
+      for (const outcome of ["saved", "newer edit", "failed"]) {
+        await t.test(`detached ${action} with a waiting update: ${outcome}`, async () => {
+          const save = action === "Save expiry cap";
+          deployed = a;
+          savedDays = 14;
+          sessions = [session, other];
+          const previousStarts = starts;
+          const path = save ? "/v1/m4/settings" : "/v1/m4/sessions/start";
+          actionAck = hold();
+          actionStatus = outcome === "failed" ? 500 : 200;
+          try {
+            await openApp(browser, origin, save ? "#control/pairing" : "#control/threads", async (page) => {
+              const field = page.getByLabel(save ? "Credential expiry cap (days)" : "Initial message (optional)");
+              const submitted = save ? "30" : "Submitted prompt";
+              const newer = save ? "45" : "Newer prompt";
+              if (save) assert.equal(await field.inputValue(), "14");
+              else await page.getByRole("button", { name: other.title }).click();
+              await field.fill(submitted);
+              await field.blur();
+              await stage(page);
+              const button = { name: action, exact: true };
+              await page.getByRole("button", button).click();
+              await page.locator(".control-confirm").getByRole("button", button).click();
+              assert.equal(await actionAck.arrived(), save ? 30 : submitted);
+              if (save) await page.getByRole("button", { name: "Unlink host" }).first().click();
+              else await page.getByRole("button", { name: session.title }).click();
+              if (outcome === "newer edit") await field.fill(newer);
+              // Hold navigation until the response has run through the app callback.
+              await field.focus();
+              await page.evaluate(path => {
+                const json = Response.prototype.json;
+                Response.prototype.json = async function () {
+                  const data = await json.call(this);
+                  if (new URL(this.url).pathname === path) setTimeout(() => { window.actionConsumed = true; }, 0);
+                  return data;
+                };
+              }, path);
+              const response = page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === "POST");
+              actionAck.release();
+              assert.equal((await response).status(), actionStatus);
+              await page.waitForFunction(() => window.actionConsumed);
+              if (save) await page.getByRole("button", { name: "Cancel" }).click();
+              else {
+                assert.equal(starts, previousStarts + 1);
+                assert.equal(await page.getByRole("button", { name: session.title }).getAttribute("aria-pressed"), "true");
+              }
+              await field.blur();
+              if (outcome === "saved") {
+                await expectBuild(page, "b", bVersion, 2);
+                if (save) assert.equal(await field.inputValue(), "30");
+              } else {
+                await refresh(page);
+                assert.equal(await field.inputValue(), outcome === "newer edit" ? newer : submitted);
+                assert.equal(await page.evaluate(() => window.testRegistration.waiting?.state), "installed");
+                assert.equal(await page.evaluate(() => sessionStorage.getItem("loads")), "1");
+              }
+            });
+          } finally {
+            actionAck.release();
+            actionAck = undefined;
+            actionStatus = undefined;
+          }
+        });
+      }
+    }
 
     for (const edited of [false, true]) {
       await t.test("a detached Send acknowledgment " + (edited ? "preserves a subsequent edit" : "releases the submitted draft"), async () => {

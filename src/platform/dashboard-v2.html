@@ -7191,10 +7191,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           providerInstanceId: chosen.provider.providerInstanceId, model: chosen.model.id,
           ...(prompt.value.trim() ? { prompt: prompt.value } : {}),
         }, (result) => {
-          if (!prompt.isConnected) return;
+          if (prompt.isConnected) onStarted(result);
+        }, { targetLabel: hostLabel, onAck() {
           for (const [field, value] of submitted) if (field.value === value) clearShellEdits(field);
-          onStarted(result);
-        }, { targetLabel: hostLabel });
+        } });
       }, disabled, "btn-primary"), ...(disabled ? [note(disabled)] : []));
   }
 
@@ -7405,13 +7405,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           handoff.replaceChildren(controlWarning("Enter an HTTPS endpoint URL without credentials, query or fragment."));
           return;
         }
+        const submitted = [label, endpoint, connector, method].map((field) => [field, field.value]);
         void confirm("Start pairing", "/v1/m4/hosts/pair/start", "pair_start", {
           hostLabel: label.value, endpointUrl: url.href, connectorKind: connector.value, method: method.value,
         }, (result) => {
-          if (!handoff.isConnected) return;
-          for (const field of [label, endpoint, connector, method]) clearShellEdits(field);
-          showChallenge(result);
-        }, { targetLabel: label.value.trim() });
+          if (handoff.isConnected) showChallenge(result);
+        }, { targetLabel: label.value.trim(), onAck() {
+          for (const [field, value] of submitted) if (field.value === value) clearShellEdits(field);
+        } });
       }, authRequired, "btn-primary");
       const connectorNote = note("");
       connector.addEventListener("change", () => {
@@ -7470,13 +7471,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           expiry.setAttribute("datetime", expiresAt);
           expiry.title = expiresAt;
           function review(operation, label) {
-            const hostId = operation === "approve" ? rePair.value : "";
+            const submitted = rePair.value;
+            const hostId = operation === "approve" ? submitted : "";
             const target = eligible.find(({ id }) => id === hostId);
             const targetLabel = userCode + (target ? " · Re-pair " + target.hostLabel : "");
             return confirm(label, connectorPairingsPath + "/" + operation, "connector_pair_" + operation,
               { userCode, ...(hostId ? { hostId } : {}) }, undefined, { targetLabel, keyFingerprint, onAck() {
-                pairingDrafts.delete(userCode);
-                if (rePair.isConnected) clearShellEdits(rePair);
+                if ((pairingDrafts.get(userCode) ?? "") === submitted) pairingDrafts.delete(userCode);
+                if (rePair.isConnected && rePair.value === submitted) clearShellEdits(rePair);
                 scheduleShellUpdate();
               } });
           }
@@ -7513,7 +7515,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         }, authRequired))),
         controlField("Credential expiry cap (days)", days), capError,
         controlAction("Save expiry cap", () => {
-          const credentialTtlDays = Number(days.value);
+          const submitted = days.value;
+          const credentialTtlDays = Number(submitted);
           if (!Number.isInteger(credentialTtlDays) || credentialTtlDays < Number(days.min) || credentialTtlDays > Number(days.max)) {
             capError.textContent = `Enter a whole number from ${days.min} to ${days.max} days.`;
             days.focus();
@@ -7522,15 +7525,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           capError.textContent = "";
           void confirm("Save expiry cap", controlSettingsPath, "credential_ttl_update", { credentialTtlDays },
             (data) => {
-              if (!days.isConnected) return;
-              days.value = String(data.credentialTtlDays);
-              renderSettings(data);
+              if (days.isConnected) renderSettings(data);
+            }, { targetLabel: `Change the global cap from ${currentCap} to ${credentialTtlDays} days.`, onAck(data) {
+              if (days.value !== submitted) return;
+              days.defaultValue = days.value = String(data.credentialTtlDays);
               clearShellEdits(days);
-            }, { targetLabel: `Change the global cap from ${currentCap} to ${credentialTtlDays} days.` });
+            } });
         }, authRequired, "btn-primary"));
       days.disabled = Boolean(authRequired);
       function renderSettings({ credentialTtlDays, minDays, maxDays, updatedBy, updatedAt }) {
-        if (currentCap === undefined || days.value === String(currentCap)) days.value = String(credentialTtlDays);
+        if (days.value === (days.defaultValue ?? "")) days.value = String(credentialTtlDays);
         days.defaultValue = String(credentialTtlDays);
         currentCap = credentialTtlDays;
         days.min = String(minDays);
@@ -7542,11 +7546,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
       loadOwnerCard(settings, controlSettingsPath, renderSettings, () => { currentCap = undefined; });
 
-      function finish(pending, proof) {
+      function finish(pending, proof, code) {
         const { hostId, action, path, challengeId, enabled } = pending;
         void confirm(action === "pair_approve" ? "Complete pairing" : enabled ? "Enable full-access" : "Revoke full-access",
           path, action, { challengeId, ...proof, ...(enabled === undefined ? {} : { enabled }) },
-          () => { if (handoff.isConnected) { clearShellEdits(handoff); handoff.replaceChildren(); } }, { hostId });
+          () => { if (handoff.isConnected && (!code || code.value === proof.code)) { clearShellEdits(handoff); handoff.replaceChildren(); } },
+          { hostId, onAck() { if (code && code.value === proof.code) clearShellEdits(code); } });
       }
       function showChallenge({ host, challenge }, enabled) {
         if (!handoff.isConnected) return;
@@ -7564,7 +7569,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           handoff.replaceChildren(summary, controlField("Host code", code),
             controlAction("Review approval", () => {
               code.value = code.value.trim().toUpperCase();
-              if (code.reportValidity()) finish(pending, { code: code.value });
+              if (code.reportValidity()) finish(pending, { code: code.value }, code);
             }, authRequired));
           return;
         }
@@ -7608,8 +7613,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             controlHostStatus(host), group("div", "lineup", pill(host.accessCeiling)),
             group("div", "lineup", ...(outbound ? [] : [controlAction(buttonLabel, () => {
               const enabled = !host.fullAccessOptIn;
+              const submittedMethod = method.value;
               void confirm(buttonLabel, hostPath + "/full-access", enabled ? "full_access_enable" : "full_access_revoke",
-                { enabled, method: method.value }, (result) => { if (method.isConnected) clearShellEdits(method); showChallenge(result, enabled); }, { hostId: host.id });
+                { enabled, method: submittedMethod }, (result) => showChallenge(result, enabled), { hostId: host.id, onAck() {
+                  if (method.isConnected && method.value === submittedMethod) clearShellEdits(method);
+                } });
             }, fullAccessDisabled)]), controlAction("Unlink host", () => confirm("Unlink host", hostPath + "/unlink",
               "unlink", {}, undefined, { hostId: host.id, secondStep: true, onAck() {
                 for (const key of sessionDrafts.keys()) if (key.startsWith(host.id + "\0")) sessionDrafts.delete(key);
