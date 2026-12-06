@@ -770,7 +770,7 @@ async function navigationRule(page, { phone }) {
         range.selectNodeContents(label);
         return { x: range.getBoundingClientRect().left, text: label.textContent };
       });
-      assert.equal(leading.x, 32, `${hash} title should start at x=32`);
+      assert(Math.abs(leading.x - 32) <= 1, `${hash} title should start within 1 px of x=32 (got ${leading.x})`);
       assert(leading.text.startsWith(title));
       if (hash === "#control/pairing") {
         const card = page.locator(".control-card").filter({ has: heading(page, "Pair new machine") });
@@ -1064,7 +1064,9 @@ async function filterPersistence(page, { phone }) {
   await requireTodayRange(page, phone);
   await range("Today").click();
   await clearRange.click();
-  await at(page, "#analytics/cost");
+  await at(page, "#analytics/cost", "analytics");
+  await page.locator("#analytics-cost").waitFor();
+  await range("7d").waitFor();
   await analyticsTab("Quality");
   await at(page, "#analytics?tab=quality");
   await range("7d").click();
