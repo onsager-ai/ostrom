@@ -13,14 +13,15 @@ import { promisify } from "node:util";
 
 import { defaultPlatformSocketPath, PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
+import { capabilities } from "./capabilities.ts";
 import { defaultTrackedReposPath, loadTrackedRepos } from "./config.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "./m4-write-policy.ts";
 import { semonFixtureToken, semonFixtureUrl, semonSpendFixture } from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { semonPricingPilot } from "./spend.fixture.ts";
-import { PlatformStore } from "./store.ts";
-import type { Announcement, Decision, DecisionVerification, FrictionEntry, Goal, GoalAuditEvent, Lane, LaneCheckpoint, PolicyRule, SpendRollup } from "./types.ts";
+import { PlatformStore, t3AgentId, type T3PrInput } from "./store.ts";
+import type { Announcement, Decision, DecisionVerification, FrictionEntry, GitHubPrCheck, Goal, GoalAuditEvent, Lane, LaneCheckpoint, PolicyRule, Run, SpendRollup, T3ThreadPr } from "./types.ts";
 
 async function cli(argv: string[], input?: string, run = runPlatformCli,
   io: Omit<Parameters<typeof runPlatformCli>[1], "stdout" | "stderr" | "stdin"> = {}) {
@@ -585,6 +586,10 @@ esac
   const result = await cli(["spend", "query-semon", "--semon-bin", path]);
   assert.equal(result.code, 0, result.stderr);
   assert.equal(result.stderr, "");
+  assert(Buffer.byteLength(result.stdout, "utf8") <= 20_480);
+  const jsonResult = await cli(["spend", "query-semon", "--semon-bin", path, "--json"]);
+  assert.equal(jsonResult.code, 0, jsonResult.stderr);
+  assert(Buffer.byteLength(jsonResult.stdout, "utf8") <= 20_480);
   const rollups = JSON.parse(result.stdout) as SpendRollup[];
   assert.deepEqual(rollups.map(({ period }) => period), ["daily", "weekly", "monthly"]);
   assert(rollups.every(({ scopeKind, scopeId, source, coverage, preferredUsd }) =>
@@ -834,5 +839,173 @@ test("daemon status MCP commands accept the unified and bare forms", async (t) =
     const approved = await cli([...prefix, "status-mcp-approve", "--state-dir", join(dir, "state"), "--json"], undefined, runOstromCli);
     assert.equal(approved.code, 0, approved.stderr);
     assert.match(JSON.parse(approved.stdout).code, /^[A-Za-z0-9_-]{43}$/);
+  }
+});
+
+test("default database reads fit in 20 KiB in text and JSON on a populated platform", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-cli-bounds-"));
+  const socketPath = join(directory, "platform.sock");
+  const env = { XDG_RUNTIME_DIR: directory, XDG_STATE_HOME: directory };
+  const now = Date.now();
+  const at = (offset: number) => new Date(now - 86_400_000 + offset * 1000).toISOString();
+  let clock = at(0);
+  const store = PlatformStore.open(":memory:", { now: () => clock });
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+
+  const host = { hostId: "east", label: "East", mcpUrl: "https://t3.example/mcp",
+    originNamespace: null, connectionState: "connected" as const };
+  const repository = "example/platform";
+  const agents = Array.from({ length: 30 }, (_, index) => store.upsertAgent({
+    id: t3AgentId(host.hostId, "env", `thread-${index}`), connectorKind: "t3", hostId: host.hostId,
+    role: "manager", externalRef: `env/thread-${index}`, label: `Lane ${index}`, status: "idle",
+  }));
+  const lanes = agents.map((agent, index) => store.createLane({
+    slug: index === 0 ? "platform" : `lane-${index}`, name: agent.label,
+    ownerAgentId: agent.id, priorityRank: index, repositories: index === 0 ? [repository] : [],
+  }));
+  const lane = lanes[0]!;
+  const other = lanes[1]!;
+  const makePr = (index: number, threadId: string): T3PrInput => ({
+    hostId: host.hostId, threadId, prHost: "github.com", repository: threadId === "thread-0" ? "example/linked" : "example/other",
+    number: index, url: `https://github.com/example/repo/pull/${index}`, source: "manual",
+    state: index > 210 ? "open" : index % 2 === 0 ? "merged" : "closed",
+    watching: index > 210, title: `Change ${index}`, headBranch: null, baseBranch: null, isDraft: false,
+  });
+  const prs = Array.from({ length: 220 }, (_, index) => makePr(index + 1, index % 2 === 0 ? "thread-0" : "thread-1"));
+  store.reconcileT3Host(host, lanes.map((entry, index) => {
+    const threadId = `thread-${index}`;
+    return {
+      threadId, runs: [],
+      agent: { ...agents[index]!, laneId: entry.id },
+      prs: prs.filter((pr) => pr.threadId === threadId),
+    };
+  }), { observedAt: clock });
+  const longText = "等待审批🙂".repeat(2500);
+  for (const pr of prs) {
+    clock = at(pr.number);
+    store.recordGitHubPrCheck(pr.repository, pr.number, {
+      headSha: "a".repeat(40), isDraft: false, totalChecks: 2, failedChecks: 0,
+      rollupState: pr.state === "closed" ? "closed" : "success", mergedChecked: pr.state === "merged",
+    });
+    store.recordT3PrWake({ ...pr, outcome: "completed", summary: "Checks updated", occurredAt: clock, watchEnded: pr.state !== "open" });
+    store.upsertRun({
+      id: `run-${pr.number}`, agentId: agents[pr.number % 2 === 0 ? 1 : 0]!.id,
+      laneId: pr.number % 2 === 0 ? other.id : lane.id, connectorKind: "t3", hostId: host.hostId,
+      externalRunRef: `t3-run-${pr.number}`, status: pr.number > 215 ? "running" : "completed",
+      startedAt: clock, completedAt: pr.number > 215 ? null : clock,
+    });
+  }
+  store.recordGitHubPrCheck(repository, 1000, {
+    headSha: "b".repeat(40), isDraft: false, totalChecks: 1, failedChecks: 0, rollupState: "pending",
+  });
+  for (let index = 0; index < 80; index++) {
+    clock = at(300 + index);
+    store.addCheckpointAsOwner("thread-0", { kind: "status", summary: `Checkpoint ${index}` });
+    store.createAnnouncementAsOwner("thread-0", { title: `Announcement ${index}`, body: "Read the latest checkpoint.", scopeLanes: ["all"] });
+    store.recordPolicyEvent({ ruleCode: "two_failure_stop", laneId: lane.id, summary: `Alert ${index}` });
+    store.recordFriction({ kind: "correction", summary: `Correction ${index}`, laneId: lane.id });
+    store.recordT3Wait({
+      hostId: host.hostId, threadId: "thread-0", requestId: `request-${index}`,
+      kind: "user_input", occurredAt: clock, questions: [{ prompt: index === 0 ? longText : "Continue?" }],
+    });
+  }
+  store.syncDigestReminders({ source: "fixture", reminders: Array.from({ length: 80 }, (_, index) =>
+    ({ key: `reminder-${index}`, summary: `Reminder ${index}` })) });
+
+  const decisions = Array.from({ length: 65 }, (_, index) => {
+    clock = at(400 + index);
+    const decision = store.createDecision({
+      requestedBy: "manager", authority: "owner", category: "routine", urgency: "digest",
+      title: `Decision ${index}`, recommendation: "Approve", laneId: lane.id,
+    });
+    return index < 60 ? store.answerDecision(decision.id, { status: "approved", decidedBy: "owner", answer: "Approved" }) : decision;
+  });
+  const approved = decisions[0]!;
+  store.setGoal({ laneId: lane.id, statement: "Ship bounded reads", metricName: "Done", metricTarget: 1 });
+  store.recordPageViewSnapshots([{
+    platform: "vercel", projectSlug: "platform", projectName: "Platform", requestPath: "/",
+    snapshotDate: "2026-12-06", capturedAt: "2026-12-06T04:00:00Z",
+    windowDay: "2026-12-05", window7dStart: "2026-11-29", window7dEnd: "2026-12-05",
+    pageviewsDay: 10, visitorsDay: 8, pageviews7d: 100, visitors7d: 80,
+  }]);
+
+  const server = await startPlatformApiServer({ store, env, socketPath });
+  try {
+    const run = (...argv: string[]) => cli(["--socket", socketPath, ...argv], undefined, runOstromCli, { env });
+    const client = new PlatformApiClient(socketPath);
+    const requiredArgs: Record<string, string[]> = {
+      "lane show": [lane.slug], "lane detail": [lane.slug],
+      "decision show": [approved.id], "decision verify": [approved.id],
+      "adoption detail": ["--kind", "page", "--key", "platform:/"],
+    };
+    const reads = new Set(capabilities.flatMap(({ mode, cli, http }) =>
+      mode === "read" && "command" in cli && "path" in http ? [cli.command] : []));
+    for (const command of reads) {
+      for (const json of [false, true]) {
+        const args = [...command.split(" "), ...(requiredArgs[command] ?? []), ...(json ? ["--json"] : [])];
+        const result = await run(...args);
+        assert.equal(result.code, 0, `${args.join(" ")}: ${result.stderr}`);
+        assert(Buffer.byteLength(result.stdout, "utf8") <= 20_480, `${args.join(" ")} exceeded 20 KiB`);
+        if (json) JSON.parse(result.stdout);
+      }
+    }
+    async function json<T>(...args: string[]): Promise<T> {
+      const result = await run(...args, "--json");
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout) as T;
+    }
+    const waits = await run("wait", "list", "--json");
+    assert.match(waits.stderr, /shortened to 20 KiB/);
+    const firstWait = JSON.parse(waits.stdout)[0];
+    assert.equal(firstWait.requestId, "request-0");
+    assert(firstWait.questions[0].prompt.startsWith("等待审批🙂"));
+    assert(firstWait.questions[0].prompt.endsWith("…"));
+    const openPrs = await json<T3ThreadPr[]>("pr", "list");
+    assert.equal(openPrs.length, 10);
+    assert(openPrs.every(({ state }) => state === "open"));
+    for (const command of ["pr", "github-pr"]) {
+      const filtered = await json<T3ThreadPr[]>(command, "list", "--state", "all", "--lane", lane.slug, "--limit", "5");
+      assert.equal(filtered.length, 5);
+      assert(filtered.every((pr) => pr.repository === "example/linked" || (command === "github-pr" && pr.repository === repository)));
+    }
+    const checks = await json<(GitHubPrCheck & { state: string })[]>("github-pr", "list");
+    assert.equal(checks.length, 11);
+    assert(checks.every(({ state }) => state === "open"));
+    for (const state of ["closed", "merged"]) {
+      const filtered = await json<(GitHubPrCheck & { state: string })[]>("github-pr", "list", "--state", state, "--limit", "5");
+      assert.equal(filtered.length, 5);
+      assert(filtered.every((pr) => pr.state === state));
+    }
+    const active = await json<Run[]>("run", "list", "--active");
+    assert.equal(active.length, 5);
+    assert(active.every(({ status }) => status === "running"));
+    const history = await json<Run[]>("run", "list", "--all", "--lane", lane.slug, "--limit", "5");
+    assert.deepEqual(history.map(({ id }) => id), ["run-219", "run-217", "run-215", "run-213", "run-211"]);
+    assert.equal((await client.request<Run[]>("GET", "/v1/runs?active=false&limit=5"))[0]?.status, "completed");
+    const detail = await json<{ checkpoints: LaneCheckpoint[]; prs: T3ThreadPr[]; policyEvents: unknown[] }>(
+      "lane", "detail", lane.slug, "--limit", "5");
+    assert.deepEqual(detail.checkpoints.map(({ summary }) => summary),
+      ["Checkpoint 79", "Checkpoint 78", "Checkpoint 77", "Checkpoint 76", "Checkpoint 75"]);
+    assert.equal(detail.prs.length, 5);
+    assert.equal(detail.policyEvents.length, 5);
+    const compact = await json<{ activeRuns: number; pendingDecisions: number; agents?: unknown[] }>("status");
+    assert.equal(compact.activeRuns, 5);
+    assert.equal(compact.pendingDecisions, 5);
+    assert.equal(compact.agents, undefined);
+    const full = await json<{ agents: unknown[] }>("status", "--full");
+    assert.equal(full.agents.length, 30);
+    assert.deepEqual(await client.request("GET", "/v1/prs"), store.listT3ThreadPrs());
+    assert.deepEqual(await client.request("GET", "/v1/github/prs"), store.listGitHubPrChecks());
+    assert.deepEqual(await client.request("GET", "/v1/runs"), store.listRuns());
+    assert.deepEqual(await client.request("GET", "/v1/agents"), store.listAgents());
+    assert.equal((await client.request<{ checkpoints?: unknown[] }>("GET", `/v1/lanes/${lane.slug}/detail`)).checkpoints, undefined);
+    assert.match((await run("pr", "list")).stdout, /^Repo\t#\tState\tThread\tTitle\n/);
+    assert.match((await run("run", "list")).stdout, /^Run\tLane\tStatus\tStarted\tModel\n/);
+    for (const argv of [
+      ["pr", "list", "--limit", "201"], ["github-pr", "list", "--state", "draft"],
+      ["lane", "detail", lane.slug, "--limit", "101"], ["run", "list", "--active", "--all"],
+    ]) assert.notEqual((await run(...argv)).code, 0, argv.join(" "));
+  } finally {
+    await server.close();
   }
 });

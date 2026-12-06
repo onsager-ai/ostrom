@@ -84,6 +84,7 @@ interface PilotAttemptFilters {
   tier?: string | undefined;
   bucket?: string | undefined;
   days?: number | undefined;
+  limit?: number | undefined;
 }
 
 export class DecisionStateError extends Error {
@@ -266,6 +267,7 @@ export type CreateDecisionInput = Pick<Decision, "authority" | "category" | "urg
 export type DecisionFilter = Partial<Pick<Decision, "authority" | "urgency" | "laneId">> & {
   status?: DecisionStatus | "all";
   ids?: readonly string[];
+  limit?: number | undefined;
 };
 export interface OwnerDecisionRecordOptions {
   source?: "dashboard_v2" | "hayek";
@@ -303,6 +305,8 @@ export type UpsertRunInput = OptionalFields<Omit<Run, "updatedAt">,
 export type T3HostUpdate = Pick<T3HostState, "hostId" | "label" | "mcpUrl" | "originNamespace" | "connectionState">
   & Partial<Omit<T3HostState, "hostId" | "label" | "mcpUrl" | "originNamespace" | "connectionState" | "updatedAt">>;
 export type T3WaitInput = Omit<T3PendingWait, "resolvedAt" | "resolution">;
+export type PrReadFilter = { state?: "open" | "closed" | "merged" | undefined; lane?: Lane | undefined; limit?: number | undefined };
+
 export type T3PrInput = Omit<T3ThreadPr, "lastWakeOutcome" | "lastWakeSummary" | "lastWakeAt" | "mergedAt">;
 export type T3PrWake = Pick<T3ThreadPr, "hostId" | "threadId" | "prHost" | "repository" | "number"> & {
   outcome: string;
@@ -510,6 +514,16 @@ const t3PrColumns = `host_id AS hostId, thread_id AS threadId, pr_host AS prHost
   url, source, state, watching, title, head_branch AS headBranch, base_branch AS baseBranch, is_draft AS isDraft,
   last_wake_outcome AS lastWakeOutcome, last_wake_summary AS lastWakeSummary, last_wake_at AS lastWakeAt,
   merged_at AS mergedAt`;
+const lanePrThreadSql = `(
+  (pr.host_id = ? AND pr.thread_id = ?) OR EXISTS (
+    SELECT 1 FROM agent WHERE connector_kind = 't3' AND agent.host_id = pr.host_id
+      AND substr(agent.external_ref, instr(agent.external_ref, '/') + 1) = pr.thread_id
+      AND (agent.lane_id = ? OR agent.id = ?)
+  )
+)`;
+const lanePrThreadParams = (lane?: Lane) =>
+  [lane?.ownerHost ?? null, lane?.ownerThreadId ?? null, lane?.id ?? null, lane?.ownerAgentId ?? null] as const;
+
 const linkedMergesSql = `SELECT lower(pr_host) AS pr_host, lower(repository) AS repository, number,
   min(merged_at) AS merged_at, max(watching) AS watching, max(is_draft) AS is_draft
   FROM t3_thread_pr WHERE state = 'merged' GROUP BY lower(pr_host), lower(repository), number`;
@@ -2447,7 +2461,7 @@ export class PlatformStore {
   }
 
   listDecisions(filter: DecisionFilter = {}): Decision[] {
-    const { status, authority, urgency, laneId, ids } = filter;
+    const { status, authority, urgency, laneId, ids, limit } = filter;
     if (status !== undefined && status !== "all") choice(status, decisionStatuses, "status");
     if (authority !== undefined) choice(authority, decisionAuthorities, "authority");
     if (urgency !== undefined) choice(urgency, decisionUrgencies, "urgency");
@@ -2463,8 +2477,8 @@ export class PlatformStore {
       WHERE status = coalesce(?, status) AND authority = coalesce(?, authority)
         AND urgency = coalesce(?, urgency) AND (? = 0 OR lane_id IS ?)
         ${idFilter}
-      ORDER BY created_at DESC, id`, status === "all" ? null : status ?? null, authority ?? null, urgency ?? null,
-    laneId === undefined ? 0 : 1, laneId ?? null, ...uniqueIds).map(decisionFromRow);
+      ORDER BY created_at DESC, id LIMIT ?`, status === "all" ? null : status ?? null, authority ?? null, urgency ?? null,
+    laneId === undefined ? 0 : 1, laneId ?? null, ...uniqueIds, limit ?? -1).map(decisionFromRow);
   }
 
   listDecisionEvents(decisionId: string): DecisionEvent[] {
@@ -2570,8 +2584,8 @@ export class PlatformStore {
     return row === null ? null : laneFromRow(row);
   }
 
-  listLanes(): Lane[] {
-    return this.all<LaneRow>(`SELECT ${laneColumns} FROM lane ORDER BY priority_rank, slug`).map(laneFromRow);
+  listLanes(limit = -1): Lane[] {
+    return this.all<LaneRow>(`SELECT ${laneColumns} FROM lane ORDER BY priority_rank, slug LIMIT ?`, limit).map(laneFromRow);
   }
 
   readLaneCheckin({ now = new Date(this.now()), silentHours = this.displayConfig.silentLaneHours, includeParked = false,
@@ -2641,11 +2655,11 @@ export class PlatformStore {
     return { generatedAt, candidates };
   }
 
-  renderPeersMarkdown(now = new Date()): PeersMarkdownResponse {
+  renderPeersMarkdown(now = new Date(), limit?: number): PeersMarkdownResponse {
     const lanes = this.listLanes().sort(chiefPmFirst);
     const activeCount = lanes.filter(({ status }) => status === "active").length;
     const cell = (value: string | null) => (value ?? "").replaceAll("\\", "\\\\").replaceAll("|", "\\|").replace(/\r\n?|\n/g, "<br>");
-    const rows = lanes.map(({ name, ownerHost, ownerEnvId, ownerThreadId, status, projectPaths, repositories, parkedReason }) => {
+    const rows = lanes.slice(0, limit).map(({ name, ownerHost, ownerEnvId, ownerThreadId, status, projectPaths, repositories, parkedReason }) => {
       const active = status === "active";
       const repos = repositories.join("; ");
       const repository = !active && parkedReason ? (repos ? `${repos} (${parkedReason})` : parkedReason) : repos;
@@ -3021,9 +3035,9 @@ export class PlatformStore {
     return { ...row, detail };
   }
 
-  listGoalAuditEvents(laneId?: string): GoalAuditEvent[] {
+  listGoalAuditEvents(laneId?: string, limit = -1): GoalAuditEvent[] {
     return this.all<GoalAuditRow>(`SELECT ${goalAuditColumns} FROM goal_audit_log
-      WHERE lane_id = coalesce(?, lane_id) ORDER BY id DESC`, laneId ?? null)
+      WHERE lane_id = coalesce(?, lane_id) ORDER BY id DESC LIMIT ?`, laneId ?? null, limit)
       .map((row) => ({ ...row, detail: decode(row.detail) }));
   }
 
@@ -3119,12 +3133,12 @@ export class PlatformStore {
     input.dueDate ?? null, input.retroDate ?? null);
   }
 
-  listFriction({ status, kind }: { status?: FrictionStatus; kind?: FrictionKind } = {}): FrictionEntry[] {
+  listFriction({ status, kind, limit }: { status?: FrictionStatus; kind?: FrictionKind; limit?: number | undefined } = {}): FrictionEntry[] {
     if (status !== undefined) choice(status, frictionStatuses, "status");
     if (kind !== undefined) choice(kind, frictionKinds, "kind");
     return this.all<FrictionEntry>(`SELECT ${frictionColumns} FROM friction_entry
       WHERE status = coalesce(?, status) AND kind = coalesce(?, kind)
-      ORDER BY created_at DESC, rowid DESC`, status ?? null, kind ?? null);
+      ORDER BY created_at DESC, rowid DESC LIMIT ?`, status ?? null, kind ?? null, limit ?? -1);
   }
 
   updateFriction(id: string, { status, kind, dueDate, retroDate, summary }: UpdateFrictionInput): FrictionEntry {
@@ -3311,7 +3325,7 @@ export class PlatformStore {
     });
   }
 
-  listPilotAttempts({ hostId, jobKind, tier, bucket, days: windowDays = 30 }: PilotAttemptFilters = {}) {
+  listPilotAttempts({ hostId, jobKind, tier, bucket, days: windowDays = 30, limit }: PilotAttemptFilters = {}) {
     if (hostId !== undefined) pathIdentifier(hostId, "hostId");
     if (jobKind !== undefined) pilotToken(jobKind, pilotCohortPattern, "jobKind");
     if (tier !== undefined) pilotToken(tier, pilotCohortPattern, "tier");
@@ -3405,7 +3419,7 @@ export class PlatformStore {
           windowDays, totalInteractions, mergedPrs, interactionsPerMergedPr: mergedPrs === 0 ? null : round2(totalInteractions / mergedPrs),
           note: "Fleet-window context from owner_interaction_rollup + github_merged_pr (not per-attempt attributed)",
         },
-        attempts, unjoined,
+        attempts: attempts.slice(0, limit), unjoined: unjoined.slice(0, limit),
       };
     }, "read");
   }
@@ -3986,8 +4000,8 @@ export class PlatformStore {
     return { ...row, enabled: row.enabled === 1 };
   }
 
-  listBudgets(): Budget[] {
-    return this.all<BudgetRow>(`SELECT ${budgetColumns} FROM budget ORDER BY scope_kind, scope_id, period`)
+  listBudgets(limit = -1): Budget[] {
+    return this.all<BudgetRow>(`SELECT ${budgetColumns} FROM budget ORDER BY scope_kind, scope_id, period LIMIT ?`, limit)
       .map((row) => ({ ...row, enabled: row.enabled === 1 }));
   }
 
@@ -4289,10 +4303,10 @@ export class PlatformStore {
     return agentFromRow(row);
   }
 
-  listAgents(hostId?: string): Agent[] {
+  listAgents(hostId?: string, limit = -1): Agent[] {
     const rows = hostId === undefined
-      ? this.all<AgentRow>(`SELECT ${agentColumns} FROM agent ORDER BY id`)
-      : this.all<AgentRow>(`SELECT ${agentColumns} FROM agent WHERE host_id = ? ORDER BY id`, hostId);
+      ? this.all<AgentRow>(`SELECT ${agentColumns} FROM agent ORDER BY id LIMIT ?`, limit)
+      : this.all<AgentRow>(`SELECT ${agentColumns} FROM agent WHERE host_id = ? ORDER BY id LIMIT ?`, hostId, limit);
     return rows.map(agentFromRow);
   }
 
@@ -4382,8 +4396,25 @@ export class PlatformStore {
     return runFromRow(row);
   }
 
-  listRuns(): Run[] {
-    return this.all<RunRow>(`SELECT ${runColumns} FROM run ORDER BY id`).map(runFromRow);
+  listRuns({ active, lane, limit }: { active?: boolean | undefined; lane?: Lane | undefined; limit?: number | undefined } = {}): Run[] {
+    if (active === undefined && lane === undefined && limit === undefined) {
+      return this.all<RunRow>(`SELECT ${runColumns} FROM run ORDER BY id`).map(runFromRow);
+    }
+    const activeFlag = active === undefined ? null : Number(active);
+    return this.all<RunRow>(`SELECT ${runColumns} FROM run
+      WHERE (? IS NULL OR (status IN (${liveRunStatuses}) AND completed_at IS NULL) = ?)
+        AND (? IS NULL OR lane_id = ? OR (lane_id IS NULL AND agent_id IN (
+          SELECT id FROM agent WHERE lane_id = ? OR id = ?)))
+      ORDER BY coalesce(started_at, completed_at, updated_at) DESC, id LIMIT ?`,
+    activeFlag, activeFlag, lane?.id ?? null, lane?.id ?? null, lane?.id ?? null,
+    lane?.ownerAgentId ?? null, limit ?? -1).map(runFromRow);
+  }
+
+  countHealthItems(): { activeRuns: number; pendingDecisions: number; openAlerts: number } {
+    return this.get(`SELECT
+      (SELECT count(*) FROM run WHERE status IN (${liveRunStatuses}) AND completed_at IS NULL) AS activeRuns,
+      (SELECT count(*) FROM decision_read WHERE status = 'pending') AS pendingDecisions,
+      (SELECT count(*) FROM policy_event WHERE resolved_at IS NULL) AS openAlerts`)!;
   }
 
   listLiveRuns(): Run[] {
@@ -4448,8 +4479,8 @@ export class PlatformStore {
     return { ...row, partialCoverage: row.partialCoverage === 1 };
   }
 
-  listT3HostStates(): T3HostState[] {
-    return this.all<T3HostRow>(`SELECT ${t3HostColumns} FROM t3_host_state ORDER BY host_id`)
+  listT3HostStates(limit = -1): T3HostState[] {
+    return this.all<T3HostRow>(`SELECT ${t3HostColumns} FROM t3_host_state ORDER BY host_id LIMIT ?`, limit)
       .map((row) => ({ ...row, partialCoverage: row.partialCoverage === 1 }));
   }
 
@@ -4491,10 +4522,10 @@ export class PlatformStore {
       input.hostId, input.threadId, input.requestId, input.kind, input.occurredAt, input.occurredAt, resolution);
   }
 
-  listOpenT3Waits(hostId?: string, threadId?: string): T3PendingWait[] {
+  listOpenT3Waits(hostId?: string, threadId?: string, limit = -1): T3PendingWait[] {
     return this.all<JsonColumns<T3PendingWait, "questions">>(`SELECT ${t3WaitColumns} FROM t3_pending_wait
       WHERE resolved_at IS NULL AND host_id = coalesce(?, host_id) AND thread_id = coalesce(?, thread_id)
-      ORDER BY occurred_at, host_id, thread_id, request_id`, hostId ?? null, threadId ?? null)
+      ORDER BY occurred_at, host_id, thread_id, request_id LIMIT ?`, hostId ?? null, threadId ?? null, limit)
       .map((row) => ({ ...row, questions: decode(row.questions) }));
   }
 
@@ -4593,13 +4624,35 @@ export class PlatformStore {
       FROM github_pr_check`)!;
   }
 
-  listGitHubPrChecks(): GitHubPrCheck[] {
+  listGitHubPrChecks(filter: PrReadFilter & { includeState: true }): (GitHubPrCheck & { state: NonNullable<PrReadFilter["state"]> })[];
+  listGitHubPrChecks(filter?: PrReadFilter): GitHubPrCheck[];
+  listGitHubPrChecks(filter: PrReadFilter & { includeState?: boolean } = {}): GitHubPrCheck[] {
+    const { state, lane, limit, includeState } = filter;
+    const links = `SELECT 1 FROM t3_thread_pr AS pr WHERE lower(pr.pr_host) = 'github.com'
+      AND lower(pr.repository) = ci.repository AND pr.number = ci.number`;
+    const prState = `CASE
+      WHEN merged_checked_at IS NOT NULL OR EXISTS (${links} AND pr.state = 'merged') OR EXISTS (
+        SELECT 1 FROM github_merged_pr AS merged WHERE lower(merged.pr_host) = 'github.com'
+          AND lower(merged.repository) = ci.repository AND merged.number = ci.number
+      ) THEN 'merged'
+      WHEN rollup_state = 'closed' OR EXISTS (${links} AND pr.state = 'closed') THEN 'closed'
+      ELSE 'open' END`;
     return this.all<Omit<GitHubPrCheck, "isDraft"> & { isDraft: number }>(`SELECT repository, number,
       head_sha AS headSha, is_draft AS isDraft, rollup_state AS rollupState,
       total_checks AS totalChecks, failed_checks AS failedChecks, consecutive_failures AS consecutiveFailures,
       failure_streak AS failureStreak,
       last_checked_at AS lastCheckedAt, merged_checked_at AS mergedCheckedAt, last_error AS lastError, updated_at AS updatedAt
-      FROM github_pr_check ORDER BY repository, number`).map((row) => ({ ...row, isDraft: row.isDraft === 1 }));
+      ${includeState ? `, ${prState} AS state` : ""}
+      FROM github_pr_check AS ci
+      WHERE (? IS NULL OR ${prState} = ?)
+        AND (? IS NULL OR EXISTS (
+          SELECT 1 FROM json_each(?) AS repo
+          WHERE repo.value = ci.repository OR repo.value = substr(ci.repository, instr(ci.repository, '/') + 1)
+        )
+          OR EXISTS (${links} AND ${lanePrThreadSql}))
+      ORDER BY ${limit === undefined ? "" : "updated_at DESC, "}repository, number LIMIT ?`,
+    state ?? null, state ?? null, lane?.id ?? null, JSON.stringify(lane?.repositories.map((repo) => repo.toLowerCase()) ?? []),
+    ...lanePrThreadParams(lane), limit ?? -1).map((row) => ({ ...row, isDraft: row.isDraft === 1 }));
   }
 
   listHealthGitHubPrChecks(recentSince: string, recentLimit = 50): GitHubPrCheck[] {
@@ -4690,11 +4743,14 @@ export class PlatformStore {
       wake.outcome, wake.summary, wake.occurredAt, Number(wake.watchEnded));
   }
 
-  listT3ThreadPrs(hostId?: string, threadId?: string): T3ThreadPr[] {
+  listT3ThreadPrs(hostId?: string, threadId?: string, { state, lane, limit }: PrReadFilter = {}): T3ThreadPr[] {
     type Row = Omit<T3ThreadPr, "watching" | "isDraft"> & { watching: number; isDraft: number | null };
-    return this.all<Row>(`SELECT ${t3PrColumns} FROM t3_thread_pr
+    return this.all<Row>(`SELECT ${t3PrColumns} FROM t3_thread_pr AS pr
       WHERE host_id = coalesce(?, host_id) AND thread_id = coalesce(?, thread_id)
-      ORDER BY last_wake_at DESC, host_id, thread_id, pr_host, repository, number`, hostId ?? null, threadId ?? null)
+        AND (? IS NULL OR state = ?)
+        AND (? IS NULL OR ${lanePrThreadSql})
+      ORDER BY last_wake_at DESC, host_id, thread_id, pr_host, repository, number LIMIT ?`,
+    hostId ?? null, threadId ?? null, state ?? null, state ?? null, lane?.id ?? null, ...lanePrThreadParams(lane), limit ?? -1)
       .map((row) => ({ ...row, watching: row.watching === 1, isDraft: row.isDraft === null ? null : row.isDraft === 1 }));
   }
 
@@ -4886,12 +4942,12 @@ export class PlatformStore {
     });
   }
 
-  listDigestReminders(source?: string): PolicyEvent[] {
+  listDigestReminders(source?: string, limit = -1): PolicyEvent[] {
     const prefix = source === undefined ? null : digestReminderPrefix(source);
     return this.all<PolicyEventRow>(`SELECT ${policyEventColumns} FROM policy_event
       WHERE rule_code = 'digest_reminder' AND resolved_at IS NULL
         AND (? IS NULL OR substr(dedupe_key, 1, length(?)) = ?)
-      ORDER BY created_at DESC, rowid DESC`, prefix, prefix, prefix)
+      ORDER BY created_at DESC, rowid DESC LIMIT ?`, prefix, prefix, prefix, limit)
       .map((row) => ({ ...row, detail: decode(row.detail) }));
   }
 

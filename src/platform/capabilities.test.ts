@@ -350,14 +350,15 @@ test("stdio, direct database, CLI audit, and remote operator transport", async (
   const lane = store.createLane({ slug: "command-lane", name: "Command lane" });
   const goal = store.setGoal({ laneId: lane.id, statement: "Check CLI", metricName: "checks", metricTarget: 1 });
   for (const [tokens, path] of [
-    [["lane", "detail", lane.slug], `/v1/lanes/${lane.slug}/detail`],
+    [["lane", "detail", lane.slug], `/v1/lanes/${lane.slug}/detail?limit=10`],
     [["policy", "events", "--rule", "two_failure_stop", "--lane", lane.slug, "--limit", "1"],
       `/v1/policy/events?rule=two_failure_stop&lane=${lane.slug}&limit=1`],
     [["semon", "analytics"], "/v1/semon/analytics"],
     [["owner-interactions", "summary"], "/v1/owner-interactions"],
-    [["pilot-attempts", "list", "--days", "7"], "/v1/pilot-attempts?days=7"],
-    [["host", "list"], "/v1/hosts"], [["wait", "list"], "/v1/waits"], [["pr", "list"], "/v1/prs"],
-    [["github-pr", "list"], "/v1/github/prs"], [["agent", "list"], "/v1/agents"], [["run", "list"], "/v1/runs"],
+    [["pilot-attempts", "list", "--days", "7"], "/v1/pilot-attempts?days=7&limit=20"],
+    [["host", "list"], "/v1/hosts?limit=20"], [["wait", "list"], "/v1/waits?limit=20"], [["pr", "list"], "/v1/prs?state=open&limit=50"],
+    [["github-pr", "list"], "/v1/github/prs?state=open&limit=50"], [["agent", "list"], "/v1/agents?limit=20"],
+    [["run", "list"], "/v1/runs?active=true&limit=50"],
   ] as const) {
     const response = await run(...tokens);
     assert.equal(response.code, 0, response.stderr);
