@@ -8,27 +8,19 @@ import type { Agent, Lane, T3ThreadPr, ThreadContextMetric } from "./types.ts";
 const dayMs = 86_400_000;
 const clockGraceMs = 60_000;
 const prKey = (repository: string, number: number) => `${repository.toLowerCase()}#${number}`;
-const threadKey = (hostId: string, threadId: string) => JSON.stringify([hostId, threadId]);
 
-function linkedPullRequests(store: PlatformStore, lane: Lane, agents: Agent[], aliases: RepoAliases) {
+function linkedPullRequests(store: PlatformStore, lane: Lane, aliases: RepoAliases) {
   const repositoryAliases = invertRepoAliases(aliases);
   const slug = lane.slug.toLowerCase();
-  const threads = new Set<string>();
-  for (const agent of agents) {
-    if (agent.connectorKind === "t3") {
-      const threadId = agent.externalRef.slice(agent.externalRef.indexOf("/") + 1);
-      threads.add(threadKey(agent.hostId, threadId));
-    }
-  }
+  const repositories = [slug];
+  for (const [repository, laneSlug] of repositoryAliases) if (laneSlug === slug) repositories.push(repository);
 
   // Store order puts the latest wake first. Another link can supply PR metadata for a wake-only row.
   const links = new Map<string, { metadata: T3ThreadPr; wake: T3ThreadPr }>();
-  for (const pr of store.listT3ThreadPrs()) {
-    if (pr.prHost.toLowerCase() !== "github.com" || !/^[a-z\d-]+\/[\w.-]+$/i.test(pr.repository)
-      || !Number.isSafeInteger(pr.number) || pr.number <= 0) continue;
+  for (const pr of store.listLaneGitHubThreadPrs(lane, repositories)) {
+    if (!/^[a-z\d-]+\/[\w.-]+$/i.test(pr.repository) || !Number.isSafeInteger(pr.number) || pr.number <= 0) continue;
     const repo = pr.repository.slice(pr.repository.indexOf("/") + 1).toLowerCase();
     if (repo === "." || repo === "..") continue;
-    if (repo !== slug && repositoryAliases.get(repo) !== slug && !threads.has(threadKey(pr.hostId, pr.threadId))) continue;
     const key = prKey(pr.repository, pr.number);
     const existing = links.get(key);
     if (existing === undefined) {
@@ -41,7 +33,9 @@ function linkedPullRequests(store: PlatformStore, lane: Lane, agents: Agent[], a
     }
   }
 
-  const checks = new Map(store.listGitHubPrChecks().map((pr) => [prKey(pr.repository, pr.number), pr]));
+  if (links.size === 0) return [];
+  const numbers = [...new Set(Array.from(links.values(), ({ metadata }) => metadata.number))];
+  const checks = new Map(store.listGitHubPrChecks({ numbers }).map((pr) => [prKey(pr.repository, pr.number), pr]));
   return Array.from(links, ([key, { metadata, wake }]) => {
     const { repository, number, title, state } = metadata;
     const check = checks.get(key);
@@ -71,13 +65,13 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, alia
   const goalHistory = store.listGoals(lane.id);
   const currentWeek = weekOf(now.toISOString());
   const currentWeekGoal = goalHistory.find(({ weekStart }) => weekStart === currentWeek) ?? null;
-  const agents = store.listAgents();
+  const agents = store.listLaneDetailAgents(lane);
   const belongs = ({ id, laneId }: Agent) => laneId === lane.id || id === lane.ownerAgentId;
   const laneAgents = agents.filter(belongs);
   const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
   const recentAgents = laneAgents.filter(({ status, lastSeenAt }) => status === "active" || status === "waiting" || recent(lastSeenAt, 1))
     .map(({ id, label, role, status, lastSeenAt }) => ({ id, label, role, status, lastSeenAt }));
-  const liveRuns = store.listRuns().flatMap((run) => {
+  const liveRuns = store.listLiveRuns().flatMap((run) => {
     const agent = agentsById.get(run.agentId);
     const { status, startedAt, model } = run;
     if (agent === undefined || (run.laneId !== null ? run.laneId !== lane.id : !belongs(agent)) || run.completedAt !== null
@@ -91,13 +85,13 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, alia
   const newestByAgent = new Map<string, typeof liveRuns[number]["view"]>();
   for (const { run, view } of liveRuns) if (!newestByAgent.has(run.agentId)) newestByAgent.set(run.agentId, view);
   const activeRuns = [...newestByAgent.values()];
-  const prs = linkedPullRequests(store, lane, laneAgents, aliases);
+  const prs = linkedPullRequests(store, lane, aliases);
   const decisions = store.listDecisions({ laneId: lane.id }).filter((decision) => decision.status === "pending"
     || recent(decision.createdAt, 7) || recent(decision.decidedAt, 7));
   // Non-owner alerts stay out of owner-facing alerts; the timeline below retains them.
-  const openAlerts = store.listOpenPolicyEvents().filter(({ laneId }) => laneId === lane.id);
+  const openAlerts = store.listOpenPolicyEvents(lane.id);
   const alerts = openAlerts.filter(isOwnerPageAlert);
-  const friction = store.listFriction({ status: "open" }).filter(({ laneId }) => laneId === lane.id);
+  const friction = store.listFriction({ status: "open", laneId: lane.id });
   const spend = readSpendSummary(store, { scopeKind: "lane", scopeId: lane.id, period: "weekly", source: "semon" }, now, { rollupOnly: true });
 
   const timeline: { kind: TimelineKind; at: string; summary: string }[] = [];
