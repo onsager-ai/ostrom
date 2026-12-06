@@ -4637,8 +4637,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return { control, trigger, close, items, menu, select(key) {
       selectedIndex = options.findIndex(([value]) => key === value);
       const selectedName = options[selectedIndex][1];
-      selectedLabel.textContent = title === routes.analytics ? `${title} · ${selectedName}` : title ?? selectedName;
-      if (title) trigger.setAttribute("aria-label", `${title} · ${selectedName}`);
+      selectedLabel.textContent = title ? `${title} · ${selectedName}` : selectedName;
+      if (title) trigger.setAttribute("aria-label", selectedLabel.textContent);
       items.forEach((item, index) => {
         if (index === selectedIndex) item.setAttribute("aria-current", "true");
         else item.removeAttribute("aria-current");

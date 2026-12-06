@@ -6912,7 +6912,7 @@ test("Duhem #8 System & Health keeps its title and pluralizes live runs across i
 
   const pickerHost = browser.element("analytics-topbar-view");
   const picker = pickerHost.querySelector(".analytics-picker-btn")!;
-  assert.equal(previewText(picker), "System & Health ▾");
+  assert.equal(previewText(picker), "System & Health · Alerts & Friction ▾");
   assert.equal(picker.attrs.get("aria-label"), "System & Health · Alerts & Friction");
   picker.events.get("click")?.();
   const options = pickerHost.querySelector(".analytics-menu")!.querySelectorAll("button");
