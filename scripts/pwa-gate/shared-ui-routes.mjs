@@ -111,7 +111,7 @@ function childTarget(hash) {
       return {
         appearance: '#view .settings-pane :text-is("Display mode"):visible',
         health: '#view .settings-pane h2:text-is("Availability (SLO)"):visible',
-        session: '#view .settings-pane button:text-is("Refresh now"):visible',
+        session: '#view .settings-pane button .lbl:text-is("Refresh now"):visible',
       }[child];
     case "#decisions":
       return key && `#view .inbox-pane [data-drill-target=${JSON.stringify(`decision:${decodeURIComponent(key)}`)}]:visible`;
