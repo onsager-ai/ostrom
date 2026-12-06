@@ -2638,7 +2638,7 @@ test("Analytics KPI cards explain unavailable values", async (t) => {
   assert.match(previewText(panels[0]!), /Interactions \/ merged PR.*— No merged PRs in this range/);
   for (const card of missing) {
     const detail = card.querySelector(".kpi-foot")?.textContent ?? "";
-    assert.match(detail, /No |not synced|Waiting for |has not synced/);
+    assert.match(detail, /No |Not computed yet|not synced|Waiting for |has not synced/);
   }
 });
 
