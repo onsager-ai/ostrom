@@ -1670,6 +1670,7 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
 interface PreviewTestElement {
   tag: string;
   tagName: string;
+  closest(selector: string): PreviewTestElement | undefined;
   attrs: Map<string, string>;
   children: PreviewTestElement[];
   events: Map<string, () => void>;
@@ -1773,6 +1774,12 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     getAttribute(name) { return attrs.get(name) ?? (name === "href" ? this.href ?? null : null); },
     getBoundingClientRect() { return { left: 0, width: 360 }; },
     contains(node) { return previewNodes(this).includes(node); },
+    closest(selector: string) {
+      for (let node: PreviewTestElement | undefined = this; node; node = previewParents.get(node)) {
+        if (node.tag === selector || selector === "[data-shell-edit-owner]" && "shellEditOwner" in node.dataset) return node;
+      }
+      return undefined;
+    },
     matches(selector) { return selector.split(", ").some((part) => part === tag || part.startsWith(`${tag}:not(`)); },
     querySelector(selector) { return this.querySelectorAll(selector)[0]; },
     querySelectorAll(selector) {
@@ -5554,6 +5561,26 @@ test("a late shell update waits for search edits, dialogs and concurrent writes 
   assert.deepEqual(app.applied, [], "the remaining write still blocks activation");
   other.resolve({});
   await second;
+  app.finishSafetyCheck();
+  assert.deepEqual(app.applied, ["build-b"]);
+  app.claim("build-b");
+  assert.equal(browser.reloads, 1);
+});
+
+test("a detached dirty field holds a shell update until the user leaves the view", async () => {
+  const app = await shellUpdateBrowser();
+  const { browser } = app;
+  const input = previewNodes(browser.element("view")).find(({ type }) => type === "search");
+  assert(input);
+  browser.fireDocument("focusin", { target: input });
+  input.value = "unsaved";
+  browser.fireDocument("input", { target: input });
+  input.remove();
+  input.isConnected = false;
+  app.discover("build-b");
+  app.finishSafetyCheck();
+  assert.deepEqual(app.applied, []);
+  browser.navigate("#home");
   app.finishSafetyCheck();
   assert.deepEqual(app.applied, ["build-b"]);
   app.claim("build-b");

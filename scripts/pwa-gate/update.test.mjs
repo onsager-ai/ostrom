@@ -100,10 +100,22 @@ test("installed dashboard applies safely across two builds at the same origin", 
     await writeFile(tokenFile, bearer, { mode: 0o600 });
     const decision = recordedResponse(fixture, "/v1/decisions").find(({ id }) => id === decisionId);
     assert(decision, "The fixture must contain the owner decision used for the test");
+    const host = { ...recordedResponse(fixture, "/v1/m4/hosts").hosts[0], status: "reachable",
+      accessCeiling: "approval-required", capabilities: ["send", "queue"] };
+    const session = { hostId: host.id, sessionId: "draft-session", title: "Before refresh", driver: "codex",
+      runtimeCeiling: "approval-required", capabilities: host.capabilities };
+    const sent = [];
     const api = createServer(async (incoming, outgoing) => {
       const path = incoming.url;
       let payload;
-      if (incoming.method === "GET") payload = recordedResponse(fixture, path);
+      if (path === "/v1/m4/hosts") payload = { hosts: [host] };
+      else if (path === "/v1/m4/hosts/" + host.id + "/sessions") payload = { sessions: [session] };
+      else if (path === "/v1/m4/sessions/send" && incoming.method === "POST") {
+        const chunks = [];
+        for await (const chunk of incoming) chunks.push(chunk);
+        sent.push(JSON.parse(Buffer.concat(chunks).toString()));
+        payload = {};
+      } else if (incoming.method === "GET") payload = recordedResponse(fixture, path);
       else if (path === "/v1/m4/confirmations") payload = { confirmationToken: "test-confirmation" };
       else if (path === decisionPath) {
         const chunks = [];
@@ -181,6 +193,81 @@ test("installed dashboard applies safely across two builds at the same origin", 
         await foreground(page);
         await expectBuild(page, "a", aVersion, 3);
         console.log(`Late discovery and rollback: ${aVersion} → ${bVersion} → ${aVersion}; one reload per update; old cache gone`);
+      });
+    });
+
+    for (const resolve of ["send", "clear"]) {
+      await t.test("a foreground session redraw preserves a draft until " + resolve, async () => {
+        deployed = a;
+        session.title = "Before refresh";
+        await openApp(browser, origin, "#control/threads", async (page) => {
+          const message = page.getByLabel("Message", { exact: true });
+          const mode = page.getByLabel("Delivery mode");
+          await message.fill(draft);
+          await mode.selectOption("queue");
+          await mode.blur();
+          deployed = b;
+          await page.evaluate(async () => {
+            window.testRegistration = await navigator.serviceWorker.getRegistration();
+            await window.testRegistration.update();
+          });
+          await page.waitForFunction(() => window.testRegistration.waiting?.state === "installed");
+          if (resolve === "clear") {
+            await message.focus();
+            await message.evaluate(field => field.setSelectionRange(2, 6, "backward"));
+          }
+          session.title = "After refresh";
+          // The dashboard throttles foreground refreshes to one every five seconds.
+          await setTimeout(5100);
+          await foreground(page);
+          await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+          await page.getByRole("heading", { name: session.title }).waitFor();
+          assert.equal(await message.inputValue(), draft);
+          assert.equal(await mode.inputValue(), "queue");
+          assert.equal(await page.evaluate(() => sessionStorage.getItem("loads")), "1");
+          assert.equal(await page.evaluate(() => window.testRegistration.waiting?.state), "installed");
+          if (resolve === "clear") assert.deepEqual(await message.evaluate(field =>
+            [field === document.activeElement, field.selectionStart, field.selectionEnd, field.selectionDirection]),
+          [true, 2, 6, "backward"]);
+          const send = page.getByRole("button", { name: "Send message", exact: true });
+          await send.click();
+          await page.getByRole("button", { name: "Cancel" }).click();
+          assert.equal(await message.inputValue(), draft);
+          if (resolve === "send") {
+            await send.click();
+            await page.locator(".control-confirm").getByRole("button", { name: "Send message" }).click();
+          } else {
+            await mode.selectOption("auto");
+            await message.fill("");
+            await message.blur();
+          }
+          await expectBuild(page, "b", bVersion, 2);
+          if (resolve === "send") {
+            assert.equal(sent.length, 1);
+            assert.equal(sent[0].message, draft);
+            assert.equal(sent[0].mode, "queue");
+          }
+        });
+      });
+    }
+
+    await t.test("a second tab activates B while the dirty tab waits for navigation", async () => {
+      deployed = a;
+      await openApp(browser, origin, "#control/threads", async (page) => {
+        const message = page.getByLabel("Message", { exact: true });
+        await message.fill(draft);
+        await message.blur();
+        const other = await page.context().newPage();
+        await other.goto(origin + "/#home");
+        await expectBuild(other, "a", aVersion, 1);
+        deployed = b;
+        await foreground(other);
+        await expectBuild(other, "b", bVersion, 2);
+        assert.equal(await message.inputValue(), draft);
+        assert.equal(await page.evaluate(() => sessionStorage.getItem("loads")), "1");
+        await page.evaluate(() => { location.hash = "#home"; });
+        await page.waitForFunction(() => document.body.dataset.testBuild === "b" && sessionStorage.getItem("loads") === "2");
+        assert.equal(await page.evaluate(() => sessionStorage.getItem("apply-states")), null);
       });
     });
 
