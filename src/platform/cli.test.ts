@@ -564,7 +564,7 @@ for (const transport of ["db", "socket"]) {
   });
 }
 
-test("spend query-semon emits a JSON array through a local Semon binary", async (t) => {
+test("spend query-semon emits all 90 daily and 48 hourly buckets above the human-facing cap", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-"));
   t.after(() => { rmSync(directory, { recursive: true, force: true }); });
   const path = join(directory, "mock semon");
@@ -585,12 +585,23 @@ test("spend query-semon emits a JSON array through a local Semon binary", async 
         "source_status", "computation_status"]),
     ],
   };
+  const start = Date.parse("2026-09-08T00:00:00Z");
+  const daily = Array.from({ length: 90 }, (_, i) =>
+    [new Date(start + i * 86_400_000).toISOString().slice(0, 10), 2500 + i, 20, 12.75] as const);
+  const hourly = Array.from({ length: 48 }, (_, i) =>
+    [new Date(start + 88 * 86_400_000 + i * 3_600_000).toISOString().slice(0, 13), 100 + i, 2, 0.75] as const);
+  const bucketResult = (rows: typeof daily | typeof hourly) => JSON.stringify({ truncated: false, rows });
   writeFileSync(path, `#!/bin/sh
 [ "$1" = "query" ] || exit 1
 case "$2" in
   schema) printf '%s\\n' '${JSON.stringify(schema)}' ;;
   sql) if [ "$4" = "--limit" ]; then
-         printf '%s\\n' '{"truncated":false,"rows":[]}'
+         case "$5" in
+           100) printf '%s\\n' '${bucketResult(daily)}' ;;
+           60) printf '%s\\n' '${bucketResult(hourly)}' ;;
+           10000) printf '%s\\n' '{"truncated":false,"rows":[]}' ;;
+           *) exit 1 ;;
+         esac
        else
          [ "$4" = "--params" ] || exit 1
          printf '%s\\n' '{"truncated":false,"snapshot":"generation","rows":[[2,4,1,3,2,1.75]]}'
@@ -598,18 +609,26 @@ case "$2" in
   *) exit 1 ;;
 esac
 `, { mode: 0o700 });
-  const result = await cli(["spend", "query-semon", "--semon-bin", path]);
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(result.stderr, "");
-  assert(Buffer.byteLength(result.stdout, "utf8") <= 20_480);
-  const jsonResult = await cli(["spend", "query-semon", "--semon-bin", path, "--json"]);
-  assert.equal(jsonResult.code, 0, jsonResult.stderr);
-  assert(Buffer.byteLength(jsonResult.stdout, "utf8") <= 20_480);
-  const rollups = JSON.parse(result.stdout) as SpendRollup[];
-  assert.deepEqual(rollups.map(({ period }) => period), ["daily", "weekly", "monthly"]);
-  assert(rollups.every(({ scopeKind, scopeId, source, coverage, preferredUsd }) =>
-    scopeKind === "team" && scopeId === null && source === "semon" && coverage === "partial" && preferredUsd === 1.75));
-  assert(rollups[0]?.dashboardEstimate);
+  for (const flags of [[], ["--json"]]) {
+    const result = await cli(["spend", "query-semon", "--semon-bin", path, ...flags]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    assert(Buffer.byteLength(result.stdout, "utf8") > 20_480);
+    const rollups = JSON.parse(result.stdout) as SpendRollup[];
+    assert.deepEqual(rollups.map(({ period }) => period), ["daily", "weekly", "monthly"]);
+    assert(rollups.every(({ scopeKind, scopeId, source, coverage, preferredUsd }) =>
+      scopeKind === "team" && scopeId === null && source === "semon" && coverage === "partial" && preferredUsd === 1.75));
+    const dailyRollup = rollups[0]!;
+    assert(dailyRollup.dashboardEstimate);
+    assert.deepEqual(dailyRollup.buckets, [
+      ...daily.map(([bucket, pricedSteps, unpricedSteps, pricedUsd]) => ({
+        granularity: "day", bucket, source: "semon", pricedSteps, unpricedSteps, pricedUsd, observedAt: dailyRollup.observedAt,
+      })),
+      ...hourly.map(([bucket, pricedSteps, unpricedSteps, pricedUsd]) => ({
+        granularity: "hour", bucket, source: "semon", pricedSteps, unpricedSteps, pricedUsd, observedAt: dailyRollup.observedAt,
+      })),
+    ]);
+  }
   const failure = await cli(["spend", "query-semon", "--semon-bin", join(directory, "missing")]);
   assert.equal(failure.code, 1);
   assert.equal(failure.stdout, "");

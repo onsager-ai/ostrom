@@ -3976,6 +3976,51 @@ test("missing and stale zero today spend show the last rollup instead of zero sp
   }
 });
 
+test("Analytics Cost shows consistent Today UTC spend for stale and fresh zero rollups", async (t) => {
+  const fixture = operationsFixture();
+  const now = Date.parse("2026-12-06T17:00:00Z");
+  class FixedDate extends Date { static override now() { return now; } }
+  for (const { stale, observedAt } of [
+    { stale: true, observedAt: "2026-12-06T10:00:00Z" },
+    { stale: false, observedAt: "2026-12-06T16:45:00Z" },
+  ]) {
+    await t.test(stale ? "stale zero" : "fresh measured zero", async () => {
+      const browser = await previewFunctions(true, (path) => {
+        const basePath = path.split("?")[0];
+        if (basePath === "/v1/dashboard") return { generatedAt: new Date(now).toISOString(), waits: [],
+          sourceFreshness: [], spend: { observedAt, asOf: observedAt, windows: [] } };
+        if (basePath === "/v1/factory") {
+          const factory = Object(fixture.responseFor(path));
+          return { ...factory, range: "today", granularity: "hour", timeZone: "UTC",
+            spendTimeZone: "UTC", todayTimeZone: "UTC", todaySpendDate: "2026-12-06", todayPricedUsd: 0,
+            spend: { ...factory.spend, pricedUsd: 0, costPerGoalDone: 0 },
+            spendSeries: [{ ...factory.series[0], bucket: observedAt.slice(0, 13), pricedUsd: 0, pricedSteps: 1 }] };
+        }
+        return fixture.responseFor(path);
+      }, { hash: "#analytics/cost?range=today", globals: { Date: FixedDate } });
+      await browserTurn();
+      const cost = analyticsPanelsOf(browser.element("view"))[1]!;
+      const card = (label: string) => {
+        const cell = cost.querySelectorAll(".kpi-cell").find((node) => node.querySelector(".kpi-lbl")?.textContent === label);
+        assert(cell, label);
+        return cell;
+      };
+      const today = card("Today's spend");
+      const metered = card("Metered Spend");
+      for (const cell of [today, metered]) {
+        assert.equal(cell.querySelector(".kpi-val")?.textContent, stale ? "—" : "$0.00");
+        if (!stale) assert.doesNotMatch(previewText(cell), /Not computed yet/);
+      }
+      if (stale) {
+        const missing = "Not computed yet · last rollup 2026-12-06 10:00 UTC";
+        assert.equal(previewText(today), `Today's spend — ${missing}`);
+        assert.equal(previewText(metered), `Metered Spend — ${missing} · Today · UTC`);
+        assert.equal(previewText(card("Cost per goal done")), `Cost per goal done — ${missing}`);
+      }
+    });
+  }
+});
+
 test("desktop Home shows open alerts and a sorted Lane Summary from loaded entries", async () => {
   const fixture = operationsFixture();
   const now = "2026-12-04T08:23:00Z";
@@ -5829,7 +5874,7 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   const [, spend, quality, adoption] = analyticsPanelsOf(view);
   assert(spend && quality && adoption);
   tabs[1]?.events.get("click")?.();
-  assert.match(previewText(spend), /Today's spend — Not computed yet.*Metered Spend No prior period — Not computed yet/);
+  assert.match(previewText(spend), /Today's spend — Not computed yet.*Metered Spend — Not computed yet/);
   assert.doesNotMatch(previewText(spend), /Projected Today \(EOD\)|\$1,\d{3}(?:\.\d{2})?/);
   assert.doesNotMatch(previewText(spend), /7d rollup/);
   assert.match(previewText(spend), /Yesterday \(Nov 30, final\) \$14\.00/);

@@ -655,7 +655,7 @@ export function renderCapabilityReferenceMarkdown() {
     "Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.",
     "Configure `OSTROM_SEMON_BASE_URL` and `OSTROM_SEMON_TOKEN_FILE` on the API host to enable Semon sync through MCP. Goal drift uses the host’s `OSTROM_GOAL_DRIFT_CONFIG`.",
     "",
-    "Default CLI reads are capped at 20 KiB of stdout in text and JSON. Lists that offer `--limit` generally request 20 rows, with 50 for PRs and runs and 10 per lane-detail section.",
+    "Default human-facing platform CLI reads are capped at 20 KiB of stdout in text and JSON. The machine ingestion commands `spend query-semon` and `owner-interactions collect` write their complete JSON payloads without byte-cap truncation, preserving all daily and hourly buckets and all records. Lists that offer `--limit` generally request 20 rows, with 50 for PRs and runs and 10 per lane-detail section.",
     "The CLI reports any byte-cap shortening on stderr. An explicit `--limit` requests that many rows without the default byte cap. Use `status --full` for the complete health response.",
     "", "## Capabilities", "",
     "| ID | Domain | Name | Mode | Permission | Description | CLI | Operator MCP | HTTP API | UI |",
