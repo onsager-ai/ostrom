@@ -287,7 +287,7 @@ flows:
       - uses: ui/click
         with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"]' } }
       - uses: ui/click
-        with: { locator: { css: '#analytics-topbar-controls button[aria-label="Inspect session"]' } }
+        with: { locator: { css: '#view[data-view-ready="lane-detail"] button:text-is("Inspect session")' } }
   session_inspector_desktop:
     steps:
       - uses: ui/click
@@ -648,7 +648,7 @@ criteria:
           - *console
         assertions: *assert_tablet_dark
       - id: AC-2.9
-        description: Reopening bare Lanes restores the saved lane filter, and Reset restores Active.
+        description: Reopening bare Lanes restores the saved lane filter, and Clear restores Active.
         steps:
           - *large_light
           - *load_lanes
@@ -656,19 +656,25 @@ criteria:
             with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane filter"]' } }
           - uses: ui/click
             with: { locator: { css: '#lane-filter-menu [role="menuitem"]:text-is("Blocked")' } }
-          - uses: ui/assert-element
-            with: { locator: { css: '#analytics-topbar-controls button.filter-reset' }, expected: visible }
           - id: reopen
             uses: ui/navigate
             with: { url: $inputs.lanes_url }
           - uses: ui/assert-element
             with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane filter"]:has-text("Blocked")' }, expected: visible }
           - uses: ui/click
-            with: { locator: { css: '#analytics-topbar-controls button.filter-reset' } }
+            with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane filter"]' } }
+          - uses: ui/assert-element
+            with: { locator: { css: '#lane-filter-menu [role="menuitem"]:text-is("Clear")' }, expected: visible }
+          - uses: ui/click
+            with: { locator: { css: '#lane-filter-menu [role="menuitem"]:text-is("Clear")' } }
           - uses: ui/assert-element
             with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane filter"]:has-text("Active")' }, expected: visible }
+          - uses: ui/click
+            with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane filter"]' } }
           - uses: ui/assert-element
-            with: { locator: { css: '#analytics-topbar-controls button.filter-reset' }, expected: hidden }
+            with: { locator: { css: '#lane-filter-menu [role="menuitem"]:text-is("Clear")' }, expected: hidden }
+          - uses: ui/click
+            with: { locator: { css: '#analytics-topbar-controls button[aria-label="Lane filter"]' } }
           - *settled
           - *console
         assertions:
