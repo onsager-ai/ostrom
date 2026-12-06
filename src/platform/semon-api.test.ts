@@ -59,8 +59,25 @@ test("validates live spend v2 while preserving historical v1 snapshots", async (
   assert.equal(report.billing_headline.subscription_plans[0]?.monthly_usd, 250);
   assert.equal(report.quota_headroom[0]?.used_pct, 50);
   assert.equal(report.digest.kiro_range.excluded_from_ratio, true);
-  for (const key of ["window", "by_route", "billing_headline", "quota_headroom", "digest"] as const) {
+  assert.equal(report.by_scope[0]?.thread_id, null);
+  assert.equal(report.window.by_scope[0]?.prior_exact_usd, 3);
+  assert.equal(report.by_scope_model[0]?.total_tokens, 10);
+  assert.deepEqual(parseSemonSpendV2({
+    ...raw, by_lane: "ignored", top_drivers_today: "ignored", window: { ...raw.window, by_lane: "ignored" },
+  }), report);
+  for (const key of ["window", "by_scope", "by_scope_model", "by_route", "billing_headline", "quota_headroom", "digest"] as const) {
     assert.throws(() => parseSemonSpendV2({ ...raw, [key]: undefined }), new RegExp(key));
+  }
+  for (const [payload, field] of [
+    [{ ...raw, by_scope: [{ ...raw.by_scope[0], host: 42 }] }, "by_scope[0].host"],
+    [{ ...raw, by_scope: [{ ...raw.by_scope[0], prev_7d_daily_avg_usd: -1 }] }, "by_scope[0].prev_7d_daily_avg_usd"],
+    [{ ...raw, window: { ...raw.window, by_scope: undefined } }, "window.by_scope"],
+    [{ ...raw, window: { ...raw.window, by_scope: [{ ...raw.window.by_scope[0], prior_exact_usd: null }] } },
+      "window.by_scope[0].prior_exact_usd"],
+    [{ ...raw, by_scope_model: [{ ...raw.by_scope_model[0], harness: "" }] }, "by_scope_model[0].harness"],
+    [{ ...raw, by_scope_model: [{ ...raw.by_scope_model[0], unpriced_tokens: 0.5 }] }, "by_scope_model[0].unpriced_tokens"],
+  ] as const) {
+    assert.throws(() => parseSemonSpendV2(payload), (error) => error instanceof SemonApiValidationError && error.message.endsWith(field));
   }
   assert.throws(() => parseSemonSpendV2(semonSpendFixture()), /invalid schema/);
   assert.equal(parseSemonAnalytics("spend", semonSpendFixture()).pricing_coverage.today.priced_steps, 3);
@@ -211,13 +228,14 @@ test("dry-run validates origin and private bearer file without fetching", async 
   chmodSync(options.tokenFile, 0o600);
   for (const key of ["token", "bearerToken"]) {
     semonFixtureToken(dirname(options.tokenFile), key);
-    assert.equal((await dryRunSemonAnalytics(options)).endpoints.length, 7);
+    assert.deepEqual((await dryRunSemonAnalytics(options)).endpoints,
+      ["spend", "completeness", "owner-interactions", "tasks", "communication", "checkpoints"]);
   }
   writeFileSync(options.tokenFile, "invalid JSON");
   await assert.rejects(dryRunSemonAnalytics(options), SemonSyncConfigError);
 });
 
-test("poll stores seven payloads and logs UTC spend and overlapping owner interactions in shadow", async (t) => {
+test("poll skips retired pilot attempts, preserves their snapshot and logs parity in shadow", async (t) => {
   const { store, token, options } = fixture(t);
   const prior = "2026-12-04T11:00:00Z";
   store.recordSemonDigestCost({
@@ -246,10 +264,14 @@ test("poll stores seven payloads and logs UTC spend and overlapping owner intera
   store.recordSemonParitySample({
     recordedAt: "2026-12-02T11:59:59.999Z", kind: "spend", semonSnapshot: "old", semonValue: {}, nativeValue: {}, delta: {},
   });
+  const oldPilot = semonPilotFixture();
+  store.upsertSemonAnalyticsSnapshot({
+    endpoint: "pilot-attempts", schemaVersion: oldPilot.schema, asiSnapshot: oldPilot.asiSnapshot,
+    generatedAt: oldPilot.generatedAt, fetchedAt: prior, payloadJson: JSON.stringify(oldPilot),
+  });
   const reports = new Map<string, unknown>([
     ["/api/analytics/spend", semonSpendFixture()],
     ["/api/analytics/completeness", semonCompletenessFixture()],
-    ["/api/analytics/pilot-attempts?days=30", semonPilotFixture()],
     ["/api/analytics/owner-interactions?days=35", semonOwnerFixture()],
     ["/api/analytics/tasks", semonTasksFixture()],
     ["/api/analytics/communication", semonCommunicationFixture()],
@@ -270,10 +292,11 @@ test("poll stores seven payloads and logs UTC spend and overlapping owner intera
   };
   const result = await syncSemonAnalytics(store, options, { fetcher, now: () => new Date(semonFixtureTime) });
   assert.deepEqual(requested, new Set(reports.keys()));
-  assert.equal(result.snapshots.length, 7);
+  assert.equal(result.snapshots.length, 6);
   assert.equal(store.listSemonAnalyticsSnapshots().length, 7);
   assert.equal(result.paritySamples, 2);
-  assert.equal(store.getSemonAnalyticsSnapshot("pilot-attempts")?.asiSnapshot, null);
+  assert.equal(store.getSemonAnalyticsSnapshot("pilot-attempts")?.fetchedAt, prior);
+  assert.deepEqual(readSemonAnalytics(store).pilotAttempts?.totals, oldPilot.totals);
   const checkpointSnapshot = store.getSemonAnalyticsSnapshot("checkpoints");
   assert(checkpointSnapshot);
   assert.equal(checkpointSnapshot.generatedAt, "2026-12-04T11:59:59.000000000Z");

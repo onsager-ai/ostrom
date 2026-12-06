@@ -1,0 +1,117 @@
+import type { SemonSpendV2 } from "./semon-api.ts";
+import type { PlatformStore } from "./store.ts";
+import type { Lane } from "./types.ts";
+
+type Scope = Pick<SemonSpendV2["by_scope"][number], "host" | "workspace" | "repo" | "thread_id">;
+export type ScopeLaneMapper = (scope: Scope) => string;
+
+const hostThreadKey = (host: string, threadId: string) => JSON.stringify([host.toLowerCase(), threadId]);
+const normalizePath = (path: string) => path.replace(/(.)\/+$/, "$1");
+const canonicalRepository = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/;
+
+function scopeRepository(repo: string | null) {
+  const normalized = repo?.trim().toLowerCase().replace(/^https?:\/\//, "")
+    .replace(/^[a-z0-9.-]+(?::\d+)?\/(?=[^/]+\/[^/]+$)/, "").replace(/\.git$/, "");
+  return normalized && !normalized.startsWith("local-") && canonicalRepository.test(normalized) ? normalized : null;
+}
+
+function indexLane(index: Map<string, Set<Lane>>, key: string, lane: Lane) {
+  const matches = index.get(key);
+  if (matches) matches.add(lane);
+  else index.set(key, new Set([lane]));
+}
+
+function uniqueLane(lanes: Set<Lane> | undefined) {
+  return lanes?.size === 1 ? lanes.values().next().value : undefined;
+}
+
+function preferredLane(lanes: Set<Lane> | undefined) {
+  return uniqueLane(lanes) ?? (lanes && uniqueLane(new Set([...lanes].filter(({ status }) => status === "active"))));
+}
+
+type ProjectPath = { host: string | null; path: string; lane: Lane };
+
+function longestPaths(paths: ProjectPath[], workspace: string) {
+  const matches = new Set<Lane>();
+  let longest = 0;
+  for (const { path, lane } of paths) {
+    if (path.length < longest || !(workspace === path || workspace.startsWith(path === "/" ? path : path + "/"))) continue;
+    if (path.length > longest) matches.clear();
+    longest = path.length;
+    matches.add(lane);
+  }
+  return matches;
+}
+
+export function createScopeLaneMapper(store: PlatformStore, lanes = store.listLanes()) {
+  const lanesById = new Map(lanes.map((lane) => [lane.id, lane]));
+  const agents = new Map(store.listAgents().map((agent) => [agent.id, agent]));
+  const byHostThread = new Map<string, Set<Lane>>();
+  const byThread = new Map<string, Set<Lane>>();
+  const byRepo = new Map<string, Set<Lane>>();
+  const paths: ProjectPath[] = [];
+  const addThread = (host: string | null, threadId: string, lane: Lane) => {
+    if (host !== null) indexLane(byHostThread, hostThreadKey(host, threadId), lane);
+    indexLane(byThread, threadId, lane);
+  };
+  const addAgentThread = ({ hostId, externalRef }: { hostId: string; externalRef: string }, lane: Lane) =>
+    addThread(hostId, externalRef.slice(externalRef.indexOf("/") + 1), lane);
+
+  for (const lane of lanes) {
+    const { ownerHost, ownerThreadId, ownerAgentId } = lane;
+    if (ownerThreadId !== null) addThread(ownerHost, ownerThreadId, lane);
+    const owner = ownerAgentId === null ? undefined : agents.get(ownerAgentId);
+    if (owner) addAgentThread(owner, lane);
+    for (const path of lane.projectPaths) paths.push({ host: ownerHost?.toLowerCase() ?? null, path: normalizePath(path), lane });
+    for (const repository of lane.repositories) {
+      const key = repository.trim().toLowerCase();
+      if (canonicalRepository.test(key)) indexLane(byRepo, key, lane);
+    }
+  }
+  for (const agent of agents.values()) {
+    const lane = agent.laneId === null ? undefined : lanesById.get(agent.laneId);
+    if (lane) addAgentThread(agent, lane);
+  }
+  const pathsByHost = Map.groupBy(paths, ({ host }) => host);
+
+  const mapScopeToLane: ScopeLaneMapper = ({ host, workspace, repo, thread_id }) => {
+    if (thread_id !== null) {
+      const lane = uniqueLane(host === null ? byThread.get(thread_id) : byHostThread.get(hostThreadKey(host, thread_id)));
+      if (lane) return lane.slug;
+    }
+    if (workspace !== null) {
+      const directory = normalizePath(workspace);
+      const local = host === null ? [] : pathsByHost.get(host.toLowerCase()) ?? [];
+      const matches = longestPaths(local, directory);
+      const lane = preferredLane(matches.size === 0 ? longestPaths(paths, directory) : matches);
+      if (lane) return lane.slug;
+    }
+    const key = scopeRepository(repo);
+    return (key === null ? undefined : preferredLane(byRepo.get(key)))?.slug ?? "unassigned";
+  };
+  return { lanesById, mapScopeToLane };
+}
+
+export const sumNullable = (a: number | null, b: number | null): number | null =>
+  a === null && b === null ? null : (a ?? 0) + (b ?? 0);
+
+export function aggregateLaneSpend(rows: SemonSpendV2["by_scope"], mapScopeToLane: ScopeLaneMapper) {
+  const byLane = new Map<string, {
+    lane: string; exact_usd: number; priced_steps: number; unpriced_steps: number;
+    total_tokens: number; usd_est: number | null; prev_7d_daily_avg_usd: number | null;
+  }>();
+  for (const row of rows) {
+    const lane = mapScopeToLane(row);
+    const total = byLane.get(lane) ?? {
+      lane, exact_usd: 0, priced_steps: 0, unpriced_steps: 0, total_tokens: 0, usd_est: null, prev_7d_daily_avg_usd: null,
+    };
+    total.exact_usd += row.exact_usd;
+    total.priced_steps += row.priced_steps;
+    total.unpriced_steps += row.unpriced_steps;
+    total.total_tokens += row.total_tokens;
+    total.usd_est = sumNullable(total.usd_est, row.usd_est);
+    total.prev_7d_daily_avg_usd = sumNullable(total.prev_7d_daily_avg_usd, row.prev_7d_daily_avg_usd);
+    byLane.set(lane, total);
+  }
+  return byLane;
+}

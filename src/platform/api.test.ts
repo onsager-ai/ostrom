@@ -26,7 +26,7 @@ import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-poli
 import type { OrchestratorHost } from "./orchestrator-adapter.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
-import { semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureToken, semonFixtureUrl, semonPilotFixture,
+import { semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureRepo, semonFixtureToken, semonFixtureUrl, semonPilotFixture,
   semonSpendFixture, semonSpendV2Fixture, semonTasksFixture } from "./semon-api.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
@@ -51,7 +51,7 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   const weeklyAt = new Date(Date.parse(at) + 60_000).toISOString();
   const monthlyAt = new Date(Date.parse(at) + 120_000).toISOString();
   const store = PlatformStore.open(":memory:", { now: () => now });
-  const example = store.createLane({ slug: "example", name: "Example" });
+  const example = store.createLane({ slug: "example", name: "Example", repositories: [semonFixtureRepo] });
   const quiet = store.createLane({ slug: "quiet", name: "Quiet" });
   for (const lane of [example, quiet]) {
     store.upsertBudget({ scopeKind: "lane", scopeId: lane.id, period: "daily", spendSource: "semon", capUsd: 50, warnPct: 80 });
@@ -77,8 +77,8 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
       range, tz: params.get("tz")!,
       granularity: params.get("granularity") === "hour" ? "hour" : "day", windowDay: params.get("from") ?? day,
     });
-    report.by_lane[0]!.exact_usd = 6;
-    report.window.by_lane[0]!.exact_usd = range === "7d" ? 13 : 29;
+    report.by_scope[0]!.exact_usd = 6;
+    report.window.by_scope[0]!.exact_usd = range === "7d" ? 13 : 29;
     // A headline copied from another report would carry the wrong totals.
     if (range !== "7d") report.totals["7d"].exact_usd = 999;
     if (range !== "30d") report.totals["30d"].exact_usd = 999;
@@ -131,6 +131,7 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.equal(warm.factory?.series.at(-1).spendObservedAt, null);
   assert.equal(warm.factory?.series.at(-1).pricedUsd, null);
   assert.equal(warm.analytics?.cost.digest.generatedAtUtc, at);
+  assert.deepEqual(warm.analytics?.cost.digest.byLane, [{ lane: "example", todayUsd: 4, prev7dDailyAvgUsd: 2 }]);
   assert.equal(warm.analytics?.cost.digest.byRoute[0].route, "direct-api");
   assert.equal(warm.analytics?.cost.completeDelta.priorPricedUsd, 3);
   assert.equal(warm.analytics?.cost.todayCompare.priorUsd, 2);
@@ -173,6 +174,7 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.equal(warm.lane?.spend.preferredUsd, 13);
   assert.equal(warm.lane?.spend.observedAt, weeklyAt);
   assert(warm.digest?.markdown.includes(at));
+  assert.match(warm.digest?.markdown, /Top 3 cost drivers\*\* · example \/ codex \/ example-model · \$4/);
   assert.match(warm.digest?.markdown, /daily cap USD 50 · Estimated USD 6 · as of/);
   assert(warm.digest?.markdown.includes(`weekly cap USD 50 · Estimated USD 13 · as of ${weeklyAt}`));
   assert(warm.digest?.markdown.includes(`monthly cap USD 50 · Estimated USD 29 · as of ${monthlyAt}`));
@@ -274,11 +276,11 @@ test("a slow monthly spend window leaves the live daily and weekly budgets avail
   const { store, client } = await spendLoopback(t, async (range) => {
     if (range === "30d") await delay(4_000, undefined, { ref: false });
     const report = semonSpendV2Fixture(range === "today" ? todayAt : weeklyAt, { range });
-    report.by_lane[0]!.exact_usd = 6;
-    report.window.by_lane[0]!.exact_usd = 13;
+    report.by_scope[0]!.exact_usd = 6;
+    report.window.by_scope[0]!.exact_usd = 13;
     return report;
   });
-  const lane = store.createLane({ slug: "example", name: "Example" });
+  const lane = store.createLane({ slug: "example", name: "Example", repositories: [semonFixtureRepo] });
   for (const period of ["daily", "weekly", "monthly"] as const) {
     store.upsertBudget({ scopeKind: "lane", scopeId: lane.id, period, spendSource: "semon", capUsd: 50, warnPct: 80 });
   }

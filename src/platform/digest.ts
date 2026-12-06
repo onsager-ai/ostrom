@@ -7,6 +7,7 @@ import { isChiefPmTriageAlert, isDigestReminderAlert, isLaneManagerAlert, isOwne
 import type { PlatformStore } from "./store.ts";
 import type { SharedSpendBundle } from "./semon-spend-client.ts";
 import { liveSpendReader } from "./semon-spend-view.ts";
+import { createScopeLaneMapper } from "./semon-spend-attribution.ts";
 import type { FactoryMetrics, JsonValue } from "./types.ts";
 
 export const digestWindows = ["01:00Z", "13:00Z", "weekly"] as const;
@@ -80,8 +81,12 @@ export function generateOwnerDigest(
 ) {
   const generatedAt = new Date(now).toISOString();
   const decisions = pendingDecisions(store);
-  const lanes = store.listLanes().map((lane) => ({ ...lane, goal: store.getLatestGoal(lane.id) }));
-  const health = readPlatformHealth(store, { now, ...(liveSpend !== undefined && { readSpend: liveSpendReader(store, now, liveSpend) }) });
+  const roster = store.listLanes();
+  const lanes = roster.map((lane) => ({ ...lane, goal: store.getLatestGoal(lane.id) }));
+  const liveReadout = liveSpend === undefined ? undefined : { bundle: liveSpend, attribution: createScopeLaneMapper(store, roster) };
+  const health = readPlatformHealth(store, { now, ...(liveReadout && {
+    readSpend: liveSpendReader(store, now, liveReadout.bundle, liveReadout.attribution),
+  }) });
   const prs = store.listT3ThreadPrs().filter((pr) => pr.lastWakeAt !== null);
   const { policyAlerts, githubPrs, budgets, spend, factory } = health;
   const ownerAlerts = policyAlerts.filter(isOwnerPageAlert);
@@ -188,9 +193,10 @@ ${pageViewTableRows(adoption.pageViews, markdownText).map((row) => `| ${row.join
     spend.status === "available" ? liveSpend === undefined ? `Team monthly · ${spendLine(spend)}`
       : `Team monthly (30d) · Estimated USD ${spend.usdEst} · as of ${spend.observedAt}`
       : `Spend: unavailable.${spend.rollupPaused ? " · " + pausedRollupLabel() : ""}`,
-    ...(window === "weekly" && liveSpend === undefined ? [] : ["### Semon cost readout", bullets(liveSpend === undefined
+    ...(window === "weekly" && liveReadout === undefined ? [] : ["### Semon cost readout", bullets(liveReadout === undefined
       ? digestCostLines(store, generatedAt, lanes, markdownText, costOptions)
-      : liveDigestCostLines(liveSpend, factory.ownerInteractionsPerUnit.completedGoals7d, markdownText))]),
+      : liveDigestCostLines(liveReadout.bundle, factory.ownerInteractionsPerUnit.completedGoals7d, markdownText,
+        liveReadout.attribution.mapScopeToLane))]),
   ].join("\n\n");
   return { generatedAt, window, summary, markdown, sections };
 }

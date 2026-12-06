@@ -5,6 +5,7 @@ import { offsetDay } from "./adoption.ts";
 
 export const semonFixtureUrl = "https://semon.example.test";
 export const semonFixtureTime = "2026-12-04T12:00:00.000Z";
+export const semonFixtureRepo = "example-org/example";
 
 export function semonFixtureToken(directory: string, key = "readToken", mode = 0o600) {
   const tokenFile = join(directory, "semon-read-token.json");
@@ -87,10 +88,11 @@ export function semonSpendFixture(generated = semonFixtureTime) {
 export function semonSpendV2Fixture(generated = semonFixtureTime, {
   range = "7d", tz = "UTC", granularity = "day", todayUsd = 0, windowDay = generated.slice(0, 10),
 }: { range?: string | null; tz?: string; granularity?: "hour" | "day"; todayUsd?: number; windowDay?: string } = {}) {
-  const v1 = semonSpendFixture(generated);
+  const { by_lane: _legacyLanes, ...v1 } = semonSpendFixture(generated);
   const { priced_steps: _priced, unpriced_steps: _unpriced, ...tokenCoverage } = coverage;
   const estimate = { usd_est: 4, usd_range: null, prev_7d_daily_avg_usd: 2 };
-  const lane = { lane: "EXAMPLE", ...cost(4), ...estimate };
+  const scope = { host: null, workspace: null, repo: `github.com/${semonFixtureRepo}`, thread_id: null };
+  const scopeSpend = { ...scope, ...cost(4), ...estimate };
   const model = { harness: "codex", model: "example-model", cache_unknown: false, ...cost(4), ...estimate };
   const detail = { usd_est: 4, usd_range: null, tokens: 10 };
   const methods = { "exact:catalog": detail };
@@ -106,7 +108,7 @@ export function semonSpendV2Fixture(generated = semonFixtureTime, {
     window: {
       range, tz, granularity, from_date: start, to_date: windowDay,
       current: { ...cost(4), total_tokens: 18, unpriced_tokens: 8, unpriced_steps: 2 }, prior_comparable: cost(3),
-      by_lane: [{ ...lane, prior_exact_usd: 3 }], by_harness_model: [{ ...model, prior_exact_usd: 3 }],
+      by_scope: [{ ...scopeSpend, prior_exact_usd: 3 }], by_harness_model: [{ ...model, prior_exact_usd: 3 }],
       buckets: [
         { bucket: pricedKey, exact_usd: 4, metered_exact_plus_proxy_usd: 4, antigravity_list_usd: 0,
           exact_plus_proxy_usd: 4, total_tokens: 10, partial: false },
@@ -114,9 +116,10 @@ export function semonSpendV2Fixture(generated = semonFixtureTime, {
           exact_plus_proxy_usd: 0, total_tokens: 8, partial: true },
       ],
     },
-    by_lane: [lane], by_harness_model: [model],
+    by_scope: [scopeSpend], by_harness_model: [model],
     by_route: [{ route: "direct-api", access: "api", calls: 1, ...detail, by_method: methods }],
-    top_drivers_today: [{ lane: lane.lane, harness: model.harness, model: model.model, total_tokens: 10, ...detail }],
+    by_scope_model: [{ ...scope, harness: model.harness, model: model.model, total_tokens: 10, unpriced_tokens: 0,
+      usd_est: detail.usd_est, usd_range: detail.usd_range }],
     pricing_coverage: { today: pricing, prev_7d: pricing },
     billing_headline: {
       metered_cash: { today_usd: 4, prev_7d_daily_avg_usd: null, routes: [] },

@@ -1,6 +1,7 @@
 import { offsetDay } from "./adoption.ts";
 import { readSpendSummary, type SpendSummaryReader } from "./budget-observer.ts";
 import type { SemonSpendV2 } from "./semon-api.ts";
+import { aggregateLaneSpend, createScopeLaneMapper, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
 import { semonSpendDayLimit, type SemonSpendQuery, type SharedSpendBundle, type WindowedSpend } from "./semon-spend-client.ts";
 import { calendarZone, type PlatformStore } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
@@ -62,29 +63,24 @@ export function liveDashboardSpend(bundle: SharedSpendBundle, now: Date) {
 export const spendRanges = { daily: "today", weekly: "7d", monthly: "30d" } as const;
 const zeroSpend = { exact_usd: 0, priced_steps: 0, unpriced_steps: 0 };
 
-export function liveSpendSummary(
-  report: SemonSpendV2 | null, filter: Parameters<SpendSummaryReader>[0], now: Date | string, laneSlug?: string,
+function liveSpendSummary(
+  report: SemonSpendV2 | null, filter: Parameters<SpendSummaryReader>[0], now: Date | string, laneCost?: typeof zeroSpend,
 ): ReturnType<SpendSummaryReader> {
-  const { period, scopeKind, source } = filter;
-  const scopedReport = source === "semon" ? report : null;
-  const lanes = period === "daily" ? scopedReport?.by_lane
-    : scopedReport?.window.range === spendRanges[period] ? scopedReport.window.by_lane : undefined;
-  const cost = scopeKind === "team" ? scopedReport?.totals[spendRanges[period]]
-    : scopeKind === "lane" && lanes !== undefined && laneSlug !== undefined
-      ? lanes.find(({ lane }) => lane.toLowerCase() === laneSlug.toLowerCase()) ?? zeroSpend : undefined;
+  const { period, scopeKind } = filter;
+  const cost = scopeKind === "team" ? report?.totals[spendRanges[period]] : laneCost;
   const preferredUsd = cost?.exact_usd ?? null;
-  const until = scopedReport?.generated_at_utc;
-  const since = scopedReport === null || until === undefined ? undefined
-    : period === "daily" ? `${scopedReport.date_utc}T00:00:00.000Z`
-      : scopeKind === "lane" ? `${scopedReport.window.from_date}T00:00:00.000Z`
+  const until = report?.generated_at_utc;
+  const since = report === null || until === undefined ? undefined
+    : period === "daily" ? `${report.date_utc}T00:00:00.000Z`
+      : scopeKind === "lane" ? `${report.window.from_date}T00:00:00.000Z`
       : new Date(Date.parse(until) - (period === "weekly" ? 7 : 30) * dayMs).toISOString();
   return {
     ...filter, ...spendWindow(period, now), rollupPaused: false,
     ...(cost !== undefined && since !== undefined && until !== undefined && { since, until }),
     status: cost === undefined ? "unavailable" : "available",
-    ...(cost !== undefined && scopedReport !== null && { observedAt: scopedReport.generated_at_utc }),
-    asOf: cost === undefined ? null : scopedReport?.freshness.latest_activity_utc ?? scopedReport?.generated_at_utc ?? null,
-    snapshotId: cost === undefined ? null : scopedReport?.snapshot ?? null,
+    ...(cost !== undefined && report !== null && { observedAt: report.generated_at_utc }),
+    asOf: cost === undefined ? null : report?.freshness.latest_activity_utc ?? report?.generated_at_utc ?? null,
+    snapshotId: cost === undefined ? null : report?.snapshot ?? null,
     coverage: cost === undefined ? "unknown" : cost.unpriced_steps > 0 ? "partial" : "complete",
     sourceCoverage: null, preferredUsd, usdEst: preferredUsd, sourceReportedUsd: null, billedUsd: null,
     ...(cost !== undefined && { pricedSteps: cost.priced_steps }),
@@ -95,10 +91,27 @@ export function liveSpendSummary(
   };
 }
 
-export function liveSpendReader(store: PlatformStore, now: Date | string, bundle: SharedSpendBundle): SpendSummaryReader {
-  const slugs = new Map(store.listLanes().map(({ id, slug }) => [id, slug]));
-  return (filter) => filter.source !== "semon" ? readSpendSummary(store, filter, now)
-    : liveSpendSummary(bundle[spendRanges[filter.period]], filter, now, slugs.get(filter.scopeId ?? ""));
+export function liveSpendReader(
+  store: PlatformStore, now: Date | string, bundle: SharedSpendBundle,
+  { lanesById, mapScopeToLane } = createScopeLaneMapper(store),
+): SpendSummaryReader {
+  const laneSpend = new Map<keyof typeof spendRanges, ReturnType<typeof aggregateLaneSpend>>();
+  return (filter) => {
+    if (filter.source !== "semon") return readSpendSummary(store, filter, now);
+    const { period, scopeKind, scopeId } = filter;
+    const range = spendRanges[period];
+    const report = bundle[range];
+    const lane = scopeKind === "lane" && scopeId !== null ? lanesById.get(scopeId) : undefined;
+    if (lane === undefined || report === null) return liveSpendSummary(report, filter, now);
+    const rows = period === "daily" ? report.by_scope : report.window.range === range ? report.window.by_scope : undefined;
+    if (rows === undefined) return liveSpendSummary(report, filter, now);
+    let totals = laneSpend.get(period);
+    if (totals === undefined) {
+      totals = aggregateLaneSpend(rows, (scope) => mapScopeToLane(scope).toLowerCase());
+      laneSpend.set(period, totals);
+    }
+    return liveSpendSummary(report, filter, now, totals.get(lane.slug.toLowerCase()) ?? zeroSpend);
+  };
 }
 
 function spendBucketTime(bucket: string) {
@@ -171,12 +184,12 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, { requested: r
   };
 }
 
-export function liveAnalyticsSpendDigest(report: SemonSpendV2): AnalyticsSpendDigest {
+export function liveAnalyticsSpendDigest(report: SemonSpendV2, mapScopeToLane: ScopeLaneMapper): AnalyticsSpendDigest {
   const { today, prev_7d: prior } = report.pricing_coverage;
   const projection = report.totals.eod_projection;
   const quota = report.antigravity_quota.groups.flatMap(({ buckets }) => buckets)
     .find(({ window }) => window === "weekly" || window === "7d");
-  const usage = (row: SemonSpendV2["by_lane"][number] | SemonSpendV2["by_harness_model"][number]) =>
+  const usage = (row: Pick<SemonSpendV2["by_scope"][number], "usd_est" | "prev_7d_daily_avg_usd">) =>
     ({ todayUsd: row.usd_est, prev7dDailyAvgUsd: row.prev_7d_daily_avg_usd });
   const bySpend = (a: { todayUsd: number | null }, b: { todayUsd: number | null }) =>
     (b.todayUsd ?? -1) - (a.todayUsd ?? -1);
@@ -193,7 +206,8 @@ export function liveAnalyticsSpendDigest(report: SemonSpendV2): AnalyticsSpendDi
       pricedPct: today.priced_pct, prev7dPricedPct: prior.priced_pct, exactPct: today.exact_pct,
       proxyPct: today.proxy_pct, rangePct: today.range_pct, unpricedPct: today.unpriced_pct,
     },
-    byLane: report.by_lane.map((row) => ({ lane: row.lane, ...usage(row) })).sort(bySpend).slice(0, 10),
+    byLane: [...aggregateLaneSpend(report.by_scope, mapScopeToLane).values()].map((row) => ({ lane: row.lane, ...usage(row) }))
+      .sort((a, b) => bySpend(a, b) || a.lane.localeCompare(b.lane)).slice(0, 10),
     byModel: report.by_harness_model.map((row) => ({ harness: row.harness, model: row.model ?? "Unknown", ...usage(row) }))
       .sort(bySpend).slice(0, 10),
     byRoute: report.by_route.map(({ route, access, calls, usd_est }) => ({ route, access, calls, todayUsd: usd_est })).sort(bySpend),
@@ -203,11 +217,12 @@ export function liveAnalyticsSpendDigest(report: SemonSpendV2): AnalyticsSpendDi
 }
 
 export function liveAnalyticsCost(
-  { requested: report, today }: WindowedSpend, metrics: FactoryRangeMetrics, priorSeries: FactorySeriesBucket[] | undefined,
+  store: PlatformStore, { requested: report, today }: WindowedSpend, metrics: FactoryRangeMetrics,
+  priorSeries: FactorySeriesBucket[] | undefined,
 ): AnalyticsSummary["cost"] {
   const window = report?.window;
   const todayCost = {
-    digest: today && liveAnalyticsSpendDigest(today),
+    digest: today && liveAnalyticsSpendDigest(today, createScopeLaneMapper(store).mapScopeToLane),
     todayCompare: { currentUsd: today?.totals.today.metered_exact_usd ?? null,
       priorUsd: today?.totals.same_time_yesterday?.metered_exact_usd ?? null, mode: "same_time_yesterday" as const },
   };

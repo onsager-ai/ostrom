@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { liveDigestCostLines } from "./digest-cost-lines.ts";
+import { semonFixtureTime, semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { parseSemonSpendV2, type SemonSpendV2 } from "./semon-api.ts";
+import { aggregateLaneSpend, createScopeLaneMapper, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
+import { liveAnalyticsSpendDigest, liveSpendReader } from "./semon-spend-view.ts";
+import { PlatformStore } from "./store.ts";
+
+type Scope = Parameters<ScopeLaneMapper>[0];
+const facts = (overrides: Partial<Scope> = {}): Scope => ({
+  host: null, workspace: null, repo: null, thread_id: null, ...overrides,
+});
+const owner = (ownerHost: string, ownerThreadId: string) => ({ ownerHost, ownerThreadId, ownerEnvId: "env" });
+
+test("spend attribution prefers a root or registered thread, then workspace, then owning repository", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const ostrom = store.createLane({ slug: "ostrom", name: "Ostrom", ...owner("BUILD-A", "root"),
+    repositories: ["onsager-ai/ostrom", "onsager-ai/shared"], projectPaths: ["/work"] });
+  store.createLane({ slug: "coase", name: "Coase", ...owner("build-b", "root"),
+    repositories: ["tikazyq/workbench-personal (review/approval)", "onsager-ai/shared"], projectPaths: ["/work/harness/deeper"] });
+  store.createLane({ slug: "harness", name: "Harness", ...owner("build-a", "harness-root"),
+    repositories: ["TIKAZYQ/WORKBENCH-PERSONAL"], projectPaths: ["/work/harness/", "/special"] });
+  store.createLane({ slug: "paused", name: "Paused", status: "paused", ...owner("build-a", "paused-root"),
+    repositories: ["tikazyq/workbench-personal"], projectPaths: ["/work/harness"] });
+  const worker = store.upsertAgent({ id: "worker", laneId: ostrom.id, connectorKind: "t3", hostId: "Build-A",
+    externalRef: "env/worker-thread", label: "Worker", role: "worker", status: "active" });
+  const legacyOwner = store.upsertAgent({ id: "legacy-manager", connectorKind: "t3", hostId: "Build-C",
+    externalRef: "legacy-root", label: "Manager", role: "manager", status: "active" });
+  store.createLane({ slug: "legacy", name: "Legacy", ownerAgentId: legacyOwner.id, projectPaths: ["/special"] });
+  const { mapScopeToLane } = createScopeLaneMapper(store);
+
+  const conflict = { workspace: "/work/harness/deeper/checkout", repo: "tikazyq/workbench-personal" };
+  // Semon gives a delegated Worker's scope the same root ID as its Manager.
+  assert.equal(mapScopeToLane(facts({ ...conflict, host: "build-a", thread_id: "root" })), "ostrom");
+  assert.equal(mapScopeToLane(facts({ ...conflict, host: "BUILD-B", thread_id: "root" })), "coase");
+  assert.equal(mapScopeToLane(facts({ ...conflict, host: worker.hostId, thread_id: "worker-thread" })), "ostrom");
+  assert.equal(mapScopeToLane(facts({ ...conflict, thread_id: "worker-thread" })), "ostrom");
+  assert.equal(mapScopeToLane(facts({ thread_id: "root" })), "unassigned");
+  assert.equal(mapScopeToLane(facts({ host: "build-b", thread_id: "worker-thread" })), "unassigned");
+  assert.equal(mapScopeToLane(facts({ host: "build-c", thread_id: "legacy-root" })), "legacy");
+
+  assert.equal(mapScopeToLane(facts({ ...conflict, host: "BUILD-A" })), "harness");
+  assert.equal(mapScopeToLane(facts({ ...conflict, host: "build-c" })), "coase");
+  assert.equal(mapScopeToLane(facts({ ...conflict })), "coase");
+  assert.equal(mapScopeToLane(facts({ host: "build-a", workspace: "/work/harness///" })), "harness");
+  assert.equal(mapScopeToLane(facts({ host: "build-a", workspace: "/work/harness-other" })), "ostrom");
+  assert.equal(mapScopeToLane(facts({ workspace: "/special" })), "unassigned");
+  assert.equal(mapScopeToLane(facts({ workspace: "/special", repo: "onsager-ai/ostrom" })), "ostrom");
+
+  assert.equal(mapScopeToLane(facts({ repo: " HTTPS://GitHub.COM/TIKAZYQ/WORKBENCH-PERSONAL.git " })), "harness");
+  assert.equal(mapScopeToLane(facts({ repo: "github.com/onsager-ai/ostrom" })), "ostrom");
+  assert.equal(mapScopeToLane(facts({ repo: "onsager-ai/shared" })), "unassigned");
+  assert.equal(mapScopeToLane(facts({ repo: "local-3ab95226" })), "unassigned");
+  assert.equal(mapScopeToLane(facts()), "unassigned");
+});
+
+test("live lane spend sums scopes, preserves unassigned spend, and records zero for quiet lanes", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const alpha = store.createLane({ slug: "Alpha", name: "Alpha", ...owner("build-a", "alpha-root"), repositories: ["org/alpha"] });
+  const beta = store.createLane({ slug: "beta", name: "Beta", repositories: ["org/beta"] });
+  const quiet = store.createLane({ slug: "quiet", name: "Quiet" });
+  const attribution = createScopeLaneMapper(store);
+  const report = parseSemonSpendV2(semonSpendV2Fixture(semonFixtureTime, { todayUsd: 12 }));
+  const sample = report.by_scope[0]!;
+  const row = (scope: Scope, exact_usd: number, priced_steps: number, unpriced_steps: number,
+    usd_est: number | null, prev_7d_daily_avg_usd: number | null): SemonSpendV2["by_scope"][number] =>
+    ({ ...sample, ...scope, exact_usd, priced_steps, unpriced_steps, usd_est, prev_7d_daily_avg_usd });
+  report.by_scope = [
+    row(facts({ repo: "org/alpha" }), 4, 3, 1, 4, 1),
+    row(facts({ host: "build-a", thread_id: "alpha-root" }), 2, 2, 2, null, 2),
+    row(facts({ repo: "org/beta" }), 1, 1, 0, 0, null),
+    row(facts({ repo: "local-example" }), 5, 4, 0, null, null),
+  ];
+  report.window.by_scope = report.by_scope.map((scope) => ({ ...scope, exact_usd: scope.exact_usd * 2, prior_exact_usd: 0 }));
+  report.window.current.exact_usd = 24;
+  for (const [rows, total] of [[report.by_scope, report.totals.today], [report.window.by_scope, report.window.current]] as const) {
+    const byLane = aggregateLaneSpend(rows, attribution.mapScopeToLane);
+    assert.deepEqual([...byLane.keys()], ["Alpha", "beta", "unassigned"]);
+    assert.equal([...byLane.values()].reduce((sum, lane) => sum + lane.exact_usd, 0), total.exact_usd);
+  }
+
+  const read = liveSpendReader(store, semonFixtureTime, { today: report, "7d": report, "30d": report }, attribution);
+  const spend = (scopeId: string, period: "daily" | "weekly" | "monthly") => read({ scopeKind: "lane", scopeId, period, source: "semon" });
+  assert.equal(spend(beta.id, "daily").preferredUsd, 1);
+  for (const period of ["daily", "weekly"] as const) {
+    const { preferredUsd, pricedSteps, unpricedCount, coverage } = spend(alpha.id, period);
+    assert.deepEqual({ preferredUsd, pricedSteps, unpricedCount, coverage },
+      { preferredUsd: period === "daily" ? 6 : 12, pricedSteps: 5, unpricedCount: 3, coverage: "partial" });
+  }
+  const { status, preferredUsd, pricedSteps, unpricedCount } = spend(quiet.id, "weekly");
+  assert.deepEqual({ status, preferredUsd, pricedSteps, unpricedCount }, { status: "available", preferredUsd: 0, pricedSteps: 0, unpricedCount: 0 });
+  assert.equal(spend(alpha.id, "monthly").status, "unavailable");
+  assert.deepEqual(liveAnalyticsSpendDigest(report, attribution.mapScopeToLane).byLane, [
+    { lane: "Alpha", todayUsd: 4, prev7dDailyAvgUsd: 3 },
+    { lane: "beta", todayUsd: 0, prev7dDailyAvgUsd: null },
+    { lane: "unassigned", todayUsd: null, prev7dDailyAvgUsd: null },
+  ]);
+});
+
+test("live digest aggregates lane and model scopes before ranking", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  for (const name of ["alpha", "beta", "gamma"]) store.createLane({ slug: name, name, repositories: [`org/${name}`] });
+  const { mapScopeToLane } = createScopeLaneMapper(store);
+  const report = parseSemonSpendV2(semonSpendV2Fixture());
+  const scope = report.by_scope[0]!;
+  report.by_scope = [
+    { ...scope, repo: "org/gamma", usd_est: 5, total_tokens: 25 },
+    { ...scope, repo: "github.com/org/alpha", usd_est: 2, total_tokens: 15, prev_7d_daily_avg_usd: null },
+    { ...scope, repo: "org/beta", usd_est: 5, total_tokens: 30 },
+    { ...scope, repo: "org/alpha", usd_est: 3, total_tokens: 10, prev_7d_daily_avg_usd: 1 },
+    { ...scope, repo: null, usd_est: null, total_tokens: 1_000, prev_7d_daily_avg_usd: null },
+  ];
+  const modelScope = report.by_scope_model[0]!;
+  const driver = (repo: string | null, harness: string, model: string, usd_est: number | null, total_tokens: number) =>
+    ({ ...modelScope, repo, harness, model, usd_est, total_tokens });
+  report.by_scope_model = [
+    driver("org/beta", "claude", "a", 5, 30),
+    driver("org/alpha", "codex", "b", 5, 30),
+    driver("github.com/org/alpha", "codex", "a", 3, 20),
+    driver("org/alpha", "codex", "a", 2, 10),
+    driver("org/alpha", "claude", "a", 5, 30),
+    driver("org/gamma", "codex", "a", 5, 25),
+    driver(null, "codex", "a", null, 1_000),
+  ];
+  const lines = liveDigestCostLines({ today: report, "7d": report, "30d": null }, 0, String, mapScopeToLane);
+  assert.match(lines.find((line) => line.includes("Tokens & estimated USD")) ?? "",
+    /Lanes \(beta 30 tokens, \$5 vs \$2\/day · alpha 25 tokens, \$5 vs \$1\/day · gamma 25 tokens, \$5 vs \$2\/day · unassigned 1,000 tokens, unavailable vs unavailable\)/);
+  assert.match(lines.find((line) => line.includes("Top 3 cost drivers")) ?? "",
+    /Top 3 cost drivers\*\* · alpha \/ claude \/ a · \$5 \/ alpha \/ codex \/ a · \$5 \/ alpha \/ codex \/ b · \$5 · generated/);
+  assert.deepEqual(liveAnalyticsSpendDigest(report, mapScopeToLane).byLane.map(({ lane }) => lane), ["alpha", "beta", "gamma", "unassigned"]);
+});
