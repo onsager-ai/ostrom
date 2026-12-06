@@ -718,7 +718,8 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       const header = ["Lane", "Role", "Status", "Inactive / threshold", "Runs", "Owner decisions", "Alerts", "Context"];
       const rows = data.lanes.map(({ lane, silentHours, thresholdHours, isSilent, activeRuns, pendingOwnerDecisions, openAlerts, firingAlerts = [], context }) => {
         const names = [...new Set(firingAlerts.map(({ name }) => name))];
-        const alerts = names.length === 0 ? openAlerts
+        const alerts = data.alertSourceStatus === "unavailable" ? `${openAlerts} (alerts unavailable)`
+          : names.length === 0 ? openAlerts
           : `${openAlerts} (${names.slice(0, 2).join(", ")}${names.length > 2 ? ` +${names.length - 2}` : ""})`;
         return [
           lane.slug, lane.role, lane.status, `${silentHours === null ? "never" : `${silentHours}h`} / ${thresholdHours}h${isSilent ? " (silent)" : ""}`,

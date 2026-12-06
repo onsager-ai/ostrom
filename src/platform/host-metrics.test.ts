@@ -26,8 +26,11 @@ const queries = new Map([
 
 test("host metrics stay disabled with unset or blank URLs", async () => {
   const unexpected: typeof fetch = async () => assert.fail("disabled host metrics reached fetch");
-  assert.equal(await hostMetricsReader({}, unexpected)(observed), null);
-  assert.equal(await hostMetricsReader({ OSTROM_PROMETHEUS_URL: " ", OSTROM_ALERTMANAGER_URL: "\n" }, unexpected)(observed), null);
+  for (const disabledEnv of [{}, { OSTROM_PROMETHEUS_URL: " ", OSTROM_ALERTMANAGER_URL: "\n" }]) {
+    const read = hostMetricsReader(disabledEnv, unexpected);
+    assert.equal(read.configured, false);
+    assert.equal(await read(observed), null);
+  }
 });
 
 test("host metrics merge Prometheus vectors by host and cache concurrent reads for 30s", async () => {
@@ -63,6 +66,8 @@ test("host metrics merge Prometheus vectors by host and cache concurrent reads f
   assert.equal(concurrent, result);
   assert.deepEqual(result, {
     observedAt: observed.toISOString(),
+    hostsAvailable: true,
+    alertsAvailable: true,
     hosts: [
       { host: "hp-code-2", diskPct: 88.2, memPct: 53, tempC: 58.4, failedUnits: 2 },
       { host: "t3-sg", diskPct: null, memPct: 34, tempC: null, failedUnits: 0 },
@@ -92,8 +97,13 @@ test("host metrics accept a single configured source and keep HTTP failures soft
     assert.equal(new URL(String(request)).pathname, "/api/v2/alerts");
     return Response.json([]);
   });
-  assert.deepEqual(await read(observed), { observedAt: observed.toISOString(), hosts: [], alerts: [], semonMaterializeDaemon: null, threadContexts: [] });
+  assert.equal(read.configured, true);
+  assert.deepEqual(await read(observed), {
+    observedAt: observed.toISOString(), hosts: [], hostsAvailable: false, alerts: [], alertsAvailable: true,
+    semonMaterializeDaemon: null, threadContexts: [],
+  });
   const unavailable = hostMetricsReader(env, async () => new Response(null, { status: 503 }));
+  assert.equal(unavailable.configured, true);
   assert.equal(await unavailable(observed), null);
 });
 
@@ -137,6 +147,7 @@ test("Alertmanager HTTP 503 falls back to Prometheus firing alerts and keeps hos
     return Response.json({ status: "success", data: { resultType: "vector", result: queries.get(url.searchParams.get("query") ?? "") } });
   });
   const result = await read(observed);
+  assert.equal(result?.alertsAvailable, true);
   assert.deepEqual(result?.alerts, [{ name: "HostDown", host: "t3-sg", severity: "critical", summary: null, startsAt: activeAt }]);
   assert.deepEqual(result?.hosts, [
     { host: "hp-code-2", diskPct: 88.2, memPct: 53, tempC: 58.4, failedUnits: 2 },
@@ -157,6 +168,8 @@ test("Prometheus query HTTP 503 leaves healthy Alertmanager alerts readable", as
   assert.deepEqual(await read(observed), {
     observedAt: startsAt,
     hosts: [],
+    hostsAvailable: false,
+    alertsAvailable: true,
     alerts: [{ name: "HostDown", host: "t3-sg", severity: "critical", summary: null, startsAt }],
     threadContexts: [],
     semonMaterializeDaemon: null,
@@ -193,15 +206,17 @@ test("thread context vectors join by host and thread, preserving partial series"
   assert.equal(findThreadContext(threadContexts, null, null), null);
 });
 
-test("unavailable context vectors keep host metrics available", async () => {
-  const read = hostMetricsReader({ OSTROM_PROMETHEUS_URL: env.OSTROM_PROMETHEUS_URL }, async (request) => {
+test("failed alert endpoints and context vectors keep successful host metrics available", async () => {
+  const read = hostMetricsReader(env, async (request) => {
     const url = new URL(String(request));
-    if (url.pathname === "/api/v1/alerts") return new Response(null, { status: 503 });
+    if (url.pathname === "/api/v2/alerts" || url.pathname === "/api/v1/alerts") return new Response(null, { status: 503 });
     const query = url.searchParams.get("query") ?? "";
     if (query.startsWith("fleet_thread_context_")) return new Response(null, { status: 503 });
     return Response.json({ status: "success", data: { resultType: "vector", result: queries.get(query) ?? [] } });
   });
   const result = await read(observed);
+  assert.equal(result?.hostsAvailable, true);
+  assert.equal(result?.alertsAvailable, false);
   assert.deepEqual(result?.threadContexts, []);
   assert.deepEqual(result?.alerts, []);
   assert.equal(result?.hosts.length, 2);

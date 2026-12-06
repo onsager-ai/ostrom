@@ -57,7 +57,7 @@ type Readouts = {
   qualityAuditsConfigured?: boolean;
 };
 const defaultReadouts: Readouts = {
-  build: unknownBuild, readAvailability: availabilityReader(), readHostMetrics: async () => null,
+  build: unknownBuild, readAvailability: availabilityReader(), readHostMetrics: hostMetricsReader({}),
   readQualityAudits: async () => [],
 };
 type AccessClaims = Awaited<ReturnType<ReturnType<typeof cloudflareAccessVerifier>>>;
@@ -690,7 +690,9 @@ async function dispatch(
     const options = { now, silentHours, threadContexts: hostMetrics?.threadContexts ?? [] };
     const limit = readLimit(query);
     if (route === "/v1/lanes/checkin") {
-      const result = store.readLaneCheckin({ ...options, includeParked, hostAlerts: hostMetrics?.alerts ?? [] });
+      const alertSourceStatus = !readouts.readHostMetrics.configured ? "unconfigured"
+        : hostMetrics?.alertsAvailable ? "observed" : "unavailable";
+      const result = store.readLaneCheckin({ ...options, includeParked, hostAlerts: hostMetrics?.alerts ?? [], alertSourceStatus });
       return ok({ ...result, lanes: result.lanes.slice(0, limit) });
     }
     const result = store.readLaneNudgeCandidates(options);

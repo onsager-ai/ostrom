@@ -10,7 +10,7 @@ import { dispatchPlatformRequest, PlatformApiClient, startPlatformApiServer } fr
 import { availabilityReader } from "./availability.ts";
 import { unknownBuild } from "./build.ts";
 import { loadPlatformDisplayConfig } from "./config.ts";
-import { hostMetricsReader } from "./host-metrics.ts";
+import { hostMetricsReader, type HostMetricsReadout } from "./host-metrics.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
 import { createOperatorMcpHandler } from "./mcp.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
@@ -179,6 +179,7 @@ test("check-in reports activity and owner work and joins thread context on both 
     recommendation: "Approve", requestedBy: "fixture-manager", laneId: lane.id });
 
   const active = await client.request<LaneCheckinResponse>("GET", "/v1/lanes/checkin");
+  assert.equal(active.alertSourceStatus, "unconfigured");
   await assert.rejects(client.request("PUT", "/v1/lanes/checkin"), { status: 404 });
   assert.deepEqual(active.lanes.map(({ lane }) => lane.slug), ["fixture-chief", "fixture-checkin", "fixture-custom"]);
   assert.equal(active.lanes[0]?.context, null);
@@ -223,10 +224,21 @@ test("check-in reports activity and owner work and joins thread context on both 
   await assert.rejects(client.request("GET", "/v1/lanes/checkin?includeParked=invalid"), { status: 400 });
 });
 
-test("check-in counts firing alerts by lane or host and summarizes unique names in the CLI", async (t) => {
+test("check-in counts firing alerts by lane or host and reports alert availability after cache expiry", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let mode: "firing" | "empty" | "all-down" | "alerts-down" = "firing";
   const prometheus = createServer((request, response) => {
     const path = request.url?.split("?")[0];
     response.setHeader("Content-Type", "application/json");
+    if (mode === "all-down" || (mode === "alerts-down" && (path === "/api/v1/alerts" || path === "/api/v2/alerts"))) {
+      response.writeHead(503).end();
+      return;
+    }
+    if (path === "/api/v2/alerts") {
+      if (mode === "empty") response.end("[]");
+      else response.writeHead(503).end();
+      return;
+    }
     if (path === "/api/v1/alerts") {
       const alerts = [
         { alertname: "FixtureHostAlert", host: "FIXTURE-HOST" },
@@ -247,13 +259,18 @@ test("check-in counts firing alerts by lane or host and summarizes unique names 
   }));
   const address = prometheus.address();
   assert(address && typeof address !== "string");
-  const { store, client, cli } = await fixture(t, { OSTROM_PROMETHEUS_URL: `http://127.0.0.1:${address.port}` });
+  const monitorUrl = `http://127.0.0.1:${address.port}`;
+  const { store, client, cli, cliJson, mcp } = await fixture(t, {
+    OSTROM_PROMETHEUS_URL: monitorUrl, OSTROM_ALERTMANAGER_URL: monitorUrl,
+  });
   const lane = store.setLaneRoster("fixture-checkin", { name: "Fixture Check-in", ...coordinates("fixture-thread-1") });
   store.setLaneRoster("fixture-shared", { name: "Fixture Shared", ...coordinates("fixture-thread-2") });
   store.setLaneRoster("fixture-unowned", { name: "Fixture Unowned" });
   store.recordPolicyEvent({ ruleCode: "two_failure_stop", laneId: lane.id, summary: "Fixture policy alert" });
 
-  const { lanes } = await client.request<LaneCheckinResponse>("GET", "/v1/lanes/checkin");
+  const checkin = () => client.request<LaneCheckinResponse>("GET", "/v1/lanes/checkin");
+  const { lanes, alertSourceStatus } = await checkin();
+  assert.equal(alertSourceStatus, "observed");
   const bySlug = new Map(lanes.map((entry) => [entry.lane.slug, entry]));
   for (const [slug, openAlerts, names] of [
     ["fixture-checkin", 5, ["FixtureHostAlert", "FixtureLaneAlert", "FixtureLaneAlert", "FixtureLaneOtherAlert"]],
@@ -268,13 +285,43 @@ test("check-in counts firing alerts by lane or host and summarizes unique names 
 
   const table = await cli("lane", "checkin");
   assert(Buffer.byteLength(table) < 20 * 1024);
-  const [header, ...rows] = table.trimEnd().split("\n").map((row) => row.split("\t"));
-  const alertsColumn = header!.indexOf("Alerts");
-  assert.deepEqual(Object.fromEntries(rows.map((row) => [row[0], row[alertsColumn]])), {
+  const alertCells = (output: string) => {
+    const [header, ...rows] = output.trimEnd().split("\n").map((row) => row.split("\t"));
+    const alertsColumn = header!.indexOf("Alerts");
+    return Object.fromEntries(rows.map((row) => [row[0], row[alertsColumn]]));
+  };
+  assert.deepEqual(alertCells(table), {
     "fixture-checkin": "5 (FixtureHostAlert, FixtureLaneAlert +1)",
     "fixture-shared": "1 (FixtureHostAlert)",
     "fixture-unowned": "0",
   });
+
+  for (const [nextMode, status, suffix] of [
+    ["empty", "observed", ""],
+    ["all-down", "unavailable", " (alerts unavailable)"],
+    ["alerts-down", "unavailable", " (alerts unavailable)"],
+  ] as const) {
+    mode = nextMode;
+    t.mock.timers.tick(30_000);
+    const result = await checkin();
+    assert.equal(result.alertSourceStatus, status, mode);
+    assert.deepEqual(result.lanes.map(({ openAlerts, firingAlerts }) => [openAlerts, firingAlerts]), [[1, []], [0, []], [0, []]], mode);
+    assert.equal((await cliJson<LaneCheckinResponse>("lane", "checkin")).alertSourceStatus, status, mode);
+    assert.equal((await mcp<LaneCheckinResponse>("lane_checkin")).alertSourceStatus, status, mode);
+    assert.deepEqual(alertCells(await cli("lane", "checkin")), {
+      "fixture-checkin": `1${suffix}`, "fixture-shared": `0${suffix}`, "fixture-unowned": `0${suffix}`,
+    }, mode);
+    for (const path of ["/v1/health/summary", "/v1/dashboard"]) {
+      const { hostMetrics } = await client.request<{ hostMetrics: HostMetricsReadout | null }>("GET", path);
+      if (mode === "all-down") {
+        assert.equal(hostMetrics, null, path);
+      } else {
+        assert.equal(hostMetrics?.hostsAvailable, true, path);
+        assert.equal(hostMetrics?.alertsAvailable, mode === "empty", path);
+        assert.deepEqual(hostMetrics?.alerts, [], path);
+      }
+    }
+  }
 });
 
 test("peers render as a deterministic seven-column table on all three interfaces", async (t) => {

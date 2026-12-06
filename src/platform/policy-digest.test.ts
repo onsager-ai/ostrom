@@ -195,6 +195,42 @@ test("morning and evening digests qualify a partial metered cash baseline", (t) 
   }
 });
 
+test("morning and evening digests distinguish empty, unavailable, and unmatched metered cash baselines", async (t) => {
+  const { billing_headline } = semonDigestCostWithBillingHeadline();
+  const report = semonDigestCost("2026-12-06");
+  const copilotOnly = [{ route: "magpie:copilot", today_usd: 3, prev_7d_daily_avg_usd: null }];
+  for (const { name, cash, expected } of [
+    {
+      name: "observed empty",
+      cash: { today_usd: 0, prev_7d_daily_avg_usd: 0, routes: [] },
+      expected: " vs prior 7-day daily average · $0 vs $0/day",
+    },
+    {
+      name: "unavailable",
+      cash: { today_usd: 3, prev_7d_daily_avg_usd: null, routes: copilotOnly },
+      expected: " · $3 today (7-day baseline unavailable) · magpie:copilot $3 (baseline unavailable)",
+    },
+    {
+      name: "zero matching routes",
+      cash: { today_usd: 3, prev_7d_daily_avg_usd: 0, routes: copilotOnly },
+      expected: " · $3 today · comparable 7-day baseline unavailable (magpie:copilot baseline unavailable)"
+        + " · magpie:copilot $3 (baseline unavailable)",
+    },
+  ]) {
+    await t.test(name, (t) => {
+      const store = PlatformStore.open(":memory:");
+      t.after(() => store.close());
+      store.recordSemonDigestCost({ ...report, billing_headline: { ...billing_headline, metered_cash: cash } });
+      for (const window of ["01:00Z", "13:00Z"] as const) {
+        const { markdown } = generateOwnerDigest(store, { window, now: `2026-12-06T${window.slice(0, 2)}:00:00Z` });
+        const [line] = semonSection(markdown);
+        assert.equal(line, `- **Metered cash (access=api)** · 2026-12-06 UTC${expected}`, window);
+        assert.doesNotMatch(markdown, /matched routes only|\$3 vs \$0\/day/, window);
+      }
+    });
+  }
+});
+
 test("daily Semon cost joins Crawlab and Kirzner repository aliases and preserves unmatched lane labels", (t) => {
   const store = PlatformStore.open(":memory:", { repoAliases: { crawlab: ["crawlab-pro", "crawlab-docs"], kirzner: ["marvinzhang.dev"] } });
   t.after(() => store.close());
