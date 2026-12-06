@@ -31,14 +31,16 @@ type Network = (input: string | { url: string }, init?: RequestInit) => Promise<
 
 type DeletionEvent = "onsuccess" | "onerror" | "onblocked";
 
-async function serviceWorker(network: Network, { immediateTimeout = false, deletionEvent = "onsuccess", hasWindow = true }: {
-  immediateTimeout?: boolean; deletionEvent?: DeletionEvent | "throw"; hasWindow?: boolean;
+async function serviceWorker(network: Network, { immediateTimeout = false, deletionEvent = "onsuccess",
+  hasWindow = true, hasActiveWorker = false }: {
+  immediateTimeout?: boolean; deletionEvent?: DeletionEvent | "throw"; hasWindow?: boolean; hasActiveWorker?: boolean;
 } = {}) {
   const source = await readFile(new URL("./pwa/sw.js", import.meta.url), "utf8");
   const listeners = new Map<string, (event: object) => void>();
   const stores = new Map<string, Map<string, FakeResponse>>();
   const posted: unknown[] = [];
   let claimed = false;
+  let skipWaitingCalls = 0;
   const clientQueries: { claimed: boolean; options: unknown }[] = [];
   const deletedDatabases: string[] = [];
   const fetches: { input: string | { url: string }; init: RequestInit | undefined }[] = [];
@@ -56,11 +58,12 @@ async function serviceWorker(network: Network, { immediateTimeout = false, delet
   };
   const self = {
     location: { origin },
+    registration: { active: hasActiveWorker ? {} : null },
     addEventListener(type: string, listener: (event: object) => void) { listeners.set(type, listener); },
-    async skipWaiting() {},
+    async skipWaiting() { skipWaitingCalls++; },
     clients: {
       async claim() { claimed = true; },
-      async matchAll(options: unknown) {
+      async matchAll(options: { includeUncontrolled?: boolean }) {
         clientQueries.push({ claimed, options: structuredClone(options) });
         if (!hasWindow) return [];
         const client = { postMessage(message: unknown) { posted.push(structuredClone(message)); } };
@@ -101,8 +104,26 @@ async function serviceWorker(network: Network, { immediateTimeout = false, delet
   const request = (path: string, { method = "GET", mode = path === "/" ? "navigate" : "no-cors", host = origin } = {}) =>
     ({ request: { url: `${host}${path}`, method, mode } });
   const shell = () => [...(stores.get(shellCache)?.keys() ?? [])].sort();
-  return { stores, posted, clientQueries, deletedDatabases, fetches, dispatch, request, shell };
+  return { stores, posted, clientQueries, deletedDatabases, fetches, dispatch, request, shell,
+    get skipWaitingCalls() { return skipWaitingCalls; } };
 }
+
+test("a staged shell waits for APPLY_UPDATE while the previous worker has a window", async () => {
+  const network: Network = async (input) => shellResponse(String(input));
+  const waiting = await serviceWorker(network, { hasActiveWorker: true });
+  await waiting.dispatch("install");
+  assert.deepEqual(waiting.shell(), [...shellPaths].sort());
+  assert.equal(waiting.skipWaitingCalls, 0);
+  assert.deepEqual(waiting.clientQueries, [{ claimed: false, options: { type: "window", includeUncontrolled: true } }]);
+  await waiting.dispatch("message", { data: { type: "APPLY_UPDATE" } });
+  assert.equal(waiting.skipWaitingCalls, 1);
+
+  for (const options of [{ hasActiveWorker: true, hasWindow: false }, { hasActiveWorker: false, hasWindow: true }]) {
+    const worker = await serviceWorker(network, options);
+    await worker.dispatch("install");
+    assert.equal(worker.skipWaitingCalls, 1);
+  }
+});
 
 test("the service worker precaches only a clean app shell and leaves API, legacy and other requests to the network", async () => {
   const worker = await serviceWorker(async (input) => shellResponse(typeof input === "string" ? input : new URL(input.url).pathname));

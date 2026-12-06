@@ -240,8 +240,6 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .view { display: grid; align-content: start; gap: 16px; width: 100%; max-width: 1200px; margin-inline: auto; padding: 4px 20px 32px; min-width: 0; overflow-wrap: anywhere }
 .snapshot-banner { margin: 4px 20px 6px; padding: 10px 14px; border-radius: var(--card-radius); font-size: 13px; color: var(--risk); background: var(--risk-wash) }
 .snapshot-banner.calm { color: var(--muted); background: var(--raised) }
-.shell-reload { margin: 4px clamp(14px, 3vw, 20px) 6px; padding: 0 16px; min-height: 44px; font-size: 15px;
-  color: var(--ink); background: var(--raised) }
 /* First-load placeholders reuse the real row, card and hero shapes, so data lands without moving the page. */
 .skel { display: grid; gap: 10px; min-width: 0 }
 .skel-bar {
@@ -1026,6 +1024,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   position: fixed; z-index: 11; right: 16px; bottom: 16px; max-width: calc(100% - 32px); padding: 10px 16px; font-size: 14px;
   background: var(--raised); border-radius: var(--pill); box-shadow: 0 10px 30px var(--shadow-color);
 }
+.shell-updated { pointer-events: none; margin: 0; font-size: 15px }
 .control { display: grid; gap: 14px; min-width: 0 }
 .control-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(324px, 100%), 1fr)); align-items: start }
 .control-card { display: grid; gap: 10px; padding: 14px; min-width: 0; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
@@ -1122,7 +1121,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 @media (width >= 680px) {
   .topbar { padding-inline: max(20px, calc((100% - 1160px) / 2)) }
   .view { padding-inline: 20px }
-  .snapshot-banner, .shell-reload { width: calc(100% - 40px); max-width: 1160px; margin-inline: auto }
+  .snapshot-banner { width: calc(100% - 40px); max-width: 1160px; margin-inline: auto }
   .analytics-switch-sticky { margin-inline: -20px; padding-inline: 20px }
 }
 @media (540px < width <= 1100px) {
@@ -1198,7 +1197,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       <div id="sync-line" class="sync-line" aria-hidden="true" hidden></div>
     </header>
     <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
-    <button id="shell-reload" class="shell-reload" type="button" hidden>Updated · reload</button>
+    <p id="shell-updated" class="toast shell-updated" role="status" aria-live="polite" hidden>Updated to latest version</p>
     <main id="view" class="view"></main>
   </div>
 </div>
@@ -1494,6 +1493,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   let database;
   let hydrated;
   let sessionEnded = false;
+  let inFlightWrites = 0;
+  let scheduleShellUpdate = () => {};
+  let trackShellEdit = () => {};
+  let clearShellEdits = () => {};
   const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("ostrom-session") : null;
   sessionChannel?.addEventListener("message", ({ data }) => {
     if (data === "ended") endSession(false);
@@ -1611,7 +1614,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     activeView = undefined;
     refreshGeneration++;
     clearTimeout(refreshTimer);
-    byId("shell-reload").hidden = true;
+    byId("shell-updated").hidden = true;
     byId("palette").close();
     byId("cmd-results").replaceChildren();
     closeFleetDialogs();
@@ -1661,6 +1664,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return hit.data;
   }
   async function readLive(path, { payload, decisionWrite, prepare } = {}) {
+    if (payload === undefined) return fetchLive(path, { payload, decisionWrite, prepare });
+    inFlightWrites++;
+    try {
+      return await fetchLive(path, { payload, decisionWrite, prepare });
+    } finally {
+      inFlightWrites--;
+      scheduleShellUpdate();
+    }
+  }
+  async function fetchLive(path, { payload, decisionWrite, prepare }) {
     const headers = proxyAuth ? {} : { Authorization: `Bearer ${token}` };
     const version = scopeVersion;
     const timeout = decisionWrite ? 15_000 : path.startsWith("/v1/m4/") ? 65_000 : 10_000;
@@ -2826,6 +2839,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
       error.textContent = "";
       applyRange({ from: from.value, to: utcDay(Date.parse(to.value) + dayMs), granularity: "day" });
+      clearShellEdits(custom);
     });
     return custom;
   }
@@ -5038,6 +5052,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       controls.hidden = false;
       setBusy(false);
       if (section.isConnected && trigger.isConnected) trigger.focus();
+      scheduleShellUpdate();
     }
     function showError(error, trigger) {
       if (error?.sessionEnded || !section.isConnected) {
@@ -5125,7 +5140,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const send = button("Send reply", () => start("approve", reply, input.value.trim()), "btn-primary");
         send.disabled = true;
         input.addEventListener("input", () => { send.disabled = !input.value.trim(); });
-        const cancel = button("Cancel", () => { replyForm.remove(); reply.disabled = false; reply.focus(); }, "btn-ghost");
+        const cancel = button("Cancel", () => {
+          replyForm.remove();
+          reply.disabled = false;
+          reply.focus();
+          scheduleShellUpdate();
+        }, "btn-ghost");
         const replyForm = group("div", "decision-reply", input, group("div", "acts", send, cancel));
         panel.before(replyForm);
         reply.disabled = true;
@@ -6976,6 +6996,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       confirmation.hidden = true;
       onClear?.();
       confirmation.replaceChildren();
+      scheduleShellUpdate();
     };
     async function confirm(label, path, action, payload, onSuccess,
       { hostId = payload.hostId, secondStep = false, targetLabel, keyFingerprint } = {}) {
@@ -7072,8 +7093,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ["Interrupt", "interrupt", "interrupt"], ["Stop", "stop", "stop"], ["Archive", "archive", "archive"]];
     const send = controlAction("Send message", () => {
       if (!message.value.trim()) { message.reportValidity(); return; }
-      void confirm("Send message", "/v1/m4/sessions/send", "send", { ...payload, message: message.value, mode: mode.value },
-        () => { message.value = ""; }, { targetLabel: title });
+      const submitted = { message: message.value, mode: mode.value };
+      void confirm("Send message", "/v1/m4/sessions/send", "send", { ...payload, ...submitted }, () => {
+        if (message.value === submitted.message) message.value = "";
+        if (mode.value === submitted.mode) clearShellEdits(mode);
+      }, { targetLabel: title });
     }, blocked("send") || (queue && blocked("queue")), "btn-primary");
     const unsupported = [blocked("send"), ...actions.map(([, , capability]) => blocked(capability))].filter(Boolean);
     return controlCard(inspectorMode ? "Session controls" : title,
@@ -7098,12 +7122,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return controlCard("Start thread", note(hostLabel), controlField("Project", project), controlField("Model", model),
       controlField("Initial message (optional)", prompt),
       controlAction("Start thread", () => {
+        const submitted = [project, model, prompt].map((field) => [field, field.value]);
         const chosen = models[Number(model.value)];
         void confirm("Start thread", "/v1/m4/sessions/start", "start", {
           hostId: host.id, projectId: project.value, driver: chosen.provider.driverKind,
           providerInstanceId: chosen.provider.providerInstanceId, model: chosen.model.id,
           ...(prompt.value.trim() ? { prompt: prompt.value } : {}),
-        }, onStarted, { targetLabel: hostLabel });
+        }, (result) => {
+          for (const [field, value] of submitted) if (field.value === value) clearShellEdits(field);
+          onStarted(result);
+        }, { targetLabel: hostLabel });
       }, disabled, "btn-primary"), ...(disabled ? [note(disabled)] : []));
   }
 
@@ -7377,6 +7405,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         note("Lowering the cap clamps active connector credentials immediately. Raising it applies only to new or re-approved credentials. No never-expire option."),
         group("div", "lineup", ...[7, 14, 30, 90].map((preset) => controlAction(preset + "d", () => {
           days.value = String(preset);
+          trackShellEdit(days);
           capError.textContent = "";
         }, authRequired))),
         controlField("Credential expiry cap (days)", days), capError,
@@ -7392,11 +7421,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             (data) => {
               days.value = String(data.credentialTtlDays);
               renderSettings(data);
+              clearShellEdits(days);
             }, { targetLabel: `Change the global cap from ${currentCap} to ${credentialTtlDays} days.` });
         }, authRequired, "btn-primary"));
       days.disabled = Boolean(authRequired);
       function renderSettings({ credentialTtlDays, minDays, maxDays, updatedBy, updatedAt }) {
         if (currentCap === undefined || days.value === String(currentCap)) days.value = String(credentialTtlDays);
+        days.defaultValue = String(credentialTtlDays);
         currentCap = credentialTtlDays;
         days.min = String(minDays);
         days.max = String(maxDays);
@@ -8084,6 +8115,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const title = Boolean(phoneQuery?.matches) && analyticsTopbar?.trigger ? analyticsTopbar.trigger : pageTitle;
       if (!restoreAnchor(opener)) title.focus({ preventScroll: true });
     }
+    scheduleShellUpdate();
   }
   function startNavigation() {
     if (started || sessionEnded) return;
@@ -8161,45 +8193,156 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     window.addEventListener("focus", revalidate);
     window.addEventListener("visibilitychange", revalidate);
   }
-  try {
-    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
-      const reload = byId("shell-reload");
-      const worker = navigator.serviceWorker;
-      let controller = worker.controller;
-      const controlledOnLoad = Boolean(controller);
-      let reloading = false;
-      const promptReload = () => { if (!sessionEnded && !reloading) reload.hidden = false; };
-      const reloadShell = () => {
-        if (reload.hidden || reloading) return;
-        reloading = true;
-        reload.hidden = true;
-        if (token) history.replaceState(null, "", location.pathname + location.search + "#token=" + encodeURIComponent(token));
-        location.reload();
-      };
-      reload.addEventListener("click", reloadShell);
-      worker.addEventListener("message", ({ data }) => {
-        if (data?.type === "SESSION_ENDED") endSession();
-        else if (data?.type === "ostrom-shell-updated" && controlledOnLoad) promptReload();
-      });
-      worker.addEventListener("controllerchange", () => {
-        const previous = controller;
-        controller = worker.controller;
-        if (previous && controller && controller !== previous) promptReload();
-      });
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible" && !reload.hidden && !decisionConfirmationOpen(view)
-          && !document.querySelector("dialog[open], .control-confirm")) reloadShell();
-      });
-      navigator.serviceWorker.register("/sw.js").then((registration) => {
-        // An installed app resumes rather than reloads, so check for a new shell whenever it comes back to the foreground.
-        document.addEventListener("visibilitychange", () => {
-          if (document.visibilityState === "visible") registration.update().catch(() => {});
-        });
-        window.addEventListener("pageshow", (event) => {
-          if (event.persisted) registration.update().catch(() => {});
-        });
-      }).catch(() => {});
+  function watchShellUpdates(worker) {
+    let controller = worker.controller;
+    const controlledOnLoad = Boolean(controller);
+    let registration;
+    let waitingWorker;
+    let pendingUpdate = false;
+    let applyingUpdate = false;
+    let reloading = false;
+    let safetyCheckQueued = false;
+    const dirtyFields = new Map();
+    const initialValues = new WeakMap();
+    const fieldSelector = "input:not([type=button], [type=submit], [type=reset], [type=hidden]), textarea, select";
+    const editableField = (node) => node?.matches?.(fieldSelector) && !node.disabled && !node.readOnly;
+    const checkable = (field) => field.type === "checkbox" || field.type === "radio";
+    const fieldValue = (field) => checkable(field) ? field.checked : field.value;
+    function defaultValue(field) {
+      if (checkable(field)) return field.defaultChecked;
+      if (field.tagName === "SELECT") return [...field.options].find((option) => option.defaultSelected)?.value ?? field.options[0]?.value;
+      return field.defaultValue;
     }
+    function isSafeToUpdate() {
+      if (sessionEnded || reloading || inFlightWrites || decisionConfirmationOpen(view)
+        || document.querySelector("dialog[open], .control-confirm")) return false;
+      for (const [field, initial] of dirtyFields) {
+        const value = fieldValue(field);
+        if (!field.isConnected || value === "" || value === initial) dirtyFields.delete(field);
+      }
+      const focused = document.activeElement;
+      return !dirtyFields.size && !editableField(focused) && !focused?.closest?.('[contenteditable="true"]');
+    }
+    const updatedKey = "ostrom-just-updated";
+    try {
+      if (sessionStorage.getItem(updatedKey) === "1") {
+        sessionStorage.removeItem(updatedKey);
+        const note = byId("shell-updated");
+        note.hidden = false;
+        setTimeout(() => { note.hidden = true; }, 4000);
+      }
+    } catch {}
+    function reloadShell() {
+      if (reloading) return;
+      reloading = true;
+      try { sessionStorage.setItem(updatedKey, "1"); } catch {}
+      if (token) history.replaceState(null, "", location.pathname + location.search + "#token=" + encodeURIComponent(token));
+      location.reload();
+    }
+    function maybeApplyUpdate() {
+      if (!pendingUpdate || applyingUpdate || registration === undefined || !isSafeToUpdate()) return;
+      if (waitingWorker && waitingWorker.state !== "redundant") {
+        if (waitingWorker.state === "installed") {
+          applyingUpdate = true;
+          waitingWorker.postMessage({ type: "APPLY_UPDATE" });
+        }
+      } else if (!registration?.installing) reloadShell();
+    }
+    scheduleShellUpdate = () => {
+      if (!pendingUpdate || reloading || safetyCheckQueued) return;
+      safetyCheckQueued = true;
+      // Let the current UI event or write's awaiting handler finish before checking its resulting state.
+      setTimeout(() => {
+        safetyCheckQueued = false;
+        maybeApplyUpdate();
+      }, 0);
+    };
+    clearShellEdits = (container) => {
+      for (const field of dirtyFields.keys()) {
+        if (!container.contains(field)) continue;
+        dirtyFields.delete(field);
+        initialValues.delete(field);
+      }
+      scheduleShellUpdate();
+    };
+    function stageUpdate(installed) {
+      if (installed?.state !== "installed" || !worker.controller || waitingWorker === installed) return;
+      waitingWorker = installed;
+      applyingUpdate = false;
+      pendingUpdate = true;
+      maybeApplyUpdate();
+    }
+    document.addEventListener("focusin", ({ target }) => {
+      if (editableField(target) && !dirtyFields.has(target)) initialValues.set(target, fieldValue(target));
+    });
+    trackShellEdit = (field) => {
+      if (!editableField(field)) return;
+      const initial = dirtyFields.has(field) ? dirtyFields.get(field) : initialValues.get(field) ?? defaultValue(field);
+      const value = fieldValue(field);
+      if (value === "" || value === initial) dirtyFields.delete(field);
+      else dirtyFields.set(field, initial);
+      scheduleShellUpdate();
+    };
+    document.addEventListener("input", ({ target }) => trackShellEdit(target));
+    document.addEventListener("change", ({ target }) => trackShellEdit(target));
+    document.addEventListener("reset", (event) => { if (!event.defaultPrevented) clearShellEdits(event.target); });
+    document.addEventListener("focusout", scheduleShellUpdate);
+    document.addEventListener("close", ({ target }) => {
+      if (target === palette) clearShellEdits(palette);
+      else scheduleShellUpdate();
+    }, true);
+
+    worker.addEventListener("message", ({ data }) => {
+      if (data?.type === "SESSION_ENDED") endSession();
+      else if (data?.type === "ostrom-shell-updated" && controlledOnLoad) {
+        pendingUpdate = true;
+        maybeApplyUpdate();
+      }
+    });
+    worker.addEventListener("controllerchange", () => {
+      const previous = controller;
+      controller = worker.controller;
+      if (!previous || !controller || controller === previous) return;
+      waitingWorker = undefined;
+      applyingUpdate = false;
+      pendingUpdate = true;
+      // Another window can activate an update, and this window can become busy while activation is underway.
+      if (isSafeToUpdate()) reloadShell();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") registration?.update().catch(() => {});
+      maybeApplyUpdate();
+    });
+    window.addEventListener("pagehide", maybeApplyUpdate);
+    window.addEventListener("focus", maybeApplyUpdate);
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) registration?.update().catch(() => {});
+      maybeApplyUpdate();
+    });
+    worker.register("/sw.js").then((registered) => {
+      registration = registered;
+      const watchInstalling = () => {
+        const installing = registration.installing;
+        installing?.addEventListener("statechange", () => {
+          if (installing.state === "installed") stageUpdate(registration.waiting ?? installing);
+          if (installing.state === "redundant" && waitingWorker === installing) {
+            waitingWorker = undefined;
+            applyingUpdate = false;
+            stageUpdate(registration.waiting);
+          }
+        });
+      };
+      registration.addEventListener("updatefound", watchInstalling);
+      watchInstalling();
+      if (controlledOnLoad) stageUpdate(registration.waiting);
+      maybeApplyUpdate();
+    }).catch(() => {
+      registration = null;
+      maybeApplyUpdate();
+    });
+  }
+  try {
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) watchShellUpdates(navigator.serviceWorker);
   } catch {
     // Installation is optional for the dashboard.
   }
