@@ -365,18 +365,18 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
 
 async function inspectPhoneHeaders(page) {
   await page.evaluate(() => localStorage.clear());
-  const primary = [["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics · Delivery ▾"]];
-  const secondary = [["#system", "System & Health ▾"], ["#orchestration", "Orchestration"], ["#control", "Threads ▾"],
-    ["#decisions", "Pending ▾"], ["#settings", "Settings"]];
+  const primary = [["#home", ["Home"]], ["#lanes", ["Lanes", "Active ▾"]], ["#analytics", ["Analytics · Delivery ▾"]]];
+  const secondary = [["#system", ["System & Health · Hosts ▾"]], ["#orchestration", ["Orchestration"]],
+    ["#control", ["Control", "Threads ▾"]], ["#decisions", ["Decisions", "Pending ▾"]], ["#settings", ["Settings"]]];
   const more = page.locator('#mobile-nav button[aria-controls="more-popover"]');
-  for (const [hash, title] of [...primary, ...secondary]) {
+  for (const [hash, expectedTitles] of [...primary, ...secondary]) {
     const inMore = secondary.some(([route]) => route === hash);
     if (inMore) await more.click();
     await page.locator(`${inMore ? "#more-popover" : "#mobile-nav"} a[href="${hash}"]`).click();
     await page.waitForURL((url) => url.hash === hash);
     const header = await page.locator(".topbar").evaluate((node) => {
       const visible = (item) => item.checkVisibility() && getComputedStyle(item).clipPath === "none";
-      const titles = [...node.querySelectorAll("#page-title, .analytics-picker-btn")].filter(visible)
+      const titles = [...node.querySelectorAll('#page-title, .analytics-picker-btn, button[aria-controls="lane-filter-menu"]')].filter(visible)
         .map((item) => item.innerText.trim().replace(/\s+/g, " "));
       const invalidButtons = [...node.querySelectorAll("button")].filter(visible).filter((item) => {
         const bounds = item.getBoundingClientRect();
@@ -384,8 +384,9 @@ async function inspectPhoneHeaders(page) {
       }).map((item) => item.id || item.className);
       return { titles, invalidButtons };
     });
-    if (header.titles.length !== 1 || header.titles[0] !== title || header.invalidButtons.length) {
-      throw new Error(`${hash} header expected one title (${title}) and labeled 44 px buttons. Found ${JSON.stringify(header)}`);
+    if (header.titles.length !== expectedTitles.length
+      || expectedTitles.some((title, index) => header.titles[index] !== title) || header.invalidButtons.length) {
+      throw new Error(`${hash} header expected titles ${JSON.stringify(expectedTitles)} and labeled 44 px buttons. Found ${JSON.stringify(header)}`);
     }
     if (["#home", "#lanes", "#analytics", "#system", "#decisions"].includes(hash)) {
       await page.locator("#view[data-view-ready]").waitFor();

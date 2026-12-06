@@ -4200,15 +4200,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       group("div", "spend-estimates", note("Combined list-equivalent rollups (incl. subscriptions & proxy pricing). Method shares are by token."), ...windows, freshness));
   }
   const spendEstimateAt = (estimate) => [estimate.asOf, estimate.observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
+  const meteredRollupAt = (estimate) => {
+    const at = Date.parse(estimate?.observedAt);
+    return Number.isFinite(at) ? at : undefined;
+  };
   function missingSpendRollup(estimate) {
-    const lastRollup = spendEstimateAt(estimate ?? {});
+    const lastRollup = meteredRollupAt(estimate);
     return lastRollup === undefined ? "Not computed yet"
       : `Not computed yet · last rollup ${timestamp(new Date(lastRollup).toISOString())}`;
   }
   function todayMetered(factory, estimate, now = Date.now()) {
     const spendZone = todaySpendZone(factory);
     const today = zoneDay(now, spendZone);
-    const lastRollup = spendEstimateAt(estimate ?? {});
+    const lastRollup = meteredRollupAt(estimate);
     if ((factory.todaySpendDate && factory.todaySpendDate !== today)
       || (lastRollup !== undefined && now - lastRollup > spendStaleAfterMs)) return null;
     if (factory.todayPricedUsd !== undefined) return factory.todayPricedUsd;
@@ -4349,7 +4353,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       analyticsMultiples(costSeries.map((metric) => metric.key === "pricedUsd" ? {
         ...metric, label: factory.granularity === "hour" ? "Hourly Metered Spend" : "Daily Metered Spend",
         coverageText: `Exact-priced only · ${spendZone}`,
-        syncAt: estimate?.observedAt ?? estimate?.asOf,
+        syncAt: estimate?.observedAt,
       } : metric), factory.spendSeries ?? rows, prior, selection, factory.spendSeries ? {} : factory),
       analyticsGrid(
         breakdown("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), `${digestScope}. ${priorAverage}`),
@@ -4605,8 +4609,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return { control, trigger, close, items, menu, select(key) {
       selectedIndex = options.findIndex(([value]) => key === value);
       const selectedName = options[selectedIndex][1];
-      selectedLabel.textContent = title === routes.analytics ? `${title} · ${selectedName}` : title ?? selectedName;
-      if (title) trigger.setAttribute("aria-label", `${title} · ${selectedName}`);
+      selectedLabel.textContent = title ? `${title} · ${selectedName}` : selectedName;
+      if (title) trigger.setAttribute("aria-label", selectedLabel.textContent);
       items.forEach((item, index) => {
         if (index === selectedIndex) item.setAttribute("aria-current", "true");
         else item.removeAttribute("aria-current");

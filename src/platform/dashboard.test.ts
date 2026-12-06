@@ -4000,7 +4000,7 @@ test("missing and stale zero today spend show the last rollup instead of zero sp
     const browser = await previewFunctions(true, (path) => {
       const basePath = path.split("?")[0];
       if (basePath === "/v1/dashboard") return { generatedAt: new Date(now).toISOString(), waits: [],
-        sourceFreshness: [], spend: { observedAt, asOf: observedAt, windows: [] } };
+        sourceFreshness: [], spend: { observedAt, asOf: new Date(now).toISOString(), windows: [] } };
       if (basePath === "/v1/factory") return { ...Object(fixture.responseFor(path)), todayPricedUsd,
         todayTimeZone: "UTC", todaySpendDate: "2026-12-03", spend: { pricedUsd: null, costPerGoalDone: null } };
       return fixture.responseFor(path);
@@ -6763,7 +6763,7 @@ test("Duhem #8 System & Health keeps its title and pluralizes live runs across i
 
   const pickerHost = browser.element("analytics-topbar-view");
   const picker = pickerHost.querySelector(".analytics-picker-btn")!;
-  assert.equal(previewText(picker), "System & Health ▾");
+  assert.equal(previewText(picker), "System & Health · Alerts & Friction ▾");
   assert.equal(picker.attrs.get("aria-label"), "System & Health · Alerts & Friction");
   picker.events.get("click")?.();
   const options = pickerHost.querySelector(".analytics-menu")!.querySelectorAll("button");

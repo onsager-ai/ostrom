@@ -1068,13 +1068,14 @@ async function filterPersistence(page, { phone }) {
   await page.locator("#analytics-cost").waitFor();
   await range("7d").waitFor();
   await analyticsTab("Quality");
-  await at(page, "#analytics?tab=quality");
+  await at(page, "#analytics?tab=quality", "analytics");
+  await page.locator("#analytics-quality").waitFor();
   await range("7d").click();
   await clearRange.waitFor({ state: "hidden" });
   await page.locator("#analytics-mobile-ranges").getByRole("menuitem", { name: "30d", exact: true }).click();
   await range("30d").click();
   await clearRange.click();
-  await at(page, "#analytics?tab=quality");
+  await at(page, "#analytics?tab=quality", "analytics");
   await page.locator("#analytics-quality").waitFor();
   await range("7d").waitFor();
 
