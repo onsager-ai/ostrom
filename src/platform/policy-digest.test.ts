@@ -4,8 +4,9 @@ import { test } from "node:test";
 import { adoptionSnapshot, blueskyPost, blueskyProfile, vercelPageView } from "./adoption.fixture.ts";
 import { generateOwnerDigest } from "./digest.ts";
 import { evaluatePolicyAndHealth, isOwnerPageAlert } from "./policy-observer.ts";
-import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
+import { semonDigestCost, semonDigestCostWithBillingHeadline, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
+import { spendWindow } from "./types.ts";
 
 const now = "2026-11-27T13:00:00.000Z";
 const earlier = "2026-11-27T12:00:00.000Z";
@@ -120,6 +121,55 @@ test("the daily digest displays additive estimate views and pricing methods on t
   assert.match(lines[0]!, /Antigravity list equivalent \$6\.00 vs \$8\.00 per day.*Plan allocation \(Google AI Ultra\) \$0\.29 so far, \$8\.06 per full day/);
   assert.match(lines[1]!, /76.67% \(76.67% exact\) vs 92.31% \(92.31% exact\)/);
   assert.ok(lines[1]!.includes("Prior 7-day unpriced causes (antigravity\\_unpriced 70 tokens)"));
+});
+
+test("the daily digest leads with billing modes and retains unit costs and quota headroom", (t) => {
+  const now = "2026-12-02T13:00:00.000Z";
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  const report = semonDigestCostWithBillingHeadline();
+  const antigravity_quota = { gemini_weekly_used_pct: 35.5, gemini_weekly_remaining_pct: 64.5,
+    gemini_weekly_reset_utc: "2026-12-06T01:30:00Z", ag_quota_pct: 98 };
+  store.recordSemonDigestCost({ ...report, antigravity_quota,
+    eod_projection: { ...report.eod_projection, note: "End-of-day cash-burn projection $288 at the current rate." } });
+  const digest = () => generateOwnerDigest(store, { window: "13:00Z", now });
+  assert.match(digest().markdown, /\*\*Estimated cost per goal done\*\* · n\/a/);
+
+  store.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon", ...spendWindow("daily", now),
+    observedAt: now, sessionCount: 1, unpricedCount: 0, incompleteCount: 0, usdEst: 24,
+    sourceReportedUsd: null, billedUsd: null, coverage: "partial", snapshotId: null, asOf: null,
+    buckets: [{ bucket: "2026-12-02", granularity: "day", source: "semon", pricedUsd: 24,
+      pricedSteps: 1, unpricedSteps: 0, observedAt: now }] });
+  assert.match(digest().markdown, /\*\*Estimated cost per goal done\*\* · n\/a/);
+  const lane = store.createLane({ name: "Delivery", slug: "delivery" });
+  store.setGoal({ laneId: lane.id, statement: "Ship the API", metricName: "Releases", metricTarget: 1, weeklyPlan: [] });
+  store.completeGoal(lane.id);
+
+  const { markdown } = digest();
+  const [cash, plans, usage, goalCost] = semonSection(markdown);
+  assert.equal(cash, "- **Metered cash (access=api)** · 2026-12-02 UTC vs prior 7-day daily average · $0 vs $0.0002/day · magpie:openrouter $0 vs $0.0002/day");
+  assert.equal(plans, "- **Subscription plan cost** · Google AI Ultra $250/mo ($8.06/day) · Copilot price not recorded · Kiro price not recorded · Codex price not recorded");
+  assert.equal(usage, "- **Subscription usage (list-equivalent value)** · Antigravity $135.62 vs $118.25/day · Codex $162.79 vs $150.33/day · Copilot $0 vs unavailable · Kiro $6.77–$110.47");
+  assert.equal(store.readFactoryMetricsForRange({ range: "7d" }, now).spend.costPerGoalDone, 24);
+  assert.equal(goalCost, "- **Estimated cost per goal done** · $24.00 (7-day Analytics Cost)");
+  assert.match(markdown, /\*\*Estimated cost per merged PR\*\*/);
+  assert.ok(markdown.includes("**Quota headroom** · Copilot: 98.1% used (1.9% remaining) until 2027-01-01"
+    + " · Kiro: 733.53 / 10,000 credits used (7.3%) until 2027-01-01"
+    + " · Antigravity weekly: 35.5% used, 64.5% remaining, resets 2026-12-06T01:30:00Z"));
+  assert.match(markdown, /End-of-day estimated spend projection \$288 at the current rate/);
+  assert.doesNotMatch(markdown, /cash-burn|Antigravity list equivalent|Plan allocation/i);
+
+  store.recordSemonDigestCost({ ...report, generated_at_utc: "2026-12-02T12:00:00Z", antigravity_quota,
+    quota_headroom: [...report.quota_headroom, { provider: "antigravity", label: "Antigravity", summary: "64.5% remaining",
+      used_pct: 35.5, remaining_pct: 64.5, reset_at_utc: null }],
+    billing_headline: { ...report.billing_headline, metered_cash: { today_usd: null, prev_7d_daily_avg_usd: null, routes: [] },
+      subscription_list_equivalent: report.billing_headline.subscription_list_equivalent.map((row) =>
+        row.kind === "range" ? { ...row, prev_7d_daily_avg_usd_min: 8.11, prev_7d_daily_avg_usd_max: 128.33 } : row) } });
+  const updated = digest().markdown;
+  assert.match(updated, /\*\*Metered cash \(access=api\)\*\*.*unavailable vs unavailable/);
+  assert.match(updated, /Kiro \$6\.77–\$110\.47 vs \$8\.11–\$128\.33\/day/);
+  assert.match(updated, /Antigravity: 64\.5% remaining/);
+  assert.doesNotMatch(updated, /Antigravity weekly:/);
 });
 
 test("daily Semon cost joins Crawlab and Kirzner repository aliases and preserves unmatched lane labels", (t) => {

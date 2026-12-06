@@ -2,6 +2,7 @@ import type { CapabilityId } from "./capabilities.ts";
 import type { DispatchFields, HandbackFields, ReviewFields } from "../pilot/wire.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
+import type { SemonBillingHeadline, SemonQuotaHeadroom } from "./spend-digest-cost.ts";
 
 export const decisionAuthorities = ["owner", "chief_pm"] as const;
 export const decisionCategories = ["spending", "credentials", "infra_network", "release", "direction", "policy_exception", "weekly_plan", "owner_action", "routine"] as const;
@@ -667,6 +668,8 @@ export type FactoryResponse = FactoryRangeMetrics & { sourceFreshness: SourceFre
 export interface AnalyticsSpendDigest {
   dateUtc: string;
   generatedAtUtc: string;
+  billingHeadline?: SemonBillingHeadline | null;
+  quotaHeadroom?: SemonQuotaHeadroom;
   eodProjection: {
     elapsedDayFraction: number;
     exactProjectedUsd: number | null;

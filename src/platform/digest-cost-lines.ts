@@ -1,7 +1,7 @@
 import { isTrackedRepository, type PlatformDisplayConfig } from "./config.ts";
 import { offsetDay } from "./adoption.ts";
 import { laneForRepositoryName } from "./policy-observer.ts";
-import type { DigestCostUsage, SemonDigestCost } from "./spend-digest-cost.ts";
+import { normalizeUtcTimestamp, type DigestCostUsage, type SemonBillingHeadline, type SemonDigestCost } from "./spend-digest-cost.ts";
 import type { PlatformStore } from "./store.ts";
 import type { Lane } from "./types.ts";
 
@@ -9,6 +9,40 @@ const maxAgeMs = 36 * 60 * 60 * 1000;
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
 const usd = (cost: number | null) => cost === null ? "unpriced" : currency.format(cost);
+const headlineCurrency = new Intl.NumberFormat("en-US", {
+  style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: 8,
+});
+const headlineUsd = (cost: number | null) => cost === null ? "unavailable" : headlineCurrency.format(cost);
+
+function dailyComparison(today: number | null, prior: number | null): string {
+  return `${headlineUsd(today)} vs ${prior === null ? "unavailable" : `${headlineUsd(prior)}/day`}`;
+}
+
+function usdRange(min: number | null, max: number | null): string | null {
+  return min === null || max === null ? null : `${headlineUsd(min)}–${headlineUsd(max)}`;
+}
+
+function billingHeadlineLines(
+  { metered_cash: cash, subscription_plans: plans, subscription_list_equivalent: usage }: SemonBillingHeadline,
+  date: string, clean: (text: string) => string,
+): string[] {
+  const routes = cash.routes.map((row) => `${clean(row.route)} ${dailyComparison(row.today_usd, row.prev_7d_daily_avg_usd)}`);
+  const planCosts = plans.map((plan) => `${clean(plan.label)} ` + (plan.status === "price_not_recorded" ? "price not recorded"
+    : `${plan.monthly_usd === null ? "unavailable" : `${headlineUsd(plan.monthly_usd)}/mo`} `
+      + `(${plan.daily_amortized_usd === null ? "unavailable" : `${headlineUsd(plan.daily_amortized_usd)}/day`})`));
+  const usageValues = usage.map((row) => {
+    if (row.kind === "point") return `${clean(row.label)} ${dailyComparison(row.today_usd, row.prev_7d_daily_avg_usd)}`;
+    const today = usdRange(row.today_usd_min, row.today_usd_max);
+    const prior = usdRange(row.prev_7d_daily_avg_usd_min, row.prev_7d_daily_avg_usd_max);
+    return `${clean(row.label)} ${today ?? "unavailable"}${prior === null ? "" : ` vs ${prior}/day`}`;
+  });
+  return [
+    [`**Metered cash (access=api)** · ${date} UTC vs prior 7-day daily average · ${dailyComparison(cash.today_usd, cash.prev_7d_daily_avg_usd)}`,
+      ...routes].join(" · "),
+    `**Subscription plan cost** · ${planCosts.join(" · ") || "unavailable"}`,
+    `**Subscription usage (list-equivalent value)** · ${usageValues.join(" · ") || "unavailable"}`,
+  ];
+}
 
 function sumEstimates(values: (number | null)[]): number | null {
   const priced = values.filter((value) => value !== null);
@@ -29,15 +63,39 @@ function jsonObject(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+function quotaHeadroomLines(report: SemonDigestCost, clean: (text: string) => string): string[] {
+  const rows = report.quota_headroom ?? [];
+  const summaries = rows.map(({ label, summary }) => `${clean(label)}: ${clean(summary)}`);
+  if (!rows.some(({ provider }) => provider.toLowerCase() === "antigravity")) {
+    const fields: Record<string, unknown> = report;
+    const quota = jsonObject(fields.antigravity_quota);
+    const weeklyReset = quota.gemini_weekly_reset_utc ?? quota.next_known_weekly_reset_utc;
+    const reset = typeof weeklyReset === "string" ? normalizeUtcTimestamp(weeklyReset) : null;
+    const weeklyUsed = quota.gemini_weekly_used_pct;
+    const weeklyRemaining = quota.gemini_weekly_remaining_pct;
+    const genericUsed = quota.ag_quota_pct;
+    const parts = [
+      typeof weeklyUsed === "number" ? `${number.format(weeklyUsed)}% used` : null,
+      typeof weeklyRemaining === "number" ? `${number.format(weeklyRemaining)}% remaining` : null,
+      reset === null ? null : `resets ${reset.replace(".000Z", "Z")}`,
+    ].filter((part) => part !== null);
+    if (parts.length > 0) summaries.push(`Antigravity weekly: ${parts.join(", ")}`);
+    else if (!Object.hasOwn(quota, "gemini_weekly_used_pct") && typeof genericUsed === "number") {
+      summaries.push(`Antigravity: ${number.format(genericUsed)}% used`);
+    }
+  }
+  return summaries.length ? [`**Quota headroom** · ${summaries.join(" · ")}`] : [];
+}
+
 function optionalCostViews(report: SemonDigestCost, clean: (text: string) => string): string[] {
   const { eod_projection: projection, antigravity_views: views } = report;
   const displayUsd = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? usd(value) : "unavailable";
   const lines: string[] = [];
   if (projection != null) {
-    lines.push(typeof projection["note"] === "string" ? clean(projection["note"]) :
+    lines.push(typeof projection["note"] === "string" ? clean(projection["note"].replace(/\bcash[-\s]+burn\b/gi, "estimated spend")) :
       `End-of-day list estimate ${displayUsd(projection["combined_list_projected_eod_usd_est"])}`);
   }
-  if (views != null) {
+  if (report.billing_headline === undefined && views != null) {
     const list = jsonObject(views["list_equivalent"]);
     const plan = jsonObject(views["plan_amortized"]);
     const name = typeof plan["plan_name"] === "string" ? ` (${clean(plan["plan_name"])})` : "";
@@ -127,7 +185,13 @@ export function digestCostLines(
     return `${clean(row.lane)} / ${clean(row.label)} · ${usd(row.usd_est)} · ${clean(row.cause)}${causes}`;
   });
   const previousDate = date === asOf.slice(0, 10) ? "" : ", prior-date snapshot";
+  const headline = report.billing_headline;
+  const goalCost = headline === undefined ? null : store.readFactoryMetricsForRange({ range: "7d" }, asOf).spend.costPerGoalDone;
   return [
+    ...(headline === undefined ? [] : [
+      ...billingHeadlineLines(headline, date, clean),
+      `**Estimated cost per goal done** · ${goalCost === null ? "n/a" : usd(goalCost)} (7-day Analytics Cost)`,
+    ]),
     [`**Tokens & estimated USD** · ${date} UTC${previousDate} vs prior 7-day daily average · ${usageText(report.by_lane, true)}`,
       `Lanes (${byLane.join(" · ") || "none"})`, `Harness/model (${byModel.join(" · ") || "none"})`,
       ...optionalCostViews(report, clean), freshness].join(" · "),
@@ -136,6 +200,7 @@ export function digestCostLines(
       + `Unpriced causes (${unpricedCauses(coverage.unpriced_by_cause, clean)})`
       + (priorCauses === undefined ? "" : ` · Prior 7-day unpriced causes (${unpricedCauses(jsonObject(priorCauses), clean)})`),
     `**Estimated cost per merged PR** · ${unitCosts.join(" · ") || "No lane usage"}`,
+    ...quotaHeadroomLines(report, clean),
     `**Top 3 cost drivers** · ${drivers.join(" / ") || "none"}`,
   ];
 }
