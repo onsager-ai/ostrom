@@ -231,6 +231,7 @@ type LaneCheckinOptions = {
   includeParked?: boolean;
   threadContexts?: readonly ThreadContextMetric[];
   hostAlerts?: readonly HostAlertSummary[];
+  alertSourceStatus?: LaneCheckinResponse["alertSourceStatus"];
 };
 type T3LaneOwnerThread = Pick<T3ThreadListItem, "threadId" | "title" | "parentThreadId" |
   "relationshipToParent" | "delegatedFrom" | "settled"> & { archived?: boolean };
@@ -2595,7 +2596,7 @@ export class PlatformStore {
   }
 
   readLaneCheckin({ now = new Date(this.now()), silentHours = this.displayConfig.silentLaneHours, includeParked = false,
-    threadContexts, hostAlerts = [] }: LaneCheckinOptions = {}): LaneCheckinResponse {
+    threadContexts, hostAlerts = [], alertSourceStatus = "unconfigured" }: LaneCheckinOptions = {}): LaneCheckinResponse {
     positiveHours(silentHours, "silentHours");
     return this.transaction(() => {
       const lanes = this.listLanes().filter((lane) => includeParked || lane.status === "active")
@@ -2649,7 +2650,7 @@ export class PlatformStore {
           context: findThreadContext(threadContexts, lane.ownerHost, lane.ownerThreadId),
         };
       });
-      return { generatedAt: now.toISOString(), lanes: entries };
+      return { generatedAt: now.toISOString(), alertSourceStatus, lanes: entries };
     }, "read");
   }
 

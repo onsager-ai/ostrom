@@ -33,10 +33,14 @@ function billingHeadlineLines(
   if (cash.prev_7d_daily_avg_usd === null) {
     cashHeadline += ` · ${cashToday} today (7-day baseline unavailable)`;
   } else if (missingBaselineRoutes.length > 0) {
-    const matchedLabel = matchedBaselineRoutes.length ? matchedBaselineRoutes.map((row) => clean(row.route)).join(", ") : "matched routes";
     const missingLabel = missingBaselineRoutes.map((row) => clean(row.route)).join(", ");
-    cashHeadline += ` · ${cashToday} today across ${cash.routes.length} routes · partial 7-day baseline `
-      + `${headlineUsd(cash.prev_7d_daily_avg_usd)}/day (${matchedLabel} only; ${missingLabel} baseline unavailable)`;
+    if (matchedBaselineRoutes.length === 0) {
+      cashHeadline += ` · ${cashToday} today · comparable 7-day baseline unavailable (${missingLabel} baseline unavailable)`;
+    } else {
+      const matchedLabel = matchedBaselineRoutes.map((row) => clean(row.route)).join(", ");
+      cashHeadline += ` · ${cashToday} today across ${cash.routes.length} routes · partial 7-day baseline `
+        + `${headlineUsd(cash.prev_7d_daily_avg_usd)}/day (${matchedLabel} only; ${missingLabel} baseline unavailable)`;
+    }
   } else {
     cashHeadline += ` vs prior 7-day daily average · ${dailyComparison(cash.today_usd, cash.prev_7d_daily_avg_usd)}`;
   }

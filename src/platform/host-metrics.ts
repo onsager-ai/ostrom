@@ -29,7 +29,9 @@ export type HostMetricSummary = {
 export type HostMetricsReadout = {
   observedAt: string;
   hosts: HostMetricSummary[];
+  hostsAvailable: boolean;
   alerts: HostAlertSummary[];
+  alertsAvailable: boolean;
   threadContexts: ThreadContextMetric[];
   semonMaterializeDaemon: SemonMaterializeDaemonMetrics | null;
 };
@@ -104,6 +106,7 @@ function summarizeMaterializeRestarts(entries: unknown[], alerts: HostAlertSumma
 export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch) {
   const prometheus = env["OSTROM_PROMETHEUS_URL"]?.trim().replace(/\/+$/, "");
   const alertmanager = env["OSTROM_ALERTMANAGER_URL"]?.trim().replace(/\/+$/, "");
+  const configured = Boolean(prometheus || alertmanager);
   let cached: { at: number; result: HostMetricsReadout | null } | undefined;
   let pending: Promise<HostMetricsReadout | null> | undefined;
 
@@ -215,8 +218,8 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
     }).sort((a, b) => (a.host ?? "").localeCompare(b.host ?? "") || a.threadId.localeCompare(b.threadId));
   }
 
-  return async (now = new Date()): Promise<HostMetricsReadout | null> => {
-    if (!prometheus && !alertmanager) return null;
+  async function read(now = new Date()): Promise<HostMetricsReadout | null> {
+    if (!configured) return null;
     const at = now.getTime();
     if (cached && at >= cached.at && at - cached.at < cacheTtlMs) return cached.result;
     pending ??= Promise.all([readHosts().catch(() => ({ hosts: [], ok: false })), readAlerts(), readThreadContexts().catch(() => []),
@@ -225,7 +228,8 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
       .then(([hostsResult, alertsResult, threadContexts, restarts, rule]) => {
         if (!hostsResult.ok && !alertsResult.ok) return null;
         const { alerts } = alertsResult;
-        return { observedAt: now.toISOString(), hosts: hostsResult.hosts, alerts, threadContexts,
+        return { observedAt: now.toISOString(), hosts: hostsResult.hosts, hostsAvailable: hostsResult.ok,
+          alerts, alertsAvailable: alertsResult.ok, threadContexts,
           semonMaterializeDaemon: summarizeMaterializeRestarts(restarts, alerts, rule) };
       }, () => null)
       .then((result) => {
@@ -234,5 +238,6 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
         return result;
       });
     return pending;
-  };
+  }
+  return Object.assign(read, { configured });
 }

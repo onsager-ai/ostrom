@@ -137,6 +137,7 @@ export interface LaneCheckinEntry {
 
 export interface LaneCheckinResponse {
   generatedAt: string;
+  alertSourceStatus: "observed" | "unavailable" | "unconfigured";
   lanes: LaneCheckinEntry[];
 }
 
