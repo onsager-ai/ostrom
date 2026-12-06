@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { mkdtempSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import type { OutgoingHttpHeaders } from "node:http";
@@ -22,7 +23,7 @@ import type { readSemonAnalytics } from "./semon-api.ts";
 import { semonCompletenessFixture } from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
-import type { AnalyticsSummary, AnalyticsSummaryResponse, SpendBucketRollup } from "./types.ts";
+import type { AnalyticsSummary, AnalyticsSummaryResponse, FactoryResponse, SpendBucketRollup } from "./types.ts";
 
 const pwaManifest = {
   name: "Ostrom",
@@ -3983,11 +3984,14 @@ test("missing and stale zero today spend show the last rollup instead of zero sp
 
 test("Home and Analytics Cost use the metered rollup clock independently of Semon completeness", async (t) => {
   const now = "2026-12-06T17:00:00.000Z";
-  for (const { name, observedAt, asOf, todayPricedUsd, missing } of [
+  for (const { name, observedAt, asOf, todayPricedUsd, missing, initialObservedAt } of [
     { name: "stale zero with fresh completeness", observedAt: "2026-12-06T10:00:00.000Z",
       asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: 0, missing: "Not computed yet · last rollup 2026-12-06 10:00 UTC" },
     { name: "fresh zero with stale completeness", observedAt: "2026-12-06T16:45:00.000Z",
       asOf: "2026-12-06T10:00:00.000Z", todayPricedUsd: 0, missing: null },
+    { name: "same-day replacement retains the estimate and advances the metered clock",
+      initialObservedAt: "2026-12-06T10:00:00.000Z", observedAt: "2026-12-06T16:45:00.000Z",
+      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: 0, missing: null },
     { name: "no metered rollup with fresh completeness", observedAt: undefined,
       asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: null, missing: "Not computed yet" },
     { name: "current rollup without buckets or a dashboard estimate", observedAt: "2026-12-06T10:00:00.000Z",
@@ -3997,41 +4001,68 @@ test("Home and Analytics Cost use the metered rollup clock independently of Semo
   ]) {
     await t.test(name, async (subtest) => {
       subtest.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
-      const { store, responseFor, globals } = analyticsFixture(subtest, now);
+      const directory = mkdtempSync(join(tmpdir(), "ostrom-metered-clock-"));
+      subtest.after(() => rm(directory, { recursive: true, force: true }));
+      const dbPath = join(directory, "platform.sqlite");
+      const writer = PlatformStore.open(dbPath, { now: () => observedAt ?? now });
       const completeness = semonCompletenessFixture(now);
       completeness.sources.codex = { last_ingest_utc: asOf, lag_minutes: (Date.parse(now) - Date.parse(asOf)) / 60_000 };
       completeness.sources.antigravity = { ...completeness.sources.codex };
       completeness.sources.claude = { ...completeness.sources.codex };
-      store.upsertSemonAnalyticsSnapshot({ endpoint: "completeness", schemaVersion: completeness.schema,
-        asiSnapshot: completeness.snapshot, generatedAt: now, fetchedAt: now, payloadJson: JSON.stringify(completeness) });
-      if (observedAt) {
-        store.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon",
+      const publish = (observedAt: string, includeEstimate: boolean) => {
+        writer.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon",
           since: `${observedAt.slice(0, 10)}T00:00:00.000Z`, until: observedAt, observedAt,
           sessionCount: todayPricedUsd === null ? 0 : 1, unpricedCount: 0, incompleteCount: 0, usdEst: todayPricedUsd,
           sourceReportedUsd: null, billedUsd: null, preferredUsd: todayPricedUsd, coverage: "complete", snapshotId: null, asOf: null,
-          ...(todayPricedUsd === null ? {} : { dashboardEstimate: { windows: dashboardSpendWindows(observedAt) } }),
+          ...(includeEstimate ? { dashboardEstimate: { windows: dashboardSpendWindows(observedAt) } } : {}),
           buckets: todayPricedUsd === null ? [] : [{ granularity: "hour", bucket: observedAt.slice(0, 13),
             source: "semon", pricedSteps: 1, unpricedSteps: 0, pricedUsd: todayPricedUsd, observedAt }],
         });
+      };
+      try {
+        if (initialObservedAt) {
+          publish(initialObservedAt, true);
+          for (const slug of ["first-goal", "second-goal"]) {
+            const lane = writer.createLane({ slug, name: slug });
+            writer.setGoal({ laneId: lane.id, weekStart: "2026-11-30", statement: slug, metricName: "Goals", metricTarget: 1 });
+            writer.completeGoal(lane.id, { weekStart: "2026-11-30" });
+          }
+        }
+        if (observedAt) publish(observedAt, !initialObservedAt && todayPricedUsd !== null);
+        writer.upsertSemonAnalyticsSnapshot({ endpoint: "completeness", schemaVersion: completeness.schema,
+          asiSnapshot: completeness.snapshot, generatedAt: now, fetchedAt: now, payloadJson: JSON.stringify(completeness) });
+      } finally {
+        writer.close();
       }
+      const store = PlatformStore.open(dbPath, { now: () => now });
+      subtest.after(() => store.close());
       const get = async (path: string) => {
         const response = await dispatchPlatformRequest(store, "GET", path, async () => undefined);
         assert.equal(response.status, 200, path);
         return response.body;
       };
-      const dashboard = await get("/v1/dashboard") as { spend: { asOf?: string; observedAt?: string } };
+      const dashboard = await get("/v1/dashboard") as {
+        spend: { asOf?: string; observedAt?: string; windows: { key: string; until: string }[] };
+      };
       assert.equal(dashboard.spend.asOf, asOf);
       assert.equal(dashboard.spend.observedAt, observedAt);
       assert.equal(Object.hasOwn(dashboard.spend, "observedAt"), observedAt !== undefined);
-      const todayFactory = await get("/v1/factory?range=today") as { todayPricedUsd: number | null };
+      const todayFactory = await get("/v1/factory?range=today") as FactoryResponse;
       assert.equal(todayFactory.todayPricedUsd, todayPricedUsd);
+      if (initialObservedAt) {
+        assert.equal(dashboard.spend.windows.find(({ key }) => key === "today")?.until, initialObservedAt);
+        assert.equal(todayFactory.spend.pricedUsd, 0);
+        assert.equal(todayFactory.ownerInteractionsPerUnit.completedGoals, 2);
+      }
       const homeFactory = await get("/v1/factory?range=7d");
+      const { responseFor } = operationsFixture();
       const browser = await previewFunctions(true, (path) => {
         if (path === "/v1/dashboard") return dashboard;
         if (path === "/v1/factory?range=today") return todayFactory;
         if (path === "/v1/factory?range=7d") return homeFactory;
+        if (path.startsWith("/v1/analytics/summary?")) return get(path);
         return responseFor(path);
-      }, { hash: "#home", globals });
+      }, { hash: "#home", globals: { Date }, timeZone: "UTC" });
       await browserTurn();
       const view = browser.element("view");
       const homeSpend = view.querySelectorAll(".pulse-stat-tile").find((node) => previewText(node).startsWith("Today's spend"));
@@ -4057,6 +4088,8 @@ test("Home and Analytics Cost use the metered rollup clock independently of Semo
         assert.equal(previewText(today), `Today's spend — ${missing}`);
         assert.equal(previewText(metered), `Metered Spend — ${missing} · Today · UTC`);
         assert.equal(previewText(card("Cost per goal done")), `Cost per goal done — ${missing}`);
+      } else {
+        assert.match(previewText(metered), /Exact-priced only · Today · UTC/);
       }
       const health = cost.querySelector(".data-health");
       assert(health);

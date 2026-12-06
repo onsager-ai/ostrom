@@ -1339,9 +1339,8 @@ test("dashboard serves the recorded full spend estimate and only live T3 request
     }),
     planSpend: { monthlyUsd: 250, dailyUsd: 8, todayUsd: 1 },
   } }]);
-  await client.request("POST", "/v1/spend/rollups", {
-    ...rollup, observedAt: new Date(Date.parse(generatedAt) + 60_000).toISOString(),
-  });
+  const replacementObservedAt = new Date(Date.parse(generatedAt) + 60_000).toISOString();
+  await client.request("POST", "/v1/spend/rollups", { ...rollup, observedAt: replacementObservedAt });
   store.upsertT3HostState({ hostId: "fixture-host", label: "Fixture host", mcpUrl: "http://127.0.0.1/mcp",
     originNamespace: null, connectionState: "connected" });
   for (const [threadId, status] of [["live", "waiting"], ["finished", "waiting"], ["archived", "offline"],
@@ -1365,7 +1364,7 @@ test("dashboard serves the recorded full spend estimate and only live T3 request
   assert.deepEqual(dashboard.spend.windows[2]?.methodShares, { exact: 0, proxy: 0, range: 0, unpriced: 100 });
   assert.equal(dashboard.spend.windows[2]?.unpricedTokens, 4);
   assert.deepEqual(dashboard.spend.planSpend, planSpend);
-  assert.equal(dashboard.spend.observedAt, generatedAt);
+  assert.equal(dashboard.spend.observedAt, replacementObservedAt);
   assert.deepEqual(dashboard.waits.map(({ threadId }) => threadId), ["live"]);
   assert.equal(store.listOpenT3Waits().length, 5, "the dashboard filter is read-only");
   const summary = await client.request<{ usdEst: number }>("GET", "/v1/spend/summary?period=daily&rollupOnly=true");
