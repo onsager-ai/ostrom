@@ -3,6 +3,7 @@ import { isTrackedRepository, type PlatformDisplayConfig } from "./config.ts";
 import { offsetDay } from "./adoption.ts";
 import { laneForRepositoryName } from "./policy-observer.ts";
 import type { SemonSpendV2 } from "./semon-api.ts";
+import type { SharedSpendBundle } from "./semon-spend-client.ts";
 import { normalizeUtcTimestamp, type DigestCostUsage, type SemonBillingHeadline, type SemonDigestCost } from "./spend-digest-cost.ts";
 import type { PlatformStore } from "./store.ts";
 import type { Lane } from "./types.ts";
@@ -234,9 +235,12 @@ export function digestCostLines(
 }
 
 export function liveDigestCostLines(
-  report: SemonSpendV2 | null, completedGoals: number, clean: (text: string) => string,
+  { today: report, "7d": weekly }: SharedSpendBundle, completedGoals: number, clean: (text: string) => string,
 ): string[] {
-  if (report === null) return ["Semon cost readout unavailable."];
+  const costPerGoal = completedGoals === 0 ? "n/a" : weekly === null ? "unavailable" : usd(weekly.window.current.exact_usd / completedGoals);
+  const goalLine = `**Estimated cost per goal done** · ${costPerGoal} (7-day Analytics Cost)`
+    + (weekly === null ? "" : ` · generated ${weekly.generated_at_utc}`);
+  if (report === null) return ["Semon cost readout unavailable.", goalLine];
   const generated = ` · generated ${report.generated_at_utc}`;
   const { today, prev_7d: prior } = report.pricing_coverage;
   const usage = (row: SemonSpendV2["by_lane"][number] | SemonSpendV2["by_harness_model"][number]) =>
@@ -248,15 +252,14 @@ export function liveDigestCostLines(
   const drivers = report.top_drivers_today.map((row) =>
     `${clean(row.lane)} / ${clean(`${row.harness} / ${row.model}`)} · ${headlineUsd(row.usd_est)}`);
   const quotas = report.quota_headroom.map(({ label, summary }) => `${clean(label)} · ${clean(summary)}`);
-  const costPerGoal = completedGoals > 0 ? usd(report.window.current.exact_usd / completedGoals) : "n/a";
   return [
-    ...billingHeadlineLines(report.billing_headline, report.date_utc, clean),
-    `**Estimated cost per goal done** · ${costPerGoal} (7-day Analytics Cost)`,
-    `**Tokens & estimated USD** · ${report.date_utc} UTC vs prior 7-day daily average · Lanes (${byLane.join(" · ") || "none"}) · Harness/model (${byModel.join(" · ") || "none"})`,
+    ...billingHeadlineLines(report.billing_headline, report.date_utc, clean).map((line) => line + generated),
+    goalLine,
+    ...[`**Tokens & estimated USD** · ${report.date_utc} UTC vs prior 7-day daily average · Lanes (${byLane.join(" · ") || "none"}) · Harness/model (${byModel.join(" · ") || "none"})`,
     `**By route and access** · ${byRoute.join(" · ") || "none"}`,
     `**Priced coverage** · ${number.format(today.priced_pct)}%${methodCoverage(today)} vs ${number.format(prior.priced_pct)}%${methodCoverage(prior)} prior 7 days · Unpriced causes (${unpricedCauses(today.unpriced_by_cause, clean)})`,
     `**Quota headroom** · ${quotas.join(" · ") || "unavailable"}`,
     `**Top 3 cost drivers** · ${drivers.join(" / ") || "none"}`,
-    clean(report.digest.eod_note),
-  ].map((line) => line + generated);
+    clean(report.digest.eod_note)].map((line) => line + generated),
+  ];
 }

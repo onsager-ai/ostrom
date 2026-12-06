@@ -5,7 +5,7 @@ import { digestCostLines, liveDigestCostLines } from "./digest-cost-lines.ts";
 import { isChiefPmTriageAlert, isDigestReminderAlert, isLaneManagerAlert, isOwnerPageAlert,
   ownerQuestionCardsByDay as questionCardsByDay, pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
 import type { PlatformStore } from "./store.ts";
-import type { SemonSpendV2 } from "./semon-api.ts";
+import type { SharedSpendBundle } from "./semon-spend-client.ts";
 import { liveSpendReader } from "./semon-spend-view.ts";
 import type { FactoryMetrics, JsonValue } from "./types.ts";
 
@@ -75,7 +75,7 @@ function factoryLines({ ownerInteractionsPerUnit: interactions, weeklyGoalsHit: 
 }
 
 export function generateOwnerDigest(
-  store: PlatformStore, { window, now, liveSpend, ...costOptions }: { window: DigestWindow; now: Date | string; liveSpend?: SemonSpendV2 | null }
+  store: PlatformStore, { window, now, liveSpend, ...costOptions }: { window: DigestWindow; now: Date | string; liveSpend?: SharedSpendBundle }
     & Partial<Pick<PlatformDisplayConfig, "digestMergeOwners" | "repoAliases">>,
 ) {
   const generatedAt = new Date(now).toISOString();

@@ -30,7 +30,7 @@ test("shares a timed-out refresh, holds its last observation for exactly 60s, an
   const waitTimers = new Set<NodeJS.Timeout>();
   t.mock.method(globalThis, "setTimeout", (callback: (value: unknown) => void, ms: number, value: unknown) => {
     const timer = schedule(callback, ms, value);
-    if (ms === 35) waitTimers.add(timer);
+    waitTimers.add(timer);
     return timer;
   });
   t.mock.method(globalThis, "clearTimeout", (timer: NodeJS.Timeout) => {
@@ -79,6 +79,53 @@ test("shares a timed-out refresh, holds its last observation for exactly 60s, an
   assert.equal(refreshed.stale, false);
   assert.equal(waitTimers.size, 0);
   await keepAlive;
+});
+
+test("the fixed bundle and an extra normalized window share the configured 150ms deadline", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-bundle-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { tokenFile } = semonFixtureToken(directory);
+  const calls = new Map<string, number>();
+  const client = createSemonSpendClient({ baseUrl: semonFixtureUrl, tokenFile, requestTimeoutMs: 150,
+    fetcher: async (url) => {
+      const params = new URL(String(url)).searchParams;
+      const key = params.toString();
+      calls.set(key, (calls.get(key) ?? 0) + 1);
+      const range = params.get("range");
+      const payload = semonSpendV2Fixture(undefined, { range });
+      if (range === "30d" || range === "90d") {
+        return new Response(new ReadableStream({
+          async start(controller) {
+            await delay(650);
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(payload)));
+            controller.close();
+          },
+        }));
+      }
+      return Response.json(payload);
+    } });
+  const started = performance.now();
+  const [standard, extra] = await Promise.all([
+    client.readBundle({ range: "7d", granularity: "day", tz: "Etc/UTC" }),
+    client.readBundle({ range: "90d", tz: "Asia/Shanghai" }),
+  ]);
+  const elapsed = performance.now() - started;
+  assert(elapsed >= 125 && elapsed <= 275, `bundle reads took ${elapsed.toFixed(0)} ms`);
+  assert(standard.today && standard["7d"]);
+  assert.equal(standard.requested, standard["7d"]);
+  assert.equal(standard["30d"], null);
+  assert.equal(extra.today, standard.today);
+  assert.equal(extra["30d"], null);
+  assert.equal(extra.requested, null);
+  assert.deepEqual(calls, new Map([
+    ["range=today&granularity=hour&tz=UTC", 1], ["range=7d&granularity=day&tz=UTC", 1],
+    ["range=30d&granularity=day&tz=UTC", 1], ["range=90d&granularity=day&tz=Asia%2FShanghai", 1],
+  ]));
+  await delay(650);
+  const warm = await client.readBundle({ range: "90d", tz: "Asia/Shanghai" });
+  assert.equal(warm["30d"]?.window.range, "30d");
+  assert.equal(warm.requested?.window.range, "90d");
+  assert.equal([...calls.values()].reduce((sum, count) => sum + count, 0), 4);
 });
 
 test("evicts the oldest of 64 cached query results", async (t) => {

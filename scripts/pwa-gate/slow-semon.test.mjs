@@ -124,10 +124,10 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
       home.load(phase, value, observation), cost.load(phase, value, observation),
     ]);
     await loadBoth("cold", "Unavailable");
-    assert.equal(started.get("7d"), 1);
-    assert.equal(started.get("today"), 1);
-    while (finished.size < 2) await delay(50);
-    await loadBoth("warm", "$0.00", originalTime);
+    const ranges = ["today", "7d", "30d"];
+    for (const range of ranges) assert.equal(started.get(range), 1);
+    while (finished.size < ranges.length) await delay(50);
+    await loadBoth("warm", "$0.00", planTime);
     assert.match(await home.page.locator(".pulse-stat-tile").first().innerText(), /· stale/);
     assert.match(await cost.page.locator("#analytics-cost .kpi-cell").first().innerText(), /· stale/);
     const plan = await cost.page.locator("#analytics-cost .band").filter({ hasText: "Google AI Ultra · plan allocation" }).last().innerText();
@@ -146,10 +146,9 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     t.diagnostic(`Priced bucket ${priced.replace(/\s+/g, " ")}. Unpriced bucket ${unpriced.replace(/\s+/g, " ")}.`);
     cacheOffset = 60_001;
     upstreamDelay = 4000;
-    await loadBoth("expired", "$0.00", originalTime);
-    assert.equal(started.get("7d"), 2);
-    assert.equal(started.get("today"), 2);
-    while (finished.get("7d") !== 2 || finished.get("today") !== 2) await delay(50);
+    await loadBoth("expired", "$0.00", planTime);
+    for (const range of ranges) assert.equal(started.get(range), 2);
+    while (ranges.some((range) => finished.get(range) !== 2)) await delay(50);
     await loadBoth("refreshed", "$42.00", nextTime);
     assert.deepEqual(errors, []);
   } finally {

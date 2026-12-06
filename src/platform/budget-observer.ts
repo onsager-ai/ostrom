@@ -1,6 +1,6 @@
 import { spendRollupPaused } from "./spend-rollup-status.ts";
 import type { PlatformStore } from "./store.ts";
-import type { PolicyEvent, SpendSummaryFilter } from "./types.ts";
+import type { Budget, PolicyEvent, SpendSummaryFilter } from "./types.ts";
 
 type SpendSummary = Omit<ReturnType<PlatformStore["summarizeSpend"]>, "coverage"> & {
   status: "available" | "unavailable";
@@ -43,11 +43,15 @@ export function readSpendSummary(store: PlatformStore, filter: SpendSummaryFilte
   };
 }
 
+export function readBudgetSpend(budget: Budget, readSpend: SpendSummaryReader) {
+  return { ...budget, spend: readSpend({
+    scopeKind: budget.scopeKind, scopeId: budget.scopeId, period: budget.period, source: budget.spendSource,
+  }) };
+}
+
 export function readBudgetsAndSpend(store: PlatformStore, now: Date | string,
   readSpend: SpendSummaryReader = (filter) => readSpendSummary(store, filter, now)) {
-  const budgets = store.listBudgets().map((budget) => ({ ...budget, spend: readSpend({
-    scopeKind: budget.scopeKind, scopeId: budget.scopeId, period: budget.period, source: budget.spendSource,
-  }) }));
+  const budgets = store.listBudgets().map((budget) => readBudgetSpend(budget, readSpend));
   const team = readSpend({ scopeKind: "team", scopeId: null, period: "monthly", source: "semon" });
   return { budgets, spend: team };
 }

@@ -29,7 +29,7 @@ import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, Orchestrato
 import { isOwnerPageAlert } from "./policy-alert-routing.ts";
 import type { SemonAnalyticsSnapshot, SemonEndpoint, SemonParityFilters, SemonParitySample } from "./semon-api.ts";
 import { parseSemonPricingPilotReport } from "./spend.ts";
-import type { SemonSpendV2 } from "./semon-api.ts";
+import type { WindowedSpend } from "./semon-spend-client.ts";
 import { liveAnalyticsCost, projectFactorySpend } from "./semon-spend-view.ts";
 import { analyticsSpendDigest, normalizeDigestCostTime, parseSemonDigestCost, type SemonDigestCost } from "./spend-digest-cost.ts";
 import { privateHostAgentIdentifiers } from "./status-mcp-redaction.ts";
@@ -4003,7 +4003,7 @@ export class PlatformStore {
     }, "read");
   }
 
-  readAnalyticsSummary(options: FactoryRangeOptions = {}, nowIso: string = this.now(), liveSpend?: SemonSpendV2 | null): AnalyticsSummary {
+  readAnalyticsSummary(options: FactoryRangeOptions = {}, nowIso: string = this.now(), liveSpend?: WindowedSpend): AnalyticsSummary {
     return this.transaction((): AnalyticsSummary => {
       const includeRollupSpend = liveSpend === undefined;
       const base = this.readFactoryMetricsForRange(options, nowIso, undefined, includeRollupSpend);
