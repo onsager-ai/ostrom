@@ -1309,6 +1309,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }, { capture: true });
 
   const proxyAuth = document.documentElement.dataset.auth === "proxy";
+  const readOnlyPreview = document.documentElement?.dataset?.previewReadonly === "1";
+  const apiPrefix = readOnlyPreview && (location.pathname === "/preview" || location.pathname.startsWith("/preview/")) ? "/preview" : "";
   const tokenFragment = location.hash.startsWith("#token=");
   const token = !proxyAuth && tokenFragment ? new URLSearchParams(location.hash.slice(1)).get("token") : null;
   if (tokenFragment) history.replaceState(null, "", location.pathname + location.search);
@@ -1635,7 +1637,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     void globalThis.caches?.keys()
       .then((keys) => Promise.all(keys.filter((key) => key.startsWith("ostrom-")).map((key) => caches.delete(key))))
       .catch(() => {});
-    globalThis.navigator?.serviceWorker?.controller?.postMessage({ type: "PURGE_CACHE" });
+    if (!readOnlyPreview) globalThis.navigator?.serviceWorker?.controller?.postMessage({ type: "PURGE_CACHE" });
     if (broadcast) sessionChannel?.postMessage("ended");
     activeView = undefined;
     refreshGeneration++;
@@ -1702,9 +1704,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       request.referrerPolicy = "same-origin";
       request.body = JSON.stringify(payload);
     }
+    const requestPath = apiPrefix && path.startsWith("/v1/") ? `${apiPrefix}${path}` : path;
     let response;
     try {
-      response = await fetch(path, request);
+      response = await fetch(requestPath, request);
     } catch (error) {
       const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
       throw Object.assign(new Error(timedOut ? "Request timed out. Check your connection and try again."
@@ -8285,7 +8288,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     window.addEventListener("visibilitychange", revalidate);
   }
   try {
-    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+    if (!readOnlyPreview && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
       const reload = byId("shell-reload");
       const worker = navigator.serviceWorker;
       let controller = worker.controller;

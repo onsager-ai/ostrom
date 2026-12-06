@@ -4,6 +4,7 @@ import type { Stats } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isIP } from "node:net";
 import { performance } from "node:perf_hooks";
 import { createGzip, gzipSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
@@ -34,11 +35,13 @@ export function renderServiceWorker(swTemplate: Buffer | string, shellInputs: re
 }
 
 export async function startPlatformDashboard({
-  socketPath, port = 0, publicUrl, tokenFile, cfAccess, hayekAccess, allowedDecisionOrigins = [],
+  socketPath, port = 0, listenHost = "127.0.0.1", readOnly = false, publicUrl, tokenFile, cfAccess, hayekAccess, allowedDecisionOrigins = [],
   reviewDir = join(dirname(resolve(socketPath)), "review"),
 }: {
   socketPath: string;
   port?: number;
+  listenHost?: string;
+  readOnly?: boolean;
   publicUrl?: string;
   tokenFile?: string;
   cfAccess?: CloudflareAccessOptions;
@@ -46,11 +49,15 @@ export async function startPlatformDashboard({
   allowedDecisionOrigins?: readonly string[];
   reviewDir?: string;
 }) {
-  const loopback = "127.0.0.1";
+  if (isIP(listenHost) === 0) throw new Error("Dashboard listen host must be an IP address");
+  if (readOnly && hayekAccess !== undefined) throw new Error("Dashboard read-only mode does not support Hayek Access");
   if (tokenFile !== undefined && publicUrl === undefined) {
     throw new Error("Dashboard token file requires a public URL");
   }
   const publicOrigin = publicUrl === undefined ? undefined : httpsOrigin(publicUrl, "Dashboard public URL");
+  if (listenHost !== "127.0.0.1" && listenHost !== "::1" && publicOrigin === undefined) {
+    throw new Error("Dashboard non-loopback listen host requires a public URL");
+  }
   if (cfAccess !== undefined && publicOrigin === undefined) {
     throw new Error("Dashboard Cloudflare Access requires a public URL");
   }
@@ -86,11 +93,13 @@ export async function startPlatformDashboard({
   };
   async function readPage(file: string): Promise<Buffer> {
     const page = await readFile(new URL(file, import.meta.url));
-    if (publicOrigin === undefined) return page;
+    if (publicOrigin === undefined && !readOnly) return page;
     const html = page.toString("utf8");
     const root = '<html lang="en">';
     if (!html.includes(root)) throw new Error("Dashboard HTML is missing its expected root element");
-    return Buffer.from(html.replace(root, '<html lang="en" data-auth="proxy">'));
+    const auth = publicOrigin === undefined ? "" : ' data-auth="proxy"';
+    const preview = readOnly ? ' data-preview-readonly="1"' : "";
+    return Buffer.from(html.replace(root, `<html lang="en"${auth}${preview}>`));
   }
   const [classic, dashboard, swTemplate, assets] = await Promise.all([
     readPage("./dashboard.html"),
@@ -181,8 +190,17 @@ export async function startPlatformDashboard({
     outgoing.setHeader("X-Content-Type-Options", "nosniff");
     outgoing.setHeader("Content-Security-Policy", csp);
     const { host, origin, authorization } = incoming.headers;
-    const path = incoming.url ?? "/";
-    const pathname = path.split("?", 1)[0]!;
+    let path = incoming.url ?? "/";
+    let pathname = path.split("?", 1)[0]!;
+    if (readOnly) {
+      outgoing.setHeader("X-Robots-Tag", "noindex, nofollow");
+      if (incoming.method !== "GET" && incoming.method !== "HEAD") return send(outgoing, 403, "Read-only preview");
+      if (pathname.startsWith("/preview/") && pathname !== "/preview/") {
+        path = path.slice("/preview".length);
+        pathname = pathname.slice("/preview".length);
+      }
+      if (pathname === "/sw.js" || pathname.startsWith(hayekPrefix)) return send(outgoing, 404, "Not found");
+    }
     const gzip = acceptsGzip(incoming.headers["accept-encoding"]);
     if (pathname.startsWith(hayekPrefix)) {
       const method = hayekRouteMethod(pathname);
@@ -237,7 +255,7 @@ export async function startPlatformDashboard({
     if (incoming.method === "POST" && /^\/v1\/decisions\/[^/]+\/resolve$/.test(pathname)) {
       return send(outgoing, 404, "Not found");
     }
-    if (incoming.method !== "GET" && !writeM4) {
+    if (incoming.method !== "GET" && !(readOnly && incoming.method === "HEAD") && !writeM4) {
       outgoing.setHeader("Allow", "GET");
       return send(outgoing, 405, "Method not allowed");
     }
@@ -363,15 +381,19 @@ export async function startPlatformDashboard({
   });
   // Node delivers CONNECT outside the ordinary request handler.
   server.on("connect", (_incoming, socket) => {
+    if (readOnly) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nX-Robots-Tag: noindex, nofollow\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 17\r\n\r\nRead-only preview");
+      return;
+    }
     socket.end("HTTP/1.1 405 Method Not Allowed\r\nAllow: GET\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, loopback, () => {
+    server.listen(port, listenHost, () => {
       server.off("error", reject);
       const address = server.address();
       if (typeof address !== "object" || address === null) return reject(new Error("Dashboard listener did not bind TCP"));
-      authority = `${loopback}:${address.port}`;
+      authority = listenHost.includes(":") ? `[${listenHost}]:${address.port}` : `${listenHost}:${address.port}`;
       resolve();
     });
   });

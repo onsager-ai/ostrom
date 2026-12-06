@@ -1095,8 +1095,10 @@ test("preview sets the app viewport and keeps form fields above the iOS focus-zo
 const accessCacheScope = "a".repeat(24);
 
 async function previewFunctions(proxy: boolean, responseFor: (path: string, options: RequestInit) => unknown = () => ({ status: "approved" }),
-  { hash, blockedStorage = false, mobile = false, finePointer = false, timeZone = "UTC", globals = {}, respond, storage = new Map<string, string>() }: {
+  { hash, pathname = "/preview", readOnlyPreview = false, blockedStorage = false, mobile = false, finePointer = false,
+    timeZone = "UTC", globals = {}, respond, storage = new Map<string, string>() }: {
     hash?: string; blockedStorage?: boolean; mobile?: boolean; finePointer?: boolean; timeZone?: string; globals?: Record<string, unknown>;
+    pathname?: string; readOnlyPreview?: boolean;
     respond?: (path: string, options: RequestInit) => object | undefined;
     storage?: Map<string, string>;
   } = {}) {
@@ -1105,7 +1107,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   const routes: string[] = [];
   const token = "b".repeat(64);
   let reloads = 0;
-  const location = { hash: hash ?? (proxy ? "#factory" : `#token=${token}`), pathname: "/preview", search: "",
+  const location = { hash: hash ?? (proxy ? "#factory" : `#token=${token}`), pathname, search: "",
     reload() { reloads++; } };
   const ids = new Map<string, PreviewTestElement>();
   const events = new Map<string, () => void>();
@@ -1170,7 +1172,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
       number, percent, hoursText, goalMetric, laneGoalContent, fleetCard, pulseLaneSummary, pulseTile, chart, analyticsMultiples, freshnessAge,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
-      documentElement: { dataset: proxy ? { auth: "proxy" } : {} },
+      documentElement: { dataset: { ...(proxy ? { auth: "proxy" } : {}), ...(readOnlyPreview ? { previewReadonly: "1" } : {}) } },
       body, get activeElement() { return focused; },
       get visibilityState() { return visibilityState; },
       addEventListener(name: string, handler: () => void) {
@@ -1251,6 +1253,19 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
       click(link);
     } };
 }
+
+test("the read-only preview client prefixes API calls and skips service worker registration", async (t) => {
+  const register = t.mock.fn(async () => ({ update: async () => {} }));
+  const fixture = operationsFixture();
+  const browser = await previewFunctions(true, (path) => fixture.responseFor(path.slice("/preview".length)), {
+    hash: "#home", pathname: "/preview/", readOnlyPreview: true,
+    globals: { navigator: { serviceWorker: { register, addEventListener() {} } } },
+  });
+  await browserTurn();
+  assert(browser.calls.some(({ path }) => path === "/preview/v1/dashboard"));
+  assert(browser.calls.every(({ path }) => path.startsWith("/preview/v1/")));
+  assert.equal(register.mock.callCount(), 0);
+});
 
 test("Browser Back restores the source of a decision, including its scroll and keyboard focus", async () => {
   const fixture = operationsFixture();
@@ -7063,6 +7078,84 @@ test("Control keeps legacy pairing and host status visible when owner-only reads
   assert.match(content, /Dashboard access was denied/);
   assert.match(content, /Fixture OAuth machine T3 Code · reachable OAuth/);
   assert.match(content, /Pair new machine.*Browser approval.*12-character host code/);
+});
+
+test("read-only preview serves prefixed reads and rejects writes before the upstream socket", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ostrom-readonly-preview-"));
+  const socketPath = join(directory, "api.sock");
+  const tokenFile = join(directory, "dashboard.token");
+  const token = "b".repeat(64);
+  await writeFile(tokenFile, token, { mode: 0o600 });
+  const calls: [method: string | undefined, path: string | undefined][] = [];
+  const upstream = createServer((incoming, outgoing) => {
+    calls.push([incoming.method, incoming.url]);
+    outgoing.writeHead(200, { "Content-Type": "application/json" }).end('{"ok":true}');
+  });
+  await new Promise<void>((resolve, reject) => {
+    upstream.once("error", reject);
+    upstream.listen(socketPath, resolve);
+  });
+  t.after(async () => {
+    await new Promise<void>((resolve, reject) => upstream.close((error) => error ? reject(error) : resolve()));
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const publicUrl = "https://dashboard.example";
+  const corsOrigin = "https://decisions.example";
+  const dashboard = await startPlatformDashboard({ socketPath, readOnly: true, publicUrl, tokenFile, allowedDecisionOrigins: [corsOrigin] });
+  t.after(() => dashboard.close());
+  const url = new URL(dashboard.url);
+  const headers = { authorization: `Bearer ${token}`, host: "dashboard.example" };
+  for (const path of ["/preview", "/preview/"]) {
+    const page = await read(url, path, headers);
+    assert.equal(page.status, 200);
+    assert.equal(page.headers["x-robots-tag"], "noindex, nofollow");
+    assert.match(page.body, /<html lang="en" data-auth="proxy" data-preview-readonly="1">/);
+  }
+  const head = await read(url, "/preview/", headers, "HEAD");
+  assert.equal(head.status, 200);
+  assert.equal(head.headers["x-robots-tag"], "noindex, nofollow");
+  assert.equal(head.body, "");
+  assert.equal((await read(url, "/preview/", { host: "dashboard.example" })).status, 401);
+
+  for (const path of ["/preview/manifest.webmanifest", "/preview/icons/icon-192.png"]) {
+    assert.equal((await read(url, path, headers)).status, 200, path);
+  }
+  for (const path of ["/preview/sw.js", "/sw.js", "/preview/v1/hayek/decisions", "/v1/hayek/decisions"]) {
+    assert.equal((await read(url, path, headers)).status, 404, path);
+  }
+  for (const [method, path] of [
+    ["POST", "/preview/v1/m4/confirmations"],
+    ["POST", "/preview/v1/m4/hosts/pair/start"],
+    ["POST", "/preview/v1/decisions/d1/resolve"],
+    ["POST", "/v1/m4/confirmations"],
+    ["DELETE", "/preview/v1/dashboard"],
+    ["OPTIONS", "/preview/v1/decisions"],
+    ["CONNECT", "dashboard.example:443"],
+  ] as const) {
+    const response = await read(url, path, { ...headers, origin: corsOrigin }, method);
+    assert.equal(response.status, 403, `${method} ${path}`);
+    assert.equal(response.headers["x-robots-tag"], "noindex, nofollow");
+    if (method !== "CONNECT") assert.equal(response.body, "Read-only preview");
+    assert.equal(response.headers["access-control-allow-origin"], undefined);
+  }
+  assert.deepEqual(calls, []);
+  const readPath = "/preview/v1/dashboard?tz=UTC";
+  const get = await read(url, readPath, headers);
+  assert.equal(get.status, 200);
+  assert.deepEqual(JSON.parse(get.body), { ok: true });
+  const apiHead = await read(url, readPath, headers, "HEAD");
+  assert.equal(apiHead.status, 200);
+  assert.equal(apiHead.body, "");
+  assert.deepEqual(calls, [["GET", "/v1/dashboard?tz=UTC"], ["GET", "/v1/dashboard?tz=UTC"]]);
+});
+
+test("dashboard requires public authentication for non-loopback hosts and excludes Hayek from read-only preview", async () => {
+  const socketPath = "/unused";
+  await assert.rejects(startPlatformDashboard({ socketPath, listenHost: "localhost" }), /listen host must be an IP address/);
+  await assert.rejects(startPlatformDashboard({ socketPath, listenHost: "0.0.0.0" }), /non-loopback listen host requires a public URL/);
+  await assert.rejects(startPlatformDashboard({ socketPath, readOnly: true,
+    hayekAccess: { teamDomain: "https://team.cloudflareaccess.com", aud: "hayek" } }), /read-only mode does not support Hayek Access/);
 });
 
 test("the dashboard logs upstream timeouts, connection failures and 502 responses", async (t) => {
