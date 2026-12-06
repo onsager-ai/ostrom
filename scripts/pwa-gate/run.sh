@@ -77,7 +77,8 @@ status=0
 if [[ -n "${PWA_SHARED_UI_CHECKER:-}" ]]; then
   node --test scripts/pwa-gate/shared-ui-routes.test.mjs || status=1
   node scripts/pwa-gate/shared-ui-audit.mjs "$candidate_origin" "$output" "$candidate_sha" || status=1
-  duhem run --file "${PWA_SHARED_UI_VD:?Set PWA_SHARED_UI_VD to the pinned UI-25 VD}" \
+  shared_ui_vd="$(dirname -- "$PWA_SHARED_UI_CHECKER")/duhem/ui-25.vd.yml"
+  duhem run --file "$shared_ui_vd" \
     --no-env-file --db "$work/shared-ui-25.db" --reporter json --capture on-failure \
     --inputs "@$output/shared-ui-25-inputs.json" >"$output/shared-ui-25-verdict.json" || status=1
   if ui25_run=$(jq -er '.run_id | select(type == "string" and test("^[0-9A-HJKMNP-TV-Z]{26}$"))' "$output/shared-ui-25-verdict.json") &&

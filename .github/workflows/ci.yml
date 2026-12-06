@@ -128,7 +128,6 @@ jobs:
         env:
           PWA_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PWA_SHARED_UI_CHECKER: ${{ github.workspace }}/.shared-ui-rules/checks/ui/shared.mjs
-          PWA_SHARED_UI_VD: ${{ github.workspace }}/.shared-ui-rules/checks/ui/duhem/ui-25.vd.yml
           GITHUB_SERVER_URL: ${{ github.server_url }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
