@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { dispatchPlatformRequest } from "./api.ts";
+import { migrate } from "./migrations.ts";
 import { test } from "node:test";
 import { readLaneDetail } from "./lane-detail.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
@@ -95,4 +101,70 @@ test("policy evaluation and lane detail handle populated run and PR history", (t
   assert.deepEqual(detail.prs.map(({ repository, number, rollupState, lastWakeAt }) => [repository, number, rollupState, lastWakeAt]), [
     ["org/unaliased", 14, "failure", at(-5)],
   ]);
+});
+
+test("cached reads observe local and external commits on a populated platform database", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "platform-reads-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "platform.sqlite");
+  const writer = new DatabaseSync(path);
+  t.after(() => writer.close());
+  // Create the predecessor's schema before opening the optimized reader.
+  migrate(writer);
+  const version = () => writer.prepare("SELECT max(version) AS v FROM platform_schema_version").get()?.v;
+  const previous = version();
+  const store = PlatformStore.open(path);
+  t.after(() => store.close());
+  assert.equal(version(), previous);
+  const generated = (count: number) => `WITH RECURSIVE seq(n) AS
+    (VALUES(0) UNION ALL SELECT n + 1 FROM seq WHERE n + 1 < ${count})`;
+  writer.exec(`
+    ${generated(1500)} INSERT INTO agent(id, role, connector_kind, host_id, external_ref, label, status, updated_at)
+      SELECT 'a' || n, CASE WHEN n < 5 THEN 'manager' ELSE 'worker' END, 't3', 'east', 'env/t' || n,
+        'Agent ' || n, 'idle', strftime('%FT%fZ','now') FROM seq;
+    ${generated(25000)} INSERT INTO run(id, agent_id, connector_kind, host_id, external_run_ref, status,
+      failure_count, waiting_detail_json, updated_at)
+      SELECT 'r' || n, 'a' || CASE WHEN n < 15000 THEN n % 5 ELSE n % 1500 END, 't3', 'east', 'run-' || n,
+        'completed', 0, json_object('detail', printf('%01200d',n)), strftime('%FT%fZ','now') FROM seq;
+  `);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const get = (route: string, reader = store) => dispatchPlatformRequest(reader, "GET", "/v1/" + route, async () => undefined);
+  const calls = t.mock.method(store, "listHealthAgents");
+  const dashboard = () => get("dashboard");
+  const health = () => get("health/summary");
+  const cold = performance.now();
+  await dashboard();
+  const mid = performance.now();
+  await health();
+  t.diagnostic(`cold dashboard ${(mid - cold).toFixed(1)} ms, health ${(performance.now() - mid).toFixed(1)} ms`);
+  await Promise.all([dashboard(), health()]);
+  assert.equal(calls.mock.callCount(), 2);
+  const host = { hostId: "east", label: "Initial", originNamespace: "east", mcpUrl: "http://east.test",
+    connectionState: "connected" } as const;
+  store.upsertT3HostState(host);
+  const hostLabel = async () => ((await health()).body as { hosts: { label: string }[] }).hosts[0]?.label;
+  assert.equal(await hostLabel(), "Initial");
+  writer.exec("UPDATE t3_host_state SET label = 'External' WHERE host_id = 'east'");
+  assert.equal(await hostLabel(), "External");
+  assert.equal(calls.mock.callCount(), 4);
+
+  store.upsertT3HostState({ ...host, label: "Burst" });
+  const routes = ["dashboard", "health/summary", "factory", "analytics/summary", "adoption", "decisions", "hosts"];
+  const start = performance.now();
+  const responses = await Promise.all([...routes, ...routes.slice(0, 5)].map((route) => get(route)));
+  const elapsed = performance.now() - start;
+  assert(responses.every(({ status }) => status === 200));
+  assert.equal(calls.mock.callCount(), 6);
+  t.diagnostic(`12 concurrent GETs with empty response caches ${elapsed.toFixed(1)} ms`);
+  assert(elapsed < 500);
+  const fresh = PlatformStore.open(path);
+  try {
+    for (const route of routes) assert.deepEqual((await get(route)).body, (await get(route, fresh)).body, route);
+  } finally {
+    fresh.close();
+  }
+  t.mock.timers.tick(5000);
+  await health();
+  assert.equal(calls.mock.callCount(), 7);
+  assert.equal(writer.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
 });
