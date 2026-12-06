@@ -200,6 +200,10 @@ export function adoptionFreshness(adoption: AdoptionSummary, now: Date | string)
     ...[...products, ...profiles, ...posts, ...pageViews].map(({ latest }) => latest.capturedAt),
     ...publications.map(({ capturedAt }) => capturedAt),
   ]);
+  return adoptionEntry(lastSuccessAt, now);
+}
+
+function adoptionEntry(lastSuccessAt: string | null, now: Date | string): SourceFreshness {
   const entry = sourceFreshness("adoption", "Adoption", "adoption", lastSuccessAt, now);
   if (entry.status === "stale") entry.cause = "Daily adoption snapshot is over 26 hours old — Ostrom investigating";
   return entry;
@@ -249,10 +253,10 @@ export function readFactoryFreshness(store: PlatformStore, now: Date | string,
 
 export function readSourceFreshness(store: PlatformStore, now: Date | string, semon = readSemonFreshness(store, now),
   qualityAudits?: readonly DatedQualityAudit[]): SourceFreshness[] {
-  const goalsAt = maxValidIso(store.listGoals().map(({ updatedAt }) => updatedAt));
+  const goalsAt = maxValidIso([store.latestGoalUpdateAt()]);
   const entries = [...hostFreshness(store, now), ...semon, githubFreshness(store, now),
     sourceFreshness("goals", "Lane goals", "goals", goalsAt, now),
-    adoptionFreshness(store.readAdoptionSummary(new Date(now).toISOString()), now), ...interactionFreshness(store, now)];
+    adoptionEntry(maxValidIso(store.readAdoptionFreshnessSnapshot()), now), ...interactionFreshness(store, now)];
   if (qualityAudits !== undefined) entries.push(qualityAuditFreshness(qualityAudits, now));
   return [...new Map(entries.map((entry) => [entry.key, entry])).values()];
 }

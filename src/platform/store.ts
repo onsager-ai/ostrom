@@ -930,12 +930,17 @@ function decode(value: string): JsonValue {
 }
 
 function decisionFromRow(row: DecisionRow): Decision {
-  const { expiresAt, ownerDeliveryStatus, ...decision } = row;
   const answer = decode(row.answer);
-  const chosenOption = typeof answer === "string" && answer.trim() !== "" ? answer : null;
-  return { ...decision, evidence: decode(row.evidence), options: decode(row.options), answer, chosenOption,
-    ...(expiresAt === null ? {} : { expiresAt }),
-    ...(ownerDeliveryStatus == null ? {} : { ownerDeliveryStatus }) };
+  return {
+    id: row.id, laneId: row.laneId, authority: row.authority, category: row.category, urgency: row.urgency,
+    title: row.title, evidence: decode(row.evidence), recommendation: row.recommendation, options: decode(row.options),
+    status: row.status, requestedBy: row.requestedBy, decidedBy: row.decidedBy, answer,
+    rationale: row.rationale, supersededById: row.supersededById, createdAt: row.createdAt, decidedAt: row.decidedAt,
+    followUpGoalId: row.followUpGoalId, followUpGoalStatus: row.followUpGoalStatus,
+    chosenOption: typeof answer === "string" && answer.trim() !== "" ? answer : null,
+    ...(row.expiresAt === null ? {} : { expiresAt: row.expiresAt }),
+    ...(row.ownerDeliveryStatus == null ? {} : { ownerDeliveryStatus: row.ownerDeliveryStatus }),
+  };
 }
 
 function decisionDigest({ title, recommendation, options }: Decision): string {
@@ -1311,6 +1316,13 @@ export class PlatformStore {
       if (isExternalInboxTrialDatabase(db)) throw new Error("Open the External-Agent Inbox trial through its dedicated store");
       db.exec("PRAGMA journal_mode = WAL");
       migrate(db);
+      db.exec(`CREATE INDEX IF NOT EXISTS run_health_latest
+        ON run(agent_id, coalesce(started_at, completed_at, updated_at) DESC, id);
+        CREATE INDEX IF NOT EXISTS run_agent_by_id ON run(agent_id, id);
+        CREATE INDEX IF NOT EXISTS run_spend_window ON run(julianday(started_at), semon_session_uid);
+        CREATE INDEX IF NOT EXISTS run_spend_session ON run(semon_session_uid, julianday(started_at))
+          WHERE semon_session_uid IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS agent_recent_health ON agent(updated_at DESC, id)`);
       const { now = () => new Date(), ...displayConfig } = opts;
       return new PlatformStore(db, now, displayConfig);
     } catch (error) {
@@ -2122,6 +2134,30 @@ export class PlatformStore {
     return { profiles, posts };
   }
 
+  // total_changes includes RETURNING statements and writes made through nested store helpers.
+  readCacheVersion(): string {
+    const row = this.get<{ local: number; external: number }>(
+      "SELECT total_changes() AS local, data_version AS external FROM pragma_data_version")!;
+    return `${row.local}/${row.external}`;
+  }
+
+  latestGoalUpdateAt(): string | null {
+    return this.get<{ at: string | null }>("SELECT max(updated_at) AS at FROM goal")!.at;
+  }
+
+  readAdoptionFreshnessSnapshot(): (string | null)[] {
+    // A backfilled older snapshot must not advance the current snapshot's freshness.
+    const latest = (table: string, keys: string) => `SELECT max(s.captured_at) AS at FROM ${table} s
+      JOIN (SELECT ${keys}, max(snapshot_date) AS snapshot_date FROM ${table} GROUP BY ${keys})
+      USING (${keys}, snapshot_date)`;
+    return this.all<{ at: string | null }>(`
+      ${latest("adoption_snapshot", "product_slug")} UNION ALL
+      ${latest("adoption_social_profile", "platform, actor")} UNION ALL
+      ${latest("adoption_post_snapshot", "platform, uri")} UNION ALL
+      ${latest("adoption_page_view", "platform, project_slug")} UNION ALL
+      SELECT captured_at AS at FROM adoption_publication_event`).map(({ at }) => at);
+  }
+
   readAdoptionSummary(nowIso = this.now()): AdoptionSummary {
     const observedAt = isoTimestamp(nowIso, "observedAt");
     return this.transaction(() => {
@@ -2509,12 +2545,14 @@ export class PlatformStore {
     }
     const uniqueIds = [...new Set(ids)];
     const idFilter = uniqueIds.length === 0 ? "" : `AND id IN (${uniqueIds.map(() => "?").join(", ")})`;
-    return this.all<DecisionRow>(`SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus FROM decision_read
+    const statement = this.db.prepare(`SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus FROM decision_read
       WHERE status = coalesce(?, status) AND authority = coalesce(?, authority)
         AND urgency = coalesce(?, urgency) AND (? = 0 OR lane_id IS ?)
         ${idFilter}
-      ORDER BY created_at DESC, id LIMIT ?`, status === "all" ? null : status ?? null, authority ?? null, urgency ?? null,
-    laneId === undefined ? 0 : 1, laneId ?? null, ...uniqueIds, limit ?? -1).map(decisionFromRow);
+      ORDER BY created_at DESC, id LIMIT ?`);
+    return statement.all(status === "all" ? null : status ?? null, authority ?? null, urgency ?? null,
+      laneId === undefined ? 0 : 1, laneId ?? null, ...uniqueIds, limit ?? -1)
+      .map((row) => decisionFromRow(row as unknown as DecisionRow));
   }
 
   listDecisionEvents(decisionId: string): DecisionEvent[] {
@@ -4303,9 +4341,9 @@ export class PlatformStore {
       usdEst: number | null; sourceReportedUsd: number | null; billedUsd: number | null;
       preferredUsd: number | null; estimatedCount: number; reportedCount: number; billedCount: number;
       coverage: string | null;
-    }>(`WITH scoped_runs AS (
+    }>(`WITH scoped_runs AS NOT MATERIALIZED (
       SELECT semon_session_uid AS uid, julianday(started_at) AS started_at
-      FROM run WHERE (? = 'team' OR (? = 'lane' AND lane_id = ?) OR (? = 'agent' AND agent_id = ?))
+      FROM run ${scopeKind === "team" ? "" : scopeKind === "lane" ? "WHERE lane_id = ?" : "WHERE agent_id = ?"}
     ), sessions AS (
       SELECT uid, min(started_at) AS started_at FROM scoped_runs WHERE uid IS NOT NULL GROUP BY uid
     ), run_coverage AS (
@@ -4331,7 +4369,7 @@ export class PlatformStore {
       count(billed_usd) AS billedCount, group_concat(DISTINCT s.coverage) AS coverage
     FROM sessions LEFT JOIN spend_snapshot s ON s.session_uid = sessions.uid AND s.source = ? AND ?
     WHERE sessions.started_at >= julianday(?) AND sessions.started_at <= julianday(?)`,
-    scopeKind, scopeKind, scopeId, scopeKind, scopeId, source, since, until, source, Number(includeSessionSnapshots), since, until) };
+    ...(scopeKind === "team" ? [] : [scopeId]), source, since, until, source, Number(includeSessionSnapshots), since, until) };
   }
 
   upsertAgent(input: UpsertAgentInput): Agent {
@@ -4382,7 +4420,7 @@ export class PlatformStore {
         ))
     ), recent AS (
       SELECT id FROM agent WHERE updated_at >= ? AND id NOT IN (SELECT id FROM required)
-        AND id IN (SELECT agent_id FROM run WHERE status IN ('completed', 'failed', 'interrupted', 'cancelled'))
+        AND EXISTS (SELECT 1 FROM run WHERE agent_id = agent.id AND status IN ('completed', 'failed', 'interrupted', 'cancelled'))
       ORDER BY updated_at DESC, id LIMIT 50
     )
     SELECT ${agentColumns} FROM agent WHERE id IN (SELECT id FROM required UNION ALL SELECT id FROM recent)
@@ -4391,13 +4429,13 @@ export class PlatformStore {
 
   countLaneAgentHistory(): { laneId: string; finished: number; stale: number }[] {
     // Count inactive agents with settled runs, and offline agents without any run.
-    return this.all(`WITH run_presence AS (
-      SELECT agent_id, max(status IN (${liveRunStatuses})) AS live FROM run GROUP BY agent_id
+    return this.all(`WITH live AS (
+      SELECT DISTINCT agent_id FROM run WHERE status IN (${liveRunStatuses})
     )
     SELECT coalesce(agent.lane_id, owner_lane.id) AS laneId,
-      count(*) FILTER (WHERE run_presence.live = 0) AS finished,
-      count(*) FILTER (WHERE run_presence.live IS NULL AND agent.status = 'offline') AS stale
-    FROM agent LEFT JOIN run_presence ON run_presence.agent_id = agent.id
+      count(*) FILTER (WHERE live.agent_id IS NULL AND EXISTS (SELECT 1 FROM run WHERE agent_id = agent.id)) AS finished,
+      count(*) FILTER (WHERE agent.status = 'offline' AND NOT EXISTS (SELECT 1 FROM run WHERE agent_id = agent.id)) AS stale
+    FROM agent LEFT JOIN live ON live.agent_id = agent.id
     LEFT JOIN lane AS owner_lane ON agent.lane_id IS NULL AND owner_lane.owner_agent_id = agent.id
     WHERE coalesce(agent.lane_id, owner_lane.id) IS NOT NULL AND agent.status NOT IN ('active', 'waiting')
     GROUP BY laneId ORDER BY laneId`);
@@ -4499,14 +4537,11 @@ export class PlatformStore {
   }
 
   listLatestHealthRuns(agentIds: readonly string[]): Pick<Run, "id" | "agentId" | "status" | "model" | "startedAt" | "completedAt" | "updatedAt">[] {
-    return this.all(`WITH ranked AS (
-      SELECT id, agent_id, status, model, started_at, completed_at, updated_at,
-        row_number() OVER (PARTITION BY agent_id ORDER BY coalesce(started_at, completed_at, updated_at) DESC, id) AS rank,
-        min(id) OVER (PARTITION BY agent_id) AS first_id
-      FROM run WHERE agent_id IN (SELECT value FROM json_each(?))
-    )
+    return this.all(`WITH requested AS (SELECT DISTINCT value AS agent FROM json_each(?))
     SELECT id, agent_id AS agentId, status, model, started_at AS startedAt, completed_at AS completedAt, updated_at AS updatedAt
-    FROM ranked WHERE rank = 1 ORDER BY first_id`, JSON.stringify(agentIds));
+    FROM requested JOIN run ON id = (SELECT r.id FROM run r WHERE r.agent_id = requested.agent
+      ORDER BY coalesce(r.started_at, r.completed_at, r.updated_at) DESC, r.id LIMIT 1)
+    ORDER BY (SELECT min(r.id) FROM run r WHERE r.agent_id = requested.agent)`, JSON.stringify(agentIds));
   }
 
   listT3LatestRunRefs(hostId: string): Map<string, string> {
@@ -4736,32 +4771,32 @@ export class PlatformStore {
   }
 
   listHealthGitHubPrChecks(recentSince: string, recentLimit = 50): GitHubPrCheck[] {
-    return this.all<Omit<GitHubPrCheck, "isDraft"> & { isDraft: number }>(`WITH recent_closed AS (
+    const statement = this.db.prepare(`WITH recent_closed AS (
       SELECT repository, number FROM github_pr_check
       WHERE (rollup_state = 'closed' OR merged_checked_at IS NOT NULL) AND updated_at >= ?
       ORDER BY updated_at DESC, repository, number LIMIT ?
-    ), selected AS (
-      SELECT repository, number, head_sha, is_draft, rollup_state, total_checks, failed_checks, consecutive_failures,
-        failure_streak, last_checked_at, merged_checked_at, last_error, updated_at
-      FROM github_pr_check
-      WHERE rollup_state != 'closed' AND merged_checked_at IS NULL
-      UNION
-      SELECT ci.repository, ci.number, ci.head_sha, ci.is_draft, ci.rollup_state, ci.total_checks, ci.failed_checks,
-        ci.consecutive_failures, ci.failure_streak, ci.last_checked_at, ci.merged_checked_at, ci.last_error, ci.updated_at
-      FROM github_pr_check AS ci JOIN t3_thread_pr AS pr
-        ON lower(pr.pr_host) = 'github.com' AND lower(pr.repository) = ci.repository AND pr.number = ci.number
-      WHERE pr.state = 'open' OR pr.state IS NULL
-      UNION
-      SELECT ci.repository, ci.number, ci.head_sha, ci.is_draft, ci.rollup_state, ci.total_checks, ci.failed_checks,
-        ci.consecutive_failures, ci.failure_streak, ci.last_checked_at, ci.merged_checked_at, ci.last_error, ci.updated_at
-      FROM recent_closed AS recent JOIN github_pr_check AS ci USING (repository, number)
+    ), watched AS (
+      SELECT lower(repository), number FROM t3_thread_pr
+      WHERE lower(pr_host) = 'github.com' AND (state = 'open' OR state IS NULL)
     )
     SELECT repository, number, head_sha AS headSha, is_draft AS isDraft, rollup_state AS rollupState,
       total_checks AS totalChecks, failed_checks AS failedChecks, consecutive_failures AS consecutiveFailures,
       failure_streak AS failureStreak, last_checked_at AS lastCheckedAt, merged_checked_at AS mergedCheckedAt,
       last_error AS lastError, updated_at AS updatedAt
-    FROM selected ORDER BY repository, number`, recentSince, recentLimit)
-      .map((row) => ({ ...row, isDraft: row.isDraft === 1 }));
+    FROM github_pr_check WHERE (rollup_state != 'closed' AND merged_checked_at IS NULL)
+      OR (repository, number) IN (SELECT * FROM watched)
+      OR (repository, number) IN (SELECT * FROM recent_closed)
+    ORDER BY repository, number`);
+    statement.setReturnArrays(true);
+    return statement.all(recentSince, recentLimit).map((row) => {
+      const [repository, number, headSha, isDraft, rollupState, totalChecks, failedChecks, consecutiveFailures,
+        failureStreak, lastCheckedAt, mergedCheckedAt, lastError, updatedAt] = row as unknown as [
+          string, number, string | null, number, GitHubPrCheck["rollupState"], number, number, number,
+          number, string, string | null, string | null, string,
+        ];
+      return { repository, number, headSha, isDraft: isDraft === 1, rollupState, totalChecks, failedChecks,
+        consecutiveFailures, failureStreak, lastCheckedAt, mergedCheckedAt, lastError, updatedAt };
+    });
   }
 
   recordGitHubPrCheck(repository: string, number: number, check: GitHubPrObservation): void {
