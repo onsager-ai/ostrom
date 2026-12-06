@@ -5567,7 +5567,7 @@ test("a late shell update waits for search edits, dialogs and concurrent writes 
   assert.equal(browser.reloads, 1);
 });
 
-test("a detached dirty field holds a shell update until the user leaves the view", async () => {
+test("a detached dirty field releases a shell update without navigation", async () => {
   const app = await shellUpdateBrowser();
   const { browser } = app;
   const input = previewNodes(browser.element("view")).find(({ type }) => type === "search");
@@ -5578,9 +5578,6 @@ test("a detached dirty field holds a shell update until the user leaves the view
   input.remove();
   input.isConnected = false;
   app.discover("build-b");
-  app.finishSafetyCheck();
-  assert.deepEqual(app.applied, []);
-  browser.navigate("#home");
   app.finishSafetyCheck();
   assert.deepEqual(app.applied, ["build-b"]);
   app.claim("build-b");

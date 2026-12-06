@@ -1618,6 +1618,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     byId("palette").close();
     byId("cmd-results").replaceChildren();
     sessionDrafts.clear();
+    pairingDrafts.clear();
     closeFleetDialogs();
     closePulseAlert();
     clearAnalyticsTopbar();
@@ -1640,6 +1641,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     byId("hosts").title = "";
     updateBadge([]);
     const view = byId("view");
+    clearShellEdits(view);
     view.classList.remove("flush");
     delete view.dataset.viewReady;
     view.replaceChildren(note("Sign in again to keep using the dashboard. Data cached on this device was cleared."),
@@ -5874,6 +5876,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const sheetTopology = byId("fleet-sheet-topology");
   let inspected;
   function clearInspector() {
+    if (inspected?.draftKey) sessionDrafts.delete(inspected.draftKey);
+    clearShellEdits(inspectorControls);
     inspected = undefined;
     inspectorData.replaceChildren();
     inspectorControls.replaceChildren();
@@ -6239,6 +6243,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const host = match && hosts.find((host) => host.id === match.host.id && pairedT3(host));
         if (!host) return readOnly("This session is unavailable in Control.");
         controlHost = host;
+        selection.draftKey = host.id + "\0" + match.session.sessionId;
         mountSessionForm(form, host, match.session, confirm, closeInspector, { title: label, inspectorMode: true });
       } catch (error) {
         if (inspected === selection && inspector.open) readOnly(error.code === "owner_identity_required" ? errorMessage(error)
@@ -7009,6 +7014,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     };
     async function confirm(label, path, action, payload, onSuccess,
       { hostId = payload.hostId, secondStep = false, targetLabel, keyFingerprint } = {}) {
+      if (!confirmation.hidden) clearConfirmation();
       const scope = { action, ...(hostId ? { hostId } : {}), ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
         ...(payload.userCode ? { userCode: payload.userCode } : {}),
         ...(secondStep ? { secondStep } : {}) };
@@ -7083,6 +7089,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const controlDisabledFor = (host) => controlAuthRequired || controlUnavailable(host) ||
     (host.accessCeiling === "read-only" ? "This host has read-only access." : "");
   const sessionDrafts = new Map();
+  const pairingDrafts = new Map();
   function mountSessionForm(container, host, session, confirm, reload, options) {
     const active = document.activeElement;
     const key = container.contains(active) && active?.dataset.shellDraftKey;
@@ -7249,6 +7256,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const start = el("div", "", "control-start");
       sessionPanel.dataset.shellEditOwner = start.dataset.shellEditOwner = "";
       function discardSelection() {
+        for (const key of sessionDrafts.keys()) if (key.startsWith(selectedHost + "\0")) sessionDrafts.delete(key);
         clearShellEdits(sessionPanel);
         clearShellEdits(start);
         clearShellEdits(picker);
@@ -7269,6 +7277,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       function redrawSessions(host, records) {
         if (sameData(currentSessions, records)) return;
         currentSessions = records;
+        const prefix = host.id + "\0";
+        const live = new Set(records.map(({ sessionId }) => prefix + sessionId));
+        for (const key of sessionDrafts.keys()) if (key.startsWith(prefix) && !live.has(key)) sessionDrafts.delete(key);
+        scheduleShellUpdate();
         const selected = records.find(({ sessionId }) => sessionId === selectedSession) ?? records[0];
         selectedSession = selected?.sessionId;
         function choose(session) {
@@ -7424,10 +7436,21 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const key = [pairings, targets.map(({ id, hostLabel, connectorKind }) => [id, hostLabel, connectorKind])];
         if (sameData(pendingKey, key)) return;
         pendingKey = key;
+        const pendingCodes = new Set(pairings.map(({ userCode }) => userCode));
+        for (const code of pairingDrafts.keys()) if (!pendingCodes.has(code)) pairingDrafts.delete(code);
+        scheduleShellUpdate();
         countdowns = [];
         pending.replaceChildren(...pairings.map(({ userCode, hostLabel, connectorKind, detectedTools, keyFingerprint, expiresAt }) => {
           const eligible = targets.filter((host) => host.connectorKind === connectorKind);
           const rePair = controlSelect([["", "Add a new host"], ...eligible.map(({ id, hostLabel }) => [id, "Re-pair " + hostLabel])]);
+          rePair.dataset.shellDraftKey = userCode;
+          if (eligible.some(({ id }) => id === pairingDrafts.get(userCode))) rePair.value = pairingDrafts.get(userCode);
+          else pairingDrafts.delete(userCode);
+          rePair.addEventListener("change", () => {
+            if (rePair.value) pairingDrafts.set(userCode, rePair.value);
+            else pairingDrafts.delete(userCode);
+            scheduleShellUpdate();
+          });
           const expiry = el("time", "", "muted");
           expiry.setAttribute("datetime", expiresAt);
           expiry.title = expiresAt;
@@ -7436,7 +7459,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             const target = eligible.find(({ id }) => id === hostId);
             const targetLabel = userCode + (target ? " · Re-pair " + target.hostLabel : "");
             return confirm(label, connectorPairingsPath + "/" + operation, "connector_pair_" + operation,
-              { userCode, ...(hostId ? { hostId } : {}) }, () => clearShellEdits(rePair), { targetLabel, keyFingerprint });
+              { userCode, ...(hostId ? { hostId } : {}) }, () => {
+                pairingDrafts.delete(userCode);
+                clearShellEdits(rePair);
+              }, { targetLabel, keyFingerprint });
           }
           const approve = controlAction("Approve pairing", () => review("approve", "Approve pairing"), authRequired, "btn-primary");
           const deny = controlAction("Deny", () => review("deny", "Deny pairing"), authRequired, "btn-ghost btn-danger");
@@ -8118,6 +8144,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (focus || sessionEnded) {
       clearShellEdits(view);
       sessionDrafts.clear();
+      pairingDrafts.clear();
     }
     closeFleetDialogs();
     closePulseAlert();
@@ -8279,13 +8306,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       return field.defaultValue;
     }
     function isSafeToUpdate() {
+      for (const [field, { initial }] of dirtyFields) {
+        if (!field.isConnected || fieldValue(field) === initial) dirtyFields.delete(field);
+      }
       if (sessionEnded || reloading || inFlightWrites || decisionConfirmationOpen(view)
         || document.querySelector("dialog[open], .control-confirm")) return false;
-      for (const [field, { initial }] of dirtyFields) {
-        if (field.isConnected && fieldValue(field) === initial) dirtyFields.delete(field);
-      }
       const focused = document.activeElement;
-      return !dirtyFields.size && !editableField(focused) && !focused?.closest?.('[contenteditable="true"]');
+      return !dirtyFields.size && !sessionDrafts.size && !pairingDrafts.size && !editableField(focused) && !focused?.closest?.('[contenteditable="true"]');
     }
     const updatedKey = "ostrom-just-updated";
     try {
@@ -8322,9 +8349,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }, 0);
     };
     clearShellEdits = (container) => {
-      for (const [field, { scope, owner, key }] of dirtyFields) {
+      for (const [field, { scope, owner }] of dirtyFields) {
         if (!container.contains(field) && !container.contains(scope) && !container.contains(owner)) continue;
-        if (key) sessionDrafts.delete(key.slice(0, key.lastIndexOf("\0")));
         dirtyFields.delete(field);
         initialValues.delete(field);
       }
@@ -8339,25 +8365,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     document.addEventListener("focusin", ({ target }) => {
       // A date's internal segments can move focus after its value changes, before the input event.
-      if (editableField(target) && target.type !== "date" && !dirtyFields.has(target)) initialValues.set(target, fieldValue(target));
+      if (editableField(target) && !target.dataset.shellDraftKey && target.type !== "date" && !dirtyFields.has(target)) initialValues.set(target, fieldValue(target));
     });
     trackShellEdit = (field) => {
-      const key = field.dataset?.shellDraftKey;
-      let entry = dirtyFields.get(field);
-      if (key && !entry) {
-        for (const [old, edit] of dirtyFields) {
-          if (!old.isConnected && edit.key === key) {
-            dirtyFields.delete(old);
-            entry = edit;
-            break;
-          }
-        }
-      }
+      const entry = dirtyFields.get(field);
       if (!editableField(field) && !entry) return;
       const initial = entry?.initial ?? initialValues.get(field) ?? defaultValue(field);
       const value = fieldValue(field);
       if (value === initial) dirtyFields.delete(field);
-      else dirtyFields.set(field, { initial, key, scope: field.closest("dialog") ?? view,
+      else dirtyFields.set(field, { initial, scope: field.closest("dialog") ?? view,
         owner: field.closest("[data-shell-edit-owner]") ?? view });
       scheduleShellUpdate();
     };

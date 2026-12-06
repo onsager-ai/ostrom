@@ -88,7 +88,7 @@ async function expectBuild(page, build, version, loads) {
   assert.equal(await page.getByRole("button", { name: /updated.*reload/i }).count(), 0);
 }
 
-test("installed dashboard applies safely across two builds at the same origin", { timeout: 90_000 }, async (t) => {
+test("installed dashboard applies safely across two builds at the same origin", { timeout: 150_000 }, async (t) => {
   const directory = await mkdtemp(join(root, ".pwa-update-"));
   const cleanup = [() => rm(directory, { recursive: true, force: true })];
   const write = hold();
@@ -101,15 +101,29 @@ test("installed dashboard applies safely across two builds at the same origin", 
     const decision = recordedResponse(fixture, "/v1/decisions").find(({ id }) => id === decisionId);
     assert(decision, "The fixture must contain the owner decision used for the test");
     const host = { ...recordedResponse(fixture, "/v1/m4/hosts").hosts[0], status: "reachable",
-      accessCeiling: "approval-required", capabilities: ["send", "queue"] };
+      accessCeiling: "approval-required", capabilities: ["send", "queue", "start", "stop", "interrupt"] };
     const session = { hostId: host.id, sessionId: "draft-session", title: "Before refresh", driver: "codex",
       runtimeCeiling: "approval-required", capabilities: host.capabilities };
+    const other = { ...session, sessionId: "other", title: "Other session" };
+    const target = { ...host, id: "replacement", transport: "outbound_connector", status: "unlinked" };
+    let sessions = [session];
+    let pairings = [];
+    let starts = 0;
     const sent = [];
     const api = createServer(async (incoming, outgoing) => {
       const path = incoming.url;
       let payload;
-      if (path === "/v1/m4/hosts") payload = { hosts: [host] };
-      else if (path === "/v1/m4/hosts/" + host.id + "/sessions") payload = { sessions: [session] };
+      if (path === "/v1/m4/hosts") payload = { hosts: [host, target] };
+      else if (path === "/v1/m4/hosts/" + host.id + "/sessions") payload = { sessions };
+      else if (path === "/v1/m4/hosts/" + host.id + "/projects") payload = { projects: [{ id: "project", title: "Project" }] };
+      else if (path === "/v1/m4/hosts/" + host.id + "/models") payload = { providers: [{ driverKind: "codex",
+        providerInstanceId: "codex", models: [{ id: "model" }] }] };
+      else if (path === "/v1/m4/connector-pairings") payload = { pairings };
+      else if (path === "/v1/m4/sessions/start" && incoming.method === "POST") {
+        starts++;
+        sessions = [session, other];
+        payload = { session: other };
+      }
       else if (path === "/v1/m4/sessions/send" && incoming.method === "POST") {
         const chunks = [];
         for await (const chunk of incoming) chunks.push(chunk);
@@ -250,6 +264,92 @@ test("installed dashboard applies safely across two builds at the same origin", 
         });
       });
     }
+
+    async function stage(page) {
+      deployed = b;
+      await page.evaluate(async () => {
+        window.testRegistration = await navigator.serviceWorker.getRegistration();
+        await window.testRegistration.update();
+      });
+      await page.waitForFunction(() => window.testRegistration.waiting?.state === "installed");
+    }
+    async function refresh(page) {
+      await setTimeout(5100);
+      await foreground(page);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    }
+
+    await t.test("starting a thread keeps the previous session draft until sent", async () => {
+      deployed = a;
+      await openApp(browser, origin, "#control/threads", async (page) => {
+        const message = page.getByLabel("Message", { exact: true });
+        await message.fill(draft);
+        await message.blur();
+        await stage(page);
+        const submissions = sent.length;
+        await page.getByRole("button", { name: "Start thread", exact: true }).click();
+        await page.locator(".control-confirm").getByRole("button", { name: "Start thread" }).click();
+        await page.getByRole("heading", { name: other.title }).waitFor();
+        assert.equal(await page.evaluate(() => sessionStorage.getItem("loads")), "1");
+        await page.getByRole("button", { name: session.title }).click();
+        assert.equal(await message.inputValue(), draft);
+        await page.getByRole("button", { name: "Send message" }).click();
+        await page.locator(".control-confirm").getByRole("button", { name: "Send message" }).click();
+        await expectBuild(page, "b", bVersion, 2);
+        assert.equal(starts, 1);
+        assert.deepEqual(sent.slice(submissions).map(({ message }) => message), [draft]);
+      });
+    });
+
+    await t.test("removing the selected session releases its draft", async () => {
+      deployed = a;
+      await openApp(browser, origin, "#control/threads", async (page) => {
+        const message = page.getByLabel("Message", { exact: true });
+        await message.fill(draft);
+        await message.blur();
+        await stage(page);
+        sessions = [other];
+        await refresh(page);
+        await expectBuild(page, "b", bVersion, 2);
+        await page.getByRole("heading", { name: other.title }).waitFor();
+        assert.equal(await message.inputValue(), "");
+      });
+    });
+
+    await t.test("replacing Stop and cancelling Interrupt releases the edited reason", async () => {
+      deployed = a;
+      await openApp(browser, origin, "#control/threads", async (page) => {
+        await page.getByRole("button", { name: "Stop", exact: true }).click();
+        await page.getByLabel("Reason required").fill("Stop this session");
+        await stage(page);
+        await page.getByRole("button", { name: "Interrupt", exact: true }).click();
+        await page.getByRole("heading", { name: "Confirm interrupt" }).waitFor();
+        await page.getByRole("button", { name: "Cancel" }).click();
+        await expectBuild(page, "b", bVersion, 2);
+        assert.equal(await page.locator(".control-confirm").count(), 0);
+      });
+    });
+
+    await t.test("a pairing redraw restores the selection until the request disappears", async () => {
+      deployed = a;
+      pairings = [{ userCode: "TEST", hostLabel: "Pending", connectorKind: target.connectorKind, detectedTools: [],
+        keyFingerprint: "fingerprint", expiresAt: new Date(Date.now() + 120000).toISOString() }];
+      await openApp(browser, origin, "#control/pairing", async (page) => {
+        const select = page.getByLabel("Pair with");
+        await select.selectOption(target.id);
+        await select.blur();
+        await stage(page);
+        pairings[0].hostLabel = "Updated pending";
+        await refresh(page);
+        await page.getByText("Self-reported label: Updated pending").waitFor();
+        assert.equal(await select.inputValue(), target.id);
+        pairings = [];
+        await refresh(page);
+        await expectBuild(page, "b", bVersion, 2);
+        await page.getByText(/No pending host connectors/).waitFor();
+        assert.equal(await select.count(), 0);
+      });
+    });
 
     await t.test("a second tab activates B while the dirty tab waits for navigation", async () => {
       deployed = a;
