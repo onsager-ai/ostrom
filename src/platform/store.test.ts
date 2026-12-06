@@ -2989,19 +2989,22 @@ test("Factory spend uses UTC buckets, step coverage and separate delivery counts
   const result = store.readFactoryMetricsForRange({ from: "2026-12-01", to: "2026-12-04" });
   assert.deepEqual(result.series.map(({ pricedUsd, pricedSteps, unpricedSteps, costPerMergedPr }) =>
     [pricedUsd, pricedSteps, unpricedSteps, costPerMergedPr]), [[8, 2, 1, 8], [null, 0, 2, null], [null, null, null, null]]);
-  assert.deepEqual(result.spend, { rollupPaused: true, observedAt: new Date(observedAt).toISOString(), pricedUsd: 8, pricedSteps: 2, unpricedSteps: 3, unpricedShare: 3 / 5,
+  assert.deepEqual(result.spend, { rollupPaused: true, observedAt: new Date(observedAt).toISOString(), todayObservedAt: null, pricedUsd: 8, pricedSteps: 2, unpricedSteps: 3, unpricedShare: 3 / 5,
     costPerGoalDone: null, costPerMergedPr: 8, bucketsWithSpend: 2, bucketsMissingSpend: 1, partialBackfill: true,
     missingReason: "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08", missingSince: null });
   const unpriced = store.readFactoryMetricsForRange({ from: "2026-12-02", to: "2026-12-03", granularity: "day" });
   assert.equal(unpriced.spend.pricedUsd, null);
   assert.equal(unpriced.spend.costPerMergedPr, null);
   assert.equal(unpriced.spend.costPerGoalDone, null);
-  assert.equal(unpriced.spend.missingReason, "Not computed yet");
+  assert.equal(unpriced.spend.missingReason, "Unavailable");
+  assert.equal(unpriced.spend.observedAt, null);
+  assert.equal(unpriced.spend.todayObservedAt, null);
   assert.equal(unpriced.spend.unpricedShare, 1);
   assert.equal(unpriced.spend.partialBackfill, false);
   store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-12-03", 1, 0, 4)] });
   const pricedWithoutDelivery = store.readFactoryMetricsForRange({ from: "2026-12-03", to: "2026-12-04", granularity: "day" });
   assert.equal(pricedWithoutDelivery.series[0]?.pricedUsd, 4);
+  assert.equal(pricedWithoutDelivery.spend.todayObservedAt, new Date(observedAt).toISOString());
   assert.equal(pricedWithoutDelivery.series[0]?.costPerMergedPr, null);
   assert.equal(pricedWithoutDelivery.spend.costPerMergedPr, null);
   assert.equal(pricedWithoutDelivery.spend.costPerGoalDone, null);
