@@ -1,0 +1,7 @@
+# The released gate uses duhem-pwa.yml. This suite requires a Duhem build
+# with rendered text geometry, WebKit device profiles, and inset measurement.
+manifest_version: 1
+verifications:
+  - path: .shared-ui-rules/checks/ui/duhem/ui-12-bottom-bar.vd.yml
+  - path: .shared-ui-rules/checks/ui/duhem/ui-25-title-geometry.vd.yml
+  - path: .shared-ui-rules/checks/ui/duhem/ui-26-mobile-tabs.vd.yml

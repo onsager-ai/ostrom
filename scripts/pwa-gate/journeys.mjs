@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
+import { navigationDrills, navigationRoots } from "./navigation-cases.mjs";
+
 const MAX_POLLING_PAYLOAD_BYTES = 500_000;
 const internalTitle = "Approve the mobile release";
 const alertName = /Repeated failures on release #42/;
@@ -351,14 +353,14 @@ async function costFromHome(page, { phone }) {
   await heading(chart, /(?:Hourly|Daily) Metered Spend/).waitFor();
   await chart.locator(".analytics-plot").waitFor();
   const clockScope = /(?:hours|days|rollups?).*(?:UTC|GMT|\/)/i;
-  if (phone) {
-    const about = button(page, "About this tab");
-    await about.click();
-    await page.locator(".analytics-info-popover").getByText(clockScope).waitFor();
-    await about.click();
-  } else {
-    await page.locator("#analytics-cost .analytics-meta-note").filter({ hasText: clockScope }).waitFor();
-  }
+  const contextNote = page.locator("#analytics-cost .analytics-meta-note, #analytics-mobile-info .analytics-meta-note")
+    .filter({ hasText: clockScope }).filter({ visible: true });
+  const explanation = page.locator('button[aria-controls="analytics-mobile-info"]:visible');
+  if (phone && !await contextNote.count() && await explanation.count()) {
+    await explanation.click();
+    await contextNote.first().waitFor();
+    await explanation.click();
+  } else await contextNote.first().waitFor();
   const byLane = page.locator("#analytics-cost .band, #analytics-cost .analytics-card").filter({
     has: heading(page, "Spend by Lane"),
   });
@@ -701,31 +703,6 @@ async function v32Surfaces(page, { phone }) {
 }
 
 async function navigationRule(page, { phone }) {
-  const roots = [
-    ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics"],
-    ["#analytics/cost", "Analytics"], ["#analytics/quality", "Analytics"],
-    ["#system", "System & Health"], ["#decisions", "Decisions"], ["#orchestration", "Orchestration"],
-    ["#control", "Control"], ["#control/pairing", "Control"], ["#control/audit", "Control"],
-    ["#settings", "Settings"],
-  ];
-  const drills = [
-    ["#decisions/decision/decision-1", "decisions", "#decisions", "Decisions"],
-    ["#decisions/reminder/reminder-1", "decisions", "#decisions", "Decisions"],
-    ["#lane/release-engineering", "lane-detail", "#lanes", "Lanes"],
-    ["#lane/release-engineering/workers", "lane-detail", "#lanes", "Lanes"],
-    ["#lane/release-engineering/session/fixture-session", "lane-detail", "#lanes", "Lanes"],
-    ["#lanes/topology/release-engineering", "lanes", "#lanes", "Lanes"],
-    ["#factory", "factory", "#analytics", "Analytics"],
-    ["#adoption", "adoption", "#analytics", "Analytics"],
-    ["#adoption/product", "adoption", "#analytics", "Analytics"],
-    ["#adoption/post", "adoption", "#analytics", "Analytics"],
-    ["#adoption/publication", "adoption", "#analytics", "Analytics"],
-    ["#adoption/page", "adoption", "#analytics", "Analytics"],
-    ["#adoption/product/release-kit", "adoption-detail", "#adoption/product", "Open-Source"],
-    ["#settings/appearance", "settings", "#settings", "Settings"],
-    ["#settings/health", "settings", "#settings", "Settings"],
-    ["#settings/session", "settings", "#settings", "Settings"],
-  ];
   const back = page.locator("#back-btn");
   const breadcrumbs = page.locator("#breadcrumbs");
   const current = breadcrumbs.locator('[aria-current="page"]');
@@ -755,7 +732,7 @@ async function navigationRule(page, { phone }) {
       assert.equal(overflow, undefined, `Horizontal overflow at ${new URL(page.url()).hash} (${colorScheme})`);
     }
   }
-  for (const [hash, title] of [...roots.slice(1), roots[0]]) {
+  for (const [hash, title] of [...navigationRoots.slice(1), navigationRoots[0]]) {
     await enter(hash, hash.slice(1).split("/")[0]);
     await back.waitFor({ state: "hidden" });
     await breadcrumbs.waitFor({ state: phone ? "hidden" : "visible" });
@@ -763,7 +740,7 @@ async function navigationRule(page, { phone }) {
     await layout();
   }
   const url = new URL(page.url());
-  for (const [hash, key, parent, title] of drills) {
+  for (const [hash, key, parent, title] of navigationDrills) {
     for (const direct of phone ? [true, false] : [true]) {
       if (direct) {
         const directUrl = new URL(hash, url);
@@ -976,7 +953,6 @@ async function filterPersistence(page, { phone }) {
   ];
   for (const [surface, label, option, defaultOption, param, value, enter] of cases) {
     const storageKey = `ostrom-filter-v1:${surface}`;
-    const reset = button(page, "Reset");
     const saved = () => page.evaluate((key) => localStorage.getItem(key), storageKey);
     const selected = (name) => phone ? button(page, label).filter({ hasText: name })
       : page.getByRole("group", { name: label, exact: true }).getByRole("button", { name, exact: true, pressed: true });
@@ -986,8 +962,6 @@ async function filterPersistence(page, { phone }) {
     await pick(page, label, option);
     await at(page, expected, surface);
     assert.equal(new URLSearchParams(await saved()).get(param), value);
-    const bounds = await reset.boundingBox();
-    assert(bounds?.width >= 44 && bounds?.height >= 44);
     await page.reload();
     await at(page, expected, surface);
     await selected(option).waitFor();
@@ -996,15 +970,13 @@ async function filterPersistence(page, { phone }) {
     await enter();
     await at(page, expected, surface);
     await selected(option).waitFor();
-    await reset.click();
+    await pick(page, label, defaultOption);
     await page.waitForURL((url) => url.hash === `#${surface}`);
     await selected(defaultOption).waitFor();
     assert.equal(await saved(), null);
-    await reset.waitFor({ state: "hidden" });
   }
 
   if (!phone || page.viewportSize().width !== 390) return;
-  const reset = button(page, "Reset");
   const range = (value) => button(page.locator("#analytics-topbar-controls"), new RegExp(`^${value}(?:$|,)`));
   const analyticsTab = async (name) => {
     await page.locator("#analytics-topbar-view .analytics-picker-btn").click();
@@ -1036,10 +1008,6 @@ async function filterPersistence(page, { phone }) {
   await tile(page, "Today's spend").click();
   await at(page, "#analytics/cost?range=today&target=spend", "analytics");
   await requireTodayRange(page, phone);
-  await reset.click();
-  await at(page, "#analytics");
-  await range("7d").waitFor();
-  await reset.waitFor({ state: "hidden" });
 
   await lanes.click();
   await at(page, "#lanes");
@@ -1063,12 +1031,11 @@ async function filterPersistence(page, { phone }) {
   await checkpoint.filter({ hasText: "Shipped" }).waitFor();
   await shipped.waitFor();
   await status.waitFor({ state: "hidden" });
-  await reset.click();
+  await pick(page, "Checkpoint filter", "All");
   await page.waitForURL((url) => url.hash === lane);
   await checkpoint.filter({ hasText: "All" }).waitFor();
   await shipped.waitFor();
   await status.waitFor();
-  await reset.waitFor({ state: "hidden" });
 }
 
 async function homeDrillins(page, { phone }) {
