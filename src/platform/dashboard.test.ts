@@ -5907,6 +5907,59 @@ test("Analytics flags today's spend estimate only when its observation is over s
   }
 });
 
+test("Analytics Cost shows observation times for each rollup in Data Health", async (t) => {
+  const { responseFor } = operationsFixture();
+  const now = "2026-12-06T18:30:00Z";
+  class FixedDate extends Date {
+    static override now() { return Date.parse(now); }
+  }
+  const today = "2026-12-06T18:09:00Z";
+  const weekly = "2026-12-06T16:14:00Z";
+  const monthly = "2026-12-06T10:14:00Z";
+  const priced = [
+    { usdEst: 5, observedAt: today },
+    { usdEst: 13, observedAt: weekly },
+    { usdEst: 29, observedAt: monthly },
+  ];
+  const cases = [
+    { name: "distinct times", observedAt: today, data: priced, times: ["18:09Z", "16:14Z", "10:14Z"] },
+    { name: "today timed out", observedAt: undefined,
+      data: [{ usdEst: null, observedAt: null }, priced[1], priced[2]], times: [null, "16:14Z", "10:14Z"] },
+    { name: "monthly timed out", observedAt: today,
+      data: [priced[0], priced[1], { usdEst: null, observedAt: monthly }], times: ["18:09Z", "16:14Z", null] },
+    { name: "explicitly missing weekly time", observedAt: today,
+      data: [priced[0], { usdEst: 13, observedAt: null }, priced[2]], times: ["18:09Z", null, "10:14Z"] },
+    { name: "legacy SQLite fallback", observedAt: today,
+      data: [{ usdEst: 5 }, { usdEst: 13 }, { usdEst: 29 }], times: ["18:09Z", "18:09Z", "18:09Z"] },
+  ];
+
+  for (const { name, observedAt, data, times } of cases) {
+    await t.test(name, async () => {
+      const keys = ["today", "7d", "30d"];
+      const windows = dashboardSpendWindows(now).map((window) => ({ ...window, ...data[keys.indexOf(window.key)] }));
+      const browser = await previewFunctions(true, (path) => path === "/v1/dashboard"
+        ? { generatedAt: now, waits: [], sourceFreshness: [], spend: { asOf: now, observedAt, windows } }
+        : responseFor(path), { hash: "#analytics/cost?range=7d", globals: { Date: FixedDate } });
+      await browserTurn();
+      const cost = analyticsPanelsOf(browser.element("view"))[1];
+      const health = cost?.querySelector(".data-health");
+      assert(health);
+      assert.equal(health.querySelector("summary")?.children[0]?.textContent, "All Rollup Windows & Data Health");
+      health.open = true;
+      const rows = health.querySelectorAll(".rollup-window");
+      for (const [index, label] of ["Today (", "7d (", "30d ("].entries()) {
+        const row = rows.find((entry) => entry.querySelector("h3")?.textContent.startsWith(label));
+        assert(row, label);
+        const heading = row.querySelector("h3")!.textContent;
+        const time = times[index];
+        assert.deepEqual(heading.match(/\d{2}:\d{2}Z/g), time === null ? null : [time], heading);
+        const amount = data[index]!.usdEst;
+        assert.equal(row.querySelector(".rollup-amount")?.textContent, amount === null ? "Unavailable" : `$${amount.toFixed(2)}`);
+      }
+    });
+  }
+});
+
 test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its drill-down routes", async () => {
   const fixture = operationsFixture();
   const now = Date.parse("2026-12-01T09:00:00Z");
