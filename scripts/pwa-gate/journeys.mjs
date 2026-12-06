@@ -1045,9 +1045,9 @@ async function filterPersistence(page, { phone }) {
   ];
   for (const [surface, label, option, defaultOption, param, value, enter] of cases) {
     const storageKey = `ostrom-filter-v1:${surface}`;
-    const desktopFilters = page.locator("#view .clear-filters");
-    const clear = phone ? page.getByRole("menuitem", { name: "Clear", exact: true }) : button(desktopFilters, "Clear");
-    const openFilters = () => phone ? button(page, label).click() : desktopFilters.locator("summary").click();
+    const trigger = button(page, label);
+    const desktopReset = page.locator(`summary[aria-label="${label} reset"]`);
+    const openFilters = () => phone ? trigger.click() : desktopReset.click();
     const saved = () => page.evaluate((key) => localStorage.getItem(key), storageKey);
     const selected = (name) => phone ? button(page, label).filter({ hasText: name })
       : page.getByRole("group", { name: label, exact: true }).getByRole("button", { name, exact: true, pressed: true });
@@ -1065,6 +1065,9 @@ async function filterPersistence(page, { phone }) {
     await enter();
     await at(page, expected, surface);
     await selected(option).waitFor();
+    const clear = phone
+      ? page.locator(`#${await trigger.getAttribute("aria-controls")}`).getByRole("menuitem", { name: "Clear", exact: true })
+      : button(page, `Clear ${label}`);
     await openFilters();
     const bounds = await clear.boundingBox();
     assert(bounds?.width >= 44 && bounds?.height >= 44);
@@ -1147,12 +1150,27 @@ async function filterPersistence(page, { phone }) {
   await checkpoint.filter({ hasText: "Shipped" }).waitFor();
   await shipped.waitFor();
   await status.waitFor({ state: "hidden" });
-  await pick(page, "Lane detail", "Clear");
-  await page.waitForURL((url) => url.hash === lane);
-  await checkpoint.filter({ hasText: "All" }).waitFor();
+  const laneTabs = button(page, "Lane detail");
+  const tabClear = page.locator("#lane-detail-menu").getByRole("menuitem", { name: "Clear", exact: true });
+  const checkpointClear = page.locator("#checkpoint-filter-menu").getByRole("menuitem", { name: "Clear", exact: true });
+  await laneTabs.click();
+  await tabClear.waitFor({ state: "hidden" });
+  await page.locator("#lane-detail-menu").getByRole("menuitem", { name: "Workers & Runs", exact: true }).click();
+  await at(page, `${filteredLane}&tab=workers`, "lane-detail");
+  await laneTabs.click();
+  await tabClear.waitFor();
+  await checkpoint.click();
+  await checkpointClear.click();
+  await at(page, `${lane}?tab=workers`, "lane-detail");
+  await laneTabs.filter({ hasText: "Workers & Runs" }).waitFor();
+  await checkpoint.filter({ hasText: "All" }).click();
+  await checkpointClear.waitFor({ state: "hidden" });
   await shipped.waitFor();
   await status.waitFor();
-  await page.locator("#lane-detail-menu").getByRole("menuitem", { name: "Clear", exact: true }).waitFor({ state: "hidden" });
+  await pick(page, "Lane detail", "Clear");
+  await at(page, lane, "lane-detail");
+  await laneTabs.filter({ hasText: "PRs & Merges" }).click();
+  await tabClear.waitFor({ state: "hidden" });
 }
 
 async function homeDrillins(page, { phone }) {

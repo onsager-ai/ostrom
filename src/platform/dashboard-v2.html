@@ -387,6 +387,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .btn-danger { color: var(--risk) }
 .toolbar { display: grid; gap: 10px }
 .inbox-head { padding: 4px 20px 12px }
+.inbox-lane-filter:has(> button:not([hidden])) { padding: 0 14px 8px }
 .inbox { display: grid; grid-template-columns: minmax(240px, 32%) minmax(0, 1fr); align-items: start; gap: 16px; padding: 0 20px 24px }
 .inbox-list { display: grid; align-content: start; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
 .inbox-list > p { padding: 14px }
@@ -839,6 +840,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-panel, .analytics-body, .analytics-controls { display: grid; gap: 12px; min-width: 0; font-size: 15px }
 .analytics-panel :is(.muted, .description, .pill, h3, .kpi-lbl, .kpi-foot, .unit, .formula-pop, button, .link-more, summary) { font-size: 15px }
 .analytics-panel h2 { font-size: 17px }
+.analytics-quality-filter .analytics-picker { position: relative }
+.analytics-quality-filter .filter-toggle { gap: 4px }
+.analytics-quality-filter .analytics-menu { z-index: 5; inset-inline-start: 0; width: max-content }
 .analytics-scrub, .analytics-readout, .analytics-links {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0;
 }
@@ -889,9 +893,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .system-hosts { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .analytics-grid, .analytics-panel .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .pulse-stats { grid-template-columns: repeat(3, minmax(0, 1fr)) }
-}
-@media (width > 720px) {
-  #analytics-quality .analytics-control-slot { display: none }
 }
 @media (min-width: 1024px) {
   .pulse-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
@@ -1138,6 +1139,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .stat-row .kpi-val { font-size: 18px }
 }
   .clear-filters :is(summary, button) { min-width: 44px; min-height: 44px; align-content: center; font-size: 15px }
+  .clear-filters summary { color: var(--ink) }
   [data-drill-highlight="true"] { box-shadow: inset 0 0 0 2px var(--amber); }
   @media (prefers-reduced-motion: no-preference) {
     [data-drill-highlight="true"] { animation: drill-highlight 1.5s ease-out; }
@@ -1162,6 +1164,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     font-size: 18px; line-height: 1.15; font-weight: 600;
     white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
   }
+  .app > div:has(> #view .inbox.reading) #page-title { white-space: normal; overflow-wrap: anywhere }
   .topbar:has(.analytics-topbar-view .phone-only.analytics-picker) #page-title { flex-shrink: 0 }
   .topbar :is(.analytics-range-btn, .analytics-info-btn, .system-critical, #back-btn) {
     white-space: nowrap; min-height: 44px;
@@ -1397,6 +1400,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const sectionIcons = new Map([
     ["Weekly Goal", "goal"], ["Open Decisions", "decisions"], ["Policy Alerts", "risk"],
     ["Open Friction", "flag"], ["GitHub PRs", "pullRequest"], ["Checkpoints", "waiting"],
+    ["Assigned Agents", "orchestration"], ["Active Runs", "active"], ["Live Workers", "system"], ["Session History", "archived"],
   ]);
   function sectionIcon(title) {
     const name = sectionIcons.get(title);
@@ -2147,14 +2151,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   byId("refresh-view").append(icon("refresh"));
   byId("refresh-view").addEventListener("click", refreshView);
   function segments(options, selected, change, label, className = "seg") {
-    const controls = group("div", className, ...options.map(([value, name]) => {
+    const items = options.map(([value, name]) => {
       const item = button(name, () => {
-        for (const child of controls.children) child.setAttribute("aria-pressed", String(child === item));
+        for (const child of items) child.setAttribute("aria-pressed", String(child === item));
         change(value);
       });
       item.setAttribute("aria-pressed", String(value === selected));
       return item;
-    }));
+    });
+    const controls = group("div", className, ...items);
     controls.setAttribute("role", "group");
     controls.setAttribute("aria-label", label);
     return controls;
@@ -2634,6 +2639,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       draw();
     });
     const controls = group("div", "trend-controls", pickerButton, normalizedButton);
+    const clearChart = entry && button("Clear", () => {
+      trendSelection.clear();
+      for (const key of defaultTrendSeries) trendSelection.add(key);
+      updateFilters(entry, { chart: null });
+      draw();
+    }, "btn-ghost");
+    if (clearChart) {
+      clearChart.setAttribute("aria-label", "Clear chart series");
+      attachFilterClear(entry, { keys: ["scale"], desktop: controls, label: "Chart scale",
+        reset: () => normalizedButton.click() });
+    }
     const legend = group("div", "trend-legend");
     const plot = svg("svg", { class: "trend-plot", viewBox: "0 0 320 220", role: "group",
       "aria-label": "Factory Activity trends. Select a bucket to inspect exact values." });
@@ -2682,6 +2698,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         toggle.style.setProperty("--trend-color", series.color);
         return toggle;
       }));
+      if (clearChart) {
+        clearChart.hidden = active.length === defaultTrendSeries.length && defaultTrendSeries.every((key) => trendSelection.has(key));
+        picker.append(clearChart);
+      }
       legend.replaceChildren(...active.map((series) => {
         const item = group("span", "", el("i", "", "trend-dot"), el("span", series.label));
         item.style.setProperty("--trend-color", series.color);
@@ -2936,6 +2956,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         void reload();
       }
     }, "seg wide");
+    attachFilterClear(entry, { keys: ["range", "from", "to"], picker: controls.picker,
+      desktop: controls.desktop, label: "Factory time range", reset: () => controls.choose("7d") });
     topbarMenu(controls.picker);
     target.append(controls.desktop, custom, output);
   }
@@ -3747,12 +3769,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     info.setAttribute("aria-controls", "freshness-sheet");
     analyticsTopbarView.append(picker.control, info);
     analyticsTopbarControls.append(phoneJump);
-    analyticsTopbar = { trigger: picker.trigger, filterPicker: picker, close: () => picker.close(false) };
-    target.append(group("div", "system-switch", tabs, desktopJump), output);
+    analyticsTopbar = { trigger: picker.trigger, close: () => picker.close(false) };
+    const systemSwitch = group("div", "system-switch", tabs, desktopJump);
+    attachFilterClear(entry, { keys: ["tab"], picker, desktop: systemSwitch, label: "System section", reset: () => select("hosts") });
+    target.append(systemSwitch, output);
     const targetId = hashParams(entry.hash).get("target");
     select(targetId?.startsWith("alert:") ? "alerts" : selection(entry, "tab", sections.map(([key]) => key)), false);
     digestWindow = selection(entry, "window", ["01:00Z", "13:00Z", "weekly"]);
-    digestWindowExplicit = hashParams(entry.hash).has("window");
+    digestWindowExplicit = hashParams(entry.hash).has("window") && digestWindow !== defaultDigestWindow();
     const markdown = el("pre", "", "digest-markdown");
     let renderedWindow;
     let copying = false;
@@ -3790,14 +3814,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     setCopyButtons(true);
     const windows = responsiveSegments("digest-window-menu", "Digest window",
       ["01:00Z", "13:00Z", "weekly"].map((value) => [value, value]), digestWindow, (value) => {
-        if (value === digestWindow && renderedWindow === value) return;
-        digestWindowExplicit = true;
+        const changed = value !== digestWindow;
+        digestWindowExplicit = value !== defaultDigestWindow();
         digestWindow = value;
         updateFilters(entry, { window: value });
-        digestStatus.textContent = "Loading digest…";
-        setCopyButtons(true);
-        void reload();
+        if (changed || renderedWindow !== value) {
+          digestStatus.textContent = "Loading digest…";
+          setCopyButtons(true);
+          void reload();
+        }
       });
+    attachSegmentClear(entry, "window", windows);
     const preview = el("p", "", "muted");
     const reader = group("details", "", el("summary", "View full digest"), markdown);
     output.dataset.skeleton = "bands";
@@ -4563,15 +4590,26 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           link("Published posts ›", "#adoption/post", "link-more")))),
     ];
   }
+  function setMenuItem(item) {
+    item.tabIndex = -1;
+    if (!item.getAttribute("role")) item.setAttribute("role", "menuitem");
+  }
+  function addPickerClear(picker, reset) {
+    const clear = button("Clear", () => {
+      picker.close(true);
+      reset();
+    });
+    setMenuItem(clear);
+    picker.items.push(clear);
+    picker.menu.append(clear);
+    return clear;
+  }
   function bindMenu(trigger, menu, items, selectedIndex) {
     trigger.setAttribute("aria-haspopup", "menu");
     trigger.setAttribute("aria-expanded", "false");
     trigger.setAttribute("aria-controls", menu.id);
     menu.hidden = true;
-    for (const item of items) {
-      item.tabIndex = -1;
-      if (!item.getAttribute("role")) item.setAttribute("role", "menuitem");
-    }
+    for (const item of items) setMenuItem(item);
     const visibleItems = () => items.filter(({ hidden }) => !hidden);
     const contains = (node) => trigger.contains(node) || menu.contains(node);
     let outside;
@@ -4666,8 +4704,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const previous = analyticsTopbar;
     analyticsTopbar = {
       ...previous,
-      filterPicker: picker,
-      filterPicker: picker,
       ...(asTitle ? { trigger: picker.trigger } : {}),
       close: () => { previous?.close?.(); picker.close(false); },
     };
@@ -4689,7 +4725,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const desktop = segments(options, selected, choose, label, className);
     desktop.className += " desktop-only";
     const picker = phoneMenu(id, label, options, selected, choose);
-    return { desktop, picker, select };
+    return { desktop, picker, select, choose };
   }
   function filterHeader(title, id, label, panel) {
     panel.id = id;
@@ -4732,6 +4768,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const analyticsFreshness = analyticsTabs.map(() => cardFreshness());
     const content = analyticsTabs.map(() => group("div", "analytics-body"));
     const slots = analyticsTabs.map(() => el("div", "", "analytics-control-slot"));
+    const qualityControls = group("div", "lineup analytics-quality-filter");
     const tabs = [];
     const panels = analyticsTabs.map(([label, question], index) => {
       const id = `analytics-${label.toLowerCase()}`;
@@ -4745,7 +4782,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       tabList.append(tab);
       const panel = group("section", "analytics-panel",
         el("p", question, "muted analytics-intro"), analyticsFreshness[index],
-        ...(index < 3 ? [slots[index]] : []), content[index]);
+        ...(index < 3 ? [slots[index]] : []), ...(index === 2 ? [qualityControls] : []), content[index]);
       analyticsFreshness[index].classList.add("analytics-intro");
       panel.id = id;
       panel.tabIndex = 0;
@@ -4756,12 +4793,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     function selectTab(index, scroll = false) {
       const changed = state.active !== index;
       state.active = index;
-      if (scroll && changed && hashParams(entry.hash).has("filter")) {
-        // Remount when leaving a filtered Quality view so returning to Quality restores its full content.
-        updateFilters(entry, { tab: tabKeys[index], filter: null }, "#analytics");
-        renderPage(true);
-        return;
-      }
       if (scroll && changed) updateFilters(entry, { tab: tabKeys[index] }, "#analytics");
       tabs.forEach((tab, tabIndex) => {
         const chosen = tabIndex === index;
@@ -4836,16 +4867,23 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       if (key === "custom") window.scrollTo(0, 0);
     }, rangeCompare);
     rangeMenu.select(state.range);
-    entry.resetAnalyticsRange = () => {
-      rangeMenu.close(true);
+    function resetRange() {
       const { range: defaultRange, compare: defaultCompare } = surfaceFilters(entry.hash)[1];
       state.compare = defaultCompare === "on";
       for (const input of custom.querySelectorAll("input")) input.value = "";
       selectRange(defaultRange);
-      updateFilters(entry, { range: null, compare: null, from: null, to: null, filter: null });
+      updateFilters(entry, { range: null, compare: null, from: null, to: null });
       renderRangePanels();
-      renderQuality();
-    };
+    }
+    const qualityOptions = [["all", "All"], ["failing", "Failing open PRs"]];
+    const qualityFilters = responsiveSegments("analytics-quality-filter-menu", "Quality filter", qualityOptions,
+      selection(entry, "filter", qualityOptions.map(([key]) => key)), (filter) => {
+        updateFilters(entry, { filter });
+        renderQuality();
+      });
+    qualityFilters.picker.trigger.className = "filter-toggle";
+    attachSegmentClear(entry, "filter", qualityFilters);
+    qualityControls.append(qualityFilters.picker.control, qualityFilters.desktop);
     const infoQuestion = el("p");
     const infoFreshness = cardFreshness();
     const info = group("div", "analytics-info-popover", infoQuestion, infoFreshness);
@@ -4883,14 +4921,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     toggleInfo(false);
     analyticsTopbarView.append(tabMenu.control, infoButton, info);
     analyticsTopbarControls.append(rangeMenu.control);
-    analyticsTopbar = { trigger: tabMenu.trigger, filterPicker: rangeMenu, close() {
+    analyticsTopbar = { trigger: tabMenu.trigger, close() {
       tabMenu.close(false);
       rangeMenu.close(false);
       toggleInfo(false);
     } };
     target.append(switcher, body);
-    entry.desktopFilterPanel = group("div", "analytics-range", range, compare);
-    controls.append(entry.desktopFilterPanel, custom);
+    const desktopRange = group("div", "analytics-range", range, compare);
+    attachFilterClear(entry, { keys: ["range", "compare", "from", "to"], picker: rangeMenu, desktop: desktopRange,
+      label: "Analytics time range", reset: resetRange });
+    attachFilterClear(entry, { keys: ["tab"], picker: tabMenu, desktop: switcher, label: "Analytics tab",
+      reset: () => selectTab(0, true) });
+    controls.append(desktopRange, custom);
     selectTab(state.active);
     function setRange(options) {
       if (sameData(state.options, options)) return;
@@ -5252,7 +5294,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const reading = itemId !== undefined;
     const statuses = ["pending", "deferred", "resolved", "reminders", "all"];
     let tab = itemKind === "reminder" ? "reminders" : selection(entry, "status", statuses) ?? "pending";
-    const laneFilter = selection(entry, "lane");
+    let laneFilter = selection(entry, "lane");
     let selected = itemId;
     let historyPage = entry?.historyPage ?? 0;
     let decisions;
@@ -5270,12 +5312,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       selected = undefined;
       renderInbox();
     }, "seg wide");
-    if (!reading) {
+    const header = group("div", "inbox-head", folderControls.desktop);
+    if (!reading && entry) {
       folderControls.picker.trigger.className = "analytics-picker-btn";
       topbarMenu(folderControls.picker, true);
-    }
-    const header = group("div", "inbox-head", folderControls.desktop);
-    target.append(header, inbox);
+      attachSegmentClear(entry, "status", folderControls);
+      const laneReset = group("div", "lineup inbox-lane-filter");
+      attachFilterClear(entry, { keys: ["lane"], desktop: laneReset, label: "Decision lane", reset: () => {
+        laneFilter = "";
+        updateFilters(entry, { lane: null });
+        selected = undefined;
+        renderInbox();
+      } });
+      target.append(header, laneReset, inbox);
+    } else target.append(header, inbox);
     inbox.classList.toggle("reading", reading);
 
     function turnHistoryPage(offset) {
@@ -6116,22 +6166,24 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         } else select(key);
       });
 
-    const reset = () => {
-      mobileTabs.close(true);
+    const resetTab = button("Clear", () => select(initialTab), "btn-ghost desktop-only");
+    resetTab.setAttribute("aria-label", "Clear session tab");
+    const resetStatus = button("Clear", () => {
+      scope = defaultScope;
+      select("history");
+    }, "btn-ghost");
+    resetStatus.setAttribute("aria-label", "Clear history status");
+    historyFilters.append(resetStatus);
+    const resetPhone = addPickerClear(mobileTabs, () => {
       scope = defaultScope;
       select(initialTab);
-    };
-    const resetDesktop = button("Clear", reset, "btn-ghost desktop-only");
-    const resetPhone = button("Clear", reset, "btn-ghost phone-only");
-    resetPhone.setAttribute("role", "menuitem");
-    resetPhone.tabIndex = -1;
-    mobileTabs.items.push(resetPhone);
-    mobileTabs.menu.append(resetPhone);
+    });
     function select(key, persist = true) {
       selected = key;
       page = 0;
-      const changed = key !== initialTab || scope !== defaultScope;
-      resetDesktop.hidden = resetPhone.hidden = !changed;
+      resetTab.hidden = key === initialTab;
+      resetStatus.hidden = scope === defaultScope;
+      resetPhone.hidden = resetTab.hidden && resetStatus.hidden;
       if (persist) updateFilters(parent, {
         sheetTab: key === initialTab ? "" : key, sheetStatus: scope === defaultScope ? "" : scope,
       });
@@ -6193,7 +6245,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     heading.textContent = lane.name;
     sheetDetail.href = laneHref(lane);
     sheetTopology.href = topologyHref(lane);
-    sheetTabs.replaceChildren(...tabs, resetDesktop);
+    sheetTabs.replaceChildren(...tabs, resetTab);
     closeSheetMenu?.();
     closeSheetMenu = () => mobileTabs.close(false);
     sheetPicker.replaceChildren(mobileTabs.control);
@@ -6388,7 +6440,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       button("+ Start work", startWork, "btn-primary desktop-only"));
     const filterPanel = group("div", "orchestration-tools", filters, search);
     const sessionsHeader = filterHeader("Sessions", "orchestration-filters", "Filter sessions", filterPanel);
-    entry.filterPanel = filterPanel;
+    attachFilterClear(entry, { keys: ["runtime"], desktop: filterPanel, label: "Runtime",
+      reset: () => filters.children[0].click() });
     const capabilityCard = (title, observe, control) => group("article", "fleet-box orchestration-card", el("h3", title),
       el("p", observe), el("p", control, "fleet-meta"));
     const capabilities = group("section", "orchestration-section", el("h2", "Capabilities by tool"),
@@ -6528,6 +6581,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       expanded = false;
       render();
     });
+    attachSegmentClear(entry, "tasks", filters);
     function render() {
       const rows = snapshot.tasks.filter((task) => filter === "all" || (filter === "late" ? task.isPastEta
         : filter === "done" ? task.status === "done" : task.status !== "done"));
@@ -6629,7 +6683,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
   }
 
-  function checkpointsCard(feed, selected, onSelect) {
+  function checkpointsCard(feed, entry, selected, onSelect) {
     if (feed.unavailable && !feed.items.length) {
       const card = band("Checkpoints", note("Checkpoints unavailable right now."));
       card.className += " lane-feed";
@@ -6648,7 +6702,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const filters = responsiveSegments("checkpoint-filter-menu", "Checkpoint filter",
       [["all", "All"], ["shipped", "Shipped"], ["status", "Status"], ["blocked", "Blocked"]],
-      selected, (kind) => { onSelect(kind); render(kind); });
+      selected, (kind) => {
+        onSelect(kind);
+        updateFilters(entry, { checkpoint: kind });
+        render(kind);
+      });
+    attachSegmentClear(entry, "checkpoint", filters);
     render(selected);
     const card = group("section", "band-group lane-feed",
       group("div", "inline-header", sectionHeading("Checkpoints", "band-title"), filters.picker.control),
@@ -6673,11 +6732,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const topology = group("section", "fleet fleet-topology", heading, panels);
       let slug = selection(selected.entry, "lane") || selected.topologySlug;
       let render;
-      laneSelect.addEventListener("change", () => {
-        slug = laneSelect.value;
-        updateFilters(selected.entry, { lane: slug }, "#lanes/topology");
+      function selectLane(value) {
+        slug = value;
+        updateFilters(selected.entry, { lane: value }, "#lanes/topology");
         render();
-      });
+      }
+      laneSelect.addEventListener("change", () => selectLane(laneSelect.value));
+      attachFilterClear(selected.entry, { keys: ["lane"], desktop: heading, label: "Lane",
+        isChanged: () => Boolean(slug), reset: () => selectLane("") });
       load(body, readLaneDirectory, (result) => {
         health = result.health;
         const { parents, laneByAgent } = fleetScope(result.directory.map(({ lane }) => lane), health.agents);
@@ -6717,12 +6779,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     let filter = selection(entry, "filter", laneFilters.map(([key]) => key));
     let showQuiet = selection(entry, "idle") === "on";
     let entries;
-    const filters = responsiveSegments("lane-filter-menu", "Lane filter", laneFilters, filter, (value) => {
+    function applyLaneFilter(value, idle = showQuiet) {
       filter = value;
-      showQuiet = false;
-      updateFilters(entry, { filter, idle: "off" });
+      showQuiet = idle;
+      updateFilters(entry, { filter, idle: showQuiet ? "on" : "off" });
       if (entries) render();
-    }, "seg fleet-filter");
+    }
+    const filters = responsiveSegments("lane-filter-menu", "Lane filter", laneFilters, filter,
+      (value) => applyLaneFilter(value, false), "seg fleet-filter");
+    attachSegmentClear(entry, "filter", filters, () => {
+      filters.select("active");
+      applyLaneFilter("active");
+    });
     topbarMenu(filters.picker);
     overview.append(group("div", "fleet-strip", status, filters.desktop), catalog);
     const bulletin = drillTarget(el("div"), "announcements");
@@ -6817,6 +6885,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         updateFilters(entry, { tab }, `#lane/${encodeURIComponent(slug)}`);
         panel.replaceChildren(...panels[tab]());
       }, "subtabs");
+    attachSegmentClear(entry, "tab", tabs);
     const tabArea = group("section", "band stack", group("div", "lane-detail-tabs", tabs.picker.control, tabs.desktop), panel);
     target.append(header, body);
 
@@ -6906,7 +6975,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       };
       const checkpointKey = feedRenderKey(checkpoints);
       if (!checkpointCard || !sameData(lastCheckpoints, checkpointKey)) {
-        checkpointCard = checkpointsCard(checkpoints, checkpointFilter, (kind) => { checkpointFilter = kind; updateFilters(entry, { checkpoint: kind }); });
+        checkpointCard = checkpointsCard(checkpoints, entry, checkpointFilter, (kind) => { checkpointFilter = kind; });
         lastCheckpoints = checkpointKey;
       }
       body.replaceChildren(drillTarget(group("section", "band weekly-goal",
@@ -6924,7 +6993,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         focusSession = false;
       }
     });
-    return tabs.picker;
   }
 
   function adoptionAge(capturedAt) {
@@ -6980,15 +7048,22 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         group("div", "publication-meta", el("span", "Posted: ", "sr-only"), time));
     })];
   }
-  function adoptionView(target, { kind = "product" }) {
-    topbarMenu(phoneMenu("adoption-view-menu", "Adoption data", adoptionTabs, kind,
-      (value) => openRoute(`#adoption/${value}`), { view: true }), true);
+  function adoptionView(target, { kind = "product", entry }) {
+    const picker = phoneMenu("adoption-view-menu", "Adoption data", adoptionTabs, kind,
+      (value) => openRoute(`#adoption/${value}`), { view: true });
+    picker.control.classList.add("analytics-page-picker");
+    topbarMenu(picker, true);
     const tabs = group("nav", "subtabs adoption-tabs", ...adoptionTabs.map(([value, name]) => {
       const tab = link(name, `#adoption/${value}`);
       if (value === kind) tab.setAttribute("aria-current", "page");
       return tab;
     }));
     tabs.setAttribute("aria-label", "Adoption data");
+    attachFilterClear(entry, { keys: ["tab"], picker, desktop: tabs, label: "Adoption data",
+      reset: () => {
+        updateFilters(entry, { tab: null }, "#adoption");
+        renderPage(true);
+      } });
     const panel = drillTarget(el("section", "", kind === "publication" ? "adoption-list publication-list" : "adoption-list"), kind);
     target.append(group("div", "stack", tabs, panel));
     load(panel, () => read("/v1/adoption"), (summary) => {
@@ -7261,14 +7336,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 
   function controlView(target, { tab, entry }) {
     if (!controlTabs.some(([key]) => key === tab)) tab = "threads";
-    topbarMenu(phoneMenu("control-view-menu", "Control views", controlTabs, tab,
-      (value) => openRoute(value === "threads" ? "#control?tab=threads" : `#control/${value}`), { view: true }), true);
+    const picker = phoneMenu("control-view-menu", "Control views", controlTabs, tab,
+      (value) => openRoute(value === "threads" ? "#control?tab=threads" : `#control/${value}`), { view: true });
+    topbarMenu(picker, true);
     const tabs = group("nav", "subtabs control-tabs", ...controlTabs.map(([key, label]) => {
       const item = link(label, key === "threads" ? "#control?tab=threads" : "#control/" + key);
       if (key === tab) item.setAttribute("aria-current", "page");
       return item;
     }));
     tabs.setAttribute("aria-label", "Control");
+    attachFilterClear(entry, { keys: ["tab"], picker, desktop: tabs, label: "Control views", reset: () => {
+      updateFilters(entry, { tab: null }, "#control");
+      renderPage(true);
+    } });
     const warnings = el("div");
     warnings.hidden = true;
     warnings.setAttribute("role", "status");
@@ -7323,13 +7403,25 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const sessionPanel = el("div", "", "control-session");
       const start = el("div", "", "control-start");
       let catalogGeneration = 0;
-      const filters = segments([["", "All"], ...Object.entries(connectorLabels)], connector, (value) => {
+      const connectorOptions = [["", "All"], ...Object.entries(connectorLabels)];
+      function selectConnector(value) {
         connector = value;
-        updateFilters(entry, { connector, host: null });
+        updateFilters(entry, { connector });
         updatePicker();
-      }, "Connector");
+      }
+      const filters = segments(connectorOptions, connector, selectConnector, "Connector");
+      attachFilterClear(entry, { keys: ["connector"], desktop: filters, label: "Connector", reset: () => {
+        for (const [index, [key]] of connectorOptions.entries()) filters.children[index].setAttribute("aria-pressed", String(!key));
+        selectConnector("");
+      } });
+      const hostField = group("div", "lineup", controlField("Host", picker));
+      attachFilterClear(entry, { keys: ["host"], desktop: hostField, label: "Host", reset: () => {
+        selectedHost = undefined;
+        updateFilters(entry, { host: null });
+        updatePicker();
+      } });
       const liveHeader = filterHeader("Live sessions", "control-live-filters", "Filter live sessions",
-        group("div", "stack", filters, controlField("Host", picker)));
+        group("div", "stack", filters, hostField));
       const live = group("section", "control-card", liveHeader, hostStatus, sessions);
       live.className += " control-live";
       contents.replaceChildren(group("div", "control-grid control-thread-grid", live, sessionPanel, start));
@@ -7403,7 +7495,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         }));
         picker.disabled = options.length === 0;
         const previous = selectedHost;
-        selectedHost = options.some(({ id }) => id === previous) ? previous : options[0]?.id;
+        const preferredHost = selection(entry, "host");
+        selectedHost = options.some(({ id }) => id === preferredHost) ? preferredHost : options[0]?.id;
         picker.value = selectedHost ?? "";
         const host = options.find(({ id }) => id === selectedHost);
         const access = hostAccess(host);
@@ -7748,16 +7841,24 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (params.has("theme")) setTheme(selection(entry, "theme", themes));
         if (params.has("rail")) toggleRail(selection(entry, "rail") === "collapsed");
         if (params.has("compare")) savePreference("ostrom-analytics-compare", selection(entry, "compare"));
+        function setting(key, label, description, options, current, save) {
+          let value = current;
+          const controls = segments(options, value, (next) => {
+            value = next;
+            save(value);
+            updateFilters(entry, { [key]: value });
+          }, label, "seg wide");
+          const field = preferenceField(label, description, controls);
+          attachFilterClear(entry, { keys: [key], desktop: field, label, reset: () => controls.children[0].click(),
+            isChanged: () => value !== options[0][0] });
+          return field;
+        }
         pane.append(...(mobile ? [] : [el("h2", settingsSections.appearance, "section-heading")]), group("div", "card",
-          preferenceField("Display mode", "", segments([["system", "System"], ["light", "Light"], ["dark", "Dark"]],
-            theme, (value) => { setTheme(value); updateFilters(entry, { theme: value }); }, "Display mode", "seg wide")),
-          preferenceField("Desktop sidebar", "Left navigation rail on desktop",
-            segments([["expanded", "Expanded"], ["collapsed", "Collapsed"]],
-              byId("app").classList.contains("collapsed") ? "collapsed" : "expanded",
-              (value) => { toggleRail(value === "collapsed"); updateFilters(entry, { rail: value }); }, "Desktop sidebar", "seg wide")),
-          preferenceField("Compare prior period", "", segments([["on", "On"], ["off", "Off"]],
-            preference("ostrom-analytics-compare") === "off" ? "off" : "on",
-            (value) => { savePreference("ostrom-analytics-compare", value); updateFilters(entry, { compare: value }); }, "Compare prior period", "seg wide")),
+          setting("theme", "Display mode", "", [["system", "System"], ["light", "Light"], ["dark", "Dark"]], theme, setTheme),
+          setting("rail", "Desktop sidebar", "Left navigation rail on desktop", [["expanded", "Expanded"], ["collapsed", "Collapsed"]],
+            byId("app").classList.contains("collapsed") ? "collapsed" : "expanded", (value) => toggleRail(value === "collapsed")),
+          setting("compare", "Compare prior period", "", [["on", "On"], ["off", "Off"]],
+            preference("ostrom-analytics-compare") === "off" ? "off" : "on", (value) => savePreference("ostrom-analytics-compare", value)),
           group("div", "settings-field", el("strong", "Time zone"), el("span", viewerTimeZone),
             el("span", "Used for Home and Analytics daily buckets", "description"))));
       } else if (active === "health") {
@@ -7989,59 +8090,34 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     updateClearFilters(entry);
   }
   function updateClearFilters(entry) {
-    if (!entry.clearControls) return;
-    const surface = surfaceFilters(entry.hash);
-    const params = hashParams(entry.hash);
-    const settingsChanged = surface[0] === "settings" && (theme !== "system"
-      || byId("app").classList.contains("collapsed") || preference("ostrom-analytics-compare") === "off");
-    const filters = surface[0] === "analytics" ? ["range", "compare", "from", "to", "filter"] : Object.keys(surface[1]);
-    const changed = settingsChanged || Boolean(route(entry.hash).topologySlug)
-      || filters.some((key) => {
-        const value = surface[1][key];
-        return (params.get(key) ?? (key === "tab" ? surface[2] : null) ?? value) !== value;
-      });
-    for (const control of entry.clearControls) control.hidden = !changed;
+    for (const update of entry.filterClears?.values() ?? []) update();
   }
-  function mountClearFilters(entry, contentPicker) {
-    const surface = surfaceFilters(entry.hash);
-    if (!surface) return;
-    const reset = () => {
-      if (surface[0] === "analytics") {
-        entry.resetAnalyticsRange();
-        return;
-      }
-      if (surface[0] === "settings") {
-        setTheme("system");
-        toggleRail(false);
-        savePreference("ostrom-analytics-compare", "on");
-      }
-      try { localStorage.removeItem(filterStorageKey(surface[0])); } catch { /* Storage is optional. */ }
-      entry.hash = surface[0] === "settings" && phoneQuery?.matches ? "#settings/appearance" : `#${surface[0]}`;
-      writeRoute("replaceState");
-      renderPage(true);
-    };
-    const picker = contentPicker ?? analyticsTopbar?.filterPicker;
+  function attachFilterClear(entry, { keys, reset, desktop, picker, label, isChanged }) {
+    if (!entry) return;
     const clear = button("Clear", reset, "btn-ghost");
-    entry.clearControls = [clear];
+    clear.setAttribute("aria-label", `Clear ${label}`);
+    let desktopClear = clear;
+    let menuClear;
     if (picker) {
-      clear.setAttribute("role", "menuitem");
-      clear.tabIndex = -1;
-      picker.items.push(clear);
-      picker.menu.append(clear);
-
-      const desktopClear = button("Clear", reset, "btn-ghost");
-      const filters = group("details", "clear-filters desktop-only", el("summary", "Filters"), desktopClear);
-      entry.clearControls.push(filters);
-      if (entry.desktopFilterPanel) entry.desktopFilterPanel.append(filters);
-      else view.prepend(filters);
-    } else if (entry.filterPanel) {
-      entry.filterPanel.append(clear);
-    } else {
-      const filters = group("details", "clear-filters", el("summary", "Filters"), clear);
-      entry.clearControls.push(filters);
-      view.prepend(filters);
+      menuClear = addPickerClear(picker, reset);
+      const summary = el("summary", "Filters");
+      summary.setAttribute("aria-label", `${label} reset`);
+      desktopClear = group("details", "clear-filters desktop-only", summary, clear);
     }
-    updateClearFilters(entry);
+    desktop.append(desktopClear);
+    function update() {
+      const defaults = surfaceFilters(entry.hash)[1];
+      const changed = isChanged ? isChanged() : keys.some((key) => selection(entry, key) !== defaults[key]);
+      desktopClear.hidden = !changed;
+      if (!changed && picker) desktopClear.open = false;
+      if (menuClear) menuClear.hidden = !changed;
+    }
+    entry.filterClears.set(keys.join(","), update);
+    update();
+  }
+  function attachSegmentClear(entry, key, { desktop, picker, choose }, reset) {
+    attachFilterClear(entry, { keys: [key], desktop, picker, label: desktop.getAttribute("aria-label"),
+      reset: reset ?? (() => choose(surfaceFilters(entry.hash)[1][key])) });
   }
   function pageEntry(hash, origin) {
     const { page, slug, topologySlug } = route(hash);
@@ -8262,15 +8338,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         render: renderStatus,
       }] };
       activeView = mountingView = snapshot;
-      let contentPicker;
-      if (selected.slug) contentPicker = laneDetail(view, { ...selected, entry });
+      entry.filterClears = new Map();
+      if (selected.slug) laneDetail(view, { ...selected, entry });
       else if (selected.key) adoptionDetail(view, selected);
       else ({ home: overviewView, decisions: decisionsView, lanes: lanesView, analytics: analyticsView,
         factory: factoryView, adoption: adoptionView, system: systemView, control: controlView, settings: settingsView,
         orchestration: orchestrationView,
       })[selected.page](view, { ...selected, entry });
       mountingView = undefined;
-      mountClearFilters(entry, contentPicker);
       renderCached(snapshot);
       void refreshView();
     }
