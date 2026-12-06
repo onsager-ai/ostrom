@@ -67,6 +67,7 @@ function invalidValue(value: unknown, schema: JsonSchema, field: string): string
         return `${field} must be a finite ${schema.type}`;
       }
       if (schema.minimum !== undefined && value < schema.minimum) return `${field} must be at least ${schema.minimum}`;
+      if (schema.maximum !== undefined && value > schema.maximum) return `${field} must be at most ${schema.maximum}`;
       if (schema.exclusiveMinimum !== undefined && value <= schema.exclusiveMinimum) return `${field} must be greater than ${schema.exclusiveMinimum}`;
       break;
     case "boolean":

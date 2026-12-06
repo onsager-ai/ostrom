@@ -19,7 +19,7 @@ import {
 } from "./api.ts";
 import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, pageViewTableRows, publishedPostLines, syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
 import type { KirznerCollectionOptions } from "./adoption.ts";
-import { buildCliRegistry } from "./capabilities.ts";
+import { buildCliRegistry, capabilities } from "./capabilities.ts";
 import { remoteTransport } from "./cli-transport.ts";
 import type { SshRunner } from "./cli-transport.ts";
 import { defaultConnectorT3TokenPath, defaultHostsConfigPath, loadAdoptionProducts, loadAdoptionTokens,
@@ -31,6 +31,7 @@ import { startPlatformDashboard } from "./dashboard.ts";
 import { pollGitHubPrs, syncTrackedRepoMerges } from "./github-observer.ts";
 import { defaultNativeT3DbPath, readNativeT3OwnerInteractions } from "./owner-interactions.ts";
 import { SemonCliSpendSource, querySemonTeamRollups, refreshSpendSnapshots } from "./spend.ts";
+import type { readLaneDetail } from "./lane-detail.ts";
 import { isDigestWindow } from "./digest.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
 import { dryRunSemonAnalytics } from "./semon-api.ts";
@@ -39,12 +40,81 @@ import { startStatusMcp } from "./status-mcp.ts";
 import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from "./status-mcp-oauth.ts";
 import { PlatformNotFoundError, PlatformStore } from "./store.ts";
 import { T3HostSupervisor } from "./t3-supervisor.ts";
-import type { AdoptionSummary, DecisionAudit, DecisionVerification, Goal, Lane, LaneCheckinResponse, PeersMarkdownResponse } from "./types.ts";
+import type { AdoptionSummary, DecisionAudit, DecisionVerification, Goal, Lane, LaneCheckinResponse, PeersMarkdownResponse, GitHubPrCheck, Run, T3ThreadPr, LaneCheckpoint, JsonValue } from "./types.ts";
 
 const { commands, aliases, remoteCommands, renderUsage: usage } = buildCliRegistry();
 
 type Call = (method: Parameters<PlatformApiClient["request"]>[0], path: string, body?: unknown) => Promise<unknown>;
-type Result = { data: unknown; exitCode?: number; text?: string };
+type Result = { data: unknown; exitCode?: number; text?: string; read?: boolean };
+
+const readCommands = new Set(capabilities.flatMap(({ mode, cli }) => mode === "read" && "command" in cli ? [cli.command] : []));
+const defaultReadBytes = 20_480;
+const listLimit = "20";
+
+function tsv(rows: readonly (readonly unknown[])[]): string {
+  return rows.map((row) => row.map((cell) => String(cell ?? "").replace(/[\t\r\n]+/g, " ")).join("\t")).join("\n");
+}
+
+function shortenText(value: string, budget: number): string {
+  const suffix = "…";
+  return new TextDecoder().decode(Buffer.from(value).subarray(0, budget - Buffer.byteLength(suffix))).replace(/\uFFFD$/, "") + suffix;
+}
+
+function byteLength(value: JsonValue): number {
+  return Buffer.byteLength(JSON.stringify(value));
+}
+
+// Keep complete list entries where they fit and preserve the shape of summary objects.
+function fitReadJson(value: JsonValue, budget: number): JsonValue {
+  if (byteLength(value) <= budget) return value;
+  if (typeof value === "string") {
+    let prefix = value.slice(0, budget);
+    while (byteLength(prefix + "…") > budget && prefix.length > 0) prefix = prefix.slice(0, Math.floor(prefix.length / 2));
+    return budget >= 5 ? prefix.toWellFormed() + "…" : "";
+  }
+  if (Array.isArray(value)) {
+    const rows: JsonValue[] = [];
+    let remaining = budget - 2;
+    for (const row of value) {
+      const size = byteLength(row) + Number(rows.length > 0);
+      if (size > remaining) break;
+      rows.push(row);
+      remaining -= size;
+    }
+    return rows.length === 0 && value.length > 0 && budget >= 6 ? [fitReadJson(value[0]!, budget - 2)] : rows;
+  }
+  if (value === null || typeof value !== "object") return null;
+
+  const reduced = { ...value };
+  let excess = byteLength(reduced) - budget;
+  while (excess > 0) {
+    const entries = Object.entries(reduced);
+    const [key, field] = entries.reduce((best, entry) => byteLength(entry[1]) > byteLength(best[1]) ? entry : best);
+    const size = byteLength(field);
+    if (size <= 4) return null;
+    const fitted = fitReadJson(field, Math.max(4, size - excess));
+    reduced[key] = fitted;
+    excess -= size - byteLength(fitted);
+  }
+  return reduced;
+}
+
+function cliOutput(result: Result, json: boolean, bounded: boolean): { output: string; shortened: boolean } {
+  const output = json ? JSON.stringify(result.data) : result.text ?? inspect(result.data, { depth: null, colors: false });
+  if (!bounded || Buffer.byteLength(output) < defaultReadBytes) return { output, shortened: false };
+  return {
+    output: json ? JSON.stringify(fitReadJson(JSON.parse(output) as JsonValue, defaultReadBytes - 1))
+      : shortenText(output, defaultReadBytes - 1),
+    shortened: true,
+  };
+}
+
+type CompactHealth = {
+  generatedAt: string; build: { shortSha: string | null }; hostCount: number; unhealthyHosts: number;
+  activeRuns: number; pendingDecisions: number; openAlerts: number;
+  availability24h: { uptimePct: number | null }; spendAvailable: boolean;
+  hosts: { hostId: string; connectionState: string; lastReconciledAt: string | null }[];
+};
 
 const pilotAttemptBatchLimit = 512 * 1024;
 const decisionAuditIdPattern = /^audit_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -148,6 +218,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
       const name = equals < 0 ? arg : arg.slice(0, equals);
       const switchFlag = name === "--dry-run" || name === "--browser" || name === "--posts-only" || name === "--pages-only" ||
         name === "--stdin-json" || name === "--pilot-attempts" || name === "--unread" || name === "--include-expired" || name === "--include-parked" ||
+        name === "--active" || name === "--all" || name === "--full" ||
         (name === "--summary" && factoryAnalytics) || name === "--local";
       const value = equals < 0 ? (switchFlag ? "" : argv[++index]) : arg.slice(equals + 1);
       if (switchFlag && equals >= 0) throw new UsageError(`${name} takes no value`);
@@ -353,7 +424,7 @@ function callLaneFeedSelf(call: Call, command: LaneFeedCommand, request: Record<
     if (limit !== undefined && typeof limit !== "string") throw new UsageError("limit must be text");
     if (includeExpired !== undefined && typeof includeExpired !== "boolean") throw new UsageError("includeExpired must be boolean");
     return call("GET", withQuery("/v1/announcements", {
-      callerThread: request.callerThread, unread: "true", includeExpired: includeExpired ? "true" : undefined, limit,
+      callerThread: request.callerThread, unread: "true", includeExpired: includeExpired ? "true" : undefined, limit: limit ?? listLimit,
     }));
   }
   throw new UsageError("--stdin-json action must be create, list, or read with an id");
@@ -467,6 +538,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     throw new UsageError("--scope-id requires a safe ID");
   };
   const id = encodeURIComponent(operand);
+  const limit = optional("limit") ?? listLimit;
   switch (command) {
     case "adoption summary": {
       const data = await call("GET", "/v1/adoption") as AdoptionSummary;
@@ -491,8 +563,18 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       }
       return { data, text: sections.join("\n\n") || "No adoption snapshots yet." };
     }
-    case "status":
-      return { data: await call("GET", "/v1/health/summary") };
+    case "status": {
+      if (flags.has("--full")) return { data: await call("GET", "/v1/health/summary") };
+      const data = await call("GET", "/v1/health/summary?compact=true") as CompactHealth;
+      return { data, text: tsv([
+        ["Generated", data.generatedAt], ["Build", data.build.shortSha],
+        ["Hosts", data.hostCount], ["Unhealthy hosts", data.unhealthyHosts], ["Active runs", data.activeRuns],
+        ["Pending decisions", data.pendingDecisions], ["Open alerts", data.openAlerts],
+        ["Availability 24h (%)", data.availability24h.uptimePct], ["Spend available", data.spendAvailable],
+        ["Host", "Connection", "Last reconciled"],
+        ...data.hosts.map(({ hostId, connectionState, lastReconciledAt }) => [hostId, connectionState, lastReconciledAt]),
+      ]) };
+    }
     case "digest": {
       const window = optional("window") ?? "01:00Z";
       if (!isDigestWindow(window)) throw new UsageError("--window must be 01:00Z, 13:00Z or weekly");
@@ -533,20 +615,22 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     }
     case "checkpoint-self --stdin-json":
       return { data: await callLaneFeedSelf(call, "checkpoint-self", await readCallerRequest(stdin, env)) };
-    case "announcement-self --stdin-json":
-      return { data: await callLaneFeedSelf(call, "announcement-self", await readCallerRequest(stdin, env)) };
+    case "announcement-self --stdin-json": {
+      const request = await readCallerRequest(stdin, env);
+      return { data: await callLaneFeedSelf(call, "announcement-self", request), read: request.action === "list" };
+    }
     case "checkpoint list":
       return { data: await call("GET", withQuery("/v1/checkpoints", {
-        lane: optional("lane"), kind: optional("kind"), since: optional("since"), limit: optional("limit"),
+        lane: optional("lane"), kind: optional("kind"), since: optional("since"), limit,
       })) };
     case "announcement list":
       return { data: await call("GET", withQuery("/v1/announcements", {
         lane: optional("lane"), unread: flags.has("--unread") ? "true" : undefined,
-        includeExpired: flags.has("--include-expired") ? "true" : undefined, limit: optional("limit"),
+        includeExpired: flags.has("--include-expired") ? "true" : undefined, limit,
       })) };
     case "decision list":
       return { data: await call("GET", withQuery("/v1/decisions", {
-        status: optional("status"), authority: optional("authority"), urgency: optional("urgency"), laneId: await laneId(),
+        status: optional("status"), authority: optional("authority"), urgency: optional("urgency"), laneId: await laneId(), limit,
       })) };
     case "decision show":
       return { data: await call("GET", `/v1/decisions/${id}`) };
@@ -592,11 +676,19 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         ownerAgentId: optional("owner-agent"),
       }) };
     case "lane list":
-      return { data: await call("GET", "/v1/lanes") };
+      return { data: await call("GET", withQuery("/v1/lanes", { limit })) };
     case "lane show":
       return { data: await call("GET", `/v1/lanes/${id}`) };
-    case "lane detail":
-      return { data: await call("GET", `/v1/lanes/${id}/detail`) };
+    case "lane detail": {
+      const data = await call("GET", withQuery(`/v1/lanes/${id}/detail`, { limit: optional("limit") ?? "10" })) as
+        ReturnType<typeof readLaneDetail> & { activeRunCount: number; openPrCount: number; checkpoints: LaneCheckpoint[] };
+      return { data, text: tsv([
+        ["Lane", data.lane.slug, data.lane.status], ["Goal", data.goal?.statement ?? "—"],
+        ["Active runs", data.activeRunCount], ["Open PRs", data.openPrCount],
+        ["Recent checkpoints", "Kind", "Summary"],
+        ...data.checkpoints.map(({ createdAt, kind, summary }) => [createdAt, kind, summary]),
+      ]) };
+    }
     case "lane update":
       return { data: await call("PUT", `/v1/lanes/${id}`, {
         name: optional("name"), status: optional("status"), ownerAgentId: optional("owner-agent"),
@@ -621,7 +713,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     }
     case "lane checkin": {
       const data = await call("GET", withQuery("/v1/lanes/checkin", {
-        silentHours: optional("silent-hours"), includeParked: flags.has("--include-parked") ? "true" : undefined,
+        silentHours: optional("silent-hours"), includeParked: flags.has("--include-parked") ? "true" : undefined, limit,
       })) as LaneCheckinResponse;
       const header = ["Lane", "Role", "Status", "Inactive / threshold", "Runs", "Owner decisions", "Alerts", "Context"];
       const rows = data.lanes.map(({ lane, silentHours, thresholdHours, isSilent, activeRuns, pendingOwnerDecisions, openAlerts, context }) => [
@@ -631,9 +723,9 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       return { data, text: [header, ...rows].map((row) => row.join("\t")).join("\n") };
     }
     case "lane nudges":
-      return { data: await call("GET", withQuery("/v1/lanes/nudges", { silentHours: optional("silent-hours") })) };
+      return { data: await call("GET", withQuery("/v1/lanes/nudges", { silentHours: optional("silent-hours"), limit })) };
     case "roster peers": {
-      const data = await call("GET", "/v1/roster/peers") as PeersMarkdownResponse;
+      const data = await call("GET", withQuery("/v1/roster/peers", { limit })) as PeersMarkdownResponse;
       return { data, text: data.markdown.trimEnd() };
     }
     case "goal get": {
@@ -658,7 +750,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     case "goal complete":
       return { data: await call("POST", `/v1/lanes/${id}/goal/complete`, goalFields("complete", flags)) };
     case "goal audit":
-      return { data: await call("GET", withQuery("/v1/goals/audit", { lane: optional("lane") })) };
+      return { data: await call("GET", withQuery("/v1/goals/audit", { lane: optional("lane"), limit })) };
     case "goal-self set":
       return { data: await callGoalSelf(call, goalSelfRequest("set", operand, flags)) };
     case "goal-self complete":
@@ -677,7 +769,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     case "run link-semon":
       return { data: await call("PUT", `/v1/runs/${id}/semon-session`, { sessionUid: required("session-uid") }) };
     case "budget list":
-      return { data: await call("GET", "/v1/budgets") };
+      return { data: await call("GET", withQuery("/v1/budgets", { limit })) };
     case "spend summary":
       return { data: await call("GET", withQuery("/v1/spend/summary", {
         scopeKind: optional("scope"), scopeId: scopeId(), period: optional("period"), source: optional("source"),
@@ -693,7 +785,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     case "spend pricing-pilot":
       return { data: await call("GET", "/v1/spend/pricing-pilot") };
     case "semon parity":
-      return { data: await call("GET", withQuery("/v1/semon/parity", { kind: optional("kind"), limit: optional("limit") })) };
+      return { data: await call("GET", withQuery("/v1/semon/parity", { kind: optional("kind"), limit })) };
     case "factory sync-merges": {
       const days = parseNumber(optional("days"), "days") ?? 21;
       if (!Number.isSafeInteger(days) || days < 1) throw new UsageError("--days must be a positive integer");
@@ -712,7 +804,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       return { data: await call("GET", "/v1/policy/rules") };
     case "policy events":
       return { data: await call("GET", withQuery("/v1/policy/events", {
-        rule: optional("rule"), lane: optional("lane"), limit: optional("limit"),
+        rule: optional("rule"), lane: optional("lane"), limit,
       })) };
     case "semon analytics":
       return { data: await call("GET", "/v1/semon/analytics") };
@@ -725,36 +817,50 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       return { data: await call("GET", "/v1/owner-interactions") };
     case "pilot-attempts list":
       return { data: await call("GET", withQuery("/v1/pilot-attempts", {
-        host: optional("host"), jobKind: optional("job-kind"), tier: optional("tier"), bucket: optional("bucket"), days: optional("days"),
+        host: optional("host"), jobKind: optional("job-kind"), tier: optional("tier"), bucket: optional("bucket"), days: optional("days"), limit,
       })) };
     case "adoption detail":
       return { data: await call("GET", withQuery("/v1/adoption/detail", { kind: required("kind"), key: required("key") })) };
     case "host list":
-      return { data: await call("GET", "/v1/hosts") };
+      return { data: await call("GET", withQuery("/v1/hosts", { limit })) };
     case "wait list":
-      return { data: await call("GET", "/v1/waits") };
+      return { data: await call("GET", withQuery("/v1/waits", { limit })) };
     case "pr list":
-      return { data: await call("GET", "/v1/prs") };
-    case "github-pr list":
-      return { data: await call("GET", "/v1/github/prs") };
+    case "github-pr list": {
+      const query = { state: optional("state") ?? "open", lane: optional("lane"), limit: optional("limit") ?? "50" };
+      if (command === "pr list") {
+        const data = await call("GET", withQuery("/v1/prs", query)) as T3ThreadPr[];
+        return { data, text: tsv([["Repo", "#", "State", "Thread", "Title"],
+          ...data.map(({ repository, number, state, threadId, title }) => [repository, number, state, threadId, title])]) };
+      }
+      const data = await call("GET", withQuery("/v1/github/prs", query)) as (GitHubPrCheck & { state: string })[];
+      return { data, text: tsv([["Repo", "#", "State", "Checks", "Head"],
+        ...data.map(({ repository, number, state, rollupState, headSha }) => [repository, number, state, rollupState, headSha?.slice(0, 12)])]) };
+    }
     case "agent list":
-      return { data: await call("GET", "/v1/agents") };
-    case "run list":
-      return { data: await call("GET", "/v1/runs") };
+      return { data: await call("GET", withQuery("/v1/agents", { limit })) };
+    case "run list": {
+      if (flags.has("--active") && flags.has("--all")) throw new UsageError("choose either --active or --all");
+      const data = await call("GET", withQuery("/v1/runs", {
+        active: flags.has("--all") ? undefined : "true", lane: optional("lane"), limit: optional("limit") ?? "50",
+      })) as Run[];
+      return { data, text: tsv([["Run", "Lane", "Status", "Started", "Model"],
+        ...data.map(({ id, laneId, status, startedAt, model }) => [id, laneId, status, startedAt, model])]) };
+    }
     case "m4 host list":
-      return { data: await call("GET", "/v1/m4/hosts") };
+      return { data: await call("GET", withQuery("/v1/m4/hosts", { limit })) };
     case "reminder sync":
       if (!flags.has("--stdin-json")) throw new UsageError("reminder sync requires --stdin-json");
       return { data: await call("POST", "/v1/reminders/sync", parseJson(await text(stdin), "stdin-json")) };
     case "reminder list":
-      return { data: await call("GET", withQuery("/v1/reminders", { source: optional("source") })) };
+      return { data: await call("GET", withQuery("/v1/reminders", { source: optional("source"), limit })) };
     case "friction add":
       return { data: await call("POST", "/v1/friction", {
         kind: required("kind"), summary: required("summary"), ruleCode: optional("rule"), laneId: await laneId(),
         dueDate: optional("due-date"), retroDate: optional("retro-date"),
       }) };
     case "friction list":
-      return { data: await call("GET", withQuery("/v1/friction", { status: optional("status"), kind: optional("kind") })) };
+      return { data: await call("GET", withQuery("/v1/friction", { status: optional("status"), kind: optional("kind"), limit })) };
     case "friction update":
       return { data: await call("PATCH", `/v1/friction/${encodeURIComponent(operand)}`, {
         status: optional("status"), kind: optional("kind"), dueDate: optional("due-date"), retroDate: optional("retro-date"),
@@ -1222,7 +1328,11 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       } else {
         result = await execute(call, command, operand, flags, stdin, env);
       }
-      stdout.write(`${json ? JSON.stringify(result.data) : result.text ?? inspect(result.data, { depth: null, colors: false })}\n`);
+      const isRead = result.read || readCommands.has(command);
+      const bounded = isRead && !flags.has("--full") && !flags.has("--limit");
+      const { output, shortened } = cliOutput(result, json, bounded);
+      stdout.write(`${output}\n`);
+      if (shortened) stderr.write("Read output shortened to 20 KiB. Use filters to narrow the results.\n");
       return result.exitCode ?? 0;
     } finally {
       store?.close();

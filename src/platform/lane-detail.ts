@@ -60,7 +60,7 @@ type TimelineKind = "goal_updated" | "goal_completed" | "decision_created" | "de
   | "policy_alert" | "pr_wake" | "pr_merged";
 
 export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, aliases = store.displayConfig.repoAliases,
-  threadContexts?: readonly ThreadContextMetric[]) {
+  threadContexts?: readonly ThreadContextMetric[], limit?: number) {
   const timestamp = now.getTime();
   const timeLimit = timestamp + clockGraceMs;
   const recent = (at: string | null, days: number) => {
@@ -125,6 +125,23 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, alia
   }
   timeline.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const context = findThreadContext(threadContexts, lane.ownerHost, lane.ownerThreadId);
-  return { lane, goal, currentWeekGoal, goalHistory, prs, activeRuns, recentAgents, spend, decisions, alerts, friction,
-    timeline: timeline.slice(0, 25), context };
+  if (limit === undefined) {
+    return { lane, goal, currentWeekGoal, goalHistory, prs, activeRuns, recentAgents, spend, decisions, alerts, friction,
+      timeline: timeline.slice(0, 25), context };
+  }
+  return {
+    lane, goal, currentWeekGoal, spend, context,
+    goalHistory: goalHistory.slice(0, limit),
+    prs: prs.slice(0, limit),
+    activeRuns: activeRuns.slice(0, limit),
+    activeRunCount: activeRuns.length,
+    openPrCount: prs.filter(({ state }) => state === "open").length,
+    recentAgents: recentAgents.sort((a, b) => (b.lastSeenAt ?? "").localeCompare(a.lastSeenAt ?? "")).slice(0, limit),
+    decisions: decisions.slice(0, limit),
+    alerts: alerts.slice(0, limit),
+    friction: friction.slice(0, limit),
+    timeline: timeline.slice(0, limit),
+    checkpoints: store.listCheckpoints({ laneSlug: lane.slug, limit }),
+    policyEvents: store.listPolicyEvents({ laneId: lane.id, limit }),
+  };
 }

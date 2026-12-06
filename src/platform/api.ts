@@ -34,7 +34,7 @@ import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError
 import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
-  RecordFrictionInput, SetGoalInput, SetLaneRosterInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
+  PrReadFilter, RecordFrictionInput, SetGoalInput, SetLaneRosterInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
 } from "./store.ts";
 import { startTelegramLoopback, type TelegramLoopbackOptions } from "./telegram-loopback.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
@@ -249,6 +249,30 @@ function feedLimit(query: URLSearchParams): number | undefined {
   return Number(limit);
 }
 
+function readLimit(query: URLSearchParams, max = 200): number | undefined {
+  const limit = feedLimit(query);
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > max)) {
+    throw new PlatformValidationError(`limit must be an integer from 1 to ${max}`);
+  }
+  return limit;
+}
+
+function readLaneFilter(store: PlatformStore, query: URLSearchParams) {
+  const slug = query.get("lane");
+  if (slug === null) return undefined;
+  const lane = store.getLaneBySlug(slug);
+  if (lane === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
+  return lane;
+}
+
+function readPrFilter(store: PlatformStore, query: URLSearchParams): PrReadFilter {
+  const state = query.get("state");
+  if (state !== null && state !== "all" && state !== "open" && state !== "closed" && state !== "merged") {
+    throw new PlatformValidationError("state must be open, closed, merged, or all");
+  }
+  return { state: state === null || state === "all" ? undefined : state, lane: readLaneFilter(store, query), limit: readLimit(query) };
+}
+
 function querySwitch(query: URLSearchParams, key: string): boolean {
   const value = query.get(key);
   if (value === null || value === "false" || value === "0") return false;
@@ -340,7 +364,7 @@ async function dispatch(
   }
   if (get && route === "/v1/m4/hosts") {
     const now = new Date();
-    const hosts = store.listOrchestratorHosts(now.getTime()).map((host) => ({
+    const hosts = store.listOrchestratorHosts(now.getTime()).slice(0, readLimit(query)).map((host) => ({
       ...host, capabilities: m4?.control.hostCapabilities(host) ?? [],
       connectorConnected: m4?.control.connectorConnected(host) ?? false,
     }));
@@ -358,10 +382,14 @@ async function dispatch(
       }),
     });
   }
-  if (get && route === "/v1/hosts") return ok(store.listT3HostStates());
-  if (get && route === "/v1/waits") return ok(store.listOpenT3Waits());
-  if (get && route === "/v1/prs") return ok(store.listT3ThreadPrs());
-  if (get && route === "/v1/github/prs") return ok(store.listGitHubPrChecks());
+  if (get && route === "/v1/hosts") return ok(store.listT3HostStates(readLimit(query)));
+  if (get && route === "/v1/waits") return ok(store.listOpenT3Waits(undefined, undefined, readLimit(query)));
+  if (get && route === "/v1/prs") return ok(store.listT3ThreadPrs(undefined, undefined, readPrFilter(store, query)));
+  if (get && route === "/v1/github/prs") {
+    const filter = readPrFilter(store, query);
+    return ok(query.has("state") || filter.lane !== undefined || filter.limit !== undefined
+      ? store.listGitHubPrChecks({ ...filter, includeState: true }) : store.listGitHubPrChecks());
+  }
   if (post && route === "/v1/github/merged-prs") {
     const { prs } = await body<{ prs: GitHubMergedPrInput[] }>();
     return ok({ mergedUpserted: store.upsertGitHubMergedPrs(prs) });
@@ -400,7 +428,7 @@ async function dispatch(
       return ok(store.listPilotAttempts({
         hostId: query.get("host") ?? undefined, jobKind: query.get("jobKind") ?? undefined,
         tier: query.get("tier") ?? undefined, bucket: query.get("bucket") ?? undefined,
-        days: days === null ? undefined : Number(days),
+        days: days === null ? undefined : Number(days), limit: readLimit(query),
       }));
     }
   }
@@ -518,6 +546,21 @@ async function dispatch(
     const zone = calendarZone(query.get("tz") ?? undefined);
     const now = new Date();
     const generatedAt = now.toISOString();
+    if (querySwitch(query, "compact")) {
+      const allHosts = store.listT3HostStates();
+      const availability = await readouts.readAvailability(now);
+      const spend = readSpendSummary(store, { scopeKind: "team", scopeId: null, period: "monthly", source: "semon" }, now);
+      return ok({
+        generatedAt, build: readouts.build, hostCount: allHosts.length,
+        hosts: allHosts.slice(0, 25).map(({ hostId, connectionState, lastReconciledAt }) => ({
+          hostId, connectionState, lastReconciledAt,
+        })),
+        unhealthyHosts: allHosts.filter(({ connectionState }) =>
+          ["stale", "disconnected", "auth_expired"].includes(connectionState)).length,
+        ...store.countHealthItems(),
+        availability24h: availability.window24h, spendAvailable: spend.preferredUsd !== null,
+      });
+    }
     const [availability, hostMetrics, qualityAudits] = await Promise.all([
       readouts.readAvailability(now), readouts.readHostMetrics(now),
       readouts.qualityAuditsConfigured ? readouts.readQualityAudits() : undefined,
@@ -578,7 +621,7 @@ async function dispatch(
       const ids = query.getAll("ids").flatMap((batch) => batch.split(","));
       if (ids.includes("")) throw new PlatformValidationError("ids must be a comma-separated list of decision IDs");
       query.delete("ids");
-      const filter = Object.fromEntries(query) as DecisionFilter;
+      const filter = { ...Object.fromEntries(query), limit: readLimit(query) } as DecisionFilter;
       return ok(store.listDecisions(ids.length === 0 ? filter : { ...filter, ids }));
     }
     if (post) return created(store.createDecision(await body<CreateDecisionInput>()));
@@ -632,7 +675,7 @@ async function dispatch(
     }
   }
   if (route === "/v1/lanes") {
-    if (get) return ok(store.listLanes());
+    if (get) return ok(store.listLanes(readLimit(query)));
     if (post) return created(store.createLane(await body<CreateLaneInput>()));
   }
   if (route === "/v1/lanes/checkin" || route === "/v1/lanes/nudges") {
@@ -644,9 +687,15 @@ async function dispatch(
     const now = new Date();
     const hostMetrics = await readouts.readHostMetrics(now);
     const options = { now, silentHours, threadContexts: hostMetrics?.threadContexts ?? [] };
-    return ok(route === "/v1/lanes/checkin" ? store.readLaneCheckin({ ...options, includeParked }) : store.readLaneNudgeCandidates(options));
+    const limit = readLimit(query);
+    if (route === "/v1/lanes/checkin") {
+      const result = store.readLaneCheckin({ ...options, includeParked });
+      return ok({ ...result, lanes: result.lanes.slice(0, limit) });
+    }
+    const result = store.readLaneNudgeCandidates(options);
+    return ok({ ...result, candidates: result.candidates.slice(0, limit) });
   }
-  if (get && route === "/v1/roster/peers") return ok(store.renderPeersMarkdown());
+  if (get && route === "/v1/roster/peers") return ok(store.renderPeersMarkdown(new Date(), readLimit(query)));
   if (get && route === "/v1/goals") {
     const slug = query.get("lane");
     if (slug === null) return ok(store.listGoals());
@@ -656,10 +705,10 @@ async function dispatch(
   }
   if (get && route === "/v1/goals/audit") {
     const slug = query.get("lane");
-    if (slug === null) return ok(store.listGoalAuditEvents());
+    if (slug === null) return ok(store.listGoalAuditEvents(undefined, readLimit(query)));
     const entry = store.getLaneBySlug(slug);
     if (entry === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
-    return ok(store.listGoalAuditEvents(entry.id));
+    return ok(store.listGoalAuditEvents(entry.id, readLimit(query)));
   }
   if (post && route === "/v1/goals/audit-drift") {
     const input = await body<{ dryRun?: boolean; judgeConfig?: string }>();
@@ -709,7 +758,7 @@ async function dispatch(
     if (get && laneAction === "detail") {
       const now = new Date();
       const hostMetrics = await readouts.readHostMetrics(now);
-      const detail = readLaneDetail(store, entry, now, store.displayConfig.repoAliases, hostMetrics?.threadContexts);
+      const detail = readLaneDetail(store, entry, now, store.displayConfig.repoAliases, hostMetrics?.threadContexts, readLimit(query, 100));
       if (detail.goal?.metricSource !== "ostrom:uptime_24h") return ok(detail);
       const availability = await readouts.readAvailability(now);
       const measuredMetric = store.evaluateGoalMetricSource(detail.goal, {
@@ -745,9 +794,9 @@ async function dispatch(
     }));
   }
   if (post && route === "/v1/reminders/sync") return ok(store.syncDigestReminders(await body<SyncDigestRemindersInput>()));
-  if (get && route === "/v1/reminders") return ok(store.listDigestReminders(query.get("source") ?? undefined));
+  if (get && route === "/v1/reminders") return ok(store.listDigestReminders(query.get("source") ?? undefined, readLimit(query)));
   if (route === "/v1/friction") {
-    if (get) return ok(store.listFriction(Object.fromEntries(query) as { status?: FrictionStatus; kind?: FrictionKind }));
+    if (get) return ok(store.listFriction({ ...Object.fromEntries(query) as { status?: FrictionStatus; kind?: FrictionKind }, limit: readLimit(query) }));
     if (post) return created(store.recordFriction(await body<RecordFrictionInput>()));
   }
   const friction = /^\/v1\/friction\/([^/]+)$/.exec(route);
@@ -755,16 +804,22 @@ async function dispatch(
     return ok(store.updateFriction(decodeURIComponent(friction[1]), await body<UpdateFrictionInput>()));
   }
   if (route === "/v1/budgets") {
-    if (get) return ok(store.listBudgets());
+    if (get) return ok(store.listBudgets(readLimit(query)));
     if (put) return ok(store.upsertBudget(await body<UpsertBudgetInput>()));
   }
-  if (get && route === "/v1/agents") return ok(store.listAgents());
+  if (get && route === "/v1/agents") return ok(store.listAgents(undefined, readLimit(query)));
   const semonLink = /^\/v1\/runs\/([^/]+)\/semon-session$/.exec(route);
   if (put && semonLink?.[1] !== undefined) {
     const { sessionUid } = await body<{ sessionUid: string }>();
     return ok(store.linkRunSemonSession(decodeURIComponent(semonLink[1]), sessionUid));
   }
-  if (get && route === "/v1/runs") return ok(store.listRuns());
+  if (get && route === "/v1/runs") {
+    const active = query.get("active");
+    if (active !== null && active !== "true" && active !== "false") throw new PlatformValidationError("active must be true or false");
+    return ok(store.listRuns({
+      active: active === null ? undefined : active === "true", lane: readLaneFilter(store, query), limit: readLimit(query),
+    }));
+  }
   throw new PlatformNotFoundError("route not found");
 }
 
