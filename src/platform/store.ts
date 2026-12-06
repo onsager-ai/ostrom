@@ -1141,8 +1141,13 @@ type AnalyticsTotals = Record<AnalyticsTotalField, number> & {
   costPerGoalDone: number | null; costPerMergedPr: number | null; interactionsPerMergedPr: number | null;
 };
 
+function latestPricedObservation(rows: readonly SpendBucketRollup[]): string | null {
+  return rows.reduce<string | null>((latest, { pricedUsd, observedAt }) =>
+    Number.isFinite(pricedUsd) && (latest === null || observedAt > latest) ? observedAt : latest, null);
+}
+
 function factorySpendValues(spend: Pick<SpendBucketRollup, "pricedUsd" | "pricedSteps" | "unpricedSteps"> | undefined, completedGoals: number, mergedPrs: number) {
-  const pricedUsd = spend?.pricedSteps ? spend.pricedUsd : null;
+  const pricedUsd = spend?.pricedSteps && Number.isFinite(spend.pricedUsd) ? spend.pricedUsd : null;
   return { pricedUsd, pricedSteps: spend?.pricedSteps ?? null, unpricedSteps: spend?.unpricedSteps ?? null,
     costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, completedGoals),
     costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, mergedPrs) };
@@ -3674,18 +3679,20 @@ export class PlatformStore {
       WHERE granularity = ? AND source = 'semon' AND bucket >= ? AND bucket <= ?`, granularity, first, last);
   }
 
-  private factoryUtcSpendSeries(first: string, last: string, now: number): FactorySpendBucket[] {
+  private factoryUtcSpendSeries(first: string, last: string, now: number) {
     const from = new Date(first).toISOString();
     const to = new Date(offsetDay(last, 1)).toISOString();
     const merges = new Map(this.factoryMergeBuckets(from, to, 10).map(({ bucket, count }) => [bucket, count]));
     const goals = new Map(this.factoryGoalBuckets(from, to, 10).map(({ bucket, count }) => [bucket, count]));
     const spendRows = new Map(this.factorySpendRows("day", first, last).map((row) => [row.bucket, row]));
-    return dayBuckets(Date.parse(from), Date.parse(to), calendarZone()).map(({ bucket, until }) => {
+    const series: FactorySpendBucket[] = dayBuckets(Date.parse(from), Date.parse(to), calendarZone()).map(({ bucket, until }) => {
       const mergedPrs = merges.get(bucket) ?? 0;
       const completedGoals = goals.get(bucket) ?? 0;
       return { bucket, label: bucket.slice(5), partial: until > now, mergedPrs, completedGoals,
         ...factorySpendValues(spendRows.get(bucket), completedGoals, mergedPrs) };
     });
+    const observedAt = latestPricedObservation([...spendRows.values()].filter((row) => row.pricedSteps > 0));
+    return { series, observedAt };
   }
 
   private analyticsTodaySpend(now: number): AnalyticsSummary["cost"]["todayCompare"] {
@@ -3755,10 +3762,13 @@ export class PlatformStore {
       const todayHourRows = todayHourStart < todayHourEnd
         ? this.factorySpendRows("hour", hourKey(todayHourStart), hourKey(todayHourEnd - hourMs))
           .filter((row) => zone.day(Date.parse(`${row.bucket}:00:00Z`)) === localToday) : [];
-      const pricedTodayHours = todayHourRows.filter((row) => row.pricedUsd !== null && Number.isFinite(row.pricedUsd));
+      const pricedTodayHours = todayHourRows.filter((row) => Number.isFinite(row.pricedUsd));
+      const pricedTodayDay = pricedTodayHours.length === 0
+        ? this.factorySpendRows("day", utcDay(now), utcDay(now)).find((row) => Number.isFinite(row.pricedUsd)) : undefined;
       const todayPricedUsd = pricedTodayHours.length > 0
         ? pricedTodayHours.reduce((sum, row) => sum + row.pricedUsd!, 0)
-        : this.factorySpendRows("day", utcDay(now), utcDay(now)).find((row) => row.pricedUsd !== null && Number.isFinite(row.pricedUsd))?.pricedUsd ?? null;
+        : pricedTodayDay?.pricedUsd ?? null;
+      const todayObservedAt = pricedTodayDay?.observedAt ?? latestPricedObservation(pricedTodayHours);
       const todayTimeZone = pricedTodayHours.length > 0 ? timeZone : "UTC";
       const todaySpendDate = pricedTodayHours.length > 0 ? localToday : utcDay(now);
       const spendHourStart = firstWholeHour(start);
@@ -3774,8 +3784,9 @@ export class PlatformStore {
       for (const row of spendRows) {
         const bucket = localDays ? zone.day(Date.parse(`${row.bucket}:00:00Z`)) : row.bucket;
         const prior = spendByBucket.get(bucket);
+        const pricedUsd = Number.isFinite(row.pricedUsd) ? row.pricedUsd : null;
         spendByBucket.set(bucket, {
-          pricedUsd: row.pricedUsd === null && prior?.pricedUsd == null ? null : (row.pricedUsd ?? 0) + (prior?.pricedUsd ?? 0),
+          pricedUsd: pricedUsd === null && prior?.pricedUsd == null ? null : (pricedUsd ?? 0) + (prior?.pricedUsd ?? 0),
           pricedSteps: row.pricedSteps + (prior?.pricedSteps ?? 0),
           unpricedSteps: row.unpricedSteps + (prior?.unpricedSteps ?? 0),
         });
@@ -3832,15 +3843,16 @@ export class PlatformStore {
       } : missingInteractions;
       const mergedPrs = sum("mergedPrs");
       const completedGoals = sum("completedGoals");
-      let spendSeries: FactorySpendBucket[] | undefined;
+      let utcSpend: ReturnType<PlatformStore["factoryUtcSpendSeries"]> | undefined;
       if (utcSpendFallback) {
         // Price and output use the same full UTC days when only UTC day rollups are available.
         const utc = calendarZone();
         const utcToday = Date.parse(utcDay(now));
         const utcBuckets = range === "custom" ? dayBuckets(start, end, utc)
           : dayBuckets(utcToday - (buckets.length - 1) * dayMs, utcToday + dayMs, utc);
-        spendSeries = this.factoryUtcSpendSeries(utcBuckets[0]!.bucket, utcBuckets.at(-1)!.bucket, now);
+        utcSpend = this.factoryUtcSpendSeries(utcBuckets[0]!.bucket, utcBuckets.at(-1)!.bucket, now);
       }
+      const spendSeries = utcSpend?.series;
       const spendBuckets = spendSeries ?? series;
       const sumSpend = (key: "pricedSteps" | "unpricedSteps" | "pricedUsd" | "completedGoals" | "mergedPrs") =>
         spendBuckets.reduce((total, row) => total + (row[key] ?? 0), 0);
@@ -3851,6 +3863,10 @@ export class PlatformStore {
       const bucketsWithSpend = spendBuckets.filter((item) => item.pricedSteps !== null).length;
       const bucketsMissingSpend = spendBuckets.length - bucketsWithSpend;
       const pricedUsd = spendBuckets.some((item) => item.pricedUsd !== null) ? sumSpend("pricedUsd") : null;
+      const pricedBuckets = new Set(series.filter((item) => item.pricedUsd !== null).map((item) => item.bucket));
+      const observedAt = pricedUsd === null ? null : utcSpend ? utcSpend.observedAt
+        : latestPricedObservation(spendRows.filter((row) =>
+          pricedBuckets.has(localDays ? zone.day(Date.parse(`${row.bucket}:00:00Z`)) : row.bucket)));
       const ownerResponses = interactionsAvailable ? sum("typedMessages") + sum("cardAnswers") + sum("secretSaved") : null;
       const missingSince = !interactionsAvailable && source === "native_t3"
         ? this.get<{ lastSyncedAt: string | null }>("SELECT min(last_synced_at) AS lastSyncedAt FROM owner_interaction_source")?.lastSyncedAt ?? null
@@ -3879,12 +3895,12 @@ export class PlatformStore {
         ...(spendSeries ? { spendSeries } : {}),
         s5BaselinePerDay: promptBaseline?.perDay ?? null, s5BaselineLabel: promptBaseline?.label ?? null,
         s5BaselinePerBucket: promptBaseline === null ? null : hourly ? round1(promptBaseline.perDay / 24) : promptBaseline.perDay,
-        spend: { rollupPaused: spendRollupPaused(), observedAt: this.latestMeteredSpendAt(), pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
+        spend: { rollupPaused: spendRollupPaused(), observedAt, todayObservedAt, pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
           costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, spendGoals),
           costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, spendMergedPrs),
           bucketsWithSpend, bucketsMissingSpend, partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0,
           ...(pricedUsd === null || spendGoals === 0 ? {
-            missingReason: pricedUsd === null ? "Not computed yet" : "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08",
+            missingReason: pricedUsd === null ? "Unavailable" : "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08",
             missingSince: null } : {}) },
         ...(hourly ? { hourlyAvailable: allObserved } : {}),
         ownerInteractionsPerUnit: { ...totals, mergedPrs, completedGoals, ownerResponses,
@@ -3943,8 +3959,8 @@ export class PlatformStore {
           // Compare both periods on UTC day rollups when only one has a full set of hourly rows.
           const firstUtc = range === "custom" ? utcDay(fromMs) : offsetDay(utcDay(now), 1 - current.series.length);
           const lastUtc = range === "custom" ? utcDay(Date.parse(to) - 1) : utcDay(now);
-          currentSpend = current.spendSeries ?? this.factoryUtcSpendSeries(firstUtc, lastUtc, now);
-          priorSpend = prior.spendSeries ?? this.factoryUtcSpendSeries(offsetDay(firstUtc, -daysBack), offsetDay(lastUtc, -daysBack), now);
+          currentSpend = current.spendSeries ?? this.factoryUtcSpendSeries(firstUtc, lastUtc, now).series;
+          priorSpend = prior.spendSeries ?? this.factoryUtcSpendSeries(offsetDay(firstUtc, -daysBack), offsetDay(lastUtc, -daysBack), now).series;
         }
         costDelta = analyticsCostCompleteDelta(currentSpend, priorSpend, daysBack, today);
       }
@@ -4316,14 +4332,6 @@ export class PlatformStore {
   latestSemonSpendRollupAt(): string | null {
     return this.get<{ observedAt: string | null }>(
       "SELECT max(observed_at) AS observedAt FROM spend_rollup WHERE source = 'semon'")?.observedAt ?? null;
-  }
-
-  latestMeteredSpendAt(): string | null {
-    return this.get<{ observedAt: string | null }>(`SELECT max(observedAt) AS observedAt FROM (
-      SELECT max(observed_at) AS observedAt FROM spend_rollup WHERE source = 'semon' AND scope_kind = 'team'
-      UNION ALL
-      SELECT max(observed_at) AS observedAt FROM spend_bucket_rollup WHERE source = 'semon'
-    )`)?.observedAt ?? null;
   }
 
   markSemonRefreshFailed(sessionUids: readonly string[]): void {

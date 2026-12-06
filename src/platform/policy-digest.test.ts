@@ -127,6 +127,7 @@ test("the daily digest displays additive estimate views and pricing methods on t
 
 test("the daily digest leads with billing modes and retains unit costs and quota headroom", (t) => {
   const now = "2026-12-02T13:00:00.000Z";
+  const bucketObservedAt = "2026-12-02T11:20:00.000Z";
   const store = PlatformStore.open(":memory:", { now: () => now });
   t.after(() => store.close());
   const report = semonDigestCostWithBillingHeadline();
@@ -135,13 +136,13 @@ test("the daily digest leads with billing modes and retains unit costs and quota
   store.recordSemonDigestCost({ ...report, antigravity_quota,
     eod_projection: { ...report.eod_projection, note: "End-of-day cash-burn projection $288 at the current rate." } });
   const digest = () => generateOwnerDigest(store, { window: "13:00Z", now });
-  assert.match(digest().markdown, /\*\*Estimated cost per goal done\*\* · n\/a/);
+  assert.match(digest().markdown, /\*\*Estimated cost per goal done\*\* · n\/a \(7-day Analytics Cost\) · rollup paused \(no rollup recorded\)/);
 
   store.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon", ...spendWindow("daily", now),
     observedAt: now, sessionCount: 1, unpricedCount: 0, incompleteCount: 0, usdEst: 24,
     sourceReportedUsd: null, billedUsd: null, coverage: "partial", snapshotId: null, asOf: null,
     buckets: [{ bucket: "2026-12-02", granularity: "day", source: "semon", pricedUsd: 24,
-      pricedSteps: 1, unpricedSteps: 0, observedAt: now }] });
+      pricedSteps: 1, unpricedSteps: 0, observedAt: bucketObservedAt }] });
   assert.match(digest().markdown, /\*\*Estimated cost per goal done\*\* · n\/a/);
   const lane = store.createLane({ name: "Delivery", slug: "delivery" });
   store.setGoal({ laneId: lane.id, statement: "Ship the API", metricName: "Releases", metricTarget: 1, weeklyPlan: [] });
@@ -153,7 +154,7 @@ test("the daily digest leads with billing modes and retains unit costs and quota
   assert.equal(plans, "- **Subscription plan cost** · Google AI Ultra $250/mo ($8.06/day) · Copilot price not recorded · Kiro price not recorded · Codex price not recorded" + ` · as of ${report.generated_at_utc}, rollup paused`);
   assert.equal(usage, "- **Subscription usage (list-equivalent value)** · Antigravity $135.62 vs $118.25/day · Codex $162.79 vs $150.33/day · Copilot $0 vs unavailable · Kiro $6.77–$110.47" + ` · as of ${report.generated_at_utc}, rollup paused`);
   assert.equal(store.readFactoryMetricsForRange({ range: "7d" }, now).spend.costPerGoalDone, 24);
-  assert.equal(goalCost, "- **Estimated cost per goal done** · $24.00 (7-day Analytics Cost)" + ` · as of ${report.generated_at_utc}, rollup paused`);
+  assert.equal(goalCost, "- **Estimated cost per goal done** · $24.00 (7-day Analytics Cost)" + ` · as of ${bucketObservedAt}, rollup paused`);
   assert.match(markdown, /\*\*Estimated cost per merged PR\*\*/);
   assert.ok(markdown.includes("**Quota headroom** · Copilot: 98.1% used (1.9% remaining) until 2027-01-01"
     + " · Kiro: 733.53 / 10,000 credits used (7.3%) until 2027-01-01"

@@ -21,6 +21,7 @@ import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
 import type { readSemonAnalytics } from "./semon-api.ts";
 import { semonCompletenessFixture } from "./semon-api.fixture.ts";
+import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
 import type { AnalyticsSummary, AnalyticsSummaryResponse, FactoryResponse, SpendBucketRollup } from "./types.ts";
@@ -2401,7 +2402,7 @@ test("Analytics switches between four accessible panels with shared range contro
   assert.equal(browser.focused, tabs[1]);
   assert.equal(cost.querySelector(".analytics-controls"), rangeControls);
   assert.deepEqual(cost.querySelectorAll(".analytics-multiple").map(({ dataset }) => dataset.metric), ["pricedUsd", "costPerGoalDone"]);
-  assert.match(previewText(cost), /Metered Spend.*Cost per goal done No prior period Not measured yet Not computed yet/);
+  assert.match(previewText(cost), /Metered Spend — Unavailable.*Cost per goal done — Unavailable/);
   assert.doesNotMatch(previewText(cost), /Drivers|Overview|Normalized/);
   for (const index of [2, 3, 0]) {
     tabs[index]?.events.get("click")?.();
@@ -2640,7 +2641,7 @@ test("Analytics KPI cards explain unavailable values", async (t) => {
   assert.match(previewText(panels[0]!), /Interactions \/ merged PR.*— No merged PRs in this range/);
   for (const card of missing) {
     const detail = card.querySelector(".kpi-foot")?.textContent ?? "";
-    assert.match(detail, /No |Not computed yet|not synced|Waiting for |has not synced/);
+    assert.match(detail, /Unavailable|No |not synced|Waiting for |has not synced/);
   }
 });
 
@@ -3325,7 +3326,7 @@ test("Analytics Quality shows feedback, checkpoint health, daemon alerts and aud
   assert.match(staleAudit, /Stale · 8d ago Latest audit is 8d old \(exceeds 7d limit\)/);
   assert.doesNotMatch(staleAudit, /within 7d limit/);
   const liveSpend = cost!.querySelector(".live-semon-spend")!;
-  assert.match(previewText(liveSpend), /Semon snapshot 2643.*\$74\.12.*\$52\.65.*96\.4%.*3\.6% unpriced \(360 of 10,360 steps unpriced; below 5% alert cap\)/);
+  assert.match(previewText(liveSpend), /Semon API snapshot 2643 · as of 2026-12-04 14:16Z.*\$74\.12.*\$52\.65.*96\.4%.*3\.6% unpriced \(360 of 10,360 steps unpriced; below 5% alert cap\)/);
 });
 
 test("Analytics shows saved Semon checkpoints and spend during an isolated outage and clears the notices on recovery", async (t) => {
@@ -3355,11 +3356,11 @@ test("Analytics shows saved Semon checkpoints and spend during an isolated outag
     await browserTurn();
   }
 
-  assert.match(spend(), /Semon snapshot 2643/);
+  assert.match(spend(), /Semon API snapshot 2643/);
   assert.match(previewText(checkpoints()), /4\/4 active healthy/);
   unavailable = true;
   await refresh();
-  assert.match(spend(), /Semon snapshot 2643 Showing saved Semon spend · Updated\s+just now\s+· live update unavailable/);
+  assert.match(spend(), /Semon API snapshot 2643 · as of .* Showing saved Semon spend · Updated\s+just now\s+· live update unavailable/);
   assert.match(previewText(checkpoints()), /4\/4 active healthy.*Showing saved Semon checkpoints · Updated\s+just now\s+· live update unavailable/);
   assert.equal(checkpoints().querySelector(".pill")?.className, "pill warn");
   now += 61_000;
@@ -3373,7 +3374,7 @@ test("Analytics shows saved Semon checkpoints and spend during an isolated outag
     ...checkpointSnapshot, sources: [{ ...checkpointSnapshot.sources[0]!, status: "quiet", pendingBacklog: 0 }],
   } };
   await refresh();
-  assert.match(spend(), /Semon snapshot 2644/);
+  assert.match(spend(), /Semon API snapshot 2644/);
   assert.doesNotMatch(spend(), /Showing saved Semon spend/);
   assert.equal(checkpoints().querySelector(".pill")?.className.trim(), "pill");
   assert.match(previewText(checkpoints()), /Quiet · 1 source All 1 checkpoint source is quiet \(no recent activity\)/);
@@ -3404,8 +3405,21 @@ test("an unconfigured Semon integration shows optional states and generic plan a
   assert.match(previewText(delivery!), /Daily average/);
   assert.doesNotMatch(previewText(delivery!), /Dotted line/);
   assert.match(previewText(cost!), /Semon · Not connected \(optional\)/);
+  assert.doesNotMatch(previewText(cost!), /Live Semon Spend & Pricing Coverage/);
   assert(cost!.querySelectorAll("h2").some(({ textContent }) => textContent === "Plan allocation"));
   assert.match(previewText(quality!), /Semon: Not connected \(optional\)/);
+
+  const connected = await previewFunctions(true, (path) => {
+    if (path === "/v1/semon/analytics") return { snapshots: [], completeness: {}, spend: null, checkpoints: null, tasks: null };
+    if (path === "/v1/dashboard" || path === "/v1/health/summary") {
+      return { ...Object(fixture.responseFor(path)), hasSemonDigest: false, sourceFreshness: [{ group: "semon" }] };
+    }
+    return fixture.responseFor(path);
+  }, { hash: "#analytics/cost", globals: fixture.globals });
+  await browserTurn();
+  const connectedCost = analyticsPanelsOf(connected.element("view"))[1];
+  assert.match(previewText(connectedCost!), /Live Semon Spend & Pricing Coverage No live Semon spend snapshot synced yet\./);
+  assert.doesNotMatch(previewText(connectedCost!), /\$52\.65/);
 });
 
 test("Analytics distinguishes an uncached Semon outage from a successful empty snapshot", async (t) => {
@@ -3792,7 +3806,7 @@ test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", a
     const resource = path.split("?")[0]!;
     if (resource === "/v1/factory") {
       const factory = Object(fixture.responseFor(path));
-      return { ...factory, spend: { ...factory.spend, pricedUsd: 123.45, costPerGoalDone: null,
+      return { ...factory, spend: { ...factory.spend, todayObservedAt: now, pricedUsd: 123.45, costPerGoalDone: null,
         missingReason: "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08" },
         todayPricedUsd, todayTimeZone: "Asia/Shanghai", todaySpendDate: "2026-12-04", spendSeries: [
         { bucket: "2026-12-03", pricedUsd: 250, costPerGoalDone: 125 },
@@ -3895,7 +3909,7 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   assert.match(tiles.children[2]?.className ?? "", /pulse-tile-cost pulse-tile-wide/);
   const stats = () => view.querySelectorAll(".pulse-stat-tile");
   assert.deepEqual(stats().map(previewText),
-    ["Today's spend — Not computed yet", "Owner interactions 7 today",
+    ["Today's spend — Unavailable", "Owner interactions 7 today",
       "Failing open PRs — GitHub PR checks have not synced yet", "Active & blocked lanes 0 0 blocked",
       "Weekly goals hit — No goals due in this range", "Ostrom uptime 99.9% 24h"]);
   assert.equal(stats()[1]?.href, "#analytics?range=today&target=interactions");
@@ -3959,46 +3973,22 @@ test("Home fills six compact metric tiles using already fetched data", async () 
   assert.match(html, /\.pulse-stat-tile \{[^}]*min-height: 60px; padding: 8px 12px;[^}]*font-size: 15px/);
 });
 
-test("missing and stale zero today spend show the last rollup instead of zero spend", async () => {
-  const fixture = operationsFixture();
-  const now = Date.parse("2026-12-03T17:00:00Z");
-  class FixedDate extends Date { static override now() { return now; } }
-  for (const { todayPricedUsd, observedAt } of [
-    { todayPricedUsd: null, observedAt: "2026-12-03T12:00:00Z" },
-    { todayPricedUsd: 0, observedAt: "2026-12-03T10:00:00Z" },
-  ]) {
-    const browser = await previewFunctions(true, (path) => {
-      const basePath = path.split("?")[0];
-      if (basePath === "/v1/dashboard") return { generatedAt: new Date(now).toISOString(), waits: [],
-        sourceFreshness: [], spend: { observedAt, asOf: observedAt, windows: [] } };
-      if (basePath === "/v1/factory") return { ...Object(fixture.responseFor(path)), todayPricedUsd,
-        todayTimeZone: "UTC", todaySpendDate: "2026-12-03", spend: { pricedUsd: null, costPerGoalDone: null } };
-      return fixture.responseFor(path);
-    }, { hash: "#home", globals: { Date: FixedDate } });
-    await browserTurn();
-    const homeSpend = browser.element("view").querySelectorAll(".pulse-stat-tile")[0];
-    const lastRollup = `${observedAt.replace("T", " ").slice(0, 16)} UTC`;
-    assert.equal(previewText(homeSpend!), `Today's spend — Not computed yet · last rollup ${lastRollup}`);
-    assert.doesNotMatch(previewText(browser.element("view")), /No metered spend|Today's spend \$0\.00/);
-  }
-});
-
 test("Home and Analytics Cost use the metered rollup clock independently of Semon completeness", async (t) => {
   const now = "2026-12-06T17:00:00.000Z";
   for (const { name, observedAt, asOf, todayPricedUsd, missing, initialObservedAt } of [
     { name: "stale zero with fresh completeness", observedAt: "2026-12-06T10:00:00.000Z",
-      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: 0, missing: "Not computed yet · last rollup 2026-12-06 10:00 UTC" },
+      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: 0, missing: true },
     { name: "fresh zero with stale completeness", observedAt: "2026-12-06T16:45:00.000Z",
       asOf: "2026-12-06T10:00:00.000Z", todayPricedUsd: 0, missing: null },
     { name: "same-day replacement retains the estimate and advances the metered clock",
       initialObservedAt: "2026-12-06T10:00:00.000Z", observedAt: "2026-12-06T16:45:00.000Z",
       asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: 0, missing: null },
     { name: "no metered rollup with fresh completeness", observedAt: undefined,
-      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: null, missing: "Not computed yet" },
+      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: null, missing: true },
     { name: "current rollup without buckets or a dashboard estimate", observedAt: "2026-12-06T10:00:00.000Z",
-      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: null, missing: "Not computed yet · last rollup 2026-12-06 10:00 UTC" },
+      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: null, missing: true },
     { name: "prior-day rollup without buckets or a dashboard estimate", observedAt: "2026-12-05T23:00:00.000Z",
-      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: null, missing: "Not computed yet · last rollup 2026-12-05 23:00 UTC" },
+      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: null, missing: true },
   ]) {
     await t.test(name, async (subtest) => {
       subtest.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
@@ -4046,8 +4036,9 @@ test("Home and Analytics Cost use the metered rollup clock independently of Semo
         spend: { asOf?: string; observedAt?: string; windows: { key: string; until: string }[] };
       };
       assert.equal(dashboard.spend.asOf, asOf);
-      assert.equal(dashboard.spend.observedAt, observedAt);
-      assert.equal(Object.hasOwn(dashboard.spend, "observedAt"), observedAt !== undefined);
+      const dailyObservedAt = observedAt?.slice(0, 10) === now.slice(0, 10) ? observedAt : undefined;
+      assert.equal(dashboard.spend.observedAt, dailyObservedAt);
+      assert.equal(Object.hasOwn(dashboard.spend, "observedAt"), dailyObservedAt !== undefined);
       const todayFactory = await get("/v1/factory?range=today") as FactoryResponse;
       assert.equal(todayFactory.todayPricedUsd, todayPricedUsd);
       if (initialObservedAt) {
@@ -4068,8 +4059,9 @@ test("Home and Analytics Cost use the metered rollup clock independently of Semo
       const view = browser.element("view");
       const homeSpend = view.querySelectorAll(".pulse-stat-tile").find((node) => previewText(node).startsWith("Today's spend"));
       assert(homeSpend);
-      const paused = observedAt ? `as of ${observedAt.slice(0, 16).replace("T", " ")}Z, rollup paused` : "rollup paused";
-      if (missing) assert.equal(previewText(homeSpend), `Today's spend — ${missing}`);
+      const paused = dailyObservedAt ? `as of ${dailyObservedAt.slice(0, 16).replace("T", " ")}Z, rollup paused` : "rollup paused";
+      const todayPaused = todayFactory.spend.todayObservedAt ? paused : "rollup paused";
+      if (missing) assert.equal(previewText(homeSpend), `Today's spend — Unavailable · ${todayPaused}`);
       else assert.match(previewText(homeSpend), /^Today's spend \$0\.00 Exact-priced only/);
       browser.click(homeSpend);
       await browserTurn();
@@ -4084,12 +4076,12 @@ test("Home and Analytics Cost use the metered rollup clock independently of Semo
       const metered = card("Metered Spend");
       for (const cell of [today, metered]) {
         assert.equal(cell.querySelector(".kpi-val")?.textContent, missing ? "—" : "$0.00");
-        if (!missing) assert.doesNotMatch(previewText(cell), /Not computed yet/);
+        if (!missing) assert.doesNotMatch(previewText(cell), /Unavailable/);
       }
       if (missing) {
-        assert.equal(previewText(today), `Today's spend — ${missing}`);
-        assert.equal(previewText(metered), `Metered Spend — ${missing} · Today · UTC · ${paused}`);
-        assert.equal(previewText(card("Cost per goal done")), `Cost per goal done — ${missing}`);
+        assert.equal(previewText(today), `Today's spend — Unavailable · ${todayPaused}`);
+        assert.equal(previewText(metered), `Metered Spend — Unavailable · Today · UTC · ${todayPaused}`);
+        assert.equal(previewText(card("Cost per goal done")), `Cost per goal done — Unavailable · ${todayPaused}`);
       } else {
         assert.match(previewText(metered), /Exact-priced only · Today · UTC/);
       }
@@ -4535,7 +4527,7 @@ test("Factory reports monthly cap, all budgets, and spend coverage", async () =>
   const text = previewText(view);
   for (const expected of ["team-cap", "lane · platform-id · lane-cap · weekly", "disabled", "Estimated USD $125.00",
     "Reported USD $119.00", "Billed USD $120.00", "Coverage partial", "3 unpriced steps across 2 sessions", "4 unlinked runs",
-    "No priced sessions", "Semon not enabled on this host"]) assert(text.includes(expected), expected);
+    "No priced sessions", "Unavailable"]) assert(text.includes(expected), expected);
 });
 
 test("Lanes counts tracked and linked PR merges on the viewer's local day", async () => {
@@ -5879,19 +5871,19 @@ test("Factory tracks each source once across health and all spend periods", asyn
   assert.equal(age.getAttribute("href"), "#system?tab=hosts&target=source%3Asemon%3Aclaude");
 });
 
-test("Analytics flags today's spend estimate only when its asOf is over six hours old", async () => {
+test("Analytics flags today's spend estimate only when its observation is over six hours old", async () => {
   const { responseFor } = operationsFixture();
   const now = "2026-12-03T09:00:00.000Z";
   class FixedDate extends Date {
     static override now() { return Date.parse(now); }
   }
   const windows = dashboardSpendWindows(now).map((window) => ({ ...window, usdEst: 12, methodShares: null }));
-  for (const [asOf, label] of [
+  for (const [observedAt, label] of [
     ["2026-12-03T03:00:00.000Z", "Today (Dec 3 UTC, partial) · as of 03:00Z"],
     ["2026-12-03T02:59:59.999Z", "Today (Dec 3 UTC, partial) · as of 02:59Z · stale"],
   ] as const) {
     const browser = await previewFunctions(true, (path) => path === "/v1/dashboard"
-      ? { generatedAt: now, waits: [], sourceFreshness: [], spend: { asOf, observedAt: now, windows } }
+      ? { generatedAt: now, waits: [], sourceFreshness: [], spend: { asOf: now, observedAt, windows } }
       : responseFor(path), { hash: "#analytics", globals: { Date: FixedDate } });
     await browserTurn();
     const view = browser.element("view");
@@ -5955,7 +5947,7 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   const [, spend, quality, adoption] = analyticsPanelsOf(view);
   assert(spend && quality && adoption);
   tabs[1]?.events.get("click")?.();
-  assert.match(previewText(spend), /Today's spend — Not computed yet.*Metered Spend — Not computed yet/);
+  assert.match(previewText(spend), /Today's spend — Unavailable.*Metered Spend — Unavailable/);
   assert.doesNotMatch(previewText(spend), /Projected Today \(EOD\)|\$1,\d{3}(?:\.\d{2})?/);
   assert.doesNotMatch(previewText(spend), /7d rollup/);
   assert.match(previewText(spend), /Yesterday \(Nov 30, final\) \$14\.00/);
@@ -5969,7 +5961,7 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   assert(health && !health.open);
   assert.match(previewText(health), /^All Rollup Windows & Data Health/);
   health.open = true;
-  assert.match(previewText(spend), /Google AI Ultra · plan allocation \$300\/mo · \$8\.06\/day · \$0\.29 today/);
+  assert.match(previewText(spend), /Plan allocation Plan allocation unavailable\./);
   assert.match(previewText(health), /Semon · Claude Coverage unverified · Fixture coverage unverified Updated 5h ago/);
   assert.match(previewText(health), /Semon · Kiro Coverage unverified · Fixture route unverified/);
   assert.match(previewText(health), /Semon · Codex Updated 6m ago/);
@@ -6099,7 +6091,7 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
       const range = query.get("range");
       if (range === "24h" || range === "today") return { ...baseFactory, range, granularity: "hour", timeZone: "Asia/Shanghai",
         spendTimeZone: "Asia/Shanghai", series: hourly, spendSeries: undefined,
-        spend: { ...baseFactory.spend, pricedUsd: 5 } };
+        spend: { ...baseFactory.spend, pricedUsd: 5, observedAt: "2026-12-03T09:00:00Z" } };
       if (query.get("from")) return { ...baseFactory, range: "custom", granularity: "day", series: historical,
         spendSeries: undefined, spend: { ...baseFactory.spend, pricedUsd: 20 } };
       return { ...baseFactory, range: "7d", granularity: "day", series: daily, spendSeries: undefined,
@@ -7234,5 +7226,99 @@ test("rollup spend views label paused figures with their UTC observation time", 
       const text = previewText(view);
       assert.equal(text.includes("as of 2026-12-06 05:50Z, rollup paused"), rollupPaused, hash);
     }
+  }
+});
+
+test("spend views preserve each backing source's observation time and availability", async (t) => {
+  const times = spendObservationFixture;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(times.now) });
+  for (const scenario of ["unequal", "missing", "empty"] as const) {
+    await t.test(scenario, async (subtest) => {
+      const store = PlatformStore.open(":memory:", { now: () => times.now });
+      subtest.after(() => store.close());
+      seedSpendObservation(store, scenario);
+      const unequal = scenario === "unequal";
+      const respond = async (path: string) => {
+        const response = await dispatchPlatformRequest(store, "GET", path, async () => undefined);
+        if (scenario === "missing" && path === "/v1/semon/analytics") {
+          // The UI tolerates missing totals independently of Semon's current required-number contract.
+          const { spend, ...data } = response.body as ReturnType<typeof readSemonAnalytics>;
+          return { ...data, spend: { ...spend, totals: { today: { metered_exact_usd: null } } } };
+        }
+        return response.body;
+      };
+      for (const hash of ["#home", "#analytics/cost?range=7d", "#factory", "#lane/release-engineering?tab=activity"]) {
+        const pending: Promise<unknown>[] = [];
+        const browser = await previewFunctions(true, (path) => {
+          const response = respond(path);
+          pending.push(response);
+          return response;
+        }, { hash, timeZone: "UTC", globals: { Date } });
+        await browserTurn();
+        await Promise.all(pending);
+        await browserTurn();
+        const view = browser.element("view");
+        const text = previewText(view);
+        if (hash === "#home") {
+          const todayTile = view.querySelectorAll(".pulse-stat-tile")[0];
+          assert(todayTile, text || browser.element("snapshot-banner").textContent);
+          const today = previewText(todayTile);
+          const goal = previewText(view.querySelector(".pulse-tile-cost")!);
+          if (unequal) {
+            assert.match(today, /Today's spend \$52\.65 .*as of 2026-12-04 11:10Z, rollup paused/);
+            assert.match(goal, /\$52\.65 .*as of 2026-12-04 11:20Z, rollup paused/);
+          } else {
+            assert.equal(today, "Today's spend — Unavailable · rollup paused");
+            assert.match(goal, /Unavailable · rollup paused/);
+          }
+        } else if (hash.startsWith("#analytics")) {
+          const cost = analyticsPanelsOf(view)[1];
+          assert(cost, text || browser.element("snapshot-banner").textContent);
+          const healthCard = cost.querySelector(".data-health");
+          assert(healthCard, text);
+          const health = previewText(healthCard);
+          const charts = cost.querySelectorAll(".analytics-multiple").map(previewText);
+          const kpis = previewText(cost.querySelector(".kpi-grid")!);
+          if (unequal) {
+            assert.match(kpis, /Today's spend .*\$52\.65 .*11:10Z.*Metered Spend .*\$52\.65 .*11:20Z/);
+            assert.match(charts[0]!, /Exact-priced only · UTC · as of 2026-12-04 11:20Z/);
+            assert.match(charts[1]!, /as of 2026-12-04 11:20Z/);
+            assert.match(health, /Today .*as of 2026-12-04 10:20Z, rollup paused \$52\.65/);
+            assert.match(previewText(cost), /Spend by Lane .*report generated 2026-12-04 13:40 UTC/);
+            assert.doesNotMatch(previewText(cost), /12:20Z|14:19Z/);
+          } else {
+            assert.match(kpis, /Today's spend — Unavailable · rollup paused.*Metered Spend — Unavailable · 7d · UTC · rollup paused.*Cost per goal done — Unavailable · rollup paused/);
+            assert.match(charts[0]!, /Unavailable · UTC · rollup paused/);
+            assert.match(charts[1]!, /Unavailable · rollup paused/);
+            assert.doesNotMatch(charts[0]!, /Exact-priced only|synced/);
+            assert.match(health, /Today .*rollup paused Unavailable/);
+            assert.doesNotMatch(health, /as of|\bunpriced\b|\$/);
+            assert.match(previewText(cost), /Spend by Lane Spend digest unavailable\..*Top Models Spend digest unavailable\..*By Route & Access Spend digest unavailable\..*Plan allocation Plan allocation unavailable\./);
+          }
+          if (scenario === "empty") {
+            assert.match(previewText(cost), /Semon · Not connected \(optional\)/);
+            assert.doesNotMatch(previewText(cost), /\$52\.65/);
+          }
+          else {
+            const live = previewText(cost.querySelector(".live-semon-spend")!);
+            assert.match(live, /Semon API snapshot 12 · as of 2026-12-04 14:18Z/);
+            if (!unequal) assert.match(live, /Last 24h Unavailable .*Today Unavailable/);
+          }
+        } else if (hash === "#factory") {
+          if (unequal) {
+            assert.match(text, /as of 2026-12-04 11:20Z, rollup paused/);
+            assert.match(text, /Today \$52\.65 as of 2026-12-04 10:20Z, rollup paused/);
+            assert.match(text, /Month \$0\.00 as of 2026-12-04 12:20Z, rollup paused/);
+          } else {
+            assert.match(text, /Today — Unavailable · rollup paused.*This Week — Unavailable · rollup paused.*Month — Unavailable · rollup paused/);
+            assert.doesNotMatch(text, /as of .*rollup paused/);
+          }
+        } else {
+          assert.match(text, unequal ? /This week · \$17\.00 · .*as of 2026-12-03 13:20Z, rollup paused/
+            : /This week · Unavailable · rollup paused/);
+          assert.doesNotMatch(text, /12:20Z|This week · — · unknown/);
+        }
+      }
+    });
   }
 });

@@ -209,21 +209,25 @@ export function digestCostLines(
   });
   const previousDate = date === asOf.slice(0, 10) ? "" : ", prior-date snapshot";
   const headline = report.billing_headline;
-  const goalCost = headline === undefined ? null : store.readFactoryMetricsForRange({ range: "7d" }, asOf).spend.costPerGoalDone;
+  const factory7dSpend = headline === undefined ? null : store.readFactoryMetricsForRange({ range: "7d" }, asOf).spend;
+  const goalCost = factory7dSpend?.costPerGoalDone ?? null;
+  const goalCostSuffix = spendRollupPaused() ? ` · ${pausedRollupLabel(factory7dSpend?.observedAt ?? undefined)}` : "";
   return [
     ...(headline === undefined ? [] : [
-      ...billingHeadlineLines(headline, date, clean),
-      `**Estimated cost per goal done** · ${goalCost === null ? "n/a" : usd(goalCost)} (7-day Analytics Cost)`,
+      ...billingHeadlineLines(headline, date, clean).map((line) => line + suffix),
+      `**Estimated cost per goal done** · ${goalCost === null ? "n/a" : usd(goalCost)} (7-day Analytics Cost)${goalCostSuffix}`,
     ]),
-    [`**Tokens & estimated USD** · ${date} UTC${previousDate} vs prior 7-day daily average · ${usageText(report.by_lane, true)}`,
-      `Lanes (${byLane.join(" · ") || "none"})`, `Harness/model (${byModel.join(" · ") || "none"})`,
-      ...optionalCostViews(report, clean), freshness].join(" · "),
-    `**Priced coverage** · ${number.format(coverage.priced_pct)}%${methodCoverage(coverage)} vs `
-      + `${number.format(coverage.prev_7d_priced_pct)}%${methodCoverage(priorCoverage)} prior 7 days · `
-      + `Unpriced causes (${unpricedCauses(coverage.unpriced_by_cause, clean)})`
-      + (priorCauses === undefined ? "" : ` · Prior 7-day unpriced causes (${unpricedCauses(jsonObject(priorCauses), clean)})`),
-    `**Estimated cost per merged PR** · ${unitCosts.join(" · ") || "No lane usage"}`,
-    ...quotaHeadroomLines(report, clean),
-    `**Top 3 cost drivers** · ${drivers.join(" / ") || "none"}`,
-  ].map((line) => line + suffix);
+    ...[
+      [`**Tokens & estimated USD** · ${date} UTC${previousDate} vs prior 7-day daily average · ${usageText(report.by_lane, true)}`,
+        `Lanes (${byLane.join(" · ") || "none"})`, `Harness/model (${byModel.join(" · ") || "none"})`,
+        ...optionalCostViews(report, clean), freshness].join(" · "),
+      `**Priced coverage** · ${number.format(coverage.priced_pct)}%${methodCoverage(coverage)} vs `
+        + `${number.format(coverage.prev_7d_priced_pct)}%${methodCoverage(priorCoverage)} prior 7 days · `
+        + `Unpriced causes (${unpricedCauses(coverage.unpriced_by_cause, clean)})`
+        + (priorCauses === undefined ? "" : ` · Prior 7-day unpriced causes (${unpricedCauses(jsonObject(priorCauses), clean)})`),
+      `**Estimated cost per merged PR** · ${unitCosts.join(" · ") || "No lane usage"}`,
+      ...quotaHeadroomLines(report, clean),
+      `**Top 3 cost drivers** · ${drivers.join(" / ") || "none"}`,
+    ].map((line) => line + suffix),
+  ];
 }

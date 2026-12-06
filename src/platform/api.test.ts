@@ -28,6 +28,7 @@ import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import { semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureToken, semonFixtureUrl, semonPilotFixture,
   semonSpendFixture, semonTasksFixture } from "./semon-api.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
+import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
 import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
@@ -2337,6 +2338,8 @@ test("goal drift uses the same uptime observation as lane goal and detail", asyn
 });
 
 test("rollup-backed API spend carries the pause setting and recorded time", async (t) => {
+  const times = spendObservationFixture;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(times.now) });
   const previous = process.env["OSTROM_SPEND_ROLLUP_PAUSED"];
   t.after(() => {
     if (previous === undefined) delete process.env["OSTROM_SPEND_ROLLUP_PAUSED"];
@@ -2345,22 +2348,67 @@ test("rollup-backed API spend carries the pause setting and recorded time", asyn
   for (const paused of [true, false]) {
     if (paused) delete process.env["OSTROM_SPEND_ROLLUP_PAUSED"];
     else process.env["OSTROM_SPEND_ROLLUP_PAUSED"] = "0";
-    const { store, client } = await fixture(t);
-    const lane = store.createLane({ slug: "cost", name: "Cost" });
-    const now = new Date();
-    const observedAt = now.toISOString();
-    for (const period of ["monthly", "weekly"] as const) {
-      const team = period === "monthly";
-      store.upsertSpendRollup({ scopeKind: team ? "team" : "lane", scopeId: team ? null : lane.id, period,
-        source: "semon", ...spendWindow(period, now), observedAt, sessionCount: 1, unpricedCount: 0,
-        incompleteCount: 0, usdEst: 1, billedUsd: null, sourceReportedUsd: null, coverage: "complete", asOf: null, snapshotId: null });
-    }
-    for (const route of ["dashboard", "health/summary", "factory", "analytics/summary", "lanes/cost/detail", "spend/summary"]) {
+    const { store, client } = await fixture(t, () => times.now);
+    seedSpendObservation(store, "unequal");
+    for (const [route, observedAt] of [
+      ["dashboard", times.daily], ["health/summary", times.monthly], ["factory", times.range],
+      ["analytics/summary", times.range], ["lanes/release-engineering/detail", times.lane],
+      ["spend/summary?period=monthly&rollupOnly=true", times.monthly],
+      ["spend/summary?period=daily&rollupOnly=true", times.daily],
+    ] as const) {
       type Status = { rollupPaused: boolean; observedAt: string };
       const response = await client.request<Status & { spend?: Status }>("GET", `/v1/${route}`);
       const spend = response.spend ?? response;
       assert.equal(spend.rollupPaused, paused, route);
       assert.equal(spend.observedAt, observedAt, route);
     }
+    const dashboard = await client.request<{ spend: { asOf: string; windows: DashboardSpendWindow[] } }>("GET", "/v1/dashboard");
+    assert.equal(dashboard.spend.asOf, times.ingest);
+    assert.equal(dashboard.spend.windows.find(({ key }) => key === "today")?.usdEst, 52.65);
+    const factory = await client.request<FactoryRangeMetrics>("GET", "/v1/factory?range=7d&tz=Asia%2FShanghai");
+    assert.equal(factory.spendTimeZone, "UTC");
+    assert.equal(factory.spend.pricedUsd, 52.65);
+    assert.equal(factory.spend.observedAt, times.range);
+    assert.equal(factory.spend.todayObservedAt, times.today);
+    assert.equal(factory.todayPricedUsd, 52.65);
+    const empty = await client.request<FactoryRangeMetrics>("GET", "/v1/factory?from=2026-12-01&to=2026-12-02");
+    assert.equal(empty.spend.pricedUsd, null);
+    assert.equal(empty.spend.observedAt, null);
+    assert.equal(empty.spend.todayObservedAt, times.today);
+    const monthly = await client.request<SpendRollup>("GET", "/v1/spend/summary?period=monthly&rollupOnly=true");
+    assert.equal(monthly.preferredUsd, 0);
+    const lane = await client.request<ReturnType<typeof readLaneDetail>>("GET", "/v1/lanes/release-engineering/detail");
+    assert.equal(lane.spend.preferredUsd, 17);
   }
+});
+
+test("missing rollup sources cannot borrow a live Semon observation or amount", async (t) => {
+  const times = spendObservationFixture;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(times.now) });
+  const { store, client } = await fixture(t, () => times.now);
+  seedSpendObservation(store, "missing");
+  const dashboard = await client.request<{ spend: { observedAt?: string; asOf: string; windows: DashboardSpendWindow[]; planSpend: null } }>("GET", "/v1/dashboard");
+  assert.equal(Object.hasOwn(dashboard.spend, "observedAt"), false);
+  assert.equal(dashboard.spend.asOf, times.ingest);
+  assert(dashboard.spend.windows.every(({ usdEst }) => usdEst === null));
+  assert.equal(dashboard.spend.planSpend, null);
+  const factory = await client.request<FactoryRangeMetrics>("GET", "/v1/factory");
+  assert.equal(factory.todayPricedUsd, null);
+  assert.equal(factory.spend.pricedUsd, null);
+  assert.equal(factory.spend.observedAt, null);
+  assert.equal(factory.spend.todayObservedAt, null);
+  assert.equal(factory.spend.missingReason, "Unavailable");
+  const analytics = await client.request<AnalyticsSummaryResponse>("GET", "/v1/analytics/summary");
+  assert.equal(analytics.cost.digest, null);
+  assert.equal(analytics.spend.observedAt, null);
+  for (const period of ["daily", "weekly", "monthly"]) {
+    const spend = await client.request<SpendRollup & { status: string }>("GET", `/v1/spend/summary?period=${period}&rollupOnly=true`);
+    assert.equal(spend.status, "unavailable");
+    assert.equal(Object.hasOwn(spend, "observedAt"), false);
+    assert.equal(spend.preferredUsd, null);
+  }
+  const lane = await client.request<ReturnType<typeof readLaneDetail>>("GET", "/v1/lanes/release-engineering/detail");
+  assert.equal(lane.spend.status, "unavailable");
+  assert.equal(Object.hasOwn(lane.spend, "observedAt"), false);
+  assert.equal(lane.spend.preferredUsd, null);
 });

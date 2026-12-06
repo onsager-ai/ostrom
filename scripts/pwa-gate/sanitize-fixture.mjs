@@ -225,8 +225,8 @@ const factory = {
   todayPricedUsd: count, todayTimeZone: choices("UTC", timeZone), sourceFreshness: [freshness],
   spend: {
     ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare costPerGoalDone costPerMergedPr bucketsWithSpend bucketsMissingSpend", count),
-    rollupPaused: flag, observedAt: date, partialBackfill: flag,
-    missingReason: literal("Not computed yet", "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08"),
+    rollupPaused: flag, observedAt: date, todayObservedAt: date, partialBackfill: flag,
+    missingReason: literal("Unavailable", "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08"),
     missingSince: date,
   },
   ownerInteractionsPerUnit: {
