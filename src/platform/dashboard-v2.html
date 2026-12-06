@@ -4272,6 +4272,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const quota = digest?.antigravityQuota;
     const plan = estimate.planSpend;
     const todaySpend = todayMetered(factory, Date.now(), estimate);
+    const missingTodaySpend = factory.range === "today" && todaySpend === null;
+    const rangeSpend = missingTodaySpend ? null : spend.pricedUsd;
     const compareToday = comparing && todaySpend !== null
       ? factory.range === "today" && spendZone === todaySpendZone(factory) && money(todaySpend) === money(costDelta?.pricedUsd)
         ? completeDayBadge(costDelta, "pricedUsd", "priorPricedUsd", true)
@@ -4283,13 +4285,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       analyticsKpis(
         kpi("Today's spend", money(todaySpend), todaySpend === null
           ? spendRollupMissing(rollupAt) : todaySpendScope(factory), { target: "spend", badge: compareToday }),
-        kpi("Metered Spend", money(spend.pricedUsd), spend.pricedUsd === null
-          ? `${spend.missingReason ?? spendRollupMissing(rollupAt)} · ${rangeScope}`
+        kpi("Metered Spend", money(rangeSpend), rangeSpend === null
+          ? `${missingTodaySpend ? spendRollupMissing(rollupAt) : (spend.missingReason ?? spendRollupMissing(rollupAt))} · ${rangeScope}`
           : `Exact-priced only · ${rangeScope}`,
-          { badge: periodBadge("pricedUsd", "priorPricedUsd") }),
-        kpi("Cost per goal done", spend.costPerGoalDone == null ? "Not measured yet" : money(spend.costPerGoalDone),
-          spend.costPerGoalDone == null ? costPerGoalMissingReason(spend, estimate) : `Exact-priced spend · ${rangeScope}`,
-          { target: "cost-per-goal", badge: periodBadge("costPerGoalDone", "priorCostPerGoalDone") }),
+          { badge: rangeSpend === null ? null : periodBadge("pricedUsd", "priorPricedUsd") }),
+        kpi("Cost per goal done", missingTodaySpend ? "—" : spend.costPerGoalDone == null ? "Not measured yet" : money(spend.costPerGoalDone),
+          missingTodaySpend ? spendRollupMissing(rollupAt)
+            : spend.costPerGoalDone == null ? costPerGoalMissingReason(spend, estimate) : `Exact-priced spend · ${rangeScope}`,
+          { target: "cost-per-goal", badge: missingTodaySpend ? null : periodBadge("costPerGoalDone", "priorCostPerGoalDone") }),
         kpi("Pricing Coverage", percent(pricedShare), Number.isFinite(coverage)
           ? `Of all digest tokens priced by any method${exactShare ? ` · ${exactShare}` : ""} · ${digestWindow}`
           : pricedShare === null ? "cause unknown" : `Of all recorded steps priced · ${rangeScope}`, { badge: pricingBadge })),
