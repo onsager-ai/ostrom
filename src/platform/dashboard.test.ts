@@ -943,11 +943,11 @@ test("serves installable dashboard assets before loopback bearer authorization",
     '<meta name="apple-mobile-web-app-title" content="Ostrom">',
     '<meta name="mobile-web-app-capable" content="yes">',
   ]) assert(page.body.includes(tag), tag);
-  assert(page.body.includes('navigator.serviceWorker.register("/sw.js")'));
+  assert(page.body.includes('worker.register("/sw.js")'));
   // A resumed home-screen app still checks for a new shell.
-  assert.match(page.body, /document\.addEventListener\("visibilitychange", \(\) => \{\s*if \(document\.visibilityState === "visible"\) registration\.update\(\)\.catch\(\(\) => \{\}\);/);
-  assert.match(page.body, /\.shell-reload \{[^}]*min-height: 44px[^}]*color: var\(--ink\); background: var\(--raised\)/);
-  assert.match(page.body, /<button id="shell-reload"[^>]*hidden>Updated · reload<\/button>/);
+  assert.match(page.body, /document\.addEventListener\("visibilitychange", \(\) => \{\s*if \(document\.visibilityState === "visible"\) registration\?\.update\(\)\.catch\(\(\) => \{\}\);/);
+  assert.doesNotMatch(page.body, /shell-reload|Updated · reload/);
+  assert.match(page.body, /<p id="shell-updated"[^>]*role="status"[^>]*hidden>Updated to latest version<\/p>/);
   const legacy = await read(url, "/legacy");
   assert.equal(legacy.status, 200);
   assert.equal(legacy.body, await readFile(new URL("./dashboard.html", import.meta.url), "utf8"));
@@ -1163,7 +1163,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
     forward() { traverse(cursor + 1); },
   };
   element("host-count").textContent = "Connecting…";
-  element("shell-reload").hidden = true;
+  element("shell-updated").hidden = true;
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
     ({ read, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, titleFor, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
@@ -1669,6 +1669,8 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
 
 interface PreviewTestElement {
   tag: string;
+  tagName: string;
+  closest(selector: string): PreviewTestElement | undefined;
   attrs: Map<string, string>;
   children: PreviewTestElement[];
   events: Map<string, () => void>;
@@ -1683,6 +1685,7 @@ interface PreviewTestElement {
   rel?: string;
   target?: string;
   value: string | number;
+  defaultValue?: string;
   type?: string;
   min?: number | string;
   max?: number | string;
@@ -1702,6 +1705,7 @@ interface PreviewTestElement {
   getAttribute(name: string): string | null;
   getBoundingClientRect(): { left: number; width: number };
   contains(node: PreviewTestElement): boolean;
+  matches(selector: string): boolean;
   querySelector(tag: string): PreviewTestElement | undefined;
   querySelectorAll(tag: string): PreviewTestElement[];
   focus(): void;
@@ -1718,7 +1722,7 @@ function mockPreviewElement(tag: string): PreviewTestElement {
   const children: PreviewTestElement[] = [];
   const events = new Map<string, () => void>();
   const element: PreviewTestElement = {
-    tag, attrs, children, events, dataset: {}, style: { setProperty() {} },
+    tag, tagName: tag.toUpperCase(), attrs, children, events, dataset: {}, style: { setProperty() {} },
     classList: {
       toggle(name, force): boolean {
         const classes = new Set(element.className.split(/\s+/).filter(Boolean));
@@ -1770,6 +1774,13 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     getAttribute(name) { return attrs.get(name) ?? (name === "href" ? this.href ?? null : null); },
     getBoundingClientRect() { return { left: 0, width: 360 }; },
     contains(node) { return previewNodes(this).includes(node); },
+    closest(selector: string) {
+      for (let node: PreviewTestElement | undefined = this; node; node = previewParents.get(node)) {
+        if (node.tag === selector || selector === "[data-shell-edit-owner]" && "shellEditOwner" in node.dataset) return node;
+      }
+      return undefined;
+    },
+    matches(selector) { return selector.split(", ").some((part) => part === tag || part.startsWith(`${tag}:not(`)); },
     querySelector(selector) { return this.querySelectorAll(selector)[0]; },
     querySelectorAll(selector) {
       return children.flatMap(previewNodes).filter((node) => selector === ".card-freshness[data-observed-at]"
@@ -5292,10 +5303,12 @@ test("Orchestration sends Start, Steer and Stop through the existing M4 confirma
   assert(message && delivery);
   message.value = "Continue the review";
   delivery.value = "steer";
+  message.events.get("input")?.();
   click(inspector, "Send message");
   await browserTurn();
   click(inspector, "Send message");
   await browserTurn();
+  assert.equal(message.value, "");
   click(inspector, "Stop");
   const reason = inspector.querySelector("input");
   assert(reason);
@@ -5387,67 +5400,252 @@ test("refresh backs off through 2, 5, 10 and 30 seconds, keeps stale data, and r
   assert.equal(unavailable.element("host-count").textContent, "Connecting…");
 });
 
-test("a shell update can be reloaded by tapping or on visibility after open confirmations close", async () => {
-  const fixture = operationsFixture();
-  const setup = async (controlled: boolean) => {
-    const listeners = new Map<string, (event?: object) => void>();
-    let updates = 0;
-    const worker = {
-      controller: controlled ? {} : null,
-      addEventListener(name: string, handler: (event?: object) => void) { listeners.set(name, handler); },
-      async register() { return { async update() { updates++; } }; },
-    };
-    const browser = await previewFunctions(true, (path) =>
-      path === "/v1/m4/confirmations" ? { confirmationToken: "fixture" } : fixture.responseFor(path), {
-      hash: "#decisions/decision/decision", globals: { navigator: { platform: "", serviceWorker: worker } },
-    });
-    await browserTurn();
-    return {
-      browser, reload: browser.element("shell-reload"), get updates() { return updates; },
-      announce() { listeners.get("message")?.({ data: { type: "ostrom-shell-updated", version: "ostrom-shell-v15" } }); },
-      changeController() { worker.controller = {}; listeners.get("controllerchange")?.(); },
-    };
-  };
-  const first = await setup(false);
-  first.browser.fireWindow("pageshow", { persisted: false });
-  assert.equal(first.updates, 0);
-  first.browser.fireWindow("pageshow", { persisted: true });
-  assert.equal(first.updates, 1);
-  first.changeController();
-  first.announce();
-  assert.equal(first.reload.hidden, true, "the initial claim does not prompt a reload");
-  first.changeController();
-  assert.equal(first.reload.hidden, false, "a replacement controller prompts a reload");
-  first.reload.events.get("click")?.();
-  assert.equal(first.browser.reloads, 1);
+class ShellTestWorker extends EventTarget {
+  state = "installing";
+  readonly version: string;
+  private readonly applied: string[];
+  constructor(version: string, applied: string[]) {
+    super();
+    this.version = version;
+    this.applied = applied;
+  }
+  postMessage({ type }: { type: string }) {
+    if (type === "APPLY_UPDATE") this.applied.push(this.version);
+  }
+  install() {
+    this.state = "installed";
+    this.dispatchEvent(new Event("statechange"));
+  }
+}
 
-  const { browser, reload, announce } = await setup(true);
+async function shellUpdateBrowser({ active = "build-a", waiting, hash = "#orchestration", storage = new Map<string, string>(),
+  respond = operationsFixture().responseFor }: {
+  active?: string | null; waiting?: string; hash?: string; storage?: Map<string, string>;
+  respond?: (path: string, options: RequestInit) => unknown;
+} = {}) {
+  const applied: string[] = [];
+  const registration = Object.assign(new EventTarget(), {
+    waiting: waiting ? new ShellTestWorker(waiting, applied) : null,
+    installing: null as ShellTestWorker | null,
+    updates: 0,
+    async update() { this.updates++; },
+  });
+  registration.waiting?.install();
+  const worker = Object.assign(new EventTarget(), {
+    controller: active ? new ShellTestWorker(active, applied) : null,
+    async register() { return registration; },
+  });
+  const browser = await previewFunctions(!hash.startsWith("#token="), respond, { hash, globals: {
+    navigator: { platform: "", serviceWorker: worker },
+    sessionStorage: {
+      getItem: (key: string) => storage.get(key),
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    },
+  } });
+  await browserTurn();
+  return {
+    browser, applied, registration, storage,
+    finishSafetyCheck() { browser.timers.get(0)?.(); },
+    announce(version: string) {
+      worker.dispatchEvent(Object.assign(new Event("message"), { data: { type: "ostrom-shell-updated", version } }));
+    },
+    discover(version: string) {
+      const installing = new ShellTestWorker(version, applied);
+      registration.installing = installing;
+      registration.dispatchEvent(new Event("updatefound"));
+      registration.waiting = installing;
+      registration.installing = null;
+      installing.install();
+    },
+    claim(version: string) {
+      worker.controller = registration.waiting ?? new ShellTestWorker(version, applied);
+      registration.waiting = null;
+      worker.dispatchEvent(new Event("controllerchange"));
+    },
+  };
+}
+
+test("a controlled launch applies a waiting shell with zero taps and reloads once after claim", async () => {
+  const app = await shellUpdateBrowser({ waiting: "build-b", hash: `#token=${"b".repeat(64)}` });
+  assert.deepEqual(app.applied, ["build-b"]);
+  assert.equal(app.browser.reloads, 0, "wait for the new controller before reloading");
+  app.browser.setVisibility("hidden");
+  app.browser.fireWindow("pagehide", {});
+  app.browser.setVisibility("visible");
+  assert.equal(app.registration.updates, 1);
+  assert.deepEqual(app.applied, ["build-b"], "one APPLY_UPDATE across background and foreground events");
+  app.claim("build-b");
+  app.announce("build-b");
+  assert.equal(app.browser.reloads, 1);
+  assert.equal(app.browser.hash, `#token=${app.browser.token}`);
+  assert.equal(app.storage.get("ostrom-just-updated"), "1");
+  const loaded = await shellUpdateBrowser({ storage: app.storage });
+  assert.equal(loaded.browser.element("shell-updated").hidden, false);
+  assert.equal(app.storage.has("ostrom-just-updated"), false);
+  loaded.browser.timers.get(4000)?.();
+  assert.equal(loaded.browser.element("shell-updated").hidden, true);
+});
+
+test("first claim keeps the page open, and a cached shell mismatch reloads a controlled page", async () => {
+  const first = await shellUpdateBrowser({ active: null });
+  first.browser.fireWindow("pageshow", { persisted: false });
+  assert.equal(first.registration.updates, 0);
+  first.browser.fireWindow("pageshow", { persisted: true });
+  assert.equal(first.registration.updates, 1);
+  first.claim("build-a");
+  first.announce("build-a");
+  assert.equal(first.browser.reloads, 0);
+  const controlled = await shellUpdateBrowser();
+  controlled.announce("build-a");
+  assert.equal(controlled.browser.reloads, 1);
+  assert.deepEqual(controlled.applied, []);
+});
+
+test("an update discovered after foregrounding applies immediately, including rollback to the prior shell", async () => {
+  const template = await readFile(new URL("./pwa/sw.js", import.meta.url));
+  const a = renderServiceWorker(template, ["build a"]).version;
+  const b = renderServiceWorker(template, ["build b"]).version;
+  assert.notEqual(a, b);
+  for (const [active, target] of [[a, b], [b, a]] as const) {
+    const app = await shellUpdateBrowser({ active });
+    app.browser.setVisibility("hidden");
+    assert.equal(app.registration.updates, 0);
+    app.browser.setVisibility("visible");
+    assert.equal(app.registration.updates, 1);
+    assert.deepEqual(app.applied, []);
+    await browserTurn();
+    app.discover(target);
+    assert.deepEqual(app.applied, [target]);
+    assert.equal(app.browser.reloads, 0);
+    app.claim(target);
+    assert.equal(app.browser.reloads, 1);
+  }
+});
+
+test("a late shell update waits for search edits, dialogs and concurrent writes to finish", async () => {
+  const fixture = operationsFixture();
+  const outbound = Promise.withResolvers<unknown>();
+  const other = Promise.withResolvers<unknown>();
+  const app = await shellUpdateBrowser({ respond: (path, options) => options.method === "POST"
+    ? path === "/v1/m4/fixture" ? outbound.promise : other.promise : fixture.responseFor(path) });
+  const { browser } = app;
+  const input = previewNodes(browser.element("view")).find(({ tag, type }) => tag === "input" && type === "search");
+  assert(input);
+  input.focus();
+  browser.fireDocument("focusin", { target: input });
+  input.value = "unsaved session filter";
+  browser.fireDocument("input", { target: input });
+  input.blur();
+  const modal = browser.element("palette");
+  modal.showModal();
+  const first = browser.functions.read("/v1/m4/fixture", {});
+  const second = browser.functions.read("/v1/m4/other-fixture", {});
+  browser.setVisibility("visible");
+  await browserTurn();
+  app.discover("build-b");
+  assert.equal(input.value, "unsaved session filter");
+  assert.equal(modal.open, true);
+  assert.deepEqual(app.applied, []);
+
+  modal.close();
+  browser.fireDocument("close", { target: modal });
+  app.finishSafetyCheck();
+  assert.deepEqual(app.applied, []);
+  outbound.resolve({});
+  await first;
+  input.focus();
+  input.value = "";
+  browser.fireDocument("input", { target: input });
+  input.blur();
+  browser.fireDocument("focusout", { target: input });
+  app.finishSafetyCheck();
+  assert.deepEqual(app.applied, [], "the remaining write still blocks activation");
+  other.resolve({});
+  await second;
+  app.finishSafetyCheck();
+  assert.deepEqual(app.applied, ["build-b"]);
+  app.claim("build-b");
+  assert.equal(browser.reloads, 1);
+});
+
+test("a detached dirty field releases a shell update without navigation", async () => {
+  const app = await shellUpdateBrowser();
+  const { browser } = app;
+  const input = previewNodes(browser.element("view")).find(({ type }) => type === "search");
+  assert(input);
+  browser.fireDocument("focusin", { target: input });
+  input.value = "unsaved";
+  browser.fireDocument("input", { target: input });
+  input.remove();
+  input.isConnected = false;
+  app.discover("build-b");
+  app.finishSafetyCheck();
+  assert.deepEqual(app.applied, ["build-b"]);
+  app.claim("build-b");
+  assert.equal(browser.reloads, 1);
+});
+
+test("a shell update preserves a cleared custom range date after blur until the range is applied", async () => {
+  const app = await shellUpdateBrowser({ hash: "#analytics?range=custom&from=2026-12-01&to=2026-12-03" });
+  const { browser } = app;
+  const form = browser.element("view").querySelector(".custom-bar");
+  assert(form && !form.hidden);
+  const [from, through] = form.querySelectorAll("input");
+  assert(from && through);
+  assert.equal(from.value, "2026-12-01");
+  assert.equal(from.defaultValue, from.value);
+  from.focus();
+  browser.fireDocument("focusin", { target: from });
+  from.value = "";
+  browser.fireDocument("focusin", { target: from });
+  browser.fireDocument("input", { target: from });
+  browser.fireDocument("change", { target: from });
+  from.blur();
+  browser.fireDocument("focusout", { target: from });
+
+  browser.setVisibility("visible");
+  app.discover("build-b");
+  assert.deepEqual(app.applied, []);
+  assert.equal(browser.reloads, 0);
+  assert.equal(from.value, "");
+
+  from.value = through.value;
+  browser.fireDocument("input", { target: from });
+  assert.deepEqual(app.applied, []);
+  Reflect.apply(form.events.get("submit")!, null, [{ preventDefault() {} }]);
+  app.finishSafetyCheck();
+  assert.equal(from.defaultValue, "2026-12-02");
+  assert.deepEqual(app.applied, ["build-b"]);
+  app.claim("build-b");
+  assert.equal(browser.reloads, 1);
+});
+
+test("a controller replacement defers reload while an editable field gains focus or a decision confirmation is open", async () => {
+  const fixture = operationsFixture();
+  const app = await shellUpdateBrowser({ hash: "#decisions/decision/decision",
+    respond: (path) => path === "/v1/m4/confirmations" ? { confirmationToken: "fixture" } : fixture.responseFor(path) });
+  const { browser } = app;
   const clickDecision = async (label: string) => {
     const button = previewNodes(browser.element("view")).find(({ tag, textContent }) => tag === "button" && textContent === label);
     assert(button);
     await button.events.get("click")?.();
   };
+  app.discover("build-b");
+  assert.deepEqual(app.applied, ["build-b"]);
   await clickDecision("Approve");
-  announce();
-  assert.equal(reload.hidden, false, "the broadcast prompts a reload");
-  browser.setVisibility("hidden");
-  browser.setVisibility("visible");
-  assert.equal(browser.reloads, 0, "an open decision confirmation protects the tab");
+  app.claim("build-b");
+  assert.equal(browser.reloads, 0, "an open confirmation defers a previously requested activation");
   await clickDecision("Cancel");
-  const modal = browser.element("palette");
-  modal.showModal();
-  browser.setVisibility("hidden");
-  browser.setVisibility("visible");
-  assert.equal(browser.reloads, 0, "an open dialog protects the tab");
-  modal.close();
-  browser.setVisibility("hidden");
-  assert.equal(browser.reloads, 0);
-  browser.setVisibility("visible");
+  const focused = browser.element("cmd-input");
+  focused.matches = () => true;
+  focused.focus();
+  app.finishSafetyCheck();
+  assert.equal(browser.reloads, 0, "even a clean focused editor defers reload");
+  focused.blur();
+  browser.fireDocument("focusout", { target: focused });
+  app.finishSafetyCheck();
   assert.equal(browser.reloads, 1);
-  announce();
-  browser.setVisibility("hidden");
-  browser.setVisibility("visible");
-  assert.equal(browser.reloads, 1, "duplicate update events do not reload the tab again");
 });
 
 // A minimal IndexedDB stand-in: one object store keyed by path, answering in microtasks like the real one.
@@ -6411,7 +6609,7 @@ test("desktop page content and header align to a centered 1200px box", async () 
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   assert.match(html, /\.view \{[^}]*width: 100%; max-width: 1200px; margin-inline: auto/);
   assert.match(html, /@media \(width >= 680px\) \{\s*\.topbar \{ padding-inline: max\(20px, calc\(\(100% - 1160px\) \/ 2\)\) \}/);
-  assert.match(html, /\.snapshot-banner, \.shell-reload \{ width: calc\(100% - 40px\); max-width: 1160px; margin-inline: auto \}/);
+  assert.match(html, /\.snapshot-banner \{ width: calc\(100% - 40px\); max-width: 1160px; margin-inline: auto \}/);
 });
 
 test("Settings desktop navigation selects sections and phone routes drill in with Back", async () => {

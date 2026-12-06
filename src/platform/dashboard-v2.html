@@ -240,8 +240,6 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .view { display: grid; align-content: start; gap: 16px; width: 100%; max-width: 1200px; margin-inline: auto; padding: 4px 20px 32px; min-width: 0; overflow-wrap: anywhere }
 .snapshot-banner { margin: 4px 20px 6px; padding: 10px 14px; border-radius: var(--card-radius); font-size: 13px; color: var(--risk); background: var(--risk-wash) }
 .snapshot-banner.calm { color: var(--muted); background: var(--raised) }
-.shell-reload { margin: 4px clamp(14px, 3vw, 20px) 6px; padding: 0 16px; min-height: 44px; font-size: 15px;
-  color: var(--ink); background: var(--raised) }
 /* First-load placeholders reuse the real row, card and hero shapes, so data lands without moving the page. */
 .skel { display: grid; gap: 10px; min-width: 0 }
 .skel-bar {
@@ -1026,6 +1024,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   position: fixed; z-index: 11; right: 16px; bottom: 16px; max-width: calc(100% - 32px); padding: 10px 16px; font-size: 14px;
   background: var(--raised); border-radius: var(--pill); box-shadow: 0 10px 30px var(--shadow-color);
 }
+.shell-updated { pointer-events: none; margin: 0; font-size: 15px }
 .control { display: grid; gap: 14px; min-width: 0 }
 .control-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(324px, 100%), 1fr)); align-items: start }
 .control-card { display: grid; gap: 10px; padding: 14px; min-width: 0; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
@@ -1122,7 +1121,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 @media (width >= 680px) {
   .topbar { padding-inline: max(20px, calc((100% - 1160px) / 2)) }
   .view { padding-inline: 20px }
-  .snapshot-banner, .shell-reload { width: calc(100% - 40px); max-width: 1160px; margin-inline: auto }
+  .snapshot-banner { width: calc(100% - 40px); max-width: 1160px; margin-inline: auto }
   .analytics-switch-sticky { margin-inline: -20px; padding-inline: 20px }
 }
 @media (540px < width <= 1100px) {
@@ -1198,7 +1197,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       <div id="sync-line" class="sync-line" aria-hidden="true" hidden></div>
     </header>
     <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
-    <button id="shell-reload" class="shell-reload" type="button" hidden>Updated · reload</button>
+    <p id="shell-updated" class="toast shell-updated" role="status" aria-live="polite" hidden>Updated to latest version</p>
     <main id="view" class="view"></main>
   </div>
 </div>
@@ -1494,6 +1493,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   let database;
   let hydrated;
   let sessionEnded = false;
+  let inFlightWrites = 0;
+  let scheduleShellUpdate = () => {};
+  let trackShellEdit = () => {};
+  let syncShellBaseline = () => {};
+  let clearShellEdits = () => {};
   const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("ostrom-session") : null;
   sessionChannel?.addEventListener("message", ({ data }) => {
     if (data === "ended") endSession(false);
@@ -1611,9 +1615,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     activeView = undefined;
     refreshGeneration++;
     clearTimeout(refreshTimer);
-    byId("shell-reload").hidden = true;
+    byId("shell-updated").hidden = true;
     byId("palette").close();
     byId("cmd-results").replaceChildren();
+    sessionDrafts.clear();
+    pairingDrafts.clear();
     closeFleetDialogs();
     closePulseAlert();
     clearAnalyticsTopbar();
@@ -1636,6 +1642,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     byId("hosts").title = "";
     updateBadge([]);
     const view = byId("view");
+    clearShellEdits(view);
     view.classList.remove("flush");
     delete view.dataset.viewReady;
     view.replaceChildren(note("Sign in again to keep using the dashboard. Data cached on this device was cleared."),
@@ -1661,6 +1668,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return hit.data;
   }
   async function readLive(path, { payload, decisionWrite, prepare } = {}) {
+    if (payload === undefined) return fetchLive(path, { payload, decisionWrite, prepare });
+    inFlightWrites++;
+    try {
+      return await fetchLive(path, { payload, decisionWrite, prepare });
+    } finally {
+      inFlightWrites--;
+      scheduleShellUpdate();
+    }
+  }
+  async function fetchLive(path, { payload, decisionWrite, prepare }) {
     const headers = proxyAuth ? {} : { Authorization: `Bearer ${token}` };
     const version = scopeVersion;
     const timeout = decisionWrite ? 15_000 : path.startsWith("/v1/m4/") ? 65_000 : 10_000;
@@ -2808,8 +2825,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const to = el("input");
     from.type = to.type = "date";
     from.required = to.required = true;
-    to.value = zoneDay(Date.now(), viewerTimeZone);
-    from.value = utcDay(Date.parse(to.value) - 6 * dayMs);
+    to.defaultValue = to.value = zoneDay(Date.now(), viewerTimeZone);
+    from.defaultValue = from.value = utcDay(Date.parse(to.value) - 6 * dayMs);
     const apply = el("button", "Apply", "btn-primary");
     apply.type = "submit";
     const hint = note(`Dates in ${viewerTimeZone}, inclusive.`);
@@ -2825,7 +2842,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         return;
       }
       error.textContent = "";
+      from.defaultValue = from.value;
+      to.defaultValue = to.value;
       applyRange({ from: from.value, to: utcDay(Date.parse(to.value) + dayMs), granularity: "day" });
+      clearShellEdits(custom);
     });
     return custom;
   }
@@ -2838,8 +2858,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     if (form) {
       const [start, end] = form.querySelectorAll("input");
-      start.value = from;
-      end.value = utcDay(Date.parse(to) - dayMs);
+      start.defaultValue = start.value = from;
+      end.defaultValue = end.value = utcDay(Date.parse(to) - dayMs);
     }
     return { from, to, granularity: "day" };
   }
@@ -2862,6 +2882,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       output.replaceChildren(factoryKpis(result), activity);
     }, "Loading Factory activity…");
     const controls = responsiveSegments("factory-range-menu", "Factory time range", ranges, initial, (range) => {
+      if (range !== "custom") clearShellEdits(custom);
       custom.hidden = range !== "custom";
       if (entry) updateFilters(entry, { range, ...(range !== "custom" ? { from: null, to: null } : {}) });
       if (range !== "custom") {
@@ -4730,11 +4751,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     custom.hidden = state.range !== "custom";
     if (state.options.from) {
       const [from, to] = custom.querySelectorAll("input");
-      from.value = state.options.from;
-      to.value = utcDay(Date.parse(state.options.to) - dayMs);
+      from.defaultValue = from.value = state.options.from;
+      to.defaultValue = to.value = utcDay(Date.parse(state.options.to) - dayMs);
     }
     function selectRange(key) {
       state.range = key;
+      if (key !== "custom") clearShellEdits(custom);
       custom.hidden = key !== "custom";
       rangeMenu.select(key);
       updateCompare();
@@ -5018,6 +5040,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     status.hidden = !delivery;
     panel.hidden = true;
     const section = group("section", "decision-controls stack", status, controls, panel);
+    section.dataset.shellEditOwner = "";
     let expiryTimer;
     function setStatus(message, isError = false) {
       status.textContent = message;
@@ -5033,11 +5056,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     function close(trigger) {
       clearTimeout(expiryTimer);
       expiryTimer = undefined;
+      clearShellEdits(section);
       panel.hidden = true;
       panel.replaceChildren();
       controls.hidden = false;
       setBusy(false);
       if (section.isConnected && trigger.isConnected) trigger.focus();
+      scheduleShellUpdate();
     }
     function showError(error, trigger) {
       if (error?.sessionEnded || !section.isConnected) {
@@ -5125,7 +5150,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const send = button("Send reply", () => start("approve", reply, input.value.trim()), "btn-primary");
         send.disabled = true;
         input.addEventListener("input", () => { send.disabled = !input.value.trim(); });
-        const cancel = button("Cancel", () => { replyForm.remove(); reply.disabled = false; reply.focus(); }, "btn-ghost");
+        const cancel = button("Cancel", () => {
+          clearShellEdits(replyForm);
+          replyForm.remove();
+          reply.disabled = false;
+          reply.focus();
+          scheduleShellUpdate();
+        }, "btn-ghost");
         const replyForm = group("div", "decision-reply", input, group("div", "acts", send, cancel));
         panel.before(replyForm);
         reply.disabled = true;
@@ -5846,6 +5877,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const sheetTopology = byId("fleet-sheet-topology");
   let inspected;
   function clearInspector() {
+    if (inspected?.draftKey) sessionDrafts.delete(inspected.draftKey);
+    clearShellEdits(inspectorControls);
     inspected = undefined;
     inspectorData.replaceChildren();
     inspectorControls.replaceChildren();
@@ -6211,7 +6244,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const host = match && hosts.find((host) => host.id === match.host.id && pairedT3(host));
         if (!host) return readOnly("This session is unavailable in Control.");
         controlHost = host;
-        form.replaceChildren(controlSessionForm(host, match.session, confirm, closeInspector, { title: label, inspectorMode: true }));
+        selection.draftKey = host.id + "\0" + match.session.sessionId;
+        mountSessionForm(form, host, match.session, confirm, closeInspector, { title: label, inspectorMode: true });
       } catch (error) {
         if (inspected === selection && inspector.open) readOnly(error.code === "owner_identity_required" ? errorMessage(error)
           : "Control could not verify access to this session.");
@@ -6973,12 +7007,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function controlConfirmation(confirmation, { hostLabel = () => undefined, onShow, onClear,
     failureMessage = (error) => error.code === "owner_identity_required" ? errorMessage(error) : error.message } = {}) {
     const clearConfirmation = () => {
+      clearShellEdits(confirmation);
       confirmation.hidden = true;
       onClear?.();
       confirmation.replaceChildren();
+      scheduleShellUpdate();
     };
     async function confirm(label, path, action, payload, onSuccess,
-      { hostId = payload.hostId, secondStep = false, targetLabel, keyFingerprint } = {}) {
+      { hostId = payload.hostId, secondStep = false, targetLabel, keyFingerprint, onAck, onAttempt } = {}) {
+      if (!confirmation.hidden) clearConfirmation();
       const scope = { action, ...(hostId ? { hostId } : {}), ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
         ...(payload.userCode ? { userCode: payload.userCode } : {}),
         ...(secondStep ? { secondStep } : {}) };
@@ -6997,19 +7034,25 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         }
         submit.disabled = cancel.disabled = true;
         status.textContent = "Submitting…";
+        const endAttempt = onAttempt?.();
         try {
           const { confirmationToken } = issued ?? await requestControlConfirmation(scope);
           const result = await read(path, { ...payload, confirmationToken, ...(secondStep ? { reason: reason.value.trim() } : {}) });
-          if (!card.isConnected) return;
-          clearConfirmation();
+          const active = card.isConnected;
+          if (active) clearConfirmation();
+          onAck?.(result);
+          if (!active) return;
           onSuccess?.(result);
           toast(label + " completed.");
           void refreshView();
         } catch (error) {
+          if (!card.isConnected) return;
           issued = null;
           status.textContent = failureMessage(error);
           submit.title = "";
           submit.disabled = cancel.disabled = false;
+        } finally {
+          endAttempt?.();
         }
       }, secondStep ? "" : "Requesting confirmation", "btn-primary");
       const cancel = button("Cancel", clearConfirmation, "btn-ghost");
@@ -7034,6 +7077,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           submit.title = "";
           submit.focus();
         } catch (error) {
+          if (!card.isConnected) return;
           issued = null;
           status.textContent = failureMessage(error);
           submit.title = "";
@@ -7052,6 +7096,21 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   const controlDisabledFor = (host) => controlAuthRequired || controlUnavailable(host) ||
     (host.accessCeiling === "read-only" ? "This host has read-only access." : "");
+  const sessionDrafts = new Map();
+  const pairingDrafts = new Map();
+  function mountSessionForm(container, host, session, confirm, reload, options) {
+    const active = document.activeElement;
+    const key = container.contains(active) && active?.dataset.shellDraftKey;
+    const selection = key && active.tagName === "TEXTAREA" && [active.selectionStart, active.selectionEnd, active.selectionDirection];
+    container.replaceChildren(controlSessionForm(host, session, confirm, reload, options));
+    for (const field of container.querySelectorAll("[data-shell-draft-key]")) {
+      trackShellEdit(field);
+      if (field.dataset.shellDraftKey === key) {
+        field.focus();
+        if (selection) field.setSelectionRange(...selection);
+      }
+    }
+  }
   function controlSessionForm(host, session, confirm, reload, { title = session.title, inspectorMode = false } = {}) {
     const { id: hostId } = host;
     const { sessionId } = session;
@@ -7063,6 +7122,24 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     mode.disabled = queue;
     const message = el("textarea");
     message.required = true;
+    const draftKey = hostId + "\0" + sessionId;
+    const defaultMode = mode.value;
+    message.dataset.shellDraftKey = draftKey + "\0message";
+    mode.dataset.shellDraftKey = draftKey + "\0mode";
+    const draft = sessionDrafts.get(draftKey);
+    if (draft) {
+      message.value = draft.message;
+      if (!queue && [...mode.options].some(option => option.value === draft.mode)) mode.value = draft.mode;
+    }
+    function saveDraft() {
+      if (message.value || mode.value !== defaultMode) sessionDrafts.set(draftKey, { message: message.value, mode: mode.value });
+      else sessionDrafts.delete(draftKey);
+    }
+    for (const field of [message, mode]) {
+      field.addEventListener("input", saveDraft);
+      field.addEventListener("change", saveDraft);
+    }
+    saveDraft();
     const blocked = (capability) => controlDisabledFor(host) ||
       (inspectorMode && session.runtimeCeiling === "full-access" && (host.accessCeiling !== "full-access" || !host.fullAccessOptIn)
         ? "This session requires full-access approval in Control." : "") ||
@@ -7072,11 +7149,23 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ["Interrupt", "interrupt", "interrupt"], ["Stop", "stop", "stop"], ["Archive", "archive", "archive"]];
     const send = controlAction("Send message", () => {
       if (!message.value.trim()) { message.reportValidity(); return; }
-      void confirm("Send message", "/v1/m4/sessions/send", "send", { ...payload, message: message.value, mode: mode.value },
-        () => { message.value = ""; }, { targetLabel: title });
+      const submitted = { message: message.value, mode: mode.value };
+      void confirm("Send message", "/v1/m4/sessions/send", "send", { ...payload, ...submitted }, undefined, { targetLabel: title, onAck() {
+        const current = sessionDrafts.get(draftKey);
+        if (current?.message === submitted.message && current.mode === submitted.mode) {
+          sessionDrafts.delete(draftKey);
+          const mounted = message.isConnected ? message : [...document.querySelectorAll("textarea[data-shell-draft-key]")].find(field =>
+            field.dataset.shellDraftKey === message.dataset.shellDraftKey);
+          if (mounted) {
+            mounted.value = "";
+            clearShellEdits(mounted.closest(".control-card"));
+          }
+        }
+        scheduleShellUpdate();
+      } });
     }, blocked("send") || (queue && blocked("queue")), "btn-primary");
     const unsupported = [blocked("send"), ...actions.map(([, , capability]) => blocked(capability))].filter(Boolean);
-    return controlCard(inspectorMode ? "Session controls" : title,
+    const card = controlCard(inspectorMode ? "Session controls" : title,
       ...(!inspectorMode ? [note(session.driver + " · " + session.runtimeCeiling)] : []),
       ...(queue ? [controlWarning("Antigravity has a pending question. Delivery is locked to Queue.")] : []),
       controlField("Message", message), controlField("Delivery mode", mode),
@@ -7084,8 +7173,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const lifecycle = ["settle", "unsettle", "archive"].includes(action);
         const secondStep = ["interrupt", "stop", "archive"].includes(action);
         return controlAction(label, () => confirm(label, "/v1/m4/sessions/" + (lifecycle ? "lifecycle" : action),
-          action, lifecycle ? { ...payload, action } : payload, reload, { secondStep, targetLabel: title }), blocked(capability));
+          action, lifecycle ? { ...payload, action } : payload, () => { if (card.isConnected) reload(); }, { secondStep, targetLabel: title }), blocked(capability));
       })), ...(unsupported.length ? [note([...new Set(unsupported)].join(" "))] : []));
+    return card;
   }
   function controlStartForm(host, projects, providers, confirm, onStarted,
     { hostLabel = host.hostLabel, display = (text) => text } = {}) {
@@ -7098,12 +7188,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return controlCard("Start thread", note(hostLabel), controlField("Project", project), controlField("Model", model),
       controlField("Initial message (optional)", prompt),
       controlAction("Start thread", () => {
+        const submitted = [project, model, prompt].map((field) => [field, field.value]);
         const chosen = models[Number(model.value)];
         void confirm("Start thread", "/v1/m4/sessions/start", "start", {
           hostId: host.id, projectId: project.value, driver: chosen.provider.driverKind,
           providerInstanceId: chosen.provider.providerInstanceId, model: chosen.model.id,
           ...(prompt.value.trim() ? { prompt: prompt.value } : {}),
-        }, onStarted, { targetLabel: hostLabel });
+        }, (result) => {
+          if (prompt.isConnected) onStarted(result);
+        }, { targetLabel: hostLabel, onAck() {
+          for (const [field, value] of submitted) if (field.value === value) clearShellEdits(field);
+        } });
       }, disabled, "btn-primary"), ...(disabled ? [note(disabled)] : []));
   }
 
@@ -7154,6 +7249,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     let hostsChanged;
     load(warnings, () => read("/v1/m4/hosts"), (data) => {
       hosts = data.hosts;
+      const paired = new Set(hosts.filter(host => host.status !== "unlinked").map(host => host.id));
+      for (const key of sessionDrafts.keys()) {
+        if (!paired.has(key.slice(0, key.indexOf("\0")))) sessionDrafts.delete(key);
+      }
+      scheduleShellUpdate();
       const expired = hosts.some(({ expiryWarning }) => expiryWarning === "expired");
       const expiring = hosts.some(({ expiryWarning }) => expiryWarning === "expiring_soon");
       warnings.hidden = !expired && !expiring;
@@ -7172,8 +7272,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const sessions = el("div", "", "control-list");
       const sessionPanel = el("div", "", "control-session");
       const start = el("div", "", "control-start");
+      sessionPanel.dataset.shellEditOwner = start.dataset.shellEditOwner = "";
+      function discardSelection() {
+        for (const key of sessionDrafts.keys()) if (key.startsWith(selectedHost + "\0")) sessionDrafts.delete(key);
+        clearShellEdits(sessionPanel);
+        clearShellEdits(start);
+        clearShellEdits(picker);
+      }
       let catalogGeneration = 0;
       const filters = segments([["", "All"], ...Object.entries(connectorLabels)], connector, (value) => {
+        discardSelection();
         connector = value;
         updateFilters(entry, { connector, host: null });
         updatePicker();
@@ -7187,13 +7295,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       function redrawSessions(host, records) {
         if (sameData(currentSessions, records)) return;
         currentSessions = records;
+        const prefix = host.id + "\0";
+        const live = new Set(records.map(({ sessionId }) => prefix + sessionId));
+        for (const key of sessionDrafts.keys()) if (key.startsWith(prefix) && !live.has(key)) sessionDrafts.delete(key);
+        scheduleShellUpdate();
         const selected = records.find(({ sessionId }) => sessionId === selectedSession) ?? records[0];
         selectedSession = selected?.sessionId;
         function choose(session) {
           clearConfirmation();
+          if (selectedSession !== session.sessionId) clearShellEdits(sessionPanel);
           selectedSession = session.sessionId;
           for (const [index, item] of [...sessions.children].entries()) item.setAttribute("aria-pressed", String(records[index] === session));
-          sessionPanel.replaceChildren(controlSessionForm(host, session, confirm, reload));
+          mountSessionForm(sessionPanel, host, session, confirm, reload);
         }
         sessions.replaceChildren(...records.map((record) => {
           const item = button(record.title, () => choose(record), "btn-ghost");
@@ -7201,7 +7314,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           return item;
         }));
         if (!records.length) sessions.append(note("No live sessions."));
-        sessionPanel.replaceChildren(...(selected ? [controlSessionForm(host, selected, confirm, reload)] : []));
+        if (selected) mountSessionForm(sessionPanel, host, selected, confirm, reload);
+        else sessionPanel.replaceChildren();
       }
       async function reload(reset = false) {
         const host = hosts.find(({ id }) => id === selectedHost);
@@ -7262,6 +7376,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         void reload(reset);
       }
       picker.addEventListener("change", () => {
+        discardSelection();
+        for (const option of picker.children) option.defaultSelected = option.value === picker.value;
         const host = hosts.find(({ id }) => id === picker.value);
         selectedHost = host?.id;
         updateFilters(entry, { host: selectedHost });
@@ -7293,9 +7409,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           handoff.replaceChildren(controlWarning("Enter an HTTPS endpoint URL without credentials, query or fragment."));
           return;
         }
+        const submitted = [label, endpoint, connector, method].map((field) => [field, field.value]);
         void confirm("Start pairing", "/v1/m4/hosts/pair/start", "pair_start", {
           hostLabel: label.value, endpointUrl: url.href, connectorKind: connector.value, method: method.value,
-        }, (result) => showChallenge(result), { targetLabel: label.value.trim() });
+        }, (result) => {
+          if (handoff.isConnected) showChallenge(result);
+        }, { targetLabel: label.value.trim(), onAck() {
+          for (const [field, value] of submitted) if (field.value === value) clearShellEdits(field);
+        } });
       }, authRequired, "btn-primary");
       const connectorNote = note("");
       connector.addEventListener("change", () => {
@@ -7335,19 +7456,35 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const key = [pairings, targets.map(({ id, hostLabel, connectorKind }) => [id, hostLabel, connectorKind])];
         if (sameData(pendingKey, key)) return;
         pendingKey = key;
+        const pendingCodes = new Set(pairings.map(({ userCode }) => userCode));
+        for (const code of pairingDrafts.keys()) if (!pendingCodes.has(code)) pairingDrafts.delete(code);
+        scheduleShellUpdate();
         countdowns = [];
         pending.replaceChildren(...pairings.map(({ userCode, hostLabel, connectorKind, detectedTools, keyFingerprint, expiresAt }) => {
           const eligible = targets.filter((host) => host.connectorKind === connectorKind);
           const rePair = controlSelect([["", "Add a new host"], ...eligible.map(({ id, hostLabel }) => [id, "Re-pair " + hostLabel])]);
+          rePair.dataset.shellDraftKey = userCode;
+          if (eligible.some(({ id }) => id === pairingDrafts.get(userCode))) rePair.value = pairingDrafts.get(userCode);
+          else pairingDrafts.delete(userCode);
+          rePair.addEventListener("change", () => {
+            if (rePair.value) pairingDrafts.set(userCode, rePair.value);
+            else pairingDrafts.delete(userCode);
+            scheduleShellUpdate();
+          });
           const expiry = el("time", "", "muted");
           expiry.setAttribute("datetime", expiresAt);
           expiry.title = expiresAt;
           function review(operation, label) {
-            const hostId = operation === "approve" ? rePair.value : "";
+            const submitted = rePair.value;
+            const hostId = operation === "approve" ? submitted : "";
             const target = eligible.find(({ id }) => id === hostId);
             const targetLabel = userCode + (target ? " · Re-pair " + target.hostLabel : "");
             return confirm(label, connectorPairingsPath + "/" + operation, "connector_pair_" + operation,
-              { userCode, ...(hostId ? { hostId } : {}) }, undefined, { targetLabel, keyFingerprint });
+              { userCode, ...(hostId ? { hostId } : {}) }, undefined, { targetLabel, keyFingerprint, onAck() {
+                if ((pairingDrafts.get(userCode) ?? "") === submitted) pairingDrafts.delete(userCode);
+                if (rePair.isConnected && rePair.value === submitted) clearShellEdits(rePair);
+                scheduleShellUpdate();
+              } });
           }
           const approve = controlAction("Approve pairing", () => review("approve", "Approve pairing"), authRequired, "btn-primary");
           const deny = controlAction("Deny", () => review("deny", "Deny pairing"), authRequired, "btn-ghost btn-danger");
@@ -7373,30 +7510,49 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const capError = note("");
       capError.setAttribute("role", "status");
       let currentCap;
+      let daysEditSeq = 0;
+      const pendingCapSubmits = new Set();
+      for (const event of ["input", "change"]) days.addEventListener(event, () => { daysEditSeq++; });
       const capForm = group("div", "stack", cap, capAudit,
         note("Lowering the cap clamps active connector credentials immediately. Raising it applies only to new or re-approved credentials. No never-expire option."),
         group("div", "lineup", ...[7, 14, 30, 90].map((preset) => controlAction(preset + "d", () => {
+          if (days.value !== String(preset)) daysEditSeq++;
           days.value = String(preset);
+          trackShellEdit(days);
           capError.textContent = "";
         }, authRequired))),
         controlField("Credential expiry cap (days)", days), capError,
         controlAction("Save expiry cap", () => {
-          const credentialTtlDays = Number(days.value);
+          const submitted = days.value;
+          const credentialTtlDays = Number(submitted);
           if (!Number.isInteger(credentialTtlDays) || credentialTtlDays < Number(days.min) || credentialTtlDays > Number(days.max)) {
             capError.textContent = `Enter a whole number from ${days.min} to ${days.max} days.`;
             days.focus();
             return;
           }
           capError.textContent = "";
+          const submittedSeq = daysEditSeq;
           void confirm("Save expiry cap", controlSettingsPath, "credential_ttl_update", { credentialTtlDays },
             (data) => {
-              days.value = String(data.credentialTtlDays);
-              renderSettings(data);
-            }, { targetLabel: `Change the global cap from ${currentCap} to ${credentialTtlDays} days.` });
+              if (days.isConnected) renderSettings(data);
+            }, { targetLabel: `Change the global cap from ${currentCap} to ${credentialTtlDays} days.`, onAck(data) {
+              const saved = String(data.credentialTtlDays);
+              currentCap = data.credentialTtlDays;
+              days.defaultValue = saved;
+              if (daysEditSeq === submittedSeq && days.value === submitted) days.value = saved;
+              syncShellBaseline(days, saved);
+            }, onAttempt() {
+              const attempt = { seq: submittedSeq };
+              pendingCapSubmits.add(attempt);
+              return () => pendingCapSubmits.delete(attempt);
+            } });
         }, authRequired, "btn-primary"));
       days.disabled = Boolean(authRequired);
       function renderSettings({ credentialTtlDays, minDays, maxDays, updatedBy, updatedAt }) {
-        if (currentCap === undefined || days.value === String(currentCap)) days.value = String(credentialTtlDays);
+        const saved = String(credentialTtlDays);
+        const hasInFlightPostSubmitEdit = [...pendingCapSubmits].some(({ seq }) => daysEditSeq > seq);
+        if (currentCap === undefined || (!hasInFlightPostSubmitEdit && days.value === days.defaultValue)) days.value = saved;
+        days.defaultValue = saved;
         currentCap = credentialTtlDays;
         days.min = String(minDays);
         days.max = String(maxDays);
@@ -7404,16 +7560,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         capAudit.textContent = updatedBy ? `Updated by ${updatedBy} · ${timestamp(updatedAt)}`
           : `Default setting · Initialized ${timestamp(updatedAt)}`;
         if (settings.children[0] !== capForm) settings.replaceChildren(capForm);
+        if (days.isConnected) syncShellBaseline(days, saved);
       }
       loadOwnerCard(settings, controlSettingsPath, renderSettings, () => { currentCap = undefined; });
 
-      function finish(pending, proof) {
+      function finish(pending, proof, code) {
         const { hostId, action, path, challengeId, enabled } = pending;
         void confirm(action === "pair_approve" ? "Complete pairing" : enabled ? "Enable full-access" : "Revoke full-access",
           path, action, { challengeId, ...proof, ...(enabled === undefined ? {} : { enabled }) },
-          () => handoff.replaceChildren(), { hostId });
+          () => { if (handoff.isConnected && (!code || code.value === proof.code)) { clearShellEdits(handoff); handoff.replaceChildren(); } },
+          { hostId, onAck() { if (code && code.value === proof.code) clearShellEdits(code); } });
       }
       function showChallenge({ host, challenge }, enabled) {
+        if (!handoff.isConnected) return;
         const hostId = host.id;
         const path = controlHostPath(hostId) + (enabled === undefined ? "/pair/complete" : "/full-access");
         const action = enabled === undefined ? "pair_approve" : enabled ? "full_access_enable" : "full_access_revoke";
@@ -7428,7 +7587,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           handoff.replaceChildren(summary, controlField("Host code", code),
             controlAction("Review approval", () => {
               code.value = code.value.trim().toUpperCase();
-              if (code.reportValidity()) finish(pending, { code: code.value });
+              if (code.reportValidity()) finish(pending, { code: code.value }, code);
             }, authRequired));
           return;
         }
@@ -7472,10 +7631,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             controlHostStatus(host), group("div", "lineup", pill(host.accessCeiling)),
             group("div", "lineup", ...(outbound ? [] : [controlAction(buttonLabel, () => {
               const enabled = !host.fullAccessOptIn;
+              const submittedMethod = method.value;
               void confirm(buttonLabel, hostPath + "/full-access", enabled ? "full_access_enable" : "full_access_revoke",
-                { enabled, method: method.value }, (result) => showChallenge(result, enabled), { hostId: host.id });
+                { enabled, method: submittedMethod }, (result) => showChallenge(result, enabled), { hostId: host.id, onAck() {
+                  if (method.isConnected && method.value === submittedMethod) clearShellEdits(method);
+                } });
             }, fullAccessDisabled)]), controlAction("Unlink host", () => confirm("Unlink host", hostPath + "/unlink",
-              "unlink", {}, undefined, { hostId: host.id, secondStep: true }),
+              "unlink", {}, undefined, { hostId: host.id, secondStep: true, onAck() {
+                for (const key of sessionDrafts.keys()) if (key.startsWith(host.id + "\0")) sessionDrafts.delete(key);
+                scheduleShellUpdate();
+              } }),
             disabled || (!host.capabilities.includes("unlink") ? "This connector does not support unlinking." :
               host.status === "unlinked" ? "This host is already unlinked." : ""))),
             ...(disabled || (!outbound && fullAccessDisabled) ? [note(disabled || fullAccessDisabled)] : []));
@@ -8023,6 +8188,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     renderPage(true);
   }
   function renderPage(focus = false, restoreFocus = false) {
+    if (focus || sessionEnded) {
+      clearShellEdits(view);
+      sessionDrafts.clear();
+      pairingDrafts.clear();
+    }
     closeFleetDialogs();
     closePulseAlert();
     clearAnalyticsTopbar();
@@ -8084,6 +8254,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const title = Boolean(phoneQuery?.matches) && analyticsTopbar?.trigger ? analyticsTopbar.trigger : pageTitle;
       if (!restoreAnchor(opener)) title.focus({ preventScroll: true });
     }
+    scheduleShellUpdate();
   }
   function startNavigation() {
     if (started || sessionEnded) return;
@@ -8161,45 +8332,166 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     window.addEventListener("focus", revalidate);
     window.addEventListener("visibilitychange", revalidate);
   }
-  try {
-    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
-      const reload = byId("shell-reload");
-      const worker = navigator.serviceWorker;
-      let controller = worker.controller;
-      const controlledOnLoad = Boolean(controller);
-      let reloading = false;
-      const promptReload = () => { if (!sessionEnded && !reloading) reload.hidden = false; };
-      const reloadShell = () => {
-        if (reload.hidden || reloading) return;
-        reloading = true;
-        reload.hidden = true;
-        if (token) history.replaceState(null, "", location.pathname + location.search + "#token=" + encodeURIComponent(token));
-        location.reload();
-      };
-      reload.addEventListener("click", reloadShell);
-      worker.addEventListener("message", ({ data }) => {
-        if (data?.type === "SESSION_ENDED") endSession();
-        else if (data?.type === "ostrom-shell-updated" && controlledOnLoad) promptReload();
-      });
-      worker.addEventListener("controllerchange", () => {
-        const previous = controller;
-        controller = worker.controller;
-        if (previous && controller && controller !== previous) promptReload();
-      });
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible" && !reload.hidden && !decisionConfirmationOpen(view)
-          && !document.querySelector("dialog[open], .control-confirm")) reloadShell();
-      });
-      navigator.serviceWorker.register("/sw.js").then((registration) => {
-        // An installed app resumes rather than reloads, so check for a new shell whenever it comes back to the foreground.
-        document.addEventListener("visibilitychange", () => {
-          if (document.visibilityState === "visible") registration.update().catch(() => {});
-        });
-        window.addEventListener("pageshow", (event) => {
-          if (event.persisted) registration.update().catch(() => {});
-        });
-      }).catch(() => {});
+  function watchShellUpdates(worker) {
+    let controller = worker.controller;
+    const controlledOnLoad = Boolean(controller);
+    let registration;
+    let waitingWorker;
+    let pendingUpdate = false;
+    let applyingUpdate = false;
+    let reloading = false;
+    let safetyCheckQueued = false;
+    const dirtyFields = new Map();
+    const initialValues = new WeakMap();
+    const fieldSelector = "input:not([type=button], [type=submit], [type=reset], [type=hidden]), textarea, select";
+    const editableField = (node) => node?.matches?.(fieldSelector) && !node.disabled && !node.readOnly;
+    const checkable = (field) => field.type === "checkbox" || field.type === "radio";
+    const fieldValue = (field) => checkable(field) ? field.checked : field.value;
+    function defaultValue(field) {
+      if (checkable(field)) return field.defaultChecked;
+      if (field.tagName === "SELECT") return [...field.options].find((option) => option.defaultSelected)?.value ?? field.options[0]?.value;
+      return field.defaultValue;
     }
+    function isSafeToUpdate() {
+      for (const [field, { initial }] of dirtyFields) {
+        if (!field.isConnected || fieldValue(field) === initial) dirtyFields.delete(field);
+      }
+      if (sessionEnded || reloading || inFlightWrites || decisionConfirmationOpen(view)
+        || document.querySelector("dialog[open], .control-confirm")) return false;
+      const focused = document.activeElement;
+      return !dirtyFields.size && !sessionDrafts.size && !pairingDrafts.size && !editableField(focused) && !focused?.closest?.('[contenteditable="true"]');
+    }
+    const updatedKey = "ostrom-just-updated";
+    try {
+      if (sessionStorage.getItem(updatedKey) === "1") {
+        sessionStorage.removeItem(updatedKey);
+        const note = byId("shell-updated");
+        note.hidden = false;
+        setTimeout(() => { note.hidden = true; }, 4000);
+      }
+    } catch {}
+    function reloadShell() {
+      if (reloading) return;
+      reloading = true;
+      try { sessionStorage.setItem(updatedKey, "1"); } catch {}
+      if (token) history.replaceState(null, "", location.pathname + location.search + "#token=" + encodeURIComponent(token));
+      location.reload();
+    }
+    function maybeApplyUpdate() {
+      if (!pendingUpdate || applyingUpdate || registration === undefined || !isSafeToUpdate()) return;
+      if (waitingWorker && waitingWorker.state !== "redundant") {
+        if (waitingWorker.state === "installed") {
+          applyingUpdate = true;
+          waitingWorker.postMessage({ type: "APPLY_UPDATE" });
+        }
+      } else if (!registration?.installing) reloadShell();
+    }
+    scheduleShellUpdate = () => {
+      if (!pendingUpdate || reloading || safetyCheckQueued) return;
+      safetyCheckQueued = true;
+      // Let the current UI event or write's awaiting handler finish before checking its resulting state.
+      setTimeout(() => {
+        safetyCheckQueued = false;
+        maybeApplyUpdate();
+      }, 0);
+    };
+    clearShellEdits = (container) => {
+      if (editableField(container)) initialValues.delete(container);
+      for (const field of container.querySelectorAll(fieldSelector)) initialValues.delete(field);
+      for (const [field, { scope, owner }] of dirtyFields) {
+        if (!container.contains(field) && !container.contains(scope) && !container.contains(owner)) continue;
+        dirtyFields.delete(field);
+        initialValues.delete(field);
+      }
+      scheduleShellUpdate();
+    };
+    function stageUpdate(installed) {
+      if (installed?.state !== "installed" || !worker.controller || waitingWorker === installed) return;
+      waitingWorker = installed;
+      applyingUpdate = false;
+      pendingUpdate = true;
+      maybeApplyUpdate();
+    }
+    document.addEventListener("focusin", ({ target }) => {
+      // A date's internal segments can move focus after its value changes, before the input event.
+      if (editableField(target) && !target.dataset.shellDraftKey && target.type !== "date" && !dirtyFields.has(target)) initialValues.set(target, fieldValue(target));
+    });
+    trackShellEdit = (field) => {
+      const entry = dirtyFields.get(field);
+      if (!editableField(field) && !entry) return;
+      const initial = entry?.initial ?? initialValues.get(field) ?? defaultValue(field);
+      updateDirtyField(field, initial);
+    };
+    syncShellBaseline = (field, initial) => {
+      initialValues.delete(field);
+      updateDirtyField(field, initial);
+    };
+    function updateDirtyField(field, initial) {
+      if (fieldValue(field) === initial) dirtyFields.delete(field);
+      else dirtyFields.set(field, { initial, scope: field.closest("dialog") ?? view,
+        owner: field.closest("[data-shell-edit-owner]") ?? view });
+      scheduleShellUpdate();
+    }
+    document.addEventListener("input", ({ target }) => trackShellEdit(target));
+    document.addEventListener("change", ({ target }) => trackShellEdit(target));
+    document.addEventListener("reset", (event) => { if (!event.defaultPrevented) clearShellEdits(event.target); });
+    document.addEventListener("focusout", scheduleShellUpdate);
+    document.addEventListener("close", ({ target }) => {
+      if (target.tagName === "DIALOG" || target === palette) clearShellEdits(target);
+      else scheduleShellUpdate();
+    }, true);
+
+    worker.addEventListener("message", ({ data }) => {
+      if (data?.type === "SESSION_ENDED") endSession();
+      else if (data?.type === "ostrom-shell-updated" && controlledOnLoad) {
+        pendingUpdate = true;
+        maybeApplyUpdate();
+      }
+    });
+    worker.addEventListener("controllerchange", () => {
+      const previous = controller;
+      controller = worker.controller;
+      if (!previous || !controller || controller === previous) return;
+      waitingWorker = undefined;
+      applyingUpdate = false;
+      pendingUpdate = true;
+      // Another window can activate an update, and this window can become busy while activation is underway.
+      if (isSafeToUpdate()) reloadShell();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") registration?.update().catch(() => {});
+      maybeApplyUpdate();
+    });
+    window.addEventListener("pagehide", maybeApplyUpdate);
+    window.addEventListener("focus", maybeApplyUpdate);
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) registration?.update().catch(() => {});
+      maybeApplyUpdate();
+    });
+    worker.register("/sw.js").then((registered) => {
+      registration = registered;
+      const watchInstalling = () => {
+        const installing = registration.installing;
+        installing?.addEventListener("statechange", () => {
+          if (installing.state === "installed") stageUpdate(registration.waiting ?? installing);
+          if (installing.state === "redundant" && waitingWorker === installing) {
+            waitingWorker = undefined;
+            applyingUpdate = false;
+            stageUpdate(registration.waiting);
+          }
+        });
+      };
+      registration.addEventListener("updatefound", watchInstalling);
+      watchInstalling();
+      if (controlledOnLoad) stageUpdate(registration.waiting);
+      maybeApplyUpdate();
+    }).catch(() => {
+      registration = null;
+      maybeApplyUpdate();
+    });
+  }
+  try {
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) watchShellUpdates(navigator.serviceWorker);
   } catch {
     // Installation is optional for the dashboard.
   }

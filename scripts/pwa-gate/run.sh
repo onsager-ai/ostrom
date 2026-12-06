@@ -74,6 +74,8 @@ start_preview "$root" candidate "$PWA_GATE_FIXTURE" "$PWA_GATE_NOW"
 candidate_origin="$origin"
 
 status=0
+node --test scripts/pwa-gate/update.test.mjs | tee "$output/shell-update.log" || status=1
+
 # Keep the pinned Duhem suite exercising the seeded API as a separate smoke check.
 start_preview "$root" duhem "" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 duhem run --file qa/ostrom-pwa.vd.yml --no-env-file --db "$work/duhem.db" --reporter json --capture always \
