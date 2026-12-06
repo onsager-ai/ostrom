@@ -15,6 +15,7 @@ import type { ExternalChoice } from "./external-inbox-protocol.ts";
 import { ExternalInboxStore, externalInboxSchema } from "./external-inbox-store.ts";
 import type { TrialPrincipal } from "./external-inbox-store.ts";
 import type { GoalMetricInput } from "./types.ts";
+import { hayekDeepRequestIdPattern } from "./hayek-routes.ts";
 import { laneAlerts, findThreadContext } from "./host-metrics.ts";
 import {
   M4WritePolicyError, assertHostAccessForAction, assertVerifiedOwnerActor, assertWritePolicyConfigured, assertWriteTargetAllowed, evaluateTokenExpiry,
@@ -775,6 +776,10 @@ function isoTimestamp(value: unknown, field: string): string {
   const normalized = new Date(value).toJSON();
   if (normalized === null) throw new PlatformValidationError(`invalid ${field}: expected an ISO timestamp`);
   return normalized;
+}
+
+function hayekDeepRequestDecisionId(requestId: string): string {
+  return `hayek_deep_${sha256Hex(requestId).slice(0, 24)}`;
 }
 
 function encodeDashboardEstimate(input: SpendRollup, until: string): string | null {
@@ -2303,6 +2308,70 @@ export class PlatformStore {
         VALUES (?, ?, ?)`).run(id, followUpGoalId, time);
       this.appendDecisionEvent(id, "created", input.requestedBy, null, time);
       return this.getDecision(id)!;
+    });
+  }
+
+  getHayekDeepRequest(requestId: string) {
+    const decision = this.getDecision(hayekDeepRequestDecisionId(requestId));
+    if (decision === null) return null;
+    const { evidence } = decision;
+    if (typeof evidence !== "object" || evidence === null || Array.isArray(evidence) ||
+        evidence.kind !== "hayek_deep_request" || evidence.request_id !== requestId) return null;
+    return { decision, evidence };
+  }
+
+  createHayekDeepRequest(input: Record<string, unknown>, serviceTokenCommonName: string) {
+    const { request_id, workspace, caller_hash, request_text, untrusted_user_input, untrusted_input, created_at } = input;
+    if (typeof request_id !== "string" || !hayekDeepRequestIdPattern.test(request_id)) {
+      throw new PlatformValidationError("invalid request_id");
+    }
+    if (typeof workspace !== "string" || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(workspace)) {
+      throw new PlatformValidationError("invalid workspace");
+    }
+    if (typeof caller_hash !== "string" || !/^[0-9a-f]{16,64}$/.test(caller_hash)) {
+      throw new PlatformValidationError("invalid caller_hash");
+    }
+    const requestText = typeof request_text === "string" ? request_text.trim() : "";
+    if (!requestText || Buffer.byteLength(requestText, "utf8") > 2048 || requestText.includes("\0")) {
+      throw new PlatformValidationError("invalid request_text");
+    }
+    if (untrusted_user_input === false || untrusted_input === false ||
+        (untrusted_user_input !== true && untrusted_input !== true)) {
+      throw new PlatformValidationError("expected untrusted_user_input or untrusted_input to be true");
+    }
+    function optionalKey(field: "page_key" | "thread_id", maxLength: number): string | null {
+      const value = input[field];
+      if (value === undefined || value === null) return null;
+      const trimmed = typeof value === "string" ? value.trim() : "";
+      if (!trimmed || /[\p{Cc}\p{Cf}]/u.test(trimmed) || Array.from(trimmed).length > maxLength) {
+        throw new PlatformValidationError(`invalid ${field}`);
+      }
+      return trimmed;
+    }
+    const pageKey = optionalKey("page_key", 256);
+    const threadId = optionalKey("thread_id", 128);
+    const createdAt = created_at ?? this.now();
+    if (typeof createdAt !== "string" || !/(?:Z|\+00:00)$/.test(createdAt)) {
+      throw new PlatformValidationError("expected created_at to be an ISO timestamp in UTC");
+    }
+    isoTimestamp(createdAt, "created_at");
+
+    return this.transaction(() => {
+      const existing = this.getHayekDeepRequest(request_id);
+      if (existing !== null) return { decision: existing.decision, created: false, requestId: request_id };
+      const preview = Array.from(requestText.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim());
+      const title = preview.length > 160 ? preview.slice(0, 160).join("").trimEnd() + "…" : preview.join("");
+      const decision = this.createDecision({
+        id: hayekDeepRequestDecisionId(request_id),
+        laneId: this.getLaneBySlug("hayek")?.id ?? null,
+        authority: "owner", category: "owner_action", urgency: "blocking_today", requestedBy: "hayek-portal",
+        title: `Guest Deep Request (${workspace}): ${title}`,
+        recommendation: "Review this untrusted guest Deep Request before authorizing any Hayek research or workspace publication.",
+        options: ["Approve and queue research", "Reject"],
+        evidence: { kind: "hayek_deep_request", untrusted_user_input: true, request_id, workspace, caller_hash,
+          page_key: pageKey, thread_id: threadId, request_text: requestText, created_at: createdAt, submitted_via: serviceTokenCommonName },
+      });
+      return { decision, created: true, requestId: request_id };
     });
   }
 
