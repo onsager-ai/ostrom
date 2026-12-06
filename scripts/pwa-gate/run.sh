@@ -77,16 +77,19 @@ status=0
 if [[ -n "${PWA_SHARED_UI_CHECKER:-}" ]]; then
   node --test scripts/pwa-gate/shared-ui-routes.test.mjs || status=1
   node scripts/pwa-gate/shared-ui-audit.mjs "$candidate_origin" "$output" "$candidate_sha" || status=1
-  shared_ui_vd="$(dirname -- "$PWA_SHARED_UI_CHECKER")/duhem/ui-25.vd.yml"
-  duhem run --file "$shared_ui_vd" \
+  duhem run --file duhem-pwa.yml \
     --no-env-file --db "$work/shared-ui-25.db" --reporter json --capture on-failure \
     --inputs "@$output/shared-ui-25-inputs.json" >"$output/shared-ui-25-verdict.json" || status=1
-  if ui25_run=$(jq -er '.run_id | select(type == "string" and test("^[0-9A-HJKMNP-TV-Z]{26}$"))' "$output/shared-ui-25-verdict.json") &&
+  if ui25_run=$(jq -er '.runs[0].run_id | select(type == "string" and test("^[0-9A-HJKMNP-TV-Z]{26}$"))' "$output/shared-ui-25-verdict.json") &&
     duhem export "$ui25_run" --db "$work/shared-ui-25.db" --out "$work/shared-ui-25"; then
     cp "$work/shared-ui-25/events.jsonl" "$output/shared-ui-25-events.jsonl"
   else
     status=1
   fi
+fi
+
+if [[ -n "${PWA_SHARED_UI_CANDIDATE_DUHEM:-}" ]]; then
+  bash scripts/pwa-gate/shared-ui-candidate.sh "$candidate_origin" "$output/shared-ui-candidate" || status=1
 fi
 
 duhem_status=0

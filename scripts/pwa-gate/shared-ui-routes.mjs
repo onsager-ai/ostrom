@@ -2,6 +2,16 @@ import { readFile } from "node:fs/promises";
 
 import { navigationDrills, navigationRoots } from "./navigation-cases.mjs";
 
+export const viewports = [[360, 800], [390, 844], [430, 932], [728, 900], [1280, 900]];
+export const colorSchemes = ["light", "dark"];
+export const iconSet = "ostrom";
+export const bottomBarDesign = {
+  controlSelector: ":scope > :is(a, button)",
+  normalPadding: 4,
+  controlPadding: 4,
+};
+export const simulatedIPhoneInset = 34;
+
 // These cases use the populated preview. The route inventory comes from the
 // dashboard router below, so adding a page does not implicitly grant coverage.
 export const routeCases = [
@@ -12,7 +22,7 @@ export const routeCases = [
 ].map(([hash, view]) => ({ hash, view }));
 
 // Bind the shared VD to Ostrom's router and to real selectable menu choices.
-const ready = (view) => `#view[data-view-ready="${view}"]`;
+export const ready = (view) => `#view[data-view-ready="${view}"]`;
 const filterCases = [
   ["#lanes", "lanes", "lane-filter-menu", "Active", "Blocked"],
   ["#decisions", "decisions", "decision-folders-menu", "Pending", "Deferred"],

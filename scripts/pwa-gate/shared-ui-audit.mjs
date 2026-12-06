@@ -3,7 +3,10 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { validateSanitizedFixture } from "./sanitize-fixture.mjs";
-import { canonicalPages, isPage, routeCases, ui25Inputs } from "./shared-ui-routes.mjs";
+import {
+  bottomBarDesign, canonicalPages, colorSchemes, iconSet, isPage, routeCases,
+  simulatedIPhoneInset, ui25Inputs, viewports,
+} from "./shared-ui-routes.mjs";
 import { navigationDrills } from "./navigation-cases.mjs";
 
 const [, , origin, output, headSha] = process.argv;
@@ -16,15 +19,6 @@ const {
 
 const fixture = validateSanitizedFixture(JSON.parse(await readFile(PWA_GATE_FIXTURE, "utf8")));
 const canonicalRoutes = await canonicalPages();
-const viewports = [[360, 800], [390, 844], [430, 932], [728, 900], [1280, 900]];
-const colorSchemes = ["light", "dark"];
-const iconSet = "ostrom";
-const bottomBarDesign = {
-  controlSelector: ":scope > :is(a, button)",
-  normalPadding: 4,
-  controlPadding: 4,
-};
-const simulatedIPhoneInset = 34;
 const chromeSelectors = [
   "#app", ".topbar", "#page-title", "#breadcrumbs", "#sidebar",
   "#rail-nav", "#rail-secondary", "#mobile-nav", "#more-popover",
