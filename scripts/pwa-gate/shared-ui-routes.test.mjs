@@ -41,7 +41,10 @@ test("an Analytics hash with the wrong rendered tab does not count as reached", 
   const { chromium } = await import(pathToFileURL(join(DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs")).href);
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 844 }, timezoneId: fixture.timeZone, locale: "en-US",
+    });
+    await page.clock.setFixedTime(Date.parse(fixture.capturedAt));
     const route = routeCases.find(({ hash }) => hash === "#analytics/cost");
     await page.goto(new URL(route.hash, PWA_GATE_ORIGIN).href);
     await assertReachedRoute(page, route);
