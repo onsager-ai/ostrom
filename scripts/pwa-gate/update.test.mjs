@@ -406,6 +406,63 @@ test("installed dashboard applies safely across two builds at the same origin", 
       }
     }
 
+    for (const timing of ["before", "after"]) {
+      for (const resolution of ["apply", "discard"]) {
+        await t.test(`edit back to 14 ${timing} cap acknowledgment, then ${resolution}`, async () => {
+          deployed = a;
+          savedDays = 14;
+          actionAck = hold();
+          actionStatus = 200;
+          try {
+            await openApp(browser, origin, "#control/pairing", async (page) => {
+              const field = page.getByLabel("Credential expiry cap (days)");
+              const save = { name: "Save expiry cap", exact: true };
+              async function submit() {
+                await page.getByRole("button", save).click();
+                await page.locator(".control-confirm").getByRole("button", save).click();
+              }
+              assert.equal(await field.inputValue(), "14");
+              await field.fill("30");
+              await stage(page);
+              await submit();
+              assert.equal(await actionAck.arrived(), 30);
+              await page.getByRole("button", { name: "Unlink host" }).first().click();
+              if (timing === "before") await field.fill("14");
+              actionAck.release();
+              await refresh(page);
+              await page.getByText("Current cap · 30 days", { exact: true }).waitFor();
+              if (timing === "after") {
+                assert.equal(await field.inputValue(), "30");
+                await field.fill("14");
+              }
+              await page.getByRole("button", { name: "Cancel" }).click();
+              await field.blur();
+              await refresh(page);
+              assert.equal(await field.inputValue(), "14");
+              assert.equal(await page.evaluate(() => window.testRegistration.waiting?.state), "installed");
+              assert.equal(await page.evaluate(() => sessionStorage.getItem("loads")), "1");
+              if (resolution === "apply") {
+                actionAck = hold();
+                await submit();
+                assert.equal(await actionAck.arrived(), 14);
+                actionAck.release();
+              } else {
+                await field.fill("30");
+                await field.blur();
+              }
+              await expectBuild(page, "b", bVersion, 2);
+              assert.equal(savedDays, resolution === "apply" ? 14 : 30);
+              assert.equal(await field.inputValue(), String(savedDays));
+            });
+          } finally {
+            actionAck.release();
+            actionAck = undefined;
+            actionStatus = undefined;
+          }
+        });
+      }
+    }
+
     for (const edited of [false, true]) {
       await t.test("a detached Send acknowledgment " + (edited ? "preserves a subsequent edit" : "releases the submitted draft"), async () => {
         deployed = a;

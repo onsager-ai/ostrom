@@ -1496,6 +1496,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   let inFlightWrites = 0;
   let scheduleShellUpdate = () => {};
   let trackShellEdit = () => {};
+  let syncShellBaseline = () => {};
   let clearShellEdits = () => {};
   const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("ostrom-session") : null;
   sessionChannel?.addEventListener("message", ({ data }) => {
@@ -7506,15 +7507,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const capError = note("");
       capError.setAttribute("role", "status");
       let currentCap;
+      let daysEditSeq = 0;
+      let daysSavedSeq = 0;
+      for (const event of ["input", "change"]) days.addEventListener(event, () => { daysEditSeq++; });
       const capForm = group("div", "stack", cap, capAudit,
         note("Lowering the cap clamps active connector credentials immediately. Raising it applies only to new or re-approved credentials. No never-expire option."),
         group("div", "lineup", ...[7, 14, 30, 90].map((preset) => controlAction(preset + "d", () => {
+          daysEditSeq++;
           days.value = String(preset);
           trackShellEdit(days);
           capError.textContent = "";
         }, authRequired))),
         controlField("Credential expiry cap (days)", days), capError,
         controlAction("Save expiry cap", () => {
+          const submittedSeq = daysEditSeq;
           const submitted = days.value;
           const credentialTtlDays = Number(submitted);
           if (!Number.isInteger(credentialTtlDays) || credentialTtlDays < Number(days.min) || credentialTtlDays > Number(days.max)) {
@@ -7527,15 +7533,21 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             (data) => {
               if (days.isConnected) renderSettings(data);
             }, { targetLabel: `Change the global cap from ${currentCap} to ${credentialTtlDays} days.`, onAck(data) {
-              if (days.value !== submitted) return;
-              days.defaultValue = days.value = String(data.credentialTtlDays);
-              clearShellEdits(days);
+              const saved = String(data.credentialTtlDays);
+              currentCap = data.credentialTtlDays;
+              days.defaultValue = saved;
+              if (daysEditSeq === submittedSeq && days.value === submitted) {
+                daysSavedSeq = daysEditSeq;
+                days.value = saved;
+              }
+              syncShellBaseline(days, saved);
             } });
         }, authRequired, "btn-primary"));
       days.disabled = Boolean(authRequired);
       function renderSettings({ credentialTtlDays, minDays, maxDays, updatedBy, updatedAt }) {
-        if (days.value === (days.defaultValue ?? "")) days.value = String(credentialTtlDays);
-        days.defaultValue = String(credentialTtlDays);
+        const saved = String(credentialTtlDays);
+        if (currentCap === undefined || (daysEditSeq === daysSavedSeq && days.value === days.defaultValue)) days.value = saved;
+        days.defaultValue = saved;
         currentCap = credentialTtlDays;
         days.min = String(minDays);
         days.max = String(maxDays);
@@ -7543,6 +7555,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         capAudit.textContent = updatedBy ? `Updated by ${updatedBy} · ${timestamp(updatedAt)}`
           : `Default setting · Initialized ${timestamp(updatedAt)}`;
         if (settings.children[0] !== capForm) settings.replaceChildren(capForm);
+        if (days.isConnected) syncShellBaseline(days, saved);
       }
       loadOwnerCard(settings, controlSettingsPath, renderSettings, () => { currentCap = undefined; });
 
@@ -8378,6 +8391,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }, 0);
     };
     clearShellEdits = (container) => {
+      if (editableField(container)) initialValues.delete(container);
+      for (const field of container.querySelectorAll(fieldSelector)) initialValues.delete(field);
       for (const [field, { scope, owner }] of dirtyFields) {
         if (!container.contains(field) && !container.contains(scope) && !container.contains(owner)) continue;
         dirtyFields.delete(field);
@@ -8400,12 +8415,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const entry = dirtyFields.get(field);
       if (!editableField(field) && !entry) return;
       const initial = entry?.initial ?? initialValues.get(field) ?? defaultValue(field);
-      const value = fieldValue(field);
-      if (value === initial) dirtyFields.delete(field);
+      updateDirtyField(field, initial);
+    };
+    syncShellBaseline = (field, initial) => {
+      initialValues.delete(field);
+      updateDirtyField(field, initial);
+    };
+    function updateDirtyField(field, initial) {
+      if (fieldValue(field) === initial) dirtyFields.delete(field);
       else dirtyFields.set(field, { initial, scope: field.closest("dialog") ?? view,
         owner: field.closest("[data-shell-edit-owner]") ?? view });
       scheduleShellUpdate();
-    };
+    }
     document.addEventListener("input", ({ target }) => trackShellEdit(target));
     document.addEventListener("change", ({ target }) => trackShellEdit(target));
     document.addEventListener("reset", (event) => { if (!event.defaultPrevented) clearShellEdits(event.target); });
