@@ -120,6 +120,49 @@ test("Prometheus supplies firing alerts when Alertmanager is unconfigured", asyn
   ]);
 });
 
+test("Alertmanager HTTP 503 falls back to Prometheus firing alerts and keeps host metrics", async () => {
+  const activeAt = observed.toISOString();
+  const read = hostMetricsReader(env, async (request) => {
+    const url = new URL(String(request));
+    if (url.pathname === "/api/v2/alerts") return new Response(null, { status: 503 });
+    if (url.pathname === "/api/v1/alerts") {
+      assert.equal(url.hostname, "prometheus.example.test");
+      return Response.json({ status: "success", data: { alerts: [
+        { state: "firing", labels: { alertname: "HostDown", host: "t3-sg", severity: "critical" }, activeAt },
+        { state: "pending", labels: { alertname: "PendingAlert" } },
+      ] } });
+    }
+    if (url.pathname === "/api/v1/rules") return restartRules();
+    assert.equal(url.pathname, "/api/v1/query");
+    return Response.json({ status: "success", data: { resultType: "vector", result: queries.get(url.searchParams.get("query") ?? "") } });
+  });
+  const result = await read(observed);
+  assert.deepEqual(result?.alerts, [{ name: "HostDown", host: "t3-sg", severity: "critical", summary: null, startsAt: activeAt }]);
+  assert.deepEqual(result?.hosts, [
+    { host: "hp-code-2", diskPct: 88.2, memPct: 53, tempC: 58.4, failedUnits: 2 },
+    { host: "t3-sg", diskPct: null, memPct: 34, tempC: null, failedUnits: 0 },
+  ]);
+});
+
+test("Prometheus query HTTP 503 leaves healthy Alertmanager alerts readable", async () => {
+  const startsAt = observed.toISOString();
+  const read = hostMetricsReader(env, async (request) => {
+    const url = new URL(String(request));
+    if (url.pathname === "/api/v2/alerts") {
+      return Response.json([{ labels: { alertname: "HostDown", host: "t3-sg", severity: "critical" }, startsAt }]);
+    }
+    assert(url.pathname === "/api/v1/query" || url.pathname === "/api/v1/rules", url.href);
+    return new Response(null, { status: 503 });
+  });
+  assert.deepEqual(await read(observed), {
+    observedAt: startsAt,
+    hosts: [],
+    alerts: [{ name: "HostDown", host: "t3-sg", severity: "critical", summary: null, startsAt }],
+    threadContexts: [],
+    semonMaterializeDaemon: null,
+  });
+});
+
 test("thread context vectors join by host and thread, preserving partial series", async () => {
   const threadSample = (host: string, thread: string, value: string) => ({ ...sample(host, value), metric: { host, thread } });
   const vectors = new Map([

@@ -166,10 +166,33 @@ test("the daily digest leads with billing modes and retains unit costs and quota
       subscription_list_equivalent: report.billing_headline.subscription_list_equivalent.map((row) =>
         row.kind === "range" ? { ...row, prev_7d_daily_avg_usd_min: 8.11, prev_7d_daily_avg_usd_max: 128.33 } : row) } });
   const updated = digest().markdown;
-  assert.match(updated, /\*\*Metered cash \(access=api\)\*\*.*unavailable vs unavailable/);
+  assert.match(updated, /\*\*Metered cash \(access=api\)\*\* · 2026-12-02 UTC · unavailable today \(7-day baseline unavailable\)/);
   assert.match(updated, /Kiro \$6\.77–\$110\.47 vs \$8\.11–\$128\.33\/day/);
   assert.match(updated, /Antigravity: 64\.5% remaining/);
   assert.doesNotMatch(updated, /Antigravity weekly:/);
+});
+
+test("morning and evening digests qualify a partial metered cash baseline", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const report = semonDigestCostWithBillingHeadline();
+  store.recordSemonDigestCost({ ...semonDigestCost("2026-12-06"),
+    billing_headline: { ...report.billing_headline, metered_cash: {
+      today_usd: 5, prev_7d_daily_avg_usd: 1.25,
+      routes: [
+        { route: "magpie:openrouter", today_usd: 2, prev_7d_daily_avg_usd: 1.25 },
+        { route: "magpie:copilot", today_usd: 3, prev_7d_daily_avg_usd: null },
+      ],
+    } } });
+
+  for (const window of ["01:00Z", "13:00Z"] as const) {
+    const { markdown } = generateOwnerDigest(store, { window, now: `2026-12-06T${window.slice(0, 2)}:00:00Z` });
+    const [cash] = semonSection(markdown);
+    assert.doesNotMatch(markdown, /\$5 vs \$1\.25\/day/, window);
+    assert.equal(cash, "- **Metered cash (access=api)** · 2026-12-06 UTC · $5 today across 2 routes"
+      + " · partial 7-day baseline $1.25/day (magpie:openrouter only; magpie:copilot baseline unavailable)"
+      + " · magpie:openrouter $2 vs $1.25/day · magpie:copilot $3 (baseline unavailable)", window);
+  }
 });
 
 test("daily Semon cost joins Crawlab and Kirzner repository aliases and preserves unmatched lane labels", (t) => {

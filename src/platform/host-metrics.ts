@@ -143,19 +143,21 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
     return null;
   }
 
-  async function readAlerts(): Promise<HostAlertSummary[]> {
-    let entries: unknown[];
+  async function readAlerts(): Promise<{ alerts: HostAlertSummary[]; ok: boolean }> {
     if (alertmanager) {
-      const response = await getJson(`${alertmanager}/api/v2/alerts`, { active: "true", silenced: "false", inhibited: "false" });
-      if (!Array.isArray(response)) throw new Error("Expected a list of Alertmanager alerts");
-      entries = response;
-    } else {
-      if (!prometheus) return [];
-      const response = fields(await getJson(`${prometheus}/api/v1/alerts`, {}).catch(() => null));
-      const alerts = fields(response?.["data"])?.["alerts"];
-      if (response?.["status"] !== "success" || !Array.isArray(alerts)) return [];
-      entries = alerts.filter((entry: unknown) => fields(entry)?.["state"] === "firing");
+      const response = await getJson(`${alertmanager}/api/v2/alerts`, { active: "true", silenced: "false", inhibited: "false" })
+        .catch(() => null);
+      if (Array.isArray(response)) return { alerts: summarizeAlerts(response, "startsAt"), ok: true };
     }
+    if (!prometheus) return { alerts: [], ok: false };
+    const response = fields(await getJson(`${prometheus}/api/v1/alerts`, {}).catch(() => null));
+    const alerts = fields(response?.["data"])?.["alerts"];
+    if (response?.["status"] !== "success" || !Array.isArray(alerts)) return { alerts: [], ok: false };
+    const firing = alerts.filter((entry: unknown) => fields(entry)?.["state"] === "firing");
+    return { alerts: summarizeAlerts(firing, "activeAt"), ok: true };
+  }
+
+  function summarizeAlerts(entries: unknown[], startField: "startsAt" | "activeAt"): HostAlertSummary[] {
     return entries.flatMap((entry): HostAlertSummary[] => {
       const alert = fields(entry);
       const labels = fields(alert?.["labels"]);
@@ -169,13 +171,13 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
         ...(lane ? { lane } : {}),
         severity: severity === "critical" || severity === "warning" ? severity : "info",
         summary: label(fields(alert?.["annotations"])?.["summary"]),
-        startsAt: label(alert?.[alertmanager ? "startsAt" : "activeAt"]),
+        startsAt: label(alert?.[startField]),
       }];
     });
   }
 
-  async function readHosts(): Promise<HostMetricSummary[]> {
-    if (!prometheus) return [];
+  async function readHosts(): Promise<{ hosts: HostMetricSummary[]; ok: boolean }> {
+    if (!prometheus) return { hosts: [], ok: false };
     const vectors = await Promise.all((Object.keys(queries) as Metric[]).map(async (metric) =>
       [metric, await vector(queries[metric])] as const));
     const hosts = new Map<string, HostMetricSummary>();
@@ -188,7 +190,7 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
         hosts.set(host, summary);
       }
     }
-    return [...hosts.values()].sort((a, b) => a.host.localeCompare(b.host));
+    return { hosts: [...hosts.values()].sort((a, b) => a.host.localeCompare(b.host)), ok: true };
   }
 
   async function readThreadContexts(): Promise<ThreadContextMetric[]> {
@@ -217,11 +219,15 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
     if (!prometheus && !alertmanager) return null;
     const at = now.getTime();
     if (cached && at >= cached.at && at - cached.at < cacheTtlMs) return cached.result;
-    pending ??= Promise.all([readHosts(), readAlerts(), readThreadContexts().catch(() => []), prometheus ? vector(semonMaterializeRestartsQuery).catch(() => []) : [],
+    pending ??= Promise.all([readHosts().catch(() => ({ hosts: [], ok: false })), readAlerts(), readThreadContexts().catch(() => []),
+      prometheus ? vector(semonMaterializeRestartsQuery).catch(() => []) : [],
       prometheus ? readRestartRule().catch(() => null) : null])
-      .then(([hosts, alerts, threadContexts, restarts, rule]) => ({
-        observedAt: now.toISOString(), hosts, alerts, threadContexts, semonMaterializeDaemon: summarizeMaterializeRestarts(restarts, alerts, rule),
-      }), () => null)
+      .then(([hostsResult, alertsResult, threadContexts, restarts, rule]) => {
+        if (!hostsResult.ok && !alertsResult.ok) return null;
+        const { alerts } = alertsResult;
+        return { observedAt: now.toISOString(), hosts: hostsResult.hosts, alerts, threadContexts,
+          semonMaterializeDaemon: summarizeMaterializeRestarts(restarts, alerts, rule) };
+      }, () => null)
       .then((result) => {
         cached = { at, result };
         pending = undefined;
