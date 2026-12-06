@@ -26,7 +26,22 @@ function billingHeadlineLines(
   { metered_cash: cash, subscription_plans: plans, subscription_list_equivalent: usage }: SemonBillingHeadline,
   date: string, clean: (text: string) => string,
 ): string[] {
-  const routes = cash.routes.map((row) => `${clean(row.route)} ${dailyComparison(row.today_usd, row.prev_7d_daily_avg_usd)}`);
+  const missingBaselineRoutes = cash.routes.filter((row) => row.prev_7d_daily_avg_usd === null);
+  const matchedBaselineRoutes = cash.routes.filter((row) => row.prev_7d_daily_avg_usd !== null);
+  const cashToday = headlineUsd(cash.today_usd);
+  let cashHeadline = `**Metered cash (access=api)** · ${date} UTC`;
+  if (cash.prev_7d_daily_avg_usd === null) {
+    cashHeadline += ` · ${cashToday} today (7-day baseline unavailable)`;
+  } else if (missingBaselineRoutes.length > 0) {
+    const matchedLabel = matchedBaselineRoutes.length ? matchedBaselineRoutes.map((row) => clean(row.route)).join(", ") : "matched routes";
+    const missingLabel = missingBaselineRoutes.map((row) => clean(row.route)).join(", ");
+    cashHeadline += ` · ${cashToday} today across ${cash.routes.length} routes · partial 7-day baseline `
+      + `${headlineUsd(cash.prev_7d_daily_avg_usd)}/day (${matchedLabel} only; ${missingLabel} baseline unavailable)`;
+  } else {
+    cashHeadline += ` vs prior 7-day daily average · ${dailyComparison(cash.today_usd, cash.prev_7d_daily_avg_usd)}`;
+  }
+  const routes = cash.routes.map((row) => `${clean(row.route)} ${row.prev_7d_daily_avg_usd === null
+    ? `${headlineUsd(row.today_usd)} (baseline unavailable)` : dailyComparison(row.today_usd, row.prev_7d_daily_avg_usd)}`);
   const planCosts = plans.map((plan) => `${clean(plan.label)} ` + (plan.status === "price_not_recorded" ? "price not recorded"
     : `${plan.monthly_usd === null ? "unavailable" : `${headlineUsd(plan.monthly_usd)}/mo`} `
       + `(${plan.daily_amortized_usd === null ? "unavailable" : `${headlineUsd(plan.daily_amortized_usd)}/day`})`));
@@ -37,8 +52,7 @@ function billingHeadlineLines(
     return `${clean(row.label)} ${today ?? "unavailable"}${prior === null ? "" : ` vs ${prior}/day`}`;
   });
   return [
-    [`**Metered cash (access=api)** · ${date} UTC vs prior 7-day daily average · ${dailyComparison(cash.today_usd, cash.prev_7d_daily_avg_usd)}`,
-      ...routes].join(" · "),
+    [cashHeadline, ...routes].join(" · "),
     `**Subscription plan cost** · ${planCosts.join(" · ") || "unavailable"}`,
     `**Subscription usage (list-equivalent value)** · ${usageValues.join(" · ") || "unavailable"}`,
   ];
