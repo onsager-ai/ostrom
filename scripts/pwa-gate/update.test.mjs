@@ -131,8 +131,8 @@ test("installed dashboard applies safely across two builds at the same origin", 
           const chunks = [];
           for await (const chunk of incoming) chunks.push(chunk);
           const { credentialTtlDays } = JSON.parse(Buffer.concat(chunks).toString());
-          await actionAck.pause(credentialTtlDays);
-          if (actionStatus === 200) savedDays = credentialTtlDays;
+          await actionAck?.pause(credentialTtlDays);
+          if ((actionStatus ?? 200) === 200) savedDays = credentialTtlDays;
         }
         payload = { ...recordedResponse(fixture, path), credentialTtlDays: savedDays };
       }
@@ -404,6 +404,47 @@ test("installed dashboard applies safely across two builds at the same origin", 
           }
         });
       }
+    }
+
+    for (const edit of ["reverted edit", "selected preset", "discard after save"]) {
+      await t.test(`refresh adopts another tab's cap after a ${edit}`, async () => {
+        deployed = a;
+        savedDays = 14;
+        const label = "Credential expiry cap (days)";
+        async function saveCap(tab, value) {
+          await tab.getByLabel(label).fill(value);
+          const save = { name: "Save expiry cap", exact: true };
+          await tab.getByRole("button", save).click();
+          await tab.locator(".control-confirm").getByRole("button", save).click();
+          await tab.getByText(`Current cap · ${value} days`, { exact: true }).waitFor();
+        }
+        await openApp(browser, origin, "#control/pairing", async (page) => {
+          const days = page.getByLabel(label);
+          if (edit === "selected preset") {
+            await page.getByRole("button", { name: "14d", exact: true }).click();
+          } else if (edit === "reverted edit") {
+            await days.fill("30");
+            await days.fill("14");
+          } else {
+            await saveCap(page, "30");
+            await days.fill("20");
+            await days.fill("30");
+          }
+          // Keep A installed until we inspect the refreshed input in the old shell.
+          await page.getByRole("button", { name: "Unlink host" }).first().click();
+          const writer = await page.context().newPage();
+          await writer.goto(origin + "/#control/pairing");
+          await saveCap(writer, "7");
+          await writer.close();
+          await stage(page);
+          await refresh(page);
+          await page.getByText("Current cap · 7 days", { exact: true }).waitFor();
+          assert.equal(await days.inputValue(), "7");
+          assert.equal(await page.evaluate(() => window.testRegistration.waiting?.state), "installed");
+          await page.getByRole("button", { name: "Cancel" }).click();
+          await expectBuild(page, "b", bVersion, 2);
+        });
+      });
     }
 
     for (const timing of ["before", "after"]) {

@@ -7006,7 +7006,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const controlAuthRequired = proxyAuth ? "" : "Sign in through Cloudflare Access to make changes.";
   function controlConfirmation(confirmation, { hostLabel = () => undefined, onShow, onClear,
     failureMessage = (error) => error.code === "owner_identity_required" ? errorMessage(error) : error.message } = {}) {
+    let settleOnClear;
     const clearConfirmation = () => {
+      settleOnClear?.();
+      settleOnClear = undefined;
       clearShellEdits(confirmation);
       confirmation.hidden = true;
       onClear?.();
@@ -7014,8 +7017,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       scheduleShellUpdate();
     };
     async function confirm(label, path, action, payload, onSuccess,
-      { hostId = payload.hostId, secondStep = false, targetLabel, keyFingerprint, onAck } = {}) {
+      { hostId = payload.hostId, secondStep = false, targetLabel, keyFingerprint, onAck, onSettle } = {}) {
       if (!confirmation.hidden) clearConfirmation();
+      let settled = false;
+      const settle = () => {
+        if (settled) return;
+        settled = true;
+        onSettle?.();
+      };
+      settleOnClear = settle;
       const scope = { action, ...(hostId ? { hostId } : {}), ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
         ...(payload.userCode ? { userCode: payload.userCode } : {}),
         ...(secondStep ? { secondStep } : {}) };
@@ -7032,6 +7042,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           reason.focus();
           return;
         }
+        settleOnClear = undefined;
         submit.disabled = cancel.disabled = true;
         status.textContent = "Submitting…";
         try {
@@ -7050,6 +7061,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           status.textContent = failureMessage(error);
           submit.title = "";
           submit.disabled = cancel.disabled = false;
+        } finally {
+          settle();
         }
       }, secondStep ? "" : "Requesting confirmation", "btn-primary");
       const cancel = button("Cancel", clearConfirmation, "btn-ghost");
@@ -7508,19 +7521,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       capError.setAttribute("role", "status");
       let currentCap;
       let daysEditSeq = 0;
-      let daysSavedSeq = 0;
+      const pendingCapSubmits = new Set();
       for (const event of ["input", "change"]) days.addEventListener(event, () => { daysEditSeq++; });
       const capForm = group("div", "stack", cap, capAudit,
         note("Lowering the cap clamps active connector credentials immediately. Raising it applies only to new or re-approved credentials. No never-expire option."),
         group("div", "lineup", ...[7, 14, 30, 90].map((preset) => controlAction(preset + "d", () => {
-          daysEditSeq++;
+          if (days.value !== String(preset)) daysEditSeq++;
           days.value = String(preset);
           trackShellEdit(days);
           capError.textContent = "";
         }, authRequired))),
         controlField("Credential expiry cap (days)", days), capError,
         controlAction("Save expiry cap", () => {
-          const submittedSeq = daysEditSeq;
           const submitted = days.value;
           const credentialTtlDays = Number(submitted);
           if (!Number.isInteger(credentialTtlDays) || credentialTtlDays < Number(days.min) || credentialTtlDays > Number(days.max)) {
@@ -7529,6 +7541,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             return;
           }
           capError.textContent = "";
+          const submission = { seq: daysEditSeq };
+          pendingCapSubmits.add(submission);
           void confirm("Save expiry cap", controlSettingsPath, "credential_ttl_update", { credentialTtlDays },
             (data) => {
               if (days.isConnected) renderSettings(data);
@@ -7536,17 +7550,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
               const saved = String(data.credentialTtlDays);
               currentCap = data.credentialTtlDays;
               days.defaultValue = saved;
-              if (daysEditSeq === submittedSeq && days.value === submitted) {
-                daysSavedSeq = daysEditSeq;
-                days.value = saved;
-              }
+              if (daysEditSeq === submission.seq && days.value === submitted) days.value = saved;
               syncShellBaseline(days, saved);
-            } });
+            }, onSettle() { pendingCapSubmits.delete(submission); } });
         }, authRequired, "btn-primary"));
       days.disabled = Boolean(authRequired);
       function renderSettings({ credentialTtlDays, minDays, maxDays, updatedBy, updatedAt }) {
         const saved = String(credentialTtlDays);
-        if (currentCap === undefined || (daysEditSeq === daysSavedSeq && days.value === days.defaultValue)) days.value = saved;
+        const hasInFlightPostSubmitEdit = [...pendingCapSubmits].some(({ seq }) => daysEditSeq > seq);
+        if (currentCap === undefined || (!hasInFlightPostSubmitEdit && days.value === days.defaultValue)) days.value = saved;
         days.defaultValue = saved;
         currentCap = credentialTtlDays;
         days.min = String(minDays);
