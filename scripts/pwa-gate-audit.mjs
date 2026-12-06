@@ -89,9 +89,12 @@ const flows = [
   ["analytics", "#analytics", async (page) => {
     await page.locator('#view[data-view-ready="analytics"]').waitFor();
   }],
-  ["lane-detail", releaseRoute, async (page) => {
+  ["lane-detail", releaseRoute, async (page, label) => {
     await page.getByRole("heading", { name: "Weekly Goal", exact: true }).waitFor();
     await page.getByRole("link", { name: /Prepare mobile release/ }).waitFor();
+    if (label === "candidate" && page.viewportSize().width <= 720) {
+      await page.locator('#view .lane-detail-tabs button[aria-label="Lane detail"]').waitFor();
+    }
     await pickResponsive(page, "Lane detail", "lane-detail-menu", "Workers & Runs");
     await page.getByRole("heading", { name: "Active Runs", exact: true }).waitFor();
   }],

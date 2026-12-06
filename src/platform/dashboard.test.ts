@@ -1454,7 +1454,7 @@ test("Phone headings fold the remaining route controls and selecting an option c
   assert.match(previewText(pickPhoneMenu(tasks, "Task filter", "Past ETA")), /Past ETA ▾/);
 
   await go("#lane/platform");
-  pickPhoneMenu(actions, "Lane detail", "Workers & Runs");
+  pickPhoneMenu(view.querySelector(".lane-detail-tabs")!, "Lane detail", "Workers & Runs");
   assert.match(previewText(view), /Assigned Agents/);
   assert.equal(controlTestButton(view, "Inspect session").disabled, false);
   const checkpoint = view.querySelector(".lane-feed")!;
@@ -1524,7 +1524,7 @@ test("Duhem #6 keeps the lane filter, detail tab and scroll on Back and reopen",
   browser.scrollTo(275);
   browser.click(card());
   await browserTurn();
-  pickPhoneMenu(browser.element("analytics-topbar-controls"), "Lane detail", "Workers & Runs");
+  pickPhoneMenu(view.querySelector(".lane-detail-tabs")!, "Lane detail", "Workers & Runs");
   browser.scrollTo(108);
   browser.back();
   await browserTurn();
@@ -1534,7 +1534,7 @@ test("Duhem #6 keeps the lane filter, detail tab and scroll on Back and reopen",
   browser.click(card());
   await browserTurn();
   assert.equal(browser.scrollY, 108);
-  assert.match(previewText(browser.element("analytics-topbar-controls")), /Workers & Runs ▾/);
+  assert.match(previewText(view.querySelector(".lane-detail-tabs")!), /Workers & Runs ▾/);
   back.events.get("click")?.();
   await browserTurn();
   assert.equal(browser.hash, "#lanes?filter=all");
@@ -1662,7 +1662,7 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.match(css, /\.app > div \{ padding-top: calc\(env\(safe-area-inset-top, 0px\) \+ 56px\)/);
   assert.match(css, /#page-title \{ font-size: 18px; line-height: 1\.15; font-weight: 700 \}/);
   assert.match(css, /\.pulse-problems-more \{ flex: none; white-space: nowrap \}/);
-  assert.match(css, /\.topbar:has\(#lane-detail-menu\) #page-title \{[^}]*white-space: normal; overflow: visible; text-overflow: clip/);
+  assert.match(css, /:has\(> #view\[data-lane-detail\]\) #page-title \{[^}]*font-size: 18px;[^}]*font-weight: 600;[^}]*white-space: normal/);
   assert.match(css, /\.brand-mark \{ width: 22px; height: 22px/);
   assert.match(html, /<div class="topbar-left">[\s\S]*?<svg class="brand-mark"[\s\S]*?<h1 id="page-title"/);
   assert.match(html, /<a id="snapshot-age"[^>]+href="#system\?tab=hosts&target=freshness"><\/a>/);
@@ -4698,7 +4698,8 @@ test("Fleet pins stalled lanes and opens the blocker in Session Inspector", asyn
   const focused = previewNodes(view).find(({ className }) => className.includes("fleet-focused"));
   assert(focused);
   assert.match(previewText(focused), /^Platform · Control Plane/);
-  assert.equal(previewNodes(view).find(({ textContent }) => textContent === "Workers & Runs")?.attrs.get("aria-pressed"), "true");
+  const desktopTabs = view.querySelector(".lane-detail-tabs")?.querySelector(".desktop-only");
+  assert.equal(desktopTabs?.children.find(({ textContent }) => textContent === "Workers & Runs")?.attrs.get("aria-pressed"), "true");
 });
 
 test("Duhem #8 Lanes and Lane detail display readable metric units and key result scales", async () => {
@@ -4736,7 +4737,7 @@ test("Duhem #8 Lanes and Lane detail display readable metric units and key resul
   ];
   const goals = lanes.map((lane) => ({
     ...fixture.goal, laneId: lane.id, weekStart: "2026-11-30",
-    statement: `[Portfolio Obj #2] Dec 2-6 Stretch OKR: ${statement}`,
+    statement: `[Portfolio Obj #2] Weekly objective: ${statement}`,
     metricUnit: "milestones", metricCurrent: 2, metricTarget: 3,
     ...(lane.id === "worker" ? { metricName: "OKR score", metricUnit: "%", metricCurrent: 66, metricTarget: 100 } : {}),
     weeklyPlan: lane.id === "worker" ? { keyResults } : { milestones: ["Publish the verification report"] },
@@ -4797,7 +4798,7 @@ test("Duhem #8 Lanes and Lane detail display readable metric units and key resul
       assert.equal(previewText(objective), statement);
       assert.equal(previewText(card).split(statement).length, 2);
       assert.deepEqual(rows(), firstThree);
-      assert.doesNotMatch(previewText(card), /Stretch OKR|Run the rollback exercise|Record sign-off|Retest the restore step|All package fixtures recorded|KR1 0\.9/);
+      assert.doesNotMatch(previewText(card), /Weekly objective|Portfolio Obj #2|Run the rollback exercise|Record sign-off|Retest the restore step|All package fixtures recorded|KR1 0\.9/);
     }
     assertCollapsed();
     for (const [openControl, closeControl] of [[more, objective], [objective, more]] as const) {
@@ -4824,8 +4825,9 @@ test("Duhem #8 Lanes and Lane detail display readable metric units and key resul
   await browserTurn();
   const goalCard = previewNodes(view).find(({ className }) => className.includes("weekly-goal"));
   assert(goalCard);
-  assert.match(previewText(goalCard), /^Weekly Goal Waiting on Worker Week of 2026-11-30 Approved 66%/);
-  assert.doesNotMatch(previewText(goalCard), /on track/);
+  assert.match(previewText(view.querySelector(".lane-detail-head")!), /Lane status Waiting on Worker/);
+  assert.match(previewText(goalCard), /^Weekly Goal In progress Week of 2026-11-30 Approved 66%/);
+  assert.doesNotMatch(previewText(goalCard), /on track|Waiting on Worker/);
   assert(previewNodes(goalCard).some(({ className }) => className === "bar-fill"));
   assertGoalDisclosure(goalCard);
 
@@ -4838,6 +4840,83 @@ test("Duhem #8 Lanes and Lane detail display readable metric units and key resul
   assert.match(previewText(view), /Publish the verification report/);
   milestones.events.get("click")?.();
   assert.doesNotMatch(previewText(view), /Publish the verification report/);
+});
+
+test("Populated Hayek Lane Detail separates navigation, lane waits, and completed goal evidence", async () => {
+  const fixture = operationsFixture();
+  const now = "2026-12-06T09:00:00Z";
+  const completedAt = "2026-12-04T09:00:00Z";
+  class FixedDate extends Date {
+    static override now() { return Date.parse(now); }
+  }
+  const lane = { ...fixture.lane, slug: "hayek", name: "Hayek · Research" };
+  const references = "3cbc4675:1185,1738-1739,1766,1813,1835-1836,1859,1864,1876,1898,1902,1916,1933,1937";
+  const goal = { ...fixture.goal, weekStart: "2026-11-30", completedAt, updatedAt: completedAt, metricUnit: "%",
+    metricCurrent: 100, metricTarget: 100, metricName: "OKR score", weeklyPlan: { steps: [], nextStep: "Record the briefing outcomes" },
+    statement: `[Objectives 1, 4] Dec 2-8 stretch OKR (${references}): (KR1) 18/6 owner briefings shipped; (KR2) 4/4 follow-ups closed` };
+  const manager = { id: lane.ownerAgentId, laneId: lane.id, label: lane.name, role: "manager", status: "waiting",
+    connectorKind: "t3", hostId: "east", externalRef: "fixture/thread-hayek",
+    delegation: { parentRef: null, awaitedThreadIds: ["briefing-worker"], waitingFor: "worker" } };
+  const run = { id: "run-hayek", agentId: manager.id, laneId: lane.id, status: "running", startedAt: now, updatedAt: now, completedAt: null };
+  const health = { ...fixture.health, agents: [manager], activeRuns: [run], stalledRuns: [], waits: [],
+    pendingOwnerDecisions: [], policyAlerts: [] };
+  const pr = { prHost: "github.com", repository: "org/hayek", number: 12, state: "merged", mergedAt: completedAt, title: "Publish briefing evidence" };
+  async function open(currentWeekGoal: typeof goal, latestGoal: Omit<typeof goal, "completedAt"> & { completedAt: string | null } = currentWeekGoal) {
+    const browser = await previewFunctions(true, (path) => {
+      if (path === "/v1/lanes/hayek/detail") return { lane, goal: latestGoal, currentWeekGoal, prs: [pr], decisions: [],
+        timeline: [{ at: completedAt, summary: "Completed the weekly goal", kind: "goal_completed" }], spend: health.spend };
+      if (path === "/v1/health/summary") return health;
+      if (path === "/v1/prs") return [pr];
+      if (path.startsWith("/v1/decisions?")) return [];
+      if (path.startsWith("/v1/digest?")) return { sections: { lanes: [lane], policyAlerts: [] } };
+      return fixture.responseFor(path);
+    }, { hash: "#lane/hayek", mobile: true, globals: { Date: FixedDate } });
+    await browserTurn();
+    return browser;
+  }
+
+  const browser = await open(goal);
+  const view = browser.element("view");
+  const card = view.querySelector(".weekly-goal")!;
+  const objective = card.querySelector(".goal-objective")!;
+  assert.equal(browser.element("page-title").textContent, lane.name);
+  assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Lanes");
+  const tabs = view.querySelector(".lane-detail-tabs")!;
+  assert.equal(previewNodes(tabs).find(({ id }) => id === "lane-detail-menu")?.attrs.get("aria-label"), "Lane detail");
+  assert.equal(browser.element("analytics-topbar-controls").children.length, 0);
+  assert.equal(browser.element("analytics-topbar-view").children.length, 0);
+  assert.match(previewText(view.querySelector(".lane-detail-head")!), /Lane status Waiting on Worker.*Lane data updated just now.*Inspect session/);
+  const titles = ["Weekly Goal", "Open Decisions", "Policy Alerts", "Open Friction", "GitHub PRs", "Checkpoints"];
+  const paths = titles.map((title) => {
+    const heading = view.querySelectorAll("h2").find(({ textContent }) => textContent === title);
+    const glyph = heading?.querySelector("svg");
+    assert.equal(glyph?.attrs.get("data-ui-icon"), "ostrom", title);
+    return glyph?.querySelector("path")?.attrs.get("d");
+  });
+  assert(paths.every((path) => path && path !== "M3 6h18M3 12h18M3 18h18"));
+  assert.equal(new Set(paths).size, titles.length);
+  assert.deepEqual(card.querySelectorAll(".pill").map(({ textContent }) => textContent), ["Completed 2d ago", "Week of 2026-11-30", "Approved"]);
+  assert.match(previewText(card), /100%/);
+  assert.doesNotMatch(previewText(card), /\bDone\b|on track|stale|Waiting on Worker|Objectives 1, 4|1185,1738-1739/);
+  assert.equal(objective.children[0]?.textContent, "Dec 2-8 stretch OKR");
+  objective.events.get("click")?.();
+  assert.equal(objective.children[0]?.textContent, "Dec 2-8 stretch OKR");
+  assert(previewText(card.querySelector(".goal-content")!).includes(`References: Objectives 1, 4 · ${references}`));
+
+  const active = await open(goal, { ...goal, weekStart: "2026-12-05", completedAt: null, updatedAt: now, metricCurrent: 81,
+    statement: "Weekly objective: Finish the December follow-ups" });
+  assert.match(previewText(active.element("view").querySelector(".weekly-goal")!),
+    /In progress Week of 2026-12-05 Approved 81% · on track Finish the December follow-ups/);
+
+  for (const raw of [`(${references})`, "#20-#53"]) {
+    const rawGoal = await open({ ...goal, statement: raw });
+    const rawCard = rawGoal.element("view").querySelector(".weekly-goal")!;
+    const disclosure = rawCard.querySelector(".goal-objective")!;
+    assert.equal(disclosure.children[0]?.textContent, "Weekly goal (title not provided)");
+    assert(!previewText(rawCard).includes(raw.replace(/[()]/g, "")));
+    disclosure.events.get("click")?.();
+    assert(previewText(rawCard.querySelector(".goal-content")!).includes(`References: ${raw.replace(/[()]/g, "")}`));
+  }
 });
 
 test("Goal details, Fleet, and Pulse agree on percentage scales", async () => {
