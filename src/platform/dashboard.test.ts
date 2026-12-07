@@ -5710,16 +5710,19 @@ async function shellUpdateBrowser(hash: string, responseFor: Parameters<typeof p
   & Pick<NonNullable<Parameters<typeof previewFunctions>[2]>, "globals" | "respond"> = {}) {
   const listeners = new Map<string, (event?: object) => void>();
   const registrationListeners = new Map<string, () => void>();
-  const installListeners = new Map<string, () => void>();
+  const stateListeners = new Set<(event: { target: { state: string } }) => void>();
   const messages: unknown[] = [];
   const installing = {
     state: "installing",
-    addEventListener(name: string, handler: () => void) { installListeners.set(name, handler); },
+    addEventListener(name: string, handler: (event: { target: { state: string } }) => void) {
+      assert.equal(name, "statechange");
+      stateListeners.add(handler);
+    },
     postMessage(message: unknown) { messages.push(structuredClone(message)); },
   };
   let updates = 0;
   const registration = {
-    waiting: alreadyWaiting ? { ...installing, state: "installed" } : null,
+    waiting: alreadyWaiting ? Object.assign(installing, { state: "installed" }) : null,
     installing: null as typeof installing | null,
     addEventListener(name: string, handler: () => void) { registrationListeners.set(name, handler); },
     async update() { updates++; },
@@ -5739,12 +5742,19 @@ async function shellUpdateBrowser(hash: string, responseFor: Parameters<typeof p
     finishInstalling() {
       registration.installing = installing;
       registrationListeners.get("updatefound")?.();
-      assert(installListeners.has("statechange"));
+      assert(stateListeners.size > 0);
       installing.state = "installed";
       registration.waiting = installing;
-      installListeners.get("statechange")?.();
+      for (const listener of stateListeners) listener({ target: installing });
       registration.installing = null;
     },
+    makeWaitingRedundant() {
+      assert(registration.waiting);
+      registration.waiting = null;
+      installing.state = "redundant";
+      for (const listener of stateListeners) listener({ target: installing });
+    },
+    deferActivation(manual: boolean) { listeners.get("message")?.({ data: { type: "SKIP_WAITING_DEFERRED", manual } }); },
     announce() { listeners.get("message")?.({ data: { type: "ostrom-shell-updated" } }); },
     changeController() { worker.controller = {}; listeners.get("controllerchange")?.(); },
     foreground() { browser.setVisibility("hidden"); browser.setVisibility("visible"); },
@@ -5772,7 +5782,7 @@ test("a clean foreground requests activation and reloads only once after control
   const setup = await shellUpdateBrowser("#home", operationsFixture().responseFor, { alreadyWaiting: true });
   const { browser, reload, messages, announce, changeController, foreground, registration } = setup;
   foreground();
-  assert.deepEqual(messages, [{ type: "SKIP_WAITING" }]);
+  assert.deepEqual(messages, [{ type: "SKIP_WAITING", manual: false }]);
   assert.equal(browser.reloads, 0);
   assert.equal(registration.waiting?.state, "installed");
   assert.equal(setup.updates, 0);
@@ -5785,6 +5795,39 @@ test("a clean foreground requests activation and reloads only once after control
   announce();
   changeController();
   assert.equal(browser.reloads, 1);
+});
+
+test("another open tab defers activation, with a reload only for a manual request", async () => {
+  for (const manual of [false, true]) {
+    const setup = await shellUpdateBrowser("#home", operationsFixture().responseFor, { alreadyWaiting: true });
+    const { browser, reload, messages, deferActivation, foreground } = setup;
+    if (manual) reload.events.get("click")?.();
+    else foreground();
+    assert.deepEqual(messages, [{ type: "SKIP_WAITING", manual }]);
+    assert.equal(browser.reloads, 0);
+    deferActivation(manual);
+    assert.equal(browser.reloads, manual ? 1 : 0);
+    assert.equal(reload.hidden, manual);
+    assert.equal(messages.length, 1, "the deferred reply starts no new activation request");
+    if (!manual) {
+      browser.fireWindow("pageshow", { persisted: true });
+      assert.equal(setup.updates, 1, "the deferred reply allows further update checks");
+      foreground();
+      assert.deepEqual(messages, [{ type: "SKIP_WAITING", manual: false }, { type: "SKIP_WAITING", manual: false }]);
+    }
+  }
+});
+
+test("a redundant waiting worker releases the update check", async () => {
+  const setup = await shellUpdateBrowser("#home", operationsFixture().responseFor, { alreadyWaiting: true });
+  const { browser, foreground, makeWaitingRedundant, changeController } = setup;
+  foreground();
+  assert.equal(setup.updates, 0);
+  makeWaitingRedundant();
+  browser.fireWindow("pageshow", { persisted: true });
+  assert.equal(setup.updates, 1);
+  changeController();
+  assert.equal(browser.reloads, 0);
 });
 
 test("a shell update can be reloaded by tapping or on visibility after open confirmations close", async () => {
@@ -5968,7 +6011,7 @@ test("Machine Pairing protects edits until cleared or submitted and keeps the ma
       assert.equal(browser.reloads, 0);
       foreground();
     }
-    assert.deepEqual(messages, [{ type: "SKIP_WAITING" }], action);
+    assert.deepEqual(messages, [{ type: "SKIP_WAITING", manual: action === "manual" }], action);
     assert.equal(browser.reloads, 0);
     changeController();
     assert.equal(browser.reloads, 1, action);
@@ -5999,7 +6042,7 @@ test("Control host changes stay clean and a thread message defers updates until 
   assert.deepEqual(messages, []);
   editField(message, "");
   foreground();
-  assert.deepEqual(messages, [{ type: "SKIP_WAITING" }]);
+  assert.deepEqual(messages, [{ type: "SKIP_WAITING", manual: false }]);
 });
 
 test("Factory custom dates start clean and protect an unapplied date edit", async (t) => {
@@ -6011,6 +6054,41 @@ test("Factory custom dates start clean and protect an unapplied date edit", asyn
   assert.equal(browser.functions.isUpdateBusy(), true);
   editField(field, String(field.defaultValue));
   assert.equal(browser.functions.isUpdateBusy(), false);
+});
+
+test("clearing and reopening a custom range leaves Analytics and Factory ready for updates", async (t) => {
+  const { responseFor, globals } = analyticsFixture(t);
+  for (const [surface, menuId] of [["analytics", "analytics-mobile-ranges"], ["factory", "factory-range-menu"]] as const) {
+    const { browser, view, messages, changeController, foreground } =
+      await shellUpdateBrowser(`#${surface}?range=custom`, responseFor, { alreadyWaiting: true, globals });
+    const form = view.querySelector(".custom-bar")!;
+    const from = form.querySelector("input")!;
+    editField(from, "2026-11-20");
+    Reflect.apply(form.events.get("submit")!, null, [{ preventDefault() {} }]);
+    assert.match(browser.hash, /from=2026-11-20/);
+    editField(from, "2026-11-21");
+    assert.equal(browser.functions.isUpdateBusy(), true);
+    foreground();
+    assert.deepEqual(messages, []);
+    const controls = previewNodes(browser.element("analytics-topbar-controls"));
+    const menu = controls.find(({ id }) => id === menuId);
+    const trigger = controls.find(({ attrs }) => attrs.get("aria-controls") === menuId);
+    assert(menu && trigger);
+    trigger.events.get("click")?.();
+    const clear = controlTestButton(menu, "Clear");
+    assert.equal(clear.hidden, false);
+    clear.events.get("click")?.();
+    assert.equal(form.hidden, true);
+    trigger.events.get("click")?.();
+    controlTestButton(menu, "Custom").events.get("click")?.();
+    assert.equal(form.hidden, false);
+    assert.equal(from.value, from.defaultValue);
+    assert.equal(browser.functions.isUpdateBusy(), false);
+    foreground();
+    assert.deepEqual(messages, [{ type: "SKIP_WAITING", manual: false }]);
+    changeController();
+    assert.equal(browser.reloads, 1);
+  }
 });
 
 test("changing the expiry cap defers the update until the new value is saved", async () => {

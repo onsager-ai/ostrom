@@ -3013,7 +3013,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }, "seg wide");
     attachFilterClear(entry, { keys: ["range", "from", "to"], picker: controls.picker,
       desktop: controls.desktop, label: "Factory time range", reset: () => {
-        for (const input of custom.querySelectorAll("input")) input.value = input.defaultValue;
+        for (const input of custom.querySelectorAll("input")) acceptField(input, input.value = input.defaultValue);
         controls.choose("7d");
       } });
     topbarMenu(controls.picker);
@@ -4950,7 +4950,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     function resetRange() {
       const { range: defaultRange, compare: defaultCompare } = surfaceFilters(entry.hash)[1];
       state.compare = defaultCompare === "on";
-      for (const input of custom.querySelectorAll("input")) input.value = input.defaultValue;
+      for (const input of custom.querySelectorAll("input")) acceptField(input, input.value = input.defaultValue);
       selectRange(defaultRange);
       updateFilters(entry, { range: null, compare: null, from: null, to: null });
       renderRangePanels();
@@ -8589,18 +8589,26 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (token) history.replaceState(null, "", location.pathname + location.search + "#token=" + encodeURIComponent(token));
         location.reload();
       };
-      const reloadShell = () => {
+      const resetRedundantWorker = ({ target }) => {
+        if (target.state === "redundant") awaitingController = false;
+      };
+      const reloadShell = (manual = false) => {
         if (reload.hidden || reloading) return;
         const waiting = registration?.waiting;
         if (!waiting || waiting.state === "activated") performReload();
         else {
           awaitingController = true;
-          waiting.postMessage({ type: "SKIP_WAITING" });
+          waiting.addEventListener("statechange", resetRedundantWorker);
+          waiting.postMessage({ type: "SKIP_WAITING", manual });
         }
       };
-      reload.addEventListener("click", reloadShell);
+      reload.addEventListener("click", () => reloadShell(true));
       worker.addEventListener("message", ({ data }) => {
         if (data?.type === "SESSION_ENDED") endSession();
+        else if (data?.type === "SKIP_WAITING_DEFERRED") {
+          awaitingController = false;
+          if (data.manual) performReload();
+        }
         else if (data?.type === "ostrom-shell-updated" && controlledOnLoad && !awaitingController) promptReload();
       });
       worker.addEventListener("controllerchange", () => {
@@ -8615,7 +8623,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (!reloading && !awaitingController) registration?.update().catch(() => {});
       };
       document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible" && !reload.hidden && !isUpdateBusy()) reloadShell();
+        if (document.visibilityState === "visible" && !reload.hidden && !isUpdateBusy()) reloadShell(false);
         if (document.visibilityState === "visible") checkForUpdate();
       });
       navigator.serviceWorker.register("/sw.js").then((registered) => {
