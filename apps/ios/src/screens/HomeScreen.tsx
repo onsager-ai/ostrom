@@ -19,7 +19,7 @@ export function HomeScreen({ model, colors, openLane }: {
         <Label colors={colors} muted>{decision.lane}</Label>
         <Text style={{ color: colors.ink, fontSize: 15, lineHeight: 21 }}>{decision.recommendation}</Text>
         {decision.evidence.map(({ label, url }, index) =>
-          <Pressable key={`${index}:${url}`} accessibilityRole="link" style={{ minHeight: 44, justifyContent: "center" }}
+          <Pressable key={`${index}:${url}`} accessibilityRole="link" style={styles.linkRow}
             onPress={() => { void Linking.openURL(url).catch(() => Alert.alert("Could not open this link")); }}>
             <Text style={{ color: colors.ink, fontSize: 15, textDecorationLine: "underline" }}>{label}</Text>
           </Pressable>)}
