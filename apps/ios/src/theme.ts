@@ -21,4 +21,5 @@ const dark: Palette = {
 };
 
 export const palette = { light, dark };
+export const minTarget = 44;
 export const radius = { card: 14, row: 10, pill: 9999 };

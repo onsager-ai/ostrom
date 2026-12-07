@@ -2,7 +2,7 @@ import { SymbolView } from "expo-symbols";
 import type { ComponentProps, ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { Palette } from "../theme";
-import { radius } from "../theme";
+import { minTarget, radius } from "../theme";
 
 export type SymbolName = ComponentProps<typeof SymbolView>["name"];
 
@@ -66,11 +66,12 @@ export const styles = StyleSheet.create({
   sectionHeader: { flexDirection: "row", alignItems: "center", paddingHorizontal: 4, gap: 8 },
   card: { borderRadius: radius.card, borderWidth: 1, padding: 12, gap: 8 },
   label: { fontSize: 15, lineHeight: 20, fontWeight: "600" },
-  row: { flexDirection: "row", alignItems: "center", gap: 9, minHeight: 44, paddingVertical: 5 },
+  row: { flexDirection: "row", alignItems: "center", gap: 9, minHeight: minTarget, paddingVertical: 5 },
+  linkRow: { minHeight: minTarget, justifyContent: "center" },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  chip: { minHeight: 44, justifyContent: "center", paddingVertical: 8, paddingHorizontal: 13, borderRadius: radius.pill },
+  chip: { minHeight: minTarget, justifyContent: "center", paddingVertical: 8, paddingHorizontal: 13, borderRadius: radius.pill },
   wraps: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   segmentTrack: { flexDirection: "row", borderWidth: 1, borderRadius: radius.pill, padding: 3, gap: 2 },
-  segment: { flex: 1, minHeight: 44, justifyContent: "center", alignItems: "center", gap: 2, paddingVertical: 4, borderRadius: radius.pill },
+  segment: { flex: 1, minHeight: minTarget, justifyContent: "center", alignItems: "center", gap: 2, paddingVertical: 4, borderRadius: radius.pill },
   segmentLabel: { fontSize: 15, textAlign: "center" },
 });

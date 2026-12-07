@@ -955,6 +955,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   const legacy = await read(url, "/legacy");
   assert.equal(legacy.status, 200);
   assert.equal(legacy.body, await readFile(new URL("./dashboard.html", import.meta.url), "utf8"));
+  assert.match(legacy.body, /select \{\s*font-size: 16px;\s*\}/);
   assert.doesNotMatch(legacy.body, /manifest\.webmanifest|apple-touch-icon|serviceWorker/);
   for (const path of pwaPaths) {
     assert.equal((await read(url, path, {}, "POST")).status, 405, path);
