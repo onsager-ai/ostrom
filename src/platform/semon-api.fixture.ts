@@ -17,7 +17,11 @@ export function semonFixtureToken(directory: string, key = "readToken", mode = 0
 const coverage = {
   total_tokens: 10, priced_tokens: 10, unpriced_tokens: 0, unpriced_pct: 0, priced_steps: 3, unpriced_steps: 0,
 };
+export const emptyCacheUnknown = {
+  cache_unknown_usd_range: null, cache_unknown_tokens: 0, cache_unknown_steps: 0,
+};
 const cost = (usd: number) => ({
+  ...emptyCacheUnknown,
   exact_usd: usd, metered_exact_usd: usd, metered_exact_plus_proxy_usd: usd + 1, antigravity_list_usd: 2,
   exact_plus_proxy_usd: usd + 3, total_tokens: 10, unpriced_tokens: 0, priced_steps: 3, unpriced_steps: 0,
 });
@@ -94,7 +98,7 @@ export function semonSpendV2Fixture(generated = semonFixtureTime, {
   const scope = { host: null, workspace: null, repo: `github.com/${semonFixtureRepo}`, thread_id: null };
   const scopeSpend = { ...scope, ...cost(4), ...estimate };
   const model = { harness: "codex", model: "example-model", cache_unknown: false, ...cost(4), ...estimate };
-  const detail = { usd_est: 4, usd_range: null, tokens: 10 };
+  const detail = { usd_est: 4, usd_range: null, tokens: 10, ...emptyCacheUnknown };
   const methods = { "exact:catalog": detail };
   const pricing = { ...tokenCoverage, priced_pct: 100, exact_pct: 100, exact_tokens: 10,
     proxy_pct: 0, proxy_tokens: 0, range_pct: 0, range_tokens: 0, unpriced_by_cause: {}, by_method: methods };
@@ -111,15 +115,15 @@ export function semonSpendV2Fixture(generated = semonFixtureTime, {
       by_scope: [{ ...scopeSpend, prior_exact_usd: 3 }], by_harness_model: [{ ...model, prior_exact_usd: 3 }],
       buckets: [
         { bucket: pricedKey, exact_usd: 4, metered_exact_plus_proxy_usd: 4, antigravity_list_usd: 0,
-          exact_plus_proxy_usd: 4, total_tokens: 10, partial: false },
+          exact_plus_proxy_usd: 4, total_tokens: 10, partial: false, ...emptyCacheUnknown },
         { bucket: partialKey, exact_usd: 0, metered_exact_plus_proxy_usd: 0, antigravity_list_usd: 0,
-          exact_plus_proxy_usd: 0, total_tokens: 8, partial: true },
+          exact_plus_proxy_usd: 0, total_tokens: 8, partial: true, ...emptyCacheUnknown },
       ],
     },
     by_scope: [scopeSpend], by_harness_model: [model],
     by_route: [{ route: "direct-api", access: "api", calls: 1, ...detail, by_method: methods }],
     by_scope_model: [{ ...scope, harness: model.harness, model: model.model, total_tokens: 10, unpriced_tokens: 0,
-      usd_est: detail.usd_est, usd_range: detail.usd_range }],
+      usd_est: detail.usd_est, usd_range: detail.usd_range, ...emptyCacheUnknown }],
     pricing_coverage: { today: pricing, prev_7d: pricing },
     billing_headline: {
       metered_cash: { today_usd: 4, prev_7d_daily_avg_usd: null, routes: [] },

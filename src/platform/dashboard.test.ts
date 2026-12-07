@@ -19,8 +19,9 @@ import type { SourceFreshness } from "./freshness.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
-import type { readSemonAnalytics } from "./semon-api.ts";
-import { semonCompletenessFixture } from "./semon-api.fixture.ts";
+import { parseSemonSpendV2, readSemonAnalytics } from "./semon-api.ts";
+import { semonCompletenessFixture, semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { liveAnalyticsSpendDigest, liveDashboardSpend } from "./semon-spend-view.ts";
 import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
@@ -6727,6 +6728,66 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   assert.doesNotMatch(previewText(view), /capturedAt|T08:54/);
 });
 
+test("Analytics Cost shows cache-unknown usage separately across cards and keeps empty snapshots quiet", async (t) => {
+  const now = "2026-12-04T12:00:00.000Z";
+  const fixture = analyticsFixture(t, now);
+  const report = parseSemonSpendV2(semonSpendV2Fixture(now));
+  async function showCost() {
+    const dashboardSpend = liveDashboardSpend({ today: report, "7d": report, "30d": report }, new Date(now));
+    const digest = liveAnalyticsSpendDigest(report, ({ repo }) => repo ?? "unassigned");
+    const semon = readSemonAnalytics(fixture.store, report);
+    const browser = await previewFunctions(true, (path) => {
+      const response = fixture.responseFor(path);
+      if (path === "/v1/semon/analytics") return semon;
+      if (path === "/v1/dashboard") return { ...Object(response), spend: dashboardSpend };
+      if (path.startsWith("/v1/analytics/summary")) {
+        const summary = response as AnalyticsSummary;
+        return { ...summary, cost: { ...summary.cost, digest } };
+      }
+      return response;
+    }, { hash: "#analytics/cost", mobile: true, globals: fixture.globals });
+    await browserTurn();
+    return analyticsPanelsOf(browser.element("view"))[1]!;
+  }
+
+  assert.doesNotMatch(previewText(await showCost()), /Cache-unknown (band|cost band):?|cache-unknown tokens/);
+  const band = { cache_unknown_usd_range: [1.2, 4.8] as [number, number], cache_unknown_tokens: 1_234, cache_unknown_steps: 12 };
+  const unrated = { cache_unknown_usd_range: null, cache_unknown_tokens: 24, cache_unknown_steps: 2 };
+  Object.assign(report.totals.today, band);
+  Object.assign(report.totals["24h"], unrated);
+  Object.assign(report.totals["7d"], band);
+  Object.assign(report.totals["30d"], unrated);
+  Object.assign(report.digest.kiro_range, { prev_7d_daily_tokens: 10, prev_7d_daily_usd_range: [0.5, 2] });
+  const [scope] = report.by_scope;
+  const [model] = report.by_harness_model;
+  const [route] = report.by_route;
+  const drivers = [
+    { label: "mixed", usd_est: 4, ...band },
+    { label: "rated", usd_est: null, ...band },
+    { label: "unrated", usd_est: null, ...unrated },
+  ];
+  report.by_scope = drivers.map(({ label, ...row }) => ({ ...scope!, repo: label, ...row }));
+  report.by_harness_model = drivers.map(({ label, ...row }) => ({ ...model!, model: label, ...row }));
+  report.by_route = drivers.map(({ label, ...row }) => ({ ...route!, route: label, ...row }));
+
+  const cost = await showCost();
+  const card = (title: string) => cost.querySelectorAll(".band").find((node) => node.querySelector("h2")?.textContent === title)!;
+  assert.match(previewText(card("Live Semon Spend & Pricing Coverage")),
+    /Cache-unknown band · Today \$1\.20–\$4\.80 \(1,234 tokens · 12 steps\) · 24h Unpriced \(24 tokens · 2 steps\) · Excluded from metered totals/);
+  assert.match(previewText(card("Cache-unknown cost band")),
+    /Excluded from metered and list-price totals\. Today · \$1\.20–\$4\.80 \(1,234 tokens · 12 steps\) Prior 7d daily average · \$0\.50–\$2\.00 \(10 tokens\) 7d total · \$1\.20–\$4\.80/);
+  for (const title of ["Spend by Lane", "Top Models", "By Route & Access"]) {
+    const [mixed, rated, unpriced] = card(title).querySelectorAll(".analytics-row").map(previewText);
+    assert.match(mixed!, /^mixed.*\$4\.00(?: \(\$2\.00\))? · \$1\.20–\$4\.80 \(cache unknown\)/);
+    assert.match(rated!, /^rated.*\$1\.20–\$4\.80 \(cache unknown\)/);
+    assert.doesNotMatch(rated!, /Unavailable|%/);
+    assert.match(unpriced!, /^unrated.*Unpriced \(24 cache-unknown tokens\)/);
+  }
+  const health = previewText(cost.querySelector(".data-health")!);
+  assert.match(health, /Cache-unknown band: \$1\.20–\$4\.80 \(1,234 tokens · 12 steps · excluded from rollup total\)/);
+  assert.match(health, /Cache-unknown: Unpriced \(24 tokens · 2 steps\)/);
+});
+
 test("Analytics Quality shows dated audits only when populated", async () => {
   const fixture = operationsFixture();
   async function showQuality(datedAudits: DatedQualityAudit[]) {
@@ -6800,7 +6861,7 @@ test("Duhem #4 Cost identifies UTC digest estimates and groups cache variants un
   assert.match(previewText(coverage), /100% Of all digest tokens priced by any method · 54% exact-priced · 2026-12-03 UTC/);
   const card = (title: string) => cost.querySelectorAll(".band").find((node) => node.querySelector("h2")?.textContent === title)!;
   const routes = card("By Route & Access");
-  assert.match(previewText(routes), /2026-12-03 UTC.*List-price estimate including proxy, range and subscription pricing.*fixture · subscription \$679\.73 1 call/);
+  assert.match(previewText(routes), /2026-12-03 UTC.*List-price point estimates for known cache splits; cache-unknown ranges shown separately.*fixture · subscription \$679\.73 1 call/);
   const models = card("Top Models").querySelectorAll(".analytics-row");
   assert.deepEqual(models.map((row) => row.children.slice(0, 2).map(({ textContent }) => textContent)), [
     ["fixture-model · codex", "$13.00 ($7.00)"], ["fixture-model · claude", "$4.00 ($5.00)"],

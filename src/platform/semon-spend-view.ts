@@ -1,7 +1,9 @@
 import { offsetDay } from "./adoption.ts";
 import { readSpendSummary, type SpendSummaryReader } from "./budget-observer.ts";
 import type { SemonSpendV2 } from "./semon-api.ts";
-import { aggregateLaneSpend, createScopeLaneMapper, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
+import {
+  aggregateLaneSpend, cacheUnknownBand, compareSpend, createScopeLaneMapper, type CacheUnknownCost, type ScopeLaneMapper, type SpendEstimate,
+} from "./semon-spend-attribution.ts";
 import { semonSpendDayLimit, type SemonSpendQuery, type SharedSpendBundle, type WindowedSpend } from "./semon-spend-client.ts";
 import { calendarZone, type PlatformStore } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
@@ -48,6 +50,7 @@ export function liveDashboardSpend(bundle: SharedSpendBundle, now: Date) {
       const cost = window.key === "yesterday" ? yesterdayCost : windowReport?.totals[window.key];
       const days = window.key === "7d" ? 7 : window.key === "30d" ? 30 : 0;
       return { ...window, usdEst: cost?.exact_plus_proxy_usd ?? (window.key === "yesterday" && report ? 0 : null),
+        cacheUnknownBand: cacheUnknownBand(cost),
         ...(observedAt !== undefined && { observedAt }),
         ...(observedAt !== undefined && days > 0 && {
           since: new Date(Date.parse(observedAt) - dayMs * days).toISOString(), until: observedAt, rolling: true,
@@ -189,10 +192,17 @@ export function liveAnalyticsSpendDigest(report: SemonSpendV2, mapScopeToLane: S
   const projection = report.totals.eod_projection;
   const quota = report.antigravity_quota.groups.flatMap(({ buckets }) => buckets)
     .find(({ window }) => window === "weekly" || window === "7d");
-  const usage = (row: Pick<SemonSpendV2["by_scope"][number], "usd_est" | "prev_7d_daily_avg_usd">) =>
-    ({ todayUsd: row.usd_est, prev7dDailyAvgUsd: row.prev_7d_daily_avg_usd });
-  const bySpend = (a: { todayUsd: number | null }, b: { todayUsd: number | null }) =>
-    (b.todayUsd ?? -1) - (a.todayUsd ?? -1);
+  const todayBand = cacheUnknownBand(report.totals.today);
+  const last7d = cacheUnknownBand(report.totals["7d"]);
+  const { prev_7d_daily_tokens: prev7dDailyTokens, prev_7d_daily_usd_range: priorRange } = report.digest.kiro_range;
+  const breakdownBand = (row: CacheUnknownCost) => {
+    const band = cacheUnknownBand(row);
+    return band === null ? {} : { cacheUnknownUsdRange: band.usdRange, cacheUnknownTokens: band.tokens, cacheUnknownSteps: band.steps };
+  };
+  const usage = (row: SpendEstimate & Pick<SemonSpendV2["by_scope"][number], "prev_7d_daily_avg_usd">) =>
+    ({ todayUsd: row.usd_est, prev7dDailyAvgUsd: row.prev_7d_daily_avg_usd, ...breakdownBand(row) });
+  const bySpend = (a: SpendEstimate, b: typeof a) =>
+    compareSpend(a, b) || (b.cache_unknown_tokens ?? 0) - (a.cache_unknown_tokens ?? 0);
   return {
     dateUtc: report.date_utc, generatedAtUtc: report.generated_at_utc,
     billingHeadline: report.billing_headline, quotaHeadroom: report.quota_headroom,
@@ -206,11 +216,20 @@ export function liveAnalyticsSpendDigest(report: SemonSpendV2, mapScopeToLane: S
       pricedPct: today.priced_pct, prev7dPricedPct: prior.priced_pct, exactPct: today.exact_pct,
       proxyPct: today.proxy_pct, rangePct: today.range_pct, unpricedPct: today.unpriced_pct,
     },
-    byLane: [...aggregateLaneSpend(report.by_scope, mapScopeToLane).values()].map((row) => ({ lane: row.lane, ...usage(row) }))
-      .sort((a, b) => bySpend(a, b) || a.lane.localeCompare(b.lane)).slice(0, 10),
-    byModel: report.by_harness_model.map((row) => ({ harness: row.harness, model: row.model ?? "Unknown", ...usage(row) }))
-      .sort(bySpend).slice(0, 10),
-    byRoute: report.by_route.map(({ route, access, calls, usd_est }) => ({ route, access, calls, todayUsd: usd_est })).sort(bySpend),
+    cacheUnknownBand: todayBand || prev7dDailyTokens > 0 || last7d ? {
+      today: todayBand ?? { usdRange: null, tokens: 0, steps: 0 },
+      prev7dDailyUsdRange: prev7dDailyTokens > 0 ? priorRange : null,
+      prev7dDailyTokens, last7d,
+    } : null,
+    byLane: [...aggregateLaneSpend(report.by_scope, mapScopeToLane).values()]
+      .sort((a, b) => bySpend(a, b) || a.lane.localeCompare(b.lane)).slice(0, 10)
+      .map((row) => ({ lane: row.lane, ...usage(row) })),
+    byModel: [...report.by_harness_model]
+      .sort((a, b) => bySpend(a, b) || a.harness.localeCompare(b.harness) || (a.model ?? "").localeCompare(b.model ?? "")).slice(0, 10)
+      .map((row) => ({ harness: row.harness, model: row.model ?? "Unknown", ...usage(row) })),
+    byRoute: [...report.by_route]
+      .sort((a, b) => bySpend(a, b) || a.route.localeCompare(b.route) || a.access.localeCompare(b.access))
+      .map((row) => ({ route: row.route, access: row.access, calls: row.calls, todayUsd: row.usd_est, ...breakdownBand(row) })),
     antigravityQuota: { ...report.antigravity_quota, quotaPct: quota?.used_pct ?? null, limitHits24h: null,
       nextWeeklyResetUtc: quota?.reset_time ?? null },
   };

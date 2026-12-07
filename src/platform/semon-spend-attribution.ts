@@ -1,6 +1,6 @@
 import type { SemonSpendV2 } from "./semon-api.ts";
 import type { PlatformStore } from "./store.ts";
-import type { Lane } from "./types.ts";
+import type { CacheUnknownBand, Lane } from "./types.ts";
 
 type Scope = Pick<SemonSpendV2["by_scope"][number], "host" | "workspace" | "repo" | "thread_id">;
 export type ScopeLaneMapper = (scope: Scope) => string;
@@ -95,21 +95,53 @@ export function createScopeLaneMapper(store: PlatformStore, lanes = store.listLa
 export const sumNullable = (a: number | null, b: number | null): number | null =>
   a === null && b === null ? null : (a ?? 0) + (b ?? 0);
 
+export function sumUsdRange(a: [number, number] | null, b: [number, number] | null): [number, number] | null {
+  return a === null || b === null ? a ?? b : [a[0] + b[0], a[1] + b[1]];
+}
+
+export type CacheUnknownCost = Partial<Pick<SemonSpendV2["by_scope"][number],
+  "cache_unknown_usd_range" | "cache_unknown_tokens" | "cache_unknown_steps" | "usd_range">>;
+
+export function cacheUnknownBand(row: CacheUnknownCost | undefined): CacheUnknownBand | null {
+  const usdRange = row?.cache_unknown_usd_range ?? row?.usd_range ?? null;
+  const tokens = row?.cache_unknown_tokens ?? 0;
+  const steps = row?.cache_unknown_steps ?? 0;
+  return usdRange !== null || tokens > 0 || steps > 0 ? { usdRange, tokens, steps } : null;
+}
+
+export const emptyCacheUnknownCost = {
+  cache_unknown_usd_range: null as CacheUnknownBand["usdRange"], cache_unknown_tokens: 0, cache_unknown_steps: 0,
+};
+
+export function addCacheUnknownCost(total: typeof emptyCacheUnknownCost, row: CacheUnknownCost) {
+  total.cache_unknown_usd_range = sumUsdRange(total.cache_unknown_usd_range, row.cache_unknown_usd_range ?? row.usd_range ?? null);
+  total.cache_unknown_tokens += row.cache_unknown_tokens ?? 0;
+  total.cache_unknown_steps += row.cache_unknown_steps ?? 0;
+}
+
+export type SpendEstimate = CacheUnknownCost & { usd_est: number | null };
+
+export function compareSpend(a: SpendEstimate, b: SpendEstimate) {
+  const upper = (row: CacheUnknownCost) => (row.cache_unknown_usd_range ?? row.usd_range)?.[1] ?? -1;
+  return (b.usd_est ?? -1) - (a.usd_est ?? -1) || upper(b) - upper(a);
+}
+
 export function aggregateLaneSpend(rows: SemonSpendV2["by_scope"], mapScopeToLane: ScopeLaneMapper) {
-  const byLane = new Map<string, {
+  const byLane = new Map<string, typeof emptyCacheUnknownCost & {
     lane: string; exact_usd: number; priced_steps: number; unpriced_steps: number;
     total_tokens: number; usd_est: number | null; prev_7d_daily_avg_usd: number | null;
   }>();
   for (const row of rows) {
     const lane = mapScopeToLane(row);
     const total = byLane.get(lane) ?? {
-      lane, exact_usd: 0, priced_steps: 0, unpriced_steps: 0, total_tokens: 0, usd_est: null, prev_7d_daily_avg_usd: null,
+      ...emptyCacheUnknownCost, lane, exact_usd: 0, priced_steps: 0, unpriced_steps: 0, total_tokens: 0, usd_est: null, prev_7d_daily_avg_usd: null,
     };
     total.exact_usd += row.exact_usd;
     total.priced_steps += row.priced_steps;
     total.unpriced_steps += row.unpriced_steps;
     total.total_tokens += row.total_tokens;
     total.usd_est = sumNullable(total.usd_est, row.usd_est);
+    addCacheUnknownCost(total, row);
     total.prev_7d_daily_avg_usd = sumNullable(total.prev_7d_daily_avg_usd, row.prev_7d_daily_avg_usd);
     byLane.set(lane, total);
   }

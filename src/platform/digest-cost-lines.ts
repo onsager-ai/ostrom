@@ -3,7 +3,10 @@ import { isTrackedRepository, type PlatformDisplayConfig } from "./config.ts";
 import { offsetDay } from "./adoption.ts";
 import { laneForRepositoryName } from "./policy-observer.ts";
 import type { SemonSpendV2 } from "./semon-api.ts";
-import { aggregateLaneSpend, sumNullable, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
+import {
+  addCacheUnknownCost, aggregateLaneSpend, cacheUnknownBand, compareSpend, emptyCacheUnknownCost, sumNullable,
+  type ScopeLaneMapper, type SpendEstimate,
+} from "./semon-spend-attribution.ts";
 import type { SharedSpendBundle } from "./semon-spend-client.ts";
 import { normalizeUtcTimestamp, type DigestCostUsage, type SemonBillingHeadline, type SemonDigestCost } from "./spend-digest-cost.ts";
 import type { PlatformStore } from "./store.ts";
@@ -235,21 +238,42 @@ export function digestCostLines(
   ];
 }
 
-const byCostAndTokens = (a: { usd_est: number | null; total_tokens: number }, b: typeof a) =>
-  (b.usd_est ?? -1) - (a.usd_est ?? -1) || b.total_tokens - a.total_tokens;
+const byCostAndTokens = (a: SpendEstimate & { total_tokens: number }, b: typeof a) =>
+  compareSpend(a, b) || b.total_tokens - a.total_tokens;
+
+function liveCostEstimate(row: SpendEstimate, comparison?: string) {
+  const band = cacheUnknownBand(row);
+  const point = comparison ?? headlineUsd(row.usd_est);
+  if (band === null) return point;
+  const text = band.usdRange === null
+    ? `cache-unknown unpriced (${number.format(band.tokens)} tokens)`
+    : `cache-unknown ${usdRange(...band.usdRange)}`;
+  return row.usd_est === null ? text : `${point} · ${text}`;
+}
+
+function liveCacheUnknownLine(report: SemonSpendV2) {
+  const today = cacheUnknownBand(report.totals.today);
+  const { prev_7d_daily_tokens: priorTokens, prev_7d_daily_usd_range: priorRange } = report.digest.kiro_range;
+  if (today === null && priorTokens === 0) return [];
+  const current = today === null ? "none"
+    : `${today.usdRange === null ? "unpriced" : usdRange(...today.usdRange)} (${number.format(today.tokens)} tokens, ${number.format(today.steps)} steps)`;
+  const prior = priorTokens === 0 ? "" : ` · prev 7d ${priorRange === null ? "unpriced" : `${usdRange(...priorRange)}/day`}`;
+  return [`**Cache-unknown cost band** · Today ${current}${prior} · excluded from metered totals and EOD ratio`];
+}
 
 function liveCostDrivers(rows: SemonSpendV2["by_scope_model"], mapScopeToLane: ScopeLaneMapper) {
-  const drivers = new Map<string, {
+  const drivers = new Map<string, typeof emptyCacheUnknownCost & {
     lane: string; harness: string; model: string; total_tokens: number; unpriced_tokens: number; usd_est: number | null;
   }>();
   for (const row of rows) {
     const lane = mapScopeToLane(row);
     const { harness, model } = row;
     const key = JSON.stringify([lane, harness, model]);
-    const total = drivers.get(key) ?? { lane, harness, model, total_tokens: 0, unpriced_tokens: 0, usd_est: null };
+    const total = drivers.get(key) ?? { ...emptyCacheUnknownCost, lane, harness, model, total_tokens: 0, unpriced_tokens: 0, usd_est: null };
     total.total_tokens += row.total_tokens;
     total.unpriced_tokens += row.unpriced_tokens;
     total.usd_est = sumNullable(total.usd_est, row.usd_est);
+    addCacheUnknownCost(total, row);
     drivers.set(key, total);
   }
   return [...drivers.values()].sort((a, b) => byCostAndTokens(a, b)
@@ -266,25 +290,29 @@ export function liveDigestCostLines(
   if (report === null) return ["Semon cost readout unavailable.", goalLine];
   const generated = ` · generated ${report.generated_at_utc}`;
   const { today, prev_7d: prior } = report.pricing_coverage;
-  const usage = (row: Pick<SemonSpendV2["by_scope"][number], "total_tokens" | "usd_est" | "prev_7d_daily_avg_usd">) =>
-    `${number.format(row.total_tokens)} tokens, ${dailyComparison(row.usd_est, row.prev_7d_daily_avg_usd)}`;
+  const usage = (row: Pick<SemonSpendV2["by_scope"][number], "total_tokens" | "prev_7d_daily_avg_usd"> &
+    SpendEstimate) =>
+    `${number.format(row.total_tokens)} tokens, ${liveCostEstimate(row, dailyComparison(row.usd_est, row.prev_7d_daily_avg_usd))}`;
   const byLane = [...aggregateLaneSpend(report.by_scope, mapScopeToLane).values()]
     .sort((a, b) => byCostAndTokens(a, b) || a.lane.localeCompare(b.lane))
     .map((row) => `${clean(row.lane)} ${usage(row)}`);
   const byModel = report.by_harness_model.map((row) =>
     `${clean(`${row.harness} / ${row.model ?? "unknown"}${row.cache_unknown ? " (cache unknown)" : ""}`)} ${usage(row)}`);
-  const byRoute = report.by_route.map((row) => `${clean(row.route)} / ${clean(row.access)} ${headlineUsd(row.usd_est)}`);
+  const byRoute = report.by_route.map((row) => `${clean(row.route)} / ${clean(row.access)} ${liveCostEstimate(row)}`);
   const drivers = liveCostDrivers(report.by_scope_model, mapScopeToLane).map((row) =>
-    `${clean(row.lane)} / ${clean(`${row.harness} / ${row.model}`)} · ${headlineUsd(row.usd_est)}`);
+    `${clean(row.lane)} / ${clean(`${row.harness} / ${row.model}`)} · ${liveCostEstimate(row)}`);
   const quotas = report.quota_headroom.map(({ label, summary }) => `${clean(label)} · ${clean(summary)}`);
   return [
     ...billingHeadlineLines(report.billing_headline, report.date_utc, clean).map((line) => line + generated),
     goalLine,
-    ...[`**Tokens & estimated USD** · ${report.date_utc} UTC vs prior 7-day daily average · Lanes (${byLane.join(" · ") || "none"}) · Harness/model (${byModel.join(" · ") || "none"})`,
-    `**By route and access** · ${byRoute.join(" · ") || "none"}`,
-    `**Priced coverage** · ${number.format(today.priced_pct)}%${methodCoverage(today)} vs ${number.format(prior.priced_pct)}%${methodCoverage(prior)} prior 7 days · Unpriced causes (${unpricedCauses(today.unpriced_by_cause, clean)})`,
-    `**Quota headroom** · ${quotas.join(" · ") || "unavailable"}`,
-    `**Top 3 cost drivers** · ${drivers.join(" / ") || "none"}`,
-    clean(report.digest.eod_note)].map((line) => line + generated),
+    ...[
+      ...liveCacheUnknownLine(report),
+      `**Tokens & estimated USD** · ${report.date_utc} UTC vs prior 7-day daily average · Lanes (${byLane.join(" · ") || "none"}) · Harness/model (${byModel.join(" · ") || "none"})`,
+      `**By route and access** · ${byRoute.join(" · ") || "none"}`,
+      `**Priced coverage** · ${number.format(today.priced_pct)}%${methodCoverage(today)} vs ${number.format(prior.priced_pct)}%${methodCoverage(prior)} prior 7 days · Unpriced causes (${unpricedCauses(today.unpriced_by_cause, clean)})`,
+      `**Quota headroom** · ${quotas.join(" · ") || "unavailable"}`,
+      `**Top 3 cost drivers** · ${drivers.join(" / ") || "none"}`,
+      clean(report.digest.eod_note)
+    ].map((line) => line + generated),
   ];
 }
