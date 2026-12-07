@@ -83,7 +83,6 @@ async function respond(event, path) {
 
 self.addEventListener("install", (event) => event.waitUntil((async () => {
   await Promise.allSettled([...shellTypes.keys()].map((path) => fromNetwork(path)));
-  await self.skipWaiting();
 })()));
 self.addEventListener("activate", (event) => event.waitUntil((async () => {
   await purge(shellCache);
@@ -92,6 +91,7 @@ self.addEventListener("activate", (event) => event.waitUntil((async () => {
 })()));
 self.addEventListener("message", (event) => {
   if (event.data?.type === "PURGE_CACHE") event.waitUntil(purgeSession());
+  else if (event.data?.type === "SKIP_WAITING") event.waitUntil(self.skipWaiting());
 });
 self.addEventListener("fetch", (event) => {
   const { request } = event;

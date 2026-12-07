@@ -14,19 +14,68 @@ const { chromium, webkit } = await import(playwright.href);
 const platform = new URL("../../src/platform/", import.meta.url);
 const fixture = validateSanitizedFixture(JSON.parse(await readFile(new URL("../../qa/fixtures/recorded-live-v1.json", import.meta.url), "utf8")));
 const html = (await readFile(new URL("dashboard-v2.html", platform), "utf8")).replace('<html lang="en">', '<html lang="en" data-auth="proxy">');
-const template = await readFile(new URL("pwa/sw.js", platform));
+const template = await readFile(new URL("pwa/sw.js", platform), "utf8");
 const assets = new Map(await Promise.all([
   ["/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json"],
   ["/apple-touch-icon.png", "apple-touch-icon.png", "image/png"],
   ...["icon-192.png", "icon-512.png", "icon-512-maskable.png"].map((name) => [`/icons/${name}`, name, "image/png"]),
 ].map(async ([path, name, type]) => [path, [type, await readFile(new URL(`pwa/${name}`, platform))]])));
-const builds = ["initial", "updated"].map((name) => {
-  const shell = html.replace("<body>", `<body data-test-build="${name}">`);
-  return { shell, worker: renderServiceWorker(template, [shell, ...Array.from(assets.values(), ([, body]) => body)]) };
-});
+// Reproduce the updater in tabs that were opened before waiting workers were supported.
+const updater = /    if \(!readOnlyPreview && typeof navigator !== "undefined" && "serviceWorker" in navigator\) \{[\s\S]+?(?=  } catch \{\n    \/\/ Installation is optional)/;
+assert.match(html, updater);
+const legacyHtml = html.replace(updater, `    if (!readOnlyPreview && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      const reload = byId("shell-reload");
+      const worker = navigator.serviceWorker;
+      let controller = worker.controller;
+      const controlledOnLoad = Boolean(controller);
+      const promptReload = () => { if (!sessionEnded) reload.hidden = false; };
+      const reloadShell = () => {
+        reload.hidden = true;
+        location.reload();
+      };
+      reload.addEventListener("click", reloadShell);
+      worker.addEventListener("message", ({ data }) => {
+        if (data?.type === "SESSION_ENDED") endSession();
+        else if (data?.type === "ostrom-shell-updated" && controlledOnLoad) promptReload();
+      });
+      worker.addEventListener("controllerchange", () => {
+        const previous = controller;
+        controller = worker.controller;
+        if (previous && controller && controller !== previous) promptReload();
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && !reload.hidden && !decisionConfirmationOpen(view)
+          && !document.querySelector("dialog[open], .control-confirm")) reloadShell();
+      });
+      worker.register("/sw.js").then((registration) => {
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") registration.update().catch(() => {});
+        });
+      }).catch(() => {});
+    }
+`);
+const precache = "  await Promise.allSettled([...shellTypes.keys()].map((path) => fromNetwork(path)));";
+assert.ok(template.includes(precache));
+const legacyTemplate = template.replace(precache, precache + "\n  await self.skipWaiting();")
+  .replace('  else if (event.data?.type === "SKIP_WAITING") event.waitUntil(self.skipWaiting());\n', "");
+function makeBuild(name, page = html, serviceWorker = template) {
+  const shell = page.replace("<body>", `<body data-test-build="${name}">`);
+  return { shell, worker: renderServiceWorker(serviceWorker, [shell, ...Array.from(assets.values(), ([, body]) => body)]) };
+}
+const initial = makeBuild("initial");
+const legacy = makeBuild("legacy", legacyHtml, legacyTemplate);
+const updated = makeBuild("updated");
+const host = { id: "fixture-host", hostLabel: "QA draft only" };
+const pairingStart = { host, challenge: { id: "fixture-challenge", method: "code", instructions: "Enter the host code" } };
+const mutations = new Map([
+  ["/v1/m4/hosts/pair", pairingStart],
+  ["/v1/m4/hosts/pair/start", pairingStart],
+  ["/v1/m4/confirmations", { confirmationToken: "fixture-confirmation" }],
+  [`/v1/m4/hosts/${host.id}/pair/complete`, { host }],
+]);
 
 async function startFixture() {
-  let build = builds[0];
+  let build = initial;
   const server = createServer((incoming, outgoing) => {
     const path = incoming.url;
     if (path === "/") return outgoing.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(build.shell);
@@ -35,7 +84,9 @@ async function startFixture() {
       const [type, body] = assets.get(path);
       return outgoing.writeHead(200, { "Content-Type": type }).end(body);
     }
-    const data = incoming.method === "GET" && path.startsWith("/v1/") ? recordedResponse(fixture, path) : undefined;
+    const data = incoming.method === "POST" ? mutations.get(path)
+      : incoming.method === "GET" && path.startsWith("/v1/") ? recordedResponse(fixture, path) : undefined;
+    if (incoming.method === "POST") incoming.resume();
     outgoing.writeHead(data === undefined ? 404 : 200, {
       "Content-Type": "application/json", "X-Ostrom-Cache-Scope": "a".repeat(24),
     }).end(JSON.stringify(data ?? { error: "No fixture response" }));
@@ -44,7 +95,7 @@ async function startFixture() {
   await once(server, "listening");
   return {
     origin: `http://127.0.0.1:${server.address().port}`,
-    deploy(index) { build = builds[index]; },
+    deploy(next) { build = next; },
     close() { return new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); },
   };
 }
@@ -60,14 +111,16 @@ function foreground() {
 }
 
 for (const browserType of [chromium, webkit]) {
-  test(`${browserType.name()} updates the dashboard shell safely at 390×844`, { timeout: 120_000 }, async (t) => {
+  test(`${browserType.name()} updates the dashboard shell safely at 390×844`, { timeout: 240_000 }, async (t) => {
     const server = await startFixture();
     t.after(() => server.close());
     const browser = await browserType.launch();
     t.after(() => browser.close());
-    for (const flow of ["clean", "dirty-pairing", "dirty-custom-range"]) {
+    for (const flow of ["clean", "dirty-pairing", "dirty-custom-range", "pairing-challenge-empty-cancel",
+      "pairing-challenge-empty-complete", "legacy-dirty-pairing", "legacy-dirty-custom-range"]) {
       await t.test(flow, { timeout: 30_000 }, async () => {
-        server.deploy(0);
+        const from = flow.startsWith("legacy-") ? legacy : initial;
+        server.deploy(from);
         const context = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: "UTC" });
         try {
           await context.addInitScript(() => {
@@ -78,40 +131,82 @@ for (const browserType of [chromium, webkit]) {
           page.on("pageerror", (error) => errors.push(error.message));
           page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
           await page.clock.setFixedTime(new Date(fixture.capturedAt));
-          const pairing = flow === "dirty-pairing";
+          const challenge = flow.startsWith("pairing-challenge-empty-");
+          const pairing = challenge || flow.endsWith("dirty-pairing");
           const hash = pairing ? "#control/pairing" : "#analytics?range=custom";
           await page.goto(server.origin + "/" + hash);
           await page.waitForFunction(() => navigator.serviceWorker.controller && document.querySelector("#view").dataset.viewReady);
-          const workerVersion = (index) => page.waitForFunction((version) => caches.keys().then((keys) => keys.length === 1 && keys[0] === version),
-            builds[index].worker.version);
-          await workerVersion(0);
+          const workerVersion = (build) => page.waitForFunction((version) => caches.keys().then((keys) => keys.length === 1 && keys[0] === version),
+            build.worker.version);
+          await workerVersion(from);
           const field = pairing ? page.getByLabel("Label", { exact: true }) : page.locator(".custom-bar input").first();
           const baseline = await field.inputValue();
           if (!pairing) assert.match(baseline, /^\d{4}-\d{2}-\d{2}$/);
           const draft = pairing ? "QA draft only" : new Date(Date.parse(baseline) - 86_400_000).toISOString().slice(0, 10);
           if (flow !== "clean") await field.fill(draft);
+          const code = page.getByLabel("Host code", { exact: true });
+          if (challenge) {
+            await page.getByLabel("HTTPS endpoint URL").fill("https://fixture.example.test");
+            await page.getByLabel("Pairing method").selectOption("code");
+            await page.getByRole("button", { name: "Pair machine", exact: true }).click();
+            await page.getByRole("button", { name: "Start pairing", exact: true }).click();
+            await code.waitFor({ state: "visible" });
+            assert.equal(await code.inputValue(), "");
+          }
 
-          server.deploy(1);
+          await page.evaluate(() => {
+            navigator.serviceWorker.addEventListener("controllerchange", () => {
+              sessionStorage.setItem("test-controller-changed", "1");
+            }, { once: true });
+          });
+          server.deploy(updated);
           await page.evaluate(async () => (await navigator.serviceWorker.ready).update().then(() => undefined));
+          const waitForInstalled = () => page.waitForFunction(async () => (await navigator.serviceWorker.ready).waiting?.state === "installed");
+          const loads = () => page.evaluate(() => sessionStorage.getItem("test-loads"));
+          const controllerChanged = () => page.evaluate(() => sessionStorage.getItem("test-controller-changed"));
+          await waitForInstalled();
           const reload = page.locator("#shell-reload");
-          await reload.waitFor({ state: "visible" });
-          await workerVersion(1);
-          assert.equal(await page.locator("body").getAttribute("data-test-build"), "initial");
+          if (from === initial) await reload.waitFor({ state: "visible" });
+          assert.ok((await page.evaluate(() => caches.keys())).includes(from.worker.version), "the old cache is available while the update waits");
+          const buildName = () => page.locator("body").getAttribute("data-test-build");
+          assert.equal(await buildName(), from === legacy ? "legacy" : "initial");
           if (flow !== "clean") {
-            assert.equal(await page.evaluate(foreground), false, "foregrounding leaves the manual reload available");
+            assert.equal(await page.evaluate(foreground), from === legacy);
+            // The foreground update check can find an installing worker before it finds the waiting worker.
+            await waitForInstalled();
+            assert.equal(await controllerChanged(), null, "foregrounding did not activate the update");
+            assert.equal(await loads(), "1");
+            assert.equal(await buildName(), from === legacy ? "legacy" : "initial");
             assert.equal(await field.inputValue(), draft);
-            if (pairing) await field.fill("");
+            if (from === legacy) {
+              assert.equal(await reload.isVisible(), false);
+              assert.deepEqual(errors, []);
+              return;
+            }
+            if (challenge) {
+              assert.equal(await code.isVisible(), true);
+              assert.equal(await code.inputValue(), "");
+              assert.equal(await code.isEditable(), true);
+              if (flow.endsWith("-cancel")) await page.getByRole("button", { name: "Cancel", exact: true }).click();
+              else {
+                await code.fill("ABCD2345EFGH");
+                await page.getByRole("button", { name: "Review approval", exact: true }).click();
+                await page.getByRole("button", { name: "Complete pairing", exact: true }).click();
+              }
+              await code.waitFor({ state: "detached" });
+            } else if (pairing) await field.fill("");
             else await page.getByRole("button", { name: "Apply", exact: true }).click();
-            assert.equal(await field.inputValue(), pairing ? baseline : draft);
             assert.equal(await reload.isVisible(), true);
-            assert.equal(await page.locator("body").getAttribute("data-test-build"), "initial");
+            assert.equal(await buildName(), "initial");
           }
 
           await Promise.all([page.waitForEvent("domcontentloaded"), page.evaluate(foreground)]);
           await page.waitForFunction(() => document.body.dataset.testBuild === "updated" && document.querySelector("#view").dataset.viewReady);
-          assert.equal(await page.evaluate(() => sessionStorage.getItem("test-loads")), "2");
+          assert.equal(await loads(), "2");
+          assert.equal(await controllerChanged(), "1");
           assert.equal(await reload.isVisible(), false);
           assert.equal(await field.inputValue(), flow === "dirty-custom-range" ? draft : baseline);
+          await workerVersion(updated);
           assert.deepEqual(errors, []);
         } finally {
           await context.close();
