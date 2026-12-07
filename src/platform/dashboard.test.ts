@@ -1062,7 +1062,8 @@ test("preview gives controls and their groups pill corners and keeps row corners
       ".info-btn > span", ".skel-bar.skel-btn"]],
     ["--radius-row", ["summary", ".ops-row a", "a.row", "a.data-row", "a.kpi-cell", ".mrow", ".inbox-item",
       ".cmd-item", ".fleet-item", ".fleet-lane-title", ".fleet-worker", ".fleet-idle-row", ".orchestration-session", ".control-list button",
-      ".pulse-row", ".pulse-problems-btn", ".pulse-decision-action", ".pulse-stat-tile", ".pulse-lane-row", ".analytics-menu button", ".settings-nav-item"]],
+      ".pulse-row", ".pulse-problems-btn", ".pulse-decision-action", ".pulse-stat-tile", ".pulse-lane-row", ".analytics-menu button", ".settings-nav-item",
+      ".owner-log-search button", ".owner-log-filters button"]],
   ] as const) {
     const shared = css.match(new RegExp(`([^{}]+)\\{\\s*border-radius: var\\(${radius}\\);\\s*\\}`))?.[1];
     assert.ok(shared);
@@ -7356,7 +7357,7 @@ test("desktop and phone navigation share the canonical places and active states"
   const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#home", mobile: true });
   const primary = [["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics"]];
   const secondary = [["#system", "System & Health"], ["#orchestration", "Orchestration"], ["#control", "Control"],
-    ["#decisions", "Decisions"], ["#settings", "Settings"]];
+    ["#decisions", "Decisions"], ["#owner-log", "Owner Log"], ["#settings", "Settings"]];
   const rail = browser.element("rail-nav").children;
   const railSecondary = browser.element("rail-secondary").children;
   const mobile = browser.element("mobile-nav").children;
@@ -7386,6 +7387,243 @@ test("desktop and phone navigation share the canonical places and active states"
   await browserTurn();
   assert.equal(browser.hash, "#home");
   assert.deepEqual(current(mobile).map(({ title }) => title), ["Home"]);
+});
+
+test("Owner Log searches live entries, restores its caller, and keeps public rows during a custody error", async () => {
+  const root = "/v1/owner-log";
+  const entryId = "ol_" + "a".repeat(24);
+  const entry = { entryId, kind: "card_answer", private: false, text: "Fixture answer", linkedDecisionIds: ["decision-1"],
+    authoredAt: "2026-02-01T08:00:01.123456789Z", capturedAt: "2026-02-01T08:05:00Z" };
+  const next = { ...entry, entryId: "ol_" + "b".repeat(24), text: "Another fixture answer" };
+  const now = new Date("2026-02-01T12:00:00Z");
+  class FixedDate extends Date { static override now() { return now.getTime(); } }
+  let rejectPrivate!: (response: Response) => void;
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /Owner Log & Decision Index/);
+  assert.match(html, /\/v1\/owner-log/);
+  assert.doesNotMatch(html, /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/);
+
+  const browser = await previewFunctions(true, (path) => {
+    const url = new URL(path, "https://dashboard.example.test");
+    if (url.pathname === root + "/entries") {
+      const cursor = url.searchParams.has("cursor");
+      return { generatedAt: now.toISOString(), latestCapturedAt: entry.capturedAt, gapCount: 1,
+        nextCursor: cursor ? null : "fixture-cursor",
+        entries: url.searchParams.get("q") === "missing" ? [] : [cursor ? next : entry] };
+    }
+    if (path === root + "/gaps") return { gaps: [{ fromAt: entry.authoredAt, toAt: entry.capturedAt, reason: "unreadable_payload" }] };
+    if (path === root + "/entries/" + next.entryId) return { entry: next };
+    return [];
+  }, { hash: "#owner-log?since=2026-02-01T00%3A00%3A00Z&until=2026-02-02T00%3A00%3A00Z",
+    mobile: true, globals: { Date: FixedDate },
+    respond: (path) => path.startsWith(root) && path.includes("includePrivate=true")
+      ? new Promise<Response>((resolve) => { rejectPrivate = resolve; }) : undefined });
+  const { calls } = browser;
+  const view = browser.element("view");
+  const control = (label: string) => view.querySelectorAll("button").find(({ textContent }) => textContent === label)!;
+  await browserTurn();
+  assert.match(previewText(view), /Semon owner log · Stale · last captured 3h ago/);
+  assert.match(previewText(view), /1 linked decision/);
+  assert.match(previewText(view), /08:00:01\.123456789 UTC/);
+  const initial = new URLSearchParams(calls.find(({ path }) => path.startsWith(root))?.path.split("?")[1]);
+  assert.equal(initial.get("includePrivate"), "false");
+  assert.equal(initial.get("since"), "2026-02-01T00:00:00Z");
+  assert.equal(initial.get("until"), "2026-02-02T00:00:00Z");
+
+  const privateBox = view.querySelectorAll("input").find(({ type }) => type === "checkbox")! as PreviewTestElement & { checked: boolean };
+  const firstRow = view.querySelector(".owner-log-row");
+  assert(firstRow);
+  const panel = view.querySelector(".owner-log")!;
+  const results = panel.querySelector(".owner-log-results")!;
+  const beforeResults = panel.children.slice(0, panel.children.indexOf(results));
+  privateBox.checked = true;
+  privateBox.events.get("change")?.();
+  assert.equal(view.querySelector(".owner-log-row"), firstRow, "the request leaves the public row mounted");
+  assert(!view.querySelector(".skel"));
+  rejectPrivate(Response.json({ code: "custody-not-ready" }, { status: 503 }));
+  await browserTurn();
+  assert.equal(privateBox.checked, false);
+  assert.equal(view.querySelector(".owner-log-row"), firstRow, "the response leaves the same public row mounted");
+  assert.deepEqual(panel.children.slice(0, panel.children.indexOf(results)), beforeResults);
+  assert.match(previewText(panel.children[panel.children.indexOf(results) + 1]!),
+    /unlock after host user isolation completes/, "the notice follows the results so it cannot push rows down");
+  assert.equal(calls.filter(({ path }) => path.startsWith(root + "/entries?")).length, 2, "already loaded public rows are not fetched again");
+  const search = view.querySelectorAll("input").find(({ type }) => type === "search")!;
+  const form = view.querySelector("form")!;
+  search.value = "missing";
+  Reflect.apply(form.events.get("submit")!, null, [{ preventDefault() {} }]);
+  await browserTurn();
+  assert.match(previewText(view), /No matching entries/);
+  search.value = "fixture & answer";
+  const kind = view.querySelector("select")!;
+  kind.value = "card_answer";
+  kind.events.get("change")?.();
+  await browserTurn();
+  const filtered = new URLSearchParams(calls.filter(({ path }) => path.startsWith(root)).at(-1)?.path.split("?")[1]);
+  assert.equal(filtered.get("q"), "fixture & answer");
+  assert.equal(filtered.get("kind"), "card_answer");
+  assert.equal(browser.hash, "#owner-log?since=2026-02-01T00%3A00%3A00Z&until=2026-02-02T00%3A00%3A00Z&q=fixture+%26+answer&kind=card_answer");
+
+  control("Load more").events.get("click")?.();
+  await browserTurn();
+  assert.equal(view.querySelectorAll(".owner-log-row").length, 2);
+  const second = view.querySelectorAll(".owner-log-row")[1]!;
+  browser.scrollTo(240);
+  browser.click(second);
+  await browserTurn();
+  assert.match(previewText(view), /Another fixture answer/);
+  assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Owner Log");
+  browser.back();
+  await browserTurn();
+  assert.equal(browser.scrollY, 240);
+  assert.equal(browser.focused.href, second.href);
+  assert.equal(view.querySelectorAll(".owner-log-row").length, 2);
+  assert.equal(view.querySelector("input")?.value, "fixture & answer");
+  assert.equal(view.querySelector("select")?.value, "card_answer");
+  browser.click(view.querySelectorAll("a").find(({ href }) => href === "#owner-log/gaps")!);
+  await browserTurn();
+  assert.match(previewText(view), /A source entry could not be read/);
+});
+
+test("Owner Log restores shared and reloaded filters, clears them, and keeps search text out of logs", async (t) => {
+  const log = t.mock.fn();
+  const q = "fixture & answer + ?";
+  const hash = "#owner-log?" + new URLSearchParams({ q, kind: "card_answer" });
+  const options = { globals: { console: { log, debug: log, info: log, warn: log, error: log } } };
+  const response = () => ({ entries: [], gapCount: 0 });
+  const shared = await previewFunctions(true, response, { ...options, hash });
+  await browserTurn();
+  const reloaded = await previewFunctions(true, response, { ...options, hash: shared.hash });
+  await browserTurn();
+  for (const browser of [shared, reloaded]) {
+    const view = browser.element("view");
+    const clear = controlTestButton(view, "Clear");
+    const search = view.querySelector("input")!;
+    const kind = view.querySelector("select")!;
+    assert.equal(search.value, q);
+    assert.equal(kind.value, "card_answer");
+    assert.equal(clear.hidden, false);
+    const lastQuery = () => new URLSearchParams(browser.calls.filter(({ path }) => path.startsWith("/v1/owner-log/entries?"))
+      .at(-1)?.path.split("?")[1]);
+    assert.equal(lastQuery().get("q"), q);
+    assert.equal(lastQuery().get("kind"), "card_answer");
+    clear.events.get("click")?.();
+    await browserTurn();
+    assert.equal(browser.hash, "#owner-log");
+    assert.equal(search.value, "");
+    assert.equal(kind.value, "all");
+    assert.equal(clear.hidden, true);
+    assert.equal(browser.focused, search);
+    assert.deepEqual([...lastQuery()], [["includePrivate", "false"]]);
+  }
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("Owner Log defers automatic shell reload while its search is focused or unapplied", async () => {
+  const setup = await shellUpdateBrowser("#owner-log?q=applied", () => ({ entries: [], gapCount: 0 }), { alreadyWaiting: true });
+  const { browser, view, reload, messages, foreground, changeController } = setup;
+  const search = view.querySelector("input")!;
+  search.focus();
+  foreground();
+  assert.deepEqual(messages, [], "a focused search blocks automatic activation");
+  editField(search, "unsaved & answer");
+  search.blur();
+  foreground();
+  assert.deepEqual(messages, [], "unsubmitted text still blocks activation after blur");
+  assert.equal(reload.hidden, false);
+  assert.equal(browser.reloads, 0);
+  assert.equal(search.value, "unsaved & answer");
+  assert.equal(browser.hash, "#owner-log?q=applied");
+  Reflect.apply(view.querySelector("form")!.events.get("submit")!, null, [{ preventDefault() {} }]);
+  foreground();
+  assert.deepEqual(messages, [{ type: "SKIP_WAITING", manual: false }]);
+  editField(search, "typed during activation");
+  changeController();
+  assert.equal(browser.reloads, 0);
+  assert.equal(search.value, "typed during activation");
+  assert.equal(reload.hidden, false);
+  editField(search, "unsaved & answer");
+  setup.registration.waiting = null;
+  foreground();
+  assert.equal(browser.reloads, 1);
+  assert.equal(browser.hash, "#owner-log?q=unsaved+%26+answer");
+});
+
+test("Owner Log detail renders verbatim text, filters source links, and changes decision links and privacy", async () => {
+  const entryId = "ol_" + "c".repeat(24);
+  const path = "/v1/owner-log/entries/" + entryId;
+  const text = '<img src=x onerror="example()">\n  Verbatim fixture text';
+  let source = "javascript:example()";
+  const decision = { id: "sample-decision", title: "Fixture decision", status: "pending" };
+  const browser = await previewFunctions(true, (url, request) => {
+    if (url === path) return { entry: { entryId, text, kind: "preview_annotation", private: false, link: source,
+      authoredAt: "2026-02-01T08:00:00Z", capturedAt: "2026-02-01T08:05:00Z", linkedDecisionIds: [] } };
+    if (url === path + "/privacy") return { entryId, private: true };
+    if (url === path + "/decisions/" + decision.id) return { linkedDecisionIds: request.method === "POST" ? [decision.id] : [] };
+    if (url === "/v1/decisions?status=all") return [decision];
+    return [];
+  }, { hash: "#owner-log/" + entryId });
+  const view = browser.element("view");
+  const control = (label: string) => view.querySelectorAll("button").find(({ textContent }) => textContent === label)!;
+  await browserTurn();
+  assert.equal(view.querySelector(".owner-log-text")?.textContent, text);
+  assert.equal(view.querySelector("img"), undefined);
+  assert(!view.querySelectorAll("a").some(({ textContent }) => textContent === "Open source"));
+  assert.match(previewText(view), /No linked decisions/);
+  const picker = view.querySelector("select")!;
+  picker.value = decision.id;
+  picker.events.get("change")?.();
+  control("Link decision").events.get("click")?.();
+  await browserTurn();
+  assert(view.querySelectorAll("a").some(({ href }) => href === "#decisions/decision/" + decision.id));
+  control("Unlink").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(view), /No linked decisions/);
+  control("Mark private").events.get("click")?.();
+  await browserTurn();
+  assert(control("Unmark private"));
+  const actions = browser.calls.filter(({ options }) => ["POST", "DELETE", "PUT"].includes(options.method ?? ""));
+  assert.deepEqual(actions.map(({ path, options }) => [path, options.method, options.body]), [
+    [path + "/decisions/" + decision.id, "POST", undefined],
+    [path + "/decisions/" + decision.id, "DELETE", undefined],
+    [path + "/privacy", "PUT", '{"private":true}'],
+  ]);
+  source = "t3-thread://v2/source-env/source-thread";
+  browser.navigate("#owner-log");
+  browser.navigate("#owner-log/" + entryId);
+  await browserTurn();
+  assert(view.querySelectorAll("a").some(({ href }) => href === source));
+});
+
+test("Owner Log distinguishes loading, denied and unavailable reads and offers Retry", async () => {
+  let status = 403;
+  let code = "forbidden";
+  let release!: (value: Response) => void;
+  const browser = await previewFunctions(true, () => [], {
+    hash: "#owner-log",
+    respond: (path) => path.startsWith("/v1/owner-log/entries")
+      ? new Promise<Response>((resolve) => { release = resolve; }) : undefined,
+  });
+  const view = browser.element("view");
+  const settle = () => release(Response.json({ code, error: "Fixture confidential error" }, { status }));
+  const retry = () => view.querySelectorAll("button").find(({ textContent }) => textContent === "Retry")!.events.get("click")?.();
+  assert.equal(view.querySelector(".skel")?.attrs.get("aria-label"), "Loading Owner Log entries…");
+  assert.doesNotMatch(previewText(view), /unavailable/i);
+  settle();
+  await browserTurn();
+  assert.match(previewText(view), /requires a verified owner sign-in/);
+  status = 503;
+  code = "owner-log-unconfigured";
+  retry();
+  settle();
+  await browserTurn();
+  assert.match(previewText(view), /connection has not been set up/);
+  code = "owner-log-unavailable";
+  retry();
+  settle();
+  await browserTurn();
+  assert.match(previewText(view), /temporarily unavailable/);
+  assert.doesNotMatch(previewText(view), /confidential error|No matching entries/);
 });
 
 test("Control separates pending hosts and both surfaces show unknown readiness on a failed host read", async () => {
@@ -7516,8 +7754,8 @@ test("Duhem #8 System & Health keeps its title and pluralizes live runs across i
   assert.equal(more.type, "button");
   assert.equal(more.attrs.get("aria-haspopup"), "menu");
   assert.equal(more.attrs.get("aria-controls"), "more-popover");
-  const [system, orchestration, control, decisions, settings, separator, paletteItem, copy] = popover.children;
-  assert(system && control && orchestration && decisions && settings && separator && paletteItem && copy);
+  const [system, orchestration, control, decisions, ownerLog, settings, separator, paletteItem, copy] = popover.children;
+  assert(system && orchestration && control && decisions && ownerLog && settings && separator && paletteItem && copy);
   assert.equal(separator.attrs.get("role"), "separator");
   assert.equal(previewText(decisions), "Decisions 1 pending");
   more.events.get("click")?.();
