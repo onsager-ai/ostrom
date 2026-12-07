@@ -17,11 +17,7 @@ export function semonFixtureToken(directory: string, key = "readToken", mode = 0
 const coverage = {
   total_tokens: 10, priced_tokens: 10, unpriced_tokens: 0, unpriced_pct: 0, priced_steps: 3, unpriced_steps: 0,
 };
-export const emptyCacheUnknown = {
-  cache_unknown_usd_range: null, cache_unknown_tokens: 0, cache_unknown_steps: 0,
-};
 const cost = (usd: number) => ({
-  ...emptyCacheUnknown,
   exact_usd: usd, metered_exact_usd: usd, metered_exact_plus_proxy_usd: usd + 1, antigravity_list_usd: 2,
   exact_plus_proxy_usd: usd + 3, total_tokens: 10, unpriced_tokens: 0, priced_steps: 3, unpriced_steps: 0,
 });
@@ -98,7 +94,7 @@ export function semonSpendV2Fixture(generated = semonFixtureTime, {
   const scope = { host: null, workspace: null, repo: `github.com/${semonFixtureRepo}`, thread_id: null };
   const scopeSpend = { ...scope, ...cost(4), ...estimate };
   const model = { harness: "codex", model: "example-model", cache_unknown: false, ...cost(4), ...estimate };
-  const detail = { usd_est: 4, usd_range: null, tokens: 10, ...emptyCacheUnknown };
+  const detail = { usd_est: 4, usd_range: null, tokens: 10 };
   const methods = { "exact:catalog": detail };
   const pricing = { ...tokenCoverage, priced_pct: 100, exact_pct: 100, exact_tokens: 10,
     proxy_pct: 0, proxy_tokens: 0, range_pct: 0, range_tokens: 0, unpriced_by_cause: {}, by_method: methods };
@@ -115,15 +111,15 @@ export function semonSpendV2Fixture(generated = semonFixtureTime, {
       by_scope: [{ ...scopeSpend, prior_exact_usd: 3 }], by_harness_model: [{ ...model, prior_exact_usd: 3 }],
       buckets: [
         { bucket: pricedKey, exact_usd: 4, metered_exact_plus_proxy_usd: 4, antigravity_list_usd: 0,
-          exact_plus_proxy_usd: 4, total_tokens: 10, partial: false, ...emptyCacheUnknown },
+          exact_plus_proxy_usd: 4, total_tokens: 10, partial: false },
         { bucket: partialKey, exact_usd: 0, metered_exact_plus_proxy_usd: 0, antigravity_list_usd: 0,
-          exact_plus_proxy_usd: 0, total_tokens: 8, partial: true, ...emptyCacheUnknown },
+          exact_plus_proxy_usd: 0, total_tokens: 8, partial: true },
       ],
     },
     by_scope: [scopeSpend], by_harness_model: [model],
     by_route: [{ route: "direct-api", access: "api", calls: 1, ...detail, by_method: methods }],
     by_scope_model: [{ ...scope, harness: model.harness, model: model.model, total_tokens: 10, unpriced_tokens: 0,
-      usd_est: detail.usd_est, usd_range: detail.usd_range, ...emptyCacheUnknown }],
+      usd_est: detail.usd_est, usd_range: detail.usd_range }],
     pricing_coverage: { today: pricing, prev_7d: pricing },
     billing_headline: {
       metered_cash: { today_usd: 4, prev_7d_daily_avg_usd: null, routes: [] },
@@ -139,49 +135,6 @@ export function semonSpendV2Fixture(generated = semonFixtureTime, {
         prev_7d_daily_usd_midpoint: 0, prev_7d_daily_usd_range: [0, 0], by_day: {}, excluded_from_ratio: true },
       eod_note: "End-of-day estimate from Semon.", markdown_lines: ["Semon spend"],
     },
-  };
-}
-
-export function legacySemonSpendV2Fixture(generated = semonFixtureTime) {
-  const report = semonSpendV2Fixture(generated, { todayUsd: 6 });
-  const withoutCounters = <T extends typeof emptyCacheUnknown>({
-    cache_unknown_usd_range: _range, cache_unknown_tokens: _tokens, cache_unknown_steps: _steps, ...row
-  }: T) => row;
-  const usdRange = [0.22, 4.02];
-  const ranged = { usd_est: 2.12, usd_range: usdRange };
-  Object.assign(report.digest.kiro_range, {
-    today_tokens: 12_000, today_usd_range: usdRange, today_usd_midpoint: ranged.usd_est,
-    prev_7d_daily_tokens: 8_000, prev_7d_daily_usd_range: [0.5, 2], prev_7d_daily_usd_midpoint: 1.25,
-  });
-  return {
-    ...report,
-    totals: {
-      today: withoutCounters(report.totals.today), "24h": withoutCounters(report.totals["24h"]),
-      "7d": withoutCounters(report.totals["7d"]), "30d": withoutCounters(report.totals["30d"]),
-      same_time_yesterday: withoutCounters(report.totals.same_time_yesterday),
-    },
-    by_scope: report.by_scope.map((row) => ({ ...withoutCounters(row), ...ranged, total_tokens: 12_000 })),
-    by_harness_model: report.by_harness_model.map((row) => ({ ...withoutCounters(row), ...ranged, total_tokens: 12_000 })),
-    by_route: report.by_route.map((row) => ({ ...withoutCounters(row), ...ranged, tokens: 12_000 })),
-    by_scope_model: report.by_scope_model.map((row) => ({ ...withoutCounters(row), ...ranged, total_tokens: 12_000 })),
-  };
-}
-
-export function legacySemonRollupFixture(generated: string, range: string, combinedUsd = 3.6215) {
-  const report = legacySemonSpendV2Fixture(generated);
-  const { today_usd_midpoint: midpoint, today_usd_range: usdRange } = report.digest.kiro_range;
-  const model = { ...report.by_harness_model[0]!, cache_unknown: true, exact_plus_proxy_usd: midpoint };
-  const today = { ...report.totals.today, exact_usd: 1.5015, metered_exact_usd: 1.5015,
-    antigravity_list_usd: 0, exact_plus_proxy_usd: combinedUsd };
-  const yesterday = offsetDay(report.date_utc, -1);
-  return {
-    ...report,
-    totals: { ...report.totals, today, "7d": today, "30d": today },
-    buckets: { ...report.buckets, daily_90d: [{ ...today, bucket: yesterday }] },
-    by_harness_model: [model],
-    window: { ...report.window, range, by_harness_model: [{ ...model, prior_exact_usd: 0 }] },
-    digest: { ...report.digest, kiro_range: { ...report.digest.kiro_range,
-      by_day: { [yesterday]: { usd_est: midpoint, usd_range: usdRange } } } },
   };
 }
 

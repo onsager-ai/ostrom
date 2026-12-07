@@ -667,18 +667,6 @@ export interface FactoryRangeMetrics extends CalendarZone {
 export type FactorySeriesBucket = FactoryBucket & { partial: boolean };
 export type FactoryResponse = FactoryRangeMetrics & { sourceFreshness: SourceFreshness[] };
 
-export interface CacheUnknownBand {
-  usdRange: [number, number] | null;
-  tokens: number | null;
-  steps: number | null;
-}
-
-interface AnalyticsCacheUnknownFields {
-  cacheUnknownUsdRange?: CacheUnknownBand["usdRange"];
-  cacheUnknownTokens?: CacheUnknownBand["tokens"];
-  cacheUnknownSteps?: CacheUnknownBand["steps"];
-}
-
 export interface AnalyticsSpendDigest {
   dateUtc: string;
   generatedAtUtc: string;
@@ -700,15 +688,9 @@ export interface AnalyticsSpendDigest {
     rangePct: number | null;
     unpricedPct: number | null;
   } | null;
-  cacheUnknownBand?: {
-    today: CacheUnknownBand;
-    prev7dDailyUsdRange: CacheUnknownBand["usdRange"];
-    prev7dDailyTokens: number;
-    last7d: CacheUnknownBand | null;
-  } | null;
-  byLane: (AnalyticsCacheUnknownFields & { lane: string; todayUsd: number | null; prev7dDailyAvgUsd: number | null })[];
-  byModel: (AnalyticsCacheUnknownFields & { harness: string; model: string; todayUsd: number | null; prev7dDailyAvgUsd: number | null })[];
-  byRoute: (AnalyticsCacheUnknownFields & { route: string; access: string; calls: number; todayUsd: number | null })[];
+  byLane: { lane: string; todayUsd: number | null; prev7dDailyAvgUsd: number | null }[];
+  byModel: { harness: string; model: string; todayUsd: number | null; prev7dDailyAvgUsd: number | null }[];
+  byRoute: { route: string; access: string; calls: number; todayUsd: number | null }[];
   antigravityQuota: { quotaPct: number | null; limitHits24h: number | null; nextWeeklyResetUtc: string | null } | null;
 }
 

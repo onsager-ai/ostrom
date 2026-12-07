@@ -960,10 +960,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-row:has(> :nth-child(3)) { grid-template-columns: minmax(0, 1fr) auto auto }
 .analytics-row-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .analytics-row > :not(:first-child) { white-space: nowrap; flex-shrink: 0 }
-.analytics-row.has-cache-band { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px }
-.analytics-row.has-cache-band > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; white-space: normal; overflow-wrap: anywhere }
-.analytics-row.has-cache-band > :nth-child(3) { grid-column: 2; grid-row: 1 }
-.analytics-row.has-cache-band .analytics-row-name { white-space: normal; overflow-wrap: anywhere }
 .analytics-links .link-more { min-width: 44px; margin: 0; text-decoration: underline }
 .analytics-axes { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 8px }
 .analytics-y, .analytics-x { display: flex; justify-content: space-between; color: var(--muted); font-size: 15px; white-space: nowrap }
@@ -4060,10 +4056,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return group("div", "kpi-grid", ...cards);
   };
   const analyticsCard = (title, ...elements) => group("section", "band", el("h2", title), ...elements);
-  function analyticsRow(name, value, badge, className = "analytics-row") {
+  function analyticsRow(name, value, badge) {
     const label = el("span", name, "analytics-row-name");
     label.title = name;
-    return group("div", className, label, el("span", value), ...(badge ? [badge] : []));
+    return group("div", "analytics-row", label, el("span", value), ...(badge ? [badge] : []));
   }
   function analyticsList(title, rows, empty, ...extra) {
     return analyticsCard(title, ...(rows.length ? rows : [note(empty)]), ...extra);
@@ -4318,22 +4314,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ...(prior.length ? [note("Range total (prior range total)")] : [])),
     ];
   }
-  const moneyRange = ([low, high]) => `${money(low)}–${money(high)}`;
-  function cacheUnknownBandCounts({ usdRange, tokens, steps }) {
-    return [
-      tokens != null && (tokens > 0 || usdRange != null) ? `${number(tokens)} tokens` : null,
-      steps != null ? `${number(steps)} steps` : null,
-    ].filter(Boolean);
-  }
-  function cacheUnknownBandText({ usdRange, tokens, steps }, excluded = "") {
-    const usage = [...cacheUnknownBandCounts({ usdRange, tokens, steps }), excluded].filter(Boolean).join(" · ");
-    return `${usdRange == null ? "Unpriced" : moneyRange(usdRange)}${usage ? ` (${usage})` : ""}`;
-  }
   function analyticsSpendHealth(estimate, sourceFreshness) {
     const now = Date.now();
     const sources = sourceFreshness.map((entry) => freshnessAge(entry, now));
     const windows = estimate.windows.map((window) => {
-      const { usdEst, methodShares, cacheUnknownBand: band } = window;
+      const { usdEst, methodShares } = window;
       const observedAt = window.observedAt !== undefined ? window.observedAt : estimate.observedAt;
       const mix = methodShares ? [
         ...["exact", "proxy", "range"].map((method) => `${method} ${methodShares[method].toFixed(2)}%`),
@@ -4344,9 +4329,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       return group("div", "rollup-window", el("h3", [spendWindowLabel(window),
         spendObservationLabel(estimate, usdEst === null ? null : observedAt, now)].filter(Boolean).join(" · ")),
         el("strong", spendMoney(usdEst), "rollup-amount"),
-        ...(band ? [note(`${band.usdRange == null ? "Cache-unknown" : "Cache-unknown band"}: ${cacheUnknownBandText(
-          band, band.usdRange == null ? "" : "excluded from rollup total",
-        )}`)] : []),
         ...(mix ? [note(mix)] : []));
     });
     const freshness = sources.length ? group("ul", "freshness-sources", ...sources.map((entry) => freshnessRow(entry, entry.source, true)))
@@ -4403,7 +4385,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       && !dashboard?.sourceFreshness?.some(({ group }) => group === "semon")
       && !data?.snapshots?.length && !data?.tasks && !data?.spend && !data?.checkpoints && !data?.completeness && !data?.pilotAttempts;
   }
-  function liveSemonSpend(semonResult, notConnected, todayBand) {
+  function liveSemonSpend(semonResult, notConnected) {
     if (notConnected) return analyticsCard("Semon · Not connected (optional)");
     const title = "Live Semon Spend & Pricing Coverage";
     const spend = semonResult.data?.spend;
@@ -4421,12 +4403,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const cap = unpriced > 5 ? "above" : unpriced === 5 ? "at" : "below";
     const last24h = spend.totals["24h"]?.metered_exact_usd;
     const today = spend.totals.today?.metered_exact_usd;
-    const bands = [["Today", spend.totals.today], ["24h", spend.totals["24h"]]].flatMap(([label, row]) => {
-      const { cache_unknown_usd_range: usdRange, cache_unknown_tokens: tokens, cache_unknown_steps: steps } = row ?? {};
-      const band = usdRange != null || tokens > 0 || steps > 0 ? { usdRange, tokens, steps }
-        : label === "Today" && usdRange === undefined && tokens === undefined && steps === undefined ? todayBand : null;
-      return band ? [`${label} ${cacheUnknownBandText(band)}`] : [];
-    });
     return analyticsCard(title,
       group("div", "stack live-semon-spend analytics-detail-row",
         note([`Semon API snapshot ${spend.snapshot}`, spendObservationLabel({ observedAt: spend.generatedAt })].filter(Boolean).join(" · ")),
@@ -4434,18 +4410,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         analyticsKpis(
           kpi("Last 24h", last24h == null ? "Unavailable" : money(last24h), "Metered exact USD in the last 24 hours"),
           kpi("Today", today == null ? "Unavailable" : money(today), "Metered exact USD since midnight UTC")),
-        ...(bands.length ? [note(`Cache-unknown band · ${bands.join(" · ")} · Excluded from metered totals`)] : []),
         coverage, note(`${number(unpriced)}% unpriced (${cause}; ${cap} 5% alert cap)`)));
-  }
-  function analyticsCostDriver(name, entry, badge) {
-    const { todayUsd, prev7dDailyAvgUsd: average, cacheUnknownUsdRange: range, cacheUnknownTokens: tokens = 0,
-      cacheUnknownSteps: steps = 0 } = entry;
-    const point = average == null ? spendMoney(todayUsd) : `${spendMoney(todayUsd)} (${money(average)})`;
-    const band = range != null ? `${moneyRange(range)} (cache unknown)`
-      : tokens > 0 ? `Unpriced (${number(tokens)} cache-unknown tokens)`
-        : steps > 0 ? `Unpriced (${number(steps)} cache-unknown steps)` : null;
-    const value = band === null ? point : todayUsd == null ? band : `${point} · ${band}`;
-    return analyticsRow(name, value, badge, band === null ? "analytics-row" : "analytics-row has-cache-band");
   }
   function analyticsCost(factory, { cost, delivery }, dashboard, rows, prior, selection, comparing, semonResult) {
     const { spend: estimate, sourceFreshness } = dashboard;
@@ -4463,7 +4428,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const digestWindow = digest?.dateUtc ? `${digest.dateUtc} UTC` : "UTC digest day";
     const digestTime = digest?.generatedAtUtc ? ` · report generated ${timestamp(digest.generatedAtUtc)}` : "";
     const digestLabel = digest ? spendObservationLabel(estimate, digest.generatedAtUtc ?? null) : "";
-    const digestScope = [`${digestWindow}${digestTime} · List-price point estimates for known cache splits; cache-unknown ranges shown separately`, digestLabel].filter(Boolean).join(" · ");
+    const digestScope = [`${digestWindow}${digestTime} · List-price estimate including proxy, range and subscription pricing`, digestLabel].filter(Boolean).join(" · ");
     const priorAverage = "Values in parentheses are daily averages over the prior 7 UTC days.";
     const delta = cost.completeDelta === undefined && prior.length ? delivery.completeDelta : null;
     const reportedCostDelta = cost.completeDelta ?? delta;
@@ -4482,9 +4447,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           costDelta.comparisonBasis === "same_time_yesterday" ? " (vs yest.)" : ` vs prior ${costDelta.completeDays}d`) : null;
     const comparisonZone = factory.spendTimeZone === "UTC" || delivery.priorRange?.spendTimeZone === "UTC"
       ? "UTC" : zoneLabel(factory.timeZone, factory.timeZoneOffset);
-    const drivers = (entries, name) => (entries ?? []).map((entry) => analyticsCostDriver(name(entry), entry,
-      analyticsDelta(entry.todayUsd, entry.prev7dDailyAvgUsd, { lowerIsBetter: true })));
-    const band = digest?.cacheUnknownBand;
+    const drivers = (entries, name) => (entries ?? []).map((entry) => {
+      const { todayUsd, prev7dDailyAvgUsd: average } = entry;
+      return analyticsRow(name(entry), average == null ? spendMoney(todayUsd) : `${spendMoney(todayUsd)} (${money(average)})`,
+        analyticsDelta(todayUsd, average, { lowerIsBetter: true }));
+    });
     const unavailable = digest === null ? "Spend digest unavailable." : "No spend reported.";
     const breakdown = (title, rows, scope) => analyticsCard(title,
       ...(rows.length ? [note(scope), ...rows] : [note(unavailable)]));
@@ -4521,7 +4488,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           ? `Of all digest tokens priced by any method${exactShare ? ` · ${exactShare}` : ""} · ${digestWindow}${digestLabel ? " · " + digestLabel : ""}`
           : pricedShare === null ? "" : `Of all recorded steps priced · ${rangeScope}`, { badge: pricedShare === null ? null : pricingBadge })),
       ...(notConnected || semonResult.unavailable || (!semonResult.missing && semonResult.data)
-        ? [liveSemonSpend(semonResult, notConnected, estimate.windows.find(({ key }) => key === "today")?.cacheUnknownBand)] : []),
+        ? [liveSemonSpend(semonResult, notConnected)] : []),
       analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
       ...(costDelta?.comparisonBasis === "semon_window" ? [analyticsComparisonNote(factory, costDelta, comparisonZone)]
@@ -4534,17 +4501,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           spend.rollupPaused ? "rollup paused" : ""].filter(Boolean).join(" · "),
       } : { ...metric, format: spendMoney, coverageText: rangeSpend === null ? ["Unavailable", rangeObservation].filter(Boolean).join(" · ") : rangeObservation }), spendRows, prior, selection, factory.spendSeries ? {} : factory),
       analyticsGrid(
-        ...(band ? [analyticsCard("Cache-unknown cost band",
-          note("Cached-to-uncached input cost for usage without a cache split. Excluded from metered and list-price totals."),
-          note(`Today · ${band.today.usdRange != null || band.today.tokens > 0 || band.today.steps > 0
-            ? cacheUnknownBandText(band.today) : band.today.tokens === 0 || band.today.steps === 0 ? "None" : "Unavailable"}`),
-          ...(band.prev7dDailyTokens > 0 ? [note(`Prior 7d daily average · ${band.prev7dDailyUsdRange == null
-            ? "Unpriced" : moneyRange(band.prev7dDailyUsdRange)} (${number(band.prev7dDailyTokens)} tokens)`)] : []),
-          ...(band.last7d ? [note(`7d total · ${cacheUnknownBandText(band.last7d)}`)] : []))] : []),
         breakdown("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), `${digestScope}. ${priorAverage}`),
         breakdown("Top Models", drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), `${digestScope}. ${priorAverage}`),
-        breakdown("By Route & Access", (digest?.byRoute ?? []).map((entry) => analyticsCostDriver(
-          `${entry.route} · ${words(entry.access)}`, entry, pill(`${number(entry.calls)} ${entry.calls === 1 ? "call" : "calls"}`))), digestScope),
+        breakdown("By Route & Access", (digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
+          `${route} · ${words(access)}`, spendMoney(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`))), digestScope),
         analyticsCard(plan?.planName ? `${plan.planName} · plan allocation` : "Plan allocation",
           note(plan ? `${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${spendMoney(plan.todayUsd)} today${planObservation ? " · " + planObservation : ""}`
             : "Plan allocation unavailable."),
