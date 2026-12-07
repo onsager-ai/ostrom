@@ -16,7 +16,7 @@ const policy = "example-runbook.md";
 const identifierDigests = new Set([host, policy].map((value) => createHash("sha256").update(value).digest("hex")));
 const root = join(import.meta.dirname, "../..");
 const scanner = join(root, "scripts/check-public-leaks.mjs");
-const env = { ...process.env, PUBLIC_LEAK_BASE_SHA: "", GITHUB_EVENT_NAME: "" };
+const env = { ...process.env, PUBLIC_LEAK_BASE_SHA: "", PUBLIC_LEAK_MODE: "enforce", GITHUB_EVENT_NAME: "" };
 
 test("recognizes message IDs, instance IDs and blocked identifiers regardless of case", () => {
   for (const [value, rule] of [
@@ -97,6 +97,18 @@ test("checks all tracked files and added lines against the base", (t) => {
     "",
   ].join("\n"));
   assert.equal(fullScan.stdout, "");
+
+  const reportOptions = { cwd, encoding: "utf8" as const, env: { ...env, PUBLIC_LEAK_MODE: "report-only" } };
+  const report = spawnSync(process.execPath, [scanner], reportOptions);
+  assert.equal(report.status, 0, report.stderr);
+  assert.equal(report.stderr, fullScan.stderr);
+
+  const missingBase = "f".repeat(40);
+  for (const options of [{ cwd, encoding: "utf8" as const, env }, reportOptions]) {
+    const failure = spawnSync(process.execPath, [scanner, "--base", missingBase], options);
+    assert.equal(failure.status, 2, failure.stderr);
+    assert.match(failure.stderr, /Public leak check: cannot compare the base commit with HEAD/);
+  }
 
   // Keep the working tree clean of identifiers to isolate the committed diff scan.
   for (const file of [testFile, fixtureFile, rootFile, binaryFile]) writeFileSync(file, "Example\n");

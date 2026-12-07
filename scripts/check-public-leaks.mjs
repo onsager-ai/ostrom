@@ -101,20 +101,25 @@ function scanRepository(base) {
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const base = args.length === 0 ? process.env.PUBLIC_LEAK_BASE_SHA : args[1];
-  if ((args.length !== 0 && (args.length !== 2 || args[0] !== "--base" || !base)) ||
+  const mode = process.env.PUBLIC_LEAK_MODE ?? "enforce";
+  if (mode !== "report-only" && mode !== "enforce") {
+    console.error("Public leak check: mode must be report-only or enforce");
+    process.exitCode = 2;
+  } else if ((args.length !== 0 && (args.length !== 2 || args[0] !== "--base" || !base)) ||
       (base && !/^[0-9a-f]{7,64}$/i.test(base))) {
     console.error("Usage: node scripts/check-public-leaks.mjs [--base <sha>]");
-    process.exitCode = 1;
+    process.exitCode = 2;
   } else if (!base && process.env.GITHUB_EVENT_NAME === "pull_request") {
     console.error("Public leak check: missing base commit for pull request");
-    process.exitCode = 1;
+    process.exitCode = 2;
   } else {
     try {
-      process.exitCode = scanRepository(base);
+      const findings = scanRepository(base);
+      process.exitCode = mode === "report-only" ? 0 : findings;
     } catch (error) {
       const message = error.code ? "cannot read a tracked file" : error.message;
       console.error(`Public leak check: ${message}`);
-      process.exitCode = 1;
+      process.exitCode = 2;
     }
   }
 }
