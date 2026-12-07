@@ -26,6 +26,7 @@ export const controlModelRules = {
 
 const upper = (target: number) => target * (100 + deadbandPct) / 100;
 const lower = (target: number) => target * (100 - deadbandPct) / 100;
+const nonNegative = (value: number | null): value is number => value !== null && Number.isFinite(value) && value >= 0;
 
 export function applyConfirmation(
   triggered: boolean, prior?: ControlModelAdvisoryRecord, bypassConfirmation = false,
@@ -66,6 +67,8 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
     stopRate: null,
     stopSampleSize: null,
     p90QueueWaitMin: coordination.p90QueueWaitMinutes,
+    readyBacklog: null,
+    activeSlots: null,
     hostUtilizationPct: null,
     perAgentIdentity: false,
     hubShareFlatOrFalling: hubShare === null || priorHubShare === null ? null : hubShare <= priorHubShare,
@@ -95,11 +98,14 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
   const safetyHold = safetyActions.length === 0 && (hostFeedStale || safetyMissing.length === 2);
 
   const { routineDirectShare7d, messagesPerMergedPr7d } = coordination;
+  const { p90QueueWaitMin } = inputs;
   const communicationMissing = coordinationUnavailable || (routineDirectShare7d === null && messagesPerMergedPr7d === null);
-  const queueMissing = inputs.p90QueueWaitMin === null;
-  const communicationTriggered = !communicationMissing && (
-    (routineDirectShare7d !== null && routineDirectShare7d > upper(30) / 100)
-    || (messagesPerMergedPr7d !== null && messagesPerMergedPr7d > upper(5)));
+  const queueMissing = !nonNegative(p90QueueWaitMin) || (coordinationUnavailable && options.overrides?.p90QueueWaitMin === undefined);
+  const communicationHold = communicationMissing && queueMissing;
+  const communicationTriggered = (!queueMissing && p90QueueWaitMin > upper(2))
+    || (!communicationMissing && (
+      (routineDirectShare7d !== null && routineDirectShare7d > upper(30) / 100)
+      || (messagesPerMergedPr7d !== null && messagesPerMergedPr7d > upper(5))));
   // An observed zero baseline supports comparing dollar amounts, but yields no finite ratio for R6.
   const zeroBaselineObserved = options.exactDailyVs7dRatio === undefined
     && dailyAverage === 0 && exact.usdToday !== null;
@@ -109,7 +115,7 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
   const spendTriggered = spendHigh || (exactSpendRatio !== null && exactSpendRatio > upper(150) / 100);
 
   const { firstPassAcceptance, firstPassSampleSize, workerRetryRate, reworkCostJoined, unitCost, unitCostTarget,
-    stopRate, stopSampleSize, p90QueueWaitMin, hostUtilizationPct, perAgentIdentity, hubShareFlatOrFalling } = inputs;
+    stopRate, stopSampleSize, readyBacklog, activeSlots, hostUtilizationPct, perAgentIdentity, hubShareFlatOrFalling } = inputs;
   const retryMissing = [
     ...(workerRetryRate === null ? ["worker_retry_rate"] : []),
     ...(!reworkCostJoined ? ["rework_cost_join"] : []),
@@ -143,8 +149,10 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
     ...(exactSpendRatio === null || !exactSpendFresh ? ["exact_real_compute_spend"] : []),
     ...(coordinationUnavailable || hubShareFlatOrFalling === null
       || (options.overrides?.hubShareFlatOrFalling === undefined && !fresh(coordination.observedAt)) ? ["hub_share_trend"] : []),
+    ...(!nonNegative(readyBacklog) || !nonNegative(activeSlots) ? ["ready_backlog_vs_slots"] : []),
   ];
-  const scale = p90QueueWaitMin !== null && p90QueueWaitMin < lower(60)
+  const scale = nonNegative(readyBacklog) && nonNegative(activeSlots) && readyBacklog > activeSlots
+    && nonNegative(p90QueueWaitMin) && p90QueueWaitMin < lower(1)
     && hostUtilizationPct !== null && hostUtilizationPct < lower(75)
     && firstPassAcceptance !== null && firstPassAcceptance >= upper(55) / 100
     && exactSpendRatio !== null && exactSpendRatio < lower(120) / 100 && hubShareFlatOrFalling === true;
@@ -156,13 +164,13 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
       recommendation: safetyActions.join(". ") || (hostFeedStale ? "Wait for a current host-alert observation"
         : safetyHold ? "Wait for owner-action SLO or host-limit observations" : "Continue monitoring observed safety signals"),
     }),
-    evaluate("R2", { routineDirectShare7d, messagesPerMergedPr7d, p90QueueWaitMin: inputs.p90QueueWaitMin }, [
+    evaluate("R2", { routineDirectShare7d, messagesPerMergedPr7d, p90QueueWaitMin }, [
       ...(communicationMissing ? ["coordination_communication_feed"] : []),
-      ...(communicationMissing || queueMissing ? ["chief_p90_queue_wait"] : []),
+      ...(queueMissing ? ["chief_p90_queue_wait"] : []),
     ], {
-      triggered: communicationTriggered, hold: communicationMissing,
+      triggered: communicationTriggered, hold: communicationHold,
       recommendation: communicationTriggered ? "Freeze additional slots into hub, shift routine status to pull reads, and batch non-urgent asks (5-10 min)"
-        : communicationMissing ? "Wait for communication observations" : "Keep the current communication budget",
+        : communicationHold ? "Wait for communication observations" : "Keep the current communication budget",
     }),
     evaluate("R3", { exactUsdToday: exact.usdToday, exactDailyAverage7d: dailyAverage, exactSpendRatio, spendStartedFromZero },
       spendMissing ? ["exact_real_compute_spend"] : [], {
@@ -185,7 +193,7 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
           ? "Wait for per-class retry and rework data" : "Keep matched work on its current tier"),
       }),
     evaluate("R6", { p90QueueWaitMin, hostUtilizationPct, firstPassAcceptance, exactSpendRatio, hubShareFlatOrFalling,
-      perAgentIdentity }, scaleMissing, {
+      perAgentIdentity, readyBacklog, activeSlots }, scaleMissing, {
       triggered: scale, hold: scaleMissing.length > 0,
       recommendation: scaleMissing.length ? "Keep capacity fixed until all gates have current observations"
         : scale ? "Add +1 slot for one reversible job class within host caps" : "Keep current slot count",
