@@ -6,10 +6,10 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 
 | Interface | Coverage | Scoped rows |
 | --- | ---: | ---: |
-| CLI | 64/64 | 32 |
-| Operator MCP | 58/58 | 38 |
-| HTTP API | 93/93 | 3 |
-| UI | 54/88 | 8 |
+| CLI | 68/68 | 32 |
+| Operator MCP | 58/58 | 42 |
+| HTTP API | 97/97 | 3 |
+| UI | 54/88 | 12 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, the configured SSH transport, or authenticated loopback HTTP.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
@@ -24,6 +24,8 @@ Dashboard mutations require the dashboard's own origin. Every owner-log response
 
 Default human-facing platform CLI reads are capped at 20 KiB of stdout in text and JSON. The machine ingestion commands `spend query-semon` and `owner-interactions collect` write their complete JSON payloads without byte-cap truncation, preserving all daily and hourly buckets and all records. Lists that offer `--limit` generally request 20 rows, with 50 for PRs and runs and 10 per lane-detail section.
 The CLI reports any byte-cap shortening on stderr. An explicit `--limit` requests that many rows without the default byte cap. Use `status --full` for the complete health response.
+
+The `ostrom.eta/v1` report flags tasks past 1.5 times their initial estimate and lanes with at least three slips among their last five completed tasks. Both use elapsed time, with any recorded wait shown separately. Use `ostrom eta report --json` for the complete payload.
 
 ## Capabilities
 
@@ -125,6 +127,10 @@ The CLI reports any byte-cap shortening on stderr. An explicit `--limit` request
 | CAP-94 | Owner log | `owner_log_privacy` | write | `verified_owner` | Update an entry’s privacy in Semon. | E20 | E20 | `PUT /v1/owner-log/entries/:entry_id/privacy` | E20 |
 | CAP-95 | Owner log | `owner_log_link_decision` | write | `verified_owner` | Link a live owner-log entry to an Ostrom decision. | E20 | E20 | `POST /v1/owner-log/entries/:entry_id/decisions/:decision_id` | E20 |
 | CAP-96 | Owner log | `owner_log_unlink_decision` | write | `verified_owner` | Remove an owner-log entry’s link to an Ostrom decision. | E20 | E20 | `DELETE /v1/owner-log/entries/:entry_id/decisions/:decision_id` | E20 |
+| CAP-97 | Lanes | `eta_start` | write | `lane_writer` | Start a task ETA with a server timestamp. A retry with the same initial estimate and goal returns the existing task. | `eta start --lane <slug> --task <id> --est-min <N> [--goal <id>] [--json]` | E21 | `POST /v1/eta/start` | E21 |
+| CAP-98 | Lanes | `eta_update` | write | `lane_writer` | Revise the current estimate for an open task. | `eta update --lane <slug> --task <id> --est-min <N> [--json]` | E21 | `POST /v1/eta/update` | E21 |
+| CAP-99 | Lanes | `eta_done` | write | `lane_writer` | Complete a task ETA with a server timestamp. A retry with the same wait details returns the existing task. | `eta done --lane <slug> --task <id> [--wait-min <N> --wait-reason owner\|ci\|review] [--json]` | E21 | `POST /v1/eta/done` | E21 |
+| CAP-100 | Lanes | `eta_report` | read | `authenticated_reader` | Read ostrom.eta/v1 with overdue open tasks and slip counts over the last five completions per lane. | `eta report [--lane <slug>] [--json]` | E21 | `GET /v1/eta` | E21 |
 
 ## External OAuth MCP tools
 
@@ -190,3 +196,4 @@ The CLI reports any byte-cap shortening on stderr. An explicit `--limit` request
 | E18 | Hayek guest Deep Request intake and status | The Hayek portal calls these HTTP endpoints with its Cloudflare Access service token. The owner reviews the resulting card in the decision inbox. |
 | E19 | Control Model shadow readouts and evaluation | Shadow health and history are available through authenticated HTTP, CLI, and the dashboard. Manual evaluation is available on the private operator socket and records only advisory results. |
 | E20 | Owner-log decision index | Owner-log routes and pointers are excluded from agent MCP, status MCP, status bundles, and digests. The dashboard verifies Cloudflare Access and the custody check gates private reads and writes. |
+| E21 | Task ETA producer | Task ETA writes and reports are available through the CLI and HTTP API. |

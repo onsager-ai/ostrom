@@ -41,7 +41,7 @@ import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
   decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
   dashboardSpendWindows, isSemonKey, laneRoles, laneStatuses, runStatuses, spendSources, spendWindow,
-  announcementPriorities, checkpointKinds, controlModelRuleIds,
+  announcementPriorities, checkpointKinds, controlModelRuleIds, etaBasis, etaWaitReasons,
 } from "./types.ts";
 import type {
   AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, AnalyticsSummary, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
@@ -55,12 +55,19 @@ import type {
   CapabilityWriteAuditEntry, RecordCapabilityWriteAuditInput,
   ControlModelAdvisoryLogStats, ControlModelAdvisoryRecord, RuleId,
   HostAlertSummary, LaneCheckinEntry, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, ThreadContextMetric,
+  EtaDoneInput, EtaEstimateInput, EtaReport, EtaStartInput, EtaTask, EtaTaskKey,
 } from "./types.ts";
 
 export type { CapabilityWriteAuditEntry, CapabilityInterface, RecordCapabilityWriteAuditInput } from "./types.ts";
 
 const capabilityWriteAuditColumns = `id, occurred_at AS occurredAt, capability_id AS capabilityId,
   capability_name AS capabilityName, interface, actor, target_id AS targetId, outcome, error_code AS errorCode`;
+
+const etaEstimateColumns = `task_id AS taskId, goal_id AS goalId, initial_est_min AS initialEstMin,
+  est_min AS estMin, started_at AS startedAt`;
+const etaCompletionColumns = "completed_at AS completedAt, wait_min AS waitMin, wait_reason AS waitReason";
+const etaColumns = `${etaEstimateColumns}, ${etaCompletionColumns}, updated_at AS updatedAt`;
+type EtaRow = Omit<EtaTask, "lane">;
 
 const advisoryColumns = `id, evaluated_at AS evaluatedAt, window_key AS windowKey, rule_id AS ruleId,
   lever, action, bypass_confirmation AS bypassConfirmation, deadband_pct AS deadbandPct,
@@ -77,6 +84,7 @@ function advisoryFromRow({ bypassConfirmation, missingInputsJson, evidenceJson, 
 export class PlatformValidationError extends Error {}
 export class PlatformNotFoundError extends Error {}
 export class PlatformForbiddenError extends Error {}
+export class PlatformConflictError extends Error {}
 export class M4AuditWriteError extends Error {
   constructor(cause: unknown) {
     super("The success audit could not be written", { cause });
@@ -698,6 +706,12 @@ function newId(prefix: string): string {
 function nonEmpty(value: unknown, field: string): asserts value is string {
   if (typeof value !== "string" || value.trim() === "") {
     throw new PlatformValidationError(`${field} must be non-empty text`);
+  }
+}
+
+function etaMinutes(value: unknown, minimum: number, field: string): void {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < minimum) {
+    throw new PlatformValidationError(`${field} must be an integer of at least ${minimum}`);
   }
 }
 
@@ -2840,6 +2854,111 @@ export class PlatformStore {
 
   listLanes(limit = -1): Lane[] {
     return this.all<LaneRow>(`SELECT ${laneColumns} FROM lane ORDER BY priority_rank, slug LIMIT ?`, limit).map(laneFromRow);
+  }
+
+  private etaLane(slug: string): Lane {
+    const lane = this.getLaneBySlug(slug);
+    if (lane === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
+    return lane;
+  }
+
+  private getEta(laneId: string, taskId: string): EtaRow | null {
+    return this.get<EtaRow>(`SELECT ${etaColumns} FROM lane_task_etas WHERE lane_id = ? AND task_id = ?`, laneId, taskId);
+  }
+
+  private etaTime(now = this.now()): string {
+    return now.replace(/\.\d{3}Z$/, "Z");
+  }
+
+  startEta({ lane, taskId, estMin, goalId = null }: EtaStartInput): EtaTask {
+    nonEmpty(taskId, "taskId");
+    etaMinutes(estMin, 1, "estMin");
+    if (goalId !== null) nonEmpty(goalId, "goalId");
+    return this.transaction(() => {
+      const laneId = this.etaLane(lane).id;
+      const existing = this.getEta(laneId, taskId);
+      if (existing !== null) {
+        if (existing.initialEstMin !== estMin || existing.goalId !== goalId) {
+          throw new PlatformConflictError("task ETA already started with a different initial estimate or goal");
+        }
+        return { lane, ...existing };
+      }
+      const now = this.etaTime();
+      const row = this.write<EtaRow>(`INSERT INTO lane_task_etas
+        (lane_id, task_id, goal_id, initial_est_min, est_min, started_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING ${etaColumns}`, laneId, taskId, goalId, estMin, estMin, now, now);
+      return { lane, ...row };
+    });
+  }
+
+  private changeEta({ lane, taskId }: EtaTaskKey, change: (laneId: string, row: EtaRow) => EtaRow): EtaTask {
+    nonEmpty(taskId, "taskId");
+    return this.transaction(() => {
+      const laneId = this.etaLane(lane).id;
+      const row = this.getEta(laneId, taskId);
+      if (row === null) throw new PlatformNotFoundError("task ETA not found");
+      return { lane, ...change(laneId, row) };
+    });
+  }
+
+  updateEta(input: EtaEstimateInput): EtaTask {
+    const { taskId, estMin } = input;
+    etaMinutes(estMin, 1, "estMin");
+    return this.changeEta(input, (laneId, row) => {
+      if (row.completedAt !== null) throw new PlatformConflictError("task ETA is already completed");
+      return this.write<EtaRow>(`UPDATE lane_task_etas SET est_min = ?, updated_at = ?
+        WHERE lane_id = ? AND task_id = ? RETURNING ${etaColumns}`, estMin, this.etaTime(), laneId, taskId);
+    });
+  }
+
+  completeEta(input: EtaDoneInput): EtaTask {
+    const { taskId, waitMin = null, waitReason = null } = input;
+    if ((waitMin === null) !== (waitReason === null)) {
+      throw new PlatformValidationError("waitMin and waitReason must be supplied together");
+    }
+    if (waitMin !== null) etaMinutes(waitMin, 0, "waitMin");
+    if (waitReason !== null) choice(waitReason, etaWaitReasons, "waitReason");
+    return this.changeEta(input, (laneId, row) => {
+      if (row.completedAt !== null) {
+        if (row.waitMin !== waitMin || row.waitReason !== waitReason) {
+          throw new PlatformConflictError("task ETA already completed with different wait details");
+        }
+        return row;
+      }
+      const now = this.etaTime();
+      return this.write<EtaRow>(`UPDATE lane_task_etas SET completed_at = ?, wait_min = ?, wait_reason = ?, updated_at = ?
+        WHERE lane_id = ? AND task_id = ? RETURNING ${etaColumns}`, now, waitMin, waitReason, now, laneId, taskId);
+    });
+  }
+
+  readEtaReport(laneSlug?: string): EtaReport {
+    return this.transaction(() => {
+      const now = this.now();
+      const nowMs = Date.parse(now);
+      const lanes = laneSlug === undefined ? this.listLanes() : [this.etaLane(laneSlug)];
+      return {
+        schema: "ostrom.eta/v1", asOf: this.etaTime(now), basis: etaBasis,
+        lanes: lanes.map(({ id, slug }) => {
+          type Completed = Omit<EtaReport["lanes"][number]["recentCompleted"][number], "actualMin" | "slipped">;
+          const recentCompleted = this.all<Completed>(`SELECT ${etaEstimateColumns}, ${etaCompletionColumns}
+            FROM lane_task_etas WHERE lane_id = ? AND completed_at IS NOT NULL
+            ORDER BY completed_at DESC, task_id DESC LIMIT ?`, id, etaBasis.n).map((row) => {
+            const actualMin = (Date.parse(row.completedAt) - Date.parse(row.startedAt)) / 60_000;
+            return { ...row, actualMin: Number(actualMin.toFixed(2)), slipped: actualMin > etaBasis.threshold * row.initialEstMin };
+          });
+          type Open = Omit<EtaReport["lanes"][number]["openOverdue"][number], "elapsedMin" | "overdue">;
+          const openOverdue = this.all<Open>(`SELECT ${etaEstimateColumns} FROM lane_task_etas
+            WHERE lane_id = ? AND completed_at IS NULL ORDER BY started_at, task_id`, id).flatMap((row) => {
+            const elapsedMin = (nowMs - Date.parse(row.startedAt)) / 60_000;
+            return elapsedMin > etaBasis.threshold * row.initialEstMin
+              ? [{ ...row, elapsedMin: Number(elapsedMin.toFixed(2)), overdue: true as const }] : [];
+          });
+          const slippedCount = recentCompleted.filter(({ slipped }) => slipped).length;
+          return { lane: slug, recurringSlip: slippedCount >= etaBasis.min_slips,
+            completedWindowCount: recentCompleted.length, slippedCount, recentCompleted, openOverdue };
+        }),
+      };
+    }, "read");
   }
 
   readLaneCheckin({ now = new Date(this.now()), silentHours = this.displayConfig.silentLaneHours, includeParked = false,
