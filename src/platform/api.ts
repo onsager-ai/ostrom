@@ -1370,8 +1370,9 @@ export async function startPlatformApiServer({
   };
   const closeLoopback = async () => {
     process.off("SIGHUP", reloadHttpTokens);
-    if (loopback?.listening) await new Promise<void>((resolve, reject) => {
-      loopback!.close((error) => error ? reject(error) : resolve());
+    const server = loopback;
+    if (server?.listening) await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
     });
   };
   try {
@@ -1464,7 +1465,9 @@ export class PlatformApiClient {
     return new Promise((resolve, reject) => {
       const encoded = body === undefined ? undefined : JSON.stringify(body);
       const http = this.#http;
-      const transport = http === undefined ? { socketPath: this.socketPath } : { hostname: http.hostname, port: http.port };
+      // Keep bearer tokens on the direct loopback connection even when the global agent uses a proxy.
+      const transport = http === undefined ? { socketPath: this.socketPath }
+        : { hostname: http.hostname, port: http.port, agent: false as const };
       const headers = { ...(http === undefined ? callerHeaders : { authorization: `Bearer ${http.token}` }), ...(encoded === undefined ? {} : {
         "content-type": "application/json",
         "content-length": Buffer.byteLength(encoded),

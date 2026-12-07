@@ -107,7 +107,7 @@ test("token creation prints the credential once and stores only its hash", async
   assert.match(duplicate.stderr, /Consumer ID already exists/);
 
   const second = await run("another");
-  assert.match(second.stdout, /^[\w-]{43}\n$/);
+  assert(/^[\w-]{43}\n$/.test(second.stdout));
   assert.equal(JSON.parse(readFileSync(tokens, "utf8")).tokens.length, 2);
   assert.equal(statSync(tokens).mode & 0o777, 0o600);
 
@@ -193,6 +193,21 @@ test("SIGHUP replaces a valid token set and preserves it on invalid reload", asy
   process.emit("SIGHUP", "SIGHUP");
   assert.equal(await status(httpUrl, { authorization: `Bearer ${first}` }), 401);
   assert.equal(await status(httpUrl, { authorization: `Bearer ${second}` }), 200);
+});
+
+test("IPv6 loopback uses the same authenticated transport", async (t) => {
+  const { start, tokens, socketPath, clientFile } = fixture(t);
+  privateFile(clientFile, createHttpToken(tokens, "ipv6-reader", "read").token);
+  try {
+    const { httpUrl } = await start("[::1]:0", tokens);
+    assert(httpUrl?.startsWith("http://[::1]:"));
+    const client = new PlatformApiClient(socketPath, { apiUrl: httpUrl, tokenFile: clientFile });
+    assert.deepEqual(await client.request("GET", "/v1/health"), { ok: true });
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== "EAFNOSUPPORT" && code !== "EADDRNOTAVAIL") throw error;
+    t.skip("IPv6 loopback is unavailable");
+  }
 });
 
 test("CLI and stdio MCP use configured HTTP without a database, socket or SSH fallback", async (t) => {
