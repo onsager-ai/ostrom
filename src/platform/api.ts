@@ -33,6 +33,8 @@ import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor, type OwnerIdentity } from "./m4-write-policy.ts";
 import { adoptionFreshness, liveSemonSpendIngestAt, qualityAuditFreshness, readFactoryFreshness, readLiveSemonCompleteness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
+import { createOwnerLogHandler, isOwnerLogPath } from "./owner-log-api.ts";
+import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { qualityAuditsReader } from "./quality-audits.ts";
 import { readSemonAnalytics, semonParityFilters, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError, syncSemonAnalytics } from "./semon-api.ts";
@@ -1023,7 +1025,7 @@ export async function startPlatformApiServer({
   store, socketPath, env = process.env, fetchAccessJwks, fetchHayekAccessJwks = fetchAccessJwks, now = Date.now,
   connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
   connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback,
-  kirznerFetch = fetch, adoptionFeedFetch = fetch, semonFetch = fetch, semonSpendOptions,
+  kirznerFetch = fetch, adoptionFeedFetch = fetch, semonFetch = fetch, semonSpendOptions, ownerLogOptions,
   controlModelIntervalMs = process.env["NODE_TEST_CONTEXT"] === undefined ? controlModelWindowMs : 0,
   ownerSubPinPath = env["OSTROM_M4_OWNER_SUB_FILE"] ?? join(stateDirectory(env), "owner-sub.pin"),
 }: {
@@ -1041,6 +1043,7 @@ export async function startPlatformApiServer({
   adoptionFeedFetch?: typeof fetch;
   semonFetch?: typeof fetch;
   semonSpendOptions?: SemonSpendOptions;
+  ownerLogOptions?: SemonOwnerLogOptions;
   controlModelIntervalMs?: number;
   ownerSubPinPath?: string;
 }): Promise<PlatformApiServer> {
@@ -1192,12 +1195,24 @@ export async function startPlatformApiServer({
     readQualityAudits: qualityAuditsReader(env),
   };
   const semonSpendClient = createSemonSpendClient({ env, fetcher: semonFetch, now, ...semonSpendOptions });
+  const ownerLog = createOwnerLogHandler({ env, ...ownerLogOptions }, () => store);
+  const socketIsPrivate = () => {
+    try {
+      const socket = lstatSync(socketPath);
+      return socket.isSocket() && (socket.mode & 0o7777) === 0o600 && socket.uid === process.geteuid?.();
+    } catch {
+      return false;
+    }
+  };
   // Warm the bounded tail before serving requests. Later reads process newly appended lines.
   await readouts.readAvailability();
   const server = createServer(async (request, response) => {
     try {
       const path = request.url ?? "/";
       const pathname = path.split("?", 1)[0]!;
+      if (isOwnerLogPath(pathname)) {
+        return await ownerLog(request, response, path, { surface: "socket", socketIsPrivate });
+      }
       if (pathname.startsWith(hayekPrefix)) {
         const method = hayekRouteMethod(pathname);
         if (method === undefined) throw new PlatformApiError(404, "Not found");

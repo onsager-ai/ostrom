@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { startPlatformApiServer } from "./api.ts";
+import { capabilities } from "./capabilities.ts";
 import { runPlatformCli } from "./cli.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "./m4-write-policy.ts";
 import { startStatusMcp } from "./status-mcp.ts";
@@ -152,6 +153,9 @@ test("status MCP OAuth, transport and tool discovery", async () => {
       (await json<{ error: { code: number } }>(await rpc(token, method, params))).error.code;
     assert.equal(await rpcError("unknown"), -32601);
     assert.equal(await rpcError("tools/call", { name: "answer_decision" }), -32602);
+    for (const capability of capabilities.filter(({ domain }) => domain === "Owner log")) {
+      assert.equal(await rpcError("tools/call", { name: capability.name }), -32602);
+    }
     assert.equal(await rpcError("tools/call", { name: "read_latest_digest", arguments: { window: "other" } }), -32602);
     const unavailable = await json<{ result: unknown }>(await rpc(token, "tools/call", { name: "status_summary" }));
     assert.deepEqual(unavailable.result, { isError: true, content: [{ type: "text", text: "Platform status unavailable." }] });
@@ -176,6 +180,17 @@ test("status MCP OAuth, transport and tool discovery", async () => {
           recommendation: "Wait for review", requestedBy: "fixture-team",
         } as const;
         const decision = store.createDecision(input);
+        const entryId = "ol_0123456789abcdef01234567";
+        store.linkOwnerLogDecision(entryId, decision.id);
+        for (const name of ["list_open_decisions", "read_latest_digest", "status_summary"]) {
+          const body = await json<{ result: { isError?: boolean; content: [{ text: string }] } }>(
+            await rpc(token, "tools/call", { name }));
+          assert.equal(body.result.isError, undefined);
+          const text = body.result.content[0].text;
+          if (name === "list_open_decisions") assert.ok(text.includes(input.title));
+          assert.doesNotMatch(text, /owner_log_decision_links|entry_id|linkedDecisionIds/);
+          assert.ok(!text.includes(entryId));
+        }
         const { confirmationToken } = store.issueOwnerDecisionChallenge(decision.id, "defer", owner);
         const note = "Fixture owner note";
         const origin = "https://dashboard.example.test";
