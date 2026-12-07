@@ -1,16 +1,16 @@
 # Ostrom Control Model
 
-**Part 1 — Measure & Signal Inventory, Control Levers, and Draft Decision Rules**
+**Finalized Control Model (Shadow / Advisory Mode)**
 (2026-12-07). Owner decision “Control model first” (Coase `3cbc4675:2494`, amended
 by `3cbc4675:2496` and `3cbc4675:2497`).
 
-The Cockpit mockup is parked. This part has **no UI and no automated actuation**.
-Actuation waits for signed per-agent identity (OM-08, OM-14). **Section 3 is DRAFT**
-pending Hayek’s scaling-control research (Coase `3cbc4675:2495`).
+The Cockpit mockup is parked. **No UI and no automated actuation.**
+Run the rules in **shadow/advisory mode for 14 calendar days** after closing the priority signal gaps.
+Automated actuation waits for signed per-agent identity (`OM-08`, `OM-14`) and separate approval.
 
 Inputs from December 6–7, 2026.
 
-- Hayek’s early scaling-control input (`52ed9c4d:412`, Dec 1–7 ASI gen `8667`/`8671` through `2026-12-07T01:05Z`, anchoring Dec 6 brief provenance at `onsager-ai/hayek@94d4fa1e`).
+- Hayek’s [scaling-controllability study][control-briefing] and [research brief][control-brief] (`onsager-ai/hayek@2960f530`, Coase `3cbc4675:2495`). [Hayek PR #116](https://github.com/onsager-ai/hayek/pull/116)
 - Hayek’s [Agent Communication study (`d88a308d`)][comm].
 - Hayek’s [Final Worker-tier Pilot readout (`3e8b0f64`)][pilot].
 - Onsager’s [dependency-layer rules OM-11–OM-16 (`36ea8f3b`)][om], adopted in onsager#11.
@@ -25,10 +25,10 @@ Inputs from December 6–7, 2026.
      divided by eligible first attempts with an observed verdict. Show coverage.
    - **Rework (counts and %).** Track multi-fail PRs (`consecutive_failures > 1`), friction
      corrections, stops and Worker retry/re-dispatch rates. Dec 1–7, 58/81 friction entries
-     were `two_failure_stop` and 59/100 recent policy events were `pr_green_ci`. (Hayek `52ed9c4d:412`)
+     were `two_failure_stop` and 59/100 recent policy events were `pr_green_ci`. [Controllability brief][control-brief]
    - **Incidents (counts and %).** Count P0/P1 outages, thermal shutdowns, rollbacks and postmortems.
      Track unplanned reverts per PR and monthly owner-action success against 99.5%. The Dec 4
-     local-check trial logged 57 thermal-gate exits on `hp-code-2`, then 0 on Dec 5–7 after the CI-only revert. (Hayek `52ed9c4d:412`)
+     local-check trial logged 57 thermal-gate exits on `hp-code-2`, then 0 on Dec 5–7 after the CI-only revert. [Controllability brief][control-brief]
    - **Owner ops and audits.** Hayek’s weekly KR2 (`goal_49efb0478597`) is “Run independent
      verification trial and Coase Rules audit”. Window 1 starts `2026-12-07T00:00Z`. Window 2
      retirement requires ≤5 min/week of owner time and ≤10 min p90 delay. The paired KR2
@@ -38,7 +38,7 @@ Inputs from December 6–7, 2026.
    Dec 1–6 across 11 active lanes, Ostrom tracked 747 merged PRs and 18 completed goals.
    Through `2026-12-07T01:05Z`, spend was $2,222.71 exact and $2,504.45 exact+proxy,
    or $2.98 exact ($3.35 combined) per merged PR and $123.48 exact per completed goal.
-   (Hayek `52ed9c4d:412`)
+   [Controllability brief][control-brief]
 4. **Velocity, ask to live (minutes, p50/p90).** Measure ask or decision → dispatch
    → merge → live production promotion. Show owner decision wait, task wall-clock
    and Worker active time, dispatch-to-merge, and merge-to-live.
@@ -49,11 +49,11 @@ Inputs from December 6–7, 2026.
    turnaround waits. Hayek observed hub share of 72.7% → 40.8% and 66.7% routine inbound
    on Dec 6, a partial window with one stale host. Coase’s 17.6 min (1,058.8 s) p90 queue wait
    and 19.6 s median turn measure different intervals. [Study][comm]
-   Coase had 34 compactions Dec 1–6 (272.6k mean tokens) and 25.4% of Dec 1–4 metered USD. (Hayek `52ed9c4d:412`)
+   Coase had 34 compactions Dec 1–6 (272.6k mean tokens) and 25.4% of Dec 1–4 metered USD. [Controllability brief][control-brief]
 
 ## 2. Control levers
 
-Authority follows `team-policy.md` §2. Each lever remains a human decision in Part 1.
+Authority follows `team-policy.md` §2. Each lever remains a human decision during the advisory period.
 
 | Lever | Control surface and bounds | Current authority | Actuation precondition |
 | --- | --- | --- | --- |
@@ -61,31 +61,34 @@ Authority follows `team-policy.md` §2. Each lever remains a human decision in P
 | Model mix per job kind | `workers.yml` ladder has L1 luna / hydrogen / haiku-review, L2 sol / neon / sonnet-review, and L3 opus with owner approval. Job routing covers `repo-change`, `repo-change-broad`, `review`, `ci-log`, `research`, `docs-draft`, `infra`, `browser`, and `data`. Ostrom’s [Router model selection](model-selection.md) works within operator-selected models and efforts. | Manager routes within the ladder. Chief of Staff owns ladder edits through a PR under §2. Owner approves L3 overrides and the three-way model split. | Signed per-agent identity and verified routing authority for automated lever changes. |
 | Communication allowance | Set who may message whom and the budget in messages per accepted deliverable. Pull status, ETAs and acknowledgements from Ostrom checkpoints and announcements (OM-09, AMS Ch. 3). Use lateral T3 for peer action and Coase for Chief/owner decisions. Push decisions, blockers, reviews, handoffs, urgent alerts and explicit direct requests. Bypass batching for owner gates and deadlines under 1h (4/12 routine-tagged messages in the Dec 5 audit). | `team-policy.md` sets routing. AWB’s Chief intake hook advises and delivers all messages. | Enforced per-sender budgets or allowlists require signed per-agent identity (OM-14). |
 
+Scale finite batches `0 → N → 0`. At **1–5** agents, use one lead. At **5–15**, name handoff and approval owners. At **15–50+**, split into **5–9-lane** domains sharing a board.
+Stop adding agents when work is sequential, specs are unclear, or one agent solves most easy cases (~45% crossover in the cited benchmark). [Scaling study][control-briefing]
+
 Dec 1–7 through `2026-12-07T01:05Z`, `luna` ran 2,018 sessions for $29.49 (1.18% of combined USD). `sol` ($1,238.54,
 49.5%), `opus` (13 sessions, $736.65, 29.4%) and `astra` (16 sessions, $484.63, 19.4%)
-accounted for 98.2% of metered spend. (Hayek `52ed9c4d:412`)
+accounted for 98.2% of metered spend. [Controllability brief][control-brief]
 
 The Dec 1–6 pilot covered 2,767 attempts across jobs. For `repo-change`, `luna` accepted 60.1%
 at $0.031 per acceptance (2.10 min p50 active time). `sol` accepted 58.3% at $1.316
 (58.1% first-pass, 5.52 min p50 active time). Managers preferentially routed harder work
 to `sol`, so the comparison is observational. [Pilot readout][pilot]
 
-## 3. Decision rules — DRAFT
+## 3. Decision rules (shadow / advisory mode)
 
-**DRAFT pending Hayek’s full study** (Coase `3cbc4675:2495`, expected ~03:05Z).
-Standing policy applies in order **Safety > Quality > Resilience > Cost** (`team-policy.md` §1).
-Hayek’s early framing proposes a ±10% deadband and confirmation in short and long windows.
-Use asymmetric damping (additive increase, multiplicative decrease) with a fast ×0.5 shed on breach
-and a slow +1 only after sustained green windows. Keep tightly coupled tasks sequential (Kim et al.). (Hayek `52ed9c4d:412`)
+Finalized from Hayek’s [scaling-controllability study][control-briefing] (`3cbc4675:2495`).
+Apply **Safety > Quality > Resilience > Cost** (`team-policy.md` §1). Hard incidents and permission failures bypass trend confirmation.
+For ordinary drift, use a relative **±10%** Kubernetes HPA deadband and two SRE confirmation windows (`5 min` + `1 h` where samples suffice, or daily + `7d` cohorts with minimum sample sizes for sparse PR classes).
+Change one lever at a time. Hold when any input is stale or missing. With additive increase and multiplicative decrease (AIMD), shed discretionary admissions quickly (**×0.5**, rounded down) and add slowly (**+1 slot** only after both windows are green). Keep tightly coupled tasks sequential.
+Log proposed moves and outcomes in **shadow/advisory mode for 14 calendar days** after closing the priority signal gaps before considering automated actuation.
 
-| Rule and lever | Measure trigger | Lever move | Calibrated (standing) | Draft baseline (pending Hayek `2495`) |
-| --- | --- | --- | --- | --- |
-| R1 · Reliability and thermal shed (Safety/Resilience → agent count) | >3 thermal-gate exits/host/day (Dec 4: 57), 7d owner-action SLO burn >50% of the monthly 0.5% error budget, any broken owner action, or an unplanned revert spike. | Immediately halve concurrency and freeze unrelated shipping on the affected lane. Keep builds and checks on CI or designated `build-sg` until the live fix verifies, subject to standing host rules. A second incident of the same class triggers shared design review. | Thermal and SLO triggers, broken-action shipping freeze and repeat-incident review. | Unplanned revert trigger and ×0.5 shed. |
-| R2 · Hub saturation and communication tightening (Coordination → communication allowance and lanes) | Coase p90 queue wait >120 s (warn) or >300 s (act), routine inbound >30% (Dec 6: 66.7%), context >272k or >4 compactions/day, >5 peer messages/merged PR (Dec 2–3: 3.53), or >15 messages in one chain without state advance (Dec 6 share chain: 46). | Move routine updates to Ostrom pull reads (OM-09), batch non-urgent asks 5–10 min and freeze lane additions. Above 10–12 active lanes, split into domains of 5–9 lanes. Keep the deterministic urgency bypass (4/12 in the Dec 5 audit). | 272k compaction threshold under standing timing and eligibility rules. | Other thresholds and proposed lane response. |
-| R3 · Spend brake (Cost → agent count and model mix) | Projected daily spend >1.5× the 7d average (warn) or >3.0× (owner alert). | Freeze concurrency scale-up at the warning threshold. At the alert threshold, shed non-urgent dispatches and audit `opus`/`astra` spend share (Dec 1–7 through `2026-12-07T01:05Z`: 48.8% in 29 sessions). | `budget-alerts` thresholds of 1.5× and 3.0×. | Lever moves and <35% `opus`/`astra` share of metered USD. |
-| R4 · Model downshift (Cost and quality → model mix) | Cost per acceptance rises with no gain in first-pass rate, rework or incidents, or attempt-1 acceptance ≥75% (n ≥30) with unit cost above baseline ($0.50 routine, $1.50 complex). | Shift the job kind from L2 (`sol`) toward L1 (`luna`). Match task complexity and pricing coverage. | — | Trigger, unit costs and tier move. |
-| R5 · Model upshift and stop rework (Quality/Rework → model mix) | Attempt-1 acceptance <45% or `two_failure_stop` >15% of starts in a job class (n ≥20, rolling 7d). | Upshift the job class one tier (`luna` → `sol`) and audit briefs and specs. Stop after two failures. Log a written root-cause diagnosis in Ostrom and use a clean-slate brief before attempt three. Never a fourth attempt. | Two-failure stop (`team-policy.md` §2). | Escalation thresholds and tier move. |
-| R6 · Scale-up gate (Throughput, velocity and headroom → agent count) | Ready backlog > active slots, p90 queue wait <60 s, host load <75% of cap, attempt-1 acceptance ≥55%, spend <1.2× 7d average and Chief hub share flat or falling across two windows. | Add +1 Worker slot per lane, within host caps and a proposed global concurrency cap. Keep tightly coupled tasks sequential and track accepted throughput after the move. | — | Trigger and additive move. |
+| Rule and lever | Measure trigger | Shadow / advisory response | Calibration |
+| --- | --- | --- | --- |
+| R1 · Safety, SLO & thermal shed (Agent count / Shipping) | Unauthorized action, broken owner action, or 7d owner-action SLO burn >50% of the monthly 0.5% error budget. >3 thermal kills/exits per host/day (57 on Dec 4). Unplanned reverts. | On a safety or SLO breach, pause affected work, route the exception directly and freeze unrelated shipping on the affected lane until a live check verifies recovery. On thermal breach, shed discretionary host load (×0.5, rounded down) and keep builds/checks on CI or designated `build-sg`. Investigate each unplanned revert. A second incident of the same class triggers shared design review. | **Empirically calibrated** owner-action, safety and thermal policies. ×0.5 shed and a fleet revert-rate threshold are an **initial baseline to observe**. |
+| R2 · Hub saturation & communication tightening (Communication allowance + Lanes) | Coase p90 queue wait >120 s (warn) or >300 s (act), routine inbound >30% (66.7% on Dec 6), >4 compactions/day, >5 peer messages per merged PR (3.53 on Dec 2–3), or >15 messages in one chain without PR or state progress (46 in the Dec 6 share chain). | Freeze additional slots into the bottleneck. Move routine status to Ostrom pull reads (OM-09), write one state summary with a named next owner and prune redundant relays. Batch non-urgent asks for 5–10 min and preserve deterministic urgency bypass (4/12 in the Dec 5 audit). Above 10–12 active lanes, split into 5–9-lane domains. | **Initial baseline to observe**. The separate between-turn 272k compaction policy is **empirically calibrated**. |
+| R3 · Spend brake (Agent count + Model mix) | Projected daily spend >1.5× 7d average (warn) or >3.0× (owner alert). | At 1.5×, hold discretionary scale-up and review routing. At 3.0×, send the owner alert, shed discretionary admissions if authorized, check exact/proxy coverage and audit `opus` + `astra` spend share (48.8% in 29 sessions through `2026-12-07T01:05Z`, provisional target <35%). | **Empirically calibrated** 1.5×/3.0× alerts (`budget-alerts`). Lever moves and <35% spend share are an **initial baseline to observe**. |
+| R4 · Model downshift (Model mix) | Cost per acceptance rises with no gain in first-pass rate, rework or incidents, or first-pass acceptance ≥75% (n ≥ 30) with unit cost above the provisional target ($0.50 routine, $1.50 complex). | Shift a comparable job class one tier down (`sol → luna`), matching task complexity and pricing coverage. | **Initial baseline to observe**. |
+| R5 · Model upshift & stop rework (Model mix) | Two failures on one task, or first-pass acceptance <45% or `two_failure_stop` >15% of starts in the same class (n ≥ 20 in a rolling 7d window, with pilot first-pass rates of 60.1% and 58.1%). | After two failures, freeze the task for a written root-cause diagnosis in Ostrom and a clean-slate brief before attempt 3. Never attempt 4. On class drift, fix the spec and verification first. If capability limits results, upshift one tier (`luna → sol`) on matched work. | **Empirically calibrated** two-failure stop (`team-policy.md` §2). <45% acceptance, >15% stops and the tier move are an **initial baseline to observe**. |
+| R6 · Scale-up gate (Agent count) | Ready backlog > active slots, p90 queue wait <60 s, host utilization <75%, first-pass acceptance ≥55%, projected spend <1.2× 7d average, and Chief hub share flat or falling across both windows. | Add +1 slot for one reversible job class within host caps and a proposed global concurrency cap. Hold if any input is stale or missing. Keep tightly coupled tasks sequential. Revert if verified quality drops or waits and work in progress rise without more accepted output. | **Initial baseline to observe** with both windows green. |
 
 ## 4. Measure & signal inventory
 
@@ -114,7 +117,7 @@ and [Semon wire contracts][semon].
 
 | Measure | Owner (Layer) | Existing Owner API & Age | Status | Gaps & OM-11..OM-16 Notes |
 | --- | --- | --- | --- | --- |
-| Cost per accepted deliverable | Semon (L2), Ostrom (L3) | Semon `GET /api/analytics/spend` (`semon-analytics-spend/v2`, `pricing_coverage`). [`SemonSpendClient`][client] reads live with a 60s cache, serving the last value or unavailable on failure. Ostrom maps scopes via [roster attribution][attribution] and derives per-window `observedAt` from `generated_at_utc`. Read `GET /v1/analytics/summary`, `/v1/factory`, `/v1/spend/summary`, `/v1/dashboard`, `/v1/digest`. | **Live** PR/goal, **partial** fleet units | `costPerMergedPr` and `costPerGoalDone` use priced spend (OM-11–13, [42231267][base]). Briefings, QA and ops lack a common denominator. Per-task USD uses a timer copy. Valuation gaps include `reasoning_tokens` coverage (0% on Codex/Claude, 100% on Antigravity), Kiro-flipped Anthropic falling back to `proxy_cache_50_50`, and Antigravity subscription amortization versus list-equivalent USD. (Hayek `52ed9c4d:412`) |
+| Cost per accepted deliverable | Semon (L2), Ostrom (L3) | Semon `GET /api/analytics/spend` (`semon-analytics-spend/v2`, `pricing_coverage`). [`SemonSpendClient`][client] reads live with a 60s cache, serving the last value or unavailable on failure. Ostrom maps scopes via [roster attribution][attribution] and derives per-window `observedAt` from `generated_at_utc`. Read `GET /v1/analytics/summary`, `/v1/factory`, `/v1/spend/summary`, `/v1/dashboard`, `/v1/digest`. | **Live** PR/goal, **partial** fleet units | `costPerMergedPr` and `costPerGoalDone` use priced spend (OM-11–13, [42231267][base]). Briefings, QA and ops lack a common denominator. Per-task USD uses a timer copy. Valuation gaps include `reasoning_tokens` coverage (0% on Codex/Claude, 100% on Antigravity), Kiro-flipped Anthropic falling back to `proxy_cache_50_50`, and Antigravity subscription amortization versus list-equivalent USD. [Controllability brief][control-brief] |
 | First-pass CI | GitHub (L1), Ostrom (L3) | `GET /v1/analytics/summary` (`quality.repoChecks`), `GET /v1/factory` (`ciFailureRate`, `ciVerifiedMergeRate`), and `GET /v1/github/prs` (`lastCheckedAt`, `consecutiveFailures`). | **Partial** | Current rollups, failing head streaks and verified merges are available. First-push verdict history is a gap. |
 | First-pass Duhem | Duhem (L2 probe) | Dashboard defines `GET /api/runs.json`, `/api/overview.json`, `/api/verifications.json`, `/api/verifications/{name}/history.json`. Verdicts arrive through GitHub checks or `WB_MSG` receipts. [Duhem routes][duhem] | **Gap** | Ostrom has no live shared Duhem verdict read or cross-lane first-pass/retry rollup. A shared connection needs OM-16 review. |
 | Rework | GitHub (L1), Ostrom (L3), Semon (L2 historical) | `GET /v1/analytics/summary` (`quality.repoChecks[].multiFailPrs`, `quality.policyEvents`, `quality.openFriction`), `GET /v1/policy/events` (`two_failure_stop`), `GET /v1/friction` (`correction` and `policy_break`). Use check and record timestamps. | **Partial** PR and policy, **gap** Worker retry rate | Semon retired `GET /api/analytics/pilot-attempts` (404 after Dec 6 stop, `3cbc4675:2468`). Historical attempts cannot supply a current first-attempt or re-dispatch denominator. [Semon retirement][retired] |
@@ -135,6 +138,8 @@ and [Semon wire contracts][semon].
 - Keep KR2 at L4 or approve a lower-layer facts API. Remove cross-app quality-audit file reads.
 - Capture structured incident, shutdown and rollback counts and unplanned reverts per PR, linked to existing postmortems.
 
+[control-briefing]: https://github.com/onsager-ai/hayek/blob/2960f530244f7fc4c6d4c95d4cc5699826a05394/briefings/2026-12/2026-12-07-agent-system-controllability.md
+[control-brief]: https://github.com/onsager-ai/hayek/blob/2960f530244f7fc4c6d4c95d4cc5699826a05394/briefs/2026-12-07-agent-system-controllability.md
 [comm]: https://github.com/onsager-ai/hayek/blob/d88a308d/briefings/2026-12/2026-12-06-agent-communication-landscape.md
 [pilot]: https://github.com/onsager-ai/hayek/blob/3e8b0f64/briefings/2026-12/2026-12-06-worker-tier-pilot-final-readout.md
 [om]: https://github.com/onsager-ai/onsager/blob/36ea8f3b/docs/operating-model.md#dependency-layer-rules-owner-adopted--2026-12-06
