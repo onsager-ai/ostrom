@@ -1925,6 +1925,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     cacheOldest = Infinity;
     let pending;
     try {
+      void snapshot.refreshHealth?.(true);
       pending = snapshot.loads.map(({ request }) => {
         try { return request(); } catch (error) { return Promise.reject(error); }
       });
@@ -2162,6 +2163,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     lastRefresh = Date.now();
     scheduleRefresh(refreshInterval);
     byId("sync-line").hidden = false;
+    void snapshot.refreshHealth?.();
     let isRenderError = false;
     try {
       const results = await Promise.all(snapshot.loads.map(({ request }) => request()));
@@ -4876,9 +4878,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       log);
   }
 
+  const systemHealthTitle = "System Health (Shadow)";
   function analyticsSystemHealth(health, logOpen) {
-    const title = "System Health (Shadow)";
-    if (health?.mode !== "shadow_readout") return analyticsCard(title, note("System health readout unavailable."));
     const { costPerDeliverable: cost, quality, throughput, deliveryFlow: flow, coordinationLoad: coordination } = health;
     const { exactRealCompute: exact, flatSubscriptionShadow: plan, proxyAndRangeEstimates: proxy, pricingCoverage: pricing } = cost;
     const { firstPassCi: ci, rework, incidents } = quality;
@@ -4894,15 +4895,25 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       row.className = "analytics-row health-money-row";
       return row;
     };
-    const pricedMoneyRow = (label, amount, today, signal, detail = "") => moneyRow(label,
-      `${money(amount)} in 7d · ${money(today)} today · ${money(signal.perMergedPr7d)}/PR · `
-        + `${money(signal.perGoalDone7d)}/goal${detail}`, signal);
-    const units = (value, suffix) => value == null ? "—" : `${number(value)}${suffix}`;
-    const timing = (median, p90) => `${units(median, "m")} median · ${units(p90, "m")} p90`;
+    const missing = "Not computed yet";
+    const pricedMoneyRow = (label, amount, today, signal, detail = "") => {
+      const value = amount == null
+        ? today == null ? missing : `${missing} in 7d · ${money(today)} today`
+        : `${money(amount)} in 7d · ${today == null ? missing : money(today)} today · `
+          + `${signal.perMergedPr7d == null ? missing : money(signal.perMergedPr7d)}/PR · `
+          + `${signal.perGoalDone7d == null ? missing : money(signal.perGoalDone7d)}/goal${detail}`;
+      const row = moneyRow(label, value, signal);
+      if (amount == null && today == null && signal.observedAt) row.children[1].append(observed(signal.observedAt));
+      return row;
+    };
+    const units = (value, suffix = "") => value == null ? missing : `${number(value)}${suffix}`;
+    const rate = (value) => value == null ? missing : percent(value);
+    const timing = (median, p90) => median == null && p90 == null ? missing
+      : `${units(median, "m")} median · ${units(p90, "m")} p90`;
     const snapshot = el("time", health.generatedAt);
     snapshot.setAttribute("datetime", health.generatedAt);
     return group("section", "system-health analytics-body",
-      analyticsCard(title,
+      analyticsCard(systemHealthTitle,
         note("Shadow mode · Read-only · No actuation"),
         group("p", "muted description", el("span", "Snapshot "), snapshot),
         el("h3", "Known signal gaps"),
@@ -4912,40 +4923,51 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         card("Cost per accepted deliverable", cost,
           pricedMoneyRow("Exact real compute", exact.usd7d, exact.usdToday, exact),
           pricedMoneyRow("Subscription list-price shadow", plan.listUsd7d, plan.listUsdToday, plan,
-            plan.recordedPlanName ? ` · ${plan.recordedPlanName} ${money(plan.recordedPlanMonthlyUsd)}/month, ${money(plan.recordedPlanDailyUsd)}/day` : ""),
-          moneyRow("Proxy & cache-unknown band", proxy.gap ?? "—", proxy),
+            plan.recordedPlanName ? ` · ${plan.recordedPlanName} ${plan.recordedPlanMonthlyUsd == null ? missing : money(plan.recordedPlanMonthlyUsd)}/month, `
+              + `${plan.recordedPlanDailyUsd == null ? missing : money(plan.recordedPlanDailyUsd)}/day` : ""),
+          moneyRow("Proxy & cache-unknown band", proxy.gap ?? missing, proxy),
           row("Cost denominators (7d)", `${number(cost.mergedPrs7d)} PRs · ${number(cost.completedGoals7d)} goals`),
           ...(pricing ? [row("Today's token pricing", `${units(pricing.pricedPct, "%")} priced · ${units(pricing.exactPct, "%")} exact · `
             + `${units(pricing.proxyPct, "%")} proxy · ${units(pricing.rangePct, "%")} range · ${units(pricing.unpricedPct, "%")} unpriced`)] : [])),
         card("Quality", quality,
-          row("CI first-pass (rollup)", `${percent(ci.passRate7d)} · ${number(ci.failedPrs)}/${number(ci.observedPrs)} failed`),
-          row("CI-verified merges", `${number(ci.verifiedMergedPrs)} · ${percent(ci.ciVerifiedMergeRate)}`),
-          row("QA first-pass", quality.firstPassVerification.status),
+          row("CI first-pass (rollup)", ci.passRate7d == null && ci.observedPrs === 0 ? missing
+            : `${rate(ci.passRate7d)} · ${number(ci.failedPrs)}/${number(ci.observedPrs)} failed`),
+          row("CI-verified merges", ci.ciVerifiedMergeRate == null && ci.verifiedMergedPrs === 0 ? missing
+            : `${number(ci.verifiedMergedPrs)} · ${rate(ci.ciVerifiedMergeRate)}`),
+          row("QA first-pass", rate(quality.firstPassVerification.passRate7d)),
           row("Rework", `${number(rework.multiFailPrs7d)} multi-fail · ${number(rework.twoFailureStops7d)} stops · ${number(rework.openCorrectionFriction)} corrections`),
-          row("Rework cost", quality.reworkCost.status),
-          row("Owner-action SLO", `${units(incidents.ownerActionSuccess7d, "%")} · ${units(incidents.ownerActionErrorBudgetBurn7d, "×")} budget burn`),
-          row("Host alerts", `${number(incidents.activeHostAlerts)} active · ${number(incidents.hostLimitAlerts7d)} limit events (7d)`)),
+          row("Rework cost", quality.reworkCost.usd7d == null ? missing : money(quality.reworkCost.usd7d)),
+          row("Owner-action SLO", incidents.ownerActionSuccess7d == null ? missing
+            : `${units(incidents.ownerActionSuccess7d, "%")} · ${units(incidents.ownerActionErrorBudgetBurn7d, "×")} budget burn`),
+          row("Host alerts", `${incidents.activeHostAlerts == null ? missing : `${number(incidents.activeHostAlerts)} active`} · ${number(incidents.hostLimitAlerts7d)} limit events (7d)`)),
         card("Throughput", throughput,
-          row("Merged PRs (7d)", `${number(throughput.mergedPrs7d)} · ${units(throughput.mergedPrsPerDay7d, "/day")} · ${throughput.prAndGoalStatus}`),
-          row("Completed goals (7d)", `${number(throughput.completedGoals7d)} · ${units(throughput.completedGoalsPerDay7d, "/day")} · ${throughput.prAndGoalStatus}`),
-          row("Completed tasks (30d)", `${number(throughput.completedTasks30d)} · ${throughput.tasksStatus}`),
+          row("Merged PRs (7d)", `${number(throughput.mergedPrs7d)} · ${units(throughput.mergedPrsPerDay7d, " PRs/day")} · ${throughput.prAndGoalStatus}`),
+          row("Completed goals (7d)", `${number(throughput.completedGoals7d)} · ${units(throughput.completedGoalsPerDay7d, " goals/day")} · ${throughput.prAndGoalStatus}`),
+          row("Completed tasks (30d)", throughput.completedTasks30d == null ? missing
+            : `${number(throughput.completedTasks30d)} · ${throughput.tasksStatus}`),
           ...(throughput.tasksObservedAt ? [group("p", "muted description", el("span", "Tasks snapshot"), observed(throughput.tasksObservedAt))] : [])),
         card("Delivery flow", flow,
           row("Owner decision wait", timing(flow.ownerDecisionWaitMedianMin, flow.ownerDecisionWaitP90Min)),
-          row("Open owner waits", number(flow.openOwnerWaits)),
+          row("Open owner waits", units(flow.openOwnerWaits)),
           row("Task turnaround", timing(flow.taskTurnaroundMedianMin, flow.taskTurnaroundP90Min)),
-          row("Worker active time", `${units(flow.workerActiveMedianMin, "m")} median`),
+          row("Worker active time", flow.workerActiveMedianMin == null ? missing : `${number(flow.workerActiveMedianMin)}m median`),
           row("Dispatch to merge", timing(flow.dispatchToMergeMedianMin, flow.dispatchToMergeP90Min)),
-          row("Goal cycle", `${units(flow.goalCycleMedianHours, "h")} median · ${number(flow.goalCycleSampleSize)} goals`),
-          row("Merge to live", "missing")),
+          row("Goal cycle", flow.goalCycleMedianHours == null ? missing
+            : `${number(flow.goalCycleMedianHours)}h median · ${number(flow.goalCycleSampleSize)} goals`),
+          row("Merge to live", missing)),
         card("Coordination load", coordination,
-          row("Tagged messages", `${number(coordination.taggedMessages7d)} · ${units(coordination.messagesPerMergedPr7d, "/PR")} · ${units(coordination.messagesPerGoalDone7d, "/goal")}`),
-          row("Messages to Chief", `${number(coordination.messagesToChief7d)} · ${percent(coordination.chiefInboundShare7d)} of tagged`),
-          row("Routine direct", `${number(coordination.routineDirectCount7d)} · ${percent(coordination.routineDirectShare7d)}`),
+          row("Tagged messages", coordination.taggedMessages7d == null ? missing
+            : `${number(coordination.taggedMessages7d)} · ${units(coordination.messagesPerMergedPr7d)}/PR · ${units(coordination.messagesPerGoalDone7d)}/goal`),
+          row("Messages to Chief", coordination.messagesToChief7d == null ? missing
+            : `${number(coordination.messagesToChief7d)} · ${coordination.chiefInboundShare7d == null ? missing : `${percent(coordination.chiefInboundShare7d)} of tagged`}`),
+          row("Routine direct", coordination.routineDirectCount7d == null ? missing
+            : `${number(coordination.routineDirectCount7d)} · ${rate(coordination.routineDirectShare7d)}`),
           row("Mean pickup", units(coordination.meanPickupMinutes, "m")),
-          row("Chief p90 queue wait", "missing"),
-          row("Lane to Chief / Chief to owner", `${units(coordination.laneToChiefMedianMinutes, "m")} / ${units(coordination.chiefToOwnerMedianMinutes, "m")} median`),
-          row("Queue backlog", `${number(coordination.queueBacklogCount)} queued · ${units(coordination.oldestQueueAgeMinutes, "m")} oldest`))),
+          row("Chief p90 queue wait", units(coordination.p90QueueWaitMinutes, "m")),
+          row("Lane to Chief / Chief to owner", coordination.laneToChiefMedianMinutes == null && coordination.chiefToOwnerMedianMinutes == null
+            ? missing : `${units(coordination.laneToChiefMedianMinutes, "m")} / ${units(coordination.chiefToOwnerMedianMinutes, "m")} median`),
+          row("Queue backlog", coordination.queueBacklogCount == null ? missing
+            : `${number(coordination.queueBacklogCount)} queued · ${coordination.oldestQueueAgeMinutes == null ? missing : `${number(coordination.oldestQueueAgeMinutes)}m oldest`}`))),
       ...(health.advisory ? [analyticsAdvisories(health.advisory, logOpen)] : []));
   }
 
@@ -4954,6 +4976,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     tabList.setAttribute("role", "tablist");
     tabList.setAttribute("aria-label", "Analytics");
     const body = el("div", "", "analytics-body");
+    const loading = el("div");
     const controls = el("div", "", "analytics-controls");
     const switcher = group("div", "analytics-switch-sticky", tabList);
     const tabKeys = analyticsTabs.map(([label]) => label.toLowerCase());
@@ -5004,6 +5027,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         else tab.removeAttribute("aria-current");
         panels[tabIndex].hidden = !chosen;
       });
+      loading.hidden = index === 4 || data !== undefined;
       if (index < 3 && !slots[index].contains(controls)) slots[index].append(controls);
       tabMenu.select(index);
       rangeMenu.control.hidden = index >= 3;
@@ -5128,6 +5152,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       rangeMenu.close(false);
       toggleInfo(false);
     } };
+    body.append(loading, ...panels);
     target.append(switcher, body);
     const desktopRange = group("div", "analytics-range", range, compare);
     attachFilterClear(entry, { keys: ["range", "compare", "from", "to"], picker: rangeMenu, desktop: desktopRange,
@@ -5136,6 +5161,55 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       reset: () => selectTab(0, true) });
     controls.append(desktopRange, custom);
     selectTab(state.active);
+
+    const healthPanel = content[4];
+    function showHealthLoading() {
+      const message = note("Loading system health…");
+      message.setAttribute("role", "status");
+      const card = analyticsCard(systemHealthTitle, message, skeleton("bands", "System health"));
+      card.setAttribute("aria-busy", "true");
+      healthPanel.replaceChildren(card);
+    }
+    let healthPending = false;
+    let healthSettled = false;
+    let lastHealth;
+    // Keep this request out of the shared refresh so the other tabs can render while it is pending.
+    async function refreshHealth(cached = false) {
+      if (cached ? healthSettled : healthPending) return;
+      if (!cached) {
+        healthPending = true;
+        if (healthSettled && !lastHealth) showHealthLoading();
+      }
+      let invalid = false;
+      try {
+        const health = await read("/v1/control-model/health");
+        if (sessionEnded || !healthPanel.isConnected || (cached && healthSettled)) return;
+        if (lastHealth && sameData(lastHealth, health)) return;
+        invalid = true;
+        if (health?.mode !== "shadow_readout" || !Number.isFinite(Date.parse(health.generatedAt))) {
+          throw new Error("Invalid system health readout.");
+        }
+        const logOpen = healthPanel.querySelector(".advisory-log")?.open ?? false;
+        healthPanel.replaceChildren(analyticsSystemHealth(health, logOpen));
+        lastHealth = health;
+      } catch (error) {
+        if (cached || error.sessionEnded || sessionEnded || !healthPanel.isConnected) return;
+        lastHealth = undefined;
+        const detail = invalid || error instanceof SyntaxError
+          ? "The platform returned an invalid system health readout." : errorMessage(error);
+        healthPanel.replaceChildren(analyticsCard(systemHealthTitle, loadError("Could not load system health readout."),
+          note(detail), button("Retry", () => void refreshHealth(), "btn-secondary")));
+      } finally {
+        if (!cached) {
+          healthPending = false;
+          healthSettled = true;
+        }
+      }
+    }
+    showHealthLoading();
+    if (mountingView) mountingView.refreshHealth = refreshHealth;
+    else void refreshHealth();
+
     function setRange(options) {
       if (sameData(state.options, options)) return;
       state.options = options;
@@ -5170,16 +5244,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const quality = analyticsQuality(factory, summary.quality, dashboard, semonResult);
       content[2].replaceChildren(...(selection(entry, "filter") === "failing" ? [failures] : [...quality, failures]));
     }
-    const reload = load(body, () => {
+    const reload = load(loading, () => {
       const summaryPath = viewerPath("/v1/analytics/summary", state.options.range === "7d" ? {} : state.options);
       return Promise.all([read(factoryPath(state.options)), read(summaryPath), read(viewerPath("/v1/dashboard")), read("/v1/adoption"),
-        readSemonAnalytics(), read("/v1/control-model/health").catch(() => null)]);
+        readSemonAnalytics()]);
     }, (result) => {
-      const [factory, summary, dashboard, adoption, semonResult, health] = result;
-      if (!data || !sameData(data[5], health)) {
-        const logOpen = content[4].querySelector(".advisory-log")?.open ?? false;
-        content[4].replaceChildren(analyticsSystemHealth(health, logOpen));
-      }
+      const [factory, summary, dashboard, adoption, semonResult] = result;
       const todaySpend = todayMetered(factory);
       if (data && lastTodaySpend === todaySpend && sameData(data[0], factory) && sameData(data[1], summary)
         && sameData(data[2].spend, dashboard.spend) && sameData(data[2].sourceFreshness, dashboard.sourceFreshness)
@@ -5200,7 +5270,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       renderQuality();
       content[3].replaceChildren(...analyticsAdoption(adoption, summary.adoption, adoptionSelection));
       renderRangePanels();
-      if (body.children[0] !== panels[0]) body.replaceChildren(...panels);
+      loading.replaceChildren();
+      loading.hidden = true;
     }, "Loading Analytics…");
   }
   function factoryView(target, { entry }) {

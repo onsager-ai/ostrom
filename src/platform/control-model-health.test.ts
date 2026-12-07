@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { controlModelSpendFixture, expectedHeldEstimates } from "./control-model-health.fixture.ts";
-import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
+import { formatObservationAge, readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
 import type { HostMetricsReadout } from "./host-metrics.ts";
-import { semonCommunicationFixture, semonTasksFixture } from "./semon-api.fixture.ts";
+import { semonCommunicationFixture, semonFixtureToken, semonFixtureUrl, semonTasksFixture } from "./semon-api.fixture.ts";
+import { createSemonSpendClient } from "./semon-spend-client.ts";
 import { PlatformStore } from "./store.ts";
 
 const now = "2026-12-05T12:00:00.000Z";
 const sourceTime = "2026-12-05T11:00:00.000Z";
+const staleTime = "2026-11-05T12:00:00.000Z";
 
 test("the shadow readout covers all five measures from their original feeds", (t) => {
   let clock = "2026-11-25T12:00:00.000Z";
@@ -43,8 +48,9 @@ test("the shadow readout covers all five measures from their original feeds", (t
   store.recordOperatorAudit({ actor: "owner", connectorKind: "t3", action: "send", outcome: "succeeded" });
   store.recordOperatorAudit({ actor: "owner", connectorKind: "t3", action: "send", outcome: "failed" });
 
-  const tasks = semonTasksFixture();
-  const comm = semonCommunicationFixture();
+  const tasks = { ...semonTasksFixture(), generatedAt: sourceTime };
+  const comm = { ...semonCommunicationFixture(), generatedAt: sourceTime };
+  comm.window.current.through = sourceTime;
   comm.summary.current = { ...comm.summary.current, messages: 12, directToChief: 6, routineStatusDirect: 3, routineStatusDirectShare: 0.5 };
   comm.queueBacklog.push({ ...comm.queueBacklog[0]!, count: 3, oldestAgeMinutes: 22 });
   store.recordSemonAnalyticsSync([
@@ -196,4 +202,125 @@ test("a single available spend window keeps its observation and plan metadata", 
   const plan = weekOnly.flatSubscriptionShadow;
   assert.deepEqual([plan.recordedPlanName, plan.recordedPlanMonthlyUsd, plan.recordedPlanDailyUsd],
     ["Google AI Ultra", 250, 8]);
+});
+
+for (const [scenario, generatedAt, activityAt] of [
+  ["cached report", staleTime, now],
+  ["fresh report with old activity", now, staleTime],
+] as const) {
+  test(`a ${scenario} preserves historical spend and flags the seven-day observation as stale`, (t) => {
+    const store = PlatformStore.open(":memory:", { now: () => now });
+    t.after(() => store.close());
+    store.upsertGitHubMergedPrs([1, 2].map((number) => ({ repository: "example-org/example-app", number, mergedAt: sourceTime })));
+    const liveSpend = controlModelSpendFixture(generatedAt);
+    liveSpend["7d"]!.freshness.latest_activity_utc = activityAt;
+    const { costPerDeliverable: cost } = readControlModelHealth(store, { now, liveSpend });
+    for (const signal of [cost, cost.exactRealCompute, cost.flatSubscriptionShadow]) {
+      assert.equal(signal.status, "stale");
+      assert.equal(signal.observedAt, staleTime);
+      assert.match(signal.gap ?? "", /^Seven-day Semon spend is stale \(30d old\)/);
+    }
+    const { exactRealCompute: exact, flatSubscriptionShadow: flat } = cost;
+    assert.equal(cost.mergedPrs7d, 2);
+    assert.deepEqual([exact.usd7d, exact.usdToday, exact.perMergedPr7d], [12, 3, 6]);
+    assert.deepEqual([flat.listUsd7d, flat.listUsdToday, flat.perMergedPr7d], [20, 7, 10]);
+    assert(flat.recordedPlanName);
+    assert.deepEqual(cost.proxyAndRangeEstimates, expectedHeldEstimates);
+  });
+}
+
+test("a failed refresh marks recent cached spend stale before the observation ages two hours", async (t) => {
+  let clock = Date.parse(now);
+  const store = PlatformStore.open(":memory:", { now: () => new Date(clock) });
+  t.after(() => store.close());
+  store.upsertGitHubMergedPrs([{ repository: "example-org/example-app", number: 1, mergedAt: sourceTime }]);
+  const lane = store.createLane({ slug: "release", name: "Release" });
+  store.setGoal({ laneId: lane.id, statement: "Ship an update", metricName: "updates", metricTarget: 1 });
+  store.completeGoal(lane.id);
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-health-spend-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { tokenFile } = semonFixtureToken(directory);
+  const reports = controlModelSpendFixture(now);
+  const client = createSemonSpendClient({ baseUrl: semonFixtureUrl, tokenFile, now: () => clock, fetcher: async (url) => {
+    const range = new URL(String(url)).searchParams.get("range");
+    if (clock > Date.parse(now)) return new Response(null, { status: 503 });
+    return Response.json(range === "today" ? reports.today : reports["7d"]);
+  } });
+  const readCost = async () => readControlModelHealth(store, {
+    now: new Date(clock), liveSpend: await client.readBundle(),
+  }).costPerDeliverable;
+  const fresh = await readCost();
+  assert.equal(fresh.exactRealCompute.status, "live");
+  clock += 61_000;
+  const stale = await readCost();
+  for (const signal of [stale, stale.exactRealCompute, stale.flatSubscriptionShadow]) {
+    assert.equal(signal.status, "stale");
+    assert.equal(signal.observedAt, now);
+    assert.match(signal.gap ?? "", /live Semon spend refresh failed\. Showing a cached observation \(1m old\)/);
+  }
+  const { exactRealCompute: exact, flatSubscriptionShadow: flat } = stale;
+  assert.deepEqual([exact.usd7d, exact.usdToday, exact.perMergedPr7d, exact.perGoalDone7d], [12, 3, 12, 12]);
+  assert.deepEqual([flat.listUsd7d, flat.listUsdToday, flat.perMergedPr7d, flat.perGoalDone7d], [20, 7, 20, 20]);
+  assert.deepEqual(stale.proxyAndRangeEstimates, expectedHeldEstimates);
+});
+
+test("recently fetched task and communication snapshots retain their historical observations and values", (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  store.upsertGitHubMergedPrs([{ repository: "example-org/example-app", number: 1, mergedAt: sourceTime }]);
+  const tasks = { ...semonTasksFixture(), generatedAt: staleTime };
+  const comm = { ...semonCommunicationFixture(), generatedAt: now };
+  comm.window.current = { from: "2026-10-29T12:00:00.000Z", through: staleTime };
+  store.recordSemonAnalyticsSync([
+    { endpoint: "tasks", schemaVersion: tasks.schema, asiSnapshot: null, generatedAt: tasks.generatedAt,
+      fetchedAt: now, payloadJson: JSON.stringify(tasks) },
+    { endpoint: "communication", schemaVersion: comm.schema, asiSnapshot: null, generatedAt: comm.generatedAt,
+      fetchedAt: now, payloadJson: JSON.stringify(comm) },
+  ], [], now);
+
+  const { throughput, deliveryFlow, coordinationLoad } = readControlModelHealth(store, { now });
+  for (const signal of [throughput, deliveryFlow, coordinationLoad]) {
+    assert.equal(signal.status, "stale");
+    assert.equal(signal.observedAt, staleTime);
+    assert.match(signal.gap ?? "", /stale \(30d old\)/);
+  }
+  assert.equal(throughput.tasksStatus, "stale");
+  assert.equal(throughput.tasksObservedAt, staleTime);
+  assert.equal(throughput.prAndGoalStatus, "live");
+  assert.deepEqual([throughput.completedTasks30d, throughput.mergedPrs7d, throughput.completedGoals7d], [1, 1, 0]);
+  assert.equal(deliveryFlow.taskTurnaroundMedianMin, 20);
+  assert.equal(deliveryFlow.workerActiveMedianMin, 12.5);
+  assert.equal(coordinationLoad.taggedMessages7d, 2);
+  assert.equal(coordinationLoad.messagesToChief7d, 2);
+  assert.equal(coordinationLoad.messagesPerMergedPr7d, 2);
+  assert.equal(coordinationLoad.meanPickupMinutes, 1);
+  assert.equal(coordinationLoad.queueBacklogCount, 1);
+  assert.equal(coordinationLoad.oldestQueueAgeMinutes, 5);
+});
+
+test("stale host alerts retain their count and observation timestamp", (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  const observedAt = "2026-12-05T09:59:59.000Z";
+  const hostMetrics: HostMetricsReadout = {
+    observedAt, hostsAvailable: false, hosts: [], alertsAvailable: true, threadContexts: [],
+    semonMaterializeDaemon: null,
+    alerts: [{ name: "HostDiskWarning", host: "alpha", severity: "warning", summary: null, startsAt: observedAt }],
+  };
+  const { quality } = readControlModelHealth(store, { now, hostMetrics });
+  for (const signal of [quality, quality.incidents]) {
+    assert.equal(signal.status, "stale");
+    assert.equal(signal.observedAt, observedAt);
+    assert.match(signal.gap ?? "", /host alert feed is stale \(2h old\)/);
+  }
+  assert.equal(quality.incidents.activeHostAlerts, 1);
+});
+
+test("observation age uses whole minutes, hours, and days at their boundaries", () => {
+  assert.equal(formatObservationAge(null, now), "unobserved");
+  assert.equal(formatObservationAge("2026-12-05T11:59:01.000Z", now), "just now");
+  assert.equal(formatObservationAge("2026-12-05T11:59:00.000Z", now), "1m old");
+  assert.equal(formatObservationAge(sourceTime, now), "1h old");
+  assert.equal(formatObservationAge("2026-12-03T12:00:01.000Z", now), "47h old");
+  assert.equal(formatObservationAge("2026-12-03T12:00:00.000Z", new Date(now)), "2d old");
 });

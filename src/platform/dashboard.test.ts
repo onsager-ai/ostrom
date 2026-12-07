@@ -8283,18 +8283,130 @@ test("Analytics Health renders distinct cost classes, observations, and the shad
   assert.match(previewText(log.querySelector("summary")!), /Recent shadow log · 6 rows recorded/);
   assert.equal(log.querySelector("time")?.getAttribute("datetime"), now);
   assert.equal(log.querySelectorAll("li").length, 6);
+});
 
-  const unavailable = await previewFunctions(true, fixture.responseFor, {
-    hash: "#analytics/health", globals: fixture.globals,
-    respond: (url) => url === path ? { ok: false, status: 503, json: () => ({ error: "Unavailable" }) } : undefined,
+test("Analytics Health shows loading and retryable failures independently of the other tabs", async (t) => {
+  const now = "2026-12-05T12:00:00.000Z";
+  const fixture = analyticsFixture(t, now);
+  const health = readControlModelHealth(fixture.store, { now });
+  const pending = Promise.withResolvers<Response>();
+  let requests = 0;
+  const browser = await previewFunctions(true, fixture.responseFor, {
+    hash: "#analytics/health", globals: fixture.globals, trackConnections: true,
+    respond: (url) => {
+      if (url !== "/v1/control-model/health") return;
+      requests++;
+      if (requests === 1) return pending.promise;
+      return Response.json(requests === 2 ? { mode: "shadow_readout", generatedAt: now } : health, {
+        headers: { "X-Ostrom-Cache-Scope": accessCacheScope },
+      });
+    },
   });
   await browserTurn();
-  const unavailableView = unavailable.element("view");
-  const panels = analyticsPanelsOf(unavailableView);
-  assert.match(previewText(panels[4]!), /System health readout unavailable/);
-  for (const [index, label] of [[0, /Interactions \/ merged PR/], [1, /Metered Spend/], [2, /Feedback Loops/], [3, /Adoption/]] as const) {
-    analyticsTabsOf(unavailableView)[index]?.events.get("click")?.();
-    assert.equal(panels[index]?.hidden, false);
-    assert.match(previewText(panels[index]!), label);
+  const view = browser.element("view");
+  const panels = analyticsPanelsOf(view);
+  const panel = panels[4]!;
+  const tabs = analyticsTabsOf(view);
+  function otherTabsStayUsable() {
+    for (const [index, label] of [[0, /Interactions \/ merged PR/], [1, /Metered Spend/], [2, /Feedback Loops/], [3, /Adoption/]] as const) {
+      tabs[index]?.events.get("click")?.();
+      assert.equal(panels[index]?.hidden, false);
+      assert.match(previewText(panels[index]!), label);
+    }
+    tabs[4]?.events.get("click")?.();
+    assert.equal(panel.hidden, false);
   }
+  assert.equal(requests, 1);
+  assert.match(previewText(panel), /Loading system health…/);
+  assert.equal(panel.querySelector(".band")?.attrs.get("aria-busy"), "true");
+  assert.doesNotMatch(previewText(panel), /unavailable|Could not load|Not computed yet/i);
+  otherTabsStayUsable();
+
+  pending.resolve(new Response(null, { status: 503 }));
+  await browserTurn();
+  assert.match(previewText(panel), /Could not load system health readout\..*HTTP 503/);
+  assert.doesNotMatch(previewText(panel), /Loading system health|Not computed yet/);
+  otherTabsStayUsable();
+  const retry = () => {
+    const button = panel.querySelector("button");
+    assert.equal(button?.textContent, "Retry");
+    button?.events.get("click")?.();
+    assert.match(previewText(panel), /Loading system health…/);
+  };
+  retry();
+  await browserTurn();
+  assert.match(previewText(panel), /Could not load system health readout\..*invalid system health readout/);
+  otherTabsStayUsable();
+  retry();
+  await browserTurn();
+  assert.equal(requests, 3);
+  assert.equal(panel.querySelectorAll(".band").length, 7);
+  assert.match(previewText(panel), /Not computed yet/);
+  assert.doesNotMatch(previewText(panel), /Loading system health|Could not load/);
+});
+
+test("Analytics Health distinguishes uncomputed values from measured zero in all five cards", async (t) => {
+  const now = "2026-12-05T12:00:00.000Z";
+  const fixture = analyticsFixture(t, now);
+  const empty = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => empty.close());
+  const missing = readControlModelHealth(empty, { now });
+  const measured = structuredClone(missing);
+  Object.assign(measured.costPerDeliverable.exactRealCompute, { usd7d: 0, usdToday: 0, status: "live", observedAt: now });
+  Object.assign(measured.quality.firstPassCi, { passRate7d: 0, observedPrs: 1, failedPrs: 1 });
+  measured.quality.incidents.activeHostAlerts = 0;
+  Object.assign(measured.throughput, { completedTasks30d: 0, tasksStatus: "partial", tasksObservedAt: now });
+  Object.assign(measured.coordinationLoad, { taggedMessages7d: 0, messagesPerMergedPr7d: 0, messagesPerGoalDone7d: 0 });
+
+  async function rowsFor(health: typeof missing) {
+    const browser = await previewFunctions(true,
+      (url) => url === "/v1/control-model/health" ? health : fixture.responseFor(url),
+      { hash: "#analytics/health", globals: fixture.globals });
+    await browserTurn();
+    const panel = analyticsPanelsOf(browser.element("view"))[4]!;
+    const cards = panel.querySelectorAll(".band").slice(1, -1);
+    assert.equal(cards.length, 5);
+    for (const card of cards) assert.doesNotMatch(previewText(card), /—/);
+    return new Map(panel.querySelectorAll(".analytics-row").map((row) =>
+      [row.children[0]?.textContent, previewText(row.children[1]!)]));
+  }
+  const emptyRows = await rowsFor(missing);
+  for (const label of ["Exact real compute", "Subscription list-price shadow", "CI first-pass (rollup)", "CI-verified merges",
+    "QA first-pass", "Rework cost", "Owner-action SLO", "Completed tasks (30d)", "Owner decision wait", "Task turnaround",
+    "Worker active time", "Dispatch to merge", "Goal cycle", "Merge to live", "Tagged messages", "Messages to Chief",
+    "Routine direct", "Mean pickup", "Chief p90 queue wait", "Lane to Chief / Chief to owner", "Queue backlog"]) {
+    assert.equal(emptyRows.get(label), "Not computed yet", label);
+  }
+  assert.equal(emptyRows.get("Cost denominators (7d)"), "0 PRs · 0 goals");
+  assert.match(emptyRows.get("Merged PRs (7d)") ?? "", /^0 · 0 PRs\/day/);
+  assert.match(emptyRows.get("Completed goals (7d)") ?? "", /^0 · 0 goals\/day/);
+  assert.match(emptyRows.get("Rework") ?? "", /^0 multi-fail/);
+  assert.equal(emptyRows.get("Host alerts"), "Not computed yet · 0 limit events (7d)");
+  const zeroRows = await rowsFor(measured);
+  assert.match(zeroRows.get("Exact real compute") ?? "", /^\$0\.00 in 7d · \$0\.00 today/);
+  assert.equal(zeroRows.get("CI first-pass (rollup)"), "0% · 1/1 failed");
+  assert.equal(zeroRows.get("Host alerts"), "0 active · 0 limit events (7d)");
+  assert.equal(zeroRows.get("Completed tasks (30d)"), "0 · partial");
+  assert.equal(zeroRows.get("Tagged messages"), "0 · 0/PR · 0/goal");
+});
+
+test("Analytics Health warns on stale spend and displays its historical values and age", async (t) => {
+  const now = "2026-12-05T12:00:00.000Z";
+  const observedAt = "2026-11-05T12:00:00.000Z";
+  const fixture = analyticsFixture(t, now);
+  const data = readControlModelHealth(fixture.store, { now, liveSpend: controlModelSpendFixture(observedAt) });
+  const browser = await previewFunctions(true, (url) => url === "/v1/control-model/health" ? data : fixture.responseFor(url),
+    { hash: "#analytics/health", mobile: true, globals: fixture.globals });
+  await browserTurn();
+  const panel = analyticsPanelsOf(browser.element("view"))[4]!;
+  const cost = panel.querySelectorAll(".band")[1]!;
+  const [exact, plan] = cost.querySelectorAll(".health-money-row");
+  assert.match(previewText(exact!), /\$12\.00 in 7d · \$3\.00 today · \$6\.00\/PR/);
+  assert.match(previewText(plan!), /\$20\.00 in 7d · \$7\.00 today · \$10\.00\/PR/);
+  const stalePills = cost.querySelectorAll(".pill").filter((pill) => pill.textContent === "stale");
+  assert.equal(stalePills.length, 3);
+  assert(stalePills.every((pill) => pill.classList.contains("warn") && !pill.classList.contains("good")));
+  const observation = cost.querySelector("time");
+  assert.equal(observation?.getAttribute("datetime"), observedAt);
+  assert.match(observation?.textContent ?? "", /observed 30d ago/);
 });

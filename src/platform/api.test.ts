@@ -126,9 +126,9 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.equal(warm.controlModel?.mode, "shadow_readout");
   assert.equal(warm.controlModel?.actuationEnabled, false);
   const cost = warm.controlModel?.costPerDeliverable as ControlModelHealthSnapshot["costPerDeliverable"];
-  assert.deepEqual([cost.exactRealCompute.status, cost.exactRealCompute.usd7d, cost.exactRealCompute.usdToday], ["live", 44, 0]);
+  assert.deepEqual([cost.exactRealCompute.status, cost.exactRealCompute.usd7d, cost.exactRealCompute.usdToday], ["stale", 44, 0]);
   assert.deepEqual([cost.flatSubscriptionShadow.status, cost.flatSubscriptionShadow.listUsd7d, cost.flatSubscriptionShadow.listUsdToday],
-    ["partial", 2, 2]);
+    ["stale", 2, 2]);
   assert.deepEqual(cost.proxyAndRangeEstimates, expectedHeldEstimates);
   assert.equal(warm.controlModel?.costPerDeliverable.observedAt, weeklyAt);
   assert.equal(warm.controlModel?.coordinationLoad.status, "missing");
@@ -213,7 +213,8 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
     return output;
   };
   const text = await cli();
-  assert.match(text, /exact real \[live\] \$44\.00\/PR · flat-plan shadow \[partial\] \$2\.00\/PR · proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups/);
+  assert.match(text, /exact real \[stale\] \$44\.00\/PR · flat-plan shadow \[stale\] \$2\.00\/PR · proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups/);
+  assert(text.includes(`observed ${weeklyAt} (6h old)`));
   assert.doesNotMatch(text, /\$46\.00\/PR/);
   const json = JSON.parse(await cli("--json")) as ControlModelHealthSnapshot;
   assert.deepEqual(json.costPerDeliverable.proxyAndRangeEstimates, expectedHeldEstimates);
@@ -405,8 +406,10 @@ test("whole-system health is read-only and available through the CLI as text and
     assert.equal(code, 0);
     return output;
   };
-  assert.match(await cli(), /shadow · read-only · no actuation[\s\S]*Cost \/ merged PR \(7d\) \[missing\][\s\S]*proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups[\s\S]*Coordination load \[missing\]/);
-  assert.match(await cli(), /Advisory Rules \(R1–R6 · Shadow Only\)[\s\S]*R6 · hold · agent_count · 0\/2 .*missing chief_p90_queue_wait/);
+  const summary = await cli();
+  assert.match(summary, /shadow · read-only · no actuation[\s\S]*Cost \/ merged PR \(7d\) \[missing\][\s\S]*proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups[\s\S]*Coordination load \[missing\]/);
+  assert.match(summary, /host metrics · observed \S+ \(just now\)/);
+  assert.match(summary, /Advisory Rules \(R1–R6 · Shadow Only\)[\s\S]*R6 · hold · agent_count · 0\/2 .*missing chief_p90_queue_wait/);
   const json = JSON.parse(await cli("--json")) as typeof health;
   // Locally queried measures use the snapshot's own timestamp.
   const normalize = (snapshot: typeof health) => JSON.stringify(snapshot).replaceAll(String(snapshot["generatedAt"]), "<snapshot time>");
@@ -480,6 +483,44 @@ test("the optional shadow timer records complete batches and stops with the serv
   assert(rows.slice(0, 6).every((row) => row.evaluatedAt === new Date(now).toISOString()));
   await new Promise((resolve) => setTimeout(resolve, 15));
   assert.deepEqual(store.listControlModelAdvisories(), rows);
+});
+
+test("the health endpoint returns recently cached spend as stale when the upstream refresh fails", async (t) => {
+  const observedAt = "2026-12-05T12:00:00.000Z";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(observedAt) });
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-health-api-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { tokenFile } = semonFixtureToken(directory);
+  let fail = false;
+  let refreshFailures = 0;
+  const { client, store } = await fixture(t, () => new Date(), {
+    OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile,
+  }, undefined, async (url) => {
+    const range = new URL(String(url)).searchParams.get("range");
+    if (!fail) return Response.json(semonSpendV2Fixture(observedAt, { range, todayUsd: 3 }));
+    refreshFailures++;
+    return new Response(null, { status: 503 });
+  });
+  store.upsertGitHubMergedPrs([{ repository: semonFixtureRepo, number: 1, mergedAt: observedAt }]);
+  const read = async () => (await client.request<ControlModelHealthSnapshot>("GET", "/v1/control-model/health")).costPerDeliverable;
+  const fresh = await read();
+  assert.equal(fresh.exactRealCompute.status, "live");
+  assert.equal(fresh.exactRealCompute.observedAt, observedAt);
+  assert.equal(fresh.exactRealCompute.usdToday, 3);
+  assert(fresh.exactRealCompute.perMergedPr7d !== null);
+  t.mock.timers.tick(61_000);
+  fail = true;
+  const stale = await read();
+  assert.equal(refreshFailures, 3);
+  assert.equal(stale.status, "stale");
+  assert.equal(stale.observedAt, observedAt);
+  for (const key of ["exactRealCompute", "flatSubscriptionShadow"] as const) {
+    const { status, gap } = stale[key];
+    assert.equal(status, "stale");
+    assert.match(gap ?? "", /live Semon spend refresh failed\. Showing a cached observation \(1m old\)/);
+    assert.deepEqual(stale[key], { ...fresh[key], status, gap });
+  }
+  assert.deepEqual(stale.proxyAndRangeEstimates, expectedHeldEstimates);
 });
 
 test("Semon sync stays on the private socket and reports configuration and upstream failures", async (t) => {

@@ -132,18 +132,47 @@ node scripts/promote-ostrom.mjs --repo onsager-ai/ostrom --sha <40-hex-sha> --dr
 ```
 
 Promotion requires `check` and `pwa-gate` to pass in the same successful `ci` push-to-`main`
-run for the exact SHA. The Duhem UX gate compares the deployed SHA with the candidate and requires
-`--duhem-pass <path>` when user-facing dashboard, PWA, or iOS files changed. Backend-only changes
-skip the gate automatically. The JSON file must contain
+run for the exact SHA. The Duhem gate compares the deployed SHA with the candidate and requires
+`--duhem-pass <path>` when user-facing dashboard, PWA, or iOS files changed. The JSON file must contain
 `{"sha":"<candidate-sha>","verdict":"pass","reviewer":"duhem","messageId":"<id>"}`; the
-SHA must exactly match the candidate and the message ID must be non-empty. Backend-only changes are
-allowed without an attestation. A dry run queries the deployed SHA when `--target-dir` or
+SHA must exactly match the candidate and the message ID must be non-empty. Changes to the spend
+consumer, dashboard, or shared API and CLI paths also require a `legacySpend` replay receipt in this
+attestation. An unavailable comparison requires both forms of evidence. A dry run queries the deployed SHA when `--target-dir` or
 `OSTROM_DEPLOY_SSH` is set; otherwise it validates `--duhem-pass` if supplied and defers the diff
 check.
 The dry run prints the check statuses and exits before loading deploy configuration. The `ostrom-pwa-gate` Actions artifact contains
 the Duhem verdict and accessibility audit, plus candidate screenshots for all 20 states.
 For visual changes the artifact pairs them with base screenshots in `pairing-manifest.json`.
 The base is the PR's base commit or the first parent of a push to `main`.
+
+For the legacy spend receipt, run the co-located Verification Definition with Duhem 0.9.7, its
+Chromium sidecar and the candidate's installed dependencies. Use a clean candidate checkout and
+absolute paths for the private inputs, database and new receipt. Retain the Duhem verdict privately.
+
+```sh
+duhem run --file qa/ostrom-legacy-spend.vd.yml --no-env-file --db "$replay_db" --reporter json \
+  --inputs "checkout=$PWD" --inputs "crossover=$crossover" \
+  --inputs "historical=$historical" --inputs "historical_sha256=$historical_sha256" \
+  --inputs "receipt=$receipt"
+```
+
+- The crossover input contains `producer` metadata (`revision`, binary `sha256`, `input` set to
+  `synthetic-native-events`, and a private `evidence` reference) and a `reports` object keyed by the
+  original Semon query strings. It replays the UTC Today/hour, 7d/day and 30d/day responses from
+  pre-#901 Semon artifact 16029354959. The dated synthetic native events include a November 30
+  event inside the rolling seven days and outside the calendar breakdown. The API and Chromium
+  checks preserve the producer's combined estimates. The health API, CLI, Owner Digest and
+  dashboard check the missing third class during the hold.
+- The historical input is the raw JSON from the pre-cutover stored `/api/analytics/spend`
+  snapshot. Use the SHA-256 supplied with the private extraction. The replay verifies its original
+  combined totals through spend sync, stored analytics and the analytics CLI. Historical coverage
+  is limited to the retained unparameterized response.
+
+Use the existing Duhem reviewer message ID in the promotion attestation and place the generated
+receipt under its `legacySpend` property. Keep the source data and receipt on the private replay
+host. `node scripts/verify-legacy-spend.mjs --checkout <path> --crossover <path> --control-only`
+runs the cost-only control without producing a promotion receipt. Add `--historical <path>` and
+`--historical-sha256 <checksum>` to check stored analytics in the same diagnostic run.
 
 For an approved rollout, run the same command without `--dry-run`. Set `OSTROM_DEPLOY_SSH`
 to the platform host's SSH alias when running remotely. The platform checkout defaults to

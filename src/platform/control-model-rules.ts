@@ -41,15 +41,18 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
   const { incidents, rework, reworkCost, firstPassVerification } = health.quality;
   const { coordinationLoad: coordination } = health;
   const exact = health.costPerDeliverable.exactRealCompute;
-  const dailyAverage = exact.usd7d === null ? null : exact.usd7d / 7;
-  const exactSpendRatio = exact.status === "missing" ? null
+  const exactUnavailable = exact.status === "missing" || exact.status === "stale";
+  const coordinationUnavailable = coordination.status === "missing" || coordination.status === "stale";
+  const dailyAverage = exactUnavailable || exact.usd7d === null ? null : exact.usd7d / 7;
+  const exactSpendRatio = exactUnavailable ? null
     : options.exactDailyVs7dRatio !== undefined ? options.exactDailyVs7dRatio
     : exact.usdToday !== null && dailyAverage !== null && dailyAverage > 0 ? exact.usdToday / dailyAverage : null;
 
   const time = Date.parse(options.now ?? health.generatedAt);
   const fresh = (observedAt: string | null) =>
     observedAt !== null && time - Date.parse(observedAt) <= SEMON_STALE_THRESHOLD_MS;
-  const verificationObserved = firstPassVerification.status !== "missing";
+  const verificationStale = firstPassVerification.status === "stale";
+  const verificationObserved = firstPassVerification.status !== "missing" && !verificationStale;
   const hubShare = coordination.chiefInboundShare7d;
   const priorHubShare = coordination.chiefInboundSharePrior7d;
   const inputs: ControlModelRuleInputs = {
@@ -76,24 +79,29 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
   });
 
   const { ownerActionErrorBudgetBurn7d: burn, hostLimitAlerts7d: hostAlerts } = incidents;
+  // Host metrics age independently of the locally queried policy events and owner-action SLO.
+  const hostFeedStale = incidents.status === "stale";
+  const safetyUnavailable = incidents.status === "missing";
   const safetyActions = [
-    ...(burn !== null && burn > 0.50 ? ["Pause affected work and freeze unrelated shipping until live recovery check passes"] : []),
-    ...(hostAlerts !== null && hostAlerts > 3 ? ["Shed discretionary host load (x0.5, rounded down) and keep builds/checks on CI or dedicated build host"] : []),
+    ...(!safetyUnavailable && burn !== null && burn > 0.50 ? ["Pause affected work and freeze unrelated shipping until live recovery check passes"] : []),
+    ...(!safetyUnavailable && hostAlerts !== null && hostAlerts > 3 ? ["Shed discretionary host load (x0.5, rounded down) and keep builds/checks on CI or dedicated build host"] : []),
   ];
   const safetyMissing = [
-    ...(burn === null ? ["owner_action_slo"] : []),
-    ...(hostAlerts === null ? ["host_limit_alerts"] : []),
+    ...(safetyUnavailable || burn === null ? ["owner_action_slo"] : []),
+    ...(safetyUnavailable || hostAlerts === null ? ["host_limit_alerts"] : []),
+    ...(hostFeedStale ? ["active_host_alerts"] : []),
   ];
+  const safetyHold = safetyActions.length === 0 && (hostFeedStale || safetyMissing.length === 2);
 
   const { routineDirectShare7d, messagesPerMergedPr7d } = coordination;
-  const communicationMissing = coordination.status === "missing" || (routineDirectShare7d === null && messagesPerMergedPr7d === null);
+  const communicationMissing = coordinationUnavailable || (routineDirectShare7d === null && messagesPerMergedPr7d === null);
   const queueMissing = inputs.p90QueueWaitMin === null;
   const communicationTriggered = !communicationMissing && (
     (routineDirectShare7d !== null && routineDirectShare7d > upper(30) / 100)
     || (messagesPerMergedPr7d !== null && messagesPerMergedPr7d > upper(5)));
   // An observed zero baseline supports comparing dollar amounts, but yields no finite ratio for R6.
   const zeroBaselineObserved = options.exactDailyVs7dRatio === undefined
-    && exact.status !== "missing" && dailyAverage === 0 && exact.usdToday !== null;
+    && dailyAverage === 0 && exact.usdToday !== null;
   const spendStartedFromZero = zeroBaselineObserved && (exact.usdToday ?? 0) > 0;
   const spendMissing = exactSpendRatio === null && !zeroBaselineObserved;
   const spendHigh = spendStartedFromZero || (exactSpendRatio !== null && exactSpendRatio > upper(300) / 100);
@@ -105,7 +113,7 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
     ...(workerRetryRate === null ? ["worker_retry_rate"] : []),
     ...(!reworkCostJoined ? ["rework_cost_join"] : []),
   ];
-  const verificationMissing = firstPassAcceptance === null || firstPassSampleSize === null;
+  const verificationMissing = verificationStale || firstPassAcceptance === null || firstPassSampleSize === null;
   const downshiftMissing = [
     ...retryMissing,
     ...(verificationMissing ? ["verification_first_pass"] : []),
@@ -114,7 +122,7 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
   const downshift = firstPassAcceptance !== null && firstPassAcceptance >= 0.75
     && firstPassSampleSize !== null && firstPassSampleSize >= 30
     && unitCost !== null && unitCostTarget !== null && unitCost > upper(unitCostTarget);
-  const upshift = (firstPassAcceptance !== null && firstPassAcceptance < lower(45) / 100
+  const upshift = (!verificationStale && firstPassAcceptance !== null && firstPassAcceptance < lower(45) / 100
     && firstPassSampleSize !== null && firstPassSampleSize >= 20)
     || (stopRate !== null && stopRate > upper(15) / 100 && stopSampleSize !== null && stopSampleSize >= 20);
   const stop = rework.twoFailureStops7d > 0;
@@ -124,14 +132,15 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
   ];
   const exactSpendFresh = options.exactDailyVs7dRatio !== undefined || (fresh(exact.observedAt) && fresh(exact.todayObservedAt));
   const scaleMissing = [
-    ...(queueMissing || (options.overrides?.p90QueueWaitMin === undefined && !fresh(coordination.observedAt))
+    ...(coordinationUnavailable || queueMissing || (options.overrides?.p90QueueWaitMin === undefined && !fresh(coordination.observedAt))
       ? ["chief_p90_queue_wait"] : []),
-    ...(firstPassAcceptance === null || (options.overrides?.firstPassAcceptance === undefined && !fresh(firstPassVerification.observedAt))
+    ...(coordinationUnavailable ? ["coordination_communication_feed"] : []),
+    ...(verificationStale || firstPassAcceptance === null || (options.overrides?.firstPassAcceptance === undefined && !fresh(firstPassVerification.observedAt))
       ? ["verification_first_pass"] : []),
     ...(!perAgentIdentity ? ["per_agent_identity"] : []),
     ...(hostUtilizationPct === null ? ["host_utilization"] : []),
     ...(exactSpendRatio === null || !exactSpendFresh ? ["exact_real_compute_spend"] : []),
-    ...(hubShareFlatOrFalling === null
+    ...(coordinationUnavailable || hubShareFlatOrFalling === null
       || (options.overrides?.hubShareFlatOrFalling === undefined && !fresh(coordination.observedAt)) ? ["hub_share_trend"] : []),
   ];
   const scale = p90QueueWaitMin !== null && p90QueueWaitMin < lower(60)
@@ -142,9 +151,9 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
   return [
     evaluate("R1", { ownerActionErrorBudgetBurn7d: burn, hostLimitAlerts7d: hostAlerts,
       structuredIncidentAndRevertCounts: "partial" }, safetyMissing, {
-      triggered: safetyActions.length > 0, bypassConfirmation: safetyActions.length > 0, hold: safetyMissing.length === 2,
-      recommendation: safetyActions.join(". ") || (safetyMissing.length === 2
-        ? "Wait for owner-action SLO or host-limit observations" : "Continue monitoring observed safety signals"),
+      triggered: safetyActions.length > 0, bypassConfirmation: safetyActions.length > 0, hold: safetyHold,
+      recommendation: safetyActions.join(". ") || (hostFeedStale ? "Wait for a current host-alert observation"
+        : safetyHold ? "Wait for owner-action SLO or host-limit observations" : "Continue monitoring observed safety signals"),
     }),
     evaluate("R2", { routineDirectShare7d, messagesPerMergedPr7d, p90QueueWaitMin: inputs.p90QueueWaitMin }, [
       ...(communicationMissing ? ["coordination_communication_feed"] : []),

@@ -5,7 +5,7 @@ import { adoptionSnapshot, blueskyPost, blueskyProfile, vercelPageView } from ".
 import { controlModelSpendFixture } from "./control-model-health.fixture.ts";
 import { generateOwnerDigest } from "./digest.ts";
 import { evaluatePolicyAndHealth, isOwnerPageAlert } from "./policy-observer.ts";
-import { semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { semonCommunicationFixture, semonSpendV2Fixture, semonTasksFixture } from "./semon-api.fixture.ts";
 import { parseSemonSpendV2 } from "./semon-api.ts";
 import { semonDigestCost, semonDigestCostWithBillingHeadline, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
@@ -581,6 +581,60 @@ test("daily owner digests include one system health line with separate money cla
   const cold = line(generateOwnerDigest(store, { window: "01:00Z", now }).markdown);
   assert.match(cold, /Cost \/ merged PR \(7d\)\*\* \[missing\] exact real \[missing\] —\/PR · flat-plan shadow \[missing\] —\/PR · proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups/);
   assert.match(cold, /seven-day Semon spend unavailable/);
+  assert.match(cold, /Semon \/api\/analytics\/communication \(synced snapshot\) \+ Ostrom deliverables, unobserved/);
   assert.equal(line(generateOwnerDigest(store, { window: "weekly", now }).markdown), "");
   assert.deepEqual(store.listControlModelAdvisories(), []);
 });
+
+for (const [status, observedAt, age] of [
+  ["partial", earlier, "1h old"],
+  ["stale", "2026-10-28T13:00:00.000Z", "30d old"],
+] as const) {
+  test(`daily digest shows every ${status} measure's source and observation age`, (t) => {
+    const store = PlatformStore.open(":memory:", { now: () => now });
+    t.after(() => store.close());
+    store.upsertGitHubMergedPrs([1, 2].map((number) => ({ repository: "example-org/example-app", number, mergedAt: earlier })));
+    const tasks = { ...semonTasksFixture(), generatedAt: observedAt };
+    const communication = { ...semonCommunicationFixture(), generatedAt: observedAt };
+    communication.window.current = { from: new Date(Date.parse(observedAt) - 7 * 86_400_000).toISOString(), through: observedAt };
+    store.recordSemonAnalyticsSync([
+      { endpoint: "tasks", schemaVersion: tasks.schema, asiSnapshot: null, generatedAt: observedAt,
+        fetchedAt: now, payloadJson: JSON.stringify(tasks) },
+      { endpoint: "communication", schemaVersion: communication.schema, asiSnapshot: null, generatedAt: observedAt,
+        fetchedAt: now, payloadJson: JSON.stringify(communication) },
+    ], [], now);
+    const { markdown } = generateOwnerDigest(store, {
+      window: "13:00Z", now, liveSpend: controlModelSpendFixture(observedAt),
+      hostMetrics: {
+        observedAt, hostsAvailable: false, hosts: [], alertsAvailable: true, alerts: [], threadContexts: [],
+        semonMaterializeDaemon: null,
+      },
+    });
+    const [line, blank] = markdown.split("### System health (shadow)\n\n")[1]!.split("\n");
+    assert.equal(blank, "");
+    const [, cost, quality, throughput, flow, coordination, gaps] = line!.split(" | ");
+    const snapshotObservation = `observed ${observedAt} (${age})`;
+    const localObservation = status === "stale" ? snapshotObservation : `observed ${now} (just now)`;
+    const measures = [
+      [cost, "Cost / merged PR (7d)", "Semon /api/analytics/spend + Ostrom Factory + synced Semon tasks", snapshotObservation],
+      [quality, "Quality", "Ostrom PR checks, policy events, friction, and owner-action SLO + host metrics", localObservation],
+      [throughput, "Throughput", "Ostrom Factory PRs and goals + synced Semon tasks", localObservation],
+      [flow, "Delivery flow", "Ostrom Analytics feedback loops and Factory goal cycle + synced Semon tasks", localObservation],
+      [coordination, "Coordination load", "Semon /api/analytics/communication (synced snapshot) + Ostrom deliverables", snapshotObservation],
+    ] as const;
+    for (const [measure, label, source, observation] of measures) {
+      assert(measure && measure.startsWith(`**${label}** [${status}]`));
+      assert(measure.endsWith(`(${source}, ${observation})`));
+    }
+    assert(cost!.includes(`exact real [${status === "stale" ? "stale" : "live"}] $6.00/PR · flat-plan shadow [${status}] $10.00/PR`));
+    assert.match(cost!, /proxy & cache-unknown band \[missing\] · band held after 3 QA fails/);
+    assert.doesNotMatch(cost!, /\$16\.00\/PR/);
+    assert.match(throughput!, /tasks 1 \(30d\)/);
+    assert.match(coordination!, /1 msgs\/PR · 2 msgs to Chief/);
+    if (status === "stale") {
+      assert.match(gaps!, /seven-day Semon spend stale \(30d old\), synced Semon tasks stale \(30d old\), synced communication stale \(30d old\), host alerts stale \(30d old\)/);
+    } else {
+      assert.doesNotMatch(gaps!, /stale|unavailable/);
+    }
+  });
+}

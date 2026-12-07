@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { controlModelSpendFixture, expectedHeldEstimates } from "./control-model-health.fixture.ts";
 import { readControlModelHealth } from "./control-model-health.ts";
 import { evaluateControlModelRules } from "./control-model-rules.ts";
+import { semonFixtureToken, semonFixtureUrl } from "./semon-api.fixture.ts";
+import { createSemonSpendClient } from "./semon-spend-client.ts";
 import { PlatformStore } from "./store.ts";
 import { controlModelRuleIds, type RuleId } from "./types.ts";
 
@@ -13,7 +18,9 @@ const old = "2026-12-05T11:29:00.000Z";
 function snapshot(t: TestContext) {
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());
-  return readControlModelHealth(store, { now, liveSpend: controlModelSpendFixture(now) });
+  const health = readControlModelHealth(store, { now, liveSpend: controlModelSpendFixture(now) });
+  health.coordinationLoad.status = "partial";
+  return health;
 }
 
 function rule(health: ReturnType<typeof snapshot>, ruleId: RuleId,
@@ -25,6 +32,7 @@ test("unavailable signals hold their rules and the readout stays shadow-only", (
   const health = snapshot(t);
   const exact = health.costPerDeliverable.exactRealCompute;
   exact.status = "missing";
+  health.coordinationLoad.status = "missing";
   assert.deepEqual(evaluateControlModelRules(health).map(({ ruleId, action, windowsConfirmed }) =>
     [ruleId, action, windowsConfirmed]), controlModelRuleIds.map((id) => [id, id === "R1" ? "no_change" : "hold", 0]));
   assert.deepEqual(rule(health, "R2").missingInputs, ["coordination_communication_feed", "chief_p90_queue_wait"]);
@@ -32,7 +40,8 @@ test("unavailable signals hold their rules and the readout stays shadow-only", (
   assert.deepEqual(rule(health, "R4").missingInputs, ["worker_retry_rate", "rework_cost_join", "verification_first_pass"]);
   assert.deepEqual(rule(health, "R5").missingInputs, ["worker_retry_rate", "rework_cost_join"]);
   assert.deepEqual(rule(health, "R6").missingInputs, [
-    "chief_p90_queue_wait", "verification_first_pass", "per_agent_identity", "host_utilization", "exact_real_compute_spend", "hub_share_trend",
+    "chief_p90_queue_wait", "coordination_communication_feed", "verification_first_pass", "per_agent_identity",
+    "host_utilization", "exact_real_compute_spend", "hub_share_trend",
   ]);
   assert.equal(health.actuationEnabled, false);
   assert.equal(health.advisory.actuationEnabled, false);
@@ -67,6 +76,19 @@ test("R2 suppresses changes inside the deadband and checks either live communica
   const advisory = rule(health, "R2");
   assert.equal(advisory.action, "warn");
   assert.deepEqual(advisory.missingInputs, ["chief_p90_queue_wait"]);
+});
+
+test("R1 ignores stale host metrics and still reacts to current local safety signals", (t) => {
+  const health = snapshot(t);
+  const { incidents } = health.quality;
+  Object.assign(incidents, { status: "stale", activeHostAlerts: 4, ownerActionErrorBudgetBurn7d: 0.50, hostLimitAlerts7d: 3 });
+  const held = rule(health, "R1");
+  assert.deepEqual([held.action, held.windowsConfirmed, held.missingInputs], ["hold", 0, ["active_host_alerts"]]);
+  incidents.ownerActionErrorBudgetBurn7d = 0.51;
+  assert.match(rule(health, "R1").recommendation, /^Pause affected work/);
+  incidents.hostLimitAlerts7d = 4;
+  assert.match(rule(health, "R1").recommendation, /Shed discretionary host load/);
+  assert.equal(rule(health, "R1").action, "recommend");
 });
 
 test("R3 uses exact compute alone across both thresholds, including an observed zero baseline", (t) => {
@@ -148,6 +170,81 @@ test("R6 requires every gate to be observed, current and beyond its deadband", (
   assert.equal(stale.action, "hold");
   assert.deepEqual(stale.missingInputs, ["chief_p90_queue_wait", "verification_first_pass", "exact_real_compute_spend", "hub_share_trend"]);
 });
+
+const passingScaleInputs = {
+  p90QueueWaitMin: 10, hostUtilizationPct: 50, firstPassAcceptance: 0.8, perAgentIdentity: true, hubShareFlatOrFalling: true,
+};
+
+test("stale communication holds R2 and R6 even when their other inputs are available", (t) => {
+  const health = snapshot(t);
+  Object.assign(health.coordinationLoad, { status: "partial", routineDirectShare7d: 0.4, observedAt: now });
+  const options = { overrides: passingScaleInputs, exactDailyVs7dRatio: 1 };
+  assert.equal(rule(health, "R2", options).action, "warn");
+  assert.equal(rule(health, "R6", options).action, "warn");
+
+  health.coordinationLoad.status = "stale";
+  const r2 = rule(health, "R2", options);
+  const r6 = rule(health, "R6", options);
+  assert.deepEqual([r2.action, r2.windowsConfirmed, r2.missingInputs],
+    ["hold", 0, ["coordination_communication_feed", "chief_p90_queue_wait"]]);
+  assert.deepEqual([r6.action, r6.windowsConfirmed, r6.missingInputs],
+    ["hold", 0, ["chief_p90_queue_wait", "coordination_communication_feed", "hub_share_trend"]]);
+});
+
+test("historical spend holds R3 and R6", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const health = readControlModelHealth(store, { now, liveSpend: controlModelSpendFixture("2026-11-05T12:00:00.000Z") });
+  health.coordinationLoad.status = "partial";
+  assert.equal(health.costPerDeliverable.exactRealCompute.status, "stale");
+  for (const ruleId of ["R3", "R6"] as const) {
+    const result = rule(health, ruleId, { overrides: passingScaleInputs, exactDailyVs7dRatio: ruleId === "R3" ? 4 : 1 });
+    assert.deepEqual([result.action, result.windowsConfirmed, result.missingInputs, result.evidence["exactSpendRatio"]],
+      ["hold", 0, ["exact_real_compute_spend"], null]);
+  }
+});
+
+for (const failedRange of ["7d", "today"] as const) {
+  test(`a failed ${failedRange} refresh holds R3 and R6 with a recent cached observation`, async (t) => {
+    const store = PlatformStore.open(":memory:");
+    t.after(() => store.close());
+    const directory = mkdtempSync(join(tmpdir(), "ostrom-rule-spend-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const { tokenFile } = semonFixtureToken(directory);
+    const reports = controlModelSpendFixture(now);
+    let clock = Date.parse(now);
+    let failures = 0;
+    const client = createSemonSpendClient({
+      baseUrl: semonFixtureUrl, tokenFile, now: () => clock, fetcher: async (url) => {
+        const range = new URL(String(url)).searchParams.get("range");
+        if (range === failedRange && clock > Date.parse(now)) {
+          failures++;
+          return new Response(null, { status: 503 });
+        }
+        return Response.json(range === "today" ? reports.today : reports["7d"]);
+      },
+    });
+    const read = async () => {
+      const health = readControlModelHealth(store, { now: new Date(clock), liveSpend: await client.readBundle() });
+      health.coordinationLoad.status = "partial";
+      return health;
+    };
+    const options = { overrides: passingScaleInputs };
+    const fresh = await read();
+    assert.equal(rule(fresh, "R3").action, "warn");
+    assert.equal(rule(fresh, "R6", options).action, "no_change");
+    clock += 61_000;
+    const stale = await read();
+    const exact = stale.costPerDeliverable.exactRealCompute;
+    assert.equal(failures, 1);
+    assert.deepEqual([exact.status, exact.observedAt, exact.todayObservedAt], ["stale", now, now]);
+    for (const ruleId of ["R3", "R6"] as const) {
+      const result = rule(stale, ruleId, options);
+      assert.deepEqual([result.action, result.windowsConfirmed, result.missingInputs, result.evidence["exactSpendRatio"]],
+        ["hold", 0, ["exact_real_compute_spend"], null]);
+    }
+  });
+}
 
 test("R2–R6 warn in the first window, recommend in the second and reset after a hold", (t) => {
   const health = snapshot(t);
