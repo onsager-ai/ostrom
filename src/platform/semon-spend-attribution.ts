@@ -99,31 +99,51 @@ export function sumUsdRange(a: [number, number] | null, b: [number, number] | nu
   return a === null || b === null ? a ?? b : [a[0] + b[0], a[1] + b[1]];
 }
 
-export type CacheUnknownCost = Partial<Pick<SemonSpendV2["by_scope"][number],
-  "cache_unknown_usd_range" | "cache_unknown_tokens" | "cache_unknown_steps" | "usd_range">>;
+export type CacheUnknownCost = {
+  cache_unknown_usd_range?: CacheUnknownBand["usdRange"] | undefined;
+  cache_unknown_tokens?: CacheUnknownBand["tokens"] | undefined;
+  cache_unknown_steps?: CacheUnknownBand["steps"] | undefined;
+  usd_range?: CacheUnknownBand["usdRange"];
+};
+
+export function hasCacheUnknownFields(row: CacheUnknownCost): boolean {
+  return row.cache_unknown_usd_range !== undefined || row.cache_unknown_tokens !== undefined || row.cache_unknown_steps !== undefined;
+}
 
 export function cacheUnknownBand(row: CacheUnknownCost | undefined): CacheUnknownBand | null {
   const usdRange = row?.cache_unknown_usd_range ?? row?.usd_range ?? null;
-  const tokens = row?.cache_unknown_tokens ?? 0;
-  const steps = row?.cache_unknown_steps ?? 0;
-  return usdRange !== null || tokens > 0 || steps > 0 ? { usdRange, tokens, steps } : null;
+  const tokens = row?.cache_unknown_tokens ?? null;
+  const steps = row?.cache_unknown_steps ?? null;
+  return usdRange !== null || (tokens ?? 0) > 0 || (steps ?? 0) > 0 ? { usdRange, tokens, steps } : null;
+}
+
+export function todayCacheUnknownBand(report: SemonSpendV2): CacheUnknownBand | null {
+  if (hasCacheUnknownFields(report.totals.today)) return cacheUnknownBand(report.totals.today);
+  const { today_tokens: tokens, today_usd_range: usdRange } = report.digest.kiro_range;
+  return tokens > 0 || (usdRange !== null && usdRange[1] > 0) ? { usdRange, tokens, steps: null } : null;
 }
 
 export const emptyCacheUnknownCost = {
-  cache_unknown_usd_range: null as CacheUnknownBand["usdRange"], cache_unknown_tokens: 0, cache_unknown_steps: 0,
+  cache_unknown_usd_range: null as CacheUnknownBand["usdRange"],
+  cache_unknown_tokens: null as CacheUnknownBand["tokens"], cache_unknown_steps: null as CacheUnknownBand["steps"],
 };
 
 export function addCacheUnknownCost(total: typeof emptyCacheUnknownCost, row: CacheUnknownCost) {
   total.cache_unknown_usd_range = sumUsdRange(total.cache_unknown_usd_range, row.cache_unknown_usd_range ?? row.usd_range ?? null);
-  total.cache_unknown_tokens += row.cache_unknown_tokens ?? 0;
-  total.cache_unknown_steps += row.cache_unknown_steps ?? 0;
+  total.cache_unknown_tokens = sumNullable(total.cache_unknown_tokens, row.cache_unknown_tokens ?? null);
+  total.cache_unknown_steps = sumNullable(total.cache_unknown_steps, row.cache_unknown_steps ?? null);
 }
 
 export type SpendEstimate = CacheUnknownCost & { usd_est: number | null };
 
+export function knownCachePointUsd(row: SpendEstimate): number | null {
+  // Legacy ranged rows put the blended midpoint in usd_est.
+  return !hasCacheUnknownFields(row) && row.usd_range != null ? null : row.usd_est;
+}
+
 export function compareSpend(a: SpendEstimate, b: SpendEstimate) {
   const upper = (row: CacheUnknownCost) => (row.cache_unknown_usd_range ?? row.usd_range)?.[1] ?? -1;
-  return (b.usd_est ?? -1) - (a.usd_est ?? -1) || upper(b) - upper(a);
+  return (knownCachePointUsd(b) ?? -1) - (knownCachePointUsd(a) ?? -1) || upper(b) - upper(a);
 }
 
 export function aggregateLaneSpend(rows: SemonSpendV2["by_scope"], mapScopeToLane: ScopeLaneMapper) {
@@ -140,7 +160,7 @@ export function aggregateLaneSpend(rows: SemonSpendV2["by_scope"], mapScopeToLan
     total.priced_steps += row.priced_steps;
     total.unpriced_steps += row.unpriced_steps;
     total.total_tokens += row.total_tokens;
-    total.usd_est = sumNullable(total.usd_est, row.usd_est);
+    total.usd_est = sumNullable(total.usd_est, knownCachePointUsd(row));
     addCacheUnknownCost(total, row);
     total.prev_7d_daily_avg_usd = sumNullable(total.prev_7d_daily_avg_usd, row.prev_7d_daily_avg_usd);
     byLane.set(lane, total);

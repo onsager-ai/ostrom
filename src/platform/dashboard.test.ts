@@ -22,7 +22,7 @@ import type { DatedQualityAudit } from "./quality-audits.ts";
 import { parseSemonSpendV2, readSemonAnalytics } from "./semon-api.ts";
 import { controlModelSpendFixture } from "./control-model-health.fixture.ts";
 import { readControlModelHealth } from "./control-model-health.ts";
-import { semonCompletenessFixture, semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { legacySemonSpendV2Fixture, semonCompletenessFixture, semonSpendV2Fixture } from "./semon-api.fixture.ts";
 import { liveAnalyticsSpendDigest, liveDashboardSpend } from "./semon-spend-view.ts";
 import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
@@ -6736,7 +6736,7 @@ test("Analytics Cost shows cache-unknown usage separately across cards and keeps
   const now = "2026-12-04T12:00:00.000Z";
   const fixture = analyticsFixture(t, now);
   const report = parseSemonSpendV2(semonSpendV2Fixture(now));
-  async function showCost() {
+  async function showCost(report: ReturnType<typeof parseSemonSpendV2>) {
     const dashboardSpend = liveDashboardSpend({ today: report, "7d": report, "30d": report }, new Date(now));
     const digest = liveAnalyticsSpendDigest(report, ({ repo }) => repo ?? "unassigned");
     const semon = readSemonAnalytics(fixture.store, report);
@@ -6754,7 +6754,7 @@ test("Analytics Cost shows cache-unknown usage separately across cards and keeps
     return analyticsPanelsOf(browser.element("view"))[1]!;
   }
 
-  assert.doesNotMatch(previewText(await showCost()), /Cache-unknown (band|cost band):?|cache-unknown tokens/);
+  assert.doesNotMatch(previewText(await showCost(report)), /Cache-unknown (band|cost band):?|cache-unknown tokens/);
   const band = { cache_unknown_usd_range: [1.2, 4.8] as [number, number], cache_unknown_tokens: 1_234, cache_unknown_steps: 12 };
   const unrated = { cache_unknown_usd_range: null, cache_unknown_tokens: 24, cache_unknown_steps: 2 };
   Object.assign(report.totals.today, band);
@@ -6774,8 +6774,10 @@ test("Analytics Cost shows cache-unknown usage separately across cards and keeps
   report.by_harness_model = drivers.map(({ label, ...row }) => ({ ...model!, model: label, ...row }));
   report.by_route = drivers.map(({ label, ...row }) => ({ ...route!, route: label, ...row }));
 
-  const cost = await showCost();
-  const card = (title: string) => cost.querySelectorAll(".band").find((node) => node.querySelector("h2")?.textContent === title)!;
+  const cost = await showCost(report);
+  const findCard = (panel: typeof cost, title: string) => panel.querySelectorAll(".band")
+    .find((node) => node.querySelector("h2")?.textContent === title)!;
+  const card = (title: string) => findCard(cost, title);
   assert.match(previewText(card("Live Semon Spend & Pricing Coverage")),
     /Cache-unknown band · Today \$1\.20–\$4\.80 \(1,234 tokens · 12 steps\) · 24h Unpriced \(24 tokens · 2 steps\) · Excluded from metered totals/);
   assert.match(previewText(card("Cache-unknown cost band")),
@@ -6790,6 +6792,21 @@ test("Analytics Cost shows cache-unknown usage separately across cards and keeps
   const health = previewText(cost.querySelector(".data-health")!);
   assert.match(health, /Cache-unknown band: \$1\.20–\$4\.80 \(1,234 tokens · 12 steps · excluded from rollup total\)/);
   assert.match(health, /Cache-unknown: Unpriced \(24 tokens · 2 steps\)/);
+
+  const legacy = await showCost(parseSemonSpendV2(legacySemonSpendV2Fixture(now)));
+  const legacyCard = (title: string) => findCard(legacy, title);
+  assert.match(previewText(legacyCard("Cache-unknown cost band")),
+    /Today · \$0\.22–\$4\.02 \(12,000 tokens\) Prior 7d daily average · \$0\.50–\$2\.00 \(8,000 tokens\)/);
+  assert.match(previewText(legacyCard("Live Semon Spend & Pricing Coverage")),
+    /Today \$6\.00 Metered exact USD since midnight UTC Cache-unknown band · Today \$0\.22–\$4\.02 \(12,000 tokens\)/);
+  assert.match(previewText(legacy.querySelector(".data-health")!),
+    /Cache-unknown band: \$0\.22–\$4\.02 \(12,000 tokens · excluded from rollup total\)/);
+  for (const title of ["Spend by Lane", "Top Models", "By Route & Access"]) {
+    const [row] = legacyCard(title).querySelectorAll(".analytics-row").map(previewText);
+    assert.match(row!, /\$0\.22–\$4\.02 \(cache unknown\)(?: 1 call)?$/);
+    assert.doesNotMatch(row!, /\$2\.12|%|Unavailable/);
+  }
+  assert.doesNotMatch(previewText(legacy), /Today · None|\b0 steps/);
 });
 
 test("Analytics Quality shows dated audits only when populated", async () => {

@@ -4330,9 +4330,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     ];
   }
   const moneyRange = ([low, high]) => `${money(low)}–${money(high)}`;
+  function cacheUnknownBandCounts({ usdRange, tokens, steps }) {
+    return [
+      tokens != null && (tokens > 0 || usdRange != null) ? `${number(tokens)} tokens` : null,
+      steps != null ? `${number(steps)} steps` : null,
+    ].filter(Boolean);
+  }
   function cacheUnknownBandText({ usdRange, tokens, steps }, excluded = "") {
-    const usage = `${number(tokens)} tokens · ${number(steps)} steps`;
-    return `${usdRange == null ? "Unpriced" : moneyRange(usdRange)} (${usage}${excluded})`;
+    const usage = [...cacheUnknownBandCounts({ usdRange, tokens, steps }), excluded].filter(Boolean).join(" · ");
+    return `${usdRange == null ? "Unpriced" : moneyRange(usdRange)}${usage ? ` (${usage})` : ""}`;
   }
   function analyticsSpendHealth(estimate, sourceFreshness) {
     const now = Date.now();
@@ -4350,7 +4356,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         spendObservationLabel(estimate, usdEst === null ? null : observedAt, now)].filter(Boolean).join(" · ")),
         el("strong", spendMoney(usdEst), "rollup-amount"),
         ...(band ? [note(`${band.usdRange == null ? "Cache-unknown" : "Cache-unknown band"}: ${cacheUnknownBandText(
-          band, band.usdRange == null ? "" : " · excluded from rollup total",
+          band, band.usdRange == null ? "" : "excluded from rollup total",
         )}`)] : []),
         ...(mix ? [note(mix)] : []));
     });
@@ -4408,7 +4414,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       && !dashboard?.sourceFreshness?.some(({ group }) => group === "semon")
       && !data?.snapshots?.length && !data?.tasks && !data?.spend && !data?.checkpoints && !data?.completeness && !data?.pilotAttempts;
   }
-  function liveSemonSpend(semonResult, notConnected) {
+  function liveSemonSpend(semonResult, notConnected, todayBand) {
     if (notConnected) return analyticsCard("Semon · Not connected (optional)");
     const title = "Live Semon Spend & Pricing Coverage";
     const spend = semonResult.data?.spend;
@@ -4427,8 +4433,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const last24h = spend.totals["24h"]?.metered_exact_usd;
     const today = spend.totals.today?.metered_exact_usd;
     const bands = [["Today", spend.totals.today], ["24h", spend.totals["24h"]]].flatMap(([label, row]) => {
-      const { cache_unknown_usd_range: usdRange, cache_unknown_tokens: tokens = 0, cache_unknown_steps: steps = 0 } = row ?? {};
-      return usdRange != null || tokens > 0 || steps > 0 ? [`${label} ${cacheUnknownBandText({ usdRange, tokens, steps })}`] : [];
+      const { cache_unknown_usd_range: usdRange, cache_unknown_tokens: tokens, cache_unknown_steps: steps } = row ?? {};
+      const band = usdRange != null || tokens > 0 || steps > 0 ? { usdRange, tokens, steps }
+        : label === "Today" && usdRange === undefined && tokens === undefined && steps === undefined ? todayBand : null;
+      return band ? [`${label} ${cacheUnknownBandText(band)}`] : [];
     });
     return analyticsCard(title,
       group("div", "stack live-semon-spend analytics-detail-row",
@@ -4524,7 +4532,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           ? `Of all digest tokens priced by any method${exactShare ? ` · ${exactShare}` : ""} · ${digestWindow}${digestLabel ? " · " + digestLabel : ""}`
           : pricedShare === null ? "" : `Of all recorded steps priced · ${rangeScope}`, { badge: pricedShare === null ? null : pricingBadge })),
       ...(notConnected || semonResult.unavailable || (!semonResult.missing && semonResult.data)
-        ? [liveSemonSpend(semonResult, notConnected)] : []),
+        ? [liveSemonSpend(semonResult, notConnected, estimate.windows.find(({ key }) => key === "today")?.cacheUnknownBand)] : []),
       analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
       ...(costDelta?.comparisonBasis === "semon_window" ? [analyticsComparisonNote(factory, costDelta, comparisonZone)]

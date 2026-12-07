@@ -669,14 +669,14 @@ export type FactoryResponse = FactoryRangeMetrics & { sourceFreshness: SourceFre
 
 export interface CacheUnknownBand {
   usdRange: [number, number] | null;
-  tokens: number;
-  steps: number;
+  tokens: number | null;
+  steps: number | null;
 }
 
 interface AnalyticsCacheUnknownFields {
   cacheUnknownUsdRange?: CacheUnknownBand["usdRange"];
-  cacheUnknownTokens?: number;
-  cacheUnknownSteps?: number;
+  cacheUnknownTokens?: CacheUnknownBand["tokens"];
+  cacheUnknownSteps?: CacheUnknownBand["steps"];
 }
 
 export interface AnalyticsSpendDigest {
