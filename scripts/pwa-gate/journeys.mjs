@@ -742,7 +742,7 @@ async function v32Surfaces(page, { phone }) {
 async function navigationRule(page, { phone }) {
   const roots = [
     ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics"],
-    ["#analytics/cost", "Analytics"], ["#analytics/quality", "Analytics"],
+    ["#analytics/cost", "Analytics"], ["#analytics/quality", "Analytics"], ["#analytics/health", "Analytics"],
     ["#system", "System & Health"], ["#decisions", "Decisions"], ["#orchestration", "Orchestration"],
     ["#control", "Control"], ["#control/pairing", "Control"], ["#control/audit", "Control"],
     ["#settings", "Settings"],

@@ -19,6 +19,8 @@ import type { SourceFreshness } from "./freshness.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
+import { controlModelSpendFixture } from "./control-model-health.fixture.ts";
+import { readControlModelHealth } from "./control-model-health.ts";
 import type { readSemonAnalytics } from "./semon-api.ts";
 import { semonCompletenessFixture } from "./semon-api.fixture.ts";
 import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
@@ -2458,7 +2460,7 @@ const analyticsTabsOf = (view: PreviewTestElement) =>
 const analyticsPanelsOf = (view: PreviewTestElement) =>
   previewNodes(view).filter(({ attrs }) => attrs.get("role") === "tabpanel");
 
-test("Analytics switches between four accessible panels with shared range controls and no spend on Delivery", async () => {
+test("Analytics switches between five accessible panels with shared range controls and no spend on Delivery", async () => {
   const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#analytics" });
   await browserTurn();
   const view = browser.element("view");
@@ -2468,7 +2470,7 @@ test("Analytics switches between four accessible panels with shared range contro
   assert.equal(switcher?.attrs.get("role"), "tablist");
   const tabs = analyticsTabsOf(view);
   const panels = analyticsPanelsOf(view);
-  assert.deepEqual(tabs.map((tab) => tab.attrs.get("aria-label")), ["Delivery", "Cost", "Quality", "Adoption"]);
+  assert.deepEqual(tabs.map((tab) => tab.attrs.get("aria-label")), ["Delivery", "Cost", "Quality", "Adoption", "Health"]);
   const activate = (index: number) => {
     assert.deepEqual(tabs.map(({ attrs }) => attrs.get("aria-selected")), tabs.map((_, i) => String(i === index)));
     assert.deepEqual(panels.map(({ hidden }) => hidden), panels.map((_, i) => i !== index));
@@ -2503,14 +2505,15 @@ test("Analytics switches between four accessible panels with shared range contro
   assert.deepEqual(cost.querySelectorAll(".analytics-multiple").map(({ dataset }) => dataset.metric), ["pricedUsd", "costPerGoalDone"]);
   assert.match(previewText(cost), /Metered Spend Unavailable.*Cost per goal done Unavailable/);
   assert.doesNotMatch(previewText(cost), /Drivers|Overview|Normalized/);
-  for (const index of [2, 3, 0]) {
+  for (const index of [2, 3, 4, 0]) {
     tabs[index]?.events.get("click")?.();
     activate(index);
+    if (index === 4) assert.equal(browser.hash, "#analytics/health");
   }
 
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   assert.match(html, /\.analytics-switch-sticky \{[^}]*position: sticky; top: var\(--analytics-top\); z-index: 4; background: var\(--canvas\)/);
-  assert.match(html, /\.analytics-switch \{[^}]*grid-template-columns: repeat\(4, minmax\(44px, 1fr\)\)/);
+  assert.match(html, /\.analytics-switch \{[^}]*grid-template-columns: repeat\(5, minmax\(44px, 1fr\)\)/);
   assert.match(html, /\.analytics-switch button \{[^}]*min-width: 44px; min-height: 44px; font-size: 15px/);
   assert.doesNotMatch(html, /analytics-mobile-bar/);
   assert.match(html, /<header class="topbar">[^]*?<div id="analytics-topbar-view"[^]*?<div id="analytics-topbar-controls"[^]*?<\/header>/);
@@ -2835,7 +2838,7 @@ test("Lane Detail and Checkpoint clear their own selections without remounting",
 test("phone title menus contain only the views of their own page", async () => {
   const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#home", mobile: true });
   for (const [hash, id, labels, tabs] of [
-    ["#analytics", "analytics-mobile-tabs", ["Delivery", "Cost", "Quality", "Adoption"], ["", "cost", "quality", "adoption"]],
+    ["#analytics", "analytics-mobile-tabs", ["Delivery", "Cost", "Quality", "Adoption", "Health"], ["", "cost", "quality", "adoption", "health"]],
     ["#system", "system-mobile-sections", ["Hosts", "Alerts & Friction", "Activity", "Digest"], ["", "alerts", "activity", "digest"]],
   ] as const) {
     browser.navigate(hash);
@@ -2852,7 +2855,8 @@ test("phone title menus contain only the views of their own page", async () => {
     for (const [index, item] of views.entries()) {
       topbar.querySelector(".analytics-picker-btn")!.events.get("click")?.();
       item.events.get("click")?.();
-      assert.equal(browser.hash, tabs[index] ? `${hash}?tab=${tabs[index]}` : hash);
+      const tab = tabs[index];
+      assert.equal(browser.hash, tab === "health" ? "#analytics/health" : tab ? `${hash}?tab=${tab}` : hash);
     }
   }
 });
@@ -7341,7 +7345,7 @@ test("Analytics cards each name the data source and age independently", async ()
   await browserTurn();
   assert.deepEqual(metadata(), [
     "Updated 5h ago · stale · GitHub", "Updated 19m ago · Semon", "Updated 5h ago · stale · GitHub",
-    "Updated 12m ago · Adoption collectors",
+    "Updated 12m ago · Adoption collectors", "",
   ]);
 });
 
@@ -8231,5 +8235,47 @@ test("spend views preserve each backing source's observation time and availabili
         }
       }
     });
+  }
+});
+
+test("Analytics Health renders five measures, distinct cost classes, observations, and gaps", async (t) => {
+  const now = "2026-12-05T12:00:00.000Z";
+  const fixture = analyticsFixture(t, now);
+  const data = readControlModelHealth(fixture.store, { now, liveSpend: controlModelSpendFixture(now) });
+  const path = "/v1/control-model/health";
+  const browser = await previewFunctions(true, (url) => url === path ? data : fixture.responseFor(url),
+    { hash: "#analytics/health", mobile: true, globals: fixture.globals });
+  await browserTurn();
+  const view = browser.element("view");
+  const panel = analyticsPanelsOf(view)[4]!;
+  assert.equal(panel.hidden, false);
+  const cards = panel.querySelectorAll(".band");
+  assert.deepEqual(cards.map((card) => card.querySelector("h2")?.textContent), [
+    "System Health (Shadow)", "Cost per accepted deliverable", "Quality", "Throughput", "Delivery flow", "Coordination load",
+  ]);
+  assert.match(previewText(cards[0]!), /Shadow mode · Read-only · No actuation.*Known signal gaps.*Per-agent identity.*Semon rework-to-deliverable join/);
+  assert.equal(cards[0]?.querySelector("time")?.getAttribute("datetime"), now);
+  const [exact, plan, proxy] = cards[1]!.querySelectorAll(".health-money-row").map(previewText);
+  assert.match(exact!, /Exact real compute.*\$6\.00\/PR.*live/);
+  assert.match(plan!, /Subscription list-price shadow.*\$10\.00\/PR.*partial/);
+  assert.equal(proxy, "Proxy & cache-unknown band band held after 3 QA fails on legacy-producer rollups missing");
+  assert.doesNotMatch(previewText(cards[1]!), /\$16\.00\/PR/);
+  assert.match(previewText(cards[1]!), /Semon \/api\/analytics\/spend.*observed just now.*fleet-wide accepted-deliverable denominator/);
+  const pills = panel.querySelectorAll(".pill");
+  assert.deepEqual(pills.filter((item) => item.classList.contains("good")).map(previewText), ["live"]);
+  assert(pills.some((item) => item.classList.contains("warn") && item.textContent === "missing"));
+
+  const unavailable = await previewFunctions(true, fixture.responseFor, {
+    hash: "#analytics/health", globals: fixture.globals,
+    respond: (url) => url === path ? { ok: false, status: 503, json: () => ({ error: "Unavailable" }) } : undefined,
+  });
+  await browserTurn();
+  const unavailableView = unavailable.element("view");
+  const panels = analyticsPanelsOf(unavailableView);
+  assert.match(previewText(panels[4]!), /System health readout unavailable/);
+  for (const [index, label] of [[0, /Interactions \/ merged PR/], [1, /Metered Spend/], [2, /Feedback Loops/], [3, /Adoption/]] as const) {
+    analyticsTabsOf(unavailableView)[index]?.events.get("click")?.();
+    assert.equal(panels[index]?.hidden, false);
+    assert.match(previewText(panels[index]!), label);
   }
 });

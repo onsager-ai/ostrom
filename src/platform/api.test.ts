@@ -15,6 +15,7 @@ import { dispatchPlatformRequest, PlatformApiClient, PlatformApiError, startPlat
 import { availabilityReader } from "./availability.ts";
 import { loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
 import { unknownBuild } from "./build.ts";
+import { expectedHeldEstimates } from "./control-model-health.fixture.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
 import type { generateOwnerDigest } from "./digest.ts";
 import type { SourceFreshness } from "./freshness.ts";
@@ -34,7 +35,7 @@ import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-co
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
-import type { AdoptionDetail, AdoptionSummary, Announcement, CalendarZone, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, LaneCheckpoint, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
+import type { AdoptionDetail, AdoptionSummary, Announcement, CalendarZone, ControlModelHealthSnapshot, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, LaneCheckpoint, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -93,11 +94,13 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
     dashboard: "/v1/dashboard?tz=Asia%2FShanghai", factory: "/v1/factory?range=7d", analytics: "/v1/analytics/summary",
     semon: "/v1/semon/analytics", team: "/v1/spend/summary?period=weekly&includeLanes=true",
     health: "/v1/health/summary", lane: "/v1/lanes/example/detail", digest: "/v1/digest?window=13:00Z",
-    compact: "/v1/health/summary?compact=true", monthly: "/v1/spend/summary?period=monthly&includeLanes=true",
+    controlModel: "/v1/control-model/health", compact: "/v1/health/summary?compact=true", monthly: "/v1/spend/summary?period=monthly&includeLanes=true",
   };
   const readAll = async () => Object.fromEntries(await Promise.all(Object.entries(targets)
     .map(async ([name, path]) => [name, await get<Record<string, any>>(path)])));
   const cold = await readAll();
+  assert.equal(cold.controlModel?.costPerDeliverable.status, "missing");
+  assert.deepEqual(cold.controlModel?.costPerDeliverable.proxyAndRangeEstimates, expectedHeldEstimates);
   assert(cold.dashboard?.spend.windows.every(({ usdEst }: DashboardSpendWindow) => usdEst === null));
   assert.equal(cold.dashboard?.spend.observedAt, undefined);
   assert.equal(cold.factory?.todayPricedUsd, null);
@@ -119,6 +122,15 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   publish();
   // Join the background reads that outlived the cold HTTP responses.
   const warm = await readAll();
+  assert.equal(warm.controlModel?.mode, "shadow_readout");
+  assert.equal(warm.controlModel?.actuationEnabled, false);
+  const cost = warm.controlModel?.costPerDeliverable as ControlModelHealthSnapshot["costPerDeliverable"];
+  assert.deepEqual([cost.exactRealCompute.status, cost.exactRealCompute.usd7d, cost.exactRealCompute.usdToday], ["live", 44, 0]);
+  assert.deepEqual([cost.flatSubscriptionShadow.status, cost.flatSubscriptionShadow.listUsd7d, cost.flatSubscriptionShadow.listUsdToday],
+    ["partial", 2, 2]);
+  assert.deepEqual(cost.proxyAndRangeEstimates, expectedHeldEstimates);
+  assert.equal(warm.controlModel?.costPerDeliverable.observedAt, weeklyAt);
+  assert.equal(warm.controlModel?.coordinationLoad.status, "missing");
   assert.equal(warm.dashboard?.spend.observedAt, at);
   assert.equal(warm.dashboard?.timeZone, "Asia/Shanghai");
   assert.equal(warm.dashboard?.spend.windows.find(({ key }: DashboardSpendWindow) => key === "yesterday").usdEst, 0);
@@ -189,6 +201,21 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.equal(unpricedHour?.partial, true);
   assert.equal(unpricedHour?.pricedUsd, null);
   assert.equal(unpricedHour?.spendObservedAt, null);
+
+  store.upsertGitHubMergedPrs([{ repository: "example-org/health-fixture", number: 1, mergedAt: at }]);
+  const cli = async (...flags: string[]) => {
+    let output = "";
+    const code = await runOstromCli(["--socket", socketPath, "control-model", "health", ...flags], {
+      stdout: { write: (text) => { output += text; } },
+    });
+    assert.equal(code, 0);
+    return output;
+  };
+  const text = await cli();
+  assert.match(text, /exact real \[live\] \$44\.00\/PR · flat-plan shadow \[partial\] \$2\.00\/PR · proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups/);
+  assert.doesNotMatch(text, /\$46\.00\/PR/);
+  const json = JSON.parse(await cli("--json")) as ControlModelHealthSnapshot;
+  assert.deepEqual(json.costPerDeliverable.proxyAndRangeEstimates, expectedHeldEstimates);
 });
 
 test("live Factory and Analytics spend respect rolling and custom range boundaries", async (t) => {
@@ -352,6 +379,32 @@ async function fixture(
   });
   return { store, socketPath, client: new PlatformApiClient(socketPath) };
 }
+
+test("whole-system health is read-only and available through the CLI as text and JSON", async (t) => {
+  const { client, socketPath, store } = await fixture(t, undefined, {});
+  const path = "/v1/control-model/health";
+  const health = await client.request<ControlModelHealthSnapshot>("GET", path);
+  assert.deepEqual(health.costPerDeliverable.proxyAndRangeEstimates, expectedHeldEstimates);
+  assert.equal(health["mode"], "shadow_readout");
+  assert.equal(health["actuationEnabled"], false);
+  assert.equal(health["windowDays"], 7);
+  await assert.rejects(client.request("POST", path, {}), { status: 404 });
+  assert.deepEqual(store.listOperatorAudit(), []);
+
+  const cli = async (...flags: string[]) => {
+    let output = "";
+    const code = await runOstromCli(["--socket", socketPath, "control-model", "health", ...flags], {
+      stdout: { write: (text) => { output += text; } },
+    });
+    assert.equal(code, 0);
+    return output;
+  };
+  assert.match(await cli(), /shadow · read-only · no actuation[\s\S]*Cost \/ merged PR \(7d\) \[missing\][\s\S]*proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups[\s\S]*Coordination load \[missing\]/);
+  const json = JSON.parse(await cli("--json")) as typeof health;
+  // Locally queried measures use the snapshot's own timestamp.
+  const normalize = (snapshot: typeof health) => JSON.stringify(snapshot).replaceAll(String(snapshot["generatedAt"]), "<snapshot time>");
+  assert.equal(normalize(json), normalize(health));
+});
 
 test("Semon sync stays on the private socket and reports configuration and upstream failures", async (t) => {
   const calls: string[] = [];

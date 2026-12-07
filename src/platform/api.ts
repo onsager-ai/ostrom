@@ -18,6 +18,7 @@ import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeS
 import { loadOrCreateServerSigningKey, sha256Hex } from "./connector-protocol.ts";
 import { defaultConnectorT3TokenPath } from "./config.ts";
 import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.ts";
+import { readControlModelHealth } from "./control-model-health.ts";
 import { startDecisionOutbox } from "./decision-outbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { GoalDriftConfigError, GoalDriftJudgeError, runGoalDriftAudit } from "./goal-drift.ts";
@@ -657,12 +658,20 @@ async function dispatch(
     const data = bundle === undefined ? cachedRead(store, route, query, project) : project();
     return ok({ ...data, generatedAt, availability, hostMetrics, build: readouts.build, sourceFreshness: [...data.sourceFreshness, qualityAuditFreshness(qualityAudits, now)] });
   }
+  if (get && route === "/v1/control-model/health") {
+    const now = new Date();
+    const [liveSpend, hostMetrics] = await Promise.all([semonSpend?.readBundle(), readouts.readHostMetrics(now)]);
+    return ok(readControlModelHealth(store, { now, liveSpend, hostMetrics }));
+  }
   if (get && route === "/v1/digest") {
     const window = query.get("window") ?? "01:00Z";
     if (!isDigestWindow(window)) throw new PlatformValidationError("invalid digest window");
-    const liveSpend = await semonSpend?.readBundle();
-    return ok(generateOwnerDigest(store, { window, now: new Date(), digestMergeOwners: store.displayConfig.digestMergeOwners, repoAliases,
-      ...(liveSpend !== undefined && { liveSpend }) }));
+    const now = new Date();
+    const [liveSpend, hostMetrics] = await Promise.all([
+      semonSpend?.readBundle(), window === "weekly" ? null : readouts.readHostMetrics(now),
+    ]);
+    return ok(generateOwnerDigest(store, { window, now, liveSpend, hostMetrics,
+      digestMergeOwners: store.displayConfig.digestMergeOwners, repoAliases }));
   }
   if (post && route === "/v1/checkpoints/self") {
     const input = await body<AddCheckpointInput & { callerThread: string; laneSlug?: string }>();

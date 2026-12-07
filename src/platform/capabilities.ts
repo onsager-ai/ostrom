@@ -24,6 +24,7 @@ export const scopedExceptions = {
   E16: { surface: "Native iOS M1 preview", reason: "The read-only preview is paused and excluded from active UI coverage." },
   E17: { surface: "Host-local CLI collectors", reason: "CAP-40, CAP-45 and CAP-48 depend on local commands or files. There is no HTTP or MCP trigger for the complete operation." },
   E18: { surface: "Hayek guest Deep Request intake and status", reason: "The Hayek portal calls these HTTP endpoints with its Cloudflare Access service token. The owner reviews the resulting card in the decision inbox." },
+  E19: { surface: "System health shadow readout", reason: "The readout is available through authenticated HTTP, CLI, and the dashboard." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
@@ -31,7 +32,7 @@ export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy
 export type ExceptionId = keyof typeof scopedExceptions;
 interface ScopedException { exception: ExceptionId; reason: string }
 type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
-export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7}${Digit}` | `CAP-8${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`;
+export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7}${Digit}` | `CAP-8${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`;
 export type CapabilityMethod = "GET" | "POST" | "PUT" | "PATCH";
 type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "operator_socket" | "verified_owner" | "hayek_service_token";
 
@@ -512,6 +513,10 @@ export const capabilities: readonly Capability[] = [
     hayekServiceOnly, { method: "GET", path: `${hayekDeepRequestsPath}/:request_id` },
     { status: "not_applicable", ...hayekServiceOnly },
     schema({ request_id: { ...str, maxLength: 128 } }, ["request_id"]), hayekServiceOnly),
+  capability("CAP-88", "control_model_health", "Semon & Factory", "read", "authenticated_reader",
+    "Read the whole-system health snapshot in shadow mode.",
+    cli("control-model health", 0, "", "control-model health [--json]", { remote: true }), { method: "GET", path: "/v1/control-model/health" },
+    { surface: "Analytics Health tab" }, schema({}), { exception: "E19", reason: scopedExceptions.E19.reason }),
 ];
 
 interface LifecycleCommand {
