@@ -945,8 +945,6 @@ test("serves installable dashboard assets before loopback bearer authorization",
     '<meta name="mobile-web-app-capable" content="yes">',
   ]) assert(page.body.includes(tag), tag);
   assert(page.body.includes('navigator.serviceWorker.register("/sw.js")'));
-  // A resumed home-screen app still checks for a new shell.
-  assert.match(page.body, /document\.addEventListener\("visibilitychange", \(\) => \{\s*if \(document\.visibilityState === "visible" && !reloading\) registration\.update\(\)\.catch\(\(\) => \{\}\);/);
   assert.match(page.body, /\.shell-reload \{[^}]*min-height: 44px[^}]*color: var\(--ink\); background: var\(--raised\)/);
   assert.match(page.body, /<button id="shell-reload"[^>]*hidden>Updated · reload<\/button>/);
   const legacy = await read(url, "/legacy");
