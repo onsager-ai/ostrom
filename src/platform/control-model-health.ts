@@ -82,9 +82,13 @@ function readHealthSignals(store: PlatformStore, { now, liveSpend, hostMetrics }
   const todayRefreshStale = liveSpend?.stale?.today === true;
   const weekStale = weekRefreshStale || (weekObservedAt !== null && isOlderThan2h(weekObservedAt, asOf));
   const todayStale = todayRefreshStale || (todayObservedAt !== null && isOlderThan2h(todayObservedAt, asOf));
-  const spendStale = weekReport ? weekStale : todayStale;
+  const spendStale = weekStale || todayStale;
   const exactUsd7d = weekSpend?.metered_exact_usd ?? null;
+  const exactUsdToday = todaySpend?.metered_exact_usd ?? null;
   const listUsd7d = weekSpend?.antigravity_list_usd ?? null;
+  const listUsdToday = todaySpend?.antigravity_list_usd ?? null;
+  const exactWeekStatus = exactUsd7d === null ? "missing" : weekStale ? "stale" : "live";
+  const flatWeekStatus = listUsd7d === null ? "missing" : weekStale ? "stale" : "partial";
   const plan = livePlanSpend(todayReport ?? weekReport ?? null);
   const pricing = todayReport?.pricing_coverage.today;
 
@@ -110,8 +114,8 @@ function readHealthSignals(store: PlatformStore, { now, liveSpend, hostMetrics }
     }
     return stale ? staleGap(`${period} Semon spend`, observedAt) : "";
   };
-  const weekSpendGap = spendGap("Seven-day", weekRefreshStale, weekStale, weekObservedAt);
-  const todaySpendGap = spendGap("Today's", todayRefreshStale, todayStale, todayObservedAt);
+  const spendGaps = spendGap("Seven-day", weekRefreshStale, weekStale, weekObservedAt)
+    + spendGap("Today's", todayRefreshStale, todayStale, todayObservedAt);
   const tasksGap = tasksStale ? staleGap("The synced Semon task snapshot", tasksObservedAt) : "";
   const hostAlertsGap = hostAlertsStale ? staleGap("The host alert feed", hostAlertsObservedAt) : "";
 
@@ -133,34 +137,39 @@ function readHealthSignals(store: PlatformStore, { now, liveSpend, hostMetrics }
     ],
     costPerDeliverable: {
       ...counts,
-      status: !(weekReport || todayReport) ? "missing" : spendStale ? "stale" : "partial",
+      status: spendStale ? "stale" : weekReport || todayReport ? "partial" : "missing",
       source: `${spendSource} + Ostrom Factory + synced Semon tasks`,
       observedAt: spendObservedAt,
-      gap: (weekReport ? weekSpendGap : todaySpendGap)
+      gap: spendGaps
         + (!weekReport ? "Seven-day live Semon spend is unavailable. The fleet-wide accepted-deliverable denominator is missing."
           : "The fleet-wide accepted-deliverable denominator is missing. PRs and goals are counted separately."),
       exactRealCompute: {
         usd7d: exactUsd7d,
-        usdToday: todaySpend?.metered_exact_usd ?? null,
-        todayObservedAt,
+        usdToday: exactUsdToday,
         ...perUnit(exactUsd7d),
-        status: weekRefreshStale || todayStale ? "stale" : exactUsd7d === null ? "missing" : weekStale ? "stale" : "live",
+        status: weekRefreshStale || todayStale ? "stale" : exactWeekStatus,
+        weekStatus: exactWeekStatus,
+        todayStatus: exactUsdToday === null ? "missing" : todayStale ? "stale" : "live",
         source: `${spendSource} (metered_exact_usd)`,
         observedAt: weekObservedAt,
-        gap: weekSpendGap + todaySpendGap + (exactUsd7d === null ? "Seven-day live Semon spend is unavailable."
+        todayObservedAt,
+        gap: spendGaps + (exactUsd7d === null ? "Seven-day live Semon spend is unavailable."
           : "Fleet-wide accepted-unit denominator beyond merged PRs and goals is not unified yet."),
       },
       flatSubscriptionShadow: {
         listUsd7d,
-        listUsdToday: todaySpend?.antigravity_list_usd ?? null,
+        listUsdToday,
         ...perUnit(listUsd7d),
         recordedPlanName: plan?.planName ?? null,
         recordedPlanMonthlyUsd: plan?.monthlyUsd ?? null,
         recordedPlanDailyUsd: plan?.dailyUsd ?? null,
-        status: weekRefreshStale ? "stale" : listUsd7d === null ? "missing" : weekStale ? "stale" : "partial",
+        status: weekRefreshStale || todayStale ? "stale" : flatWeekStatus,
+        weekStatus: flatWeekStatus,
+        todayStatus: listUsdToday === null ? "missing" : todayStale ? "stale" : "partial",
         source: `${spendSource} (antigravity_list_usd + subscription_plans)`,
         observedAt: spendObservedAt,
-        gap: weekSpendGap + "Notional list-price valuation of flat-plan usage (zero marginal cash); kept separate from exact real compute.",
+        todayObservedAt,
+        gap: spendGaps + "Notional list-price valuation of flat-plan usage (zero marginal cash); kept separate from exact real compute.",
       },
       proxyAndRangeEstimates: {
         proxyUsd7d: null,
@@ -325,8 +334,8 @@ export function summarizeControlModelHealth(health: ControlModelHealthSnapshot) 
   const usd = (value: number | null) => value === null ? "—" : `$${value.toFixed(2)}`;
   const perPr = (value: number | null) => value === null ? "—/PR" : `${usd(value)}/PR`;
   const feeds = [
-    ["seven-day Semon spend", exact.status, exact.observedAt],
-    ["today's Semon spend", exact.status === "missing" && cost.status === "stale" ? "stale" : "partial", cost.observedAt],
+    ["seven-day Semon spend", exact.weekStatus, exact.observedAt],
+    ["today's Semon spend", exact.todayStatus === "stale" ? "stale" : "partial", exact.todayObservedAt],
     ["synced Semon tasks", throughput.tasksStatus, throughput.tasksObservedAt],
     ["synced communication", coordination.status, coordination.observedAt],
     ["host alerts", quality.incidents.activeHostAlerts === null ? "missing" : quality.incidents.status, quality.incidents.observedAt],

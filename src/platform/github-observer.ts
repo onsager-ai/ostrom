@@ -8,14 +8,133 @@ import type { GitHubMergedPrInput, GitHubPrObservation } from "./types.ts";
 const exec = promisify(execFile);
 type ReadGitHub = (path: string) => Promise<unknown>;
 
-async function readGitHub(path: string): Promise<unknown> {
-  const args = ["api", "--hostname", "github.com", "-H", "X-GitHub-Api-Version: 2022-11-28", "--method", "GET", path];
-  const { stdout } = await exec("gh", args, {
-    timeout: 5_000, maxBuffer: 16 * 1024 * 1024,
-    env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_DEBUG: "" },
+async function loadGitHubToken(): Promise<string> {
+  const envToken = process.env["GH_TOKEN"]?.trim() || process.env["GITHUB_TOKEN"]?.trim();
+  if (envToken) return envToken;
+  const { stdout } = await exec("gh", ["auth", "token", "--hostname", "github.com"], {
+    timeout: 5_000, maxBuffer: 16 * 1024,
+    env: { ...process.env, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, GH_PROMPT_DISABLED: "1", GH_DEBUG: "" },
   });
-  return JSON.parse(stdout) as unknown;
+  return stdout;
 }
+
+export function createGitHubReader({
+  fetcher = fetch, getToken = loadGitHubToken, maxCacheEntries = 512,
+  now = Date.now, failureCooldownMs = 5 * 60_000,
+}: {
+  fetcher?: typeof fetch;
+  getToken?: () => string | Promise<string>;
+  maxCacheEntries?: number;
+  now?: () => number;
+  failureCooldownMs?: number;
+} = {}) {
+  if (!Number.isSafeInteger(maxCacheEntries) || maxCacheEntries < 0) throw new RangeError("invalid GitHub cache size");
+  const cache = new Map<string, { etag: string; body: unknown }>();
+  let tokenPromise: Promise<string> | undefined;
+  let failedUntilMs: number | undefined;
+
+  async function loadToken(): Promise<string> {
+    try {
+      const token = (await getToken()).trim();
+      if (token) return token;
+    } catch {
+      // Credential lookup errors can include subprocess output.
+    }
+    throw new Error("GitHub authentication token unavailable");
+  }
+
+  function getAuth(): Promise<string> {
+    if (tokenPromise) return tokenPromise;
+    if (failedUntilMs !== undefined && now() < failedUntilMs) {
+      throw new Error("GitHub authentication token unavailable");
+    }
+    failedUntilMs = undefined;
+    tokenPromise = loadToken().catch((error: unknown) => {
+      failedUntilMs = now() + failureCooldownMs;
+      tokenPromise = undefined;
+      throw error;
+    });
+    return tokenPromise;
+  }
+
+  async function request(path: string, auth: Promise<string>, signal?: AbortSignal) {
+    const token = await auth;
+    const cached = tokenPromise === auth ? cache.get(path) : undefined;
+    const timeout = AbortSignal.timeout(5_000);
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    try {
+      requestSignal.throwIfAborted();
+      const response = await fetcher(`https://api.github.com/${path}`, {
+        headers: {
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "ostrom-platform",
+          Authorization: `Bearer ${token}`,
+          ...(cached ? { "If-None-Match": cached.etag } : {}),
+        },
+        signal: requestSignal,
+        redirect: "manual",
+      });
+      return { response, cached };
+    } catch {
+      throw new Error("GitHub API request failed");
+    }
+  }
+
+  return async function read(path: string, signal?: AbortSignal): Promise<unknown> {
+    const endpoint = path.replace(/^\/+/, "");
+    if (!endpoint || path.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(endpoint) || /[\s\\#]/.test(endpoint)) {
+      throw new Error("invalid GitHub API path");
+    }
+    if (signal?.aborted) throw new Error("GitHub API request failed");
+
+    let auth = getAuth();
+    let { response, cached } = await request(endpoint, auth, signal);
+    if (response.status === 401) {
+      await response.body?.cancel().catch(() => {});
+      if (signal?.aborted) throw new Error("GitHub API request failed");
+      if (tokenPromise === auth) {
+        // Cached representations belong to the credential that fetched them.
+        cache.clear();
+        tokenPromise = undefined;
+      }
+      auth = getAuth();
+      ({ response, cached } = await request(endpoint, auth, signal));
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      if (response.status === 304 && cached) {
+        if (tokenPromise === auth && cache.get(endpoint) === cached) {
+          cache.delete(endpoint);
+          cache.set(endpoint, cached);
+        }
+        return cached.body;
+      }
+      throw new Error(`GitHub API returned HTTP ${response.status}`);
+    }
+
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      throw new Error("invalid GitHub API response");
+    }
+    if (response.status === 200 && tokenPromise === auth) {
+      const etag = response.headers.get("etag");
+      cache.delete(endpoint);
+      if (etag) {
+        cache.set(endpoint, { etag, body });
+        if (cache.size > maxCacheEntries) {
+          const oldest = cache.keys().next();
+          if (!oldest.done) cache.delete(oldest.value);
+        }
+      }
+    }
+    return body;
+  };
+}
+
+const readGitHub = createGitHubReader();
 
 function object(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("invalid GitHub response");
@@ -89,17 +208,17 @@ export async function readGitHubPr(repository: string, number: number, read: Rea
 }
 
 export async function pollGitHubPrs(store: PlatformStore, read: ReadGitHub = readGitHub, signal?: AbortSignal): Promise<void> {
+  const readWithSignal = read === readGitHub ? (path: string) => readGitHub(path, signal) : read;
   for (const { repository, number, isDraft } of store.listGitHubPrTargets()) {
     if (signal?.aborted) return;
     let head: Awaited<ReturnType<typeof readPrHead>> | undefined;
     let observation: GitHubPrObservation;
     try {
-      head = await readPrHead(repository, number, read);
+      head = await readPrHead(repository, number, readWithSignal);
       if (signal?.aborted) return;
       if (head.mergedAt !== null) store.setThreadPrMergedAt("github.com", repository, number, head.mergedAt);
-      observation = await readPrChecks(repository, head, read);
+      observation = await readPrChecks(repository, head, readWithSignal);
     } catch {
-      // Child process errors include stdout and stderr and may contain credentials.
       observation = { headSha: head?.headSha ?? null, isDraft: head?.isDraft ?? isDraft,
         rollupState: "error", totalChecks: 0, failedChecks: 0 };
     }
@@ -114,6 +233,7 @@ export async function syncTrackedRepoMerges(write: WriteMerges, trackedRepos: re
   { read = readGitHub, maxPages = 10, signal, log = console.error }:
   { read?: ReadGitHub; maxPages?: number; signal?: AbortSignal; log?: (message: string) => void } = {},
 ): Promise<{ reposScanned: number; mergedUpserted: number; errors: string[] }> {
+  const readWithSignal = read === readGitHub ? (path: string) => readGitHub(path, signal) : read;
   const since = Date.parse(sinceIso);
   const written = new Set<string>();
   const errors: string[] = [];
@@ -125,7 +245,7 @@ export async function syncTrackedRepoMerges(write: WriteMerges, trackedRepos: re
       const path = `${repositoryPath(repo)}/pulls?state=closed&sort=updated&direction=desc&per_page=100`;
       const merges = new Map<string, GitHubMergedPrInput>();
       for (let page = 1; page <= maxPages && !signal?.aborted; page++) {
-        const result = await read(`${path}&page=${page}`);
+        const result = await readWithSignal(`${path}&page=${page}`);
         if (!Array.isArray(result) || result.length > 100) throw new Error("invalid GitHub pulls page");
         const batch = result.map(object);
         for (const pr of batch) {
@@ -151,7 +271,6 @@ export async function syncTrackedRepoMerges(write: WriteMerges, trackedRepos: re
       }
     } catch {
       if (signal?.aborted) break;
-      // gh can include credentials in process output. Report only which repository failed.
       const message = `GitHub merge sync failed for ${repo}`;
       errors.push(message);
       log(message);

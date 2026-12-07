@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { controlModelSpendFixture, expectedHeldEstimates } from "./control-model-health.fixture.ts";
-import { formatObservationAge, readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
+import { formatObservationAge, readControlModelHealth, recordControlModelEvaluation, summarizeControlModelHealth } from "./control-model-health.ts";
 import type { HostMetricsReadout } from "./host-metrics.ts";
-import { semonCommunicationFixture, semonFixtureToken, semonFixtureUrl, semonTasksFixture } from "./semon-api.fixture.ts";
+import { semonCommunicationFixture, semonFixtureToken, semonFixtureUrl, semonSpendV2Fixture, semonTasksFixture } from "./semon-api.fixture.ts";
 import { createSemonSpendClient } from "./semon-spend-client.ts";
 import { PlatformStore } from "./store.ts";
 
@@ -196,10 +196,18 @@ test("a single available spend window keeps its observation and plan metadata", 
   assert.deepEqual(todayOnly.proxyAndRangeEstimates, expectedHeldEstimates);
 
   const weekOnly = readControlModelHealth(store, { now, liveSpend: { today: null, "7d": week, "30d": null } }).costPerDeliverable;
-  assert.equal(weekOnly.exactRealCompute.observedAt, sourceTime);
-  assert.equal(weekOnly.exactRealCompute.usdToday, null);
+  const { exactRealCompute: exact, flatSubscriptionShadow: plan } = weekOnly;
+  assert.equal(exact.observedAt, sourceTime);
+  assert.equal(exact.usdToday, null);
+  assert.equal(exact.status, "live");
+  assert.equal(exact.weekStatus, "live");
+  assert.equal(plan.status, "partial");
+  assert.equal(plan.weekStatus, "partial");
+  for (const signal of [exact, plan]) {
+    assert.equal(signal.todayStatus, "missing");
+    assert.equal(signal.todayObservedAt, null);
+  }
   assert.deepEqual(weekOnly.proxyAndRangeEstimates, expectedHeldEstimates);
-  const plan = weekOnly.flatSubscriptionShadow;
   assert.deepEqual([plan.recordedPlanName, plan.recordedPlanMonthlyUsd, plan.recordedPlanDailyUsd],
     ["Google AI Ultra", 250, 8]);
 });
@@ -229,7 +237,7 @@ for (const [scenario, generatedAt, activityAt] of [
   });
 }
 
-test("a failed refresh marks recent cached spend stale before the observation ages two hours", async (t) => {
+test("today's failed refresh marks recent cached spend stale alongside fresh weekly spend", async (t) => {
   let clock = Date.parse(now);
   const store = PlatformStore.open(":memory:", { now: () => new Date(clock) });
   t.after(() => store.close());
@@ -240,28 +248,41 @@ test("a failed refresh marks recent cached spend stale before the observation ag
   const directory = mkdtempSync(join(tmpdir(), "ostrom-health-spend-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const { tokenFile } = semonFixtureToken(directory);
-  const reports = controlModelSpendFixture(now);
   const client = createSemonSpendClient({ baseUrl: semonFixtureUrl, tokenFile, now: () => clock, fetcher: async (url) => {
     const range = new URL(String(url)).searchParams.get("range");
-    if (clock > Date.parse(now)) return new Response(null, { status: 503 });
-    return Response.json(range === "today" ? reports.today : reports["7d"]);
+    if (range === "today" && clock > Date.parse(now)) return new Response(null, { status: 503 });
+    const at = new Date(clock).toISOString();
+    return Response.json(range === "30d" ? semonSpendV2Fixture(at, { range })
+      : controlModelSpendFixture(at)[range === "today" ? "today" : "7d"]);
   } });
-  const readCost = async () => readControlModelHealth(store, {
+  const read = async () => readControlModelHealth(store, {
     now: new Date(clock), liveSpend: await client.readBundle(),
-  }).costPerDeliverable;
-  const fresh = await readCost();
+  });
+  const { costPerDeliverable: fresh } = await read();
   assert.equal(fresh.exactRealCompute.status, "live");
-  clock += 61_000;
-  const stale = await readCost();
+  clock += 60_001;
+  const health = await read();
+  const stale = health.costPerDeliverable;
   for (const signal of [stale, stale.exactRealCompute, stale.flatSubscriptionShadow]) {
     assert.equal(signal.status, "stale");
-    assert.equal(signal.observedAt, now);
-    assert.match(signal.gap ?? "", /live Semon spend refresh failed\. Showing a cached observation \(1m old\)/);
+    assert.equal(signal.observedAt, new Date(clock).toISOString());
+    assert.match(signal.gap ?? "", /^Today's live Semon spend refresh failed\. Showing a cached observation \(1m old\)/);
   }
   const { exactRealCompute: exact, flatSubscriptionShadow: flat } = stale;
+  for (const key of ["exactRealCompute", "flatSubscriptionShadow"] as const) {
+    const { status, gap, todayStatus, observedAt } = stale[key];
+    assert.equal(todayStatus, "stale");
+    assert.equal(stale[key].todayObservedAt, now);
+    assert.deepEqual(stale[key], { ...fresh[key], status, gap, todayStatus, observedAt });
+  }
+  assert.equal(exact.weekStatus, "live");
+  assert.equal(flat.weekStatus, "partial");
   assert.deepEqual([exact.usd7d, exact.usdToday, exact.perMergedPr7d, exact.perGoalDone7d], [12, 3, 12, 12]);
   assert.deepEqual([flat.listUsd7d, flat.listUsdToday, flat.perMergedPr7d, flat.perGoalDone7d], [20, 7, 20, 20]);
   assert.deepEqual(stale.proxyAndRangeEstimates, expectedHeldEstimates);
+  const { unavailable } = summarizeControlModelHealth(health);
+  assert(unavailable.includes("today's Semon spend stale (1m old)"));
+  assert(!unavailable.some((gap) => gap.startsWith("seven-day Semon spend")));
 });
 
 test("recently fetched task and communication snapshots retain their historical observations and values", (t) => {

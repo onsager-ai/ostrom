@@ -4897,9 +4897,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     };
     const missing = "Not computed yet";
     const pricedMoneyRow = (label, amount, today, signal, detail = "") => {
+      const todayValue = `${today == null ? missing : money(today)} today${signal.todayStatus === "stale" ? " (stale)" : ""}`;
       const value = amount == null
-        ? today == null ? missing : `${missing} in 7d · ${money(today)} today`
-        : `${money(amount)} in 7d · ${today == null ? missing : money(today)} today · `
+        ? today == null ? missing : `${missing} in 7d · ${todayValue}`
+        : `${money(amount)} in 7d · ${todayValue} · `
           + `${signal.perMergedPr7d == null ? missing : money(signal.perMergedPr7d)}/PR · `
           + `${signal.perGoalDone7d == null ? missing : money(signal.perGoalDone7d)}/goal${detail}`;
       const row = moneyRow(label, value, signal);

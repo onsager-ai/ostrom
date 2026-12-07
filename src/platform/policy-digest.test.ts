@@ -632,7 +632,7 @@ for (const [status, observedAt, age] of [
     assert.match(throughput!, /tasks 1 \(30d\)/);
     assert.match(coordination!, /1 msgs\/PR · 2 msgs to Chief/);
     if (status === "stale") {
-      assert.match(gaps!, /seven-day Semon spend stale \(30d old\), synced Semon tasks stale \(30d old\), synced communication stale \(30d old\), host alerts stale \(30d old\)/);
+      assert.match(gaps!, /seven-day Semon spend stale \(30d old\), today's Semon spend stale \(30d old\), synced Semon tasks stale \(30d old\), synced communication stale \(30d old\), host alerts stale \(30d old\)/);
     } else {
       assert.doesNotMatch(gaps!, /stale|unavailable/);
     }

@@ -517,10 +517,63 @@ test("the health endpoint returns recently cached spend as stale when the upstre
   for (const key of ["exactRealCompute", "flatSubscriptionShadow"] as const) {
     const { status, gap } = stale[key];
     assert.equal(status, "stale");
-    assert.match(gap ?? "", /live Semon spend refresh failed\. Showing a cached observation \(1m old\)/);
-    assert.deepEqual(stale[key], { ...fresh[key], status, gap });
+    assert.match(gap ?? "", /Seven-day live Semon spend refresh failed\. Showing a cached observation \(1m old\)\. Today's live Semon spend refresh failed\. Showing a cached observation \(1m old\)/);
+    assert.deepEqual(stale[key], { ...fresh[key], status, gap, weekStatus: "stale", todayStatus: "stale" });
   }
   assert.deepEqual(stale.proxyAndRangeEstimates, expectedHeldEstimates);
+});
+
+test("the health API, daily digest, and CLI disclose a failed refresh of today alongside fresh weekly spend", async (t) => {
+  const observedAt = "2026-12-05T12:00:00.000Z";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(observedAt) });
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-health-mixed-spend-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { tokenFile } = semonFixtureToken(directory);
+  const refreshRanges: (string | null)[] = [];
+  const { client, socketPath, store } = await fixture(t, () => new Date(), {
+    OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile,
+  }, undefined, async (url) => {
+    const range = new URL(String(url)).searchParams.get("range");
+    const at = new Date().toISOString();
+    if (at !== observedAt) {
+      refreshRanges.push(range);
+      if (range === "today") return new Response(null, { status: 503 });
+    }
+    const report = semonSpendV2Fixture(at, { range, todayUsd: 3 });
+    if (range === "7d" && at !== observedAt) {
+      Object.assign(report.totals["7d"], { metered_exact_usd: 48, antigravity_list_usd: 8 });
+    }
+    return Response.json(report);
+  });
+  store.upsertGitHubMergedPrs([{ repository: semonFixtureRepo, number: 1, mergedAt: observedAt }]);
+  const read = async () => (await client.request<ControlModelHealthSnapshot>("GET", "/v1/control-model/health")).costPerDeliverable;
+  const fresh = await read();
+  assert.equal(fresh.exactRealCompute.todayStatus, "live");
+  assert.equal(fresh.flatSubscriptionShadow.todayStatus, "partial");
+  t.mock.timers.tick(60_001);
+  const cost = await read();
+  assert.deepEqual(refreshRanges.sort(), ["30d", "7d", "today"]);
+  const { exactRealCompute: exact, flatSubscriptionShadow: flat } = cost;
+  assert.deepEqual([exact.usd7d, exact.usdToday, exact.weekStatus, exact.perMergedPr7d], [48, 3, "live", 48]);
+  assert.deepEqual([flat.listUsd7d, flat.listUsdToday, flat.weekStatus, flat.perMergedPr7d], [8, 2, "partial", 8]);
+  for (const signal of [cost, exact, flat]) {
+    assert.equal(signal.status, "stale");
+    assert.equal(signal.observedAt, new Date().toISOString());
+    assert.match(signal.gap ?? "", /^Today's live Semon spend refresh failed\. Showing a cached observation \(1m old\)/);
+  }
+  for (const signal of [exact, flat]) {
+    assert.equal(signal.todayStatus, "stale");
+    assert.equal(signal.todayObservedAt, observedAt);
+  }
+  let output = "";
+  assert.equal(await runOstromCli(["--socket", socketPath, "control-model", "health"], {
+    stdout: { write: (text) => { output += text; } },
+  }), 0);
+  const digest = await client.request<ReturnType<typeof generateOwnerDigest>>("GET", "/v1/digest?window=13:00Z");
+  for (const text of [output, digest.markdown]) {
+    assert.match(text, /Known gaps[\s\S]*today's Semon spend stale \(1m old\)/);
+    assert.doesNotMatch(text, /seven-day Semon spend stale/);
+  }
 });
 
 test("Semon sync stays on the private socket and reports configuration and upstream failures", async (t) => {

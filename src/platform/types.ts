@@ -1094,8 +1094,10 @@ export type AdoptionDetail = { key: string } & (
   | { kind: "page"; snapshots: AdoptionPageViewSnapshot[] }
 );
 
+export type ControlModelSignalStatus = "live" | "partial" | "stale" | "missing";
+
 export interface ControlModelHealthSignal {
-  status: "live" | "partial" | "stale" | "missing";
+  status: ControlModelSignalStatus;
   source: string;
   observedAt: string | null;
   gap: string | null;
@@ -1112,6 +1114,12 @@ interface ControlModelUnitCost extends ControlModelHealthSignal {
   perGoalDone7d: number | null;
 }
 
+interface ControlModelWindowedUnitCost extends ControlModelUnitCost {
+  weekStatus: ControlModelSignalStatus;
+  todayStatus: ControlModelSignalStatus;
+  todayObservedAt: string | null;
+}
+
 export interface ControlModelHealthSnapshot {
   mode: "shadow_readout";
   actuationEnabled: false;
@@ -1120,10 +1128,8 @@ export interface ControlModelHealthSnapshot {
   knownGaps: { id: string; label: string; detail: string }[];
   advisory: ControlModelAdvisorySnapshot;
   costPerDeliverable: ControlModelHealthSignal & ControlModelDeliverableCounts & {
-    exactRealCompute: ControlModelUnitCost & {
-      usd7d: number | null; usdToday: number | null; todayObservedAt: string | null;
-    };
-    flatSubscriptionShadow: ControlModelUnitCost & {
+    exactRealCompute: ControlModelWindowedUnitCost & { usd7d: number | null; usdToday: number | null };
+    flatSubscriptionShadow: ControlModelWindowedUnitCost & {
       listUsd7d: number | null;
       listUsdToday: number | null;
       recordedPlanName: string | null;
