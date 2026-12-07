@@ -11,8 +11,11 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 | HTTP API | 87/87 | 3 |
 | UI | 54/88 | 2 |
 
-The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, or the configured SSH transport.
+The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, the configured SSH transport, or authenticated loopback HTTP.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
+Enable loopback HTTP on the daemon with `--http-listen 127.0.0.1:<port> --http-tokens-file <path>` (IPv6 uses `[::1]:<port>`). The registry requires mode 0600 and stores token hashes and scopes. Send SIGHUP to reload an updated registry.
+Use `ostrom token create` to provision a token. Save its stdout to a regular mode 0600 file owned by the consumer. Set `OSTROM_API_URL` and `OSTROM_API_TOKEN_FILE` for CLI or `ostrom mcp`. The CLI also accepts `--api-url` and `--token-file`; use the environment for the API credential when a command has its own `--token-file` option.
+An API URL selects HTTP exclusively. Give stdio MCP a read-scoped token when its process has no access to the platform database or private socket. The daemon requires the `lane-write` scope for routine lane writes and reserves authority operations for the private socket.
 Configure `OSTROM_SEMON_BASE_URL` and `OSTROM_SEMON_TOKEN_FILE` on the API host to enable Semon sync through MCP. Goal drift uses the host’s `OSTROM_GOAL_DRIFT_CONFIG`.
 
 Default human-facing platform CLI reads are capped at 20 KiB of stdout in text and JSON. The machine ingestion commands `spend query-semon` and `owner-interactions collect` write their complete JSON payloads without byte-cap truncation, preserving all daily and hourly buckets and all records. Lists that offer `--limit` generally request 20 rows, with 50 for PRs and runs and 10 per lane-detail section.
@@ -127,9 +130,10 @@ The CLI reports any byte-cap shortening on stderr. An explicit `--limit` request
 
 | CLI | Description | Scope |
 | --- | --- | --- |
-| `daemon serve [--socket <path>] [--db <path>] [--hosts-config <path>] [--tokens-dir <path>]`<br>`               [--connector-listen <loopback:port>] [--connector-host <hostname[,hostname...]>]`<br>`               [--github-poll-ms N] [--semon-bin <path>]`<br>`               [--tracked-repos-file <path>] [--t3-state-db <path>] [--local-host-id ID]`<br>`               [--repo-merge-poll-ms N] [--owner-interaction-poll-ms N]` | Start the platform API and pollers. | E02 |
+| `daemon serve [--socket <path>] [--db <path>] [--hosts-config <path>] [--tokens-dir <path>]`<br>`               [--connector-listen <loopback:port>] [--connector-host <hostname[,hostname...]>]`<br>`               [--http-listen <loopback:port> --http-tokens-file <path>]`<br>`               [--github-poll-ms N] [--semon-bin <path>]`<br>`               [--tracked-repos-file <path>] [--t3-state-db <path>] [--local-host-id ID]`<br>`               [--repo-merge-poll-ms N] [--owner-interaction-poll-ms N]` | Start the platform API and pollers. | E02 |
 | `daemon dashboard [--socket <path>] [--port <port>]  (default 0: pick an available port)`<br>`                   [--host <ip>] [--read-only]`<br>`                   [--public-url <https://...> [--token-file <path>]`<br>`                    [--cf-access-team-domain <https://...> --cf-access-aud <audience>]`<br>`                    [--hayek-cf-access-aud <audience>]`<br>`                    [--allowed-decision-origins <https://origin[,https://origin...]>]]`<br>`                   [--review-dir <path>]`<br>`                   (allowed decision origins default to OSTROM_ALLOWED_DECISION_ORIGINS; OSTROM_REVIEW_DIR overrides the review directory default)` | Serve the dashboard proxy. | E03 |
 | `daemon status-mcp --public-url <https://...> [--socket <path>] [--port 0] [--state-dir <path>]` | Start the sanitized OAuth status MCP transport. | E04 |
+| `token create --id <consumer-id> --scopes read\|read,lane-write --tokens-file <path>` | Save an HTTP token hash and print the bearer token once. | E02 |
 | `mcp [--db <path> \| --socket <path>] [--local]` | Start the operator MCP server over stdio. | E04 |
 | `daemon status-mcp-approve [--state-dir <path>] [--ttl-sec 600]` | Mint an approval for an external status connector. | E05 |
 | `auth t3 <host-id> --pairing-code <code> [--hosts-config <path>] [--tokens-dir <path>]` | Save a T3 read credential. | E07 |
@@ -157,7 +161,7 @@ The CLI reports any byte-cap shortening on stderr. An explicit `--limit` request
 | ID | Surface | Rationale |
 | --- | --- | --- |
 | E01 | Verified-owner M4 operations and Hayek owner routes | M4 owner controls require verified Access identity and owner-initiated confirmation for writes. The Hayek server proxy verifies the owner before forwarding its limited set of routes. |
-| E02 | Platform daemon | Starts the platform API and pollers. |
+| E02 | Platform daemon and HTTP token provisioning | Starts the platform API and pollers, or provisions a local HTTP credential. |
 | E03 | Dashboard process | Starts the dashboard proxy. |
 | E04 | MCP transports | Starts the external OAuth status listener or the operator stdio server. |
 | E05 | Status MCP approval and OAuth routes | Issues or exchanges external connector credentials. |

@@ -29,6 +29,8 @@ import {
   mapDeepRequestStatus,
 } from "./hayek-routes.ts";
 import { alertSource, laneAlerts, hostMetricsReader } from "./host-metrics.ts";
+import { loopbackAccess } from "./http-routes.ts";
+import { authenticateHttpToken, loadHttpTokens, parseHttpApiUrl, parseHttpListen, readHttpClientToken } from "./http-tokens.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor, type OwnerIdentity } from "./m4-write-policy.ts";
@@ -121,6 +123,7 @@ export function mcpWritesEnabled(env: NodeJS.ProcessEnv = process.env): boolean 
 type RequestHeaders = Readonly<Record<string, string | readonly string[] | undefined>>;
 type RequestIdentity = {
   interface: CapabilityInterface;
+  tokenId?: string;
   actor?: string;
   thread?: string;
   payload?: unknown;
@@ -193,7 +196,7 @@ async function auditCapabilityWrite(store: PlatformStore, method: string | undef
       : decodeAuditTarget(match.target);
     store.recordCapabilityWriteAudit({
       capabilityId: match.capabilityId, capabilityName: match.capabilityName,
-      interface: identity.interface, actor: identity.actor ?? "operator socket", targetId, outcome, errorCode,
+      interface: identity.interface, actor: identity.tokenId ?? identity.actor ?? "operator socket", targetId, outcome, errorCode,
     });
   }
   let result: PlatformResponse;
@@ -297,6 +300,7 @@ interface M4Dispatch {
 }
 interface PlatformRequestOptions {
   headers?: RequestHeaders;
+  httpTokenId?: string;
   env?: NodeJS.ProcessEnv;
   semonFetch?: typeof fetch;
   semonSpendClient?: SemonSpendClient;
@@ -336,11 +340,12 @@ export async function dispatchPlatformRequest(
   store: PlatformStore, method: string | undefined, path: string, readBody: (allowEmpty?: boolean) => Promise<unknown>,
   m4?: M4Dispatch, readouts?: Readouts, options: PlatformRequestOptions = {},
 ): Promise<PlatformResponse> {
-  const identity: RequestIdentity = { interface: "http" };
+  const identity: RequestIdentity = { interface: "http",
+    ...(options.httpTokenId === undefined ? {} : { tokenId: options.httpTokenId }) };
   const inputs = readouts ?? (options.env === undefined ? defaultReadouts
     : { ...defaultReadouts, readHostMetrics: hostMetricsReader(options.env) });
   return auditCapabilityWrite(store, method, path, identity, () => {
-    parseRequestIdentity(options.headers ?? {}, identity);
+    if (identity.tokenId === undefined) parseRequestIdentity(options.headers ?? {}, identity);
     if (identity.interface === "mcp" && matchCapabilityWrite(method, path) !== undefined
       && !mcpWritesEnabled(options.env ?? {})) {
       throw new PlatformApiError(403,
@@ -1016,6 +1021,7 @@ export function apiError(error: unknown): PlatformApiError {
 
 export interface PlatformApiServer {
   telegramUrl?: string;
+  httpUrl?: string;
   close(): Promise<void>;
 }
 
@@ -1023,6 +1029,7 @@ export async function startPlatformApiServer({
   store, socketPath, env = process.env, fetchAccessJwks, fetchHayekAccessJwks = fetchAccessJwks, now = Date.now,
   connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
   connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback,
+  httpListen, httpTokensFile,
   kirznerFetch = fetch, adoptionFeedFetch = fetch, semonFetch = fetch, semonSpendOptions,
   controlModelIntervalMs = process.env["NODE_TEST_CONTEXT"] === undefined ? controlModelWindowMs : 0,
   ownerSubPinPath = env["OSTROM_M4_OWNER_SUB_FILE"] ?? join(stateDirectory(env), "owner-sub.pin"),
@@ -1037,6 +1044,8 @@ export async function startPlatformApiServer({
   connectorHost?: string | undefined;
   externalInboxTrialOwner?: string;
   telegramLoopback?: TelegramLoopbackOptions;
+  httpListen?: string | undefined;
+  httpTokensFile?: string | undefined;
   kirznerFetch?: typeof fetch;
   adoptionFeedFetch?: typeof fetch;
   semonFetch?: typeof fetch;
@@ -1044,6 +1053,10 @@ export async function startPlatformApiServer({
   controlModelIntervalMs?: number;
   ownerSubPinPath?: string;
 }): Promise<PlatformApiServer> {
+  const httpAddress = httpListen === undefined ? undefined : parseHttpListen(httpListen);
+  if (httpAddress !== undefined && httpTokensFile === undefined) throw new Error("--http-listen requires --http-tokens-file");
+  if (httpAddress === undefined && httpTokensFile !== undefined) throw new Error("--http-tokens-file requires --http-listen");
+  let httpTokens = httpTokensFile === undefined ? [] : loadHttpTokens(httpTokensFile);
   if (externalInboxTrialOwner !== undefined && (!store.externalInboxTrialEnabled || connectorListen !== undefined)) {
     throw new PlatformValidationError("the test owner is allowed only on a private External-Agent Inbox trial socket");
   }
@@ -1345,7 +1358,61 @@ export async function startPlatformApiServer({
     });
   });
   let telegram: Awaited<ReturnType<typeof startTelegramLoopback>> | undefined;
+  let loopback: ReturnType<typeof createServer> | undefined;
+  let httpUrl: string | undefined;
+  const reloadHttpTokens = () => {
+    if (httpTokensFile === undefined) return;
+    try {
+      httpTokens = loadHttpTokens(httpTokensFile);
+    } catch {
+      console.error("Could not reload HTTP tokens. Keeping the previous token set.");
+    }
+  };
+  const closeLoopback = async () => {
+    process.off("SIGHUP", reloadHttpTokens);
+    if (loopback?.listening) await new Promise<void>((resolve, reject) => {
+      loopback!.close((error) => error ? reject(error) : resolve());
+    });
+  };
   try {
+    if (httpAddress !== undefined) {
+      const httpServer = createServer(async (request, response) => {
+        try {
+          const token = authenticateHttpToken(httpTokens, request.headersDistinct.authorization);
+          if (token === undefined) {
+            response.setHeader("WWW-Authenticate", "Bearer");
+            throw new PlatformApiError(401, "A valid bearer token is required", "authentication_required",
+              "Configure a valid Ostrom API token and retry.");
+          }
+          const path = request.url ?? "/";
+          const access = loopbackAccess(request.method, path);
+          if (access === "socket-only" || !token.scopes.includes(access)) {
+            throw new PlatformApiError(403, "This token cannot access the route over loopback HTTP");
+          }
+          const result = await dispatchPlatformRequest(
+            store, request.method, path, (allowEmpty) => requestBody(request, allowEmpty), undefined, readouts,
+            { httpTokenId: token.id, env, semonFetch, semonSpendClient, now },
+          );
+          reply(response, result.status, result.body);
+        } catch (error) {
+          response.setHeader("Connection", "close");
+          const failure = apiError(error);
+          reply(response, failure.status, failure.payload());
+        }
+      });
+      loopback = httpServer;
+      await new Promise<void>((resolve, reject) => {
+        httpServer.once("error", reject);
+        httpServer.listen(httpAddress, () => {
+          httpServer.off("error", reject);
+          resolve();
+        });
+      });
+      const address = httpServer.address();
+      if (address === null || typeof address === "string") throw new Error("Expected a bound loopback HTTP address");
+      httpUrl = `http://${httpAddress.host === "::1" ? "[::1]" : httpAddress.host}:${address.port}`;
+      process.on("SIGHUP", reloadHttpTokens);
+    }
     if (telegramLoopback !== undefined) telegram = await startTelegramLoopback(store, telegramLoopback);
     const connector = listener === undefined || hub === undefined ? undefined
       : await startConnectorEdgeServer({ ...listener, store, hub, allowedHosts: connectorHost?.split(",") ?? [] });
@@ -1360,39 +1427,57 @@ export async function startPlatformApiServer({
     }, controlModelIntervalMs).unref() : undefined;
     return {
       ...(telegram === undefined ? {} : { telegramUrl: telegram.url }),
+      ...(httpUrl === undefined ? {} : { httpUrl }),
       close: async () => {
         clearInterval(advisoryTimer);
-        await Promise.all([connector?.close(), telegram?.close(), close()]);
+        await Promise.all([connector?.close(), telegram?.close(), closeLoopback(), close()]);
         await pendingEvaluation;
         await decisionOutbox?.close();
       },
     };
   } catch (error) {
-    await Promise.all([telegram?.close(), close()]);
+    await Promise.all([telegram?.close(), closeLoopback(), close()]);
     await decisionOutbox?.close();
     throw error;
   }
 }
 
+export interface PlatformApiTransport {
+  apiUrl?: string | undefined;
+  tokenFile?: string | undefined;
+}
+
 export class PlatformApiClient {
   readonly socketPath: string;
+  readonly #http: { hostname: string; port: number; token: string } | undefined;
 
-  constructor(socketPath: string) {
+  constructor(socketPath: string, { apiUrl, tokenFile }: PlatformApiTransport = {}) {
     this.socketPath = socketPath;
+    if (apiUrl !== undefined) {
+      const address = parseHttpApiUrl(apiUrl);
+      if (tokenFile === undefined) throw new Error("Ostrom API URL requires an API token file");
+      this.#http = { ...address, token: readHttpClientToken(tokenFile) };
+    }
   }
 
   request<T = unknown>(method: Method, path: string, body?: unknown, callerHeaders?: Record<string, string>): Promise<T> {
     return new Promise((resolve, reject) => {
       const encoded = body === undefined ? undefined : JSON.stringify(body);
-      const headers = { ...callerHeaders, ...(encoded === undefined ? {} : {
+      const http = this.#http;
+      const transport = http === undefined ? { socketPath: this.socketPath } : { hostname: http.hostname, port: http.port };
+      const headers = { ...(http === undefined ? callerHeaders : { authorization: `Bearer ${http.token}` }), ...(encoded === undefined ? {} : {
         "content-type": "application/json",
         "content-length": Buffer.byteLength(encoded),
       }) };
-      const request = httpRequest({ socketPath: this.socketPath, method, path, headers }, (response) => {
+      const connectionError = (error: Error) => reject(http === undefined ? error : new PlatformApiError(
+        503, "Could not reach the Ostrom loopback HTTP API", "platform_unavailable",
+        "Check OSTROM_API_URL and whether the platform daemon is listening.",
+      ));
+      const request = httpRequest({ ...transport, method, path, headers }, (response) => {
         let text = "";
         response.setEncoding("utf8");
         response.on("data", (chunk: string) => { text += chunk; });
-        response.once("error", reject);
+        response.once("error", connectionError);
         response.once("end", () => {
           try {
             const result: unknown = JSON.parse(text);
@@ -1408,11 +1493,13 @@ export class PlatformApiClient {
               reject(new PlatformApiError(status, message, code, fix));
             }
           } catch (error) {
-            reject(error);
+            reject(http === undefined ? error : new PlatformApiError(
+              502, `Ostrom loopback HTTP API returned invalid JSON (HTTP ${response.statusCode ?? 500})`,
+            ));
           }
         });
       });
-      request.once("error", reject);
+      request.once("error", connectionError);
       request.end(encoded);
     });
   }
