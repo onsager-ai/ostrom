@@ -145,7 +145,7 @@ test("evicts the oldest of 64 cached query results", async (t) => {
   assert.equal(calls, 66);
 });
 
-test("the fixed bundle flags each cached report when its refresh fails after the TTL", async (t) => {
+test("the fixed bundle keeps only today's cached report when its refresh fails after the TTL", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-bundle-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const { tokenFile } = semonFixtureToken(directory);
@@ -154,15 +154,19 @@ test("the fixed bundle flags each cached report when its refresh fails after the
   const client = createSemonSpendClient({ baseUrl: semonFixtureUrl, tokenFile, now: () => now, fetcher: async (url) => {
     const range = new URL(String(url)).searchParams.get("range")!;
     ranges.push(range);
-    return now === Date.parse(semonFixtureTime)
-      ? Response.json(semonSpendV2Fixture(semonFixtureTime, { range }))
-      : new Response(null, { status: 503 });
+    if (range === "today" && now > Date.parse(semonFixtureTime)) return new Response(null, { status: 503 });
+    return Response.json(semonSpendV2Fixture(new Date(now).toISOString(), { range }));
   } });
   const fresh = await client.readBundle();
   assert.deepEqual(fresh.stale, { today: false, "7d": false, "30d": false });
   assert(fresh.today && fresh["7d"] && fresh["30d"]);
-  now += 61_000;
-  assert.deepEqual(await client.readBundle(), { ...fresh, stale: { today: true, "7d": true, "30d": true } });
+  now += 60_001;
+  const refreshed = await client.readBundle();
+  assert.deepEqual(refreshed.stale, { today: true, "7d": false, "30d": false });
+  assert.deepEqual(refreshed.today, fresh.today);
+  for (const range of ["7d", "30d"] as const) {
+    assert.equal(refreshed[range]?.generated_at_utc, new Date(now).toISOString());
+  }
   assert.deepEqual(ranges.sort(), ["30d", "30d", "7d", "7d", "today", "today"]);
 });
 
