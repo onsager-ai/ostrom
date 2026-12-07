@@ -3,12 +3,12 @@ import { readSpendSummary, type SpendSummaryReader } from "./budget-observer.ts"
 import type { SemonSpendV2 } from "./semon-api.ts";
 import {
   aggregateLaneSpend, cacheUnknownBand, compareSpend, createScopeLaneMapper, hasCacheUnknownFields, knownCachePointUsd,
-  todayCacheUnknownBand, type CacheUnknownCost, type ScopeLaneMapper, type SpendEstimate,
+  sumUsdRange, todayCacheUnknownBand, todayCacheUnknownUsage, type CacheUnknownCost, type ScopeLaneMapper, type SpendEstimate,
 } from "./semon-spend-attribution.ts";
 import { semonSpendDayLimit, type SemonSpendQuery, type SharedSpendBundle, type WindowedSpend } from "./semon-spend-client.ts";
 import { calendarZone, type PlatformStore } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
-import type { AnalyticsSpendDigest, AnalyticsSummary, FactoryRangeMetrics, FactorySeriesBucket } from "./types.ts";
+import type { AnalyticsSpendDigest, AnalyticsSummary, CacheUnknownBand, DashboardSpendWindow, FactoryRangeMetrics, FactorySeriesBucket } from "./types.ts";
 
 const ratio = (numerator: number, denominator: number) => denominator === 0 ? null : numerator / denominator;
 const dayMs = 86_400_000;
@@ -36,6 +36,29 @@ export function livePlanSpend(report: SemonSpendV2 | null) {
   return { planName: name, name, monthlyUsd, dailyUsd, todayUsd, observedAt: report?.generated_at_utc };
 }
 
+function legacyWindowCacheUnknown(report: SemonSpendV2, key: DashboardSpendWindow["key"]): {
+  midpoint: number;
+  band: CacheUnknownBand | null;
+} {
+  const { kiro_range: digest } = report.digest;
+  if (key === "yesterday") {
+    const day = digest.by_day[offsetDay(report.date_utc, -1)];
+    return { midpoint: day?.usd_est ?? 0,
+      band: day?.usd_range != null ? { usdRange: day.usd_range, tokens: null, steps: null } : null };
+  }
+  const models = key === "today" ? report.by_harness_model : report.window.by_harness_model;
+  const legacyRows = models.filter((row) => row.cache_unknown && !hasCacheUnknownFields(row));
+  const midpoint = legacyRows.reduce((sum, row) => sum + row.exact_plus_proxy_usd, 0);
+  if (key === "today") {
+    return { midpoint: legacyRows.length > 0 ? midpoint : digest.today_usd_midpoint ?? 0, band: todayCacheUnknownBand(report) };
+  }
+  return { midpoint, band: legacyRows.length > 0 ? {
+    usdRange: legacyRows.reduce<CacheUnknownBand["usdRange"]>((sum, row) => sumUsdRange(sum, row.usd_range), null),
+    tokens: legacyRows.reduce((sum, row) => sum + row.total_tokens, 0),
+    steps: null,
+  } : null };
+}
+
 export function liveDashboardSpend(bundle: SharedSpendBundle, now: Date) {
   const report = bundle.today;
   const yesterday = report && offsetDay(report.date_utc, -1);
@@ -50,8 +73,19 @@ export function liveDashboardSpend(bundle: SharedSpendBundle, now: Date) {
       const observedAt = windowReport?.generated_at_utc;
       const cost = window.key === "yesterday" ? yesterdayCost : windowReport?.totals[window.key];
       const days = window.key === "7d" ? 7 : window.key === "30d" ? 30 : 0;
-      return { ...window, usdEst: cost?.exact_plus_proxy_usd ?? (window.key === "yesterday" && report ? 0 : null),
-        cacheUnknownBand: window.key === "today" && report ? todayCacheUnknownBand(report) : cacheUnknownBand(cost),
+      let usdEst = cost?.exact_plus_proxy_usd ?? (window.key === "yesterday" && report ? 0 : null);
+      let band = cacheUnknownBand(cost);
+      if (cost && windowReport && !hasCacheUnknownFields(cost)) {
+        const floor = cost.exact_usd + cost.antigravity_list_usd;
+        if (days > 0 && windowReport.window.range !== window.key) {
+          usdEst = floor;
+        } else {
+          const legacy = legacyWindowCacheUnknown(windowReport, window.key);
+          usdEst = Math.max(floor, Math.round((cost.exact_plus_proxy_usd - legacy.midpoint) * 1e12) / 1e12);
+          band = legacy.band;
+        }
+      }
+      return { ...window, usdEst, cacheUnknownBand: band,
         ...(observedAt !== undefined && { observedAt }),
         ...(observedAt !== undefined && days > 0 && {
           since: new Date(Date.parse(observedAt) - dayMs * days).toISOString(), until: observedAt, rolling: true,
@@ -218,7 +252,7 @@ export function liveAnalyticsSpendDigest(report: SemonSpendV2, mapScopeToLane: S
       proxyPct: today.proxy_pct, rangePct: today.range_pct, unpricedPct: today.unpriced_pct,
     },
     cacheUnknownBand: todayBand || prev7dDailyTokens > 0 || last7d ? {
-      today: todayBand ?? { usdRange: null, tokens: 0, steps: hasCacheUnknownFields(report.totals.today) ? 0 : null },
+      today: todayBand ?? todayCacheUnknownUsage(report),
       prev7dDailyUsdRange: prev7dDailyTokens > 0 ? priorRange : null,
       prev7dDailyTokens, last7d,
     } : null,

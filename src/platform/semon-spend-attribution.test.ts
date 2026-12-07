@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { liveDigestCostLines } from "./digest-cost-lines.ts";
-import { legacySemonSpendV2Fixture, semonFixtureTime, semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { legacySemonRollupFixture, legacySemonSpendV2Fixture, semonFixtureTime, semonSpendV2Fixture } from "./semon-api.fixture.ts";
 import { parseSemonSpendV2, type SemonSpendV2 } from "./semon-api.ts";
-import { aggregateLaneSpend, cacheUnknownBand, createScopeLaneMapper, sumUsdRange, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
+import {
+  addCacheUnknownCost, aggregateLaneSpend, cacheUnknownBand, createScopeLaneMapper, emptyCacheUnknownCost, knownCachePointUsd,
+  sumUsdRange, type ScopeLaneMapper,
+} from "./semon-spend-attribution.ts";
 import { liveAnalyticsSpendDigest, liveDashboardSpend, liveSpendReader } from "./semon-spend-view.ts";
 import { PlatformStore } from "./store.ts";
 
@@ -150,7 +153,7 @@ test("lane attribution sums cache-unknown usage separately from exact and estima
   const rows = [
     known,
     { ...unknown, ...pricedBand },
-    { ...unknown, ...pricedBand, cache_unknown_usd_range: undefined, usd_range: [2, 7] as [number, number] },
+    { ...unknown, ...pricedBand, cache_unknown_usd_range: [2, 7] as [number, number] },
     { ...unknown, ...unratedBand },
     { ...unknown, ...pricedBand, repo: "band-only" },
   ];
@@ -163,6 +166,20 @@ test("lane attribution sums cache-unknown usage separately from exact and estima
   assert.equal(totals.get("band-only")?.usd_est, null);
   assert.equal(totals.get("band-only")?.exact_usd, 0);
   assert.deepEqual(totals.get("band-only")?.cache_unknown_usd_range, [1, 3]);
+});
+
+test("modern spend rows never use the legacy range even with partial cache-unknown fields", () => {
+  const row = { ...unratedBand, cache_unknown_tokens: 0, cache_unknown_steps: 0, usd_range: [1, 2] as [number, number], usd_est: 5 };
+  assert.equal(cacheUnknownBand(row), null);
+  assert.equal(knownCachePointUsd(row), 5);
+  const unpriced = { ...row, cache_unknown_tokens: 500, cache_unknown_steps: 2, usd_est: null };
+  assert.deepEqual(cacheUnknownBand(unpriced), { usdRange: null, tokens: 500, steps: 2 });
+  for (const range of [null, undefined]) {
+    const total = { ...emptyCacheUnknownCost };
+    addCacheUnknownCost(total, { ...unpriced, cache_unknown_usd_range: range });
+    assert.deepEqual(cacheUnknownBand(total), { usdRange: null, tokens: 500, steps: 2 });
+  }
+  assert.deepEqual(cacheUnknownBand({ ...unpriced, cache_unknown_tokens: undefined }), { usdRange: null, tokens: null, steps: 2 });
 });
 
 test("legacy lane attribution excludes range midpoints and preserves absent counters", () => {
@@ -320,5 +337,39 @@ test("analytics digest carries cache-unknown bands and follows point, upper endp
     const { todayUsd, cacheUnknownUsdRange, cacheUnknownTokens, cacheUnknownSteps } = entries[0]!;
     assert.deepEqual({ todayUsd, cacheUnknownUsdRange, cacheUnknownTokens, cacheUnknownSteps },
       { todayUsd: 0, cacheUnknownUsdRange: [1, 3], cacheUnknownTokens: 100, cacheUnknownSteps: 3 });
+  }
+});
+
+test("legacy window estimates subtract their own midpoint and retain known-cache proxy spend", () => {
+  const report = (range: string, combinedUsd?: number) => parseSemonSpendV2(legacySemonRollupFixture(semonFixtureTime, range, combinedUsd));
+  const today = report("today");
+  const weekly = report("7d", 4.1215);
+  const monthly = report("30d");
+  const spend = () => liveDashboardSpend({ today, "7d": weekly, "30d": monthly }, new Date(semonFixtureTime));
+  const band = { usdRange: [0.22, 4.02], tokens: 12_000, steps: null };
+  assert.deepEqual(spend().windows.map(({ key, usdEst, cacheUnknownBand }) => [key, usdEst, cacheUnknownBand]), [
+    ["yesterday", 1.5015, { ...band, tokens: null }],
+    ["7d", 2.0015, band],
+    ["30d", 1.5015, band],
+    ["today", 1.5015, band],
+  ]);
+  weekly.window.range = "30d";
+  assert.deepEqual(spend().windows.filter(({ key }) => key === "7d").map(({ usdEst, cacheUnknownBand }) => [usdEst, cacheUnknownBand]),
+    [[1.5015, null]]);
+  today.by_harness_model = [];
+  assert.equal(spend().windows.find(({ key }) => key === "today")?.usdEst, 1.5015);
+});
+
+test("Today cache-unknown summary preserves each omitted or measured counter", () => {
+  const report = parseSemonSpendV2(semonSpendV2Fixture());
+  report.digest.kiro_range.prev_7d_daily_tokens = 10;
+  for (const [tokens, steps, label] of [
+    [undefined, undefined, "unavailable"], [0, undefined, "none"], [undefined, 0, "none"], [0, 0, "none"],
+  ] as const) {
+    Object.assign(report.totals.today, { cache_unknown_usd_range: null, cache_unknown_tokens: tokens, cache_unknown_steps: steps });
+    const digest = liveAnalyticsSpendDigest(report, () => "example");
+    assert.deepEqual(digest.cacheUnknownBand?.today, { usdRange: null, tokens: tokens ?? null, steps: steps ?? null });
+    const lines = liveDigestCostLines({ today: report, "7d": null, "30d": null }, 0, String, () => "example");
+    assert.ok(lines.find((line) => line.includes(`Today ${label} · prev 7d`)));
   }
 });

@@ -110,11 +110,19 @@ export function hasCacheUnknownFields(row: CacheUnknownCost): boolean {
   return row.cache_unknown_usd_range !== undefined || row.cache_unknown_tokens !== undefined || row.cache_unknown_steps !== undefined;
 }
 
+function cacheUnknownUsdRange(row: CacheUnknownCost): CacheUnknownBand["usdRange"] {
+  if (row.cache_unknown_usd_range !== undefined) return row.cache_unknown_usd_range;
+  return hasCacheUnknownFields(row) ? null : row.usd_range ?? null;
+}
+
 export function cacheUnknownBand(row: CacheUnknownCost | undefined): CacheUnknownBand | null {
-  const usdRange = row?.cache_unknown_usd_range ?? row?.usd_range ?? null;
-  const tokens = row?.cache_unknown_tokens ?? null;
-  const steps = row?.cache_unknown_steps ?? null;
-  return usdRange !== null || (tokens ?? 0) > 0 || (steps ?? 0) > 0 ? { usdRange, tokens, steps } : null;
+  if (row === undefined) return null;
+  const band = cacheUnknownUsage(row);
+  return band.usdRange !== null || (band.tokens ?? 0) > 0 || (band.steps ?? 0) > 0 ? band : null;
+}
+
+function cacheUnknownUsage(row: CacheUnknownCost): CacheUnknownBand {
+  return { usdRange: cacheUnknownUsdRange(row), tokens: row.cache_unknown_tokens ?? null, steps: row.cache_unknown_steps ?? null };
 }
 
 export function todayCacheUnknownBand(report: SemonSpendV2): CacheUnknownBand | null {
@@ -123,13 +131,19 @@ export function todayCacheUnknownBand(report: SemonSpendV2): CacheUnknownBand | 
   return tokens > 0 || (usdRange !== null && usdRange[1] > 0) ? { usdRange, tokens, steps: null } : null;
 }
 
+export function todayCacheUnknownUsage(report: SemonSpendV2): CacheUnknownBand {
+  const today = report.totals.today;
+  return hasCacheUnknownFields(today) ? cacheUnknownUsage(today)
+    : todayCacheUnknownBand(report) ?? { usdRange: null, tokens: report.digest.kiro_range.today_tokens, steps: null };
+}
+
 export const emptyCacheUnknownCost = {
   cache_unknown_usd_range: null as CacheUnknownBand["usdRange"],
   cache_unknown_tokens: null as CacheUnknownBand["tokens"], cache_unknown_steps: null as CacheUnknownBand["steps"],
 };
 
 export function addCacheUnknownCost(total: typeof emptyCacheUnknownCost, row: CacheUnknownCost) {
-  total.cache_unknown_usd_range = sumUsdRange(total.cache_unknown_usd_range, row.cache_unknown_usd_range ?? row.usd_range ?? null);
+  total.cache_unknown_usd_range = sumUsdRange(total.cache_unknown_usd_range, cacheUnknownUsdRange(row));
   total.cache_unknown_tokens = sumNullable(total.cache_unknown_tokens, row.cache_unknown_tokens ?? null);
   total.cache_unknown_steps = sumNullable(total.cache_unknown_steps, row.cache_unknown_steps ?? null);
 }
@@ -138,11 +152,11 @@ export type SpendEstimate = CacheUnknownCost & { usd_est: number | null };
 
 export function knownCachePointUsd(row: SpendEstimate): number | null {
   // Legacy ranged rows put the blended midpoint in usd_est.
-  return !hasCacheUnknownFields(row) && row.usd_range != null ? null : row.usd_est;
+  return !hasCacheUnknownFields(row) && cacheUnknownUsdRange(row) !== null ? null : row.usd_est;
 }
 
 export function compareSpend(a: SpendEstimate, b: SpendEstimate) {
-  const upper = (row: CacheUnknownCost) => (row.cache_unknown_usd_range ?? row.usd_range)?.[1] ?? -1;
+  const upper = (row: CacheUnknownCost) => cacheUnknownUsdRange(row)?.[1] ?? -1;
   return (knownCachePointUsd(b) ?? -1) - (knownCachePointUsd(a) ?? -1) || upper(b) - upper(a);
 }
 
