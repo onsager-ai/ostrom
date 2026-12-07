@@ -1562,6 +1562,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   let database;
   let hydrated;
   let sessionEnded = false;
+  let inFlightWrites = 0;
+  const selectBaselines = new WeakMap();
   const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("ostrom-session") : null;
   sessionChannel?.addEventListener("message", ({ data }) => {
     if (data === "ended") endSession(false);
@@ -1723,7 +1725,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return hit;
   }
   async function read(path, payload, decisionWrite = false) {
-    if (!cacheOnly || payload !== undefined) return readLive(path, { payload, decisionWrite });
+    if (payload !== undefined) {
+      inFlightWrites++;
+      try { return await readLive(path, { payload, decisionWrite }); }
+      finally { inFlightWrites--; }
+    }
+    if (!cacheOnly) return readLive(path);
     const hit = cachedSnapshot(path);
     if (!hit) throw Object.assign(new Error("Not cached"), { cacheMiss: true });
     return hit.data;
@@ -2902,8 +2909,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const to = el("input");
     from.type = to.type = "date";
     from.required = to.required = true;
-    to.value = zoneDay(Date.now(), viewerTimeZone);
-    from.value = utcDay(Date.parse(to.value) - 6 * dayMs);
+    to.defaultValue = to.value = zoneDay(Date.now(), viewerTimeZone);
+    from.defaultValue = from.value = utcDay(Date.parse(to.value) - 6 * dayMs);
     const apply = el("button", "Apply", "btn-primary");
     apply.type = "submit";
     const hint = note(`Dates in ${viewerTimeZone}, inclusive.`);
@@ -2919,6 +2926,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         return;
       }
       error.textContent = "";
+      from.defaultValue = from.value;
+      to.defaultValue = to.value;
       applyRange({ from: from.value, to: utcDay(Date.parse(to.value) + dayMs), granularity: "day" });
     });
     return custom;
@@ -2932,8 +2941,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     if (form) {
       const [start, end] = form.querySelectorAll("input");
-      start.value = from;
-      end.value = utcDay(Date.parse(to) - dayMs);
+      start.defaultValue = start.value = from;
+      end.defaultValue = end.value = utcDay(Date.parse(to) - dayMs);
     }
     return { from, to, granularity: "day" };
   }
@@ -2964,7 +2973,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
     }, "seg wide");
     attachFilterClear(entry, { keys: ["range", "from", "to"], picker: controls.picker,
-      desktop: controls.desktop, label: "Factory time range", reset: () => controls.choose("7d") });
+      desktop: controls.desktop, label: "Factory time range", reset: () => {
+        for (const input of custom.querySelectorAll("input")) input.value = input.defaultValue;
+        controls.choose("7d");
+      } });
     topbarMenu(controls.picker);
     target.append(controls.desktop, custom, output);
   }
@@ -4875,8 +4887,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     custom.hidden = state.range !== "custom";
     if (state.options.from) {
       const [from, to] = custom.querySelectorAll("input");
-      from.value = state.options.from;
-      to.value = utcDay(Date.parse(state.options.to) - dayMs);
+      from.defaultValue = from.value = state.options.from;
+      to.defaultValue = to.value = utcDay(Date.parse(state.options.to) - dayMs);
     }
     function selectRange(key) {
       state.range = key;
@@ -4899,7 +4911,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     function resetRange() {
       const { range: defaultRange, compare: defaultCompare } = surfaceFilters(entry.hash)[1];
       state.compare = defaultCompare === "on";
-      for (const input of custom.querySelectorAll("input")) input.value = "";
+      for (const input of custom.querySelectorAll("input")) input.value = input.defaultValue;
       selectRange(defaultRange);
       updateFilters(entry, { range: null, compare: null, from: null, to: null });
       renderRangePanels();
@@ -7170,11 +7182,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return group("section", "control-card", el("h2", title), ...contents);
   }
   function controlSelect(options) {
-    return group("select", "", ...options.map(([value, label]) => {
+    const select = group("select", "", ...options.map(([value, label]) => {
       const option = el("option", label);
       option.value = value;
       return option;
     }));
+    selectBaselines.set(select, select.value);
+    return select;
+  }
+  function submittedFields(...fields) {
+    const values = fields.map((field) => field.value);
+    return () => fields.forEach((field, index) => {
+      if (selectBaselines.has(field)) selectBaselines.set(field, values[index]);
+      else field.defaultValue = values[index];
+    });
   }
   const controlField = (label, input) => group("label", "control-field", el("span", label), input);
   const controlWarning = (message) => el("p", message, "control-warning");
@@ -7309,8 +7330,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ["Interrupt", "interrupt", "interrupt"], ["Stop", "stop", "stop"], ["Archive", "archive", "archive"]];
     const send = controlAction("Send message", () => {
       if (!message.value.trim()) { message.reportValidity(); return; }
-      void confirm("Send message", "/v1/m4/sessions/send", "send", { ...payload, message: message.value, mode: mode.value },
-        () => { message.value = ""; }, { targetLabel: title });
+      const draft = message.value;
+      const markSaved = submittedFields(mode);
+      void confirm("Send message", "/v1/m4/sessions/send", "send", { ...payload, message: draft, mode: mode.value },
+        () => {
+          markSaved();
+          if (message.value === draft) message.value = "";
+        }, { targetLabel: title });
     }, blocked("send") || (queue && blocked("queue")), "btn-primary");
     const unsupported = [blocked("send"), ...actions.map(([, , capability]) => blocked(capability))].filter(Boolean);
     return controlCard(inspectorMode ? "Session controls" : title,
@@ -7336,11 +7362,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       controlField("Initial message (optional)", prompt),
       controlAction("Start thread", () => {
         const chosen = models[Number(model.value)];
+        const markSaved = submittedFields(project, model, prompt);
         void confirm("Start thread", "/v1/m4/sessions/start", "start", {
           hostId: host.id, projectId: project.value, driver: chosen.provider.driverKind,
           providerInstanceId: chosen.provider.providerInstanceId, model: chosen.model.id,
           ...(prompt.value.trim() ? { prompt: prompt.value } : {}),
-        }, onStarted, { targetLabel: hostLabel });
+        }, (result) => { markSaved(); onStarted(result); }, { targetLabel: hostLabel });
       }, disabled, "btn-primary"), ...(disabled ? [note(disabled)] : []));
   }
 
@@ -7426,7 +7453,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       let selectedHost = selection(entry, "host") || undefined;
       let selectedSession;
       let sessionGeneration = 0;
-      const picker = controlSelect([]);
+      const picker = el("select");
       const hostStatus = el("div");
       const sessions = el("div", "", "control-list");
       const sessionPanel = el("div", "", "control-session");
@@ -7573,9 +7600,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           handoff.replaceChildren(controlWarning("Enter an HTTPS endpoint URL without credentials, query or fragment."));
           return;
         }
+        const markSaved = submittedFields(label, endpoint, connector, method);
         void confirm("Start pairing", "/v1/m4/hosts/pair/start", "pair_start", {
           hostLabel: label.value, endpointUrl: url.href, connectorKind: connector.value, method: method.value,
-        }, (result) => showChallenge(result), { targetLabel: label.value.trim() });
+        }, (result) => { markSaved(); showChallenge(result); }, { targetLabel: label.value.trim() });
       }, authRequired, "btn-primary");
       const connectorNote = note("");
       connector.addEventListener("change", () => {
@@ -7627,7 +7655,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             const target = eligible.find(({ id }) => id === hostId);
             const targetLabel = userCode + (target ? " · Re-pair " + target.hostLabel : "");
             return confirm(label, connectorPairingsPath + "/" + operation, "connector_pair_" + operation,
-              { userCode, ...(hostId ? { hostId } : {}) }, undefined, { targetLabel, keyFingerprint });
+              { userCode, ...(hostId ? { hostId } : {}) }, submittedFields(rePair), { targetLabel, keyFingerprint });
           }
           const approve = controlAction("Approve pairing", () => review("approve", "Approve pairing"), authRequired, "btn-primary");
           const deny = controlAction("Deny", () => review("deny", "Deny pairing"), authRequired, "btn-ghost btn-danger");
@@ -7661,7 +7689,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         }, authRequired))),
         controlField("Credential expiry cap (days)", days), capError,
         controlAction("Save expiry cap", () => {
-          const credentialTtlDays = Number(days.value);
+          const submitted = days.value;
+          const credentialTtlDays = Number(submitted);
           if (!Number.isInteger(credentialTtlDays) || credentialTtlDays < Number(days.min) || credentialTtlDays > Number(days.max)) {
             capError.textContent = `Enter a whole number from ${days.min} to ${days.max} days.`;
             days.focus();
@@ -7669,14 +7698,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           }
           capError.textContent = "";
           void confirm("Save expiry cap", controlSettingsPath, "credential_ttl_update", { credentialTtlDays },
-            (data) => {
-              days.value = String(data.credentialTtlDays);
-              renderSettings(data);
-            }, { targetLabel: `Change the global cap from ${currentCap} to ${credentialTtlDays} days.` });
+            (data) => renderSettings(data, submitted), { targetLabel: `Change the global cap from ${currentCap} to ${credentialTtlDays} days.` });
         }, authRequired, "btn-primary"));
       days.disabled = Boolean(authRequired);
-      function renderSettings({ credentialTtlDays, minDays, maxDays, updatedBy, updatedAt }) {
-        if (currentCap === undefined || days.value === String(currentCap)) days.value = String(credentialTtlDays);
+      function renderSettings({ credentialTtlDays, minDays, maxDays, updatedBy, updatedAt }, previous = days.defaultValue) {
+        if (currentCap === undefined || days.value === previous) days.value = String(credentialTtlDays);
+        days.defaultValue = String(credentialTtlDays);
         currentCap = credentialTtlDays;
         days.min = String(minDays);
         days.max = String(maxDays);
@@ -7754,8 +7781,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             controlHostStatus(host), group("div", "lineup", pill(host.accessCeiling)),
             group("div", "lineup", ...(outbound ? [] : [controlAction(buttonLabel, () => {
               const enabled = !host.fullAccessOptIn;
+              const markSaved = submittedFields(method);
               void confirm(buttonLabel, hostPath + "/full-access", enabled ? "full_access_enable" : "full_access_revoke",
-                { enabled, method: method.value }, (result) => showChallenge(result, enabled), { hostId: host.id });
+                { enabled, method: method.value }, (result) => { markSaved(); showChallenge(result, enabled); }, { hostId: host.id });
             }, fullAccessDisabled)]), controlAction("Unlink host", () => confirm("Unlink host", hostPath + "/unlink",
               "unlink", {}, undefined, { hostId: host.id, secondStep: true }),
             disabled || (!host.capabilities.includes("unlink") ? "This connector does not support unlinking." :
@@ -8487,13 +8515,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (previous && controller && controller !== previous) promptReload();
       });
       document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible" && !reload.hidden && !decisionConfirmationOpen(view)
-          && !document.querySelector("dialog[open], .control-confirm")) reloadShell();
+        if (document.visibilityState !== "visible" || reload.hidden || inFlightWrites || decisionConfirmationOpen(view)
+          || document.querySelector("dialog[open]")) return;
+        const visible = (node) => !node.closest("[hidden]");
+        if ([...view.querySelectorAll(".control-confirm")].some(visible)) return;
+        const dirty = [...view.querySelectorAll("input, textarea, select")].some((field) => visible(field)
+          && field.value !== (selectBaselines.get(field) ?? field.defaultValue ?? field.value));
+        if (!dirty) reloadShell();
       });
       navigator.serviceWorker.register("/sw.js").then((registration) => {
         // An installed app resumes rather than reloads, so check for a new shell whenever it comes back to the foreground.
         document.addEventListener("visibilitychange", () => {
-          if (document.visibilityState === "visible") registration.update().catch(() => {});
+          if (document.visibilityState === "visible" && !reloading) registration.update().catch(() => {});
         });
         window.addEventListener("pageshow", (event) => {
           if (event.persisted) registration.update().catch(() => {});
