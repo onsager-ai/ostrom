@@ -14,10 +14,10 @@ const restartRules = (state = "inactive", query = `${materializeQuery} > 3`) => 
 });
 const queries = new Map([
   ['100*(1-node_filesystem_avail_bytes{mountpoint="/"}/node_filesystem_size_bytes{mountpoint="/"})',
-    [sample("hp-code-2", "88.2"), sample("hp-code-2", "70"), sample("t3-sg", "+Inf"), sample("", "84")]],
-  ["100*(1-node_memory_MemAvailable_bytes/node_memory_MemTotal_bytes)", [sample("hp-code-2", "53"), sample("t3-sg", "34")]],
-  ['count by (host) (node_systemd_unit_state{state="failed"} == 1)', [sample("hp-code-2", "2")]],
-  ["max by (host) (node_hwmon_temp_celsius)", [sample("hp-code-2", "58.4")]],
+    [sample("host-a", "88.2"), sample("host-a", "70"), sample("host-b", "+Inf"), sample("", "84")]],
+  ["100*(1-node_memory_MemAvailable_bytes/node_memory_MemTotal_bytes)", [sample("host-a", "53"), sample("host-b", "34")]],
+  ['count by (host) (node_systemd_unit_state{state="failed"} == 1)', [sample("host-a", "2")]],
+  ["max by (host) (node_hwmon_temp_celsius)", [sample("host-a", "58.4")]],
   [materializeQuery, [sample("host-a", "0")]],
   ["fleet_thread_context_tokens", []],
   ["fleet_thread_context_max_tokens", []],
@@ -43,9 +43,9 @@ test("host metrics merge Prometheus vectors by host and cache concurrent reads f
       assert.equal(url.pathname, "/api/v2/alerts");
       assert.deepEqual(Object.fromEntries(url.searchParams), { active: "true", silenced: "false", inhibited: "false" });
       return Response.json([
-        { labels: { alertname: "DiskUsageWarning", host: "hp-code-2", severity: "warning" },
+        { labels: { alertname: "DiskUsageWarning", host: "host-a", severity: "warning" },
           annotations: { summary: "Root disk is nearly full" }, startsAt: observed.toISOString() },
-        { labels: { alertname: "HostDown", host: "t3-sg", lane: "fixture-lane", severity: "critical" } },
+        { labels: { alertname: "HostDown", host: "host-b", lane: "fixture-lane", severity: "critical" } },
         { labels: { alertname: "Watchdog", severity: "other" } },
         { labels: { severity: "warning" } },
       ]);
@@ -69,12 +69,12 @@ test("host metrics merge Prometheus vectors by host and cache concurrent reads f
     hostsAvailable: true,
     alertsAvailable: true,
     hosts: [
-      { host: "hp-code-2", diskPct: 88.2, memPct: 53, tempC: 58.4, failedUnits: 2 },
-      { host: "t3-sg", diskPct: null, memPct: 34, tempC: null, failedUnits: 0 },
+      { host: "host-a", diskPct: 88.2, memPct: 53, tempC: 58.4, failedUnits: 2 },
+      { host: "host-b", diskPct: null, memPct: 34, tempC: null, failedUnits: 0 },
     ],
     alerts: [
-      { name: "DiskUsageWarning", host: "hp-code-2", severity: "warning", summary: "Root disk is nearly full", startsAt: observed.toISOString() },
-      { name: "HostDown", host: "t3-sg", lane: "fixture-lane", severity: "critical", summary: null, startsAt: null },
+      { name: "DiskUsageWarning", host: "host-a", severity: "warning", summary: "Root disk is nearly full", startsAt: observed.toISOString() },
+      { name: "HostDown", host: "host-b", lane: "fixture-lane", severity: "critical", summary: null, startsAt: null },
       { name: "Watchdog", host: null, severity: "info", summary: null, startsAt: null },
     ],
     semonMaterializeDaemon: {
@@ -138,7 +138,7 @@ test("Alertmanager HTTP 503 falls back to Prometheus firing alerts and keeps hos
     if (url.pathname === "/api/v1/alerts") {
       assert.equal(url.hostname, "prometheus.example.test");
       return Response.json({ status: "success", data: { alerts: [
-        { state: "firing", labels: { alertname: "HostDown", host: "t3-sg", severity: "critical" }, activeAt },
+        { state: "firing", labels: { alertname: "HostDown", host: "host-b", severity: "critical" }, activeAt },
         { state: "pending", labels: { alertname: "PendingAlert" } },
       ] } });
     }
@@ -148,10 +148,10 @@ test("Alertmanager HTTP 503 falls back to Prometheus firing alerts and keeps hos
   });
   const result = await read(observed);
   assert.equal(result?.alertsAvailable, true);
-  assert.deepEqual(result?.alerts, [{ name: "HostDown", host: "t3-sg", severity: "critical", summary: null, startsAt: activeAt }]);
+  assert.deepEqual(result?.alerts, [{ name: "HostDown", host: "host-b", severity: "critical", summary: null, startsAt: activeAt }]);
   assert.deepEqual(result?.hosts, [
-    { host: "hp-code-2", diskPct: 88.2, memPct: 53, tempC: 58.4, failedUnits: 2 },
-    { host: "t3-sg", diskPct: null, memPct: 34, tempC: null, failedUnits: 0 },
+    { host: "host-a", diskPct: 88.2, memPct: 53, tempC: 58.4, failedUnits: 2 },
+    { host: "host-b", diskPct: null, memPct: 34, tempC: null, failedUnits: 0 },
   ]);
 });
 
@@ -160,7 +160,7 @@ test("Prometheus query HTTP 503 leaves healthy Alertmanager alerts readable", as
   const read = hostMetricsReader(env, async (request) => {
     const url = new URL(String(request));
     if (url.pathname === "/api/v2/alerts") {
-      return Response.json([{ labels: { alertname: "HostDown", host: "t3-sg", severity: "critical" }, startsAt }]);
+      return Response.json([{ labels: { alertname: "HostDown", host: "host-b", severity: "critical" }, startsAt }]);
     }
     assert(url.pathname === "/api/v1/query" || url.pathname === "/api/v1/rules", url.href);
     return new Response(null, { status: 503 });
@@ -170,7 +170,7 @@ test("Prometheus query HTTP 503 leaves healthy Alertmanager alerts readable", as
     hosts: [],
     hostsAvailable: false,
     alertsAvailable: true,
-    alerts: [{ name: "HostDown", host: "t3-sg", severity: "critical", summary: null, startsAt }],
+    alerts: [{ name: "HostDown", host: "host-b", severity: "critical", summary: null, startsAt }],
     threadContexts: [],
     semonMaterializeDaemon: null,
   });

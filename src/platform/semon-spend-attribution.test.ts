@@ -20,11 +20,11 @@ test("spend attribution prefers a root or registered thread, then workspace, the
   const ostrom = store.createLane({ slug: "ostrom", name: "Ostrom", ...owner("BUILD-A", "root"),
     repositories: ["onsager-ai/ostrom", "onsager-ai/shared"], projectPaths: ["/work"] });
   store.createLane({ slug: "coase", name: "Coase", ...owner("build-b", "root"),
-    repositories: ["tikazyq/workbench-personal (review/approval)", "onsager-ai/shared"], projectPaths: ["/work/harness/deeper"] });
+    repositories: ["example-org/private-config (review/approval)", "onsager-ai/shared"], projectPaths: ["/work/harness/deeper"] });
   store.createLane({ slug: "harness", name: "Harness", ...owner("build-a", "harness-root"),
-    repositories: ["TIKAZYQ/WORKBENCH-PERSONAL"], projectPaths: ["/work/harness/", "/special"] });
+    repositories: ["EXAMPLE-ORG/PRIVATE-CONFIG"], projectPaths: ["/work/harness/", "/special"] });
   store.createLane({ slug: "paused", name: "Paused", status: "paused", ...owner("build-a", "paused-root"),
-    repositories: ["tikazyq/workbench-personal"], projectPaths: ["/work/harness"] });
+    repositories: ["example-org/private-config"], projectPaths: ["/work/harness"] });
   const worker = store.upsertAgent({ id: "worker", laneId: ostrom.id, connectorKind: "t3", hostId: "Build-A",
     externalRef: "env/worker-thread", label: "Worker", role: "worker", status: "active" });
   const legacyOwner = store.upsertAgent({ id: "legacy-manager", connectorKind: "t3", hostId: "Build-C",
@@ -32,7 +32,7 @@ test("spend attribution prefers a root or registered thread, then workspace, the
   store.createLane({ slug: "legacy", name: "Legacy", ownerAgentId: legacyOwner.id, projectPaths: ["/special"] });
   const { mapScopeToLane } = createScopeLaneMapper(store);
 
-  const conflict = { workspace: "/work/harness/deeper/checkout", repo: "tikazyq/workbench-personal" };
+  const conflict = { workspace: "/work/harness/deeper/checkout", repo: "example-org/private-config" };
   // Semon gives a delegated Worker's scope the same root ID as its Manager.
   assert.equal(mapScopeToLane(facts({ ...conflict, host: "build-a", thread_id: "root" })), "ostrom");
   assert.equal(mapScopeToLane(facts({ ...conflict, host: "BUILD-B", thread_id: "root" })), "coase");
@@ -50,7 +50,7 @@ test("spend attribution prefers a root or registered thread, then workspace, the
   assert.equal(mapScopeToLane(facts({ workspace: "/special" })), "unassigned");
   assert.equal(mapScopeToLane(facts({ workspace: "/special", repo: "onsager-ai/ostrom" })), "ostrom");
 
-  assert.equal(mapScopeToLane(facts({ repo: " HTTPS://GitHub.COM/TIKAZYQ/WORKBENCH-PERSONAL.git " })), "harness");
+  assert.equal(mapScopeToLane(facts({ repo: " HTTPS://GitHub.COM/EXAMPLE-ORG/PRIVATE-CONFIG.git " })), "harness");
   assert.equal(mapScopeToLane(facts({ repo: "github.com/onsager-ai/ostrom" })), "ostrom");
   assert.equal(mapScopeToLane(facts({ repo: "onsager-ai/shared" })), "unassigned");
   assert.equal(mapScopeToLane(facts({ repo: "local-3ab95226" })), "unassigned");
