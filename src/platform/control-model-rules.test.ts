@@ -238,8 +238,15 @@ for (const failedRange of ["7d", "today"] as const) {
     const exact = stale.costPerDeliverable.exactRealCompute;
     assert.equal(failures, 1);
     assert.deepEqual([exact.status, exact.observedAt, exact.todayObservedAt], ["stale", now, now]);
+    assert.deepEqual([exact.weekStatus, exact.todayStatus], failedRange === "today" ? ["live", "stale"] : ["stale", "live"]);
     for (const ruleId of ["R3", "R6"] as const) {
       const result = rule(stale, ruleId, options);
+      assert.deepEqual([result.action, result.windowsConfirmed, result.missingInputs, result.evidence["exactSpendRatio"]],
+        ["hold", 0, ["exact_real_compute_spend"], null]);
+    }
+    exact.status = "live";
+    for (const ruleId of ["R3", "R6"] as const) {
+      const result = rule(stale, ruleId, { ...options, exactDailyVs7dRatio: ruleId === "R3" ? 4 : 1 });
       assert.deepEqual([result.action, result.windowsConfirmed, result.missingInputs, result.evidence["exactSpendRatio"]],
         ["hold", 0, ["exact_real_compute_spend"], null]);
     }

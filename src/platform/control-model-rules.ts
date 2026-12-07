@@ -41,7 +41,8 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
   const { incidents, rework, reworkCost, firstPassVerification } = health.quality;
   const { coordinationLoad: coordination } = health;
   const exact = health.costPerDeliverable.exactRealCompute;
-  const exactUnavailable = exact.status === "missing" || exact.status === "stale";
+  const exactUnavailable = exact.status === "missing" || exact.status === "stale"
+    || exact.todayStatus === "stale" || exact.weekStatus === "stale";
   const coordinationUnavailable = coordination.status === "missing" || coordination.status === "stale";
   const dailyAverage = exactUnavailable || exact.usd7d === null ? null : exact.usd7d / 7;
   const exactSpendRatio = exactUnavailable ? null
