@@ -4,8 +4,8 @@ import { test } from "node:test";
 import { liveDigestCostLines } from "./digest-cost-lines.ts";
 import { semonFixtureTime, semonSpendV2Fixture } from "./semon-api.fixture.ts";
 import { parseSemonSpendV2, type SemonSpendV2 } from "./semon-api.ts";
-import { aggregateLaneSpend, createScopeLaneMapper, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
-import { liveAnalyticsSpendDigest, liveSpendReader } from "./semon-spend-view.ts";
+import { aggregateLaneSpend, createScopeLaneMapper, sumUsdRange, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
+import { liveAnalyticsSpendDigest, liveDashboardSpend, liveSpendReader } from "./semon-spend-view.ts";
 import { PlatformStore } from "./store.ts";
 
 type Scope = Parameters<ScopeLaneMapper>[0];
@@ -133,4 +133,142 @@ test("live digest aggregates lane and model scopes before ranking", (t) => {
   assert.match(lines.find((line) => line.includes("Top 3 cost drivers")) ?? "",
     /Top 3 cost drivers\*\* · alpha \/ claude \/ a · \$5 \/ alpha \/ codex \/ a · \$5 \/ alpha \/ codex \/ b · \$5 · generated/);
   assert.deepEqual(liveAnalyticsSpendDigest(report, mapScopeToLane).byLane.map(({ lane }) => lane), ["alpha", "beta", "gamma", "unassigned"]);
+});
+
+const pricedBand = { cache_unknown_usd_range: [1, 3] as [number, number], cache_unknown_tokens: 100, cache_unknown_steps: 3 };
+const unratedBand = { cache_unknown_usd_range: null, cache_unknown_tokens: 200, cache_unknown_steps: 2 };
+
+test("lane attribution sums cache-unknown usage separately from exact and estimated spend", () => {
+  assert.equal(sumUsdRange(null, null), null);
+  assert.deepEqual(sumUsdRange(null, [1, 3]), [1, 3]);
+  assert.deepEqual(sumUsdRange([1, 3], null), [1, 3]);
+  assert.deepEqual(sumUsdRange([1, 3], [2, 7]), [3, 10]);
+
+  const sample = parseSemonSpendV2(semonSpendV2Fixture()).by_scope[0]!;
+  const known = { ...sample, repo: "mixed" };
+  const unknown = { ...known, exact_usd: 0, usd_est: null, prev_7d_daily_avg_usd: null };
+  const rows = [
+    known,
+    { ...unknown, ...pricedBand },
+    { ...unknown, ...pricedBand, cache_unknown_usd_range: undefined, usd_range: [2, 7] as [number, number] },
+    { ...unknown, ...unratedBand },
+    { ...unknown, ...pricedBand, repo: "band-only" },
+  ];
+  const totals = aggregateLaneSpend(rows, ({ repo }) => repo!);
+  assert.deepEqual(totals.get("mixed"), {
+    lane: "mixed", exact_usd: 4, total_tokens: 40, priced_steps: 12, unpriced_steps: 0,
+    usd_est: 4, prev_7d_daily_avg_usd: 2,
+    cache_unknown_usd_range: [3, 10], cache_unknown_tokens: 400, cache_unknown_steps: 8,
+  });
+  assert.equal(totals.get("band-only")?.usd_est, null);
+  assert.equal(totals.get("band-only")?.exact_usd, 0);
+  assert.deepEqual(totals.get("band-only")?.cache_unknown_usd_range, [1, 3]);
+});
+
+test("live digest reports rated and unpriced bands and ranks drivers by estimate, band, then usage", () => {
+  const report = parseSemonSpendV2(semonSpendV2Fixture());
+  Object.assign(report.totals.today, pricedBand);
+  Object.assign(report.digest.kiro_range, { prev_7d_daily_tokens: 60, prev_7d_daily_usd_range: [0.5, 2] });
+  const [scope] = report.by_scope;
+  const [model] = report.by_harness_model;
+  const [route] = report.by_route;
+  const [driver] = report.by_scope_model;
+  report.by_scope = [
+    { ...scope!, ...pricedBand, repo: "mixed" },
+    { ...scope!, ...pricedBand, repo: "rated", usd_est: null },
+    { ...scope!, ...unratedBand, repo: "unrated", usd_est: null },
+  ];
+  report.by_harness_model = [
+    { ...model!, ...pricedBand, model: "mixed" },
+    { ...model!, ...pricedBand, model: "rated", usd_est: null },
+    { ...model!, ...unratedBand, model: "unrated", usd_est: null },
+  ];
+  report.by_route = [
+    { ...route!, ...pricedBand, route: "mixed" },
+    { ...route!, ...pricedBand, route: "rated", usd_est: null },
+    { ...route!, ...unratedBand, route: "unrated", usd_est: null },
+  ];
+  const rated = { ...driver!, ...pricedBand, repo: "rated", usd_est: null };
+  report.by_scope_model = [
+    { ...driver!, ...unratedBand, repo: "unrated", usd_est: null, total_tokens: 300 },
+    rated,
+    { ...rated, repo: "lower", total_tokens: 200 },
+    { ...driver!, ...pricedBand, repo: "mixed" },
+    { ...rated, total_tokens: 6 },
+  ];
+  const bundle = { today: report, "7d": report, "30d": null };
+  const lines = () => liveDigestCostLines(bundle, 0, String, ({ repo }) => repo!);
+  assert.match(lines().join("\n"), /\*\*Cache-unknown cost band\*\* · Today \$1–\$3 \(100 tokens, 3 steps\) · prev 7d \$0\.5–\$2\/day · excluded from metered totals and EOD ratio/);
+  const usage = lines().find((line) => line.includes("Tokens & estimated USD"))!;
+  for (const label of ["Lanes (", "Harness/model (codex / "]) {
+    const text = usage.split(label)[1]!.split(" · generated")[0]!;
+    assert.match(text, /^mixed 10 tokens, \$4 vs \$2\/day · cache-unknown \$1–\$3/);
+    assert.match(text, /rated 10 tokens, cache-unknown \$1–\$3.*unrated 10 tokens, cache-unknown unpriced \(200 tokens\)/);
+  }
+  assert.match(lines().find((line) => line.includes("By route and access"))!,
+    /mixed \/ api \$4 · cache-unknown \$1–\$3 · rated \/ api cache-unknown \$1–\$3 · unrated \/ api cache-unknown unpriced \(200 tokens\)/);
+  assert.match(lines().find((line) => line.includes("Top 3 cost drivers"))!,
+    /mixed \/ codex \/ example-model · \$4 · cache-unknown \$1–\$3 \/ rated \/ codex \/ example-model · cache-unknown \$2–\$6 \/ lower \/ codex \/ example-model · cache-unknown \$1–\$3/);
+  Object.assign(report.totals.today, unratedBand);
+  report.digest.kiro_range.prev_7d_daily_usd_range = null;
+  assert.match(lines().join("\n"), /Today unpriced \(200 tokens, 2 steps\) · prev 7d unpriced/);
+  report.digest.kiro_range.prev_7d_daily_tokens = 0;
+  assert.doesNotMatch(lines().find((line) => line.includes("Cache-unknown cost band"))!, /prev 7d/);
+});
+
+test("dashboard rollup windows carry their own cache-unknown band without changing estimates", () => {
+  const report = parseSemonSpendV2(semonSpendV2Fixture());
+  const weekly = parseSemonSpendV2(semonSpendV2Fixture());
+  Object.assign(report.totals.today, pricedBand);
+  Object.assign(weekly.totals["7d"], unratedBand);
+  report.buckets.daily_90d.push({ ...report.buckets.daily_90d[0]!, bucket: "2026-12-03",
+    ...pricedBand, cache_unknown_tokens: 50 });
+  const { windows } = liveDashboardSpend({ today: report, "7d": weekly, "30d": report }, new Date(semonFixtureTime));
+  assert.deepEqual(windows.map(({ key, usdEst, cacheUnknownBand }) => [key, usdEst, cacheUnknownBand]), [
+    ["yesterday", 12, { usdRange: [1, 3], tokens: 50, steps: 3 }],
+    ["7d", 47, { usdRange: null, tokens: 200, steps: 2 }],
+    ["30d", 129, null],
+    ["today", 3, { usdRange: [1, 3], tokens: 100, steps: 3 }],
+  ]);
+});
+
+test("analytics digest carries cache-unknown bands and follows point, upper endpoint, token and lexical order", () => {
+  const report = parseSemonSpendV2(semonSpendV2Fixture());
+  const digest = () => liveAnalyticsSpendDigest(report, ({ repo }) => repo!);
+  assert.equal(digest().cacheUnknownBand, null);
+  Object.assign(report.totals.today, pricedBand);
+  Object.assign(report.totals["7d"], { ...unratedBand, cache_unknown_tokens: 0 });
+  assert.deepEqual(digest().cacheUnknownBand, {
+    today: { usdRange: [1, 3], tokens: 100, steps: 3 },
+    prev7dDailyUsdRange: null, prev7dDailyTokens: 0,
+    last7d: { usdRange: null, tokens: 0, steps: 2 },
+  });
+  report.digest.kiro_range.prev_7d_daily_tokens = 5.5;
+  report.digest.kiro_range.prev_7d_daily_usd_range = [0.1, 0.7];
+  assert.deepEqual(digest().cacheUnknownBand?.prev7dDailyUsdRange, [0.1, 0.7]);
+
+  const [scope] = report.by_scope;
+  const [model] = report.by_harness_model;
+  const [route] = report.by_route;
+  const drivers = [
+    { name: "unrated", usd_est: null, ...unratedBand },
+    { name: "priced", usd_est: 0, ...pricedBand },
+    { name: "zeta", usd_est: null, ...pricedBand },
+    { name: "high", usd_est: null, ...pricedBand, cache_unknown_usd_range: [1, 4] as [number, number], cache_unknown_tokens: 1 },
+    { name: "alpha", usd_est: null, ...pricedBand },
+    { name: "fewer", usd_est: null, ...pricedBand, cache_unknown_tokens: 99 },
+  ];
+  report.by_scope = drivers.map(({ name, ...row }) => ({ ...scope!, repo: name, ...row }));
+  report.by_harness_model = drivers.map(({ name, ...row }) => ({ ...model!, model: name, ...row }));
+  report.by_route = drivers.map(({ name, ...row }) => ({ ...route!, route: name, ...row }));
+  const { byLane, byModel, byRoute } = digest();
+  const order = ["priced", "high", "alpha", "zeta", "fewer", "unrated"];
+  assert.deepEqual(byLane.map(({ lane }) => lane), order);
+  assert.deepEqual(byModel.map(({ model }) => model), order);
+  assert.deepEqual(byRoute.map(({ route }) => route), order);
+  for (const entries of [byLane, byModel, byRoute]) {
+    const { todayUsd, cacheUnknownUsdRange, cacheUnknownTokens, cacheUnknownSteps } = entries[0]!;
+    assert.deepEqual({ todayUsd, cacheUnknownUsdRange, cacheUnknownTokens, cacheUnknownSteps },
+      { todayUsd: 0, cacheUnknownUsdRange: [1, 3], cacheUnknownTokens: 100, cacheUnknownSteps: 3 });
+  }
 });
