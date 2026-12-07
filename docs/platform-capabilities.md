@@ -6,10 +6,10 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 
 | Interface | Coverage | Scoped rows |
 | --- | ---: | ---: |
-| CLI | 68/68 | 32 |
-| Operator MCP | 58/58 | 42 |
-| HTTP API | 97/97 | 3 |
-| UI | 54/88 | 12 |
+| CLI | 68/68 | 36 |
+| Operator MCP | 58/58 | 46 |
+| HTTP API | 101/101 | 3 |
+| UI | 54/88 | 16 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, the configured SSH transport, or authenticated loopback HTTP.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
@@ -26,6 +26,30 @@ Default human-facing platform CLI reads are capped at 20 KiB of stdout in text a
 The CLI reports any byte-cap shortening on stderr. An explicit `--limit` requests that many rows without the default byte cap. Use `status --full` for the complete health response.
 
 The `ostrom.eta/v1` report flags tasks past 1.5 times their initial estimate and lanes with at least three slips among their last five completed tasks. Both use elapsed time, with any recorded wait shown separately. Use `ostrom eta report --json` for the complete payload.
+
+## Shadow identity
+
+Register keys on the private socket with `POST /v1/identity/keys`. Supply the lane slug as `lane`, the base64 Ed25519 DER SubjectPublicKeyInfo as `publicKeySpkiB64`, and its lowercase SHA-256 hex digest prefixed with `ed25519-` as `keyId`. The optional `agentId` is reserved for future binding. A lane can have multiple active keys during rotation. Revoke an old key with `POST /v1/identity/keys/:keyId/revoke`. The read endpoint accepts optional `lane` and `status` filters.
+
+Sign the following eight UTF-8 lines with Ed25519. Join them with LF and omit a trailing LF.
+
+```text
+ostrom-write-intent/v1
+<AUDIENCE>
+<METHOD>
+<PATH_AND_QUERY>
+<BODY_SHA256_HEX>
+<TIMESTAMP>
+<NONCE>
+<KEY_ID>
+```
+
+The audience is the configured instance ID (`OSTROM_INSTANCE_ID`, default `ostrom-platform`). Use the uppercase method, the exact request target as sent including any query and percent-encoding, and the lowercase SHA-256 hex digest of the raw body bytes. Hash zero bytes for an empty body.
+Send the signing key ID, Unix timestamp in decimal seconds without leading zeros, 32-character lowercase hex nonce, and standard base64 signature as single values in `X-Ostrom-Key-Id`, `X-Ostrom-Timestamp`, `X-Ostrom-Nonce`, and `X-Ostrom-Signature`. The allowed clock skew is 300 seconds. The server remembers accepted key and nonce pairs in memory for 10 minutes, with replay tracking reset by a restart.
+
+`GET /v1/identity/shadow` counts observed capability write audits, including failed writes, over 24 hours and seven days. Historical audits without shadow data are excluded. Existing authorization and write outcomes apply independently of signature verification. The audit stores the shadow status, key ID, and registered lane ID.
+
+To roll back to a v51 daemon, stop the daemon and back up the database. Run `DELETE FROM platform_schema_version WHERE version = 52;` before starting v51. Keep the key registry and audit columns in place. Reapplying v52 preserves the keys and attribution history.
 
 ## Capabilities
 
@@ -131,6 +155,10 @@ The `ostrom.eta/v1` report flags tasks past 1.5 times their initial estimate and
 | CAP-98 | Lanes | `eta_update` | write | `lane_writer` | Revise the current estimate for an open task. | `eta update --lane <slug> --task <id> --est-min <N> [--json]` | E21 | `POST /v1/eta/update` | E21 |
 | CAP-99 | Lanes | `eta_done` | write | `lane_writer` | Complete a task ETA with a server timestamp. A retry with the same wait details returns the existing task. | `eta done --lane <slug> --task <id> [--wait-min <N> --wait-reason owner\|ci\|review] [--json]` | E21 | `POST /v1/eta/done` | E21 |
 | CAP-100 | Lanes | `eta_report` | read | `authenticated_reader` | Read ostrom.eta/v1 with overdue open tasks and slip counts over the last five completions per lane. | `eta report [--lane <slug>] [--json]` | E21 | `GET /v1/eta` | E21 |
+| CAP-101 | Shadow Identity | `identity_key_register` | write | `operator_socket` | Register an Ed25519 public key for a lane on the private socket. | E22 | E22 | `POST /v1/identity/keys` | E22 |
+| CAP-102 | Shadow Identity | `identity_key_revoke` | write | `operator_socket` | Revoke an active lane key on the private socket. | E22 | E22 | `POST /v1/identity/keys/:keyId/revoke` | E22 |
+| CAP-103 | Shadow Identity | `identity_key_list` | read | `authenticated_reader` | List registered lane public keys and their status. | E22 | E22 | `GET /v1/identity/keys` | E22 |
+| CAP-104 | Shadow Identity | `identity_shadow_summary` | read | `authenticated_reader` | Read ostrom.identity-shadow/v1 attribution counts over 24 hours and seven days. | E22 | E22 | `GET /v1/identity/shadow` | E22 |
 
 ## External OAuth MCP tools
 
@@ -197,3 +225,4 @@ The `ostrom.eta/v1` report flags tasks past 1.5 times their initial estimate and
 | E19 | Control Model shadow readouts and evaluation | Shadow health and history are available through authenticated HTTP, CLI, and the dashboard. Manual evaluation is available on the private operator socket and records only advisory results. |
 | E20 | Owner-log decision index | Owner-log routes and pointers are excluded from agent MCP, status MCP, status bundles, and digests. The dashboard verifies Cloudflare Access and the custody check gates private reads and writes. |
 | E21 | Task ETA producer | Task ETA writes and reports are available through the CLI and HTTP API. |
+| E22 | Shadow identity | Key administration and shadow reporting use the HTTP API. |
