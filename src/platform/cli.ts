@@ -33,7 +33,7 @@ import { pollGitHubPrs, syncTrackedRepoMerges } from "./github-observer.ts";
 import { defaultNativeT3DbPath, readNativeT3OwnerInteractions } from "./owner-interactions.ts";
 import { SemonCliSpendSource, querySemonTeamRollups, refreshSpendSnapshots } from "./spend.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
-import { summarizeControlModelHealth } from "./control-model-health.ts";
+import { formatObservationAge, summarizeControlModelHealth } from "./control-model-health.ts";
 import { isDigestWindow } from "./digest.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
 import { dryRunSemonAnalytics } from "./semon-api.ts";
@@ -581,7 +581,8 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       const data = await call("GET", "/v1/control-model/health") as ControlModelHealthSnapshot;
       const { banner, measures, unavailable } = summarizeControlModelHealth(data);
       const lines = measures.map(({ label, signal, text }) =>
-        `${label} [${signal.status}] · ${text}\n  ${signal.source} · observed ${signal.observedAt ?? "—"}`
+        `${label} [${signal.status}] · ${text}\n  ${signal.source} · `
+        + (signal.observedAt === null ? "unobserved" : `observed ${signal.observedAt} (${formatObservationAge(signal.observedAt, data.generatedAt)})`)
         + (signal.gap ? `\n  ${signal.gap}` : ""));
       return { data, text: [`System health · ${banner} · ${data.generatedAt}`, ...lines, "Known gaps",
         ...data.knownGaps.map(({ label, detail }) => `- ${label} · ${detail}`), ...unavailable.map((gap) => `- ${gap}`)].join("\n") };

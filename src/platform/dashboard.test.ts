@@ -8279,3 +8279,24 @@ test("Analytics Health renders five measures, distinct cost classes, observation
     assert.match(previewText(panels[index]!), label);
   }
 });
+
+test("Analytics Health warns on stale spend and displays its historical values and age", async (t) => {
+  const now = "2026-12-05T12:00:00.000Z";
+  const observedAt = "2026-11-05T12:00:00.000Z";
+  const fixture = analyticsFixture(t, now);
+  const data = readControlModelHealth(fixture.store, { now, liveSpend: controlModelSpendFixture(observedAt) });
+  const browser = await previewFunctions(true, (url) => url === "/v1/control-model/health" ? data : fixture.responseFor(url),
+    { hash: "#analytics/health", mobile: true, globals: fixture.globals });
+  await browserTurn();
+  const panel = analyticsPanelsOf(browser.element("view"))[4]!;
+  const cost = panel.querySelectorAll(".band")[1]!;
+  const [exact, plan] = cost.querySelectorAll(".health-money-row");
+  assert.match(previewText(exact!), /\$12\.00 in 7d · \$3\.00 today · \$6\.00\/PR/);
+  assert.match(previewText(plan!), /\$20\.00 in 7d · \$7\.00 today · \$10\.00\/PR/);
+  const stalePills = cost.querySelectorAll(".pill").filter((pill) => pill.textContent === "stale");
+  assert.equal(stalePills.length, 3);
+  assert(stalePills.every((pill) => pill.classList.contains("warn") && !pill.classList.contains("good")));
+  const observation = cost.querySelector("time");
+  assert.equal(observation?.getAttribute("datetime"), observedAt);
+  assert.match(observation?.textContent ?? "", /observed 30d ago/);
+});

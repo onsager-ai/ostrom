@@ -1,12 +1,15 @@
+import { isOlderThan2h } from "./freshness.ts";
 import type { HostMetricsReadout as HostMetricsSnapshot } from "./host-metrics.ts";
-import { parseSemonAnalytics } from "./semon-api.ts";
+import { parseSemonAnalytics, type SemonSpendV2 } from "./semon-api.ts";
 import type { SharedSpendBundle } from "./semon-spend-client.ts";
 import { livePlanSpend } from "./semon-spend-view.ts";
 import type { PlatformStore } from "./store.ts";
 import type { ControlModelHealthSnapshot } from "./types.ts";
 
 const windowDays = 7;
-const dayMs = 86_400_000;
+const minuteMs = 60_000;
+const hourMs = 60 * minuteMs;
+const dayMs = 24 * hourMs;
 const verificationGap = "No live shared QA first-pass/retry verdict rollup in Ostrom.";
 const reworkCostGap = "Semon rework-to-deliverable join is missing: session/run spend is not joined to first attempts, retries, or re-check passes.";
 const spendSource = "Semon /api/analytics/spend";
@@ -14,6 +17,26 @@ const heldProxyGap = "band held after 3 QA fails on legacy-producer rollups";
 
 const ratio = (numerator: number | null, denominator: number) =>
   numerator === null || denominator === 0 ? null : numerator / denominator;
+
+function earlierIso(first: string, second: string): string {
+  return Date.parse(first) <= Date.parse(second) ? first : second;
+}
+
+function spendObservationAt(report: SemonSpendV2 | null | undefined): string | null {
+  if (!report) return null;
+  const { latest_activity_utc, latest_step_utc, latest_turn_utc } = report.freshness;
+  const activityAt = latest_activity_utc ?? latest_step_utc ?? latest_turn_utc;
+  return activityAt === null ? report.generated_at_utc : earlierIso(activityAt, report.generated_at_utc);
+}
+
+export function formatObservationAge(observedAt: string | null, now: Date | string): string {
+  if (observedAt === null) return "unobserved";
+  const elapsed = new Date(now).getTime() - Date.parse(observedAt);
+  if (elapsed < minuteMs) return "just now";
+  if (elapsed < hourMs) return `${Math.floor(elapsed / minuteMs)}m old`;
+  if (elapsed < 2 * dayMs) return `${Math.floor(elapsed / hourMs)}h old`;
+  return `${Math.floor(elapsed / dayMs)}d old`;
+}
 
 export function readControlModelHealth(store: PlatformStore, { now, liveSpend, hostMetrics }: {
   now: Date | string;
@@ -33,6 +56,10 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
   const tasks = taskSnapshot && parseSemonAnalytics("tasks", JSON.parse(taskSnapshot.payloadJson));
   const communicationSnapshot = snapshots.find(({ endpoint }) => endpoint === "communication");
   const communication = communicationSnapshot && parseSemonAnalytics("communication", JSON.parse(communicationSnapshot.payloadJson));
+  const tasksObservedAt = tasks?.generatedAt ?? null;
+  const tasksStale = tasksObservedAt !== null && isOlderThan2h(tasksObservedAt, asOf);
+  const commObservedAt = communication ? earlierIso(communication.window.current.through, communication.generatedAt) : null;
+  const commStale = commObservedAt !== null && isOlderThan2h(commObservedAt, asOf);
   const counts = { mergedPrs7d, completedGoals7d, completedTasks30d: tasks ? tasks.totals.byStatus.done ?? 0 : null };
   const perUnit = (amount: number | null) => ({
     perMergedPr7d: ratio(amount, mergedPrs7d),
@@ -43,7 +70,11 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
   const todayReport = liveSpend?.today;
   const weekSpend = weekReport?.totals["7d"];
   const todaySpend = todayReport?.totals.today;
-  const spendObservedAt = weekReport?.generated_at_utc ?? todayReport?.generated_at_utc ?? null;
+  const weekObservedAt = spendObservationAt(weekReport);
+  const todayObservedAt = spendObservationAt(todayReport);
+  const spendObservedAt = weekObservedAt ?? todayObservedAt;
+  const weekStale = weekObservedAt !== null && isOlderThan2h(weekObservedAt, asOf);
+  const spendStale = spendObservedAt !== null && isOlderThan2h(spendObservedAt, asOf);
   const exactUsd7d = weekSpend?.metered_exact_usd ?? null;
   const listUsd7d = weekSpend?.antigravity_list_usd ?? null;
   const plan = livePlanSpend(todayReport ?? weekReport ?? null);
@@ -57,9 +88,16 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
   const hostLimitAlerts7d = store.listPolicyEvents({ ruleCode: "host_limits" }).filter(({ createdAt }) => inWindow(createdAt)).length;
   const ownerAction = store.readOwnerActionSlo(asOf).window7d;
   const activeHostAlerts = hostMetrics?.alertsAvailable ? hostMetrics.alerts.length : null;
+  const hostAlertsObservedAt = hostMetrics?.alertsAvailable ? hostMetrics.observedAt : null;
+  const hostAlertsStale = hostAlertsObservedAt !== null && isOlderThan2h(hostAlertsObservedAt, asOf);
   const traffic = communication?.summary.current;
   const taggedMessages7d = traffic?.messages ?? null;
   const queue = communication?.queueBacklog;
+  const staleGap = (feed: string, observedAt: string | null) =>
+    `${feed} is stale (${formatObservationAge(observedAt, asOf)}). `;
+  const weekSpendGap = weekStale ? staleGap("Seven-day Semon spend", weekObservedAt) : "";
+  const tasksGap = tasksStale ? staleGap("The synced Semon task snapshot", tasksObservedAt) : "";
+  const hostAlertsGap = hostAlertsStale ? staleGap("The host alert feed", hostAlertsObservedAt) : "";
 
   return {
     mode: "shadow_readout",
@@ -79,20 +117,21 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
     ],
     costPerDeliverable: {
       ...counts,
-      status: weekReport || todayReport ? "partial" : "missing",
+      status: !(weekReport || todayReport) ? "missing" : spendStale ? "stale" : "partial",
       source: `${spendSource} + Ostrom Factory + synced Semon tasks`,
       observedAt: spendObservedAt,
-      gap: !weekReport ? "Seven-day live Semon spend is unavailable. The fleet-wide accepted-deliverable denominator is missing."
-        : "The fleet-wide accepted-deliverable denominator is missing. PRs and goals are counted separately.",
+      gap: (weekReport ? weekSpendGap : spendStale ? staleGap("Today's Semon spend", spendObservedAt) : "")
+        + (!weekReport ? "Seven-day live Semon spend is unavailable. The fleet-wide accepted-deliverable denominator is missing."
+          : "The fleet-wide accepted-deliverable denominator is missing. PRs and goals are counted separately."),
       exactRealCompute: {
         usd7d: exactUsd7d,
         usdToday: todaySpend?.metered_exact_usd ?? null,
         ...perUnit(exactUsd7d),
-        status: exactUsd7d !== null ? "live" : "missing",
+        status: exactUsd7d === null ? "missing" : weekStale ? "stale" : "live",
         source: `${spendSource} (metered_exact_usd)`,
-        observedAt: weekReport?.generated_at_utc ?? null,
-        gap: exactUsd7d === null ? "Seven-day live Semon spend is unavailable."
-          : "Fleet-wide accepted-unit denominator beyond merged PRs and goals is not unified yet.",
+        observedAt: weekObservedAt,
+        gap: weekSpendGap + (exactUsd7d === null ? "Seven-day live Semon spend is unavailable."
+          : "Fleet-wide accepted-unit denominator beyond merged PRs and goals is not unified yet."),
       },
       flatSubscriptionShadow: {
         listUsd7d,
@@ -101,10 +140,10 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
         recordedPlanName: plan?.planName ?? null,
         recordedPlanMonthlyUsd: plan?.monthlyUsd ?? null,
         recordedPlanDailyUsd: plan?.dailyUsd ?? null,
-        status: listUsd7d !== null ? "partial" : "missing",
+        status: listUsd7d === null ? "missing" : weekStale ? "stale" : "partial",
         source: `${spendSource} (antigravity_list_usd + subscription_plans)`,
         observedAt: spendObservedAt,
-        gap: "Notional list-price valuation of flat-plan usage (zero marginal cash); kept separate from exact real compute.",
+        gap: weekSpendGap + "Notional list-price valuation of flat-plan usage (zero marginal cash); kept separate from exact real compute.",
       },
       proxyAndRangeEstimates: {
         proxyUsd7d: null,
@@ -128,10 +167,10 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
       } : null,
     },
     quality: {
-      status: "partial",
+      status: hostAlertsStale ? "stale" : "partial",
       source: "Ostrom PR checks, policy events, friction, and owner-action SLO + host metrics",
-      observedAt: generatedAt,
-      gap: "Strict first-push CI, QA first-pass, Worker retries, rework spend, and structured incidents are missing."
+      observedAt: hostAlertsStale ? hostAlertsObservedAt : generatedAt,
+      gap: hostAlertsGap + "Strict first-push CI, QA first-pass, Worker retries, rework spend, and structured incidents are missing."
         + (activeHostAlerts === null ? " The host alert feed is unavailable." : ""),
       firstPassCi: {
         passRate7d: ci.rate === null ? null : 1 - ci.rate,
@@ -167,10 +206,10 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
         hostLimitAlerts7d,
         structuredIncidents7d: null,
         unplannedReverts7d: null,
-        status: "partial",
+        status: hostAlertsStale ? "stale" : "partial",
         source: "Ostrom owner-action SLO, policy events & host metrics",
-        observedAt: hostMetrics?.alertsAvailable ? hostMetrics.observedAt : generatedAt,
-        gap: "Structured P0/P1 outage, rollback, thermal-shutdown, and unplanned-revert counts per PR are not yet recorded.",
+        observedAt: hostAlertsObservedAt ?? generatedAt,
+        gap: hostAlertsGap + "Structured P0/P1 outage, rollback, thermal-shutdown, and unplanned-revert counts per PR are not yet recorded.",
       },
     },
     throughput: {
@@ -178,13 +217,14 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
       mergedPrsPerDay7d: mergedPrs7d / windowDays,
       completedGoalsPerDay7d: completedGoals7d / windowDays,
       prAndGoalStatus: "live",
-      tasksObservedAt: tasks?.generatedAt ?? null,
-      tasksStatus: tasks ? "partial" : "missing",
-      status: "partial",
+      tasksObservedAt,
+      tasksStatus: !tasks ? "missing" : tasksStale ? "stale" : "partial",
+      status: tasksStale ? "stale" : "partial",
       source: "Ostrom Factory PRs and goals + synced Semon tasks",
-      observedAt: generatedAt,
+      observedAt: tasksStale ? tasksObservedAt : generatedAt,
       gap: "The cross-lane accepted-deliverable registry is missing. "
-        + (tasks ? "Task counts come from a synced 30-day report." : "The synced Semon task report is unavailable."),
+        + (tasksStale ? tasksGap.trimEnd()
+          : tasks ? "Task counts come from a synced 30-day report." : "The synced Semon task report is unavailable."),
     },
     deliveryFlow: {
       ownerDecisionWaitMedianMin: ownerDecisionWait.current.medianMinutes,
@@ -198,10 +238,10 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
       goalCycleMedianHours: goalCycle.medianHours,
       goalCycleSampleSize: goalCycle.sampleSize,
       mergeToLiveMedianMin: null,
-      status: "partial",
-      source: "Ostrom Analytics feedback loops and Factory goal cycle",
-      observedAt: generatedAt,
-      gap: "Segments come from Ostrom waits, goals, and synced tasks; dispatch-to-merge lacks post-pilot linkage and structured merge-to-live promotion timestamps are missing.",
+      status: tasksStale ? "stale" : "partial",
+      source: "Ostrom Analytics feedback loops and Factory goal cycle + synced Semon tasks",
+      observedAt: tasksStale ? tasksObservedAt : generatedAt,
+      gap: tasksGap + "Segments come from Ostrom waits, goals, and synced tasks; dispatch-to-merge lacks post-pilot linkage and structured merge-to-live promotion timestamps are missing.",
     },
     coordinationLoad: {
       taggedMessages7d,
@@ -217,10 +257,11 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
       chiefToOwnerMedianMinutes: communication?.turnaround.coaseToOwner.current.medianMinutes ?? null,
       queueBacklogCount: queue?.reduce((sum, { count }) => sum + count, 0) ?? null,
       oldestQueueAgeMinutes: queue?.length ? Math.max(...queue.map(({ oldestAgeMinutes }) => oldestAgeMinutes)) : null,
-      status: communication ? "partial" : "missing",
+      status: !communication ? "missing" : commStale ? "stale" : "partial",
       source: "Semon /api/analytics/communication (synced snapshot) + Ostrom deliverables",
-      observedAt: communication?.generatedAt ?? null,
-      gap: "Traffic comes from the synced Semon snapshot; Chief p90 queue wait, bidirectional hub mapping via host/thread scopes, and signed per-agent identity are missing."
+      observedAt: commObservedAt,
+      gap: (commStale ? staleGap("The synced communication report", commObservedAt) : "")
+        + "Traffic comes from the synced Semon snapshot; Chief p90 queue wait, bidirectional hub mapping via host/thread scopes, and signed per-agent identity are missing."
         + (communication ? "" : " The synced communication report is unavailable."),
     },
   };
@@ -234,12 +275,18 @@ export function summarizeControlModelHealth(health: ControlModelHealthSnapshot) 
   const percent = (value: number | null) => number(value === null ? null : value * 100, 1, "%");
   const usd = (value: number | null) => value === null ? "—" : `$${value.toFixed(2)}`;
   const perPr = (value: number | null) => value === null ? "—/PR" : `${usd(value)}/PR`;
-  const unavailable = [
-    ...(exact.status === "missing" ? ["seven-day Semon spend unavailable"] : []),
-    ...(throughput.tasksStatus === "missing" ? ["synced Semon tasks unavailable"] : []),
-    ...(coordination.status === "missing" ? ["synced communication unavailable"] : []),
-    ...(quality.incidents.activeHostAlerts === null ? ["host alerts unavailable"] : []),
-  ];
+  const feeds = [
+    ["seven-day Semon spend", exact.status, exact.observedAt],
+    ["today's Semon spend", exact.status === "missing" && cost.status === "stale" ? "stale" : "partial", cost.observedAt],
+    ["synced Semon tasks", throughput.tasksStatus, throughput.tasksObservedAt],
+    ["synced communication", coordination.status, coordination.observedAt],
+    ["host alerts", quality.incidents.activeHostAlerts === null ? "missing" : quality.incidents.status, quality.incidents.observedAt],
+  ] as const;
+  const unavailable = feeds.flatMap(([feed, status, observedAt]) => {
+    if (status === "missing") return [`${feed} unavailable`];
+    if (status === "stale") return [`${feed} stale (${formatObservationAge(observedAt, health.generatedAt)})`];
+    return [];
+  });
   return {
     banner: "shadow · read-only · no actuation",
     measures: [

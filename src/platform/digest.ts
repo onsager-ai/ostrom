@@ -1,6 +1,6 @@
 import { adoptionValue, pageViewTableRows, publishedPostLines } from "./adoption.ts";
 import type { PlatformDisplayConfig } from "./config.ts";
-import { readControlModelHealth, summarizeControlModelHealth } from "./control-model-health.ts";
+import { formatObservationAge, readControlModelHealth, summarizeControlModelHealth } from "./control-model-health.ts";
 import type { HostMetricsReadout } from "./host-metrics.ts";
 import { pausedRollupLabel } from "./spend-rollup-status.ts";
 import { digestCostLines, liveDigestCostLines } from "./digest-cost-lines.ts";
@@ -79,7 +79,12 @@ function factoryLines({ ownerInteractionsPerUnit: interactions, weeklyGoalsHit: 
 
 function controlModelHealthLine(health: ControlModelHealthSnapshot): string {
   const { banner, measures, unavailable } = summarizeControlModelHealth(health);
-  return [banner, ...measures.map(({ label, signal, text }) => `**${label}** [${signal.status}] ${text}`),
+  const headlines = measures.map(({ label, signal, text }) => {
+    const age = formatObservationAge(signal.observedAt, health.generatedAt);
+    const observation = signal.observedAt === null ? age : `observed ${signal.observedAt} (${age})`;
+    return `**${label}** [${signal.status}] ${text} (${signal.source}, ${observation})`;
+  });
+  return [banner, ...headlines,
     `Known gaps: ${["per-agent identity", "Semon rework-to-deliverable join", ...unavailable].join(", ")}`].join(" | ");
 }
 

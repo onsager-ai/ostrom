@@ -125,9 +125,9 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.equal(warm.controlModel?.mode, "shadow_readout");
   assert.equal(warm.controlModel?.actuationEnabled, false);
   const cost = warm.controlModel?.costPerDeliverable as ControlModelHealthSnapshot["costPerDeliverable"];
-  assert.deepEqual([cost.exactRealCompute.status, cost.exactRealCompute.usd7d, cost.exactRealCompute.usdToday], ["live", 44, 0]);
+  assert.deepEqual([cost.exactRealCompute.status, cost.exactRealCompute.usd7d, cost.exactRealCompute.usdToday], ["stale", 44, 0]);
   assert.deepEqual([cost.flatSubscriptionShadow.status, cost.flatSubscriptionShadow.listUsd7d, cost.flatSubscriptionShadow.listUsdToday],
-    ["partial", 2, 2]);
+    ["stale", 2, 2]);
   assert.deepEqual(cost.proxyAndRangeEstimates, expectedHeldEstimates);
   assert.equal(warm.controlModel?.costPerDeliverable.observedAt, weeklyAt);
   assert.equal(warm.controlModel?.coordinationLoad.status, "missing");
@@ -212,7 +212,8 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
     return output;
   };
   const text = await cli();
-  assert.match(text, /exact real \[live\] \$44\.00\/PR · flat-plan shadow \[partial\] \$2\.00\/PR · proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups/);
+  assert.match(text, /exact real \[stale\] \$44\.00\/PR · flat-plan shadow \[stale\] \$2\.00\/PR · proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups/);
+  assert(text.includes(`observed ${weeklyAt} (6h old)`));
   assert.doesNotMatch(text, /\$46\.00\/PR/);
   const json = JSON.parse(await cli("--json")) as ControlModelHealthSnapshot;
   assert.deepEqual(json.costPerDeliverable.proxyAndRangeEstimates, expectedHeldEstimates);
@@ -399,7 +400,9 @@ test("whole-system health is read-only and available through the CLI as text and
     assert.equal(code, 0);
     return output;
   };
-  assert.match(await cli(), /shadow · read-only · no actuation[\s\S]*Cost \/ merged PR \(7d\) \[missing\][\s\S]*proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups[\s\S]*Coordination load \[missing\]/);
+  const summary = await cli();
+  assert.match(summary, /shadow · read-only · no actuation[\s\S]*Cost \/ merged PR \(7d\) \[missing\][\s\S]*proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups[\s\S]*Coordination load \[missing\]/);
+  assert.match(summary, /host metrics · observed \S+ \(just now\)/);
   const json = JSON.parse(await cli("--json")) as typeof health;
   // Locally queried measures use the snapshot's own timestamp.
   const normalize = (snapshot: typeof health) => JSON.stringify(snapshot).replaceAll(String(snapshot["generatedAt"]), "<snapshot time>");
