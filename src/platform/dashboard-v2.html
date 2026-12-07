@@ -1205,6 +1205,50 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .lane-detail-tabs .analytics-range-btn:focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px }
   .lane-detail-tabs .analytics-menu { z-index: 7; inset-inline-start: 0; width: max-content }
 }
+.owner-log { display: grid; align-content: start; gap: 16px; min-width: 0; font-size: 15px }
+.owner-log h2 { font-size: 20px }
+.owner-log h3 { font-size: 17px }
+.owner-log :is(p, .muted, .pill, button) { font-size: inherit }
+.owner-log :is(input, select) {
+  width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; font-size: 16px;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--muted); border-radius: var(--radius-row);
+}
+.owner-log button { min-width: 44px; min-height: 44px; white-space: normal }
+.owner-log a { color: var(--ink); min-height: 44px }
+.owner-log a:not(.owner-log-row) { display: inline-flex; align-items: center; text-decoration: underline; text-underline-offset: 3px }
+.owner-log :is(a, button, input, select):focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px }
+.owner-log-controls { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: end; gap: 12px }
+.owner-log-field { display: grid; gap: 4px; min-width: 0 }
+.owner-log-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px }
+.owner-log-private { display: inline-flex; align-items: center; gap: 2px; cursor: pointer }
+.owner-log-private input { width: 44px; height: 44px; margin: 0; accent-color: var(--ink) }
+.owner-log-status, .owner-log-results { display: grid; align-content: start; gap: 8px }
+.owner-log-results { min-height: 256px }
+.owner-log-list { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none }
+.owner-log-row, .owner-log-card, .owner-log-notice {
+  display: grid; gap: 8px; min-width: 0; padding: 12px;
+  background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius);
+}
+.owner-log-notice { background: var(--amber-wash) }
+.owner-log-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px }
+.owner-log time { color: var(--muted); overflow-wrap: normal }
+.owner-log time > span { white-space: nowrap }
+.owner-log-row-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.owner-log-text { white-space: pre-wrap }
+.owner-log-actions { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0 }
+.owner-log-actions > .lineup { align-items: end }
+.owner-log-links { display: grid; gap: 4px }
+.owner-log-links > li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px }
+.owner-log-picker { flex: 1 1 220px; min-width: 0; max-width: 520px }
+.owner-log [data-state="stale"] { color: var(--amber) }
+.nav-btn[href="#owner-log"] { font-size: 15px }
+@media (min-width: 1024px) {
+  html:has(#view[data-page="owner-log"]) { scroll-padding-block: 76px 20px }
+}
+@media (max-width: 720px) {
+  .owner-log-controls { grid-template-columns: minmax(0, 1fr) }
+  .topbar:has(~ #view[data-page="owner-log"]) .page-title { white-space: normal }
+}
 </style>
 </head>
 <body>
@@ -1397,6 +1441,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     down: "m6 9 6 6 6-6",
     appearance: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18m0 0v18",
     session: "M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3",
+    ownerLog: "M6 3h12a2 2 0 0 1 2 2v16H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M4 17h16 M8 8h8 M8 12h6",
   };
   function icon(name, className = "icon") {
     const node = svg("svg", { class: className, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
@@ -1405,7 +1450,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return node;
   }
   function pageGlyph(page) {
-    const name = page === "analytics" ? "factory" : page;
+    const name = page === "analytics" ? "factory" : page === "owner-log" ? "ownerLog" : page;
     const glyph = icon(Object.hasOwn(icons, name) ? name : "home");
     glyph.setAttribute("data-ui-icon", "ostrom");
     return glyph;
@@ -1576,6 +1621,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   let database;
   let hydrated;
   let sessionEnded = false;
+  let ownerLogRefresh;
   const busyFlows = new Set();
   function setBusy(node, busy) {
     if (busy) busyFlows.add(node);
@@ -1712,6 +1758,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function endSession(broadcast = true) {
     if (sessionEnded) return;
     sessionEnded = true;
+    ownerLogRefresh = undefined;
     snapshots.clear();
     navigationEntries.clear();
     laneViews.clear();
@@ -2210,7 +2257,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   window.addEventListener("offline", () => void refreshView());
   window.addEventListener("online", () => void refreshView());
   byId("refresh-view").append(icon("refresh"));
-  byId("refresh-view").addEventListener("click", refreshView);
+  byId("refresh-view").addEventListener("click", () => ownerLogRefresh ? ownerLogRefresh() : refreshView());
   function segments(options, selected, change, label, className = "seg") {
     const items = options.map(([value, name]) => {
       const item = button(name, () => {
@@ -2275,12 +2322,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     orchestration: "Orchestration",
     control: "Control",
     decisions: "Decisions",
+    "owner-log": "Owner Log",
     settings: "Settings",
     factory: "Factory Throughput",
     adoption: "Adoption",
   };
   const primaryPages = ["home", "lanes", "analytics"];
-  const secondaryPages = ["system", "orchestration", "control", "decisions", "settings"];
+  const secondaryPages = ["system", "orchestration", "control", "decisions", ...(proxyAuth ? ["owner-log"] : []), "settings"];
   const settingsSections = { appearance: "Appearance", health: "Availability & Version", session: "Session & Actions" };
   const controlTabs = [["threads", "Threads"], ["pairing", "Machine Pairing"], ["audit", "Audit Trail"]];
   const adoptionTabs = [["product", "Open-Source"], ["post", "Published Posts"], ["publication", "Publications"], ["page", "Blog Views"]];
@@ -2295,6 +2343,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     if (page === "decisions" && ["decision", "reminder"].includes(kind) && key && extra === undefined) {
       try { return { page, itemKind: kind, itemId: decodeURIComponent(key) }; } catch { return { page }; }
+    }
+    if (page === "owner-log" && key === undefined && /^(?:gaps|ol_[0-9a-f]{24})$/.test(kind ?? "")) {
+      return { page, ownerLogItem: kind };
     }
     if (page === "blog-views") return { page: "adoption", kind: "page" };
     if (page === "control") return { page, tab: controlTabs.some(([value]) => value === kind) ? kind : "threads" };
@@ -8227,7 +8278,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     { label: "Copy Digest MD", run: copyDigest },
     { label: "Toggle Theme", run: toggleTheme },
   ];
-  const pageCommands = Object.entries(routes).map(([page, label]) => ({ label, href: `#${page}`, section: "Page" }));
+  const pageCommands = Object.entries(routes).filter(([page]) => proxyAuth || page !== "owner-log")
+    .map(([page, label]) => ({ label, href: `#${page}`, section: "Page" }));
   let searchItems = [];
   let commandIndex = 0;
   let visibleCommands = [];
@@ -8305,6 +8357,372 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     else void openPalette();
   });
 
+  const ownerLogRoot = "/v1/owner-log";
+  const ownerLogEntries = ownerLogRoot + "/entries";
+  const ownerLogCustodyMessage = "Private entries, privacy changes, and decision links unlock after host user isolation completes.";
+  const ownerLogKinds = [
+    ["", "All"], ["message", "Messages", "Message"], ["card_answer", "Card answers", "Card answer"],
+    ["preview_annotation", "Preview annotations", "Preview annotation"],
+  ];
+  // Owner Log responses have no dashboard cache-scope header and must never enter the snapshot cache.
+  async function ownerLogRequest(path, method = "GET", body) {
+    if (!proxyAuth || (readOnlyPreview && method !== "GET")) throw Object.assign(new Error(), { status: 403 });
+    const release = method === "GET" ? null : acquireBusy();
+    try {
+      const response = await fetch(apiPrefix + path, {
+        method, cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(10_000),
+        ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+      });
+      if (sessionExpired(response, true)) {
+        endSession();
+        throw new Error();
+      }
+      if (response.ok) return await response.json();
+      const failure = await response.json().catch(() => null);
+      throw Object.assign(new Error(), { status: response.status, code: failure?.code });
+    } finally {
+      release?.();
+    }
+  }
+  function ownerLogError(error, fallback = "The Owner Log is temporarily unavailable.") {
+    if (error.status === 403) return "Owner Log access requires a verified owner sign-in.";
+    if (error.code === "custody-not-ready") return ownerLogCustodyMessage;
+    if (error.code === "owner-log-unconfigured") return "The Owner Log connection has not been set up.";
+    if (error.code === "owner-log-entry-not-found") return "This entry is no longer available.";
+    if (error.code === "decision-not-found") return "This decision is no longer available.";
+    if (error.status === 400) return "The request could not be read. Check the filters and try again.";
+    return fallback;
+  }
+  function ownerLogTimestamp(value) {
+    const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2}(?:\.\d+)?)Z$/.exec(value ?? "");
+    if (!match) return el("span", "Unknown time", "muted");
+    const node = group("time", "", el("span", match[1] + " "), el("span", match[2] + " UTC"));
+    node.setAttribute("datetime", value);
+    return node;
+  }
+  function ownerLogBadges(item) {
+    const kind = ownerLogKinds.find(([value]) => value === item.kind)?.[2] ?? "Entry";
+    return [pill(kind), ...(item.private ? [pill("Private")] : [])];
+  }
+  function ownerLogSource(url) {
+    const thread = /^(?:t3-thread:\/\/v1\/[\w.~\-]+|t3-thread:\/\/v2\/[\w.~\-]+\/[\w.~\-]+)$/.test(url ?? "");
+    if (thread && !/\/(?:\.|\.\.)(?:\/|$)/.test(url)) return url;
+    return safeHttpsUrl(url);
+  }
+  function updateOwnerLogFreshness(node, now) {
+    const { timestamp, relative } = observedAge(node.dataset.latestCapturedAt, now);
+    const stale = timestamp !== null && now - timestamp > freshnessThresholdMs;
+    const state = timestamp === null ? "unknown" : stale ? "stale" : "fresh";
+    node.dataset.state = state;
+    const message = timestamp === null ? "Semon owner log · Capture freshness unknown"
+      : `Semon owner log · ${stale ? "Stale" : "Fresh"} · last captured ${relative}`;
+    if (node.textContent !== message) node.textContent = message;
+  }
+  function ownerLogOption(value, label) {
+    const option = el("option", label);
+    option.value = value;
+    return option;
+  }
+  function ownerLogField(label, control, className = "") {
+    return group("label", `owner-log-field ${className}`, el("span", label), control);
+  }
+  function ownerLogList(panel, results, { entry, restore }) {
+    const state = entry.ownerLogFilters ??= { q: "", kind: "", includePrivate: false, pages: 1 };
+    const heading = el("h2", "Owner Log & Decision Index");
+    const search = el("input");
+    search.id = "owner-log-search";
+    search.type = "search";
+    search.value = state.q;
+    const searchLabel = el("label", "Search entries");
+    searchLabel.setAttribute("for", search.id);
+    const submit = el("button", "Search", "btn-primary");
+    submit.type = "submit";
+    const form = group("form", "owner-log-controls");
+    const kind = el("select");
+    kind.append(...ownerLogKinds.map(([value, label]) => ownerLogOption(value, label)));
+    kind.value = state.kind;
+    const includePrivate = el("input");
+    includePrivate.type = "checkbox";
+    includePrivate.checked = state.includePrivate;
+    form.append(
+      group("div", "owner-log-field", searchLabel, group("div", "owner-log-search", search, submit)),
+      ownerLogField("Entry kind", kind),
+      group("label", "owner-log-private", includePrivate, el("span", "Include private")),
+    );
+    const status = el("div", "", "owner-log-status");
+    status.setAttribute("role", "status");
+    const freshness = el("p", "", "muted owner-log-freshness");
+    const gaps = link("", "#owner-log/gaps");
+    const gapNotice = group("div", "owner-log-notice", gaps);
+    const custody = el("p", "", "owner-log-notice");
+    const list = el("ul", "", "owner-log-list");
+    const pager = button("Load more", () => loadPage(cursor), "btn-ghost");
+    const errorBox = el("div", "", "owner-log-status");
+    let cursor = null;
+    let generation = 0;
+
+    panel.prepend(heading, form, status);
+    status.append(freshness, gapNotice, custody);
+    for (const node of [freshness, gapNotice, custody, pager, errorBox]) node.hidden = true;
+
+    function query(cursor) {
+      const params = new URLSearchParams({ includePrivate: String(state.includePrivate) });
+      const range = hashParams(entry.hash);
+      for (const key of ["since", "until"]) if (range.get(key)) params.set(key, range.get(key));
+      if (state.q) params.set("q", state.q);
+      if (state.kind) params.set("kind", state.kind);
+      if (cursor !== null) params.set("cursor", cursor);
+      return ownerLogEntries + "?" + params;
+    }
+    function row(item) {
+      const count = item.linkedDecisionIds?.length ?? 0;
+      const text = (item.text ?? item.excerpt ?? "").trim();
+      const summary = text.length > 180 ? text.slice(0, 180).trimEnd() + "…" : text;
+      const meta = group("span", "owner-log-meta", ...ownerLogBadges(item), ownerLogTimestamp(item.authoredAt),
+        ...(count ? [pill(`${count} linked decision${count === 1 ? "" : "s"}`)] : []));
+      const itemLink = link("", `#owner-log/${encodeURIComponent(item.entryId)}`, "owner-log-row");
+      itemLink.append(meta, el("span", summary || "No entry text", "owner-log-row-text"));
+      return group("li", "", itemLink);
+    }
+    async function loadPage(from = null, pages = 1) {
+      const request = ++generation;
+      const active = () => request === generation && panel.isConnected && !sessionEnded;
+      if (from === null) {
+        list.replaceChildren();
+        results.replaceChildren(skeleton("rows", "Loading Owner Log entries…"));
+        freshness.hidden = gapNotice.hidden = true;
+      }
+      results.setAttribute("aria-busy", "true");
+      errorBox.hidden = true;
+      pager.disabled = true;
+      const focusPager = document.activeElement === pager;
+      try {
+        let page = await ownerLogRequest(query(from));
+        if (!active()) return;
+        const items = [...page.entries];
+        let loaded = 1;
+        while (loaded < pages && page.nextCursor) {
+          page = await ownerLogRequest(query(page.nextCursor));
+          if (!active()) return;
+          items.push(...page.entries);
+          loaded++;
+        }
+        cursor = page.nextCursor ?? null;
+        state.pages = from === null ? loaded : state.pages + 1;
+        freshness.dataset.latestCapturedAt = page.latestCapturedAt ?? "";
+        updateOwnerLogFreshness(freshness, Date.now());
+        freshness.hidden = false;
+        const gapCount = page.gapCount;
+        gapNotice.hidden = !(gapCount > 0);
+        gaps.textContent = gapCount === 1 ? "View 1 capture gap" : `View ${number(gapCount)} capture gaps`;
+        const rows = items.map(row);
+        list.append(...rows);
+        pager.hidden = cursor === null;
+        if (from === null) results.replaceChildren(
+          items.length ? list : el("p", "No matching entries.", "owner-log-card"), errorBox, pager);
+        if (focusPager) rows[0]?.querySelector("a")?.focus();
+        if (restore) {
+          restorePage({ restore }, true);
+          restore = undefined;
+        }
+      } catch (error) {
+        if (!active()) return;
+        if (error.status === 503 && error.code === "custody-not-ready" && state.includePrivate) {
+          includePrivate.checked = state.includePrivate = false;
+          custody.textContent = ownerLogCustodyMessage;
+          custody.hidden = false;
+          return loadPage();
+        }
+        const retry = button("Retry", () => loadPage(from, pages), "btn-ghost");
+        errorBox.replaceChildren(el("p", ownerLogError(error)), group("div", "lineup", retry));
+        errorBox.hidden = false;
+        if (from === null) results.replaceChildren(errorBox);
+        else pager.hidden = true;
+        if (focusPager) retry.focus();
+      } finally {
+        if (active()) {
+          pager.disabled = false;
+          results.removeAttribute("aria-busy");
+          view.dataset.viewReady = "owner-log";
+        }
+      }
+    }
+    function filter() {
+      state.q = search.value.trim();
+      state.kind = kind.value;
+      state.includePrivate = includePrivate.checked;
+      state.pages = 1;
+      custody.hidden = true;
+      void loadPage();
+    }
+    form.addEventListener("submit", (event) => { event.preventDefault(); filter(); });
+    kind.addEventListener("change", filter);
+    includePrivate.addEventListener("change", filter);
+    ownerLogRefresh = () => loadPage(null, state.pages);
+    void ownerLogRefresh();
+  }
+
+  function ownerLogDetail(panel, results, item, path) {
+    const privacyBadge = pill("Private");
+    privacyBadge.hidden = !item.private;
+    const identity = group("article", "owner-log-card", group("div", "owner-log-meta",
+      ...ownerLogBadges({ kind: item.kind }), privacyBadge),
+      group("dl", "owner-log-status",
+        el("dt", "Entry ID"), el("dd", item.entryId),
+        el("dt", "Authored"), group("dd", "", ownerLogTimestamp(item.authoredAt)),
+        el("dt", "Captured"), group("dd", "", ownerLogTimestamp(item.capturedAt))),
+      el("p", item.text ?? item.excerpt ?? "", "owner-log-text"));
+    const source = ownerLogSource(item.link);
+    if (source) identity.append(group("div", "", link("Open source", source)));
+
+    const status = el("p", "", "muted");
+    status.setAttribute("role", "status");
+    const decisionStatus = el("div", "", "owner-log-status");
+    const picker = el("select");
+    const linked = el("ul", "", "owner-log-links owner-log-list");
+    const linkedHeading = el("h3", "Linked decisions");
+    linkedHeading.tabIndex = -1;
+    const edit = !readOnlyPreview;
+    let choices = [];
+    let writing = false;
+    const decisionRecords = new Map((item.linkedDecisions ?? []).map((decision) => [decision.id, decision]));
+    let ids = item.linkedDecisionIds ?? [...decisionRecords.keys()];
+
+    async function change(method, suffix, body, action, success, focus) {
+      if (writing) return;
+      const priorFocus = document.activeElement;
+      writing = true;
+      status.textContent = "";
+      actions.disabled = true;
+      results.setAttribute("aria-busy", "true");
+      try {
+        const result = await ownerLogRequest(path + suffix, method, body);
+        if (!panel.isConnected || sessionEnded) return;
+        success(result);
+        status.textContent = action;
+      } catch (error) {
+        if (panel.isConnected && !sessionEnded) status.textContent = ownerLogError(error, "Could not save the change. Try again.");
+      } finally {
+        writing = actions.disabled = false;
+        results.removeAttribute("aria-busy");
+        if (panel.isConnected && !sessionEnded) {
+          if (!priorFocus?.isConnected) focus?.focus({ preventScroll: true });
+          else if (panel.contains(priorFocus) && document.activeElement === document.body) priorFocus.focus({ preventScroll: true });
+        }
+      }
+    }
+    const privacy = button("", () => change("PUT", "/privacy", { private: !item.private },
+      item.private ? "Private mark removed." : "Entry marked private.", (result) => {
+        item.private = result.private;
+        renderPrivacy();
+      }), "btn-ghost");
+    function renderPrivacy() {
+      privacyBadge.hidden = !item.private;
+      privacy.textContent = item.private ? "Unmark private" : "Mark private";
+    }
+    renderPrivacy();
+    const decisionPath = (id) => "/decisions/" + encodeURIComponent(id);
+    const join = button("Link decision", () => {
+      if (picker.value) return change("POST", decisionPath(picker.value), undefined, "Decision linked.", updateLinks, linkedHeading);
+    }, "btn-primary");
+    const chooser = group("div", "lineup", ownerLogField("Open or recent decision", picker, "owner-log-picker"), join);
+    chooser.hidden = true;
+    const actions = group("fieldset", "owner-log-actions",
+      ...(edit ? [group("div", "lineup", privacy)] : []),
+      linkedHeading, linked, ...(edit ? [decisionStatus, chooser] : []));
+    actions.setAttribute("aria-label", "Entry actions");
+    const noLinks = el("li", "No linked decisions.", "muted");
+    function renderLinks() {
+      linked.replaceChildren(...(ids.length ? ids.map((id) => {
+        const title = decisionRecords.get(id)?.title ?? id;
+        const unlink = button("Unlink", () => change("DELETE", decisionPath(id), undefined,
+          "Decision unlinked.", updateLinks, linkedHeading), "btn-ghost");
+        unlink.setAttribute("aria-label", "Unlink " + title);
+        return group("li", "", link(title, decisionHref("decision", id)), ...(edit ? [unlink] : []));
+      }) : [noLinks]));
+      picker.replaceChildren(ownerLogOption("", "Select a decision"),
+        ...choices.filter(({ id }) => !ids.includes(id)).map(({ id, title }) => ownerLogOption(id, title)));
+      picker.value = "";
+      join.disabled = true;
+    }
+    function updateLinks(result) {
+      ids = result.linkedDecisionIds;
+      renderLinks();
+    }
+    picker.addEventListener("change", () => { join.disabled = !picker.value; });
+    renderLinks();
+    results.replaceChildren(identity, group("section", "owner-log-card", actions, status));
+
+    async function loadChoices() {
+      decisionStatus.replaceChildren(el("p", "Loading decisions…", "muted"));
+      try {
+        const decisions = await readLive("/v1/decisions?status=all");
+        if (!panel.isConnected || sessionEnded) return;
+        choices = [...decisions.filter(({ status }) => status === "pending" || status === "deferred"),
+          ...decisions.filter(({ status }) => status !== "pending" && status !== "deferred").slice(0, 30)];
+        for (const decision of decisions) decisionRecords.set(decision.id, decision);
+        const focusedLink = linked.contains(document.activeElement) ? anchorFor(document.activeElement) : undefined;
+        renderLinks();
+        restoreAnchor(focusedLink);
+        decisionStatus.replaceChildren();
+        chooser.hidden = false;
+      } catch {
+        if (panel.isConnected && !sessionEnded) decisionStatus.replaceChildren(
+          el("p", "Could not load decisions."), group("div", "lineup", button("Retry decisions", loadChoices, "btn-ghost")));
+      }
+    }
+    if (edit) void loadChoices();
+  }
+
+  function ownerLogView(target, selected) {
+    const panel = el("section", "", "owner-log");
+    const results = el("div", "", "owner-log-results");
+    panel.append(results);
+    target.append(panel);
+    const { ownerLogItem, entry } = selected;
+    if (!ownerLogItem) {
+      ownerLogList(panel, results, selected);
+      return;
+    }
+    const gaps = ownerLogItem === "gaps";
+    const range = new URLSearchParams([...hashParams(entry.hash)].filter(([key]) => key === "since" || key === "until"));
+    const path = gaps ? withParams(ownerLogRoot + "/gaps", range) : ownerLogEntries + "/" + ownerLogItem;
+    let restore = selected.restore;
+    ownerLogRefresh = async () => {
+      if (results.getAttribute("aria-busy") === "true") return;
+      results.setAttribute("aria-busy", "true");
+      results.replaceChildren(skeleton("rows", gaps ? "Loading capture gaps…" : "Loading Owner Log entry…"));
+      try {
+        const data = await ownerLogRequest(path);
+        if (!panel.isConnected || sessionEnded) return;
+        if (gaps) {
+          const reasons = { history_unavailable_or_compacted: "Source history was unavailable or compacted",
+            unreadable_payload: "A source entry could not be read" };
+          results.replaceChildren(data.gaps.length
+            ? group("ul", "owner-log-list", ...data.gaps.map((gap) => group("li", "owner-log-card",
+              el("strong", reasons[gap.reason] ?? "An entry could not be captured"),
+              group("p", "owner-log-meta", ownerLogTimestamp(gap.fromAt), el("span", "to"), ownerLogTimestamp(gap.toAt)),
+              ...(gap.sourceHost ? [el("p", gap.sourceHost, "muted")] : []))))
+            : el("p", "No capture gaps recorded.", "owner-log-card"));
+        } else ownerLogDetail(panel, results, data.entry, path);
+        if (restore) {
+          restorePage({ restore }, true);
+          restore = undefined;
+        }
+      } catch (error) {
+        if (panel.isConnected && !sessionEnded) results.replaceChildren(
+          el("p", ownerLogError(error), "owner-log-card"),
+          group("div", "lineup", button("Retry", ownerLogRefresh, "btn-ghost")));
+      } finally {
+        if (panel.isConnected && !sessionEnded) {
+          results.removeAttribute("aria-busy");
+          view.dataset.viewReady = "owner-log";
+        }
+      }
+    };
+    void ownerLogRefresh();
+  }
+
   const view = byId("view");
   const navigationEntries = new Map();
   const laneViews = new Map();
@@ -8320,7 +8738,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return query ? `${path}?${new URLSearchParams(query)}` : path;
   }
   function routePath(hash) {
-    const { page, section, slug, workers, session, topologySlug, kind, key, tab, itemKind, itemId } = route(hash.split("?")[0]);
+    const { page, section, slug, workers, session, topologySlug, kind, key, tab, itemKind, itemId, ownerLogItem } = route(hash.split("?")[0]);
     if (section) return `#settings/${section}`;
     if (slug) {
       const lane = `#lane/${encodeURIComponent(slug)}`;
@@ -8328,6 +8746,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     if (topologySlug !== undefined) return topologySlug ? `#lanes/topology/${topologySlug}` : "#lanes/topology";
     if (itemId) return decisionHref(itemKind, itemId);
+    if (ownerLogItem) return `#owner-log/${ownerLogItem}`;
     if (page === "adoption" && kind) return key ? routeLink(kind, key) : `#adoption/${kind}`;
     if (page === "control" && tab !== "threads") return `#control/${tab}`;
     if (page === "analytics") return `#analytics${tab ? `/${tab}` : ""}`;
@@ -8450,17 +8869,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return { hash, origin, y: laneView.y ?? 0, laneView };
   }
   function titleFor(hash) {
-    const { page, section, slug, topologySlug, itemKind, kind, key } = route(hash);
+    const { page, section, slug, topologySlug, itemKind, kind, key, ownerLogItem } = route(hash);
     if (page === "settings" && section) return settingsSections[section];
     if (itemKind) return itemKind === "reminder" ? "Reminder" : "Decision";
+    if (ownerLogItem) return ownerLogItem === "gaps" ? "Capture gaps" : "Owner Log entry";
     if (slug) return "Lane";
     if (topologySlug !== undefined) return "Lane Topology";
     if (page === "adoption" && !key) return adoptionTabs.find(([value]) => value === (kind ?? hashParams(hash).get("tab")))?.[1] ?? adoptionTabs[0][1];
     return routes[page];
   }
-  function parentRoute({ page, section, slug, topologySlug, itemKind, kind, key }) {
+  function parentRoute({ page, section, slug, topologySlug, itemKind, kind, key, ownerLogItem }) {
     if (slug || topologySlug !== undefined) return { hash: "#lanes", title: routes.lanes };
     if (itemKind) return { hash: "#decisions", title: routes.decisions };
+    if (ownerLogItem) return { hash: "#owner-log", title: routes["owner-log"] };
     if (section) return { hash: "#settings", title: routes.settings };
     if (page === "adoption" && key) {
       const hash = `#adoption/${kind}`;
@@ -8471,9 +8892,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function backDestination() {
     const entry = currentPage();
     if (entry.homeDrill && entry.origin?.hash === "#home") return { title: routes.home, history: true };
-    const parent = parentRoute(route(entry.hash));
+    const parent = pageParent(entry);
     if (parent && parent.hash === entry.origin?.hash.split("?")[0]) return { ...parent, history: true };
     return parent;
+  }
+  function pageParent(entry) {
+    const selected = route(entry.hash);
+    const origin = entry.origin && route(entry.origin.hash);
+    if (selected.itemKind === "decision" && origin?.ownerLogItem && origin.ownerLogItem !== "gaps") {
+      return { hash: routePath(entry.origin.hash), title: titleFor(entry.origin.hash) };
+    }
+    return parentRoute(selected);
   }
   function updateBackButton() {
     if (!started) return;
@@ -8482,7 +8911,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (parent) backButton.setAttribute("aria-label", `Back to ${parent.title}`);
     else backButton.removeAttribute("aria-label");
   }
-  function renderBreadcrumbs(selected) {
+  function renderBreadcrumbs() {
     const trail = [];
     if (currentPage().homeDrill) {
       const home = link(routes.home, "#home", "crumb-link");
@@ -8494,7 +8923,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       updateBackButton();
       return;
     }
-    for (let parent = parentRoute(selected); parent; parent = parentRoute(route(parent.hash))) {
+    for (let parent = pageParent(currentPage()); parent; parent = parentRoute(route(parent.hash))) {
       const ancestor = link(parent.title, parent.hash, "crumb-link");
       if (!trail.length && backDestination()?.history) {
         ancestor.addEventListener("click", (event) => { event.preventDefault(); history.back(); });
@@ -8650,17 +9079,21 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (selected.topologySlug !== undefined) view.dataset.laneTopology = "";
     else delete view.dataset.laneTopology;
     setTitle(entry.title ?? titleFor(entry.hash));
-    renderBreadcrumbs(selected);
+    renderBreadcrumbs();
 
     view.classList.remove("flush");
     delete view.dataset.viewReady;
     view.replaceChildren();
     refreshGeneration++;
     activeView = undefined;
+    ownerLogRefresh = undefined;
     clearFreshness();
     byId("snapshot-banner").hidden = true;
     updateSnapshotAge();
-    if (!token && !proxyAuth) {
+    if (selected.page === "owner-log") {
+      byId("sync-line").hidden = true;
+      ownerLogView(view, { ...selected, entry, restore: restoreFocus ? { entry, anchor: opener } : undefined });
+    } else if (!token && !proxyAuth) {
       view.append(note("Open the CLI’s dashboard URL with its token fragment."));
     } else {
       const viewKey = selected.slug ? "lane-detail" : selected.key ? "adoption-detail" : selected.page;
@@ -8761,6 +9194,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       updateSnapshotAge();
       const now = Date.now();
       for (const node of view.querySelectorAll(".card-freshness[data-observed-at]")) updateCardFreshness(node, now);
+      for (const node of view.querySelectorAll(".owner-log-freshness[data-latest-captured-at]")) updateOwnerLogFreshness(node, now);
       for (const node of view.querySelectorAll("time[data-at]")) {
         const { relative } = observedAge(node.dataset.at, now);
         if (node.textContent !== relative) node.textContent = relative;
