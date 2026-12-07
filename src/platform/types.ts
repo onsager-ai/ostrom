@@ -45,7 +45,28 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | { [key:
 
 export type CapabilityInterface = "cli" | "mcp" | "http" | "hayek";
 
-export interface CapabilityWriteAuditEntry {
+export const identityShadowStatuses = [
+  "unsigned", "unknown_key", "revoked_key", "expired_timestamp", "replayed_nonce", "invalid_signature",
+  "lane_mismatch", "verified", "verifier_error",
+] as const;
+export type IdentityShadowStatus = typeof identityShadowStatuses[number];
+export interface IdentityShadowAttribution {
+  identityStatus: IdentityShadowStatus | null;
+  identityKeyId: string | null;
+  identityLaneId: string | null;
+}
+
+export interface AgentIdentityKey {
+  keyId: string;
+  laneId: string;
+  agentId: string | null;
+  publicKeySpkiB64: string;
+  status: "active" | "revoked";
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export interface CapabilityWriteAuditEntry extends IdentityShadowAttribution {
   id: number;
   occurredAt: string;
   capabilityId: CapabilityId;
@@ -57,7 +78,8 @@ export interface CapabilityWriteAuditEntry {
   errorCode: string | null;
 }
 
-export type RecordCapabilityWriteAuditInput = Omit<CapabilityWriteAuditEntry, "id" | "occurredAt" | "targetId" | "errorCode"> & {
+export type RecordCapabilityWriteAuditInput = Omit<CapabilityWriteAuditEntry,
+  "id" | "occurredAt" | "targetId" | "errorCode" | keyof IdentityShadowAttribution> & Partial<IdentityShadowAttribution> & {
   targetId?: string | null;
   errorCode?: string | null;
 };
