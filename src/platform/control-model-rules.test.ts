@@ -183,6 +183,40 @@ test("R6 holds for missing capacity inputs and requires ready backlog to exceed 
   assert.deepEqual([result.action, result.evidence["readyBacklog"], result.evidence["activeSlots"]], ["warn", 4, 3]);
 });
 
+test("zero observations are valid for R6 capacity and R2 and R6 queue wait", (t) => {
+  const health = snapshot(t);
+  const options = { exactDailyVs7dRatio: 1 };
+  assert.equal(rule(health, "R6", { ...options, overrides: { ...passingScaleInputs, readyBacklog: 0, activeSlots: 0 } }).action,
+    "no_change");
+  assert.equal(rule(health, "R6", { ...options, overrides: { ...passingScaleInputs, readyBacklog: 1, activeSlots: 0 } }).action,
+    "warn");
+  const zeroWait = { ...options, overrides: { ...passingScaleInputs, p90QueueWaitMin: 0 } };
+  assert.equal(rule(health, "R6", zeroWait).action, "warn");
+  const r2 = rule(health, "R2", zeroWait);
+  assert.equal(r2.action, "no_change");
+  assert.ok(!r2.missingInputs.includes("chief_p90_queue_wait"));
+});
+
+test("negative and non-finite observations are missing for R6 capacity and R2 and R6 queue wait", (t) => {
+  const health = snapshot(t);
+  const options = { exactDailyVs7dRatio: 1 };
+  for (const invalid of [
+    { readyBacklog: -1, activeSlots: -2 }, { readyBacklog: 0, activeSlots: -1 },
+    { readyBacklog: Number.NaN, activeSlots: 1 },
+  ]) {
+    const result = rule(health, "R6", { ...options, overrides: { ...passingScaleInputs, ...invalid } });
+    assert.deepEqual([result.action, result.missingInputs], ["hold", ["ready_backlog_vs_slots"]]);
+  }
+  for (const p90QueueWaitMin of [-1, Number.POSITIVE_INFINITY]) {
+    const invalidWait = { ...options, overrides: { ...passingScaleInputs, p90QueueWaitMin } };
+    const r6 = rule(health, "R6", invalidWait);
+    assert.deepEqual([r6.action, r6.missingInputs], ["hold", ["chief_p90_queue_wait"]]);
+    const r2 = rule(health, "R2", invalidWait);
+    assert.equal(r2.action, "hold");
+    assert.ok(r2.missingInputs.includes("chief_p90_queue_wait"));
+  }
+});
+
 test("R6 requires every gate to be observed, current and beyond its deadband", (t) => {
   const health = snapshot(t);
   const overrides = { ...passingScaleInputs, hostUtilizationPct: 67, firstPassAcceptance: 0.605 };
@@ -199,7 +233,7 @@ test("R6 requires every gate to be observed, current and beyond its deadband", (
     ["per_agent_identity"]);
   Object.assign(health.quality.firstPassVerification, { status: "live", passRate7d: 0.7, observedAt: old });
   Object.assign(health.coordinationLoad, {
-    status: "live", p90QueueWaitMinutes: 42, chiefInboundShare7d: 0.1, chiefInboundSharePrior7d: 0.2, observedAt: old,
+    status: "live", p90QueueWaitMinutes: 0.5, chiefInboundShare7d: 0.1, chiefInboundSharePrior7d: 0.2, observedAt: old,
   });
   health.costPerDeliverable.exactRealCompute.todayObservedAt = old;
   const stale = rule(health, "R6", { overrides: { readyBacklog: 4, activeSlots: 3, hostUtilizationPct: 50, perAgentIdentity: true } });

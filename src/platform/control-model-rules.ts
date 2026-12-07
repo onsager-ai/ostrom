@@ -26,6 +26,7 @@ export const controlModelRules = {
 
 const upper = (target: number) => target * (100 + deadbandPct) / 100;
 const lower = (target: number) => target * (100 - deadbandPct) / 100;
+const nonNegative = (value: number | null): value is number => value !== null && Number.isFinite(value) && value >= 0;
 
 export function applyConfirmation(
   triggered: boolean, prior?: ControlModelAdvisoryRecord, bypassConfirmation = false,
@@ -99,7 +100,7 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
   const { routineDirectShare7d, messagesPerMergedPr7d } = coordination;
   const { p90QueueWaitMin } = inputs;
   const communicationMissing = coordinationUnavailable || (routineDirectShare7d === null && messagesPerMergedPr7d === null);
-  const queueMissing = p90QueueWaitMin === null || (coordinationUnavailable && options.overrides?.p90QueueWaitMin === undefined);
+  const queueMissing = !nonNegative(p90QueueWaitMin) || (coordinationUnavailable && options.overrides?.p90QueueWaitMin === undefined);
   const communicationHold = communicationMissing && queueMissing;
   const communicationTriggered = (!queueMissing && p90QueueWaitMin > upper(2))
     || (!communicationMissing && (
@@ -148,10 +149,10 @@ export function evaluateControlModelRules(health: HealthSignals, options: Evalua
     ...(exactSpendRatio === null || !exactSpendFresh ? ["exact_real_compute_spend"] : []),
     ...(coordinationUnavailable || hubShareFlatOrFalling === null
       || (options.overrides?.hubShareFlatOrFalling === undefined && !fresh(coordination.observedAt)) ? ["hub_share_trend"] : []),
-    ...(readyBacklog === null || activeSlots === null ? ["ready_backlog_vs_slots"] : []),
+    ...(!nonNegative(readyBacklog) || !nonNegative(activeSlots) ? ["ready_backlog_vs_slots"] : []),
   ];
-  const scale = readyBacklog !== null && activeSlots !== null && readyBacklog > activeSlots
-    && p90QueueWaitMin !== null && p90QueueWaitMin < lower(1)
+  const scale = nonNegative(readyBacklog) && nonNegative(activeSlots) && readyBacklog > activeSlots
+    && nonNegative(p90QueueWaitMin) && p90QueueWaitMin < lower(1)
     && hostUtilizationPct !== null && hostUtilizationPct < lower(75)
     && firstPassAcceptance !== null && firstPassAcceptance >= upper(55) / 100
     && exactSpendRatio !== null && exactSpendRatio < lower(120) / 100 && hubShareFlatOrFalling === true;
