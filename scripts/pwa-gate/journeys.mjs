@@ -617,7 +617,22 @@ async function sourceFreshness(page, { now, phone }) {
 
 async function phoneChrome(page) {
   const nav = page.locator("#mobile-nav");
-  await moreButton(page).waitFor();
+  const more = moreButton(page);
+  const label = more.locator(".mobile-tab-label[data-ui-label]");
+  await label.waitFor({ state: "visible" });
+  assert.equal(await label.textContent(), "More");
+  await page.evaluate(async () => { await document.fonts.ready; });
+  for (const colorScheme of ["dark", "light"]) {
+    await page.emulateMedia({ colorScheme });
+    const [tab, text] = await Promise.all([more.boundingBox(), label.boundingBox()]);
+    assert(tab && text?.width > 0 && text.height > 0
+      && text.x >= tab.x && text.y >= tab.y
+      && text.x + text.width <= tab.x + tab.width && text.y + text.height <= tab.y + tab.height,
+      `More should fit inside its tab in ${colorScheme} mode`);
+    assert(await label.evaluate((node) => node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight),
+      `More should be visible without clipping in ${colorScheme} mode`);
+  }
   await openHomeAlerts(page);
   const title = page.locator(".topbar");
   await title.waitFor();
@@ -632,7 +647,7 @@ async function phoneChrome(page) {
     assert(Math.abs(before[index].y - y) <= 2 && y >= -2 && y + height <= page.viewportSize().height + 2,
       "Phone header and tabs should stay inside the viewport as the page scrolls");
   }
-  await moreButton(page).click();
+  await more.click();
   const menu = page.locator("#more-popover");
   await moreDecisions(page).waitFor();
   await page.keyboard.press("Escape");
@@ -1263,9 +1278,36 @@ async function homeDrillins(page, { phone }) {
   await page.getByText("This item was resolved", { exact: true }).waitFor({ state: "hidden" });
 }
 
+async function keyboardDrillBack(page, { phone }) {
+  const opener = tile(page, "Goals done today");
+  const hash = "#analytics?range=today&target=goals-done";
+  const target = view(page, "analytics").locator('[data-drill-target="goals-done"]');
+  const back = phone ? button(page, "Back to Home") : link(page.locator("#breadcrumbs"), "Home");
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    for (const key of ["Enter", "Space"]) {
+      await opener.press(key);
+      await at(page, hash, "analytics");
+      await target.and(page.locator('[data-drill-highlight="true"]:focus-within')).waitFor();
+      const outline = await target.evaluate((node) => {
+        const { outlineColor, outlineStyle, outlineWidth } = getComputedStyle(node);
+        return { outlineColor, outlineStyle, outlineWidth };
+      });
+      const color = colorScheme === "light" ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)";
+      assert.deepEqual(outline, { outlineColor: color, outlineStyle: "solid", outlineWidth: "2px" }, `${colorScheme} KPI focus outline`);
+
+      if (key === "Enter") await pressBack(page, "browser", "Home");
+      else await back.press("Enter");
+      await at(page, "#home");
+      await opener.and(page.locator(":focus")).waitFor();
+    }
+  }
+}
+
 const journeys = [
   ["filter-persistence", "#home", filterPersistence],
   ["home-drillins", "#home", homeDrillins],
+  ["keyboard-drill-back", "#home", keyboardDrillBack],
   ["navigation-rule", "#home", navigationRule],
   ["mobile-controls", "#home", mobileControls],
   ["owner-home-app-back", "#home", (page, settings, state) => homeDecision(page, "app", settings, state)],
@@ -1324,6 +1366,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
   }).format(now);
 
   for (const [name, hash, check] of journeys) {
+    if (check === keyboardDrillBack ? ![390, 1440].includes(viewport.width) : viewport.width === 1440) continue;
     if (!phone && ["phone-chrome", "mobile-controls"].includes(name)) continue;
     const state = { name, browser: browserName, ...viewport, day, timeZone, status: "setup-error" };
     results.push(state);

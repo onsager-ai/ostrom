@@ -946,7 +946,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   ]) assert(page.body.includes(tag), tag);
   assert(page.body.includes('navigator.serviceWorker.register("/sw.js")'));
   // A resumed home-screen app still checks for a new shell.
-  assert.match(page.body, /document\.addEventListener\("visibilitychange", \(\) => \{\s*if \(document\.visibilityState === "visible"\) registration\.update\(\)\.catch\(\(\) => \{\}\);/);
+  assert.match(page.body, /document\.addEventListener\("visibilitychange", \(\) => \{\s*if \(document\.visibilityState === "visible" && !reloading\) registration\.update\(\)\.catch\(\(\) => \{\}\);/);
   assert.match(page.body, /\.shell-reload \{[^}]*min-height: 44px[^}]*color: var\(--ink\); background: var\(--raised\)/);
   assert.match(page.body, /<button id="shell-reload"[^>]*hidden>Updated · reload<\/button>/);
   const legacy = await read(url, "/legacy");
@@ -1180,7 +1180,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
         documentEvents.set(name, [...(documentEvents.get(name) ?? []), handler]);
       },
       querySelector(selector: string) {
-        if (selector === "dialog[open], .control-confirm") {
+        if (selector === "dialog[open]") {
           return ["palette", "freshness-sheet", "pulse-alert-sheet", "fleet-lane-sheet", "session-inspector"].map(element).find((node) => node.open);
         }
         return undefined;
@@ -1354,6 +1354,53 @@ test("Top-level navigation hides Back and Home drill-ins return to Home", async 
     assert.equal(browser.hash, "#home");
     assert.equal(browser.scrollY, 160);
   }
+});
+
+test("A keyboard drill focuses the Goals done today KPI and Back restores its opener", async () => {
+  const hash = "#analytics?range=today&target=goals-done";
+  for (const mobile of [false, true]) {
+    const browser = await previewFunctions(true, navigationFixture(), { hash: "#home", mobile });
+    await browserTurn();
+    const view = browser.element("view");
+    const opener = () => view.querySelectorAll("a").find(({ href }) => href === hash);
+    const destination = () => view.querySelectorAll("[data-drill-target]").find(({ dataset }) => dataset.drillTarget === "goals-done");
+    const tile = opener();
+    assert(tile);
+    browser.click(tile);
+    await browserTurn();
+    assert.equal(browser.hash, hash);
+    const target = destination();
+    assert(target);
+    assert.equal(target.dataset.drillHighlight, "true");
+    assert.equal(target.getAttribute("tabindex"), "-1");
+    assert.equal(browser.focused, target);
+
+    if (mobile) browser.element("back-btn").events.get("click")?.();
+    else browser.back();
+    await browserTurn();
+    assert.equal(browser.hash, "#home");
+    assert.equal(browser.focused, opener());
+
+    browser.click(browser.focused, 1);
+    await browserTurn();
+    const pointerTarget = destination();
+    assert(pointerTarget);
+    assert.equal(pointerTarget.dataset.drillHighlight, "true");
+    assert.equal(pointerTarget.getAttribute("tabindex"), null);
+    assert.notEqual(browser.focused, pointerTarget);
+  }
+});
+
+test("A keyboard drill keeps focus on a control the user moves to while it loads", async () => {
+  const browser = await previewFunctions(true, navigationFixture(), { hash: "#home" });
+  await browserTurn();
+  browser.navigate("#analytics?range=today&target=goals-done");
+  const refresh = browser.element("refresh-view");
+  refresh.focus();
+  await browserTurn();
+  const target = browser.element("view").querySelectorAll("[data-drill-target]").find(({ dataset }) => dataset.drillTarget === "goals-done");
+  assert.equal(target?.dataset.drillHighlight, "true");
+  assert.equal(browser.focused, refresh);
 });
 
 test("Phone details always lead to their parent from direct or alternate entry", async () => {
@@ -1592,13 +1639,20 @@ test("Filter edits keep path tabs out of the query and restore their titles", as
 });
 
 test("An absent drill target reports resolution until the next navigation", async () => {
-  const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#system?target=source:resolved-example" });
+  const hash = "#system?target=source:resolved-example";
+  const browser = await previewFunctions(true, operationsFixture().responseFor, { hash });
   await browserTurn();
   const view = browser.element("view");
   assert.equal(view.querySelector(".drill-notice")?.textContent, "This item was resolved");
   browser.navigate("#home");
   await browserTurn();
   assert.equal(view.querySelector(".drill-notice"), undefined);
+  browser.navigate(hash);
+  await browserTurn();
+  const notice = view.querySelector(".drill-notice");
+  assert.equal(notice?.getAttribute("role"), "status");
+  assert.equal(notice?.getAttribute("tabindex"), "-1");
+  assert.equal(browser.focused, notice);
 });
 
 test("Duhem #7 browser Back and Close dismiss the alert sheet before leaving Home", async () => {
@@ -1647,7 +1701,6 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
   assert.match(css, /\.mobile-bar \.nav-btn \{[^}]*display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;[^}]*height: 48px; min-height: 48px; padding: 4px 2px/);
   assert.match(css, /\.mobile-bar \.icon \{ width: 20px; height: 20px \}/);
-  assert.match(css, /\.mobile-bar button\.nav-btn \.icon \{ width: 24px; height: 24px \}/);
   assert.match(css, /\.mobile-bar \.mobile-tab-label \{ font-size: 13px;/);
   assert.match(html, /<main id="view"[^>]*><\/main>\s*<\/div>\s*<\/div>\s*<nav id="mobile-nav"[^>]*><\/nav>\s*<div id="more-popover"[^>]*><\/div>\s*<dialog id="palette"/);
   assert.match(css, /html, body \{ min-height: 100dvh \}/);
@@ -1709,6 +1762,7 @@ interface PreviewTestElement {
   rel?: string;
   target?: string;
   value: string | number;
+  defaultValue?: string | number;
   type?: string;
   min?: number | string;
   max?: number | string;
@@ -1728,6 +1782,7 @@ interface PreviewTestElement {
   getAttribute(name: string): string | null;
   getBoundingClientRect(): { left: number; width: number };
   contains(node: PreviewTestElement): boolean;
+  closest(selector: string): PreviewTestElement | undefined;
   querySelector(tag: string): PreviewTestElement | undefined;
   querySelectorAll(tag: string): PreviewTestElement[];
   focus(): void;
@@ -1759,6 +1814,13 @@ function mockPreviewElement(tag: string): PreviewTestElement {
       remove() {},
     },
     textContent: "", value: "", className: "", hidden: false, isConnected: true,
+    get tabIndex() {
+      if (attrs.has("tabindex")) return Number(attrs.get("tabindex"));
+      const focusable = ["button", "input", "select", "textarea"].includes(tag) || (tag === "a" && this.getAttribute("href") !== null);
+      return focusable ? 0 : -1;
+    },
+    set tabIndex(value) { attrs.set("tabindex", String(value)); },
+    ...(["input", "textarea"].includes(tag) ? { defaultValue: "" } : {}),
     ...(tag === "button" ? { disabled: false } : {}),
     append(...nodes) {
       for (const node of nodes) {
@@ -1797,13 +1859,18 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     getAttribute(name) { return attrs.get(name) ?? (name === "href" ? this.href ?? null : null); },
     getBoundingClientRect() { return { left: 0, width: 360 }; },
     contains(node) { return previewNodes(this).includes(node); },
+    closest(selector) {
+      assert.equal(selector, "[hidden]");
+      return this.hidden ? this : previewParents.get(this)?.closest(selector);
+    },
     querySelector(selector) { return this.querySelectorAll(selector)[0]; },
     querySelectorAll(selector) {
-      return children.flatMap(previewNodes).filter((node) => selector === ".card-freshness[data-observed-at]"
+      const selectors = selector.split(", ");
+      return children.flatMap(previewNodes).filter((node) => selectors.some((selector) => selector === ".card-freshness[data-observed-at]"
         ? node.className.split(" ").includes("card-freshness") && "observedAt" in node.dataset
         : selector === "[data-drill-target]" ? "drillTarget" in node.dataset
         : selector === "time[data-at]" ? node.tag === "time" && "at" in node.dataset
-        : selector.startsWith(".") ? (node.attrs.get("class") ?? node.className).split(" ").includes(selector.slice(1)) : node.tag === selector);
+        : selector.startsWith(".") ? (node.attrs.get("class") ?? node.className).split(" ").includes(selector.slice(1)) : node.tag === selector));
     },
     focus() {},
     blur() {},
@@ -5631,28 +5698,33 @@ test("refresh backs off through 2, 5, 10 and 30 seconds, keeps stale data, and r
   assert.equal(unavailable.element("host-count").textContent, "Connecting…");
 });
 
+async function shellUpdateBrowser(hash: string, responseFor: Parameters<typeof previewFunctions>[1], {
+  controlled = true, globals, ...options
+}: { controlled?: boolean } & Pick<NonNullable<Parameters<typeof previewFunctions>[2]>, "globals" | "respond"> = {}) {
+  const listeners = new Map<string, (event?: object) => void>();
+  let updates = 0;
+  const worker = {
+    controller: controlled ? {} : null,
+    addEventListener(name: string, handler: (event?: object) => void) { listeners.set(name, handler); },
+    async register() { return { async update() { updates++; } }; },
+  };
+  const browser = await previewFunctions(true, responseFor, {
+    hash, ...options, globals: { ...globals, navigator: { platform: "", serviceWorker: worker } },
+  });
+  await browserTurn();
+  return {
+    browser, view: browser.element("view"), reload: browser.element("shell-reload"), get updates() { return updates; },
+    announce() { listeners.get("message")?.({ data: { type: "ostrom-shell-updated" } }); },
+    changeController() { worker.controller = {}; listeners.get("controllerchange")?.(); },
+    foreground() { browser.setVisibility("hidden"); browser.setVisibility("visible"); },
+  };
+}
+
 test("a shell update can be reloaded by tapping or on visibility after open confirmations close", async () => {
   const fixture = operationsFixture();
-  const setup = async (controlled: boolean) => {
-    const listeners = new Map<string, (event?: object) => void>();
-    let updates = 0;
-    const worker = {
-      controller: controlled ? {} : null,
-      addEventListener(name: string, handler: (event?: object) => void) { listeners.set(name, handler); },
-      async register() { return { async update() { updates++; } }; },
-    };
-    const browser = await previewFunctions(true, (path) =>
-      path === "/v1/m4/confirmations" ? { confirmationToken: "fixture" } : fixture.responseFor(path), {
-      hash: "#decisions/decision/decision", globals: { navigator: { platform: "", serviceWorker: worker } },
-    });
-    await browserTurn();
-    return {
-      browser, reload: browser.element("shell-reload"), get updates() { return updates; },
-      announce() { listeners.get("message")?.({ data: { type: "ostrom-shell-updated", version: "ostrom-shell-v15" } }); },
-      changeController() { worker.controller = {}; listeners.get("controllerchange")?.(); },
-    };
-  };
-  const first = await setup(false);
+  const responseFor = (path: string) => path === "/v1/m4/confirmations" ? { confirmationToken: "fixture" } : fixture.responseFor(path);
+  const hash = "#decisions/decision/decision";
+  const first = await shellUpdateBrowser(hash, responseFor, { controlled: false });
   first.browser.fireWindow("pageshow", { persisted: false });
   assert.equal(first.updates, 0);
   first.browser.fireWindow("pageshow", { persisted: true });
@@ -5665,15 +5737,23 @@ test("a shell update can be reloaded by tapping or on visibility after open conf
   first.reload.events.get("click")?.();
   assert.equal(first.browser.reloads, 1);
 
-  const { browser, reload, announce } = await setup(true);
+  const { browser, reload, announce } = await shellUpdateBrowser(hash, responseFor);
   const clickDecision = async (label: string) => {
     const button = previewNodes(browser.element("view")).find(({ tag, textContent }) => tag === "button" && textContent === label);
     assert(button);
     await button.events.get("click")?.();
   };
-  await clickDecision("Approve");
+  await clickDecision("Reply…");
+  const reply = browser.element("view").querySelector("textarea")!;
+  reply.value = "Keep this reply";
   announce();
   assert.equal(reload.hidden, false, "the broadcast prompts a reload");
+  browser.setVisibility("hidden");
+  browser.setVisibility("visible");
+  assert.equal(browser.reloads, 0, "an open decision reply protects the tab");
+  assert.equal(reply.value, "Keep this reply");
+  await clickDecision("Cancel");
+  await clickDecision("Approve");
   browser.setVisibility("hidden");
   browser.setVisibility("visible");
   assert.equal(browser.reloads, 0, "an open decision confirmation protects the tab");
@@ -5692,6 +5772,118 @@ test("a shell update can be reloaded by tapping or on visibility after open conf
   browser.setVisibility("hidden");
   browser.setVisibility("visible");
   assert.equal(browser.reloads, 1, "duplicate update events do not reload the tab again");
+});
+
+test("clean foreground reload accepts both default and previously applied custom dates", async (t) => {
+  const { responseFor, globals } = analyticsFixture(t);
+  for (const range of ["custom", "custom&from=2026-11-20&to=2026-11-28"]) {
+    const setup = await shellUpdateBrowser(`#analytics?range=${range}`, responseFor, { globals });
+    const { browser, view, reload, announce, foreground } = setup;
+    const form = view.querySelector(".custom-bar")!;
+    assert.equal(form.hidden, false);
+    for (const field of form.querySelectorAll("input")) {
+      assert.match(String(field.value), /^\d{4}-\d{2}-\d{2}$/);
+      assert.equal(field.value, field.defaultValue);
+    }
+    foreground();
+    assert.equal(browser.reloads, 0);
+    assert.equal(setup.updates, 1);
+    announce();
+    foreground();
+    assert.equal(browser.reloads, 1);
+    assert.equal(reload.hidden, true);
+    assert.equal(setup.updates, 1, "foregrounding starts no update request while reloading");
+  }
+});
+
+test("unapplied custom dates defer foreground reload until applied, reverted, or hidden under a preset", async (t) => {
+  const { responseFor, globals } = analyticsFixture(t);
+  for (const action of ["apply", "revert", "preset"]) {
+    const { browser, view, reload, announce, foreground } = await shellUpdateBrowser("#analytics?range=custom", responseFor, { globals });
+    const form = view.querySelector(".custom-bar")!;
+    const start = form.querySelector("input")!;
+    start.value = "2026-11-20";
+    announce();
+    foreground();
+    assert.equal(browser.reloads, 0, action);
+    assert.equal(reload.hidden, false);
+    assert.equal(start.value, "2026-11-20");
+    if (action === "apply") {
+      Reflect.apply(form.events.get("submit")!, null, [{ preventDefault() {} }]);
+      assert.match(browser.hash, /from=2026-11-20/);
+      assert.equal(start.defaultValue, start.value);
+    } else if (action === "revert") start.value = start.defaultValue!;
+    else {
+      controlTestButton(view.querySelector(".analytics-range")!, "7d").events.get("click")?.();
+      assert.equal(form.hidden, true);
+    }
+    assert.equal(browser.reloads, 0, "editing and applying do not immediately reload the page");
+    foreground();
+    assert.equal(browser.reloads, 1, action);
+  }
+});
+
+test("Machine Pairing protects edits until cleared or submitted and keeps the manual reload available", async () => {
+  const pairingFixture = navigationFixture();
+  const responseFor = (path: string) => {
+    if (path === "/v1/m4/settings") return connectorSettingsFixture;
+    if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture" };
+    if (path === "/v1/m4/hosts/pair/start") return { host: { id: "fixture", hostLabel: "QA draft only" },
+      challenge: { id: "test", method: "code", instructions: "Enter code" } };
+    return pairingFixture(path);
+  };
+  for (const action of ["clear", "submit", "manual"]) {
+    const { browser, view, reload, announce, foreground } = await shellUpdateBrowser("#control/pairing", responseFor);
+    const field = (text: string) => view.querySelectorAll("label").find(({ children }) => children[0]?.textContent === text)?.querySelector("input");
+    const label = field("Label");
+    const endpoint = field("HTTPS endpoint URL");
+    const days = field("Credential expiry cap (days)");
+    assert(label && endpoint);
+    assert.equal(days?.defaultValue, "30", "the loaded expiry cap starts clean");
+    label.value = "QA draft only";
+    announce();
+    foreground();
+    assert.equal(browser.reloads, 0);
+    assert.equal(label.value, "QA draft only");
+    assert.equal(reload.hidden, false);
+    if (action === "manual") reload.events.get("click")?.();
+    else {
+      if (action === "clear") label.value = "";
+      else {
+        endpoint.value = "https://fixture.example.test";
+        for (const input of [label, endpoint]) Object.assign(input, { reportValidity: () => true });
+        controlTestButton(view, "Pair machine").events.get("click")?.();
+        await browserTurn();
+        foreground();
+        assert.equal(browser.reloads, 0);
+        const confirmation = view.querySelector(".control-confirm")!;
+        await controlTestButton(confirmation, "Start pairing").events.get("click")?.();
+        assert.match(previewText(view), /QA draft only · Enter code/);
+        assert.equal(label.value, "QA draft only");
+      }
+      assert.equal(browser.reloads, 0);
+      foreground();
+    }
+    assert.equal(browser.reloads, 1, action);
+  }
+});
+
+test("a pending write defers foreground reload until its response body is read", async () => {
+  const write = Promise.withResolvers<object>();
+  const { browser, reload, announce, foreground } = await shellUpdateBrowser("#home", operationsFixture().responseFor, {
+    respond: (path) => path === "/v1/m4/settings" ? {
+      ok: true, status: 200, headers: new Headers({ "x-ostrom-cache-scope": accessCacheScope }), json: () => write.promise,
+    } : undefined,
+  });
+  const pending = browser.functions.read("/v1/m4/settings", { credentialTtlDays: 7 });
+  announce();
+  foreground();
+  assert.equal(browser.reloads, 0);
+  assert.equal(reload.hidden, false);
+  write.resolve({ credentialTtlDays: 7 });
+  await pending;
+  foreground();
+  assert.equal(browser.reloads, 1);
 });
 
 // A minimal IndexedDB stand-in: one object store keyed by path, answering in microtasks like the real one.
@@ -6591,6 +6783,10 @@ test("Home alert spacing and the snapshot link support freshness drills and keyb
     assert.equal(back.hidden, false);
     assert.equal(back.getAttribute("aria-label"), "Back to Home");
     assert.equal(targetNode(target)?.dataset.drillHighlight, "true");
+    assert.equal(browser.focused, targetNode(target));
+    assert.equal(chip.getAttribute("href"), hash);
+    browser.click(chip);
+    assert.equal(browser.focused, targetNode(target), "Keyboard activation on the same route lands focus again");
     assert.equal(targetNode("freshness")?.querySelector("h2")?.textContent, "Source Freshness");
     assert.match(targetNode(`source:${key}`)?.querySelector("time")?.textContent ?? "", /ago/);
     stale = false;
@@ -6998,8 +7194,8 @@ test("Control and Settings preserve deep links and older Settings aliases", asyn
   assert.deepEqual(mobile.map(({ href }) => href), ["#home", "#lanes", "#analytics", undefined]);
   assert.deepEqual(mobile.map(({ title }) => title), ["Home", "Lanes", "Analytics", "More"]);
   assert.deepEqual(mobile.map((node) => node.attrs.get("aria-label")), ["Home", "Lanes", "Analytics", "More"]);
-  assert.deepEqual(mobile.map((item) => item.children.map(({ tag }) => tag)), [["svg", "span", "span"], ["svg", "span"], ["svg", "span"], ["svg"]]);
-  for (const [index, label] of ["Home", "Lanes", "Analytics"].entries()) {
+  assert.deepEqual(mobile.map((item) => item.children.map(({ tag }) => tag)), [["svg", "span", "span"], ["svg", "span"], ["svg", "span"], ["svg", "span"]]);
+  for (const [index, label] of ["Home", "Lanes", "Analytics", "More"].entries()) {
     assert.equal(mobile[index]?.children[0]?.attrs.get("data-ui-icon"), "ostrom");
     assert.equal(mobile[index]?.children[1]?.className, "mobile-tab-label");
     assert.equal(mobile[index]?.children[1]?.attrs.get("data-ui-label"), "");
@@ -7007,8 +7203,7 @@ test("Control and Settings preserve deep links and older Settings aliases", asyn
   }
   assert.equal(mobile[0]?.children[2]?.className, "nav-badge");
   assert.equal(mobile[0]?.children[2]?.attrs.get("aria-hidden"), "true");
-  assert.equal(mobile[3]?.children[0]?.attrs.get("data-ui-icon"), "ostrom");
-  assert.deepEqual(mobile.map((item) => previewText(item)), ["Home", "Lanes", "Analytics", ""]);
+  assert.deepEqual(mobile.map((item) => previewText(item)), ["Home", "Lanes", "Analytics", "More"]);
   assert.deepEqual(mobile.map((node) => node.attrs.get("aria-current")), [undefined, undefined, undefined, "page"]);
   assert.equal(element("page-title").textContent, "Control");
   assert.equal(element("back-btn").hidden, true);
@@ -7278,7 +7473,7 @@ test("Control shows pending connector fingerprints and self-reported details as 
 test("Control validates and confirms changes to the global connector credential expiry cap", async () => {
   const settingsPath = "/v1/m4/settings";
   let saved = connectorSettingsFixture.credentialTtlDays;
-  const browser = await previewFunctions(true, (path, options) => {
+  const { browser, view, announce, foreground } = await shellUpdateBrowser("#control/pairing", (path, options) => {
     if (path === "/v1/m4/hosts") return { hosts: [{
       id: "fixture-connector", hostLabel: "Fixture connector", connectorKind: "t3", transport: "outbound_connector",
       status: "reachable", connectorConnected: true, capabilities: ["unlink"],
@@ -7291,9 +7486,7 @@ test("Control validates and confirms changes to the global connector credential 
       return { ...connectorSettingsFixture, credentialTtlDays: saved, updatedBy: saved === 30 ? null : "Fixture owner" };
     }
     return [];
-  }, { hash: "#control/pairing" });
-  await browserTurn();
-  const view = browser.element("view");
+  });
   const days = previewNodes(view).find(({ type }) => type === "number");
   assert(days);
   assert.deepEqual([days.min, days.max, days.step, days.value], ["1", "365", "1", "30"]);
@@ -7307,6 +7500,9 @@ test("Control validates and confirms changes to the global connector credential 
   assert.deepEqual(controlTestPosts(browser), []);
   controlTestButton(view, "7d").events.get("click")?.();
   assert.equal(days.value, "7");
+  announce();
+  foreground();
+  assert.equal(browser.reloads, 0, "the preset is unapplied until saved");
   await save.events.get("click")?.();
   await browserTurn();
   assert.deepEqual(controlTestPosts(browser), [["/v1/m4/confirmations", { action: "credential_ttl_update" }]]);
@@ -7318,6 +7514,8 @@ test("Control validates and confirms changes to the global connector credential 
   assert.deepEqual(controlTestPosts(browser)[1], [settingsPath, { credentialTtlDays: 7, confirmationToken: "fixture-confirmation" }]);
   assert.match(previewText(view), /Current cap · 7 days Updated by Fixture owner · 2026-12-01 09:00 UTC/);
   assert.match(previewText(view), /Expiring in 3d/);
+  foreground();
+  assert.equal(browser.reloads, 1, "the saved expiry cap is clean");
 });
 
 test("Control keeps legacy pairing and host status visible when owner-only reads are denied", async () => {
