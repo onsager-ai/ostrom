@@ -4,13 +4,14 @@ import { offsetDay } from "./adoption.ts";
 import { laneForRepositoryName } from "./policy-observer.ts";
 import type { SemonSpendV2 } from "./semon-api.ts";
 import {
-  addCacheUnknownCost, aggregateLaneSpend, cacheUnknownBand, compareSpend, emptyCacheUnknownCost, sumNullable,
+  addCacheUnknownCost, aggregateLaneSpend, cacheUnknownBand, compareSpend, emptyCacheUnknownCost, knownCachePointUsd,
+  sumNullable, todayCacheUnknownBand,
   type ScopeLaneMapper, type SpendEstimate,
 } from "./semon-spend-attribution.ts";
 import type { SharedSpendBundle } from "./semon-spend-client.ts";
 import { normalizeUtcTimestamp, type DigestCostUsage, type SemonBillingHeadline, type SemonDigestCost } from "./spend-digest-cost.ts";
 import type { PlatformStore } from "./store.ts";
-import type { Lane } from "./types.ts";
+import type { CacheUnknownBand, Lane } from "./types.ts";
 
 const maxAgeMs = 36 * 60 * 60 * 1000;
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
@@ -241,22 +242,30 @@ export function digestCostLines(
 const byCostAndTokens = (a: SpendEstimate & { total_tokens: number }, b: typeof a) =>
   compareSpend(a, b) || b.total_tokens - a.total_tokens;
 
-function liveCostEstimate(row: SpendEstimate, comparison?: string) {
+function cacheUnknownCounts({ usdRange, tokens, steps }: CacheUnknownBand) {
+  const usage = [
+    tokens !== null && (tokens > 0 || usdRange !== null) ? `${number.format(tokens)} tokens` : null,
+    steps !== null ? `${number.format(steps)} steps` : null,
+  ].filter(Boolean).join(", ");
+  return usage ? ` (${usage})` : "";
+}
+
+function liveCostEstimate(row: SpendEstimate & { prev_7d_daily_avg_usd?: number | null }) {
   const band = cacheUnknownBand(row);
-  const point = comparison ?? headlineUsd(row.usd_est);
+  const pointUsd = knownCachePointUsd(row);
+  const point = row.prev_7d_daily_avg_usd !== undefined ? dailyComparison(pointUsd, row.prev_7d_daily_avg_usd) : headlineUsd(pointUsd);
   if (band === null) return point;
-  const text = band.usdRange === null
-    ? `cache-unknown unpriced (${number.format(band.tokens)} tokens)`
-    : `cache-unknown ${usdRange(...band.usdRange)}`;
-  return row.usd_est === null ? text : `${point} · ${text}`;
+  const text = band.usdRange !== null ? `cache-unknown ${usdRange(...band.usdRange)}`
+    : `cache-unknown unpriced${cacheUnknownCounts({ ...band, steps: band.tokens ? null : band.steps })}`;
+  return pointUsd === null ? text : `${point} · ${text}`;
 }
 
 function liveCacheUnknownLine(report: SemonSpendV2) {
-  const today = cacheUnknownBand(report.totals.today);
+  const today = todayCacheUnknownBand(report);
   const { prev_7d_daily_tokens: priorTokens, prev_7d_daily_usd_range: priorRange } = report.digest.kiro_range;
   if (today === null && priorTokens === 0) return [];
   const current = today === null ? "none"
-    : `${today.usdRange === null ? "unpriced" : usdRange(...today.usdRange)} (${number.format(today.tokens)} tokens, ${number.format(today.steps)} steps)`;
+    : `${today.usdRange === null ? "unpriced" : usdRange(...today.usdRange)}${cacheUnknownCounts(today)}`;
   const prior = priorTokens === 0 ? "" : ` · prev 7d ${priorRange === null ? "unpriced" : `${usdRange(...priorRange)}/day`}`;
   return [`**Cache-unknown cost band** · Today ${current}${prior} · excluded from metered totals and EOD ratio`];
 }
@@ -272,7 +281,7 @@ function liveCostDrivers(rows: SemonSpendV2["by_scope_model"], mapScopeToLane: S
     const total = drivers.get(key) ?? { ...emptyCacheUnknownCost, lane, harness, model, total_tokens: 0, unpriced_tokens: 0, usd_est: null };
     total.total_tokens += row.total_tokens;
     total.unpriced_tokens += row.unpriced_tokens;
-    total.usd_est = sumNullable(total.usd_est, row.usd_est);
+    total.usd_est = sumNullable(total.usd_est, knownCachePointUsd(row));
     addCacheUnknownCost(total, row);
     drivers.set(key, total);
   }
@@ -292,13 +301,14 @@ export function liveDigestCostLines(
   const { today, prev_7d: prior } = report.pricing_coverage;
   const usage = (row: Pick<SemonSpendV2["by_scope"][number], "total_tokens" | "prev_7d_daily_avg_usd"> &
     SpendEstimate) =>
-    `${number.format(row.total_tokens)} tokens, ${liveCostEstimate(row, dailyComparison(row.usd_est, row.prev_7d_daily_avg_usd))}`;
+    `${number.format(row.total_tokens)} tokens, ${liveCostEstimate(row)}`;
   const byLane = [...aggregateLaneSpend(report.by_scope, mapScopeToLane).values()]
     .sort((a, b) => byCostAndTokens(a, b) || a.lane.localeCompare(b.lane))
     .map((row) => `${clean(row.lane)} ${usage(row)}`);
-  const byModel = report.by_harness_model.map((row) =>
+  const byModel = [...report.by_harness_model].sort(byCostAndTokens).map((row) =>
     `${clean(`${row.harness} / ${row.model ?? "unknown"}${row.cache_unknown ? " (cache unknown)" : ""}`)} ${usage(row)}`);
-  const byRoute = report.by_route.map((row) => `${clean(row.route)} / ${clean(row.access)} ${liveCostEstimate(row)}`);
+  const byRoute = [...report.by_route].sort((a, b) => compareSpend(a, b) || b.tokens - a.tokens)
+    .map((row) => `${clean(row.route)} / ${clean(row.access)} ${liveCostEstimate(row)}`);
   const drivers = liveCostDrivers(report.by_scope_model, mapScopeToLane).map((row) =>
     `${clean(row.lane)} / ${clean(`${row.harness} / ${row.model}`)} · ${liveCostEstimate(row)}`);
   const quotas = report.quota_headroom.map(({ label, summary }) => `${clean(label)} · ${clean(summary)}`);
