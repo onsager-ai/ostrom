@@ -1276,6 +1276,30 @@ ${operatorAuditIndexesAndTriggers}
   CREATE INDEX IF NOT EXISTS idx_owner_log_decision_links_decision
     ON owner_log_decision_links(decision_id);
   `,
+  // For a v50 binary rollback, stop the daemon and remove only marker 51.
+  // Keep the ETA table, index and trigger. Reapplying migration 51 preserves the records.
+  `
+  CREATE TABLE IF NOT EXISTS lane_task_etas (
+    lane_id TEXT NOT NULL REFERENCES lane(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL CHECK(length(trim(task_id)) > 0),
+    goal_id TEXT,
+    initial_est_min INTEGER NOT NULL CHECK(initial_est_min > 0),
+    est_min INTEGER NOT NULL CHECK(est_min > 0),
+    started_at TEXT NOT NULL,
+    completed_at TEXT CHECK(completed_at IS NULL OR completed_at >= started_at),
+    wait_min INTEGER CHECK(wait_min IS NULL OR wait_min >= 0),
+    wait_reason TEXT CHECK(wait_reason IS NULL OR wait_reason IN ('owner', 'ci', 'review')),
+    updated_at TEXT NOT NULL,
+    CHECK((wait_min IS NULL) = (wait_reason IS NULL)),
+    PRIMARY KEY (lane_id, task_id)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS idx_lane_task_etas_lane_completed
+    ON lane_task_etas(lane_id, completed_at DESC);
+  CREATE TRIGGER IF NOT EXISTS lane_task_etas_immutable BEFORE UPDATE ON lane_task_etas
+    WHEN NEW.initial_est_min != OLD.initial_est_min OR NEW.started_at != OLD.started_at
+      OR (OLD.completed_at IS NOT NULL AND (NEW.completed_at IS NULL OR NEW.completed_at != OLD.completed_at))
+    BEGIN SELECT RAISE(ABORT, 'ETA initial estimate and start and completion times are immutable'); END;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

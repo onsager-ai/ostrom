@@ -44,7 +44,7 @@ import { createSemonSpendClient, type SemonSpendClient, type SemonSpendOptions }
 import { factorySpendQuery, liveDashboardSpend, livePlanSpend, liveSpendReader, projectFactorySpend, spendRanges } from "./semon-spend-view.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
-import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone, factoryWindow, validateSpendFilter } from "./store.ts";
+import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone, factoryWindow, validateSpendFilter } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
   PrReadFilter, RecordFrictionInput, SetGoalInput, SetLaneRosterInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
@@ -56,7 +56,7 @@ import { controlModelRuleIds, dashboardSpendWindows, spendWindow } from "./types
 import type {
   AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FactoryResponse, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
-  AddCheckpointInput, CapabilityInterface, CreateAnnouncementInput, DecisionAudit,
+  AddCheckpointInput, CapabilityInterface, CreateAnnouncementInput, DecisionAudit, EtaDoneInput, EtaEstimateInput, EtaStartInput,
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
@@ -250,6 +250,13 @@ function objectBody<T extends object>(body: unknown): T {
   return body as T;
 }
 
+function etaBody<T extends object>(value: unknown, ...fields: (keyof T)[]): T {
+  const input = objectBody<T>(value);
+  const extra = Object.keys(input).find((key) => !fields.includes(key as keyof T));
+  if (extra !== undefined) throw new PlatformValidationError(`unknown ETA field: ${extra}`);
+  return input;
+}
+
 export function decisionAuditMismatch(audit: Pick<DecisionAudit, "active" | "action">, expected: "approved" | "deferred"): string | undefined {
   if (!audit.active) return "Decision audit is inactive (retracted)";
   if (audit.action !== expected) return `Decision audit action is '${audit.action}', expected '${expected}'`;
@@ -432,6 +439,16 @@ async function dispatch(
   }
   if (get && route === "/v1/hosts") return ok(store.listT3HostStates(readLimit(query)));
   if (get && route === "/v1/waits") return ok(store.listOpenT3Waits(undefined, undefined, readLimit(query)));
+  if (get && route === "/v1/eta") return ok(store.readEtaReport(query.get("lane") ?? undefined));
+  if (post && route === "/v1/eta/start") {
+    return ok(store.startEta(etaBody<EtaStartInput>(await readBody(), "lane", "taskId", "estMin", "goalId")));
+  }
+  if (post && route === "/v1/eta/update") {
+    return ok(store.updateEta(etaBody<EtaEstimateInput>(await readBody(), "lane", "taskId", "estMin")));
+  }
+  if (post && route === "/v1/eta/done") {
+    return ok(store.completeEta(etaBody<EtaDoneInput>(await readBody(), "lane", "taskId", "waitMin", "waitReason")));
+  }
   if (get && route === "/v1/prs") return ok(store.listT3ThreadPrs(undefined, undefined, readPrFilter(store, query)));
   if (get && route === "/v1/github/prs") {
     const filter = readPrFilter(store, query);
@@ -1007,6 +1024,7 @@ export function apiError(error: unknown): PlatformApiError {
     return new PlatformApiError(400, error.message);
   }
   if (error instanceof PlatformNotFoundError) return new PlatformApiError(404, error.message);
+  if (error instanceof PlatformConflictError) return new PlatformApiError(409, error.message);
   if (error instanceof PlatformForbiddenError) return new PlatformApiError(403, error.message);
   if (error instanceof DecisionReplayError) return new PlatformApiError(409, error.message, "confirmation_consumed");
   if (error instanceof DecisionExpiredError) return new PlatformApiError(410, error.message, "decision_expired");

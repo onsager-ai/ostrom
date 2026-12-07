@@ -89,6 +89,62 @@ export interface AddCheckpointInput {
   refId?: string;
 }
 
+export const etaWaitReasons = ["owner", "ci", "review"] as const;
+export type EtaWaitReason = typeof etaWaitReasons[number];
+
+export interface EtaTaskKey {
+  lane: string;
+  taskId: string;
+}
+
+export interface EtaEstimateInput extends EtaTaskKey {
+  estMin: number;
+}
+
+export interface EtaStartInput extends EtaEstimateInput {
+  goalId?: string | null;
+}
+
+export interface EtaDoneInput extends EtaTaskKey {
+  waitMin?: number | null;
+  waitReason?: EtaWaitReason | null;
+}
+
+interface EtaTaskEstimate {
+  taskId: string;
+  goalId: string | null;
+  initialEstMin: number;
+  estMin: number;
+  startedAt: string;
+}
+
+interface EtaWait {
+  waitMin: number | null;
+  waitReason: EtaWaitReason | null;
+}
+
+export interface EtaTask extends EtaTaskEstimate, EtaWait {
+  lane: string;
+  completedAt: string | null;
+  updatedAt: string;
+}
+
+export const etaBasis = { kind: "last_completed", n: 5, threshold: 1.5, min_slips: 3 } as const;
+
+export interface EtaReport {
+  schema: "ostrom.eta/v1";
+  asOf: string;
+  basis: typeof etaBasis;
+  lanes: {
+    lane: string;
+    recurringSlip: boolean;
+    completedWindowCount: number;
+    slippedCount: number;
+    recentCompleted: (EtaTaskEstimate & EtaWait & { completedAt: string; actualMin: number; slipped: boolean })[];
+    openOverdue: (EtaTaskEstimate & { elapsedMin: number; overdue: true })[];
+  }[];
+}
+
 export interface LaneCheckpoint {
   id: string;
   laneId: string;

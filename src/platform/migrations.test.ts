@@ -20,14 +20,14 @@ test("migration 49 adds an append-only advisory log and preserves existing table
     db.close();
     rmSync(directory, { recursive: true, force: true });
   });
-  db.exec("DROP TABLE control_model_advisories; DROP TABLE owner_log_decision_links; DELETE FROM platform_schema_version WHERE version >= 49");
+  db.exec("DROP TABLE control_model_advisories; DROP TABLE owner_log_decision_links; DROP TABLE lane_task_etas; DELETE FROM platform_schema_version WHERE version >= 49");
   const version = () => db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"];
-  const existingSchema = () => db.prepare("SELECT * FROM sqlite_schema WHERE tbl_name NOT IN ('control_model_advisories', 'owner_log_decision_links') ORDER BY name").all();
+  const existingSchema = () => db.prepare("SELECT * FROM sqlite_schema WHERE tbl_name NOT IN ('control_model_advisories', 'owner_log_decision_links', 'lane_task_etas') ORDER BY name").all();
   const schema = existingSchema();
   assert.equal(version(), 48);
 
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 50);
+  assert.equal(version(), 51);
   assert.deepEqual(existingSchema(), schema);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -66,7 +66,7 @@ test("migration 49 adds an append-only advisory log and preserves existing table
   assert.deepEqual(existingSchema(), schema);
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 50);
+  assert.equal(version(), 51);
   assert.deepEqual(reapplied.listControlModelAdvisories(), rows);
   assert.deepEqual(reapplied.getLaneBySlug(lane.slug), lane);
 });
@@ -85,7 +85,7 @@ test("migration 50 adds pointer-only links and retains them across a v49 rollbac
     db.close();
     rmSync(directory, { recursive: true, force: true });
   });
-  db.exec("DROP TABLE owner_log_decision_links; DELETE FROM platform_schema_version WHERE version = 50");
+  db.exec("DROP TABLE owner_log_decision_links; DROP TABLE lane_task_etas; DELETE FROM platform_schema_version WHERE version >= 50");
   const version = () => db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"];
   assert.equal(version(), 49);
 
@@ -93,7 +93,7 @@ test("migration 50 adds pointer-only links and retains them across a v49 rollbac
   const createdAt = "2026-01-01T00:00:00.000Z";
   const link = { entryId, decisionId: decision.id, createdAt };
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 50);
+  assert.equal(version(), 51);
   assert.deepEqual(db.prepare("PRAGMA table_info(owner_log_decision_links)").all().map((row) => row["name"]),
     ["entry_id", "decision_id", "created_at"]);
   assert.throws(() => migrated.linkOwnerLogDecision("ol_0" + "z".repeat(23), decision.id, createdAt), /invalid owner-log entry ID/);
@@ -108,11 +108,11 @@ test("migration 50 adds pointer-only links and retains them across a v49 rollbac
   assert.deepEqual(migrated.getDecision(decision.id), decision);
   migrated.close();
 
-  db.exec("DELETE FROM platform_schema_version WHERE version = 50");
+  db.exec("DELETE FROM platform_schema_version WHERE version >= 50");
   assert.equal(version(), 49);
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 50);
+  assert.equal(version(), 51);
   assert.deepEqual(reapplied.listOwnerLogLinksForEntries([entryId]), [link]);
   const [foreignKey] = db.prepare("PRAGMA foreign_key_list(owner_log_decision_links)").all();
   assert.equal(foreignKey?.["table"], "decision");
@@ -120,4 +120,70 @@ test("migration 50 adds pointer-only links and retains them across a v49 rollbac
   reapplied.unlinkOwnerLogDecision(entryId, decision.id);
   assert.deepEqual(reapplied.listOwnerLogLinksForEntries([entryId]), []);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+test("migration 51 enforces ETA constraints and preserves records across a v50 rollback", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-migration-"));
+  const path = join(directory, "platform.sqlite");
+  const initial = PlatformStore.open(path);
+  const lane = initial.createLane({ slug: "example", name: "Example" });
+  initial.close();
+  const db = new DatabaseSync(path);
+  t.after(() => {
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  db.exec("PRAGMA foreign_keys = ON; DROP TABLE lane_task_etas; DELETE FROM platform_schema_version WHERE version = 51");
+  const version = () => db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"];
+  const existingSchema = () => db.prepare("SELECT * FROM sqlite_schema WHERE tbl_name != 'lane_task_etas' ORDER BY name").all();
+  const schema = existingSchema();
+  assert.equal(version(), 50);
+  PlatformStore.open(path).close();
+  assert.equal(version(), 51);
+  assert.deepEqual(existingSchema(), schema);
+  assert(db.prepare("PRAGMA index_list(lane_task_etas)").all().some(({ name }) => name === "idx_lane_task_etas_lane_completed"));
+
+  const started = "2026-01-01T00:00:00Z";
+  const completed = "2026-01-01T00:30:00Z";
+  const insert = db.prepare(`INSERT INTO lane_task_etas
+    (lane_id, task_id, initial_est_min, est_min, started_at, completed_at, wait_min, wait_reason, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  assert.throws(() => insert.run("missing-lane", "task", 10, 20, started, null, null, null, started), /FOREIGN KEY constraint failed/);
+  for (const [task, initialEst, est, doneAt, waitMin, waitReason] of [
+    ["   ", 10, 20, null, null, null],
+    ["task", 0, 20, null, null, null],
+    ["task", 10, -1, null, null, null],
+    ["task", 10, 20, "2025-12-31T23:59:59Z", null, null],
+    ["task", 10, 20, completed, -1, "ci"],
+    ["task", 10, 20, completed, 5, "unknown"],
+    ["task", 10, 20, completed, 0, null],
+    ["task", 10, 20, completed, null, "ci"],
+  ] as const) {
+    assert.throws(() => insert.run(lane.id, task, initialEst, est, started, doneAt, waitMin, waitReason, started), /CHECK constraint failed/);
+  }
+  assert.throws(() => insert.run(lane.id, "task", 10, 20.5, started, null, null, null, started), /cannot store REAL value/);
+
+  assert.equal(insert.run(lane.id, "task", 10, 20, started, null, null, null, started).changes, 1);
+  assert.throws(() => insert.run(lane.id, "task", 10, 20, started, null, null, null, started), /UNIQUE constraint failed/);
+  db.prepare("UPDATE lane_task_etas SET completed_at = ?, updated_at = ?, wait_min = 0, wait_reason = 'ci'").run(completed, completed);
+  for (const assignment of [
+    "initial_est_min = 15",
+    "started_at = '2025-12-31T23:59:59Z'",
+    "completed_at = NULL",
+    "completed_at = '2026-01-01T01:00:00Z'",
+  ]) {
+    assert.throws(() => db.exec(`UPDATE lane_task_etas SET ${assignment}`), /immutable/);
+  }
+
+  const rows = () => db.prepare("SELECT * FROM lane_task_etas").all();
+  const before = rows();
+  db.exec("DELETE FROM platform_schema_version WHERE version = 51");
+  assert.equal(version(), 50);
+  assert.deepEqual(rows(), before);
+  PlatformStore.open(path).close();
+  assert.equal(version(), 51);
+  assert.deepEqual(rows(), before);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  db.prepare("DELETE FROM lane WHERE id = ?").run(lane.id);
+  assert.deepEqual(rows(), []);
 });
