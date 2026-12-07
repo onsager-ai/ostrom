@@ -2829,7 +2829,7 @@ export class PlatformStore {
 
   syncLaneOwnersFromT3(hostId: string, environmentId: string, threads: readonly T3LaneOwnerThread[],
     { completeThreadList = true } = {}):
-    { laneSlug: string; previousOwnerAgent: string | null; nextOwnerAgent: string }[] {
+    { decisionId: string; laneSlug: string; previousOwnerAgent: string | null; nextOwnerAgent: string; reason: string }[] {
     this.t3LaneOwnerLists.set(hostId, { environmentId, threads, completeThreadList });
     return this.transaction(() => {
       const hosts = this.listT3HostStates();
@@ -2850,12 +2850,15 @@ export class PlatformStore {
           matches.set(title, candidates);
         }
       }
-      const updates: { laneSlug: string; previousOwnerAgent: string | null; nextOwnerAgent: string }[] = [];
+      const proposals: ReturnType<PlatformStore["syncLaneOwnersFromT3"]> = [];
       for (const lane of this.listLanes()) {
         if (lane.status !== "active") continue;
-        const candidates = matches.get(lane.name.trim().toLowerCase());
+        const matchedTitle = lane.name.trim();
+        const candidates = matches.get(matchedTitle.toLowerCase());
         if (candidates?.length !== 1) continue;
         const nextOwnerAgent = candidates[0]!;
+        if (nextOwnerAgent === lane.ownerAgentId) continue;
+        let reason = "lane has no assigned owner";
         if (lane.ownerAgentId) {
           const owner = this.getAgent(lane.ownerAgentId);
           if (owner?.connectorKind !== "t3") continue;
@@ -2867,12 +2870,26 @@ export class PlatformStore {
           const threadId = slash >= 0 ? ref.slice(slash + 1) : ref;
           const previous = ownerList.threads.find((thread) => thread.threadId === threadId);
           if (previous === undefined ? !ownerList.completeThreadList : !previous.archived && !previous.settled) continue;
+          reason = previous === undefined ? "previous owner thread is absent from complete T3 thread listing"
+            : previous.archived ? "previous owner thread is archived" : "previous owner thread is settled";
         }
-        if (this.getAgent(nextOwnerAgent) === null) continue;
-        this.updateLane(lane.slug, { ownerAgentId: nextOwnerAgent });
-        updates.push({ laneSlug: lane.slug, previousOwnerAgent: lane.ownerAgentId, nextOwnerAgent });
+        const nextAgent = this.getAgent(nextOwnerAgent);
+        if (nextAgent === null) continue;
+        const pending = this.listDecisions({ status: "pending", laneId: lane.id });
+        if (pending.some(({ evidence }) => typeof evidence === "object" && evidence !== null && !Array.isArray(evidence)
+          && evidence.kind === "roster_owner_proposal" && evidence.previousOwnerAgentId === lane.ownerAgentId
+          && evidence.proposedOwnerAgentId === nextOwnerAgent)) continue;
+        const decision = this.createDecision({
+          laneId: lane.id, authority: "chief_pm", category: "routine", urgency: "digest",
+          requestedBy: "ostrom:t3-supervisor", title: `Proposed roster owner update for ${lane.slug}`,
+          recommendation: `Verify the proposed owner, then update the roster explicitly via authenticated PUT /v1/lanes/${lane.slug} if appropriate.`,
+          evidence: { kind: "roster_owner_proposal", laneSlug: lane.slug, previousOwnerAgentId: lane.ownerAgentId,
+            proposedOwnerAgentId: nextOwnerAgent, proposedHostId: nextAgent.hostId, proposedExternalRef: nextAgent.externalRef,
+            matchedTitle, reason },
+        });
+        proposals.push({ decisionId: decision.id, laneSlug: lane.slug, previousOwnerAgent: lane.ownerAgentId, nextOwnerAgent, reason });
       }
-      return updates;
+      return proposals;
     });
   }
 
