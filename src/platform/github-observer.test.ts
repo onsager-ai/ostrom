@@ -68,24 +68,63 @@ test("GitHub reader shares a refresh for concurrent 401s and retries each reques
   assert.deepEqual(headers, ["Bearer expired", "Bearer expired", "Bearer refreshed", "Bearer refreshed"]);
 });
 
-test("GitHub reader evicts the oldest cached path at the configured limit", async () => {
-  const requests: [string, string | null][] = [];
-  const read = createGitHubReader({
-    getToken: () => "token",
-    maxCacheEntries: 2,
-    fetcher: async (url, init) => {
-      const path = new URL(String(url)).pathname;
-      requests.push([path, new Headers(init?.headers).get("If-None-Match")]);
-      return Response.json({}, { headers: { ETag: '"tag"' } });
-    },
+for (const refresh of [false, true]) {
+  test(`GitHub reader backs off and recovers from a failed ${refresh ? "401 refresh" : "initial token lookup"}`, async (t) => {
+    let clock = 0;
+    const failureCooldownMs = 100;
+    const getToken = t.mock.fn(async () => "valid");
+    if (refresh) getToken.mock.mockImplementationOnce(async () => "expired", 0);
+    getToken.mock.mockImplementationOnce(async () => { throw new Error("lookup timed out"); }, refresh ? 1 : 0);
+    const fetcher = t.mock.fn<typeof fetch>(async (_url, init) => {
+      if (new Headers(init?.headers).get("Authorization") === "Bearer expired") {
+        return new Response(null, { status: 401 });
+      }
+      return Response.json({ state: "open" });
+    });
+    const read = createGitHubReader({ getToken, fetcher, now: () => clock, failureCooldownMs });
+    const first = "repos/org/repo/pulls/1";
+    const second = "repos/org/repo/pulls/2";
+    const error = { message: "GitHub authentication token unavailable" };
+    await Promise.all([assert.rejects(read(first), error), assert.rejects(read(second), error)]);
+    const callsAfterFailure = refresh ? 2 : 1;
+    assert.equal(getToken.mock.callCount(), callsAfterFailure);
+
+    clock = failureCooldownMs - 1;
+    await assert.rejects(read(first), error);
+    assert.equal(getToken.mock.callCount(), callsAfterFailure);
+    assert.equal(fetcher.mock.callCount(), refresh ? 2 : 0);
+
+    clock = failureCooldownMs;
+    assert.deepEqual(await Promise.all([read(first), read(second)]), [{ state: "open" }, { state: "open" }]);
+    assert.equal(getToken.mock.callCount(), callsAfterFailure + 1);
   });
-  await read("first");
-  await read("second");
-  await read("third");
-  await read("second");
-  await read("first");
-  assert.deepEqual(requests, [["/first", null], ["/second", null], ["/third", null], ["/second", '"tag"'], ["/first", null]]);
-});
+}
+
+for (const status of [200, 304]) {
+  test(`GitHub reader keeps recently accessed paths after a ${status} response`, async () => {
+    const requests: [string, string | null][] = [];
+    const read = createGitHubReader({
+      getToken: () => "token",
+      maxCacheEntries: 2,
+      fetcher: async (url, init) => {
+        const path = new URL(String(url)).pathname;
+        const etag = new Headers(init?.headers).get("If-None-Match");
+        requests.push([path, etag]);
+        if (etag && status === 304) return new Response(null, { status });
+        return Response.json({}, { headers: { ETag: '"tag"' } });
+      },
+    });
+    await read("first");
+    await read("second");
+    await read("first");
+    await read("third");
+    await read("first");
+    await read("second");
+    assert.deepEqual(requests, [
+      ["/first", null], ["/second", null], ["/first", '"tag"'], ["/third", null], ["/first", '"tag"'], ["/second", null],
+    ]);
+  });
+}
 
 test("GitHub reader sanitizes token lookup, fetch, HTTP and JSON errors", async (t) => {
   const token = "sensitive-token";

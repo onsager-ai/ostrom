@@ -20,11 +20,18 @@ async function loadGitHubToken(): Promise<string> {
 
 export function createGitHubReader({
   fetcher = fetch, getToken = loadGitHubToken, maxCacheEntries = 512,
-}: { fetcher?: typeof fetch; getToken?: () => string | Promise<string>; maxCacheEntries?: number } = {}) {
+  now = Date.now, failureCooldownMs = 5 * 60_000,
+}: {
+  fetcher?: typeof fetch;
+  getToken?: () => string | Promise<string>;
+  maxCacheEntries?: number;
+  now?: () => number;
+  failureCooldownMs?: number;
+} = {}) {
   if (!Number.isSafeInteger(maxCacheEntries) || maxCacheEntries < 0) throw new RangeError("invalid GitHub cache size");
   const cache = new Map<string, { etag: string; body: unknown }>();
-  // Share in-flight lookups and retain failures so missing credentials do not spawn gh on every poll.
   let tokenPromise: Promise<string> | undefined;
+  let failedUntilMs: number | undefined;
 
   async function loadToken(): Promise<string> {
     try {
@@ -34,6 +41,20 @@ export function createGitHubReader({
       // Credential lookup errors can include subprocess output.
     }
     throw new Error("GitHub authentication token unavailable");
+  }
+
+  function getAuth(): Promise<string> {
+    if (tokenPromise) return tokenPromise;
+    if (failedUntilMs !== undefined && now() < failedUntilMs) {
+      throw new Error("GitHub authentication token unavailable");
+    }
+    failedUntilMs = undefined;
+    tokenPromise = loadToken().catch((error: unknown) => {
+      failedUntilMs = now() + failureCooldownMs;
+      tokenPromise = undefined;
+      throw error;
+    });
+    return tokenPromise;
   }
 
   async function request(path: string, auth: Promise<string>, signal?: AbortSignal) {
@@ -67,7 +88,7 @@ export function createGitHubReader({
     }
     if (signal?.aborted) throw new Error("GitHub API request failed");
 
-    let auth = tokenPromise ??= loadToken();
+    let auth = getAuth();
     let { response, cached } = await request(endpoint, auth, signal);
     if (response.status === 401) {
       await response.body?.cancel().catch(() => {});
@@ -75,14 +96,20 @@ export function createGitHubReader({
       if (tokenPromise === auth) {
         // Cached representations belong to the credential that fetched them.
         cache.clear();
-        tokenPromise = loadToken();
+        tokenPromise = undefined;
       }
-      auth = tokenPromise;
+      auth = getAuth();
       ({ response, cached } = await request(endpoint, auth, signal));
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
-      if (response.status === 304 && cached) return cached.body;
+      if (response.status === 304 && cached) {
+        if (tokenPromise === auth && cache.get(endpoint) === cached) {
+          cache.delete(endpoint);
+          cache.set(endpoint, cached);
+        }
+        return cached.body;
+      }
       throw new Error(`GitHub API returned HTTP ${response.status}`);
     }
 
@@ -94,14 +121,13 @@ export function createGitHubReader({
     }
     if (response.status === 200 && tokenPromise === auth) {
       const etag = response.headers.get("etag");
+      cache.delete(endpoint);
       if (etag) {
         cache.set(endpoint, { etag, body });
         if (cache.size > maxCacheEntries) {
           const oldest = cache.keys().next();
           if (!oldest.done) cache.delete(oldest.value);
         }
-      } else {
-        cache.delete(endpoint);
       }
     }
     return body;
