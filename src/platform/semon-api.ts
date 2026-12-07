@@ -120,15 +120,7 @@ const completeness = fields({
   }))),
 });
 
-const usdRange = checked((value): value is [number, number] => Array.isArray(value) && value.length === 2
-  && value.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0) && value[0] <= value[1]);
-const cacheUnknownFields = {
-  cache_unknown_usd_range: optional(nullable(usdRange)), cache_unknown_tokens: optional(count), cache_unknown_steps: optional(count),
-};
-const estimates = { usd_est: nullable(amount), usd_range: nullable(usdRange), ...cacheUnknownFields };
-
 const costFields = {
-  ...cacheUnknownFields,
   exact_usd: amount, metered_exact_usd: amount, metered_exact_plus_proxy_usd: amount,
   antigravity_list_usd: amount, exact_plus_proxy_usd: amount,
   total_tokens: count, unpriced_tokens: count, priced_steps: count, unpriced_steps: count,
@@ -173,6 +165,9 @@ function entries<T>(validate: Validate<T>): Validate<Record<string, T>> {
     .map(([key, entry]) => [key, validate(entry, `${at}.${key}`, invalid)]));
 }
 
+const usdRange = checked((value): value is [number, number] => Array.isArray(value) && value.length === 2
+  && value.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0));
+const estimates = { usd_est: nullable(amount), usd_range: nullable(usdRange) };
 const methods = entries(fields({ tokens: count, ...estimates }));
 const coverageV2 = fields({
   total_tokens: count, priced_tokens: count, unpriced_tokens: count, unpriced_pct: percent, priced_pct: percent,
@@ -196,7 +191,7 @@ function billingField<T>(parse: (value: unknown) => T): Validate<T> {
     }
   };
 }
-// Spend v2 from onsager-ai/semon@409679d81, analytics_spend.rs and analytics_spend_window.rs.
+// Spend v2 from onsager-ai/semon@8ca34aa62, analytics_spend.rs and analytics_spend_window.rs.
 const spendV2 = fields({
   schema: oneOf("semon-analytics-spend/v2"),
   ...spendFields,
@@ -205,7 +200,7 @@ const spendV2 = fields({
     range: nullable(oneOf("today", "7d", "30d", "90d")), from_date: day, to_date: day,
     granularity: oneOf("hour", "day"), tz: nonempty, current: cost, prior_comparable: cost,
     buckets: rows(fields({ bucket: windowBucket, exact_usd: amount, metered_exact_plus_proxy_usd: amount,
-      antigravity_list_usd: amount, exact_plus_proxy_usd: amount, total_tokens: count, partial: bool, ...cacheUnknownFields })),
+      antigravity_list_usd: amount, exact_plus_proxy_usd: amount, total_tokens: count, partial: bool })),
     by_scope: rows(fields({ ...scopeV2, prior_exact_usd: amount })),
     by_harness_model: rows(fields({ ...modelV2, prior_exact_usd: amount })),
   }),

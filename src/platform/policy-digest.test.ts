@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { adoptionSnapshot, blueskyPost, blueskyProfile, vercelPageView } from "./adoption.fixture.ts";
 import { generateOwnerDigest } from "./digest.ts";
 import { evaluatePolicyAndHealth, isOwnerPageAlert } from "./policy-observer.ts";
-import { legacySemonSpendV2Fixture, semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { semonSpendV2Fixture } from "./semon-api.fixture.ts";
 import { parseSemonSpendV2 } from "./semon-api.ts";
 import { semonDigestCost, semonDigestCostWithBillingHeadline, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
@@ -39,18 +39,6 @@ test("the live digest uses Semon's report time and never substitutes an old dige
   assert.match(cold.markdown, /Spend: unavailable\./);
   assert.match(cold.markdown, /Semon cost readout unavailable\./);
   assert.doesNotMatch(cold.markdown, /rollup paused/);
-});
-
-test("the Owner Digest shows legacy cache-unknown ranges without their midpoint or absent step count", (t) => {
-  const store = PlatformStore.open(":memory:", { now: () => now });
-  t.after(() => store.close());
-  const report = parseSemonSpendV2(legacySemonSpendV2Fixture(earlier));
-  const { markdown } = generateOwnerDigest(store, { window: "13:00Z", now, liveSpend: { today: report, "7d": null, "30d": null } });
-  assert.match(markdown, /Today \$0\.22–\$4\.02 \(12,000 tokens\) · prev 7d \$0\.5–\$2\/day/);
-  assert.match(markdown, /Lanes \(unassigned 12,000 tokens, cache-unknown \$0\.22–\$4\.02\) · Harness\/model \(codex \/ example-model 12,000 tokens, cache-unknown \$0\.22–\$4\.02\)/);
-  assert.match(markdown, /By route and access\*\* · direct-api \/ api cache-unknown \$0\.22–\$4\.02/);
-  assert.match(markdown, /Top 3 cost drivers\*\* · unassigned \/ codex \/ example-model · cache-unknown \$0\.22–\$4\.02/);
-  assert.doesNotMatch(markdown, /Today none|\b0 steps|\$2\.12/);
 });
 
 test("the digest flags open actions from earlier retros without counting them as daily friction", (t) => {

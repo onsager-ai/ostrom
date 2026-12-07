@@ -86,42 +86,6 @@ test("validates live spend v2 while preserving historical v1 snapshots", async (
   assert.equal(readSemonAnalytics(store, null).spend, null);
 });
 
-test("spend v2 preserves cache-unknown bands and accepts snapshots that predate them", () => {
-  const payload = semonSpendV2Fixture();
-  const byDay = { usd_est: null, usd_range: [1, 3] };
-  const raw = { ...payload, digest: { ...payload.digest, kiro_range: {
-    ...payload.digest.kiro_range, by_day: { [payload.date_utc]: byDay },
-  } } };
-  const band = { cache_unknown_usd_range: [1, 3], cache_unknown_tokens: 8, cache_unknown_steps: 2 };
-  const bandRows = (report: typeof raw | ReturnType<typeof parseSemonSpendV2>) => [
-    report.totals.today, report.totals["24h"], report.totals["7d"], report.totals["30d"], report.totals.same_time_yesterday,
-    report.window.current, report.window.prior_comparable, report.window.buckets[0],
-    report.buckets.hourly_48h[0], report.buckets.daily_90d[0], report.by_scope[0], report.window.by_scope[0],
-    report.by_harness_model[0], report.window.by_harness_model[0], report.by_route[0], report.by_scope_model[0],
-    report.pricing_coverage.today.by_method["exact:catalog"], report.pricing_coverage.prev_7d.by_method["exact:catalog"],
-    report.by_route[0]?.by_method["exact:catalog"], report.digest.kiro_range.by_day[report.date_utc],
-  ];
-  for (const row of bandRows(raw)) Object.assign(row!, band);
-  const report = parseSemonSpendV2(raw);
-  for (const row of bandRows(report)) {
-    for (const [key, value] of Object.entries(band)) assert.deepEqual(Reflect.get(row!, key), value);
-  }
-  const historical = JSON.parse(JSON.stringify(raw, (key, value) => Object.hasOwn(band, key) ? undefined : value));
-  const legacy = parseSemonSpendV2(historical);
-  for (const row of bandRows(legacy)) {
-    for (const key of Object.keys(band)) assert.equal(Reflect.get(row!, key), undefined);
-  }
-  assert.equal(legacy.by_scope[0]?.usd_est, report.by_scope[0]?.usd_est);
-  for (const invalid of [
-    { cache_unknown_usd_range: [3, 1] }, { cache_unknown_usd_range: [-1, 1] }, { cache_unknown_usd_range: [1] },
-    { cache_unknown_tokens: Number.MAX_SAFE_INTEGER + 1 }, { cache_unknown_steps: -1 }, { cache_unknown_steps: 0.5 },
-  ]) {
-    assert.throws(() => parseSemonSpendV2({ ...raw, totals: { ...raw.totals, today: { ...raw.totals.today, ...invalid } } }),
-      { message: new RegExp(`invalid totals\\.today\\.${Object.keys(invalid)[0]}$`) });
-  }
-  assert.throws(() => parseSemonSpendV2({ ...raw, by_route: [{ ...raw.by_route[0], usd_range: [3, 1] }] }), /invalid by_route\[0\]\.usd_range/);
-});
-
 test("analytics returns compact task rows with lanes, timestamps and pricing coverage", (t) => {
   const { store } = fixture(t);
   const report = parseSemonAnalytics("tasks", semonTasksFixture());
