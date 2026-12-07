@@ -28,7 +28,6 @@ criteria:
                 - $inputs.historical_sha256
                 - --receipt
                 - $inputs.receipt
-              cwd: $inputs.checkout
               timeout: 90s
         assertions:
           - $steps.replay.outputs.exit_code == 0

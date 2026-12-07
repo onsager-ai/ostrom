@@ -171,7 +171,8 @@ duhem run --file qa/ostrom-legacy-spend.vd.yml --no-env-file --db "$replay_db" -
 Use the existing Duhem reviewer message ID in the promotion attestation and place the generated
 receipt under its `legacySpend` property. Keep the source data and receipt on the private replay
 host. `node scripts/verify-legacy-spend.mjs --checkout <path> --crossover <path> --control-only`
-runs the cost-only control without producing a promotion receipt.
+runs the cost-only control without producing a promotion receipt. Add `--historical <path>` and
+`--historical-sha256 <checksum>` to check stored analytics in the same diagnostic run.
 
 For an approved rollout, run the same command without `--dry-run`. Set `OSTROM_DEPLOY_SSH`
 to the platform host's SSH alias when running remotely. The platform checkout defaults to

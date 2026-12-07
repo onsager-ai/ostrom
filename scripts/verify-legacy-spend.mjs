@@ -24,8 +24,10 @@ const { values } = parseArgs({ options: {
   "historical-sha256": { type: "string" }, receipt: { type: "string" }, "control-only": { type: "boolean" },
 } });
 const control = values["control-only"];
+const historicalInput = values.historical && values["historical-sha256"];
 assert.ok(values.checkout && values.crossover && process.env.DUHEM_SIDECAR_DIR &&
-  (control ? !values.receipt && !values.historical : values.historical && values["historical-sha256"] && values.receipt),
+  Boolean(values.historical) === Boolean(values["historical-sha256"]) &&
+  (control ? !values.receipt : historicalInput && values.receipt),
 "Set DUHEM_SIDECAR_DIR and pass --checkout, --crossover, --historical, --historical-sha256 and --receipt. Use --control-only for a spend-only diagnostic without a receipt.");
 
 const checkout = resolve(values.checkout);
@@ -129,8 +131,9 @@ async function replay({ reports, recordedAt, expected }) {
       const cliRead = JSON.parse(await cli("semon", "analytics", "--json"));
       for (const { spend } of [apiRead, cliRead]) {
         assert.equal(spend.generatedAt, original.generated_at_utc);
+        assert.equal(spend.dateUtc, original.date_utc);
         assert.equal(spend.snapshot, original.snapshot);
-        for (const range of ranges) {
+        for (const range of ["today", "24h", "7d", "30d"]) {
           assert.ok(Number.isFinite(original.totals[range].exact_plus_proxy_usd), `Historical ${range} total is missing`);
           assert.equal(spend.totals[range].exact_plus_proxy_usd, original.totals[range].exact_plus_proxy_usd,
             `Stored analytics changed the historical ${range} total`);
@@ -177,6 +180,8 @@ async function replay({ reports, recordedAt, expected }) {
     await page.evaluate(() => { location.hash = "#analytics/cost?range=7d"; });
     const disclosure = page.locator("#analytics-cost details.data-health");
     await disclosure.locator("summary").click();
+    assert.match(await disclosure.innerText(), /Combined list-equivalent rollups/);
+    assert.doesNotMatch(await disclosure.innerText(), /excluded from rollup total/i);
     for (const [key, expectedUsd] of Object.entries(expected)) {
       const label = key === "today" ? "Today" : key === "yesterday" ? "Yesterday" : key;
       const row = disclosure.locator(".rollup-window").filter({ hasText: new RegExp(`^${label}\\s`) });
@@ -187,7 +192,12 @@ async function replay({ reports, recordedAt, expected }) {
     if (!control) {
       const route = "/v1/control-model/health";
       const readout = await client.request("GET", route);
-      const thirdClass = readout.costPerDeliverable.proxyAndRangeEstimates;
+      const { exactRealCompute, flatSubscriptionShadow, proxyAndRangeEstimates: thirdClass } = readout.costPerDeliverable;
+      const week = reports[keyFor("7d")].totals["7d"];
+      assert.equal(readout.mode, "shadow_readout");
+      assert.equal(readout.actuationEnabled, false);
+      assert.equal(exactRealCompute.usd7d, week.metered_exact_usd);
+      assert.equal(flatSubscriptionShadow.listUsd7d, week.antigravity_list_usd);
       assert.equal(thirdClass.status, "missing");
       assert.equal(thirdClass.gap, gap);
       for (const key of ["proxyUsd7d", "proxyUsdToday", "perMergedPr7d", "perGoalDone7d",
@@ -196,9 +206,13 @@ async function replay({ reports, recordedAt, expected }) {
         assert.equal(thirdClass[key], null, `Missing estimate has a value in ${key}`);
       }
       assert.deepEqual(JSON.parse(await cli("control-model", "health", "--json")).costPerDeliverable, readout.costPerDeliverable);
-      assert.ok(digest.includes("System health (shadow)") && digest.includes(gap), "Owner Digest hid the missing third class");
+      assert.ok(digest.includes("System health (shadow)") && digest.includes(`proxy & cache-unknown band [missing] · ${gap}`),
+        "Owner Digest hid the missing third class");
       await page.evaluate(() => { location.hash = "#analytics/health"; });
-      await page.getByText(gap, { exact: false }).first().waitFor({ state: "visible" });
+      const row = page.locator(".system-health .health-money-row").filter({ hasText: "Proxy & cache-unknown band" });
+      assert.match(await row.innerText(), /\bmissing\b/);
+      await row.getByText(gap, { exact: true }).waitFor({ state: "visible" });
+      console.log("Step 1A: missing third class checked through health API, CLI, Owner Digest and dashboard");
     }
     console.log("Authentic producer on synthetic events: combined legacy windows checked through API, Owner Digest and dashboard");
   } finally {
@@ -215,13 +229,15 @@ async function replay({ reports, recordedAt, expected }) {
 try {
   const crossover = await readCrossover(values.crossover);
   await replay(crossover);
-  if (!control) {
+  if (historicalInput) {
     const historical = await readHistorical(values.historical, values["historical-sha256"]);
     await replay(historical);
-    assert.equal(git("rev-parse", "HEAD"), sha, "Candidate revision changed during the replay");
-    await writeFile(values.receipt, JSON.stringify({ sha, verdict: "pass", crossover: crossover.evidence,
-      historical: historical.evidence }) + "\n",
-      { flag: "wx", mode: 0o600 });
+    if (!control) {
+      assert.equal(git("rev-parse", "HEAD"), sha, "Candidate revision changed during the replay");
+      await writeFile(values.receipt, JSON.stringify({ sha, verdict: "pass", crossover: crossover.evidence,
+        historical: historical.evidence }) + "\n",
+        { flag: "wx", mode: 0o600 });
+    }
   }
 } catch (error) {
   console.error(`Legacy spend verification failed: ${error.message}`);
