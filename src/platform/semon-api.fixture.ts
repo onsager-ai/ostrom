@@ -142,6 +142,31 @@ export function semonSpendV2Fixture(generated = semonFixtureTime, {
   };
 }
 
+export function legacySemonSpendV2Fixture(generated = semonFixtureTime) {
+  const report = semonSpendV2Fixture(generated, { todayUsd: 6 });
+  const withoutCounters = <T extends typeof emptyCacheUnknown>({
+    cache_unknown_usd_range: _range, cache_unknown_tokens: _tokens, cache_unknown_steps: _steps, ...row
+  }: T) => row;
+  const usdRange = [0.22, 4.02];
+  const ranged = { usd_est: 2.12, usd_range: usdRange };
+  Object.assign(report.digest.kiro_range, {
+    today_tokens: 12_000, today_usd_range: usdRange, today_usd_midpoint: ranged.usd_est,
+    prev_7d_daily_tokens: 8_000, prev_7d_daily_usd_range: [0.5, 2], prev_7d_daily_usd_midpoint: 1.25,
+  });
+  return {
+    ...report,
+    totals: {
+      today: withoutCounters(report.totals.today), "24h": withoutCounters(report.totals["24h"]),
+      "7d": withoutCounters(report.totals["7d"]), "30d": withoutCounters(report.totals["30d"]),
+      same_time_yesterday: withoutCounters(report.totals.same_time_yesterday),
+    },
+    by_scope: report.by_scope.map((row) => ({ ...withoutCounters(row), ...ranged, total_tokens: 12_000 })),
+    by_harness_model: report.by_harness_model.map((row) => ({ ...withoutCounters(row), ...ranged, total_tokens: 12_000 })),
+    by_route: report.by_route.map((row) => ({ ...withoutCounters(row), ...ranged, tokens: 12_000 })),
+    by_scope_model: report.by_scope_model.map((row) => ({ ...withoutCounters(row), ...ranged, total_tokens: 12_000 })),
+  };
+}
+
 export function semonPilotFixture(generatedAt = semonFixtureTime) {
   const stats = { confirmed: 0, provisional: 1, inFlight: 0 };
   return {

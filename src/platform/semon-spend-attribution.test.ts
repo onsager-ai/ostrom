@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { liveDigestCostLines } from "./digest-cost-lines.ts";
-import { semonFixtureTime, semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { legacySemonSpendV2Fixture, semonFixtureTime, semonSpendV2Fixture } from "./semon-api.fixture.ts";
 import { parseSemonSpendV2, type SemonSpendV2 } from "./semon-api.ts";
-import { aggregateLaneSpend, createScopeLaneMapper, sumUsdRange, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
+import { aggregateLaneSpend, cacheUnknownBand, createScopeLaneMapper, sumUsdRange, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
 import { liveAnalyticsSpendDigest, liveDashboardSpend, liveSpendReader } from "./semon-spend-view.ts";
 import { PlatformStore } from "./store.ts";
 
@@ -132,7 +132,7 @@ test("live digest aggregates lane and model scopes before ranking", (t) => {
     /Lanes \(beta 30 tokens, \$5 vs \$2\/day · alpha 25 tokens, \$5 vs \$1\/day · gamma 25 tokens, \$5 vs \$2\/day · unassigned 1,000 tokens, unavailable vs unavailable\)/);
   assert.match(lines.find((line) => line.includes("Top 3 cost drivers")) ?? "",
     /Top 3 cost drivers\*\* · alpha \/ claude \/ a · \$5 \/ alpha \/ codex \/ a · \$5 \/ alpha \/ codex \/ b · \$5 · generated/);
-  assert.deepEqual(liveAnalyticsSpendDigest(report, mapScopeToLane).byLane.map(({ lane }) => lane), ["alpha", "beta", "gamma", "unassigned"]);
+  assert.deepEqual(liveAnalyticsSpendDigest(report, mapScopeToLane).byLane.map(({ lane }) => lane), ["beta", "alpha", "gamma", "unassigned"]);
 });
 
 const pricedBand = { cache_unknown_usd_range: [1, 3] as [number, number], cache_unknown_tokens: 100, cache_unknown_steps: 3 };
@@ -163,6 +163,54 @@ test("lane attribution sums cache-unknown usage separately from exact and estima
   assert.equal(totals.get("band-only")?.usd_est, null);
   assert.equal(totals.get("band-only")?.exact_usd, 0);
   assert.deepEqual(totals.get("band-only")?.cache_unknown_usd_range, [1, 3]);
+});
+
+test("legacy lane attribution excludes range midpoints and preserves absent counters", () => {
+  const [ranged] = parseSemonSpendV2(legacySemonSpendV2Fixture()).by_scope;
+  const known = { ...ranged!, usd_est: 1, usd_range: null };
+  const current = parseSemonSpendV2(semonSpendV2Fixture()).by_scope[0]!;
+  const totals = aggregateLaneSpend([
+    { ...ranged!, repo: "legacy" },
+    { ...ranged!, repo: "legacy-mixed" }, { ...known, repo: "legacy-mixed" },
+    { ...current, ...pricedBand, repo: "current-mixed" },
+  ], ({ repo }) => repo!);
+  const legacyBand = { usdRange: [0.22, 4.02], tokens: null, steps: null };
+  assert.equal(totals.get("legacy")?.usd_est, null);
+  assert.deepEqual(cacheUnknownBand(totals.get("legacy")), legacyBand);
+  assert.equal(totals.get("legacy-mixed")?.usd_est, 1);
+  assert.deepEqual(cacheUnknownBand(totals.get("legacy-mixed")), legacyBand);
+  assert.equal(totals.get("current-mixed")?.usd_est, 4);
+  assert.deepEqual(cacheUnknownBand(totals.get("current-mixed")), { usdRange: [1, 3], tokens: 100, steps: 3 });
+});
+
+test("legacy spend uses the Today digest range and ranks range-only breakdowns by total tokens", () => {
+  const report = parseSemonSpendV2(legacySemonSpendV2Fixture());
+  const todayBand = { usdRange: [0.22, 4.02], tokens: 12_000, steps: null };
+  const [scope] = report.by_scope;
+  const [model] = report.by_harness_model;
+  const [route] = report.by_route;
+  report.by_scope = [{ ...scope!, repo: "alpha", total_tokens: 1 }, { ...scope!, repo: "zeta" }];
+  report.by_harness_model = [{ ...model!, model: "alpha", total_tokens: 1 }, { ...model!, model: "zeta" }];
+  report.by_route = [{ ...route!, route: "alpha", tokens: 1 }, { ...route!, route: "zeta" }];
+  const digest = () => liveAnalyticsSpendDigest(report, ({ repo }) => repo!);
+  const { byLane, byModel, byRoute, cacheUnknownBand: band } = digest();
+  assert.deepEqual(band?.today, todayBand);
+  assert.equal(byLane[0]?.lane, "zeta");
+  assert.equal(byModel[0]?.model, "zeta");
+  assert.equal(byRoute[0]?.route, "zeta");
+  for (const row of [...byLane, ...byModel, ...byRoute]) {
+    assert.equal(row.todayUsd, null);
+    assert.deepEqual(row.cacheUnknownUsdRange, todayBand.usdRange);
+    assert.equal(row.cacheUnknownTokens, null);
+    assert.equal(row.cacheUnknownSteps, null);
+  }
+  const dashboard = liveDashboardSpend({ today: report, "7d": null, "30d": null }, new Date(semonFixtureTime));
+  assert.deepEqual(dashboard.windows.find(({ key }) => key === "today")?.cacheUnknownBand, todayBand);
+  Object.assign(report.digest.kiro_range, { today_tokens: 0, today_usd_range: [0, 0] });
+  assert.deepEqual(digest().cacheUnknownBand?.today, { usdRange: null, tokens: 0, steps: null });
+  Object.assign(report.digest.kiro_range, { today_tokens: 12_000, today_usd_range: todayBand.usdRange });
+  Object.assign(report.totals.today, { cache_unknown_usd_range: null, cache_unknown_tokens: 0, cache_unknown_steps: 0 });
+  assert.deepEqual(digest().cacheUnknownBand?.today, { usdRange: null, tokens: 0, steps: 0 });
 });
 
 test("live digest reports rated and unpriced bands and ranks drivers by estimate, band, then usage", () => {
@@ -212,6 +260,8 @@ test("live digest reports rated and unpriced bands and ranks drivers by estimate
   Object.assign(report.totals.today, unratedBand);
   report.digest.kiro_range.prev_7d_daily_usd_range = null;
   assert.match(lines().join("\n"), /Today unpriced \(200 tokens, 2 steps\) · prev 7d unpriced/);
+  Object.assign(report.totals.today, { cache_unknown_tokens: 0, cache_unknown_steps: 4 });
+  assert.match(lines().join("\n"), /Today unpriced \(4 steps\)/);
   report.digest.kiro_range.prev_7d_daily_tokens = 0;
   assert.doesNotMatch(lines().find((line) => line.includes("Cache-unknown cost band"))!, /prev 7d/);
 });
