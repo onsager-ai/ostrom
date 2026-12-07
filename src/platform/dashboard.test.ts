@@ -8333,7 +8333,9 @@ test("Analytics Health distinguishes uncomputed values from measured zero in all
   t.after(() => empty.close());
   const missing = readControlModelHealth(empty, { now });
   const measured = structuredClone(missing);
-  Object.assign(measured.costPerDeliverable.exactRealCompute, { usd7d: 0, usdToday: 0, status: "live", observedAt: now });
+  Object.assign(measured.costPerDeliverable.exactRealCompute, {
+    usd7d: 0, usdToday: 0, status: "live", weekStatus: "live", todayStatus: "live", observedAt: now, todayObservedAt: now,
+  });
   Object.assign(measured.quality.firstPassCi, { passRate7d: 0, observedPrs: 1, failedPrs: 1 });
   measured.quality.incidents.activeHostAlerts = 0;
   Object.assign(measured.throughput, { completedTasks30d: 0, tasksStatus: "partial", tasksObservedAt: now });
@@ -8382,12 +8384,38 @@ test("Analytics Health warns on stale spend and displays its historical values a
   const panel = analyticsPanelsOf(browser.element("view"))[4]!;
   const cost = panel.querySelectorAll(".band")[1]!;
   const [exact, plan] = cost.querySelectorAll(".health-money-row");
-  assert.match(previewText(exact!), /\$12\.00 in 7d · \$3\.00 today · \$6\.00\/PR/);
-  assert.match(previewText(plan!), /\$20\.00 in 7d · \$7\.00 today · \$10\.00\/PR/);
+  assert.match(previewText(exact!), /\$12\.00 in 7d · \$3\.00 today \(stale\) · \$6\.00\/PR/);
+  assert.match(previewText(plan!), /\$20\.00 in 7d · \$7\.00 today \(stale\) · \$10\.00\/PR/);
   const stalePills = cost.querySelectorAll(".pill").filter((pill) => pill.textContent === "stale");
   assert.equal(stalePills.length, 3);
   assert(stalePills.every((pill) => pill.classList.contains("warn") && !pill.classList.contains("good")));
   const observation = cost.querySelector("time");
   assert.equal(observation?.getAttribute("datetime"), observedAt);
   assert.match(observation?.textContent ?? "", /observed 30d ago/);
+});
+
+test("Analytics Health labels cached today spend stale beside healthy weekly spend", async (t) => {
+  const cachedAt = "2026-12-05T12:00:00.000Z";
+  const now = new Date(Date.parse(cachedAt) + 60_001).toISOString();
+  const fixture = analyticsFixture(t, now);
+  const liveSpend = {
+    ...controlModelSpendFixture(now),
+    today: controlModelSpendFixture(cachedAt).today,
+    stale: { today: true, "7d": false, "30d": false },
+  };
+  const data = readControlModelHealth(fixture.store, { now, liveSpend });
+  const browser = await previewFunctions(true, (url) => url === "/v1/control-model/health" ? data : fixture.responseFor(url),
+    { hash: "#analytics/health", mobile: true, globals: fixture.globals });
+  await browserTurn();
+  const cost = analyticsPanelsOf(browser.element("view"))[4]!.querySelectorAll(".band")[1]!;
+  const [exact, plan] = cost.querySelectorAll(".health-money-row");
+  assert.match(previewText(exact!), /\$12\.00 in 7d · \$3\.00 today \(stale\) · \$6\.00\/PR/);
+  assert.match(previewText(plan!), /\$20\.00 in 7d · \$7\.00 today \(stale\) · \$10\.00\/PR/);
+  for (const row of [exact, plan]) {
+    const pill = row?.querySelector(".pill");
+    assert.equal(pill?.textContent, "stale");
+    assert(pill.classList.contains("warn"));
+  }
+  assert.match(previewText(cost), /Today's live Semon spend refresh failed\. Showing a cached observation \(1m old\)/);
+  assert.equal(cost.querySelector("time")?.getAttribute("datetime"), now);
 });
