@@ -13,6 +13,20 @@ permissions:
   contents: read
 
 jobs:
+  public-leak-scan:
+    name: Public leak scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check for internal identifiers
+        uses: ./checks/public-leaks
+        with:
+          mode: enforce
+
   preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -48,10 +62,6 @@ jobs:
             done < "$changed_files"
           fi
           printf 'pwa=%s\nios=%s\n' "$pwa" "$ios" >> "$GITHUB_OUTPUT"
-      - name: Check for internal identifiers
-        uses: ./checks/public-leaks
-        with:
-          mode: enforce
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
