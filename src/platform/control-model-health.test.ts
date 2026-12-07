@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { controlModelSpendFixture } from "./control-model-health.fixture.ts";
 import { readControlModelHealth } from "./control-model-health.ts";
 import type { HostMetricsReadout } from "./host-metrics.ts";
-import { semonCommunicationFixture, semonTasksFixture } from "./semon-api.fixture.ts";
+import { legacySemonSpendV2Fixture, semonCommunicationFixture, semonTasksFixture } from "./semon-api.fixture.ts";
+import { parseSemonSpendV2 } from "./semon-api.ts";
 import { PlatformStore } from "./store.ts";
 
 const now = "2026-12-05T12:00:00.000Z";
@@ -138,7 +139,9 @@ test("absent spend, communication, tasks, and alerts are distinguished from obse
     assert(signal.source && signal.gap);
   }
   assert.equal(cost.exactRealCompute.perMergedPr7d, null);
-  assert.equal(cost.proxyAndRangeEstimates.cacheUnknownUsdRange7d, null);
+  const proxy = cost.proxyAndRangeEstimates;
+  assert.deepEqual([proxy.cacheUnknownUsdRange7d, proxy.cacheUnknownTokens7d, proxy.cacheUnknownSteps7d], [null, null, null]);
+  assert.deepEqual([proxy.cacheUnknownUsdRangeToday, proxy.cacheUnknownTokensToday, proxy.cacheUnknownStepsToday], [null, null, null]);
   assert.equal(cost.pricingCoverage, null);
   assert.equal(throughput.completedTasks30d, null);
   assert.equal(throughput.tasksStatus, "missing");
@@ -147,12 +150,61 @@ test("absent spend, communication, tasks, and alerts are distinguished from obse
   assert.equal(flow.taskTurnaroundMedianMin, null);
   assert.equal(coordination.queueBacklogCount, null);
   assert.equal(coordination.messagesToChief7d, null);
+});
 
-  const { today } = controlModelSpendFixture(sourceTime);
+test("legacy spend uses the daily cache-unknown band and preserves a measured zero without a band", (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  const fixture = legacySemonSpendV2Fixture(sourceTime);
+  const week = parseSemonSpendV2(fixture);
+  const estimates = (today: typeof week) => readControlModelHealth(store, {
+    now, liveSpend: { today, "7d": week, "30d": null },
+  }).costPerDeliverable.proxyAndRangeEstimates;
+  const legacy = estimates(week);
+  assert.deepEqual([legacy.cacheUnknownUsdRange7d, legacy.cacheUnknownTokens7d, legacy.cacheUnknownSteps7d], [null, null, null]);
+  assert.deepEqual([legacy.cacheUnknownUsdRangeToday, legacy.cacheUnknownTokensToday, legacy.cacheUnknownStepsToday],
+    [[0.22, 4.02], 12_000, null]);
+
+  Object.assign(fixture.digest.kiro_range, { today_tokens: 0, today_usd_range: [0, 0], today_usd_midpoint: 0 });
+  const zero = estimates(parseSemonSpendV2(fixture));
+  assert.deepEqual([zero.cacheUnknownUsdRangeToday, zero.cacheUnknownTokensToday, zero.cacheUnknownStepsToday], [null, 0, null]);
+});
+
+test("modern spend preserves measured zeros and uses only the supplied cache-unknown counters", (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  const fixture = legacySemonSpendV2Fixture(sourceTime);
+  const report = parseSemonSpendV2({
+    ...fixture, totals: {
+      ...fixture.totals,
+      today: { ...fixture.totals.today, cache_unknown_steps: 0 },
+      "7d": { ...fixture.totals["7d"], cache_unknown_tokens: 0 },
+    },
+  });
+  const proxy = readControlModelHealth(store, {
+    now, liveSpend: { today: report, "7d": report, "30d": null },
+  }).costPerDeliverable.proxyAndRangeEstimates;
+  assert.deepEqual([proxy.cacheUnknownUsdRangeToday, proxy.cacheUnknownTokensToday, proxy.cacheUnknownStepsToday], [null, null, 0]);
+  assert.deepEqual([proxy.cacheUnknownUsdRange7d, proxy.cacheUnknownTokens7d, proxy.cacheUnknownSteps7d], [null, 0, null]);
+});
+
+test("a single available spend window keeps its observation and plan metadata", (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  const { today, "7d": week } = controlModelSpendFixture(sourceTime);
   const todayOnly = readControlModelHealth(store, { now, liveSpend: { today, "7d": null, "30d": null } }).costPerDeliverable;
   assert.equal(todayOnly.status, "partial");
   assert.equal(todayOnly.exactRealCompute.status, "missing");
   assert.equal(todayOnly.exactRealCompute.usdToday, 3);
   assert.equal(todayOnly.exactRealCompute.perMergedPr7d, null);
+  assert.equal(todayOnly.exactRealCompute.observedAt, null);
+  assert.equal(todayOnly.exactRealCompute.gap, "Seven-day live Semon spend is unavailable.");
   assert.equal(todayOnly.observedAt, sourceTime);
+
+  const weekOnly = readControlModelHealth(store, { now, liveSpend: { today: null, "7d": week, "30d": null } }).costPerDeliverable;
+  assert.equal(weekOnly.exactRealCompute.observedAt, sourceTime);
+  assert.equal(weekOnly.exactRealCompute.usdToday, null);
+  const plan = weekOnly.flatSubscriptionShadow;
+  assert.deepEqual([plan.recordedPlanName, plan.recordedPlanMonthlyUsd, plan.recordedPlanDailyUsd],
+    ["Google AI Ultra", 250, 8]);
 });

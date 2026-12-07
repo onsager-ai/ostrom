@@ -1149,11 +1149,11 @@ export interface ControlModelHealthSnapshot {
       proxyUsd7d: number | null;
       proxyUsdToday: number | null;
       cacheUnknownUsdRange7d: [number, number] | null;
-      cacheUnknownTokens7d: number;
-      cacheUnknownSteps7d: number;
+      cacheUnknownTokens7d: number | null;
+      cacheUnknownSteps7d: number | null;
       cacheUnknownUsdRangeToday: [number, number] | null;
-      cacheUnknownTokensToday: number;
-      cacheUnknownStepsToday: number;
+      cacheUnknownTokensToday: number | null;
+      cacheUnknownStepsToday: number | null;
     };
     pricingCoverage: { pricedPct: number; exactPct: number; proxyPct: number; rangePct: number; unpricedPct: number } | null;
   };

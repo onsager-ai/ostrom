@@ -581,7 +581,8 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       const data = await call("GET", "/v1/control-model/health") as ControlModelHealthSnapshot;
       const { banner, measures, unavailable } = summarizeControlModelHealth(data);
       const lines = measures.map(({ label, signal, text }) =>
-        `${label} [${signal.status}] · ${text}\n  ${signal.source} · observed ${signal.observedAt ?? "—"}\n  ${signal.gap}`);
+        `${label} [${signal.status}] · ${text}\n  ${signal.source} · observed ${signal.observedAt ?? "—"}`
+        + (signal.gap ? `\n  ${signal.gap}` : ""));
       const { exactRealCompute, flatSubscriptionShadow, proxyAndRangeEstimates } = data.costPerDeliverable;
       lines.splice(1, 0, `  Exact real compute [${exactRealCompute.status}] · subscription list-price shadow [${flatSubscriptionShadow.status}] · `
         + `proxy & cache-unknown band [${proxyAndRangeEstimates.status}]`);

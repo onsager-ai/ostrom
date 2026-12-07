@@ -1,5 +1,6 @@
 import type { HostMetricsReadout as HostMetricsSnapshot } from "./host-metrics.ts";
 import { parseSemonAnalytics } from "./semon-api.ts";
+import { hasCacheUnknownFields, todayCacheUnknownBand } from "./semon-spend-attribution.ts";
 import type { SharedSpendBundle } from "./semon-spend-client.ts";
 import { livePlanSpend } from "./semon-spend-view.ts";
 import type { PlatformStore } from "./store.ts";
@@ -42,11 +43,15 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
   const todayReport = liveSpend?.today;
   const weekSpend = weekReport?.totals["7d"];
   const todaySpend = todayReport?.totals.today;
+  const weekCacheUnknown = weekSpend && hasCacheUnknownFields(weekSpend) ? weekSpend : null;
+  const todayCacheUnknown = todaySpend && hasCacheUnknownFields(todaySpend) ? todaySpend : null;
+  const legacyToday = todayReport && !todayCacheUnknown ? todayReport : null;
+  const legacyTodayBand = legacyToday ? todayCacheUnknownBand(legacyToday) : null;
   const spendObservedAt = weekReport?.generated_at_utc ?? todayReport?.generated_at_utc ?? null;
   const exactUsd7d = weekSpend?.metered_exact_usd ?? null;
   const listUsd7d = weekSpend?.antigravity_list_usd ?? null;
   const proxyUsd7d = weekSpend ? Math.max(0, weekSpend.metered_exact_plus_proxy_usd - weekSpend.metered_exact_usd) : null;
-  const plan = livePlanSpend(todayReport ?? null);
+  const plan = livePlanSpend(todayReport ?? weekReport ?? null);
   const pricing = todayReport?.pricing_coverage.today;
 
   const { ciFailureRate: ci, ciVerifiedMergeRate: verified, goalCycleTime: goalCycle } = factory;
@@ -89,8 +94,8 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
         ...perUnit(exactUsd7d),
         status: exactUsd7d !== null ? "live" : "missing",
         source: `${spendSource} (metered_exact_usd)`,
-        observedAt: spendObservedAt,
-        gap: exactUsd7d === null ? "Live Semon spend is unavailable."
+        observedAt: weekReport?.generated_at_utc ?? null,
+        gap: exactUsd7d === null ? "Seven-day live Semon spend is unavailable."
           : "Fleet-wide accepted-unit denominator beyond merged PRs and goals is not unified yet.",
       },
       flatSubscriptionShadow: {
@@ -109,12 +114,13 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
         proxyUsd7d,
         proxyUsdToday: todaySpend ? Math.max(0, todaySpend.metered_exact_plus_proxy_usd - todaySpend.metered_exact_usd) : null,
         ...perUnit(proxyUsd7d),
-        cacheUnknownUsdRange7d: weekSpend?.cache_unknown_usd_range ?? null,
-        cacheUnknownTokens7d: weekSpend?.cache_unknown_tokens ?? 0,
-        cacheUnknownSteps7d: weekSpend?.cache_unknown_steps ?? 0,
-        cacheUnknownUsdRangeToday: todaySpend?.cache_unknown_usd_range ?? null,
-        cacheUnknownTokensToday: todaySpend?.cache_unknown_tokens ?? 0,
-        cacheUnknownStepsToday: todaySpend?.cache_unknown_steps ?? 0,
+        cacheUnknownUsdRange7d: weekCacheUnknown?.cache_unknown_usd_range ?? null,
+        cacheUnknownTokens7d: weekCacheUnknown?.cache_unknown_tokens ?? null,
+        cacheUnknownSteps7d: weekCacheUnknown?.cache_unknown_steps ?? null,
+        cacheUnknownUsdRangeToday: todayCacheUnknown?.cache_unknown_usd_range ?? legacyTodayBand?.usdRange ?? null,
+        cacheUnknownTokensToday: todayCacheUnknown?.cache_unknown_tokens ?? legacyTodayBand?.tokens
+          ?? legacyToday?.digest.kiro_range.today_tokens ?? null,
+        cacheUnknownStepsToday: todayCacheUnknown?.cache_unknown_steps ?? null,
         status: proxyUsd7d !== null ? "partial" : "missing",
         source: `${spendSource} (known-cache proxy delta + cache_unknown band)`,
         observedAt: spendObservedAt,
