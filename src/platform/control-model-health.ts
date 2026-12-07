@@ -73,8 +73,11 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
   const weekObservedAt = spendObservationAt(weekReport);
   const todayObservedAt = spendObservationAt(todayReport);
   const spendObservedAt = weekObservedAt ?? todayObservedAt;
-  const weekStale = weekObservedAt !== null && isOlderThan2h(weekObservedAt, asOf);
-  const spendStale = spendObservedAt !== null && isOlderThan2h(spendObservedAt, asOf);
+  const weekRefreshStale = liveSpend?.stale?.["7d"] === true;
+  const todayRefreshStale = liveSpend?.stale?.today === true;
+  const weekStale = weekRefreshStale || (weekObservedAt !== null && isOlderThan2h(weekObservedAt, asOf));
+  const todayStale = todayRefreshStale || (todayObservedAt !== null && isOlderThan2h(todayObservedAt, asOf));
+  const spendStale = weekReport ? weekStale : todayStale;
   const exactUsd7d = weekSpend?.metered_exact_usd ?? null;
   const listUsd7d = weekSpend?.antigravity_list_usd ?? null;
   const plan = livePlanSpend(todayReport ?? weekReport ?? null);
@@ -95,7 +98,14 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
   const queue = communication?.queueBacklog;
   const staleGap = (feed: string, observedAt: string | null) =>
     `${feed} is stale (${formatObservationAge(observedAt, asOf)}). `;
-  const weekSpendGap = weekStale ? staleGap("Seven-day Semon spend", weekObservedAt) : "";
+  const spendGap = (period: string, refreshStale: boolean, stale: boolean, observedAt: string | null) => {
+    if (refreshStale) {
+      return `${period} live Semon spend refresh failed. Showing a cached observation (${formatObservationAge(observedAt, asOf)}). `;
+    }
+    return stale ? staleGap(`${period} Semon spend`, observedAt) : "";
+  };
+  const weekSpendGap = spendGap("Seven-day", weekRefreshStale, weekStale, weekObservedAt);
+  const todaySpendGap = spendGap("Today's", todayRefreshStale, todayStale, todayObservedAt);
   const tasksGap = tasksStale ? staleGap("The synced Semon task snapshot", tasksObservedAt) : "";
   const hostAlertsGap = hostAlertsStale ? staleGap("The host alert feed", hostAlertsObservedAt) : "";
 
@@ -120,14 +130,14 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
       status: !(weekReport || todayReport) ? "missing" : spendStale ? "stale" : "partial",
       source: `${spendSource} + Ostrom Factory + synced Semon tasks`,
       observedAt: spendObservedAt,
-      gap: (weekReport ? weekSpendGap : spendStale ? staleGap("Today's Semon spend", spendObservedAt) : "")
+      gap: (weekReport ? weekSpendGap : todaySpendGap)
         + (!weekReport ? "Seven-day live Semon spend is unavailable. The fleet-wide accepted-deliverable denominator is missing."
           : "The fleet-wide accepted-deliverable denominator is missing. PRs and goals are counted separately."),
       exactRealCompute: {
         usd7d: exactUsd7d,
         usdToday: todaySpend?.metered_exact_usd ?? null,
         ...perUnit(exactUsd7d),
-        status: exactUsd7d === null ? "missing" : weekStale ? "stale" : "live",
+        status: weekRefreshStale ? "stale" : exactUsd7d === null ? "missing" : weekStale ? "stale" : "live",
         source: `${spendSource} (metered_exact_usd)`,
         observedAt: weekObservedAt,
         gap: weekSpendGap + (exactUsd7d === null ? "Seven-day live Semon spend is unavailable."
@@ -140,7 +150,7 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
         recordedPlanName: plan?.planName ?? null,
         recordedPlanMonthlyUsd: plan?.monthlyUsd ?? null,
         recordedPlanDailyUsd: plan?.dailyUsd ?? null,
-        status: listUsd7d === null ? "missing" : weekStale ? "stale" : "partial",
+        status: weekRefreshStale ? "stale" : listUsd7d === null ? "missing" : weekStale ? "stale" : "partial",
         source: `${spendSource} (antigravity_list_usd + subscription_plans)`,
         observedAt: spendObservedAt,
         gap: weekSpendGap + "Notional list-price valuation of flat-plan usage (zero marginal cash); kept separate from exact real compute.",

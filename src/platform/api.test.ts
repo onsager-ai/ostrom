@@ -409,6 +409,44 @@ test("whole-system health is read-only and available through the CLI as text and
   assert.equal(normalize(json), normalize(health));
 });
 
+test("the health endpoint returns recently cached spend as stale when the upstream refresh fails", async (t) => {
+  const observedAt = "2026-12-05T12:00:00.000Z";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(observedAt) });
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-health-api-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { tokenFile } = semonFixtureToken(directory);
+  let fail = false;
+  let refreshFailures = 0;
+  const { client, store } = await fixture(t, () => new Date(), {
+    OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile,
+  }, undefined, async (url) => {
+    const range = new URL(String(url)).searchParams.get("range");
+    if (!fail) return Response.json(semonSpendV2Fixture(observedAt, { range, todayUsd: 3 }));
+    refreshFailures++;
+    return new Response(null, { status: 503 });
+  });
+  store.upsertGitHubMergedPrs([{ repository: semonFixtureRepo, number: 1, mergedAt: observedAt }]);
+  const read = async () => (await client.request<ControlModelHealthSnapshot>("GET", "/v1/control-model/health")).costPerDeliverable;
+  const fresh = await read();
+  assert.equal(fresh.exactRealCompute.status, "live");
+  assert.equal(fresh.exactRealCompute.observedAt, observedAt);
+  assert.equal(fresh.exactRealCompute.usdToday, 3);
+  assert(fresh.exactRealCompute.perMergedPr7d !== null);
+  t.mock.timers.tick(61_000);
+  fail = true;
+  const stale = await read();
+  assert.equal(refreshFailures, 3);
+  assert.equal(stale.status, "stale");
+  assert.equal(stale.observedAt, observedAt);
+  for (const key of ["exactRealCompute", "flatSubscriptionShadow"] as const) {
+    const { status, gap } = stale[key];
+    assert.equal(status, "stale");
+    assert.match(gap ?? "", /live Semon spend refresh failed\. Showing a cached observation \(1m old\)/);
+    assert.deepEqual(stale[key], { ...fresh[key], status, gap });
+  }
+  assert.deepEqual(stale.proxyAndRangeEstimates, expectedHeldEstimates);
+});
+
 test("Semon sync stays on the private socket and reports configuration and upstream failures", async (t) => {
   const calls: string[] = [];
   const complete = semonCompletenessFixture();

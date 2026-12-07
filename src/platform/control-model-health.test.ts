@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { controlModelSpendFixture, expectedHeldEstimates } from "./control-model-health.fixture.ts";
 import { formatObservationAge, readControlModelHealth } from "./control-model-health.ts";
 import type { HostMetricsReadout } from "./host-metrics.ts";
-import { semonCommunicationFixture, semonTasksFixture } from "./semon-api.fixture.ts";
+import { semonCommunicationFixture, semonFixtureToken, semonFixtureUrl, semonTasksFixture } from "./semon-api.fixture.ts";
+import { createSemonSpendClient } from "./semon-spend-client.ts";
 import { PlatformStore } from "./store.ts";
 
 const now = "2026-12-05T12:00:00.000Z";
@@ -199,6 +203,41 @@ for (const [scenario, generatedAt, activityAt] of [
     assert.deepEqual(cost.proxyAndRangeEstimates, expectedHeldEstimates);
   });
 }
+
+test("a failed refresh marks recent cached spend stale before the observation ages two hours", async (t) => {
+  let clock = Date.parse(now);
+  const store = PlatformStore.open(":memory:", { now: () => new Date(clock) });
+  t.after(() => store.close());
+  store.upsertGitHubMergedPrs([{ repository: "example-org/example-app", number: 1, mergedAt: sourceTime }]);
+  const lane = store.createLane({ slug: "release", name: "Release" });
+  store.setGoal({ laneId: lane.id, statement: "Ship an update", metricName: "updates", metricTarget: 1 });
+  store.completeGoal(lane.id);
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-health-spend-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { tokenFile } = semonFixtureToken(directory);
+  const reports = controlModelSpendFixture(now);
+  const client = createSemonSpendClient({ baseUrl: semonFixtureUrl, tokenFile, now: () => clock, fetcher: async (url) => {
+    const range = new URL(String(url)).searchParams.get("range");
+    if (clock > Date.parse(now)) return new Response(null, { status: 503 });
+    return Response.json(range === "today" ? reports.today : reports["7d"]);
+  } });
+  const readCost = async () => readControlModelHealth(store, {
+    now: new Date(clock), liveSpend: await client.readBundle(),
+  }).costPerDeliverable;
+  const fresh = await readCost();
+  assert.equal(fresh.exactRealCompute.status, "live");
+  clock += 61_000;
+  const stale = await readCost();
+  for (const signal of [stale, stale.exactRealCompute, stale.flatSubscriptionShadow]) {
+    assert.equal(signal.status, "stale");
+    assert.equal(signal.observedAt, now);
+    assert.match(signal.gap ?? "", /live Semon spend refresh failed\. Showing a cached observation \(1m old\)/);
+  }
+  const { exactRealCompute: exact, flatSubscriptionShadow: flat } = stale;
+  assert.deepEqual([exact.usd7d, exact.usdToday, exact.perMergedPr7d, exact.perGoalDone7d], [12, 3, 12, 12]);
+  assert.deepEqual([flat.listUsd7d, flat.listUsdToday, flat.perMergedPr7d, flat.perGoalDone7d], [20, 7, 20, 20]);
+  assert.deepEqual(stale.proxyAndRangeEstimates, expectedHeldEstimates);
+});
 
 test("recently fetched task and communication snapshots retain their historical observations and values", (t) => {
   const store = PlatformStore.open(":memory:", { now: () => now });

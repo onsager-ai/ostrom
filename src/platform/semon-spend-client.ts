@@ -33,7 +33,9 @@ const maxEntries = 64;
 const dayMs = 86_400_000;
 const maxRequestTimeoutMs = 2_000;
 const fixedRanges = ["today", "7d", "30d"] as const;
-export type SharedSpendBundle = Record<typeof fixedRanges[number], SemonSpendV2 | null>;
+export type SharedSpendBundle = Record<typeof fixedRanges[number], SemonSpendV2 | null> & {
+  stale?: Partial<Record<typeof fixedRanges[number], boolean>> | undefined;
+};
 export type WindowedSpend = Pick<SharedSpendBundle, "today"> & { requested: SemonSpendV2 | null };
 
 export function semonSpendDayLimit(granularity: "hour" | "day") {
@@ -147,11 +149,14 @@ export function createSemonSpendClient({
       const keys = fixedRanges.map((range) => semonSpendParams({ range, tz: "UTC" }, queryTime).toString());
       const extraKey = extraQuery == null ? undefined : semonSpendParams(extraQuery, queryTime).toString();
       if (extraKey !== undefined && !keys.includes(extraKey)) keys.push(extraKey);
-      const reports = await Promise.all(keys.map(async (key) => {
-        const result = await readKey(key, deadlineMs);
-        return result.status === "ok" ? result.report : null;
-      }));
+      const results = await Promise.all(keys.map((key) => readKey(key, deadlineMs)));
+      const reports = results.map((result) => result.status === "ok" ? result.report : null);
+      const staleOf = (index: number) => {
+        const result = results[index]!;
+        return result.status === "ok" && result.stale;
+      };
       return { today: reports[0]!, "7d": reports[1]!, "30d": reports[2]!,
+        stale: { today: staleOf(0), "7d": staleOf(1), "30d": staleOf(2) },
         requested: extraKey === undefined ? null : reports[keys.indexOf(extraKey)]! };
     },
   };
