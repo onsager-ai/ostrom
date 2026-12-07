@@ -57,7 +57,7 @@ const legacyHtml = html.replace(updater, `    if (!readOnlyPreview && typeof nav
 const precache = "  await Promise.allSettled([...shellTypes.keys()].map((path) => fromNetwork(path)));";
 assert.ok(template.includes(precache));
 const legacyTemplate = template.replace(precache, precache + "\n  await self.skipWaiting();")
-  .replace('  else if (event.data?.type === "SKIP_WAITING") event.waitUntil(self.skipWaiting());\n', "");
+  .replace(/^  else if \(event\.data\?\.type === "SKIP_WAITING"\)[\s\S]+?(?=^\}\);$)/m, "");
 function makeBuild(name, page = html, serviceWorker = template) {
   const shell = page.replace("<body>", `<body data-test-build="${name}">`);
   return { shell, worker: renderServiceWorker(serviceWorker, [shell, ...Array.from(assets.values(), ([, body]) => body)]) };
@@ -110,6 +110,47 @@ function foreground() {
   return document.querySelector("#shell-reload").hidden;
 }
 
+async function shellPage(context, url, errors) {
+  const page = await context.newPage();
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+  await page.goto(url);
+  await page.waitForFunction(() => navigator.serviceWorker.controller && document.querySelector("#view").dataset.viewReady);
+  await page.evaluate(() => {
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      sessionStorage.setItem("test-controller-changed", "1");
+    }, { once: true });
+  });
+  return page;
+}
+
+async function shellContext(browser) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: "UTC" });
+  await context.clock.setFixedTime(new Date(fixture.capturedAt));
+  await context.addInitScript(() => {
+    sessionStorage.setItem("test-loads", String(Number(sessionStorage.getItem("test-loads")) + 1));
+  });
+  return context;
+}
+
+const waitForInstalled = (page) => page.waitForFunction(async () => (await navigator.serviceWorker.ready).waiting?.state === "installed");
+const workerVersion = (page, build) => page.waitForFunction((version) => caches.keys().then((keys) => keys.length === 1 && keys[0] === version),
+  build.worker.version);
+const loads = (page) => page.evaluate(() => sessionStorage.getItem("test-loads"));
+const controllerChanged = (page) => page.evaluate(() => sessionStorage.getItem("test-controller-changed"));
+const buildName = (page) => page.locator("body").getAttribute("data-test-build");
+const updateWorker = (page) => page.evaluate(async () => (await navigator.serviceWorker.ready).update().then(() => undefined));
+const previousDay = (value) => new Date(Date.parse(value) - 86_400_000).toISOString().slice(0, 10);
+
+async function foregroundAndReload(page) {
+  await Promise.all([page.waitForEvent("domcontentloaded"), page.evaluate(foreground)]);
+  await page.waitForFunction(() => document.body.dataset.testBuild === "updated" && document.querySelector("#view").dataset.viewReady);
+  assert.equal(await loads(page), "2");
+  assert.equal(await controllerChanged(page), "1");
+  assert.equal(await page.locator("#shell-reload").isVisible(), false);
+  await workerVersion(page, updated);
+}
+
 for (const browserType of [chromium, webkit]) {
   test(`${browserType.name()} updates the dashboard shell safely at 390×844`, { timeout: 240_000 }, async (t) => {
     const server = await startFixture();
@@ -121,28 +162,18 @@ for (const browserType of [chromium, webkit]) {
       await t.test(flow, { timeout: 30_000 }, async () => {
         const from = flow.startsWith("legacy-") ? legacy : initial;
         server.deploy(from);
-        const context = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: "UTC" });
+        const context = await shellContext(browser);
         try {
-          await context.addInitScript(() => {
-            sessionStorage.setItem("test-loads", String(Number(sessionStorage.getItem("test-loads")) + 1));
-          });
-          const page = await context.newPage();
           const errors = [];
-          page.on("pageerror", (error) => errors.push(error.message));
-          page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-          await page.clock.setFixedTime(new Date(fixture.capturedAt));
           const challenge = flow.startsWith("pairing-challenge-empty-");
           const pairing = challenge || flow.endsWith("dirty-pairing");
           const hash = pairing ? "#control/pairing" : "#analytics?range=custom";
-          await page.goto(server.origin + "/" + hash);
-          await page.waitForFunction(() => navigator.serviceWorker.controller && document.querySelector("#view").dataset.viewReady);
-          const workerVersion = (build) => page.waitForFunction((version) => caches.keys().then((keys) => keys.length === 1 && keys[0] === version),
-            build.worker.version);
-          await workerVersion(from);
+          const page = await shellPage(context, server.origin + "/" + hash, errors);
+          await workerVersion(page, from);
           const field = pairing ? page.getByLabel("Label", { exact: true }) : page.locator(".custom-bar input").first();
           const baseline = await field.inputValue();
           if (!pairing) assert.match(baseline, /^\d{4}-\d{2}-\d{2}$/);
-          const draft = pairing ? "QA draft only" : new Date(Date.parse(baseline) - 86_400_000).toISOString().slice(0, 10);
+          const draft = pairing ? "QA draft only" : previousDay(baseline);
           if (flow !== "clean") await field.fill(draft);
           const code = page.getByLabel("Host code", { exact: true });
           if (challenge) {
@@ -154,29 +185,20 @@ for (const browserType of [chromium, webkit]) {
             assert.equal(await code.inputValue(), "");
           }
 
-          await page.evaluate(() => {
-            navigator.serviceWorker.addEventListener("controllerchange", () => {
-              sessionStorage.setItem("test-controller-changed", "1");
-            }, { once: true });
-          });
           server.deploy(updated);
-          await page.evaluate(async () => (await navigator.serviceWorker.ready).update().then(() => undefined));
-          const waitForInstalled = () => page.waitForFunction(async () => (await navigator.serviceWorker.ready).waiting?.state === "installed");
-          const loads = () => page.evaluate(() => sessionStorage.getItem("test-loads"));
-          const controllerChanged = () => page.evaluate(() => sessionStorage.getItem("test-controller-changed"));
-          await waitForInstalled();
+          await updateWorker(page);
+          await waitForInstalled(page);
           const reload = page.locator("#shell-reload");
           if (from === initial) await reload.waitFor({ state: "visible" });
           assert.ok((await page.evaluate(() => caches.keys())).includes(from.worker.version), "the old cache is available while the update waits");
-          const buildName = () => page.locator("body").getAttribute("data-test-build");
-          assert.equal(await buildName(), from === legacy ? "legacy" : "initial");
+          assert.equal(await buildName(page), from === legacy ? "legacy" : "initial");
           if (flow !== "clean") {
             assert.equal(await page.evaluate(foreground), from === legacy);
             // The foreground update check can find an installing worker before it finds the waiting worker.
-            await waitForInstalled();
-            assert.equal(await controllerChanged(), null, "foregrounding did not activate the update");
-            assert.equal(await loads(), "1");
-            assert.equal(await buildName(), from === legacy ? "legacy" : "initial");
+            await waitForInstalled(page);
+            assert.equal(await controllerChanged(page), null, "foregrounding did not activate the update");
+            assert.equal(await loads(page), "1");
+            assert.equal(await buildName(page), from === legacy ? "legacy" : "initial");
             assert.equal(await field.inputValue(), draft);
             if (from === legacy) {
               assert.equal(await reload.isVisible(), false);
@@ -197,21 +219,105 @@ for (const browserType of [chromium, webkit]) {
             } else if (pairing) await field.fill("");
             else await page.getByRole("button", { name: "Apply", exact: true }).click();
             assert.equal(await reload.isVisible(), true);
-            assert.equal(await buildName(), "initial");
+            assert.equal(await buildName(page), "initial");
           }
 
-          await Promise.all([page.waitForEvent("domcontentloaded"), page.evaluate(foreground)]);
-          await page.waitForFunction(() => document.body.dataset.testBuild === "updated" && document.querySelector("#view").dataset.viewReady);
-          assert.equal(await loads(), "2");
-          assert.equal(await controllerChanged(), "1");
-          assert.equal(await reload.isVisible(), false);
+          await foregroundAndReload(page);
           assert.equal(await field.inputValue(), flow === "dirty-custom-range" ? draft : baseline);
-          await workerVersion(updated);
           assert.deepEqual(errors, []);
         } finally {
           await context.close();
         }
       });
     }
+
+    for (const flow of ["pairing", "custom-range"]) {
+      await t.test(`legacy-two-tab-${flow}`, { timeout: 30_000 }, async () => {
+        server.deploy(legacy);
+        const context = await shellContext(browser);
+        try {
+          const errors = [];
+          const pairing = flow === "pairing";
+          const tabA = await shellPage(context, server.origin + (pairing ? "/#control/pairing" : "/#analytics?range=custom"), errors);
+          await workerVersion(tabA, legacy);
+          const field = pairing ? tabA.getByLabel("Label", { exact: true }) : tabA.getByLabel("From", { exact: true });
+          const draft = pairing ? "Keep this label" : previousDay(await field.inputValue());
+          await field.fill(draft);
+
+          server.deploy(updated);
+          await updateWorker(tabA);
+          await waitForInstalled(tabA);
+          const tabB = await shellPage(context, server.origin + "/#home", errors);
+          assert.equal(await buildName(tabB), "updated");
+          const reload = tabB.locator("#shell-reload");
+          await reload.waitFor({ state: "visible" });
+          await tabB.evaluate(() => {
+            navigator.serviceWorker.addEventListener("message", ({ data }) => {
+              if (data?.type === "SKIP_WAITING_DEFERRED" && data.manual === false) {
+                sessionStorage.setItem("test-activation-deferred", "1");
+              }
+            });
+          });
+          await tabB.evaluate(foreground);
+          await tabB.waitForFunction(() => sessionStorage.getItem("test-activation-deferred") === "1", null, { timeout: 5000 });
+          await waitForInstalled(tabB);
+          assert.equal(await loads(tabB), "1");
+          assert.equal(await reload.isVisible(), true);
+          assert.equal(await controllerChanged(tabB), null);
+          assert.equal(await controllerChanged(tabA), null);
+
+          await tabA.evaluate(foreground);
+          assert.equal(await loads(tabA), "1");
+          assert.equal(await buildName(tabA), "legacy");
+          assert.equal(await controllerChanged(tabA), null);
+          assert.equal(await field.inputValue(), draft);
+          assert.ok((await tabA.evaluate(() => caches.keys())).includes(legacy.worker.version));
+
+          await tabA.close();
+          await foregroundAndReload(tabB);
+          assert.deepEqual(errors, []);
+        } finally {
+          await context.close();
+        }
+      });
+    }
+
+    await t.test("clear-reopen-custom", { timeout: 60_000 }, async () => {
+      for (const [surface, menuId] of [["analytics", "analytics-mobile-ranges"], ["factory", "factory-range-menu"]]) {
+        server.deploy(initial);
+        const context = await shellContext(browser);
+        try {
+          const errors = [];
+          const page = await shellPage(context, `${server.origin}/#${surface}?range=custom`, errors);
+          await workerVersion(page, initial);
+          const field = page.getByLabel("From", { exact: true });
+          const baseline = await field.inputValue();
+          const applied = previousDay(baseline);
+          await field.fill(applied);
+          await page.getByRole("button", { name: "Apply", exact: true }).click();
+          assert.match(page.url(), new RegExp(`from=${applied}`));
+          await field.fill(baseline);
+          const trigger = page.locator(`[aria-controls="${menuId}"]`);
+          const menu = page.locator(`#${menuId}`);
+          await trigger.click();
+          await menu.getByRole("menuitem", { name: "Clear", exact: true }).click();
+          await field.waitFor({ state: "hidden" });
+          await trigger.click();
+          await menu.getByRole("menuitem", { name: "Custom", exact: true }).click();
+          await field.waitFor({ state: "visible" });
+          assert.equal(await field.inputValue(), applied);
+          assert.equal(await field.evaluate((input) => input.defaultValue), applied);
+
+          server.deploy(updated);
+          await updateWorker(page);
+          await waitForInstalled(page);
+          await page.locator("#shell-reload").waitFor({ state: "visible" });
+          await foregroundAndReload(page);
+          assert.deepEqual(errors, []);
+        } finally {
+          await context.close();
+        }
+      }
+    });
   });
 }

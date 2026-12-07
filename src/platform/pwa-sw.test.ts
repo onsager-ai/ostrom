@@ -31,8 +31,8 @@ type Network = (input: string | { url: string }, init?: RequestInit) => Promise<
 
 type DeletionEvent = "onsuccess" | "onerror" | "onblocked";
 
-async function serviceWorker(network: Network, { immediateTimeout = false, deletionEvent = "onsuccess", hasWindow = true }: {
-  immediateTimeout?: boolean; deletionEvent?: DeletionEvent | "throw"; hasWindow?: boolean;
+async function serviceWorker(network: Network, { immediateTimeout = false, deletionEvent = "onsuccess", windowCount = 1 }: {
+  immediateTimeout?: boolean; deletionEvent?: DeletionEvent | "throw"; windowCount?: number;
 } = {}) {
   const source = await readFile(new URL("./pwa/sw.js", import.meta.url), "utf8");
   const listeners = new Map<string, (event: object) => void>();
@@ -61,11 +61,11 @@ async function serviceWorker(network: Network, { immediateTimeout = false, delet
     async skipWaiting() { skipWaitingCalls++; },
     clients: {
       async claim() { claimed = true; },
-      async matchAll(options: unknown) {
+      async matchAll(options: { includeUncontrolled?: boolean }) {
         clientQueries.push({ claimed, options: structuredClone(options) });
-        if (!hasWindow) return [];
         const client = { postMessage(message: unknown) { posted.push(structuredClone(message)); } };
-        return claimed ? [client, client] : [client];
+        const count = claimed || options.includeUncontrolled ? windowCount : Math.min(windowCount, 1);
+        return Array.from({ length: count }, () => client);
       },
     },
   };
@@ -112,8 +112,22 @@ test("an installed worker waits for an explicit activation request", async () =>
   assert.equal(worker.skipWaitingCalls, 0);
   await worker.dispatch("message", { data: { type: "IGNORED" } });
   assert.equal(worker.skipWaitingCalls, 0);
-  await worker.dispatch("message", { data: { type: "SKIP_WAITING" } });
-  assert.equal(worker.skipWaitingCalls, 1);
+  assert.deepEqual(worker.clientQueries, []);
+});
+
+test("an activation request counts uncontrolled windows and defers only with multiple windows", async () => {
+  for (const [windowCount, manual] of [[0, false], [1, true], [2, false], [2, true]] as const) {
+    const worker = await serviceWorker(async (input) => shellResponse(String(input)), { windowCount });
+    const replies: unknown[] = [];
+    await worker.dispatch("message", {
+      data: { type: "SKIP_WAITING", manual },
+      source: { postMessage(message: unknown) { replies.push(structuredClone(message)); } },
+    });
+    assert.deepEqual(worker.clientQueries, [{ claimed: false, options: { type: "window", includeUncontrolled: true } }]);
+    assert.equal(worker.skipWaitingCalls, windowCount <= 1 ? 1 : 0);
+    assert.deepEqual(replies, windowCount <= 1 ? [] : [{ type: "SKIP_WAITING_DEFERRED", manual }]);
+    assert.deepEqual(worker.posted, []);
+  }
 });
 
 test("the service worker precaches only a clean app shell and leaves API, legacy and other requests to the network", async () => {
@@ -203,7 +217,7 @@ test("a page load falls back to the shell offline or during gateway errors and p
 
 test("an authentication failure purges IndexedDB without an open window", async () => {
   const expired = response("expired", { status: 403 });
-  const worker = await serviceWorker(async (input) => typeof input === "string" ? shellResponse(input) : expired, { hasWindow: false });
+  const worker = await serviceWorker(async (input) => typeof input === "string" ? shellResponse(input) : expired, { windowCount: 0 });
   await worker.dispatch("install");
   const { result } = await worker.dispatch("fetch", worker.request("/"));
   assert.equal(result, expired);
@@ -256,7 +270,7 @@ test("a slow launch announces a background shell update only when the cached HTM
 });
 
 test("activation drops older Ostrom caches and announces the new shell to windows after claiming them", async () => {
-  const worker = await serviceWorker(async (input) => shellResponse(String(input)));
+  const worker = await serviceWorker(async (input) => shellResponse(String(input)), { windowCount: 2 });
   await worker.dispatch("install");
   worker.stores.set("ostrom-shell-v1", new Map());
   worker.stores.set("ostrom-shell-v18", new Map());

@@ -91,7 +91,11 @@ self.addEventListener("activate", (event) => event.waitUntil((async () => {
 })()));
 self.addEventListener("message", (event) => {
   if (event.data?.type === "PURGE_CACHE") event.waitUntil(purgeSession());
-  else if (event.data?.type === "SKIP_WAITING") event.waitUntil(self.skipWaiting());
+  else if (event.data?.type === "SKIP_WAITING") event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (windows.length <= 1) await self.skipWaiting();
+    else event.source?.postMessage?.({ type: "SKIP_WAITING_DEFERRED", manual: Boolean(event.data.manual) });
+  })());
 });
 self.addEventListener("fetch", (event) => {
   const { request } = event;
