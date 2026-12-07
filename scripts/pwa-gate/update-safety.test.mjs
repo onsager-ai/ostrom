@@ -154,11 +154,17 @@ for (const browserType of [chromium, webkit]) {
             assert.equal(await code.inputValue(), "");
           }
 
+          await page.evaluate(() => {
+            navigator.serviceWorker.addEventListener("controllerchange", () => {
+              sessionStorage.setItem("test-controller-changed", "1");
+            }, { once: true });
+          });
           server.deploy(updated);
           await page.evaluate(async () => (await navigator.serviceWorker.ready).update().then(() => undefined));
-          const waiting = () => page.evaluate(async () => (await navigator.serviceWorker.ready).waiting?.state);
+          const waitForInstalled = () => page.waitForFunction(async () => (await navigator.serviceWorker.ready).waiting?.state === "installed");
           const loads = () => page.evaluate(() => sessionStorage.getItem("test-loads"));
-          await page.waitForFunction(async () => (await navigator.serviceWorker.ready).waiting?.state === "installed");
+          const controllerChanged = () => page.evaluate(() => sessionStorage.getItem("test-controller-changed"));
+          await waitForInstalled();
           const reload = page.locator("#shell-reload");
           if (from === initial) await reload.waitFor({ state: "visible" });
           assert.ok((await page.evaluate(() => caches.keys())).includes(from.worker.version), "the old cache is available while the update waits");
@@ -166,7 +172,9 @@ for (const browserType of [chromium, webkit]) {
           assert.equal(await buildName(), from === legacy ? "legacy" : "initial");
           if (flow !== "clean") {
             assert.equal(await page.evaluate(foreground), from === legacy);
-            assert.equal(await waiting(), "installed", "foregrounding leaves the worker waiting while an edit is open");
+            // The foreground update check can find an installing worker before it finds the waiting worker.
+            await waitForInstalled();
+            assert.equal(await controllerChanged(), null, "foregrounding did not activate the update");
             assert.equal(await loads(), "1");
             assert.equal(await buildName(), from === legacy ? "legacy" : "initial");
             assert.equal(await field.inputValue(), draft);
@@ -195,6 +203,7 @@ for (const browserType of [chromium, webkit]) {
           await Promise.all([page.waitForEvent("domcontentloaded"), page.evaluate(foreground)]);
           await page.waitForFunction(() => document.body.dataset.testBuild === "updated" && document.querySelector("#view").dataset.viewReady);
           assert.equal(await loads(), "2");
+          assert.equal(await controllerChanged(), "1");
           assert.equal(await reload.isVisible(), false);
           assert.equal(await field.inputValue(), flow === "dirty-custom-range" ? draft : baseline);
           await workerVersion(updated);
