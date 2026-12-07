@@ -1,10 +1,12 @@
+import { randomUUID } from "node:crypto";
+import { confirmationWindows, controlModelWindowMs, deadbandPct, evaluateControlModelRules } from "./control-model-rules.ts";
 import { isOlderThan2h } from "./freshness.ts";
 import type { HostMetricsReadout as HostMetricsSnapshot } from "./host-metrics.ts";
 import { parseSemonAnalytics, type SemonSpendV2 } from "./semon-api.ts";
 import type { SharedSpendBundle } from "./semon-spend-client.ts";
 import { livePlanSpend } from "./semon-spend-view.ts";
 import type { PlatformStore } from "./store.ts";
-import type { ControlModelHealthSnapshot } from "./types.ts";
+import type { ControlModelEvaluationResult, ControlModelHealthSnapshot } from "./types.ts";
 
 const windowDays = 7;
 const minuteMs = 60_000;
@@ -38,11 +40,14 @@ export function formatObservationAge(observedAt: string | null, now: Date | stri
   return `${Math.floor(elapsed / dayMs)}d old`;
 }
 
-export function readControlModelHealth(store: PlatformStore, { now, liveSpend, hostMetrics }: {
+type HealthOptions = {
   now: Date | string;
   liveSpend?: SharedSpendBundle | undefined;
   hostMetrics?: HostMetricsSnapshot | null | undefined;
-}): ControlModelHealthSnapshot {
+};
+
+function readHealthSignals(store: PlatformStore, { now, liveSpend, hostMetrics }: HealthOptions):
+  Omit<ControlModelHealthSnapshot, "advisory"> {
   const asOf = new Date(now);
   const generatedAt = asOf.toISOString();
   const factory = store.readFactoryMetricsForRange({ range: "7d" }, generatedAt, undefined, false);
@@ -98,6 +103,7 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
   const hostAlertsObservedAt = hostMetrics?.alertsAvailable ? hostMetrics.observedAt : null;
   const hostAlertsStale = hostAlertsObservedAt !== null && isOlderThan2h(hostAlertsObservedAt, asOf);
   const traffic = communication?.summary.current;
+  const priorTraffic = communication?.summary.prior;
   const taggedMessages7d = traffic?.messages ?? null;
   const queue = communication?.queueBacklog;
   const staleGap = (feed: string, observedAt: string | null) =>
@@ -221,7 +227,7 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
       },
       incidents: {
         ownerActionSuccess7d: ownerAction.successRatePct,
-        ownerActionErrorBudgetBurn7d: ownerAction.burnRate,
+        ownerActionErrorBudgetBurn7d: ownerAction.status === "no_data" ? null : ownerAction.burnRate,
         activeHostAlerts,
         hostLimitAlerts7d,
         structuredIncidents7d: null,
@@ -271,6 +277,7 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
       routineDirectCount7d: traffic?.routineStatusDirect ?? null,
       routineDirectShare7d: traffic?.routineStatusDirectShare ?? null,
       chiefInboundShare7d: ratio(traffic?.directToChief ?? null, taggedMessages7d ?? 0),
+      chiefInboundSharePrior7d: ratio(priorTraffic?.directToChief ?? null, priorTraffic?.messages ?? 0),
       meanPickupMinutes: traffic?.meanPickupMinutes ?? null,
       p90QueueWaitMinutes: null,
       laneToChiefMedianMinutes: communication?.turnaround.laneToCoase.current.medianMinutes ?? null,
@@ -285,6 +292,37 @@ export function readControlModelHealth(store: PlatformStore, { now, liveSpend, h
         + (communication ? "" : " The synced communication report is unavailable."),
     },
   };
+}
+
+function currentEvaluation(store: PlatformStore, health: ReturnType<typeof readHealthSignals>) {
+  const start = Math.floor(Date.parse(health.generatedAt) / controlModelWindowMs) * controlModelWindowMs;
+  const windowKey = new Date(start).toISOString();
+  const priorByRule = store.latestControlModelAdvisories({
+    from: new Date(start - controlModelWindowMs).toISOString(), to: windowKey,
+  });
+  return { windowKey, rules: evaluateControlModelRules(health, { priorByRule }) };
+}
+
+function readAdvisoryLogStats(store: PlatformStore) {
+  const { totalCount, firstEvaluatedAt, latestEvaluatedAt } = store.getControlModelAdvisoryStats();
+  return { totalCount, firstEvaluatedAt, latestEvaluatedAt };
+}
+
+export function readControlModelHealth(store: PlatformStore, options: HealthOptions): ControlModelHealthSnapshot {
+  const health = readHealthSignals(store, options);
+  return { ...health, advisory: {
+    mode: "shadow_advisory", actuationEnabled: false, deadbandPct, confirmationWindows,
+    rules: currentEvaluation(store, health).rules,
+    logStats: readAdvisoryLogStats(store), recentLog: store.listControlModelAdvisories({ limit: 18 }),
+  } };
+}
+
+export function recordControlModelEvaluation(store: PlatformStore, options: HealthOptions): ControlModelEvaluationResult {
+  const health = readHealthSignals(store, options);
+  const evaluatedAt = health.generatedAt;
+  const { windowKey, rules } = currentEvaluation(store, health);
+  store.recordControlModelAdvisories(rules.map((rule) => ({ ...rule, id: randomUUID(), evaluatedAt, windowKey })));
+  return { evaluatedAt, rules, logStats: readAdvisoryLogStats(store) };
 }
 
 export function summarizeControlModelHealth(health: ControlModelHealthSnapshot) {

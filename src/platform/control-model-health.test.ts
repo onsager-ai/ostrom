@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { controlModelSpendFixture, expectedHeldEstimates } from "./control-model-health.fixture.ts";
-import { formatObservationAge, readControlModelHealth, summarizeControlModelHealth } from "./control-model-health.ts";
+import { formatObservationAge, readControlModelHealth, recordControlModelEvaluation, summarizeControlModelHealth } from "./control-model-health.ts";
 import type { HostMetricsReadout } from "./host-metrics.ts";
 import { semonCommunicationFixture, semonFixtureToken, semonFixtureUrl, semonSpendV2Fixture, semonTasksFixture } from "./semon-api.fixture.ts";
 import { createSemonSpendClient } from "./semon-spend-client.ts";
@@ -70,6 +70,10 @@ test("the shadow readout covers all five measures from their original feeds", (t
   const { costPerDeliverable: cost, quality, throughput, deliveryFlow: flow, coordinationLoad: coordination } = health;
   assert.equal(health.mode, "shadow_readout");
   assert.equal(health.actuationEnabled, false);
+  assert.equal(health.advisory.mode, "shadow_advisory");
+  assert.equal(health.advisory.actuationEnabled, false);
+  assert.equal(health.advisory.logStats.totalCount, 0);
+  assert.deepEqual(health.advisory.rules.map(({ action }) => action), ["recommend", "warn", "warn", "hold", "warn", "hold"]);
   assert.equal(health.generatedAt, now);
   assert.equal(health.windowDays, 7);
   assert.deepEqual(health.knownGaps.map(({ id }) => id), [
@@ -130,6 +134,27 @@ test("the shadow readout covers all five measures from their original feeds", (t
   assert.equal(coordination.queueBacklogCount, 4);
   assert.equal(coordination.oldestQueueAgeMinutes, 22);
   assert.equal(coordination.p90QueueWaitMinutes, null);
+});
+
+test("only logged observations from adjacent 30-minute windows advance confirmation", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const liveSpend = controlModelSpendFixture(now);
+  const at = (clock: string) => ({ now: `2026-12-05T${clock}:00.000Z`, liveSpend });
+  const spendAction = ({ rules }: ReturnType<typeof recordControlModelEvaluation>) => rules.find(({ ruleId }) => ruleId === "R3")?.action;
+  const first = recordControlModelEvaluation(store, at("12:01"));
+  assert.equal(spendAction(first), "warn");
+  assert.equal(spendAction(recordControlModelEvaluation(store, at("12:29"))), "warn");
+  const preview = readControlModelHealth(store, at("12:30"));
+  assert.equal(preview.advisory.rules.find(({ ruleId }) => ruleId === "R3")?.action, "recommend");
+  assert.equal(preview.advisory.logStats.totalCount, 12);
+  assert.equal(spendAction(recordControlModelEvaluation(store, at("12:31"))), "recommend");
+  assert.equal(spendAction(recordControlModelEvaluation(store, at("13:30"))), "warn");
+  const current = readControlModelHealth(store, at("13:30")).advisory;
+  assert.equal(current.logStats.totalCount, 24);
+  assert.equal(current.recentLog.length, 18);
+  assert.equal(current.recentLog[0]?.windowKey, "2026-12-05T13:30:00.000Z");
+  assert.equal(current.recentLog.at(-1)?.windowKey, "2026-12-05T12:00:00.000Z");
 });
 
 test("absent spend, communication, tasks, and alerts are distinguished from observed zeros", (t) => {

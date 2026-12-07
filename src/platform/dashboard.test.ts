@@ -20,7 +20,7 @@ import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adap
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
 import { controlModelSpendFixture } from "./control-model-health.fixture.ts";
-import { readControlModelHealth } from "./control-model-health.ts";
+import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
 import type { readSemonAnalytics } from "./semon-api.ts";
 import { semonCompletenessFixture } from "./semon-api.fixture.ts";
 import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
@@ -85,6 +85,9 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
       const token = new URLSearchParams(url.hash.slice(1)).get("token");
       assert.match(token ?? "", /^[0-9a-f]{64}$/);
       const headers = { authorization: "Bearer " + token };
+      assert.equal((await read(url, "/v1/control-model/advisories")).status, 401);
+      assert.equal((await read(url, "/v1/control-model/advisories", headers)).status, 200);
+      assert.equal((await read(url, "/v1/control-model/evaluate", headers, "POST")).status, 405);
       const page = await read(url, "/legacy");
       assert.equal(page.status, 200);
       assert.equal(page.body, await readFile(new URL("./dashboard.html", import.meta.url), "utf8"));
@@ -8238,10 +8241,13 @@ test("spend views preserve each backing source's observation time and availabili
   }
 });
 
-test("Analytics Health renders five measures, distinct cost classes, observations, and gaps", async (t) => {
+test("Analytics Health renders distinct cost classes, observations, and the shadow advisory card", async (t) => {
   const now = "2026-12-05T12:00:00.000Z";
   const fixture = analyticsFixture(t, now);
-  const data = readControlModelHealth(fixture.store, { now, liveSpend: controlModelSpendFixture(now) });
+  for (let index = 0; index < 4; index++) fixture.store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Host limit fixture" });
+  const options = { now, liveSpend: controlModelSpendFixture(now) };
+  recordControlModelEvaluation(fixture.store, options);
+  const data = readControlModelHealth(fixture.store, options);
   const path = "/v1/control-model/health";
   const browser = await previewFunctions(true, (url) => url === path ? data : fixture.responseFor(url),
     { hash: "#analytics/health", mobile: true, globals: fixture.globals });
@@ -8252,6 +8258,7 @@ test("Analytics Health renders five measures, distinct cost classes, observation
   const cards = panel.querySelectorAll(".band");
   assert.deepEqual(cards.map((card) => card.querySelector("h2")?.textContent), [
     "System Health (Shadow)", "Cost per accepted deliverable", "Quality", "Throughput", "Delivery flow", "Coordination load",
+    "Advisory Rules (R1–R6 · Shadow Only)",
   ]);
   assert.match(previewText(cards[0]!), /Shadow mode · Read-only · No actuation.*Known signal gaps.*Per-agent identity.*Semon rework-to-deliverable join/);
   assert.equal(cards[0]?.querySelector("time")?.getAttribute("datetime"), now);
@@ -8264,6 +8271,18 @@ test("Analytics Health renders five measures, distinct cost classes, observation
   const pills = panel.querySelectorAll(".pill");
   assert.deepEqual(pills.filter((item) => item.classList.contains("good")).map(previewText), ["live"]);
   assert(pills.some((item) => item.classList.contains("warn") && item.textContent === "missing"));
+  const advisory = cards[6]!;
+  assert.match(previewText(advisory), /Shadow only · ±10% deadband · 2-window confirmation · No actuation/);
+  const rules = advisory.querySelectorAll(".advisory-rule");
+  assert.equal(rules.length, 6);
+  assert.match(previewText(rules[0]!), /R1.*Recommend Immediate agent_count.*Shed discretionary host load/);
+  assert.match(previewText(rules[2]!), /R3.*Warn 1\/2 agent_count\+model_mix/);
+  assert.match(previewText(rules[5]!), /R6.*Hold 0\/2.*chief_p90_queue_wait.*per_agent_identity/);
+  const log = advisory.querySelector("details")!;
+  assert.equal(log.open, false);
+  assert.match(previewText(log.querySelector("summary")!), /Recent shadow log · 6 rows recorded/);
+  assert.equal(log.querySelector("time")?.getAttribute("datetime"), now);
+  assert.equal(log.querySelectorAll("li").length, 6);
 });
 
 test("Analytics Health shows loading and retryable failures independently of the other tabs", async (t) => {
@@ -8321,7 +8340,7 @@ test("Analytics Health shows loading and retryable failures independently of the
   retry();
   await browserTurn();
   assert.equal(requests, 3);
-  assert.equal(panel.querySelectorAll(".band").length, 6);
+  assert.equal(panel.querySelectorAll(".band").length, 7);
   assert.match(previewText(panel), /Not computed yet/);
   assert.doesNotMatch(previewText(panel), /Loading system health|Could not load/);
 });
@@ -8347,7 +8366,7 @@ test("Analytics Health distinguishes uncomputed values from measured zero in all
       { hash: "#analytics/health", globals: fixture.globals });
     await browserTurn();
     const panel = analyticsPanelsOf(browser.element("view"))[4]!;
-    const cards = panel.querySelectorAll(".band").slice(1);
+    const cards = panel.querySelectorAll(".band").slice(1, -1);
     assert.equal(cards.length, 5);
     for (const card of cards) assert.doesNotMatch(previewText(card), /—/);
     return new Map(panel.querySelectorAll(".analytics-row").map((row) =>

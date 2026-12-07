@@ -969,6 +969,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .system-health :is(.description, li, .pill) { font-size: 15px; overflow-wrap: anywhere }
 .system-health ul { margin: 0; padding-inline-start: 22px }
 .system-health li + li { margin-top: 6px }
+.advisory-rules { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) }
+@media (min-width: 720px) { .advisory-rules { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+.advisory-rule, .advisory-log { min-width: 0; border-top: 1px solid var(--line); padding-top: 8px; overflow-wrap: anywhere }
+.advisory-rule :is(h3, p), .advisory-log p { margin: 4px 0; font-size: 15px }
+.advisory-log summary { cursor: pointer; font-size: 15px; min-height: 44px; padding-block: 8px }
 .analytics-links .link-more { min-width: 44px; margin: 0; text-decoration: underline }
 .analytics-axes { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 8px }
 .analytics-y, .analytics-x { display: flex; justify-content: space-between; color: var(--muted); font-size: 15px; white-space: nowrap }
@@ -4843,8 +4848,38 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
     return header;
   }
+  function analyticsAdvisories(advisory, logOpen) {
+    const labels = { recommend: "Recommend", warn: "Warn", hold: "Hold", no_change: "No change" };
+    const badge = (action) => pill(labels[action], action === "recommend" || action === "warn" ? "warn" : "");
+    const confirmation = (rule) => rule.bypassConfirmation ? "Immediate" : `${rule.windowsConfirmed}/${rule.confirmationWindows}`;
+    const timestamp = (value) => {
+      const time = el("time", value);
+      time.setAttribute("datetime", value);
+      return time;
+    };
+    const { firstEvaluatedAt, totalCount } = advisory.logStats;
+    const log = group("details", "advisory-log",
+      el("summary", `Recent shadow log · ${number(totalCount)} rows recorded`),
+      firstEvaluatedAt
+        ? group("p", "muted", el("span", "First evaluated "), timestamp(firstEvaluatedAt))
+        : el("p", "No shadow evaluations recorded yet.", "muted"),
+      ...(advisory.recentLog.length ? [group("ul", "", ...advisory.recentLog.map((item) =>
+        group("li", "", timestamp(item.evaluatedAt), el("span", ` · ${item.ruleId} · `), badge(item.action),
+          el("span", ` · ${confirmation(item)}`))))] : []));
+    log.open = logOpen;
+    return analyticsCard("Advisory Rules (R1–R6 · Shadow Only)",
+      note(`Shadow only · ±${advisory.deadbandPct}% deadband · ${advisory.confirmationWindows}-window confirmation · No actuation`),
+      group("div", "advisory-rules", ...advisory.rules.map((rule) => group("section", "advisory-rule",
+        el("h3", `${rule.ruleId} · ${rule.title}`),
+        group("div", "lineup", badge(rule.action), el("span", confirmation(rule), "description"),
+          el("span", rule.lever, "muted description")),
+        el("p", rule.recommendation),
+        ...(rule.missingInputs.length ? [el("p", `Missing inputs · ${rule.missingInputs.join(", ")}`, "muted")] : [])))),
+      log);
+  }
+
   const systemHealthTitle = "System Health (Shadow)";
-  function analyticsSystemHealth(health) {
+  function analyticsSystemHealth(health, logOpen) {
     const { costPerDeliverable: cost, quality, throughput, deliveryFlow: flow, coordinationLoad: coordination } = health;
     const { exactRealCompute: exact, flatSubscriptionShadow: plan, proxyAndRangeEstimates: proxy, pricingCoverage: pricing } = cost;
     const { firstPassCi: ci, rework, incidents } = quality;
@@ -4929,11 +4964,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           row("Routine direct", coordination.routineDirectCount7d == null ? missing
             : `${number(coordination.routineDirectCount7d)} · ${rate(coordination.routineDirectShare7d)}`),
           row("Mean pickup", units(coordination.meanPickupMinutes, "m")),
-          row("Chief p90 queue wait", missing),
+          row("Chief p90 queue wait", units(coordination.p90QueueWaitMinutes, "m")),
           row("Lane to Chief / Chief to owner", coordination.laneToChiefMedianMinutes == null && coordination.chiefToOwnerMedianMinutes == null
             ? missing : `${units(coordination.laneToChiefMedianMinutes, "m")} / ${units(coordination.chiefToOwnerMedianMinutes, "m")} median`),
           row("Queue backlog", coordination.queueBacklogCount == null ? missing
-            : `${number(coordination.queueBacklogCount)} queued · ${coordination.oldestQueueAgeMinutes == null ? missing : `${number(coordination.oldestQueueAgeMinutes)}m oldest`}`))));
+            : `${number(coordination.queueBacklogCount)} queued · ${coordination.oldestQueueAgeMinutes == null ? missing : `${number(coordination.oldestQueueAgeMinutes)}m oldest`}`))),
+      ...(health.advisory ? [analyticsAdvisories(health.advisory, logOpen)] : []));
   }
 
   function analyticsView(target, { entry, tab } = {}) {
@@ -5154,7 +5190,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (health?.mode !== "shadow_readout" || !Number.isFinite(Date.parse(health.generatedAt))) {
           throw new Error("Invalid system health readout.");
         }
-        healthPanel.replaceChildren(analyticsSystemHealth(health));
+        const logOpen = healthPanel.querySelector(".advisory-log")?.open ?? false;
+        healthPanel.replaceChildren(analyticsSystemHealth(health, logOpen));
         lastHealth = health;
       } catch (error) {
         if (cached || error.sessionEnded || sessionEnded || !healthPanel.isConnected) return;

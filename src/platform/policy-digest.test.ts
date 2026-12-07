@@ -564,6 +564,7 @@ test("daily owner digests include one system health line with separate money cla
   const store = PlatformStore.open(":memory:", { now: () => now });
   t.after(() => store.close());
   store.upsertGitHubMergedPrs([1, 2].map((number) => ({ repository: "example-org/example-app", number, mergedAt: earlier })));
+  for (let index = 0; index < 4; index++) store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Host limit fixture" });
   const line = (markdown: string) => markdown.split("### System health (shadow)\n\n")[1]?.split("\n")[0] ?? "";
   const live = line(generateOwnerDigest(store, {
     window: "13:00Z", now, liveSpend: controlModelSpendFixture(earlier),
@@ -576,11 +577,13 @@ test("daily owner digests include one system health line with separate money cla
   assert.match(live, /Delivery flow\*\* \[partial\].*merge-to-live missing/);
   assert.match(live, /Coordination load\*\* \[missing\].*p90 wait missing/);
   assert.match(live, /Known gaps: per-agent identity, Semon rework-to-deliverable join, synced Semon tasks unavailable, synced communication unavailable/);
+  assert.match(live, /Advisory R1–R6 \(shadow, ±10% deadband, 2-window, 0 actuation\): 1 recommend \(R1\), 1 warn \(R3\), 4 hold, 0 no_change/);
   const cold = line(generateOwnerDigest(store, { window: "01:00Z", now }).markdown);
   assert.match(cold, /Cost \/ merged PR \(7d\)\*\* \[missing\] exact real \[missing\] —\/PR · flat-plan shadow \[missing\] —\/PR · proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups/);
   assert.match(cold, /seven-day Semon spend unavailable/);
   assert.match(cold, /Semon \/api\/analytics\/communication \(synced snapshot\) \+ Ostrom deliverables, unobserved/);
   assert.equal(line(generateOwnerDigest(store, { window: "weekly", now }).markdown), "");
+  assert.deepEqual(store.listControlModelAdvisories(), []);
 });
 
 for (const [status, observedAt, age] of [

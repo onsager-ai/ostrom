@@ -10,6 +10,7 @@ import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wir
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
+import { controlModelRules } from "./control-model-rules.ts";
 import { canonicalJson, externalDecisionDigest, isExternalDecisionEvidence } from "./external-inbox-protocol.ts";
 import type { ExternalChoice } from "./external-inbox-protocol.ts";
 import { ExternalInboxStore, externalInboxSchema } from "./external-inbox-store.ts";
@@ -39,7 +40,7 @@ import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
   decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
   dashboardSpendWindows, isSemonKey, laneRoles, laneStatuses, runStatuses, spendSources, spendWindow,
-  announcementPriorities, checkpointKinds,
+  announcementPriorities, checkpointKinds, controlModelRuleIds,
 } from "./types.ts";
 import type {
   AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, AnalyticsSummary, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
@@ -51,6 +52,7 @@ import type {
   DashboardSpendEstimate, DecisionAudit, DecisionAuditAction, DecisionDeliveryStatus, OwnerActionSloSummary, OwnerActionSloWindow, OwnerDecisionAction,
   AddCheckpointInput, AnalyticsFeedbackLoops, Announcement, CreateAnnouncementInput, FeedbackLoopMetric, FeedbackLoopStats, LaneCheckpoint,
   CapabilityWriteAuditEntry, RecordCapabilityWriteAuditInput,
+  ControlModelAdvisoryLogStats, ControlModelAdvisoryRecord, RuleId,
   HostAlertSummary, LaneCheckinEntry, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, ThreadContextMetric,
 } from "./types.ts";
 
@@ -58,6 +60,18 @@ export type { CapabilityWriteAuditEntry, CapabilityInterface, RecordCapabilityWr
 
 const capabilityWriteAuditColumns = `id, occurred_at AS occurredAt, capability_id AS capabilityId,
   capability_name AS capabilityName, interface, actor, target_id AS targetId, outcome, error_code AS errorCode`;
+
+const advisoryColumns = `id, evaluated_at AS evaluatedAt, window_key AS windowKey, rule_id AS ruleId,
+  lever, action, bypass_confirmation AS bypassConfirmation, deadband_pct AS deadbandPct,
+  confirmation_windows AS confirmationWindows, windows_confirmed AS windowsConfirmed, recommendation,
+  missing_inputs_json AS missingInputsJson, evidence_json AS evidenceJson`;
+type AdvisoryRow = Omit<ControlModelAdvisoryRecord, "title" | "bypassConfirmation" | "missingInputs" | "evidence">
+  & { bypassConfirmation: number; missingInputsJson: string; evidenceJson: string };
+
+function advisoryFromRow({ bypassConfirmation, missingInputsJson, evidenceJson, ...row }: AdvisoryRow): ControlModelAdvisoryRecord {
+  return { ...row, title: controlModelRules[row.ruleId].title, bypassConfirmation: bypassConfirmation === 1,
+    missingInputs: JSON.parse(missingInputsJson), evidence: JSON.parse(evidenceJson) };
+}
 
 export class PlatformValidationError extends Error {}
 export class PlatformNotFoundError extends Error {}
@@ -1947,6 +1961,48 @@ export class PlatformStore {
     const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
     return this.all<OperatorAuditRow>(`SELECT ${operatorAuditColumns} FROM operator_audit_log
       ${where} ORDER BY occurred_at DESC, id DESC LIMIT ?`, ...values, limit).map(operatorAuditFromRow);
+  }
+
+  recordControlModelAdvisories(records: readonly ControlModelAdvisoryRecord[]): void {
+    this.transaction(() => {
+      const insert = this.db.prepare(`INSERT INTO control_model_advisories (
+        id, evaluated_at, window_key, rule_id, lever, action, bypass_confirmation, deadband_pct,
+        confirmation_windows, windows_confirmed, recommendation, missing_inputs_json, evidence_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      for (const item of records) {
+        insert.run(item.id, item.evaluatedAt, item.windowKey, item.ruleId, item.lever, item.action,
+          Number(item.bypassConfirmation), item.deadbandPct, item.confirmationWindows, item.windowsConfirmed,
+          item.recommendation, JSON.stringify(item.missingInputs), JSON.stringify(item.evidence));
+      }
+    });
+  }
+
+  listControlModelAdvisories({ ruleId, limit = 20 }: { ruleId?: RuleId | undefined; limit?: number | undefined } = {}):
+    ControlModelAdvisoryRecord[] {
+    number(limit, "limit", { integer: true, min: 1, max: 200 });
+    const order = "ORDER BY evaluated_at DESC, rowid DESC LIMIT ?";
+    const rows = ruleId === undefined
+      ? this.all<AdvisoryRow>(`SELECT ${advisoryColumns} FROM control_model_advisories ${order}`, limit)
+      : this.all<AdvisoryRow>(`SELECT ${advisoryColumns} FROM control_model_advisories WHERE rule_id = ? ${order}`, ruleId, limit);
+    return rows.map(advisoryFromRow);
+  }
+
+  latestControlModelAdvisories(window?: { from: string; to: string }): Map<RuleId, ControlModelAdvisoryRecord> {
+    const latest = new Map<RuleId, ControlModelAdvisoryRecord>();
+    const timeFilter = window === undefined ? "" : "AND evaluated_at >= ? AND evaluated_at < ?";
+    const times = window === undefined ? [] : [window.from, window.to];
+    for (const ruleId of controlModelRuleIds) {
+      const row = this.get<AdvisoryRow>(`SELECT ${advisoryColumns} FROM control_model_advisories
+        WHERE rule_id = ? ${timeFilter} ORDER BY evaluated_at DESC, rowid DESC LIMIT 1`, ruleId, ...times);
+      if (row) latest.set(ruleId, advisoryFromRow(row));
+    }
+    return latest;
+  }
+
+  getControlModelAdvisoryStats(): ControlModelAdvisoryLogStats & { latestByRule: Map<RuleId, ControlModelAdvisoryRecord> } {
+    const stats = this.write<ControlModelAdvisoryLogStats>(`SELECT count(*) AS totalCount,
+      min(evaluated_at) AS firstEvaluatedAt, max(evaluated_at) AS latestEvaluatedAt FROM control_model_advisories`);
+    return { ...stats, latestByRule: this.latestControlModelAdvisories() };
   }
 
   readOwnerActionSlo(now = new Date()): OwnerActionSloSummary {

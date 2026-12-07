@@ -35,7 +35,8 @@ import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-co
 import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
-import type { AdoptionDetail, AdoptionSummary, Announcement, CalendarZone, ControlModelHealthSnapshot, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, LaneCheckpoint, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
+import { controlModelRuleIds } from "./types.ts";
+import type { AdoptionDetail, AdoptionSummary, Announcement, CalendarZone, ControlModelAdvisoryRecord, ControlModelEvaluationResult, ControlModelHealthSnapshot, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, LaneCheckpoint, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -384,11 +385,16 @@ async function fixture(
 test("whole-system health is read-only and available through the CLI as text and JSON", async (t) => {
   const { client, socketPath, store } = await fixture(t, undefined, {});
   const path = "/v1/control-model/health";
+  const version = store.readCacheVersion();
   const health = await client.request<ControlModelHealthSnapshot>("GET", path);
+  assert.equal(store.readCacheVersion(), version);
   assert.deepEqual(health.costPerDeliverable.proxyAndRangeEstimates, expectedHeldEstimates);
   assert.equal(health["mode"], "shadow_readout");
   assert.equal(health["actuationEnabled"], false);
   assert.equal(health["windowDays"], 7);
+  assert.equal(health.advisory.actuationEnabled, false);
+  assert.deepEqual(health.advisory.rules.map(({ ruleId }) => ruleId), [...controlModelRuleIds]);
+  assert.deepEqual(health.advisory.recentLog, []);
   await assert.rejects(client.request("POST", path, {}), { status: 404 });
   assert.deepEqual(store.listOperatorAudit(), []);
 
@@ -403,10 +409,80 @@ test("whole-system health is read-only and available through the CLI as text and
   const summary = await cli();
   assert.match(summary, /shadow · read-only · no actuation[\s\S]*Cost \/ merged PR \(7d\) \[missing\][\s\S]*proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups[\s\S]*Coordination load \[missing\]/);
   assert.match(summary, /host metrics · observed \S+ \(just now\)/);
+  assert.match(summary, /Advisory Rules \(R1–R6 · Shadow Only\)[\s\S]*R6 · hold · agent_count · 0\/2 .*missing chief_p90_queue_wait/);
   const json = JSON.parse(await cli("--json")) as typeof health;
   // Locally queried measures use the snapshot's own timestamp.
   const normalize = (snapshot: typeof health) => JSON.stringify(snapshot).replaceAll(String(snapshot["generatedAt"]), "<snapshot time>");
   assert.equal(normalize(json), normalize(health));
+});
+
+test("manual shadow evaluations append only the advisory batch and the CLI can filter it", async (t) => {
+  const { client, socketPath, store } = await fixture(t, undefined, {});
+  const list = "/v1/control-model/advisories";
+  const evaluate = "/v1/control-model/evaluate";
+  assert.deepEqual(await client.request("GET", list), []);
+  await assert.rejects(client.request("POST", evaluate, { overrides: { perAgentIdentity: true } }), { status: 400 });
+  await assert.rejects(client.request("GET", `${list}?rule=R7`), { status: 400 });
+  await assert.rejects(client.request("GET", `${list}?limit=201`), { status: 400 });
+  const lane = store.createLane({ slug: "example", name: "Example" });
+  const response = await client.request<ControlModelEvaluationResult>("POST", evaluate);
+  assert.deepEqual(response.rules.map(({ ruleId }) => ruleId), [...controlModelRuleIds]);
+  assert.deepEqual(response.logStats, { totalCount: 6, firstEvaluatedAt: response.evaluatedAt, latestEvaluatedAt: response.evaluatedAt });
+  const initial = await client.request<ControlModelAdvisoryRecord[]>("GET", list);
+  assert.equal(initial.length, 6);
+  assert(initial.every(({ evaluatedAt }) => evaluatedAt === response.evaluatedAt));
+  const cli = async (...args: string[]) => {
+    let output = "";
+    const code = await runOstromCli(["--socket", socketPath, "control-model", ...args], {
+      stdout: { write: (text) => { output += text; } },
+    });
+    assert.equal(code, 0);
+    return output;
+  };
+  assert.equal((JSON.parse(await cli("evaluate", "--json")) as ControlModelEvaluationResult).logStats.totalCount, 12);
+  assert.deepEqual(JSON.parse(await cli("log", "--rule", "R6", "--limit", "1", "--json")),
+    await client.request("GET", `${list}?rule=R6&limit=1`));
+  assert.match(await cli("log", "--rule", "R6", "--limit", "1"), /R6 · hold · agent_count · 0\/2/);
+  const health = await client.request<ControlModelHealthSnapshot>("GET", "/v1/control-model/health");
+  assert.equal(health.advisory.logStats.totalCount, 12);
+  assert.equal(health.advisory.recentLog.length, 12);
+  assert.deepEqual(health.advisory.recentLog.slice(6), initial);
+  assert.deepEqual(store.listLanes(), [lane]);
+  assert.deepEqual(store.listCapabilityWriteAudit({ capabilityId: "CAP-89" }), []);
+  assert.deepEqual(store.listOperatorAudit(), []);
+});
+
+test("the optional shadow timer records complete batches and stops with the server", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-api-shadow-"));
+  const store = PlatformStore.open(":memory:");
+  t.after(() => {
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const socketPath = join(directory, "api.sock");
+  const now = Date.parse("2026-12-05T12:01:00.000Z");
+  const server = await startPlatformApiServer({ store, socketPath, env: {}, now: () => now, controlModelIntervalMs: 5 });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const deadline = Date.now() + 1000;
+      const timer = setInterval(() => {
+        if (store.getControlModelAdvisoryStats().totalCount >= 6) {
+          clearInterval(timer);
+          resolve();
+        } else if (Date.now() >= deadline) {
+          clearInterval(timer);
+          reject(new Error("the shadow timer did not record an evaluation"));
+        }
+      }, 5);
+    });
+  } finally {
+    await server.close();
+  }
+  const rows = store.listControlModelAdvisories();
+  assert(rows.length >= 6);
+  assert(rows.slice(0, 6).every((row) => row.evaluatedAt === new Date(now).toISOString()));
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.deepEqual(store.listControlModelAdvisories(), rows);
 });
 
 test("the health endpoint returns recently cached spend as stale when the upstream refresh fails", async (t) => {

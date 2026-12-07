@@ -1126,6 +1126,7 @@ export interface ControlModelHealthSnapshot {
   generatedAt: string;
   windowDays: 7;
   knownGaps: { id: string; label: string; detail: string }[];
+  advisory: ControlModelAdvisorySnapshot;
   costPerDeliverable: ControlModelHealthSignal & ControlModelDeliverableCounts & {
     exactRealCompute: ControlModelWindowedUnitCost & { usd7d: number | null; usdToday: number | null };
     flatSubscriptionShadow: ControlModelWindowedUnitCost & {
@@ -1155,19 +1156,19 @@ export interface ControlModelHealthSnapshot {
       verifiedMergedPrs: number;
       ciVerifiedMergeRate: number | null;
     };
-    firstPassVerification: ControlModelHealthSignal & { passRate7d: null };
+    firstPassVerification: ControlModelHealthSignal & { passRate7d: number | null; sampleSize7d?: number | null };
     rework: ControlModelHealthSignal & {
       multiFailPrs7d: number;
       twoFailureStops7d: number;
       openCorrectionFriction: number;
-      workerRetryRate: null;
+      workerRetryRate: number | null;
     };
     reworkCost: ControlModelHealthSignal & { usd7d: null; shareOfExactCompute: null };
     incidents: ControlModelHealthSignal & {
       ownerActionSuccess7d: number | null;
-      ownerActionErrorBudgetBurn7d: number;
+      ownerActionErrorBudgetBurn7d: number | null;
       activeHostAlerts: number | null;
-      hostLimitAlerts7d: number;
+      hostLimitAlerts7d: number | null;
       structuredIncidents7d: null;
       unplannedReverts7d: null;
     };
@@ -1200,11 +1201,74 @@ export interface ControlModelHealthSnapshot {
     routineDirectCount7d: number | null;
     routineDirectShare7d: number | null;
     chiefInboundShare7d: number | null;
+    chiefInboundSharePrior7d: number | null;
     meanPickupMinutes: number | null;
-    p90QueueWaitMinutes: null;
+    p90QueueWaitMinutes: number | null;
     laneToChiefMedianMinutes: number | null;
     chiefToOwnerMedianMinutes: number | null;
     queueBacklogCount: number | null;
     oldestQueueAgeMinutes: number | null;
   };
+}
+
+export const controlModelRuleIds = ["R1", "R2", "R3", "R4", "R5", "R6"] as const;
+export type RuleId = typeof controlModelRuleIds[number];
+export type ControlModelRuleAction = "recommend" | "warn" | "hold" | "no_change";
+export type ControlModelLever = "agent_count" | "communication_budget" | "agent_count+model_mix" | "model_mix";
+
+export interface ControlModelRuleInputs {
+  workerRetryRate: number | null;
+  reworkCostJoined: boolean;
+  unitCost: number | null;
+  unitCostTarget: number | null;
+  firstPassAcceptance: number | null;
+  firstPassSampleSize: number | null;
+  stopRate: number | null;
+  stopSampleSize: number | null;
+  p90QueueWaitMin: number | null;
+  hostUtilizationPct: number | null;
+  perAgentIdentity: boolean;
+  hubShareFlatOrFalling: boolean | null;
+}
+
+export interface ControlModelRuleEvaluation {
+  ruleId: RuleId;
+  title: string;
+  lever: ControlModelLever;
+  action: ControlModelRuleAction;
+  bypassConfirmation: boolean;
+  deadbandPct: 10;
+  confirmationWindows: 2;
+  windowsConfirmed: number;
+  recommendation: string;
+  missingInputs: string[];
+  evidence: Record<string, JsonValue>;
+}
+
+export interface ControlModelAdvisoryRecord extends ControlModelRuleEvaluation {
+  id: string;
+  evaluatedAt: string;
+  windowKey: string;
+}
+
+export interface ControlModelAdvisoryLogStats {
+  totalCount: number;
+  firstEvaluatedAt: string | null;
+  latestEvaluatedAt: string | null;
+}
+
+export interface ControlModelAdvisorySnapshot {
+  mode: "shadow_advisory";
+  actuationEnabled: false;
+  deadbandPct: 10;
+  confirmationWindows: 2;
+  rules: ControlModelRuleEvaluation[];
+  logStats: ControlModelAdvisoryLogStats;
+  recentLog: ControlModelAdvisoryRecord[];
+}
+
+export interface ControlModelEvaluationResult {
+  evaluatedAt: string;
+  rules: ControlModelRuleEvaluation[];
+  logStats: ControlModelAdvisoryLogStats;
 }
