@@ -118,6 +118,7 @@ button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color:
   .cmd-item:hover { background-color: var(--raised) }
   .fleet-worker:hover, .fleet-idle-row:hover, .fleet-item:hover { background-color: var(--hover) }
   .orchestration-session:hover { background: var(--hover) }
+  .lane-detail-tabs .analytics-range-btn:hover { background: var(--raised) }
   .fleet-lane-title:hover { text-decoration: underline }
   summary:hover { color: var(--ink) }
 }
@@ -132,10 +133,14 @@ button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color:
   padding: max(env(safe-area-inset-top, 0px), 10px) calc(20px + env(safe-area-inset-right)) 8px calc(20px + env(safe-area-inset-left));
   background: var(--canvas); border-bottom: none;
 }
-.lineup, .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.lineup, .topbar-left, .snapshot-actions { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .lineup { flex-wrap: wrap }
-.topbar-left { flex: 1 1 auto; gap: 6px }
-.topbar-right { flex: 0 1 auto }
+.topbar-left { flex: 1 1 auto; gap: 6px; min-height: 44px }
+.snapshot-tools {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  margin-inline: max(20px, calc((100% - 1160px) / 2));
+}
+.snapshot-actions { flex: none; margin-inline-start: auto }
 .sync-line { display: none }
 html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .page-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -175,20 +180,7 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
   .fleet-sheet .inspector-head { position: relative; gap: 6px }
   .fleet-sheet .inspector-head h2 { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere }
   .fleet-sheet .inspector-head .analytics-menu { inset-inline-end: 44px }
-  .lane-overview-head:empty { display: none }
-  .topbar .lane-inspect { width: 44px; height: 44px; display: grid; place-items: center }
   .inline-header > h2 { font-size: 17px }
-  .topbar:has(.lane-inspect) {
-    gap: 4px;
-    padding-inline: calc(10px + env(safe-area-inset-left, 0px)) calc(10px + env(safe-area-inset-right, 0px));
-  }
-  .topbar:has(.lane-inspect) .topbar-left { gap: 4px }
-  .topbar:has(.lane-inspect) #page-title {
-    font-size: 16px; line-height: 1.15; font-weight: 600;
-    white-space: normal; overflow-wrap: break-word; overflow: visible; max-height: none; text-overflow: clip;
-  }
-  .topbar .topology-phone-select { width: min(190px, 49vw); min-width: 0 }
-  .topbar .topology-phone-select select { min-height: 44px; font-size: 16px }
   .inline-header .digest-copy { font-size: 15px; padding-inline: 8px }
   .factory-activity-head .trend-controls { flex: none; flex-wrap: nowrap; gap: 4px }
   .factory-activity-head .trend-controls button { padding-inline: 6px; font-size: 15px }
@@ -200,7 +192,7 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
   #back-btn, #inspector-back { display: none !important }
 }
 @media (width > 720px) {
-  .phone-only, .lane-overview-head { display: none !important }
+  .phone-only { display: none !important }
   #page-title, .inspector-head:has(#inspector-breadcrumbs:not([hidden])) #inspector-heading {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
@@ -220,9 +212,8 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .chip.err .dot { color: var(--risk) }
 #snapshot-age:empty { display: none }
 #snapshot-age {
-  display: inline-flex; align-items: center; justify-content: flex-end;
-  background: transparent; border: 0; border-radius: 0; padding: 0; font-size: 13px;
-  min-height: 44px; max-width: min(32vw, 360px); color: var(--muted); text-align: end; overflow-wrap: anywhere;
+  display: block; align-content: center; width: fit-content; max-width: 100%; min-height: 44px;
+  font-size: 13px; color: var(--muted); overflow-wrap: anywhere;
 }
 #snapshot-age[data-state="stale"], .freshness-source[data-state="stale"] .freshness-status { color: var(--amber) }
 .freshness-source[data-state="error"] .freshness-status { color: var(--risk) }
@@ -396,6 +387,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .btn-danger { color: var(--risk) }
 .toolbar { display: grid; gap: 10px }
 .inbox-head { padding: 4px 20px 12px }
+.inbox-lane-filter:has(> button:not([hidden])) { padding: 0 14px 8px }
 .inbox { display: grid; grid-template-columns: minmax(240px, 32%) minmax(0, 1fr); align-items: start; gap: 16px; padding: 0 20px 24px }
 .inbox-list { display: grid; align-content: start; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
 .inbox-list > p { padding: 14px }
@@ -551,6 +543,10 @@ html[data-input-modality="keyboard"] :is(.reply-input, .search, .custom-bar inpu
   border: 1px solid var(--muted); border-radius: 8px; background: var(--surface); text-overflow: ellipsis;
 }
 .fleet-select .icon { position: absolute; inset-inline-end: 12px; top: 50%; transform: translateY(-50%); pointer-events: none }
+@media (max-width: 720px) {
+  .fleet-topology .fleet-picker { width: 100% }
+  .fleet-topology .fleet-select select { font-size: 16px }
+}
 .fleet-tree, .fleet-tree ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none }
 .fleet-tree ul { margin-block-start: 8px; padding-inline-start: 12px; border-inline-start: 1px solid var(--border) }
 .fleet-tree ul ul ul ul { padding-inline-start: 0; border-inline-start: 0 }
@@ -715,6 +711,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .goal-more { justify-self: start; min-width: 44px; min-height: 44px; padding-inline: 8px; color: var(--muted); text-decoration: underline }
 .weekly-goal .bar-track { background: var(--muted) }
 .weekly-goal .bar-fill { background: var(--contrast) }
+.lane-detail-head { justify-content: space-between }
+.lane-detail-meta { flex: 1 1 180px; display: grid; gap: 4px; font-size: 15px }
 .goal-summary a, .weekly-goal .goal-plan a {
   display: inline-block; min-width: 44px; min-height: 44px; align-content: center; overflow-wrap: anywhere;
 }
@@ -842,6 +840,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-panel, .analytics-body, .analytics-controls { display: grid; gap: 12px; min-width: 0; font-size: 15px }
 .analytics-panel :is(.muted, .description, .pill, h3, .kpi-lbl, .kpi-foot, .unit, .formula-pop, button, .link-more, summary) { font-size: 15px }
 .analytics-panel h2 { font-size: 17px }
+.analytics-quality-filter .analytics-picker { position: relative }
+.analytics-quality-filter .filter-toggle { gap: 4px }
+.analytics-quality-filter .analytics-menu { z-index: 5; inset-inline-start: 0; width: max-content }
 .analytics-scrub, .analytics-readout, .analytics-links {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0;
 }
@@ -893,22 +894,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .analytics-grid, .analytics-panel .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .pulse-stats { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 }
-@media (width > 720px) {
-  #analytics-quality .analytics-control-slot { display: none }
-}
 @media (min-width: 1024px) {
   .pulse-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 @media (max-width: 720px) {
-  .topbar:has(.phone-only:not([hidden]), #back-btn:not([hidden])) #snapshot-age,
-  .topbar:has(.phone-only:not([hidden])) .brand-mark { display: none }
   .topbar .phone-only.analytics-picker { min-width: 0 }
   .topbar .phone-inline-controls { max-width: 52%; flex-shrink: 1 }
   .topbar .phone-inline-controls .analytics-range-btn { max-width: 100%; white-space: normal }
   .topbar .phone-inline-controls .analytics-range-btn > span:first-child { min-width: 0; overflow-wrap: anywhere }
   .system-switch { display: none }
-  .topbar:has(.system-picker, #back-btn:not([hidden])) .brand-mark { display: none }
-  .topbar:has(.system-picker) .system-freshness-label { display: none }
   #system-mobile-sections { min-width: 255px }
   #system-mobile-sections button { justify-content: space-between }
   .analytics-switch-sticky, .analytics-intro, .analytics-range,
@@ -918,11 +912,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .analytics-scrub-label { flex: 1 1 auto; min-width: 0; white-space: nowrap }
   .analytics-scrub-short { display: block; overflow: hidden; text-overflow: ellipsis }
   .analytics-scrub-nav { flex: none }
-  .topbar:has(.analytics-topbar-view:not(:empty)) #snapshot-age { display: none }
-  .topbar:has(.analytics-topbar-view:not(:empty)) #page-title {
+  .topbar:has(:is(.system-picker, .analytics-page-picker)) #page-title {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
-  .analytics-topbar-view:not(:empty) { display: block; min-width: 0 }
+  .analytics-topbar-view:not(:empty) { display: flex; align-items: center; min-width: 0 }
   .analytics-topbar-controls:not(:empty) { display: flex; align-items: center; gap: 2px; flex: none }
   .topbar :is(.analytics-picker-btn, .analytics-topbar-controls button) { min-width: 44px; min-height: 44px }
   .analytics-topbar-controls button { font-size: 15px }
@@ -934,7 +927,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .topbar .system-critical { padding-inline: 3px }
   .analytics-picker-btn > span:first-child { overflow: hidden; text-overflow: ellipsis }
   .analytics-range-btn, .analytics-info-btn { color: var(--muted) }
-  .analytics-info-btn { padding-inline: 6px }
+  .analytics-info-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px }
   .analytics-menu, .analytics-info-popover {
     position: absolute; top: 100%; padding: 4px; border: 1px solid var(--line);
     border-radius: var(--card-radius); background: var(--surface); box-shadow: 0 4px 12px var(--shadow-color);
@@ -1032,7 +1025,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .control-field { display: grid; gap: 4px; min-width: 0; font-size: 13px; color: var(--muted) }
 .control :is(input, select, textarea) {
   width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; color: var(--ink);
-  background: var(--canvas); border: 1px solid var(--border); border-radius: 12px;
+  background: var(--canvas); border: 1px solid light-dark(#646870, #8e94a0); border-radius: 12px;
 }
 .control textarea { resize: vertical; min-height: 64px }
 .control :is(.muted, .stack):empty { display: none }
@@ -1062,7 +1055,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   :root[data-qa-tabbar-cap="14"] { --tabbar-inset: min(env(safe-area-inset-bottom, 0px), 14px) }
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); min-height: 100% }
   .app > div { padding-top: calc(env(safe-area-inset-top, 0px) + 56px) }
-  .sidebar, .rail-toggle, .topbar-right { display: none }
+  .sidebar, .rail-toggle, .snapshot-actions { display: none }
   .mobile-bar {
     display: grid; position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; width: 100%;
     grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); align-items: center; gap: 2px;
@@ -1105,10 +1098,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   .topbar .brand-mark { display: block }
   #page-title { font-size: 18px; line-height: 1.15; font-weight: 700 }
-  #snapshot-age { display: block; align-content: center; flex: none; max-width: 52%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .snapshot-tools { margin-inline: calc(14px + env(safe-area-inset-left, 0px)) calc(14px + env(safe-area-inset-right, 0px)) }
   .view { padding: 16px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left)) }
   /* Reserve the tab bar, home indicator and clearance for the last row. */
   .view, .view.flush { padding-bottom: calc(var(--tabbar) + var(--tabbar-inset) + 40px) }
+  .view:has(.control-pairing) { padding-bottom: calc(var(--tabbar) + var(--tabbar-inset) + 48px) }
   html {
     scroll-padding-top: calc(env(safe-area-inset-top, 0px) + 116px);
     scroll-padding-bottom: calc(var(--tabbar) + var(--tabbar-inset) + 24px);
@@ -1144,16 +1138,60 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .stat-row { gap: 8px }
   .stat-row .kpi-val { font-size: 18px }
 }
-  .filter-reset { font-size: 15px; min-width: 44px; min-height: 44px; padding-inline: 5px; }
-  @media (min-width: 721px) {
-    #analytics-topbar-controls:has(.filter-reset:not([hidden])) { display: flex; }
-    #analytics-topbar-controls > :not(.filter-reset) { display: none; }
-  }
+  .clear-filters :is(summary, button) { min-width: 44px; min-height: 44px; align-content: center; font-size: 15px }
+  .clear-filters summary { color: var(--ink) }
   [data-drill-highlight="true"] { box-shadow: inset 0 0 0 2px var(--amber); }
   @media (prefers-reduced-motion: no-preference) {
     [data-drill-highlight="true"] { animation: drill-highlight 1.5s ease-out; }
     @keyframes drill-highlight { from { background-color: color-mix(in srgb, var(--amber) 24%, transparent); } }
   }
+:is(h2, h3, #page-title, .crumb-current, .analytics-picker-btn, #more-popover a) > [data-ui-icon="ostrom"] {
+  width: 16px; height: 16px; flex: none; vertical-align: -2px;
+}
+:is(h2, h3, #page-title, .crumb-current) > [data-ui-icon="ostrom"] { margin-inline-end: 6px }
+#more-popover a[role="menuitem"] { justify-content: flex-start; gap: 8px }
+#more-popover a .more-menu-hint { margin-inline-start: auto }
+@media (max-width: 720px) {
+  .topbar { gap: 4px; padding-inline: calc(10px + env(safe-area-inset-left, 0px)) calc(10px + env(safe-area-inset-right, 0px)) }
+  .topbar-left { gap: 4px }
+  .topbar-left .brand-mark { display: block; width: 18px; height: 18px }
+  .topbar #page-title > [data-ui-icon="ostrom"] { display: none }
+  .topbar #back-btn { order: 1 }
+  .app > div:has(> #view[data-lane-detail]) :is(.topbar .brand-mark, #snapshot-age) { display: none }
+  .app > div:has(> #view[data-lane-topology]) .topbar .brand-mark { display: none }
+  .app > div:has(> #view:is([data-lane-detail], [data-lane-topology])) .topbar #back-btn { order: 0 }
+  .app > div:has(> #view[data-lane-detail]) #page-title {
+    font-size: 18px; line-height: 1.15; font-weight: 600;
+    white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+  }
+  .app > div:has(> #view .inbox.reading) #page-title { white-space: normal; overflow-wrap: anywhere }
+  .topbar:has(.analytics-topbar-view .phone-only.analytics-picker) #page-title { flex-shrink: 0 }
+  .topbar :is(.analytics-range-btn, .analytics-info-btn, .system-critical, #back-btn) {
+    white-space: nowrap; min-height: 44px;
+  }
+  .topbar #back-btn:not([hidden]) { display: inline-flex; gap: 2px; align-items: center; justify-content: center; width: auto; min-width: 44px }
+  .topbar #back-btn .icon { width: 14px }
+  .topbar .phone-inline-controls { max-width: none }
+  .topbar .phone-inline-controls .analytics-range-btn { white-space: nowrap }
+  .topbar .phone-inline-controls .analytics-range-btn > span:first-child { overflow-wrap: normal }
+  .topbar .analytics-picker-btn { font-size: 16px }
+  .topbar :is(.system-picker, .analytics-page-picker) .analytics-picker-btn > span:first-of-type {
+    white-space: normal; overflow: visible; text-overflow: clip;
+  }
+  .topbar :is(.system-picker, .analytics-page-picker) .analytics-picker-btn { padding-inline-start: 0; text-align: start }
+  .topbar #back-btn { flex-shrink: 0 }
+  .topbar #back-btn::before { display: none }
+  .lane-detail-head .fleet-action { min-width: 44px; min-height: 44px }
+  .lane-detail-tabs .analytics-picker { position: relative; width: fit-content; max-width: 100% }
+  .lane-detail-tabs .analytics-range-btn {
+    gap: 8px; min-height: 44px; max-width: 100%; padding: 0 12px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--ink); font-size: 15px;
+    white-space: normal; text-align: start;
+  }
+  .lane-detail-tabs .analytics-range-btn:is(:active, [aria-expanded="true"]) { background: var(--raised) }
+  .lane-detail-tabs .analytics-range-btn:focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px }
+  .lane-detail-tabs .analytics-menu { z-index: 7; inset-inline-start: 0; width: max-content }
+}
 </style>
 </head>
 <body>
@@ -1175,7 +1213,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   <div>
     <header class="topbar">
       <div class="topbar-left">
-        <button id="rail-toggle" class="icon-btn rail-toggle" type="button" title="Toggle sidebar" aria-label="Toggle sidebar" aria-controls="sidebar"></button>
         <button id="back-btn" class="circle-btn back-btn" type="button" aria-label="Back" hidden></button>
         <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
           <rect x="11" y="2" width="10" height="4"/>
@@ -1188,17 +1225,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"><span id="crumb-current" class="crumb-current" aria-current="page">Home</span></nav>
         <div id="analytics-topbar-view" class="analytics-topbar-view"></div>
       </div>
-      <div class="topbar-right">
-        <button id="refresh-view" class="icon-btn" type="button" title="Refresh dashboard" aria-label="Refresh dashboard"></button>
-        <a id="hosts" class="chip" href="#system" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span></a>
-        <button id="cmd-open" class="circle-btn" type="button" aria-label="Command palette" aria-haspopup="dialog"></button>
-      </div>
       <div id="analytics-topbar-controls" class="analytics-topbar-controls"></div>
-      <a id="snapshot-age" aria-live="polite" href="#system?tab=hosts&target=freshness"></a>
       <div id="sync-line" class="sync-line" aria-hidden="true" hidden></div>
     </header>
     <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
     <button id="shell-reload" class="shell-reload" type="button" hidden>Updated · reload</button>
+    <div class="snapshot-tools">
+      <a id="snapshot-age" aria-live="polite" href="#system?tab=hosts&target=freshness"></a>
+      <div class="snapshot-actions">
+        <button id="rail-toggle" class="icon-btn rail-toggle" type="button" title="Toggle sidebar" aria-label="Toggle sidebar" aria-controls="sidebar"></button>
+        <button id="refresh-view" class="icon-btn" type="button" title="Refresh dashboard" aria-label="Refresh dashboard"></button>
+        <a id="hosts" class="chip" href="#system" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span></a>
+        <button id="cmd-open" class="circle-btn" type="button" aria-label="Command palette" aria-haspopup="dialog"></button>
+      </div>
+    </div>
     <main id="view" class="view"></main>
   </div>
 </div>
@@ -1288,6 +1328,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }, { capture: true });
 
   const proxyAuth = document.documentElement.dataset.auth === "proxy";
+  const readOnlyPreview = document.documentElement?.dataset?.previewReadonly === "1";
+  const apiPrefix = readOnlyPreview && (location.pathname === "/preview" || location.pathname.startsWith("/preview/")) ? "/preview" : "";
   const tokenFragment = location.hash.startsWith("#token=");
   const token = !proxyAuth && tokenFragment ? new URLSearchParams(location.hash.slice(1)).get("token") : null;
   if (tokenFragment) history.replaceState(null, "", location.pathname + location.search);
@@ -1312,7 +1354,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const icons = {
     home: "m3 11 9-8 9 8M5 10v10h5v-6h4v6h5V10",
     decisions: "M3 5h18v14H3z M3 7l9 6 9-6",
-    lanes: "M3 6h18M3 12h18M3 18h18",
+    lanes: "M4 5h4v14H4z M10 5h4v10h-4z M16 5h4v14h-4z",
+    goal: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0z M12 12h.01",
+    flag: "M5 21V4m0 1c5-5 9 5 14 0v10c-5 5-9-5-14 0",
+    pullRequest: "M6 6v12M12 5h3a3 3 0 0 1 3 3v8m-6-11 3-3m-3 3 3 3 M8 4a2 2 0 1 1-4 0 2 2 0 0 1 4 0z M8 20a2 2 0 1 1-4 0 2 2 0 0 1 4 0z M20 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0z",
     more: "M5 12h.01M12 12h.01M19 12h.01",
     factory: "M4 20v-7m5 7V6m6 14v-9m5 9V3",
     adoption: "m3 18 6-7 4 3 8-10m-5 0h5v5",
@@ -1334,6 +1379,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     search: "M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14m5 12 4.5 4.5",
     settings: "m10 3-.7 2.6-1.6.9-2.6-.7-2 3.4 1.9 2v1.6l-1.9 2 2 3.4 2.6-.7 1.6.9.7 2.6h4l.7-2.6 1.6-.9 2.6.7 2-3.4-1.9-2v-1.6l1.9-2-2-3.4-2.6.7-1.6-.9L14 3z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
     refresh: "M20 9a8 8 0 1 0 0 6m0-12v6h-6",
+    info: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 11v5m0-8h.01",
     chev: "m9 6 6 6-6 6",
     down: "m6 9 6 6 6-6",
     appearance: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18m0 0v18",
@@ -1344,6 +1390,27 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       "stroke-width": name === "back" ? "1.5" : "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
     node.append(svg("path", { d: icons[name] }));
     return node;
+  }
+  function pageGlyph(page) {
+    const name = page === "analytics" ? "factory" : page;
+    const glyph = icon(Object.hasOwn(icons, name) ? name : "home");
+    glyph.setAttribute("data-ui-icon", "ostrom");
+    return glyph;
+  }
+  const sectionIcons = new Map([
+    ["Weekly Goal", "goal"], ["Open Decisions", "decisions"], ["Policy Alerts", "risk"],
+    ["Open Friction", "flag"], ["GitHub PRs", "pullRequest"], ["Checkpoints", "waiting"],
+    ["Assigned Agents", "orchestration"], ["Active Runs", "active"], ["Live Workers", "system"], ["Session History", "archived"],
+  ]);
+  function sectionIcon(title) {
+    const name = sectionIcons.get(title);
+    return name ? pageGlyph(name) : null;
+  }
+  function sectionHeading(title, className = "") {
+    const heading = el("h2", title, className);
+    const glyph = sectionIcon(title);
+    if (glyph) heading.prepend(glyph);
+    return heading;
   }
   const analyticsIcons = {
     Cost: ["M15 8.5c-.7-.7-1.6-1-2.7-1-1.5 0-2.5.8-2.5 1.9 0 3 5.4 1.3 5.4 4.4 0 1.2-1.1 2.1-2.8 2.1-1.2 0-2.3-.4-3.1-1.2M12 5.5v13", "circle"],
@@ -1607,7 +1674,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     void globalThis.caches?.keys()
       .then((keys) => Promise.all(keys.filter((key) => key.startsWith("ostrom-")).map((key) => caches.delete(key))))
       .catch(() => {});
-    globalThis.navigator?.serviceWorker?.controller?.postMessage({ type: "PURGE_CACHE" });
+    if (!readOnlyPreview) globalThis.navigator?.serviceWorker?.controller?.postMessage({ type: "PURGE_CACHE" });
     if (broadcast) sessionChannel?.postMessage("ended");
     activeView = undefined;
     refreshGeneration++;
@@ -1674,9 +1741,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       request.referrerPolicy = "same-origin";
       request.body = JSON.stringify(payload);
     }
+    const requestPath = apiPrefix && path.startsWith("/v1/") ? `${apiPrefix}${path}` : path;
     let response;
     try {
-      response = await fetch(path, request);
+      response = await fetch(requestPath, request);
     } catch (error) {
       const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
       throw Object.assign(new Error(timedOut ? "Request timed out. Check your connection and try again."
@@ -2006,11 +2074,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (snapshotAge.textContent !== text) snapshotAge.textContent = text;
     if (snapshotAge.getAttribute("aria-label") !== accessible) snapshotAge.setAttribute("aria-label", accessible);
     snapshotAge.dataset.state = offline ? "offline" : stale.length ? "stale" : "fresh";
-    if (analyticsTopbar?.freshness) {
-      const freshness = offline ? text : elapsed === null ? "" : `Updated ${ago(elapsed)}`;
-      analyticsTopbar.freshness.textContent = freshness;
-      analyticsTopbar.freshness.hidden = !freshness;
-    }
     if (freshnessSheet.open) renderFreshnessSheet(sources);
     activeView?.updateCountdowns?.();
   }
@@ -2089,20 +2152,21 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   byId("refresh-view").append(icon("refresh"));
   byId("refresh-view").addEventListener("click", refreshView);
   function segments(options, selected, change, label, className = "seg") {
-    const controls = group("div", className, ...options.map(([value, name]) => {
+    const items = options.map(([value, name]) => {
       const item = button(name, () => {
-        for (const child of controls.children) child.setAttribute("aria-pressed", String(child === item));
+        for (const child of items) child.setAttribute("aria-pressed", String(child === item));
         change(value);
       });
       item.setAttribute("aria-pressed", String(value === selected));
       return item;
-    }));
+    });
+    const controls = group("div", className, ...items);
     controls.setAttribute("role", "group");
     controls.setAttribute("aria-label", label);
     return controls;
   }
   // Grouped iOS-style sections: a quiet title above a rounded card.
-  const band = (title, ...items) => group("section", "band-group", el("h2", title, "band-title"), group("div", "band", ...items));
+  const band = (title, ...items) => group("section", "band-group", sectionHeading(title, "band-title"), group("div", "band", ...items));
   function kpi(label, value, foot, { href, unit, info, badge, description, target } = {}) {
     const title = group("div", "lineup", el("span", label, "kpi-lbl"));
     const cell = group(href ? "a" : "div", "kpi-cell", title,
@@ -2212,8 +2276,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       item.title = label;
       item.setAttribute("aria-label", label);
       if (page === "analytics") item.dataset.tab = page;
-      const pageIcon = icon(page === "analytics" ? "factory" : page);
-      if (id === "mobile-nav") pageIcon.setAttribute("data-ui-icon", "ostrom");
+      const pageIcon = pageGlyph(page);
       item.append(pageIcon);
       if (id === "mobile-nav") {
         const text = el("span", label, "mobile-tab-label");
@@ -2239,7 +2302,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const moreLinks = Object.fromEntries(secondaryPages.map((page) => {
     const item = link("", `#${page}`);
     const hint = el("span", "", "more-menu-hint");
-    item.append(el("span", routes[page]), hint);
+    item.append(pageGlyph(page), el("span", routes[page]), hint);
     item.addEventListener("click", () => moreMenu.close(true));
     morePopover.append(item);
     return [page, { item, hint }];
@@ -2267,7 +2330,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   const pageTitle = byId("page-title");
   const backButton = byId("back-btn");
-  backButton.append(icon("back"));
+  backButton.append(icon("back"), el("span", "Back"));
   const breadcrumbs = byId("breadcrumbs");
   const crumbCurrent = byId("crumb-current");
   const crumbSeparator = () => {
@@ -2290,7 +2353,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
   });
   function setTitle(title) {
-    pageTitle.textContent = crumbCurrent.textContent = title;
+    const page = view.dataset.page;
+    for (const heading of [pageTitle, crumbCurrent]) {
+      heading.replaceChildren();
+      heading.textContent = title;
+      heading.prepend(pageGlyph(page));
+    }
     document.title = title === "Home" ? "Ostrom" : `${title} · Ostrom`;
   }
   function preference(key) {
@@ -2572,6 +2640,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       draw();
     });
     const controls = group("div", "trend-controls", pickerButton, normalizedButton);
+    const clearChart = entry && button("Clear", () => {
+      trendSelection.clear();
+      for (const key of defaultTrendSeries) trendSelection.add(key);
+      updateFilters(entry, { chart: null });
+      draw();
+    }, "btn-ghost");
+    if (clearChart) {
+      clearChart.setAttribute("aria-label", "Clear chart series");
+      attachFilterClear(entry, { keys: ["scale"], desktop: controls, label: "Chart scale",
+        reset: () => normalizedButton.click() });
+    }
     const legend = group("div", "trend-legend");
     const plot = svg("svg", { class: "trend-plot", viewBox: "0 0 320 220", role: "group",
       "aria-label": "Factory Activity trends. Select a bucket to inspect exact values." });
@@ -2620,6 +2699,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         toggle.style.setProperty("--trend-color", series.color);
         return toggle;
       }));
+      if (clearChart) {
+        clearChart.hidden = active.length === defaultTrendSeries.length && defaultTrendSeries.every((key) => trendSelection.has(key));
+        picker.append(clearChart);
+      }
       legend.replaceChildren(...active.map((series) => {
         const item = group("span", "", el("i", "", "trend-dot"), el("span", series.label));
         item.style.setProperty("--trend-color", series.color);
@@ -2757,7 +2840,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const scale = hundredScale ? 100 : 1;
       const value = percent(current / scale);
       if (mode !== "detail" || !hasTarget) return value;
-      if (hundredScale && target === 100) return current >= 70 ? `${value} · on track` : value;
+      if (hundredScale && target === 100) return !goal.completedAt && current >= 70 ? `${value} · on track` : value;
       return `${value} · target ${percent(target / scale)}`;
     }
 
@@ -2768,6 +2851,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return `${mode === "detail" && withName ? `${name} · ` : ""}${value}${label ? ` ${label}` : ""}`;
   }
   function goalAge(goal) {
+    if (goal?.completedAt) {
+      const { timestamp, relative } = observedAge(goal.completedAt);
+      return pill(timestamp === null ? "Completed" : `Completed ${relative}`, "good");
+    }
     const elapsed = Date.now() - Date.parse(goal?.updatedAt);
     return elapsed > dayMs ? pill(`Updated ${ago(elapsed)} · stale`, "warn") : null;
   }
@@ -2876,6 +2963,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         void reload();
       }
     }, "seg wide");
+    attachFilterClear(entry, { keys: ["range", "from", "to"], picker: controls.picker,
+      desktop: controls.desktop, label: "Factory time range", reset: () => controls.choose("7d") });
     topbarMenu(controls.picker);
     target.append(controls.desktop, custom, output);
   }
@@ -3310,8 +3399,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         : pending.length > 1 ? `${number(pending.length)} things need you` : "Nothing needs you";
       const delivery = data.goalsDone === "—" && data.prsMerged === "—" ? "No delivery data today"
         : `${data.goalsDone} goals done · ${data.prsMerged} PRs merged today`;
+      const heading = el("h2");
+      heading.textContent = headline;
       const nextHero = group("section", "pulse-hero",
-        group("div", "pulse-verdict", pulseIcon(tone), group("div", "", el("h2", headline),
+        group("div", "pulse-verdict", pulseIcon(tone), group("div", "", heading,
           ...(pending.length ? [] : [el("p", laneIssues.length ? delivery : `${delivery} · all lanes clear`)]))));
       if (pending.length) nextHero.append(group("ul", "pulse-decisions", ...pending.map(pulseDecisionRow)));
       if (laneIssues.length) {
@@ -3681,18 +3772,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const desktopJump = jump();
     const phoneJump = jump();
     const info = button("", () => openFreshnessSheet(info), "analytics-info-btn");
-    info.append(icon("waiting"), el("span", "Freshness", "system-freshness-label"));
+    info.append(icon("info"));
     info.setAttribute("aria-label", "Source freshness");
     info.setAttribute("aria-haspopup", "dialog");
     info.setAttribute("aria-controls", "freshness-sheet");
-    analyticsTopbarView.append(picker.control);
-    analyticsTopbarControls.append(phoneJump, info);
+    analyticsTopbarView.append(picker.control, info);
+    analyticsTopbarControls.append(phoneJump);
     analyticsTopbar = { trigger: picker.trigger, close: () => picker.close(false) };
-    target.append(group("div", "system-switch", tabs, desktopJump), output);
+    const systemSwitch = group("div", "system-switch", tabs, desktopJump);
+    attachFilterClear(entry, { keys: ["tab"], picker, desktop: systemSwitch, label: "System section", reset: () => select("hosts") });
+    target.append(systemSwitch, output);
     const targetId = hashParams(entry.hash).get("target");
     select(targetId?.startsWith("alert:") ? "alerts" : selection(entry, "tab", sections.map(([key]) => key)), false);
     digestWindow = selection(entry, "window", ["01:00Z", "13:00Z", "weekly"]);
-    digestWindowExplicit = hashParams(entry.hash).has("window");
+    digestWindowExplicit = hashParams(entry.hash).has("window") && digestWindow !== defaultDigestWindow();
     const markdown = el("pre", "", "digest-markdown");
     let renderedWindow;
     let copying = false;
@@ -3730,14 +3823,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     setCopyButtons(true);
     const windows = responsiveSegments("digest-window-menu", "Digest window",
       ["01:00Z", "13:00Z", "weekly"].map((value) => [value, value]), digestWindow, (value) => {
-        if (value === digestWindow && renderedWindow === value) return;
-        digestWindowExplicit = true;
+        const changed = value !== digestWindow;
+        digestWindowExplicit = value !== defaultDigestWindow();
         digestWindow = value;
         updateFilters(entry, { window: value });
-        digestStatus.textContent = "Loading digest…";
-        setCopyButtons(true);
-        void reload();
+        if (changed || renderedWindow !== value) {
+          digestStatus.textContent = "Loading digest…";
+          setCopyButtons(true);
+          void reload();
+        }
       });
+    attachSegmentClear(entry, "window", windows);
     const preview = el("p", "", "muted");
     const reader = group("details", "", el("summary", "View full digest"), markdown);
     output.dataset.skeleton = "bands";
@@ -3798,10 +3894,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
   }
 
+  const spendStaleAfterMs = 6 * 60 * 60 * 1000;
   function spendObservationLabel(spend, at = spend?.observedAt, now = Date.now()) {
     const observed = Date.parse(at);
     if (!Number.isFinite(observed)) return spend?.rollupPaused ? "rollup paused" : "";
-    const age = spend?.rollupPaused ? ", rollup paused" : now - observed > 6 * 60 * 60 * 1000 ? " · stale" : "";
+    const age = spend?.rollupPaused ? ", rollup paused" : now - observed > spendStaleAfterMs ? " · stale" : "";
     return `as of ${utcMinute(at)}${age}`;
   }
   function spendAmount(spend) {
@@ -4196,17 +4293,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   };
   const spendRollupMissing = (at) => `Unavailable${at ? ` · last rollup ${timestamp(at)}` : ""}`;
   function todayMetered(factory, now = Date.now()) {
+    const spendZone = todaySpendZone(factory);
+    const today = zoneDay(now, spendZone);
+    const observedAt = factory.spend?.todayObservedAt;
+    if (factory.todaySpendDate && factory.todaySpendDate !== today) return null;
     const todaySpend = factory.todayPricedUsd !== undefined ? factory.todayPricedUsd : (() => {
       const spendRows = factory.spendSeries ?? factory.series;
-      const spendZone = todaySpendZone(factory);
-      const today = zoneDay(now, spendZone);
       const todayRows = factory.granularity === "hour"
         ? spendRows.filter((row) => zoneDay(bucketTime(row.bucket), spendZone) === today)
         : spendRows.filter((row) => row.bucket === today);
       return todayRows.some((row) => Number.isFinite(row.pricedUsd))
         ? todayRows.reduce((total, row) => total + (row.pricedUsd ?? 0), 0) : null;
     })();
-    const rollupAt = meteredRollupAt(factory.spend?.todayObservedAt);
+    const rollupAt = meteredRollupAt(observedAt);
     return Number.isFinite(todaySpend) && !(todaySpend === 0 && rollupAt === undefined) ? todaySpend : null;
   }
   function todaySpendZone(factory) {
@@ -4271,8 +4370,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const exactShare = Number.isFinite(exactCoverage) ? `${number(exactCoverage)}% exact-priced` : null;
     const spendZone = factory.spendTimeZone ?? factory.timeZone ?? "UTC";
     const rangeLabel = factory.range === "today" ? "Today" : factory.range === "custom" ? "selected range" : factory.range;
-    const todayObservation = spendObservationLabel(spend, spend.todayObservedAt ?? null);
-    const rangeObservation = spendObservationLabel(spend);
+    const now = Date.now();
+    const todayObservation = spendObservationLabel(spend, spend.todayObservedAt ?? null, now);
+    const rangeObservation = spendObservationLabel(spend, spend.observedAt, now);
     const rangeScope = [rangeLabel, spendZone, rangeObservation].filter(Boolean).join(" · ");
     const digestWindow = digest?.dateUtc ? `${digest.dateUtc} UTC` : "UTC digest day";
     const digestTime = digest?.generatedAtUtc ? ` · report generated ${timestamp(digest.generatedAtUtc)}` : "";
@@ -4280,15 +4380,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const digestScope = [`${digestWindow}${digestTime} · List-price estimate including proxy, range and subscription pricing`, digestLabel].filter(Boolean).join(" · ");
     const priorAverage = "Values in parentheses are daily averages over the prior 7 UTC days.";
     const delta = cost.completeDelta === undefined && prior.length ? delivery.completeDelta : null;
-    const costDelta = comparing ? cost.completeDelta ?? delta : null;
+    const reportedCostDelta = cost.completeDelta ?? delta;
+    const comparableCost = reportedCostDelta?.comparisonBasis === "same_time_yesterday"
+      ? reportedCostDelta.completeHours > 0 : reportedCostDelta?.completeDays > 0;
+    const costDelta = comparing && comparableCost ? reportedCostDelta : null;
     const coverage = digest?.pricingCoverage?.pricedPct;
     const pricedShare = Number.isFinite(coverage) ? coverage / 100 : Number.isFinite(spend.unpricedShare) ? 1 - spend.unpricedShare : null;
-    const periodBadge = (key, priorKey) => comparing ? completeDayBadge(costDelta, key, priorKey, true)
-      ?? pill(Number.isFinite(costDelta?.[priorKey]) ? `${money(costDelta[priorKey])} prior` : "No prior period") : null;
+    const periodBadge = (value, key, priorKey) =>
+      Number.isFinite(value) && costDelta && spend.pricedUsd === costDelta.pricedUsd && value === costDelta[key]
+        ? completeDayBadge(costDelta, key, priorKey, true) : null;
     const pricingBadge = !comparing ? null : Number.isFinite(coverage)
       ? coverageBadge(coverage, digest.pricingCoverage.prev7dPricedPct, " (7d)")
-      : coverageBadge((costDelta?.pricedShare ?? NaN) * 100, (costDelta?.priorPricedShare ?? NaN) * 100,
-        costDelta ? costDelta.comparisonBasis === "same_time_yesterday" ? " (vs yest.)" : ` vs prior ${costDelta.completeDays}d` : "");
+      : costDelta && pricedShare === costDelta.pricedShare && Number.isFinite(costDelta.priorPricedShare)
+        ? coverageBadge(pricedShare * 100, costDelta.priorPricedShare * 100,
+          costDelta.comparisonBasis === "same_time_yesterday" ? " (vs yest.)" : ` vs prior ${costDelta.completeDays}d`) : null;
     const comparisonZone = factory.spendTimeZone === "UTC" || delivery.priorRange?.spendTimeZone === "UTC"
       ? "UTC" : zoneLabel(factory.timeZone, factory.timeZoneOffset);
     const drivers = (entries, name) => (entries ?? []).map((entry) => {
@@ -4302,27 +4407,32 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const quota = digest?.antigravityQuota;
     const plan = digest || estimate.planSpend?.observedAt ? estimate.planSpend : null;
     const planObservation = plan ? spendObservationLabel(estimate, plan.observedAt ?? digest?.generatedAtUtc ?? null) : "";
-    const todaySpend = todayMetered(factory);
+    const todaySpend = todayMetered(factory, now);
     const rangeSpend = spend.pricedUsd;
     const spendRows = factory.spendSeries ?? rows;
     const compareToday = comparing && todaySpend !== null
-      ? factory.range === "today" && spendZone === todaySpendZone(factory) && money(todaySpend) === money(costDelta?.pricedUsd)
+      ? factory.range === "today" && rangeSpend !== null && spendZone === todaySpendZone(factory) && todaySpend === costDelta?.pricedUsd
         ? completeDayBadge(costDelta, "pricedUsd", "priorPricedUsd", true)
-        : todaySpendZone(factory) === "UTC" && money(todaySpend) === money(cost.todayCompare?.currentUsd)
+        : todaySpendZone(factory) === "UTC" && todaySpend === cost.todayCompare?.currentUsd
           ? todaySpendBadge(cost.todayCompare) : null
       : null;
-    const costMissingLabel = [rangeSpend === null ? "" : costPerGoalMissingReason(spend), rangeObservation].filter(Boolean).join(" · ");
+    const unitCost = (label, key, priorKey, missingReason, options = {}) => {
+      const amount = rangeSpend === null ? null : spend[key];
+      const detail = amount == null ? [rangeSpend === null ? "" : missingReason, rangeObservation].filter(Boolean).join(" · ")
+        : `Exact-priced spend · ${rangeScope}`;
+      return kpi(label, spendMoney(amount), detail, { ...options, badge: periodBadge(amount, key, priorKey) });
+    };
     return [
       analyticsKpis(
         kpi("Today's spend", spendMoney(todaySpend),
-          [todaySpend === null ? "" : todaySpendScope(factory), todayObservation].filter(Boolean).join(" · "), { target: "spend", badge: compareToday }),
+          [todaySpend === null ? "" : todaySpendScope(factory, now), todayObservation].filter(Boolean).join(" · "), { target: "spend", badge: compareToday }),
         kpi("Metered Spend", spendMoney(rangeSpend), rangeSpend === null
           ? [rangeLabel, spendZone, rangeObservation].filter(Boolean).join(" · ")
           : `Exact-priced only · ${rangeScope}`,
-          { badge: rangeSpend === null ? null : periodBadge("pricedUsd", "priorPricedUsd") }),
-        kpi("Cost per goal done", spendMoney(spend.costPerGoalDone),
-          rangeSpend === null || spend.costPerGoalDone == null ? costMissingLabel : `Exact-priced spend · ${rangeScope}`,
-          { target: "cost-per-goal", badge: rangeSpend === null ? null : periodBadge("costPerGoalDone", "priorCostPerGoalDone") }),
+          { badge: periodBadge(rangeSpend, "pricedUsd", "priorPricedUsd") }),
+        unitCost("Cost per goal done", "costPerGoalDone", "priorCostPerGoalDone",
+          costPerGoalMissingReason(spend), { target: "cost-per-goal" }),
+        unitCost("Cost per merged PR", "costPerMergedPr", "priorCostPerMergedPr", "No merged PRs in this range"),
         kpi("Pricing Coverage", pricedShare === null ? "Unavailable" : percent(pricedShare), Number.isFinite(coverage)
           ? `Of all digest tokens priced by any method${exactShare ? ` · ${exactShare}` : ""} · ${digestWindow}${digestLabel ? " · " + digestLabel : ""}`
           : pricedShare === null ? "" : `Of all recorded steps priced · ${rangeScope}`, { badge: pricedShare === null ? null : pricingBadge })),
@@ -4509,15 +4619,26 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           link("Published posts ›", "#adoption/post", "link-more")))),
     ];
   }
+  function setMenuItem(item) {
+    item.tabIndex = -1;
+    if (!item.getAttribute("role")) item.setAttribute("role", "menuitem");
+  }
+  function addPickerClear(picker, reset) {
+    const clear = button("Clear", () => {
+      picker.close(true);
+      reset();
+    });
+    setMenuItem(clear);
+    picker.items.push(clear);
+    picker.menu.append(clear);
+    return clear;
+  }
   function bindMenu(trigger, menu, items, selectedIndex) {
     trigger.setAttribute("aria-haspopup", "menu");
     trigger.setAttribute("aria-expanded", "false");
     trigger.setAttribute("aria-controls", menu.id);
     menu.hidden = true;
-    for (const item of items) {
-      item.tabIndex = -1;
-      if (!item.getAttribute("role")) item.setAttribute("role", "menuitem");
-    }
+    for (const item of items) setMenuItem(item);
     const visibleItems = () => items.filter(({ hidden }) => !hidden);
     const contains = (node) => trigger.contains(node) || menu.contains(node);
     let outside;
@@ -4593,16 +4714,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return { control, trigger, close, items, menu, select(key) {
       selectedIndex = options.findIndex(([value]) => key === value);
       const selectedName = options[selectedIndex][1];
-      selectedLabel.textContent = title ?? selectedName;
-      if (title) trigger.setAttribute("aria-label", `${title} · ${selectedName}`);
+      selectedLabel.textContent = title ? `${title} · ${selectedName}` : selectedName;
+      if (title) trigger.setAttribute("aria-label", selectedLabel.textContent);
       items.forEach((item, index) => {
         if (index === selectedIndex) item.setAttribute("aria-current", "true");
         else item.removeAttribute("aria-current");
       });
     } };
   }
-  function phoneMenu(id, label, options, selected, choose, { view = false } = {}) {
-    const picker = analyticsMenu(id, label, view ? "analytics-picker-btn" : "analytics-range-btn", options, choose);
+  function phoneMenu(id, label, options, selected, choose, { view = false, title } = {}) {
+    const picker = analyticsMenu(id, label, view ? "analytics-picker-btn" : "analytics-range-btn", options, choose, undefined, title);
     picker.control.className += " phone-only";
     picker.trigger.setAttribute("aria-label", label);
     picker.select(selected);
@@ -4633,7 +4754,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const desktop = segments(options, selected, choose, label, className);
     desktop.className += " desktop-only";
     const picker = phoneMenu(id, label, options, selected, choose);
-    return { desktop, picker, select };
+    return { desktop, picker, select, choose };
   }
   function filterHeader(title, id, label, panel) {
     panel.id = id;
@@ -4676,6 +4797,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const analyticsFreshness = analyticsTabs.map(() => cardFreshness());
     const content = analyticsTabs.map(() => group("div", "analytics-body"));
     const slots = analyticsTabs.map(() => el("div", "", "analytics-control-slot"));
+    const qualityControls = group("div", "lineup analytics-quality-filter");
     const tabs = [];
     const panels = analyticsTabs.map(([label, question], index) => {
       const id = `analytics-${label.toLowerCase()}`;
@@ -4689,7 +4811,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       tabList.append(tab);
       const panel = group("section", "analytics-panel",
         el("p", question, "muted analytics-intro"), analyticsFreshness[index],
-        ...(index < 3 ? [slots[index]] : []), content[index]);
+        ...(index < 3 ? [slots[index]] : []), ...(index === 2 ? [qualityControls] : []), content[index]);
       analyticsFreshness[index].classList.add("analytics-intro");
       panel.id = id;
       panel.tabIndex = 0;
@@ -4700,12 +4822,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     function selectTab(index, scroll = false) {
       const changed = state.active !== index;
       state.active = index;
-      if (scroll && changed && hashParams(entry.hash).has("filter")) {
-        // Remount when leaving a filtered Quality view so returning to Quality restores its full content.
-        updateFilters(entry, { tab: tabKeys[index], filter: null }, "#analytics");
-        renderPage(true);
-        return;
-      }
       if (scroll && changed) updateFilters(entry, { tab: tabKeys[index] }, "#analytics");
       tabs.forEach((tab, tabIndex) => {
         const chosen = tabIndex === index;
@@ -4732,6 +4848,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       tabs[index].focus({ preventScroll: true });
     });
     let data;
+    let lastTodaySpend;
     let comparable = false;
     function toggleCompare() {
       state.compare = !state.compare;
@@ -4772,19 +4889,36 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const range = segments(analyticsRanges, state.range, selectRange, "Analytics time range");
     const tabMenu = analyticsMenu("analytics-mobile-tabs", "Analytics tab", "analytics-picker-btn",
-      analyticsTabs.map(([label], index) => [index, label]), (key) => selectTab(key, true));
+      analyticsTabs.map(([label], index) => [index, label]), (key) => selectTab(key, true), undefined, routes.analytics);
+    tabMenu.control.classList.add("analytics-page-picker");
     const rangeMenu = analyticsMenu("analytics-mobile-ranges", "Analytics time range", "analytics-range-btn", analyticsRanges, (key) => {
       selectRange(key);
       if (key === "custom") window.scrollTo(0, 0);
     }, rangeCompare);
     rangeMenu.select(state.range);
+    function resetRange() {
+      const { range: defaultRange, compare: defaultCompare } = surfaceFilters(entry.hash)[1];
+      state.compare = defaultCompare === "on";
+      for (const input of custom.querySelectorAll("input")) input.value = "";
+      selectRange(defaultRange);
+      updateFilters(entry, { range: null, compare: null, from: null, to: null });
+      renderRangePanels();
+    }
+    const qualityOptions = [["all", "All"], ["failing", "Failing open PRs"]];
+    const qualityFilters = responsiveSegments("analytics-quality-filter-menu", "Quality filter", qualityOptions,
+      selection(entry, "filter", qualityOptions.map(([key]) => key)), (filter) => {
+        updateFilters(entry, { filter });
+        renderQuality();
+      });
+    qualityFilters.picker.trigger.className = "filter-toggle";
+    attachSegmentClear(entry, "filter", qualityFilters);
+    qualityControls.append(qualityFilters.picker.control, qualityFilters.desktop);
     const infoQuestion = el("p");
     const infoFreshness = cardFreshness();
-    const snapshotFreshness = el("p", "", "analytics-snapshot-age");
-    snapshotFreshness.hidden = true;
     const info = group("div", "analytics-info-popover", infoQuestion, infoFreshness);
     info.id = "analytics-mobile-info";
-    const infoButton = button("About", () => toggleInfo(info.hidden), "analytics-info-btn");
+    const infoButton = button("", () => toggleInfo(info.hidden), "analytics-info-btn");
+    infoButton.append(pageGlyph("info"));
     infoButton.setAttribute("aria-label", "About this tab");
     infoButton.setAttribute("aria-controls", info.id);
     let infoEvents;
@@ -4810,19 +4944,24 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       infoFreshness.hidden = freshness.hidden;
       Object.assign(infoFreshness.dataset, freshness.dataset);
       infoFreshness.textContent = freshness.textContent;
-      info.replaceChildren(infoQuestion, snapshotFreshness, infoFreshness, ...[...content[state.active].querySelectorAll(".analytics-meta-note")]
+      info.replaceChildren(infoQuestion, infoFreshness, ...[...content[state.active].querySelectorAll(".analytics-meta-note")]
         .map(({ textContent }) => analyticsMetaNote(textContent)));
     }
     toggleInfo(false);
-    analyticsTopbarView.append(tabMenu.control);
-    analyticsTopbarControls.append(rangeMenu.control, infoButton, info);
-    analyticsTopbar = { trigger: tabMenu.trigger, freshness: snapshotFreshness, close() {
+    analyticsTopbarView.append(tabMenu.control, infoButton, info);
+    analyticsTopbarControls.append(rangeMenu.control);
+    analyticsTopbar = { trigger: tabMenu.trigger, close() {
       tabMenu.close(false);
       rangeMenu.close(false);
       toggleInfo(false);
     } };
     target.append(switcher, body);
-    controls.append(group("div", "analytics-range", range, compare), custom);
+    const desktopRange = group("div", "analytics-range", range, compare);
+    attachFilterClear(entry, { keys: ["range", "compare", "from", "to"], picker: rangeMenu, desktop: desktopRange,
+      label: "Analytics time range", reset: resetRange });
+    attachFilterClear(entry, { keys: ["tab"], picker: tabMenu, desktop: switcher, label: "Analytics tab",
+      reset: () => selectTab(0, true) });
+    controls.append(desktopRange, custom);
     selectTab(state.active);
     function setRange(options) {
       if (sameData(state.options, options)) return;
@@ -4840,13 +4979,23 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const prior = state.compare && comparable ? priorRange.series : [];
       updateCompare();
       const rows = analyticsBuckets(factory, dashboard.generatedAt);
-      const detailsOpen = content[1].querySelector("details")?.open ?? false;
+      const detailsOpen = content[1].querySelector(".data-health")?.open ?? false;
       content[0].replaceChildren(...analyticsDelivery(factory, summary.delivery, rows, prior, deliverySelection));
       const costPrior = factory.spendSeries || (priorRange?.spendTimeZone && priorRange.spendTimeZone !== factory.spendTimeZone)
         ? [] : prior;
       content[1].replaceChildren(...analyticsCost(factory, summary, dashboard, rows, costPrior, costSelection, state.compare, semonResult));
-      content[1].querySelector("details").open = detailsOpen;
+      content[1].querySelector(".data-health").open = detailsOpen;
       updateInfo();
+    }
+    function renderQuality() {
+      if (!data) return;
+      const [factory, summary, dashboard, , semonResult] = data;
+      const failing = (dashboard.githubPrs ?? []).filter(({ isDraft, mergedCheckedAt, rollupState }) =>
+        !isDraft && !mergedCheckedAt && (rollupState === "failure" || rollupState === "error"));
+      const failures = opsBand("Failing Open PRs", prRows(failing, "quality"), "No failing open PRs.");
+      drillTarget(failures.querySelector("h2"), "failing-prs");
+      const quality = analyticsQuality(factory, summary.quality, dashboard, semonResult);
+      content[2].replaceChildren(...(selection(entry, "filter") === "failing" ? [failures] : [...quality, failures]));
     }
     const reload = load(body, () => {
       const summaryPath = viewerPath("/v1/analytics/summary", state.options.range === "7d" ? {} : state.options);
@@ -4854,24 +5003,21 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         readSemonAnalytics()]);
     }, (result) => {
       const [factory, summary, dashboard, adoption, semonResult] = result;
-      if (data && sameData(data[0], factory) && sameData(data[1], summary)
+      const todaySpend = todayMetered(factory);
+      if (data && lastTodaySpend === todaySpend && sameData(data[0], factory) && sameData(data[1], summary)
         && sameData(data[2].spend, dashboard.spend) && sameData(data[2].sourceFreshness, dashboard.sourceFreshness)
         && data[2].hasSemonDigest === dashboard.hasSemonDigest
         && sameData(data[2].hostMetrics?.semonMaterializeDaemon, dashboard.hostMetrics?.semonMaterializeDaemon)
         && sameData(data[3], adoption) && sameData(data[4], semonResult)) return;
       data = result;
+      lastTodaySpend = todaySpend;
       showFactoryFreshness(analyticsFreshness[0], factory.sourceFreshness);
       const estimateAt = spendEstimateAt(dashboard.spend);
       showCardFreshness(analyticsFreshness[1], "Semon", estimateAt ?? summary.cost.digest?.generatedAtUtc);
       showFactoryFreshness(analyticsFreshness[2], factory.sourceFreshness, true);
       const source = cardSource(adoption.sourceFreshness, "adoption");
       showCardFreshness(analyticsFreshness[3], "Adoption collectors", source?.lastSuccessAt, adoptionFreshnessThresholdMs, source?.status);
-      const failing = (dashboard.githubPrs ?? []).filter(({ isDraft, mergedCheckedAt, rollupState }) =>
-        !isDraft && !mergedCheckedAt && (rollupState === "failure" || rollupState === "error"));
-      const failures = opsBand("Failing Open PRs", prRows(failing, "quality"), "No failing open PRs.");
-      drillTarget(failures.querySelector("h2"), "failing-prs");
-      const quality = analyticsQuality(factory, summary.quality, dashboard, semonResult);
-      content[2].replaceChildren(...(selection(entry, "filter") === "failing" ? [failures] : [...quality, failures]));
+      renderQuality();
       content[3].replaceChildren(...analyticsAdoption(adoption, summary.adoption, adoptionSelection));
       renderRangePanels();
       if (body.children[0] !== panels[0]) body.replaceChildren(...panels);
@@ -5176,7 +5322,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const reading = itemId !== undefined;
     const statuses = ["pending", "deferred", "resolved", "reminders", "all"];
     let tab = itemKind === "reminder" ? "reminders" : selection(entry, "status", statuses) ?? "pending";
-    const laneFilter = selection(entry, "lane");
+    let laneFilter = selection(entry, "lane");
     let selected = itemId;
     let historyPage = entry?.historyPage ?? 0;
     let decisions;
@@ -5194,12 +5340,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       selected = undefined;
       renderInbox();
     }, "seg wide");
-    if (!reading) {
+    const header = group("div", "inbox-head", folderControls.desktop);
+    if (!reading && entry) {
       folderControls.picker.trigger.className = "analytics-picker-btn";
       topbarMenu(folderControls.picker, true);
-    }
-    const header = group("div", "inbox-head", folderControls.desktop);
-    target.append(header, inbox);
+      attachSegmentClear(entry, "status", folderControls);
+      const laneReset = group("div", "lineup inbox-lane-filter");
+      attachFilterClear(entry, { keys: ["lane"], desktop: laneReset, label: "Decision lane", reset: () => {
+        laneFilter = "";
+        updateFilters(entry, { lane: null });
+        selected = undefined;
+        renderInbox();
+      } });
+      target.append(header, laneReset, inbox);
+    } else target.append(header, inbox);
     inbox.classList.toggle("reading", reading);
 
     function turnHistoryPage(offset) {
@@ -5304,7 +5458,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
   }
 
-  const laneLabels = { active: "Active", waiting: "Waiting", risk: "At Risk", paused: "Paused", archived: "Archived" };
   const planFor = (goal) => Array.isArray(goal?.weeklyPlan) ? goal.weeklyPlan[0] : goal?.weeklyPlan;
   const asList = (value) => Array.isArray(value) ? value : value == null ? [] : [value];
   const firstText = (...values) => values.find((value) => typeof value === "string" && value.trim())?.trim();
@@ -5325,11 +5478,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       idle: active.filter(({ blocker, live }) => !blocker && !live.length),
     };
   }
-  function laneState(lane, goal, alerts, waiting) {
-    if (lane.status === "paused" || lane.status === "archived") return lane.status;
+  function goalStatus(goal, scopedAlerts) {
+    if (goal?.completedAt) return { label: "Completed", tone: "good" };
+    if (!goal) return { label: "No goal", tone: "" };
     const plan = planFor(goal);
-    if (alerts || (!goal?.completedAt && [...asList(plan?.blocker), ...asList(plan?.blockers)].some(Boolean))) return "risk";
-    return waiting ? "waiting" : "active";
+    const atRisk = scopedAlerts.some(isOwnerAlert) || [...asList(plan?.blocker), ...asList(plan?.blockers)].some(Boolean);
+    return atRisk ? { label: "At risk", tone: "warn" } : { label: "In progress", tone: "good" };
   }
   function goalProgress(goal) {
     const fill = el("div", "", "bar-fill");
@@ -5344,9 +5498,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const nodes = [];
     if (goal) {
       // Approval is only worth a badge when present; a missing approval is the normal state and was noise on every goal.
-      const stale = goalAge(goal);
+      const stale = goal.completedAt ? null : goalAge(goal);
       nodes.push(group("div", "lineup", pill(`Week of ${goal.weekStart}`),
-        ...(goal.approvedDecisionId ? [pill("Approved", "good")] : []), ...(goal.completedAt ? [pill("Done", "good")] : []),
+        ...(goal.approvedDecisionId ? [pill("Approved", "good")] : []),
         ...(stale ? [stale] : [])));
       const progress = goalMetric(goal, true);
       if (progress) nodes.push(note(progress));
@@ -5659,12 +5813,34 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return group("div", "fleet-attention-copy", el("p", summary),
       group("p", "fleet-warn lineup", el("span", label), ...(at ? [age(at)] : [])));
   }
-  function cleanGoalStatement(statement) {
-    return (statement ?? "").trim()
-      .replace(/^(?:\[[^\]\n]+\]\s*|[^:\n]{0,100}\b(?:stretch OKR|(?:weekly )?objective)[^:\n]*:\s*|Portfolio[^\n]*?(?::|\.\s+)\s*)+/i, "")
+  function cleanGoalStatement(statement, references = []) {
+    const extract = (reference) => { references.push(reference); return ""; };
+    const prose = (statement ?? "").trim()
+      .replace(/^(?:\[[^\]\n]+\]\s*)+/u, (prefix) => {
+        for (const label of prefix.matchAll(/\[([^\]]+)\]/g)) references.push(label[1]);
+        return "";
+      })
+      .replace(/\s*\(\s*([a-f0-9]{6,}:\d[\d,\-–]*(?:\s*,\s*(?:[a-f0-9]{6,}:)?\d[\d,\-–]*)*)\s*\)|\b([a-f0-9]{6,}:\d[\d,\-–]*)/gi,
+        (_, list, id) => extract(list ?? id))
       .trim();
+    const text = prose.replace(/^(?:(?:(?:Weekly )?objective|Portfolio(?: [a-z]{3})?):\s+(?=[\p{L}\p{N}]))+/iu, "");
+    if (text.includes("#") && /^[\s\p{P}\p{S}]*$/u.test(text.replace(/#\d+(?:[-–]\d+)?/g, ""))) {
+      return extract(text);
+    }
+    return text;
   }
-  const shortGoalTitle = (statement) => cleanGoalStatement(firstText(statement)).replace(/\s*\(KR\d+\b[^)]*\)/gi, "").trim();
+  function shortGoalTitle(statement) {
+    const title = cleanGoalStatement(firstText(statement)).split(/\s*:\s*(?=\(KR\d+\b)/i, 1)[0]
+      .replace(/\s*\(KR\d+\b[^)]*\)/gi, "").trim();
+    return /[\p{L}\p{N}]/u.test(title) ? title : "";
+  }
+  function extractGoalTitleAndRefs(goal, plan) {
+    const references = [];
+    const statement = cleanGoalStatement(goal?.statement, references);
+    const objective = cleanGoalStatement(firstText(plan?.objective), references);
+    const title = shortGoalTitle(objective) || shortGoalTitle(statement);
+    return { title: title || "Weekly goal (title not provided)", statement, objective, references: [...new Set(references)] };
+  }
   function goalKeyResults(goal, plan, statement) {
     const results = new Map();
     const isScore = (value) => Number.isFinite(value)
@@ -5717,9 +5893,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function laneGoalContent(goal, lane, openGoals) {
     const plan = decodeDetail(goal.weeklyPlan);
-    const statement = cleanGoalStatement(goal.statement);
-    const narrative = cleanGoalStatement(firstText(plan?.objective)) || statement || "Weekly goal";
-    const headline = shortGoalTitle(narrative) || "Weekly goal";
+    const { title, statement, objective: plannedObjective, references } = extractGoalTitleAndRefs(goal, plan);
     const keyResults = goalKeyResults(goal, plan, statement);
     const remaining = keyResults.length - 3;
     const milestones = asList(plan?.milestones);
@@ -5730,21 +5904,24 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const content = el("div", "", "goal-content");
     content.id = `lane-goal-${lane.slug}`;
     const objective = button("", toggle, "goal-objective");
-    const objectiveText = el("span");
-    objective.append(objectiveText, icon("down"));
+    objective.append(el("span", title), icon("down"));
     const more = remaining > 0 ? button("", toggle, "goal-more") : null;
     const milestoneSummary = !keyResults.length && progress ? button(progress, toggle, "goal-more") : null;
     function setOpen(expanded) {
       if (expanded) openGoals.add(lane.slug);
       else openGoals.delete(lane.slug);
-      objectiveText.textContent = expanded ? narrative : headline;
       const visible = expanded ? keyResults : keyResults.slice(0, 3);
       const children = [];
       if (visible.length) children.push(goalResultList(visible, expanded));
       if ((expanded && (milestones.length || planItems.length)) || (!expanded && !keyResults.length && planItems.length)) {
         children.push(group("ul", "goal-plan", ...[...milestones, ...planItems].map((item) => group("li", "", detailValue(item)))));
       }
-      if (expanded && statement && narrative !== statement) children.push(el("p", statement, "prewrap"));
+      if (expanded) {
+        for (const text of new Set([plannedObjective, statement])) {
+          if (text && text !== title) children.push(el("p", text, "prewrap"));
+        }
+        if (references.length) children.push(note(`References: ${references.join(" · ")}`));
+      }
       content.replaceChildren(...children);
       content.hidden = !children.length;
       for (const control of [objective, more, milestoneSummary].filter(Boolean)) {
@@ -5765,8 +5942,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function fleetCard(entry) {
     const { lane, goal, blocker } = entry;
     const plan = decodeDetail(goal?.weeklyPlan);
-    const statement = cleanGoalStatement(goal?.statement);
-    const headline = shortGoalTitle(plan?.objective) || shortGoalTitle(statement);
+    const { title, statement } = extractGoalTitleAndRefs(goal, plan);
     const keyResults = goal ? goalKeyResults(goal, plan, statement).slice(0, 3) : [];
     const current = fleetCurrent(entry);
     const status = current?.status === "running" ? "Running" : current?.status === "waiting"
@@ -5781,7 +5957,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         pill(status, current?.status === "waiting" ? "warn" : status === "Running" ? "good" : ""),
         ...(staleGoal ? [staleGoal] : []),
         ...(alertCount ? [pill(`${number(alertCount)} ${alertCount === 1 ? "alert" : "alerts"}`, "warn")] : []))),
-      el("p", headline, "fleet-card-goal"),
+      el("p", goal ? title : "", "fleet-card-goal"),
       group("div", "fleet-card-progress", el("strong", progress), ...(keyResults.length ? [goalResultList(keyResults)] : [])),
       el("p", next ? `${blocker ? blocker.label : "Next"} · ${next}` : "No next step recorded", "fleet-meta fleet-card-next"));
     return card;
@@ -6018,22 +6194,24 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         } else select(key);
       });
 
-    const reset = () => {
-      mobileTabs.close(true);
+    const resetTab = button("Clear", () => select(initialTab), "btn-ghost desktop-only");
+    resetTab.setAttribute("aria-label", "Clear session tab");
+    const resetStatus = button("Clear", () => {
+      scope = defaultScope;
+      select("history");
+    }, "btn-ghost");
+    resetStatus.setAttribute("aria-label", "Clear history status");
+    historyFilters.append(resetStatus);
+    const resetPhone = addPickerClear(mobileTabs, () => {
       scope = defaultScope;
       select(initialTab);
-    };
-    const resetDesktop = button("Reset", reset, "btn-ghost filter-reset desktop-only");
-    const resetPhone = button("Reset", reset, "btn-ghost filter-reset phone-only");
-    resetPhone.setAttribute("role", "menuitem");
-    resetPhone.tabIndex = -1;
-    mobileTabs.items.push(resetPhone);
-    mobileTabs.menu.append(resetPhone);
+    });
     function select(key, persist = true) {
       selected = key;
       page = 0;
-      const changed = key !== initialTab || scope !== defaultScope;
-      resetDesktop.hidden = resetPhone.hidden = !changed;
+      resetTab.hidden = key === initialTab;
+      resetStatus.hidden = scope === defaultScope;
+      resetPhone.hidden = resetTab.hidden && resetStatus.hidden;
       if (persist) updateFilters(parent, {
         sheetTab: key === initialTab ? "" : key, sheetStatus: scope === defaultScope ? "" : scope,
       });
@@ -6095,7 +6273,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     heading.textContent = lane.name;
     sheetDetail.href = laneHref(lane);
     sheetTopology.href = topologyHref(lane);
-    sheetTabs.replaceChildren(...tabs, resetDesktop);
+    sheetTabs.replaceChildren(...tabs, resetTab);
     closeSheetMenu?.();
     closeSheetMenu = () => mobileTabs.close(false);
     sheetPicker.replaceChildren(mobileTabs.control);
@@ -6285,12 +6463,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const phoneStart = button("Start work", startWork, "btn-primary phone-only");
     phoneStart.disabled = true;
-    analyticsTopbarControls.append(phoneStart);
-    const header = group("div", "orchestration-header",
+    const header = group("div", "orchestration-header", phoneStart,
       el("p", "View sessions across tools and act through approved controls.", "fleet-meta"),
       button("+ Start work", startWork, "btn-primary desktop-only"));
-    const sessionsHeader = filterHeader("Sessions", "orchestration-filters", "Filter sessions",
-      group("div", "orchestration-tools", filters, search));
+    const filterPanel = group("div", "orchestration-tools", filters, search);
+    const sessionsHeader = filterHeader("Sessions", "orchestration-filters", "Filter sessions", filterPanel);
+    attachFilterClear(entry, { keys: ["runtime"], desktop: filterPanel, label: "Runtime",
+      reset: () => filters.children[0].click() });
     const capabilityCard = (title, observe, control) => group("article", "fleet-box orchestration-card", el("h3", title),
       el("p", observe), el("p", control, "fleet-meta"));
     const capabilities = group("section", "orchestration-section", el("h2", "Capabilities by tool"),
@@ -6303,17 +6482,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     ([nextHealth, lanes, pairing]) => {
       health = nextHealth;
       phoneStart.disabled = false;
-      hosts = pairing?.hosts ?? [];
-      pairingAvailable = Boolean(pairing);
+      pairingAvailable = Array.isArray(pairing?.hosts);
+      hosts = pairingAvailable ? pairing.hosts : [];
       ({ display, hostAliases } = orchestrationDisplay(health, hosts));
       const { laneByAgent } = fleetScope(lanes, health.agents);
       sessions = fleetSessions(health).filter(({ agent }) => agent.connectorKind === "t3")
         .map((entry) => ({ ...entry, lane: laneByAgent.get(entry.agent.id), label: display(sessionLabel(entry.agent)) }));
       const connected = health.hosts.filter(({ connectionState }) => connectionState === "connected").length;
-      const paired = hosts.filter(pairedT3).length;
+      const t3Hosts = hosts.filter(({ connectorKind }) => connectorKind === "t3");
+      const readiness = hostPairingSummary(pairingAvailable ? t3Hosts : null);
       runtimeCards.replaceChildren(group("article", "fleet-box orchestration-card", el("h3", "T3 Code"),
-        el("p", `${number(connected)} of ${number(health.hosts.length)} tracked hosts connected`),
-        el("p", `${number(sessions.length)} sessions tracked · ${pairing ? number(paired) + " paired and reachable" : "pairing status unavailable"}`, "fleet-meta")),
+        el("p", `${number(connected)}/${number(health.hosts.length)} reporting telemetry`),
+        el("p", readiness),
+        el("p", `${number(sessions.length)} sessions tracked`, "fleet-meta")),
       ...otherRuntimes.map(([name, kind]) => group("article", "fleet-box orchestration-card", el("h3", name),
         el("p", "Not connected"), el("p", kind, "fleet-meta"), el("p", "Read-only — control requires approval", "fleet-meta"))));
       if (controlHost && inspector.open && !hosts.some((host) => host.id === controlHost.id && pairedT3(host)
@@ -6428,6 +6609,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       expanded = false;
       render();
     });
+    attachSegmentClear(entry, "tasks", filters);
     function render() {
       const rows = snapshot.tasks.filter((task) => filter === "all" || (filter === "late" ? task.isPastEta
         : filter === "done" ? task.status === "done" : task.status !== "done"));
@@ -6529,7 +6711,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
   }
 
-  function checkpointsCard(feed, selected, onSelect) {
+  function checkpointsCard(feed, entry, selected, onSelect) {
     if (feed.unavailable && !feed.items.length) {
       const card = band("Checkpoints", note("Checkpoints unavailable right now."));
       card.className += " lane-feed";
@@ -6548,10 +6730,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const filters = responsiveSegments("checkpoint-filter-menu", "Checkpoint filter",
       [["all", "All"], ["shipped", "Shipped"], ["status", "Status"], ["blocked", "Blocked"]],
-      selected, (kind) => { onSelect(kind); render(kind); });
+      selected, (kind) => {
+        onSelect(kind);
+        updateFilters(entry, { checkpoint: kind });
+        render(kind);
+      });
+    attachSegmentClear(entry, "checkpoint", filters);
     render(selected);
     const card = group("section", "band-group lane-feed",
-      group("div", "inline-header", el("h2", "Checkpoints", "band-title"), filters.picker.control),
+      group("div", "inline-header", sectionHeading("Checkpoints", "band-title"), filters.picker.control),
       group("div", "band", note(`Append-only log · ${ordered.length}`),
         ...(feed.cached ? [savedFeedNote(feed, "checkpoints")] : []), filters.desktop, list));
     return card;
@@ -6566,23 +6753,21 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     if (selected.topologySlug !== undefined) {
       const laneSelect = el("select");
-      const phoneSelect = el("select");
-      phoneSelect.setAttribute("aria-label", "Lane");
-      phoneSelect.disabled = true;
-      analyticsTopbarControls.append(group("span", "fleet-select topology-phone-select phone-only", phoneSelect, icon("down")));
-      const heading = group("div", "lineup desktop-only", el("h2", "Lane topology"), group("label", "fleet-picker",
+      laneSelect.setAttribute("aria-label", "Lane");
+      const heading = group("div", "lineup", el("h2", "Lane topology", "desktop-only"), group("label", "fleet-picker",
         el("span", "Lane"), group("span", "fleet-select", laneSelect, icon("down"))));
       const panels = el("div");
       const topology = group("section", "fleet fleet-topology", heading, panels);
       let slug = selection(selected.entry, "lane") || selected.topologySlug;
       let render;
-      for (const select of [laneSelect, phoneSelect]) {
-        select.addEventListener("change", () => {
-          slug = select.value;
-          updateFilters(selected.entry, { lane: slug }, "#lanes/topology");
-          render();
-        });
+      function selectLane(value) {
+        slug = value;
+        updateFilters(selected.entry, { lane: value }, "#lanes/topology");
+        render();
       }
+      laneSelect.addEventListener("change", () => selectLane(laneSelect.value));
+      attachFilterClear(selected.entry, { keys: ["lane"], desktop: heading, label: "Lane",
+        isChanged: () => Boolean(slug), reset: () => selectLane("") });
       load(body, readLaneDirectory, (result) => {
         health = result.health;
         const { parents, laneByAgent } = fleetScope(result.directory.map(({ lane }) => lane), health.agents);
@@ -6599,15 +6784,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const dependencies = fleetDependencies(list, refs, parents, laneByAgent);
         render = () => {
           const entry = list.find(({ lane }) => lane.slug === slug) ?? list[0];
-          for (const select of [laneSelect, phoneSelect]) {
-            select.replaceChildren(...list.map(({ lane }) => {
-              const option = el("option", lane.name);
-              option.value = lane.slug;
-              return option;
-            }));
-            select.disabled = !entry;
-            if (entry) select.value = entry.lane.slug;
-          }
+          laneSelect.replaceChildren(...list.map(({ lane }) => {
+            const option = el("option", lane.name);
+            option.value = lane.slug;
+            return option;
+          }));
+          laneSelect.disabled = !entry;
+          if (entry) laneSelect.value = entry.lane.slug;
           panels.replaceChildren(entry ? topologyPanels(entry, parents, dependencies, inspect) : el("p", "No lanes recorded.", "fleet-meta"));
         };
         if (body.children[0] !== topology) body.replaceChildren(topology);
@@ -6624,12 +6807,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     let filter = selection(entry, "filter", laneFilters.map(([key]) => key));
     let showQuiet = selection(entry, "idle") === "on";
     let entries;
-    const filters = responsiveSegments("lane-filter-menu", "Lane filter", laneFilters, filter, (value) => {
+    function applyLaneFilter(value, idle = showQuiet) {
       filter = value;
-      showQuiet = false;
-      updateFilters(entry, { filter, idle: "off" });
+      showQuiet = idle;
+      updateFilters(entry, { filter, idle: showQuiet ? "on" : "off" });
       if (entries) render();
-    }, "seg fleet-filter");
+    }
+    const filters = responsiveSegments("lane-filter-menu", "Lane filter", laneFilters, filter,
+      (value) => applyLaneFilter(value, false), "seg fleet-filter");
+    attachSegmentClear(entry, "filter", filters, () => {
+      filters.select("active");
+      applyLaneFilter("active");
+    });
     topbarMenu(filters.picker);
     overview.append(group("div", "fleet-strip", status, filters.desktop), catalog);
     const bulletin = drillTarget(el("div"), "announcements");
@@ -6698,9 +6887,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function laneDetail(target, { slug, session, entry }) {
     setTitle("Lane");
-    const stateBadge = el("span");
-    const header = group("div", "lineup desktop-only");
-    const overviewHead = el("div", "", "lane-overview-head");
+    const header = group("div", "lineup lane-detail-head");
+    const freshness = el("time", "", "phone-only muted");
+    const snapshot = mountingView;
+    snapshot.updateCountdowns = () => {
+      if (snapshot.updatedAt == null) return;
+      const text = `Lane data updated ${observedAge(snapshot.updatedAt).relative}`;
+      if (freshness.textContent !== text) freshness.textContent = text;
+      const datetime = new Date(snapshot.updatedAt).toISOString();
+      if (freshness.getAttribute("datetime") !== datetime) freshness.setAttribute("datetime", datetime);
+    };
     const body = el("section", "", "stack");
     body.dataset.skeleton = "bands";
     const panel = el("div", "", "stack");
@@ -6711,14 +6907,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     let checkpointCard;
     let lastCheckpoints;
     let panels;
-    let inspectLatest;
     const tabs = responsiveSegments("lane-detail-menu", "Lane detail",
       [["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]], tab, (value) => {
         tab = value;
         updateFilters(entry, { tab }, `#lane/${encodeURIComponent(slug)}`);
         panel.replaceChildren(...panels[tab]());
       }, "subtabs");
-    const tabArea = group("section", "band stack", tabs.desktop, panel);
+    attachSegmentClear(entry, "tab", tabs);
+    const tabArea = group("section", "band stack", group("div", "lane-detail-tabs", tabs.picker.control, tabs.desktop), panel);
     target.append(header, body);
 
     const request = () => Promise.all([
@@ -6731,16 +6927,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     ]);
     load(body, request, ([detail, { health, digest, alerts, friction, prs, stalledIds }, checkpoints]) => {
       if (!detail) {
+        header.replaceChildren();
         setTitle("Lane unavailable");
-        stateBadge.textContent = "";
         body.replaceChildren(note("This lane could not be found."));
         return;
       }
       // Keep the open dialogs' triggers connected so native dismissal can return focus.
       if (fleetSheet.open || inspector.open) return;
-      const { lane, currentWeekGoal, timeline, spend } = detail;
+      const { lane, goal: latestGoal, currentWeekGoal, timeline, spend } = detail;
       const lanes = [...digest.sections.lanes.filter(({ id }) => id !== lane.id), lane];
-      const goal = currentWeekGoal ?? digest.sections.lanes.find(({ id }) => id === lane.id)?.goal;
+      const goal = latestGoal && !latestGoal.completedAt && currentWeekGoal?.completedAt && latestGoal.weekStart > currentWeekGoal.weekStart
+        ? latestGoal : currentWeekGoal ?? latestGoal ?? digest.sections.lanes.find(({ id }) => id === lane.id)?.goal;
       const decisions = openDecisions([...new Map([...health.pendingOwnerDecisions, ...detail.decisions].map((item) => [item.id, item])).values()], lane);
       const scopedAlerts = laneAlerts(lane, lanes, alerts, health.displayConfig?.repoAliases);
       const { laneByAgent } = fleetScope(lanes, health.agents);
@@ -6767,24 +6964,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         health.laneAgentCounts?.find(({ laneId }) => laneId === lane.id),
         now, health.stalledRuns.find((run) => run.laneId === lane.id && !assigned.has(run.agentId)), wait);
       const waiting = laneWaiting(decisions, laneRuns.manager, tracked, wait);
-      const state = laneState(lane, goal, scopedAlerts.some(isOwnerAlert), waiting);
+      const running = laneRuns.live.some(({ status }) => status === "running");
+      const parked = lane.status === "paused" || lane.status === "archived";
+      const laneStatus = parked ? (lane.status === "paused" ? "Paused" : "Archived") : waiting?.label ?? (running ? "Running" : "Idle");
+      const laneTone = parked ? "" : waiting ? "warn" : running ? "good" : "";
+      const status = goalStatus(goal, scopedAlerts);
+      const goalBadge = goal?.completedAt ? goalAge(goal) : pill(status.label, status.tone);
 
       setTitle(lane.name);
-      stateBadge.textContent = state === "waiting" ? waiting.label : laneLabels[state];
-      const tone = state === "active" ? "good" : state === "risk" || state === "waiting" ? "warn" : "";
-      stateBadge.className = `pill ${tone}`;
       const inspect = (session, fromSheet) => showSessionInspector(lane, session, health, fromSheet);
       const inspectCurrent = () => inspect(laneRuns.blocker?.session ?? fleetCurrent(laneRuns));
-      header.replaceChildren(pill(stateBadge.textContent, tone),
+      header.replaceChildren(group("div", "lane-detail-meta",
+        group("div", "lineup", el("span", "Lane status", "muted"), pill(laneStatus, laneTone)),
+        ...(!parked && waiting?.detail ? [note(waiting.detail)] : []), freshness),
         fleetOpener("Inspect session", inspectCurrent, "fleet-action"));
-      overviewHead.replaceChildren(stateBadge);
-      if (!analyticsTopbarControls.contains(tabs.picker.control)) {
-        topbarMenu(tabs.picker);
-        const action = fleetOpener("", () => inspectLatest(), "circle-btn lane-inspect phone-only", "session");
-        action.setAttribute("aria-label", "Inspect session");
-        analyticsTopbarControls.append(action);
-      }
-      inspectLatest = inspectCurrent;
       let selectedAgentRow;
       panels = {
         prs: () => [opsBand("GitHub PRs", prRows(scopedPrs, `lane:${slug}`), "No linked PRs or merges.")],
@@ -6811,12 +7004,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       };
       const checkpointKey = feedRenderKey(checkpoints);
       if (!checkpointCard || !sameData(lastCheckpoints, checkpointKey)) {
-        checkpointCard = checkpointsCard(checkpoints, checkpointFilter, (kind) => { checkpointFilter = kind; updateFilters(entry, { checkpoint: kind }); });
+        checkpointCard = checkpointsCard(checkpoints, entry, checkpointFilter, (kind) => { checkpointFilter = kind; });
         lastCheckpoints = checkpointKey;
       }
       body.replaceChildren(drillTarget(group("section", "band weekly-goal",
-        group("div", "inline-header", el("h2", "Weekly Goal"), overviewHead), goalProgress(goal),
-        ...(waiting?.detail ? [note(`${waiting.label} · ${waiting.detail}`)] : []),
+        group("div", "inline-header", sectionHeading("Weekly Goal"), goalBadge), goalProgress(goal),
         ...goalDetails(goal, lane, openGoals, decisions, scopedAlerts)), `lane:${slug}`),
         opsBand("Open Decisions", decisions.map((decision) => opsRow(decision.title, decision.recommendation,
           pill(words(decision.urgency)), pill(words(decision.status), "warn"), age(decision.createdAt))), "No open decisions."),
@@ -6885,15 +7077,22 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         group("div", "publication-meta", el("span", "Posted: ", "sr-only"), time));
     })];
   }
-  function adoptionView(target, { kind = "product" }) {
-    topbarMenu(phoneMenu("adoption-view-menu", "Adoption data", adoptionTabs, kind,
-      (value) => openRoute(`#adoption/${value}`), { view: true }), true);
+  function adoptionView(target, { kind = "product", entry }) {
+    const picker = phoneMenu("adoption-view-menu", "Adoption data", adoptionTabs, kind,
+      (value) => openRoute(`#adoption/${value}`), { view: true });
+    picker.control.classList.add("analytics-page-picker");
+    topbarMenu(picker, true);
     const tabs = group("nav", "subtabs adoption-tabs", ...adoptionTabs.map(([value, name]) => {
       const tab = link(name, `#adoption/${value}`);
       if (value === kind) tab.setAttribute("aria-current", "page");
       return tab;
     }));
     tabs.setAttribute("aria-label", "Adoption data");
+    attachFilterClear(entry, { keys: ["tab"], picker, desktop: tabs, label: "Adoption data",
+      reset: () => {
+        updateFilters(entry, { tab: null }, "#adoption");
+        renderPage(true);
+      } });
     const panel = drillTarget(el("section", "", kind === "publication" ? "adoption-list publication-list" : "adoption-list"), kind);
     target.append(group("div", "stack", tabs, panel));
     load(panel, () => read("/v1/adoption"), (summary) => {
@@ -6957,6 +7156,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const controlSettingsPath = "/v1/m4/settings";
   const isOutbound = (host) => host.transport === "outbound_connector";
   const pairingStorageKey = "ostrom-m4-oauth";
+  // Reachable and unreachable are the live M4 states for established pairings.
+  const confirmedPair = ({ status }) => ["paired", "active", "reachable", "unreachable"].includes(status);
+  function hostPairingSummary(hosts) {
+    if (hosts === null) return "Pairing status unknown · control readiness unavailable";
+    const paired = hosts.filter(confirmedPair);
+    const pending = hosts.filter(({ status }) => status === "pending").length;
+    const ready = paired.filter((host) => !controlDisabledFor(host)
+      && ["approval-required", "full-access"].includes(host.accessCeiling)).length;
+    return `${number(paired.length)} confirmed paired · ${number(pending)} pending · ${number(ready)} writable and ready for remote control`;
+  }
   function controlCard(title, ...contents) {
     return group("section", "control-card", el("h2", title), ...contents);
   }
@@ -7156,14 +7365,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 
   function controlView(target, { tab, entry }) {
     if (!controlTabs.some(([key]) => key === tab)) tab = "threads";
-    topbarMenu(phoneMenu("control-view-menu", "Control views", controlTabs, tab,
-      (value) => openRoute(value === "threads" ? "#control?tab=threads" : `#control/${value}`), { view: true }), true);
+    const picker = phoneMenu("control-view-menu", "Control views", controlTabs, tab,
+      (value) => openRoute(value === "threads" ? "#control?tab=threads" : `#control/${value}`), { view: true });
+    topbarMenu(picker, true);
     const tabs = group("nav", "subtabs control-tabs", ...controlTabs.map(([key, label]) => {
       const item = link(label, key === "threads" ? "#control?tab=threads" : "#control/" + key);
       if (key === tab) item.setAttribute("aria-current", "page");
       return item;
     }));
     tabs.setAttribute("aria-label", "Control");
+    attachFilterClear(entry, { keys: ["tab"], picker, desktop: tabs, label: "Control views", reset: () => {
+      updateFilters(entry, { tab: null }, "#control");
+      renderPage(true);
+    } });
     const warnings = el("div");
     warnings.hidden = true;
     warnings.setAttribute("role", "status");
@@ -7171,7 +7385,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     confirmation.hidden = true;
     const contents = el("div");
     const authRequired = controlAuthRequired;
-    target.append(group("div", "control", tabs, warnings,
+    target.append(group("div", tab === "pairing" ? "control control-pairing" : "control", tabs, warnings,
       ...(authRequired ? [note(authRequired)] : []), confirmation, contents));
 
     let hosts = [];
@@ -7180,7 +7394,22 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
 
     let hostsChanged;
-    load(warnings, () => read("/v1/m4/hosts"), (data) => {
+    let hostsUnavailable;
+    load(warnings, () => read("/v1/m4/hosts").catch((error) => {
+      if (error.sessionEnded || error.cacheMiss) throw error;
+      return null;
+    }), (data) => {
+      if (!Array.isArray(data?.hosts)) {
+        hosts = [];
+        clearConfirmation();
+        if (hostsUnavailable) hostsUnavailable();
+        else {
+          warnings.hidden = false;
+          warnings.replaceChildren(controlWarning(hostPairingSummary(null)));
+          hostsChanged?.();
+        }
+        return;
+      }
       hosts = data.hosts;
       const expired = hosts.some(({ expiryWarning }) => expiryWarning === "expired");
       const expiring = hosts.some(({ expiryWarning }) => expiryWarning === "expiring_soon");
@@ -7189,6 +7418,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       banner.append(link("Review Machine Pairing", "#control/pairing"));
       warnings.replaceChildren(banner);
       hostsChanged?.();
+    }, "Loading…", (_, __, shown) => {
+      if (!shown) hostsUnavailable?.();
     });
     if (tab === "threads") {
       let connector = selection(entry, "connector", ["", ...Object.keys(connectorLabels)]);
@@ -7201,13 +7432,25 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const sessionPanel = el("div", "", "control-session");
       const start = el("div", "", "control-start");
       let catalogGeneration = 0;
-      const filters = segments([["", "All"], ...Object.entries(connectorLabels)], connector, (value) => {
+      const connectorOptions = [["", "All"], ...Object.entries(connectorLabels)];
+      function selectConnector(value) {
         connector = value;
-        updateFilters(entry, { connector, host: null });
+        updateFilters(entry, { connector });
         updatePicker();
-      }, "Connector");
+      }
+      const filters = segments(connectorOptions, connector, selectConnector, "Connector");
+      attachFilterClear(entry, { keys: ["connector"], desktop: filters, label: "Connector", reset: () => {
+        for (const [index, [key]] of connectorOptions.entries()) filters.children[index].setAttribute("aria-pressed", String(!key));
+        selectConnector("");
+      } });
+      const hostField = group("div", "lineup", controlField("Host", picker));
+      attachFilterClear(entry, { keys: ["host"], desktop: hostField, label: "Host", reset: () => {
+        selectedHost = undefined;
+        updateFilters(entry, { host: null });
+        updatePicker();
+      } });
       const liveHeader = filterHeader("Live sessions", "control-live-filters", "Filter live sessions",
-        group("div", "stack", filters, controlField("Host", picker)));
+        group("div", "stack", filters, hostField));
       const live = group("section", "control-card", liveHeader, hostStatus, sessions);
       live.className += " control-live";
       contents.replaceChildren(group("div", "control-grid control-thread-grid", live, sessionPanel, start));
@@ -7281,7 +7524,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         }));
         picker.disabled = options.length === 0;
         const previous = selectedHost;
-        selectedHost = options.some(({ id }) => id === previous) ? previous : options[0]?.id;
+        const preferredHost = selection(entry, "host");
+        selectedHost = options.some(({ id }) => id === preferredHost) ? preferredHost : options[0]?.id;
         picker.value = selectedHost ?? "";
         const host = options.find(({ id }) => id === selectedHost);
         const access = hostAccess(host);
@@ -7300,7 +7544,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     } else if (tab === "pairing") {
       const pending = el("div", "", "stack");
       const settings = el("div", "", "stack");
-      const hostsList = el("div", "", "stack");
+      const hostsList = group("div", "stack", note("Loading pairing status…"));
+      const pendingHosts = el("div", "", "stack");
+      const pendingHostsCard = controlCard("Pending & Unlinked Hosts", pendingHosts);
+      pendingHostsCard.hidden = true;
+      hostsUnavailable = () => {
+        warnings.hidden = true;
+        pendingHostsCard.hidden = true;
+        hostsList.replaceChildren(controlWarning(hostPairingSummary(null)));
+      };
       const handoff = el("div", "", "stack");
       const label = el("input");
       label.required = true;
@@ -7335,7 +7587,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         group("div", "control-grid", controlCard("Paired hosts", hostsList),
         controlCard("Pair new machine", note("Legacy OAuth pairing (retires Dec 9)"), controlField("Label", label), controlField("HTTPS endpoint URL", endpoint),
           controlField("Connector", connector), controlField("Pairing method", method), note("Access ceiling · approval-required"),
-          startPair, connectorNote, handoff))));
+          startPair, connectorNote, handoff)), pendingHostsCard));
 
       // These owner-only reads can fail independently of the public host list.
       function loadOwnerCard(card, path, render, onError) {
@@ -7487,7 +7739,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (!callback.error && !authRequired) finish(callback, callback.proof);
       }
       hostsChanged = () => {
-        hostsList.replaceChildren(...hosts.map((host) => {
+        const pairedHosts = hosts.filter(confirmedPair);
+        const pendingOrUnlinkedHosts = hosts.filter((host) => !confirmedPair(host));
+        const hostRow = (host) => {
           const outbound = isOutbound(host);
           const buttonLabel = host.fullAccessOptIn ? "Revoke full-access" : "Enable full-access";
           const hostPath = controlHostPath(host.id);
@@ -7507,8 +7761,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             disabled || (!host.capabilities.includes("unlink") ? "This connector does not support unlinking." :
               host.status === "unlinked" ? "This host is already unlinked." : ""))),
             ...(disabled || (!outbound && fullAccessDisabled) ? [note(disabled || fullAccessDisabled)] : []));
-        }));
-        if (!hosts.length) hostsList.append(note("No paired hosts."));
+        };
+        hostsList.replaceChildren(note(hostPairingSummary(hosts)),
+          ...(pairedHosts.length ? pairedHosts.map(hostRow) : [note("No paired hosts yet.")]));
+        pendingHostsCard.hidden = !pendingOrUnlinkedHosts.length;
+        pendingHosts.replaceChildren(...pendingOrUnlinkedHosts.map(hostRow));
       };
     } else {
       const audit = el("div", "", "control-audit");
@@ -7613,16 +7870,24 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (params.has("theme")) setTheme(selection(entry, "theme", themes));
         if (params.has("rail")) toggleRail(selection(entry, "rail") === "collapsed");
         if (params.has("compare")) savePreference("ostrom-analytics-compare", selection(entry, "compare"));
+        function setting(key, label, description, options, current, save) {
+          let value = current;
+          const controls = segments(options, value, (next) => {
+            value = next;
+            save(value);
+            updateFilters(entry, { [key]: value });
+          }, label, "seg wide");
+          const field = preferenceField(label, description, controls);
+          attachFilterClear(entry, { keys: [key], desktop: field, label, reset: () => controls.children[0].click(),
+            isChanged: () => value !== options[0][0] });
+          return field;
+        }
         pane.append(...(mobile ? [] : [el("h2", settingsSections.appearance, "section-heading")]), group("div", "card",
-          preferenceField("Display mode", "", segments([["system", "System"], ["light", "Light"], ["dark", "Dark"]],
-            theme, (value) => { setTheme(value); updateFilters(entry, { theme: value }); }, "Display mode", "seg wide")),
-          preferenceField("Desktop sidebar", "Left navigation rail on desktop",
-            segments([["expanded", "Expanded"], ["collapsed", "Collapsed"]],
-              byId("app").classList.contains("collapsed") ? "collapsed" : "expanded",
-              (value) => { toggleRail(value === "collapsed"); updateFilters(entry, { rail: value }); }, "Desktop sidebar", "seg wide")),
-          preferenceField("Compare prior period", "", segments([["on", "On"], ["off", "Off"]],
-            preference("ostrom-analytics-compare") === "off" ? "off" : "on",
-            (value) => { savePreference("ostrom-analytics-compare", value); updateFilters(entry, { compare: value }); }, "Compare prior period", "seg wide")),
+          setting("theme", "Display mode", "", [["system", "System"], ["light", "Light"], ["dark", "Dark"]], theme, setTheme),
+          setting("rail", "Desktop sidebar", "Left navigation rail on desktop", [["expanded", "Expanded"], ["collapsed", "Collapsed"]],
+            byId("app").classList.contains("collapsed") ? "collapsed" : "expanded", (value) => toggleRail(value === "collapsed")),
+          setting("compare", "Compare prior period", "", [["on", "On"], ["off", "Off"]],
+            preference("ostrom-analytics-compare") === "off" ? "off" : "on", (value) => savePreference("ostrom-analytics-compare", value)),
           group("div", "settings-field", el("strong", "Time zone"), el("span", viewerTimeZone),
             el("span", "Used for Home and Analytics daily buckets", "description"))));
       } else if (active === "health") {
@@ -7851,35 +8116,37 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (pathTab && !params.has("tab")) params.set("tab", pathTab);
     saveFilters(key, params, defaults);
     writeRoute("replaceState");
-    updateFilterReset(entry);
+    updateClearFilters(entry);
   }
-  function updateFilterReset(entry) {
-    if (!entry.resetControl) return;
-    const surface = surfaceFilters(entry.hash);
-    const params = hashParams(entry.hash);
-    const settingsChanged = surface[0] === "settings" && (theme !== "system"
-      || byId("app").classList.contains("collapsed") || preference("ostrom-analytics-compare") === "off");
-    const changed = settingsChanged || Boolean(route(entry.hash).topologySlug)
-      || Object.entries(surface[1]).some(([key, value]) => (params.get(key) ?? (key === "tab" ? surface[2] : null) ?? value) !== value);
-    entry.resetControl.hidden = !changed;
+  function updateClearFilters(entry) {
+    for (const update of entry.filterClears?.values() ?? []) update();
   }
-  function mountFilterReset(entry) {
-    const surface = surfaceFilters(entry.hash);
-    if (!surface) return;
-    const reset = () => {
-      if (surface[0] === "settings") {
-        setTheme("system");
-        toggleRail(false);
-        savePreference("ostrom-analytics-compare", "on");
-      }
-      try { localStorage.removeItem(filterStorageKey(surface[0])); } catch { /* Storage is optional. */ }
-      entry.hash = surface[0] === "settings" && phoneQuery?.matches ? "#settings/appearance" : `#${surface[0]}`;
-      writeRoute("replaceState");
-      renderPage(true);
-    };
-    entry.resetControl = button("Reset", reset, "btn-ghost filter-reset");
-    analyticsTopbarControls.append(entry.resetControl);
-    updateFilterReset(entry);
+  function attachFilterClear(entry, { keys, reset, desktop, picker, label, isChanged }) {
+    if (!entry) return;
+    const clear = button("Clear", reset, "btn-ghost");
+    clear.setAttribute("aria-label", `Clear ${label}`);
+    let desktopClear = clear;
+    let menuClear;
+    if (picker) {
+      menuClear = addPickerClear(picker, reset);
+      const summary = el("summary", "Filters");
+      summary.setAttribute("aria-label", `${label} reset`);
+      desktopClear = group("details", "clear-filters desktop-only", summary, clear);
+    }
+    desktop.append(desktopClear);
+    function update() {
+      const defaults = surfaceFilters(entry.hash)[1];
+      const changed = isChanged ? isChanged() : keys.some((key) => selection(entry, key) !== defaults[key]);
+      desktopClear.hidden = !changed;
+      if (!changed && picker) desktopClear.open = false;
+      if (menuClear) menuClear.hidden = !changed;
+    }
+    entry.filterClears.set(keys.join(","), update);
+    update();
+  }
+  function attachSegmentClear(entry, key, { desktop, picker, choose }, reset) {
+    attachFilterClear(entry, { keys: [key], desktop, picker, label: desktop.getAttribute("aria-label"),
+      reset: reset ?? (() => choose(surfaceFilters(entry.hash)[1][key])) });
   }
   function pageEntry(hash, origin) {
     const { page, slug, topologySlug } = route(hash);
@@ -7893,7 +8160,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (page === "settings" && section) return settingsSections[section];
     if (itemKind) return itemKind === "reminder" ? "Reminder" : "Decision";
     if (slug) return "Lane";
-    if (topologySlug !== undefined) return "Lane topology";
+    if (topologySlug !== undefined) return "Lane Topology";
     if (page === "adoption" && !key) return adoptionTabs.find(([value]) => value === (kind ?? hashParams(hash).get("tab")))?.[1] ?? adoptionTabs[0][1];
     return routes[page];
   }
@@ -8074,6 +8341,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       if (page === navPage) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
+    view.dataset.page = selected.page;
+    if (selected.slug) view.dataset.laneDetail = "";
+    else delete view.dataset.laneDetail;
+    if (selected.topologySlug !== undefined) view.dataset.laneTopology = "";
+    else delete view.dataset.laneTopology;
     setTitle(entry.title ?? titleFor(entry.hash));
     renderBreadcrumbs(selected);
 
@@ -8095,6 +8367,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         render: renderStatus,
       }] };
       activeView = mountingView = snapshot;
+      entry.filterClears = new Map();
       if (selected.slug) laneDetail(view, { ...selected, entry });
       else if (selected.key) adoptionDetail(view, selected);
       else ({ home: overviewView, decisions: decisionsView, lanes: lanesView, analytics: analyticsView,
@@ -8102,7 +8375,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         orchestration: orchestrationView,
       })[selected.page](view, { ...selected, entry });
       mountingView = undefined;
-      mountFilterReset(entry);
       renderCached(snapshot);
       void refreshView();
     }
@@ -8190,7 +8462,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     window.addEventListener("visibilitychange", revalidate);
   }
   try {
-    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+    if (!readOnlyPreview && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
       const reload = byId("shell-reload");
       const worker = navigator.serviceWorker;
       let controller = worker.controller;

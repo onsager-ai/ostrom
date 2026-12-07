@@ -788,6 +788,9 @@ test("dashboard CLI requires the public and Access options in pairs", async () =
     [[...team, ...aud], /--cf-access-team-domain and --cf-access-aud require --public-url/],
     [[...url, ...token, ...hayekAud], /Hayek Cloudflare Access requires a team domain and --public-url/],
     [[...team, ...hayekAud], /Hayek Cloudflare Access requires a team domain and --public-url/],
+    [["--read-only", ...hayekAud], /--read-only cannot be combined with --hayek-cf-access-aud/],
+    [["--host", "localhost"], /--host must be an IP address/],
+    [["--host", "100.123.219.49"], /non-loopback --host requires --public-url/],
   ] as const) {
     const result = await cli(["dashboard", ...flags]);
     assert.equal(result.code, 2, result.stderr);
@@ -795,7 +798,7 @@ test("dashboard CLI requires the public and Access options in pairs", async () =
   }
   const help = await cli(["--help"]);
   assert.match(help.stdout, /daemon dashboard \[--socket <path>\] \[--port <port>\].*default 0: pick an available port/);
-  assert.match(help.stdout, /dashboard[^\n]*\n\s+\[--public-url .*\[--token-file .*\]\n\s+\[--cf-access-team-domain .* --cf-access-aud /);
+  assert.match(help.stdout, /dashboard[^\n]*\n\s+\[--host <ip>\] \[--read-only\]\n\s+\[--public-url .*\[--token-file .*\]\n\s+\[--cf-access-team-domain .* --cf-access-aud /);
   assert.match(help.stdout, /\[--hayek-cf-access-aud <audience>\]/);
 });
 
