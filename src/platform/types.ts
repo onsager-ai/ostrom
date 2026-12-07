@@ -1095,7 +1095,7 @@ export type AdoptionDetail = { key: string } & (
 );
 
 export interface ControlModelHealthSignal {
-  status: "live" | "partial" | "missing";
+  status: "live" | "partial" | "stale" | "missing";
   source: string;
   observedAt: string | null;
   gap: string | null;
@@ -1169,7 +1169,7 @@ export interface ControlModelHealthSnapshot {
     completedGoalsPerDay7d: number;
     prAndGoalStatus: "live";
     tasksObservedAt: string | null;
-    tasksStatus: "partial" | "missing";
+    tasksStatus: "partial" | "stale" | "missing";
   };
   deliveryFlow: ControlModelHealthSignal & {
     ownerDecisionWaitMedianMin: number | null;
