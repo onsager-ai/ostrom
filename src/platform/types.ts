@@ -1226,6 +1226,8 @@ export interface ControlModelRuleInputs {
   stopRate: number | null;
   stopSampleSize: number | null;
   p90QueueWaitMin: number | null;
+  readyBacklog: number | null;
+  activeSlots: number | null;
   hostUtilizationPct: number | null;
   perAgentIdentity: boolean;
   hubShareFlatOrFalling: boolean | null;

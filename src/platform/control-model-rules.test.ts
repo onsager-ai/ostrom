@@ -41,7 +41,7 @@ test("unavailable signals hold their rules and the readout stays shadow-only", (
   assert.deepEqual(rule(health, "R5").missingInputs, ["worker_retry_rate", "rework_cost_join"]);
   assert.deepEqual(rule(health, "R6").missingInputs, [
     "chief_p90_queue_wait", "coordination_communication_feed", "verification_first_pass", "per_agent_identity",
-    "host_utilization", "exact_real_compute_spend", "hub_share_trend",
+    "host_utilization", "exact_real_compute_spend", "hub_share_trend", "ready_backlog_vs_slots",
   ]);
   assert.equal(health.actuationEnabled, false);
   assert.equal(health.advisory.actuationEnabled, false);
@@ -76,6 +76,21 @@ test("R2 suppresses changes inside the deadband and checks either live communica
   const advisory = rule(health, "R2");
   assert.equal(advisory.action, "warn");
   assert.deepEqual(advisory.missingInputs, ["chief_p90_queue_wait"]);
+});
+
+test("R2 checks the queue wait in minutes even when it is the only available signal", (t) => {
+  const health = snapshot(t);
+  health.coordinationLoad.status = "missing";
+  assert.equal(rule(health, "R2", { overrides: { p90QueueWaitMin: 2.2 } }).action, "no_change");
+  const advisory = rule(health, "R2", { overrides: { p90QueueWaitMin: 2.21 } });
+  assert.equal(advisory.action, "warn");
+  assert.deepEqual(advisory.missingInputs, ["coordination_communication_feed"]);
+
+  Object.assign(health.coordinationLoad, { status: "partial", p90QueueWaitMinutes: 2.21 });
+  assert.equal(rule(health, "R2").action, "warn");
+  health.coordinationLoad.status = "stale";
+  assert.equal(rule(health, "R2").action, "hold");
+  assert.equal(rule(health, "R2", { overrides: { p90QueueWaitMin: 2.21 } }).action, "warn");
 });
 
 test("R1 ignores stale host metrics and still reacts to current local safety signals", (t) => {
@@ -146,16 +161,37 @@ test("R5 can warn about a two-failure stop without a cost join, and upshift requ
   assert.match(rule(health, "R5", { overrides: { ...overrides, stopRate: 0.166 } }).recommendation, /^Upshift/);
 });
 
+const passingScaleInputs = {
+  p90QueueWaitMin: 0.89, readyBacklog: 4, activeSlots: 3,
+  hostUtilizationPct: 50, firstPassAcceptance: 0.8, perAgentIdentity: true, hubShareFlatOrFalling: true,
+};
+
+test("R6 holds for missing capacity inputs and requires ready backlog to exceed active slots", (t) => {
+  const health = snapshot(t);
+  const options = { exactDailyVs7dRatio: 1 };
+  for (const missing of [{ readyBacklog: null }, { activeSlots: null }]) {
+    const overrides = { ...passingScaleInputs, ...missing };
+    const result = rule(health, "R6", { ...options, overrides });
+    assert.deepEqual([result.action, result.missingInputs], ["hold", ["ready_backlog_vs_slots"]]);
+    assert.equal(result.evidence["readyBacklog"], overrides.readyBacklog);
+    assert.equal(result.evidence["activeSlots"], overrides.activeSlots);
+  }
+  for (const readyBacklog of [3, 2]) {
+    assert.equal(rule(health, "R6", { ...options, overrides: { ...passingScaleInputs, readyBacklog } }).action, "no_change");
+  }
+  const result = rule(health, "R6", { ...options, overrides: passingScaleInputs });
+  assert.deepEqual([result.action, result.evidence["readyBacklog"], result.evidence["activeSlots"]], ["warn", 4, 3]);
+});
+
 test("R6 requires every gate to be observed, current and beyond its deadband", (t) => {
   const health = snapshot(t);
-  const overrides = {
-    p90QueueWaitMin: 53, hostUtilizationPct: 67, firstPassAcceptance: 0.605, perAgentIdentity: true, hubShareFlatOrFalling: true,
-  };
+  const overrides = { ...passingScaleInputs, hostUtilizationPct: 67, firstPassAcceptance: 0.605 };
   const options = { overrides, exactDailyVs7dRatio: 1.07 };
   assert.equal(rule(health, "R6", options).action, "warn");
   assert.equal(rule(health, "R6", { ...options, exactDailyVs7dRatio: 1.08 }).action, "no_change");
   for (const blocked of [
-    { p90QueueWaitMin: 54 }, { hostUtilizationPct: 67.5 }, { firstPassAcceptance: 0.604 }, { hubShareFlatOrFalling: false },
+    { p90QueueWaitMin: 0.9 }, { p90QueueWaitMin: 53 }, { hostUtilizationPct: 67.5 },
+    { firstPassAcceptance: 0.604 }, { hubShareFlatOrFalling: false },
   ]) {
     assert.equal(rule(health, "R6", { ...options, overrides: { ...overrides, ...blocked } }).action, "no_change");
   }
@@ -166,24 +202,20 @@ test("R6 requires every gate to be observed, current and beyond its deadband", (
     status: "live", p90QueueWaitMinutes: 42, chiefInboundShare7d: 0.1, chiefInboundSharePrior7d: 0.2, observedAt: old,
   });
   health.costPerDeliverable.exactRealCompute.todayObservedAt = old;
-  const stale = rule(health, "R6", { overrides: { hostUtilizationPct: 50, perAgentIdentity: true } });
+  const stale = rule(health, "R6", { overrides: { readyBacklog: 4, activeSlots: 3, hostUtilizationPct: 50, perAgentIdentity: true } });
   assert.equal(stale.action, "hold");
   assert.deepEqual(stale.missingInputs, ["chief_p90_queue_wait", "verification_first_pass", "exact_real_compute_spend", "hub_share_trend"]);
 });
 
-const passingScaleInputs = {
-  p90QueueWaitMin: 10, hostUtilizationPct: 50, firstPassAcceptance: 0.8, perAgentIdentity: true, hubShareFlatOrFalling: true,
-};
-
-test("stale communication holds R2 and R6 even when their other inputs are available", (t) => {
+test("stale communication holds R2 without a queue wait and R6 with otherwise passing inputs", (t) => {
   const health = snapshot(t);
   Object.assign(health.coordinationLoad, { status: "partial", routineDirectShare7d: 0.4, observedAt: now });
   const options = { overrides: passingScaleInputs, exactDailyVs7dRatio: 1 };
-  assert.equal(rule(health, "R2", options).action, "warn");
+  assert.equal(rule(health, "R2").action, "warn");
   assert.equal(rule(health, "R6", options).action, "warn");
 
   health.coordinationLoad.status = "stale";
-  const r2 = rule(health, "R2", options);
+  const r2 = rule(health, "R2");
   const r6 = rule(health, "R6", options);
   assert.deepEqual([r2.action, r2.windowsConfirmed, r2.missingInputs],
     ["hold", 0, ["coordination_communication_feed", "chief_p90_queue_wait"]]);
@@ -258,8 +290,8 @@ test("R2–R6 warn in the first window, recommend in the second and reset after 
   Object.assign(health.coordinationLoad, { status: "partial", routineDirectShare7d: 0.4 });
   health.quality.rework.twoFailureStops7d = 1;
   const options = { exactDailyVs7dRatio: 1, overrides: {
-    workerRetryRate: 0, reworkCostJoined: true, firstPassAcceptance: 0.8, firstPassSampleSize: 30, unitCost: 12, unitCostTarget: 10,
-    p90QueueWaitMin: 10, hostUtilizationPct: 50, perAgentIdentity: true, hubShareFlatOrFalling: true,
+    ...passingScaleInputs,
+    workerRetryRate: 0, reworkCostJoined: true, firstPassSampleSize: 30, unitCost: 12, unitCostTarget: 10,
   } };
   for (const ruleId of ["R2", "R3", "R4", "R5", "R6"] as const) {
     const input = ruleId === "R3" ? { ...options, exactDailyVs7dRatio: 2 } : options;
