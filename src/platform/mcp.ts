@@ -1,6 +1,7 @@
 import type { Readable } from "node:stream";
 
 import { apiError, defaultPlatformSocketPath, dispatchPlatformRequest, mcpWritesEnabled, platformCallerHeaders, PlatformApiClient, PlatformApiError } from "./api.ts";
+import type { PlatformApiTransport } from "./api.ts";
 import {
   callerIdentityFields, capabilities, mcpToolDefinitions, resolveCapabilityRoute,
 } from "./capabilities.ts";
@@ -110,7 +111,7 @@ function content(data: unknown, isError = false) {
   return { ...(isError ? { isError } : {}), content: [{ type: "text", text: JSON.stringify(data) }] };
 }
 
-interface OperatorOptions {
+interface OperatorOptions extends PlatformApiTransport {
   store?: PlatformStore | undefined;
   socketPath?: string | undefined;
   local?: boolean | undefined;
@@ -121,13 +122,17 @@ interface OperatorOptions {
 /** Operator-only MCP. The caller identity is bound to the process at creation. */
 export function createOperatorMcpHandler({
   store, socketPath, local, env = process.env, ssh,
+  apiUrl = env["OSTROM_API_URL"], tokenFile = env["OSTROM_API_TOKEN_FILE"],
 }: OperatorOptions = {}): Handler {
+  if (apiUrl !== undefined && (store !== undefined || socketPath !== undefined)) {
+    throw new Error("API URL cannot be combined with a database or socket");
+  }
   const writesEnabled = mcpWritesEnabled(env);
   const headers = platformCallerHeaders("mcp", env);
   const callerThread = headers["x-ostrom-caller-thread"];
   const socket = socketPath ?? defaultPlatformSocketPath(env);
-  const remote = store || socketPath !== undefined || local ? undefined : remoteTransport(socket, env, ssh);
-  const client = new PlatformApiClient(socket);
+  const remote = apiUrl !== undefined || store || socketPath !== undefined || local ? undefined : remoteTransport(socket, env, ssh);
+  const client = new PlatformApiClient(socket, { apiUrl, tokenFile });
   return async (value) => {
     const rpc = object(value);
     const rawId = rpc?.id;
