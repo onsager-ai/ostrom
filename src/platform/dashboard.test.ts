@@ -1701,7 +1701,6 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
   assert.match(css, /\.mobile-bar \.nav-btn \{[^}]*display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;[^}]*height: 48px; min-height: 48px; padding: 4px 2px/);
   assert.match(css, /\.mobile-bar \.icon \{ width: 20px; height: 20px \}/);
-  assert.match(css, /\.mobile-bar button\.nav-btn \.icon \{ width: 24px; height: 24px \}/);
   assert.match(css, /\.mobile-bar \.mobile-tab-label \{ font-size: 13px;/);
   assert.match(html, /<main id="view"[^>]*><\/main>\s*<\/div>\s*<\/div>\s*<nav id="mobile-nav"[^>]*><\/nav>\s*<div id="more-popover"[^>]*><\/div>\s*<dialog id="palette"/);
   assert.match(css, /html, body \{ min-height: 100dvh \}/);
@@ -7195,8 +7194,8 @@ test("Control and Settings preserve deep links and older Settings aliases", asyn
   assert.deepEqual(mobile.map(({ href }) => href), ["#home", "#lanes", "#analytics", undefined]);
   assert.deepEqual(mobile.map(({ title }) => title), ["Home", "Lanes", "Analytics", "More"]);
   assert.deepEqual(mobile.map((node) => node.attrs.get("aria-label")), ["Home", "Lanes", "Analytics", "More"]);
-  assert.deepEqual(mobile.map((item) => item.children.map(({ tag }) => tag)), [["svg", "span", "span"], ["svg", "span"], ["svg", "span"], ["svg"]]);
-  for (const [index, label] of ["Home", "Lanes", "Analytics"].entries()) {
+  assert.deepEqual(mobile.map((item) => item.children.map(({ tag }) => tag)), [["svg", "span", "span"], ["svg", "span"], ["svg", "span"], ["svg", "span"]]);
+  for (const [index, label] of ["Home", "Lanes", "Analytics", "More"].entries()) {
     assert.equal(mobile[index]?.children[0]?.attrs.get("data-ui-icon"), "ostrom");
     assert.equal(mobile[index]?.children[1]?.className, "mobile-tab-label");
     assert.equal(mobile[index]?.children[1]?.attrs.get("data-ui-label"), "");
@@ -7204,8 +7203,7 @@ test("Control and Settings preserve deep links and older Settings aliases", asyn
   }
   assert.equal(mobile[0]?.children[2]?.className, "nav-badge");
   assert.equal(mobile[0]?.children[2]?.attrs.get("aria-hidden"), "true");
-  assert.equal(mobile[3]?.children[0]?.attrs.get("data-ui-icon"), "ostrom");
-  assert.deepEqual(mobile.map((item) => previewText(item)), ["Home", "Lanes", "Analytics", ""]);
+  assert.deepEqual(mobile.map((item) => previewText(item)), ["Home", "Lanes", "Analytics", "More"]);
   assert.deepEqual(mobile.map((node) => node.attrs.get("aria-current")), [undefined, undefined, undefined, "page"]);
   assert.equal(element("page-title").textContent, "Control");
   assert.equal(element("back-btn").hidden, true);

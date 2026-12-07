@@ -617,7 +617,22 @@ async function sourceFreshness(page, { now, phone }) {
 
 async function phoneChrome(page) {
   const nav = page.locator("#mobile-nav");
-  await moreButton(page).waitFor();
+  const more = moreButton(page);
+  const label = more.locator(".mobile-tab-label[data-ui-label]");
+  await label.waitFor({ state: "visible" });
+  assert.equal(await label.textContent(), "More");
+  await page.evaluate(async () => { await document.fonts.ready; });
+  for (const colorScheme of ["dark", "light"]) {
+    await page.emulateMedia({ colorScheme });
+    const [tab, text] = await Promise.all([more.boundingBox(), label.boundingBox()]);
+    assert(tab && text?.width > 0 && text.height > 0
+      && text.x >= tab.x && text.y >= tab.y
+      && text.x + text.width <= tab.x + tab.width && text.y + text.height <= tab.y + tab.height,
+      `More should fit inside its tab in ${colorScheme} mode`);
+    assert(await label.evaluate((node) => node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight),
+      `More should be visible without clipping in ${colorScheme} mode`);
+  }
   await openHomeAlerts(page);
   const title = page.locator(".topbar");
   await title.waitFor();
@@ -632,7 +647,7 @@ async function phoneChrome(page) {
     assert(Math.abs(before[index].y - y) <= 2 && y >= -2 && y + height <= page.viewportSize().height + 2,
       "Phone header and tabs should stay inside the viewport as the page scrolls");
   }
-  await moreButton(page).click();
+  await more.click();
   const menu = page.locator("#more-popover");
   await moreDecisions(page).waitFor();
   await page.keyboard.press("Escape");

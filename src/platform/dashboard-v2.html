@@ -1069,7 +1069,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   .mobile-bar .nav-btn[aria-current="page"] { background: var(--nav-selection); color: var(--contrast) }
   .mobile-bar .icon { width: 20px; height: 20px }
-  .mobile-bar button.nav-btn .icon { width: 24px; height: 24px }
   .mobile-bar .mobile-tab-label { font-size: 13px; line-height: 1.1; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100% }
   .mobile-bar .nav-badge { position: absolute; top: 4px; right: calc(50% - 14px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: var(--amber); color: transparent; overflow: hidden; box-shadow: 0 0 0 2px var(--surface) }
   .mobile-bar .nav-badge:empty { display: none }
@@ -2304,7 +2303,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   moreButton.setAttribute("aria-label", "More");
   const moreIcon = icon("more");
   moreIcon.setAttribute("data-ui-icon", "ostrom");
-  moreButton.append(moreIcon);
+  const moreLabel = el("span", "More", "mobile-tab-label");
+  moreLabel.setAttribute("data-ui-label", "");
+  moreButton.append(moreIcon, moreLabel);
   byId("mobile-nav").append(moreButton);
   const moreLinks = Object.fromEntries(secondaryPages.map((page) => {
     const item = link("", `#${page}`);
