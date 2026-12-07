@@ -76,7 +76,8 @@ button, .brand, .nav-btn, .circle-btn, .circle-btn::before, .icon-btn::before, .
 }
 summary, .ops-row a, a.row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-item,
 .fleet-item, .fleet-lane-title, .fleet-worker, .fleet-idle-row, .orchestration-session, .control-list button,
-.pulse-row, .pulse-problems-btn, .pulse-decision-action, .pulse-stat-tile, .pulse-lane-row, .analytics-menu button, #more-popover [role="menuitem"], .settings-nav-item {
+.pulse-row, .pulse-problems-btn, .pulse-decision-action, .pulse-stat-tile, .pulse-lane-row, .analytics-menu button, #more-popover [role="menuitem"], .settings-nav-item,
+.owner-log-search button, .owner-log-filters button {
   border-radius: var(--radius-row);
 }
 button:disabled { cursor: not-allowed; opacity: .45 }
@@ -1217,11 +1218,23 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .owner-log a { color: var(--ink); min-height: 44px }
 .owner-log a:not(.owner-log-row) { display: inline-flex; align-items: center; text-decoration: underline; text-underline-offset: 3px }
 .owner-log :is(a, button, input, select):focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px }
-.owner-log-controls { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: end; gap: 12px }
+.owner-log-controls { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 2fr); align-items: end; gap: 12px }
 .owner-log-field { display: grid; gap: 4px; min-width: 0 }
 .owner-log-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px }
-.owner-log-private { display: inline-flex; align-items: center; gap: 2px; cursor: pointer }
-.owner-log-private input { width: 44px; height: 44px; margin: 0; accent-color: var(--ink) }
+.owner-log-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; min-width: 0 }
+.owner-log-filters .owner-log-field { flex: 1 1 96px }
+.owner-log-filters .btn-ghost { padding-inline: 8px }
+.owner-log-private { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding-inline: 4px; cursor: pointer }
+.owner-log-private input {
+  appearance: none; -webkit-appearance: none; display: grid; place-content: center;
+  width: 20px; height: 20px; min-height: 0; flex: none; margin: 0; padding: 0;
+  border: 2px solid var(--ink); border-radius: 4px;
+}
+.owner-log-private input:checked { background: var(--ink) }
+.owner-log-private input:checked::before {
+  content: ""; width: 6px; height: 10px; border: solid var(--surface); border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
 .owner-log-status, .owner-log-results { display: grid; align-content: start; gap: 8px }
 .owner-log-results { min-height: 256px }
 .owner-log-list { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none }
@@ -1633,7 +1646,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return () => busyFlows.delete(token);
   }
   function isUpdateBusy() {
-    let busy = false;
+    let busy = document.activeElement?.id === "owner-log-search";
     for (const flow of busyFlows) {
       if (typeof flow === "symbol") busy = true;
       else if (!flow.isConnected) busyFlows.delete(flow);
@@ -8361,7 +8374,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const ownerLogEntries = ownerLogRoot + "/entries";
   const ownerLogCustodyMessage = "Private entries, privacy changes, and decision links unlock after host user isolation completes.";
   const ownerLogKinds = [
-    ["", "All"], ["message", "Messages", "Message"], ["card_answer", "Card answers", "Card answer"],
+    ["all", "All"], ["message", "Messages", "Message"], ["card_answer", "Card answers", "Card answer"],
     ["preview_annotation", "Preview annotations", "Preview annotation"],
   ];
   // Owner Log responses have no dashboard cache-scope header and must never enter the snapshot cache.
@@ -8427,12 +8440,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return group("label", `owner-log-field ${className}`, el("span", label), control);
   }
   function ownerLogList(panel, results, { entry, restore }) {
-    const state = entry.ownerLogFilters ??= { q: "", kind: "", includePrivate: false, pages: 1 };
+    const filters = hashParams(entry.hash);
+    let q = filters.get("q")?.trim() ?? "";
+    const requestedKind = filters.get("kind");
+    let entryKind = ownerLogKinds.some(([value]) => value === requestedKind) ? requestedKind : "all";
+    const state = entry.ownerLogList ??= { includePrivate: false, pages: 1 };
     const heading = el("h2", "Owner Log & Decision Index");
     const search = el("input");
     search.id = "owner-log-search";
     search.type = "search";
-    search.value = state.q;
+    search.value = q;
+    trackFields(search);
     const searchLabel = el("label", "Search entries");
     searchLabel.setAttribute("for", search.id);
     const submit = el("button", "Search", "btn-primary");
@@ -8440,14 +8458,22 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const form = group("form", "owner-log-controls");
     const kind = el("select");
     kind.append(...ownerLogKinds.map(([value, label]) => ownerLogOption(value, label)));
-    kind.value = state.kind;
+    kind.value = entryKind;
     const includePrivate = el("input");
     includePrivate.type = "checkbox";
     includePrivate.checked = state.includePrivate;
+    const clear = button("Clear", () => {
+      search.value = "";
+      kind.value = "all";
+      filter();
+      search.focus();
+    }, "btn-ghost");
+    clear.setAttribute("aria-label", "Clear Owner Log filters");
+    clear.hidden = !q && entryKind === "all";
     form.append(
       group("div", "owner-log-field", searchLabel, group("div", "owner-log-search", search, submit)),
-      ownerLogField("Entry kind", kind),
-      group("label", "owner-log-private", includePrivate, el("span", "Include private")),
+      group("div", "owner-log-filters", ownerLogField("Entry kind", kind),
+        group("label", "owner-log-private", includePrivate, el("span", "Include private")), clear),
     );
     const status = el("div", "", "owner-log-status");
     status.setAttribute("role", "status");
@@ -8455,22 +8481,26 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const gaps = link("", "#owner-log/gaps");
     const gapNotice = group("div", "owner-log-notice", gaps);
     const custody = el("p", "", "owner-log-notice");
+    const custodyStatus = group("div", "", custody);
+    custodyStatus.setAttribute("role", "status");
     const list = el("ul", "", "owner-log-list");
     const pager = button("Load more", () => loadPage(cursor), "btn-ghost");
     const errorBox = el("div", "", "owner-log-status");
     let cursor = null;
     let generation = 0;
+    let publicRows = false;
 
     panel.prepend(heading, form, status);
-    status.append(freshness, gapNotice, custody);
+    status.append(freshness, gapNotice);
+    panel.append(custodyStatus);
     for (const node of [freshness, gapNotice, custody, pager, errorBox]) node.hidden = true;
 
     function query(cursor) {
       const params = new URLSearchParams({ includePrivate: String(state.includePrivate) });
       const range = hashParams(entry.hash);
       for (const key of ["since", "until"]) if (range.get(key)) params.set(key, range.get(key));
-      if (state.q) params.set("q", state.q);
-      if (state.kind) params.set("kind", state.kind);
+      if (q) params.set("q", q);
+      if (entryKind !== "all") params.set("kind", entryKind);
       if (cursor !== null) params.set("cursor", cursor);
       return ownerLogEntries + "?" + params;
     }
@@ -8484,10 +8514,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       itemLink.append(meta, el("span", summary || "No entry text", "owner-log-row-text"));
       return group("li", "", itemLink);
     }
-    async function loadPage(from = null, pages = 1) {
+    async function loadPage(from = null, pages = 1, preservePublic = false) {
       const request = ++generation;
       const active = () => request === generation && panel.isConnected && !sessionEnded;
-      if (from === null) {
+      if (from === null && !preservePublic) {
+        publicRows = false;
         list.replaceChildren();
         results.replaceChildren(skeleton("rows", "Loading Owner Log entries…"));
         freshness.hidden = gapNotice.hidden = true;
@@ -8516,10 +8547,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         gapNotice.hidden = !(gapCount > 0);
         gaps.textContent = gapCount === 1 ? "View 1 capture gap" : `View ${number(gapCount)} capture gaps`;
         const rows = items.map(row);
-        list.append(...rows);
+        if (from === null) list.replaceChildren(...rows);
+        else list.append(...rows);
         pager.hidden = cursor === null;
-        if (from === null) results.replaceChildren(
-          items.length ? list : el("p", "No matching entries.", "owner-log-card"), errorBox, pager);
+        if (from === null) {
+          publicRows = !state.includePrivate && rows.length > 0;
+          results.replaceChildren(items.length ? list : el("p", "No matching entries.", "owner-log-card"), errorBox, pager);
+        }
         if (focusPager) rows[0]?.querySelector("a")?.focus();
         if (restore) {
           restorePage({ restore }, true);
@@ -8531,13 +8565,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           includePrivate.checked = state.includePrivate = false;
           custody.textContent = ownerLogCustodyMessage;
           custody.hidden = false;
-          return loadPage();
+          if (!preservePublic) return loadPage(null, pages);
+          return;
         }
-        const retry = button("Retry", () => loadPage(from, pages), "btn-ghost");
+        const retry = button("Retry", () => loadPage(from, pages, preservePublic), "btn-ghost");
         errorBox.replaceChildren(el("p", ownerLogError(error)), group("div", "lineup", retry));
         errorBox.hidden = false;
-        if (from === null) results.replaceChildren(errorBox);
-        else pager.hidden = true;
+        if (from === null && !preservePublic) results.replaceChildren(errorBox);
+        if (!preservePublic) pager.hidden = true;
         if (focusPager) retry.focus();
       } finally {
         if (active()) {
@@ -8548,17 +8583,28 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
     }
     function filter() {
-      state.q = search.value.trim();
-      state.kind = kind.value;
-      state.includePrivate = includePrivate.checked;
+      search.value = q = search.value.trim();
+      acceptField(search, q);
+      entryKind = kind.value;
+      for (const [key, value] of [["q", q], ["kind", entryKind === "all" ? "" : entryKind]]) {
+        if (value) filters.set(key, value);
+        else filters.delete(key);
+      }
+      entry.hash = withParams("#owner-log", filters);
+      writeRoute("replaceState");
+      clear.hidden = !q && entryKind === "all";
       state.pages = 1;
       custody.hidden = true;
       void loadPage();
     }
     form.addEventListener("submit", (event) => { event.preventDefault(); filter(); });
     kind.addEventListener("change", filter);
-    includePrivate.addEventListener("change", filter);
-    ownerLogRefresh = () => loadPage(null, state.pages);
+    includePrivate.addEventListener("change", () => {
+      state.includePrivate = includePrivate.checked;
+      custody.hidden = true;
+      void loadPage(null, 1, state.includePrivate && publicRows);
+    });
+    ownerLogRefresh = () => loadPage(null, state.pages, state.includePrivate && publicRows);
     void ownerLogRefresh();
   }
 
@@ -9215,7 +9261,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const controlledOnLoad = Boolean(controller);
       let registration;
       let reloading = false;
-      let awaitingController = false;
+      let awaitingController = null;
       const promptReload = () => { if (!sessionEnded && !reloading) reload.hidden = false; };
       const performReload = () => {
         if (reloading) return;
@@ -9225,14 +9271,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         location.reload();
       };
       const resetRedundantWorker = ({ target }) => {
-        if (target.state === "redundant") awaitingController = false;
+        if (target.state === "redundant") awaitingController = null;
       };
       const reloadShell = (manual = false) => {
         if (reload.hidden || reloading) return;
         const waiting = registration?.waiting;
         if (!waiting || waiting.state === "activated") performReload();
         else {
-          awaitingController = true;
+          awaitingController = manual ? "manual" : "automatic";
           waiting.addEventListener("statechange", resetRedundantWorker);
           waiting.postMessage({ type: "SKIP_WAITING", manual });
         }
@@ -9241,7 +9287,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       worker.addEventListener("message", ({ data }) => {
         if (data?.type === "SESSION_ENDED") endSession();
         else if (data?.type === "SKIP_WAITING_DEFERRED") {
-          awaitingController = false;
+          awaitingController = null;
           if (data.manual) performReload();
         }
         else if (data?.type === "ostrom-shell-updated" && controlledOnLoad && !awaitingController) promptReload();
@@ -9250,8 +9296,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const previous = controller;
         controller = worker.controller;
         if (awaitingController) {
-          awaitingController = false;
-          performReload();
+          const automatic = awaitingController === "automatic";
+          awaitingController = null;
+          if (!automatic || !isUpdateBusy()) performReload();
+          else promptReload();
         } else if (previous && controller && controller !== previous) promptReload();
       });
       const checkForUpdate = () => {

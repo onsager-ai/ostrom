@@ -1062,7 +1062,8 @@ test("preview gives controls and their groups pill corners and keeps row corners
       ".info-btn > span", ".skel-bar.skel-btn"]],
     ["--radius-row", ["summary", ".ops-row a", "a.row", "a.data-row", "a.kpi-cell", ".mrow", ".inbox-item",
       ".cmd-item", ".fleet-item", ".fleet-lane-title", ".fleet-worker", ".fleet-idle-row", ".orchestration-session", ".control-list button",
-      ".pulse-row", ".pulse-problems-btn", ".pulse-decision-action", ".pulse-stat-tile", ".pulse-lane-row", ".analytics-menu button", ".settings-nav-item"]],
+      ".pulse-row", ".pulse-problems-btn", ".pulse-decision-action", ".pulse-stat-tile", ".pulse-lane-row", ".analytics-menu button", ".settings-nav-item",
+      ".owner-log-search button", ".owner-log-filters button"]],
   ] as const) {
     const shared = css.match(new RegExp(`([^{}]+)\\{\\s*border-radius: var\\(${radius}\\);\\s*\\}`))?.[1];
     assert.ok(shared);
@@ -7388,7 +7389,7 @@ test("desktop and phone navigation share the canonical places and active states"
   assert.deepEqual(current(mobile).map(({ title }) => title), ["Home"]);
 });
 
-test("Owner Log searches live entries, restores its caller, and falls back after a custody error", async () => {
+test("Owner Log searches live entries, restores its caller, and keeps public rows during a custody error", async () => {
   const root = "/v1/owner-log";
   const entryId = "ol_" + "a".repeat(24);
   const entry = { entryId, kind: "card_answer", private: false, text: "Fixture answer", linkedDecisionIds: ["decision-1"],
@@ -7396,6 +7397,7 @@ test("Owner Log searches live entries, restores its caller, and falls back after
   const next = { ...entry, entryId: "ol_" + "b".repeat(24), text: "Another fixture answer" };
   const now = new Date("2026-02-01T12:00:00Z");
   class FixedDate extends Date { static override now() { return now.getTime(); } }
+  let rejectPrivate!: (response: Response) => void;
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
   assert.match(html, /Owner Log & Decision Index/);
   assert.match(html, /\/v1\/owner-log/);
@@ -7415,7 +7417,7 @@ test("Owner Log searches live entries, restores its caller, and falls back after
   }, { hash: "#owner-log?since=2026-02-01T00%3A00%3A00Z&until=2026-02-02T00%3A00%3A00Z",
     mobile: true, globals: { Date: FixedDate },
     respond: (path) => path.startsWith(root) && path.includes("includePrivate=true")
-      ? Response.json({ code: "custody-not-ready" }, { status: 503 }) : undefined });
+      ? new Promise<Response>((resolve) => { rejectPrivate = resolve; }) : undefined });
   const { calls } = browser;
   const view = browser.element("view");
   const control = (label: string) => view.querySelectorAll("button").find(({ textContent }) => textContent === label)!;
@@ -7429,12 +7431,23 @@ test("Owner Log searches live entries, restores its caller, and falls back after
   assert.equal(initial.get("until"), "2026-02-02T00:00:00Z");
 
   const privateBox = view.querySelectorAll("input").find(({ type }) => type === "checkbox")! as PreviewTestElement & { checked: boolean };
+  const firstRow = view.querySelector(".owner-log-row");
+  assert(firstRow);
+  const panel = view.querySelector(".owner-log")!;
+  const results = panel.querySelector(".owner-log-results")!;
+  const beforeResults = panel.children.slice(0, panel.children.indexOf(results));
   privateBox.checked = true;
   privateBox.events.get("change")?.();
+  assert.equal(view.querySelector(".owner-log-row"), firstRow, "the request leaves the public row mounted");
+  assert(!view.querySelector(".skel"));
+  rejectPrivate(Response.json({ code: "custody-not-ready" }, { status: 503 }));
   await browserTurn();
   assert.equal(privateBox.checked, false);
-  assert.match(previewText(view), /unlock after host user isolation completes/);
-  assert(view.querySelector(".owner-log-row"));
+  assert.equal(view.querySelector(".owner-log-row"), firstRow, "the response leaves the same public row mounted");
+  assert.deepEqual(panel.children.slice(0, panel.children.indexOf(results)), beforeResults);
+  assert.match(previewText(panel.children[panel.children.indexOf(results) + 1]!),
+    /unlock after host user isolation completes/, "the notice follows the results so it cannot push rows down");
+  assert.equal(calls.filter(({ path }) => path.startsWith(root + "/entries?")).length, 2, "already loaded public rows are not fetched again");
   const search = view.querySelectorAll("input").find(({ type }) => type === "search")!;
   const form = view.querySelector("form")!;
   search.value = "missing";
@@ -7449,7 +7462,7 @@ test("Owner Log searches live entries, restores its caller, and falls back after
   const filtered = new URLSearchParams(calls.filter(({ path }) => path.startsWith(root)).at(-1)?.path.split("?")[1]);
   assert.equal(filtered.get("q"), "fixture & answer");
   assert.equal(filtered.get("kind"), "card_answer");
-  assert.doesNotMatch(browser.hash, /fixture/);
+  assert.equal(browser.hash, "#owner-log?since=2026-02-01T00%3A00%3A00Z&until=2026-02-02T00%3A00%3A00Z&q=fixture+%26+answer&kind=card_answer");
 
   control("Load more").events.get("click")?.();
   await browserTurn();
@@ -7465,9 +7478,75 @@ test("Owner Log searches live entries, restores its caller, and falls back after
   assert.equal(browser.scrollY, 240);
   assert.equal(browser.focused.href, second.href);
   assert.equal(view.querySelectorAll(".owner-log-row").length, 2);
+  assert.equal(view.querySelector("input")?.value, "fixture & answer");
+  assert.equal(view.querySelector("select")?.value, "card_answer");
   browser.click(view.querySelectorAll("a").find(({ href }) => href === "#owner-log/gaps")!);
   await browserTurn();
   assert.match(previewText(view), /A source entry could not be read/);
+});
+
+test("Owner Log restores shared and reloaded filters, clears them, and keeps search text out of logs", async (t) => {
+  const log = t.mock.fn();
+  const q = "fixture & answer + ?";
+  const hash = "#owner-log?" + new URLSearchParams({ q, kind: "card_answer" });
+  const options = { globals: { console: { log, debug: log, info: log, warn: log, error: log } } };
+  const response = () => ({ entries: [], gapCount: 0 });
+  const shared = await previewFunctions(true, response, { ...options, hash });
+  await browserTurn();
+  const reloaded = await previewFunctions(true, response, { ...options, hash: shared.hash });
+  await browserTurn();
+  for (const browser of [shared, reloaded]) {
+    const view = browser.element("view");
+    const clear = controlTestButton(view, "Clear");
+    const search = view.querySelector("input")!;
+    const kind = view.querySelector("select")!;
+    assert.equal(search.value, q);
+    assert.equal(kind.value, "card_answer");
+    assert.equal(clear.hidden, false);
+    const lastQuery = () => new URLSearchParams(browser.calls.filter(({ path }) => path.startsWith("/v1/owner-log/entries?"))
+      .at(-1)?.path.split("?")[1]);
+    assert.equal(lastQuery().get("q"), q);
+    assert.equal(lastQuery().get("kind"), "card_answer");
+    clear.events.get("click")?.();
+    await browserTurn();
+    assert.equal(browser.hash, "#owner-log");
+    assert.equal(search.value, "");
+    assert.equal(kind.value, "all");
+    assert.equal(clear.hidden, true);
+    assert.equal(browser.focused, search);
+    assert.deepEqual([...lastQuery()], [["includePrivate", "false"]]);
+  }
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("Owner Log defers automatic shell reload while its search is focused or unapplied", async () => {
+  const setup = await shellUpdateBrowser("#owner-log?q=applied", () => ({ entries: [], gapCount: 0 }), { alreadyWaiting: true });
+  const { browser, view, reload, messages, foreground, changeController } = setup;
+  const search = view.querySelector("input")!;
+  search.focus();
+  foreground();
+  assert.deepEqual(messages, [], "a focused search blocks automatic activation");
+  editField(search, "unsaved & answer");
+  search.blur();
+  foreground();
+  assert.deepEqual(messages, [], "unsubmitted text still blocks activation after blur");
+  assert.equal(reload.hidden, false);
+  assert.equal(browser.reloads, 0);
+  assert.equal(search.value, "unsaved & answer");
+  assert.equal(browser.hash, "#owner-log?q=applied");
+  Reflect.apply(view.querySelector("form")!.events.get("submit")!, null, [{ preventDefault() {} }]);
+  foreground();
+  assert.deepEqual(messages, [{ type: "SKIP_WAITING", manual: false }]);
+  editField(search, "typed during activation");
+  changeController();
+  assert.equal(browser.reloads, 0);
+  assert.equal(search.value, "typed during activation");
+  assert.equal(reload.hidden, false);
+  editField(search, "unsaved & answer");
+  setup.registration.waiting = null;
+  foreground();
+  assert.equal(browser.reloads, 1);
+  assert.equal(browser.hash, "#owner-log?q=unsaved+%26+answer");
 });
 
 test("Owner Log detail renders verbatim text, filters source links, and changes decision links and privacy", async () => {
