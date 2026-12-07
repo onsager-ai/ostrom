@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { createServer, type AddressInfo } from "node:net";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, relative } from "node:path";
+import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { test } from "node:test";
@@ -755,18 +755,20 @@ test("tracked repo config resolves defaults and factory sync-merges writes to bo
   assert.deepEqual(loadTrackedRepos(path), ["example-org/example-app"]);
   const now = new Date().toISOString();
   const response = [{ number: 2, merged_at: now, updated_at: now }];
-  writeFileSync(join(dir, "gh"), `#!/bin/sh
-case "$*" in
-  *'repos/example-org/example-app/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1')
-    printf '%s\\n' '${JSON.stringify(response)}' ;;
-  *) exit 1 ;;
-esac
-`, { mode: 0o700 });
+  const preload = join(dir, "github-fetch.mjs");
+  writeFileSync(preload, `
+import assert from "node:assert/strict";
+globalThis.fetch = async (url, init) => {
+  assert.equal(String(url), "https://api.github.com/repos/example-org/example-app/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1");
+  assert.equal(new Headers(init.headers).get("Authorization"), "Bearer fixture-token");
+  return Response.json(${JSON.stringify(response)});
+};
+`);
   const script = fileURLToPath(new URL("./cli.ts", import.meta.url));
   for (const [flag, target] of [["--db", dbPath], ["--socket", socketPath]] as const) {
     const { stdout } = await promisify(execFile)(process.execPath,
-      [script, flag, target, "factory", "sync-merges", "--days", "14", "--json"],
-      { env: { ...process.env, PATH: `${dir}${delimiter}${process.env["PATH"] ?? ""}`, OSTROM_TRACKED_REPOS_FILE: path } });
+      ["--import", preload, script, flag, target, "factory", "sync-merges", "--days", "14", "--json"],
+      { env: { ...process.env, GH_TOKEN: "fixture-token", OSTROM_TRACKED_REPOS_FILE: path } });
     assert.deepEqual(JSON.parse(stdout), { reposScanned: 1, mergedUpserted: 1, errors: [] });
     assert.equal(store.readFactoryMetrics().ownerInteractionsPerUnit.mergedPrs7d, 1);
   }
