@@ -1,0 +1,34 @@
+verification: Ostrom preserves pre-split Semon spend during the cost band hold
+inputs:
+  checkout: { type: string }
+  crossover: { type: string }
+  historical: { type: string }
+  historical_sha256: { type: string }
+  receipt: { type: string }
+criteria:
+  - id: AC-1
+    description: Ostrom preserves the producer's legacy combined estimates and presents the held cost class as missing.
+    checks:
+      - id: AC-1.1
+        description: Exercise the candidate with an authentic legacy crossover and a stored historical spend snapshot.
+        steps:
+          - id: replay
+            uses: cli/invoke
+            with:
+              command:
+                - node
+                - scripts/verify-legacy-spend.mjs
+                - --checkout
+                - $inputs.checkout
+                - --crossover
+                - $inputs.crossover
+                - --historical
+                - $inputs.historical
+                - --historical-sha256
+                - $inputs.historical_sha256
+                - --receipt
+                - $inputs.receipt
+              cwd: $inputs.checkout
+              timeout: 90s
+        assertions:
+          - $steps.replay.outputs.exit_code == 0

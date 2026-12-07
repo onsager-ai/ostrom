@@ -143,6 +143,18 @@ function refuseBeforeBackup(target: ReturnType<typeof fixture>, result: ReturnTy
   assert.deepEqual(target.backups(), []);
 }
 
+function legacyPass(sha: string) {
+  return {
+    sha, verdict: "pass", reviewer: "duhem", messageId: "m1",
+    legacySpend: {
+      sha, verdict: "pass",
+      crossover: { input: "synthetic-native-events", recordingSha256: "a".repeat(64),
+        producerRevision: "b".repeat(40), producerSha256: "c".repeat(64) },
+      historical: { input: "historical-spend-snapshot", recordingSha256: "d".repeat(64) },
+    },
+  };
+}
+
 test("promotion requires a push-to-main workflow on the exact SHA for both jobs", (t) => {
   const target = fixture(t);
   for (const overrides of [
@@ -245,7 +257,7 @@ test("Duhem pass file is required to be readable JSON and empty paths are not sk
 
 test("Duhem UX gate detects renamed files and fails closed for incomplete compare results", (t) => {
   const target = fixture(t);
-  const pass = { sha: target.candidate, verdict: "pass", reviewer: "duhem", messageId: "m1" };
+  const pass = legacyPass(target.candidate);
   const renamed = target.run({ compareResponse: JSON.stringify({ files: [{ filename: "src/platform/router.ts", previous_filename: "apps/ios/App.swift" }] }) });
   assert.equal(renamed.status, 1, renamed.stderr);
   assert.match(renamed.stderr, /User-facing files changed/);
@@ -258,7 +270,23 @@ test("Duhem UX gate detects renamed files and fails closed for incomplete compar
   const compareFailure = target.run({ compareError: true });
   assert.equal(compareFailure.status, 1, compareFailure.stderr);
   assert.match(compareFailure.stderr, /--duhem-pass <file> is required/);
+  const { legacySpend: _receipt, ...uxOnly } = pass;
+  refuseBeforeBackup(target, target.run({ compareError: true, duhemPass: uxOnly }), /legacy spend replay pass/);
   assert.equal(target.run({ compareError: true, duhemPass: pass }).status, 0);
+});
+
+test("spend consumer changes require both historical and crossover evidence on the exact SHA", (t) => {
+  const target = fixture(t);
+  const changedPaths = ["src/platform/semon-spend-view.ts"];
+  const pass = legacyPass(target.candidate);
+  for (const legacySpend of [undefined, { ...pass.legacySpend, sha: target.previous },
+    { ...pass.legacySpend, historical: pass.legacySpend.crossover }]) {
+    refuseBeforeBackup(target, target.run({ changedPaths, duhemPass: { ...pass, legacySpend } }), /legacy spend replay pass/);
+  }
+  const result = target.run({ changedPaths, duhemPass: pass, dryRun: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Duhem legacy spend replay: pass attested/);
+  assert.deepEqual(target.backups(), []);
 });
 
 test("invalid attestations are rejected on backend-only and dry-run paths", (t) => {

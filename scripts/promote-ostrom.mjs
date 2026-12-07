@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const repository = "onsager-ai/ostrom";
 const shaPattern = /^[a-f0-9]{40}$/;
+const checksumPattern = /^[a-f0-9]{64}$/;
 const deployment = fileURLToPath(new URL("./promote-ostrom-host.sh", import.meta.url));
 
 function github(endpoint, pageKey) {
@@ -56,6 +57,9 @@ const userFacingPath = (path) => path === "src/platform/dashboard.ts" ||
   path === "src/platform/dashboard-v2.html" || path === "src/platform/dashboard.html" ||
   path.startsWith("src/platform/pwa/") || path.startsWith("apps/ios/");
 
+const spendConsumerPath = (path) => /^src\/platform\/(?:api|cli|control-model-health|dashboard|digest(?:-cost-lines)?|ostrom-cli|semon-api|semon-spend-[\w-]+|spend-digest-cost|store|types)\.(?:ts|html)$/.test(path) ||
+  path === "src/platform/dashboard-v2.html";
+
 function validateDuhemPass(path, sha) {
   if (path === undefined) return;
   let attestation;
@@ -65,10 +69,25 @@ function validateDuhemPass(path, sha) {
       attestation?.reviewer !== "duhem" || typeof attestation?.messageId !== "string" || !attestation.messageId.trim()) {
     throw new Error("--duhem-pass must attest verdict=pass, reviewer=duhem, a non-empty messageId, and the exact candidate SHA");
   }
+  return attestation;
+}
+
+function requireLegacyReplay(attestation, sha) {
+  const receipt = attestation?.legacySpend;
+  if (receipt?.sha !== sha || receipt.verdict !== "pass" ||
+      receipt.crossover?.input !== "synthetic-native-events" ||
+      !checksumPattern.test(receipt.crossover.recordingSha256) ||
+      !shaPattern.test(receipt.crossover.producerRevision) || !checksumPattern.test(receipt.crossover.producerSha256) ||
+      receipt.historical?.input !== "historical-spend-snapshot" ||
+      !checksumPattern.test(receipt.historical.recordingSha256) ||
+      receipt.crossover.recordingSha256 === receipt.historical.recordingSha256) {
+    throw new Error("An exact-SHA legacy spend replay pass with crossover and historical inputs is required in --duhem-pass");
+  }
+  console.log(`Duhem legacy spend replay: pass attested for ${sha}`);
 }
 
 function checkDuhemGate(repo, previous, sha, passPath) {
-  validateDuhemPass(passPath, sha);
+  const attestation = validateDuhemPass(passPath, sha);
   if (!shaPattern.test(previous)) throw new Error("Deployed host did not report a valid 40-hex HEAD SHA");
   if (previous === sha) {
     console.log("Duhem UX gate: skipped (candidate is already deployed)");
@@ -79,18 +98,21 @@ function checkDuhemGate(repo, previous, sha, passPath) {
     const compare = github(`repos/${repo}/compare/${previous}...${sha}`);
     if (!Array.isArray(compare.files)) throw new Error("GitHub compare response has no files array");
     if (compare.files.length >= 300) throw new Error("GitHub compare response may have truncated file results");
-    files = compare.files.flatMap((file) => [file.filename, file.previous_filename]).filter((path) => typeof path === "string" && userFacingPath(path));
+    files = compare.files.flatMap((file) => [file.filename, file.previous_filename]).filter((path) => typeof path === "string");
   } catch (error) {
     if (!passPath) throw new Error(`Could not determine user-facing changes for ${previous}...${sha}: ${error.message}; --duhem-pass <file> is required per the standing Duhem UX gate`);
+    requireLegacyReplay(attestation, sha);
     console.log(`Duhem UX gate: pass attested for ${sha}; diff unavailable (${error.message})`);
     return;
   }
-  if (files.length) {
-    if (!passPath) throw new Error(`User-facing files changed (${files.join(", ")}); --duhem-pass <file> is required per the standing Duhem UX gate`);
-    console.log(`Duhem UX gate: pass attested for ${sha} (${files.join(", ")})`);
+  const uiFiles = files.filter(userFacingPath);
+  if (uiFiles.length) {
+    if (!passPath) throw new Error(`User-facing files changed (${uiFiles.join(", ")}); --duhem-pass <file> is required per the standing Duhem UX gate`);
+    console.log(`Duhem UX gate: pass attested for ${sha} (${uiFiles.join(", ")})`);
   } else {
     console.log("Duhem UX gate: skipped (no user-facing files changed)");
   }
+  if (files.some(spendConsumerPath)) requireLegacyReplay(attestation, sha);
 }
 
 const platformUnits = ["ostrom-platform.service", "ostrom-dashboard.service", "ostrom-status-mcp.service"];
