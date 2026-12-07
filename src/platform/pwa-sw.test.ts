@@ -38,6 +38,7 @@ async function serviceWorker(network: Network, { immediateTimeout = false, delet
   const listeners = new Map<string, (event: object) => void>();
   const stores = new Map<string, Map<string, FakeResponse>>();
   const posted: unknown[] = [];
+  let skipWaitingCalls = 0;
   let claimed = false;
   const clientQueries: { claimed: boolean; options: unknown }[] = [];
   const deletedDatabases: string[] = [];
@@ -57,7 +58,7 @@ async function serviceWorker(network: Network, { immediateTimeout = false, delet
   const self = {
     location: { origin },
     addEventListener(type: string, listener: (event: object) => void) { listeners.set(type, listener); },
-    async skipWaiting() {},
+    async skipWaiting() { skipWaitingCalls++; },
     clients: {
       async claim() { claimed = true; },
       async matchAll(options: unknown) {
@@ -101,8 +102,19 @@ async function serviceWorker(network: Network, { immediateTimeout = false, delet
   const request = (path: string, { method = "GET", mode = path === "/" ? "navigate" : "no-cors", host = origin } = {}) =>
     ({ request: { url: `${host}${path}`, method, mode } });
   const shell = () => [...(stores.get(shellCache)?.keys() ?? [])].sort();
-  return { stores, posted, clientQueries, deletedDatabases, fetches, dispatch, request, shell };
+  return { stores, posted, clientQueries, deletedDatabases, fetches, dispatch, request, shell,
+    get skipWaitingCalls() { return skipWaitingCalls; } };
 }
+
+test("an installed worker waits for an explicit activation request", async () => {
+  const worker = await serviceWorker(async (input) => shellResponse(String(input)));
+  await worker.dispatch("install");
+  assert.equal(worker.skipWaitingCalls, 0);
+  await worker.dispatch("message", { data: { type: "IGNORED" } });
+  assert.equal(worker.skipWaitingCalls, 0);
+  await worker.dispatch("message", { data: { type: "SKIP_WAITING" } });
+  assert.equal(worker.skipWaitingCalls, 1);
+});
 
 test("the service worker precaches only a clean app shell and leaves API, legacy and other requests to the network", async () => {
   const worker = await serviceWorker(async (input) => shellResponse(typeof input === "string" ? input : new URL(input.url).pathname));

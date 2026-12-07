@@ -1097,18 +1097,19 @@ const accessCacheScope = "a".repeat(24);
 
 async function previewFunctions(proxy: boolean, responseFor: (path: string, options: RequestInit) => unknown = () => ({ status: "approved" }),
   { hash, pathname = "/preview", readOnlyPreview = false, blockedStorage = false, mobile = false, finePointer = false,
-    timeZone = "UTC", globals = {}, respond, storage = new Map<string, string>() }: {
+    timeZone = "UTC", globals = {}, respond, storage = new Map<string, string>(), trackConnections = false }: {
     hash?: string; blockedStorage?: boolean; mobile?: boolean; finePointer?: boolean; timeZone?: string; globals?: Record<string, unknown>;
     pathname?: string; readOnlyPreview?: boolean;
     respond?: (path: string, options: RequestInit) => object | undefined;
     storage?: Map<string, string>;
+    trackConnections?: boolean;
   } = {}) {
   const script = await dashboardScript("./dashboard-v2.html");
   const calls: { path: string; options: RequestInit }[] = [];
   const routes: string[] = [];
   const token = "b".repeat(64);
   let reloads = 0;
-  const location = { hash: hash ?? (proxy ? "#factory" : `#token=${token}`), pathname, search: "",
+  const location = { hash: hash ?? (proxy ? "#factory" : `#token=${token}`), pathname, search: "", origin: "https://dashboard.example.test",
     reload() { reloads++; } };
   const ids = new Map<string, PreviewTestElement>();
   const events = new Map<string, () => void>();
@@ -1121,6 +1122,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   let y = 0;
   const createElement = (tag: string) => {
     const node = mockPreviewElement(tag);
+    if (trackConnections) Object.defineProperty(node, "isConnected", { get: () => previewParents.get(node)?.isConnected ?? false });
     node.focus = () => { focused = node; };
     node.blur = () => { if (focused === node) focused = body; };
     return node;
@@ -1129,6 +1131,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
     if (!ids.has(id)) {
       const node = createElement("div");
       node.id = id;
+      if (trackConnections) body.append(node);
       ids.set(id, node);
     }
     return ids.get(id)!;
@@ -1169,7 +1172,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   element("shell-reload").hidden = true;
   const source = hash === undefined ? script.slice(0, script.indexOf('  window.addEventListener("hashchange"')) : script;
   const functions = runInNewContext(`${source}
-    ({ read, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, titleFor, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
+    ({ read, isUpdateBusy, busyFlows, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, titleFor, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
       number, percent, hoursText, goalMetric, laneGoalContent, fleetCard, pulseLaneSummary, pulseTile, chart, analyticsMultiples, freshnessAge,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
@@ -1768,6 +1771,7 @@ interface PreviewTestElement {
   max?: number | string;
   step?: string;
   open?: boolean;
+  onclose?: () => void;
   disabled?: boolean;
   className: string;
   hidden: boolean;
@@ -1875,7 +1879,11 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     focus() {},
     blur() {},
     showModal() { this.open = true; },
-    close() { this.open = false; },
+    close() {
+      if (!this.open) return;
+      this.open = false;
+      this.onclose?.();
+    },
     addEventListener(event: string, handler: () => void) { events.set(event, handler); },
   };
   return element;
@@ -5699,26 +5707,87 @@ test("refresh backs off through 2, 5, 10 and 30 seconds, keeps stale data, and r
 });
 
 async function shellUpdateBrowser(hash: string, responseFor: Parameters<typeof previewFunctions>[1], {
-  controlled = true, globals, ...options
-}: { controlled?: boolean } & Pick<NonNullable<Parameters<typeof previewFunctions>[2]>, "globals" | "respond"> = {}) {
+  controlled = true, alreadyWaiting = false, globals, ...options
+}: { controlled?: boolean; alreadyWaiting?: boolean }
+  & Pick<NonNullable<Parameters<typeof previewFunctions>[2]>, "globals" | "respond"> = {}) {
   const listeners = new Map<string, (event?: object) => void>();
+  const registrationListeners = new Map<string, () => void>();
+  const installListeners = new Map<string, () => void>();
+  const messages: unknown[] = [];
+  const installing = {
+    state: "installing",
+    addEventListener(name: string, handler: () => void) { installListeners.set(name, handler); },
+    postMessage(message: unknown) { messages.push(structuredClone(message)); },
+  };
   let updates = 0;
+  const registration = {
+    waiting: alreadyWaiting ? { ...installing, state: "installed" } : null,
+    installing: null as typeof installing | null,
+    addEventListener(name: string, handler: () => void) { registrationListeners.set(name, handler); },
+    async update() { updates++; },
+  };
   const worker = {
     controller: controlled ? {} : null,
     addEventListener(name: string, handler: (event?: object) => void) { listeners.set(name, handler); },
-    async register() { return { async update() { updates++; } }; },
+    async register() { return registration; },
   };
   const browser = await previewFunctions(true, responseFor, {
-    hash, ...options, globals: { ...globals, navigator: { platform: "", serviceWorker: worker } },
+    hash, trackConnections: true, ...options, globals: { ...globals, navigator: { platform: "", serviceWorker: worker } },
   });
   await browserTurn();
   return {
-    browser, view: browser.element("view"), reload: browser.element("shell-reload"), get updates() { return updates; },
+    browser, registration, messages, view: browser.element("view"), reload: browser.element("shell-reload"),
+    get updates() { return updates; },
+    finishInstalling() {
+      registration.installing = installing;
+      registrationListeners.get("updatefound")?.();
+      assert(installListeners.has("statechange"));
+      installing.state = "installed";
+      registration.waiting = installing;
+      installListeners.get("statechange")?.();
+      registration.installing = null;
+    },
     announce() { listeners.get("message")?.({ data: { type: "ostrom-shell-updated" } }); },
     changeController() { worker.controller = {}; listeners.get("controllerchange")?.(); },
     foreground() { browser.setVisibility("hidden"); browser.setVisibility("visible"); },
   };
 }
+
+function editField(field: PreviewTestElement, value: string) {
+  field.value = value;
+  field.events.get("input")?.();
+}
+
+test("only controlled tabs prompt for an installed waiting worker", async () => {
+  const responseFor = operationsFixture().responseFor;
+  for (const controlled of [false, true]) {
+    const waiting = await shellUpdateBrowser("#home", responseFor, { controlled, alreadyWaiting: true });
+    assert.equal(waiting.reload.hidden, !controlled);
+    const installing = await shellUpdateBrowser("#home", responseFor, { controlled });
+    assert.equal(installing.reload.hidden, true);
+    installing.finishInstalling();
+    assert.equal(installing.reload.hidden, !controlled);
+  }
+});
+
+test("a clean foreground requests activation and reloads only once after controller change", async () => {
+  const setup = await shellUpdateBrowser("#home", operationsFixture().responseFor, { alreadyWaiting: true });
+  const { browser, reload, messages, announce, changeController, foreground, registration } = setup;
+  foreground();
+  assert.deepEqual(messages, [{ type: "SKIP_WAITING" }]);
+  assert.equal(browser.reloads, 0);
+  assert.equal(registration.waiting?.state, "installed");
+  assert.equal(setup.updates, 0);
+  browser.fireWindow("pageshow", { persisted: true });
+  assert.equal(setup.updates, 0);
+  reload.hidden = true;
+  announce();
+  assert.equal(reload.hidden, true, "the activation announcement is ignored while waiting for the controller");
+  changeController();
+  announce();
+  changeController();
+  assert.equal(browser.reloads, 1);
+});
 
 test("a shell update can be reloaded by tapping or on visibility after open confirmations close", async () => {
   const fixture = operationsFixture();
@@ -5737,7 +5806,7 @@ test("a shell update can be reloaded by tapping or on visibility after open conf
   first.reload.events.get("click")?.();
   assert.equal(first.browser.reloads, 1);
 
-  const { browser, reload, announce } = await shellUpdateBrowser(hash, responseFor);
+  const { browser, reload, announce, changeController } = await shellUpdateBrowser(hash, responseFor);
   const clickDecision = async (label: string) => {
     const button = previewNodes(browser.element("view")).find(({ tag, textContent }) => tag === "button" && textContent === label);
     assert(button);
@@ -5745,13 +5814,14 @@ test("a shell update can be reloaded by tapping or on visibility after open conf
   };
   await clickDecision("Reply…");
   const reply = browser.element("view").querySelector("textarea")!;
-  reply.value = "Keep this reply";
-  announce();
-  assert.equal(reload.hidden, false, "the broadcast prompts a reload");
+  assert.equal(reply.value, "");
+  changeController();
+  assert.equal(browser.reloads, 0, "activation requested from another tab only prompts");
+  assert.equal(reload.hidden, false);
   browser.setVisibility("hidden");
   browser.setVisibility("visible");
   assert.equal(browser.reloads, 0, "an open decision reply protects the tab");
-  assert.equal(reply.value, "Keep this reply");
+  assert.equal(reply.value, "");
   await clickDecision("Cancel");
   await clickDecision("Approve");
   browser.setVisibility("hidden");
@@ -5759,7 +5829,8 @@ test("a shell update can be reloaded by tapping or on visibility after open conf
   assert.equal(browser.reloads, 0, "an open decision confirmation protects the tab");
   await clickDecision("Cancel");
   const modal = browser.element("palette");
-  modal.showModal();
+  await browser.element("cmd-open").events.get("click")?.();
+  assert.equal(modal.open, true);
   browser.setVisibility("hidden");
   browser.setVisibility("visible");
   assert.equal(browser.reloads, 0, "an open dialog protects the tab");
@@ -5802,7 +5873,7 @@ test("unapplied custom dates defer foreground reload until applied, reverted, or
     const { browser, view, reload, announce, foreground } = await shellUpdateBrowser("#analytics?range=custom", responseFor, { globals });
     const form = view.querySelector(".custom-bar")!;
     const start = form.querySelector("input")!;
-    start.value = "2026-11-20";
+    editField(start, "2026-11-20");
     announce();
     foreground();
     assert.equal(browser.reloads, 0, action);
@@ -5812,7 +5883,7 @@ test("unapplied custom dates defer foreground reload until applied, reverted, or
       Reflect.apply(form.events.get("submit")!, null, [{ preventDefault() {} }]);
       assert.match(browser.hash, /from=2026-11-20/);
       assert.equal(start.defaultValue, start.value);
-    } else if (action === "revert") start.value = start.defaultValue!;
+    } else if (action === "revert") editField(start, String(start.defaultValue));
     else {
       controlTestButton(view.querySelector(".analytics-range")!, "7d").events.get("click")?.();
       assert.equal(form.hidden, true);
@@ -5825,47 +5896,145 @@ test("unapplied custom dates defer foreground reload until applied, reverted, or
 
 test("Machine Pairing protects edits until cleared or submitted and keeps the manual reload available", async () => {
   const pairingFixture = navigationFixture();
-  const responseFor = (path: string) => {
+  const responseFor = (path: string, options: RequestInit) => {
     if (path === "/v1/m4/settings") return connectorSettingsFixture;
     if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture" };
-    if (path === "/v1/m4/hosts/pair/start") return { host: { id: "fixture", hostLabel: "QA draft only" },
-      challenge: { id: "test", method: "code", instructions: "Enter code" } };
+    if (path === "/v1/m4/hosts/pair/start") {
+      const { method } = JSON.parse(String(options.body));
+      return { host: { id: "fixture", hostLabel: "QA draft only", endpointUrl: "https://fixture.example.test" },
+        challenge: { id: "test", method, instructions: "Approve the pairing",
+          approvalUrl: "https://fixture.example.test/oauth/mcp/authorize?state=fixture&redirect_uri=https://dashboard.example.test/" } };
+    }
+    if (path === "/v1/m4/hosts/fixture/pair/complete") return { host: { id: "fixture" } };
     return pairingFixture(path);
   };
-  for (const action of ["clear", "submit", "manual"]) {
-    const { browser, view, reload, announce, foreground } = await shellUpdateBrowser("#control/pairing", responseFor);
+  for (const action of ["clear", "cancel", "browser-cancel", "complete", "navigate", "manual"]) {
+    const { browser, view, reload, messages, changeController, foreground } =
+      await shellUpdateBrowser("#control/pairing", responseFor, { alreadyWaiting: true });
     const field = (text: string) => view.querySelectorAll("label").find(({ children }) => children[0]?.textContent === text)?.querySelector("input");
     const label = field("Label");
     const endpoint = field("HTTPS endpoint URL");
     const days = field("Credential expiry cap (days)");
     assert(label && endpoint);
     assert.equal(days?.defaultValue, "30", "the loaded expiry cap starts clean");
-    label.value = "QA draft only";
-    announce();
+    editField(label, "QA draft only");
     foreground();
     assert.equal(browser.reloads, 0);
     assert.equal(label.value, "QA draft only");
     assert.equal(reload.hidden, false);
     if (action === "manual") reload.events.get("click")?.();
     else {
-      if (action === "clear") label.value = "";
+      if (action === "clear") editField(label, "");
       else {
-        endpoint.value = "https://fixture.example.test";
+        editField(endpoint, "https://fixture.example.test");
+        const method = view.querySelectorAll("label").find(({ children }) => children[0]?.textContent === "Pairing method")!.querySelector("select")!;
+        editField(method, action === "browser-cancel" ? "oauth" : "code");
         for (const input of [label, endpoint]) Object.assign(input, { reportValidity: () => true });
         controlTestButton(view, "Pair machine").events.get("click")?.();
         await browserTurn();
         foreground();
-        assert.equal(browser.reloads, 0);
+        assert.deepEqual(messages, []);
         const confirmation = view.querySelector(".control-confirm")!;
         await controlTestButton(confirmation, "Start pairing").events.get("click")?.();
-        assert.match(previewText(view), /QA draft only · Enter code/);
         assert.equal(label.value, "QA draft only");
+        foreground();
+        assert.deepEqual(messages, [], "an open pairing challenge defers activation");
+        const code = field("Host code");
+        if (action === "browser-cancel") {
+          assert(controlTestButton(view, "Open browser approval"));
+          await controlTestButton(view, "Cancel").events.get("click")?.();
+          assert.doesNotMatch(previewText(view), /Open browser approval/);
+        } else if (action === "cancel") {
+          assert.equal(code?.value, "");
+          await controlTestButton(view, "Cancel").events.get("click")?.();
+        } else if (action === "navigate") {
+          assert.equal(code?.value, "");
+          browser.navigate("#home");
+          await browserTurn();
+          assert.equal(code?.isConnected, false);
+          assert.equal(browser.functions.isUpdateBusy(), false);
+          assert.equal(browser.functions.busyFlows.size, 0);
+        } else {
+          assert(code);
+          assert.equal(code.value, "");
+          Object.assign(code, { reportValidity: () => true });
+          editField(code, "ABCD2345EFGH");
+          controlTestButton(view, "Review approval").events.get("click")?.();
+          await browserTurn();
+          foreground();
+          assert.deepEqual(messages, [], "the pairing completion confirmation also defers activation");
+          await controlTestButton(view.querySelector(".control-confirm")!, "Complete pairing").events.get("click")?.();
+        }
+        assert.equal(field("Host code"), undefined);
       }
       assert.equal(browser.reloads, 0);
       foreground();
     }
+    assert.deepEqual(messages, [{ type: "SKIP_WAITING" }], action);
+    assert.equal(browser.reloads, 0);
+    changeController();
     assert.equal(browser.reloads, 1, action);
   }
+});
+
+test("Control host changes stay clean and a thread message defers updates until cleared", async () => {
+  const host = { id: "fixture-host", hostLabel: "Fixture machine", connectorKind: "t3", status: "reachable",
+    transport: "outbound_connector", connectorConnected: true, accessCeiling: "approval-required", capabilities: ["send"] };
+  const session = { sessionId: "fixture-session", hostId: host.id, title: "Fixture thread",
+    driver: "codex", runtimeCeiling: "approval-required", capabilities: ["send"] };
+  const fixture = navigationFixture();
+  const { browser, view, messages, foreground } = await shellUpdateBrowser("#control", (path) => {
+    if (path === "/v1/m4/hosts") return { hosts: [host] };
+    if (path === "/v1/m4/hosts/fixture-host/sessions") return { sessions: [session] };
+    return fixture(path);
+  }, { alreadyWaiting: true });
+  const hostPicker = view.querySelector("select")!;
+  hostPicker.value = host.id;
+  hostPicker.events.get("change")?.();
+  await browserTurn();
+  assert.equal(browser.functions.isUpdateBusy(), false);
+  controlTestButton(view, session.title).events.get("click")?.();
+  const message = view.querySelector("textarea")!;
+  assert(message);
+  editField(message, "Keep the thread draft");
+  foreground();
+  assert.deepEqual(messages, []);
+  editField(message, "");
+  foreground();
+  assert.deepEqual(messages, [{ type: "SKIP_WAITING" }]);
+});
+
+test("Factory custom dates start clean and protect an unapplied date edit", async (t) => {
+  const { responseFor, globals } = analyticsFixture(t);
+  const { browser, view } = await shellUpdateBrowser("#factory?range=custom", responseFor, { globals });
+  const field = view.querySelector(".custom-bar")!.querySelector("input")!;
+  assert.equal(browser.functions.isUpdateBusy(), false);
+  editField(field, "2026-11-20");
+  assert.equal(browser.functions.isUpdateBusy(), true);
+  editField(field, String(field.defaultValue));
+  assert.equal(browser.functions.isUpdateBusy(), false);
+});
+
+test("changing the expiry cap defers the update until the new value is saved", async () => {
+  const fixture = navigationFixture();
+  const { browser, view, foreground } = await shellUpdateBrowser("#control/pairing", (path, options) => {
+    if (path === "/v1/m4/settings") return { ...connectorSettingsFixture, ...(options.method === "POST" ? { credentialTtlDays: 7 } : {}) };
+    if (path === "/v1/m4/confirmations") return { confirmationToken: "fixture" };
+    return fixture(path);
+  });
+  assert.equal(browser.functions.isUpdateBusy(), false);
+  controlTestButton(view, "7d").events.get("click")?.();
+  assert.equal(browser.functions.isUpdateBusy(), true);
+  controlTestButton(view, "Save expiry cap").events.get("click")?.();
+  await browserTurn();
+  await controlTestButton(view.querySelector(".control-confirm")!, "Cancel").events.get("click")?.();
+  assert.equal(browser.functions.isUpdateBusy(), true, "cancelling confirmation leaves the edited value");
+  controlTestButton(view, "Save expiry cap").events.get("click")?.();
+  await browserTurn();
+  await controlTestButton(view.querySelector(".control-confirm")!, "Save expiry cap").events.get("click")?.();
+  assert.equal(browser.functions.isUpdateBusy(), false);
+  foreground();
+  assert.equal(browser.reloads, 0, "a clean tab with no available update stays open");
 });
 
 test("a pending write defers foreground reload until its response body is read", async () => {

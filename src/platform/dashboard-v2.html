@@ -1561,8 +1561,45 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   let database;
   let hydrated;
   let sessionEnded = false;
-  let inFlightWrites = 0;
-  const selectBaselines = new WeakMap();
+  const busyFlows = new Set();
+  function setBusy(node, busy) {
+    if (busy) busyFlows.add(node);
+    else busyFlows.delete(node);
+  }
+  function acquireBusy() {
+    const token = Symbol();
+    busyFlows.add(token);
+    return () => busyFlows.delete(token);
+  }
+  function isUpdateBusy() {
+    let busy = false;
+    for (const flow of busyFlows) {
+      if (typeof flow === "symbol") busy = true;
+      else if (!flow.isConnected) busyFlows.delete(flow);
+      else if (!flow.closest("[hidden]")) busy = true;
+    }
+    return busy;
+  }
+  const trackedFields = new WeakMap();
+  function trackFields(...fields) {
+    for (const field of fields) {
+      const state = { baseline: field.value, sync: () => setBusy(field, field.value !== state.baseline) };
+      trackedFields.set(field, state);
+      field.addEventListener("input", state.sync);
+      field.addEventListener("change", state.sync);
+    }
+  }
+  function acceptField(field, value) {
+    const state = trackedFields.get(field);
+    state.baseline = value;
+    if ("defaultValue" in field) field.defaultValue = value;
+    state.sync();
+  }
+  function openDialog(dialog) {
+    dialog.showModal();
+    setBusy(dialog, true);
+    dialog.onclose = () => { if (!dialog.open) setBusy(dialog, false); };
+  }
   const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("ostrom-session") : null;
   sessionChannel?.addEventListener("message", ({ data }) => {
     if (data === "ended") endSession(false);
@@ -1724,12 +1761,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return hit;
   }
   async function read(path, payload, decisionWrite = false) {
-    if (payload !== undefined) {
-      inFlightWrites++;
-      try { return await readLive(path, { payload, decisionWrite }); }
-      finally { inFlightWrites--; }
-    }
-    if (!cacheOnly) return readLive(path);
+    if (payload !== undefined || !cacheOnly) return readLive(path, { payload, decisionWrite });
     const hit = cachedSnapshot(path);
     if (!hit) throw Object.assign(new Error("Not cached"), { cacheMiss: true });
     return hit.data;
@@ -1748,47 +1780,52 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       request.body = JSON.stringify(payload);
     }
     const requestPath = apiPrefix && path.startsWith("/v1/") ? `${apiPrefix}${path}` : path;
-    let response;
+    const release = payload !== undefined ? acquireBusy() : null;
     try {
-      response = await fetch(requestPath, request);
-    } catch (error) {
-      const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
-      throw Object.assign(new Error(timedOut ? "Request timed out. Check your connection and try again."
-        : "Could not reach the platform.", { cause: error }), { offline: !timedOut, timedOut });
-    }
-    if (sessionExpired(response, payload !== undefined)) {
-      endSession();
-      throw Object.assign(new Error("Your session ended. Sign in again."), { status: response.status || 401, sessionEnded: true });
-    }
-    const header = proxyAuth ? response.headers?.get("X-Ostrom-Cache-Scope") : null;
-    const scope = accessScopePattern.test(header ?? "") ? header : null;
-    const checkScope = () => {
-      if (sessionEnded || (version !== scopeVersion && scope !== cacheScope)) {
-        throw Object.assign(new Error("The dashboard session changed."), { sessionEnded: true });
+      let response;
+      try {
+        response = await fetch(requestPath, request);
+      } catch (error) {
+        const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
+        throw Object.assign(new Error(timedOut ? "Request timed out. Check your connection and try again."
+          : "Could not reach the platform.", { cause: error }), { offline: !timedOut, timedOut });
       }
-    };
-    if (proxyAuth && (scope !== null || response.ok)) {
-      if (hydrated) await hydrated;
+      if (sessionExpired(response, payload !== undefined)) {
+        endSession();
+        throw Object.assign(new Error("Your session ended. Sign in again."), { status: response.status || 401, sessionEnded: true });
+      }
+      const header = proxyAuth ? response.headers?.get("X-Ostrom-Cache-Scope") : null;
+      const scope = accessScopePattern.test(header ?? "") ? header : null;
+      const checkScope = () => {
+        if (sessionEnded || (version !== scopeVersion && scope !== cacheScope)) {
+          throw Object.assign(new Error("The dashboard session changed."), { sessionEnded: true });
+        }
+      };
+      if (proxyAuth && (scope !== null || response.ok)) {
+        if (hydrated) await hydrated;
+        checkScope();
+        if (scope !== cacheScope) {
+          // Queue the clear before any writes for this identity can reach the database.
+          void database?.then((db) => { if (db) snapshotStore(db, "readwrite").clear(); }).catch(() => {});
+          const previousScope = cacheScope;
+          changeCacheScope(scope);
+          if (previousScope !== null) sessionChannel?.postMessage({ type: "scope-changed", scope });
+        }
+        scopeConfirmed = true;
+      }
+      if (!response.ok) {
+        const failure = path.startsWith("/v1/m4/") ? await response.json().catch(() => null) : null;
+        throw Object.assign(new Error(failure?.error ?? `Platform returned HTTP ${response.status}.`),
+          { status: response.status, code: failure?.code });
+      }
+      const value = await response.json();
       checkScope();
-      if (scope !== cacheScope) {
-        // Queue the clear before any writes for this identity can reach the database.
-        void database?.then((db) => { if (db) snapshotStore(db, "readwrite").clear(); }).catch(() => {});
-        const previousScope = cacheScope;
-        changeCacheScope(scope);
-        if (previousScope !== null) sessionChannel?.postMessage({ type: "scope-changed", scope });
-      }
-      scopeConfirmed = true;
+      const data = prepare ? prepare(value) : value;
+      if (payload === undefined) remember(path, data);
+      return data;
+    } finally {
+      release?.();
     }
-    if (!response.ok) {
-      const failure = path.startsWith("/v1/m4/") ? await response.json().catch(() => null) : null;
-      throw Object.assign(new Error(failure?.error ?? `Platform returned HTTP ${response.status}.`),
-        { status: response.status, code: failure?.code });
-    }
-    const value = await response.json();
-    checkScope();
-    const data = prepare ? prepare(value) : value;
-    if (payload === undefined) remember(path, data);
-    return data;
   }
   function errorMessage(error) {
     if (error.code === "owner_identity_required") return "A verified owner sign-in through Cloudflare Access is required.";
@@ -2052,7 +2089,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function openFreshnessSheet(trigger) {
     renderFreshnessSheet(sourceAges(Date.now()));
     if (keyboardInput()) trigger.focus({ preventScroll: true });
-    freshnessSheet.showModal();
+    openDialog(freshnessSheet);
   }
   byId("freshness-close").addEventListener("click", () => freshnessSheet.close());
   let pressedFreshnessBackdrop = false;
@@ -2912,6 +2949,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     from.required = to.required = true;
     to.defaultValue = to.value = zoneDay(Date.now(), viewerTimeZone);
     from.defaultValue = from.value = utcDay(Date.parse(to.value) - 6 * dayMs);
+    trackFields(from, to);
     const apply = el("button", "Apply", "btn-primary");
     apply.type = "submit";
     const hint = note(`Dates in ${viewerTimeZone}, inclusive.`);
@@ -2927,8 +2965,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         return;
       }
       error.textContent = "";
-      from.defaultValue = from.value;
-      to.defaultValue = to.value;
+      acceptField(from, from.value);
+      acceptField(to, to.value);
       applyRange({ from: from.value, to: utcDay(Date.parse(to.value) + dayMs), granularity: "day" });
     });
     return custom;
@@ -2942,8 +2980,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     if (form) {
       const [start, end] = form.querySelectorAll("input");
-      start.defaultValue = start.value = from;
-      end.defaultValue = end.value = utcDay(Date.parse(to) - dayMs);
+      acceptField(start, start.value = from);
+      acceptField(end, end.value = utcDay(Date.parse(to) - dayMs));
     }
     return { from, to, granularity: "day" };
   }
@@ -3071,7 +3109,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     actions.push(actionLink(actionLabel, href));
     byId("pulse-alert-actions").replaceChildren(...actions);
     if (keyboardInput()) (row.isConnected ? row : disclosure).focus({ preventScroll: true });
-    pulseAlertSheet.showModal();
+    openDialog(pulseAlertSheet);
     pulseAlertSheet.addEventListener("close", () => {
       if (keyboardInput() && !view.contains(row) && view.contains(disclosure)
         && (document.activeElement === document.body || document.activeElement === row)) {
@@ -4888,8 +4926,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     custom.hidden = state.range !== "custom";
     if (state.options.from) {
       const [from, to] = custom.querySelectorAll("input");
-      from.defaultValue = from.value = state.options.from;
-      to.defaultValue = to.value = utcDay(Date.parse(state.options.to) - dayMs);
+      acceptField(from, from.value = state.options.from);
+      acceptField(to, to.value = utcDay(Date.parse(state.options.to) - dayMs));
     }
     function selectRange(key) {
       state.range = key;
@@ -5212,9 +5250,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       status.setAttribute("role", message && isError ? "alert" : "status");
       if (message && isError) status.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     }
-    function setBusy(busy) {
+    function setConfirming(busy) {
+      setBusy(section, busy);
       section.dataset.confirming = String(busy);
       for (const control of controls.querySelectorAll("button")) control.disabled = busy;
+    }
+    function removeReply() {
+      const replyForm = section.querySelector(".decision-reply");
+      if (!replyForm) return;
+      setBusy(replyForm, false);
+      replyForm.remove();
     }
     function close(trigger) {
       clearTimeout(expiryTimer);
@@ -5222,7 +5267,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       panel.hidden = true;
       panel.replaceChildren();
       controls.hidden = false;
-      setBusy(false);
+      setConfirming(false);
       if (section.isConnected && trigger.isConnected) trigger.focus();
     }
     function showError(error, trigger) {
@@ -5236,8 +5281,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     async function start(action, trigger, answer = null) {
       if (section.dataset.confirming === "true") return;
-      setBusy(true);
-      section.querySelector(".decision-reply")?.remove();
+      setConfirming(true);
+      removeReply();
       setStatus("Requesting confirmation…");
       try {
         const { confirmationToken } = await read("/v1/m4/confirmations",
@@ -5311,9 +5356,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const send = button("Send reply", () => start("approve", reply, input.value.trim()), "btn-primary");
         send.disabled = true;
         input.addEventListener("input", () => { send.disabled = !input.value.trim(); });
-        const cancel = button("Cancel", () => { replyForm.remove(); reply.disabled = false; reply.focus(); }, "btn-ghost");
+        const cancel = button("Cancel", () => { removeReply(); reply.disabled = false; reply.focus(); }, "btn-ghost");
         const replyForm = group("div", "decision-reply", input, group("div", "acts", send, cancel));
         panel.before(replyForm);
+        setBusy(replyForm, true);
         reply.disabled = true;
         input.focus();
       }, "btn-ghost");
@@ -6113,7 +6159,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     updateInspectorNavigation();
     pressedBackdrop = false;
     renderInspector(lane, session, health);
-    inspector.showModal();
+    openDialog(inspector);
   }
   function renderInspector(lane, session, health, display = orchestrationDisplay(health, []).display) {
     const selection = inspected;
@@ -6291,7 +6337,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     closeSheetMenu = () => mobileTabs.close(false);
     sheetPicker.replaceChildren(mobileTabs.control);
     select(savedTab, false);
-    fleetSheet.showModal();
+    openDialog(fleetSheet);
     heading.focus({ preventScroll: true });
     fleetSheet.scrollTop = 0;
   }
@@ -6402,7 +6448,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       controlHost = undefined;
       renderInspector(lane, entry, health, display);
       const { form, confirm } = inspectorControlForm();
-      inspector.showModal();
+      openDialog(inspector);
       const readOnly = (message) => form.replaceChildren(el("p", message, "fleet-meta"));
       const available = hosts.filter(pairedT3);
       if (controlAuthRequired) return readOnly(controlAuthRequired);
@@ -6447,14 +6493,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         form.append(pairingAvailable && !hosts.some(pairedT3) ? pairedT3Guidance()
           : group("p", "fleet-meta", link(!pairingAvailable ? "Check pairing status in Control" : controlAuthRequired
             || "Review Start access in Control", "#control", "fleet-text-link")));
-        inspector.showModal();
+        openDialog(inspector);
         return;
       }
       const catalog = el("div", "", "stack");
       const entries = available.map((host) => [host, hostAliases.get(host.id)]);
       const picker = controlSelect(entries.map(([, name], index) => [String(index), name]));
       form.replaceChildren(...(entries.length > 1 ? [controlField("T3 Code host", picker)] : []), catalog);
-      inspector.showModal();
+      openDialog(inspector);
       let generation = 0;
       async function loadCatalog(index) {
         const [host, hostLabel] = entries[index];
@@ -7188,15 +7234,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       option.value = value;
       return option;
     }));
-    selectBaselines.set(select, select.value);
     return select;
   }
   function submittedFields(...fields) {
     const values = fields.map((field) => field.value);
-    return () => fields.forEach((field, index) => {
-      if (selectBaselines.has(field)) selectBaselines.set(field, values[index]);
-      else field.defaultValue = values[index];
-    });
+    return () => fields.forEach((field, index) => acceptField(field, values[index]));
   }
   const controlField = (label, input) => group("label", "control-field", el("span", label), input);
   const controlWarning = (message) => el("p", message, "control-warning");
@@ -7232,6 +7274,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function controlConfirmation(confirmation, { hostLabel = () => undefined, onShow, onClear,
     failureMessage = (error) => error.code === "owner_identity_required" ? errorMessage(error) : error.message } = {}) {
     const clearConfirmation = () => {
+      setBusy(confirmation, false);
       confirmation.hidden = true;
       onClear?.();
       confirmation.replaceChildren();
@@ -7282,6 +7325,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       onShow?.();
       confirmation.replaceChildren(card);
       confirmation.hidden = false;
+      setBusy(confirmation, true);
       if (secondStep) {
         reason.focus();
       } else {
@@ -7322,6 +7366,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     mode.disabled = queue;
     const message = el("textarea");
     message.required = true;
+    trackFields(message, mode);
     const blocked = (capability) => controlDisabledFor(host) ||
       (inspectorMode && session.runtimeCeiling === "full-access" && (host.accessCeiling !== "full-access" || !host.fullAccessOptIn)
         ? "This session requires full-access approval in Control." : "") ||
@@ -7336,7 +7381,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       void confirm("Send message", "/v1/m4/sessions/send", "send", { ...payload, message: draft, mode: mode.value },
         () => {
           markSaved();
-          if (message.value === draft) message.value = "";
+          if (message.value === draft) {
+            message.value = "";
+            acceptField(message, "");
+          }
         }, { targetLabel: title });
     }, blocked("send") || (queue && blocked("queue")), "btn-primary");
     const unsupported = [blocked("send"), ...actions.map(([, , capability]) => blocked(capability))].filter(Boolean);
@@ -7358,6 +7406,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const model = controlSelect(models.map(({ provider, model }, index) => [String(index),
       display((model.label ?? model.id) + " · " + (provider.displayName ?? provider.driverKind))]));
     const prompt = el("textarea");
+    trackFields(project, model, prompt);
     const disabled = controlDisabledFor(host) || (!host.capabilities.includes("start") ? "This connector does not support starting sessions." : "") || (!projects.length ? "No projects on this host." : !models.length ? "No models on this host." : "");
     return controlCard("Start thread", note(hostLabel), controlField("Project", project), controlField("Model", model),
       controlField("Initial message (optional)", prompt),
@@ -7582,6 +7631,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         hostsList.replaceChildren(controlWarning(hostPairingSummary(null)));
       };
       const handoff = el("div", "", "stack");
+      const clearHandoff = () => {
+        setBusy(handoff, false);
+        handoff.replaceChildren();
+      };
       const label = el("input");
       label.required = true;
       label.maxLength = 200;
@@ -7590,14 +7643,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       endpoint.type = "url";
       const connector = controlSelect(Object.entries(connectorLabels));
       const method = controlSelect([["oauth", "Browser approval"], ["code", "12-character host code"]]);
+      trackFields(label, endpoint, connector, method);
       const startPair = controlAction("Pair machine", () => {
         if (!label.reportValidity() || !endpoint.reportValidity()) return;
         if (!label.value.trim()) {
+          clearHandoff();
           handoff.replaceChildren(controlWarning("Enter a machine label."));
           return;
         }
         const url = URL.parse(endpoint.value);
         if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+          clearHandoff();
           handoff.replaceChildren(controlWarning("Enter an HTTPS endpoint URL without credentials, query or fragment."));
           return;
         }
@@ -7648,6 +7704,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         pending.replaceChildren(...pairings.map(({ userCode, hostLabel, connectorKind, detectedTools, keyFingerprint, expiresAt }) => {
           const eligible = targets.filter((host) => host.connectorKind === connectorKind);
           const rePair = controlSelect([["", "Add a new host"], ...eligible.map(({ id, hostLabel }) => [id, "Re-pair " + hostLabel])]);
+          trackFields(rePair);
           const expiry = el("time", "", "muted");
           expiry.setAttribute("datetime", expiresAt);
           expiry.title = expiresAt;
@@ -7679,6 +7736,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       days.type = "number";
       days.step = "1";
       days.required = true;
+      trackFields(days);
       const capError = note("");
       capError.setAttribute("role", "status");
       let currentCap;
@@ -7686,6 +7744,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         note("Lowering the cap clamps active connector credentials immediately. Raising it applies only to new or re-approved credentials. No never-expire option."),
         group("div", "lineup", ...[7, 14, 30, 90].map((preset) => controlAction(preset + "d", () => {
           days.value = String(preset);
+          trackedFields.get(days).sync();
           capError.textContent = "";
         }, authRequired))),
         controlField("Credential expiry cap (days)", days), capError,
@@ -7704,7 +7763,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       days.disabled = Boolean(authRequired);
       function renderSettings({ credentialTtlDays, minDays, maxDays, updatedBy, updatedAt }, previous = days.defaultValue) {
         if (currentCap === undefined || days.value === previous) days.value = String(credentialTtlDays);
-        days.defaultValue = String(credentialTtlDays);
+        acceptField(days, String(credentialTtlDays));
         currentCap = credentialTtlDays;
         days.min = String(minDays);
         days.max = String(maxDays);
@@ -7719,7 +7778,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const { hostId, action, path, challengeId, enabled } = pending;
         void confirm(action === "pair_approve" ? "Complete pairing" : enabled ? "Enable full-access" : "Revoke full-access",
           path, action, { challengeId, ...proof, ...(enabled === undefined ? {} : { enabled }) },
-          () => handoff.replaceChildren(), { hostId });
+          clearHandoff, { hostId });
       }
       function showChallenge({ host, challenge }, enabled) {
         const hostId = host.id;
@@ -7727,17 +7786,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const action = enabled === undefined ? "pair_approve" : enabled ? "full_access_enable" : "full_access_revoke";
         const pending = { hostId, path, action, enabled, challengeId: challenge.id };
         const summary = note(host.hostLabel + " · " + challenge.instructions);
+        const cancel = button("Cancel", clearHandoff, "btn-ghost");
         if (challenge.method === "code") {
           const code = el("input");
           code.required = true;
           code.maxLength = 12;
           code.autocomplete = "off";
           code.pattern = "[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{12}";
-          handoff.replaceChildren(summary, controlField("Host code", code),
+          handoff.replaceChildren(summary, controlField("Host code", code), group("div", "lineup",
             controlAction("Review approval", () => {
               code.value = code.value.trim().toUpperCase();
               if (code.reportValidity()) finish(pending, { code: code.value });
-            }, authRequired));
+            }, authRequired), cancel));
+          setBusy(handoff, true);
           return;
         }
         const url = URL.parse(challenge.approvalUrl ?? "");
@@ -7747,6 +7808,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (!url || url.protocol !== "https:" || url.origin !== issuer || url.pathname !== "/oauth/mcp/authorize" ||
             url.username || url.password || url.hash || !state || callback?.origin !== location.origin ||
             !["/", "/preview", "/preview/"].includes(callback.pathname)) {
+          clearHandoff();
           handoff.replaceChildren(controlWarning("The browser approval URL is invalid. Use a host code or check the dashboard callback configuration."));
           return;
         }
@@ -7755,10 +7817,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             sessionStorage.setItem(pairingStorageKey, JSON.stringify({ ...pending, issuer, state }));
             location.assign(url.href);
           } catch {
+            clearHandoff();
             handoff.replaceChildren(controlWarning("Browser storage is unavailable. Use a host code."));
           }
         }, authRequired, "btn-primary");
-        handoff.replaceChildren(summary, openApproval);
+        handoff.replaceChildren(summary, group("div", "lineup", openApproval, cancel));
+        setBusy(handoff, true);
       }
       if (pairingCallback) {
         const callback = pairingCallback;
@@ -7999,7 +8063,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const request = ++paletteRequest;
     commandInput.value = "";
     searchItems = [];
-    palette.showModal();
+    openDialog(palette);
     renderCommands();
     commandInput.focus();
     if (!token && !proxyAuth) return;
@@ -8514,41 +8578,60 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const worker = navigator.serviceWorker;
       let controller = worker.controller;
       const controlledOnLoad = Boolean(controller);
+      let registration;
       let reloading = false;
+      let awaitingController = false;
       const promptReload = () => { if (!sessionEnded && !reloading) reload.hidden = false; };
-      const reloadShell = () => {
-        if (reload.hidden || reloading) return;
+      const performReload = () => {
+        if (reloading) return;
         reloading = true;
         reload.hidden = true;
         if (token) history.replaceState(null, "", location.pathname + location.search + "#token=" + encodeURIComponent(token));
         location.reload();
       };
+      const reloadShell = () => {
+        if (reload.hidden || reloading) return;
+        const waiting = registration?.waiting;
+        if (!waiting || waiting.state === "activated") performReload();
+        else {
+          awaitingController = true;
+          waiting.postMessage({ type: "SKIP_WAITING" });
+        }
+      };
       reload.addEventListener("click", reloadShell);
       worker.addEventListener("message", ({ data }) => {
         if (data?.type === "SESSION_ENDED") endSession();
-        else if (data?.type === "ostrom-shell-updated" && controlledOnLoad) promptReload();
+        else if (data?.type === "ostrom-shell-updated" && controlledOnLoad && !awaitingController) promptReload();
       });
       worker.addEventListener("controllerchange", () => {
         const previous = controller;
         controller = worker.controller;
-        if (previous && controller && controller !== previous) promptReload();
+        if (awaitingController) {
+          awaitingController = false;
+          performReload();
+        } else if (previous && controller && controller !== previous) promptReload();
       });
+      const checkForUpdate = () => {
+        if (!reloading && !awaitingController) registration?.update().catch(() => {});
+      };
       document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState !== "visible" || reload.hidden || inFlightWrites || decisionConfirmationOpen(view)
-          || document.querySelector("dialog[open]")) return;
-        const visible = (node) => !node.closest("[hidden]");
-        if ([...view.querySelectorAll(".control-confirm")].some(visible)) return;
-        const dirty = [...view.querySelectorAll("input, textarea, select")].some((field) => visible(field)
-          && field.value !== (selectBaselines.get(field) ?? field.defaultValue ?? field.value));
-        if (!dirty) reloadShell();
+        if (document.visibilityState === "visible" && !reload.hidden && !isUpdateBusy()) reloadShell();
+        if (document.visibilityState === "visible") checkForUpdate();
       });
-      navigator.serviceWorker.register("/sw.js").then((registration) => {
+      worker.register("/sw.js").then((registered) => {
+        registration = registered;
+        if (registration.waiting && worker.controller) promptReload();
+        const watchInstalling = () => {
+          const installing = registration.installing;
+          installing?.addEventListener("statechange", () => {
+            if (installing.state === "installed" && worker.controller) promptReload();
+          });
+        };
+        registration.addEventListener("updatefound", watchInstalling);
+        watchInstalling();
         // An installed app resumes rather than reloads, so check for a new shell whenever it comes back to the foreground.
-        document.addEventListener("visibilitychange", () => {
-          if (document.visibilityState === "visible" && !reloading) registration.update().catch(() => {});
-        });
         window.addEventListener("pageshow", (event) => {
-          if (event.persisted) registration.update().catch(() => {});
+          if (event.persisted) checkForUpdate();
         });
       }).catch(() => {});
     }
