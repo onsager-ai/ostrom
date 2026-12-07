@@ -1268,7 +1268,7 @@ ${operatorAuditIndexesAndTriggers}
   // For a v49 binary rollback, remove only marker 50 while stopped. Reapplying it preserves these rows.
   `
   CREATE TABLE IF NOT EXISTS owner_log_decision_links (
-    entry_id TEXT NOT NULL CHECK(length(entry_id) = 27 AND entry_id GLOB 'ol_[0-9a-f]*'),
+    entry_id TEXT NOT NULL CHECK(length(entry_id) = 27 AND entry_id GLOB 'ol_*' AND substr(entry_id, 4) NOT GLOB '*[^0-9a-f]*'),
     decision_id TEXT NOT NULL REFERENCES decision(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL,
     PRIMARY KEY (entry_id, decision_id)

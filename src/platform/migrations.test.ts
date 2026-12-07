@@ -97,7 +97,11 @@ test("migration 50 adds pointer-only links and retains them across a v49 rollbac
   assert.deepEqual(db.prepare("PRAGMA table_info(owner_log_decision_links)").all().map((row) => row["name"]),
     ["entry_id", "decision_id", "created_at"]);
   assert.throws(() => migrated.linkOwnerLogDecision("ol_0" + "z".repeat(23), decision.id, createdAt), /invalid owner-log entry ID/);
-  migrated.linkOwnerLogDecision(entryId, decision.id, createdAt);
+  const insertLink = db.prepare("INSERT INTO owner_log_decision_links (entry_id, decision_id, created_at) VALUES (?, ?, ?)");
+  for (const invalidEntryId of ["ol_0" + "z".repeat(23), "ol_0" + "A".repeat(23), "ol_" + "0".repeat(23)]) {
+    assert.throws(() => insertLink.run(invalidEntryId, decision.id, createdAt), /CHECK constraint failed/);
+  }
+  assert.equal(insertLink.run(entryId, decision.id, createdAt).changes, 1);
   migrated.linkOwnerLogDecision(entryId, decision.id, "2026-01-02T00:00:00.000Z");
   assert.deepEqual(migrated.listOwnerLogLinksForEntries([entryId]), [link]);
   assert.deepEqual(migrated.listOwnerLogLinksForDecision(decision.id), [link]);
