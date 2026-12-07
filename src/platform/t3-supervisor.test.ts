@@ -470,7 +470,7 @@ test("reports partial coverage when the unsettled listing reaches its page limit
   }
 });
 
-test("full T3 reconciles bind and replace lane owners while active-only lists leave ownership alone", async (t) => {
+test("full T3 reconciles propose lane owners and active-only lists cannot establish absence", async (t) => {
   const old = { ...idleThread("old"), title: " Blog " };
   const next = { ...idleThread("next"), title: "BLOG", status: "running" };
   const threads = [old];
@@ -481,15 +481,23 @@ test("full T3 reconciles bind and replace lane owners while active-only lists le
     store.close();
   });
   const client = new T3McpClient(mock.host, "fixture");
-  store.createLane({ slug: "blog", name: "Blog" });
+  const lane = store.createLane({ slug: "blog", name: "Blog" });
   const id = (threadId: string) => t3AgentId("owner-sync", "env-owner-sync", threadId);
+  const decisions = () => store.listDecisions({ status: "pending", laneId: lane.id });
   await reconcileT3HostOnce(client, store, mock.host);
-  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, id("old"));
+  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, null);
+  assert.equal(decisions().length, 1);
+  store.updateLane("blog", { ownerAgentId: id("old") });
   threads.splice(0, 1, next);
   await reconcileT3HostOnce(client, store, mock.host, { activeOnly: true });
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, id("old"));
+  assert.equal(decisions().length, 1);
   await reconcileT3HostOnce(client, store, mock.host);
-  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, id("next"));
+  assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, id("old"));
+  const pending = decisions();
+  assert.equal(pending.length, 2);
+  assert.ok(pending.some(({ evidence }) => evidence && typeof evidence === "object" && !Array.isArray(evidence)
+    && evidence.proposedOwnerAgentId === id("next")));
 });
 
 for (const [field, update] of [
