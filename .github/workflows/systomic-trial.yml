@@ -1,0 +1,71 @@
+name: Systomic UI trial (report-only)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/platform/dashboard*.html'
+      - 'src/cli/dashboard*.html'
+      - 'apps/ios/**'
+      - 'checks/systomic-trial/**'
+      - '.github/workflows/systomic-trial.yml'
+
+concurrency:
+  group: systomic-trial-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  systomic-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - name: Install pinned trial tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool_dir="$RUNNER_TEMP/systomic-trial"
+          mkdir -p "$tool_dir"
+          cd "$tool_dir"
+          printf '{"private":true,"type":"module"}\n' > package.json
+          npm install --ignore-scripts --no-audit --no-fund --save-exact \
+            systomic@0.4.0 \
+            stylelint@18.1.0 \
+            oxlint@1.96.0
+          node -e '
+            const fs = require("node:fs");
+            const expected = { systomic: "0.4.0", stylelint: "18.1.0", oxlint: "1.96.0" };
+            for (const [pkg, ver] of Object.entries(expected)) {
+              const actual = JSON.parse(fs.readFileSync(`node_modules/${pkg}/package.json`, "utf8")).version;
+              if (actual !== ver) throw new Error(`${pkg} version mismatch: expected ${ver}, got ${actual}`);
+            }
+            console.log("Verified pinned versions:", expected);
+          '
+      - name: Generate trial findings
+        continue-on-error: true
+        run: node checks/systomic-trial/run.mjs --tool-dir "$RUNNER_TEMP/systomic-trial" --out-dir "$RUNNER_TEMP/systomic-out"
+      - name: Add findings to summary
+        if: always()
+        run: |
+          report="$RUNNER_TEMP/systomic-out/findings.md"
+          if [ -f "$report" ]; then
+            head -n 500 "$report" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$(wc -l < "$report")" -gt 500 ]; then
+              printf '\nSee the systomic-trial-findings artifact for the full report.\n' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+      - name: Upload trial findings
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: systomic-trial-findings
+          path: ${{ runner.temp }}/systomic-out/
+          if-no-files-found: error
