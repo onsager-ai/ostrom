@@ -18,6 +18,7 @@ import {
   collectFeedsSocketPath, collectKirznerSocketPath, defaultPlatformDbPath, defaultPlatformSocketPath, dispatchPlatformRequest,
   apiError, decisionAuditMismatch, platformCallerHeaders, PlatformApiClient, PlatformApiError, startPlatformApiServer,
 } from "./api.ts";
+import { createHttpToken } from "./http-tokens.ts";
 import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, pageViewTableRows, publishedPostLines, syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
 import type { KirznerCollectionOptions } from "./adoption.ts";
 import { buildCliRegistry, capabilities } from "./capabilities.ts";
@@ -242,7 +243,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
   return { args, flags, json };
 }
 
-function validateCommand(args: string[], flags: Map<string, string>, allowT3Auth = false) {
+function validateCommand(args: string[], flags: Map<string, string>, allowT3Auth = false, httpConfigured = false) {
   const names = args.map((_, index) => args.slice(0, index + 1).join(" "));
   const name = names.findLast((key) => commands.has(key) || aliases.has(key)) ?? "";
   const command = aliases.get(name) ?? name;
@@ -254,7 +255,9 @@ function validateCommand(args: string[], flags: Map<string, string>, allowT3Auth
     throw new UsageError("invalid command or operands");
   }
   for (const flag of flags.keys()) {
-    if (!schema.flags.includes(flag.slice(2))) throw new UsageError(`unknown option ${flag}`);
+    if (!schema.flags.includes(flag.slice(2)) && !(httpConfigured && flag === "--token-file")) {
+      throw new UsageError(`unknown option ${flag}`);
+    }
   }
   if (command === "friction update") {
     if (flags.size === 0) throw new UsageError("friction update requires at least one update flag");
@@ -954,11 +957,13 @@ function collectLocalOwnerInteractions(store: PlatformStore, { t3StateDb, localH
 }
 
 async function serve(dbPath: string, socketPath: string, hosts: readonly PlatformT3Host[] | undefined,
-  tokensDir: string, started: () => void, githubPollMs: number | undefined, semonBin: string | undefined,
-  factory: FactoryPolling, env: NodeJS.ProcessEnv, connectorListen?: string, connectorHost?: string): Promise<void> {
+  tokensDir: string, started: (httpUrl?: string) => void, githubPollMs: number | undefined, semonBin: string | undefined,
+  factory: FactoryPolling, env: NodeJS.ProcessEnv,
+  listeners: Pick<Parameters<typeof startPlatformApiServer>[0], "connectorListen" | "connectorHost" | "httpListen" | "httpTokensFile">,
+): Promise<void> {
   const store = PlatformStore.open(dbPath, loadPlatformDisplayConfig(env));
   try {
-    const server = await startPlatformApiServer({ store, socketPath, env, connectorListen, connectorHost });
+    const server = await startPlatformApiServer({ store, socketPath, env, ...listeners });
     let supervisor: T3HostSupervisor | undefined;
     try {
       if (hosts !== undefined) supervisor = new T3HostSupervisor(store, hosts, { tokensDir });
@@ -967,7 +972,7 @@ async function serve(dbPath: string, socketPath: string, hosts: readonly Platfor
       let nextRepoMergePoll = 0;
       let initialRepoMergeBackfillDone = false;
       let nextOwnerInteractionPoll = 0;
-      await waitForShutdown(started, async (signal) => {
+      await waitForShutdown(() => started(server.httpUrl), async (signal) => {
         const observe = () => evaluatePolicyAndHealth(store, { now: new Date() });
         observe();
         const now = Date.now();
@@ -1057,10 +1062,23 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
     const { args, flags } = parsed;
     const db = flags.get("--db");
     const socket = flags.get("--socket");
+    const apiUrl = flags.get("--api-url") ?? env["OSTROM_API_URL"];
     flags.delete("--db");
     flags.delete("--socket");
-    const { command, operand } = validateCommand(args, flags, !unified);
+    flags.delete("--api-url");
+    const { command, operand } = validateCommand(args, flags, !unified, apiUrl !== undefined);
+    const commandUsesTokenFile = commands.get(command)?.flags.includes("token-file");
+    const tokenFile = (!commandUsesTokenFile ? flags.get("--token-file") : undefined) ?? env["OSTROM_API_TOKEN_FILE"];
+    if (!commandUsesTokenFile) flags.delete("--token-file");
     if (db?.trim() === "" || socket?.trim() === "") throw new UsageError("database and socket paths must be non-empty");
+
+    if (command === "token create") {
+      if (db !== undefined || socket !== undefined) throw new UsageError("token create does not use --db or --socket");
+      const { required } = flagReaders(flags);
+      const result = createHttpToken(resolve(required("tokens-file")), required("id"), required("scopes"));
+      stdout.write(`${json ? JSON.stringify(result) : result.token}\n`);
+      return 0;
+    }
 
     if (command === "decision outbox-auth" || command === "decision outbox-revoke") {
       const { optional } = flagReaders(flags);
@@ -1119,9 +1137,13 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       };
       const semonBin = flags.get("--semon-bin");
       if (semonBin?.trim() === "") throw new UsageError("--semon-bin requires a non-empty path");
-      await serve(db ?? defaultPlatformDbPath(env), path, hosts, explicitTokensDir ?? defaultT3TokenDirectory(), () => {
-        stdout.write(json ? `${JSON.stringify({ socketPath: path })}\n` : `Listening on ${path}\n`);
-      }, githubPollMs, semonBin, factory, env, optional("connector-listen"), optional("connector-host"));
+      await serve(db ?? defaultPlatformDbPath(env), path, hosts, explicitTokensDir ?? defaultT3TokenDirectory(), (httpUrl) => {
+        stdout.write(json ? `${JSON.stringify({ socketPath: path, httpUrl })}\n`
+          : `Listening on ${path}${httpUrl === undefined ? "" : ` and ${httpUrl}`}\n`);
+      }, githubPollMs, semonBin, factory, env, {
+        connectorListen: optional("connector-listen"), connectorHost: optional("connector-host"),
+        httpListen: optional("http-listen"), httpTokensFile: optional("http-tokens-file"),
+      });
       return 0;
     }
 
@@ -1233,10 +1255,13 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
     }
 
     if (db !== undefined && socket !== undefined) throw new UsageError("choose --db or --socket");
+    if (apiUrl !== undefined && (db !== undefined || socket !== undefined)) throw new UsageError("API URL cannot be combined with --db or --socket");
+    const socketPath = socket ?? defaultPlatformSocketPath(env);
+    const transport = { apiUrl, tokenFile };
     if (command === "mcp") {
       const store = db === undefined ? undefined : PlatformStore.open(db, loadPlatformDisplayConfig(env));
       try {
-        const handler = createOperatorMcpHandler({ store, socketPath: socket, local: flags.has("--local"), env, ssh });
+        const handler = createOperatorMcpHandler({ store, socketPath: socket, local: flags.has("--local"), env, ssh, ...transport });
         await runStdioMcp(handler, { input: stdin, output: stdout });
         return 0;
       } finally {
@@ -1250,7 +1275,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       const request = { dryRun: flags.has("--dry-run"), ...(judgeConfig === undefined ? {} : { judgeConfig: resolve(judgeConfig) }) };
       const path = "/v1/goals/audit-drift";
       if (db === undefined) {
-        const result = await new PlatformApiClient(socket ?? defaultPlatformSocketPath(env)).request("POST", path, request, headers);
+        const result = await new PlatformApiClient(socketPath, transport).request("POST", path, request, headers);
         stdout.write(`${JSON.stringify(result)}\n`);
         return 0;
       }
@@ -1280,13 +1305,12 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       stdout.write(`${JSON.stringify(await querySemonTeamRollups(bin, new Date()))}\n`);
       return 0;
     }
-    const socketPath = socket ?? defaultPlatformSocketPath(env);
     if (command === "semon sync") {
       const { optional, required } = flagReaders(flags);
       const options = { baseUrl: required("base-url"), tokenFile: resolve(required("token-file")), endpoints: optional("endpoints") };
       const sync = async () => {
         if (flags.has("--dry-run")) return dryRunSemonAnalytics(options, fetcher);
-        if (db === undefined) return new PlatformApiClient(socketPath).request("POST", "/v1/semon/sync", options, headers);
+        if (db === undefined) return new PlatformApiClient(socketPath, transport).request("POST", "/v1/semon/sync", options, headers);
         const store = PlatformStore.open(db);
         try {
           const result = await dispatchPlatformRequest(store, "POST", "/v1/semon/sync", async () => options,
@@ -1301,7 +1325,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       return 0;
     }
     const implicitTransport = db === undefined && socket === undefined;
-    const remote = unified && implicitTransport && remoteCommands.has(command)
+    const remote = unified && apiUrl === undefined && implicitTransport && remoteCommands.has(command)
       ? remoteTransport(socketPath, env, ssh)
       : undefined;
     const sessionThread = unified ? env["T3CODE_THREAD_ID"]?.trim() : undefined;
@@ -1354,7 +1378,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
 
     const store = db === undefined ? undefined : PlatformStore.open(db, loadPlatformDisplayConfig(env));
     try {
-      const client = new PlatformApiClient(socketPath);
+      const client = new PlatformApiClient(socketPath, transport);
       const call: Call = store === undefined
         ? (method, path, data) => client.request(method, path, data, headers)
         : async (method, path, data) => (await dispatchPlatformRequest(store, method, path, async () => data,

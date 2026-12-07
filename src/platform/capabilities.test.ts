@@ -13,6 +13,7 @@ import {
 } from "./capabilities.ts";
 import { runPlatformCli } from "./cli.ts";
 import { hayekRouteMethod } from "./hayek-routes.ts";
+import { loopbackAccess, loopbackRoutes } from "./http-routes.ts";
 import { isM4WriteRoute } from "./m4-control.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "./m4-write-policy.ts";
 import { createOperatorMcpHandler, runStdioMcp } from "./mcp.ts";
@@ -122,6 +123,27 @@ test("HTTP dispatch and scoped routes are covered in both directions", async (t)
         assert.equal(!noHandler, declared.has(method), `${method} ${path}: ${error.message}`);
       }
     }
+  }
+});
+
+test("every registered platform route has explicit loopback access and authority stays on the socket", () => {
+  assert.deepEqual(new Set(Object.keys(loopbackRoutes)),
+    new Set(registeredRoutes.map(({ method, path }) => `${method} ${path}`)));
+  for (const { method, path } of registeredRoutes) {
+    const access = loopbackRoutes[`${method} ${path}`];
+    assert.equal(loopbackAccess(method, samplePath(path)), access);
+    if (access === "read") assert.equal(method, "GET", path);
+    if (access === "lane-write") assert.notEqual(method, "GET", path);
+    if (/^\/v1\/(?:owner-log|m4|hayek)(?:\/|$)/.test(path)
+      || (method !== "GET" && (path.startsWith("/v1/decisions/") && path !== "/v1/decisions/self/create"))
+      || (method !== "GET" && /^\/v1\/lanes(?:\/[^/]+(?:\/roster)?)?$/.test(path))
+      || path === "/v1/control-model/evaluate") {
+      assert.equal(access, "socket-only", `${method} ${path}`);
+    }
+  }
+  for (const method of ["GET", "POST", "PUT", "PATCH"]) {
+    assert.equal(loopbackAccess(method, "/v1/owner-log/entries"), "socket-only");
+    assert.equal(loopbackAccess(method, "/v1/unknown"), "socket-only");
   }
 });
 
