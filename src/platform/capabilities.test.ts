@@ -25,9 +25,9 @@ const publicTools = mcpToolDefinitions("public_status");
 
 test("all capability IDs, schemas, exceptions, and interfaces trace to the registry", async () => {
   assert.deepEqual(capabilities.map(({ id }) => id),
-    Array.from({ length: 90 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
-  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 90);
-  assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 19 }, (_, index) =>
+    Array.from({ length: 96 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
+  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 96);
+  assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 20 }, (_, index) =>
     `E${String(index + 1).padStart(2, "0")}`));
 
   const { commands, aliases, remoteCommands, renderUsage } = buildCliRegistry();
@@ -113,7 +113,7 @@ test("HTTP dispatch and scoped routes are covered in both directions", async (t)
       assert.deepEqual(declared, new Set([hayekRouteMethod(path)]), path);
     }
     if (path.startsWith("/v1/m4/") && declared.has("POST")) assert(isM4WriteRoute(path), path);
-    for (const method of ["GET", "POST", "PUT", "PATCH"] as const) {
+    for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"] as const) {
       try {
         await client.request(method, path, method === "GET" ? undefined : {});
         assert(declared.has(method), `Unregistered HTTP handler: ${method} ${path}`);

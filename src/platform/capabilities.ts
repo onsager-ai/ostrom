@@ -25,6 +25,7 @@ export const scopedExceptions = {
   E17: { surface: "Host-local CLI collectors", reason: "CAP-40, CAP-45 and CAP-48 depend on local commands or files. There is no HTTP or MCP trigger for the complete operation." },
   E18: { surface: "Hayek guest Deep Request intake and status", reason: "The Hayek portal calls these HTTP endpoints with its Cloudflare Access service token. The owner reviews the resulting card in the decision inbox." },
   E19: { surface: "Control Model shadow readouts and evaluation", reason: "Shadow health and history are available through authenticated HTTP, CLI, and the dashboard. Manual evaluation is available on the private operator socket and records only advisory results." },
+  E20: { surface: "Owner-log decision index", reason: "Owner-log routes and pointers are excluded from agent MCP, status MCP, status bundles, and digests. The dashboard verifies Cloudflare Access and the custody check gates private reads and writes." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
@@ -32,8 +33,8 @@ export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy
 export type ExceptionId = keyof typeof scopedExceptions;
 interface ScopedException { exception: ExceptionId; reason: string }
 type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
-export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}${Digit}` | "CAP-90";
-export type CapabilityMethod = "GET" | "POST" | "PUT" | "PATCH";
+export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}${Digit}` | `CAP-9${0 | 1 | 2 | 3 | 4 | 5 | 6}`;
+export type CapabilityMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "operator_socket" | "verified_owner" | "hayek_service_token";
 
 export type JsonSchema = true | {
@@ -107,6 +108,8 @@ const ownerOnly: ScopedException = { exception: "E01", reason: "Requires the ver
 const hostLocal: ScopedException = { exception: "E17", reason: "Requires a host-local collector." };
 const hayekServiceOnly: ScopedException = { exception: "E18", reason: "Requires the Hayek Access service token." };
 const shadowOnly: ScopedException = { exception: "E19", reason: scopedExceptions.E19.reason };
+const ownerLogOnly: ScopedException = { exception: "E20", reason: scopedExceptions.E20.reason };
+const ownerLogUi = { status: "planned_p2", ...ownerLogOnly } as const;
 const plannedUi = { status: "planned_p2", reason: "Dashboard control is outside the initial parity work." } as const;
 
 function cli(command: string, operands: number, flags: string, syntax: string,
@@ -529,6 +532,30 @@ export const capabilities: readonly Capability[] = [
     cli("control-model log", 0, "rule limit", "control-model log [--rule R1..R6] [--limit N] [--json]", { remote: true }),
     { method: "GET", path: "/v1/control-model/advisories" }, { surface: "Analytics Health tab, recent shadow log" },
     schema({ rule: choice(controlModelRuleIds), limit: listReadLimit }), shadowOnly),
+  capability("CAP-91", "owner_log_entries", "Owner log", "read", "verified_owner",
+    "Search live owner-log entries and read their linked decision IDs.",
+    ownerLogOnly, { method: "GET", path: "/v1/owner-log/entries" }, ownerLogUi,
+    schema({ since: str, until: str, q: str, kind: str, ids: str, cursor: str, limit: listReadLimit, includePrivate: bool }), ownerLogOnly),
+  capability("CAP-92", "owner_log_entry", "Owner log", "read", "verified_owner",
+    "Read a live owner-log entry and its linked decision IDs.",
+    ownerLogOnly, { method: "GET", path: "/v1/owner-log/entries/:entry_id" }, ownerLogUi,
+    schema({ entry_id: str, includePrivate: bool }, ["entry_id"]), ownerLogOnly),
+  capability("CAP-93", "owner_log_gaps", "Owner log", "read", "verified_owner",
+    "Read gaps in owner-log coverage.",
+    ownerLogOnly, { method: "GET", path: "/v1/owner-log/gaps" }, ownerLogUi,
+    schema({ since: str, until: str, limit: listReadLimit }), ownerLogOnly),
+  capability("CAP-94", "owner_log_privacy", "Owner log", "write", "verified_owner",
+    "Update an entry’s privacy in Semon.",
+    ownerLogOnly, { method: "PUT", path: "/v1/owner-log/entries/:entry_id/privacy" }, ownerLogUi,
+    schema({ entry_id: str, private: bool }, ["entry_id", "private"]), ownerLogOnly),
+  capability("CAP-95", "owner_log_link_decision", "Owner log", "write", "verified_owner",
+    "Link a live owner-log entry to an Ostrom decision.",
+    ownerLogOnly, { method: "POST", path: "/v1/owner-log/entries/:entry_id/decisions/:decision_id" }, ownerLogUi,
+    schema({ entry_id: str, decision_id: str }, ["entry_id", "decision_id"]), ownerLogOnly),
+  capability("CAP-96", "owner_log_unlink_decision", "Owner log", "write", "verified_owner",
+    "Remove an owner-log entry’s link to an Ostrom decision.",
+    ownerLogOnly, { method: "DELETE", path: "/v1/owner-log/entries/:entry_id/decisions/:decision_id" }, ownerLogUi,
+    schema({ entry_id: str, decision_id: str }, ["entry_id", "decision_id"]), ownerLogOnly),
 ];
 
 interface LifecycleCommand {
@@ -542,7 +569,7 @@ interface LifecycleCommand {
 
 export const lifecycleCommands: readonly LifecycleCommand[] = [
   { cli: cli("serve", 0, "hosts-config tokens-dir connector-listen connector-host http-listen http-tokens-file github-poll-ms semon-bin tracked-repos-file t3-state-db local-host-id repo-merge-poll-ms owner-interaction-poll-ms", "daemon serve [--socket <path>] [--db <path>] [--hosts-config <path>] [--tokens-dir <path>]\n               [--connector-listen <loopback:port>] [--connector-host <hostname[,hostname...]>]\n               [--http-listen <loopback:port> --http-tokens-file <path>]\n               [--github-poll-ms N] [--semon-bin <path>]\n               [--tracked-repos-file <path>] [--t3-state-db <path>] [--local-host-id ID]\n               [--repo-merge-poll-ms N] [--owner-interaction-poll-ms N]", { aliases: ["daemon serve"] }), exception: "E02", description: "Start the platform API and pollers." },
-  { cli: cli("dashboard", 0, "port host read-only public-url token-file cf-access-team-domain cf-access-aud hayek-cf-access-aud allowed-decision-origins review-dir", "daemon dashboard [--socket <path>] [--port <port>]  (default 0: pick an available port)\n                   [--host <ip>] [--read-only]\n                   [--public-url <https://...> [--token-file <path>]\n                    [--cf-access-team-domain <https://...> --cf-access-aud <audience>]\n                    [--hayek-cf-access-aud <audience>]\n                    [--allowed-decision-origins <https://origin[,https://origin...]>]]\n                   [--review-dir <path>]\n                   (allowed decision origins default to OSTROM_ALLOWED_DECISION_ORIGINS; OSTROM_REVIEW_DIR overrides the review directory default)", { aliases: ["daemon dashboard"] }), exception: "E03", description: "Serve the dashboard proxy." },
+  { cli: cli("dashboard", 0, "port host read-only public-url token-file cf-access-team-domain cf-access-aud hayek-cf-access-aud allowed-decision-origins review-dir owner-log-db", "daemon dashboard [--socket <path>] [--port <port>]  (default 0: pick an available port)\n                   [--host <ip>] [--read-only]\n                   [--public-url <https://...> [--token-file <path>]\n                    [--cf-access-team-domain <https://...> --cf-access-aud <audience>]\n                    [--hayek-cf-access-aud <audience>]\n                    [--allowed-decision-origins <https://origin[,https://origin...]>]]\n                   [--review-dir <path>] [--owner-log-db <path>]\n                   (allowed decision origins default to OSTROM_ALLOWED_DECISION_ORIGINS; OSTROM_REVIEW_DIR overrides the review directory default)", { aliases: ["daemon dashboard"] }), exception: "E03", description: "Serve the dashboard proxy." },
   { cli: cli("status-mcp", 0, "public-url port state-dir", "daemon status-mcp --public-url <https://...> [--socket <path>] [--port 0] [--state-dir <path>]", { aliases: ["daemon status-mcp"] }), exception: "E04", description: "Start the sanitized OAuth status MCP transport." },
   { cli: cli("token create", 0, "id scopes tokens-file", "token create --id <consumer-id> --scopes read|read,lane-write --tokens-file <path>"), exception: "E02", description: "Save an HTTP token hash and print the bearer token once." },
   { cli: cli("mcp", 0, "local", "mcp [--db <path> | --socket <path>] [--local]"), exception: "E04", description: "Start the operator MCP server over stdio." },
@@ -693,6 +720,10 @@ export function renderCapabilityReferenceMarkdown() {
     "Use `ostrom token create` to provision a token. Save its stdout to a regular mode 0600 file owned by the consumer. Set `OSTROM_API_URL` and `OSTROM_API_TOKEN_FILE` for CLI or `ostrom mcp`. The CLI also accepts `--api-url` and `--token-file`; use the environment for the API credential when a command has its own `--token-file` option.",
     "An API URL selects HTTP exclusively. Give stdio MCP a read-scoped token when its process has no access to the platform database or private socket. The daemon requires the `lane-write` scope for routine lane writes and reserves authority operations for the private socket.",
     "Configure `OSTROM_SEMON_BASE_URL` and `OSTROM_SEMON_TOKEN_FILE` on the API host to enable Semon sync through MCP. Goal drift uses the host’s `OSTROM_GOAL_DRIFT_CONFIG`.",
+    "",
+    "The owner-log API uses the HTTPS origin in `OSTROM_SEMON_OWNER_LOG_URL` and a mode 0600 JSON file containing a bearer token at `OSTROM_SEMON_OWNER_LOG_TOKEN_FILE`. The dashboard uses the platform database at its default path. Set `--owner-log-db` to the daemon's database path if it uses a custom path.",
+    "Private reads and mutations require the platform process and the agent session directory to have different Unix owners. The directory comes from `OSTROM_AGENT_SESSION_DIR`, then `T3CODE_HOME`, then `~/.t3`. Until custody is ready, verified dashboard users can read non-private entries and gaps. The socket serves non-private reads only when custody is ready and the socket is owned by the platform process with mode 0600.",
+    "Dashboard mutations require the dashboard's own origin. Every owner-log response uses `Cache-Control: no-store`. Entry freshness comes from Semon's `latestCapturedAt`.",
     "",
     "Default human-facing platform CLI reads are capped at 20 KiB of stdout in text and JSON. The machine ingestion commands `spend query-semon` and `owner-interactions collect` write their complete JSON payloads without byte-cap truncation, preserving all daily and hourly buckets and all records. Lists that offer `--limit` generally request 20 rows, with 50 for PRs and runs and 10 per lane-detail section.",
     "The CLI reports any byte-cap shortening on stderr. An explicit `--limit` requests that many rows without the default byte cap. Use `status --full` for the complete health response.",

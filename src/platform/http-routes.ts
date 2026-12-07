@@ -67,6 +67,9 @@ export const loopbackRoutes: Readonly<Partial<Record<string, LoopbackAccess>>> =
   "GET /v1/m4/hosts/:host/sessions": "socket-only",
   "GET /v1/m4/settings": "socket-only",
   "GET /v1/operator/telegram/deliveries": "socket-only",
+  "GET /v1/owner-log/entries": "socket-only",
+  "GET /v1/owner-log/entries/:entry_id": "socket-only",
+  "GET /v1/owner-log/gaps": "socket-only",
   "POST /internal/adoption/collect-feeds": "socket-only",
   "POST /internal/adoption/collect-kirzner": "socket-only",
   "POST /v1/adoption/published-posts": "socket-only",
@@ -100,6 +103,7 @@ export const loopbackRoutes: Readonly<Partial<Record<string, LoopbackAccess>>> =
   "POST /v1/m4/settings": "socket-only",
   "POST /v1/owner-interactions/rollup": "socket-only",
   "POST /v1/owner-interactions/rollups": "socket-only",
+  "POST /v1/owner-log/entries/:entry_id/decisions/:decision_id": "socket-only",
   "POST /v1/pilot-attempts": "socket-only",
   "POST /v1/reminders/sync": "socket-only",
   "POST /v1/semon/sync": "socket-only",
@@ -109,7 +113,9 @@ export const loopbackRoutes: Readonly<Partial<Record<string, LoopbackAccess>>> =
   "PUT /v1/budgets": "socket-only",
   "PUT /v1/lanes/:slug": "socket-only",
   "PUT /v1/lanes/:slug/roster": "socket-only",
+  "PUT /v1/owner-log/entries/:entry_id/privacy": "socket-only",
   "PUT /v1/runs/:id/semon-session": "socket-only",
+  "DELETE /v1/owner-log/entries/:entry_id/decisions/:decision_id": "socket-only",
 };
 
 const parameterized = Object.entries(loopbackRoutes).flatMap(([key, access]) => {

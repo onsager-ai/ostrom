@@ -421,12 +421,12 @@ function selectedEndpoints(value: unknown): readonly SemonEndpoint[] {
   return names as SemonEndpoint[];
 }
 
-export async function readSemonReadToken(path: string): Promise<string> {
+export async function readSemonReadToken(path: string, exactMode = false): Promise<string> {
   try {
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const stat = await file.stat();
-      if (!stat.isFile() || (stat.mode & 0o077) !== 0 || stat.size > 16_384) throw new Error();
+      if (!stat.isFile() || (exactMode ? (stat.mode & 0o7777) !== 0o600 : (stat.mode & 0o077) !== 0) || stat.size > 16_384) throw new Error();
       const value: unknown = JSON.parse(await file.readFile("utf8"));
       const tokenFile = record(value, "", () => { throw new Error(); });
       const token = tokenFile.token ?? tokenFile.readToken ?? tokenFile.bearerToken;

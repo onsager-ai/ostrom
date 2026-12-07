@@ -6,10 +6,10 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 
 | Interface | Coverage | Scoped rows |
 | --- | ---: | ---: |
-| CLI | 64/64 | 26 |
-| Operator MCP | 58/58 | 32 |
-| HTTP API | 87/87 | 3 |
-| UI | 54/88 | 2 |
+| CLI | 64/64 | 32 |
+| Operator MCP | 58/58 | 38 |
+| HTTP API | 93/93 | 3 |
+| UI | 54/88 | 8 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, the configured SSH transport, or authenticated loopback HTTP.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
@@ -17,6 +17,10 @@ Enable loopback HTTP on the daemon with `--http-listen 127.0.0.1:<port> --http-t
 Use `ostrom token create` to provision a token. Save its stdout to a regular mode 0600 file owned by the consumer. Set `OSTROM_API_URL` and `OSTROM_API_TOKEN_FILE` for CLI or `ostrom mcp`. The CLI also accepts `--api-url` and `--token-file`; use the environment for the API credential when a command has its own `--token-file` option.
 An API URL selects HTTP exclusively. Give stdio MCP a read-scoped token when its process has no access to the platform database or private socket. The daemon requires the `lane-write` scope for routine lane writes and reserves authority operations for the private socket.
 Configure `OSTROM_SEMON_BASE_URL` and `OSTROM_SEMON_TOKEN_FILE` on the API host to enable Semon sync through MCP. Goal drift uses the host’s `OSTROM_GOAL_DRIFT_CONFIG`.
+
+The owner-log API uses the HTTPS origin in `OSTROM_SEMON_OWNER_LOG_URL` and a mode 0600 JSON file containing a bearer token at `OSTROM_SEMON_OWNER_LOG_TOKEN_FILE`. The dashboard uses the platform database at its default path. Set `--owner-log-db` to the daemon's database path if it uses a custom path.
+Private reads and mutations require the platform process and the agent session directory to have different Unix owners. The directory comes from `OSTROM_AGENT_SESSION_DIR`, then `T3CODE_HOME`, then `~/.t3`. Until custody is ready, verified dashboard users can read non-private entries and gaps. The socket serves non-private reads only when custody is ready and the socket is owned by the platform process with mode 0600.
+Dashboard mutations require the dashboard's own origin. Every owner-log response uses `Cache-Control: no-store`. Entry freshness comes from Semon's `latestCapturedAt`.
 
 Default human-facing platform CLI reads are capped at 20 KiB of stdout in text and JSON. The machine ingestion commands `spend query-semon` and `owner-interactions collect` write their complete JSON payloads without byte-cap truncation, preserving all daily and hourly buckets and all records. Lists that offer `--limit` generally request 20 rows, with 50 for PRs and runs and 10 per lane-detail section.
 The CLI reports any byte-cap shortening on stderr. An explicit `--limit` requests that many rows without the default byte cap. Use `status --full` for the complete health response.
@@ -115,6 +119,12 @@ The CLI reports any byte-cap shortening on stderr. An explicit `--limit` request
 | CAP-88 | Semon & Factory | `control_model_health` | read | `authenticated_reader` | Read whole-system health, current shadow advisories and recent advisory history. | `control-model health [--json]` | E19 | `GET /v1/control-model/health` | Analytics Health tab |
 | CAP-89 | Semon & Factory | `control_model_evaluate` | write | `operator_socket` | Evaluate R1–R6 and append the shadow advisory results. There is no actuation. | `control-model evaluate [--json]` | E19 | `POST /v1/control-model/evaluate` | E19 |
 | CAP-90 | Semon & Factory | `control_model_advisories` | read | `authenticated_reader` | Read the append-only shadow advisory log, newest first. | `control-model log [--rule R1..R6] [--limit N] [--json]` | E19 | `GET /v1/control-model/advisories` | Analytics Health tab, recent shadow log |
+| CAP-91 | Owner log | `owner_log_entries` | read | `verified_owner` | Search live owner-log entries and read their linked decision IDs. | E20 | E20 | `GET /v1/owner-log/entries` | E20 |
+| CAP-92 | Owner log | `owner_log_entry` | read | `verified_owner` | Read a live owner-log entry and its linked decision IDs. | E20 | E20 | `GET /v1/owner-log/entries/:entry_id` | E20 |
+| CAP-93 | Owner log | `owner_log_gaps` | read | `verified_owner` | Read gaps in owner-log coverage. | E20 | E20 | `GET /v1/owner-log/gaps` | E20 |
+| CAP-94 | Owner log | `owner_log_privacy` | write | `verified_owner` | Update an entry’s privacy in Semon. | E20 | E20 | `PUT /v1/owner-log/entries/:entry_id/privacy` | E20 |
+| CAP-95 | Owner log | `owner_log_link_decision` | write | `verified_owner` | Link a live owner-log entry to an Ostrom decision. | E20 | E20 | `POST /v1/owner-log/entries/:entry_id/decisions/:decision_id` | E20 |
+| CAP-96 | Owner log | `owner_log_unlink_decision` | write | `verified_owner` | Remove an owner-log entry’s link to an Ostrom decision. | E20 | E20 | `DELETE /v1/owner-log/entries/:entry_id/decisions/:decision_id` | E20 |
 
 ## External OAuth MCP tools
 
@@ -131,7 +141,7 @@ The CLI reports any byte-cap shortening on stderr. An explicit `--limit` request
 | CLI | Description | Scope |
 | --- | --- | --- |
 | `daemon serve [--socket <path>] [--db <path>] [--hosts-config <path>] [--tokens-dir <path>]`<br>`               [--connector-listen <loopback:port>] [--connector-host <hostname[,hostname...]>]`<br>`               [--http-listen <loopback:port> --http-tokens-file <path>]`<br>`               [--github-poll-ms N] [--semon-bin <path>]`<br>`               [--tracked-repos-file <path>] [--t3-state-db <path>] [--local-host-id ID]`<br>`               [--repo-merge-poll-ms N] [--owner-interaction-poll-ms N]` | Start the platform API and pollers. | E02 |
-| `daemon dashboard [--socket <path>] [--port <port>]  (default 0: pick an available port)`<br>`                   [--host <ip>] [--read-only]`<br>`                   [--public-url <https://...> [--token-file <path>]`<br>`                    [--cf-access-team-domain <https://...> --cf-access-aud <audience>]`<br>`                    [--hayek-cf-access-aud <audience>]`<br>`                    [--allowed-decision-origins <https://origin[,https://origin...]>]]`<br>`                   [--review-dir <path>]`<br>`                   (allowed decision origins default to OSTROM_ALLOWED_DECISION_ORIGINS; OSTROM_REVIEW_DIR overrides the review directory default)` | Serve the dashboard proxy. | E03 |
+| `daemon dashboard [--socket <path>] [--port <port>]  (default 0: pick an available port)`<br>`                   [--host <ip>] [--read-only]`<br>`                   [--public-url <https://...> [--token-file <path>]`<br>`                    [--cf-access-team-domain <https://...> --cf-access-aud <audience>]`<br>`                    [--hayek-cf-access-aud <audience>]`<br>`                    [--allowed-decision-origins <https://origin[,https://origin...]>]]`<br>`                   [--review-dir <path>] [--owner-log-db <path>]`<br>`                   (allowed decision origins default to OSTROM_ALLOWED_DECISION_ORIGINS; OSTROM_REVIEW_DIR overrides the review directory default)` | Serve the dashboard proxy. | E03 |
 | `daemon status-mcp --public-url <https://...> [--socket <path>] [--port 0] [--state-dir <path>]` | Start the sanitized OAuth status MCP transport. | E04 |
 | `token create --id <consumer-id> --scopes read\|read,lane-write --tokens-file <path>` | Save an HTTP token hash and print the bearer token once. | E02 |
 | `mcp [--db <path> \| --socket <path>] [--local]` | Start the operator MCP server over stdio. | E04 |
@@ -179,3 +189,4 @@ The CLI reports any byte-cap shortening on stderr. An explicit `--limit` request
 | E17 | Host-local CLI collectors | CAP-40, CAP-45 and CAP-48 depend on local commands or files. There is no HTTP or MCP trigger for the complete operation. |
 | E18 | Hayek guest Deep Request intake and status | The Hayek portal calls these HTTP endpoints with its Cloudflare Access service token. The owner reviews the resulting card in the decision inbox. |
 | E19 | Control Model shadow readouts and evaluation | Shadow health and history are available through authenticated HTTP, CLI, and the dashboard. Manual evaluation is available on the private operator socket and records only advisory results. |
+| E20 | Owner-log decision index | Owner-log routes and pointers are excluded from agent MCP, status MCP, status bundles, and digests. The dashboard verifies Cloudflare Access and the custody check gates private reads and writes. |

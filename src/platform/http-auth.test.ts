@@ -152,10 +152,23 @@ test("HTTP enforces bearer scopes, keeps authority private, and audits writes by
     ["POST", "/v1/control-model/evaluate"], ["POST", "/v1/decisions/sample/self-resolve"],
     ["POST", "/v1/decisions/sample/answer"], ["POST", "/v1/decisions/sample/supersede"],
     ["POST", "/v1/lanes"], ["PUT", "/v1/lanes/example"], ["PUT", "/v1/lanes/example/roster"],
-    ["GET", "/v1/owner-log/entries"], ["POST", "/v1/m4/hosts/pair/start"], ["GET", "/v1/m4/audit"],
+    ["POST", "/v1/m4/hosts/pair/start"], ["GET", "/v1/m4/audit"],
     ["GET", "/v1/unknown"],
   ] as const) {
     await assert.rejects(write.request(method, path), expectsStatus(403), path);
+  }
+  for (const [method, path] of [
+    ["GET", "/v1/owner-log/entries"],
+    ["GET", "/v1/owner-log/entries/0000000000000000"],
+    ["GET", "/v1/owner-log/gaps"],
+    ["PUT", "/v1/owner-log/entries/0000000000000000/privacy"],
+    ["POST", "/v1/owner-log/entries/0000000000000000/decisions/example"],
+    ["DELETE", "/v1/owner-log/entries/0000000000000000/decisions/example"],
+  ] as const) {
+    await assert.rejects(write.request(method, path), {
+      status: 403,
+      message: "This token cannot access the route over loopback HTTP",
+    }, `${method} ${path}`);
   }
   await assert.rejects(write.request("POST", "/v1/decisions", {}), expectsStatus(400));
   const created = await fetch(new URL("/v1/decisions", httpUrl), {

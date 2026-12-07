@@ -1235,6 +1235,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       }
       const dashboard = await startPlatformDashboard({
         socketPath: socket ?? defaultPlatformSocketPath(env), port, readOnly, allowedDecisionOrigins,
+        ownerLogDbPath: flags.get("--owner-log-db") ?? defaultPlatformDbPath(env), ownerLogOptions: { env },
         ...(listenHost !== undefined ? { listenHost } : {}),
         ...(publicUrl !== undefined ? { publicUrl } : {}),
         ...(tokenFile !== undefined ? { tokenFile } : {}),

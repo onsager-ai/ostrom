@@ -1265,6 +1265,17 @@ ${operatorAuditIndexesAndTriggers}
     WHEN EXISTS (SELECT 1 FROM control_model_advisories WHERE id = NEW.id)
     BEGIN SELECT RAISE(ABORT, 'control_model_advisories is append-only'); END;
   `,
+  // For a v49 binary rollback, remove only marker 50 while stopped. Reapplying it preserves these rows.
+  `
+  CREATE TABLE IF NOT EXISTS owner_log_decision_links (
+    entry_id TEXT NOT NULL CHECK(length(entry_id) = 27 AND entry_id GLOB 'ol_*' AND substr(entry_id, 4) NOT GLOB '*[^0-9a-f]*'),
+    decision_id TEXT NOT NULL REFERENCES decision(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (entry_id, decision_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_owner_log_decision_links_decision
+    ON owner_log_decision_links(decision_id);
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

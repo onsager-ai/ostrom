@@ -16,6 +16,9 @@ import {
   hayekRequestIdHeader, hayekRouteMethod, hayekServiceAssertionHeader, hayekServiceIdentity, hayekWriteBodyLimit,
 } from "./hayek-routes.ts";
 import { dashboardOriginHeader, decisionRequestOrigin, isM4DecisionWritePath, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
+import { createOwnerLogHandler, isOwnerLogPath, ownerLogError } from "./owner-log-api.ts";
+import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
+import { PlatformStore } from "./store.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 
 const pwaFiles = [
@@ -39,7 +42,7 @@ export function renderServiceWorker(swTemplate: Buffer | string, shellInputs: re
 
 export async function startPlatformDashboard({
   socketPath, port = 0, listenHost = "127.0.0.1", readOnly = false, publicUrl, tokenFile, cfAccess, hayekAccess,
-  hayekServiceTokenCommonName, allowedDecisionOrigins = [],
+  hayekServiceTokenCommonName, allowedDecisionOrigins = [], ownerLogDbPath, ownerLogOptions = {},
   reviewDir = join(dirname(resolve(socketPath)), "review"),
 }: {
   socketPath: string;
@@ -53,6 +56,8 @@ export async function startPlatformDashboard({
   hayekServiceTokenCommonName?: string;
   allowedDecisionOrigins?: readonly string[];
   reviewDir?: string;
+  ownerLogDbPath?: string;
+  ownerLogOptions?: SemonOwnerLogOptions;
 }) {
   if (isIP(listenHost) === 0) throw new Error("Dashboard listen host must be an IP address");
   if (readOnly && hayekAccess !== undefined) throw new Error("Dashboard read-only mode does not support Hayek Access");
@@ -190,6 +195,14 @@ export async function startPlatformDashboard({
     outgoing.once("close", () => upstream.destroy());
     upstream.end(body);
   }
+  let ownerLogStore: PlatformStore | undefined;
+  // Keep verified browser requests off the operator socket so it cannot accept private calls.
+  const ownerLog = createOwnerLogHandler(ownerLogOptions, () => {
+    if (ownerLogStore !== undefined) return ownerLogStore;
+    if (ownerLogDbPath === undefined || !lstatSync(ownerLogDbPath).isFile()) throw new Error("Owner-log database unavailable");
+    ownerLogStore = PlatformStore.open(ownerLogDbPath);
+    return ownerLogStore;
+  });
   const server = createServer(async (incoming, outgoing) => {
     outgoing.setHeader("Cache-Control", "no-store");
     outgoing.setHeader("Referrer-Policy", "no-referrer");
@@ -200,12 +213,33 @@ export async function startPlatformDashboard({
     let pathname = path.split("?", 1)[0]!;
     if (readOnly) {
       outgoing.setHeader("X-Robots-Tag", "noindex, nofollow");
-      if (incoming.method !== "GET" && incoming.method !== "HEAD") return send(outgoing, 403, "Read-only preview");
       if (pathname.startsWith("/preview/") && pathname !== "/preview/") {
         path = path.slice("/preview".length);
         pathname = pathname.slice("/preview".length);
       }
+      if (!isOwnerLogPath(pathname) && incoming.method !== "GET" && incoming.method !== "HEAD") {
+        return send(outgoing, 403, "Read-only preview");
+      }
       if (pathname === "/sw.js" || pathname.startsWith(hayekPrefix)) return send(outgoing, 404, "Not found");
+    }
+    if (isOwnerLogPath(pathname)) {
+      const access = await verifyAccess?.(incoming.headersDistinct["cf-access-jwt-assertion"]);
+      if (!access || !access.email?.trim() || access.common_name || incoming.headersDistinct.host?.length !== 1 ||
+          (incoming.headersDistinct.origin?.length ?? 0) > 1 || !trusted(host, origin)) {
+        return ownerLogError(outgoing, 403, "forbidden");
+      }
+      return ownerLog(incoming, outgoing, path, {
+        surface: "dashboard", sameOrigin: origin !== undefined && origin === publicOrigin?.origin, readOnly,
+        readBody: async () => {
+          const raw = await readWriteBody(incoming);
+          if (raw === null) {
+            outgoing.setHeader("Connection", "close");
+            incoming.resume();
+            throw new Error("Owner-log request exceeds body limit");
+          }
+          return JSON.parse(raw) as unknown;
+        },
+      });
     }
     const gzip = acceptsGzip(incoming.headers["accept-encoding"]);
     if (pathname.startsWith(hayekPrefix)) {
@@ -395,6 +429,7 @@ export async function startPlatformDashboard({
     }
     socket.end("HTTP/1.1 405 Method Not Allowed\r\nAllow: GET\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
   });
+  server.once("close", () => ownerLogStore?.close());
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, listenHost, () => {

@@ -17,6 +17,7 @@ import { ExternalInboxStore, externalInboxSchema } from "./external-inbox-store.
 import type { TrialPrincipal } from "./external-inbox-store.ts";
 import type { GoalMetricInput } from "./types.ts";
 import { hayekDeepRequestIdPattern } from "./hayek-routes.ts";
+import { isOwnerLogEntryId } from "./owner-log-custody.ts";
 import { laneAlerts, findThreadContext } from "./host-metrics.ts";
 import {
   M4WritePolicyError, assertHostAccessForAction, assertVerifiedOwnerActor, assertWritePolicyConfigured, assertWriteTargetAllowed, evaluateTokenExpiry,
@@ -707,6 +708,10 @@ function pathIdentifier(value: unknown, field: string): asserts value is string 
   }
 }
 
+function validateOwnerLogEntryId(id: string): void {
+  if (!isOwnerLogEntryId(id)) throw new PlatformValidationError("invalid owner-log entry ID");
+}
+
 function digestReminderPrefix(source: unknown): string {
   if (typeof source !== "string" || source !== source.trim() || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(source)) {
     throw new PlatformValidationError("invalid reminder source");
@@ -1305,6 +1310,12 @@ export function validateHostEndpoint(endpointUrl: string): string {
 
 function isExternalInboxTrialDatabase(db: DatabaseSync): boolean {
   return db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'external_inbox_trial'").get() !== undefined;
+}
+
+export interface OwnerLogDecisionLink {
+  entryId: string;
+  decisionId: string;
+  createdAt: string;
 }
 
 export class PlatformStore {
@@ -2646,6 +2657,39 @@ export class PlatformStore {
     pathIdentifier(id, "decision ID");
     const row = this.get<DecisionRow>(`SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus FROM decision_read WHERE id = ?`, id);
     return row === null ? null : decisionFromRow(row);
+  }
+
+  listOwnerLogLinksForEntries(entryIds: string[]): OwnerLogDecisionLink[] {
+    if (entryIds.length === 0) return [];
+    entryIds.forEach(validateOwnerLogEntryId);
+    return this.all<OwnerLogDecisionLink>(`SELECT entry_id AS entryId, decision_id AS decisionId, created_at AS createdAt
+      FROM owner_log_decision_links WHERE entry_id IN (SELECT value FROM json_each(?))
+      ORDER BY entry_id, decision_id`, JSON.stringify(entryIds)).map((link) => ({ ...link }));
+  }
+
+  listOwnerLogLinksForDecision(decisionId: string): OwnerLogDecisionLink[] {
+    pathIdentifier(decisionId, "decision ID");
+    return this.all<OwnerLogDecisionLink>(`SELECT entry_id AS entryId, decision_id AS decisionId, created_at AS createdAt
+      FROM owner_log_decision_links WHERE decision_id = ? ORDER BY entry_id`, decisionId).map((link) => ({ ...link }));
+  }
+
+  linkOwnerLogDecision(entryId: string, decisionId: string, now = this.now()): void {
+    validateOwnerLogEntryId(entryId);
+    pathIdentifier(decisionId, "decision ID");
+    const createdAt = isoTimestamp(now, "createdAt");
+    this.transaction(() => {
+      if (this.get("SELECT 1 FROM decision WHERE id = ?", decisionId) === null) {
+        throw new PlatformNotFoundError("decision not found");
+      }
+      this.db.prepare(`INSERT INTO owner_log_decision_links (entry_id, decision_id, created_at)
+        VALUES (?, ?, ?) ON CONFLICT(entry_id, decision_id) DO NOTHING`).run(entryId, decisionId, createdAt);
+    });
+  }
+
+  unlinkOwnerLogDecision(entryId: string, decisionId: string): void {
+    validateOwnerLogEntryId(entryId);
+    pathIdentifier(decisionId, "decision ID");
+    this.db.prepare("DELETE FROM owner_log_decision_links WHERE entry_id = ? AND decision_id = ?").run(entryId, decisionId);
   }
 
   linkDecisionFollowUpGoal(decisionId: string, goalId: string | null): Decision {
