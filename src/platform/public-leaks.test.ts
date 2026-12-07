@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+// @ts-expect-error The dependency-free scanner is a JavaScript CLI.
+import { addedLines, scanLine } from "../../scripts/check-public-leaks.mjs";
+
+const messageId = ["deadbeef", "42"].join(":");
+const goalId = "goal_" + "0123456789ab";
+const checkpointId = "chk_" + "abcdef012345";
+const host = "example-node-9";
+const policy = "example-runbook.md";
+const identifierDigests = new Set([host, policy].map((value) => createHash("sha256").update(value).digest("hex")));
+const root = join(import.meta.dirname, "../..");
+const scanner = join(root, "scripts/check-public-leaks.mjs");
+const env = { ...process.env, PUBLIC_LEAK_BASE_SHA: "", GITHUB_EVENT_NAME: "" };
+
+test("recognizes message IDs, instance IDs and blocked identifiers regardless of case", () => {
+  for (const [value, rule] of [
+    [messageId, "wb-msg-id"],
+    [goalId, "instance-id"],
+    [checkpointId, "instance-id"],
+    [host, "blocked-identifier"],
+    [`${host}.md`, "blocked-identifier"],
+    [policy, "blocked-identifier"],
+  ] as const) {
+    assert.deepEqual(scanLine(`See ${value}.`, identifierDigests), [rule]);
+    assert.deepEqual(scanLine(`See ${value.toUpperCase()}.`, identifierDigests), [rule]);
+  }
+});
+
+test("ignores capability names, timestamps, IPv6, commit hashes, URLs and ordinary words", () => {
+  for (const line of [
+    "goal_get goal_set goal_audit",
+    "2026-12-07T01:05:00Z",
+    "2001:db8::1",
+    "deadbeef".repeat(5) + ":42",
+    "https://example.com:8080",
+    "read-only pwa-gate example-node-90",
+    "example-runbook example-runbook.mdx",
+  ]) {
+    assert.deepEqual(scanLine(line, identifierDigests), [], line);
+  }
+});
+
+test("reads only added lines and keeps their line numbers within a hunk", () => {
+  const diff = [
+    "diff --git a/sample.test.ts b/sample.test.ts",
+    "--- a/sample.test.ts",
+    "+++ b/sample.test.ts",
+    "@@ -3,3 +3,3 @@",
+    `-${goalId}`,
+    ` ${checkpointId}`,
+    `++++ ${messageId}`,
+    " context",
+  ].join("\n");
+
+  assert.deepEqual([...addedLines(diff)], [{ lineNumber: 4, text: `+++ ${messageId}` }]);
+});
+
+test("checks all tracked files and added lines against the base", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "public-leaks-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args: string[]) => {
+    const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-q");
+  mkdirSync(join(cwd, "src"));
+  const testFile = join(cwd, "src", "sample.test.ts");
+  const fixtureFile = join(cwd, "src", "sample.fixture.ts");
+  const rootFile = join(cwd, "sample.txt");
+  const binaryFile = join(cwd, "sample.bin");
+  writeFileSync(testFile, `${goalId}\n${checkpointId}\n`);
+  writeFileSync(fixtureFile, `${messageId}\n`);
+  writeFileSync(rootFile, `${goalId}\n`);
+  git("add", ".");
+  git("-c", "user.name=Example", "-c", "user.email=test@example.com", "commit", "-qm", "Base");
+  const base = git("rev-parse", "HEAD");
+  writeFileSync(testFile, `${checkpointId}\n+++ ${messageId}\n`);
+  writeFileSync(binaryFile, `\0${goalId}\n`);
+  git("add", ".");
+  git("-c", "user.name=Example", "-c", "user.email=test@example.com", "commit", "-qm", "Change");
+
+  const fullScan = spawnSync(process.execPath, [scanner], { cwd, encoding: "utf8", env });
+  assert.equal(fullScan.status, 1, fullScan.stderr);
+  assert.equal(fullScan.stderr, [
+    "sample.bin:1: instance-id (matched instance ID)",
+    "sample.txt:1: instance-id (matched instance ID)",
+    "src/sample.fixture.ts:1: wb-msg-id (matched message ID)",
+    "src/sample.test.ts:1: instance-id (matched instance ID)",
+    "src/sample.test.ts:2: wb-msg-id (matched message ID)",
+    "",
+  ].join("\n"));
+  assert.equal(fullScan.stdout, "");
+
+  // Keep the working tree clean of identifiers to isolate the committed diff scan.
+  for (const file of [testFile, fixtureFile, rootFile, binaryFile]) writeFileSync(file, "Example\n");
+  const result = spawnSync(process.execPath, [scanner, "--base", base], { cwd, encoding: "utf8", env });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stderr, "src/sample.test.ts:2: wb-msg-id (matched message ID)\n");
+  assert.equal(result.stdout, "");
+});
+
+test("accepts all tracked files in this repository", () => {
+  const result = spawnSync(process.execPath, [scanner], { cwd: root, encoding: "utf8", env });
+  assert.equal(result.status, 0, result.stderr);
+});

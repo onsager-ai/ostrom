@@ -52,6 +52,10 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
+      - name: Check for internal identifiers
+        env:
+          PUBLIC_LEAK_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/check-public-leaks.mjs
       - run: npm ci
       - run: npm run typecheck
       - name: Run dashboard and service worker tests

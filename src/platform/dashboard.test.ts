@@ -4962,7 +4962,7 @@ test("Populated Hayek Lane Detail separates navigation, lane waits, and complete
     static override now() { return Date.parse(now); }
   }
   const lane = { ...fixture.lane, slug: "hayek", name: "Hayek · Research" };
-  const references = "3cbc4675:1185,1738-1739,1766,1813,1835-1836,1859,1864,1876,1898,1902,1916,1933,1937";
+  const references = ["deadbeef", "10,12-14,16"].join(":");
   const goal = { ...fixture.goal, weekStart: "2026-11-30", completedAt, updatedAt: completedAt, metricUnit: "%",
     metricCurrent: 100, metricTarget: 100, metricName: "OKR score", weeklyPlan: { steps: [], nextStep: "Record the briefing outcomes" },
     statement: `[Objectives 1, 4] Dec 2-8 stretch OKR (${references}): (KR1) 18/6 owner briefings shipped; (KR2) 4/4 follow-ups closed` };
@@ -5009,7 +5009,8 @@ test("Populated Hayek Lane Detail separates navigation, lane waits, and complete
   assert.equal(new Set(paths).size, titles.length);
   assert.deepEqual(card.querySelectorAll(".pill").map(({ textContent }) => textContent), ["Completed 2d ago", "Week of 2026-11-30", "Approved"]);
   assert.match(previewText(card), /100%/);
-  assert.doesNotMatch(previewText(card), /\bDone\b|on track|stale|Waiting on Worker|Objectives 1, 4|1185,1738-1739/);
+  assert.doesNotMatch(previewText(card), /\bDone\b|on track|stale|Waiting on Worker|Objectives 1, 4/);
+  assert(!previewText(card).includes(references));
   assert.equal(objective.children[0]?.textContent, "Dec 2-8 stretch OKR");
   objective.events.get("click")?.();
   assert.equal(objective.children[0]?.textContent, "Dec 2-8 stretch OKR");

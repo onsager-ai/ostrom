@@ -445,7 +445,7 @@ test("migration 17 seeds the digest reminder rule on an existing database", (t) 
   const { updatedAt, ...fields } = rule;
   assert.ok(Number.isFinite(Date.parse(updatedAt)));
   assert.deepEqual(fields, {
-    id: "digest_reminder", code: "digest_reminder", sourceRef: "team-policy.md §4", mode: "observe", params: {}, enabled: true,
+    id: "digest_reminder", code: "digest_reminder", sourceRef: "Operator team policy §4", mode: "observe", params: {}, enabled: true,
   });
 });
 
@@ -720,7 +720,7 @@ test("the goal stale policy migration seeds existing databases", (t) => {
   try {
     const rule = upgraded.listPolicyRules().find(({ code }) => code === "goal_stale");
     assert.equal(rule?.id, "goal_stale");
-    assert.equal(rule?.sourceRef, "team-policy.md §3");
+    assert.equal(rule?.sourceRef, "Operator team policy §3");
     assert.equal(rule?.mode, "observe");
     assert.deepEqual(rule?.params, { staleHours: 24 });
     assert.equal(rule?.enabled, true);
@@ -1426,7 +1426,7 @@ test("seeded policy rules observe, and the friction count uses UTC days and owne
   ]);
   assert.deepEqual(rules.find(({ code }) => code === "goal_stale")?.params, { staleHours: 24 });
   assert.ok(rules.every((rule) => rule.mode === "observe" && rule.enabled
-    && (rule.sourceRef.startsWith("team-policy.md") || rule.sourceRef === "data-provenance-audit #1"
+    && (rule.sourceRef.startsWith("Operator team policy") || rule.sourceRef === "data-provenance-audit #1"
       || rule.code === "goal_drift" || rule.code === "budget_cap" || rule.code === "decision_delivery_failed")));
   const policyEvent = store.recordPolicyEvent({ ruleCode: "host_limits", summary: "Thermal gate reached", detail: { code: 75 } });
   assert.deepEqual(store.listPolicyEvents({ ruleCode: "host_limits" }), [policyEvent]);
@@ -1498,7 +1498,7 @@ test("migration 40 adds metric sources and seeds goal provenance rules", (t) => 
     ["goal_drift", { minConfidence: "medium" }, "goal-drift-auditor-pilot"],
     ["goal_duplicate_open", {}, "data-provenance-audit #1"],
     ["goal_exceeded_unclosed", { graceHours: 24 }, "data-provenance-audit #1"],
-    ["goal_stale", { staleHours: 24 }, "team-policy.md §3"],
+    ["goal_stale", { staleHours: 24 }, "Operator team policy §3"],
   ]);
 });
 

@@ -189,11 +189,11 @@ const migrations = [
   INSERT INTO policy_rule (id, code, source_ref, params_json, enabled, updated_at)
   SELECT code, code, source_ref, '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   FROM (
-    SELECT 'two_failure_stop' AS code, 'team-policy.md §3' AS source_ref
-    UNION ALL SELECT 'authority_routing', 'team-policy.md §1, §4'
-    UNION ALL SELECT 'pr_green_ci', 'team-policy.md §3'
-    UNION ALL SELECT 'host_limits', 'team-policy.md §3'
-    UNION ALL SELECT 'registered_automation_only', 'team-policy.md §3'
+    SELECT 'two_failure_stop' AS code, 'Operator team policy §3' AS source_ref
+    UNION ALL SELECT 'authority_routing', 'Operator team policy §1, §4'
+    UNION ALL SELECT 'pr_green_ci', 'Operator team policy §3'
+    UNION ALL SELECT 'host_limits', 'Operator team policy §3'
+    UNION ALL SELECT 'registered_automation_only', 'Operator team policy §3'
   );
 
   CREATE TABLE policy_event (
@@ -378,7 +378,7 @@ const migrations = [
   },
   (db: DatabaseSync) => {
     db.exec(`INSERT OR IGNORE INTO policy_rule (id, code, source_ref, mode, params_json, enabled, updated_at)
-      VALUES ('goal_stale', 'goal_stale', 'team-policy.md §3', 'observe', '{"staleHours":24}', 1,
+      VALUES ('goal_stale', 'goal_stale', 'Operator team policy §3', 'observe', '{"staleHours":24}', 1,
         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`);
   },
   `
@@ -566,7 +566,7 @@ const migrations = [
   `,
   `
   INSERT INTO policy_rule (id, code, source_ref, mode, params_json, enabled, updated_at)
-  VALUES ('digest_reminder', 'digest_reminder', 'team-policy.md §4', 'observe', '{}', 1,
+  VALUES ('digest_reminder', 'digest_reminder', 'Operator team policy §4', 'observe', '{}', 1,
     strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
   `,
   `
