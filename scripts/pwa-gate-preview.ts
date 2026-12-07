@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { controlModelSpendFixture } from "../src/platform/control-model-health.fixture.ts";
+import { readControlModelHealth } from "../src/platform/control-model-health.ts";
+import { PlatformStore as FixtureStore } from "../src/platform/store.ts";
 import { datedAuditFixture } from "../src/platform/quality-audits.fixture.ts";
 import { recordedResponse, validateSanitizedFixture } from "./pwa-gate/sanitize-fixture.mjs";
 import { seedPreview } from "./pwa-gate/seed.ts";
@@ -33,12 +36,20 @@ function close(server: Server): Promise<void> {
 
 async function startApi() {
   if (fixture) {
+    const store = FixtureStore.open(":memory:", { now: () => now });
+    let health;
+    try {
+      seedPreview(store, now);
+      health = readControlModelHealth(store, { now, liveSpend: controlModelSpendFixture(now.toISOString()) });
+    } finally {
+      store.close();
+    }
     const server = createServer((incoming, outgoing) => {
       if (incoming.method !== "GET") {
         outgoing.writeHead(405, { Allow: "GET" }).end();
         return;
       }
-      const result = recordedResponse(fixture, incoming.url ?? "/");
+      const result = incoming.url === "/v1/control-model/health" ? health : recordedResponse(fixture, incoming.url ?? "/");
       outgoing.writeHead(result === undefined ? 404 : 200, { "Content-Type": "application/json; charset=utf-8" });
       outgoing.end(JSON.stringify(result ?? { error: "No recorded response" }));
     });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { adoptionSnapshot, blueskyPost, blueskyProfile, vercelPageView } from "./adoption.fixture.ts";
+import { controlModelSpendFixture } from "./control-model-health.fixture.ts";
 import { generateOwnerDigest } from "./digest.ts";
 import { evaluatePolicyAndHealth, isOwnerPageAlert } from "./policy-observer.ts";
 import { semonSpendV2Fixture } from "./semon-api.fixture.ts";
@@ -557,4 +558,25 @@ test("digest shows blog page views with escaped paths and unknown counts", (t) =
   const { markdown } = generateOwnerDigest(store, args);
   assert.match(markdown, /### Blog page views\n\n\| Path \| Views 7d \| Visitors 7d \| Views \(day\) \|/);
   assert.ok(markdown.includes("| Example blog · /blog/\\<example\\>\\|page | 12 (+3) | 0 | — |"));
+});
+
+test("daily owner digests include one system health line with separate money classes and gaps", (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  store.upsertGitHubMergedPrs([1, 2].map((number) => ({ repository: "example-org/example-app", number, mergedAt: earlier })));
+  const line = (markdown: string) => markdown.split("### System health (shadow)\n\n")[1]?.split("\n")[0] ?? "";
+  const live = line(generateOwnerDigest(store, {
+    window: "13:00Z", now, liveSpend: controlModelSpendFixture(earlier),
+  }).markdown);
+  assert.match(live, /^- shadow · read-only · no actuation/);
+  assert.match(live, /Cost \/ merged PR \(7d\)\*\* \[partial\] exact real \$6\.00\/PR · flat-plan shadow \$10\.00\/PR · proxy \$3\.00\/PR · cache-unknown band \$2\.00–\$8\.00/);
+  assert.match(live, /Quality\*\* \[partial\].*rework cost missing.*QA first-pass missing.*owner-action SLO/);
+  assert.match(live, /Throughput\*\* \[partial\].*PRs\/day.*goals\/day.*tasks/);
+  assert.match(live, /Delivery flow\*\* \[partial\].*merge-to-live missing/);
+  assert.match(live, /Coordination load\*\* \[missing\].*p90 wait missing/);
+  assert.match(live, /Known gaps: per-agent identity, Semon rework-to-deliverable join, synced Semon tasks unavailable, synced communication unavailable/);
+  const cold = line(generateOwnerDigest(store, { window: "01:00Z", now }).markdown);
+  assert.match(cold, /Cost \/ merged PR \(7d\)\*\* \[missing\] exact real —\/PR · flat-plan shadow —\/PR · proxy —\/PR/);
+  assert.match(cold, /seven-day Semon spend unavailable/);
+  assert.equal(line(generateOwnerDigest(store, { window: "weekly", now }).markdown), "");
 });

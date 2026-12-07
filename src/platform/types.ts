@@ -1111,3 +1111,110 @@ export type AdoptionDetail = { key: string } & (
   | { kind: "post"; snapshots: AdoptionPostSnapshot[] }
   | { kind: "page"; snapshots: AdoptionPageViewSnapshot[] }
 );
+
+export interface ControlModelHealthSignal {
+  status: "live" | "partial" | "missing";
+  source: string;
+  observedAt: string | null;
+  gap: string | null;
+}
+
+interface ControlModelDeliverableCounts {
+  mergedPrs7d: number;
+  completedGoals7d: number;
+  completedTasks30d: number | null;
+}
+
+interface ControlModelUnitCost extends ControlModelHealthSignal {
+  perMergedPr7d: number | null;
+  perGoalDone7d: number | null;
+}
+
+export interface ControlModelHealthSnapshot {
+  mode: "shadow_readout";
+  actuationEnabled: false;
+  generatedAt: string;
+  windowDays: 7;
+  knownGaps: { id: string; label: string; detail: string }[];
+  costPerDeliverable: ControlModelHealthSignal & ControlModelDeliverableCounts & {
+    exactRealCompute: ControlModelUnitCost & { usd7d: number | null; usdToday: number | null };
+    flatSubscriptionShadow: ControlModelUnitCost & {
+      listUsd7d: number | null;
+      listUsdToday: number | null;
+      recordedPlanName: string | null;
+      recordedPlanMonthlyUsd: number | null;
+      recordedPlanDailyUsd: number | null;
+    };
+    proxyAndRangeEstimates: ControlModelUnitCost & {
+      proxyUsd7d: number | null;
+      proxyUsdToday: number | null;
+      cacheUnknownUsdRange7d: [number, number] | null;
+      cacheUnknownTokens7d: number;
+      cacheUnknownSteps7d: number;
+      cacheUnknownUsdRangeToday: [number, number] | null;
+      cacheUnknownTokensToday: number;
+      cacheUnknownStepsToday: number;
+    };
+    pricingCoverage: { pricedPct: number; exactPct: number; proxyPct: number; rangePct: number; unpricedPct: number } | null;
+  };
+  quality: ControlModelHealthSignal & {
+    firstPassCi: ControlModelHealthSignal & {
+      passRate7d: number | null;
+      observedPrs: number;
+      failedPrs: number;
+      verifiedMergedPrs: number;
+      ciVerifiedMergeRate: number | null;
+    };
+    firstPassVerification: ControlModelHealthSignal & { passRate7d: null };
+    rework: ControlModelHealthSignal & {
+      multiFailPrs7d: number;
+      twoFailureStops7d: number;
+      openCorrectionFriction: number;
+      workerRetryRate: null;
+    };
+    reworkCost: ControlModelHealthSignal & { usd7d: null; shareOfExactCompute: null };
+    incidents: ControlModelHealthSignal & {
+      ownerActionSuccess7d: number | null;
+      ownerActionErrorBudgetBurn7d: number;
+      activeHostAlerts: number | null;
+      hostLimitAlerts7d: number;
+      structuredIncidents7d: null;
+      unplannedReverts7d: null;
+    };
+  };
+  throughput: ControlModelHealthSignal & ControlModelDeliverableCounts & {
+    mergedPrsPerDay7d: number;
+    completedGoalsPerDay7d: number;
+    prAndGoalStatus: "live";
+    tasksObservedAt: string | null;
+    tasksStatus: "partial" | "missing";
+  };
+  deliveryFlow: ControlModelHealthSignal & {
+    ownerDecisionWaitMedianMin: number | null;
+    ownerDecisionWaitP90Min: number | null;
+    openOwnerWaits: number;
+    taskTurnaroundMedianMin: number | null;
+    taskTurnaroundP90Min: number | null;
+    workerActiveMedianMin: number | null;
+    dispatchToMergeMedianMin: number | null;
+    dispatchToMergeP90Min: number | null;
+    goalCycleMedianHours: number | null;
+    goalCycleSampleSize: number;
+    mergeToLiveMedianMin: null;
+  };
+  coordinationLoad: ControlModelHealthSignal & {
+    taggedMessages7d: number | null;
+    messagesPerMergedPr7d: number | null;
+    messagesPerGoalDone7d: number | null;
+    messagesToChief7d: number | null;
+    routineDirectCount7d: number | null;
+    routineDirectShare7d: number | null;
+    chiefInboundShare7d: number | null;
+    meanPickupMinutes: number | null;
+    p90QueueWaitMinutes: null;
+    laneToChiefMedianMinutes: number | null;
+    chiefToOwnerMedianMinutes: number | null;
+    queueBacklogCount: number | null;
+    oldestQueueAgeMinutes: number | null;
+  };
+}
