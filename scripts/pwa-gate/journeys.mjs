@@ -1263,9 +1263,36 @@ async function homeDrillins(page, { phone }) {
   await page.getByText("This item was resolved", { exact: true }).waitFor({ state: "hidden" });
 }
 
+async function keyboardDrillBack(page, { phone }) {
+  const opener = tile(page, "Goals done today");
+  const hash = "#analytics?range=today&target=goals-done";
+  const target = view(page, "analytics").locator('[data-drill-target="goals-done"]');
+  const back = phone ? button(page, "Back to Home") : link(page.locator("#breadcrumbs"), "Home");
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    for (const key of ["Enter", "Space"]) {
+      await opener.press(key);
+      await at(page, hash, "analytics");
+      await target.and(page.locator('[data-drill-highlight="true"]:focus-within')).waitFor();
+      const outline = await target.evaluate((node) => {
+        const { outlineColor, outlineStyle, outlineWidth } = getComputedStyle(node);
+        return { outlineColor, outlineStyle, outlineWidth };
+      });
+      const color = colorScheme === "light" ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)";
+      assert.deepEqual(outline, { outlineColor: color, outlineStyle: "solid", outlineWidth: "2px" }, `${colorScheme} KPI focus outline`);
+
+      if (key === "Enter") await pressBack(page, "browser", "Home");
+      else await back.press("Enter");
+      await at(page, "#home");
+      await opener.and(page.locator(":focus")).waitFor();
+    }
+  }
+}
+
 const journeys = [
   ["filter-persistence", "#home", filterPersistence],
   ["home-drillins", "#home", homeDrillins],
+  ["keyboard-drill-back", "#home", keyboardDrillBack],
   ["navigation-rule", "#home", navigationRule],
   ["mobile-controls", "#home", mobileControls],
   ["owner-home-app-back", "#home", (page, settings, state) => homeDecision(page, "app", settings, state)],
@@ -1324,6 +1351,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
   }).format(now);
 
   for (const [name, hash, check] of journeys) {
+    if (check === keyboardDrillBack ? ![390, 1440].includes(viewport.width) : viewport.width === 1440) continue;
     if (!phone && ["phone-chrome", "mobile-controls"].includes(name)) continue;
     const state = { name, browser: browserName, ...viewport, day, timeZone, status: "setup-error" };
     results.push(state);

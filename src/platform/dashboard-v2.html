@@ -8279,29 +8279,36 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const target = [...view.querySelectorAll("[data-drill-target]")]
       .find((node) => node.dataset.drillTarget === id && !node.closest?.("[hidden]")
         && node.getClientRects?.().length !== 0);
-    if (!target) {
-      const notice = el("p", "This item was resolved", "notice drill-notice");
-      notice.setAttribute("role", "status");
-      view.prepend(notice);
-      window.scrollTo(0, 0);
-      return;
-    }
-    const header = document.querySelector(".topbar")?.getBoundingClientRect();
-    if (header) {
-      const footer = byId("mobile-nav").getBoundingClientRect();
-      const stickyTabs = view.querySelector(".analytics-switch-sticky")?.getBoundingClientRect();
-      const top = Math.max(0, header.bottom) + (stickyTabs?.height ?? 0) + 8;
-      const bottom = footer.height ? footer.top - 8 : window.innerHeight - 8;
-      const rect = target.getBoundingClientRect();
-      if (rect.top < top || rect.bottom > bottom) {
-        const root = document.scrollingElement;
-        const max = root.scrollHeight - root.clientHeight;
-        const y = Math.max(0, Math.min(max, window.scrollY + rect.top - top));
-        window.scrollTo(0, y);
+    let destination = target;
+    if (target) {
+      const header = document.querySelector(".topbar")?.getBoundingClientRect();
+      if (header) {
+        const footer = byId("mobile-nav").getBoundingClientRect();
+        const stickyTabs = view.querySelector(".analytics-switch-sticky")?.getBoundingClientRect();
+        const top = Math.max(0, header.bottom) + (stickyTabs?.height ?? 0) + 8;
+        const bottom = footer.height ? footer.top - 8 : window.innerHeight - 8;
+        const rect = target.getBoundingClientRect();
+        if (rect.top < top || rect.bottom > bottom) {
+          const root = document.scrollingElement;
+          const max = root.scrollHeight - root.clientHeight;
+          const y = Math.max(0, Math.min(max, window.scrollY + rect.top - top));
+          window.scrollTo(0, y);
+        }
       }
+      target.dataset.drillHighlight = "true";
+      setTimeout(() => { delete target.dataset.drillHighlight; }, 1500);
+    } else {
+      destination = el("p", "This item was resolved", "notice drill-notice");
+      destination.setAttribute("role", "status");
+      view.prepend(destination);
+      window.scrollTo(0, 0);
     }
-    target.dataset.drillHighlight = "true";
-    setTimeout(() => { delete target.dataset.drillHighlight; }, 1500);
+    const focused = document.activeElement;
+    if (snapshot.focusDrill && (!focused?.isConnected || focused === pageTitle
+      || focused === analyticsTopbar?.trigger || focused === snapshotAge || focused === document.body)) {
+      if (destination.tabIndex < 0 && destination.getAttribute("tabindex") === null) destination.tabIndex = -1;
+      destination.focus({ preventScroll: true });
+    }
   }
   function writeRoute(method, entry = navigationEntry) {
     entry.id ??= `${navigationId}-${nextEntryId++}`;
@@ -8327,7 +8334,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const current = currentPage();
     const destination = resolveFilters(routeHash(hash));
     if (destination === current.hash && !fromHashChange) {
-      if (trigger === snapshotAge && activeView) landDrill({ ...activeView, drill: hashParams(destination).get("target") });
+      if (trigger === snapshotAge && activeView) {
+        landDrill({ drill: hashParams(destination).get("target"), focusDrill: !pointer });
+      }
       return;
     }
     if (!homeDrill) rememberPage(trigger, pointer);
@@ -8343,9 +8352,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     entry.homeDrill = current.hash === "#home" && (homeDrill || Boolean(trigger && (view.contains(trigger) || trigger === snapshotAge)));
     if (replace) entry.id = current.id;
     writeRoute(replace || fromHashChange ? "replaceState" : "pushState", entry);
-    renderPage(true);
+    renderPage(true, false, !pointer && !fromHashChange);
   }
-  function renderPage(focus = false, restoreFocus = false) {
+  function renderPage(focus = false, restoreFocus = false, focusDrill = focus && !restoreFocus) {
     closeFleetDialogs();
     closePulseAlert();
     clearAnalyticsTopbar();
@@ -8389,7 +8398,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       view.append(note("Open the CLI’s dashboard URL with its token fragment."));
     } else {
       const viewKey = selected.slug ? "lane-detail" : selected.key ? "adoption-detail" : selected.page;
-      const snapshot = { viewKey, updatedAt: null, drill: restoreFocus ? undefined : drillId(entry, selected),
+      const snapshot = { viewKey, updatedAt: null, drill: restoreFocus ? undefined : drillId(entry, selected), focusDrill,
         restore: focus ? { entry, anchor: opener } : undefined, loads: [{
         request: () => Promise.all([read("/v1/hosts"), read(pendingDecisionsPath)]),
         render: renderStatus,
@@ -8403,14 +8412,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         orchestration: orchestrationView,
       })[selected.page](view, { ...selected, entry });
       mountingView = undefined;
-      renderCached(snapshot);
-      void refreshView();
     }
     if (focus) {
       window.scrollTo(0, entry.y);
       pageTitle.tabIndex = -1;
       const title = Boolean(phoneQuery?.matches) && analyticsTopbar?.trigger ? analyticsTopbar.trigger : pageTitle;
       if (!restoreAnchor(opener)) title.focus({ preventScroll: true });
+    }
+    if (activeView) {
+      renderCached(activeView);
+      void refreshView();
     }
   }
   function startNavigation() {
@@ -8436,6 +8447,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (trigger.getAttribute("aria-disabled") === "true") return;
     blurPointerControl(trigger, event);
     openRoute(hash, { trigger, pointer: pointerActivation(event) });
+  });
+  view.addEventListener("keydown", (event) => {
+    if (event.key !== " " || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const tile = event.target.closest?.("a.pulse-tile");
+    if (!tile) return;
+    event.preventDefault();
+    if (!event.repeat) tile.click();
   });
   window.addEventListener("popstate", (event) => {
     if (!started || sessionEnded) return;

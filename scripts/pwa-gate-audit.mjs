@@ -284,6 +284,7 @@ if (!candidateUrl || !output || !candidateSha || !baseSha || !process.env.DUHEM_
 
 const viewports = [[360, 800], [390, 844], [430, 932], [728, 900], [1280, 900]];
 const journeyViewports = viewports.filter(([width]) => [360, 390, 430, 1280].includes(width));
+const journeySizes = [...journeyViewports, [1440, 900]];
 const colorSchemes = ["light", "dark"];
 function statesFor(selectedFlows, widths) {
   return selectedFlows.flatMap(([flow, hash, settle]) => widths.flatMap(([width, height]) => {
@@ -614,8 +615,8 @@ async function runBrowser(type, states, sizes, visual) {
 }
 
 const [{ candidate, base }, { candidate: webkitReport }] = await Promise.all([
-  runBrowser(chromium, chromiumStates, journeyViewports, true),
-  runBrowser(webkit, webkitStates, journeyViewports, false),
+  runBrowser(chromium, chromiumStates, journeySizes, true),
+  runBrowser(webkit, webkitStates, journeySizes, false),
 ]);
 const pairs = chromiumStates.map(({ flow, width, height, colorScheme }, index) => ({
   flow, width, height, colorScheme,
@@ -652,8 +653,8 @@ await writeJson("ci-journey-summary.json", {
     [browser, sizes.map(([width, height]) => ({ width, height, colorSchemes }))])),
   timeZone,
   journeys: {
-    chromium: { report: "audit.json", widths: journeyViewports.map(([width]) => width) },
-    webkit: { report: "webkit-audit.json", widths: journeyViewports.map(([width]) => width) },
+    chromium: { report: "audit.json", widths: journeySizes.map(([width]) => width) },
+    webkit: { report: "webkit-audit.json", widths: journeySizes.map(([width]) => width) },
   },
   verdict: passed ? "pass" : "fail",
 });

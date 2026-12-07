@@ -1356,6 +1356,53 @@ test("Top-level navigation hides Back and Home drill-ins return to Home", async 
   }
 });
 
+test("A keyboard drill focuses the Goals done today KPI and Back restores its opener", async () => {
+  const hash = "#analytics?range=today&target=goals-done";
+  for (const mobile of [false, true]) {
+    const browser = await previewFunctions(true, navigationFixture(), { hash: "#home", mobile });
+    await browserTurn();
+    const view = browser.element("view");
+    const opener = () => view.querySelectorAll("a").find(({ href }) => href === hash);
+    const destination = () => view.querySelectorAll("[data-drill-target]").find(({ dataset }) => dataset.drillTarget === "goals-done");
+    const tile = opener();
+    assert(tile);
+    browser.click(tile);
+    await browserTurn();
+    assert.equal(browser.hash, hash);
+    const target = destination();
+    assert(target);
+    assert.equal(target.dataset.drillHighlight, "true");
+    assert.equal(target.getAttribute("tabindex"), "-1");
+    assert.equal(browser.focused, target);
+
+    if (mobile) browser.element("back-btn").events.get("click")?.();
+    else browser.back();
+    await browserTurn();
+    assert.equal(browser.hash, "#home");
+    assert.equal(browser.focused, opener());
+
+    browser.click(browser.focused, 1);
+    await browserTurn();
+    const pointerTarget = destination();
+    assert(pointerTarget);
+    assert.equal(pointerTarget.dataset.drillHighlight, "true");
+    assert.equal(pointerTarget.getAttribute("tabindex"), null);
+    assert.notEqual(browser.focused, pointerTarget);
+  }
+});
+
+test("A keyboard drill keeps focus on a control the user moves to while it loads", async () => {
+  const browser = await previewFunctions(true, navigationFixture(), { hash: "#home" });
+  await browserTurn();
+  browser.navigate("#analytics?range=today&target=goals-done");
+  const refresh = browser.element("refresh-view");
+  refresh.focus();
+  await browserTurn();
+  const target = browser.element("view").querySelectorAll("[data-drill-target]").find(({ dataset }) => dataset.drillTarget === "goals-done");
+  assert.equal(target?.dataset.drillHighlight, "true");
+  assert.equal(browser.focused, refresh);
+});
+
 test("Phone details always lead to their parent from direct or alternate entry", async () => {
   const respond = navigationFixture();
   const home = await previewFunctions(true, respond, { hash: "#home", mobile: true });
@@ -1592,13 +1639,20 @@ test("Filter edits keep path tabs out of the query and restore their titles", as
 });
 
 test("An absent drill target reports resolution until the next navigation", async () => {
-  const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#system?target=source:resolved-example" });
+  const hash = "#system?target=source:resolved-example";
+  const browser = await previewFunctions(true, operationsFixture().responseFor, { hash });
   await browserTurn();
   const view = browser.element("view");
   assert.equal(view.querySelector(".drill-notice")?.textContent, "This item was resolved");
   browser.navigate("#home");
   await browserTurn();
   assert.equal(view.querySelector(".drill-notice"), undefined);
+  browser.navigate(hash);
+  await browserTurn();
+  const notice = view.querySelector(".drill-notice");
+  assert.equal(notice?.getAttribute("role"), "status");
+  assert.equal(notice?.getAttribute("tabindex"), "-1");
+  assert.equal(browser.focused, notice);
 });
 
 test("Duhem #7 browser Back and Close dismiss the alert sheet before leaving Home", async () => {
@@ -1761,6 +1815,12 @@ function mockPreviewElement(tag: string): PreviewTestElement {
       remove() {},
     },
     textContent: "", value: "", className: "", hidden: false, isConnected: true,
+    get tabIndex() {
+      if (attrs.has("tabindex")) return Number(attrs.get("tabindex"));
+      const focusable = ["button", "input", "select", "textarea"].includes(tag) || (tag === "a" && this.getAttribute("href") !== null);
+      return focusable ? 0 : -1;
+    },
+    set tabIndex(value) { attrs.set("tabindex", String(value)); },
     ...(["input", "textarea"].includes(tag) ? { defaultValue: "" } : {}),
     ...(tag === "button" ? { disabled: false } : {}),
     append(...nodes) {
@@ -6724,6 +6784,10 @@ test("Home alert spacing and the snapshot link support freshness drills and keyb
     assert.equal(back.hidden, false);
     assert.equal(back.getAttribute("aria-label"), "Back to Home");
     assert.equal(targetNode(target)?.dataset.drillHighlight, "true");
+    assert.equal(browser.focused, targetNode(target));
+    assert.equal(chip.getAttribute("href"), hash);
+    browser.click(chip);
+    assert.equal(browser.focused, targetNode(target), "Keyboard activation on the same route lands focus again");
     assert.equal(targetNode("freshness")?.querySelector("h2")?.textContent, "Source Freshness");
     assert.match(targetNode(`source:${key}`)?.querySelector("time")?.textContent ?? "", /ago/);
     stale = false;
