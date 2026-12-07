@@ -2,7 +2,7 @@ import { digestWindows } from "./digest.ts";
 import { hayekDeepRequestsPath } from "./hayek-routes.ts";
 import {
   announcementPriorities, budgetPeriods, budgetScopes, checkpointKinds, controlModelRuleIds, decisionAuthorities, decisionCategories,
-  decisionStatuses, decisionUrgencies, frictionKinds, frictionStatuses, laneRoles, laneStatuses, spendSources,
+  decisionStatuses, decisionUrgencies, etaWaitReasons, frictionKinds, frictionStatuses, laneRoles, laneStatuses, spendSources,
 } from "./types.ts";
 
 export const scopedExceptions = {
@@ -26,6 +26,8 @@ export const scopedExceptions = {
   E18: { surface: "Hayek guest Deep Request intake and status", reason: "The Hayek portal calls these HTTP endpoints with its Cloudflare Access service token. The owner reviews the resulting card in the decision inbox." },
   E19: { surface: "Control Model shadow readouts and evaluation", reason: "Shadow health and history are available through authenticated HTTP, CLI, and the dashboard. Manual evaluation is available on the private operator socket and records only advisory results." },
   E20: { surface: "Owner-log decision index", reason: "Owner-log routes and pointers are excluded from agent MCP, status MCP, status bundles, and digests. The dashboard verifies Cloudflare Access and the custody check gates private reads and writes." },
+  E21: { surface: "Task ETA producer", reason: "Task ETA writes and reports are available through the CLI and HTTP API." },
+  E22: { surface: "Shadow identity", reason: "Key administration and shadow reporting use the HTTP API." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
@@ -33,9 +35,9 @@ export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy
 export type ExceptionId = keyof typeof scopedExceptions;
 interface ScopedException { exception: ExceptionId; reason: string }
 type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
-export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}${Digit}` | `CAP-9${0 | 1 | 2 | 3 | 4 | 5 | 6}`;
+export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}${Digit}` | `CAP-10${0 | 1 | 2 | 3 | 4}`;
 export type CapabilityMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "operator_socket" | "verified_owner" | "hayek_service_token";
+type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "lane_writer" | "operator_socket" | "verified_owner" | "hayek_service_token";
 
 export type JsonSchema = true | {
   type?: "string" | "boolean" | "number" | "integer" | "object" | "array" | "null";
@@ -110,6 +112,10 @@ const hayekServiceOnly: ScopedException = { exception: "E18", reason: "Requires 
 const shadowOnly: ScopedException = { exception: "E19", reason: scopedExceptions.E19.reason };
 const ownerLogOnly: ScopedException = { exception: "E20", reason: scopedExceptions.E20.reason };
 const ownerLogUi = { status: "planned_p2", ...ownerLogOnly } as const;
+const etaProducerOnly: ScopedException = { exception: "E21", reason: scopedExceptions.E21.reason };
+const etaUi = { status: "not_applicable", ...etaProducerOnly } as const;
+const identityApiOnly: ScopedException = { exception: "E22", reason: scopedExceptions.E22.reason };
+const identityUi = { status: "not_applicable", ...identityApiOnly } as const;
 const plannedUi = { status: "planned_p2", reason: "Dashboard control is outside the initial parity work." } as const;
 
 function cli(command: string, operands: number, flags: string, syntax: string,
@@ -133,6 +139,8 @@ const prReadFilters = { state: choice(["open", "closed", "merged", "all"]), lane
 const nullable = (value: JsonSchema): JsonSchema => ({ anyOf: [value, { type: "null" }] });
 const list = (items: JsonSchema): JsonSchema => ({ type: "array", items });
 const goalOptions = { weekStart: str, metricCurrent: nullable(num) };
+const etaTaskFields = { lane: str, taskId: str };
+const etaEstimateFields = { ...etaTaskFields, estMin: { ...positiveInt, maximum: Number.MAX_SAFE_INTEGER } };
 
 function capability(
   id: CapabilityId, name: string, domain: string, mode: Capability["mode"], permission: Permission,
@@ -556,6 +564,41 @@ export const capabilities: readonly Capability[] = [
     "Remove an owner-log entry’s link to an Ostrom decision.",
     ownerLogOnly, { method: "DELETE", path: "/v1/owner-log/entries/:entry_id/decisions/:decision_id" }, ownerLogUi,
     schema({ entry_id: str, decision_id: str }, ["entry_id", "decision_id"]), ownerLogOnly),
+  capability("CAP-97", "eta_start", "Lanes", "write", "lane_writer",
+    "Start a task ETA with a server timestamp. A retry with the same initial estimate and goal returns the existing task.",
+    cli("eta start", 0, "lane task est-min goal", "eta start --lane <slug> --task <id> --est-min <N> [--goal <id>] [--json]", { remote: true }),
+    { method: "POST", path: "/v1/eta/start" }, etaUi,
+    schema({ ...etaEstimateFields, goalId: nullable(str) }, ["lane", "taskId", "estMin"]), etaProducerOnly),
+  capability("CAP-98", "eta_update", "Lanes", "write", "lane_writer",
+    "Revise the current estimate for an open task.",
+    cli("eta update", 0, "lane task est-min", "eta update --lane <slug> --task <id> --est-min <N> [--json]", { remote: true }),
+    { method: "POST", path: "/v1/eta/update" }, etaUi,
+    schema(etaEstimateFields, ["lane", "taskId", "estMin"]), etaProducerOnly),
+  capability("CAP-99", "eta_done", "Lanes", "write", "lane_writer",
+    "Complete a task ETA with a server timestamp. A retry with the same wait details returns the existing task.",
+    cli("eta done", 0, "lane task wait-min wait-reason", "eta done --lane <slug> --task <id> [--wait-min <N> --wait-reason owner|ci|review] [--json]", { remote: true }),
+    { method: "POST", path: "/v1/eta/done" }, etaUi,
+    schema({ ...etaTaskFields, waitMin: nullable({ ...integer, minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+      waitReason: nullable(choice(etaWaitReasons)) }, ["lane", "taskId"]), etaProducerOnly),
+  capability("CAP-100", "eta_report", "Lanes", "read", "authenticated_reader",
+    "Read ostrom.eta/v1 with overdue open tasks and slip counts over the last five completions per lane.",
+    cli("eta report", 0, "lane", "eta report [--lane <slug>] [--json]", { remote: true }),
+    { method: "GET", path: "/v1/eta" }, etaUi, schema({ lane: str }), etaProducerOnly),
+  capability("CAP-101", "identity_key_register", "Shadow Identity", "write", "operator_socket",
+    "Register an Ed25519 public key for a lane on the private socket.",
+    identityApiOnly, { method: "POST", path: "/v1/identity/keys" }, identityUi,
+    schema({ lane: str, keyId: str, publicKeySpkiB64: str, agentId: str }, ["lane", "keyId", "publicKeySpkiB64"]), identityApiOnly),
+  capability("CAP-102", "identity_key_revoke", "Shadow Identity", "write", "operator_socket",
+    "Revoke an active lane key on the private socket.",
+    identityApiOnly, { method: "POST", path: "/v1/identity/keys/:keyId/revoke" }, identityUi,
+    schema({ keyId: str }, ["keyId"]), identityApiOnly),
+  capability("CAP-103", "identity_key_list", "Shadow Identity", "read", "authenticated_reader",
+    "List registered lane public keys and their status.",
+    identityApiOnly, { method: "GET", path: "/v1/identity/keys" }, identityUi,
+    schema({ lane: str, status: choice(["active", "revoked"]) }), identityApiOnly),
+  capability("CAP-104", "identity_shadow_summary", "Shadow Identity", "read", "authenticated_reader",
+    "Read ostrom.identity-shadow/v1 attribution counts over 24 hours and seven days.",
+    identityApiOnly, { method: "GET", path: "/v1/identity/shadow" }, identityUi, schema({}), identityApiOnly),
 ];
 
 interface LifecycleCommand {
@@ -727,6 +770,30 @@ export function renderCapabilityReferenceMarkdown() {
     "",
     "Default human-facing platform CLI reads are capped at 20 KiB of stdout in text and JSON. The machine ingestion commands `spend query-semon` and `owner-interactions collect` write their complete JSON payloads without byte-cap truncation, preserving all daily and hourly buckets and all records. Lists that offer `--limit` generally request 20 rows, with 50 for PRs and runs and 10 per lane-detail section.",
     "The CLI reports any byte-cap shortening on stderr. An explicit `--limit` requests that many rows without the default byte cap. Use `status --full` for the complete health response.",
+    "",
+    "The `ostrom.eta/v1` report flags tasks past 1.5 times their initial estimate and lanes with at least three slips among their last five completed tasks. Both use elapsed time, with any recorded wait shown separately. Use `ostrom eta report --json` for the complete payload.",
+    "",
+    "## Shadow identity", "",
+    "Register keys on the private socket with `POST /v1/identity/keys`. Supply the lane slug as `lane`, the base64 Ed25519 DER SubjectPublicKeyInfo as `publicKeySpkiB64`, and its lowercase SHA-256 hex digest prefixed with `ed25519-` as `keyId`. The optional `agentId` is reserved for future binding. A lane can have multiple active keys during rotation. Revoke an old key with `POST /v1/identity/keys/:keyId/revoke`. The read endpoint accepts optional `lane` and `status` filters.",
+    "",
+    "Sign the following eight UTF-8 lines with Ed25519. Join them with LF and omit a trailing LF.",
+    "",
+    "```text",
+    "ostrom-write-intent/v1",
+    "<AUDIENCE>",
+    "<METHOD>",
+    "<PATH_AND_QUERY>",
+    "<BODY_SHA256_HEX>",
+    "<TIMESTAMP>",
+    "<NONCE>",
+    "<KEY_ID>",
+    "```", "",
+    "The audience is the configured instance ID (`OSTROM_INSTANCE_ID`, default `ostrom-platform`). Use the uppercase method, the exact request target as sent including any query and percent-encoding, and the lowercase SHA-256 hex digest of the raw body bytes. Hash zero bytes for an empty body.",
+    "Send the signing key ID, Unix timestamp in decimal seconds without leading zeros, 32-character lowercase hex nonce, and standard base64 signature as single values in `X-Ostrom-Key-Id`, `X-Ostrom-Timestamp`, `X-Ostrom-Nonce`, and `X-Ostrom-Signature`. The allowed clock skew is 300 seconds. The server remembers accepted key and nonce pairs in memory for 10 minutes, with replay tracking reset by a restart.",
+    "",
+    "`GET /v1/identity/shadow` counts observed capability write audits, including failed writes, over 24 hours and seven days. Historical audits without shadow data are excluded. Existing authorization and write outcomes apply independently of signature verification. The audit stores the shadow status, key ID, and registered lane ID.",
+    "",
+    "To roll back to a v51 daemon, stop the daemon and back up the database. Run `DELETE FROM platform_schema_version WHERE version = 52;` before starting v51. Keep the key registry and audit columns in place. Reapplying v52 preserves the keys and attribution history.",
     "", "## Capabilities", "",
     "| ID | Domain | Name | Mode | Permission | Description | CLI | Operator MCP | HTTP API | UI |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |", ...rows, "",

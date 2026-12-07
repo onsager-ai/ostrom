@@ -31,6 +31,7 @@ import {
 import { alertSource, laneAlerts, hostMetricsReader } from "./host-metrics.ts";
 import { loopbackAccess } from "./http-routes.ts";
 import { authenticateHttpToken, loadHttpTokens, parseHttpApiUrl, parseHttpListen, readHttpClientToken } from "./http-tokens.ts";
+import { createIdentityShadowVerifier } from "./identity-shadow.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor, type OwnerIdentity } from "./m4-write-policy.ts";
@@ -44,7 +45,7 @@ import { createSemonSpendClient, type SemonSpendClient, type SemonSpendOptions }
 import { factorySpendQuery, liveDashboardSpend, livePlanSpend, liveSpendReader, projectFactorySpend, spendRanges } from "./semon-spend-view.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
-import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone, factoryWindow, validateSpendFilter } from "./store.ts";
+import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone, factoryWindow, validateSpendFilter } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
   PrReadFilter, RecordFrictionInput, SetGoalInput, SetLaneRosterInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
@@ -56,7 +57,8 @@ import { controlModelRuleIds, dashboardSpendWindows, spendWindow } from "./types
 import type {
   AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FactoryResponse, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
-  AddCheckpointInput, CapabilityInterface, CreateAnnouncementInput, DecisionAudit,
+  AddCheckpointInput, CapabilityInterface, CreateAnnouncementInput, DecisionAudit, EtaDoneInput, EtaEstimateInput, EtaStartInput,
+  IdentityShadowAttribution,
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
@@ -129,6 +131,8 @@ type RequestIdentity = {
   actor?: string;
   thread?: string;
   payload?: unknown;
+  targetLaneId?: () => string | null | undefined;
+  observeIdentity?: () => IdentityShadowAttribution;
 };
 
 function parseRequestIdentity(headers: RequestHeaders, identity: RequestIdentity): void {
@@ -191,14 +195,26 @@ async function auditCapabilityWrite(store: PlatformStore, method: string | undef
     const payload = record(identity.payload);
     const match = matchCapabilityWrite(method, path, payload?.action)!;
     const resultRecord = record(result);
-    const reportedId = resultRecord?.id ?? resultRecord?.decision_id ?? payload?.decisionId ?? payload?.sessionId ?? payload?.hostId
+    const reportedId = resultRecord?.id ?? resultRecord?.decision_id ?? resultRecord?.keyId ?? payload?.decisionId ?? payload?.sessionId ?? payload?.hostId
       ?? payload?.slug ?? payload?.id ?? payload?.laneSlug;
     const targetId = match.target === undefined
       ? typeof reportedId === "string" ? reportedId : null
       : decodeAuditTarget(match.target);
+    let shadow: IdentityShadowAttribution | undefined;
+    try {
+      shadow = identity.observeIdentity?.();
+      if (shadow?.identityStatus === "verified") {
+        const targetLane = identity.targetLaneId?.();
+        if (targetLane != null && targetLane !== shadow.identityLaneId) shadow.identityStatus = "lane_mismatch";
+      }
+    } catch {
+      shadow = { identityStatus: "verifier_error", identityKeyId: shadow?.identityKeyId ?? null,
+        identityLaneId: shadow?.identityLaneId ?? null };
+    }
     store.recordCapabilityWriteAudit({
       capabilityId: match.capabilityId, capabilityName: match.capabilityName,
       interface: identity.interface, actor: identity.tokenId ?? identity.actor ?? "operator socket", targetId, outcome, errorCode,
+      ...shadow,
     });
   }
   let result: PlatformResponse;
@@ -248,6 +264,13 @@ function objectBody<T extends object>(body: unknown): T {
   }
   // The store validates domain fields on both the socket and direct database paths.
   return body as T;
+}
+
+function etaBody<T extends object>(value: unknown, ...fields: (keyof T)[]): T {
+  const input = objectBody<T>(value);
+  const extra = Object.keys(input).find((key) => !fields.includes(key as keyof T));
+  if (extra !== undefined) throw new PlatformValidationError(`unknown ETA field: ${extra}`);
+  return input;
 }
 
 export function decisionAuditMismatch(audit: Pick<DecisionAudit, "active" | "action">, expected: "approved" | "deferred"): string | undefined {
@@ -307,6 +330,12 @@ interface PlatformRequestOptions {
   semonFetch?: typeof fetch;
   semonSpendClient?: SemonSpendClient;
   now?: () => number;
+  instanceId?: string;
+  observeIdentity?: () => IdentityShadowAttribution;
+}
+
+function identityAudience(instanceId: string | undefined, env: NodeJS.ProcessEnv): string {
+  return instanceId ?? env["OSTROM_INSTANCE_ID"] ?? "ostrom-platform";
 }
 
 async function controlModelSources(now: Date, readouts: Readouts, semonSpend?: SemonSpendClient) {
@@ -343,6 +372,7 @@ export async function dispatchPlatformRequest(
   m4?: M4Dispatch, readouts?: Readouts, options: PlatformRequestOptions = {},
 ): Promise<PlatformResponse> {
   const identity: RequestIdentity = { interface: "http",
+    ...(options.observeIdentity === undefined ? {} : { observeIdentity: options.observeIdentity }),
     ...(options.httpTokenId === undefined ? {} : { tokenId: options.httpTokenId }) };
   const inputs = readouts ?? (options.env === undefined ? defaultReadouts
     : { ...defaultReadouts, readHostMetrics: hostMetricsReader(options.env) });
@@ -381,6 +411,25 @@ async function dispatch(
   const body = async <T extends object>() => objectBody<T>(await readBody());
 
   if (get && route === "/v1/health") return ok({ ok: true });
+  if (get && route === "/v1/identity/keys") {
+    return ok(store.listIdentityKeys(query.get("lane"), query.get("status")));
+  }
+  if (get && route === "/v1/identity/shadow") {
+    return ok(store.readIdentityShadow(identityAudience(options.instanceId, options.env ?? process.env),
+      options.now?.() ?? Date.now()));
+  }
+  if (post && route === "/v1/identity/keys") {
+    const input = await body<Parameters<PlatformStore["registerIdentityKey"]>[0]>();
+    identity.targetLaneId = () => store.getLaneBySlug(input.lane)?.id;
+    return created(store.registerIdentityKey(input));
+  }
+  const revokedKey = post ? /^\/v1\/identity\/keys\/([^/]+)\/revoke$/.exec(route)?.[1] : undefined;
+  if (revokedKey !== undefined) {
+    const keyId = decodeURIComponent(revokedKey);
+    identity.targetLaneId = () => store.getIdentityKey(keyId)?.laneId;
+    await readBody(true);
+    return ok(store.revokeIdentityKey(keyId));
+  }
   if (m4 !== undefined && post && isM4WriteRoute(route)) {
     identity.actor = "unverified";
     const data = await body<Record<string, unknown>>();
@@ -432,6 +481,22 @@ async function dispatch(
   }
   if (get && route === "/v1/hosts") return ok(store.listT3HostStates(readLimit(query)));
   if (get && route === "/v1/waits") return ok(store.listOpenT3Waits(undefined, undefined, readLimit(query)));
+  if (get && route === "/v1/eta") return ok(store.readEtaReport(query.get("lane") ?? undefined));
+  if (post && route === "/v1/eta/start") {
+    const input = etaBody<EtaStartInput>(await readBody(), "lane", "taskId", "estMin", "goalId");
+    identity.targetLaneId = () => store.getLaneBySlug(input.lane)?.id;
+    return ok(store.startEta(input));
+  }
+  if (post && route === "/v1/eta/update") {
+    const input = etaBody<EtaEstimateInput>(await readBody(), "lane", "taskId", "estMin");
+    identity.targetLaneId = () => store.getLaneBySlug(input.lane)?.id;
+    return ok(store.updateEta(input));
+  }
+  if (post && route === "/v1/eta/done") {
+    const input = etaBody<EtaDoneInput>(await readBody(), "lane", "taskId", "waitMin", "waitReason");
+    identity.targetLaneId = () => store.getLaneBySlug(input.lane)?.id;
+    return ok(store.completeEta(input));
+  }
   if (get && route === "/v1/prs") return ok(store.listT3ThreadPrs(undefined, undefined, readPrFilter(store, query)));
   if (get && route === "/v1/github/prs") {
     const filter = readPrFilter(store, query);
@@ -704,6 +769,7 @@ async function dispatch(
     const input = await body<AddCheckpointInput & { callerThread: string; laneSlug?: string }>();
     const thread = callerThread(input, identity);
     const result = store.addCheckpointAsOwner(thread, input);
+    identity.targetLaneId = () => result.laneId;
     identity.actor = thread;
     return created(result);
   }
@@ -717,6 +783,7 @@ async function dispatch(
     const input = await body<CreateAnnouncementInput & { callerThread: string }>();
     const thread = callerThread(input, identity);
     const result = store.createAnnouncementAsOwner(thread, input);
+    identity.targetLaneId = () => result.authorLaneId;
     identity.actor = thread;
     return created(result);
   }
@@ -734,6 +801,7 @@ async function dispatch(
     const input = await body<{ callerThread?: string }>();
     const thread = callerThread(input, identity);
     const result = store.markAnnouncementReadAsOwner(decodeURIComponent(announcementRead), thread);
+    identity.targetLaneId = () => store.laneForOwnerThread(thread).id;
     identity.actor = thread;
     return ok(result);
   }
@@ -745,12 +813,17 @@ async function dispatch(
       const filter = { ...Object.fromEntries(query), limit: readLimit(query) } as DecisionFilter;
       return ok(store.listDecisions(ids.length === 0 ? filter : { ...filter, ids }));
     }
-    if (post) return created(store.createDecision(await body<CreateDecisionInput>()));
+    if (post) {
+      const input = await body<CreateDecisionInput>();
+      identity.targetLaneId = () => input.laneId;
+      return created(store.createDecision(input));
+    }
   }
   if (post && route === "/v1/decisions/self/create") {
     const input = await body<{ callerThread: string; laneSlug?: string } & CreateDecisionInput>();
     const thread = callerThread(input, identity);
     const result = store.createDecisionAsOwner(thread, input);
+    identity.targetLaneId = () => result.laneId;
     identity.actor = thread;
     return ok(result);
   }
@@ -758,7 +831,9 @@ async function dispatch(
   if (selfResolve?.[1] !== undefined) {
     const input = await body<{ callerThread: string; status: "resolved" | "retracted"; note?: string }>();
     const thread = callerThread(input, identity);
-    const result = store.resolveDecisionAsOwner(decodeURIComponent(selfResolve[1]), thread, input.status, input.note);
+    const id = decodeURIComponent(selfResolve[1]);
+    identity.targetLaneId = () => store.getDecision(id)?.laneId;
+    const result = store.resolveDecisionAsOwner(id, thread, input.status, input.note);
     identity.actor = thread;
     return ok(result);
   }
@@ -776,6 +851,7 @@ async function dispatch(
   if (decision?.[1] !== undefined) {
     const id = decodeURIComponent(decision[1]);
     const action = decision[2];
+    if (post) identity.targetLaneId = () => store.getDecision(id)?.laneId;
     if (get && action === "verify") return ok(store.verifyDecision(id));
     if (get && action === undefined) {
       const entry = store.getDecision(id);
@@ -797,7 +873,11 @@ async function dispatch(
   }
   if (route === "/v1/lanes") {
     if (get) return ok(store.listLanes(readLimit(query)));
-    if (post) return created(store.createLane(await body<CreateLaneInput>()));
+    if (post) {
+      const result = store.createLane(await body<CreateLaneInput>());
+      identity.targetLaneId = () => result.id;
+      return created(result);
+    }
   }
   if (route === "/v1/lanes/checkin" || route === "/v1/lanes/nudges") {
     if (!get) throw new PlatformNotFoundError("route not found");
@@ -858,6 +938,7 @@ async function dispatch(
     || (get && (laneAction === "detail" || laneAction === "goal"))
     || (put && (laneAction === "goal" || laneAction === "roster")) || (post && (laneAction === "goal/complete" || laneAction === "goal/self")))) {
     const slug = decodeURIComponent(lane[1]);
+    if (!get) identity.targetLaneId = () => store.getLaneBySlug(slug)?.id;
     if (put && laneAction === undefined) return ok(store.updateLane(slug, await body<UpdateLaneInput>()));
     if (put && laneAction === "roster") return ok(store.setLaneRoster(slug, await body<SetLaneRosterInput>()));
     if (laneAction === "goal/self") {
@@ -924,15 +1005,25 @@ async function dispatch(
   if (get && route === "/v1/reminders") return ok(store.listDigestReminders(query.get("source") ?? undefined, readLimit(query)));
   if (route === "/v1/friction") {
     if (get) return ok(store.listFriction({ ...Object.fromEntries(query) as { status?: FrictionStatus; kind?: FrictionKind }, limit: readLimit(query) }));
-    if (post) return created(store.recordFriction(await body<RecordFrictionInput>()));
+    if (post) {
+      const input = await body<RecordFrictionInput>();
+      identity.targetLaneId = () => input.laneId;
+      return created(store.recordFriction(input));
+    }
   }
   const friction = /^\/v1\/friction\/([^/]+)$/.exec(route);
   if (method === "PATCH" && friction?.[1] !== undefined) {
-    return ok(store.updateFriction(decodeURIComponent(friction[1]), await body<UpdateFrictionInput>()));
+    const result = store.updateFriction(decodeURIComponent(friction[1]), await body<UpdateFrictionInput>());
+    identity.targetLaneId = () => result.laneId;
+    return ok(result);
   }
   if (route === "/v1/budgets") {
     if (get) return ok(store.listBudgets(readLimit(query)));
-    if (put) return ok(store.upsertBudget(await body<UpsertBudgetInput>()));
+    if (put) {
+      const input = await body<UpsertBudgetInput>();
+      if (input.scopeKind === "lane") identity.targetLaneId = () => input.scopeId;
+      return ok(store.upsertBudget(input));
+    }
   }
   if (get && route === "/v1/agents") return ok(store.listAgents(undefined, readLimit(query)));
   const semonLink = /^\/v1\/runs\/([^/]+)\/semon-session$/.exec(route);
@@ -950,7 +1041,9 @@ async function dispatch(
   throw new PlatformNotFoundError("route not found");
 }
 
-async function requestBody(request: IncomingMessage, allowEmpty = false, limit = bodyLimit): Promise<unknown> {
+async function requestBody(
+  request: IncomingMessage, allowEmpty = false, limit = bodyLimit, observe?: (body: Buffer) => void,
+): Promise<unknown> {
   const tooLarge = () => new PlatformApiError(413, `request body exceeds ${limit === bodyLimit ? "1 MiB" : "16 KiB"}`);
   if (Number(request.headers["content-length"]) > limit) throw tooLarge();
   const chunks: Buffer[] = [];
@@ -960,8 +1053,10 @@ async function requestBody(request: IncomingMessage, allowEmpty = false, limit =
     if (size > limit) throw tooLarge();
     chunks.push(chunk);
   }
+  const bytes = Buffer.concat(chunks, size);
+  observe?.(bytes);
   if (allowEmpty && size === 0) return undefined;
-  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+  return JSON.parse(bytes.toString("utf8")) as unknown;
 }
 
 function reply(response: ServerResponse, status: number, body: unknown): void {
@@ -1007,6 +1102,7 @@ export function apiError(error: unknown): PlatformApiError {
     return new PlatformApiError(400, error.message);
   }
   if (error instanceof PlatformNotFoundError) return new PlatformApiError(404, error.message);
+  if (error instanceof PlatformConflictError) return new PlatformApiError(409, error.message);
   if (error instanceof PlatformForbiddenError) return new PlatformApiError(403, error.message);
   if (error instanceof DecisionReplayError) return new PlatformApiError(409, error.message, "confirmation_consumed");
   if (error instanceof DecisionExpiredError) return new PlatformApiError(410, error.message, "decision_expired");
@@ -1029,6 +1125,7 @@ export interface PlatformApiServer {
 
 export async function startPlatformApiServer({
   store, socketPath, env = process.env, fetchAccessJwks, fetchHayekAccessJwks = fetchAccessJwks, now = Date.now,
+  instanceId,
   connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
   connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback,
   httpListen, httpTokensFile,
@@ -1042,6 +1139,7 @@ export async function startPlatformApiServer({
   fetchAccessJwks?: CloudflareAccessOptions["fetchJwks"];
   fetchHayekAccessJwks?: CloudflareAccessOptions["fetchJwks"];
   now?: () => number;
+  instanceId?: string;
   connectorListen?: string | undefined;
   connectorHost?: string | undefined;
   externalInboxTrialOwner?: string;
@@ -1056,6 +1154,16 @@ export async function startPlatformApiServer({
   controlModelIntervalMs?: number;
   ownerSubPinPath?: string;
 }): Promise<PlatformApiServer> {
+  const verifyIdentity = createIdentityShadowVerifier(identityAudience(instanceId, env),
+    (keyId) => store.getIdentityKey(keyId), now);
+  function shadowRequest(request: IncomingMessage, path: string) {
+    let attribution: IdentityShadowAttribution | undefined;
+    const observe = (bytes?: Buffer) => attribution ??= verifyIdentity(request.headersDistinct, request.method, path, bytes);
+    return {
+      observeIdentity: () => observe(),
+      readBody: (allowEmpty?: boolean, limit?: number) => requestBody(request, allowEmpty, limit, observe),
+    };
+  }
   const httpAddress = httpListen === undefined ? undefined : parseHttpListen(httpListen);
   if (httpAddress !== undefined && httpTokensFile === undefined) throw new Error("--http-listen requires --http-tokens-file");
   if (httpAddress === undefined && httpTokensFile !== undefined) throw new Error("--http-tokens-file requires --http-listen");
@@ -1234,7 +1342,8 @@ export async function startPlatformApiServer({
           throw new PlatformApiError(405, "Method not allowed");
         }
         const headers = request.headersDistinct;
-        const identity: RequestIdentity = { interface: "hayek", actor: "unverified" };
+        const shadow = shadowRequest(request, path);
+        const identity: RequestIdentity = { interface: "hayek", actor: "unverified", observeIdentity: shadow.observeIdentity };
         const encodedRequestId = hayekDeepRequestPath.exec(pathname)?.[1];
         const result = await auditCapabilityWrite(store, method, path, identity, async () => {
           if (pathname === hayekDeepRequestsPath || encodedRequestId !== undefined) {
@@ -1256,7 +1365,7 @@ export async function startPlatformApiServer({
             if (!/^application\/json\s*(?:;|$)/i.test(request.headers["content-type"] ?? "")) {
               throw new PlatformApiError(415, "Expected application/json");
             }
-            const body = objectBody<Record<string, unknown>>(await requestBody(request, false, hayekWriteBodyLimit));
+            const body = objectBody<Record<string, unknown>>(await shadow.readBody(false, hayekWriteBodyLimit));
             const { decision, created, requestId } = store.createHayekDeepRequest(body, serviceName);
             return { status: created ? 201 : 200, body: {
               request_id: requestId, decision_id: decision.id, status: mapDeepRequestStatus(decision.status),
@@ -1272,7 +1381,7 @@ export async function startPlatformApiServer({
           if (!/^application\/json\s*(?:;|$)/i.test(request.headers["content-type"] ?? "")) {
             throw new PlatformApiError(415, "Expected application/json");
           }
-          const body = objectBody<Record<string, unknown>>(await requestBody(request, false, hayekWriteBodyLimit));
+          const body = objectBody<Record<string, unknown>>(await shadow.readBody(false, hayekWriteBodyLimit));
           identity.payload = body;
           if (!hayekDecisionActionAllowed(pathname, body.action)) throw new PlatformForbiddenError("Forbidden");
           const route = `/v1/${pathname.slice(hayekPrefix.length)}`;
@@ -1333,11 +1442,13 @@ export async function startPlatformApiServer({
           throw new PlatformApiError(502, error instanceof Error ? error.message : "Feed collection failed");
         }
       }
+      const shadow = shadowRequest(request, path);
       const result = await dispatchPlatformRequest(
-        store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty), {
+        store, request.method, path, shadow.readBody, {
           control, authenticate: async (decisionWrite) => authenticate(await requestAccess(), decisionWrite),
           headers: request.headersDistinct, decisionRecorded: () => decisionOutbox?.wake(),
-        }, readouts, { headers: request.headersDistinct, env, semonFetch, semonSpendClient, now },
+        }, readouts, { headers: request.headersDistinct, env, semonFetch, semonSpendClient, now,
+          instanceId: identityAudience(instanceId, env), observeIdentity: shadow.observeIdentity },
       );
       reply(response, result.status, result.body);
     } catch (error) {
@@ -1405,9 +1516,11 @@ export async function startPlatformApiServer({
           if (access === "socket-only" || !token.scopes.includes(access)) {
             throw new PlatformApiError(403, "This token cannot access the route over loopback HTTP");
           }
+          const shadow = shadowRequest(request, path);
           const result = await dispatchPlatformRequest(
-            store, request.method, path, (allowEmpty) => requestBody(request, allowEmpty), undefined, readouts,
-            { httpTokenId: token.id, env, semonFetch, semonSpendClient, now },
+            store, request.method, path, shadow.readBody, undefined, readouts,
+            { httpTokenId: token.id, env, semonFetch, semonSpendClient, now,
+              instanceId: identityAudience(instanceId, env), observeIdentity: shadow.observeIdentity },
           );
           reply(response, result.status, result.body);
         } catch (error) {

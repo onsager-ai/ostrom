@@ -25,9 +25,9 @@ const publicTools = mcpToolDefinitions("public_status");
 
 test("all capability IDs, schemas, exceptions, and interfaces trace to the registry", async () => {
   assert.deepEqual(capabilities.map(({ id }) => id),
-    Array.from({ length: 96 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
-  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 96);
-  assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 20 }, (_, index) =>
+    Array.from({ length: 104 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
+  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 104);
+  assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 22 }, (_, index) =>
     `E${String(index + 1).padStart(2, "0")}`));
 
   const { commands, aliases, remoteCommands, renderUsage } = buildCliRegistry();

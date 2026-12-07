@@ -529,6 +529,14 @@ async function collectAdoption(
 
 async function execute(call: Call, command: string, operand: string, flags: Map<string, string>, stdin: Readable, env: NodeJS.ProcessEnv): Promise<Result> {
   const { optional, required } = flagReaders(flags);
+  const minutes = (name: string, minimum: number) => {
+    const value = required(name);
+    const number = Number(value);
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(number) || number < minimum) {
+      throw new UsageError(`--${name} must be an integer of at least ${minimum}`);
+    }
+    return number;
+  };
   const laneId = async () => {
     const slug = optional("lane");
     if (slug === undefined) return undefined;
@@ -710,6 +718,23 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       }) };
     case "lane list":
       return { data: await call("GET", withQuery("/v1/lanes", { limit })) };
+    case "eta start":
+    case "eta update": {
+      const estMin = minutes("est-min", 1);
+      const key = { lane: required("lane"), taskId: required("task") };
+      return { data: command === "eta start"
+        ? await call("POST", "/v1/eta/start", { ...key, estMin, goalId: optional("goal") })
+        : await call("POST", "/v1/eta/update", { ...key, estMin }) };
+    }
+    case "eta done": {
+      const waitMin = flags.has("--wait-min") ? minutes("wait-min", 0) : undefined;
+      return { data: await call("POST", "/v1/eta/done", {
+        lane: required("lane"), taskId: required("task"), waitMin,
+        waitReason: optional("wait-reason"),
+      }) };
+    }
+    case "eta report":
+      return { data: await call("GET", withQuery("/v1/eta", { lane: optional("lane") })) };
     case "lane show":
       return { data: await call("GET", `/v1/lanes/${id}`) };
     case "lane detail": {
@@ -1400,7 +1425,8 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         result = await execute(call, command, operand, flags, stdin, env);
       }
       const isRead = result.read || readCommands.has(command);
-      const bounded = isRead && !(json && command === "control-model health") && !flags.has("--full") && !flags.has("--limit");
+      const completeJson = json && (command === "control-model health" || command === "eta report");
+      const bounded = isRead && !completeJson && !flags.has("--full") && !flags.has("--limit");
       const { output, shortened } = cliOutput(result, json, bounded);
       stdout.write(`${output}\n`);
       if (shortened) stderr.write("Read output shortened to 20 KiB. Use filters to narrow the results.\n");

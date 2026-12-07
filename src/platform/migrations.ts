@@ -1276,6 +1276,62 @@ ${operatorAuditIndexesAndTriggers}
   CREATE INDEX IF NOT EXISTS idx_owner_log_decision_links_decision
     ON owner_log_decision_links(decision_id);
   `,
+  // For a v50 binary rollback, stop the daemon and remove only marker 51.
+  // Keep the ETA table, index and trigger. Reapplying migration 51 preserves the records.
+  `
+  CREATE TABLE IF NOT EXISTS lane_task_etas (
+    lane_id TEXT NOT NULL REFERENCES lane(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL CHECK(length(trim(task_id)) > 0),
+    goal_id TEXT,
+    initial_est_min INTEGER NOT NULL CHECK(initial_est_min > 0),
+    est_min INTEGER NOT NULL CHECK(est_min > 0),
+    started_at TEXT NOT NULL,
+    completed_at TEXT CHECK(completed_at IS NULL OR completed_at >= started_at),
+    wait_min INTEGER CHECK(wait_min IS NULL OR wait_min >= 0),
+    wait_reason TEXT CHECK(wait_reason IS NULL OR wait_reason IN ('owner', 'ci', 'review')),
+    updated_at TEXT NOT NULL,
+    CHECK((wait_min IS NULL) = (wait_reason IS NULL)),
+    PRIMARY KEY (lane_id, task_id)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS idx_lane_task_etas_lane_completed
+    ON lane_task_etas(lane_id, completed_at DESC);
+  CREATE TRIGGER IF NOT EXISTS lane_task_etas_immutable BEFORE UPDATE ON lane_task_etas
+    WHEN NEW.initial_est_min != OLD.initial_est_min OR NEW.started_at != OLD.started_at
+      OR (OLD.completed_at IS NOT NULL AND (NEW.completed_at IS NULL OR NEW.completed_at != OLD.completed_at))
+    BEGIN SELECT RAISE(ABORT, 'ETA initial estimate and start and completion times are immutable'); END;
+  `,
+  // For a v51 binary rollback, stop the daemon and remove only marker 52.
+  // Keep the registry and audit columns. v51 inserts use explicit column lists.
+  (db: DatabaseSync) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS agent_identity_key (
+        key_id TEXT PRIMARY KEY CHECK(length(key_id) = 72 AND key_id GLOB 'ed25519-*'
+          AND substr(key_id, 9) NOT GLOB '*[^0-9a-f]*' AND instr(key_id, char(0)) = 0),
+        lane_id TEXT NOT NULL REFERENCES lane(id) ON DELETE CASCADE,
+        agent_id TEXT,
+        public_key_spki_b64 TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('active', 'revoked')),
+        created_at TEXT NOT NULL CHECK(strftime('%Y-%m-%dT%H:%M:%SZ', created_at) IS created_at),
+        revoked_at TEXT CHECK((status = 'revoked') = (revoked_at IS NOT NULL))
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS idx_agent_identity_key_lane ON agent_identity_key(lane_id, status);
+      CREATE TRIGGER IF NOT EXISTS agent_identity_key_lifecycle BEFORE UPDATE ON agent_identity_key
+        WHEN NOT (OLD.status = 'active' AND NEW.status = 'revoked')
+          OR NEW.key_id IS NOT OLD.key_id OR NEW.lane_id IS NOT OLD.lane_id
+          OR NEW.agent_id IS NOT OLD.agent_id OR NEW.public_key_spki_b64 IS NOT OLD.public_key_spki_b64
+          OR NEW.created_at IS NOT OLD.created_at
+        BEGIN SELECT RAISE(ABORT, 'identity keys can only be revoked'); END;
+      CREATE TRIGGER IF NOT EXISTS agent_identity_key_no_replace BEFORE INSERT ON agent_identity_key
+        WHEN EXISTS (SELECT 1 FROM agent_identity_key WHERE key_id = NEW.key_id)
+        BEGIN SELECT RAISE(ABORT, 'identity key already registered'); END;
+    `);
+    const columns = db.prepare("PRAGMA table_info(capability_write_audit)").all();
+    for (const column of ["identity_status", "identity_key_id", "identity_lane_id"]) {
+      if (!columns.some((row) => row["name"] === column)) {
+        db.exec(`ALTER TABLE capability_write_audit ADD COLUMN ${column} TEXT`);
+      }
+    }
+  },
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

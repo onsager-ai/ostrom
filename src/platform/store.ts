@@ -18,6 +18,7 @@ import type { TrialPrincipal } from "./external-inbox-store.ts";
 import type { GoalMetricInput } from "./types.ts";
 import { hayekDeepRequestIdPattern } from "./hayek-routes.ts";
 import { isOwnerLogEntryId } from "./owner-log-custody.ts";
+import { identityKeyIdPattern, isRegisteredIdentityKey } from "./identity-shadow.ts";
 import { laneAlerts, findThreadContext } from "./host-metrics.ts";
 import {
   M4WritePolicyError, assertHostAccessForAction, assertVerifiedOwnerActor, assertWritePolicyConfigured, assertWriteTargetAllowed, evaluateTokenExpiry,
@@ -41,7 +42,8 @@ import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
   decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
   dashboardSpendWindows, isSemonKey, laneRoles, laneStatuses, runStatuses, spendSources, spendWindow,
-  announcementPriorities, checkpointKinds, controlModelRuleIds,
+  announcementPriorities, checkpointKinds, controlModelRuleIds, etaBasis, etaWaitReasons,
+  identityShadowStatuses,
 } from "./types.ts";
 import type {
   AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, AnalyticsSummary, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
@@ -53,14 +55,25 @@ import type {
   DashboardSpendEstimate, DecisionAudit, DecisionAuditAction, DecisionDeliveryStatus, OwnerActionSloSummary, OwnerActionSloWindow, OwnerDecisionAction,
   AddCheckpointInput, AnalyticsFeedbackLoops, Announcement, CreateAnnouncementInput, FeedbackLoopMetric, FeedbackLoopStats, LaneCheckpoint,
   CapabilityWriteAuditEntry, RecordCapabilityWriteAuditInput,
+  AgentIdentityKey, IdentityShadowStatus,
   ControlModelAdvisoryLogStats, ControlModelAdvisoryRecord, RuleId,
   HostAlertSummary, LaneCheckinEntry, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, ThreadContextMetric,
+  EtaDoneInput, EtaEstimateInput, EtaReport, EtaStartInput, EtaTask, EtaTaskKey,
 } from "./types.ts";
 
 export type { CapabilityWriteAuditEntry, CapabilityInterface, RecordCapabilityWriteAuditInput } from "./types.ts";
 
 const capabilityWriteAuditColumns = `id, occurred_at AS occurredAt, capability_id AS capabilityId,
-  capability_name AS capabilityName, interface, actor, target_id AS targetId, outcome, error_code AS errorCode`;
+  capability_name AS capabilityName, interface, actor, target_id AS targetId, outcome, error_code AS errorCode,
+  identity_status AS identityStatus, identity_key_id AS identityKeyId, identity_lane_id AS identityLaneId`;
+const identityKeyColumns = `key_id AS keyId, lane_id AS laneId, agent_id AS agentId,
+  public_key_spki_b64 AS publicKeySpkiB64, status, created_at AS createdAt, revoked_at AS revokedAt`;
+
+const etaEstimateColumns = `task_id AS taskId, goal_id AS goalId, initial_est_min AS initialEstMin,
+  est_min AS estMin, started_at AS startedAt`;
+const etaCompletionColumns = "completed_at AS completedAt, wait_min AS waitMin, wait_reason AS waitReason";
+const etaColumns = `${etaEstimateColumns}, ${etaCompletionColumns}, updated_at AS updatedAt`;
+type EtaRow = Omit<EtaTask, "lane">;
 
 const advisoryColumns = `id, evaluated_at AS evaluatedAt, window_key AS windowKey, rule_id AS ruleId,
   lever, action, bypass_confirmation AS bypassConfirmation, deadband_pct AS deadbandPct,
@@ -77,6 +90,7 @@ function advisoryFromRow({ bypassConfirmation, missingInputsJson, evidenceJson, 
 export class PlatformValidationError extends Error {}
 export class PlatformNotFoundError extends Error {}
 export class PlatformForbiddenError extends Error {}
+export class PlatformConflictError extends Error {}
 export class M4AuditWriteError extends Error {
   constructor(cause: unknown) {
     super("The success audit could not be written", { cause });
@@ -698,6 +712,12 @@ function newId(prefix: string): string {
 function nonEmpty(value: unknown, field: string): asserts value is string {
   if (typeof value !== "string" || value.trim() === "") {
     throw new PlatformValidationError(`${field} must be non-empty text`);
+  }
+}
+
+function etaMinutes(value: unknown, minimum: number, field: string): void {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < minimum) {
+    throw new PlatformValidationError(`${field} must be an integer of at least ${minimum}`);
   }
 }
 
@@ -1514,10 +1534,13 @@ export class PlatformStore {
 
   recordCapabilityWriteAudit(input: RecordCapabilityWriteAuditInput): CapabilityWriteAuditEntry {
     return this.write<CapabilityWriteAuditEntry>(`INSERT INTO capability_write_audit
-      (occurred_at, capability_id, capability_name, interface, actor, target_id, outcome, error_code)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${capabilityWriteAuditColumns}`,
+      (occurred_at, capability_id, capability_name, interface, actor, target_id, outcome, error_code,
+       identity_status, identity_key_id, identity_lane_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${capabilityWriteAuditColumns}`,
     this.now(), input.capabilityId, input.capabilityName, input.interface, input.actor,
-    input.targetId ?? null, input.outcome, input.errorCode ?? null);
+    input.targetId ?? null, input.outcome, input.errorCode ?? null, input.identityStatus ?? null,
+    input.identityKeyId && identityKeyIdPattern.test(input.identityKeyId) ? input.identityKeyId : null,
+    input.identityLaneId ?? null);
   }
 
   listCapabilityWriteAudit(filter: Partial<Pick<CapabilityWriteAuditEntry,
@@ -1527,6 +1550,71 @@ export class PlatformStore {
         AND actor = coalesce(?, actor) AND outcome = coalesce(?, outcome)
       ORDER BY occurred_at DESC, id DESC LIMIT ?`,
     filter.capabilityId ?? null, filter.interface ?? null, filter.actor ?? null, filter.outcome ?? null, filter.limit ?? -1);
+  }
+
+  registerIdentityKey({ lane, keyId, publicKeySpkiB64, agentId }: {
+    lane: string; keyId: string; publicKeySpkiB64: string; agentId?: string;
+  }): AgentIdentityKey {
+    nonEmpty(lane, "lane");
+    optionalText(agentId, "agentId");
+    if (!isRegisteredIdentityKey(keyId, publicKeySpkiB64)) {
+      throw new PlatformValidationError("expected an Ed25519 SPKI public key and its matching SHA-256 key ID");
+    }
+    return this.transaction(() => {
+      const entry = this.getLaneBySlug(lane);
+      if (entry === null) throw new PlatformNotFoundError("lane not found");
+      if (this.getIdentityKey(keyId) !== null) throw new PlatformConflictError("identity key already registered");
+      return this.write<AgentIdentityKey>(`INSERT INTO agent_identity_key
+        (key_id, lane_id, agent_id, public_key_spki_b64, status, created_at)
+        VALUES (?, ?, ?, ?, 'active', ?) RETURNING ${identityKeyColumns}`,
+      keyId, entry.id, agentId ?? null, publicKeySpkiB64, this.now().slice(0, 19) + "Z");
+    });
+  }
+
+  revokeIdentityKey(keyId: string): AgentIdentityKey {
+    return this.transaction(() => {
+      const key = this.getIdentityKey(keyId);
+      if (key === null) throw new PlatformNotFoundError("identity key not found");
+      if (key.status === "revoked") throw new PlatformConflictError("identity key already revoked");
+      return this.write<AgentIdentityKey>(`UPDATE agent_identity_key SET status = 'revoked', revoked_at = ?
+        WHERE key_id = ? RETURNING ${identityKeyColumns}`, this.now().slice(0, 19) + "Z", keyId);
+    });
+  }
+
+  getIdentityKey(keyId: string): AgentIdentityKey | null {
+    return this.get<AgentIdentityKey>(`SELECT ${identityKeyColumns} FROM agent_identity_key WHERE key_id = ?`, keyId);
+  }
+
+  listIdentityKeys(lane: string | null, status: string | null): AgentIdentityKey[] {
+    if (status !== null && status !== "active" && status !== "revoked") {
+      throw new PlatformValidationError("status must be active or revoked");
+    }
+    return this.all<AgentIdentityKey>(`SELECT ${identityKeyColumns} FROM agent_identity_key
+      WHERE (? IS NULL OR lane_id = (SELECT id FROM lane WHERE slug = ?))
+        AND (? IS NULL OR status = ?) ORDER BY created_at DESC, key_id`, lane, lane, status, status);
+  }
+
+  readIdentityShadow(audience: string, nowMs: number) {
+    const now = new Date(nowMs).toISOString();
+    const window = (windowHours: number) => {
+      const since = new Date(nowMs - windowHours * 3_600_000).toISOString();
+      const rows = this.all<{ status: IdentityShadowStatus; count: number }>(`SELECT identity_status AS status, count(*) AS count
+        FROM capability_write_audit WHERE occurred_at BETWEEN ? AND ? AND identity_status IS NOT NULL GROUP BY identity_status`,
+      since, now);
+      const counts = new Map(rows.map(({ status, count }) => [status, count]));
+      const byStatus = Object.fromEntries(identityShadowStatuses.map((status) => [status, counts.get(status) ?? 0]));
+      return {
+        windowHours, eligibleWrites: rows.reduce((total, { count }) => total + count, 0),
+        verifiedCount: counts.get("verified") ?? 0, unsignedCount: counts.get("unsigned") ?? 0, byStatus,
+      };
+    };
+    return {
+      schema: "ostrom.identity-shadow/v1",
+      asOf: now.slice(0, 19) + "Z",
+      audience,
+      custodyNote: "In shared-user shadow mode, verified means signed by a key registered to the lane held on that host, not proof of isolated per-lane custody.",
+      windows: { "24h": window(24), "7d": window(168) },
+    };
   }
 
   private now(): string {
@@ -2842,6 +2930,111 @@ export class PlatformStore {
     return this.all<LaneRow>(`SELECT ${laneColumns} FROM lane ORDER BY priority_rank, slug LIMIT ?`, limit).map(laneFromRow);
   }
 
+  private etaLane(slug: string): Lane {
+    const lane = this.getLaneBySlug(slug);
+    if (lane === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
+    return lane;
+  }
+
+  private getEta(laneId: string, taskId: string): EtaRow | null {
+    return this.get<EtaRow>(`SELECT ${etaColumns} FROM lane_task_etas WHERE lane_id = ? AND task_id = ?`, laneId, taskId);
+  }
+
+  private etaTime(now = this.now()): string {
+    return now.replace(/\.\d{3}Z$/, "Z");
+  }
+
+  startEta({ lane, taskId, estMin, goalId = null }: EtaStartInput): EtaTask {
+    nonEmpty(taskId, "taskId");
+    etaMinutes(estMin, 1, "estMin");
+    if (goalId !== null) nonEmpty(goalId, "goalId");
+    return this.transaction(() => {
+      const laneId = this.etaLane(lane).id;
+      const existing = this.getEta(laneId, taskId);
+      if (existing !== null) {
+        if (existing.initialEstMin !== estMin || existing.goalId !== goalId) {
+          throw new PlatformConflictError("task ETA already started with a different initial estimate or goal");
+        }
+        return { lane, ...existing };
+      }
+      const now = this.etaTime();
+      const row = this.write<EtaRow>(`INSERT INTO lane_task_etas
+        (lane_id, task_id, goal_id, initial_est_min, est_min, started_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING ${etaColumns}`, laneId, taskId, goalId, estMin, estMin, now, now);
+      return { lane, ...row };
+    });
+  }
+
+  private changeEta({ lane, taskId }: EtaTaskKey, change: (laneId: string, row: EtaRow) => EtaRow): EtaTask {
+    nonEmpty(taskId, "taskId");
+    return this.transaction(() => {
+      const laneId = this.etaLane(lane).id;
+      const row = this.getEta(laneId, taskId);
+      if (row === null) throw new PlatformNotFoundError("task ETA not found");
+      return { lane, ...change(laneId, row) };
+    });
+  }
+
+  updateEta(input: EtaEstimateInput): EtaTask {
+    const { taskId, estMin } = input;
+    etaMinutes(estMin, 1, "estMin");
+    return this.changeEta(input, (laneId, row) => {
+      if (row.completedAt !== null) throw new PlatformConflictError("task ETA is already completed");
+      return this.write<EtaRow>(`UPDATE lane_task_etas SET est_min = ?, updated_at = ?
+        WHERE lane_id = ? AND task_id = ? RETURNING ${etaColumns}`, estMin, this.etaTime(), laneId, taskId);
+    });
+  }
+
+  completeEta(input: EtaDoneInput): EtaTask {
+    const { taskId, waitMin = null, waitReason = null } = input;
+    if ((waitMin === null) !== (waitReason === null)) {
+      throw new PlatformValidationError("waitMin and waitReason must be supplied together");
+    }
+    if (waitMin !== null) etaMinutes(waitMin, 0, "waitMin");
+    if (waitReason !== null) choice(waitReason, etaWaitReasons, "waitReason");
+    return this.changeEta(input, (laneId, row) => {
+      if (row.completedAt !== null) {
+        if (row.waitMin !== waitMin || row.waitReason !== waitReason) {
+          throw new PlatformConflictError("task ETA already completed with different wait details");
+        }
+        return row;
+      }
+      const now = this.etaTime();
+      return this.write<EtaRow>(`UPDATE lane_task_etas SET completed_at = ?, wait_min = ?, wait_reason = ?, updated_at = ?
+        WHERE lane_id = ? AND task_id = ? RETURNING ${etaColumns}`, now, waitMin, waitReason, now, laneId, taskId);
+    });
+  }
+
+  readEtaReport(laneSlug?: string): EtaReport {
+    return this.transaction(() => {
+      const now = this.now();
+      const nowMs = Date.parse(now);
+      const lanes = laneSlug === undefined ? this.listLanes() : [this.etaLane(laneSlug)];
+      return {
+        schema: "ostrom.eta/v1", asOf: this.etaTime(now), basis: etaBasis,
+        lanes: lanes.map(({ id, slug }) => {
+          type Completed = Omit<EtaReport["lanes"][number]["recentCompleted"][number], "actualMin" | "slipped">;
+          const recentCompleted = this.all<Completed>(`SELECT ${etaEstimateColumns}, ${etaCompletionColumns}
+            FROM lane_task_etas WHERE lane_id = ? AND completed_at IS NOT NULL
+            ORDER BY completed_at DESC, task_id DESC LIMIT ?`, id, etaBasis.n).map((row) => {
+            const actualMin = (Date.parse(row.completedAt) - Date.parse(row.startedAt)) / 60_000;
+            return { ...row, actualMin: Number(actualMin.toFixed(2)), slipped: actualMin > etaBasis.threshold * row.initialEstMin };
+          });
+          type Open = Omit<EtaReport["lanes"][number]["openOverdue"][number], "elapsedMin" | "overdue">;
+          const openOverdue = this.all<Open>(`SELECT ${etaEstimateColumns} FROM lane_task_etas
+            WHERE lane_id = ? AND completed_at IS NULL ORDER BY started_at, task_id`, id).flatMap((row) => {
+            const elapsedMin = (nowMs - Date.parse(row.startedAt)) / 60_000;
+            return elapsedMin > etaBasis.threshold * row.initialEstMin
+              ? [{ ...row, elapsedMin: Number(elapsedMin.toFixed(2)), overdue: true as const }] : [];
+          });
+          const slippedCount = recentCompleted.filter(({ slipped }) => slipped).length;
+          return { lane: slug, recurringSlip: slippedCount >= etaBasis.min_slips,
+            completedWindowCount: recentCompleted.length, slippedCount, recentCompleted, openOverdue };
+        }),
+      };
+    }, "read");
+  }
+
   readLaneCheckin({ now = new Date(this.now()), silentHours = this.displayConfig.silentLaneHours, includeParked = false,
     threadContexts, hostAlerts = [], alertSourceStatus = "unconfigured" }: LaneCheckinOptions = {}): LaneCheckinResponse {
     positiveHours(silentHours, "silentHours");
@@ -3109,7 +3302,7 @@ export class PlatformStore {
     return lane;
   }
 
-  private laneForOwnerThread(callerThread: string): Lane {
+  laneForOwnerThread(callerThread: string): Lane {
     nonEmpty(callerThread, "callerThread");
     if (callerThread !== callerThread.trim()) throw new PlatformValidationError("callerThread must be trimmed");
     const matches = this.listLanes().filter((lane) => {
