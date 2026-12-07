@@ -4107,7 +4107,7 @@ export class PlatformStore {
     };
   }
 
-  private readFeedbackLoops(from: string, to: string, priorFrom: string, priorTo: string): AnalyticsFeedbackLoops {
+  readFeedbackLoops(from: string, to: string, priorFrom: string, priorTo: string): AnalyticsFeedbackLoops {
     const inWindow = (start: string, end: string) => {
       const startMs = Date.parse(start);
       const endMs = Date.parse(end);

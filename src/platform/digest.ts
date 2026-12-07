@@ -1,5 +1,7 @@
 import { adoptionValue, pageViewTableRows, publishedPostLines } from "./adoption.ts";
 import type { PlatformDisplayConfig } from "./config.ts";
+import { readControlModelHealth, summarizeControlModelHealth } from "./control-model-health.ts";
+import type { HostMetricsReadout } from "./host-metrics.ts";
 import { pausedRollupLabel } from "./spend-rollup-status.ts";
 import { digestCostLines, liveDigestCostLines } from "./digest-cost-lines.ts";
 import { isChiefPmTriageAlert, isDigestReminderAlert, isLaneManagerAlert, isOwnerPageAlert,
@@ -8,7 +10,7 @@ import type { PlatformStore } from "./store.ts";
 import type { SharedSpendBundle } from "./semon-spend-client.ts";
 import { liveSpendReader } from "./semon-spend-view.ts";
 import { createScopeLaneMapper } from "./semon-spend-attribution.ts";
-import type { FactoryMetrics, JsonValue } from "./types.ts";
+import type { ControlModelHealthSnapshot, FactoryMetrics, JsonValue } from "./types.ts";
 
 export const digestWindows = ["01:00Z", "13:00Z", "weekly"] as const;
 export type DigestWindow = typeof digestWindows[number];
@@ -75,8 +77,16 @@ function factoryLines({ ownerInteractionsPerUnit: interactions, weeklyGoalsHit: 
   ];
 }
 
+function controlModelHealthLine(health: ControlModelHealthSnapshot): string {
+  const { banner, measures, unavailable } = summarizeControlModelHealth(health);
+  return [banner, ...measures.map(({ label, signal, text }) => `**${label}** [${signal.status}] ${text}`),
+    `Known gaps: ${["per-agent identity", "Semon rework-to-deliverable join", ...unavailable].join(", ")}`].join(" | ");
+}
+
 export function generateOwnerDigest(
-  store: PlatformStore, { window, now, liveSpend, ...costOptions }: { window: DigestWindow; now: Date | string; liveSpend?: SharedSpendBundle }
+  store: PlatformStore, { window, now, liveSpend, hostMetrics, ...costOptions }: {
+    window: DigestWindow; now: Date | string; liveSpend?: SharedSpendBundle | undefined; hostMetrics?: HostMetricsReadout | null;
+  }
     & Partial<Pick<PlatformDisplayConfig, "digestMergeOwners" | "repoAliases">>,
 ) {
   const generatedAt = new Date(now).toISOString();
@@ -138,6 +148,8 @@ export function generateOwnerDigest(
         + `  Week of ${goal.weekStart} · ${markdownText(goal.approvedDecisionId ?? "unapproved")} · Plan ${data(goal.weeklyPlan)}`)),
     "### Factory",
     bullets(factoryLines(factory)),
+    ...(window === "weekly" ? [] : ["### System health (shadow)",
+      bullets([controlModelHealthLine(readControlModelHealth(store, { now, liveSpend, hostMetrics }))])]),
     "## Cross-Host Agents, Runs & Waits",
     bullets(health.agents.map((agent) => `${markdownText(agent.hostId)} · ${markdownText(agent.label)} · ${agent.status}`)),
     "### Active and stalled runs",

@@ -344,7 +344,7 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
     await selectRange("7d");
     await daily.waitFor();
   }
-  for (const name of ["Cost", "Quality", "Adoption"]) {
+  for (const name of ["Cost", "Quality", "Adoption", ...(label === "candidate" ? ["Health"] : [])]) {
     if (mobile) {
       await picker.click();
       await inspectTab(`${name} · tab menu`);
@@ -353,6 +353,18 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
       await tabList.getByRole("tab", { name, exact: true }).click();
     }
     await inspectTab(name);
+    if (name === "Health") {
+      const panel = page.locator("#analytics-health");
+      if (new URL(page.url()).hash.split("?")[0] !== "#analytics/health") throw new Error("Health tab did not select its own route");
+      await panel.getByRole("heading", { name: "System Health (Shadow)" }).waitFor();
+      if (await panel.locator(".analytics-grid .band").count() !== 5 || await panel.locator(".health-money-row").count() !== 3) {
+        throw new Error("Health readout is missing measures or separate money classes");
+      }
+      const clipped = await panel.locator(".analytics-row > span, .description, li").evaluateAll((nodes) =>
+        nodes.filter((node) => node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).display !== "inline")
+          .map((node) => node.textContent));
+      if (clipped.length) throw new Error(`Health readout clips text: ${clipped.join(", ")}`);
+    }
     if (name === "Cost") {
       await page.locator("#analytics-cost .data-health summary").click();
       await inspectTab("Cost · data health");

@@ -829,7 +829,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   margin-inline: -20px; padding: 6px 20px;
 }
 .analytics-switch {
-  display: grid; grid-template-columns: repeat(4, minmax(44px, 1fr));
+  display: grid; grid-template-columns: repeat(5, minmax(44px, 1fr));
 }
 .analytics-switch button {
   display: flex; align-items: center; justify-content: center; gap: 7px; padding-inline: 6px;
@@ -960,6 +960,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-row:has(> :nth-child(3)) { grid-template-columns: minmax(0, 1fr) auto auto }
 .analytics-row-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .analytics-row > :not(:first-child) { white-space: nowrap; flex-shrink: 0 }
+.system-health .analytics-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) }
+.system-health .analytics-row > span { min-width: 0; white-space: normal; overflow-wrap: anywhere }
+.system-health .analytics-row > span + span { text-align: end }
+.system-health .health-money-row:has(> :nth-child(3)) { grid-template-columns: minmax(0, 1fr) auto }
+.system-health .health-money-row > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; text-align: start }
+.system-health .health-money-row > :nth-child(3) { grid-column: 2; grid-row: 1 }
+.system-health :is(.description, li, .pill) { font-size: 15px; overflow-wrap: anywhere }
+.system-health ul { margin: 0; padding-inline-start: 22px }
+.system-health li + li { margin-top: 6px }
 .analytics-links .link-more { min-width: 44px; margin: 0; text-decoration: underline }
 .analytics-axes { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 8px }
 .analytics-y, .analytics-x { display: flex; justify-content: space-between; color: var(--muted); font-size: 15px; white-space: nowrap }
@@ -1415,6 +1424,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     Cost: ["M15 8.5c-.7-.7-1.6-1-2.7-1-1.5 0-2.5.8-2.5 1.9 0 3 5.4 1.3 5.4 4.4 0 1.2-1.1 2.1-2.8 2.1-1.2 0-2.3-.4-3.1-1.2M12 5.5v13", "circle"],
     Delivery: ["M3 12h4l3-8 4 16 3-8h4"],
     Quality: ["m8 12 2.5 2.5L16.5 9", "circle"],
+    Health: ["M8 12h8m-4-4v8", "circle"],
     Adoption: ["M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18", "circle"],
   };
   function analyticsIcon(name) {
@@ -1524,7 +1534,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const cacheDatabase = "ostrom-pwa-cache-v1";
   const snapshots = new Map();
   const snapshotPaths = new Set([
-    "/v1/adoption", "/v1/adoption/detail", "/v1/analytics/summary", "/v1/decisions", "/v1/digest", "/v1/factory", "/v1/friction",
+    "/v1/adoption", "/v1/adoption/detail", "/v1/analytics/summary", "/v1/control-model/health", "/v1/decisions", "/v1/digest", "/v1/factory", "/v1/friction",
     "/v1/announcements", "/v1/checkpoints",
     "/v1/dashboard", "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes", "/v1/prs", "/v1/reminders", "/v1/semon/analytics", "/v1/spend/summary",
   ]);
@@ -2283,7 +2293,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (page === "control") return { page, tab: controlTabs.some(([value]) => value === kind) ? kind : "threads" };
     if (page === "lanes" && kind === "orchestration" && key === undefined) return { page: "orchestration" };
     if (page === "analytics") return { page,
-      tab: key === undefined && ["cost", "quality", "adoption"].includes(kind) ? kind : undefined,
+      tab: key === undefined && ["cost", "quality", "adoption", "health"].includes(kind) ? kind : undefined,
       range: new URLSearchParams(query).get("range") === "today" ? "today" : "7d",
     };
     if (page === "lanes" && kind === "topology" && (key === undefined || laneSlugPattern.test(key)) && extra === undefined) {
@@ -4009,6 +4019,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     ["Cost", "What are we spending, what drives it, and is cost per goal done falling?"],
     ["Quality", "Is the factory shipping clean work on the first try, or looping on failures?"],
     ["Adoption", "Are people finding, installing, and reading what we ship?"],
+    ["Health", "Whole-system health readout in shadow mode (read-only, no actuation)"],
   ];
   const analyticsRanges = [["today", "Today"], ...ranges.filter(([key]) => key !== "14d")];
   const deliverySeries = [
@@ -4830,6 +4841,78 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
     return header;
   }
+  function analyticsSystemHealth(health) {
+    const title = "System Health (Shadow)";
+    if (health?.mode !== "shadow_readout") return analyticsCard(title, note("System health readout unavailable."));
+    const { costPerDeliverable: cost, quality, throughput, deliveryFlow: flow, coordinationLoad: coordination } = health;
+    const { exactRealCompute: exact, flatSubscriptionShadow: plan, proxyAndRangeEstimates: proxy, pricingCoverage: pricing } = cost;
+    const { firstPassCi: ci, rework, incidents } = quality;
+    const status = (value) => pill(value, value === "live" ? "good" : "warn");
+    const observed = (timestamp) => timestamp ? age(timestamp, " · observed ") : el("span", " · observation unavailable");
+    const card = (label, signal, ...rows) => analyticsCard(label,
+      group("div", "lineup", status(signal.status)),
+      group("p", "muted description", el("span", signal.source), observed(signal.observedAt)),
+      ...rows, ...(signal.gap ? [note(signal.gap)] : []));
+    const row = (label, value) => analyticsRow(label, value);
+    const moneyRow = (label, value, signal) => {
+      const row = analyticsRow(label, value, status(signal.status));
+      row.className = "analytics-row health-money-row";
+      return row;
+    };
+    const pricedMoneyRow = (label, amount, today, signal, detail = "") => moneyRow(label,
+      `${money(amount)} in 7d · ${money(today)} today · ${money(signal.perMergedPr7d)}/PR · `
+        + `${money(signal.perGoalDone7d)}/goal${detail}`, signal);
+    const units = (value, suffix) => value == null ? "—" : `${number(value)}${suffix}`;
+    const timing = (median, p90) => `${units(median, "m")} median · ${units(p90, "m")} p90`;
+    const snapshot = el("time", health.generatedAt);
+    snapshot.setAttribute("datetime", health.generatedAt);
+    return group("section", "system-health analytics-body",
+      analyticsCard(title,
+        note("Shadow mode · Read-only · No actuation"),
+        group("p", "muted description", el("span", "Snapshot "), snapshot),
+        el("h3", "Known signal gaps"),
+        group("ul", "", ...health.knownGaps.map(({ label, detail }) =>
+          group("li", "", el("strong", label), el("span", ` · ${detail}`))))),
+      analyticsGrid(
+        card("Cost per accepted deliverable", cost,
+          pricedMoneyRow("Exact real compute", exact.usd7d, exact.usdToday, exact),
+          pricedMoneyRow("Subscription list-price shadow", plan.listUsd7d, plan.listUsdToday, plan,
+            plan.recordedPlanName ? ` · ${plan.recordedPlanName} ${money(plan.recordedPlanMonthlyUsd)}/month, ${money(plan.recordedPlanDailyUsd)}/day` : ""),
+          moneyRow("Proxy & cache-unknown band", proxy.gap ?? "—", proxy),
+          row("Cost denominators (7d)", `${number(cost.mergedPrs7d)} PRs · ${number(cost.completedGoals7d)} goals`),
+          ...(pricing ? [row("Today's token pricing", `${units(pricing.pricedPct, "%")} priced · ${units(pricing.exactPct, "%")} exact · `
+            + `${units(pricing.proxyPct, "%")} proxy · ${units(pricing.rangePct, "%")} range · ${units(pricing.unpricedPct, "%")} unpriced`)] : [])),
+        card("Quality", quality,
+          row("CI first-pass (rollup)", `${percent(ci.passRate7d)} · ${number(ci.failedPrs)}/${number(ci.observedPrs)} failed`),
+          row("CI-verified merges", `${number(ci.verifiedMergedPrs)} · ${percent(ci.ciVerifiedMergeRate)}`),
+          row("QA first-pass", quality.firstPassVerification.status),
+          row("Rework", `${number(rework.multiFailPrs7d)} multi-fail · ${number(rework.twoFailureStops7d)} stops · ${number(rework.openCorrectionFriction)} corrections`),
+          row("Rework cost", quality.reworkCost.status),
+          row("Owner-action SLO", `${units(incidents.ownerActionSuccess7d, "%")} · ${units(incidents.ownerActionErrorBudgetBurn7d, "×")} budget burn`),
+          row("Host alerts", `${number(incidents.activeHostAlerts)} active · ${number(incidents.hostLimitAlerts7d)} limit events (7d)`)),
+        card("Throughput", throughput,
+          row("Merged PRs (7d)", `${number(throughput.mergedPrs7d)} · ${units(throughput.mergedPrsPerDay7d, "/day")} · ${throughput.prAndGoalStatus}`),
+          row("Completed goals (7d)", `${number(throughput.completedGoals7d)} · ${units(throughput.completedGoalsPerDay7d, "/day")} · ${throughput.prAndGoalStatus}`),
+          row("Completed tasks (30d)", `${number(throughput.completedTasks30d)} · ${throughput.tasksStatus}`),
+          ...(throughput.tasksObservedAt ? [group("p", "muted description", el("span", "Tasks snapshot"), observed(throughput.tasksObservedAt))] : [])),
+        card("Delivery flow", flow,
+          row("Owner decision wait", timing(flow.ownerDecisionWaitMedianMin, flow.ownerDecisionWaitP90Min)),
+          row("Open owner waits", number(flow.openOwnerWaits)),
+          row("Task turnaround", timing(flow.taskTurnaroundMedianMin, flow.taskTurnaroundP90Min)),
+          row("Worker active time", `${units(flow.workerActiveMedianMin, "m")} median`),
+          row("Dispatch to merge", timing(flow.dispatchToMergeMedianMin, flow.dispatchToMergeP90Min)),
+          row("Goal cycle", `${units(flow.goalCycleMedianHours, "h")} median · ${number(flow.goalCycleSampleSize)} goals`),
+          row("Merge to live", "missing")),
+        card("Coordination load", coordination,
+          row("Tagged messages", `${number(coordination.taggedMessages7d)} · ${units(coordination.messagesPerMergedPr7d, "/PR")} · ${units(coordination.messagesPerGoalDone7d, "/goal")}`),
+          row("Messages to Chief", `${number(coordination.messagesToChief7d)} · ${percent(coordination.chiefInboundShare7d)} of tagged`),
+          row("Routine direct", `${number(coordination.routineDirectCount7d)} · ${percent(coordination.routineDirectShare7d)}`),
+          row("Mean pickup", units(coordination.meanPickupMinutes, "m")),
+          row("Chief p90 queue wait", "missing"),
+          row("Lane to Chief / Chief to owner", `${units(coordination.laneToChiefMedianMinutes, "m")} / ${units(coordination.chiefToOwnerMedianMinutes, "m")} median`),
+          row("Queue backlog", `${number(coordination.queueBacklogCount)} queued · ${units(coordination.oldestQueueAgeMinutes, "m")} oldest`))));
+  }
+
   function analyticsView(target, { entry, tab } = {}) {
     const tabList = group("div", "analytics-switch");
     tabList.setAttribute("role", "tablist");
@@ -4837,7 +4920,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const body = el("div", "", "analytics-body");
     const controls = el("div", "", "analytics-controls");
     const switcher = group("div", "analytics-switch-sticky", tabList);
-    const tabKeys = ["delivery", "cost", "quality", "adoption"];
+    const tabKeys = analyticsTabs.map(([label]) => label.toLowerCase());
     const initialRange = selection(entry, "range", analyticsRanges.map(([key]) => key));
     const options = rangeOptions(entry, initialRange);
     const state = { active: Math.max(0, tabKeys.indexOf(tab)), range: initialRange, options,
@@ -4873,7 +4956,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     function selectTab(index, scroll = false) {
       const changed = state.active !== index;
       state.active = index;
-      if (scroll && changed) updateFilters(entry, { tab: tabKeys[index] }, "#analytics");
+      if (scroll && changed) {
+        const tab = tabKeys[index];
+        updateFilters(entry, { tab }, tab === "health" ? "#analytics/health" : "#analytics");
+      }
       tabs.forEach((tab, tabIndex) => {
         const chosen = tabIndex === index;
         tab.tabIndex = chosen ? 0 : -1;
@@ -4884,7 +4970,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       });
       if (index < 3 && !slots[index].contains(controls)) slots[index].append(controls);
       tabMenu.select(index);
-      rangeMenu.control.hidden = index === 3;
+      rangeMenu.control.hidden = index >= 3;
       updateCompare();
       updateInfo();
       if (changed) toggleInfo(false);
@@ -5051,15 +5137,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const reload = load(body, () => {
       const summaryPath = viewerPath("/v1/analytics/summary", state.options.range === "7d" ? {} : state.options);
       return Promise.all([read(factoryPath(state.options)), read(summaryPath), read(viewerPath("/v1/dashboard")), read("/v1/adoption"),
-        readSemonAnalytics()]);
+        readSemonAnalytics(), read("/v1/control-model/health").catch(() => null)]);
     }, (result) => {
-      const [factory, summary, dashboard, adoption, semonResult] = result;
+      const [factory, summary, dashboard, adoption, semonResult, health] = result;
+      if (!data || !sameData(data[5], health)) content[4].replaceChildren(analyticsSystemHealth(health));
       const todaySpend = todayMetered(factory);
       if (data && lastTodaySpend === todaySpend && sameData(data[0], factory) && sameData(data[1], summary)
         && sameData(data[2].spend, dashboard.spend) && sameData(data[2].sourceFreshness, dashboard.sourceFreshness)
         && data[2].hasSemonDigest === dashboard.hasSemonDigest
         && sameData(data[2].hostMetrics?.semonMaterializeDaemon, dashboard.hostMetrics?.semonMaterializeDaemon)
-        && sameData(data[3], adoption) && sameData(data[4], semonResult)) return;
+        && sameData(data[3], adoption) && sameData(data[4], semonResult)) {
+        data = result;
+        return;
+      }
       data = result;
       lastTodaySpend = todaySpend;
       showFactoryFreshness(analyticsFreshness[0], factory.sourceFreshness);

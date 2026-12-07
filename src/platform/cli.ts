@@ -33,6 +33,7 @@ import { pollGitHubPrs, syncTrackedRepoMerges } from "./github-observer.ts";
 import { defaultNativeT3DbPath, readNativeT3OwnerInteractions } from "./owner-interactions.ts";
 import { SemonCliSpendSource, querySemonTeamRollups, refreshSpendSnapshots } from "./spend.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
+import { summarizeControlModelHealth } from "./control-model-health.ts";
 import { isDigestWindow } from "./digest.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
 import { dryRunSemonAnalytics } from "./semon-api.ts";
@@ -41,7 +42,7 @@ import { startStatusMcp } from "./status-mcp.ts";
 import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from "./status-mcp-oauth.ts";
 import { PlatformNotFoundError, PlatformStore } from "./store.ts";
 import { T3HostSupervisor } from "./t3-supervisor.ts";
-import type { AdoptionSummary, DecisionAudit, DecisionVerification, Goal, Lane, LaneCheckinResponse, PeersMarkdownResponse, GitHubPrCheck, Run, T3ThreadPr, LaneCheckpoint, JsonValue } from "./types.ts";
+import type { AdoptionSummary, ControlModelHealthSnapshot, DecisionAudit, DecisionVerification, Goal, Lane, LaneCheckinResponse, PeersMarkdownResponse, GitHubPrCheck, Run, T3ThreadPr, LaneCheckpoint, JsonValue } from "./types.ts";
 
 const { commands, aliases, remoteCommands, renderUsage: usage } = buildCliRegistry();
 
@@ -575,6 +576,15 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         ["Host", "Connection", "Last reconciled"],
         ...data.hosts.map(({ hostId, connectionState, lastReconciledAt }) => [hostId, connectionState, lastReconciledAt]),
       ]) };
+    }
+    case "control-model health": {
+      const data = await call("GET", "/v1/control-model/health") as ControlModelHealthSnapshot;
+      const { banner, measures, unavailable } = summarizeControlModelHealth(data);
+      const lines = measures.map(({ label, signal, text }) =>
+        `${label} [${signal.status}] · ${text}\n  ${signal.source} · observed ${signal.observedAt ?? "—"}`
+        + (signal.gap ? `\n  ${signal.gap}` : ""));
+      return { data, text: [`System health · ${banner} · ${data.generatedAt}`, ...lines, "Known gaps",
+        ...data.knownGaps.map(({ label, detail }) => `- ${label} · ${detail}`), ...unavailable.map((gap) => `- ${gap}`)].join("\n") };
     }
     case "digest": {
       const window = optional("window") ?? "01:00Z";
@@ -1346,7 +1356,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         result = await execute(call, command, operand, flags, stdin, env);
       }
       const isRead = result.read || readCommands.has(command);
-      const bounded = isRead && !flags.has("--full") && !flags.has("--limit");
+      const bounded = isRead && !(json && command === "control-model health") && !flags.has("--full") && !flags.has("--limit");
       const { output, shortened } = cliOutput(result, json, bounded);
       stdout.write(`${output}\n`);
       if (shortened) stderr.write("Read output shortened to 20 KiB. Use filters to narrow the results.\n");

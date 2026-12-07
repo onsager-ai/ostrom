@@ -6,10 +6,10 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 
 | Interface | Coverage | Scoped rows |
 | --- | ---: | ---: |
-| CLI | 61/61 | 26 |
-| Operator MCP | 58/58 | 29 |
-| HTTP API | 84/84 | 3 |
-| UI | 52/86 | 1 |
+| CLI | 62/62 | 26 |
+| Operator MCP | 58/58 | 30 |
+| HTTP API | 85/85 | 3 |
+| UI | 53/87 | 1 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, or the configured SSH transport.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
@@ -109,6 +109,7 @@ The CLI reports any byte-cap shortening on stderr. An explicit `--limit` request
 | CAP-85 | Lanes | `lane_nudge_candidates` | read | `authenticated_reader` | List silent lanes with a registered owner thread and no active runs. | `lane nudges [--silent-hours N] [--limit N]` | `lane_nudge_candidates` | `GET /v1/lanes/nudges` | planned_p2 |
 | CAP-86 | Hayek | `hayek_submit_deep_request` | write | `hayek_service_token` | Submit an untrusted guest Deep Request for owner approval, or return the existing decision on retry. | E18 | E18 | `POST /v1/hayek/m4/deep-requests` | Owner inbox |
 | CAP-87 | Hayek | `hayek_get_deep_request` | read | `hayek_service_token` | Read the decision status of a guest Deep Request. | E18 | E18 | `GET /v1/hayek/m4/deep-requests/:request_id` | E18 |
+| CAP-88 | Semon & Factory | `control_model_health` | read | `authenticated_reader` | Read the whole-system health snapshot in shadow mode. | `control-model health [--json]` | E19 | `GET /v1/control-model/health` | Analytics Health tab |
 
 ## External OAuth MCP tools
 
@@ -171,3 +172,4 @@ The CLI reports any byte-cap shortening on stderr. An explicit `--limit` request
 | E16 | Native iOS M1 preview | The read-only preview is paused and excluded from active UI coverage. |
 | E17 | Host-local CLI collectors | CAP-40, CAP-45 and CAP-48 depend on local commands or files. There is no HTTP or MCP trigger for the complete operation. |
 | E18 | Hayek guest Deep Request intake and status | The Hayek portal calls these HTTP endpoints with its Cloudflare Access service token. The owner reviews the resulting card in the decision inbox. |
+| E19 | System health shadow readout | The readout is available through authenticated HTTP, CLI, and the dashboard. |

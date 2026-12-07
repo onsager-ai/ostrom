@@ -85,7 +85,9 @@ async function startFixture() {
       return outgoing.writeHead(200, { "Content-Type": type }).end(body);
     }
     const data = incoming.method === "POST" ? mutations.get(path)
-      : incoming.method === "GET" && path.startsWith("/v1/") ? recordedResponse(fixture, path) : undefined;
+      : incoming.method === "GET" && path.startsWith("/v1/")
+        ? path === "/v1/control-model/health" ? null : recordedResponse(fixture, path)
+        : undefined;
     if (incoming.method === "POST") incoming.resume();
     outgoing.writeHead(data === undefined ? 404 : 200, {
       "Content-Type": "application/json", "X-Ostrom-Cache-Scope": "a".repeat(24),
