@@ -26,7 +26,7 @@ import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-poli
 import type { OrchestratorHost } from "./orchestrator-adapter.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
-import { semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureRepo, semonFixtureToken, semonFixtureUrl, semonPilotFixture,
+import { legacySemonRollupFixture, semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureRepo, semonFixtureToken, semonFixtureUrl, semonPilotFixture,
   semonSpendFixture, semonSpendV2Fixture, semonTasksFixture } from "./semon-api.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
@@ -352,6 +352,27 @@ async function fixture(
   });
   return { store, socketPath, client: new PlatformApiClient(socketPath) };
 }
+
+test("dashboard API separates legacy cache-unknown bands from all four rollup amounts", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-spend-token-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { tokenFile } = semonFixtureToken(directory);
+  const now = new Date();
+  const { client } = await fixture(t, () => now, {
+    OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile,
+  }, undefined, async (url) => {
+    const range = new URL(String(url)).searchParams.get("range")!;
+    return Response.json(legacySemonRollupFixture(now.toISOString(), range));
+  });
+  const dashboard = await client.request<{ spend: ReturnType<typeof import("./semon-spend-view.ts").liveDashboardSpend> }>(
+    "GET", "/v1/dashboard");
+  assert.deepEqual(dashboard.spend.windows.map(({ key, usdEst, cacheUnknownBand }) => ({ key, usdEst, cacheUnknownBand })), [
+    { key: "yesterday", usdEst: 1.5015, cacheUnknownBand: { usdRange: [0.22, 4.02], tokens: null, steps: null } },
+    ...(["7d", "30d", "today"] as const).map((key) => ({
+      key, usdEst: 1.5015, cacheUnknownBand: { usdRange: [0.22, 4.02], tokens: 12_000, steps: null },
+    })),
+  ]);
+});
 
 test("Semon sync stays on the private socket and reports configuration and upstream failures", async (t) => {
   const calls: string[] = [];

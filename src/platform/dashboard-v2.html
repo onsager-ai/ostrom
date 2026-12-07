@@ -4537,7 +4537,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ...(band ? [analyticsCard("Cache-unknown cost band",
           note("Cached-to-uncached input cost for usage without a cache split. Excluded from metered and list-price totals."),
           note(`Today · ${band.today.usdRange != null || band.today.tokens > 0 || band.today.steps > 0
-            ? cacheUnknownBandText(band.today) : "None"}`),
+            ? cacheUnknownBandText(band.today) : band.today.tokens === 0 || band.today.steps === 0 ? "None" : "Unavailable"}`),
           ...(band.prev7dDailyTokens > 0 ? [note(`Prior 7d daily average · ${band.prev7dDailyUsdRange == null
             ? "Unpriced" : moneyRange(band.prev7dDailyUsdRange)} (${number(band.prev7dDailyTokens)} tokens)`)] : []),
           ...(band.last7d ? [note(`7d total · ${cacheUnknownBandText(band.last7d)}`)] : []))] : []),

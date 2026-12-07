@@ -20,7 +20,7 @@ import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adap
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
 import { parseSemonSpendV2, readSemonAnalytics } from "./semon-api.ts";
-import { legacySemonSpendV2Fixture, semonCompletenessFixture, semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { legacySemonRollupFixture, legacySemonSpendV2Fixture, semonCompletenessFixture, semonSpendV2Fixture } from "./semon-api.fixture.ts";
 import { liveAnalyticsSpendDigest, liveDashboardSpend } from "./semon-spend-view.ts";
 import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
@@ -6732,8 +6732,8 @@ test("Analytics Cost shows cache-unknown usage separately across cards and keeps
   const now = "2026-12-04T12:00:00.000Z";
   const fixture = analyticsFixture(t, now);
   const report = parseSemonSpendV2(semonSpendV2Fixture(now));
-  async function showCost(report: ReturnType<typeof parseSemonSpendV2>) {
-    const dashboardSpend = liveDashboardSpend({ today: report, "7d": report, "30d": report }, new Date(now));
+  async function showCost(report: ReturnType<typeof parseSemonSpendV2>, weekly = report, monthly = report) {
+    const dashboardSpend = liveDashboardSpend({ today: report, "7d": weekly, "30d": monthly }, new Date(now));
     const digest = liveAnalyticsSpendDigest(report, ({ repo }) => repo ?? "unassigned");
     const semon = readSemonAnalytics(fixture.store, report);
     const browser = await previewFunctions(true, (path) => {
@@ -6764,7 +6764,7 @@ test("Analytics Cost shows cache-unknown usage separately across cards and keeps
   const drivers = [
     { label: "mixed", usd_est: 4, ...band },
     { label: "rated", usd_est: null, ...band },
-    { label: "unrated", usd_est: null, ...unrated },
+    { label: "unrated", usd_est: null, usd_range: [1, 2] as [number, number], ...unrated },
   ];
   report.by_scope = drivers.map(({ label, ...row }) => ({ ...scope!, repo: label, ...row }));
   report.by_harness_model = drivers.map(({ label, ...row }) => ({ ...model!, model: label, ...row }));
@@ -6789,6 +6789,14 @@ test("Analytics Cost shows cache-unknown usage separately across cards and keeps
   assert.match(health, /Cache-unknown band: \$1\.20–\$4\.80 \(1,234 tokens · 12 steps · excluded from rollup total\)/);
   assert.match(health, /Cache-unknown: Unpriced \(24 tokens · 2 steps\)/);
 
+  for (const [tokens, steps, label] of [
+    [undefined, undefined, "Unavailable"], [0, undefined, "None"], [undefined, 0, "None"], [0, 0, "None"],
+  ] as const) {
+    Object.assign(report.totals.today, { cache_unknown_usd_range: null, cache_unknown_tokens: tokens, cache_unknown_steps: steps });
+    const today = findCard(await showCost(report), "Cache-unknown cost band");
+    assert.ok(previewText(today).includes(`Today · ${label} Prior 7d daily average`));
+  }
+
   const legacy = await showCost(parseSemonSpendV2(legacySemonSpendV2Fixture(now)));
   const legacyCard = (title: string) => findCard(legacy, title);
   assert.match(previewText(legacyCard("Cache-unknown cost band")),
@@ -6803,6 +6811,14 @@ test("Analytics Cost shows cache-unknown usage separately across cards and keeps
     assert.doesNotMatch(row!, /\$2\.12|%|Unavailable/);
   }
   assert.doesNotMatch(previewText(legacy), /Today · None|\b0 steps/);
+
+  const rollup = (range: string) => parseSemonSpendV2(legacySemonRollupFixture(now, range));
+  const legacyRollups = (await showCost(rollup("today"), rollup("7d"), rollup("30d"))).querySelectorAll(".rollup-window");
+  assert.equal(legacyRollups.length, 4);
+  for (const window of legacyRollups) {
+    assert.equal(window.querySelector(".rollup-amount")?.textContent, "$1.50");
+    assert.match(previewText(window), /Cache-unknown band: \$0\.22–\$4\.02 \((?:12,000 tokens · )?excluded from rollup total\)/);
+  }
 });
 
 test("Analytics Quality shows dated audits only when populated", async () => {

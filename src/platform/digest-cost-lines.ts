@@ -5,7 +5,7 @@ import { laneForRepositoryName } from "./policy-observer.ts";
 import type { SemonSpendV2 } from "./semon-api.ts";
 import {
   addCacheUnknownCost, aggregateLaneSpend, cacheUnknownBand, compareSpend, emptyCacheUnknownCost, knownCachePointUsd,
-  sumNullable, todayCacheUnknownBand,
+  sumNullable, todayCacheUnknownBand, todayCacheUnknownUsage,
   type ScopeLaneMapper, type SpendEstimate,
 } from "./semon-spend-attribution.ts";
 import type { SharedSpendBundle } from "./semon-spend-client.ts";
@@ -263,8 +263,9 @@ function liveCostEstimate(row: SpendEstimate & { prev_7d_daily_avg_usd?: number 
 function liveCacheUnknownLine(report: SemonSpendV2) {
   const today = todayCacheUnknownBand(report);
   const { prev_7d_daily_tokens: priorTokens, prev_7d_daily_usd_range: priorRange } = report.digest.kiro_range;
-  if (today === null && priorTokens === 0) return [];
-  const current = today === null ? "none"
+  if (today === null && priorTokens === 0 && cacheUnknownBand(report.totals["7d"]) === null) return [];
+  const usage = today ?? todayCacheUnknownUsage(report);
+  const current = today === null ? usage.tokens === 0 || usage.steps === 0 ? "none" : "unavailable"
     : `${today.usdRange === null ? "unpriced" : usdRange(...today.usdRange)}${cacheUnknownCounts(today)}`;
   const prior = priorTokens === 0 ? "" : ` · prev 7d ${priorRange === null ? "unpriced" : `${usdRange(...priorRange)}/day`}`;
   return [`**Cache-unknown cost band** · Today ${current}${prior} · excluded from metered totals and EOD ratio`];

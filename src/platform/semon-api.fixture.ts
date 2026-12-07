@@ -167,6 +167,24 @@ export function legacySemonSpendV2Fixture(generated = semonFixtureTime) {
   };
 }
 
+export function legacySemonRollupFixture(generated: string, range: string, combinedUsd = 3.6215) {
+  const report = legacySemonSpendV2Fixture(generated);
+  const { today_usd_midpoint: midpoint, today_usd_range: usdRange } = report.digest.kiro_range;
+  const model = { ...report.by_harness_model[0]!, cache_unknown: true, exact_plus_proxy_usd: midpoint };
+  const today = { ...report.totals.today, exact_usd: 1.5015, metered_exact_usd: 1.5015,
+    antigravity_list_usd: 0, exact_plus_proxy_usd: combinedUsd };
+  const yesterday = offsetDay(report.date_utc, -1);
+  return {
+    ...report,
+    totals: { ...report.totals, today, "7d": today, "30d": today },
+    buckets: { ...report.buckets, daily_90d: [{ ...today, bucket: yesterday }] },
+    by_harness_model: [model],
+    window: { ...report.window, range, by_harness_model: [{ ...model, prior_exact_usd: 0 }] },
+    digest: { ...report.digest, kiro_range: { ...report.digest.kiro_range,
+      by_day: { [yesterday]: { usd_est: midpoint, usd_range: usdRange } } } },
+  };
+}
+
 export function semonPilotFixture(generatedAt = semonFixtureTime) {
   const stats = { confirmed: 0, provisional: 1, inFlight: 0 };
   return {
