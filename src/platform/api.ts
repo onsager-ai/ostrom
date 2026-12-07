@@ -18,7 +18,8 @@ import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeS
 import { loadOrCreateServerSigningKey, sha256Hex } from "./connector-protocol.ts";
 import { defaultConnectorT3TokenPath } from "./config.ts";
 import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.ts";
-import { readControlModelHealth } from "./control-model-health.ts";
+import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
+import { controlModelWindowMs } from "./control-model-rules.ts";
 import { startDecisionOutbox } from "./decision-outbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { GoalDriftConfigError, GoalDriftJudgeError, runGoalDriftAudit } from "./goal-drift.ts";
@@ -47,7 +48,7 @@ import type {
 import { startTelegramLoopback, type TelegramLoopbackOptions } from "./telegram-loopback.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
-import { dashboardSpendWindows, spendWindow } from "./types.ts";
+import { controlModelRuleIds, dashboardSpendWindows, spendWindow } from "./types.ts";
 import type {
   AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FactoryResponse, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
@@ -179,7 +180,8 @@ function validateMcpWriteIdentity(payload: unknown, identity: RequestIdentity): 
 type PlatformResponse = { status: number; body: unknown };
 async function auditCapabilityWrite(store: PlatformStore, method: string | undefined, path: string,
   identity: RequestIdentity, operation: () => Promise<PlatformResponse>): Promise<PlatformResponse> {
-  if (matchCapabilityWrite(method, path) === undefined) return operation();
+  const capability = matchCapabilityWrite(method, path);
+  if (capability === undefined || capability.writeAudit === "advisory_log") return operation();
   function append(outcome: "succeeded" | "failed", errorCode: string | null, result?: unknown) {
     const payload = record(identity.payload);
     const match = matchCapabilityWrite(method, path, payload?.action)!;
@@ -298,6 +300,12 @@ interface PlatformRequestOptions {
   env?: NodeJS.ProcessEnv;
   semonFetch?: typeof fetch;
   semonSpendClient?: SemonSpendClient;
+  now?: () => number;
+}
+
+async function controlModelSources(now: Date, readouts: Readouts, semonSpend?: SemonSpendClient) {
+  const [liveSpend, hostMetrics] = await Promise.all([semonSpend?.readBundle(), readouts.readHostMetrics(now)]);
+  return { now, liveSpend, hostMetrics };
 }
 
 type ReadCacheEntry = { expires: number; value: unknown };
@@ -659,9 +667,21 @@ async function dispatch(
     return ok({ ...data, generatedAt, availability, hostMetrics, build: readouts.build, sourceFreshness: [...data.sourceFreshness, qualityAuditFreshness(qualityAudits, now)] });
   }
   if (get && route === "/v1/control-model/health") {
-    const now = new Date();
-    const [liveSpend, hostMetrics] = await Promise.all([semonSpend?.readBundle(), readouts.readHostMetrics(now)]);
-    return ok(readControlModelHealth(store, { now, liveSpend, hostMetrics }));
+    return ok(readControlModelHealth(store, await controlModelSources(new Date(options.now?.() ?? Date.now()), readouts, semonSpend)));
+  }
+  if (post && route === "/v1/control-model/evaluate") {
+    const payload = await readBody(true);
+    if ((payload !== undefined && Object.keys(objectBody(payload)).length) || query.size) {
+      throw new PlatformValidationError("control-model evaluate takes no inputs");
+    }
+    return ok(recordControlModelEvaluation(store, await controlModelSources(
+      new Date(options.now?.() ?? Date.now()), readouts, semonSpend)));
+  }
+  if (get && route === "/v1/control-model/advisories") {
+    const requested = query.get("rule");
+    const ruleId = controlModelRuleIds.find((rule) => rule === requested);
+    if (requested !== null && ruleId === undefined) throw new PlatformValidationError("rule must be R1 through R6");
+    return ok(store.listControlModelAdvisories({ ruleId, limit: readLimit(query) }));
   }
   if (get && route === "/v1/digest") {
     const window = query.get("window") ?? "01:00Z";
@@ -1004,6 +1024,7 @@ export async function startPlatformApiServer({
   connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
   connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback,
   kirznerFetch = fetch, adoptionFeedFetch = fetch, semonFetch = fetch, semonSpendOptions,
+  controlModelIntervalMs = process.env["NODE_TEST_CONTEXT"] === undefined ? controlModelWindowMs : 0,
   ownerSubPinPath = env["OSTROM_M4_OWNER_SUB_FILE"] ?? join(stateDirectory(env), "owner-sub.pin"),
 }: {
   store: PlatformStore;
@@ -1020,6 +1041,7 @@ export async function startPlatformApiServer({
   adoptionFeedFetch?: typeof fetch;
   semonFetch?: typeof fetch;
   semonSpendOptions?: SemonSpendOptions;
+  controlModelIntervalMs?: number;
   ownerSubPinPath?: string;
 }): Promise<PlatformApiServer> {
   if (externalInboxTrialOwner !== undefined && (!store.externalInboxTrialEnabled || connectorListen !== undefined)) {
@@ -1287,7 +1309,7 @@ export async function startPlatformApiServer({
         store, request.method, request.url ?? "/", (allowEmpty) => requestBody(request, allowEmpty), {
           control, authenticate: async (decisionWrite) => authenticate(await requestAccess(), decisionWrite),
           headers: request.headersDistinct, decisionRecorded: () => decisionOutbox?.wake(),
-        }, readouts, { headers: request.headersDistinct, env, semonFetch, semonSpendClient },
+        }, readouts, { headers: request.headersDistinct, env, semonFetch, semonSpendClient, now },
       );
       reply(response, result.status, result.body);
     } catch (error) {
@@ -1328,10 +1350,20 @@ export async function startPlatformApiServer({
     const connector = listener === undefined || hub === undefined ? undefined
       : await startConnectorEdgeServer({ ...listener, store, hub, allowedHosts: connectorHost?.split(",") ?? [] });
     startOutbox();
+    let pendingEvaluation: Promise<void> | undefined;
+    const advisoryTimer = controlModelIntervalMs > 0 ? setInterval(() => {
+      if (pendingEvaluation !== undefined) return;
+      pendingEvaluation = controlModelSources(new Date(now()), readouts, semonSpendClient.configured ? semonSpendClient : undefined)
+        .then((sources) => { recordControlModelEvaluation(store, sources); })
+        .catch((error: unknown) => { console.error("Control Model shadow evaluation failed.", error); })
+        .finally(() => { pendingEvaluation = undefined; });
+    }, controlModelIntervalMs).unref() : undefined;
     return {
       ...(telegram === undefined ? {} : { telegramUrl: telegram.url }),
       close: async () => {
+        clearInterval(advisoryTimer);
         await Promise.all([connector?.close(), telegram?.close(), close()]);
+        await pendingEvaluation;
         await decisionOutbox?.close();
       },
     };

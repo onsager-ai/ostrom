@@ -79,8 +79,15 @@ function factoryLines({ ownerInteractionsPerUnit: interactions, weeklyGoalsHit: 
 
 function controlModelHealthLine(health: ControlModelHealthSnapshot): string {
   const { banner, measures, unavailable } = summarizeControlModelHealth(health);
+  const { rules, deadbandPct, confirmationWindows } = health.advisory;
+  const counts = (["recommend", "warn", "hold", "no_change"] as const).map((action) => {
+    const matching = rules.filter((rule) => rule.action === action).map((rule) => rule.ruleId);
+    const ids = matching.length && (action === "recommend" || action === "warn") ? ` (${matching.join(", ")})` : "";
+    return `${matching.length} ${action}${ids}`;
+  });
   return [banner, ...measures.map(({ label, signal, text }) => `**${label}** [${signal.status}] ${text}`),
-    `Known gaps: ${["per-agent identity", "Semon rework-to-deliverable join", ...unavailable].join(", ")}`].join(" | ");
+    `Known gaps: ${["per-agent identity", "Semon rework-to-deliverable join", ...unavailable].join(", ")}`,
+    `Advisory R1–R6 (shadow, ±${deadbandPct}% deadband, ${confirmationWindows}-window, 0 actuation): ${counts.join(", ")}`].join(" | ");
 }
 
 export function generateOwnerDigest(

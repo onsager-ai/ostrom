@@ -1,7 +1,7 @@
 import { digestWindows } from "./digest.ts";
 import { hayekDeepRequestsPath } from "./hayek-routes.ts";
 import {
-  announcementPriorities, budgetPeriods, budgetScopes, checkpointKinds, decisionAuthorities, decisionCategories,
+  announcementPriorities, budgetPeriods, budgetScopes, checkpointKinds, controlModelRuleIds, decisionAuthorities, decisionCategories,
   decisionStatuses, decisionUrgencies, frictionKinds, frictionStatuses, laneRoles, laneStatuses, spendSources,
 } from "./types.ts";
 
@@ -24,7 +24,7 @@ export const scopedExceptions = {
   E16: { surface: "Native iOS M1 preview", reason: "The read-only preview is paused and excluded from active UI coverage." },
   E17: { surface: "Host-local CLI collectors", reason: "CAP-40, CAP-45 and CAP-48 depend on local commands or files. There is no HTTP or MCP trigger for the complete operation." },
   E18: { surface: "Hayek guest Deep Request intake and status", reason: "The Hayek portal calls these HTTP endpoints with its Cloudflare Access service token. The owner reviews the resulting card in the decision inbox." },
-  E19: { surface: "System health shadow readout", reason: "The readout is available through authenticated HTTP, CLI, and the dashboard." },
+  E19: { surface: "Control Model shadow readouts and evaluation", reason: "Shadow health and history are available through authenticated HTTP, CLI, and the dashboard. Manual evaluation is available on the private operator socket and records only advisory results." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
@@ -32,7 +32,7 @@ export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy
 export type ExceptionId = keyof typeof scopedExceptions;
 interface ScopedException { exception: ExceptionId; reason: string }
 type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
-export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7}${Digit}` | `CAP-8${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`;
+export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}${Digit}` | "CAP-90";
 export type CapabilityMethod = "GET" | "POST" | "PUT" | "PATCH";
 type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "operator_socket" | "verified_owner" | "hayek_service_token";
 
@@ -87,6 +87,7 @@ interface HttpCapability {
   path: string;
   altPaths?: readonly string[];
   action?: string;
+  writeAudit?: "advisory_log";
 }
 export interface Capability {
   id: CapabilityId;
@@ -105,6 +106,7 @@ export interface Capability {
 const ownerOnly: ScopedException = { exception: "E01", reason: "Requires the verified-owner flow." };
 const hostLocal: ScopedException = { exception: "E17", reason: "Requires a host-local collector." };
 const hayekServiceOnly: ScopedException = { exception: "E18", reason: "Requires the Hayek Access service token." };
+const shadowOnly: ScopedException = { exception: "E19", reason: scopedExceptions.E19.reason };
 const plannedUi = { status: "planned_p2", reason: "Dashboard control is outside the initial parity work." } as const;
 
 function cli(command: string, operands: number, flags: string, syntax: string,
@@ -514,9 +516,19 @@ export const capabilities: readonly Capability[] = [
     { status: "not_applicable", ...hayekServiceOnly },
     schema({ request_id: { ...str, maxLength: 128 } }, ["request_id"]), hayekServiceOnly),
   capability("CAP-88", "control_model_health", "Semon & Factory", "read", "authenticated_reader",
-    "Read the whole-system health snapshot in shadow mode.",
+    "Read whole-system health, current shadow advisories and recent advisory history.",
     cli("control-model health", 0, "", "control-model health [--json]", { remote: true }), { method: "GET", path: "/v1/control-model/health" },
-    { surface: "Analytics Health tab" }, schema({}), { exception: "E19", reason: scopedExceptions.E19.reason }),
+    { surface: "Analytics Health tab" }, schema({}), shadowOnly),
+  capability("CAP-89", "control_model_evaluate", "Semon & Factory", "write", "operator_socket",
+    "Evaluate R1–R6 and append the shadow advisory results. There is no actuation.",
+    cli("control-model evaluate", 0, "", "control-model evaluate [--json]", { remote: true }),
+    { method: "POST", path: "/v1/control-model/evaluate", writeAudit: "advisory_log" },
+    { status: "not_applicable", ...shadowOnly }, schema({}), shadowOnly),
+  capability("CAP-90", "control_model_advisories", "Semon & Factory", "read", "authenticated_reader",
+    "Read the append-only shadow advisory log, newest first.",
+    cli("control-model log", 0, "rule limit", "control-model log [--rule R1..R6] [--limit N] [--json]", { remote: true }),
+    { method: "GET", path: "/v1/control-model/advisories" }, { surface: "Analytics Health tab, recent shadow log" },
+    schema({ rule: choice(controlModelRuleIds), limit: listReadLimit }), shadowOnly),
 ];
 
 interface LifecycleCommand {
@@ -636,9 +648,9 @@ function routePattern(path: string) {
 
 const writeRoutes = capabilities.flatMap((entry) => {
   if (entry.mode !== "write" || "exception" in entry.http) return [];
-  const { action } = entry.http;
+  const { action, writeAudit } = entry.http;
   return capabilityRoutes(entry.http).map(({ method, path }) => ({
-    method, pattern: routePattern(path), id: entry.id, name: entry.name, action,
+    method, pattern: routePattern(path), id: entry.id, name: entry.name, action, writeAudit,
   }));
 });
 
@@ -647,7 +659,8 @@ export function matchCapabilityWrite(method: string | undefined, path: string, a
   const matches = writeRoutes.flatMap((entry) => {
     if (entry.method !== method) return [];
     const match = entry.pattern.exec(pathname);
-    return match === null ? [] : [{ capabilityId: entry.id, capabilityName: entry.name, action: entry.action, target: match[1] }];
+    return match === null ? [] : [{ capabilityId: entry.id, capabilityName: entry.name, action: entry.action, target: match[1],
+      writeAudit: entry.writeAudit }];
   });
   return matches.find((match) => match.action === action) ?? matches[0];
 }

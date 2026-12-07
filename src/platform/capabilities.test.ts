@@ -24,8 +24,8 @@ const publicTools = mcpToolDefinitions("public_status");
 
 test("all capability IDs, schemas, exceptions, and interfaces trace to the registry", async () => {
   assert.deepEqual(capabilities.map(({ id }) => id),
-    Array.from({ length: 88 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
-  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 88);
+    Array.from({ length: 90 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
+  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 90);
   assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 19 }, (_, index) =>
     `E${String(index + 1).padStart(2, "0")}`));
 
@@ -71,6 +71,8 @@ test("all capability IDs, schemas, exceptions, and interfaces trace to the regis
   assert.equal(new Set(operatorTools.map(({ name }) => name)).size, 58);
   assert.deepEqual(publicTools.map(({ name }) => name),
     ["status_summary", "list_lanes", "list_open_decisions", "decision_verify", "read_latest_digest"]);
+  assert(operatorTools.every(({ name }) => !name.startsWith("control_model_")));
+  assert.equal(capabilities.find(({ id }) => id === "CAP-89")?.permission, "operator_socket");
   for (const tool of [...operatorTools, ...publicTools]) {
     assert.equal(tool.inputSchema.additionalProperties, false);
     for (const field of callerIdentityFields) assert(!Object.hasOwn(tool.inputSchema.properties, field), tool.name);

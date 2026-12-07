@@ -42,7 +42,7 @@ import { startStatusMcp } from "./status-mcp.ts";
 import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from "./status-mcp-oauth.ts";
 import { PlatformNotFoundError, PlatformStore } from "./store.ts";
 import { T3HostSupervisor } from "./t3-supervisor.ts";
-import type { AdoptionSummary, ControlModelHealthSnapshot, DecisionAudit, DecisionVerification, Goal, Lane, LaneCheckinResponse, PeersMarkdownResponse, GitHubPrCheck, Run, T3ThreadPr, LaneCheckpoint, JsonValue } from "./types.ts";
+import type { AdoptionSummary, ControlModelAdvisoryRecord, ControlModelEvaluationResult, ControlModelHealthSnapshot, ControlModelRuleEvaluation, DecisionAudit, DecisionVerification, Goal, Lane, LaneCheckinResponse, PeersMarkdownResponse, GitHubPrCheck, Run, T3ThreadPr, LaneCheckpoint, JsonValue } from "./types.ts";
 
 const { commands, aliases, remoteCommands, renderUsage: usage } = buildCliRegistry();
 
@@ -55,6 +55,12 @@ const listLimit = "20";
 
 function tsv(rows: readonly (readonly unknown[])[]): string {
   return rows.map((row) => row.map((cell) => String(cell ?? "").replace(/[\t\r\n]+/g, " ")).join("\t")).join("\n");
+}
+
+function controlModelRuleLine(rule: ControlModelRuleEvaluation): string {
+  const confirmation = `${rule.windowsConfirmed}/${rule.confirmationWindows}${rule.bypassConfirmation ? " (immediate)" : ""}`;
+  const missing = rule.missingInputs.length ? ` · missing ${rule.missingInputs.join(", ")}` : "";
+  return `${rule.ruleId} · ${rule.action} · ${rule.lever} · ${confirmation} · ${rule.recommendation}${missing}`;
 }
 
 function shortenText(value: string, budget: number): string {
@@ -584,7 +590,19 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         `${label} [${signal.status}] · ${text}\n  ${signal.source} · observed ${signal.observedAt ?? "—"}`
         + (signal.gap ? `\n  ${signal.gap}` : ""));
       return { data, text: [`System health · ${banner} · ${data.generatedAt}`, ...lines, "Known gaps",
-        ...data.knownGaps.map(({ label, detail }) => `- ${label} · ${detail}`), ...unavailable.map((gap) => `- ${gap}`)].join("\n") };
+        ...data.knownGaps.map(({ label, detail }) => `- ${label} · ${detail}`), ...unavailable.map((gap) => `- ${gap}`),
+        "Advisory Rules (R1–R6 · Shadow Only)", ...data.advisory.rules.map(controlModelRuleLine)].join("\n") };
+    }
+    case "control-model evaluate": {
+      const data = await call("POST", "/v1/control-model/evaluate") as ControlModelEvaluationResult;
+      return { data, text: [`Shadow evaluation recorded · ${data.evaluatedAt} · ${data.logStats.totalCount} rows logged`,
+        ...data.rules.map(controlModelRuleLine)].join("\n") };
+    }
+    case "control-model log": {
+      const path = withQuery("/v1/control-model/advisories", { rule: optional("rule"), limit: optional("limit") });
+      const data = await call("GET", path) as ControlModelAdvisoryRecord[];
+      return { data, text: data.length ? data.map((item) => `${item.evaluatedAt} · ${controlModelRuleLine(item)}`).join("\n")
+        : "No shadow advisories recorded." };
     }
     case "digest": {
       const window = optional("window") ?? "01:00Z";

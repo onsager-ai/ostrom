@@ -360,7 +360,13 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
       if (await panel.locator(".analytics-grid .band").count() !== 5 || await panel.locator(".health-money-row").count() !== 3) {
         throw new Error("Health readout is missing measures or separate money classes");
       }
-      const clipped = await panel.locator(".analytics-row > span, .description, li").evaluateAll((nodes) =>
+      await panel.getByRole("heading", { name: "Advisory Rules (R1–R6 · Shadow Only)" }).waitFor();
+      if (await panel.locator(".advisory-rule").count() !== 6) throw new Error("Health is missing shadow rules");
+      const log = panel.locator(".advisory-log");
+      await log.locator("summary").click();
+      if (!(await log.evaluate((details) => details.open))) throw new Error("Shadow log does not expand");
+      await inspectTab("Health · shadow log");
+      const clipped = await panel.locator(".analytics-row > span, .description, li, .advisory-rule p, .advisory-rule h3, .advisory-log summary").evaluateAll((nodes) =>
         nodes.filter((node) => node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).display !== "inline")
           .map((node) => node.textContent));
       if (clipped.length) throw new Error(`Health readout clips text: ${clipped.join(", ")}`);

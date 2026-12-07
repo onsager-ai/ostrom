@@ -1236,6 +1236,35 @@ ${operatorAuditIndexesAndTriggers}
       if (parts !== null) update.run(...parts, row.id);
     }
   },
+  // For a v48 binary rollback, remove only marker 49 while stopped. Reapplying it preserves these rows.
+  `
+  CREATE TABLE IF NOT EXISTS control_model_advisories (
+    id TEXT PRIMARY KEY,
+    evaluated_at TEXT NOT NULL,
+    window_key TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    lever TEXT NOT NULL,
+    action TEXT NOT NULL,
+    bypass_confirmation INTEGER NOT NULL DEFAULT 0,
+    deadband_pct REAL NOT NULL DEFAULT 10,
+    confirmation_windows INTEGER NOT NULL DEFAULT 2,
+    windows_confirmed INTEGER NOT NULL DEFAULT 0,
+    recommendation TEXT NOT NULL,
+    missing_inputs_json TEXT NOT NULL,
+    evidence_json TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_control_model_advisories_rule_time
+    ON control_model_advisories(rule_id, evaluated_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_control_model_advisories_time
+    ON control_model_advisories(evaluated_at DESC);
+  CREATE TRIGGER IF NOT EXISTS control_model_advisories_no_update BEFORE UPDATE ON control_model_advisories
+    BEGIN SELECT RAISE(ABORT, 'control_model_advisories is append-only'); END;
+  CREATE TRIGGER IF NOT EXISTS control_model_advisories_no_delete BEFORE DELETE ON control_model_advisories
+    BEGIN SELECT RAISE(ABORT, 'control_model_advisories is append-only'); END;
+  CREATE TRIGGER IF NOT EXISTS control_model_advisories_no_replace BEFORE INSERT ON control_model_advisories
+    WHEN EXISTS (SELECT 1 FROM control_model_advisories WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, 'control_model_advisories is append-only'); END;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
