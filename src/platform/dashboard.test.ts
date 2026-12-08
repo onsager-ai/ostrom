@@ -4481,6 +4481,8 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
     if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), hostMetrics, sourceFreshness,
       agents: [], stalledRuns: [], activeRuns: [], waits: [],
       displayConfig: { hostAlertOwner: "Deming" } };
+    if (path === "/v1/health/summary") return { ...fixture.health, hostMetrics, sourceFreshness,
+      agents: [], stalledRuns: [], activeRuns: [], waits: [] };
     if (path === "/v1/lanes") return [{ ...fixture.lane, ownerAgentId: null }];
     if (path === "/v1/goals") return [{ ...fixture.goal, updatedAt: "2026-12-02T08:00:00Z" }];
     if (path.startsWith("/v1/decisions?")) return [];
@@ -7392,7 +7394,7 @@ test("Home shows a single lane link when there are only quiet and blocked lanes"
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/lanes") return lanes;
     if (path === "/v1/goals") return goals;
-    if (path === "/v1/dashboard") return { ...fixture.health, sourceFreshness: [], policyAlerts: [] };
+    if (path === "/v1/dashboard") return { ...fixture.health, hosts: [], unhealthyHosts: [], sourceFreshness: [], policyAlerts: [] };
     if (path.startsWith("/v1/factory?")) return { ...Object(fixture.responseFor(path)), sourceFreshness: [] };
     if (path.startsWith("/v1/decisions?")) return [];
     return fixture.responseFor(path);
