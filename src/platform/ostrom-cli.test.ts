@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import { test } from "node:test";
 
 import { defaultPlatformSocketPath, startPlatformApiServer } from "./api.ts";
+import { createHttpToken } from "./http-tokens.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
 import { PlatformStore } from "./store.ts";
 import type { FrictionEntry } from "./types.ts";
@@ -19,6 +20,37 @@ async function ostrom(argv: string[], io: NonNullable<Parameters<typeof runOstro
   });
   return { code, stdout, stderr };
 }
+
+test("unified CLI moves an owned lane and reads raw snapshots over the socket and HTTP", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-roster-unified-"));
+  const socketPath = join(directory, "api.sock");
+  const registry = join(directory, "tokens.json");
+  const tokenFile = join(directory, "token");
+  const token = createHttpToken(registry, "fixture-reader", "read").token;
+  writeFileSync(tokenFile, token, { mode: 0o600 });
+  const store = PlatformStore.open(":memory:");
+  const env = { XDG_STATE_HOME: directory, T3CODE_THREAD_ID: "example-thread", T3CODE_ENVIRONMENT_ID: "example-env" };
+  const server = await startPlatformApiServer({ store, socketPath, env, httpListen: "127.0.0.1:0", httpTokensFile: registry });
+  t.after(async () => { await server.close(); store.close(); rmSync(directory, { recursive: true, force: true }); });
+  store.createLane({ slug: "example", name: "Example é", ownerHost: "example-host",
+    ownerEnvId: "example-env", ownerThreadId: "example-thread", ownerHarness: "codex" });
+  const move = await ostrom(["--socket", socketPath, "--json", "lane", "move", "example",
+    "--to", "t3:other-host/other-env/other-thread", "--harness", "claude"], { env });
+  assert.equal(move.code, 0, move.stderr);
+  assert.equal(JSON.parse(move.stdout).ownerHarness, "claude");
+  const ownerUpdate = await ostrom(["--socket", socketPath, "lane", "update", "example", "--owner-harness", "codex"], { env });
+  assert.equal(ownerUpdate.code, 1);
+  assert.match(ownerUpdate.stderr, /ostrom lane move/);
+  const privileged = await ostrom(["--socket", socketPath, "--json", "lane", "create", "--slug", "relay", "--role", "coordinator", "--name", "Relay"], { env });
+  assert.equal(privileged.code, 1);
+  assert.equal(JSON.parse(privileged.stderr).code, "owner_identity_required");
+  const expected = store.readRosterSnapshot();
+  for (const flags of [["--socket", socketPath], ["--api-url", server.httpUrl!, "--token-file", tokenFile]]) {
+    const args = [...flags, "roster", "snapshot"];
+    assert.deepEqual(await ostrom(args, { env }), { code: 0, stdout: expected.body.toString(), stderr: "" });
+    assert.deepEqual(await ostrom([...args, "--if-none-match", expected.etag], { env }), { code: 3, stdout: "", stderr: "" });
+  }
+});
 
 test("version is local and accepts either JSON flag position", async () => {
   const first = await ostrom(["--socket", "/no/such/socket", "version", "--json"], { env: {} });

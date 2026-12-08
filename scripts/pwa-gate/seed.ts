@@ -5,7 +5,7 @@ import { pilotAttemptFixture, pilotReport } from "../../src/platform/pilot-attem
 import { semonPilotFixture, semonSpendFixture } from "../../src/platform/semon-api.fixture.ts";
 import type { readSemonAnalytics, SemonAnalyticsSnapshot } from "../../src/platform/semon-api.ts";
 import { semonDigestCost } from "../../src/platform/spend-digest-cost.fixture.ts";
-import type { PlatformStore, T3ThreadSnapshot } from "../../src/platform/store.ts";
+import { t3AgentId, type PlatformStore, type T3ThreadSnapshot } from "../../src/platform/store.ts";
 import { dashboardSpendWindows, spendWindow } from "../../src/platform/types.ts";
 
 function seedSemonAnalytics(store: PlatformStore, now: Date) {
@@ -76,7 +76,9 @@ export function seedPreview(store: PlatformStore, now: Date) {
     { slug: "maintenance", name: "Maintenance", idle: true },
   ].entries()) {
     const threadId = `${slug}-manager`;
-    store.createLane({ id: slug, slug, name, priorityRank: i });
+    const agentId = t3AgentId(hostId, "fixture", threadId);
+    store.createLane({ id: slug, slug, name, priorityRank: i, ownerAgentId: agentId,
+      ownerHost: hostId, ownerEnvId: "fixture", ownerThreadId: threadId, ownerHarness: null });
     const statement = slug === "release-engineering" ? "Ship the mobile release" : `Complete the ${name} review`;
     store.setGoal({
       laneId: slug, statement,
@@ -92,7 +94,7 @@ export function seedPreview(store: PlatformStore, now: Date) {
     const snapshot: T3ThreadSnapshot = {
       threadId,
       agent: {
-        id: threadId, laneId: slug, hostId, connectorKind: "t3", externalRef: `fixture/${threadId}`,
+        id: agentId, laneId: slug, hostId, connectorKind: "t3", externalRef: `fixture/${threadId}`,
         label: `${name} Manager`, role: "manager", lastSeenAt: observedAt,
         status: waitingFor ? "waiting" : idle ? "idle" : "active",
         ...(waitingFor ? { delegation: { parentRef: null, awaitedThreadIds: waitingFor === "worker" ? ["documentation-worker"] : [], waitingFor } } : {}),
@@ -101,7 +103,7 @@ export function seedPreview(store: PlatformStore, now: Date) {
     };
     if (slug === "release-engineering") {
       snapshot.runs.push({
-        id: "release-review", agentId: threadId, laneId: slug, hostId, connectorKind: "t3",
+        id: "release-review", agentId, laneId: slug, hostId, connectorKind: "t3",
         externalRunRef: "fixture/release-review", status: "running", model: "gpt-6.2-sol", startedAt,
       });
       snapshot.prs = [{
@@ -127,9 +129,6 @@ export function seedPreview(store: PlatformStore, now: Date) {
     });
   }
   store.reconcileT3Host(host, snapshots, { observedAt });
-  for (const { agent } of snapshots) {
-    if (agent.role === "manager" && agent.laneId) store.updateLane(agent.laneId, { ownerAgentId: agent.id });
-  }
   store.addCheckpointAsOwner("release-engineering-manager", {
     kind: "shipped", summary: "Published the mobile candidate.", refId: "release-12",
     evidence: { "Candidate notes": "https://example.test/release" },

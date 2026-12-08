@@ -14,7 +14,8 @@ export const frictionKinds = ["correction", "repeated_ask", "owner_intervention"
 export const frictionStatuses = ["open", "selected", "kept", "reverted"] as const;
 export const connectorKinds = ["t3", "semon", "github", "magpie", "kiro", "antigravity", "codex"] as const;
 export const laneStatuses = ["active", "paused", "archived"] as const;
-export const laneRoles = ["chief_pm", "lane", "observer"] as const;
+export const laneRoles = ["chief_pm", "coordinator", "lane", "observer"] as const;
+export const laneHarnesses = ["claude", "codex", "antigravity"] as const;
 export const checkpointKinds = ["status", "shipped", "eta", "blocked", "ack"] as const;
 export const announcementPriorities = ["info", "action"] as const;
 export const budgetScopes = ["team", "lane", "agent"] as const;
@@ -34,6 +35,7 @@ export type FrictionStatus = typeof frictionStatuses[number];
 export type ConnectorKind = typeof connectorKinds[number];
 export type LaneStatus = typeof laneStatuses[number];
 export type LaneRole = typeof laneRoles[number];
+export type LaneHarness = typeof laneHarnesses[number];
 export type BudgetScope = typeof budgetScopes[number];
 export type BudgetPeriod = typeof budgetPeriods[number];
 export type SpendSourceKind = typeof spendSources[number];
@@ -96,6 +98,7 @@ export interface Lane {
   ownerHost: string | null;
   ownerEnvId: string | null;
   ownerThreadId: string | null;
+  ownerHarness: LaneHarness | null;
   parkedReason: string | null;
   projectPaths: string[];
   repositories: string[];
