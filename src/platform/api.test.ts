@@ -71,6 +71,8 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   const requested = new Set<string>();
   let publish!: () => void;
   const ready = new Promise<void>((resolve) => { publish = resolve; });
+  let allRequested!: () => void;
+  const allRequestsStarted = new Promise<void>((resolve) => { allRequested = resolve; });
   const api = await startPlatformApiServer({ store, socketPath, env: {
     OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile, OSTROM_SEMON_SPEND_TIMEOUT_MS: "30",
   }, semonFetch: async (url) => {
@@ -78,6 +80,7 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
     const key = params.toString();
     assert(!requested.has(key), `duplicate Semon request ${key}`);
     requested.add(key);
+    if (requested.size === 3) allRequested();
     await ready;
     const range = params.get("range");
     const report = semonSpendV2Fixture(range === "7d" ? weeklyAt : range === "30d" ? monthlyAt : at, {
@@ -125,7 +128,8 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.equal(cold.compact?.spendAvailable, false);
   assert.deepEqual(requested, new Set(["range=today&granularity=hour&tz=UTC"]));
   publish();
-  // Join the background reads that outlived the cold HTTP responses.
+  // Let the queued refreshes start before the warm HTTP requests begin their timeout.
+  await allRequestsStarted;
   const warm = await readAll();
   assert.deepEqual(requested, new Set(["range=today&granularity=hour&tz=UTC", "range=7d&granularity=day&tz=UTC",
     "range=30d&granularity=day&tz=UTC"]));
