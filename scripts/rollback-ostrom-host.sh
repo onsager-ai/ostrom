@@ -55,7 +55,7 @@ else
 fi
 [[ -z "$backup" || "$backup" == /* ]] || fail "SQLite backup path must be absolute"
 if [[ "$mode" == rollback ]] && ! git diff --quiet "$sha" HEAD -- src/platform/migrations.ts && [[ -z "$backup" ]]; then
-  fail "Rollback crosses changes in src/platform/migrations.ts; pass --backup /absolute/path/to/pre-release.bak (restoring it reverts post-cutover writes while preserving them in the pre-rollback safety copy)"
+  fail "Rollback crosses changes in src/platform/migrations.ts; rerun with: node scripts/rollback-ostrom.mjs --sha $sha --backup /absolute/path/to/pre-release.bak (restoring it reverts post-cutover writes while preserving them in the pre-rollback safety copy)"
 fi
 database=$(realpath -e -- "$database")
 [[ -f "$database" ]] || fail "Platform SQLite database is missing"

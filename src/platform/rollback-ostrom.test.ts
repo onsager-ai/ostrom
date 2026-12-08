@@ -143,7 +143,7 @@ test("schema migration rollback requires a backup and preserves post-cutover sta
   const { current, database, dir, head, restarted, run, snapshots, target } = fixture(t, { schemaChange: true });
   const refused = run();
   assert.equal(refused.status, 1, refused.stderr);
-  assert.match(refused.stderr, /Rollback crosses changes in src\/platform\/migrations\.ts; pass --backup/);
+  assert.match(refused.stderr, new RegExp(`node scripts/rollback-ostrom\\.mjs --sha ${target} --backup /absolute/path/to/pre-release\\.bak`));
   assert.equal(head(), current);
   assert.equal(existsSync(restarted), false);
   assert.deepEqual(snapshots(), []);
