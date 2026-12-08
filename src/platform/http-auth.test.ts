@@ -316,6 +316,7 @@ test("HTTP enforces bearer scopes, keeps authority private, and audits writes by
     ["POST", "/v1/decisions/sample/answer"], ["POST", "/v1/decisions/sample/supersede"],
     ["POST", "/v1/lanes"], ["PUT", "/v1/lanes/example"], ["PUT", "/v1/lanes/example/roster"],
     ["POST", "/v1/lanes/example/move"],
+    ["POST", "/v1/managers/example/pause"], ["POST", "/v1/managers/example/resume"],
     ["POST", "/v1/m4/hosts/pair/start"], ["GET", "/v1/m4/audit"],
     ["GET", "/v1/unknown"],
   ] as const) {

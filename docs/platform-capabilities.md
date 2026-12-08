@@ -6,10 +6,10 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 
 | Interface | Coverage | Scoped rows |
 | --- | ---: | ---: |
-| CLI | 73/73 | 40 |
-| Operator MCP | 62/62 | 51 |
-| HTTP API | 110/110 | 3 |
-| UI | 54/96 | 17 |
+| CLI | 75/75 | 40 |
+| Operator MCP | 62/62 | 53 |
+| HTTP API | 112/112 | 3 |
+| UI | 54/98 | 17 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, the configured SSH transport, or authenticated loopback HTTP.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
@@ -171,6 +171,8 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | CAP-111 | Messages | `message_send` | write | `lane_owner` | Send a durable lane inbox message. | `message send --to <lane-slug> --kind <kind> [--re <id>] [--eta <ISO-8601>] [--client-request-id <key>] [--body <text>]` | `message_send` | `POST /v1/messages/send` | planned_p2 |
 | CAP-112 | Messages | `message_ack` | write | `lane_owner` | Acknowledge a lane inbox message. | `message ack <id>` | `message_ack` | `POST /v1/messages/:id/ack` | planned_p2 |
 | CAP-113 | Messages | `message_list` | read | `authenticated_reader` | List lane inbox messages. | `message list [--inbox] [--unread] [--lane <slug>] [--status queued\|leased\|acked\|dead] [--limit <N>]` | `message_list` | `GET /v1/messages` | planned_p2 |
+| CAP-114 | Messages | `manager_pause` | write | `operator_socket` | Pause inbox routing for a lane and wait for its in-flight sends to settle. | `manager pause <slug> [--json]` | E24 | `POST /v1/managers/:slug/pause` | planned_p2 |
+| CAP-115 | Messages | `manager_resume` | write | `operator_socket` | Resume inbox routing for a lane. | `manager resume <slug> [--json]` | E24 | `POST /v1/managers/:slug/resume` | planned_p2 |
 
 ## External OAuth MCP tools
 
@@ -239,3 +241,4 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | E21 | Task ETA producer | Task ETA writes and reports are available through the CLI and HTTP API. |
 | E22 | Shadow identity | Key administration and shadow reporting use the HTTP API. |
 | E23 | Roster snapshot transport | Sync clients use raw HTTP response bytes and conditional reads. |
+| E24 | Manager inbox routing controls | Pausing and resuming inbox routing require direct operator access to the private socket. |

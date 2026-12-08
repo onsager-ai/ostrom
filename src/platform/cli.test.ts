@@ -38,6 +38,43 @@ async function cli(argv: string[], input?: string, run = runPlatformCli,
   return { code, stdout, stderr };
 }
 
+test("manager pause and resume use the daemon socket and report errors", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-manager-cli-"));
+  const socketPath = join(directory, "api.sock");
+  const dbPath = join(directory, "direct.db");
+  const store = PlatformStore.open(":memory:");
+  const env = { XDG_STATE_HOME: directory, XDG_CONFIG_HOME: directory, OSTROM_INBOX_ROUTER_ENABLED: "1" };
+  const server = await startPlatformApiServer({ store, socketPath, env });
+  t.after(async () => {
+    await server.close();
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  store.createLane({ slug: "alpha", name: "Alpha" });
+  const run = (...args: string[]) => cli(["--socket", socketPath, "manager", ...args], undefined, runOstromCli, { env });
+  for (const action of ["pause", "resume"]) {
+    const paused = action === "pause";
+    const expected = paused
+      ? { slug: "alpha", paused: true, settled: true, pausedSlugs: ["alpha"] }
+      : { slug: "alpha", paused: false, pausedSlugs: [] };
+    const json = await run(action, "alpha", "--json");
+    assert.equal(json.code, 0, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout), expected);
+    const plain = await run(action, "alpha");
+    assert.deepEqual(plain, { code: 0, stderr: "", stdout: paused
+      ? "Paused inbox routing for alpha. In-flight sends settled.\n" : "Resumed inbox routing for alpha.\n" });
+    const missing = await run(action, "missing");
+    assert.equal(missing.code, 1);
+    assert.equal(missing.stdout, "");
+    assert.match(missing.stderr, /lane missing not found/);
+    const direct = await cli(["--db", dbPath, "manager", action, "alpha"], undefined, runOstromCli, { env });
+    assert.equal(direct.code, 2);
+    assert.equal(direct.stdout, "");
+    assert.match(direct.stderr, /requires the platform daemon's Unix socket/);
+  }
+  assert.equal(existsSync(dbPath), false);
+});
+
 test("roster snapshot CLI buffers exact bytes and bounds responses and time", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-roster-cli-"));
   const socket = join(directory, "api.sock");

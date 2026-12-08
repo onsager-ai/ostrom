@@ -1412,6 +1412,34 @@ test("the Unix socket is private, and the decision API returns 201, 404, and 409
   assert.equal((await client.request<Decision>("POST", "/v1/decisions/replacement/decide", answer)).status, "approved");
 });
 
+test("manager inbox controls on the Unix socket report the current paused lanes", async (t) => {
+  const { store, socketPath, client } = await fixture(t, undefined, { OSTROM_INBOX_ROUTER_ENABLED: "1" });
+  store.createLane({ slug: "alpha", name: "Alpha" });
+  store.createLane({ slug: "beta", name: "Beta" });
+
+  for (const action of ["pause", "resume"]) {
+    await assert.rejects(client.request("POST", `/v1/managers/missing/${action}`), { status: 404, code: "not_found" });
+  }
+  for (const [slug, pausedSlugs] of [["beta", ["beta"]], ["alpha", ["alpha", "beta"]]] as const) {
+    const response = await rawRequest(socketPath, "POST", `/v1/managers/${slug}/pause`, {});
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.data, { slug, paused: true, settled: true, pausedSlugs });
+  }
+  const response = await rawRequest(socketPath, "POST", "/v1/managers/alpha/resume", {});
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.data, { slug: "alpha", paused: false, pausedSlugs: ["beta"] });
+});
+
+test("manager inbox controls reject writes when the router is inactive", async (t) => {
+  const { store, client } = await fixture(t, undefined, {});
+  store.createLane({ slug: "alpha", name: "Alpha" });
+  for (const action of ["pause", "resume"]) {
+    await assert.rejects(client.request("POST", `/v1/managers/alpha/${action}`), {
+      status: 409, code: "lane_inbox_router_inactive",
+    });
+  }
+});
+
 test("the Unix server rejects public and symlinked socket parents before it binds", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-api-parent-"));
   const store = PlatformStore.open(":memory:");

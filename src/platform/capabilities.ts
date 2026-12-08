@@ -29,6 +29,7 @@ export const scopedExceptions = {
   E21: { surface: "Task ETA producer", reason: "Task ETA writes and reports are available through the CLI and HTTP API." },
   E22: { surface: "Shadow identity", reason: "Key administration and shadow reporting use the HTTP API." },
   E23: { surface: "Roster snapshot transport", reason: "Sync clients use raw HTTP response bytes and conditional reads." },
+  E24: { surface: "Manager inbox routing controls", reason: "Pausing and resuming inbox routing require direct operator access to the private socket." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
@@ -119,6 +120,7 @@ const identityApiOnly: ScopedException = { exception: "E22", reason: scopedExcep
 const identityUi = { status: "not_applicable", ...identityApiOnly } as const;
 const snapshotTransport: ScopedException = { exception: "E23", reason: scopedExceptions.E23.reason };
 const snapshotUi = { status: "not_applicable", ...snapshotTransport } as const;
+const managerSocketOnly: ScopedException = { exception: "E24", reason: scopedExceptions.E24.reason };
 const plannedUi = { status: "planned_p2", reason: "Dashboard control is outside the initial parity work." } as const;
 
 function cli(command: string, operands: number, flags: string, syntax: string,
@@ -641,6 +643,14 @@ export const capabilities: readonly Capability[] = [
   capability("CAP-113", "message_list", "Messages", "read", "authenticated_reader",
     "List lane inbox messages.", cli("message list", 0, "inbox unread lane status limit", "message list [--inbox] [--unread] [--lane <slug>] [--status queued|leased|acked|dead] [--limit <N>]", { remote: true }),
     { method: "GET", path: "/v1/messages" }, plannedUi, schema({ inbox: bool, unread: bool, lane: str, status: choice(["queued", "leased", "acked", "dead"]), limit: positiveInt })),
+  capability("CAP-114", "manager_pause", "Messages", "write", "operator_socket",
+    "Pause inbox routing for a lane and wait for its in-flight sends to settle.",
+    cli("manager pause", 1, "", "manager pause <slug> [--json]"),
+    { method: "POST", path: "/v1/managers/:slug/pause", writeAudit: "audit_log" }, plannedUi, schema({ slug: str }, ["slug"]), managerSocketOnly),
+  capability("CAP-115", "manager_resume", "Messages", "write", "operator_socket",
+    "Resume inbox routing for a lane.",
+    cli("manager resume", 1, "", "manager resume <slug> [--json]"),
+    { method: "POST", path: "/v1/managers/:slug/resume", writeAudit: "audit_log" }, plannedUi, schema({ slug: str }, ["slug"]), managerSocketOnly),
 ];
 
 interface LifecycleCommand {

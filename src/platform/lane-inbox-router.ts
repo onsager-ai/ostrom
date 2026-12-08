@@ -51,7 +51,13 @@ export function startLaneInboxRouter(store: PlatformStore, config: LaneInboxRout
         }
       })();
       let laneInflight = inflight.get(row.targetLaneSlug); if (!laneInflight) inflight.set(row.targetLaneSlug, laneInflight = new Set());
-      laneInflight.add(done); await done; laneInflight.delete(done); if (!laneInflight.size) inflight.delete(row.targetLaneSlug);
+      laneInflight.add(done);
+      try {
+        await done;
+      } finally {
+        laneInflight.delete(done);
+        if (!laneInflight.size) inflight.delete(row.targetLaneSlug);
+      }
     }
   }
   function wake(): void {
@@ -60,5 +66,12 @@ export function startLaneInboxRouter(store: PlatformStore, config: LaneInboxRout
     running = drainOnce().catch((error) => console.error("Lane inbox drain failed", error)).finally(() => { running = undefined; if (dirty && !abort.signal.aborted) { dirty = false; wake(); } });
   }
   if (config.autoStart !== false) { timer = setInterval(wake, intervalMs); timer.unref(); wake(); }
-  return { wake, drainOnce, pauseLane(slug: string) { paused.add(slug); }, resumeLane(slug: string) { paused.delete(slug); wake(); }, async waitForLaneSettled(slug: string) { await Promise.all([...(inflight.get(slug) ?? [])]); }, async close() { if (timer) clearInterval(timer); abort.abort(); await running; } };
+  return {
+    wake, drainOnce,
+    pauseLane(slug: string) { paused.add(slug); },
+    resumeLane(slug: string) { paused.delete(slug); wake(); },
+    pausedLanes() { return [...paused].sort(); },
+    async waitForLaneSettled(slug: string) { await Promise.all(inflight.get(slug) ?? []); },
+    async close() { if (timer) clearInterval(timer); abort.abort(); await running; },
+  };
 }
