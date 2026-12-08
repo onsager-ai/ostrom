@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const MAX_POLLING_PAYLOAD_BYTES = 500_000;
 const internalTitle = "Approve the mobile release";
@@ -365,6 +366,58 @@ async function costFromHome(page, { phone }) {
   await byLane.getByText(/\d{4}-\d{2}-\d{2} UTC.*daily averages over the prior 7 UTC days/).waitFor();
   await pressBack(page, "browser");
   await at(page, "#home");
+}
+
+async function costRefreshKeepsValue(page, { app, hash, timeZone }) {
+  const sharedChecks = process.env.PWA_GATE_SHARED_UI;
+  fixture(sharedChecks, "Run the PWA gate with its pinned Onsager shared UI checks");
+  const { assertRefreshKeepsValue } = await import(pathToFileURL(sharedChecks).href);
+  const factory = new URL("/v1/factory", app);
+  factory.searchParams.set("range", "7d");
+  if (timeZone !== "UTC") factory.searchParams.set("tz", timeZone);
+  const response = await page.request.get(factory.href);
+  fixture(response.ok(), `Cost fixture returned HTTP ${response.status()}`);
+  const initial = await response.json();
+  fixture(Number.isFinite(initial.todayPricedUsd) && initial.todayPricedUsd > 0,
+    "Cost fixture must have a positive metered spend today");
+  const recovered = { ...initial, todayPricedUsd: initial.todayPricedUsd + 10 };
+  const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+  const unavailable = "#analytics-cost .load-error";
+  await assertRefreshKeepsValue(page, {
+    value: '#analytics-cost [data-drill-target="spend"] .kpi-val',
+    stale: '#analytics-cost .panel-updating:text-is("Stale · live refresh failed")',
+    unavailable,
+    firstValue: usd.format(initial.todayPricedUsd),
+    recoveredValue: usd.format(recovered.todayPricedUsd),
+    initialReply: { json: initial },
+    recoveryReply: { json: recovered },
+    load: {
+      url: factory.href,
+      async start() {
+        if (page.url() === "about:blank") {
+          await page.goto(new URL(hash, app).href, { waitUntil: "commit" });
+          return;
+        }
+        // Remove the earlier snapshot so the reload exercises a first-load failure.
+        await page.evaluate(() => new Promise((resolve, reject) => {
+          const request = indexedDB.deleteDatabase("ostrom-pwa-cache-v1");
+          request.onsuccess = resolve;
+          request.onerror = () => reject(request.error);
+          request.onblocked = () => reject(new Error("Could not clear the Cost snapshot cache"));
+        }));
+        await page.reload({ waitUntil: "commit" });
+      },
+    },
+    refresh: {
+      url: factory.href,
+      async start() {
+        // Advance the dashboard's normal mobile polling or retry timer once.
+        await page.locator("#sync-line[hidden]").waitFor({ state: "attached" });
+        await page.clock.fastForward(30_000);
+      },
+    },
+  });
+  assert.match(await page.locator(unavailable).innerText(), /^Unavailable\b/);
 }
 
 async function lanesAndWorkers(page, { phone }) {
@@ -1322,6 +1375,7 @@ const journeys = [
   ["alert-back", "#home", (page) => alertSheet(page, "back")],
   ["delivery-today", "#home", deliveryToday],
   ["cost-from-home", "#home", costFromHome],
+  ["ui-09-cost-refresh", "#analytics/cost?range=7d", costRefreshKeepsValue],
   ["lanes-workers", "#lanes", lanesAndWorkers],
   ["wave-3-feeds", "#home", wave3Feeds],
   ["v32-surfaces", "#home", v32Surfaces],
@@ -1368,6 +1422,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
   for (const [name, hash, check] of journeys) {
     if (check === keyboardDrillBack ? ![390, 1440].includes(viewport.width) : viewport.width === 1440) continue;
     if (!phone && ["phone-chrome", "mobile-controls"].includes(name)) continue;
+    if (check === costRefreshKeepsValue && viewport.width !== 390) continue;
     const state = { name, browser: browserName, ...viewport, day, timeZone, status: "setup-error" };
     results.push(state);
     let context;
@@ -1380,13 +1435,13 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
         timezoneId: timeZone,
         locale: "en-US",
         baseURL: app.origin,
-        ...(name === "owner-decision-expiry" ? { serviceWorkers: "block" } : {}),
+        ...([ownerDecisionExpiry, costRefreshKeepsValue].includes(check) ? { serviceWorkers: "block" } : {}),
       });
       page = await context.newPage();
       page.setDefaultTimeout(4_000);
       finishPayloads = monitorPollingPayloads(page, app.origin);
       const errors = [];
-      if ([wave3Feeds, v32Surfaces, ownerDecisionExpiry, filterPersistence, homeDrillins].includes(check)) {
+      if ([wave3Feeds, v32Surfaces, ownerDecisionExpiry, filterPersistence, homeDrillins, costRefreshKeepsValue].includes(check)) {
         page.on("pageerror", (error) => errors.push(error.message));
       }
       if (check === wave3Feeds || check === v32Surfaces) {
@@ -1400,12 +1455,17 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
           if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
         });
       }
-      await page.clock.setFixedTime(now);
-      const response = await page.goto(new URL(hash, app).href, { timeout: 8_000 });
-      if (!response?.ok()) throw new Error(`Preview navigation returned HTTP ${response?.status()}`);
+      if (check === costRefreshKeepsValue) {
+        await page.clock.install({ time: now });
+      } else {
+        await page.clock.setFixedTime(now);
+        const response = await page.goto(new URL(hash, app).href, { timeout: 8_000 });
+        if (!response?.ok()) throw new Error(`Preview navigation returned HTTP ${response?.status()}`);
+        state.status = "product-failure";
+        await at(page, hash);
+      }
       state.status = "product-failure";
-      await at(page, hash);
-      await check(page, { day, now, timeZone, phone }, state);
+      await check(page, { app, hash, day, now, timeZone, phone }, state);
       assert.deepEqual(errors, []);
       state.status = "passed";
     } catch (error) {

@@ -34,6 +34,12 @@ PWA_GATE_FIXTURE=$(realpath "$PWA_GATE_FIXTURE")
 if [[ "$PWA_GATE_FIXTURE" != "$recording" ]]; then
   node scripts/pwa-gate/sanitize-fixture.mjs --check "$PWA_GATE_FIXTURE"
 fi
+# Onsager's reviewed owner-screen browser checks (PRs 27 and 28).
+shared_ui_sha=fb60faca321d4a7bf5412dac5168bfc0b06a8ad6
+export PWA_GATE_SHARED_UI="$work/onsager-shared-ui.mjs"
+curl --fail --silent --show-error --location \
+  "https://raw.githubusercontent.com/onsager-ai/onsager/$shared_ui_sha/checks/ui/shared.mjs" \
+  --output "$PWA_GATE_SHARED_UI"
 export PWA_GATE_NOW
 PWA_GATE_NOW=$(jq -er '.capturedAt' "$PWA_GATE_FIXTURE")
 visual_files=$(git diff --name-only "$base_sha" "$candidate_sha" -- src/platform/dashboard.ts src/platform/pwa/ \
