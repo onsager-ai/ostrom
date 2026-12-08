@@ -2856,7 +2856,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   const defaultDigestWindow = () => new Date().getUTCHours() >= 13 ? "13:00Z" : "01:00Z";
   function digestWindowLabel(window, time = Date.now()) {
-    if (window === "weekly") return "weekly";
+    if (window === "weekly") return "Weekly";
     const at = Date.parse(`${utcDay(time)}T${window.slice(0, 5)}:00Z`);
     return timestamp(at).slice(11).replace(/Z$/, " UTC");
   }
@@ -3792,7 +3792,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return { goalsDone: number(today?.completedGoals), prsMerged: number(today?.mergedPrs), cost,
       rangeObservation, hasRangeSpend: Number.isFinite(factory.spend?.pricedUsd),
       costMissingReason: costPerGoalMissingReason(factory.spend),
-      spend: ["Today's spend", spendMoney(todaySpend), spendScope, "#analytics/cost?range=today&target=spend"],
+      spend: ["Today's spend", spendMoney(todaySpend), spendScope, "#analytics/cost?range=today&target=spend", false,
+        factory.spend?.todayObservedAt ?? factory.spend?.observedAt],
       interactions: ["Owner interactions", number(today?.ownerInteractions), "today", "#analytics?range=today&target=interactions"],
       goals: ["Weekly goals hit", percent(goals?.rate), goals?.rate == null ? "No goals due in this range"
         : `${metricRatio(goals.completed, goals.total)} hit`, "#analytics?target=goals"],

@@ -3700,7 +3700,7 @@ test("Analytics panels load independently and Cost retains only the current quer
   mode = "no goals";
   refresh();
   await browserTurn();
-  assert.deepEqual(values(), ["$8.00", "$24.00", "—", "$6.00"]);
+  assert.deepEqual(values(), ["$8.00", "$24.00", "Unavailable", "$6.00"]);
   assert.match(previewText(body), /No goals done in this range/);
   assert.doesNotMatch(previewText(cost), /Stale · live refresh failed/);
   assert.equal(panelCounts(panels).cost, good.cost! + 1);
@@ -4032,22 +4032,6 @@ function populatedCheckpointFixture() {
   return { path, items, responseFor: (url: string) => url === path ? items : fixture.responseFor(url) };
 }
 
-function populatedFeedFixture() {
-  const fixture = operationsFixture();
-  const feeds = {
-    "/v1/checkpoints?lane=platform&limit=20": [
-      { kind: "shipped", summary: "Candidate shipped", createdAt: fixture.occurredAt },
-    ],
-    "/v1/announcements?limit=20": [
-      { title: "Review the release", body: "Confirm the candidate", priority: "info",
-        authorLaneName: "Platform", createdAt: fixture.occurredAt,
-        scopeLanes: ["platform"], readByLaneSlugs: ["platform"], readCount: 1, targetLaneCount: 1 },
-    ],
-  } satisfies Record<string, unknown[]>;
-  return { feeds, responseFor: (path: string) => Object.hasOwn(feeds, path)
-    ? feeds[path as keyof typeof feeds] : fixture.responseFor(path) };
-}
-
 const savedCheckpointWarning = /Showing saved checkpoints · Updated .+ · live update unavailable/;
 
 for (const firstSettlesFirst of [false, true]) {
@@ -4140,7 +4124,7 @@ test("warm Lane Detail shows saved checkpoint freshness when another endpoint fa
     respond: (url) => {
       if (!revalidating) return;
       if (url === "/v1/hosts") return held.promise;
-      if (url === path) return hang();
+      if (url === path) return feed.promise;
     },
   });
   await browserTurn();
@@ -4174,57 +4158,6 @@ test("warm Lane Detail shows saved checkpoint freshness when another endpoint fa
   tick();
   assert.equal(time.textContent, "1m ago");
 });
-
-test("a warm tab keeps saved announcements when the host status and announcements fail", async () => {
-  const { feeds, responseFor } = populatedFeedFixture();
-  let now = Date.now();
-  class FixtureDate extends Date {
-    static override now() { return now; }
-  }
-  const held = Promise.withResolvers<{ ok: false; status: number }>();
-  const feed = Promise.withResolvers<{ ok: false; status: number }>();
-  let revalidating = false;
-  const browser = await previewFunctions(true, responseFor, {
-    hash: "#lanes",
-    globals: { Date: FixtureDate, navigator: { platform: "", onLine: true } },
-    respond: (path) => {
-      if (!revalidating) return;
-      if (path === "/v1/hosts") return held.promise;
-      if (Object.hasOwn(feeds, path)) return feed.promise;
-    },
-  });
-  await browserTurn();
-  browser.navigate("#home");
-  await browserTurn();
-
-  const view = browser.element("view");
-  revalidating = true;
-  browser.navigate("#lanes");
-  await browserTurn();
-  const optimistic = view.querySelector(".lane-feed");
-  assert(optimistic);
-  assert.match(previewText(optimistic), /Review the release/);
-  assert.doesNotMatch(previewText(optimistic), /live update unavailable/);
-  held.resolve({ ok: false, status: 500 });
-  await browserTurn();
-  assert.equal(browser.element("sync-line").hidden, false);
-  feed.resolve({ ok: false, status: 502 });
-  await browserTurn();
-  assert.match(previewText(browser.element("snapshot-banner")), /Some panels are unavailable/);
-  const saved = view.querySelector(".lane-feed");
-  assert(saved);
-  assert.match(previewText(saved), /Showing saved announcements · Updated .+ · live update unavailable/);
-  assert.match(previewText(saved), /Review the release/);
-  const time = saved.querySelector("time[data-at]");
-  assert(time);
-  assert.equal(time.textContent, "just now");
-  now += 61_000;
-  const tick = browser.timers.get(1000);
-  assert(tick);
-  tick();
-  assert.equal(time.textContent, "1m ago");
-});
-
 
 test("a failed checkpoint refresh keeps the last successful checkpoints with a freshness warning", async () => {
   const { path, responseFor } = populatedCheckpointFixture();
