@@ -3833,7 +3833,8 @@ for (const firstSettlesFirst of [false, true]) {
   test(`overlapping dashboard refreshes keep the sync line visible until both settle (${firstSettlesFirst ? "older" : "newer"} first)`, async () => {
     const held: Array<ReturnType<typeof Promise.withResolvers<object>>> = [];
     let holdRefreshes = false;
-    const browser = await previewFunctions(true, undefined, {
+    const responseFor = navigationFixture();
+    const browser = await previewFunctions(true, responseFor, {
       hash: "#home",
       respond: (path) => {
         if (!holdRefreshes || !path.startsWith("/v1/dashboard")) return undefined;
@@ -3850,8 +3851,9 @@ for (const firstSettlesFirst of [false, true]) {
     assert.equal(held.length, 2);
     assert.equal(browser.element("sync-line").hidden, false);
 
-    const response = () => ({ ok: true, status: 200, type: "basic", headers: new Headers({ "content-type": "application/json" }),
-      json: () => ({ generatedAt: new Date().toISOString(), sourceFreshness: [] }) });
+    const response = () => ({ ok: true, status: 200, type: "basic",
+      headers: new Headers({ "content-type": "application/json; charset=utf-8", "x-ostrom-cache-scope": accessCacheScope }),
+      json: () => responseFor("/v1/dashboard", {}) });
     held[firstSettlesFirst ? 0 : 1]!.resolve(response());
     await browserTurn();
     assert.equal(browser.element("sync-line").hidden, false);
