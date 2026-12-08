@@ -10,6 +10,7 @@ import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wir
 import { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 export { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
+import { validateCheckpointWriteInput } from "./checkpoint-validation.ts";
 import { getDecision as readDecision, listDecisions as readDecisions } from "./decisions-store.ts";
 import { assertGroupMessageAllowed, evaluateStoreGroupMessagePolicy, isDelegatedWorkerThread } from "./group-policy.ts";
 import { ackLaneInboxMessage as ackInboxRow, enqueueLaneInboxMessage as enqueueInboxRow, enqueueSystemDecisionNotice as enqueueSystemNoticeRow, leaseNextLaneInboxMessage as leaseInboxRow, listLaneInboxMessages as listInboxRows, pruneExpiredLaneInboxBodies as pruneInboxBodies, recordLaneInboxQueuedReceipt as recordInboxReceipt, releaseLaneInboxLease as releaseInboxLease } from "./lane-inbox.ts";
@@ -3581,22 +3582,19 @@ export class PlatformStore {
     return matches[0]!;
   }
 
-  addCheckpointAsOwner(callerThread: string, { kind, summary, evidence, refId, laneSlug }: AddCheckpointInput & { laneSlug?: string }): LaneCheckpoint {
+  addCheckpointAsOwner(callerThread: string, input: AddCheckpointInput & { laneSlug?: string }): LaneCheckpoint {
     return this.transaction(() => {
-      const lane = laneSlug === undefined ? this.laneForOwnerThread(callerThread)
-        : this.assertLaneOwnerThread(laneSlug, callerThread);
-      choice(kind, checkpointKinds, "kind");
-      nonEmpty(summary, "summary");
-      const trimmedSummary = summary.trim();
-      if (trimmedSummary.length > 1000) throw new PlatformValidationError("summary must be at most 1000 characters");
-      optionalText(refId, "refId");
-      const ref = refId?.trim() || null;
-      if (ref !== null && ref.length > 120) throw new PlatformValidationError("refId must be at most 120 characters");
+      const { kind, summary, refId, evidenceJson } = validateCheckpointWriteInput(callerThread, input);
+      const lane = input.laneSlug === undefined ? this.laneForOwnerThread(callerThread)
+        : this.assertLaneOwnerThread(input.laneSlug, callerThread);
+      if (callerThread.includes("/") && (lane.ownerAgentId === null
+        || this.getAgent(lane.ownerAgentId)?.externalRef !== callerThread)) {
+        throw new PlatformForbiddenError("callerThread does not match the registered owner environment and thread");
+      }
       const id = newId("chk");
       const createdAt = this.now();
       this.db.prepare(`INSERT INTO lane_checkpoints (id, lane_id, kind, summary, evidence_json, ref_id, actor_thread, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, lane.id, kind, trimmedSummary,
-        evidence === undefined ? null : encode(evidence, "evidence"), ref, callerThread, createdAt);
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, lane.id, kind, summary, evidenceJson, refId, callerThread, createdAt);
       return checkpointFromRow(this.write<CheckpointRow>(`SELECT ${checkpointColumns}
         FROM lane_checkpoints c JOIN lane l ON l.id = c.lane_id WHERE c.id = ?`, id));
     });
