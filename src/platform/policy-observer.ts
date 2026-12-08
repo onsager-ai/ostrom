@@ -70,9 +70,13 @@ interface HealthOptions {
   readSpend?: SpendSummaryReader;
 }
 
-export function readPlatformHealth(store: PlatformStore, {
-  now, stallIdleMinutes = 30, tokenWarnDays = 7, zone = calendarZone(), readSpend,
-}: HealthOptions) {
+export function readPlatformHealth(store: PlatformStore, options: HealthOptions) {
+  return { ...readPlatformHealthBase(store, options), ...readBudgetsAndSpend(store, options.now, options.readSpend) };
+}
+
+export function readPlatformHealthBase(store: PlatformStore, {
+  now, stallIdleMinutes = 30, tokenWarnDays = 7, zone = calendarZone(),
+}: Omit<HealthOptions, "readSpend">) {
   const timestamp = new Date(now).getTime();
   const hosts = store.listT3HostStates();
   const activeRuns = store.listLiveRuns();
@@ -112,7 +116,6 @@ export function readPlatformHealth(store: PlatformStore, {
     githubPrs: store.listHealthGitHubPrChecks(new Date(timestamp - 7 * 86_400_000).toISOString()),
     mergedPrsToday: store.listGitHubMergesToday(new Date(now).toISOString(), zone),
     policyAlerts: store.listOpenPolicyEvents(),
-    ...readBudgetsAndSpend(store, now, readSpend),
     waits: store.listOpenT3Waits(),
     unhealthyHosts: hosts.filter((host) => ["stale", "disconnected", "auth_expired"].includes(host.connectionState)),
     pendingOwnerDecisions: pending.filter((decision) => decision.authority === "owner"),

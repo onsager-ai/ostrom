@@ -900,6 +900,10 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     case "github-pr list": {
       const query = { state: optional("state") ?? "open", lane: optional("lane"), limit: optional("limit") ?? "50" };
       if (command === "pr list") {
+        const requestedLimit = Number(query.limit);
+        if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 200) {
+          throw new UsageError("--limit must be an integer from 1 to 200");
+        }
         const data = await call("GET", withQuery("/v1/prs", query)) as T3ThreadPr[];
         return { data, text: tsv([["Repo", "#", "State", "Thread", "Title"],
           ...data.map(({ repository, number, state, threadId, title }) => [repository, number, state, threadId, title])]) };
