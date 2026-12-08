@@ -230,10 +230,10 @@ test("CLI send, inbox list and ack use authenticated environment and thread flag
   let output = "";
   const io = (thread: string) => ({ env: { T3CODE_ENVIRONMENT_ID: "env", T3CODE_THREAD_ID: thread }, stdin: Readable.from([]), stdout: { write: (value: string | Buffer) => { output += value.toString(); } } });
   const sent = await runPlatformCli(["--db", path, "--json", "message", "send", "--to", "beta", "--kind", "work_request", "--body", "cli", "--client-request-id", "cli-1"], io("alpha-thread"));
-  assert.equal(sent, 0); const response = JSON.parse(output) as { data: { message: { id: string } } }; output = "";
-  assert.equal(response.data.message.id.length > 0, true);
+  assert.equal(sent, 0); const response = JSON.parse(output) as { message: { id: string } }; output = "";
+  assert.equal(response.message.id.length > 0, true);
   const listed = await runPlatformCli(["--db", path, "--json", "message", "list", "--inbox", "--unread"], io("beta-thread"));
   assert.equal(listed, 0); assert.match(output, /cli-1/); output = "";
-  const acked = await runPlatformCli(["--db", path, "--json", "message", "ack", response.data.message.id], io("beta-thread"));
+  const acked = await runPlatformCli(["--db", path, "--json", "message", "ack", response.message.id], io("beta-thread"));
   assert.equal(acked, 0); assert.match(output, /"status":"acked"/);
 });
