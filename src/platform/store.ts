@@ -3661,7 +3661,8 @@ export class PlatformStore {
     return Array.from(countsByBucket(rows, (bucket) => zone.day(Date.parse(bucket))), ([day, count]) => ({ day, count }));
   }
 
-  upsertOwnerInteractionRollup({ hostId, coverageStartAt, latestInteractionAt, days, hours }: OwnerInteractionRollupInput): OwnerInteractionRollupInput {
+  upsertOwnerInteractionRollup({ hostId, coverageStartAt, latestInteractionAt, days, hours }: OwnerInteractionRollupInput,
+    replaceFromDay?: string): OwnerInteractionRollupInput {
     nonEmpty(hostId, "hostId");
     const coverageStart = coverageStartAt == null ? null : isoTimestamp(coverageStartAt, "coverageStartAt");
     const latestInteraction = latestInteractionAt == null ? null : isoTimestamp(latestInteractionAt, "latestInteractionAt");
@@ -3691,7 +3692,7 @@ export class PlatformStore {
         VALUES (?, ?, ?, ?) ON CONFLICT (host_id) DO UPDATE SET coverage_start_at = excluded.coverage_start_at,
           latest_interaction_at = excluded.latest_interaction_at, last_synced_at = excluded.last_synced_at`)
         .run(hostId, coverageStart, latestInteraction, now);
-      this.db.prepare("DELETE FROM owner_interaction_rollup WHERE host_id = ?").run(hostId);
+      this.db.prepare("DELETE FROM owner_interaction_rollup WHERE host_id = ? AND day >= ?").run(hostId, replaceFromDay ?? "");
       const insert = this.db.prepare(`INSERT INTO owner_interaction_rollup
         (host_id, day, typed_messages, card_answers, card_prompts, secret_prompts, secret_saved, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);

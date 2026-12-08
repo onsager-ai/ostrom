@@ -8,6 +8,7 @@ import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -626,7 +627,7 @@ esac
   assert.equal(failure.stdout, "");
 });
 
-test("the CLI entry point serves the requested database and shuts down on SIGTERM", async (t) => {
+test("the daemon serves requests during initial owner interaction collection and shuts down on SIGTERM", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-serve-"));
   const dbPath = join(directory, "platform.sqlite");
   const socketPath = join(directory, "api.sock");
@@ -637,7 +638,8 @@ test("the CLI entry point serves the requested database and shuts down on SIGTER
   native.exec(`CREATE TABLE orchestration_v2_projection_messages (role TEXT, created_at TEXT, payload_json TEXT);
     INSERT INTO orchestration_v2_projection_messages VALUES ('user', '2026-11-27T12:00:00.000Z',
       '{"createdBy":"user","creationSource":"web"}')`);
-  native.close();
+  native.exec("BEGIN EXCLUSIVE");
+  t.after(() => native.close());
   const store = PlatformStore.open(dbPath);
   store.upsertT3HostState({ hostId: "east", label: "East", mcpUrl: "https://t3.example/mcp",
     originNamespace: null, connectionState: "connected" });
@@ -669,7 +671,15 @@ test("the CLI entry point serves the requested database and shuts down on SIGTER
   const client = new PlatformApiClient(socketPath);
   const lane = await client.request<Lane>("POST", "/v1/lanes", { slug: "platform", name: "Platform" });
   assert.deepEqual(await client.request("GET", "/v1/github/prs"), []);
-  const summary = await client.request<ReturnType<PlatformStore["readOwnerInteractionSummary"]>>("GET", "/v1/owner-interactions");
+  const readSummary = () => client.request<ReturnType<PlatformStore["readOwnerInteractionSummary"]>>("GET", "/v1/owner-interactions");
+  let summary = await readSummary();
+  assert.deepEqual(summary.sources, []);
+  native.exec("COMMIT");
+  const deadline = Date.now() + 5_000;
+  while (summary.sources.length === 0 && Date.now() < deadline) {
+    await delay(20);
+    summary = await readSummary();
+  }
   assert.equal(summary.sources[0]?.hostId, "local");
   assert.equal(summary.days[0]?.typedMessages, 1);
   assert.equal((await client.request<{ status: string }>("GET", "/v1/spend/summary")).status, "unavailable");

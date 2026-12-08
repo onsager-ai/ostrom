@@ -5,13 +5,14 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import { PlatformApiClient, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
-import { readNativeT3OwnerInteractions } from "./owner-interactions.ts";
+import { readNativeT3OwnerInteractions, readNativeT3OwnerInteractionsAsync } from "./owner-interactions.ts";
 import { PlatformStore } from "./store.ts";
 
-test("native T3 owner interaction collection returns daily history and the latest 35 days of hourly counts", (t) => {
+test("native T3 owner interaction collection returns daily history and the latest 35 days of hourly counts", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ostrom-native-t3-"));
   const path = join(dir, "statev2.sqlite");
   const db = new DatabaseSync(path);
@@ -52,7 +53,19 @@ test("native T3 owner interaction collection returns daily history and the lates
   item.run("secret_request", JSON.stringify({ startedAt: second, completedAt: second, secretStatus: "cancelled" }));
   item.run("secret_request", JSON.stringify({ startedAt: second }));
   item.run("other", JSON.stringify({ startedAt: early, completedAt: early, secretStatus: "saved" }));
-  const { hours, ...rollup } = readNativeT3OwnerInteractions(path, "local", new Date("2026-11-29T01:10:00Z"));
+  const exec = DatabaseSync.prototype.exec;
+  const execMock = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+    exec.call(this, sql);
+    if (sql.startsWith("PRAGMA query_only")) {
+      assert.equal(this.prepare("PRAGMA query_only").get()?.["query_only"], 1);
+      assert.equal(this.prepare("PRAGMA busy_timeout").get()?.["timeout"], 3000);
+      assert.equal(this.prepare("PRAGMA cache_size").get()?.["cache_size"], -2000);
+      assert.equal(this.prepare("PRAGMA mmap_size").get()?.["mmap_size"], 0);
+    }
+  });
+  const now = new Date("2026-11-29T01:10:00Z");
+  const { hours, ...rollup } = readNativeT3OwnerInteractions(path, "local", now);
+  assert(execMock.mock.calls.some(({ arguments: [sql] }) => sql.startsWith("PRAGMA query_only")));
   assert.deepEqual(rollup, {
     hostId: "local", coverageStartAt: old, latestInteractionAt: last, days: [
       { day: "2026-10-20", typedMessages: 1, cardAnswers: 0, cardPrompts: 0, secretPrompts: 0, secretSaved: 0 },
@@ -74,6 +87,47 @@ test("native T3 owner interaction collection returns daily history and the lates
     { hourUtc: "2026-11-29T00", typedMessages: 0, cardAnswers: 0, cardPrompts: 0, secretPrompts: 0, secretSaved: 1 },
   ]);
   assert.doesNotMatch(JSON.stringify({ rollup, hours }), /message fixture|choice|placeholder/);
+  assert.deepEqual(await readNativeT3OwnerInteractionsAsync(path, "local", new AbortController().signal, now), { ...rollup, hours });
+});
+
+test("incremental owner interaction rollups keep historical days and replace complete rescanned days", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-owner-window-"));
+  const path = join(dir, "statev2.sqlite");
+  const db = new DatabaseSync(path);
+  const now = new Date("2026-11-29T01:10:00Z");
+  const store = PlatformStore.open(":memory:", { now: () => now.toISOString() });
+  t.after(() => { store.close(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+  db.exec("CREATE TABLE orchestration_v2_projection_messages (role TEXT, created_at TEXT, payload_json TEXT)");
+  const insert = db.prepare("INSERT INTO orchestration_v2_projection_messages VALUES ('user', ?, ?)");
+  const typed = '{"createdBy":"user","creationSource":"web"}';
+  insert.run("2026-10-20T00:00:00.000Z", typed);
+  insert.run("2026-11-28T00:00:00.000Z", typed);
+  const first = store.upsertOwnerInteractionRollup(readNativeT3OwnerInteractions(path, "local", now));
+  db.exec("DELETE FROM orchestration_v2_projection_messages WHERE created_at >= '2026-11-28'");
+  insert.run("2026-11-29T00:20:00.000Z", typed);
+  const recent = await readNativeT3OwnerInteractionsAsync(path, "local", new AbortController().signal, now,
+    { sinceIso: "2026-11-28T00:00:00.000Z", earlierCoverageStartAt: first.coverageStartAt ?? null });
+  assert.deepEqual(recent.days.map(({ day }) => day), ["2026-11-29"]);
+  assert.equal(recent.coverageStartAt, first.coverageStartAt);
+  assert.equal(recent.latestInteractionAt, "2026-11-29T00:20:00.000Z");
+  assert.equal(recent.hours?.[0]?.hourUtc, "2026-11-28T00");
+  assert.equal(recent.hours?.[0]?.typedMessages, 0);
+  store.upsertOwnerInteractionRollup(recent, "2026-11-28");
+  assert.deepEqual(store.readOwnerInteractionSummary().days.map(({ day, typedMessages }) => [day, typedMessages]),
+    [["2026-10-20", 1], ["2026-11-29", 1]]);
+});
+
+test("aborting an in-flight owner interaction collection stops the SQLite child", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-owner-abort-"));
+  const path = join(dir, "statev2.sqlite");
+  const db = new DatabaseSync(path);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  db.exec("CREATE TABLE orchestration_v2_projection_messages (role TEXT, created_at TEXT, payload_json TEXT); BEGIN EXCLUSIVE");
+  const controller = new AbortController();
+  const aborted = assert.rejects(readNativeT3OwnerInteractionsAsync(path, "local", controller.signal), { name: "AbortError" });
+  await setImmediate();
+  controller.abort();
+  await aborted;
 });
 
 const reviewSha = "0123456789abcdef0123456789abcdef01234567";
