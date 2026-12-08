@@ -1062,7 +1062,7 @@ async function serve(dbPath: string, socketPath: string, hosts: readonly Platfor
         observe();
         const now = Date.now();
         const updates: Promise<void>[] = [];
-        if (now >= nextOwnerInteractionPoll) {
+        if (factory.ownerInteractionPollIntervalMs > 0 && now >= nextOwnerInteractionPoll) {
           nextOwnerInteractionPoll = now + factory.ownerInteractionPollIntervalMs;
           updates.push(collectLocalOwnerInteractions(store, factory, signal, ownerInteractionBounds)
             .then((bounds) => { ownerInteractionBounds = bounds; }));

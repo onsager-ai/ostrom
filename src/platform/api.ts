@@ -430,22 +430,36 @@ export async function dispatchPlatformRequest(
   const identity: RequestIdentity = { interface: "http",
     ...(options.observeIdentity === undefined ? {} : { observeIdentity: options.observeIdentity }),
     ...(options.httpTokenId === undefined ? {} : { tokenId: options.httpTokenId }) };
-  if (options.httpToken?.lane !== undefined || options.httpToken?.ownerHost !== undefined) {
-    let lane = options.httpToken.lane === undefined ? null : store.getLaneBySlug(options.httpToken.lane);
-    if (options.httpToken.ownerHost !== undefined) {
+  const token = options.httpToken;
+  const laneWrite = token !== undefined && loopbackAccess(method, path) === "lane-write";
+  const route = path.split("?", 1)[0]!;
+  const messageRead = method === "GET" && route === "/v1/messages";
+  if ((laneWrite || messageRead) && (token?.lane !== undefined || token?.ownerHost !== undefined)) {
+    let lane = token.lane === undefined ? null : store.getLaneBySlug(token.lane);
+    const ownerHost = token.ownerHost;
+    if (ownerHost !== undefined) {
       const readHeader = (name: string) => {
         const values = Object.entries(options.headers ?? {}).flatMap(([key, value]) => key.toLowerCase() !== name || value === undefined ? [] : typeof value === "string" ? [value] : value);
         if (values.length > 1) throw new PlatformApiError(403, "authenticated caller thread is required", "caller_identity_required");
         return values[0]?.trim();
       };
       const reqThread = readHeader("x-ostrom-caller-thread");
-      const reqEnv = readHeader("x-ostrom-caller-environment");
-      if (!reqThread) throw new PlatformApiError(403, "authenticated caller thread is required", "caller_identity_required");
-      lane = store.listLanes().find((item) => item.status === "active" && item.ownerHost === options.httpToken!.ownerHost && item.ownerThreadId === reqThread && (reqEnv === undefined || item.ownerEnvId === reqEnv)) ?? null;
-      if (lane?.role === "chief_pm" || lane?.slug === "chief-of-staff") lane = null;
+      if (reqThread) {
+        const reqEnv = readHeader("x-ostrom-caller-environment");
+        lane = store.listLanes().find((item) => item.status === "active" && item.ownerHost === ownerHost && item.ownerThreadId === reqThread && (reqEnv === undefined || item.ownerEnvId === reqEnv)) ?? null;
+        if (lane?.role === "chief_pm" || lane?.slug === "chief-of-staff") lane = null;
+      } else if (laneWrite) {
+        throw new PlatformApiError(403, "authenticated caller thread is required", "caller_identity_required");
+      }
     }
-    if (lane === null || lane.status !== "active" || !lane.ownerThreadId || !lane.ownerEnvId) throw new PlatformApiError(403, "Bound lane is not active or missing registered thread identity");
-    identity.thread = lane.ownerThreadId; identity.environment = lane.ownerEnvId; identity.actor = lane.ownerThreadId; identity.boundLaneSlug = lane.slug;
+    if (lane?.status === "active" && lane.ownerThreadId && lane.ownerEnvId) {
+      identity.thread = lane.ownerThreadId;
+      identity.environment = lane.ownerEnvId;
+      identity.actor = lane.ownerThreadId;
+      identity.boundLaneSlug = lane.slug;
+    } else if (laneWrite) {
+      throw new PlatformApiError(403, "Bound lane is not active or missing registered thread identity");
+    }
   }
   const inputs = readouts ?? (options.env === undefined ? defaultReadouts
     : { ...defaultReadouts, readHostMetrics: hostMetricsReader(options.env) });

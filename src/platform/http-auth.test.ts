@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
 import { request } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -10,8 +12,10 @@ import { test, type TestContext } from "node:test";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
-import { createHttpToken, parseHttpApiUrl } from "./http-tokens.ts";
+import { createHttpToken, parseHttpApiUrl, type TokenBindings } from "./http-tokens.ts";
+import type { EnqueueLaneInboxResult, LaneInboxMessage } from "./lane-inbox.ts";
 import { PlatformStore } from "./store.ts";
+import type { Goal, LaneCheckpoint, PeersMarkdownResponse } from "./types.ts";
 
 function fixture(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-http-"));
@@ -41,6 +45,153 @@ function privateFile(path: string, content: string) {
 function expectsStatus(status: number) {
   return (error: unknown) => error instanceof PlatformApiError && error.status === status;
 }
+
+async function boundClient(t: TestContext, scopes: string, bindings: TokenBindings) {
+  const { start, tokens, socketPath, clientFile, store } = fixture(t);
+  privateFile(clientFile, createHttpToken(tokens, "bound-client", scopes, bindings).token);
+  const { httpUrl } = await start("127.0.0.1:0", tokens);
+  assert(httpUrl);
+  return { client: new PlatformApiClient(socketPath, { apiUrl: httpUrl, tokenFile: clientFile }), store };
+}
+
+function seedInboxLanes(store: PlatformStore) {
+  store.createLane({ slug: "chief-lane", name: "Chief", role: "chief_pm", ownerHost: "host-a",
+    ownerEnvId: "env-a", ownerThreadId: "thread-chief" });
+  const caller = { thread: "thread-chief", environmentId: "env-a" };
+  const lane = store.createLane({ slug: "example-lane", name: "Example", ownerHost: "host-a",
+    ownerEnvId: "env-a", ownerThreadId: "thread-a", group: "background" }, undefined, caller);
+  store.createLane({ slug: "other-lane", name: "Other", ownerHost: "host-b",
+    ownerEnvId: "env-b", ownerThreadId: "thread-b", group: "background" }, undefined, caller);
+  return lane;
+}
+
+test("lane-bound HTTP tokens derive the lane owner for writes and inbox reads", async (t) => {
+  const { client, store } = await boundClient(t, "read,lane-write", { lane: "example-lane" });
+  assert.deepEqual(await client.request("GET", "/v1/health"), { ok: true });
+  const lane = seedInboxLanes(store);
+
+  const checkpoint = { kind: "ack", summary: "Received" };
+  const saved = await client.request<LaneCheckpoint>("POST", "/v1/checkpoints/self", { ...checkpoint, laneSlug: lane.slug });
+  assert.equal(saved.laneId, lane.id);
+  assert.equal(saved.actorThread, "thread-a");
+  for (const target of [{ laneSlug: "other-lane" }, { callerThread: "thread-b" }]) {
+    await assert.rejects(client.request("POST", "/v1/checkpoints/self", { ...checkpoint, ...target }), expectsStatus(403));
+  }
+
+  const goal = { statement: "Ship the release", metricName: "Releases", metricTarget: 1 };
+  const ownerGoal = { ...goal, action: "set" };
+  const result = await client.request<{ goal: Goal }>("POST", "/v1/lanes/example-lane/goal/self", ownerGoal);
+  assert.equal(result.goal.laneId, lane.id);
+  await assert.rejects(client.request("POST", "/v1/lanes/other-lane/goal/self", ownerGoal), expectsStatus(403));
+  await assert.rejects(client.request("PUT", "/v1/lanes/other-lane/goal", goal), expectsStatus(403));
+  await assert.rejects(client.request("POST", "/v1/lanes/example-lane/move", { to: "t3:host-b/env-b/thread-b" }),
+    { status: 403, message: "This token cannot access the route over loopback HTTP" });
+
+  const { message: sent } = await client.request<EnqueueLaneInboxResult>("POST", "/v1/messages/send", {
+    to: "other-lane", kind: "work_request", body: "Review the release",
+  });
+  assert.equal(sent.senderLaneSlug, lane.slug);
+  const { message: incoming } = store.enqueueLaneInboxMessage({
+    callerEnvironment: "env-b", callerThread: "thread-b", to: lane.slug, kind: "work_request", body: "Review the notes",
+  });
+  assert.deepEqual(await client.request("GET", "/v1/messages?inbox=true"), [incoming]);
+  const acked = await client.request<LaneInboxMessage>("POST", `/v1/messages/${incoming.id}/ack`);
+  assert.equal(acked.status, "acked");
+  await assert.rejects(client.request("POST", `/v1/messages/${sent.id}/ack`), expectsStatus(403));
+});
+
+test("host-bound HTTP tokens accept headerless reads and restrict writes to enrolled lanes on their host", async (t) => {
+  const { client, store } = await boundClient(t, "read,lane-write", { ownerHost: "host-a" });
+  const lane = seedInboxLanes(store);
+  assert.deepEqual(await client.request("GET", "/v1/health"), { ok: true });
+  const peers = await client.request<PeersMarkdownResponse>("GET", "/v1/roster/peers");
+  assert.match(peers.markdown, /Example \| host-a \| env-a \| thread-a/);
+  const checkin = await client.request<{ lanes: unknown[] }>("GET", "/v1/lanes/checkin");
+  assert(checkin.lanes.length > 0);
+
+  const headers = { "x-ostrom-caller-thread": "thread-a" };
+  const checkpoint = { kind: "ack", summary: "Received" };
+  const saved = await client.request<LaneCheckpoint>("POST", "/v1/checkpoints/self", checkpoint, headers);
+  assert.equal(saved.laneId, lane.id);
+  assert.equal(saved.actorThread, "thread-a");
+  const { message } = await client.request<EnqueueLaneInboxResult>("POST", "/v1/messages/send", {
+    to: "other-lane", kind: "work_request", body: "Review the release",
+  }, headers);
+  assert.equal(message.senderLaneSlug, lane.slug);
+  const { message: incoming } = store.enqueueLaneInboxMessage({
+    callerEnvironment: "env-b", callerThread: "thread-b", to: lane.slug, kind: "work_request", body: "Review the notes",
+  });
+  assert.deepEqual(await client.request("GET", "/v1/messages?inbox=true", undefined, headers), [incoming]);
+  assert.deepEqual(await client.request("GET", "/v1/messages?lane=example-lane"), [incoming]);
+
+  for (const thread of ["thread-b", "thread-chief", undefined]) {
+    await assert.rejects(client.request("POST", "/v1/checkpoints/self", checkpoint,
+      thread === undefined ? undefined : { "x-ostrom-caller-thread": thread }), expectsStatus(403));
+  }
+});
+
+test("reminder-sync HTTP tokens can sync and clear only their authorized source", async (t) => {
+  const { client } = await boundClient(t, "reminder-sync", { reminderSources: ["source-a"] });
+  const route = "/v1/reminders/sync";
+  const reminders = [{ key: "review", summary: "Review the notes" }];
+  const result = await client.request<ReturnType<PlatformStore["syncDigestReminders"]>>("POST", route,
+    { source: "source-a", reminders });
+  assert.equal(result.source, "source-a");
+  assert.equal(result.reminders.length, 1);
+  await assert.rejects(client.request("POST", route, { source: "source-b", reminders }), expectsStatus(403));
+  await assert.rejects(client.request("GET", "/v1/health"), expectsStatus(403));
+  await assert.rejects(client.request("POST", "/v1/checkpoints/self", { kind: "ack", summary: "Received" }), expectsStatus(403));
+  assert.deepEqual(await client.request("POST", route, { source: "source-a", reminders: [] }),
+    { source: "source-a", reminders: [], resolvedCount: 1 });
+});
+
+test("owner-interactions-write HTTP tokens can publish rollups only for their authorized host", async (t) => {
+  const { client } = await boundClient(t, "owner-interactions-write", { ownerInteractionHosts: ["host-a"] });
+  const route = "/v1/owner-interactions/rollups";
+  const now = new Date().toISOString();
+  const rollup = { hostId: "host-a", coverageStartAt: now, latestInteractionAt: now,
+    days: [{ day: now.slice(0, 10), typedMessages: 2, cardAnswers: 1, secretPrompts: 1, secretSaved: 0 }] };
+  assert.deepEqual(await client.request("POST", route, rollup), rollup);
+  await assert.rejects(client.request("POST", route, { ...rollup, hostId: "host-b" }), expectsStatus(403));
+});
+
+test("the owner interaction polling flag and environment accept zero without accessing T3 state", async (t) => {
+  const { directory, socketPath } = fixture(t);
+  const nativePath = join(directory, "native.sqlite");
+  const trackedPath = join(directory, "tracked.json");
+  writeFileSync(trackedPath, "[]");
+  const access = t.mock.method(fsPromises, "access");
+  syncBuiltinESMExports();
+  t.after(() => {
+    access.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const run = async (value: string, useFlag: boolean) => {
+    let stderr = "";
+    let started = false;
+    const code = await runPlatformCli(["serve", "--db", ":memory:", "--socket", socketPath,
+      "--t3-state-db", nativePath, "--tracked-repos-file", trackedPath,
+      ...(useFlag ? ["--owner-interaction-poll-ms", value] : [])], {
+      env: { XDG_STATE_HOME: directory, ...(useFlag ? {} : { OSTROM_OWNER_INTERACTION_POLL_MS: value }) },
+      stdout: { write: () => {
+        started = true;
+        setImmediate(() => process.emit("SIGTERM", "SIGTERM"));
+      } },
+      stderr: { write: (chunk) => { stderr += chunk; } },
+    });
+    return { code, started, stderr };
+  };
+  for (const useFlag of [true, false]) {
+    assert.deepEqual(await run("0", useFlag), { code: 0, started: true, stderr: "" });
+    for (const value of ["-1", "1000"]) {
+      const invalid = await run(value, useFlag);
+      assert.equal(invalid.code, 2);
+      assert.equal(invalid.started, false);
+      assert.match(invalid.stderr, /--owner-interaction-poll-ms must be 0 or an integer of at least 30000/);
+    }
+  }
+  assert(!access.mock.calls.some(({ arguments: args }) => args[0] === nativePath));
+});
 
 test("HTTP startup fails closed on non-loopback addresses and unsafe token registries", async (t) => {
   const { start, socketPath, tokens, directory } = fixture(t);
@@ -121,6 +272,7 @@ test("HTTP token scopes require valid bindings and API URLs allow HTTPS", (t) =>
   const { tokens } = fixture(t);
   assert.deepEqual(parseHttpApiUrl("https://api.example.test"), { protocol: "https:", hostname: "api.example.test", port: 443 });
   assert.deepEqual(parseHttpApiUrl("http://[::1]:8123"), { protocol: "http:", hostname: "::1", port: 8123 });
+  assert.deepEqual(parseHttpApiUrl("http://127.0.0.1:80"), { protocol: "http:", hostname: "127.0.0.1", port: 80 });
   for (const url of ["http://example.test:8123", "https://user@example.test", "https://example.test/path", "https://example.test:0"]) assert.throws(() => parseHttpApiUrl(url));
   assert.throws(() => createHttpToken(tokens, "bad", "reminder-sync"), /reminder-sync requires/);
   assert.throws(() => createHttpToken(tokens, "bad", "lane-write", { lane: "a", ownerHost: "host-a" }), /mutually exclusive/);
@@ -298,7 +450,7 @@ test("CLI and stdio MCP use configured HTTP without a database, socket or SSH fa
   assert.deepEqual(JSON.parse(mcp.stdout).result.content, [{ type: "text", text: "[]" }]);
 
   for (const apiUrl of ["http://localhost:1234", "http://127.1:1234", "http://2130706433:1234",
-    "http://127.0.0.1:1234/path", "http://user@127.0.0.1:1234", "https://127.0.0.1:1234"]) {
+    "http://127.0.0.1:1234/path", "http://user@127.0.0.1:1234", "https://api.example.test:0"]) {
     assert.throws(() => new PlatformApiClient(socketPath, { apiUrl, tokenFile: clientFile }), /API URL must be/);
   }
   assert.throws(() => new PlatformApiClient(socketPath, { apiUrl: httpUrl }), /requires an API token file/);

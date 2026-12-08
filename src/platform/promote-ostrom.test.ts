@@ -26,6 +26,8 @@ function fixture(t: TestContext) {
   const blockRestart = join(dir, "block-restart");
   const npmMarker = join(dir, "installs");
   const requests = join(dir, "requests");
+  const systemCalls = join(dir, "systemctl.log");
+  const systemPaths = join(dir, "system-paths.sh");
   mkdirSync(checkout);
   mkdirSync(bin);
 
@@ -54,6 +56,20 @@ printf 'restart\\n' >> "$FIXTURE_MARKER"
 test ! -e "$FIXTURE_BLOCK_RESTART"
 `, { mode: 0o700 });
   writeFileSync(join(bin, "npm"), '#!/bin/sh\nprintf "install\\n" >> "$FIXTURE_NPM_MARKER"\n', { mode: 0o700 });
+  writeFileSync(join(bin, "systemctl"), `#!/bin/sh
+printf '%s\\n' "$*" >> "$FIXTURE_SYSTEM_CALLS"
+test "$1" != --user
+`, { mode: 0o700 });
+  // Map only the system defaults to the disposable fixture.
+  writeFileSync(systemPaths, `
+cd() {
+  [[ "$1" == /opt/ostrom/current ]] && builtin cd -- "$FIXTURE_CHECKOUT"
+}
+python3() {
+  [[ "$1" == - && "$2" == /var/lib/ostrom/platform.sqlite ]] &&
+    command python3 - "$FIXTURE_DATABASE" "$3"
+}
+`);
   // Fetch against disposable refs while exercising the real origin check and all Git operations.
   writeFileSync(join(bin, "git"), `#!/bin/sh
 if [ "$1" = -C ] && [ "$3" = rev-parse ] && [ "$4" = HEAD ] && [ "\${FIXTURE_DEPLOYED_HEAD+x}" = x ]; then
@@ -87,6 +103,7 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
     ...env, PATH: bin + delimiter + process.env.PATH, FIXTURE_GIT: gitBinary, FIXTURE_REMOTE: remote,
     FIXTURE_MARKER: marker, FIXTURE_BLOCK_RESTART: blockRestart, FIXTURE_NPM_MARKER: npmMarker,
     FIXTURE_REQUESTS: requests, FIXTURE_SHA: candidate,
+    FIXTURE_SYSTEM_CALLS: systemCalls, FIXTURE_CHECKOUT: checkout, FIXTURE_DATABASE: database,
   };
   const workflow = (overrides: object = {}) => ({
     id: workflowId, path: ".github/workflows/ci.yml", head_sha: candidate, event: "push", head_branch: "main",
@@ -101,16 +118,18 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
 
   function run({ ciRuns = [workflow()], ciJobs = [job("check"), job("pwa-gate")],
     dryRun = false, explicitSha = true, changedPaths = [], duhemPass, duhemPassPath, duhemPassRaw,
-    compareResponse, compareError = false, targetDir = checkout, deploySsh, deployedHeadOutput } : { ciRuns?: object[]; ciJobs?: object[]; dryRun?: boolean;
+    compareResponse, compareError = false, targetDir = checkout, deploySsh, deployedHeadOutput, serviceMode } : { ciRuns?: object[]; ciJobs?: object[]; dryRun?: boolean;
       explicitSha?: boolean; changedPaths?: unknown[]; duhemPass?: unknown; duhemPassPath?: string;
       duhemPassRaw?: string; compareResponse?: string; compareError?: boolean; targetDir?: string | false;
-      deploySsh?: string; deployedHeadOutput?: string } = {}) {
+      deploySsh?: string; deployedHeadOutput?: string; serviceMode?: string } = {}) {
     const base = "repos/onsager-ai/ostrom/actions";
     const responses = {
       [`${base}/workflows/ci.yml/runs`]: [{ workflow_runs: [] }, { workflow_runs: ciRuns }],
       [`${base}/runs/${workflowId}/attempts/2/jobs`]: [{ jobs: ciJobs }],
     };
     const args = targetDir === false ? [] : ["--target-dir", targetDir, "--db-path", database, "--restart-cmd", restart];
+    if (serviceMode !== undefined) args.push("--service-mode", serviceMode);
+    if (serviceMode === "system" && targetDir === false) args.push("--cli-dir", "");
     if (explicitSha) args.push("--sha", candidate);
     if (duhemPass !== undefined || duhemPassPath !== undefined || duhemPassRaw !== undefined) {
       const attestation = duhemPassPath !== undefined ? duhemPassPath : join(dir, "duhem-pass.json");
@@ -123,7 +142,8 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
     return spawnSync(process.execPath, [entry, ...args], {
       encoding: "utf8", env: { ...environment, FIXTURE_RESPONSES: JSON.stringify(responses), FIXTURE_CHANGED_PATHS: JSON.stringify(changedPaths),
         FIXTURE_COMPARE_RESPONSE: compareResponse, FIXTURE_COMPARE_ERROR: compareError ? "1" : "",
-        OSTROM_DEPLOY_SSH: deploySsh, FIXTURE_DEPLOYED_HEAD: deployedHeadOutput },
+        OSTROM_DEPLOY_SSH: deploySsh, FIXTURE_DEPLOYED_HEAD: deployedHeadOutput,
+        BASH_ENV: serviceMode === "system" && targetDir === false ? systemPaths : undefined },
     });
   }
 
@@ -132,7 +152,7 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
   ], { encoding: "utf8", env: environment });
   const backups = () => readdirSync(dir).filter((name) => name.endsWith(".bak"));
   return { dbPath: database, dir, checkout, remote, git, previous, candidate, head, marker, blockRestart,
-    npmMarker, requests, workflow, job, run, runHost, backups };
+    npmMarker, requests, systemCalls, workflow, job, run, runHost, backups };
 }
 
 function refuseBeforeBackup(target: ReturnType<typeof fixture>, result: ReturnType<typeof target.run>, reason: RegExp) {
@@ -154,6 +174,29 @@ function legacyPass(sha: string) {
     },
   };
 }
+
+test("system promotion uses the default checkout and database and restarts system units", (t) => {
+  const target = fixture(t);
+  const result = target.run({ targetDir: false, serviceMode: "system" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(target.head(), target.candidate);
+  assert.equal(target.backups().length, 1);
+  const calls = readFileSync(target.systemCalls, "utf8").trim().split("\n");
+  const units = ["ostrom-platform.service", "ostrom-dashboard.service", "ostrom-status-mcp.service"];
+  assert.deepEqual(calls, [
+    ...units.map((unit) => `cat ${unit}`),
+    `restart ${units.join(" ")}`,
+    ...units.flatMap((unit) => [`is-active --quiet ${unit}`, `show ${unit} -p Id -p InvocationID`]),
+  ]);
+});
+
+test("promotion rejects an invalid service mode before querying checks, including in a dry run", (t) => {
+  const target = fixture(t);
+  for (const dryRun of [false, true]) {
+    refuseBeforeBackup(target, target.run({ serviceMode: "invalid", dryRun }), /--service-mode must be user or system/);
+    assert.equal(readFileSync(target.requests, "utf8"), "");
+  }
+});
 
 test("promotion requires a push-to-main workflow on the exact SHA for both jobs", (t) => {
   const target = fixture(t);

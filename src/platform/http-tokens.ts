@@ -47,7 +47,7 @@ function readRegistry(path: string): TokenEntry[] {
   const digests = new Set<string>();
   return registry.tokens.map((value: unknown) => {
     const entry = object(value);
-    const { id, sha256, scopes } = entry;
+    const { id, sha256, scopes, ...bindings } = entry;
     if (Object.keys(entry).some((key) => !["id", "sha256", "scopes", "lane", "ownerHost", "reminderSources", "ownerInteractionHosts"].includes(key)) || !validId(id) || typeof sha256 !== "string"
       || sha256.length !== 64 || !/^[0-9a-f]+$/.test(sha256) || !validScopes(scopes)
       || (("lane" in entry || "ownerHost" in entry) && (!scopes.includes("lane-write") || ("lane" in entry && "ownerHost" in entry)))
@@ -57,7 +57,7 @@ function readRegistry(path: string): TokenEntry[] {
       || ids.has(id) || digests.has(sha256)) throw new Error();
     ids.add(id);
     digests.add(sha256);
-    return { id, sha256, scopes };
+    return { id, sha256, scopes, ...bindings as TokenBindings };
   });
 }
 
@@ -144,12 +144,18 @@ export function parseHttpListen(input: string): { host: string; port: number } {
 }
 
 export function parseHttpApiUrl(input: string): { protocol: "http:" | "https:"; hostname: string; port: number } {
-  if (/[\s\x00-\x1f\x7f]/.test(input)) throw new Error("Invalid Ostrom API URL");
+  const message = "Ostrom API URL must be loopback HTTP or HTTPS";
+  if (/[\s\x00-\x1f\x7f]/.test(input)) throw new Error(message);
+  const loopback = /^http:\/\/(127\.0\.0\.1|\[::1\]):([0-9]{1,5})\/?$/.exec(input);
+  if (loopback) {
+    const port = Number(loopback[2]);
+    if (port < 1 || port > 65535) throw new Error(message);
+    return { protocol: "http:", hostname: loopback[1] === "127.0.0.1" ? "127.0.0.1" : "::1", port };
+  }
+  if (!/^https:\/\/[^/?#\\]+\/?$/i.test(input)) throw new Error(message);
   let url: URL;
-  try { url = new URL(input); } catch { throw new Error("Invalid Ostrom API URL"); }
-  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error("Invalid Ostrom API URL");
-  const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 0;
-  const hostname = url.hostname.replace(/^\[|\]$/g, "");
-  if (port < 1 || port > 65535 || (url.protocol === "http:" && !["127.0.0.1", "::1"].includes(hostname))) throw new Error("Ostrom API URL must use loopback HTTP or HTTPS");
-  return { protocol: url.protocol, hostname, port };
+  try { url = new URL(input); } catch { throw new Error(message); }
+  const port = url.port ? Number(url.port) : 443;
+  if (url.username || url.password || port < 1) throw new Error(message);
+  return { protocol: "https:", hostname: url.hostname.replace(/^\[|\]$/g, ""), port };
 }
