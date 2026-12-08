@@ -76,7 +76,8 @@ export function seedPreview(store: PlatformStore, now: Date) {
     { slug: "maintenance", name: "Maintenance", idle: true },
   ].entries()) {
     const threadId = `${slug}-manager`;
-    store.createLane({ id: slug, slug, name, priorityRank: i, ownerAgentId: t3AgentId(hostId, "fixture", threadId),
+    const agentId = t3AgentId(hostId, "fixture", threadId);
+    store.createLane({ id: slug, slug, name, priorityRank: i, ownerAgentId: agentId,
       ownerHost: hostId, ownerEnvId: "fixture", ownerThreadId: threadId, ownerHarness: null });
     const statement = slug === "release-engineering" ? "Ship the mobile release" : `Complete the ${name} review`;
     store.setGoal({
@@ -93,7 +94,7 @@ export function seedPreview(store: PlatformStore, now: Date) {
     const snapshot: T3ThreadSnapshot = {
       threadId,
       agent: {
-        id: threadId, laneId: slug, hostId, connectorKind: "t3", externalRef: `fixture/${threadId}`,
+        id: agentId, laneId: slug, hostId, connectorKind: "t3", externalRef: `fixture/${threadId}`,
         label: `${name} Manager`, role: "manager", lastSeenAt: observedAt,
         status: waitingFor ? "waiting" : idle ? "idle" : "active",
         ...(waitingFor ? { delegation: { parentRef: null, awaitedThreadIds: waitingFor === "worker" ? ["documentation-worker"] : [], waitingFor } } : {}),
@@ -102,7 +103,7 @@ export function seedPreview(store: PlatformStore, now: Date) {
     };
     if (slug === "release-engineering") {
       snapshot.runs.push({
-        id: "release-review", agentId: threadId, laneId: slug, hostId, connectorKind: "t3",
+        id: "release-review", agentId, laneId: slug, hostId, connectorKind: "t3",
         externalRunRef: "fixture/release-review", status: "running", model: "gpt-6.2-sol", startedAt,
       });
       snapshot.prs = [{
