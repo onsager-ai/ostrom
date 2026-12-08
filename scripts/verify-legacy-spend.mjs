@@ -178,7 +178,12 @@ async function replay({ reports, recordedAt, expected }) {
     assert.equal(costPage.status(), 200, "Cost dashboard failed to load");
     await page.waitForFunction(() => !location.hash.startsWith("#token="));
     await page.evaluate(() => { location.hash = "#analytics/cost?range=7d"; });
-    const disclosure = page.locator("#analytics-cost details.data-health");
+    await page.locator("#analytics-cost .kpi-cell:first-child:not(.skel-kpi)").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#analytics-cost details.data-health").count(), 0, "Cost dashboard exposed the Data Health disclosure");
+    assert.equal(await page.getByText("Cache-unknown cost band", { exact: true }).count(), 0, "Cost dashboard exposed a separate band");
+
+    await page.evaluate(() => { location.hash = "#system?tab=data-health"; });
+    const disclosure = page.locator("#system-data-health details.data-health");
     await disclosure.locator("summary").click();
     assert.match(await disclosure.innerText(), /Combined list-equivalent rollups/);
     assert.doesNotMatch(await disclosure.innerText(), /excluded from rollup total/i);
@@ -187,7 +192,7 @@ async function replay({ reports, recordedAt, expected }) {
       const row = disclosure.locator(".rollup-window").filter({ hasText: new RegExp(`^${label}\\s`) });
       assert.equal(await row.locator(".rollup-amount").innerText(), money(expectedUsd), `Cost dashboard ${key} changed the combined estimate`);
     }
-    assert.equal(await page.getByText("Cache-unknown cost band", { exact: true }).count(), 0, "Cost dashboard exposed a separate band");
+    assert.equal(await page.getByText("Cache-unknown cost band", { exact: true }).count(), 0, "Data Health exposed a separate band");
 
     if (!control) {
       const route = "/v1/control-model/health";
