@@ -249,6 +249,7 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .freshness-source[data-state="error"] .freshness-status { color: var(--risk) }
 .load-error { color: var(--risk) }
 #snapshot-banner:has(~ #view #analytics-cost:not([hidden])) { display: none }
+#analytics-cost:has(.load-error:not(:empty)) .card-freshness { display: none }
 .pill {
   display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: var(--pill); line-height: 20px;
   font-size: 13px; font-weight: 500; color: var(--muted); background: none; box-shadow: inset 0 0 0 1px var(--line); white-space: nowrap;
@@ -1271,12 +1272,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .topbar .phone-inline-controls .analytics-range-btn > span:first-child { overflow-wrap: normal }
   .topbar .analytics-picker-btn { font-size: 16px }
   .topbar :is(.system-picker, .analytics-page-picker) .analytics-picker-btn { padding-inline-start: 0; text-align: start }
-  .topbar:has(.analytics-page-picker) .topbar-left,
-  .topbar:has(.analytics-page-picker) .analytics-topbar-controls { flex: 0 1 auto; min-width: 0; max-width: 100% }
+  .topbar:has(.analytics-page-picker) .topbar-left { flex: 0 0 auto; min-width: auto; max-width: 100% }
+  .topbar:has(.analytics-page-picker) .analytics-topbar-controls { flex: 0 1 auto; min-width: 44px; max-width: 100% }
   .topbar:has(.analytics-page-picker) .topbar-heading { flex-shrink: 0 }
   .topbar:has(.analytics-page-picker) .analytics-range-btn { max-width: 100%; min-width: 44px; overflow: hidden }
   .topbar:has(.analytics-page-picker) .analytics-range-btn > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis }
   .topbar:has(.analytics-page-picker) .analytics-range-btn > span:last-child { flex: none }
+  .topbar:has(.analytics-page-picker):has(#snapshot-age:not(:empty)) { flex-wrap: wrap; row-gap: 4px }
+  .topbar:has(.analytics-page-picker):has(#snapshot-age:not(:empty)) .topbar-left { flex: 1 1 100%; min-width: 0 }
   .topbar:has(.system-picker) { flex-wrap: wrap; row-gap: 4px }
   .topbar:has(.system-picker) .topbar-left { flex: 1 1 100% }
   .topbar:has(.system-picker) .topbar-heading { flex: 1 1 auto }
@@ -2409,7 +2412,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const reported = dashboard?.sourceFreshness?.find(({ key }) => key === "semon:spend")
       ?? dashboard?.sourceFreshness?.find(({ key }) => key === "semon:rollup");
     return { ...reported, key: "semon:spend", source: "Spend", group: "spend",
-      lastSuccessAt: observedAt ?? reported?.lastSuccessAt };
+      lastSuccessAt: observedAt ?? reported?.lastSuccessAt,
+      status: observedAt != null && reported?.status === "missing" ? undefined : reported?.status };
   }
   function extractFreshness(results) {
     const found = new Map();
@@ -2488,10 +2492,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       return;
     }
     const name = source.source;
-    const age = entry.timestamp === null ? "" : now - entry.timestamp < 60_000
+    const recent = entry.timestamp === null || now - entry.timestamp < 60_000;
+    const age = entry.timestamp === null ? "" : recent
       ? " (updated less than a minute ago)" : ` (${entry.relative.replace(/ ago$/, "")} old)`;
     const label = entry.status === "error" ? `${name} update failed${age}`
-      : entry.status === "missing" ? `${name} data unavailable` : `${name} data is ${entry.relative.replace(/ ago$/, "")} old`;
+      : entry.status === "missing" ? `${name} data unavailable`
+      : recent ? `${name} data is stale` : `${name} data is ${entry.relative.replace(/ ago$/, "")} old`;
     if (trigger.getAttribute("aria-label") !== label) trigger.setAttribute("aria-label", label);
     const explanation = `${label} — ${firstText(entry.error, entry.cause) ?? "updating in background"}`;
     if (message.textContent !== explanation) message.textContent = explanation;
@@ -5975,7 +5981,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const source = spendFreshness(dashboard, factory.spend.observedAt ?? dashboard.spend?.observedAt);
       const cards = analyticsCost(factory, { cost, delivery }, dashboard.spend, rows, state.compare ? prior : [], costSelection, state.compare);
       cards[0].children[0].append(analyticsFreshness[1]);
-      showCardFreshness(analyticsFreshness[1], containers[1], { ...source, forceStale: staleSpend, error: null, cause: null });
+      showCardFreshness(analyticsFreshness[1], containers[1], {
+        ...source, status: source.status === "error" ? undefined : source.status, forceStale: staleSpend, error: null, cause: null,
+      });
       return costError.parentElement === content[1] ? [costError, ...cards] : cards;
     }, {
       project: ({ panelFreshness, summarySpend, ...projection }) => ({ ...projection, compare: state.compare,

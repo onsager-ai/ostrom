@@ -126,15 +126,17 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     const loadBoth = (phase, today, range) => Promise.all([
       home.load(phase, today), cost.load(phase, range),
     ]);
+    const staleSpendDot = '[data-freshness-source="semon:spend"][data-freshness-state="stale"] .stale-dot-btn';
     await loadBoth("cold", "spend unavailable", "Unavailable");
     const ranges = ["today", "7d", "30d"];
     for (const range of ranges) assert.equal(started.get(range), 1);
     while (finished.size < ranges.length) await delay(50);
     await loadBoth("warm", "$0.00", "$4.00");
     assert.equal(await cost.page.locator("#analytics-cost .data-health").count(), 0);
-    await home.page.locator('[data-freshness-source="semon:spend"][data-freshness-state="stale"] .stale-dot-btn').waitFor();
-    await cost.page.locator('[data-freshness-source="semon:spend"][data-freshness-state="stale"] .stale-dot-btn').waitFor();
-    assert.equal(await cost.page.locator("#analytics-cost .load-error").count(), 0);
+    for (const page of [home.page, cost.page]) {
+      await page.locator(staleSpendDot).waitFor({ state: "visible" });
+      assert.equal(await page.locator(".load-error").count(), 0);
+    }
     const plan = await cost.page.locator("#analytics-cost .band").filter({ hasText: "Google AI Ultra · plan allocation" }).last().innerText();
     assert.doesNotMatch(plan, /as of|stale/i);
     const chart = cost.page.locator('#analytics-cost [data-metric="pricedUsd"]');
@@ -167,6 +169,10 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     cacheOffset = 60_001;
     upstreamDelay = 4000;
     await loadBoth("expired", "$0.00", "$4.00");
+    for (const page of [home.page, cost.page]) {
+      await page.locator(staleSpendDot).waitFor({ state: "visible" });
+      assert.equal(await page.locator(".load-error").count(), 0);
+    }
     for (const range of ranges) assert.equal(started.get(range), 2);
     while (ranges.some((range) => finished.get(range) !== 2)) await delay(50);
     await loadBoth("refreshed", "$42.00", "$4.00");

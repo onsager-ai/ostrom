@@ -3763,6 +3763,8 @@ test("Analytics panels load independently and Cost retains only the current quer
 });
 
 test("Cost names a failed spend refresh and keeps the previous total when available", async (t) => {
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  assert.match(html, /#analytics-cost:has\(\.load-error:not\(:empty\)\) \.card-freshness \{ display: none \}/);
   const fixture = analyticsFixture(t);
   let mode: "degraded" | "healthy" = "degraded";
   const browser = await previewFunctions(true, (path) => {
@@ -3779,7 +3781,7 @@ test("Cost names a failed spend refresh and keeps the previous total when availa
   const cost = mountedPanels(browser.element("view")).get("cost")!;
   const marker = cost.querySelector(".panel-updating")!;
   assert.match(previewText(cost), /Spend Unavailable/);
-  assert.match(previewText(cost.querySelector(".load-error")!), /Spend unavailable/);
+  assert.equal(cost.querySelector(".load-error")?.textContent, "Spend unavailable — the latest data couldn’t be loaded.");
   assert.equal(marker.textContent, "");
 
   mode = "healthy";
@@ -3799,30 +3801,41 @@ test("Cost names a failed spend refresh and keeps the previous total when availa
 
 test("Cost shows cached spend while it updates in the background", async (t) => {
   const now = "2026-12-03T09:00:00.000Z";
+  const observedAt = "2026-12-03T08:59:30.000Z";
   const fixture = analyticsFixture(t, now);
-  const browser = await previewFunctions(true, (path) => {
-    const response = fixture.responseFor(path);
-    if (!path.startsWith("/v1/factory?")) return response;
-    const factory = response as FactoryResponse;
-    return { ...factory, spend: { ...factory.spend, pricedUsd: 24, observedAt: now, stale: true } };
-  }, { hash: "#analytics/cost", globals: fixture.globals, trackConnections: true });
-  await browserTurn();
+  for (const status of ["missing", "error"]) {
+    await t.test(`dashboard spend source status is ${status}`, async () => {
+      const browser = await previewFunctions(true, (path) => {
+        const response = fixture.responseFor(path);
+        if (path === "/v1/dashboard") return {
+          ...Object(response), sourceFreshness: [{ key: "semon:spend", source: "Spend", status, lastSuccessAt: null,
+            error: status === "error" ? "The last request timed out" : null }],
+        };
+        if (!path.startsWith("/v1/factory?")) return response;
+        const factory = response as FactoryResponse;
+        return { ...factory, spend: { ...factory.spend, pricedUsd: 24, observedAt, stale: true } };
+      }, { hash: "#analytics/cost", globals: fixture.globals, trackConnections: true });
+      await browserTurn();
 
-  const cost = mountedPanels(browser.element("view")).get("cost")!;
-  assert.match(previewText(cost), /Spend \$24\.00/);
-  assert.equal(cost.querySelector(".load-error"), undefined);
-  assert.equal(cost.dataset.freshnessSource, "semon:spend");
-  assert.equal(cost.dataset.freshnessState, "stale");
-  const freshness = cost.querySelector(".card-freshness");
-  const trigger = freshness?.querySelector(".stale-dot-btn");
-  const detail = freshness?.querySelector(".stale-dot-detail");
-  assert(freshness && trigger && detail);
-  assert.equal(cost.hidden, false);
-  assert.equal(freshness.hidden, false);
-  assert.equal(trigger.hidden, false);
-  trigger.events.get("click")?.();
-  assert.equal(detail.hidden, false);
-  assert.match(previewText(detail), /updating in background/);
+      const cost = mountedPanels(browser.element("view")).get("cost")!;
+      assert.match(previewText(cost), /Spend \$24\.00/);
+      assert.equal(cost.querySelector(".load-error"), undefined);
+      assert.equal(cost.dataset.freshnessSource, "semon:spend");
+      assert.equal(cost.dataset.freshnessState, "stale");
+      const freshness = cost.querySelector(".card-freshness");
+      const trigger = freshness?.querySelector(".stale-dot-btn");
+      const detail = freshness?.querySelector(".stale-dot-detail");
+      assert(freshness && trigger && detail);
+      assert.equal(cost.hidden, false);
+      assert.equal(freshness.hidden, false);
+      assert.equal(trigger.hidden, false);
+      assert.equal(trigger.getAttribute("aria-label"), "Spend data is stale");
+      trigger.events.get("click")?.();
+      assert.equal(detail.hidden, false);
+      assert.equal(detail.querySelector("p")?.textContent, "Spend data is stale — updating in background");
+      assert.doesNotMatch(previewText(detail), /just now old/);
+    });
+  }
 });
 
 test("An optional diagnostics outage does not mark the Cost panel stale", async (t) => {
@@ -4619,6 +4632,7 @@ test("Home uses observation age for spend and keeps the topbar quiet until a maj
       ...Object(fixture.responseFor(path)), sourceFreshness: [
         { key: "goals", source: "Goals", group: "goals", status: "fresh", lastSuccessAt: observed },
         { key: "github:prs", source: "GitHub PRs", group: "github", status: githubFailed ? "error" : "fresh", lastSuccessAt: observed },
+        { key: "semon:spend", source: "Spend", group: "spend", status: "missing", lastSuccessAt: null },
       ],
       spend: { observedAt: observed, windows: [{ key: "today", unpricedPct, stale: true }] },
     };
