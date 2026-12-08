@@ -780,6 +780,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   min-width: 44px; min-height: 44px; justify-self: start; color: var(--series-blue); text-align: start;
 }
 .pulse-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.pulse-tiles > .load-error { grid-column: 1 / -1 }
 .pulse-tile {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: end;
   min-height: 88px; padding: 9px 12px; color: var(--pulse-blue);
@@ -806,7 +807,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .pulse-problems-wrap { order: 1 }
   .pulse-tiles { order: 2 }
   .pulse-stats { order: 3 }
-  .announcement-strip { order: 4 }
+  .pulse-lane-panel { order: 3 }
+  .pulse-announcements { order: 4 }
 }
 .pulse-lanes { display: none; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0; padding: 12px }
 .pulse-lanes-head, .pulse-lanes-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px }
@@ -1545,6 +1547,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   ]);
   const decisionsPath = "/v1/decisions?status=all&authority=owner";
   const pendingDecisionsPath = "/v1/decisions?status=pending&authority=owner";
+  // Reuse the last Operations PR snapshot offline when the live cutoff advances.
+  const snapshotKey = (path) => path.replace(/^(\/v1\/prs\?openOrSince=)[^&]+(&limit=200(?:&offset=\d+)?)$/, "$1$2");
   const accessScopePattern = /^[0-9a-f]{24}$/;
   // Remove copies left by versions that used localStorage. UI preferences share this storage.
   try {
@@ -1700,6 +1704,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function remember(path, data) {
     if (sessionEnded || !cacheable(path)) return;
+    path = snapshotKey(path);
     const cachedAt = Date.now();
     snapshots.set(path, { data, cachedAt });
     const scope = cacheScope;
@@ -1770,13 +1775,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       || (response.status === 403 && !write && !type().includes("json")) || (response.ok && type().startsWith("text/html"));
   }
   function cachedSnapshot(path) {
-    const hit = snapshots.get(path);
+    const hit = snapshots.get(snapshotKey(path));
     if (!hit || !fresh(hit.cachedAt)) return;
     if (cacheOnly) cacheOldest = Math.min(cacheOldest, hit.cachedAt);
     return hit;
   }
   async function read(path, payload, decisionWrite = false) {
     if (payload !== undefined || !cacheOnly) return readLive(path, { payload, decisionWrite });
+    return readCached(path);
+  }
+  function readCached(path) {
     const hit = cachedSnapshot(path);
     if (!hit) throw Object.assign(new Error("Not cached"), { cacheMiss: true });
     return hit.data;
@@ -1898,7 +1906,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const current = ++generation;
       if (current > 1) target.replaceChildren(note(loading));
       try {
-        const data = await request();
+        const data = await request(new Map());
         if (current === generation && target.isConnected) render(data);
       } catch (error) {
         if (current === generation && target.isConnected && !error.sessionEnded) {
@@ -1909,6 +1917,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     };
     void reload();
     return reload;
+  }
+  function requestLoads(snapshot) {
+    const reads = new Map();
+    return snapshot.loads.map(({ request }) => {
+      try { return request(reads); } catch (error) { return Promise.reject(error); }
+    });
+  }
+  function sharedRead(reads, path) {
+    if (!reads.has(path)) reads.set(path, read(path));
+    return reads.get(path);
   }
   // Paints a view from the snapshot cache before the network answers. Every request issues its reads up front,
   // so the cache-only window closes before this returns and the renders land in microtasks, ahead of the first paint.
@@ -1926,9 +1944,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     let pending;
     try {
       void snapshot.refreshHealth?.(true);
-      pending = snapshot.loads.map(({ request }) => {
-        try { return request(); } catch (error) { return Promise.reject(error); }
-      });
+      pending = requestLoads(snapshot);
     } finally {
       cacheOnly = false;
       cacheOffline = false;
@@ -2164,42 +2180,89 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     scheduleRefresh(refreshInterval);
     byId("sync-line").hidden = false;
     void snapshot.refreshHealth?.();
-    let isRenderError = false;
     try {
-      const results = await Promise.all(snapshot.loads.map(({ request }) => request()));
-      if (generation !== refreshGeneration) return;
-      isRenderError = true;
-      const focused = document.activeElement;
-      snapshot.loads.forEach((load, index) => {
-        load.render(results[index]);
+      const failures = [];
+      const refreshed = [];
+      let contentRefreshed = false;
+      let partialFailure = false;
+      let lostSession = false;
+      const delay = retryDelays[retryIndex];
+      const current = () => generation === refreshGeneration && !sessionEnded && !lostSession;
+      function failLoad(load, error, isRenderError) {
+        failures.push({ load, error, isRenderError });
+        const offline = !isRenderError &&
+          (navigator.onLine === false || error?.offline || !error?.status || [502, 503, 504].includes(error.status));
+        if (offline) snapshot.offline = true;
+        const unavailable = offline ? "Unavailable offline."
+          : `Unavailable — retrying in ${delay / 1000}s.`;
+        const handled = load.fail?.(error, unavailable, load.shown);
+        if (!load.shown && !handled) load.target?.replaceChildren(loadError(unavailable));
+      }
+      const tasks = requestLoads(snapshot).map(async (request, index) => {
+        const load = snapshot.loads[index];
+        let value;
+        try {
+          value = await request;
+        } catch (error) {
+          if (error?.sessionEnded) lostSession = true;
+          if (current()) failLoad(load, error, false);
+          return;
+        }
+        if (!current()) return;
+        const focused = document.activeElement;
+        try {
+          load.render(value, () => { partialFailure = true; });
+        } catch (error) {
+          failLoad(load, error, true);
+          return;
+        }
         load.shown = true;
+        refreshed[index] = value;
+        contentRefreshed ||= Boolean(load.target);
+        if (load.target) byId("view").dataset.viewReady = snapshot.viewKey;
+        if (contentRefreshed) {
+          trackedFreshness = extractFreshness(refreshed);
+          snapshot.updatedAt = Date.now();
+          snapshot.optimisticCache = false;
+          snapshot.retry = undefined;
+          snapshot.offline = false;
+          updateSnapshotAge();
+        }
+        if (!snapshot.restore && focused?.isConnected === false) restoreAnchor(anchorFor(focused));
       });
-      byId("view").dataset.viewReady = snapshot.viewKey;
-      trackedFreshness = extractFreshness(results);
-      snapshot.updatedAt = Date.now();
-      snapshot.optimisticCache = false;
-      snapshot.retry = undefined;
-      snapshot.offline = false;
-      retryIndex = 0;
-      banner.hidden = true;
+      await Promise.allSettled(tasks);
+      if (!current()) return;
+      snapshot.offline = snapshot.offline || failures.some(({ error, isRenderError }) => !isRenderError &&
+        (navigator.onLine === false || error?.offline || !error?.status || [502, 503, 504].includes(error.status)));
+      const succeeded = failures.length === 0 && !partialFailure;
+      if (succeeded) {
+        retryIndex = 0;
+        snapshot.retry = undefined;
+        snapshot.offline = false;
+        banner.hidden = true;
+        if (!contentRefreshed) {
+          byId("view").dataset.viewReady = snapshot.viewKey;
+          trackedFreshness = extractFreshness(refreshed);
+          snapshot.updatedAt = Date.now();
+          snapshot.optimisticCache = false;
+        }
+      } else {
+        retryIndex = Math.min(retryIndex + 1, retryDelays.length - 1);
+        scheduleRefresh(delay);
+        if (contentRefreshed) {
+          banner.textContent = `Some panels are unavailable · retrying in ${delay / 1000}s.`;
+          banner.classList.add("calm");
+          banner.hidden = false;
+        } else {
+          const { error, isRenderError } = failures.find(({ load }) => load.target) ?? failures[0];
+          snapshot.retry = [error, delay, isRenderError];
+          showRefreshFailure(snapshot, ...snapshot.retry);
+        }
+        if (snapshot.offline && snapshot.updatedAt == null) void renderCached(snapshot);
+      }
       updateSnapshotAge();
       if (snapshot.restore) restorePage(snapshot, true);
-      else if (focused?.isConnected === false) restoreAnchor(anchorFor(focused));
-      landDrill(snapshot);
-    } catch (error) {
-      if (generation !== refreshGeneration || error.sessionEnded) return;
-      const delay = retryDelays[retryIndex];
-      retryIndex = Math.min(retryIndex + 1, retryDelays.length - 1);
-      scheduleRefresh(delay);
-      snapshot.retry = [error, delay, isRenderError];
-      showRefreshFailure(snapshot, ...snapshot.retry);
-      const unavailable = snapshot.offline ? "Unavailable offline." : `Unavailable — retrying in ${delay / 1000}s.`;
-      for (const { target, shown, fail } of snapshot.loads) {
-        fail?.(error, unavailable, shown);
-        if (!shown) target?.replaceChildren(loadError(unavailable));
-      }
-      if (snapshot.offline && snapshot.updatedAt == null) void renderCached(snapshot);
-      updateSnapshotAge();
+      if (succeeded || snapshot.loads.some(({ target, shown }) => target && shown)) landDrill(snapshot);
     } finally {
       if (generation === refreshGeneration) {
         byId("sync-line").hidden = true;
@@ -2487,7 +2550,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const indicator = byId("hosts");
     indicator.title = hosts.length ? `${available} connected · ${hosts.length - available} degraded` : "No hosts registered";
     indicator.className = `chip ${!hosts.length ? "" : available === hosts.length ? "good" : "warn"}`;
-    updateBadge(decisions);
+    if (decisions) updateBadge(decisions);
   }
 
   function bindChartInteraction(surface, {
@@ -3293,14 +3356,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       });
     }
   }
-  function pulseReadout(dashboard, entries, factory, now, sources) {
-    const today = factory.series.find(({ bucket }) => bucket === zoneDay(now, viewerTimeZone));
-    const cost = factory.spend?.costPerGoalDone ?? null;
+  function pulseReadout(dashboard, directory, now, sources) {
+    const entries = directory?.entries ?? [];
     const availability = dashboard.availability;
     const uptime = availability?.window24h?.uptimePct;
     const { active, blocked } = activeLaneGroups(entries);
     const failures = dashboard.githubPrs?.filter(({ isDraft, mergedCheckedAt, rollupState }) => !isDraft && !mergedCheckedAt && (rollupState === "failure" || rollupState === "error")).length;
-    const goals = factory.weeklyGoalsHit;
     const problems = [];
     const add = (tone, label, { detail, ...problem }) => {
       problems.push({ tone, label, eta: pulseAlertEta(detail), ...problem });
@@ -3376,24 +3437,29 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       });
     }
     problems.sort((a, b) => pulseRank[b.tone] - pulseRank[a.tone]);
+    return { problems, laneIssues,
+      prs: ["Failing open PRs", number(failures), failures === undefined ? "GitHub PR checks have not synced yet"
+        : failures > 0 ? "open" : "all green", "#analytics/quality?filter=failing&target=failing-prs", failures > 0],
+      lanes: directory && ["Active & blocked lanes", number(active.length), `${number(blocked.length)} blocked`,
+        blocked.length ? "#lanes?filter=blocked" : "#lanes?filter=active", blocked.length > 0],
+      uptime: ["Ostrom uptime", uptimeLabel(uptime), "24h", "#system?target=uptime", lowUptime],
+    };
+  }
+  function pulseDelivery(factory, now) {
+    const today = factory.series.find(({ bucket }) => bucket === zoneDay(now, viewerTimeZone));
+    const cost = factory.spend?.costPerGoalDone ?? null;
+    const goals = factory.weeklyGoalsHit;
     const todaySpend = todayMetered(factory, now);
     const todayObservation = spendObservationLabel(factory.spend, factory.spend?.todayObservedAt ?? null, now);
     const rangeObservation = spendObservationLabel(factory.spend, factory.spend?.observedAt, now);
     const spendScope = [todaySpend === null ? "" : todaySpendScope(factory, now), todayObservation].filter(Boolean).join(" · ");
-    return { problems, laneIssues,
-      goalsDone: number(today?.completedGoals), prsMerged: number(today?.mergedPrs), cost,
+    return { goalsDone: number(today?.completedGoals), prsMerged: number(today?.mergedPrs), cost,
       rangeObservation, hasRangeSpend: Number.isFinite(factory.spend?.pricedUsd),
       costMissingReason: costPerGoalMissingReason(factory.spend),
-      metrics: [
-        ["Today's spend", spendMoney(todaySpend), spendScope, "#analytics/cost?range=today&target=spend"],
-        ["Owner interactions", number(today?.ownerInteractions), "today", "#analytics?range=today&target=interactions"],
-        ["Failing open PRs", number(failures), failures === undefined ? "GitHub PR checks have not synced yet"
-          : failures > 0 ? "open" : "all green", "#analytics/quality?filter=failing&target=failing-prs", failures > 0],
-        ["Active & blocked lanes", number(active.length), `${number(blocked.length)} blocked`, blocked.length ? "#lanes?filter=blocked" : "#lanes?filter=active", blocked.length > 0],
-        ["Weekly goals hit", percent(goals?.rate), goals?.rate == null ? "No goals due in this range"
-          : `${metricRatio(goals.completed, goals.total)} hit`, "#analytics?target=goals"],
-        ["Ostrom uptime", uptimeLabel(uptime), "24h", "#system?target=uptime", lowUptime],
-      ],
+      spend: ["Today's spend", spendMoney(todaySpend), spendScope, "#analytics/cost?range=today&target=spend"],
+      interactions: ["Owner interactions", number(today?.ownerInteractions), "today", "#analytics?range=today&target=interactions"],
+      goals: ["Weekly goals hit", percent(goals?.rate), goals?.rate == null ? "No goals due in this range"
+        : `${metricRatio(goals.completed, goals.total)} hit`, "#analytics?target=goals"],
       goalsSeries: factory.series.slice(-7).map(({ completedGoals }) => completedGoals),
       prsSeries: factory.series.slice(-7).map(({ mergedPrs }) => mergedPrs),
       costSeries: (factory.spendSeries ?? factory.series).slice(-7).map(({ costPerGoalDone }) => costPerGoalDone) };
@@ -3443,45 +3509,88 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const left = el("div", "", "pulse-col-left");
     const right = el("div", "", "pulse-col-right");
     const grid = group("div", "pulse-desktop-grid", left, right);
-    let hero;
-    let stats;
-    let announcement;
-
-    load(pulse, () => Promise.all([
-      read(viewerPath("/v1/dashboard")), readLaneDirectory(), read(factoryPath({ range: "7d" })), read(decisionsPath),
-      readFeed(announcementsPath),
-    ]), ([dashboard, directory, factory, decisions, announcements]) => {
-      const { entries } = directory;
+    const hero = el("section", "", "pulse-hero");
+    const stats = el("div", "", "pulse-stats");
+    const tiles = el("section", "", "pulse-tiles");
+    tiles.setAttribute("aria-label", "Delivery and spend");
+    const lanes = el("div", "", "pulse-lane-panel");
+    const announcement = el("div", "", "pulse-announcements");
+    left.append(stats);
+    right.append(tiles, lanes);
+    pulse.append(hero, grid, announcement);
+    let factory;
+    let deliveryData;
+    let directory;
+    let overview;
+    const dashboardPath = viewerPath("/v1/dashboard");
+    load(tiles, () => read(factoryPath({ range: "7d" })), (result) => {
+      const data = pulseDelivery(result, Date.now());
+      factory = result;
+      if (!sameData(deliveryData, data)) {
+        deliveryData = data;
+        tiles.replaceChildren(
+          pulseTile("Goals done today", data.goalsDone, data.goalsSeries, "#analytics?range=today&target=goals-done"),
+          pulseTile("PRs merged today", data.prsMerged, data.prsSeries, "#analytics?range=today&target=prs-merged"),
+          pulseTile("Cost per goal done (7d)", !data.hasRangeSpend ? "—" : data.cost === null ? "Not measured yet" : spendMoney(data.cost), data.costSeries,
+            "#analytics/cost?target=cost-per-goal", {
+              className: "pulse-tile-cost pulse-tile-wide", format: money,
+              reason: [data.cost === null ? data.costMissingReason : "", data.rangeObservation].filter(Boolean).join(" · "),
+            }));
+      }
+      renderOverview();
+    }, "Loading delivery and spend…");
+    load(lanes, (reads) => readLaneDirectory({
+      health: sharedRead(reads, dashboardPath), decisions: sharedRead(reads, decisionsPath),
+    }), (result) => {
+      const unchanged = sameData(directory?.entries, result.entries);
+      directory = result;
+      const desktop = !compactQuery?.matches;
+      if (desktop && (lanes.hidden || !unchanged)) lanes.replaceChildren(pulseLaneSummary(directory.entries, Date.now()));
+      else if (!desktop) lanes.replaceChildren();
+      lanes.hidden = !desktop;
+      renderOverview();
+    }, "Loading lanes…");
+    let previousAnnouncements;
+    function renderAnnouncements(feed) {
+      const key = feedRenderKey(feed);
+      if (sameData(previousAnnouncements, key)) return true;
+      previousAnnouncements = key;
+      announcement.hidden = !feed.items.length && !feed.unavailable;
+      announcement.replaceChildren(...(announcement.hidden ? [] : [announcementStrip(feed)]));
+      return true;
+    }
+    load(announcement, () => readFeed(announcementsPath, true), renderAnnouncements, "Loading announcements…",
+      () => renderAnnouncements(savedFeed(announcementsPath, true)));
+    load(hero, (reads) => Promise.all([sharedRead(reads, dashboardPath), sharedRead(reads, decisionsPath)]), (data) => {
+      overview = data;
+      renderOverview();
+    });
+    function renderOverview() {
+      if (!overview) return;
+      const [dashboard, decisions] = overview;
       const pending = [...new Map(decisions.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm")
         .map((decision) => [decision.id, decision])).values()];
       updateBadge(pending);
-      const data = pulseReadout(dashboard, entries, factory, Date.now(), extractFreshness([dashboard, directory, factory]).values());
-      const key = [data, pending, entries, feedRenderKey(announcements)];
+      const data = pulseReadout(dashboard, directory, Date.now(), extractFreshness([dashboard, factory]).values());
+      const key = [data, pending, deliveryData];
       if (sameData(previous, key)) return;
       previous = key;
 
       const { problems, laneIssues } = data;
-      const desktop = !compactQuery?.matches;
       const tone = pending.length || problems.length ? "watch" : "all-clear";
       const headline = pending.length === 1 ? "1 thing needs you"
         : pending.length > 1 ? `${number(pending.length)} things need you` : "Nothing needs you";
-      const delivery = data.goalsDone === "—" && data.prsMerged === "—" ? "No delivery data today"
-        : `${data.goalsDone} goals done · ${data.prsMerged} PRs merged today`;
-      const heading = el("h2");
-      heading.textContent = headline;
-      const nextHero = group("section", "pulse-hero",
-        group("div", "pulse-verdict", pulseIcon(tone), group("div", "", heading,
-          ...(pending.length ? [] : [el("p", laneIssues.length ? delivery : `${delivery} · all lanes clear`)]))));
-      if (pending.length) nextHero.append(group("ul", "pulse-decisions", ...pending.map(pulseDecisionRow)));
+      const { goalsDone = "—", prsMerged = "—" } = deliveryData ?? {};
+      const delivery = goalsDone === "—" && prsMerged === "—" ? "No delivery data today"
+        : `${goalsDone} goals done · ${prsMerged} PRs merged today`;
+      hero.replaceChildren(group("div", "pulse-verdict", pulseIcon(tone), group("div", "", el("h2", headline),
+        ...(pending.length ? [] : [el("p", directory && !laneIssues.length ? `${delivery} · all lanes clear` : delivery)]))));
+      if (pending.length) hero.append(group("ul", "pulse-decisions", ...pending.map(pulseDecisionRow)));
       if (laneIssues.length) {
-        nextHero.append(link(`Lanes handling ${number(laneIssues.length)} ${laneIssues.length === 1 ? "issue" : "issues"} ›`, "#lanes?filter=attention", "pulse-lane-issues"));
+        hero.append(link(`Lanes handling ${number(laneIssues.length)} ${laneIssues.length === 1 ? "issue" : "issues"} ›`, "#lanes?filter=attention", "pulse-lane-issues"));
       }
-      nextHero.append(link("All decisions ›", "#decisions?status=all", "pulse-decisions-link"));
-      nextHero.dataset.tone = tone;
-      if (!pulse.contains(grid)) pulse.replaceChildren(grid);
-      hero?.remove();
-      pulse.prepend(nextHero);
-      hero = nextHero;
+      hero.append(link("All decisions ›", "#decisions?status=all", "pulse-decisions-link"));
+      hero.dataset.tone = tone;
       if (problems.length) {
         const first = problems[0];
         const preview = [first.label, first.owner].filter(Boolean).join(" · ");
@@ -3495,24 +3604,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (!left.contains(problemsWrap)) left.prepend(problemsWrap);
         if (focusedRow) problemsButton.focus({ preventScroll: true });
       } else problemsWrap.remove();
-      const tiles = group("div", "pulse-tiles",
-        pulseTile("Goals done today", data.goalsDone, data.goalsSeries, "#analytics?range=today&target=goals-done"),
-        pulseTile("PRs merged today", data.prsMerged, data.prsSeries, "#analytics?range=today&target=prs-merged"),
-        pulseTile("Cost per goal done (7d)", !data.hasRangeSpend ? "—" : data.cost === null ? "Not measured yet" : spendMoney(data.cost), data.costSeries,
-          "#analytics/cost?target=cost-per-goal", {
-            className: "pulse-tile-cost pulse-tile-wide", format: money,
-            reason: [data.cost === null ? data.costMissingReason : "", data.rangeObservation].filter(Boolean).join(" · "),
-          }));
-      stats?.remove();
-      stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
-      left.append(stats);
-      right.replaceChildren(tiles, ...(desktop ? [pulseLaneSummary(entries, Date.now())] : []));
-      announcement?.remove();
-      if (announcements.items.length || announcements.unavailable) {
-        announcement = announcementStrip(announcements);
-        pulse.append(announcement);
-      }
-    });
+      const metrics = [deliveryData?.spend, deliveryData?.interactions, data.prs, data.lanes, deliveryData?.goals, data.uptime];
+      stats.replaceChildren(...metrics.filter(Boolean).map((args) => pulseStatTile(...args)));
+    }
   }
 
   function duration(ms) {
@@ -3778,13 +3872,38 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ?? lanes.find(({ slug }) => slug === alert.detail?.laneSlug);
   }
   const laneAlerts = (lane, lanes, alerts, aliases) => alerts.filter((alert) => alertLane(alert, lanes, aliases)?.id === lane.id);
+  async function readPrPages(baseQuery) {
+    const pageSize = 200;
+    const maxPages = 5;
+    const query = new URLSearchParams(baseQuery);
+    query.set("limit", String(pageSize));
+    const rows = [];
+    for (let offset = 0; offset < pageSize * maxPages; offset += pageSize) {
+      if (offset) query.set("offset", String(offset));
+      const path = `/v1/prs?${query}`;
+      // Read all saved pages before renderCached closes its cache-only window.
+      const page = cacheOnly ? readCached(path) : await read(path);
+      rows.push(...page);
+      if (page.length !== pageSize) break;
+    }
+    return rows;
+  }
   async function readOperations(healthPath = "/v1/health/summary") {
+    const hour = 3_600_000;
+    const openOrSince = new Date(Math.floor(Date.now() / hour) * hour - 7 * dayMs).toISOString();
+    const errors = {};
+    const optional = (source, request, fallback) => request.catch((error) => {
+      if (error?.sessionEnded) throw error;
+      errors[source] = error;
+      return fallback;
+    });
     const [health, digest, friction, linkedPrs] = await Promise.all([
-      read(healthPath), readDigest(), read("/v1/friction?status=open"), read("/v1/prs"),
+      read(healthPath), optional("digest", readDigest(), null),
+      optional("friction", read("/v1/friction?status=open"), []), optional("prs", readPrPages({ openOrSince }), []),
     ]);
     const prs = githubPrs(health.githubPrs, linkedPrs);
-    const alerts = policyAlerts(digest.sections.policyAlerts, prs);
-    return { health, digest, friction, prs, alerts, stalledIds: new Set(health.stalledRuns.map(({ id }) => id)) };
+    const alerts = policyAlerts(digest?.sections.policyAlerts ?? health.policyAlerts ?? [], prs);
+    return { health, digest, friction, prs, alerts, errors, stalledIds: new Set(health.stalledRuns.map(({ id }) => id)) };
   }
   function systemView(target, { entry }) {
     const sections = [["hosts", "Hosts"], ["alerts", "Alerts & Friction"], ["activity", "Activity"], ["digest", "Digest"]];
@@ -3856,6 +3975,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     digestWindowExplicit = hashParams(entry.hash).has("window") && digestWindow !== defaultDigestWindow();
     const markdown = el("pre", "", "digest-markdown");
     let renderedWindow;
+    let frictionPanel;
+    let linkedPrPanel;
     let copying = false;
     let copyTimer;
     const digestStatus = el("span", "Loading digest…", "muted");
@@ -3909,10 +4030,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       group("div", "inline-header", el("h2", "Owner Digest", "band-title"), windows.picker.control, phoneCopy),
       group("div", "band", group("div", "lineup desktop-only", windows.desktop, copy), digestStatus, preview, reader)));
     const sourceDrill = targetId === "freshness" || targetId?.startsWith("source:");
+    function digestUnavailable() {
+      digestStatus.textContent = renderedWindow === undefined || renderedWindow === digestWindow ? "Digest unavailable right now."
+        : `Showing the ${renderedWindow} digest; ${digestWindow} is unavailable.`;
+      setCopyButtons(copying || renderedWindow === undefined);
+    }
     const reload = load(output, () => Promise.all([readOperations(), ...(sourceDrill ? [
       read(viewerPath("/v1/dashboard")), read(factoryPath({ range: "7d" })),
-    ] : [])]), ([{ health, digest, friction, prs, alerts, stalledIds }, dashboard, factory]) => {
-      const { lanes } = digest.sections;
+    ] : [])]), ([{ health, digest, friction, prs, alerts, errors, stalledIds }, dashboard, factory], markPartial) => {
+      if (Object.keys(errors).length) markPartial?.();
+      const lanes = digest?.sections.lanes ?? [];
       const hostAlerts = [...(health.hostMetrics?.alerts ?? [])].sort((a, b) =>
         Number(b.severity === "critical") - Number(a.severity === "critical"));
       const critical = alerts.filter((alert) => policySeverity(alert) === "err").length
@@ -3928,7 +4055,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const runs = health.activeRuns.filter(({ id }) => !stalledIds.has(id));
       const runCount = runs.length + health.stalledRuns.length;
       hints[2].textContent = `${number(runCount)} ${runCount === 1 ? "run" : "runs"}`;
-      hints[3].textContent = digest.window;
+      hints[3].textContent = digest?.window ?? renderedWindow ?? "";
       const availability = health.availability;
       const uptime = availability?.window24h?.uptimePct;
       const sources = [...extractFreshness([dashboard, health, digest, factory]).values()];
@@ -3939,14 +4066,22 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         drillTarget(band("Source Freshness", sources.length ? group("ul", "freshness-sources",
           ...sources.map((entry) => freshnessRow(freshnessAge(entry, now), entry.source, targetId === `source:${entry.key}`)))
           : note("Source freshness unavailable.")), "freshness"));
+      if (!errors.friction || !frictionPanel) {
+        frictionPanel = opsBand("Open Friction", errors.friction ? [loadError("Friction unavailable right now.")] : frictionRows(friction), "No open friction.");
+      }
+      if (!errors.prs || !linkedPrPanel) {
+        linkedPrPanel = opsBand("Open PRs", [...prRows(prs, "system"), ...(errors.prs ? [loadError("Linked PRs unavailable right now.")] : [])], "No GitHub PRs.");
+      }
       panels[1].replaceChildren(opsBand("Policy Alerts", alertRows(alerts, lanes, health.displayConfig?.repoAliases), "No active policy alerts."),
-        ...(hostAlerts.length ? [drillTarget(opsBand("Host Alerts", hostAlertRows(hostAlerts)), "host-alerts")] : []),
-        opsBand("Open Friction", frictionRows(friction), "No open friction."));
+        ...(hostAlerts.length ? [drillTarget(opsBand("Host Alerts", hostAlertRows(hostAlerts)), "host-alerts")] : []), frictionPanel);
       panels[2].replaceChildren(opsBand("Stalled Runs", runRows(health.stalledRuns, health.agents, stalledIds), "No stalled runs."),
         opsBand("Open Waits", waitRows(health, lanes), "No open waits."),
-        opsBand("Active Runs", runRows(runs, health.agents, stalledIds), "No active runs."),
-        opsBand("Open PRs", prRows(prs, "system"), "No GitHub PRs."));
+        opsBand("Active Runs", runRows(runs, health.agents, stalledIds), "No active runs."), linkedPrPanel);
       if (output.children[0] !== panels[0]) output.replaceChildren(...panels);
+      if (!digest) {
+        if (renderedWindow === undefined) digestUnavailable();
+        return;
+      }
       markdown.textContent = digest.markdown;
       preview.replaceChildren(el("span", `${digest.window === "weekly" ? "Weekly" : digest.window} digest · `),
         ...(digest.generatedAt ? [age(digest.generatedAt, "generated "), el("span", " · ")] : []),
@@ -3955,10 +4090,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       windows.select(digestWindow);
       digestStatus.textContent = "";
       setCopyButtons(copying);
-    }, "Loading…", () => {
-      digestStatus.textContent = renderedWindow === undefined ? "Digest unavailable."
-        : renderedWindow === digestWindow ? "" : `Showing the ${renderedWindow} digest; ${digestWindow} is unavailable.`;
-      setCopyButtons(copying || renderedWindow === undefined);
+    }, "Loading…", (_error, _unavailable, shown) => {
+      if (!shown && renderedWindow === undefined) digestUnavailable();
     });
   }
 
@@ -5786,9 +5919,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const due = planFor(goal)?.due ?? planFor(goal)?.targetDate;
     return typeof due === "string" && due.trim() ? due.slice(0, 10) : undefined;
   }
-  async function readLaneDirectory() {
+  async function readLaneDirectory(prefetched = {}) {
     const [lanes, goals, health, linkedPrs, decisions] = await Promise.all([
-      read("/v1/lanes"), read("/v1/goals"), read(viewerPath("/v1/health/summary")), read("/v1/prs"), read(decisionsPath),
+      read("/v1/lanes"), read("/v1/goals"), prefetched.health ?? read(viewerPath("/v1/health/summary")),
+      readPrPages({ state: "open" }), prefetched.decisions ?? read(decisionsPath),
     ]);
     const now = Date.now();
     const unfinished = new Map();
@@ -6778,7 +6912,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const items = Array.isArray(saved?.items) ? saved.items : [];
     return { items, unavailable, cached: unavailable && items.length > 0, observedAt: saved?.observedAt ?? null };
   }
-  async function readFeed(path) {
+  async function readFeed(path, failLoad = false) {
     if (cacheOnly) {
       optimisticFeedRead = !cacheOffline;
       return savedFeed(path, cacheOffline);
@@ -6792,6 +6926,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     } catch (error) {
       if (error.sessionEnded) throw error;
       await hydrated;
+      if (failLoad) throw error;
       return savedFeed(path, true);
     }
   }
@@ -6814,7 +6949,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const hit = cachedSnapshot(semonAnalyticsPath);
     return { data: hit?.data ?? null, unavailable, observedAt: hit?.cachedAt ?? null, missing: !unavailable && hit?.data === null };
   }
-  async function readSemonAnalytics() {
+  async function readSemonAnalytics(failLoad = false) {
     if (cacheOnly) {
       optimisticFeedRead = !cacheOffline;
       return savedSemonAnalytics(cacheOffline);
@@ -6829,6 +6964,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         return { data: null, unavailable: false, observedAt: null, missing: true };
       }
       await hydrated;
+      if (failLoad) throw error;
       return savedSemonAnalytics(true);
     }
   }
@@ -7028,7 +7164,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       laneSelect.addEventListener("change", () => selectLane(laneSelect.value));
       attachFilterClear(selected.entry, { keys: ["lane"], desktop: heading, label: "Lane",
         isChanged: () => Boolean(slug), reset: () => selectLane("") });
-      load(body, readLaneDirectory, (result) => {
+      load(body, () => readLaneDirectory(), (result) => {
         health = result.health;
         const { parents, laneByAgent } = fleetScope(result.directory.map(({ lane }) => lane), health.agents);
         const entries = new Map(result.directory.map(({ lane }) => [lane.id, { lane, sessions: [] }]));
@@ -7083,9 +7219,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     overview.append(group("div", "fleet-strip", status, filters.desktop), catalog);
     const bulletin = drillTarget(el("div"), "announcements");
     const tasks = group("section", "band stack task-board");
-    tasks.hidden = true;
     const renderTasks = tasksBoard(tasks, entry);
-    body.append(overview, tasks);
+    body.append(bulletin, overview, tasks);
+    let directory = [];
+    let announcements;
+    let taskSnapshot;
 
     function render(focusQuiet = false) {
       const { active, blocked: attention, running, idle } = activeLaneGroups(entries);
@@ -7125,17 +7263,29 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ...(inactive.length ? [section("Paused and archived", inactive, "")] : []));
       if (focusQuiet) toggle?.focus({ preventScroll: true });
     }
-    load(catalog, () => Promise.all([readLaneDirectory(), readFeed(announcementsPath), readSemonAnalytics()]), ([result, announcements, semon]) => {
+    load(catalog, () => readLaneDirectory(), (result) => {
       entries = result.entries;
+      const directoryChanged = !sameData(directory, result.directory);
+      directory = result.directory;
+      health = result.health;
       render();
-      if (announcements.items.length || announcements.unavailable) {
-        bulletin.replaceChildren(announcementsCard(announcements, result.directory));
-        body.prepend(bulletin);
-      } else {
-        bulletin.remove();
-      }
-      renderTasks(semon, result.health);
-    }, "Loading…", () => renderTasks(savedSemonAnalytics(true)));
+      if (announcements && directoryChanged) renderAnnouncements(announcements);
+      if (taskSnapshot) renderTasks(taskSnapshot, health);
+    });
+    function renderAnnouncements(feed) {
+      announcements = feed;
+      bulletin.hidden = !feed.items.length && !feed.unavailable;
+      bulletin.replaceChildren(...(bulletin.hidden ? [] : [announcementsCard(feed, directory)]));
+      return true;
+    }
+    load(bulletin, () => readFeed(announcementsPath, true), renderAnnouncements, "Loading announcements…",
+      () => renderAnnouncements(savedFeed(announcementsPath, true)));
+    function renderTaskSnapshot(result) {
+      taskSnapshot = result;
+      renderTasks(result, health);
+      return true;
+    }
+    load(tasks, () => readSemonAnalytics(true), renderTaskSnapshot, "Loading tasks…", () => renderTaskSnapshot(savedSemonAnalytics(true)));
   }
   function isOwnerAlert({ ruleCode, detail }) {
     return !["goal_stale", "pr_green_ci", "digest_reminder"].includes(ruleCode)
@@ -7185,19 +7335,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       readOperations(viewerPath("/v1/health/summary")),
       readFeed(`/v1/checkpoints?lane=${encodeURIComponent(slug)}&limit=20`),
     ]);
-    load(body, request, ([detail, { health, digest, alerts, friction, prs, stalledIds }, checkpoints]) => {
+    load(body, request, ([detail, { health, digest, alerts, friction, prs, errors, stalledIds }, checkpoints], markPartial) => {
       if (!detail) {
         header.replaceChildren();
         setTitle("Lane unavailable");
         body.replaceChildren(note("This lane could not be found."));
         return;
       }
+      if (Object.keys(errors).length) markPartial?.();
       // Keep the open dialogs' triggers connected so native dismissal can return focus.
       if (fleetSheet.open || inspector.open) return;
       const { lane, goal: latestGoal, currentWeekGoal, timeline, spend } = detail;
-      const lanes = [...digest.sections.lanes.filter(({ id }) => id !== lane.id), lane];
+      const lanes = [...(digest?.sections.lanes ?? []).filter(({ id }) => id !== lane.id), lane];
       const goal = latestGoal && !latestGoal.completedAt && currentWeekGoal?.completedAt && latestGoal.weekStart > currentWeekGoal.weekStart
-        ? latestGoal : currentWeekGoal ?? latestGoal ?? digest.sections.lanes.find(({ id }) => id === lane.id)?.goal;
+        ? latestGoal : currentWeekGoal ?? latestGoal ?? digest?.sections.lanes.find(({ id }) => id === lane.id)?.goal;
       const decisions = openDecisions([...new Map([...health.pendingOwnerDecisions, ...detail.decisions].map((item) => [item.id, item])).values()], lane);
       const scopedAlerts = laneAlerts(lane, lanes, alerts, health.displayConfig?.repoAliases);
       const { laneByAgent } = fleetScope(lanes, health.agents);
@@ -7240,7 +7391,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         fleetOpener("Inspect session", inspectCurrent, "fleet-action"));
       let selectedAgentRow;
       panels = {
-        prs: () => [opsBand("GitHub PRs", prRows(scopedPrs, `lane:${slug}`), "No linked PRs or merges.")],
+        prs: () => [opsBand("GitHub PRs", [...prRows(scopedPrs, `lane:${slug}`),
+          ...(errors.prs ? [loadError("Linked PRs unavailable right now.")] : [])], "No linked PRs or merges.")],
         workers: () => [
           opsBand("Assigned Agents", agents.map((agent) => {
             const row = opsRow(sessionLabel(agent), labels.get(agent.hostId) ?? agent.hostId,
@@ -7273,7 +7425,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         opsBand("Open Decisions", decisions.map((decision) => opsRow(decision.title, decision.recommendation,
           pill(words(decision.urgency)), pill(words(decision.status), "warn"), age(decision.createdAt))), "No open decisions."),
         opsBand("Policy Alerts", alertRows(scopedAlerts), "No active alerts."),
-        opsBand("Open Friction", frictionRows(friction.filter(({ laneId }) => laneId === lane.id)), "No open friction."),
+        opsBand("Open Friction", errors.friction ? [loadError("Friction unavailable right now.")]
+          : frictionRows(friction.filter(({ laneId }) => laneId === lane.id)), "No open friction."),
         tabArea, checkpointCard);
       panel.replaceChildren(...panels[tab]());
       if (focusSession && selectedAgentRow) {
@@ -8666,7 +8819,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const viewKey = selected.slug ? "lane-detail" : selected.key ? "adoption-detail" : selected.page;
       const snapshot = { viewKey, updatedAt: null, drill: restoreFocus ? undefined : drillId(entry, selected), focusDrill,
         restore: focus ? { entry, anchor: opener } : undefined, loads: [{
-        request: () => Promise.all([read("/v1/hosts"), read(pendingDecisionsPath)]),
+        request: () => Promise.all([read("/v1/hosts"), selected.page === "home" ? undefined : read(pendingDecisionsPath)]),
         render: renderStatus,
       }] };
       activeView = mountingView = snapshot;
